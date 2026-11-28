@@ -59,17 +59,17 @@ func TestSingleRegionResultOrigins(t *testing.T) {
 // parameter as a backing owner, including when the paths differ.
 func TestSingleRegionResultWithSeveralAllowedPaths(t *testing.T) {
 	const source = regionOriginPrelude + `choose[R]: (p: Pair[R], flag: Bool): View[u8,R] {
-  v: []u8 = right(p)
-  w: []u8 = flag ? v | p.first
-  x: []u8 = identity(w)
+  v := right(p)
+  w := flag ? v | p.first
+  x := identity(w)
   x
 }
 main: (): i32 {
   a: [1]u8 = [u8(19)]
   b: [1]u8 = [u8(23)]
   p: Pair = Pair { first: view(&a), second: view(&b) }
-  left: []u8 = choose(p, false)
-  rightValue: []u8 = choose(p, true)
+  left := choose(p, false)
+  rightValue := choose(p, true)
   i32(left[0]) + i32(rightValue[0])
 }`
 	if code, abnormal := buildAndRun(t, "multiple_owners", source); code != 42 || abnormal {
