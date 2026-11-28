@@ -1,0 +1,68 @@
+name: ARM64 hosts
+
+# The CI test shards run on x86-64, where every test that executes native
+# AArch64 code, links an Oak Mach-O, or calls the Objective-C runtime skips.
+# Run exactly those tests on linux/arm64 and darwin/arm64 hardware. The
+# inventory (tools/hosttests) finds them from their host gates in the source,
+# and a gated test that skips on a host satisfying its gates fails the job.
+on:
+  push:
+    branches: [ main, master, specification ]
+  pull_request:
+    branches: [ main, master, specification ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per pull request or branch: a newer push cancels the older run.
+# specification takes about a hundred commits a day and macOS runners are
+# scarce, so its newest commit is the one tested; run the workflow by hand
+# on an older commit to bisect.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    name: Native host tests (${{ matrix.host }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host: linux/arm64
+            runner: ubuntu-24.04-arm
+          - host: darwin/arm64
+            runner: macos-15
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+
+      # The solver agreement test also executes its Core Wasm build.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Require an arm64 host
+        run: |
+          test "$(go env GOARCH)" = arm64
+          test "$(go env GOOS)/$(go env GOARCH)" = "${{ matrix.host }}"
+          cc --version | head -n 1
+
+      # Keep "go: downloading" out of the test runs' output.
+      - name: Download modules
+        run: go mod download
+
+      - name: List the host-gated tests
+        run: go run ./tools/hosttests
+
+      - name: Run the host-gated tests
+        env:
+          OAK_REQUIRE_WASM_TESTS: '1'
+          OAK_WASM_TEST_ENGINE: node
+        run: go run ./tools/hosttests --run --timeout 120m
