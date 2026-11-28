@@ -21,7 +21,7 @@ trap 'rm -rf "$work"' EXIT
 CGO_ENABLED=0 go build -buildvcs=true -trimpath -o "$work/oak" .
 info=$(go version -m "$work/oak")
 version=$(echo "$info" | awk '$1 == "mod" && $2 == "github.com/SCKelemen/oak" {print $3}')
-case "$version" in v*+dirty) echo "dirty compiler build" >&2; exit 1 ;; v*) ;; *) exit 1 ;; esac
+case "$version" in v*+dirty) echo "dirty compiler build" >&2; git status --short >&2; exit 1 ;; v*) ;; *) exit 1 ;; esac
 test -z "$tag" || test "$version" = "$tag"
 revision=$(echo "$info" | awk -F'vcs.revision=' 'NF == 2 {print $2}')
 test "$revision" = "$commit"
