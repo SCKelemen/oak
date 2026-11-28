@@ -7601,8 +7601,8 @@ func maskedZeroTestRelation(a, b *term) int {
 	return -1
 }
 
-// zeroTestOf reports a fact `(Y eq 0)` (1) or `(Y ne 0)` (-1) whose Y,
-// read at one bit, is the value asked about; 0 otherwise.
+// A zero word has a clear low bit. A nonzero word has a set low bit only
+// when its value is known to fit one bit.
 func zeroTestOf(fact, value *term, cmemo *canonicalTable, cbool map[*term]bool) int {
 	if fact.kind != termCmp || (fact.op != "eq" && fact.op != "ne") || fact.right.kind != termConst || fact.right.value != 0 {
 		return 0
@@ -7613,7 +7613,10 @@ func zeroTestOf(fact, value *term, cmemo *canonicalTable, cbool map[*term]bool) 
 	if fact.op == "eq" {
 		return 1
 	}
-	return -1
+	if booleanValued(fact.left, cbool) || significantBits(fact.left) <= 1 {
+		return -1
+	}
+	return 0
 }
 
 // conditionOfConstantCompare reads `(c ? A : B) eq K` and `(c ? A : B) ne

@@ -108,3 +108,17 @@ func TestTrapFactsOnSharedDAG(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionalWordAgreesWithBitBlaster(t *testing.T) {
+	word := paramTerm("flags", 8)
+	selected := iteTerm(word, constTerm(1, 1), constTerm(0, 1))
+	nonzero := cmpTerm("ne", word, constTerm(0, 8))
+	bl := newBlaster([]string{"flags"}, map[string]int{"flags": 8})
+	if bl.blast(selected)[0] != bl.blast(nonzero)[0] {
+		t.Fatal("the symbolic conditional must select its first arm for every nonzero byte")
+	}
+	bit := binaryTerm("and", word, constTerm(1, 8))
+	if sourceTrapOnPath(selected, bit) {
+		t.Fatal("flags=2 takes the first arm with a clear low bit")
+	}
+}

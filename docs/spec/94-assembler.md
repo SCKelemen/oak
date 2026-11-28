@@ -8109,6 +8109,8 @@ widths of any enclosed function application remain part of the match.
 For bitwise Boolean operations the verifier compares the observed low bit.
 Proving that this bit is clear can settle a branch only when its condition
 is known to be Boolean.
+A conditional with a wider, unrestricted selector compares the entire
+word with zero before the verifier splits paths or builds a Boolean diagram.
 An unsupported lowering, unproved implication, or exhausted decision
 budget cannot produce `Proven`; it remains labelled evidence. Concrete
 trap mismatches are still early refutations. The verdict-cache namespace

@@ -1254,6 +1254,11 @@ func iteTerm(cond, left, right *term) *term {
 		}
 		return right
 	}
+	// A conditional takes its first arm for any nonzero condition. Give
+	// the symbolic backends a Boolean selector before they read bit zero.
+	if cond.width > 1 && cond.kind != termCmp && !booleanValued(cond, map[*term]bool{}) {
+		cond = cmpTerm("ne", cond, constTerm(0, cond.width))
+	}
 	return &term{kind: termIte, width: left.width, cond: cond, left: left, right: right}
 }
 

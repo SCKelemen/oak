@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-6-typed-trap-facts"
+	verdictCacheNamespace     = "verdict-cache-7-nonzero-conditional"
 	verdictCacheFormatVersion = 2
 )
 
