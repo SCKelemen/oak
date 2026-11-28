@@ -43,3 +43,28 @@ func BenchmarkScalarRefinementBound(b *testing.B) {
 		})
 	}
 }
+
+var scalarPredicateResult bool
+
+func BenchmarkScalarPredicateConstant(b *testing.B) {
+	for _, tc := range []struct{ name, predicate string }{
+		{"simple", "value < u8(8)"},
+		{"widen", "u16(value) + u16(255) > u16(255)"},
+		{"two widths", "u16(value + u8(254)) * u16(257) == u16(65535)"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			source := "R: type = u8 where " + tc.predicate + "\nf: (): R = R(u8(1))"
+			checker := setupTypeChecker(source)
+			checker.CheckProgram(parseProgram(source))
+			if errs := checker.Errors(); len(errs) > 0 {
+				b.Fatal(errs)
+			}
+			info := checker.refinements["R"]
+			literal := &ast.IntegerLiteral{Value: 1}
+			b.ReportAllocs()
+			for b.Loop() {
+				scalarPredicateResult = checker.dischargePredicate(info.predicate, literal, info.base, info.base.Name)
+			}
+		})
+	}
+}

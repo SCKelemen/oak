@@ -933,10 +933,11 @@ evaluation:
   arithmetic keeps a power-of-two divisor's low bits, which is why `K`
   must be one;
 - `a && b`: both parts; `a || b`: either;
-- a constant argument: the predicate is evaluated at the base width, with
-  the base's wrapping arithmetic (`Even(u8(4))` costs nothing, `Even(u8(7))`
-  keeps its guard and traps);
-- an argument already of a refinement with the same predicate
+- a constant argument supplies `value` at the base width. Each arithmetic
+  expression in the predicate uses its own checked width. In
+  `u16(value) + u16(255)`, a base-`u8` value of one gives 256.
+  `Even(u8(4))` costs nothing and `Even(u8(7))` keeps its guard and traps;
+- an argument already of a refinement with the same base and predicate
   (`Even(e)` with `e: Even`).
 
 Conversely an index that is a construction `Name(e)` is proven below the
