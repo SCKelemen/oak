@@ -57,7 +57,7 @@ The unrestricted native build remains the open solver gate. In cold runs on macO
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: process inputs, byte streams and entropy follow one deterministic pattern — portable value, native edge, simulated realization, freestanding hook ([host capabilities](host-capabilities-2026-11.md)); clocks build on WASI; memory comes from `pagesnative` at the edge, with failure plans in arenas |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |
-| P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | Open |
+| P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | In progress: `fuzz.yml` fuzzes the scanner, layout, parser and checker (run twice for determinism) on every push and nightly (#822); the first runs fixed a positionless EOF diagnostic, a parser panic, a loop accepted without a condition, and map-ordered diagnostics. The audit items remain open. |
 | P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | Open |
 | P8 | Performance gates | Benchmarks with regression thresholds on ARM64 hardware | G9 | Checkpoint gates repeated WASI reads on both hosts. The broader compiler, runtime and solver thresholds remain open. |
 
