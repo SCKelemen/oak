@@ -277,6 +277,11 @@ func promoteWith(fn *asm.Function, objects []FrameObject, splitPairs bool) (*asm
 // stores by slot, the bases of sp arithmetic (addresses taken), and the
 // byte ranges of every other sp-relative access.
 func frameAccesses(f *Function) (accesses []slotAccess, escaped []int64, blocked [][2]int64) {
+	// A callee reads these bytes through its entry SP. There is no load
+	// instruction in the caller to keep the outgoing stores live.
+	if f.Asm.OutgoingArgs > 0 {
+		blocked = append(blocked, [2]int64{0, f.Asm.OutgoingArgs})
+	}
 	for _, ins := range f.Instrs {
 		a := ins.Asm
 		if len(a.Operands) > 0 {

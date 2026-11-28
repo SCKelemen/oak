@@ -153,7 +153,7 @@ func TestReallocationCacheKeepsCurrentMetadata(t *testing.T) {
 }
 
 func TestReallocationCacheDecisionInputsMiss(t *testing.T) {
-	for _, kind := range []string{"arch", "frame", "items", "line", "call-site", "checked-facts", "clobbers", "objects", "empty-objects", "options"} {
+	for _, kind := range []string{"arch", "frame", "outgoing args", "items", "line", "call-site", "checked-facts", "clobbers", "objects", "empty-objects", "options"} {
 		t.Run(kind, func(t *testing.T) {
 			var cache ReallocationCache
 			first := reallocationCacheFixture(false)
@@ -168,6 +168,8 @@ func TestReallocationCacheDecisionInputsMiss(t *testing.T) {
 				changed.Arch = "" // equivalent lane, but distinct exact input
 			case "frame":
 				changed.Frame = 16
+			case "outgoing args":
+				changed.OutgoingArgs = 16
 			case "items":
 				changed.Items = append([]asm.Item{ins("nop")}, changed.Items...)
 			case "line", "call-site", "checked-facts":

@@ -219,7 +219,7 @@ func lowerOptIRRV64Selection(cfg optir.CFG, template *asm.Function, strictRegist
 	out.Frame = selector.frame
 	out.System = false
 	out.Globals = cloneOptIRSelectedGlobals(selector.globals)
-	out.StackArgs = 0
+	out.StackArgs, out.OutgoingArgs = 0, 0
 	out.Body = nil
 	bound := map[int]bool{}
 	for _, binding := range out.Bindings {

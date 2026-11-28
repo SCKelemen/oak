@@ -2046,7 +2046,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			if err != nil {
 				return nil, unsupported("%v", err)
 			}
-			out.Items, out.Frame = elided.Items, elided.Frame
+			out.Items, out.Frame, out.OutgoingArgs = elided.Items, elided.Frame, elided.OutgoingArgs
 			elidedEmptyFrames[out] = frames
 		}
 		if lane.CarryLoopIndices {
@@ -2990,6 +2990,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	out.Composites = Composites(records, adts)
 	out.Constants = constants
 	out.StackArgs, out.PackedStackArgs = g.stackArgs, g.packedStack
+	out.OutgoingArgs = g.outgoing
 	pressured[out] = g.pressure
 	spell := func(expr ast.Expression) {
 		if expr == nil {
