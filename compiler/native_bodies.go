@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"hash/fnv"
 	"os"
 	"reflect"
 	"strconv"
@@ -33,6 +34,11 @@ import (
 func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
+	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
+	if err != nil {
+		result.Diagnostics = []*diagnostic.Diagnostic{diagnostic.NewDiagnostic(lsp.Range{}, "native", err.Error())}
+		return result
+	}
 	functions := map[string]*ast.FunctionStatement{}
 	externs := map[string]*ast.FunctionStatement{}
 	records := map[string]*ast.RecordLiteral{}
@@ -146,7 +152,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// OAK_NATIVE_ONLY (a debugging aid): the functions named, and only
 		// those, lower natively; the rest stay with the C backend, so a
 		// native-against-C disagreement bisects to one function.
-		if only := nativeOnly(); only != nil && !only[fn.Name.Value] && !only[nativeUnitName(fn.Name.Value)] {
+		if selected != nil && !selected(fn.Name.Value) {
 			reason := fmt.Sprintf("OAK_NATIVE_ONLY names other functions; this one is %s", fn.Name.Value)
 			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s left to the C backend (%s)", fn.Name.Value, reason)))
 			result.Fallbacks[fn.Name.Value] = reason
@@ -849,13 +855,25 @@ func describeRewrites(sites []nativegen.RewriteSite) string {
 	return strings.Join(parts, "; ")
 }
 
-// nativeOnly reads OAK_NATIVE_ONLY: nil when unset, else the set of
-// function names (comma-separated, spelled as the source names them or
-// as their native units are) that lower natively.
-func nativeOnly() map[string]bool {
-	raw := os.Getenv("OAK_NATIVE_ONLY")
+// A names list accepts both source and assembly spellings. A zero-based
+// shard hashes just the source spelling so each function has one owner,
+// including functions generated during specialization.
+func nativeBodySelection(raw string) (func(string) bool, error) {
 	if raw == "" {
-		return nil
+		return nil, nil
+	}
+	if shard, ok := strings.CutPrefix(raw, "shard:"); ok {
+		part, total, _ := strings.Cut(shard, "/")
+		index, indexErr := strconv.ParseUint(part, 10, 32)
+		count, countErr := strconv.ParseUint(total, 10, 32)
+		if indexErr != nil || countErr != nil || index >= count {
+			return nil, fmt.Errorf("OAK_NATIVE_ONLY: expected shard:I/N with 0 <= I < N, got %q", raw)
+		}
+		return func(name string) bool {
+			h := fnv.New32a()
+			h.Write([]byte(name))
+			return h.Sum32()%uint32(count) == uint32(index)
+		}, nil
 	}
 	only := map[string]bool{}
 	for _, name := range strings.Split(raw, ",") {
@@ -863,7 +881,7 @@ func nativeOnly() map[string]bool {
 			only[name] = true
 		}
 	}
-	return only
+	return func(name string) bool { return only[name] || only[nativeUnitName(name)] }, nil
 }
 
 // nativeUnitName spells a source function name as its native unit is

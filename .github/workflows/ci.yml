@@ -1,8 +1,6 @@
 name: CI
 
 on:
-  # Nightly full run of the default branch: pushes cancel superseded runs, so
-  # this is the run each workflow is guaranteed to complete every day.
   schedule:
     - cron: '15 3 * * *'
   workflow_dispatch:
@@ -11,18 +9,22 @@ on:
   pull_request:
     branches: [ main, master, specification ]
 
-# Cancel superseded automatic PR validation jobs independently. Keep compatibility
-# aggregates outside concurrency groups so a queued aggregate cannot block a new run.
-# Manual reruns and non-PR events remain independent.
+# Admit one complete push matrix per branch, including its compatibility checks.
+# For PRs the job-level groups below cancel superseded validation shards.
+concurrency:
+  group: ci-workflow-${{ github.event_name == 'push' && github.run_attempt == 1 && github.ref || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
 jobs:
   test:
     concurrency:
-      group: ${{ github.workflow }}-test-${{ matrix.go-version }}-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-      cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+      group: ${{ github.workflow }}-test-${{ matrix.go-version }}-${{ matrix.shard }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
     name: Run Tests
     runs-on: ubuntu-latest
 
     strategy:
+      fail-fast: false
       matrix:
         go-version: ['1.27.1']
         # Every compiler test must belong to exactly one shard; the runner
@@ -71,6 +73,7 @@ jobs:
         riscv64-unknown-elf-gcc --version | head -1
 
     - name: Check nested array store regression
+      if: matrix.shard == 'e2e-k-r'
       run: go test -v ./compiler -run '^TestE2ENestedArrayFieldStores$' -count=1
 
     - name: Check required backend test inventory and runner
@@ -144,8 +147,8 @@ jobs:
 
   cross-targets:
     concurrency:
-      group: ${{ github.workflow }}-cross-targets-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-      cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+      group: ${{ github.workflow }}-cross-targets-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
     name: Cross targets (zig)
     runs-on: ubuntu-24.04
 
@@ -190,8 +193,8 @@ jobs:
 
   riscv64-memory-refinement:
     concurrency:
-      group: ${{ github.workflow }}-riscv64-memory-refinement-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-      cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+      group: ${{ github.workflow }}-riscv64-memory-refinement-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
     name: RISC-V Memory Refinement
     runs-on: ubuntu-24.04
 
@@ -218,8 +221,8 @@ jobs:
 
   aarch64-memory-refinement:
     concurrency:
-      group: ${{ github.workflow }}-aarch64-memory-refinement-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-      cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+      group: ${{ github.workflow }}-aarch64-memory-refinement-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
     name: AArch64 Memory Refinement
     runs-on: ubuntu-24.04
 

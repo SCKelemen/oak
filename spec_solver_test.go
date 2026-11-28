@@ -110,6 +110,18 @@ func TestOakShellAgreesNative(t *testing.T) {
 	shellAgrees(t)
 }
 
+// CI runs this entry point in the very same test executable as the final
+// unrestricted corpus. Only the per-candidate verdicts travel between jobs.
+func TestPrepareNativeSolver(t *testing.T) {
+	if os.Getenv("OAK_CI_PREPARE_NATIVE_SOLVER") != "1" {
+		t.Skip("explicit native solver build for CI")
+	}
+	t.Setenv("OAK_SOLVER_NATIVE", "1")
+	if _, err := oakSolverBinary(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func shellAgrees(t *testing.T) {
 	files, err := filepath.Glob(filepath.Join("spec", "oak", "*.oak"))
 	if err != nil || len(files) == 0 {

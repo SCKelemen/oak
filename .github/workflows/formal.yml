@@ -1,8 +1,6 @@
 name: Formal Verification
 
 on:
-  # Nightly full run of the default branch: pushes cancel superseded runs, so
-  # this is the run each workflow is guaranteed to complete every day.
   schedule:
     - cron: '24 3 * * *'
   workflow_dispatch:
@@ -18,11 +16,9 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded automatic PR and push runs (a push cancels the older run on
-# its branch); keep reruns, manual dispatches and nightly runs independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
   sat-model:
@@ -283,7 +279,7 @@ jobs:
         env:
           OAK_REQUIRE_WASM_LEAN: '1'
           OAK_REQUIRE_WASM_TESTS: '1'
-        run: go test ./compiler -run '^TestWasm(Execution|Control|Calls|Module|Typing|CallComposition|ConditionalSource)(Lean|Engine)$' -count=1 -timeout=20m -v
+        run: go test -race ./compiler -run '^TestWasm(Execution|Control|Calls|Module|Typing|CallComposition|ConditionalSource)(Lean|Engine)$' -count=1 -timeout=20m -v
 
       - name: Prepare complete pinned official Wasm numeric sources
         run: python3 -B spec/wasm-core/numeric_sources.py --fetch
