@@ -44,6 +44,8 @@ type CodeGenerator struct {
 	// input, argument and environment shims, emitted the same way; only a
 	// program that reads its arguments gets a main that keeps argc/argv.
 	usesHostRead, usesHostArgs, usesHostEnv bool
+	// usesNativeClocks records timenative's clock shims (emitNativeClocks).
+	usesNativeClocks bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
@@ -634,6 +636,13 @@ func (cg *CodeGenerator) escapeCString(s string) string {
 // emitHeader emits the standard header with includes and type aliases
 func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.write("/* Generated C code from Oak */\n")
+	cg.usesNativeClocks = programBindsExtern(program, "oak_time_native_realtime_nanos") || programBindsExtern(program, "oak_time_native_monotonic_nanos")
+	if cg.usesNativeClocks && len(cg.foreignHeaders) == 0 {
+		// clock_gettime is POSIX: strict -std=c99 builds withhold it from
+		// <time.h> unless a feature-test macro precedes the first header
+		// (emitForeignHeaders defines the same one for target constants).
+		cg.write("#if !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE) && !defined(_XOPEN_SOURCE) && !defined(_DEFAULT_SOURCE)\n#define _POSIX_C_SOURCE 200809L\n#endif\n")
+	}
 	cg.emitForeignHeaders()
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
@@ -643,6 +652,7 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.usesHostEnv = programBindsExtern(program, "oak_host_env_copy")
 	cg.emitHostBoundary()
 	cg.emitHostReads()
+	cg.emitNativeClocks()
 	// <math.h> and the float helpers only when the program uses floating
 	// point, so every other program stays freestanding.
 	usesFloats := programUsesFloats(program)
@@ -2733,6 +2743,33 @@ func (cg *CodeGenerator) emitHostReads() {
 	if cg.usesHostEnv {
 		cg.write("static inline int64_t oak_host_env_copy(const uint8_t *name, size_t name_len, uint8_t *buf, size_t len) { (void)name; (void)name_len; (void)buf; (void)len; return -1; }\n")
 	}
+	cg.write("#endif\n")
+}
+
+// emitNativeClocks emits timenative's two clock shims for a program that
+// binds them (docs/spec/90-backend.md §2a): nanoseconds from clock_gettime,
+// whose clock ids and struct timespec the C library defines per target —
+// LP64, ILP32 and wasi-libc alike — so the Oak package names no target
+// constant and no boundary struct. A failed call reads as zero, as before.
+// The arithmetic wraps as Oak's does. A freestanding build has no
+// operating-system clock: importing timenative there is a compile error
+// naming timehost, the freestanding realization.
+func (cg *CodeGenerator) emitNativeClocks() {
+	if !cg.usesNativeClocks {
+		return
+	}
+	cg.write("/* native clocks (docs/spec/90-backend.md section 2a): timenative's shims */\n")
+	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+	cg.write("#include <time.h>\n")
+	cg.write("static inline int64_t oak_time_native_read(clockid_t id) {\n")
+	cg.write("  struct timespec ts;\n")
+	cg.write("  if (clock_gettime(id, &ts) != 0) { return 0; }\n")
+	cg.write("  return (int64_t)((uint64_t)(int64_t)ts.tv_sec * UINT64_C(1000000000) + (uint64_t)(int64_t)ts.tv_nsec);\n")
+	cg.write("}\n")
+	cg.write("static inline int64_t oak_time_native_realtime_nanos(void) { return oak_time_native_read(CLOCK_REALTIME); }\n")
+	cg.write("static inline int64_t oak_time_native_monotonic_nanos(void) { return oak_time_native_read(CLOCK_MONOTONIC); }\n")
+	cg.write("#else\n")
+	cg.write("#error \"timenative reads the operating system's clocks; a freestanding build reads time through timehost (docs/spec/90-backend.md section 2a)\"\n")
 	cg.write("#endif\n")
 }
 

@@ -1457,19 +1457,23 @@ Go suite; `.github/workflows/testing.yml` runs it with `oak test`.
 platform layer is the only code that imports it. `timenative_source(out)`
 fills a refreshed native source; `timenative_refresh(source)` reads both
 host clocks into it (false, unchanged, for a fixed or simulated source
-handed to production code by mistake). The clocks are read in Oak through
-the boundary: `clock_gettime` is an extern binding with `effects {
-Os.Syscall }`, `CLOCK_REALTIME` and `CLOCK_MONOTONIC` are target constants
-(`c.const`, `docs/spec/92-ffi.md` §2.11 — their values differ per host and
-the C compiler, not Oak, resolves them), and the `struct timespec` the call
-fills is a boundary struct passed through `c.out`. Nothing is linked but the
-C library, which every POSIX.1-2001 host provides; that is the package's one
-platform assumption, visible at build time. The earlier host-symbol shim
-(`stdlib/native/oak_time_host.c`, `oak_time_host_*_nanos`) that stood in
-while the FFI lacked out-pointers and target constants is gone.
+handed to production code by mistake). The clocks are read through two
+shims the code generator defines for a program that binds them
+(`oak_time_native_realtime_nanos`, `oak_time_native_monotonic_nanos`,
+`docs/spec/90-backend.md` §2a), each a `clock_gettime` reading in
+nanoseconds with `effects { Os.Syscall }`. The C library defines the clock
+ids and `struct timespec` per target, so the package builds wherever an
+operating-system clock exists, `wasip1/wasm32` included: until 2026-11-28 it
+named `CLOCK_REALTIME`/`CLOCK_MONOTONIC` as target constants and filled a
+boundary `timespec` through `c.out`, which cannot express wasi-libc's
+pointer-typed `clockid_t` or its 32-bit `tv_nsec`. Nothing is linked but the
+C library. A freestanding build that imports the package is refused at
+compile time and pointed at `timehost`.
 `compiler/e2e_stdlib_timesim_test.go` checks the wall clock against Go's
 within a minute, that the monotonic clock starts at zero and never decreases
-over a thousand refreshes, and that a fixed source is refused.
+over a thousand refreshes, and that a fixed source is refused;
+`clock_targets_cli_test.go` runs it natively and under Wasmtime and checks
+the freestanding refusal.
 
 ## `objc`: the Objective-C runtime (`import("objc")`)
 

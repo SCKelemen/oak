@@ -410,8 +410,12 @@ This closed the out-pointer half of the clock gap recorded in oak #179: a
 `struct timespec` declared as a boundary struct is filled through
 `c.out(ts)`. The other half — `CLOCK_MONOTONIC`'s value differs between
 hosts (1 on Linux, 6 on Darwin) — is a target constant (§2.11), and
-`stdlib/timenative.oak` now reads both clocks through `clock_gettime` in
-Oak with nothing linked but the C library.
+`stdlib/timenative.oak` read both clocks through `clock_gettime` in Oak
+with nothing linked but the C library until 2026-11-28. wasi-libc's
+`clockid_t` is a pointer and its `struct timespec` has a 32-bit `tv_nsec`,
+which a `c.Int` constant and an LP64 boundary struct cannot express, so the
+package now reads two nanosecond shims the code generator defines
+(`90-backend.md` §2a); the two FFI forms are unchanged.
 
 The test runner's native adapter rules (`110-testing.md`) continue to exclude
 pointer interfaces from the adapters themselves; a test may nonetheless call
@@ -1062,7 +1066,8 @@ rejects every native-only form (§4).
 ### 2.11 Target constants
 
 Status: implemented (`c.const`, `OAK-F0114`; `compiler/e2e_ffi_const_test.go`;
-`stdlib/timenative.oak` is the first consumer). Motivated by oak #211 and
+`stdlib/timenative.oak` was the first consumer, until wasi-libc's pointer-typed
+`clockid_t` moved it to code-generator shims, `90-backend.md` §2a). Motivated by oak #211 and
 ml roadmap D6: the runtime-in-Oak touches `CLOCK_MONOTONIC`, `O_RDONLY`,
 `SEEK_SET`, `EINTR`, `PROT_READ`, the signal numbers — values a C header
 defines and every target defines differently.
