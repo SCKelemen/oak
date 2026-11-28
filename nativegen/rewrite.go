@@ -186,8 +186,8 @@ func computeStages(fn *ast.FunctionStatement, functions map[string]*ast.Function
 	// Single-use span locals fold into the call that uses them
 	// (nativegen/span_forward.go): a substitution, so the source stays the
 	// verifier's reference.
-	if forwarded, changed := forwardSingleUseSpans(cloneNode(body).(ast.Expression)); changed {
-		sites = append(sites, RewriteSite{Rewrite: "span forwarding", Law: "Oak.SpanForward.let_forward", Detail: "a span local used once, in the next statement, as a call argument stands for its expression"})
+	if forwarded, changed := forwardSingleUseSpans(cloneNode(body).(ast.Expression), functions); changed {
+		sites = append(sites, RewriteSite{Rewrite: "span forwarding", Law: "Oak.SpanForward.forward_after_stable_reads", Detail: "the next call evaluates the span unconditionally, after only total arguments whose values its initializer preserves"})
 		body = forwarded
 		push()
 	}

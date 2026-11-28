@@ -4066,7 +4066,7 @@ a pair as two loads (`asm/pair_loads_test.go`).
 The fifty-fifth increment is the register budget (§9 "The register
 budget"): a single-use span local is forwarded into its call, and the
 loop invariants' reserve yields to a declaration that would otherwise
-refuse the body (`Oak.SpanForward.let_forward`).
+refuse the body (`Oak.SpanForward.forward_after_stable_reads`).
 
 The fifty-sixth increment is constant conditions (§9 "Constant
 conditions"): a literal scrutinee lowers as its arm alone, and the
@@ -7203,11 +7203,15 @@ u32(4)); total = total + sum4(w)` — is forwarded: the declaration goes and
 the argument is the span expression itself, which the call evaluates into
 a fresh pair for the call alone (`forwardSingleUseSpans`), so no
 callee-saved pair is taken for the local's whole scope (a span local's
-pair is never returned to the pool). The expression is pure — an address,
-a length, a subslice's guard — so `let x = a in f x` is `f a`
-(`Oak.SpanForward.let_forward`); a lowering the rewrite makes unsupported
-falls back to the body before it, and the verifier reads the body as
-written. And the callee-saved registers the second lowering pass reserves
+pair is never returned to the pool). The call must be unconditional in the
+next statement. Earlier operands must be literals or identifier reads
+whose values the initializer preserves. A subslice can trap, and its
+bounds can read or change state. The original declaration stays in place
+when a conditional could skip the use or an earlier call could change
+a bound. `Oak.SpanForward.forward_after_stable_reads` proves this rule
+for an initializer and a continuation with state and trapping outcomes.
+The source verifier separately checks the body's returning inputs.
+And the callee-saved registers the second lowering pass reserves
 for the loop invariants (as many as it wanted, of those left after the
 parameters) yield to a declaration that would
 otherwise refuse the body or fall to a slot: a span local's pair, an
