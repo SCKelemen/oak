@@ -43,14 +43,12 @@ func EliminateCongruentBlockParameters(cfg CFG) (CFG, BlockParameterCongruenceRe
 	report := BlockParameterCongruenceReport{}
 	for iteration := 0; iteration < maximumEliminations; iteration++ {
 		definitions, predecessors := transformGraphInfo(result)
-		reachable := make(map[BlockID]bool, len(result.Blocks))
 		blocks := make(map[BlockID]*Block, len(result.Blocks))
 		for index := range result.Blocks {
 			block := &result.Blocks[index]
-			reachable[block.ID] = true
 			blocks[block.ID] = block
 		}
-		dominators := computeDominators(result.Entry, reachable, predecessors)
+		dominators := computeDominators(loopReversePostOrder(result.Entry, blocks), predecessors)
 
 		removed := false
 		for _, blockID := range sortedBlockIDs(blocks) {
@@ -112,7 +110,7 @@ func congruentBlockParameterCandidate(
 	parameterIndex int,
 	parameter Value,
 	definitions map[ValueID]definition,
-	dominators map[BlockID]map[BlockID]bool,
+	dominators dominatorTree,
 	replacements map[ValueID]ValueID,
 ) (ValueID, bool, error) {
 	if parameterIndex < 0 {
@@ -181,11 +179,11 @@ func incomingBlockParameterValues(cfg CFG, target BlockID, parameterIndex int) (
 	return values, nil
 }
 
-func definitionDominatesBlockEntry(definition definition, block BlockID, dominators map[BlockID]map[BlockID]bool) bool {
+func definitionDominatesBlockEntry(definition definition, block BlockID, dominators dominatorTree) bool {
 	if definition.block == block {
 		return definition.index == -1
 	}
-	return dominators[block][definition.block]
+	return dominators.dominates(definition.block, block)
 }
 
 func removeCongruentBlockParameter(cfg *CFG, target BlockID, parameterIndex int, parameter, candidate ValueID) error {

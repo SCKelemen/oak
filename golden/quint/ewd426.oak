@@ -1,0 +1,85 @@
+// Dijkstra's self-stabilizing token ring (EWD426), the K-state machine: a
+// port of Quint's examples/classic/distributed/ewd426/ewd426.qnt
+// (quint-co/quint 42c827c, Apache-2.0; Norouzi and Widder, Informal
+// Systems) at N = 2 (three nodes, 0..N) and K = 3, which meets the spec's
+// assumption K >= N.
+//
+// Quint starts from any configuration (a nondeterministic init). An Oak
+// protocol has one initial record, so three boot steps choose the nodes'
+// values one by one through a refined payload before the ring runs.
+//
+// Node i holds a token when (i = 0) x[0] = x[2], (i > 0) x[i] != x[i-1].
+// Exactly one token is the disjunction in the `eventually` entries.
+Value: type = u8 where value < u8(3)
+//
+// quint: examples/classic/distributed/ewd426/ewd426.qnt
+//
+// Golden rows (golden/quint/README.md). Quint's verdicts: tokenInv holds;
+// convergence holds under weak fairness on the daemon's step. RingDemon's
+// exclusivity row is Oak's own (quint=none): it pins the first-line
+// reading's divergence from Quint's nondeterministic daemon until the
+// every-line reading lands, when this row and ring_demon_live1's meaning
+// change together.
+// expect "token_exists" decided quint=holds "holds on all 40 reachable states"
+// expect "values_in_range" decided quint=holds "holds on all 40 reachable states"
+// expect "RingDemon: guards of move from Running" refuted quint=none "lines 0 and 1 can both fire"
+// expect "ring_live1" decided quint=holds
+// expect "ring_demon_live1" decided quint=holds
+
+// Quint's central daemon picks any node that holds a token. `oak prove`
+// decides a protocol over its first-line reading (docs/spec/125-verification.md
+// section 2b), so the daemon's choice is one step name per node: every
+// interleaving is explored. Oak's fairness is per step name, so Quint's
+// step.weakFair becomes weak fairness on each node's move, a stronger
+// assumption under which Dijkstra's convergence holds as well.
+Ring: protocol = {
+  data { x: [3]u8 }
+  init { x: [3]u8{ 0, 0, 0 } }
+  initial Boot0
+  choose(v: Value): Boot0 -> Boot1 then { data.x[0] = u8(v) }
+  choose(v: Value): Boot1 -> Boot2 then { data.x[1] = u8(v) }
+  choose(v: Value): Boot2 -> Running then { data.x[2] = u8(v) }
+  move0: Running -> Running when data.x[0] == data.x[2] then { data.x[0] = (data.x[0] + u8(1)) % u8(3) }
+  move1: Running -> Running when data.x[1] != data.x[0] then { data.x[1] = data.x[0] }
+  move2: Running -> Running when data.x[2] != data.x[1] then { data.x[2] = data.x[1] }
+  fair choose
+  fair move0
+  fair move1
+  fair move2
+  // Quint `convergence`: eventually exactly one token.
+  eventually Running -> (data.x[0] == data.x[2] && data.x[1] == data.x[0] && data.x[2] == data.x[1]) || (data.x[0] != data.x[2] && data.x[1] != data.x[0] && data.x[2] == data.x[1]) || (data.x[0] != data.x[2] && data.x[1] == data.x[0] && data.x[2] != data.x[1])
+}
+
+// Quint's exact fairness, weak fairness on the daemon's one step, needs the
+// moves to share a step name. Under the first-line reading the shared step
+// takes the lowest-numbered node that holds a token: a deterministic
+// daemon, not Quint's. The exclusivity row says so (lines 0 and 1 of move
+// can both fire); the every-line reading inside the compiler is the
+// specification's stated next step, and this protocol is the golden case
+// that will hold it to Quint's verdict.
+RingDemon: protocol = {
+  data { x: [3]u8 }
+  init { x: [3]u8{ 0, 0, 0 } }
+  initial Boot0
+  choose(v: Value): Boot0 -> Boot1 then { data.x[0] = u8(v) }
+  choose(v: Value): Boot1 -> Boot2 then { data.x[1] = u8(v) }
+  choose(v: Value): Boot2 -> Running then { data.x[2] = u8(v) }
+  move: Running -> Running when data.x[0] == data.x[2] then { data.x[0] = (data.x[0] + u8(1)) % u8(3) }
+  move: Running -> Running when data.x[1] != data.x[0] then { data.x[1] = data.x[0] }
+  move: Running -> Running when data.x[2] != data.x[1] then { data.x[2] = data.x[1] }
+  fair choose
+  fair move
+  eventually Running -> (data.x[0] == data.x[2] && data.x[1] == data.x[0] && data.x[2] == data.x[1]) || (data.x[0] != data.x[2] && data.x[1] != data.x[0] && data.x[2] == data.x[1]) || (data.x[0] != data.x[2] && data.x[1] == data.x[0] && data.x[2] != data.x[1])
+}
+
+// Quint `tokenInv`: some node always holds a token once the ring runs.
+token_exists: theorem (s: RingState, d: RingData) {
+  s != .Running || d.x[0] == d.x[2] || d.x[1] != d.x[0] || d.x[2] != d.x[1]
+}
+
+// The values stay in 0..K-1.
+values_in_range: theorem (s: RingState, d: RingData) {
+  d.x[0] < u8(3) && d.x[1] < u8(3) && d.x[2] < u8(3)
+}
+
+main: (): i32 = 0

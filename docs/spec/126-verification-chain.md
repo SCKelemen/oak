@@ -1537,10 +1537,15 @@ axiom reports. See `docs/notes/source-bitwise-proof.md`,
 The default link is the C compiler's driver (`compileC`), static for Linux
 cross builds, with the manifests' `link`/`framework` inputs and the
 realization shims. `--link oak` instead writes the closed native program's
-static ELF in process. Both remain **trusted** as complete layout/link steps;
-the AArch64 direct `B`/`BL` patch described above is the one proved word-level
-exception. Finished images are **differentially** exercised through
-`oak run --target` under QEMU where present.
+static ELF in process — on darwin/arm64 an ad-hoc signed Mach-O executable
+that dyld enters at `main` (`94-assembler.md` §9). Both remain **trusted** as
+complete layout/link steps; the AArch64 direct `B`/`BL` patch described above
+is the one proved word-level exception. Finished images are
+**differentially** exercised through `oak run --target` under QEMU where
+present, and the Mach-O ones on Apple silicon against the system-linked
+build of the same bodies. The Mach-O's environment — XNU's loader and
+code-signing enforcement, dyld, libSystem's `exit`, the acceptance of an
+ad-hoc signature — is **assumed**.
 
 ## 3. Per target
 

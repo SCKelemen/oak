@@ -1,0 +1,77 @@
+// Weak and strong fairness: ports of Quint's
+// examples/language-features/weakFairness.qnt and strongFairness.qnt
+// (quint-co/quint 42c827c, Apache-2.0).
+//
+// quint: examples/language-features/weakFairness.qnt
+// quint: examples/language-features/strongFairness.qnt
+//
+// Golden rows (golden/quint/README.md), Quint's verdicts as its comments
+// state them: eventuallyDone and notDoneLeadsToDone hold under weak
+// fairness, notDoneLeadsToDoneNoFairness does not; eventuallyHundredDegrees
+// holds under strong fairness on the sensor, eventuallyHundredDegreesWeakOnly
+// does not.
+// expect "finish_live1" decided quint=holds "under fair finish"
+// expect "finish_live2" decided quint=holds "under fair finish"
+// expect "finish_unfair_live1" refuted quint=violated "no fairness declared"
+// expect "kettle_live1" decided quint=holds "strongly fair turn_off_by_sensor"
+// expect "kettle_weak_live1" refuted quint=violated "never reaches the target"
+
+// weakFairness: `finish` sets done, `noop` stutters. Quint:
+// eventuallyDone and notDoneLeadsToDone hold under weakFair(finish);
+// notDoneLeadsToDoneNoFairness does not hold.
+Finish: protocol = {
+  initial Pending
+  finish: Pending -> Done
+  noop: Pending -> Pending
+  noop: Done -> Done
+  fair finish
+  eventually Done
+  eventually Pending -> Done
+}
+
+// The same machine without the fairness assumption: the stutter branch can
+// be chosen forever, so the property fails.
+FinishUnfair: protocol = {
+  initial Pending
+  finish: Pending -> Done
+  noop: Pending -> Pending
+  noop: Done -> Done
+  eventually Pending -> Done
+}
+
+// strongFairness: a kettle whose sensor step is enabled infinitely often
+// but not continuously. Quint: eventuallyHundredDegrees holds under
+// weakFair(step) and strongFair(turnOffBySensor); it does not hold under
+// weakFair(step) alone. Oak's fairness is per step name, so weakFair(step)
+// becomes `fair` on every step, a stronger assumption that leaves both
+// verdicts unchanged here (every step but the sensor's is continuously
+// enabled until taken; the sensor's is disabled whenever turn_off fires).
+Kettle: protocol = {
+  initial RoomTemperature
+  turn_on: RoomTemperature -> Heating
+  turn_off: Heating -> Cooling
+  turn_off_by_sensor: Heating -> HundredDegrees
+  stabilize: HundredDegrees -> Cooling
+  stabilize: Cooling -> RoomTemperature
+  fair turn_on
+  fair turn_off
+  fair stabilize
+  strongly fair turn_off_by_sensor
+  eventually HundredDegrees
+}
+
+KettleWeak: protocol = {
+  initial RoomTemperature
+  turn_on: RoomTemperature -> Heating
+  turn_off: Heating -> Cooling
+  turn_off_by_sensor: Heating -> HundredDegrees
+  stabilize: HundredDegrees -> Cooling
+  stabilize: Cooling -> RoomTemperature
+  fair turn_on
+  fair turn_off
+  fair turn_off_by_sensor
+  fair stabilize
+  eventually HundredDegrees
+}
+
+main: (): i32 = 0

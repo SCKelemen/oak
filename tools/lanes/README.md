@@ -1,0 +1,43 @@
+# Lane matrix
+
+`go run ./tools/lanes` builds every program of a corpus through each backend
+lane and checks that the lanes that run it agree on its exit status. It is
+the end-to-end check across Oak's own backends and the external ones:
+
+| Lane | Route | Runs here? |
+| --- | --- | --- |
+| `c` | C backend, host C compiler (clang on macOS) | yes |
+| `native` | Oak's native AArch64 lowering, bodies outside its subset left to C, system linker | yes |
+| `oak-link` | every body native, Oak's own linker, host target | yes, once the host has an Oak executable format |
+| `verified` | the verified profile: every reached body proven, Oak's linker, host target | as `oak-link` |
+| `oak-link-linux`, `verified-linux` | the same for `linux/arm64` (static ELF) | build only, unless the host is Linux AArch64 |
+| `wasm` | Oak's direct `core/wasm32` emitter | yes, under Deno or Node |
+| `c-wasm` | the C backend's output compiled for `wasm32-wasi` by Zig | yes, with Zig and a Wasm engine |
+
+The reference status is the `NN` of a `.exitNN.oak` file name, else the `c`
+lane's. A lane that runs a program and reaches another status prints
+`DISAGREE` and makes the command exit 1. A diverging reference (`timeout`)
+agrees with a lane that also produces no value: it times out, the engine
+traps on its call stack, or the native stack overflows. Admission counts are
+reported, not gated: they measure how much of the corpus each lane reaches.
+
+```sh
+go build -o build/oak .
+go run ./tools/lanes --oak build/oak            # default corpus, table
+go run ./tools/lanes --oak build/oak --json     # machine-readable
+go run ./tools/lanes --oak build/oak --keep /tmp/lanes golden/records_0_source.oak
+go run ./tools/lanes --oak build/oak --lanes c,wasm,c-wasm   # a subset of lanes
+```
+
+`--keep` retains every artifact and a `.log` per refused build, which names
+the refusal (`wasm: scalar profile supports function declarations only`,
+`link: main stayed with the C backend`, ...). `OAK_WASM_TEST_ENGINE=deno|node`
+picks the Wasm engine; otherwise Deno, then a Node that starts, is used. The
+WASI host in `run.mjs` is minimal and stated: an empty environment, no
+arguments, `fd_write` to standard error and `proc_exit`; any other call
+returns ENOSYS, so a program whose C needs more of WASI fails visibly rather
+than running on a pretend host.
+
+The default corpus is `golden/*_0_source.oak`, `examples/*.oak` and the
+`compiler/testdata/syntax` programs that declare `main`. Agreement here is
+execution evidence on this corpus, not a translation proof for any lane.

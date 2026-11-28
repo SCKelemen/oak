@@ -231,7 +231,7 @@ func TestBlockParameterCongruenceFailsClosedOnDominanceCyclesAndMalformedInput(t
 		}},
 		3, 0, parameter,
 		map[ValueID]definition{2: {typeOf: "u32", block: 1, index: 0}, 3: {typeOf: "u32", block: 3, index: -1}},
-		map[BlockID]map[BlockID]bool{3: {0: true, 3: true}},
+		computeDominators([]BlockID{0, 2, 1, 3}, map[BlockID][]BlockID{1: {0}, 2: {0}, 3: {1, 2}}),
 		nil,
 	)
 	if err != nil || ok || candidate != 0 {

@@ -35,10 +35,13 @@
         "prove/solver/driver.oak",
         "prove/solver/lower.oak",
         "solver_input_admission_test.go",
-        "solver_stream_admission_test.go"
+        "solver_stream_admission_test.go",
+        "prove/solver/sat.oak",
+        "oaksolver.go",
+        "sat_oak_test.go"
       ],
       "exit_criteria": "Validate framing, dimensions, indices, operand references, graph order, widths and spans before consumers; malformed/truncated/adversarial inputs must fail closed.",
-      "current_assessment": "BDD/CNF shape and independent variable-map admission now reject duplicate active leaf/select IDs and CNF tag-bit IDs. The normal solver stream validates headers, exact EOF and file/theorem/variant/name framing before dispatch. Live storage/layout, source correspondence and dedicated SAT/CNF input modes remain open.",
+      "current_assessment": "BDD/CNF shape and independent variable-map admission now reject duplicate active leaf/select IDs and CNF tag-bit IDs. The normal solver stream validates headers, exact EOF and file/theorem/variant/name framing before dispatch. Standalone SAT checks exact byte and clause framing, literal ranges and the arena footprint before search. Repeated literals are normalized against the declared variables. The standalone CNF reader checks the exact problem length, layout footprint, clause-region header and end of input before lowering. Live storage/layout and source correspondence remain open.",
       "completion_evidence": [],
       "implementation_slice": {
         "wave": 1,
@@ -72,7 +75,7 @@
         "solver_cancel_failure_test.go"
       ],
       "exit_criteria": "Every allocation failure schedule must return a non-authoritative failure, avoid null ownership/dereference, release each successful allocation once, and clear stale verdicts.",
-      "current_assessment": "Shell/certificate and normal stream allocations are guarded with cleanup; stream coverage includes 1024 failure masks. Cancellation polling skips null ownership and retries unavailable advisory polls. Parser/serializer internal allocations and formal lifecycle composition remain open.",
+      "current_assessment": "Shell/certificate and normal stream allocations are guarded with cleanup; stream coverage includes 1024 failure masks. Cancellation polling skips null ownership and retries unavailable advisory polls. The standalone SAT reader covers all eight allocation failure masks. The standalone CNF reader covers all sixteen masks through SAT model reporting and returns UNKNOWN if it cannot persist a requested proof record. Parser/serializer internal allocations and formal lifecycle composition remain open.",
       "completion_evidence": [],
       "implementation_slice": {
         "wave": 1,
@@ -312,10 +315,12 @@
       ],
       "evidence_paths": [
         "solver_bench_test.go",
-        "docs/notes/selfhost-performance-2026-10.md"
+        "docs/notes/selfhost-performance-2026-10.md",
+        "benchmarks/solver/README.md",
+        "benchmarks/solver/sat-runtime-2026-11-28.json"
       ],
       "exit_criteria": "Define representative deterministic workloads, per-target memory/time budgets and regression thresholds; publish decided/open coverage and distributions at the release SHA.",
-      "current_assessment": "Existing measurements are useful host baselines, not qualified native release budgets.",
+      "current_assessment": "Standalone SAT host measurements cover four deterministic formulas with checked models and certificates and a CaDiCaL comparison on ARM64. Whole-solver target budgets and release thresholds remain open.",
       "completion_evidence": []
     },
     {

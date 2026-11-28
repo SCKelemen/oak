@@ -70,7 +70,9 @@ func compileBinary(comp compiler.Compilation, binary, asmMode string, tgt target
 // compileBinaryTo is compileBinary with the C compiler's output on stdout
 // and stderr.
 func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary, asmMode string, tgt target.Target, cpu string) error {
-	comp = comp.WithTarget(tgt).WithCPU(cpu)
+	// Every caller builds an executable (oak install, the Oak solver, the
+	// compiled witness): native lowering covers what main reaches.
+	comp = comp.WithTarget(tgt).WithCPU(cpu).WithEntryReachable()
 	code, object, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		return err

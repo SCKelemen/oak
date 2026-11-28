@@ -1,13 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"github.com/SCKelemen/oak/asm"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/prove"
 )
 
 // Build outside the timed region. Each iteration includes a fresh process
@@ -95,5 +99,115 @@ func BenchmarkOakAlternatingOrders(b *testing.B) {
 				b.Fatalf("unexpected verdict %+v", v)
 			}
 		}
+	}
+}
+
+// Measure the standalone Oak SAT process, including reading the formula,
+// allocating the arena, preprocessing, search and writing the model or LRAT.
+// Encoding, binary construction and the independent oracle run outside timing.
+func BenchmarkOakSAT(b *testing.B) {
+	solver := os.Getenv("OAK_SAT_BENCH_BINARY")
+	if solver == "" {
+		var err error
+		solver, err = oakSolverBinary()
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+	benchmarkSAT(b, solver, false)
+}
+
+func BenchmarkCaDiCaLSAT(b *testing.B) {
+	solver, err := exec.LookPath("cadical")
+	if err != nil {
+		b.Skip("CaDiCaL is required for the external comparison")
+	}
+	benchmarkSAT(b, solver, true)
+}
+
+func benchmarkSAT(b *testing.B, solver string, cadical bool) {
+	chain := unitChain(1025)
+	// A satisfiable 3-CNF at about 4.3 clauses per variable. Each clause
+	// has three distinct variables and agrees with the planted assignment
+	// on at least one literal.
+	rng := rand.New(rand.NewSource(20261128))
+	var assignment [96]bool
+	for i := range assignment {
+		assignment[i] = rng.Intn(2) == 1
+	}
+	planted := make([][]int, 412)
+	for i := range planted {
+		vars := rng.Perm(96)[:3]
+		signs := 1 + rng.Intn(7)
+		for j, v := range vars {
+			lit := v + 1
+			if (signs&(1<<j) != 0) != assignment[v] {
+				lit = -lit
+			}
+			planted[i] = append(planted[i], lit)
+		}
+	}
+	holes, pigeons := pigeonhole(6)
+	largerHoles, largerPigeons := pigeonhole(7)
+	for _, tc := range []struct {
+		name    string
+		vars    int
+		clauses [][]int
+		sat     bool
+	}{
+		{"unit-chain", len(chain), chain, true},
+		{"planted-3sat", 96, planted, true},
+		{"pigeonhole-7-into-6", holes, pigeons, false},
+		{"pigeonhole-8-into-7", largerHoles, largerPigeons, false},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			cnf := cnfOf(tc.vars, tc.clauses)
+			input, err := encodeOakSATInput(cnf, OakSATBudget)
+			if err != nil {
+				b.Fatal(err)
+			}
+			var args []string
+			exitCode := 0
+			if cadical {
+				input = []byte(cnf.Text)
+				args = []string{"-q", "--lrat", "--no-binary", "-", "-"}
+				exitCode = 20
+				if tc.sat {
+					exitCode = 10
+				}
+			}
+			run := func() []byte {
+				cmd := exec.CommandContext(b.Context(), solver, args...)
+				cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=sat")
+				cmd.Stdin = bytes.NewReader(input)
+				out, err := cmd.Output()
+				if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitCode {
+					b.Fatalf("solver process: %v, wanted exit %d", err, exitCode)
+				}
+				return out
+			}
+			want := run()
+			outcome, err := prove.ParseSolverOutput(string(want), true)
+			if err != nil {
+				b.Fatal(err)
+			}
+			if tc.sat {
+				if !outcome.Satisfiable || !satisfies(tc.clauses, outcome.Model) {
+					b.Fatal("invalid SAT model")
+				}
+			} else {
+				if !outcome.Unsatisfiable {
+					b.Fatal("missing UNSAT verdict")
+				}
+				if _, err := prove.CheckLRAT(cnf.Text, outcome.Certificate); err != nil {
+					b.Fatal(err)
+				}
+			}
+			for b.Loop() {
+				if !bytes.Equal(run(), want) {
+					b.Fatal("solver output changed between runs")
+				}
+			}
+		})
 	}
 }

@@ -98,7 +98,7 @@ lrat_check_allocated: (record: []u32, out: [*]u32): u32 {
 
 // write_words_file writes words little-endian to a new file at the
 // NUL-terminated path, through a local byte chunk; false when the file
-// could not be created or a write fell short.
+// could not be created, a write fell short, or close reported an error.
 write_words_file: (path: []u8, words: []u32): Bool {
   fd_word: u32 = u32_trunc_u64(u64(c_creat(c.cstr(path), c.Int(420))))
   ok: Bool = fd_word != NONE
@@ -123,7 +123,10 @@ write_words_file: (path: []u8, words: []u32): Bool {
     ok = written == u64(u32(4) * count)
     at = at + count
   }
-  fd_word != NONE ? { closed: c.Int = c_close(fd) } | { }
+  fd_word != NONE ? {
+    closed: c.Int = c_close(fd)
+    ok = ok && closed == c.Int(0)
+  } | { }
   ok
 }
 

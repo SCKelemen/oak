@@ -80,7 +80,7 @@ func newBuildCommand() *clix.Command {
 	fs.StringVar(clix.StringVarOptions{
 		FlagOptions: clix.FlagOptions{
 			Name:     "link",
-			Usage:    "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, a relocatable object on a freestanding target; implies --native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board); default c",
+			Usage:    "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, an ad-hoc signed Mach-O executable that dyld starts on darwin/arm64, a relocatable object on a freestanding target; implies --native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board); default c",
 			Validate: oneOf("c", "oak", "oak-image"),
 		},
 		Default: "c",
@@ -121,6 +121,12 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 	tgt, err := target.FromEnv(o.target, nil)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 2
+	}
+	if o.link == "oak-image" && tgt.OS == target.OSDarwin {
+		// The image is an ELF for an emulator or a board; the Oak-linked
+		// darwin program is the Mach-O executable of --link oak.
+		fmt.Fprintf(stderr, "oak build: --link oak-image writes a standalone ELF image, not a %s executable; use --link oak (docs/spec/94-assembler.md section 9)\n", tgt)
 		return 2
 	}
 	asmGiven := o.asm != ""
@@ -363,6 +369,10 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	// In native mode the C carries prototypes for the units the object
 	// realizes; the inline-__asm__ C emitted above is for --emit-c only.
 	var object []byte
+	if !objectOutput {
+		// An executable: native lowering covers what main reaches.
+		comp = comp.WithEntryReachable()
+	}
 	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)

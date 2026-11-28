@@ -74,9 +74,9 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `e4da6755200dbcfe409f9ec11ea928515d7fcd91838ba63e284d1c9f30603f7c` |
+| `stdlib/bytes.oak` | `cc6c98c65c951d24df2c1e307d806069d1b49b91cde40ca78aabeba65233c712` |
 | `stdlib/std.oak` | `10bbc09408ba76fccbac59f06936411e29eff8b81777c788b2b77b8e57eaa0e7` |
-| `BytesExtracted.lean` | `fab665c9cf89f45fca96fb4540b727fb3210db6e8b7f243ec9813f735b517631` |
+| `BytesExtracted.lean` | `c5a917e2b9d8ee9e8e3bcec0aaecbb609f042fb2143e6a6c577ef8666cab1b0d` |
 
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
 dependency hashes, real module resolution, the production monomorphic

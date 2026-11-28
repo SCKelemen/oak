@@ -154,18 +154,22 @@ with a sysroot, or a GNU cross compiler. Cross-running a Linux package needs
 QEMU or `OAK_EMULATOR`. See [backend rules](docs/spec/90-backend.md) and
 [toolchain configuration](docs/spec/115-tooling.md).
 
-For the scalar `demo.oak` above, these commands produce native Linux ELF
-executables using Oak's assembler and linker, without a C compiler or system
-linker:
+For the scalar `demo.oak` above, these commands produce native executables
+using Oak's assembler and linker, without a C compiler or system linker:
+static Linux ELF files, and an ad-hoc signed Mach-O that runs on an arm64 Mac:
 
 ```sh
 ./build/oak build --verified --target linux/arm64 -o build/demo-arm64 demo.oak
 ./build/oak build --verified --target linux/riscv64 -o build/demo-rv64 demo.oak
+./build/oak build --verified --target darwin/arm64 -o build/demo-macos demo.oak
 ```
 
 `--native` attempts native lowering within an ordinary build. `--link oak`
 requires all bodies to lower natively and uses Oak's linker; the freestanding
 route emits an object, while `--link oak-image` emits a freestanding image.
+On darwin/arm64 the Mach-O is entered by dyld at `main` and exits through
+libSystem; the kernel loader, dyld, libSystem, and the acceptance of the
+ad-hoc signature are environment assumptions outside any proof.
 `--verified` implies Oak linking and requires every body to receive a `proven`
 verdict, refusing C fallbacks and `trusted` or `witnessed` bodies. This is a
 **scoped compiler admission policy**, not a proof of the complete compiler,

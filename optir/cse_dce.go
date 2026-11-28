@@ -55,14 +55,12 @@ func EliminateGlobalValueRedundancies(cfg CFG) (CFG, GVNReport, error) {
 	}
 	result := cloneCFG(cfg)
 	definitions, predecessors := transformGraphInfo(result)
-	reachable := make(map[BlockID]bool, len(result.Blocks))
 	blocks := make(map[BlockID]*Block, len(result.Blocks))
 	for index := range result.Blocks {
 		block := &result.Blocks[index]
-		reachable[block.ID] = true
 		blocks[block.ID] = block
 	}
-	dominators := computeDominators(result.Entry, reachable, predecessors)
+	dominators := computeDominators(loopReversePostOrder(result.Entry, blocks), predecessors)
 
 	type blockOrder struct {
 		index int
@@ -71,7 +69,7 @@ func EliminateGlobalValueRedundancies(cfg CFG) (CFG, GVNReport, error) {
 	}
 	order := make([]blockOrder, len(result.Blocks))
 	for index, block := range result.Blocks {
-		order[index] = blockOrder{index: index, id: block.ID, depth: len(dominators[block.ID])}
+		order[index] = blockOrder{index: index, id: block.ID, depth: dominators[block.ID].Depth}
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].depth != order[j].depth {
@@ -383,14 +381,14 @@ func transformEdges(terminator Terminator) []Edge {
 	}
 }
 
-func locationDominates(definitionBlock BlockID, definitionIndex int, useBlock BlockID, useIndex int, dominators map[BlockID]map[BlockID]bool) bool {
+func locationDominates(definitionBlock BlockID, definitionIndex int, useBlock BlockID, useIndex int, dominators dominatorTree) bool {
 	if definitionBlock == useBlock {
 		return definitionIndex < useIndex
 	}
-	return dominators[useBlock][definitionBlock]
+	return dominators.dominates(definitionBlock, useBlock)
 }
 
-func factsValidAt(facts []Fact, at operationLocation, definitions map[ValueID]definition, dominators map[BlockID]map[BlockID]bool) bool {
+func factsValidAt(facts []Fact, at operationLocation, definitions map[ValueID]definition, dominators dominatorTree) bool {
 	for _, fact := range facts {
 		for _, value := range fact.Values {
 			if verifyUse(value, at.block, at.index+1, definitions, dominators) != nil {

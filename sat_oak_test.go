@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"encoding/binary"
 	"fmt"
 	"math/rand"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/prove"
@@ -376,4 +382,106 @@ func TestOakSATAgainstBruteForce(t *testing.T) {
 			checkBoth(t, fmt.Sprintf("instance %d", seed), cnf, outcome.Certificate)
 		}
 	}
+}
+
+func unitChain(n int) [][]int {
+	chain := make([][]int, n)
+	chain[0] = []int{1}
+	for i := 1; i < len(chain); i++ {
+		chain[i] = []int{-i, i + 1}
+	}
+	return chain
+}
+
+func TestOakSATInputFrame(t *testing.T) {
+	solver, err := oakSolverBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unit, err := encodeOakSATInput(cnfOf(1, [][]int{{1}}), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(name string, input []byte, verdict string) {
+		t.Helper()
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, solver)
+			cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=sat")
+			cmd.Stdin = bytes.NewReader(input)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			var verdicts []string
+			for _, line := range strings.Split(string(out), "\n") {
+				if strings.HasPrefix(line, "s ") {
+					verdicts = append(verdicts, line)
+				}
+			}
+			if len(verdicts) != 1 || verdicts[0] != verdict {
+				t.Fatalf("%s", out)
+			}
+		})
+	}
+	run("unit", unit, "s SATISFIABLE")
+	run("short header", unit[:31], "s UNKNOWN 4 0")
+	run("short body", unit[:len(unit)-1], "s UNKNOWN 4 0")
+	run("trailing byte", append(bytes.Clone(unit), 0), "s UNKNOWN 4 0")
+	for _, tc := range []struct {
+		name    string
+		word    int
+		value   uint32
+		outcome string
+	}{
+		{"proof words", 4, 1, "s UNKNOWN 4 0"},
+		{"unconsumed clause body", 2, 0, "s UNKNOWN 4 0"},
+		{"incomplete clause", 8, 2, "s UNKNOWN 4 0"},
+		{"variable footprint", 1, ^uint32(0), "s UNKNOWN 5 0"},
+		{"clause capacity", 5, ^uint32(0), "s UNKNOWN 5 0"},
+		{"store capacity", 6, ^uint32(0), "s UNKNOWN 5 0"},
+	} {
+		input := bytes.Clone(unit)
+		binary.LittleEndian.PutUint32(input[tc.word*4:], tc.value)
+		run(tc.name, input, tc.outcome)
+	}
+	taut, err := encodeOakSATInput(cnfOf(1, [][]int{{1, -1, 1}}), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint32(taut[len(taut)-4:], 2)
+	run("invalid literal after tautology", taut, "s UNKNOWN 4 0")
+	limited, err := encodeOakSATInput(cnfOf(1, [][]int{{1}, {}}), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint32(limited[5*4:], 0) // one live clause fits
+	run("clause store exhausted", limited, "s UNKNOWN 5 0")
+	chain := unitChain(1025)
+	multipleBlocks, err := encodeOakSATInput(cnfOf(len(chain), chain), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("multiple read blocks", multipleBlocks, "s SATISFIABLE")
+}
+
+// A clause can contain more literals than declared variables. The solver's
+// learnt buffer holds distinct variables; the checkers see the original CNF.
+func TestOakSATRepeatedLiterals(t *testing.T) {
+	unit := make([]int, 2049)
+	for i := range unit {
+		unit[i] = 1
+	}
+	clauses := [][]int{{1, -1, 2, -2, 1, 2}, unit, {-1, 2, -1, 2}}
+	sat, err := runOakSAT(cnfOf(2, clauses))
+	if err != nil || !sat.Satisfiable || !satisfies(clauses, sat.Model) {
+		t.Fatalf("repeated literals: %+v, %v", sat, err)
+	}
+	formula := cnfOf(2, append(clauses, []int{-2}))
+	unsat, err := runOakSAT(formula)
+	if err != nil || !unsat.Unsatisfiable {
+		t.Fatalf("conflicting units: %+v, %v", unsat, err)
+	}
+	checkBoth(t, "repeated original literals", formula, unsat.Certificate)
 }

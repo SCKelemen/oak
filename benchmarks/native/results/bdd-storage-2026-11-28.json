@@ -1,0 +1,98 @@
+{
+  "date": "2026-11-28",
+  "baseline": "37e488947097b34781458b5c4a67b7eed41913a0",
+  "host": "darwin/arm64, Apple M5 Max",
+  "go": "go1.27.3",
+  "gomaxprocs": 4,
+  "verdict_cache": false,
+  "protocol": "Eight pairs per benchmark, baseline first in odd pairs, candidate first in even pairs. Each revision and fixture runs in a fresh Go test process. ARM64 benchmarks measure source-to-Mach-O emission. Circuit benchmarks build a fresh BDD for each proof.",
+  "benchmarks": {
+    "arm64/maps": {
+      "package": "compiler",
+      "name": "BenchmarkControlFlowEmission/arm64/maps",
+      "iterations": 3
+    },
+    "arm64/joins": {
+      "package": "compiler",
+      "name": "BenchmarkControlFlowEmission/arm64/joins",
+      "iterations": 8
+    },
+    "BDDAdd64": {
+      "package": "asm",
+      "name": "BenchmarkBDDAdd64",
+      "iterations": 200
+    },
+    "BDDMul12": {
+      "package": "asm",
+      "name": "BenchmarkBDDMul12",
+      "iterations": 3
+    }
+  },
+  "map_fixture": "benchmarks/native/map_add.oak",
+  "map_object_sha256": "349090ad9b661488f47c8b62a2a4a7b1089e1170ed9510e6fd76b664f02abff6",
+  "samples": {
+    "arm64/maps": {
+      "before": {
+        "ns_per_op": [470995708, 466197583, 478277611, 480977778, 472569486, 468804750, 470892611, 468698514],
+        "bytes_per_op": [1072945944, 1080199242, 1073222389, 1081112688, 1076212138, 1080180053, 1076086197, 1071480173],
+        "allocs_per_op": [4439493, 4439677, 4439496, 4439503, 4439693, 4439602, 4439555, 4439607]
+      },
+      "after": {
+        "ns_per_op": [452062930, 454898667, 457162764, 449496181, 453212361, 447447667, 446134945, 452480861],
+        "bytes_per_op": [859567837, 871091037, 860940269, 867379866, 863337752, 870311584, 863961640, 864008762],
+        "allocs_per_op": [4438438, 4438837, 4438439, 4438576, 4438402, 4438469, 4438426, 4438500]
+      }
+    },
+    "arm64/joins": {
+      "before": {
+        "ns_per_op": [62161818, 62089234, 62368828, 61729885, 61781088, 60819229, 60831219, 61927104],
+        "bytes_per_op": [69488776, 69488118, 69488810, 69489005, 69488109, 69488372, 69488403, 69488144],
+        "allocs_per_op": [1160695, 1160695, 1160694, 1160696, 1160692, 1160692, 1160696, 1160693]
+      },
+      "after": {
+        "ns_per_op": [62308656, 61911339, 62239323, 62257438, 62609974, 62035943, 61928927, 61712188],
+        "bytes_per_op": [69451520, 69451489, 69452156, 69452048, 69452303, 69452172, 69451528, 69451365],
+        "allocs_per_op": [1160690, 1160692, 1160691, 1160689, 1160691, 1160692, 1160689, 1160691]
+      }
+    },
+    "BDDAdd64": {
+      "before": {
+        "ns_per_op": [843914, 815098, 845953, 846087, 847982, 806497, 832384, 834486],
+        "bytes_per_op": [4044933, 4044931, 4044931, 4044932, 4044931, 4044930, 4044931, 4044931],
+        "allocs_per_op": [30, 30, 30, 30, 30, 30, 30, 30]
+      },
+      "after": {
+        "ns_per_op": [772001, 793151, 788132, 751353, 789979, 822988, 767934, 816065],
+        "bytes_per_op": [3672205, 3672181, 3672179, 3672205, 3672154, 3672179, 3672180, 3672153],
+        "allocs_per_op": [23, 23, 23, 23, 23, 23, 23, 23]
+      },
+      "nodes_per_proof": 18275
+    },
+    "BDDMul12": {
+      "before": {
+        "ns_per_op": [189091389, 196221653, 189731125, 191891847, 191529653, 193546722, 191287486, 196030042],
+        "bytes_per_op": [404074968, 404073226, 404073189, 404074962, 404073189, 404073258, 404073189, 404071410],
+        "allocs_per_op": [113, 111, 111, 113, 111, 111, 111, 108]
+      },
+      "after": {
+        "ns_per_op": [185262195, 190413250, 190016542, 190924833, 190138445, 190085819, 185463181, 184767667],
+        "bytes_per_op": [345399789, 345396242, 345396200, 345397968, 345398053, 345397978, 345396237, 345397973],
+        "allocs_per_op": [96, 92, 92, 93, 95, 94, 92, 94]
+      },
+      "nodes_per_proof": 1063805
+    }
+  },
+  "peak_rss": {
+    "method": "Four additional alternating pairs using /usr/bin/time -l and one benchmark iteration per fresh process. Values are maximum resident set size in bytes.",
+    "bytes": {
+      "BDDMul12": {
+        "before": [309379072, 309772288, 309493760, 309755904],
+        "after": [266764288, 266846208, 269189120, 266813440]
+      },
+      "arm64/maps": {
+        "before": [102268928, 101613568, 99024896, 97484800],
+        "after": [94470144, 95109120, 94240768, 95256576]
+      }
+    }
+  }
+}

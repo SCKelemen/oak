@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -16,6 +17,31 @@ import (
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
 )
+
+func TestNativeCorpusExecutables(t *testing.T) {
+	if runtime.GOARCH != "arm64" {
+		t.Skip("requires an ARM64 host")
+	}
+	for _, tc := range []struct {
+		source string
+		exit   int
+	}{
+		{"examples/verification_quantum.oak", 42},
+		{"golden/ring_buffer_0_source.oak", 8},
+	} {
+		t.Run(filepath.Base(tc.source), func(t *testing.T) {
+			binary := filepath.Join(t.TempDir(), "program")
+			if code, log := runCLI(t, buildPackage, []string{"-native", "-o", binary, tc.source}); code != 0 {
+				t.Fatalf("native build exited %d\n%s", code, log)
+			}
+			cmd := exec.CommandContext(t.Context(), binary)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.exit {
+				t.Fatalf("expected exit %d, got %v\n%s", tc.exit, err, out)
+			}
+		})
+	}
+}
 
 func writeTree(t *testing.T, files map[string]string) string {
 	t.Helper()

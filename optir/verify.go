@@ -1,9 +1,6 @@
 package optir
 
-import (
-	"fmt"
-	"sort"
-)
+import "fmt"
 
 type structuredChecker struct {
 	types   map[ValueID]Type
@@ -244,11 +241,15 @@ func Verify(cfg CFG) error {
 		}
 	}
 
-	reachable := reachableBlocks(cfg.Entry, blocks)
-	if len(reachable) != len(blocks) {
-		return fmt.Errorf("optir: CFG contains unreachable blocks")
+	// A single-block CFG has only local uses, including on a self-edge.
+	var dominators dominatorTree
+	if len(blocks) > 1 {
+		order := loopReversePostOrder(cfg.Entry, blocks)
+		if len(order) != len(blocks) {
+			return fmt.Errorf("optir: CFG contains unreachable blocks")
+		}
+		dominators = computeDominators(order, predecessors)
 	}
-	dominators := computeDominators(cfg.Entry, reachable, predecessors)
 	for _, block := range cfg.Blocks {
 		for index, operation := range block.Operations {
 			for _, operand := range operation.Operands {
@@ -354,66 +355,7 @@ func reachableBlocks(entry BlockID, blocks map[BlockID]*Block) map[BlockID]bool 
 	return reachable
 }
 
-func computeDominators(entry BlockID, reachable map[BlockID]bool, predecessors map[BlockID][]BlockID) map[BlockID]map[BlockID]bool {
-	ids := make([]int, 0, len(reachable))
-	for id := range reachable {
-		ids = append(ids, int(id))
-	}
-	sort.Ints(ids)
-	dominators := make(map[BlockID]map[BlockID]bool, len(ids))
-	for _, raw := range ids {
-		id := BlockID(raw)
-		dominators[id] = map[BlockID]bool{}
-		if id == entry {
-			dominators[id][id] = true
-			continue
-		}
-		for _, all := range ids {
-			dominators[id][BlockID(all)] = true
-		}
-	}
-	changed := true
-	for changed {
-		changed = false
-		for _, raw := range ids {
-			id := BlockID(raw)
-			if id == entry {
-				continue
-			}
-			next := map[BlockID]bool{id: true}
-			if len(predecessors[id]) > 0 {
-				for candidate := range dominators[predecessors[id][0]] {
-					present := true
-					for _, predecessor := range predecessors[id][1:] {
-						present = present && dominators[predecessor][candidate]
-					}
-					if present {
-						next[candidate] = true
-					}
-				}
-			}
-			if !sameBlockSet(next, dominators[id]) {
-				dominators[id] = next
-				changed = true
-			}
-		}
-	}
-	return dominators
-}
-
-func sameBlockSet(left, right map[BlockID]bool) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for id := range left {
-		if !right[id] {
-			return false
-		}
-	}
-	return true
-}
-
-func verifyUse(value ValueID, block BlockID, index int, definitions map[ValueID]definition, dominators map[BlockID]map[BlockID]bool) error {
+func verifyUse(value ValueID, block BlockID, index int, definitions map[ValueID]definition, dominators dominatorTree) error {
 	defined, exists := definitions[value]
 	if !exists {
 		return fmt.Errorf("value %d is undefined", value)
@@ -424,7 +366,7 @@ func verifyUse(value ValueID, block BlockID, index int, definitions map[ValueID]
 		}
 		return nil
 	}
-	if !dominators[block][defined.block] {
+	if !dominators.dominates(defined.block, block) {
 		return fmt.Errorf("value %d from block %d does not dominate block %d", value, defined.block, block)
 	}
 	return nil

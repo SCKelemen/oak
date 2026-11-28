@@ -29,13 +29,11 @@ pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {
 pub equal: (left: []u8, right: []u8): Bool {
   n: u32 = len(left)
   n == len(right) ? {
-    same: Bool = true
     i: u32 = 0
-    while i < n {
-      same = same && left[i] == right[i]
+    while i < n && left[i] == right[i] {
       i = i + u32(1)
     }
-    same
+    i == n
   } | {
     false
   }
@@ -44,13 +42,11 @@ pub equal: (left: []u8, right: []u8): Bool {
 // Returns the first matching byte position.
 pub find: (src: []u8, needle: u8): Option[u32] {
   n: u32 = len(src)
-  index: u32 = n
   i: u32 = 0
-  while i < n {
-    index == n && src[i] == needle ? { index = i }
+  while i < n && src[i] != needle {
     i = i + u32(1)
   }
-  index == n ? { .None } | { .Some(index) }
+  i == n ? { .None } | { .Some(i) }
 }
 
 pub fill: (dst: [*]u8, value: u8): () {

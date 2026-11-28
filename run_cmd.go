@@ -92,6 +92,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 	if o.native {
 		comp = comp.WithNativeBodies()
 	}
+	comp = comp.WithEntryReachable() // oak run builds an executable
 	code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {
 		fmt.Fprintf(stderr, "%v\n", err)
