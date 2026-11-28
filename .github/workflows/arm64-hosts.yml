@@ -17,11 +17,12 @@ permissions:
 
 # One run per pull request or branch: a newer push cancels the older run.
 # specification takes about a hundred commits a day and macOS runners are
-# scarce, so its newest commit is the one tested; run the workflow by hand
-# on an older commit to bisect.
+# scarce, so its newest commit is the one tested. A run started by hand has
+# its own group, so a push never cancels it: dispatch the workflow to test
+# a commit to completion while the queue is long, or to bisect.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   host-tests:
