@@ -144,7 +144,11 @@ func (f *function) structuredBody(b *binary, functions map[string]*function) err
 	if err := f.structuredRegion(b, f.structured.Body, functions); err != nil {
 		return err
 	}
-	if f.cfg.Results[0] != "()" {
+	if len(f.cfg.Results) > 1 {
+		for _, value := range f.structured.Body.Yield {
+			f.get(b, value)
+		}
+	} else if f.cfg.Results[0] != "()" {
 		f.get(b, f.structured.Body.Yield[0])
 	}
 	b.op(0x0b) // function end

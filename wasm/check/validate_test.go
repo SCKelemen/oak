@@ -67,6 +67,25 @@ func controlFixtures() []struct {
 		{"i64.div_u", 0x7e, []byte{0x42, 7, 0x42, 3, 0x80, 0x0b}, true},
 		{"i64.rem_s", 0x7e, []byte{0x42, 7, 0x42, 3, 0x81, 0x0b}, true},
 		{"i64.rem_u", 0x7e, []byte{0x42, 7, 0x42, 3, 0x82, 0x0b}, true},
+		// Scalar v2: logical shifts, wrap and the two 32-to-64 extensions.
+		{"i32.shl", 0x7f, []byte{0x41, 1, 0x41, 3, 0x74, 0x0b}, true},
+		{"i32.shr_u", 0x7f, []byte{0x41, 8, 0x41, 3, 0x76, 0x0b}, true},
+		{"i64.shl", 0x7e, []byte{0x42, 1, 0x42, 3, 0x86, 0x0b}, true},
+		{"i64.shr_u", 0x7e, []byte{0x42, 8, 0x42, 3, 0x88, 0x0b}, true},
+		{"i32.wrap_i64", 0x7f, []byte{0x42, 7, 0xa7, 0x0b}, true},
+		{"i64.extend_i32_s", 0x7e, []byte{0x41, 0x7f, 0xac, 0x0b}, true},
+		{"i64.extend_i32_u", 0x7e, []byte{0x41, 0x7f, 0xad, 0x0b}, true},
+		{"wrap needs i64", 0x7f, []byte{0x41, 7, 0xa7, 0x0b}, false},
+		{"extend needs i32", 0x7e, []byte{0x42, 7, 0xac, 0x0b}, false},
+		{"extend result is i64", 0x7f, []byte{0x41, 7, 0xad, 0x0b}, false},
+		{"shift operands share a width", 0x7f, []byte{0x41, 1, 0x42, 3, 0x74, 0x0b}, false},
+		{"i64 shift count is i64", 0x7e, []byte{0x42, 1, 0x41, 3, 0x86, 0x0b}, false},
+		// Valid Core Wasm deliberately outside v2: arithmetic shift, rotation,
+		// and the sign-extension operators.
+		{"outside profile: i32.shr_s", 0x7f, []byte{0x41, 1, 0x41, 1, 0x75, 0x0b}, false},
+		{"outside profile: i32.rotl", 0x7f, []byte{0x41, 1, 0x41, 1, 0x77, 0x0b}, false},
+		{"outside profile: i64.shr_s", 0x7e, []byte{0x42, 1, 0x42, 1, 0x87, 0x0b}, false},
+		{"outside profile: i32.extend8_s", 0x7f, []byte{0x41, 1, 0xc0, 0x0b}, false},
 		{"polymorphic", 0x7f, []byte{0, 0x6a, 0x0b}, true},
 		{"known type still checked", 0x7f, []byte{0, 0x42, 0, 0x6a, 0x0b}, false},
 		{"branch to function", 0x7f, []byte{0x41, 9, 0x0c, 0, 0x0b}, true},
@@ -154,21 +173,22 @@ func TestWasmBinaryValidation(t *testing.T) {
 	types, decls, exports := []byte{1, 0x60, 0, 1, 0x7f}, []byte{1, 0}, []byte{1, 1, 'f', 0, 0}
 	body := []byte{0, 0x41, 42, 0x0b}
 	for name, bad := range map[string][]byte{
-		"bad version":       append([]byte{0, 0x61, 0x73, 0x6d, 2, 0, 0, 0}, base[8:]...),
-		"trailing byte":     append(append([]byte{}, base...), 0),
-		"custom section":    append(append([]byte{}, base...), 0, 0),
-		"import section":    append(append([]byte{}, base[:8]...), 2, 1, 0),
-		"oversized section": append(append([]byte{}, base[:8]...), 1, 0xff, 0xff, 0xff, 0xff, 0x0f),
-		"type count":        fixtureModule([]byte{0xff, 0xff, 0xff, 0xff, 0x0f}, decls, exports, body),
-		"type index":        fixtureModule(types, []byte{1, 1}, exports, body),
-		"duplicate export":  fixtureModule(types, decls, []byte{2, 1, 'f', 0, 0, 1, 'f', 0, 0}, body),
-		"export index":      fixtureModule(types, decls, []byte{1, 1, 'f', 0, 1}, body),
-		"export kind":       fixtureModule(types, decls, []byte{1, 1, 'f', 2, 0}, body),
-		"UTF8":              fixtureModule(types, decls, []byte{1, 1, 0xff, 0, 0}, body),
-		"wrong code count":  fixtureModule(types, decls, exports),
-		"float type":        scalarFixture(0x7d, 0, 0x0b),
-		"multi result":      fixtureModule([]byte{1, 0x60, 0, 2, 0x7f, 0x7f}, decls, exports, body),
-		"local run count":   fixtureModule(types, decls, exports, []byte{1, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x7f, 0, 0x0b}),
+		"bad version":        append([]byte{0, 0x61, 0x73, 0x6d, 2, 0, 0, 0}, base[8:]...),
+		"trailing byte":      append(append([]byte{}, base...), 0),
+		"custom section":     append(append([]byte{}, base...), 0, 0),
+		"import section":     append(append([]byte{}, base[:8]...), 2, 1, 0),
+		"oversized section":  append(append([]byte{}, base[:8]...), 1, 0xff, 0xff, 0xff, 0xff, 0x0f),
+		"type count":         fixtureModule([]byte{0xff, 0xff, 0xff, 0xff, 0x0f}, decls, exports, body),
+		"type index":         fixtureModule(types, []byte{1, 1}, exports, body),
+		"duplicate export":   fixtureModule(types, decls, []byte{2, 1, 'f', 0, 0, 1, 'f', 0, 0}, body),
+		"export index":       fixtureModule(types, decls, []byte{1, 1, 'f', 0, 1}, body),
+		"export kind":        fixtureModule(types, decls, []byte{1, 1, 'f', 2, 0}, body),
+		"UTF8":               fixtureModule(types, decls, []byte{1, 1, 0xff, 0, 0}, body),
+		"wrong code count":   fixtureModule(types, decls, exports),
+		"float type":         scalarFixture(0x7d, 0, 0x0b),
+		"multi result arity": fixtureModule([]byte{1, 0x60, 0, 2, 0x7f, 0x7f}, decls, exports, body),
+		"too many results":   fixtureModule(append([]byte{1, 0x60, 0, 17}, bytes.Repeat([]byte{0x7f}, 17)...), decls, exports, append(append([]byte{0}, bytes.Repeat([]byte{0x41, 0}, 17)...), 0x0b)),
+		"local run count":    fixtureModule(types, decls, exports, []byte{1, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x7f, 0, 0x0b}),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Validate(bad); err == nil {
@@ -265,4 +285,82 @@ func FuzzWasmValidate(f *testing.F) {
 			t.Fatal("wrong byte identity")
 		}
 	})
+}
+
+func TestWasmShiftConversionOperandValidation(t *testing.T) {
+	for _, tt := range []struct {
+		op           byte
+		result       byte
+		operands     []byte // one or two operand constants, valid types
+		wrongOperand []byte // a constant of the other width
+	}{
+		{0x74, 0x7f, []byte{0x41, 7, 0x41, 3}, []byte{0x42, 3}},
+		{0x76, 0x7f, []byte{0x41, 7, 0x41, 3}, []byte{0x42, 3}},
+		{0x86, 0x7e, []byte{0x42, 7, 0x42, 3}, []byte{0x41, 3}},
+		{0x88, 0x7e, []byte{0x42, 7, 0x42, 3}, []byte{0x41, 3}},
+		{0xa7, 0x7f, []byte{0x42, 7}, []byte{0x41, 7}},
+		{0xac, 0x7e, []byte{0x41, 7}, []byte{0x42, 7}},
+		{0xad, 0x7e, []byte{0x41, 7}, []byte{0x42, 7}},
+	} {
+		valid := append(append([]byte{}, tt.operands...), tt.op, 0x0b)
+		if _, err := Validate(scalarFixture(tt.result, valid...)); err != nil {
+			t.Fatalf("opcode %x refused: %v", tt.op, err)
+		}
+		// A count of 64 or more is a runtime question for the emitter's
+		// guard, not a structural type error.
+		for _, code := range [][]byte{
+			append(append([]byte{}, tt.wrongOperand...), tt.op, 0x0b), // wrong (last) operand type
+			{tt.op, 0x0b}, // missing operands
+			append(append([]byte{0x00}, tt.wrongOperand...), tt.op, 0x0b),       // unreachable still checks known types
+			append(append(append([]byte{}, tt.operands...), tt.op), 0x1a, 0x0b), // result dropped: wrong arity at end
+		} {
+			if _, err := Validate(scalarFixture(tt.result, code...)); err == nil {
+				t.Fatalf("opcode %x accepted %x", tt.op, code)
+			}
+		}
+		if ins, n, err := DecodeInstruction([]byte{tt.op, 0x0b}); err != nil || n != 1 || ins.Opcode != tt.op || ins.Immediate != 0 {
+			t.Fatalf("decode %x: %v %d %v", tt.op, ins, n, err)
+		}
+	}
+}
+
+// multiValueFixtures are scalar-v2 multi-value modules (flattened aggregate
+// results): exact fixtures for the engine cross-check as well.
+func multiValueFixtures() []struct {
+	name  string
+	data  []byte
+	valid bool
+} {
+	pair := []byte{1, 0x60, 0, 2, 0x7f, 0x7e}
+	one := []byte{1, 0}
+	export := []byte{1, 1, 'f', 0, 0}
+	twoTypes := []byte{2, 0x60, 0, 2, 0x7f, 0x7e, 0x60, 0, 1, 0x7e}
+	return []struct {
+		name  string
+		data  []byte
+		valid bool
+	}{
+		{"two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0b}), true},
+		{"return two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0f, 0x0b}), true},
+		{"branch to function with two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0c, 0, 0x0b}), true},
+		{"call pushes both results", fixtureModule(twoTypes, []byte{2, 0, 1}, export,
+			[]byte{0, 0x41, 1, 0x42, 2, 0x0b}, []byte{1, 1, 0x7f, 0x10, 0, 0x0b}), false},
+		{"call then drop and return", fixtureModule(twoTypes, []byte{2, 0, 1}, export,
+			[]byte{0, 0x41, 1, 0x42, 2, 0x0b}, []byte{0, 0x10, 0, 0x22, 0, 0x1a, 0x1a, 0x42, 3, 0x0b}), false},
+		{"call stores both results", fixtureModule(twoTypes, []byte{2, 0, 1}, export,
+			[]byte{0, 0x41, 1, 0x42, 2, 0x0b}, []byte{2, 1, 0x7f, 1, 0x7e, 0x10, 0, 0x21, 1, 0x21, 0, 0x20, 1, 0x0b}), true},
+		{"results in wrong order", fixtureModule(pair, one, export, []byte{0, 0x42, 2, 0x41, 1, 0x0b}), false},
+		{"missing second result", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x0b}), false},
+		{"block cannot yield two", fixtureModule(pair, one, export, []byte{0, 0x02, 0x40, 0x41, 1, 0x42, 2, 0x0b, 0x0b}), false},
+	}
+}
+
+func TestWasmMultiValueValidation(t *testing.T) {
+	for _, tt := range multiValueFixtures() {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := Validate(tt.data); (err == nil) != tt.valid {
+				t.Fatalf("valid=%v: %v", tt.valid, err)
+			}
+		})
+	}
 }

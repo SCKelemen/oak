@@ -8,7 +8,7 @@ Coverage: [target matrix](../targets.md).
 
 `core/wasm32` emits one import-free Core Wasm module directly from checked
 structured OptIR bound to its canonical CFG projection. The target uses 32-bit
-pointer/data-model metadata, but v1 does not admit
+pointer/data-model metadata, but the profile does not admit
 pointer or memory operations. It has no C fallback, host imports, memory, start
 function, WASI ABI or Component Model output. All admitted functions are exported
 by their checked names; exports are not a stable public component ABI.
@@ -34,24 +34,149 @@ translation-verification authority. See the
 
 ## 2. Admitted subset
 
-- Concrete function declarations with direct calls and one Oak result.
-- `u32`, `i32`, `u64`, `i64`, `Bool`, and Unit results/locals. Unit parameters
-  are not admitted. Exported Bool inputs outside 0/1 trap.
+- Concrete function declarations with direct calls; one Oak result, which may be
+  a flattened record or sum (§2.4).
+- `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`, `Bool`, and Unit
+  results/locals, plus records and non-recursive sums of them (§2.4). Unit
+  parameters are not admitted. Exported Bool inputs outside 0/1, narrow integer
+  inputs outside their range and sum tags naming no variant trap.
 - Constants, copies, negation, wrapping addition/subtraction/multiplication,
-  unsigned bitwise AND/OR/XOR, Bool not, equality and signed/unsigned comparisons.
-- Signed/unsigned division and remainder at 32 and 64 bits, with the trap and
-  overflow behavior specified below.
-- CFG branches, conditionals, loops and simultaneous edge argument assignment.
+  unsigned bitwise AND/OR/XOR and complement, Bool not, equality and
+  signed/unsigned comparisons.
+- Signed/unsigned division and remainder at every admitted width, with the trap
+  and overflow behavior specified below.
+- Checked logical shifts, value-preserving widening and the `trunc`,
+  `saturating`, `bits` and `checked` named conversions (§2.3).
+- CFG branches, conditionals, loops, `break`, bare/`order`/`unsafe` blocks,
+  zero-initialized typed locals, `assert`, and matches over Bool, integer and
+  sum values (§2.2, §2.4).
+- Type, record and tag declarations, and top-level bindings whose storage needs
+  no code, read as folded constants when no statement writes them (§2.1).
 
-Global declarations, external bodies, dispatch, memory, aggregates, unresolved
-generics, narrow integers, conversions, shifts, float, SIMD
-and unknown operations/effects refuse the whole emission. No partial successful
+Global writes, mutable or measured globals read at run time, linker-section
+placement, load-time initializers, external bodies, dispatch, methods, function
+values, memory, arrays, spans, strings, recursive or indexed (GADT) sums,
+aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
+operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
 and match exact Oak parameter/result types, not just erased Wasm carrier types.
 
 Integer exports use Wasm's signed JS carriers; hosts interpret the returned bits
 using the retained Oak type. The playground displays unsigned results accordingly.
 Execution resources are finite; no total-termination guarantee is made.
+
+The extended source forms of §2.1–§2.4 are an OptIR lowering profile that only
+the Wasm emitter requests. The native candidate search and the public `OptIR`
+inspection API keep the established subset, so their candidates and reports do
+not move. Every extended form lowers to the closed OptIR vocabulary, extended by
+`control.assert`, `integer.trunc`, `integer.saturate` and `integer.bits`, and
+multi-result direct calls.
+
+### 2.1 Top-level declarations
+
+Type, record and tag declarations are compile-time declarations with no code; a
+type the profile cannot represent refuses where a signature or expression needs
+it. A top-level binding is static storage initialized before any code runs
+([static storage](60-effects-allocation.md#10a-static-storage-initializers)).
+The import-free module has no linear memory, global section, load-time
+initializer or measurement hook, so a binding is admitted only when its storage
+needs no code. A binding whose initializer is not a compile-time constant
+(`OAK-T0501`, which the C backend also rejects) or that is placed in a linker
+section refuses the whole module, even when no function reads it.
+
+A read lowers to a constant exactly for a typed scalar binding that no statement
+assigns, index-assigns, borrows or addresses, whose constant initializer folds
+at its checked width ([constant globals](90-backend.md#8a-constant-globals)), or
+which is declared without an initializer (zero, or `false`). Every other read
+refuses at that read with its reason: a written global (no mutable static
+storage), a measured constant (its value is the load's, and there is no hook), a
+target constant (a foreign header's), or storage of a type that needs memory.
+
+### 2.2 Statements, break and assert
+
+A bare block is a scope whose bindings end with it; `order` blocks only select
+the checker's reduction rewrite, and `unsafe` changes neither typing nor
+evaluation. The parser has already moved deferred statements to where they run,
+including before each `break` ([deferred statements](10-syntax.md#4b-deferred-statements)).
+A typed declaration without an initializer denotes the zero of its type
+(numeric zero, `false`, zero leaves for an aggregate); Oak performs no
+definite-assignment analysis, so there is nothing else to respect.
+
+`break` lowers through a fresh loop-carried `Bool` flag: the break sets it, every
+statement a break may skip runs under `!flag`, and the loop condition becomes
+`!flag && condition`, so the condition is not evaluated again after a break,
+exactly as when control leaves the loop. Only statement contexts of the loop
+body may break: its blocks, bare blocks and the arms of a Unit-typed
+statement-position Bool match. A break inside a value refuses. Because the
+parser lowers `return` inside a loop to a flag, a value cell and `break`, such
+returns are admitted too.
+
+`assert(c)` is the always-on builtin of [assertions](85-discipline.md#5-assertions):
+`control.assert` carries exactly `Control.Trap`, and Wasm emits `i32.eqz; if;
+unreachable; end`. The core profile has no host stderr, so a failed assertion is
+the bare trap a freestanding build keeps. A program function named `assert` is
+never confused with the builtin.
+
+### 2.3 Narrow integers, shifts and conversions
+
+`u8`, `u16`, `i8` and `i16` travel in an `i32` carrier in canonical form:
+zero-extended for unsigned and sign-extended for signed types. Oak's `+`, `-`,
+`*` and unary minus wrap in the operand's own width at the expression itself
+([integer semantics](20-types.md#111-explicit-integer-conversions)), so each
+re-establishes the carrier: unsigned results keep the low N bits (`i32.and`),
+signed results sign-extend from bit N-1 as `((x & mask) ^ bias) - bias`, using
+only scalar-v1 opcodes. Comparisons, equality, bitwise operations, remainder
+and logical right shift preserve canonical carriers. Narrow signed division
+cannot overflow `i32.div_s`; `MIN / -1` yields `2^(N-1)`, which normalization
+wraps back to `MIN` as Oak specifies, and a zero divisor still traps.
+
+Shifts take two operands of one unsigned type, shift logically, and trap when a
+variable count reaches the width ([shift operators](10-syntax.md#3b-bitwise-and-shift-operators)).
+Wasm reduces shift counts modulo the carrier width
+([Core numerics](https://webassembly.github.io/spec/core/exec/numerics.html#op-ishl)),
+so the emitter never relies on that: it first traps when `count >=u N` (8, 16,
+32 or 64), and only then executes `shl`/`shr_u`, whose count is now exact; a
+narrow left shift then drops the bits shifted past N. Shift operands stay in
+locals, so the guard re-evaluates nothing. Prefix `^` is exclusive-or with the
+width's all-ones value; signed bitwise operators remain outside Oak.
+
+Widening (`u32(x)`, `i64(x)`, unsigned into a strictly wider signed type) is the
+identity on canonical carriers within `i32` and `i64.extend_i32_s`/`_u` by the
+source's signedness into 64 bits. `trunc` keeps the low bits (`i32.wrap_i64`
+first from 64 bits) and renormalizes; `bits` reinterprets the pattern and
+renormalizes; `saturating` compares in the source width and selects the bound or
+the value. `checked` returns the program's `Result[target, Overflow]` as a
+flattened sum (§2.4): `Ok` exactly when the source lies in the target range.
+It requires `Ok`/`Err` variants and an `Overflow` with exactly one payload-free
+variant; any other declaration refuses. `round` and float rows refuse.
+
+### 2.4 Flattened aggregates (W3-lite)
+
+Records and non-recursive sums whose fields and payloads are admitted types
+are held as a fixed sequence of scalar leaves, never in memory. A record
+flattens to its fields in declaration order; a sum to a `u32` tag (the variant's
+declaration index) followed by every variant's payload leaves in declaration
+order, with zero leaves for variants that are not active. That is also an
+aggregate's zero value: tag 0 with zero payloads. Constructor literals are
+metadata, never discriminants ([metadata separation](30-adts-patterns.md#11-metadata-separation)).
+At most 64 leaves fit one value. Open, refined, Unit-carrying, recursive and
+indexed (GADT) aggregates refuse.
+
+Record literals evaluate their initializers in source order. Field reads,
+field assignment through a local path and whole-value assignment rebind leaves;
+a field of a call result runs the call once. Aggregate parameters flatten into
+consecutive Wasm parameters; at entry every sum tag in them, active or not, must
+name a variant, or the function traps (`control.assert`, like the Bool guard).
+Aggregate results return as Wasm multi-value results, at most 16, and a call
+stores each result in its own local. The export manifest lists the flattened
+leaf types: `result` for one result, `results` for several.
+
+A match evaluates its scrutinee once and tests arms in source order; only the
+selected arm runs. Sum matches use variant, wildcard and binding patterns, with
+an optional binding or wildcard payload, and must cover every variant; an arm
+for an already covered variant never runs. Integer matches use literal arms and
+need a wildcard or binding default. Matches produce scalars or aggregates, in
+value or statement position, including inside loops.
 
 ### Division and remainder (scalar v1)
 
@@ -71,11 +196,13 @@ refuse emission. Unused results still execute; guarded/untaken branches and
 zero-trip loops retain their source trap domain. No proof fact or SCCP result
 is used to erase a trap or select an optimized CFG in this increment.
 
-The expanded operation vocabulary is `oak.wasm.scalar.v1`, paired with
-`oak.wasm.check.v1` and a revisioned encoding recipe. Older profile manifests
-are refused, even when their bytes happen to fit the new subset. Reports are
-still diagnostic, not formal translation certificates. This is an Oak profile
-revision, not a change to the Core Wasm binary-version header.
+The division increment's vocabulary was `oak.wasm.scalar.v1`, paired with
+`oak.wasm.check.v1`. The current vocabulary of §2.1–§2.4 is
+`oak.wasm.scalar.v2`, paired with `oak.wasm.check.v2` (§4) and encoding recipe
+`oak.wasm.encode.v10`. Older profile manifests are refused, even when their
+bytes happen to fit the new subset. Reports are still diagnostic, not formal
+translation certificates. This is an Oak profile revision, not a change to the
+Core Wasm binary-version header.
 
 ## 3. Implementation and verification status
 
@@ -111,10 +238,11 @@ before the body, including for unused arguments; Unit results do not suppress
 calls or traps. Returning a parameter does not skip preceding operations. The
 function's final `end` returns its declared result.
 
-The production encoding recipe is now `oak.wasm.encode.v9`; scalar/check profiles remain
-v1 because neither the accepted vocabulary nor the byte-validation rules
-changed. Independent final-byte admission is unchanged, and translation
-verification remains false.
+Through the stack-expression recipe `oak.wasm.encode.v9`, scalar/check profiles
+remained v1 because neither the accepted vocabulary nor the byte-validation
+rules changed. Recipe `oak.wasm.encode.v10` accompanies the v2 vocabulary of §2;
+programs inside the v1 subset keep their exact bytes. Independent final-byte
+admission is unchanged, and translation verification remains false.
 
 `TestWasmDirectEmissionSize` retains executable baseline bytes from specification
 `ea3c3793` and gates the measured result. `TestWasmDirectEmissionExecution`
@@ -378,8 +506,9 @@ cross-checks the export names and carrier signatures against the manifest.
 Malformed bytes are also checked by the runtime. These are implementations and
 tests, not universal proofs or an independently **verified** Oak decoder.
 
-Formal coverage includes LEB grammar/encoding laws and complete scalar-profile
-instruction/sequence encode-decode model theorems. The
+Formal coverage includes LEB grammar/encoding laws and complete scalar-v1
+instruction/sequence encode-decode model theorems; the seven v2 opcodes are not
+yet modeled. The
 [assembler proof contract](91-wasm-assembler-proofs.md) describes the production
 Go decoder/encoder, bootstrap Oak assembler, universal model claims and finite
 correspondence gates. `Oak.Target` includes Core Wasm registration, data-model
@@ -389,7 +518,7 @@ authoritative certificates and a verified browser runtime remain open.
 ## 4. Independent byte-validation boundary
 
 `wasm/check.Validate(bytes)` depends only on Go's standard library, not OptIR or
-the emitter. Its version is `oak.wasm.check.v1`. It snapshots input, consumes the
+the emitter. Its version is `oak.wasm.check.v2`. It snapshots input, consumes the
 entire file and returns the exact byte hash, decoded exports, function count and
 instruction count. Callers must not mutate input concurrently with snapshotting.
 No external runtime or guest code is invoked by validation.
@@ -402,7 +531,7 @@ The bounded binary profile requires type, function, export and code sections,
 once each in that order. Other sections (including custom sections) are refused.
 Types/functions number 1..128; exports number 0..128 with unique, nonempty UTF-8
 names of at most 256 bytes. Signatures have at most 64 i32/i64 parameters and
-one result. Section/body lengths, indices and exact byte coverage are checked.
+at most 16 results. Section/body lengths, indices and exact byte coverage are checked.
 LEB32/64 decoding accepts legal padding but rejects overlong encodings and
 incorrect unsigned/sign-extension bits.
 
@@ -436,6 +565,23 @@ The v1 additions are `i32/i64.div_s`, `div_u`, `rem_s`, and `rem_u`; each pops
 two same-width integers and pushes one of that width. Type validation does not
 prove a nonzero divisor or the presence of Oak's signed-overflow guard. A
 well-typed division that will trap is still a structurally valid module.
+
+The v2 additions are `i32.shl`, `i32.shr_u`, `i64.shl` and `i64.shr_u` (two
+same-width operands, one result), `i32.wrap_i64` (i64 to i32) and
+`i64.extend_i32_s`/`_u` (i32 to i64), plus multi-value function types: the
+function frame, `return` and branches to the function label pop every declared
+result in order, and `call` pushes all of the callee's results. Blocks keep zero
+or one result and no type indices. Arithmetic shifts, rotations, the
+sign-extension operators and every other opcode stay outside the profile, even
+though they are valid Core Wasm. Type validation cannot see Oak's shift-count
+guard, narrow-carrier normalization or tag guards; a shift whose count will trap
+is still a valid module. The engine cross-check
+(`TestWasmEngineValidation`) covers each new opcode, its ill-typed variants,
+the excluded neighbors and multi-value calls/returns; Oak acceptance implies
+engine acceptance on every case, and the two agree exactly on the profile cases.
+These opcodes are emitted directly; the `wasm/encoding` assembler, its Oak twin
+and the Lean instruction model still describe the v1 vocabulary
+([assembler proof boundary](91-wasm-assembler-proofs.md)).
 
 Operational limits: 1 MiB module, 16,449 locals and local declaration groups per
 function (locals include parameters), 65,536 locals across the module, 262,144

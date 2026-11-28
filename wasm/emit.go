@@ -13,14 +13,22 @@ import (
 	"github.com/SCKelemen/oak/wasm/encoding"
 )
 
-const Profile = "oak.wasm.scalar.v1"
+const Profile = "oak.wasm.scalar.v2"
 
 // Export retains Oak types: Wasm's i32 alone cannot distinguish Bool/u32/i32.
+// Aggregate parameters and results arrive flattened to their scalar leaves
+// (docs/spec/91-wasm.md section 2.3). A one-result function names its result
+// in Result; a multi-value function leaves Result empty and lists Results.
 type Export struct {
 	Name       string       `json:"name"`
 	Parameters []optir.Type `json:"parameters"`
 	Result     optir.Type   `json:"result"`
+	Results    []optir.Type `json:"results,omitempty"`
 }
+
+// maxResults bounds multi-value function and call results; the independent
+// validator enforces the same limit.
+const maxResults = 16
 
 type Module struct {
 	Bytes   []byte   `json:"bytes"`
@@ -61,7 +69,7 @@ type function struct {
 
 func valueType(t optir.Type) (byte, error) {
 	switch t {
-	case "u32", "i32", "Bool", "()":
+	case "u8", "u16", "u32", "i8", "i16", "i32", "Bool", "()":
 		return 0x7f, nil
 	case "u64", "i64":
 		return 0x7e, nil
@@ -160,8 +168,8 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		if cfg.Name == "" || len(cfg.Name) > 256 || !utf8.ValidString(cfg.Name) || byName[cfg.Name] != nil {
 			return Module{}, fmt.Errorf("wasm: invalid or duplicate function name %q", cfg.Name)
 		}
-		if len(cfg.Blocks) == 0 || len(cfg.Blocks) > 128 || len(cfg.Results) != 1 {
-			return Module{}, fmt.Errorf("wasm: %s needs 1..128 blocks and one Oak result", cfg.Name)
+		if len(cfg.Blocks) == 0 || len(cfg.Blocks) > 128 || len(cfg.Results) == 0 || len(cfg.Results) > maxResults {
+			return Module{}, fmt.Errorf("wasm: %s needs 1..128 blocks and 1..%d results", cfg.Name, maxResults)
 		}
 		f := &function{cfg: cfg, structured: input.structured, index: uint32(len(functions)), locals: map[optir.ValueID]uint32{}, types: map[optir.ValueID]optir.Type{}, blocks: map[optir.BlockID]int{}}
 		for i, b := range cfg.Blocks {
@@ -171,7 +179,9 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 			f.blocks[b.ID] = i
 			total += len(b.Operations) + len(b.Parameters)
 			for _, op := range b.Operations {
-				if len(op.Results) != 1 || len(op.Operands) > 64 || len(op.Attributes) > 1 {
+				// Only a call to a flattened multi-value callee has several results.
+				results := len(op.Results) == 1 || (op.Code == optir.OpCall && len(op.Results) > 1 && len(op.Results) <= maxResults)
+				if !results || len(op.Operands) > 64 || len(op.Attributes) > 1 {
 					return Module{}, fmt.Errorf("wasm: unsupported operation shape %s", op.Code)
 				}
 				for _, a := range op.Attributes {
@@ -184,8 +194,13 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		if total > 16384 || len(f.entry.Parameters) > 64 {
 			return Module{}, fmt.Errorf("wasm: scalar profile size limit exceeded")
 		}
-		if _, err := valueType(cfg.Results[0]); err != nil {
-			return Module{}, err
+		for _, result := range cfg.Results {
+			if _, err := valueType(result); err != nil {
+				return Module{}, err
+			}
+			if result == "()" && len(cfg.Results) != 1 {
+				return Module{}, fmt.Errorf("wasm: %s has a Unit result inside a multi-value result", cfg.Name)
+			}
 		}
 		if _, err := optir.AnalyzeSCCP(cfg); err != nil {
 			return Module{}, fmt.Errorf("wasm: %s: %w", cfg.Name, err)
@@ -218,8 +233,10 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 				}
 			}
 			for _, op := range b.Operations {
-				if err := define(op.Results[0]); err != nil {
-					return Module{}, err
+				for _, result := range op.Results {
+					if err := define(result); err != nil {
+						return Module{}, err
+					}
 				}
 			}
 		}
@@ -241,6 +258,9 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		types.op(0x60)
 		types.u(uint64(len(f.entry.Parameters)))
 		e := Export{Name: f.cfg.Name, Result: f.cfg.Results[0], Parameters: []optir.Type{}}
+		if len(f.cfg.Results) > 1 {
+			e.Result, e.Results = "", append([]optir.Type(nil), f.cfg.Results...)
+		}
 		for _, p := range f.entry.Parameters {
 			t, _ := valueType(p.Type)
 			types.op(t)
@@ -249,9 +269,11 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		if f.cfg.Results[0] == "()" {
 			types.u(0)
 		} else {
-			types.u(1)
-			t, _ := valueType(f.cfg.Results[0])
-			types.op(t)
+			types.u(uint64(len(f.cfg.Results)))
+			for _, result := range f.cfg.Results {
+				t, _ := valueType(result)
+				types.op(t)
+			}
 		}
 		decls.u(uint64(f.index))
 		exports.name(f.cfg.Name)
@@ -290,13 +312,25 @@ func (m Module) ValidateBytes() (check.Report, error) {
 	}
 	carrier := func(t optir.Type) check.ValueType {
 		switch t {
-		case "Bool", "u32", "i32":
+		case "Bool", "u8", "u16", "u32", "i8", "i16", "i32":
 			return check.I32
 		case "u64", "i64":
 			return check.I64
 		default:
 			return ""
 		}
+	}
+	results := func(e Export) []optir.Type {
+		if len(e.Results) != 0 {
+			if e.Result != "" || len(e.Results) < 2 {
+				return nil
+			}
+			return e.Results
+		}
+		if e.Result == "()" {
+			return []optir.Type{}
+		}
+		return []optir.Type{e.Result}
 	}
 	for i, e := range m.Exports {
 		actual := report.Exports[i]
@@ -308,12 +342,14 @@ func (m Module) ValidateBytes() (check.Report, error) {
 				return check.Report{}, fmt.Errorf("wasm: export parameter carrier mismatch")
 			}
 		}
-		if e.Result == "()" {
-			if len(actual.Results) != 0 {
-				return check.Report{}, fmt.Errorf("wasm: Unit export has a byte result")
+		want := results(e)
+		if want == nil || len(actual.Results) != len(want) {
+			return check.Report{}, fmt.Errorf("wasm: export result arity mismatch")
+		}
+		for j, result := range want {
+			if carrier(result) != actual.Results[j] {
+				return check.Report{}, fmt.Errorf("wasm: export result carrier mismatch")
 			}
-		} else if len(actual.Results) != 1 || carrier(e.Result) != actual.Results[0] {
-			return check.Report{}, fmt.Errorf("wasm: export result carrier mismatch")
 		}
 	}
 	return report, nil
@@ -387,6 +423,8 @@ func (f *function) body(functions map[string]*function) (out binary, err error) 
 			f.get(&b, p.ID)
 			b.i32(1)
 			b.op(0x4b, 0x04, 0x40, 0x00, 0x0b)
+		} else if narrowInteger(p.Type) {
+			f.narrowGuard(&b, p)
 		}
 	}
 	if direct {
@@ -490,6 +528,17 @@ func (f *function) operations(b *binary, block optir.Block, functions map[string
 }
 
 func (f *function) returnValue(b *binary, t optir.Terminator, functions map[string]*function) error {
+	if len(f.cfg.Results) > 1 {
+		if len(t.Values) != len(f.cfg.Results) {
+			return fmt.Errorf("return arity %d, want %d", len(t.Values), len(f.cfg.Results))
+		}
+		for _, value := range t.Values {
+			if err := f.emitValue(b, value, functions); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if f.cfg.Results[0] != "()" {
 		return f.emitValue(b, t.Values[0], functions)
 	}
@@ -541,7 +590,7 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 		return fmt.Errorf("memory is outside %s", Profile)
 	}
 	switch op.Code {
-	case optir.OpIntDiv, optir.OpIntRem:
+	case optir.OpIntDiv, optir.OpIntRem, optir.OpAssert, optir.OpIntShl, optir.OpIntShr:
 		if len(op.Effects) != 1 || op.Effects[0] != optir.EffectTrap {
 			return fmt.Errorf("%s requires exactly the trap effect in %s", op.Code, Profile)
 		}
@@ -610,14 +659,42 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 		} else {
 			b.op(0x6b)
 		}
+		b.normalize(r.Type)
 	case optir.OpIntDiv, optir.OpIntRem:
 		if err := f.divrem(b, op, functions); err != nil {
 			return err
 		}
+	case optir.OpIntShl, optir.OpIntShr:
+		if err := f.shift(b, op, functions); err != nil {
+			return err
+		}
+	case optir.OpCastInt, optir.OpIntTrunc, optir.OpIntSaturate, optir.OpIntBits:
+		if err := f.convert(b, op, functions); err != nil {
+			return err
+		}
+	case optir.OpAssert:
+		// Oak's assert traps exactly when its Bool is false and yields Unit
+		// (docs/spec/85-discipline.md section 5). Wasm's unreachable traps
+		// unconditionally (Core spec, Instructions: unreachable,
+		// https://webassembly.github.io/spec/core/exec/instructions.html#xref-syntax-instructions-syntax-instr-control-mathsf-unreachable),
+		// so it sits in the false arm only.
+		if len(op.Operands) != 1 || f.types[op.Operands[0]] != optir.TypeBool || r.Type != "()" {
+			return fmt.Errorf("malformed %s in %s", op.Code, Profile)
+		}
+		if err := f.emitValue(b, op.Operands[0], functions); err != nil {
+			return err
+		}
+		b.op(0x45, 0x04, 0x40, 0x00, 0x0b) // i32.eqz; if; unreachable; end
+		b.i32(0)                           // the Unit result
 	case optir.OpCall:
 		callee := functions[op.Attributes[0].Value]
-		if callee == nil || len(callee.entry.Parameters) != len(op.Operands) || callee.cfg.Results[0] != r.Type {
+		if callee == nil || len(callee.entry.Parameters) != len(op.Operands) || len(callee.cfg.Results) != len(op.Results) {
 			return fmt.Errorf("unknown or mismatched callee %q", op.Attributes[0].Value)
+		}
+		for i, result := range op.Results {
+			if callee.cfg.Results[i] != result.Type {
+				return fmt.Errorf("unknown or mismatched callee %q", op.Attributes[0].Value)
+			}
 		}
 		for i, id := range op.Operands {
 			if f.types[id] != callee.entry.Parameters[i].Type {
@@ -631,6 +708,16 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 		b.u(uint64(callee.index))
 		if r.Type == "()" {
 			b.i32(0)
+		}
+		if len(op.Results) > 1 {
+			// Multi-value results arrive in order; the last is on top.
+			if !store {
+				return fmt.Errorf("multi-value call cannot be a stack expression")
+			}
+			for i := len(op.Results) - 1; i >= 0; i-- {
+				b.local(0x21, f.locals[op.Results[i].ID])
+			}
+			return nil
 		}
 	default:
 		if len(op.Operands) != 2 {
@@ -648,6 +735,9 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 			return err
 		}
 		b.op(opcode)
+		if op.Code == optir.OpIntAdd || op.Code == optir.OpIntSub || op.Code == optir.OpIntMul {
+			b.normalize(r.Type)
+		}
 	}
 	if store {
 		b.local(0x21, f.locals[r.ID])
@@ -661,8 +751,11 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 // zero for MIN%-1. Operands are SSA locals: no calls are evaluated again here.
 func (f *function) divrem(b *binary, op optir.Operation, functions map[string]*function) error {
 	t := op.Results[0].Type
-	wide := t == "i64" || t == "u64"
-	signed := t == "i32" || t == "i64"
+	bits, signed, ok := integerShape(t)
+	if !ok || len(op.Operands) != 2 || f.types[op.Operands[0]] != t || f.types[op.Operands[1]] != t {
+		return fmt.Errorf("malformed %s in %s", op.Code, Profile)
+	}
+	wide := bits == 64
 	opcode := byte(0x6d) // i32.div_s
 	if op.Code == optir.OpIntRem {
 		opcode += 2
@@ -673,7 +766,11 @@ func (f *function) divrem(b *binary, op optir.Operation, functions map[string]*f
 	if wide {
 		opcode += 0x12
 	}
-	guard := signed && op.Code == optir.OpIntDiv
+	// A narrow signed carrier holds at most |MIN| = 2^15, so i32 div_s cannot
+	// overflow on it: MIN / -1 yields +2^(N-1), which normalization wraps
+	// back to MIN exactly as Oak specifies. Only full-width signed division
+	// needs the guard below.
+	guard := signed && op.Code == optir.OpIntDiv && bits >= 32
 	if guard {
 		if err := f.emitValue(b, op.Operands[1], functions); err != nil {
 			return err
@@ -709,12 +806,15 @@ func (f *function) divrem(b *binary, op optir.Operation, functions map[string]*f
 	if guard {
 		b.op(0x0b)
 	}
+	if op.Code == optir.OpIntDiv {
+		b.normalize(t)
+	}
 	return nil
 }
 
 func binaryOpcode(code string, t optir.Type) (byte, bool) {
-	wide := t == "i64" || t == "u64"
-	signed := t == "i32" || t == "i64"
+	bits, signed, _ := integerShape(t)
+	wide := bits == 64
 	var opcode byte
 	switch code {
 	case optir.OpIntAdd:

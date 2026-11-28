@@ -159,6 +159,50 @@ func (tc *TypeChecker) ADTVariants(name string) ([]EqualityVariant, bool) {
 	return out, true
 }
 
+// ADTVariantsOf lists the variants of a concrete sum type, or of one concrete
+// instantiation of a generic sum type, with payload types substituted.
+// indexed reports a constructor with an indexed (GADT) result, whose
+// representation the caller must not invent. Constructor literals are
+// metadata, never discriminants (docs/spec/30-adts-patterns.md sections 10
+// and 11), so they do not affect the answer.
+func (tc *TypeChecker) ADTVariantsOf(typ Type) (name string, variants []EqualityVariant, indexed bool, ok bool) {
+	adtName, _, args, isADT := adtInstantiation(typ)
+	if !isADT {
+		return "", nil, false, false
+	}
+	adt, exists := tc.adtTypes[adtName]
+	if !exists || len(adt.TypeParams) != len(args) {
+		return "", nil, false, false
+	}
+	parent := typ
+	if narrowed, isNarrowed := typ.(*NarrowedADTVariantType); isNarrowed {
+		parent = &GenericType{Name: narrowed.ADTName, TypeArgs: narrowed.TypeArgs}
+		if len(narrowed.TypeArgs) == 0 {
+			parent = &ADTType{Name: narrowed.ADTName}
+		}
+	}
+	for _, variant := range adt.Variants {
+		item := EqualityVariant{Name: variant.Name}
+		// An ordinary constructor returns the ADT applied to its own type
+		// parameters; anything else is an indexed (GADT) result.
+		own := variant.ResultName == adtName && len(variant.ResultIndices) == len(adt.TypeParams)
+		for i := 0; own && i < len(variant.ResultIndices); i++ {
+			own = variant.ResultIndices[i] == adt.TypeParams[i]
+		}
+		if !own {
+			indexed = true
+		}
+		if variant.Payload != "" {
+			item.Payload = tc.variantPayloadType(parent, variant)
+			if item.Payload == nil {
+				return "", nil, false, false
+			}
+		}
+		variants = append(variants, item)
+	}
+	return adtName, variants, indexed, true
+}
+
 // RecordFields lists a declared record's fields in declaration order, for
 // the backend's equality function.
 func (tc *TypeChecker) RecordFields(name string) ([]string, map[string]Type, bool) {

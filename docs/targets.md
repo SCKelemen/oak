@@ -4,7 +4,7 @@ Snapshot: 2026-10-06. This is a capability map, not a benchmark ranking or a
 claim that every program on a target is verified. Supported spellings are
 defined by `target.Supported`; detailed proof coverage is in
 [STATUS](spec/STATUS.md), [native semantics](spec/94-assembler.md), and
-[Wasm scalar v1](spec/91-wasm.md).
+[Wasm scalar v2](spec/91-wasm.md).
 
 Distinguish **implementation**, **execution tests**, **formal models/properties**,
 **implementation refinement**, and **performance measurements**. A per-body
@@ -21,7 +21,7 @@ or runtime. Passing QEMU tests is not a hardware performance measurement.
 | `darwin/amd64`, `linux/amd64`, `freestanding/amd64` | C backend/external compiler; platform-dependent execution/cross-build tests | Shared frontend proof work applies where stated. No Oak amd64 native semantic-verification lane or complete C→machine proof | External C compiler performs machine optimization; no Oak-native amd64 optimization claim |
 | `freestanding/arm` | C/external compiler; Cortex-M emulator fixtures (STM32-class direction) | Shared frontend/data-model work, not verified ARM32 instruction lowering or arbitrary STM32 hardware | External C compiler; MCU runtime/code-size/power benchmarking still needed |
 | `freestanding/riscv32` | C/external compiler; RV32 emulator fixtures | Shared frontend/data-model work, not an Oak RV32 native verifier | External C compiler; no mature RV32 hardware performance suite |
-| `core/wasm32` | Experimental direct scalar OptIR→Wasm, including 32/64-bit division/remainder with Oak trap/overflow behavior; exact structured/CFG binding; independent bounded Go byte/type validator and engine execution tests | LEB and scalar instruction/sequence encode-decode model theorems; bootstrap Oak instruction assembler; finite Go/Oak/Lean correspondence and independent output execution. Full decoder/validator and translation refinement open. Verified-only mode refuses | Direct/acyclic/loop paths stackify total pure single-use same-block SSA trees and compact their locals; nested structured source control also lowers without dispatch. Byte/instruction gates and preliminary local V8 timings exist. Raw irreducible CFGs dispatch; no representative browser/native parity claim |
+| `core/wasm32` | Experimental direct scalar OptIR→Wasm: division/remainder with Oak trap/overflow behavior, narrow integers, checked shifts, conversions, constant globals, break/assert, matches and memory-free flattened records/sums; exact structured/CFG binding; independent bounded Go byte/type validator and engine execution tests | LEB and scalar-v1 instruction/sequence encode-decode model theorems (the seven v2 opcodes are unmodeled); bootstrap Oak instruction assembler; finite Go/Oak/Lean correspondence and independent output execution. Full decoder/validator and translation refinement open. Verified-only mode refuses | Direct/acyclic/loop paths stackify total pure single-use same-block SSA trees and compact their locals; nested structured source control also lowers without dispatch. Byte/instruction gates and preliminary local V8 timings exist. Raw irreducible CFGs dispatch; no representative browser/native parity claim |
 
 ## Embeddings and adjacent outputs
 

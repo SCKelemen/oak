@@ -55,12 +55,12 @@ loop_trap: (n: u32): u32 {
 		t.Fatal(err)
 	}
 	m := emission.Module
-	if wasm.Profile != "oak.wasm.scalar.v1" {
+	if wasm.Profile != "oak.wasm.scalar.v2" {
 		t.Fatal("unexpected profile revision", wasm.Profile)
 	}
 	if m.Profile != wasm.Profile || m.TranslationVerified ||
 		m.ByteValidation == nil || m.ByteValidation.Validator != check.Validator || len(emission.Pipeline.Steps) != 4 {
-		t.Fatal("missing v1 byte-only admission", m.ByteValidation)
+		t.Fatal("missing byte-only admission", m.ByteValidation)
 	}
 	script := `
 const encoded=typeof Deno!=="undefined"?Deno.args[0]:process.argv[1];

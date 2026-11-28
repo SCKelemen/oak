@@ -137,14 +137,16 @@ if((cmp?got:BigInt(got))!==want)throw Error(name+"("+a+","+b+"): "+got+" != "+wa
 }
 
 func TestWasmRefusals(t *testing.T) {
+	// Narrow integers, checked shifts and folded constant globals joined the
+	// profile in scalar v2 (wasm_admission_test.go executes them); these
+	// stay outside it.
 	for _, source := range []string{
 		"main: (): f32 = f32(1)",
-		"main: (): u8 = u8(1)",
-		"main: (x: u16): u16 = x / u16(3)",
-		"main: (x: u32): u32 = x >> u32(1)",
+		"main: (x: u64): u128 = u128(x)",
 		"main: (x: i32): i32 = x & i32(1)",
 		"main: (): u32 { a: [2]u32; a[0] }",
-		"g: u32 = 1\nmain: (): u32 = g",
+		"g: u32 = 1\nset: (): () { g = u32(2) }\nmain: (): u32 = g",
+		"TILE: u32 (measured: 2, 8) = 4\nmain: (): u32 = TILE",
 		"main: (): i32 = missing()",
 	} {
 		got, err := New().WithSource("refuse.oak", source).EmitWasm().Get()

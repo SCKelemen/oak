@@ -12,6 +12,16 @@ const (
 	// including an unsigned value into a strictly wider signed carrier. It is
 	// never a truncating or saturating conversion.
 	OpCastInt = "integer.cast"
+	// The explicit named conversions {target}_{op}_{source} of
+	// docs/spec/20-types.md section 11.1, each total with two's-complement
+	// semantics. OpIntTrunc keeps the low bits of a strictly narrower target
+	// of the same signedness (wrapping mod 2^N); OpIntSaturate clamps to that
+	// target's range; OpIntBits reinterprets the bit pattern between the two
+	// signednesses of one width. The checked form returns an ADT and stays
+	// outside this scalar vocabulary.
+	OpIntTrunc    = "integer.trunc"
+	OpIntSaturate = "integer.saturate"
+	OpIntBits     = "integer.bits"
 
 	OpBoolNot = "bool.not"
 	OpIntNeg  = "integer.neg"
@@ -47,6 +57,13 @@ const (
 	// NoModRef summary. The ID describes only memory behavior; it never permits
 	// DCE, constant folding, or removal of the call itself.
 	OpCall = "call"
+
+	// OpAssert is Oak's always-on assert builtin (docs/spec/85-discipline.md
+	// section 5): it stops the program exactly when its sole Bool operand is
+	// false and otherwise yields Unit. It carries exactly the Control.Trap
+	// effect, so no pass may remove it because its result is unused or
+	// because a constant operand predicts that it passes.
+	OpAssert = "control.assert"
 )
 
 const (

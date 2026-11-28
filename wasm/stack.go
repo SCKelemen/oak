@@ -52,7 +52,10 @@ func (f *function) planStackExpressions() {
 		if len(valueUses) != 1 || valueUses[0].block != definition.block ||
 			len(operation.Effects) != 0 || operation.MemoryAccessID != "" || operation.MemoryCallID != "" ||
 			operation.Code == optir.OpCall || operation.Code == optir.OpIntDiv || operation.Code == optir.OpIntRem ||
-			valueUses[0].consumer == optir.OpIntDiv || valueUses[0].consumer == optir.OpIntRem {
+			valueUses[0].consumer == optir.OpIntDiv || valueUses[0].consumer == optir.OpIntRem ||
+			// Shift guards and saturation read their operands more than once.
+			valueUses[0].consumer == optir.OpIntShl || valueUses[0].consumer == optir.OpIntShr ||
+			valueUses[0].consumer == optir.OpIntSaturate {
 			continue
 		}
 		f.stackDefinitions[id] = operation
