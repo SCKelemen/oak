@@ -41,3 +41,23 @@ jobs:
         run: go test ./wasm/encoding -run '^$' -fuzz '^FuzzInstructionDecode$' -fuzztime=20s -parallel=2
       - name: Build the locally hosted browser compiler
         run: sh playground/build.sh
+
+  solver-backend-agreement:
+    name: Self-hosted solver, ARM64 and Core Wasm
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Prove and execute the same Oak source
+        env:
+          OAK_REQUIRE_WASM_TESTS: '1'
+          OAK_WASM_TEST_ENGINE: node
+        run: |
+          test "$(go env GOARCH)" = arm64
+          go test -v . -run '^TestWasmSolverBackendAgreement$' -count=1 -timeout=10m
