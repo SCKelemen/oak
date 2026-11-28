@@ -202,7 +202,7 @@ certificate replay. Gate stronger features on their actual evidence.
 | W2 | Integer/control-flow source-to-decoded-bytes refinement; authoritative certificate admission | Planned |
 | B1 | CI browser tests, incremental diagnostics, accessible editing, measured payload/startup/latency | Partial: bounded reusable sessions, source-linked diagnostics, request timing instrumentation and deterministic lifecycle CI; expanded Chrome harness awaits rerun; incremental compilation, memory measurements and browser CI open |
 | W3 | Memory/spans/aggregates, pointer and allocator contracts; wider source coverage | Partial: W3-lite flattens records and non-recursive sums into scalar leaves and multi-value results, with no memory; linear memory, arrays, spans, strings, pointers and allocators planned |
-| W4 | Validated structured lowering, local reuse, direct stack expression emission; measured speed/size gates | Direct returning blocks, bounded acyclic CFGs, compact/acyclic-body loops and recursively nested reducible source control; total pure single-use same-block expressions stackify on raw-CFG paths and their locals are compacted. Raw irreducible-CFG structurization, broader local reuse, structured-tree stackification, formal translation validation and representative runtime measurements remain open |
+| W4 | Validated structured lowering, local reuse, direct stack expression emission; measured speed/size gates | Direct returning blocks, bounded acyclic CFGs, compact/acyclic-body loops and nested reducible source control emit eligible single-use expressions on the operand stack. Tests gate bytes and instruction counts. Raw irreducible-CFG structurization, broader local reuse, formal translation validation and representative runtime measurements remain open |
 | H0 | Minimal browser import contracts, explicit capabilities and observable traces | Planned |
 | H1 | Selected versioned WASI interfaces and runtime conformance tests | Planned |
 | C0 | WIT mapping and component generation, explicit borrowed/owned resources and Canonical ABI | Planned |
@@ -346,6 +346,13 @@ with extreme noise), so this is a static-size result rather than a runtime claim
 Encoding is v9; final-byte admission, scalar/check profiles and unverified
 translation status are unchanged.
 
+On 2026-11-28, recipe v10 extended stack expressions to nested structured
+regions using the exact CFG for use counts and lexical operands for emission.
+The nested counter and conditional modules shrank from 203 to 135 bytes and
+255 to 157 bytes respectively. Five local Node/V8 runs showed comparable
+median guest times overall, with slower conditional runs in two processes.
+[Measurements and reproduction command](../../benchmarks/wasm/README.md#stack-expressions-in-nested-loops).
+
 Admission increment (2026-11-28): a lane matrix over 98 programs
 (`golden/*_0_source.oak`, `compiler/testdata/syntax/**` with `main`, `examples/`)
 compared the C lane with direct Wasm, both run on this machine (Deno 2.9.6/V8).
@@ -373,7 +380,7 @@ deferred statements, nested breaks, loop returns, assert traps, records, sums,
 tag guards, multi-value results, generic and checked-conversion `Result`s), plus
 validator tests for each new opcode, its ill-typed variants, excluded neighbors
 and multi-value bodies, with exact engine agreement. Identities are
-`oak.wasm.scalar.v2`, `oak.wasm.check.v2` and encoding recipe v10; programs in
-the v1 subset keep their bytes, and translation verification remains false. The
+`oak.wasm.scalar.v2`, `oak.wasm.check.v2` and encoding recipe v11 (v10 being the
+nested-region stackification above); programs in the v1 subset keep their v10 bytes, and translation verification remains false. The
 seven new opcodes are emitted directly; the assembler and its Lean model still
 cover only the v1 vocabulary.

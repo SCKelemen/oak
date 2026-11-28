@@ -240,11 +240,6 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 				}
 			}
 		}
-		if f.structured != nil {
-			if err := f.bindStructuredArguments(); err != nil {
-				return Module{}, fmt.Errorf("wasm: %s: %w", cfg.Name, err)
-			}
-		}
 		functions = append(functions, f)
 		byName[cfg.Name] = f
 	}
@@ -395,11 +390,14 @@ func (f *function) body(functions map[string]*function) (out binary, err error) 
 	if structuredTree {
 		dispatch = false
 	}
-	if !structuredTree {
-		f.planStackExpressions()
-		if err := f.compactStackLocals(); err != nil {
+	f.planStackExpressions()
+	if f.structured != nil {
+		if err := f.bindStructuredArguments(structuredTree); err != nil {
 			return nil, err
 		}
+	}
+	if err := f.compactStackLocals(); err != nil {
+		return nil, err
 	}
 	extra := 0
 	if dispatch {
@@ -431,7 +429,7 @@ func (f *function) body(functions map[string]*function) (out binary, err error) 
 		if err := f.operations(&b, f.entry, functions); err != nil {
 			return nil, err
 		}
-		if err := f.returnValue(&b, f.entry.Terminator, functions); err != nil {
+		if err := f.returnValues(&b, f.entry.Terminator.Values, functions); err != nil {
 			return nil, err
 		}
 		b.op(0x0b) // function end returns the result already on the operand stack
@@ -479,7 +477,7 @@ func (f *function) body(functions map[string]*function) (out binary, err error) 
 		}
 		switch t := block.Terminator; t.Kind {
 		case optir.TerminatorReturn:
-			if err := f.returnValue(&b, t, functions); err != nil {
+			if err := f.returnValues(&b, t.Values, functions); err != nil {
 				return nil, err
 			}
 			b.op(0x0f)
@@ -527,12 +525,14 @@ func (f *function) operations(b *binary, block optir.Block, functions map[string
 	return nil
 }
 
-func (f *function) returnValue(b *binary, t optir.Terminator, functions map[string]*function) error {
+func (f *function) returnValues(b *binary, values []optir.ValueID, functions map[string]*function) error {
 	if len(f.cfg.Results) > 1 {
-		if len(t.Values) != len(f.cfg.Results) {
-			return fmt.Errorf("return arity %d, want %d", len(t.Values), len(f.cfg.Results))
+		// A flattened aggregate result: every leaf in order, Wasm
+		// multi-value; each leaf may itself be a deferred stack expression.
+		if len(values) != len(f.cfg.Results) {
+			return fmt.Errorf("return arity %d, want %d", len(values), len(f.cfg.Results))
 		}
-		for _, value := range t.Values {
+		for _, value := range values {
 			if err := f.emitValue(b, value, functions); err != nil {
 				return err
 			}
@@ -540,11 +540,16 @@ func (f *function) returnValue(b *binary, t optir.Terminator, functions map[stri
 		return nil
 	}
 	if f.cfg.Results[0] != "()" {
-		return f.emitValue(b, t.Values[0], functions)
+		return f.emitValue(b, values[0], functions)
 	}
-	for _, value := range t.Values {
-		if err := f.discardValue(value); err != nil {
-			return err
+	for _, value := range values {
+		if _, planned := f.stackDefinitions[value]; planned {
+			// Unit has no result carrier. Check the deferred expression with
+			// the normal emitter before discarding its instructions.
+			var discarded binary
+			if err := f.emitValue(&discarded, value, functions); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -563,15 +568,19 @@ func (f *function) edge(b *binary, e optir.Edge, pc, depth uint32, functions map
 }
 
 func (f *function) edgeValues(b *binary, e optir.Edge, functions map[string]*function) error {
-	// Parallel copies: snapshot ALL incoming values before writing any phi.
-	for _, a := range e.Arguments {
-		if err := f.emitValue(b, a, functions); err != nil {
+	params := f.cfg.Blocks[f.blocks[e.Target]].Parameters
+	return f.parallelValues(b, params, e.Arguments, functions)
+}
+
+func (f *function) parallelValues(b *binary, destinations []optir.Value, sources []optir.ValueID, functions map[string]*function) error {
+	// Evaluate every source before updating any loop-carried or merge local.
+	for _, source := range sources {
+		if err := f.emitValue(b, source, functions); err != nil {
 			return err
 		}
 	}
-	params := f.cfg.Blocks[f.blocks[e.Target]].Parameters
-	for i := len(params) - 1; i >= 0; i-- {
-		b.local(0x21, f.locals[params[i].ID])
+	for i := len(destinations) - 1; i >= 0; i-- {
+		b.local(0x21, f.locals[destinations[i].ID])
 	}
 	return nil
 }

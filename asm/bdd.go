@@ -46,6 +46,10 @@ const bddTerminalVar = int(^uint(0) >> 1)
 type uniqueEntry struct{ variable, low, high, node1 int32 }
 type opEntry struct{ op, a, b, result1 int32 }
 
+// Delay the large first allocation until a diagram inserts a key. Unused
+// variable orders and proofs settled by terminal cases need no tables.
+const bddInitialTableCapacity = 1 << 16
+
 type uniqueTable struct {
 	entries []uniqueEntry // node1 == 0 marks an empty slot
 	count   int
@@ -64,11 +68,10 @@ func hashMix(a, b, c uint32) uint32 {
 	return h
 }
 
-func newUniqueTable(capacity int) *uniqueTable {
-	return &uniqueTable{entries: make([]uniqueEntry, capacity)}
-}
-
 func (t *uniqueTable) lookup(variable, low, high int32) (int32, bool) {
+	if len(t.entries) == 0 {
+		return 0, false
+	}
 	mask := uint32(len(t.entries) - 1)
 	for i := hashMix(uint32(variable), uint32(low), uint32(high)) & mask; ; i = (i + 1) & mask {
 		e := &t.entries[i]
@@ -102,7 +105,7 @@ func (t *uniqueTable) place(e uniqueEntry) {
 
 func (t *uniqueTable) grow() {
 	old := t.entries
-	t.entries = make([]uniqueEntry, 2*len(old))
+	t.entries = make([]uniqueEntry, max(bddInitialTableCapacity, 2*len(old)))
 	for _, e := range old {
 		if e.node1 != 0 {
 			t.place(e)
@@ -110,11 +113,10 @@ func (t *uniqueTable) grow() {
 	}
 }
 
-func newOpTable(capacity int) *opTable {
-	return &opTable{entries: make([]opEntry, capacity)}
-}
-
 func (t *opTable) lookup(op, a, b int32) (int32, bool) {
+	if len(t.entries) == 0 {
+		return 0, false
+	}
 	mask := uint32(len(t.entries) - 1)
 	for i := hashMix(uint32(op), uint32(a), uint32(b)) & mask; ; i = (i + 1) & mask {
 		e := &t.entries[i]
@@ -148,7 +150,7 @@ func (t *opTable) place(e opEntry) {
 
 func (t *opTable) grow() {
 	old := t.entries
-	t.entries = make([]opEntry, 2*len(old))
+	t.entries = make([]opEntry, max(bddInitialTableCapacity, 2*len(old)))
 	for _, e := range old {
 		if e.result1 != 0 {
 			t.place(e)
@@ -158,8 +160,8 @@ func (t *opTable) grow() {
 
 type bdd struct {
 	nodes    []bddNode
-	unique   *uniqueTable
-	memo     *opTable
+	unique   uniqueTable
+	memo     opTable
 	budget   int
 	exceeded bool
 	// stop, when set, ends this diagram as if its budget were exceeded:
@@ -174,9 +176,7 @@ const (
 )
 
 func newBDD(budget int) *bdd {
-	b := &bdd{unique: newUniqueTable(1 << 16), memo: newOpTable(1 << 16), budget: budget}
-	b.nodes = []bddNode{{variable: bddTerminalVar}}
-	return b
+	return &bdd{nodes: []bddNode{{variable: bddTerminalVar}}, budget: budget}
 }
 
 // variableOf is the variable of an edge's node; a terminal edge's is the
@@ -204,6 +204,17 @@ func (b *bdd) mk(variable, low, high int) int {
 	if len(b.nodes) >= b.budget || (b.stop != nil && b.stop.Load()) {
 		b.exceeded = true
 		return bddFalse
+	}
+	// Grow in larger steps to limit copying. Once the arena reaches 64K
+	// nodes, a half-size step limits spare space in million-node proofs.
+	if len(b.nodes) == cap(b.nodes) {
+		capacity := 2 * len(b.nodes)
+		if len(b.nodes) >= 1<<16 {
+			capacity = len(b.nodes) + len(b.nodes)/2
+		}
+		nodes := make([]bddNode, len(b.nodes), min(capacity, b.budget))
+		copy(nodes, b.nodes)
+		b.nodes = nodes
 	}
 	b.nodes = append(b.nodes, bddNode{variable: variable, low: low, high: high})
 	n := len(b.nodes) - 1

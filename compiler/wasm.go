@@ -12,6 +12,10 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
+// v11: the nested-region stackification (v10 upstream) merged with the
+// scalar.v2 forms (v10 on that branch); neither v10 names this encoder.
+const wasmEncodeRevision = "oak.wasm.encode.v11/" + wasm.Profile
+
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.
 type WasmEmission struct {
@@ -101,7 +105,7 @@ func emitStructuredWasmGraph(ctx context.Context, description target.Description
 	key := opt.ArtifactKey{Kind: opt.ArtifactChecked, Name: "wasm.checked-structured-cfg",
 		Version: opt.DeriveArtifactVersion("oak.wasm.checked-structured-cfg.v1", inputs...)}
 	module, report, err := runEmissionGraph(ctx, description, key, owned, emissionBackend[[]wasm.FunctionInput, wasm.Module]{
-		name: "wasm", materializeRevision: "oak.wasm.encode.v10/" + wasm.Profile,
+		name: "wasm", materializeRevision: wasmEncodeRevision,
 		admissionRevision: "oak.wasm.manifest-admission.v1/" + check.Validator + "/" + check.CoreSpecRevision,
 		materialize: func(_ context.Context, _ target.Description, input []wasm.FunctionInput) (wasm.Module, error) {
 			return wasm.EncodeStructuredCandidate(input)
@@ -140,7 +144,7 @@ func emitWasmGraph(ctx context.Context, description target.Description, cfgs []o
 	key := opt.ArtifactKey{Kind: opt.ArtifactChecked, Name: "wasm.checked-raw-cfg",
 		Version: opt.DeriveArtifactVersion("oak.wasm.checked-raw-cfg.v1", inputs...)}
 	module, report, err := runEmissionGraph(ctx, description, key, owned, emissionBackend[[]optir.CFG, wasm.Module]{
-		name: "wasm", materializeRevision: "oak.wasm.encode.v7/" + wasm.Profile,
+		name: "wasm", materializeRevision: wasmEncodeRevision,
 		admissionRevision: "oak.wasm.manifest-admission.v1/" + check.Validator + "/" + check.CoreSpecRevision,
 		materialize: func(_ context.Context, _ target.Description, input []optir.CFG) (wasm.Module, error) {
 			return wasm.EncodeCandidate(input)

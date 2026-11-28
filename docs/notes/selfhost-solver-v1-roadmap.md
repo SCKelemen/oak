@@ -104,7 +104,7 @@ no claim about fresh CI execution.
 
 **Exit:** Validate framing, dimensions, indices, operand references, graph order, widths and spans before consumers; malformed/truncated/adversarial inputs must fail closed.
 
-**Current:** BDD/CNF shape and independent variable-map admission now reject duplicate active leaf/select IDs and CNF tag-bit IDs. The normal solver stream validates headers, exact EOF and file/theorem/variant/name framing before dispatch. Live storage/layout, source correspondence and dedicated SAT/CNF input modes remain open.
+**Current:** BDD/CNF shape and independent variable-map admission now reject duplicate active leaf/select IDs and CNF tag-bit IDs. The normal solver stream validates headers, exact EOF and file/theorem/variant/name framing before dispatch. Standalone SAT checks exact byte and clause framing, literal ranges and the arena footprint before search. Repeated literals are normalized against the declared variables. Live storage/layout, source correspondence and dedicated CNF input admission remain open.
 
 **Starting evidence:** [`prove/solver/driver.oak`](../../prove/solver/driver.oak), [`prove/solver/lower.oak`](../../prove/solver/lower.oak), [`solver_input_admission_test.go`](../../solver_input_admission_test.go).
 
@@ -112,7 +112,7 @@ no claim about fresh CI execution.
 
 **Exit:** Every allocation failure schedule must return a non-authoritative failure, avoid null ownership/dereference, release each successful allocation once, and clear stale verdicts.
 
-**Current:** Shell/certificate and normal stream allocations are guarded with cleanup; stream coverage includes 1024 failure masks. Cancellation polling skips null ownership and retries unavailable advisory polls. Parser/serializer internal allocations and formal lifecycle composition remain open.
+**Current:** Shell/certificate and normal stream allocations are guarded with cleanup; stream coverage includes 1024 failure masks. Cancellation polling skips null ownership and retries unavailable advisory polls. The standalone SAT reader checks all three allocations and covers all eight failure masks. Parser/serializer internal allocations and formal lifecycle composition remain open.
 
 **Starting evidence:** [`prove/solver/shell.oak`](../../prove/solver/shell.oak), [`prove/solver/certify.oak`](../../prove/solver/certify.oak), [`lrat_lifecycle_test.go`](../../lrat_lifecycle_test.go), [`solver_allocation_test.go`](../../solver_allocation_test.go), [`cnf_allocation_test.go`](../../cnf_allocation_test.go), [`solver_allocation_failure_test.go`](../../solver_allocation_failure_test.go).
 

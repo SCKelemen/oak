@@ -43,6 +43,68 @@ theorem find_empty (needle : UInt8) (fuel : Nat) :
     find #[] needle (fuel + 1) = some .None := by
   simp [find, find.loop1]
 
+/-- A scan that advances one index at a time needs fuel only through its first
+stopping position, including the final guard evaluation. -/
+private theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
+    (step : ∀ i f, loop i (f + 1) = if advance i then loop (i + 1) f else some i)
+    (k : UInt32) (hprefix : ∀ j < k, advance j = true) (stop : advance k = false)
+    (fuel : Nat) (i : UInt32) (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
+    loop i fuel = some k := by
+  induction fuel generalizing i with
+  | zero => omega
+  | succ fuel ih =>
+    rw [step]
+    by_cases heq : i = k
+    · simp [heq, stop]
+    · have hlt := UInt32.lt_of_le_of_ne hi heq
+      have hnat := UInt32.lt_iff_toNat_lt.mp hlt
+      have hnext : (i + 1).toNat = i.toNat + 1 := by
+        rw [UInt32.toNat_add, show (1 : UInt32).toNat = 1 by decide]
+        have hk := k.toNat_lt
+        exact Nat.mod_eq_of_lt (by omega)
+      simp only [hprefix i hlt, ↓reduceIte]
+      apply ih
+      · rw [UInt32.le_iff_toNat_le, hnext]; omega
+      · rw [hnext]; omega
+
+/-- For equal logical lengths, the first unequal index decides equality.
+When every byte agrees, the stopping index is the length. -/
+theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
+    (hlen : left.size.toUInt32 = right.size.toUInt32) (hk : k ≤ left.size.toUInt32)
+    (hprefix : ∀ j : UInt32, j < k → left.getD j.toNat 0 = right.getD j.toNat 0)
+    (stop : k = left.size.toUInt32 ∨ left.getD k.toNat 0 ≠ right.getD k.toNat 0)
+    (hf : k.toNat < fuel) :
+    equal left right fuel = some (k == left.size.toUInt32) := by
+  let n := left.size.toUInt32
+  have run := scan_to (equal.loop1 left right n)
+    (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
+    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
+      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
+    (by rcases stop with h | h
+        · simp [n, h]
+        · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
+    fuel 0 UInt32.zero_le (by simpa using hf)
+  dsimp [n] at run
+  simp [equal, ← hlen, run]
+
+/-- A match returns its first index. Reaching the logical length after a
+match-free prefix returns None. Both cases need only k + 1 fuel. -/
+theorem find_at_stop (src : Array UInt8) (needle : UInt8) (k : UInt32) (fuel : Nat)
+    (hk : k ≤ src.size.toUInt32)
+    (hprefix : ∀ j : UInt32, j < k → src.getD j.toNat 0 ≠ needle)
+    (stop : k = src.size.toUInt32 ∨ src.getD k.toNat 0 = needle)
+    (hf : k.toNat < fuel) :
+    find src needle fuel = some (if k == src.size.toUInt32 then .None else .Some k) := by
+  let n := src.size.toUInt32
+  have run := scan_to (find.loop1 src needle n)
+    (fun j => decide (j < n) && (src.getD j.toNat 0 != needle))
+    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
+      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), bne_iff_ne.mpr (hprefix j hj)⟩)
+    (by rcases stop with h | h <;> simp [n, h])
+    fuel 0 UInt32.zero_le (by simpa using hf)
+  dsimp [n] at run
+  simp [find, run]
+
 /-- Copying an empty byte sequence succeeds without changing the destination.
 One fuel step is enough to evaluate the loop guard. -/
 theorem copy_empty (dst : Array UInt8) (fuel : Nat) :

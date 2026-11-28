@@ -199,7 +199,7 @@ is used to erase a trap or select an optimized CFG in this increment.
 The division increment's vocabulary was `oak.wasm.scalar.v1`, paired with
 `oak.wasm.check.v1`. The current vocabulary of §2.1–§2.4 is
 `oak.wasm.scalar.v2`, paired with `oak.wasm.check.v2` (§4) and encoding recipe
-`oak.wasm.encode.v10`. Older profile manifests are refused, even when their
+`oak.wasm.encode.v11`. Older profile manifests are refused, even when their
 bytes happen to fit the new subset. Reports are still diagnostic, not formal
 translation certificates. This is an Oak profile revision, not a change to the
 Core Wasm binary-version header.
@@ -221,9 +221,8 @@ overwritten. These are bounded lowering improvements, not a mature
 throughput-optimized backend. Shape recognition stays inside versioned
 materialization; blocks do not become separate artifact-DAG nodes. Lookup,
 operation admission, edge copies and return emission are shared across paths.
-Except for the recursive structured-tree fallback, a local plan also emits
-eligible pure single-use SSA trees directly on Wasm's operand stack and removes
-their result locals.
+All paths emit eligible pure single-use SSA expressions directly on Wasm's
+operand stack and remove their result locals.
 
 ### Direct returning-block emission
 
@@ -240,9 +239,11 @@ function's final `end` returns its declared result.
 
 Through the stack-expression recipe `oak.wasm.encode.v9`, scalar/check profiles
 remained v1 because neither the accepted vocabulary nor the byte-validation
-rules changed. Recipe `oak.wasm.encode.v10` accompanies the v2 vocabulary of §2;
-programs inside the v1 subset keep their exact bytes. Independent final-byte
-admission is unchanged, and translation verification remains false.
+rules changed. Recipe `oak.wasm.encode.v10` extended stack expressions to nested
+structured regions. Recipe `oak.wasm.encode.v11`, used by both structured and
+raw-CFG materialization, adds the v2 vocabulary of §2; programs inside the v1
+subset keep their v10 bytes. Independent final-byte admission is unchanged, and
+translation verification remains false.
 
 `TestWasmDirectEmissionSize` retains executable baseline bytes from specification
 `ea3c3793` and gates the measured result. `TestWasmDirectEmissionExecution`
@@ -352,8 +353,8 @@ independently enter the typed artifact-DAG recipe. A mismatched pair fails
 before byte materialization; neither representation is independent authority.
 
 The recursive emitter is selected only after the established direct, compact
-loop/diamond, forward-CFG and region-loop paths decline the CFG. This keeps all
-existing fixture bytes stable. It emits structured `if/else` recursively and
+loop/diamond, forward-CFG and region-loop paths decline the CFG. It emits
+structured `if/else` recursively and
 pre-test loops as an exit `block` containing a `loop`; false conditions branch
 to the exit and completed bodies branch back. Loop initial values, body yields
 and conditional yields use parallel local copies: every source is pushed before
@@ -367,19 +368,16 @@ depth refuse. The independent final-byte checker still enforces its own module,
 instruction, local, stack and 128-frame limits. Operations, calls, traps, Unit
 values and Bool guards pass through the same admission helpers as raw CFG paths.
 
-| Nested-loop fixture | Module bytes, dispatcher → structured | Wasm instructions, dispatcher → structured |
-| --- | ---: | ---: |
-| nested counters | 337 → 203 | 140 → 66 |
-| nested loop with conditional body | 437 → 255 | 189 → 88 |
+| Nested-loop fixture | Raw dispatcher, bytes / instructions | Structured v9, bytes / instructions | Structured v10, bytes / instructions |
+| --- | ---: | ---: | ---: |
+| Nested counters | 271 / 118 | 203 / 66 | 135 / 44 |
+| Conditional inner body | 341 / 157 | 255 / 88 | 157 / 56 |
 
-Engine tests execute both modules against independent reference loops through
-zero-trip, ordinary and larger inputs. Additional tests cover lazy in-module
-calls, division traps, Unit results and invalid Bool inputs in nested loops.
-Three local Deno/V8 processes measured median structured/dispatcher ratios of
-0.087–0.100 for the conditional nested-loop microbenchmark. The full samples
-and method are retained in the [Wasm benchmark record](../../benchmarks/wasm/README.md#nested-structured-regions).
-This is not a Chrome/application guarantee, a timing gate, or formal
-source-to-Wasm refinement.
+Engine tests execute all three modules against independent reference loops
+through zero-trip, ordinary and larger inputs. Additional tests cover dependent
+`i64` loop updates across signed overflow, lazy in-module calls, division
+traps, Unit results and invalid Bool arguments. [Measurements and reproduction
+commands](../../benchmarks/wasm/README.md#stack-expressions-in-nested-loops).
 
 ### Four-block conditionals with a join
 
@@ -465,8 +463,8 @@ are retained; this is not a representative browser performance claim.
 
 ### Pure single-use stack expressions
 
-Before emitting any raw-CFG route, the backend records every SSA definition and
-runtime use. A one-result definition may be deferred to its sole use only when
+The backend records SSA definitions and runtime uses in the checked CFG before
+emitting a function. A one-result definition may be deferred to its sole use only when
 both are in the same block and the operation is total, pure, and carries no
 memory access/call identity. Calls, division/remainder, effectful operations,
 shared values and cross-block values remain explicit locals. Operands consumed
@@ -477,11 +475,12 @@ Deferred definitions recursively emit through the same operation/type/effect
 checks as ordinary definitions. Cycle and duplicate-consumption guards fail
 closed. Edge copies evaluate all expression sources before writing any target
 phi local. Local compaction preserves parameter indices and remaps every
-retained SSA or structured lexical alias through its old physical local. The
-recursive structured-tree fallback is deliberately excluded until it has
-lexical-region use accounting; its existing bytes stay stable. A deferred pure
-tree used only as Oak's Unit return is accounted for without a Wasm carrier;
-ineligible calls, traps and effects still execute in their original positions.
+retained SSA or structured lexical alias through its old physical local. CFG
+projection preserves operation result IDs and maps loop arguments to block
+parameters. When emitting the structured tree, the backend uses those same
+eligibility decisions and reads the original lexical operands. For a Unit
+return, the emitter checks the deferred expression and discards its instructions.
+Calls, traps and effects execute in their original positions.
 
 `TestWasmStackExpressionExecution` retains executable recipe-v8 bytes for a
 loop and conditional helper, independently executes both lanes, and checks

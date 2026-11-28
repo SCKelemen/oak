@@ -225,3 +225,29 @@ func TestHoistLoopInvariantsRejectsMalformedInput(t *testing.T) {
 		t.Fatalf("LICM accepted malformed input: %v", err)
 	}
 }
+
+func TestLICMRejectsMalformedDominatorTree(t *testing.T) {
+	blocks := map[BlockID]*Block{9: {ID: 9}, 0: {ID: 0}, 4: {ID: 4}}
+	for _, tc := range []struct {
+		name string
+		edit func(*LoopAnalysis)
+	}{
+		{"duplicate block", func(a *LoopAnalysis) { a.ReversePostOrder[2] = 0 }},
+		{"missing record", func(a *LoopAnalysis) { a.Dominators[2] = a.Dominators[1] }},
+		{"root has parent", func(a *LoopAnalysis) { a.Dominators[0].HasImmediate = true }},
+		{"missing parent", func(a *LoopAnalysis) { a.Dominators[2].Immediate = 55 }},
+		{"cycle", func(a *LoopAnalysis) { a.Dominators[1].Immediate = 4 }},
+		{"depth mismatch", func(a *LoopAnalysis) { a.Dominators[2].Depth = 1 }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			analysis := LoopAnalysis{ReversePostOrder: []BlockID{9, 0, 4}, Dominators: []Dominator{
+				{Block: 9}, {Block: 0, Immediate: 9, Depth: 1, HasImmediate: true},
+				{Block: 4, Immediate: 0, Depth: 2, HasImmediate: true},
+			}}
+			tc.edit(&analysis)
+			if _, err := dominatorTreeFromLoopAnalysis(9, blocks, analysis); err == nil {
+				t.Fatal("invalid dominance evidence accepted")
+			}
+		})
+	}
+}
