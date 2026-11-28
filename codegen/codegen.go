@@ -2154,6 +2154,13 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 		if _, isMember := cg.trampolineMember[name]; isMember {
 			continue
 		}
+		// A dispatch realization carries its feature's target attribute,
+		// and GCC refuses to force a target-specific function inline into a
+		// caller without the feature ("target specific option mismatch";
+		// Clang accepts it), so the dispatch wrapper calls it instead.
+		if _, isRealization := cg.realizationFeature[name]; isRealization {
+			continue
+		}
 		if discipline.InlineHelperShape(fn, functions) {
 			cg.inlineHelpers[name] = true
 		}
@@ -2172,6 +2179,9 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 			continue
 		}
 		if _, isMember := cg.trampolineMember[name]; isMember {
+			continue
+		}
+		if _, isRealization := cg.realizationFeature[name]; isRealization {
 			continue
 		}
 		cg.inlineHelpers[name] = true
