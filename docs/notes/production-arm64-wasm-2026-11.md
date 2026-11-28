@@ -18,7 +18,7 @@ A target is production ready when every gate below holds for it.
 
 | Gate | Requirement |
 | --- | --- |
-| G1 Target CI | Tests run on the target's own hardware or engine on every push to `specification`, and a test gated to that target cannot pass by skipping there. |
+| G1 Target CI | Tests run on the target's own hardware or engine for the newest commit of `specification` and in a nightly full run, and a test gated to that target cannot pass by skipping there. |
 | G2 Agreement | The lane matrix (`tools/lanes`) runs in CI, and every lane that runs a corpus program agrees with the C reference lane. |
 | G3 Known failures | Every known failure or excluded test is listed with its reason (`tools/hosttests`), and the list is empty for a release. |
 | G4 Releases | Semver tags, release notes, and checksummed `oak` binaries for darwin/arm64 and linux/arm64 built from the tag; `oak version` reports the tag. |
@@ -65,5 +65,19 @@ before it is frozen, and no release exists yet. P2 is the shortest path to
 production Wasm because it reuses the C backend that already runs the solver
 and the checkpoint example under WASI; P3 replaces it with the direct emitter
 as linear memory lands.
+
+## CI policy
+
+Runner capacity, not test time, bounds CI: two sessions push to
+`specification` many times an hour and each push starts about twenty
+workflows, so on 2026-11-28 the queue held 446 runs and results arrived
+hours late. Since then a push cancels the older automatic run of the same
+workflow on its branch, as pull requests already did, and every workflow that
+runs on push also runs nightly (03:00 to 04:00 UTC, staggered) on the default
+branch, which is `specification`. Reruns, manual dispatches and nightly runs
+are never cancelled: dispatch a workflow (`gh workflow run <file> --ref
+specification`) to test a commit to completion, or to bisect.
+`verification-poc.yml` keeps its commit-message opt-in and runs each opted-in
+push to completion.
 
 Update the State column as work lands, with the commit or PR that moved it.

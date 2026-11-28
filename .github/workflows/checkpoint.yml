@@ -1,5 +1,9 @@
 name: Checkpoint application
 on:
+  # Nightly full run of the default branch: pushes cancel superseded runs, so
+  # this is the run each workflow is guaranteed to complete every day.
+  schedule:
+    - cron: '12 3 * * *'
   push:
     branches: [main, specification]
   pull_request:
@@ -8,6 +12,12 @@ on:
 
 permissions:
   contents: read
+
+# Cancel superseded automatic PR and push runs (a push cancels the older run on
+# its branch); keep reruns, manual dispatches and nightly runs independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   qualify:
