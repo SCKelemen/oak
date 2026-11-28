@@ -789,8 +789,8 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 		}
 		return lowerer.lowerBooleanMatch(current, resultType, region)
 	case *ast.IndexExpression:
-		if lowerer.profile.aggregates && current.Dot {
-			return lowerer.lowerFieldScalar(current, resultType, region)
+		if lowerer.profile.aggregates {
+			return lowerer.lowerMemberScalar(current, resultType, region)
 		}
 		return optir.Value{}, refuseOptIR(sourceToken, "expression %T is outside the first OptIR subset", expression)
 	default:

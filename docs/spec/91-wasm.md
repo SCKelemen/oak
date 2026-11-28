@@ -55,7 +55,7 @@ translation-verification authority. See the
 
 Global writes, mutable or measured globals read at run time, linker-section
 placement, load-time initializers, external bodies, dispatch, methods, function
-values, memory, arrays, spans, strings, recursive or indexed (GADT) sums,
+values, linear memory, dynamic indexing, spans, strings, recursive or indexed (GADT) sums,
 aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
 operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
@@ -161,6 +161,12 @@ aggregate's zero value: tag 0 with zero payloads. Constructor literals are
 metadata, never discriminants ([metadata separation](30-adts-patterns.md#11-metadata-separation)).
 At most 64 leaves fit one value. Open, refined, Unit-carrying, recursive and
 indexed (GADT) aggregates refuse.
+
+Fixed-size owned arrays with 1 to 64 scalar leaves flatten in increasing
+index order. Literal elements evaluate from left to right. A literal index
+reads or assigns the corresponding element, including an element nested in
+a record. Array parameters and results use the same scalar carriers as records.
+Zero-initialized array locals and by-value copies follow the ordinary Oak rules.
 
 Record literals evaluate their initializers in source order. Field reads,
 field assignment through a local path and whole-value assignment rebind leaves;

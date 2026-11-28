@@ -338,7 +338,7 @@ scaled: (x: u32): u32 = x * ROWS + COLS
 		{"measured", "TILE: u32 (measured: 2, 8) = 4\ntiles: (): u32 = TILE", "measured constant TILE is supplied at load"},
 		{"load-time initializer", "f: (): i32 = 41\nG: i32 = f()\nmain: (): i32 = 42", "needs load-time initialization (OAK-T0501)"},
 		{"section", "ring: [8]u64 (section: \"shared\")\nmain: (): i32 = 42", "placed in section"},
-		{"memory global read", "TABLE: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = TABLE[0]", "IndexExpression is outside the first OptIR subset"},
+		{"memory global read", "TABLE: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = TABLE[0]", "TABLE is not a flattened [4]u8 binding"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireWasmRefusal(t, tc.name+".oak", tc.source, tc.reason) })
 	}
@@ -703,8 +703,53 @@ tally: (n: u32): i32 {
 	for _, tc := range []struct{ name, source, reason string }{
 		{"checked conversion without Overflow shape", "Overflow: type = | Overflow | Underflow\nResult[T, E]: type = Ok: T | Err: E\nmain: (): i32 = u8_checked_u32(u32(300)) ? | .Ok(v) => i32(v) | .Err(e) => 0", "needs Result[u8, Overflow]"},
 		{"record equality", "Point: type = struct { x: i32, y: i32 }\nsame: (a: Point, b: Point): Bool = a == b", "outside the scalar OptIR subset"},
-		{"array field", "Named: type = struct { bytes: [4]u8, id: u32 }\nid: (n: Named): u32 = n.id", "outside the scalar and flattened-aggregate OptIR subset"},
+		{"array field over leaf limit", "Named: type = struct { bytes: [65]u8, id: u32 }\nid: (n: Named): u32 = n.id", "fixed-size OptIR profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireWasmRefusal(t, tc.name+".oak", tc.source, tc.reason) })
 	}
+}
+
+func TestWasmFixedArrayExecution(t *testing.T) {
+	const source = `Record: type = struct { data: [2]u8, counter: u32 }
+read: (x: Record): u8 = x.data[1]
+pair: (x: u8): [2]u8 = [2]u8{x, u8(7)}
+from_call: (x: u8): u8 = pair(x)[0]
+update: (x: Record): Record {
+  x.data[1] = x.data[0]
+  x
+}
+copy: (x: Record): u8 {
+  changed: Record = update(x)
+  x.data[1] + changed.data[1]
+}
+loop: (count: u32): u32 {
+  values: [2]u32
+  i: u32 = 0
+  while i < count {
+    values[0] = values[1]
+    values[1] = values[0] + u32(1)
+    i = i + u32(1)
+  }
+  values[0] + values[1]
+}
+main: (): i32 {
+  a: [2]i32 = [40, 2]
+  a[0] + a[1]
+}`
+	engine := wasmtest.Require(t)
+	module, err := New().WithSource("array.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWasmCases(t, engine, module, []wasmCase{
+		{"main", []string{}, "42"},
+		{"from_call", []string{"250"}, "250"},
+		{"pair", []string{"250"}, "250,7"},
+		{"read", []string{"1", "250", "6"}, "250"},
+		{"read", []string{"1", "256", "6"}, "trap"},
+		{"update", []string{"37", "250", "6"}, "37,37,6"},
+		{"copy", []string{"37", "250", "6"}, "31"},
+		{"loop", []string{"0"}, "0"},
+		{"loop", []string{"4"}, "7"},
+	})
 }
