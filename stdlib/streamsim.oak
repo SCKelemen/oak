@@ -1,0 +1,123 @@
+// Simulated byte-stream edges for deterministic simulation and fuzzing
+// (stdlib/README.md, "streamsim"; docs/spec/110-testing.md): the twin of
+// streamnative over the same `buffer.Cursor`, so the sans-I/O code between
+// the edges cannot tell a test from production. A scripted input is
+// delivered in tape-drawn chunks, and output is captured into caller
+// storage, with faults drawn from the tape: one roll in eight injects one
+// of the kinds the mask enables, so a shrunk tape is a run with fewer
+// faults and strict replay reproduces them. An exhausted tape reads as
+// zero: whole chunks and no faults, the plainest run.
+//
+// Fault kinds (the `faults` mask enables them; the ledger counts them):
+//   1 short     a read or write moves fewer bytes than it could (at least one)
+//   2 error     the call fails with a host error (-5, EIO) and moves nothing
+//   4 early end a read reports the end of the input before the script's end
+package streamsim
+
+import("buffer")
+import(testing)
+
+pub STREAMSIM_SHORT: u32 = 1
+pub STREAMSIM_ERROR: u32 = 2
+pub STREAMSIM_EARLY_END: u32 = 4
+pub STREAMSIM_EIO: i64 = 0 - 5
+
+// A simulated stream: how far the script has been delivered (or how much
+// output captured), whether it ended early, and the fault ledger.
+pub StreamSim: type = struct { position: u32, ended: Bool, calls: u32, shorts: u32, errors: u32, early_ends: u32 }
+
+pub streamsim_new: (): StreamSim =
+  StreamSim { position: u32(0), ended: false, calls: u32(0), shorts: u32(0), errors: u32(0), early_ends: u32(0) }
+
+// pick_fault draws at most one enabled fault kind: zero most of the time
+// (seven rolls in eight) and always on an exhausted tape.
+pick_fault: (choices: [*]TestChoices, data: []u8, faults: u32): u32 {
+  roll: u32 = test_range(choices, data, u32(0), u32(7))
+  kind: u32 = u32(1) << test_range(choices, data, u32(0), u32(2))
+  roll == u32(7) && (faults & kind) != u32(0) ? kind | u32(0)
+}
+
+// chunk is how many of n available bytes a call moves: all of them, or, on
+// a short fault, a tape-drawn count from one to n - 1.
+chunk: (n: u32, short: Bool, choices: [*]TestChoices, data: []u8): u32 {
+  short && n > u32(1) ? test_range(choices, data, u32(1), n - u32(1)) | n
+}
+
+// streamsim_fill delivers the next bytes of input, from the simulation's
+// position, into the free space after the cursor's live bytes, and returns
+// what streamnative_fill would: the count delivered, 0 at the end of the
+// input (or an injected early end, after which the stream stays ended), a
+// negative count for an injected error (nothing delivered), and 0 without
+// delivering when there is no free space.
+pub streamsim_fill: (sim: [*]StreamSim, input: []u8, cursor: [*]buffer.Cursor, storage: [*]u8, faults: u32, choices: [*]TestChoices, data: []u8): i64 {
+  assert(len(sim) == u32(1))
+  assert(sim[0].position <= len(input))
+  room: u32 = buffer.tail_space(cursor, len(storage))
+  sim[0].calls = sim[0].calls + u32(1)
+  sim[0].ended || sim[0].position == len(input) ? { i64(0) } | {
+    room == u32(0) ? { i64(0) } | {
+      fault: u32 = pick_fault(choices, data, faults)
+      fault == STREAMSIM_ERROR ? {
+        sim[0].errors = sim[0].errors + u32(1)
+        STREAMSIM_EIO
+      } | {
+        fault == STREAMSIM_EARLY_END ? {
+          sim[0].early_ends = sim[0].early_ends + u32(1)
+          sim[0].ended = true
+          i64(0)
+        } | {
+          left: u32 = len(input) - sim[0].position
+          avail: u32 = left < room ? left | room
+          short: Bool = fault == STREAMSIM_SHORT && avail > u32(1)
+          short ? { sim[0].shorts = sim[0].shorts + u32(1) }
+          n: u32 = chunk(avail, short, choices, data)
+          part: []u8 = subslice(input, sim[0].position, n)
+          _ = buffer.append(cursor, storage, part)
+          sim[0].position = sim[0].position + n
+          i64(n)
+        }
+      }
+    }
+  }
+}
+
+// streamsim_drain captures the cursor's live bytes into output, after what
+// it captured before, consumes what it took and returns that count, as
+// streamnative_drain would: possibly short, a negative count for an
+// injected error (nothing taken), and a capture that runs out of room takes
+// what fits (0 when none does, which streamnative_drain_all treats as a
+// failed write).
+pub streamsim_drain: (sim: [*]StreamSim, output: [*]u8, cursor: [*]buffer.Cursor, storage: []u8, faults: u32, choices: [*]TestChoices, data: []u8): i64 {
+  assert(len(sim) == u32(1))
+  assert(sim[0].position <= len(output))
+  live: []u8 = buffer.peek(cursor, storage)
+  sim[0].calls = sim[0].calls + u32(1)
+  len(live) == u32(0) ? { i64(0) } | {
+    fault: u32 = pick_fault(choices, data, faults & (STREAMSIM_SHORT | STREAMSIM_ERROR))
+    fault == STREAMSIM_ERROR ? {
+      sim[0].errors = sim[0].errors + u32(1)
+      STREAMSIM_EIO
+    } | {
+      room: u32 = len(output) - sim[0].position
+      avail: u32 = len(live) < room ? len(live) | room
+      short: Bool = fault == STREAMSIM_SHORT && avail > u32(1)
+      short ? { sim[0].shorts = sim[0].shorts + u32(1) }
+      n: u32 = chunk(avail, short, choices, data)
+      i: u32 = u32(0)
+      while i < n {
+        output[sim[0].position + i] = live[i]
+        i = i + u32(1)
+      }
+      sim[0].position = sim[0].position + n
+      _ = buffer.consume(cursor, len(storage), n)
+      i64(n)
+    }
+  }
+}
+
+// streamsim_captured is how many output bytes a draining simulation has
+// captured, or how much input a filling one has delivered.
+pub streamsim_captured: (sim: [*]StreamSim): u32 {
+  assert(len(sim) == u32(1))
+  sim[0].position
+}

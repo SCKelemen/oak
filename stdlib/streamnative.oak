@@ -1,0 +1,67 @@
+// The native edge of a byte stream (stdlib/README.md, "streamnative";
+// docs/notes/host-capabilities-2026-11.md): standard input in, standard
+// output and error out, over a `buffer.Cursor` and its caller-owned
+// storage. Importing this package is the one place a program admits it
+// reads (`Host.Read`) or writes (`Host.Write`) a descriptor, and it is the
+// platform layer that imports it: main fills a cursor from standard input
+// and drains another to standard output, while the code between parses and
+// formats bytes in the buffers, sans-I/O, and never sees a descriptor. A
+// test fills the same cursor by hand, and a simulation drives it from the
+// tape with short reads, errors and early ends of input (streamsim).
+//
+// Reads go through the code generator's oak_host_read shim, read(2) with
+// EINTR retried behind a weak hook a harness may replace; writes go through
+// oak_host_write, the host boundary's write hook (docs/spec/90-backend.md
+// §2a). A freestanding build reads through the firmware's hook, when it
+// defines one, and otherwise sees the end of the input.
+package streamnative
+
+import("buffer")
+
+oak_host_read_call: (fd: c.Int64, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_read_call")
+oak_host_write_call: (fd: c.Int64, data: c.Ptr, count: c.Size): c.Int64 effects { Host.Write } = c.extern("oak_host_write_call")
+
+// The descriptors a host is expected to tell apart.
+pub streamnative_stdin: (): i64 = i64(0)
+pub streamnative_stdout: (): i64 = i64(1)
+pub streamnative_stderr: (): i64 = i64(2)
+
+// streamnative_fill reads from descriptor fd into the free space after the
+// cursor's live bytes and returns how many bytes arrived: 0 at the end of
+// the input, a negative count for a host error (the cursor is unchanged),
+// and possibly fewer than the space allows. With no free space it reads
+// nothing and returns 0 — compact the cursor first (buffer.compact), since
+// a full buffer is not the end of the input.
+pub streamnative_fill: (cursor: [*]buffer.Cursor, storage: [*]u8, fd: i64): i64 effects { Host.Read } {
+  room: u32 = buffer.tail_space(cursor, len(storage))
+  room == u32(0) ? i64(0) | {
+    tail: [*]u8 = subslice(storage, cursor[0].end, room)
+    n: i64 = i64(oak_host_read_call(c.Int64(fd), c.span_mut_of(tail)))
+    n > i64(0) && n <= i64(room) ? { cursor[0].end = cursor[0].end + u32_trunc_u64(u64_bits_i64(n)) }
+    n
+  }
+}
+
+// streamnative_drain writes the cursor's live bytes to descriptor fd,
+// consumes as many as the host took, and returns that count: a negative
+// count is a host error (nothing consumed), and fewer than the live bytes a
+// short write to retry. An empty cursor writes nothing and returns 0.
+pub streamnative_drain: (cursor: [*]buffer.Cursor, storage: []u8, fd: i64): i64 effects { Host.Write } {
+  live: []u8 = buffer.peek(cursor, storage)
+  len(live) == u32(0) ? i64(0) | {
+    n: i64 = i64(oak_host_write_call(c.Int64(fd), c.span_of(live)))
+    n > i64(0) && n <= i64(len(live)) ? { _ = buffer.consume(cursor, len(storage), u32_trunc_u64(u64_bits_i64(n))) }
+    n
+  }
+}
+
+// streamnative_drain_all drains until the cursor is empty, retrying short
+// writes, and reports whether every byte went; a host error or a write that
+// takes nothing stops it with the rest still live.
+pub streamnative_drain_all: (cursor: [*]buffer.Cursor, storage: []u8, fd: i64): Bool effects { Host.Write } {
+  ok: Bool = true
+  while ok && buffer.live_len(cursor, len(storage)) != u32(0) {
+    ok = streamnative_drain(cursor, storage, fd) > i64(0)
+  }
+  ok
+}

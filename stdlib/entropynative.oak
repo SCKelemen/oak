@@ -1,0 +1,62 @@
+// The native entropy source (stdlib/README.md, "entropynative";
+// docs/notes/host-capabilities-2026-11.md). Importing this package is the
+// one place a program admits it reads the operating system's entropy
+// (`Host.Entropy`), and it is the platform layer that imports it: main
+// seeds a generator once — a crypto/drbg for keys and nonces, a
+// random.Xoshiro for everything else — and hands the generator to code
+// that never sees this package, so the code runs reproducibly from a seed
+// under a test or a simulation (entropysim).
+//
+// The bytes come from getentropy(2) through a weak oak_host_entropy hook
+// the code generator defines for a program that binds it
+// (docs/spec/90-backend.md §2a): macOS, Linux and wasi-libc provide it. A
+// freestanding build reads the firmware's hook — a hardware generator —
+// and fails when none is defined, so a board without entropy cannot seed
+// silently from nothing.
+//
+//   int64_t oak_host_entropy(uint8_t *buf, size_t len);
+package entropynative
+
+import("crypto/drbg")
+
+oak_host_entropy_call: (data: c.Ptr, count: c.Size): c.Int64 effects { Host.Entropy } = c.extern("oak_host_entropy_call")
+
+// entropynative_fill fills dst from the operating system's entropy source
+// and reports whether every byte came; on false its contents are unspecified.
+pub entropynative_fill: (dst: [*]u8): Bool effects { Host.Entropy } {
+  len(dst) == u32(0) ? true | i64(oak_host_entropy_call(c.span_mut_of(dst))) == i64(len(dst))
+}
+
+// entropynative_u64 is a 64-bit seed for a non-cryptographic generator
+// (random.random_seed); false in `ok` when the source failed.
+pub entropynative_u64: (ok: [*]Bool): u64 effects { Host.Entropy } {
+  assert(len(ok) == u32(1))
+  b: [8]u8
+  ok[0] = entropynative_fill(span(&b))
+  u64(b[0]) | (u64(b[1]) << u64(8)) | (u64(b[2]) << u64(16)) | (u64(b[3]) << u64(24)) | (u64(b[4]) << u64(32)) | (u64(b[5]) << u64(40)) | (u64(b[6]) << u64(48)) | (u64(b[7]) << u64(56))
+}
+
+// fill_prefix fills the first 48 bytes of seed, entropy and nonce.
+fill_prefix: (seed: [*]u8): Bool effects { Host.Entropy } {
+  fresh: [*]u8 = subslice(seed, u32(0), u32(48))
+  entropynative_fill(fresh)
+}
+
+// entropynative_drbg instantiates a generator from 32 bytes of entropy and
+// a 16-byte nonce, both drawn here, and the caller's personalization (an
+// application label, up to 64 bytes). False, leaving the generator
+// uninstantiated, when the source failed or the label is too long.
+pub entropynative_drbg: (state: [*]drbg.Drbg, personalization: []u8): Bool effects { Host.Entropy } {
+  seed: [112]u8
+  ok: Bool = len(personalization) <= u32(64) && fill_prefix(span(&seed))
+  ok ? {
+    i: u32 = u32(0)
+    while i < len(personalization) {
+      seed[u32(48) + i] = personalization[i]
+      i = i + u32(1)
+    }
+    whole: []u8 = view(&seed)
+    ok = drbg.drbg_instantiate(state, subslice(whole, u32(0), u32(48) + len(personalization)))
+  } | { state[0].instantiated = false }
+  ok
+}

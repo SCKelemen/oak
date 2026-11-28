@@ -44,6 +44,8 @@ type CodeGenerator struct {
 	// input, argument and environment shims, emitted the same way; only a
 	// program that reads its arguments gets a main that keeps argc/argv.
 	usesHostRead, usesHostArgs, usesHostEnv bool
+	// usesHostEntropy records entropynative's shim (emitHostReads).
+	usesHostEntropy bool
 	// usesNativeClocks records timenative's clock shims (emitNativeClocks).
 	usesNativeClocks bool
 	// constantContext is set while emitting C integer constant expressions
@@ -650,6 +652,7 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.usesHostRead = programBindsExtern(program, "oak_host_read_call")
 	cg.usesHostArgs = programBindsExtern(program, "oak_host_arg_count") || programBindsExtern(program, "oak_host_arg_copy")
 	cg.usesHostEnv = programBindsExtern(program, "oak_host_env_copy")
+	cg.usesHostEntropy = programBindsExtern(program, "oak_host_entropy_call")
 	cg.emitHostBoundary()
 	cg.emitHostReads()
 	cg.emitNativeClocks()
@@ -2684,7 +2687,7 @@ func (cg *CodeGenerator) emitHostBoundary() {
 // defines one and otherwise sees end of input, no arguments and no
 // environment.
 func (cg *CodeGenerator) emitHostReads() {
-	if !cg.usesHostRead && !cg.usesHostArgs && !cg.usesHostEnv {
+	if !cg.usesHostRead && !cg.usesHostArgs && !cg.usesHostEnv && !cg.usesHostEntropy {
 		return
 	}
 	cg.write("/* host boundary reads (docs/spec/90-backend.md section 2a): input, arguments, environment */\n")
@@ -2728,7 +2731,32 @@ func (cg *CodeGenerator) emitHostReads() {
 		cg.write("  return (int64_t)n;\n")
 		cg.write("}\n")
 	}
+	if cg.usesHostEntropy {
+		// getentropy is POSIX.1-2024 (macOS 10.12, glibc 2.25, musl 1.1.20,
+		// wasi-libc); declared here because strict -std=c99 header modes
+		// withhold it. A request over 256 bytes is split, as POSIX allows
+		// no more per call. A failure reports -1 and fills nothing usable.
+		cg.write("extern int getentropy(void *buffer, size_t length);\n")
+		cg.write("int64_t oak_host_entropy(uint8_t *buf, size_t len) __attribute__((weak));\n")
+		cg.write("int64_t oak_host_entropy(uint8_t *buf, size_t len) {\n")
+		cg.write("  size_t done = 0;\n")
+		cg.write("  while (done < len) {\n")
+		cg.write("    size_t n = len - done < 256 ? len - done : 256;\n")
+		cg.write("    if (getentropy(buf + done, n) != 0) { return -1; }\n")
+		cg.write("    done += n;\n")
+		cg.write("  }\n")
+		cg.write("  return (int64_t)done;\n")
+		cg.write("}\n")
+		cg.write("static inline int64_t oak_host_entropy_call(uint8_t *buf, size_t len) { return oak_host_entropy(buf, len); }\n")
+	}
 	cg.write("#else\n")
+	if cg.usesHostEntropy {
+		cg.write("extern int64_t oak_host_entropy(uint8_t *buf, size_t len) __attribute__((weak));\n")
+		cg.write("static inline int64_t oak_host_entropy_call(uint8_t *buf, size_t len) {\n")
+		cg.write("  if (&oak_host_entropy == 0) { return -1; }\n")
+		cg.write("  return oak_host_entropy(buf, len);\n")
+		cg.write("}\n")
+	}
 	if cg.usesHostRead {
 		cg.write("extern int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) __attribute__((weak));\n")
 		cg.write("static inline int64_t oak_host_read_call(int64_t fd, uint8_t *buf, size_t len) {\n")

@@ -1,0 +1,59 @@
+// Simulated entropy for deterministic simulation and fuzzing
+// (stdlib/README.md, "entropysim"; docs/notes/host-capabilities-2026-11.md):
+// entropynative's twin, drawing from the choice tape instead of the
+// operating system, so a run is reproducible from its tape and a shrunk
+// tape is a simpler run. Two uses, as the survey of deterministic
+// simulation practice recommends (Antithesis: draw each decision from the
+// stream rather than seed a generator once and keep it):
+//   - entropysim_fill draws bytes straight from the tape, so a fuzzer or a
+//     shrinker steers every value a simulated decision reads;
+//   - entropysim_drbg seeds a crypto/drbg from the tape, for code whose API
+//     takes a generator.
+// An exhausted tape reads as zeros — the lowest-entropy input there is,
+// which code must still survive. With `faults` bit 1 set, one roll in eight
+// reports the source unavailable, as a board without a generator would.
+package entropysim
+
+import("crypto/drbg")
+import(testing)
+
+pub ENTROPYSIM_UNAVAILABLE: u32 = 1
+
+// entropysim_fill fills dst from the tape and reports whether it did; an
+// injected unavailability returns false and leaves dst unspecified.
+pub entropysim_fill: (dst: [*]u8, faults: u32, choices: [*]TestChoices, data: []u8): Bool {
+  roll: u32 = test_range(choices, data, u32(0), u32(7))
+  unavailable: Bool = roll == u32(7) && (faults & ENTROPYSIM_UNAVAILABLE) != u32(0)
+  !unavailable ? {
+    i: u32 = u32(0)
+    while i < len(dst) {
+      dst[i] = test_byte(choices, data)
+      i = i + u32(1)
+    }
+  }
+  !unavailable
+}
+
+// fill_prefix fills the first 48 bytes of seed from the tape.
+fill_prefix: (seed: [*]u8, faults: u32, choices: [*]TestChoices, data: []u8): Bool {
+  fresh: [*]u8 = subslice(seed, u32(0), u32(48))
+  entropysim_fill(fresh, faults, choices, data)
+}
+
+// entropysim_drbg instantiates a generator from 48 tape bytes (entropy and
+// nonce) and the caller's personalization, up to 64 bytes. False, leaving
+// it uninstantiated, on an injected unavailability or a long label.
+pub entropysim_drbg: (state: [*]drbg.Drbg, personalization: []u8, faults: u32, choices: [*]TestChoices, data: []u8): Bool {
+  seed: [112]u8
+  ok: Bool = len(personalization) <= u32(64) && fill_prefix(span(&seed), faults, choices, data)
+  ok ? {
+    i: u32 = u32(0)
+    while i < len(personalization) {
+      seed[u32(48) + i] = personalization[i]
+      i = i + u32(1)
+    }
+    whole: []u8 = view(&seed)
+    ok = drbg.drbg_instantiate(state, subslice(whole, u32(0), u32(48) + len(personalization)))
+  } | { state[0].instantiated = false }
+  ok
+}

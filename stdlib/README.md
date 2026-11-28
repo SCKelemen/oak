@@ -1512,26 +1512,108 @@ weak address itself. Text formatting stays in caller storage (`float`,
 the host. `compiler/e2e_host_test.go` runs it hosted and cross-compiles it
 for a Cortex-M4 with no libc symbol.
 
-## `hostinput`: a program's arguments, environment and input (`import("hostinput")`)
+## Host capabilities: process inputs, streams and entropy
 
-`stdlib/hostinput.oak` is the reading side of the host boundary
-(`docs/spec/90-backend.md` §2a), so a command-line program needs no C host:
-`hostinput_arg_count()` is the argument count, the program's name first;
-`hostinput_arg(i, dst)` and `hostinput_env(name, dst)` copy an argument or
-an environment variable's value into caller storage and return its full
-length, or -1 when it does not exist, so a truncated copy is visible and
-can be retried with more room; `hostinput_read(fd, dst)` reads from a
-descriptor (`hostinput_stdin()` is 0), returning 0 at the end of the input
-and a negative count for a host error. Every function declares
-`Host.Read`, so `forbids { Host.Read }` keeps a parser away from the host,
-and nothing allocates. Hosted builds, wasi-libc among them, define the
-shims over `argv`, `getenv` and `read(2)` (behind a weak `oak_host_read` a
-harness may replace); a freestanding build reads through the firmware's
-`oak_host_read` and has no arguments or environment. The shims and a
-`main(int argc, char **argv)` are emitted only for a program that imports
-this package; a program that only writes through `host` keeps its C
-unchanged. `host_reads_cli_test.go` runs it natively, through `oak run`,
-and under Wasmtime as a `wasip1/wasm32` module.
+These packages follow one pattern
+(`docs/notes/host-capabilities-2026-11.md`): a portable value with pure
+operations, a native edge that alone declares the host effect and that only
+the platform layer (`main`) imports, a simulated realization that drives the
+same value from the choice tape with faults and a ledger, and freestanding
+hooks. Code between the edges takes the values, never the host, so it runs
+unchanged under a unit test, a fuzzer, a deterministic simulation, an
+emulator and in production, and it can say so with `forbids { Host.Read,
+Host.Write, Host.Entropy }`. `host_capabilities_cli_test.go` runs every
+native edge on the host and under Wasmtime, checks the generator against
+NIST and an independent implementation, drives the simulated realizations
+under `oak test`, and pins that programs importing none of them keep their C.
+
+### `process`: arguments and environment as one value (`import("process")`)
+
+`stdlib/process.oak` is pure: an `Inputs` record over a caller-owned store
+of length-prefixed entries, arguments first (argument 0 the program's name),
+then name/value pairs. `inputs_add_arg`/`inputs_add_env` build one by hand
+(arguments before variables; a variable name is non-empty and holds no `=`
+or NUL; a later entry for a name wins); `inputs_arg(inputs, store, i)` and
+`inputs_env(inputs, store, name)` return zero-copy views through
+region-indexed returns, the empty view when absent, with `inputs_arg_count`
+and `inputs_env_present` telling absent from empty; `inputs_arg_fits`,
+`inputs_reserve_arg` and their `env` twins let a capture copy from the host
+straight into the store. Everything is bytes, not text.
+
+### `processnative`: capturing them at the edge (`import("processnative")`)
+
+`stdlib/processnative.oak` declares `Host.Read`: `processnative_args`
+appends every argument and `processnative_env(name)` the named variable,
+each all-or-nothing (a full store leaves the record unchanged and returns
+false; an unset variable returns true with no entry);
+`processnative_args_size` sizes the store. The bytes come from shims the
+code generator defines for a program that binds them — the argc/argv that
+`main` keeps and getenv, on every hosted target and wasi-libc
+(`docs/spec/90-backend.md` §2a); only such a program gets
+`main(int argc, char **argv)`. Variables are captured by name rather than
+enumerated: portable to wasi-libc's lazy environment, and the program states
+what it reads. A freestanding build has no arguments or environment.
+
+### `processsim`: inputs from the tape (`import("processsim")`)
+
+`stdlib/processsim.oak` appends the name `sim` and up to `max` arguments
+drawn from the tape — words, the empty argument, `-`, `--`, `--name`,
+`--name=value`, short-flag clusters, values that start with `-`, raw bytes
+including invalid UTF-8, long arguments — and decides set or unset for a
+named variable with a word, empty, long, raw or `=`-holding value. A zero
+tape is the name alone and nothing set.
+
+### `streamnative`: the byte-stream edge (`import("streamnative")`)
+
+`stdlib/streamnative.oak` fills a `buffer.Cursor`'s free tail from a
+descriptor (`streamnative_fill`: the count, 0 at end of input, negative on a
+host error, 0 without reading when the tail is full — compact first) and
+drains its live bytes to one (`streamnative_drain`, possibly short;
+`streamnative_drain_all` retries), declaring `Host.Read` and `Host.Write`.
+Reads use the generated `oak_host_read` shim, read(2) with EINTR retried
+behind a weak hook; writes use the host boundary's write hook. A
+freestanding build reads through the firmware's hook or sees end of input.
+The code between parses and formats bytes in the buffers, sans-I/O.
+
+### `streamsim`: simulated streams (`import("streamsim")`)
+
+`stdlib/streamsim.oak` delivers a scripted input into a cursor in
+tape-drawn chunks and captures drained output into caller storage, with
+faults from the tape — short reads and writes, EIO, an early end of input —
+one roll in eight among the kinds the mask enables, counted in the
+`StreamSim` ledger. A zero tape delivers whole chunks with no faults.
+
+### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
+
+`stdlib/crypto/drbg.oak` is HMAC_DRBG over HMAC-SHA-256 (NIST SP 800-90A
+Rev. 1 §10.1.2), pure, with its key, chain value and request count in a
+caller-owned record: `drbg_instantiate(seed)` with entropy, nonce and
+personalization (at least 32 bytes), `drbg_generate(out, additional)` up to
+65536 bytes per request, `drbg_reseed`, `drbg_uninstantiate`. The same seed
+gives the same bytes on every target. It reproduces the NIST CAVP
+`HMAC_DRBG.rsp` SHA-256 vector and matches an independent Go implementation
+across lengths, additional inputs and reseeds. Experimental, like the rest
+of `crypto/` (see CRYPTO.md).
+
+### `entropynative`: seeding at the edge (`import("entropynative")`)
+
+`stdlib/entropynative.oak` declares `Host.Entropy`:
+`entropynative_fill(dst)` reads getentropy(2), 256 bytes per call, through a
+weak `oak_host_entropy` hook the code generator defines (macOS, Linux,
+wasi-libc); `entropynative_u64` seeds a `random.Xoshiro`;
+`entropynative_drbg(state, label)` instantiates a generator from 48 fresh
+bytes and an application label. A freestanding build reads the firmware's
+hook, a hardware generator, and fails when there is none, so a board
+cannot seed silently from nothing.
+
+### `entropysim`: entropy from the tape (`import("entropysim")`)
+
+`stdlib/entropysim.oak` fills bytes straight from the tape
+(`entropysim_fill`), so a fuzzer steers every value a simulated decision
+reads, and seeds a generator from it (`entropysim_drbg`) for code whose API
+takes one; with `ENTROPYSIM_UNAVAILABLE` set, one roll in eight reports the
+source unavailable. A zero tape is all-zero entropy, the worst case code
+must still survive.
 
 ## `slab`: a bounded typed slab with generation handles (`import("slab")`)
 
