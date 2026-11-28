@@ -185,7 +185,7 @@ sat_layout: (vars: u32, clause_cap: u32, store_cap: u32, record_cap: u32): SatLa
   }
 }
 
-sat_lit_true: (lit: u32): u32 = lit % u32(2) == u32(1) ? u32(2) | u32(1)
+sat_lit_true: (lit: u32): u32 = u32(1) + (lit & u32(1))
 
 sat_state: (l: SatLayout, mem: [*]u32, k: u32): u32 = mem[l.state_at + k]
 sat_set: (l: SatLayout, mem: [*]u32, k: u32, v: u32): () { mem[l.state_at + k] = v }
@@ -202,8 +202,9 @@ sat_enqueue: (l: SatLayout, mem: [*]u32, lit: u32, reason: u32): () {
   sat_set(l, mem, ST_TRAIL_LEN, n + u32(1))
 }
 
-// sat_watch threads clause c's watch node for slot k (0 or 1) onto the
-// list of the literal in that slot.
+// sat_watch links slot k and caches the literal in the opposite slot.
+// Insertion and compaction install both nodes this way. Moving a watch
+// changes just the opposite node's cached literal.
 sat_watch: (l: SatLayout, mem: [*]u32, c: u32, k: u32): () {
   lit: u32 = mem[l.store_at + mem[l.starts_at + c] + k]
   node: u32 = u32(2) * c + k
@@ -546,7 +547,12 @@ sat_reduce: (l: SatLayout, mem: [*]u32): () {
 sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
   conflict: u32 = SAT_NONE
   qhead: u32 = sat_state(l, mem, ST_QHEAD)
-  while qhead < sat_state(l, mem, ST_TRAIL_LEN) && conflict == SAT_NONE {
+  // Enqueue can grow the trail during this walk. The two statistics are
+  // observed only after propagation returns, including on conflict.
+  trail_len_at: u32 = l.state_at + ST_TRAIL_LEN
+  visits: u32 = sat_state(l, mem, ST_WATCH_VISITS)
+  hits: u32 = sat_state(l, mem, ST_BLOCK_HITS)
+  while qhead < mem[trail_len_at] && conflict == SAT_NONE {
     p: u32 = mem[l.trail_at + qhead]
     qhead = qhead + u32(1)
     falsified: u32 = p ^ u32(1)
@@ -554,26 +560,24 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
     node: u32 = mem[l.watch_head_at + falsified]
     while node != SAT_NONE && conflict == SAT_NONE {
       next: u32 = mem[l.watch_next_at + node]
-      sat_set(l, mem, ST_WATCH_VISITS, sat_state(l, mem, ST_WATCH_VISITS) + u32(1))
-      blocker: u32 = mem[l.watch_block_at + node]
-      moved: Bool = false
-      mem[l.assign_at + blocker / u32(2)] == sat_lit_true(blocker) ? {
-        sat_set(l, mem, ST_BLOCK_HITS, sat_state(l, mem, ST_BLOCK_HITS) + u32(1))
-      } | {
-      c: u32 = node / u32(2)
-      k: u32 = node % u32(2)
-      start: u32 = mem[l.starts_at + c]
-      n: u32 = mem[l.lengths_at + c]
-      other: u32 = mem[l.store_at + start + (u32(1) - k)]
-      mem[l.watch_block_at + node] = other
+      visits = visits + u32(1)
+      other: u32 = mem[l.watch_block_at + node]
       other_value: u32 = mem[l.assign_at + other / u32(2)]
-      other_value == sat_lit_true(other) ? { } | {
+      moved: Bool = false
+      other_value == sat_lit_true(other) ? {
+        hits = hits + u32(1)
+      } | {
+        c: u32 = node / u32(2)
+        k: u32 = node % u32(2)
+        start: u32 = mem[l.starts_at + c]
+        n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
         j: u32 = 2
         while j < n && !moved {
           candidate: u32 = mem[l.store_at + start + j]
           value: u32 = mem[l.assign_at + candidate / u32(2)]
-          value == u32(0) || value == sat_lit_true(candidate) ? {
+          wanted: u32 = sat_lit_true(candidate)
+          value == u32(0) || value == wanted ? {
             mem[l.store_at + start + j] = falsified
             mem[l.store_at + start + k] = candidate
             // Keep both blockers equal to the other current watch. This
@@ -592,12 +596,13 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
           other_value == u32(0) ? { sat_enqueue(l, mem, other, c) } | { conflict = c }
         }
       }
-      }
       moved ? { } | { prev = node }
       node = next
     }
   }
   sat_set(l, mem, ST_QHEAD, qhead)
+  sat_set(l, mem, ST_WATCH_VISITS, visits)
+  sat_set(l, mem, ST_BLOCK_HITS, hits)
   conflict
 }
 
