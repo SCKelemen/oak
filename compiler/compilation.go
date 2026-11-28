@@ -835,22 +835,27 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 	})
 }
 
-// EmitExecutable links the program into a static executable with the Oak
+// EmitExecutable links the program into an executable with the Oak
 // assembler alone (docs/spec/94-assembler.md §9): every Oak function with
 // a body must have been lowered by the native backend (the stage switches
 // it on), the program must declare main and no globals, and the target
-// must be a Linux or freestanding one with an assembler lane. The result
-// is an ELF64 executable whose only code is the checked, encoded
-// functions and the target's start stub; no C is compiled and nothing
-// external links.
+// must be a Linux or freestanding one with an assembler lane, or
+// darwin/arm64. On Linux and the freestanding boards the result is a
+// static ELF64 executable whose only code is the checked, encoded
+// functions and the target's start stub; on darwin/arm64 it is an ad-hoc
+// signed Mach-O executable whose only code is those functions, entered by
+// dyld at main (asm.WriteExecutable). No C is compiled and nothing
+// external links: the Mach-O names dyld and libSystem only as the loader
+// and the exit path its environment provides.
 func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.InlineHelpers = true
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
-		if tgt.AsmArch() == "" || (tgt.OS != target.OSLinux && !tgt.Freestanding()) {
-			return nil, fmt.Errorf("link: no native executable format for %s (linux and freestanding targets on the arm64 and rv64 lanes)", tgt)
+		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64
+		if tgt.AsmArch() == "" || (tgt.OS != target.OSLinux && !tgt.Freestanding() && !darwin) {
+			return nil, fmt.Errorf("link: no native executable format for %s (linux and freestanding targets on the arm64 and rv64 lanes, and darwin/arm64)", tgt)
 		}
 		if err := comp.verifiedProfile(lowered); err != nil {
 			return nil, err
