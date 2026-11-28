@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/target"
 )
 
 // A writable top-level array is a span memory on both sides of the
@@ -65,5 +66,30 @@ func TestE2ENativeGlobalArrayProven(t *testing.T) {
 	}
 	if _, code, abnormal := buildAndRunFrom(t, "native_global_array_c", New().WithSource("global_array.oak", nativeGlobalArrayProgram)); abnormal || code != 42 {
 		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// The verdicts need no arm64 host: lowering and verifying for an AArch64
+// or RV64 target runs anywhere, so this half of the test runs on CI's
+// x86-64 hosts, where TestE2ENativeGlobalArrayProven skips. It was missing
+// when the AST printer changed the array type's spelling (2026-10-08) and
+// every writable top-level array fell back to "not modeled" unnoticed.
+func TestNativeGlobalArrayVerdictsOnEveryHost(t *testing.T) {
+	for _, tgt := range []target.Target{{OS: target.OSLinux, Arch: target.ArchArm64}, {OS: target.OSDarwin, Arch: target.ArchArm64}} {
+		var infos []string
+		comp := New().WithSource("global_array.oak", nativeGlobalArrayProgram).WithTarget(tgt).WithNativeBodies().WithNativeAsm().WithVerifyFresh().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+			if d.Source == "native" {
+				infos = append(infos, d.Message)
+			}
+		})
+		if _, err := comp.EmitNative(ObjectFormat(tgt)).Get(); err != nil {
+			t.Fatalf("%s: %v", tgt, err)
+		}
+		joined := strings.Join(infos, "\n")
+		for _, unit := range []string{"write_byte", "write_two", "sum_buf"} {
+			if !strings.Contains(joined, "asm unit "+unit+": proven equal to its Oak body") {
+				t.Errorf("%s: %s reads or writes the top-level array buf and must be proven; diagnostics:\n%s", tgt, unit, joined)
+			}
+		}
 	}
 }

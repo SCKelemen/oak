@@ -1042,7 +1042,7 @@ func (g *generator) globalAggregatePlace(name string, decl *ast.VariableDeclarat
 	if elemLayout != nil {
 		size = length * elemLayout.size
 	}
-	global := asm.Global{Type: decl.Type.String(), Aggregate: true, Size: size}
+	global := asm.Global{Type: globalArrayTypeText(decl, elem, elemLayout, length), Aggregate: true, Size: size}
 	addr, err := g.globalAddress(name, global)
 	if err != nil {
 		return place{}, err
@@ -4123,10 +4123,24 @@ func withArrayAggregates(globals map[string]asm.Global, aggregates map[string]*a
 			continue
 		}
 		if elem, length, isArray := arrayOf(decl.Type); isArray {
-			out[name] = asm.Global{Type: decl.Type.String(), Aggregate: true, Size: length * int64(elem.bits/8)}
+			out[name] = asm.Global{Type: globalArrayTypeText(decl, elem, nil, length), Aggregate: true, Size: length * int64(elem.bits/8)}
 		}
 	}
 	return out
+}
+
+// globalArrayTypeText is the type text an array global carries to the
+// verifier: for an array of integer scalars, asm.GlobalArrayType's
+// canonical `[N]uB` built from the array's shape, which the verifier reads
+// back as a span memory; otherwise (records, floats, vectors) the
+// declaration's own text, which it treats as an unmodeled aggregate. The
+// AST printer's spelling is never the contract: when it changed, every
+// writable top-level array silently stopped verifying.
+func globalArrayTypeText(decl *ast.VariableDeclaration, elem scalar, elemLayout *recordLayout, length int64) string {
+	if elemLayout == nil && !elem.isFloat && !elem.isVec && !elem.isBool && elem.bits > 0 {
+		return asm.GlobalArrayType(elem.bits, elem.signed, length)
+	}
+	return decl.Type.String()
 }
 
 // verificationGlobals retains declarations needed to interpret the original
