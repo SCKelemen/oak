@@ -4,7 +4,7 @@
 
 // 1. Missing initializer after equals
 bad1: i32 =
-// EXPECT_PARSE_ERROR: TokenKind EOF
+// EXPECT_PARSE_ERROR: expected an expression, found end of input
 
 // 2. Invalid array syntax
 bad2: [u8] = [4]u8{ 1, 2, 3 }
@@ -33,7 +33,7 @@ fn bad7(x: i32): string = {
         0 => "zero"
         1 => "one"
 }
-// EXPECT_PARSE_ERROR: no prefix parse function
+// EXPECT_PARSE_ERROR: expected an expression, found '=>'
 
 // 8. Invalid ADT syntax
 BadADT: type = {
