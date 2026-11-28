@@ -111,9 +111,26 @@ class RequiredBackendTests(unittest.TestCase):
 
     def test_cli_reports_inventory_process_and_output_errors(self):
         for error in (OSError("cannot launch"), UnicodeError("invalid output"), required.subprocess.CalledProcessError(2, ["go"])):
-            with self.subTest(error=error), patch.object(required, "run_suite", side_effect=error):
+            with self.subTest(error=error), patch.object(required, "download_modules"), patch.object(required, "run_suite", side_effect=error):
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(required.main(["llvm"]), 1)
+
+    def test_cli_downloads_modules_before_the_validated_json_run(self):
+        calls = []
+        with patch.object(required, "download_modules", side_effect=lambda: calls.append("download")), \
+                patch.object(required, "run_suite", side_effect=lambda suite: calls.append("run")):
+            self.assertEqual(required.main(["llvm"]), 0)
+        self.assertEqual(calls, ["download", "run"])
+        # A failed download is a failed check, never a silent pass.
+        failure = required.subprocess.CalledProcessError(1, ["go", "mod", "download"])
+        with patch.object(required, "download_modules", side_effect=failure), patch.object(required, "run_suite") as run:
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(required.main(["llvm"]), 1)
+        run.assert_not_called()
+        with patch.object(required.subprocess, "run") as call:
+            required.download_modules()
+        self.assertEqual(call.call_args.args[0], ["go", "mod", "download"])
+        self.assertTrue(call.call_args.kwargs.get("check"))
 
     def test_equipped_race_suites_use_race_for_inventory_and_execution(self):
         self.assertEqual({n for n, s in required.SUITES.items() if s.race},

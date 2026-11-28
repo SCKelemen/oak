@@ -1,0 +1,22 @@
+advance: (i: u32): u32 = i * u32(37) + u32(15)
+advance_step: theorem (i: u32) { advance(i + u32(1)) == advance(i) + u32(37) }
+gcd32: (a: u32, b: u32): u32 {
+  x: u32 = a
+  y: u32 = b
+  while y != u32(0) {
+    r: u32 = x % y
+    x = y
+    y = r
+  }
+  x
+}
+checksum: (n: u32): u32 {
+  i: u32 = 0
+  total: u32 = 0
+  while i < n {
+    total = total + gcd32(advance(i), u32(210))
+    i = i + u32(1)
+  }
+  total
+}
+main: (): i32 = checksum(u32(1000)) == u32(8408) ? i32(0) | i32(1)

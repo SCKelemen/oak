@@ -7167,7 +7167,6 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 				for m := range members {
 					list = append(list, m)
 				}
-				sort.Strings(list)
 				weak = append(weak, list)
 			}
 		}
@@ -7220,14 +7219,23 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 	}
 	// Weak adjacency between blocks, and the order: from the sides' block
 	// along the weak links, reversed.
-	adjacent := map[string][]string{}
-	for _, members := range weak {
-		for i := range members {
-			for j := range members {
-				bi, bj := find(members[i]), find(members[j])
-				if bi != bj {
-					adjacent[bi] = append(adjacent[bi], bj)
-				}
+	// A connective joins every pair of its blocks. Store the blocks once,
+	// then expand the group the first time the walk reaches any member.
+	groupsForBlock := map[string][]int{}
+	for group, members := range weak {
+		seen := map[string]bool{}
+		blocks := members[:0]
+		for _, member := range members {
+			block := find(member)
+			if !seen[block] {
+				seen[block] = true
+				blocks = append(blocks, block)
+			}
+		}
+		weak[group] = blocks
+		if len(blocks) > 1 {
+			for _, block := range blocks {
+				groupsForBlock[block] = append(groupsForBlock[block], group)
 			}
 		}
 	}
@@ -7245,14 +7253,18 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 			block := queue[0]
 			queue = queue[1:]
 			order = append(order, block)
-			next := append([]string(nil), adjacent[block]...)
-			sort.Strings(next)
-			for _, n := range next {
-				if !queued[n] {
-					queued[n] = true
-					queue = append(queue, n)
+			var next []string
+			for _, group := range groupsForBlock[block] {
+				for _, n := range weak[group] {
+					if !queued[n] {
+						queued[n] = true
+						next = append(next, n)
+					}
 				}
+				weak[group] = nil
 			}
+			sort.Strings(next)
+			queue = append(queue, next...)
 		}
 	}
 	for _, block := range blocks {

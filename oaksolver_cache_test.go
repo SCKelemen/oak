@@ -7,7 +7,51 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/toolchain"
 )
+
+func TestOakSolverCacheBuildSettings(t *testing.T) {
+	key := func(native bool) string {
+		t.Helper()
+		value, err := oakSolverCacheKey("oak", "cc", target.Host(), toolchain.Driver{}, native, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value
+	}
+	for _, tc := range []struct {
+		name       string
+		value      string
+		nativeOnly bool
+	}{
+		{"OAK_NATIVE_ONLY", "sat_lit_true", true},
+		{"OAK_NATIVE_LOOP_RESULT_HOMES", "1", true},
+		{"OAK_NATIVE_UNROLL_SMALL", "1", true},
+		{"OAK_OPT_BEAM", "2", true},
+		{"OAK_OPT_SKIP", "elide-guards", true},
+		{"OAK_VERIFY_ONLY", "lrat_fits", false},
+		{"OAK_VERIFY_OFF", "components", false},
+		{"OAK_VERIFY_BUDGET", "high", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(tc.name, "")
+			hosted, native := key(false), key(true)
+			t.Setenv(tc.name, tc.value)
+			if native == key(true) {
+				t.Fatal("native build reused the previous cache key")
+			}
+			if same := hosted == key(false); same != tc.nativeOnly {
+				t.Fatalf("hosted build kept the previous key: %v, want %v", same, tc.nativeOnly)
+			}
+			t.Setenv(tc.name, "")
+			if hosted != key(false) || native != key(true) {
+				t.Fatal("restoring the build settings changed the cache key")
+			}
+		})
+	}
+}
 
 func TestOakSolverCacheIntegrity(t *testing.T) {
 	for _, fault := range []string{"unchanged", "modified", "truncated", "missing", "symlink", "not-executable", "missing-manifest", "malformed-manifest", "wrong-key", "path-digest"} {

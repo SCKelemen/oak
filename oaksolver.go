@@ -930,20 +930,10 @@ func oakSolverBinary() (string, error) {
 	}
 	native := os.Getenv("OAK_SOLVER_NATIVE") != ""
 	sources := map[string]string{"oak.mod": "module oak.prove.solver\noak 0.1.0\n", "bdd.oak": oakSolverSource, "lower.oak": oakLoweringSource, "syntax.oak": oakSyntaxSource, "tree.oak": oakTreeSource, "protocol.oak": oakProtocolSource, "shell.oak": oakShellSource, "lean.oak": oakLeanSource, "explore.oak": oakExploreSource, "witness.oak": oakWitnessSource, "driver.oak": oakDriverHelpersSource, "lrat.oak": oakLRATSource, "lrat.arm64.oakasm": oakLRATArm64Source, "lrat.rv64.oakasm": oakLRATRV64Source, "sat.oak": oakSATSource, "model.oak": oakModelSource, "cnf.oak": oakCNFSource, "certify.oak": oakCertifySource, "main.oak": oakSolverDriverSource}
-	// JSON gives unambiguous field boundaries and sorts source-map keys.
-	inputs, err := json.Marshal(struct {
-		Version                          string
-		Compiler, CCompiler, Target, Asm string
-		Driver                           toolchain.Driver
-		Flags                            []string
-		Native                           bool
-		Sources                          map[string]string
-	}{"oak-solver-cache-v2", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, sources})
+	key, err := oakSolverCacheKey(compilerIdentity, ccIdentity, host, drv, native, sources)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(inputs)
-	key := hex.EncodeToString(sum[:])
 	dir := filepath.Join(os.TempDir(), "oak-solver-"+key)
 	return oakSolverCachedBinary(dir, key, func(work, binary string) error {
 		for name, text := range sources {
@@ -960,6 +950,37 @@ func oakSolverBinary() (string, error) {
 		}
 		return nil
 	})
+}
+
+func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Target, drv toolchain.Driver, native bool, sources map[string]string) (string, error) {
+	// Handwritten asm units go through verification even when the solver's
+	// Oak bodies use the C backend. Native-body selection and optimizer
+	// settings additionally affect which machine code a native build emits.
+	settings := map[string]string{
+		"OAK_VERIFY_ONLY":   os.Getenv("OAK_VERIFY_ONLY"),
+		"OAK_VERIFY_OFF":    os.Getenv("OAK_VERIFY_OFF"),
+		"OAK_VERIFY_BUDGET": os.Getenv("OAK_VERIFY_BUDGET"),
+	}
+	if native {
+		for _, name := range []string{"OAK_NATIVE_ONLY", "OAK_NATIVE_LOOP_RESULT_HOMES", "OAK_NATIVE_UNROLL_SMALL", "OAK_OPT_BEAM", "OAK_OPT_SKIP"} {
+			settings[name] = os.Getenv(name)
+		}
+	}
+	// JSON gives unambiguous field boundaries and sorts source-map keys.
+	inputs, err := json.Marshal(struct {
+		Version                          string
+		Compiler, CCompiler, Target, Asm string
+		Driver                           toolchain.Driver
+		Flags                            []string
+		Native                           bool
+		Settings                         map[string]string
+		Sources                          map[string]string
+	}{"oak-solver-cache-v3", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, settings, sources})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(inputs)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func oakSolverFileDigest(path string) (string, error) {
