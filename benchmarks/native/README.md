@@ -10,11 +10,18 @@ results hold there.
 ## Compiling the native solver
 
 The optimizer fingerprints the checked program once per native lowering pass.
-On an Apple M5 Max, a cold build of the complete solver package with nine
-functions selected for native lowering used 93.46 and 98.67 seconds of CPU
-before this change, and 62.59 and 65.22 seconds afterward. All four builds
-produced the same executable bytes. Other workloads ran on the host, and
-elapsed times varied more than CPU time. [Individual timings, build settings and checksums](results/solver-native-build-2026-11-28.json)
+Each sample below compiles the entire solver package from cold caches, with
+nine functions selected for native lowering. CPU seconds include the Oak
+compiler, the host C compiler and the linker.
+
+| Target | Before (CPU s) | After (CPU s) | Change in mean CPU time |
+| --- | --- | --- | --- |
+| [macOS ARM64, Apple M5 Max](results/solver-native-build-2026-11-28.json) | 98.67, 93.46 | 62.59, 65.22 | −33.5% |
+| [Debian 12 ARM64, four-vCPU Lima VM](results/solver-native-build-linux-arm64-2026-11-28.json) | 147.68, 134.80 | 116.91, 134.92 | −10.9% |
+
+All four builds on each target produced the same executable bytes. The runs
+used the same Mac and shared it with other workloads. The Linux CPU ranges
+overlap. Both records include wall times, memory use and executable hashes.
 
 Run the same selection through the solver's normal build path on macOS or
 Linux ARM64. Each benchmark iteration starts with empty caches.

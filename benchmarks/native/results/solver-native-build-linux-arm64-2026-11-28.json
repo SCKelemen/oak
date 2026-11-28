@@ -1,0 +1,58 @@
+{
+  "host": "Debian GNU/Linux 12, linux/arm64, 4-vCPU 16-GiB Lima VM on Apple M5 Max",
+  "go_version": "go1.27.3",
+  "baseline": "0b7a5cf5e10d1381260158b3d67f50965d807e01",
+  "candidate": "221a3bb4594c2497bc6c4b3e5eb5ce1ba2d5bf86",
+  "workload": "oak build --native on the complete embedded solver source package, with the nine listed functions selected for native lowering",
+  "native_functions": [
+    "solver_init",
+    "next_pow2",
+    "node_count",
+    "exceeded",
+    "work_tick",
+    "scheduled_op",
+    "bdd_allocation_words",
+    "bdd_allocation_fits",
+    "fop_arity"
+  ],
+  "environment": {
+    "GOMAXPROCS": "4",
+    "OAKCACHE": "off",
+    "OAK_VERIFY_CACHE": "0"
+  },
+  "runs": [
+    {
+      "revision": "after",
+      "wall_seconds": 88.2,
+      "user_cpu_seconds": 109.51,
+      "system_cpu_seconds": 7.4,
+      "peak_resident_bytes": 3061362688,
+      "executable_sha256": "33803b56d55afcae8f00ef96fa364832d27a25096f63913fe934cf8d28c408b2"
+    },
+    {
+      "revision": "before",
+      "wall_seconds": 122.87,
+      "user_cpu_seconds": 139.4,
+      "system_cpu_seconds": 8.28,
+      "peak_resident_bytes": 3136978944,
+      "executable_sha256": "33803b56d55afcae8f00ef96fa364832d27a25096f63913fe934cf8d28c408b2"
+    },
+    {
+      "revision": "before",
+      "wall_seconds": 111.53,
+      "user_cpu_seconds": 127.91,
+      "system_cpu_seconds": 6.89,
+      "peak_resident_bytes": 2700333056,
+      "executable_sha256": "33803b56d55afcae8f00ef96fa364832d27a25096f63913fe934cf8d28c408b2"
+    },
+    {
+      "revision": "after",
+      "wall_seconds": 83.51,
+      "user_cpu_seconds": 124.61,
+      "system_cpu_seconds": 10.31,
+      "peak_resident_bytes": 2972332032,
+      "executable_sha256": "33803b56d55afcae8f00ef96fa364832d27a25096f63913fe934cf8d28c408b2"
+    }
+  ],
+  "c_compiler": "GCC 12.2.0 (Debian 12.2.0-14+deb12u1)"
+}
