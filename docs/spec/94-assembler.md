@@ -3436,8 +3436,11 @@ covers; the verifier leaves a body with stack parameters trusted (the
 incoming area is not in its model yet). Alongside, a call no longer holds
 every argument in a scratch register until the moves: a constant is
 materialized into its place at the move, a variable whose home is no
-argument register is read there at the move, and a stack-bound argument
-is stored as soon as it is computed — which took `main`'s calls with nine
+argument register is read there at the move, and a computed stack argument
+can go straight to its ABI slot once later arguments no longer need the
+outgoing area. Before a nested call that uses stack arguments, the caller
+saves the value in its own frame and copies it to its ABI slot after
+argument evaluation. Early release of the scratch registers took `main`'s calls with nine
 arguments out of "an expression deeper than the scratch registers", and
 which the checker corrected once on the way (a variable so deferred is
 read after every call among the later arguments, so the liveness

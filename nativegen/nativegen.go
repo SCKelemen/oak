@@ -8304,44 +8304,63 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		isConst  bool
 		constant uint64
 		stored   bool
+		stagedAt int64 // stack-pointer offset of a private copy, past the outgoing area
 	}
-	// The integer-class arguments' places, from the callee's signature
-	// (asm/abi.go): known before the arguments are evaluated, so one bound
-	// for the stack is stored as soon as it is computed and holds no
-	// scratch register across the arguments after it.
-	var classes []asm.ArgClass
-	var intArgs []int
-	for i, p := range callee.Parameters {
+	classes := make([]asm.ArgClass, 0, len(callee.Parameters))
+	for _, p := range callee.Parameters {
 		class, ok := g.argClassOfAll(p.Type)
 		if !ok {
 			return 0, unsupported("a call to %s (parameter %s: %s)", ident.Value, p.Name.Value, p.Type.String())
 		}
 		classes = append(classes, class)
-		intArgs = append(intArgs, i)
 	}
 	places, stackBytes := asm.LayoutArguments(classes, g.packedStack)
 	if stackBytes > g.outgoing {
 		return 0, unsupported("a call to %s: %d bytes of stack arguments, more than the frame reserved", ident.Value, stackBytes)
 	}
-	placeOf := map[int]asm.ArgPlace{}
-	for k, i := range intArgs {
-		placeOf[i] = places[k]
+	// Nested calls use the same outgoing area. Publish a stack argument
+	// only after the last later expression that may write that area.
+	lastStackCall := -1
+	if stackBytes > 0 {
+		firstStack := 0
+		for !places[firstStack].OnStack {
+			firstStack++
+		}
+		for i := len(e.Arguments) - 1; i > firstStack; i-- {
+			if g.outgoingArea(e.Arguments[i]) > 0 {
+				lastStackCall = i
+				break
+			}
+		}
 	}
-	var args []argument
-	// push records an argument; one bound for the stack in scratch
-	// registers is stored to its slot now and its registers released.
+	args := make([]argument, 0, len(e.Arguments))
 	push := func(i int, a argument) {
-		place := placeOf[i]
+		place := places[i]
 		if place.OnStack && !a.fixed && !a.isConst && len(a.regs) > 0 {
+			offset := place.Offset
+			if i < lastStackCall {
+				// Keep even a long sequence of arguments out of scratch
+				// registers while the nested call evaluates its own arguments.
+				if a.types[0].isVec && g.nslots%2 != 0 {
+					g.nslots++
+				}
+				offset = g.slotMem(8 * g.nslots).Offset
+				a.stagedAt = offset
+				g.nslots += int64(len(a.regs))
+				if a.types[0].isVec {
+					g.nslots++ // a vector occupies two adjacent slots
+				}
+			}
 			for j, r := range a.regs {
 				operand := reg(r, a.types[j])
 				if a.types[j].isVec {
 					operand = qreg(r - vecBase) // a vector's sixteen bytes, whole
 				}
-				g.emit(stackStoreOf(a.types[j], len(a.regs) == 1), operand, mem(place.Offset+int64(8*j)))
+				store := stackStoreOf(a.types[j], len(a.regs) == 1 && a.stagedAt == 0)
+				g.emit(store, operand, mem(offset+int64(8*j)))
 				g.release(r)
 			}
-			a.regs, a.stored = nil, true
+			a.regs, a.stored = nil, a.stagedAt == 0
 		}
 		args = append(args, a)
 	}
@@ -8472,8 +8491,25 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		g.emit("str", spillReg(r), g.slotMem(g.spillSlot(r)))
 	}
 	for i, arg := range args {
-		place := placeOf[i]
+		place := places[i]
 		if arg.stored {
+			continue
+		}
+		if arg.stagedAt != 0 {
+			for j, typ := range arg.types {
+				r, err := g.alloc(typ)
+				if err != nil {
+					return 0, err
+				}
+				operand := reg(r, typ)
+				if typ.isVec {
+					operand = qreg(r - vecBase)
+				}
+				delta := int64(8 * j)
+				g.emit("ldr", operand, mem(arg.stagedAt+delta))
+				g.emit(stackStoreOf(typ, len(arg.types) == 1), operand, mem(place.Offset+delta))
+				g.release(r)
+			}
 			continue
 		}
 		if arg.isConst {
