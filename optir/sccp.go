@@ -392,8 +392,10 @@ func validateSCCPOperation(operation Operation, types map[ValueID]Type) error {
 			return fmt.Errorf("has effects %v, want exactly one memory-write effect", operation.Effects)
 		}
 	case OpCall:
-		if len(operation.Results) != 1 {
-			return fmt.Errorf("has %d results, want exactly one", len(operation.Results))
+		// A callee with a flattened aggregate result returns several values;
+		// every one of them is overdefined.
+		if len(operation.Results) == 0 {
+			return fmt.Errorf("has 0 results, want at least one")
 		}
 		if len(operation.Effects) != 1 || operation.Effects[0] != EffectCall {
 			return fmt.Errorf("has effects %v, want exactly one call effect", operation.Effects)

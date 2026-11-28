@@ -3,7 +3,7 @@ package check
 type frame struct {
 	kind        byte
 	height      int
-	result      ValueType // empty for no result
+	results     []ValueType // blocks have zero or one; the function frame may have more
 	unreachable bool
 }
 
@@ -48,11 +48,15 @@ func (v *bodyValidator) unreachable() {
 	f.unreachable = true
 }
 
+func (v *bodyValidator) popAll(types []ValueType) {
+	for i := len(types) - 1; i >= 0; i-- {
+		v.pop(types[i])
+	}
+}
+
 func (v *bodyValidator) finishFrame() frame {
 	f := v.control[len(v.control)-1]
-	if f.result != "" {
-		v.pop(f.result)
-	}
+	v.popAll(f.results)
 	if len(v.values) != f.height {
 		v.r.fail("extra operands at end of control frame")
 	}
@@ -85,11 +89,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 	if *totalLocals > maxTotalLocals {
 		r.fail("module local count limit exceeded")
 	}
-	result := ValueType("")
-	if len(sig.results) != 0 {
-		result = sig.results[0]
-	}
-	v := bodyValidator{r: r, control: []frame{{kind: 0xff, result: result}}}
+	v := bodyValidator{r: r, control: []frame{{kind: 0xff, results: sig.results}}}
 	for r.err == nil && len(v.control) != 0 {
 		*instructions++
 		if *instructions > maxInstructions {
@@ -109,13 +109,13 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			if op == 0x04 {
 				v.pop(I32)
 			}
-			var end ValueType
+			var end []ValueType
 			switch byte(ins.Immediate) {
 			case 0x40:
 			case 0x7f:
-				end = I32
+				end = []ValueType{I32}
 			case 0x7e:
-				end = I64
+				end = []ValueType{I64}
 			default:
 				r.fail("unsupported block type")
 			}
@@ -123,21 +123,23 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 				r.fail("control depth limit exceeded")
 				break
 			}
-			v.control = append(v.control, frame{kind: op, height: len(v.values), result: end})
+			v.control = append(v.control, frame{kind: op, height: len(v.values), results: end})
 		case 0x05: // else validates the then arm, then starts a fresh arm
 			f := v.finishFrame()
 			if f.kind != 0x04 {
 				r.fail("else without matching if")
 				break
 			}
-			v.control = append(v.control, frame{kind: 0x05, height: f.height, result: f.result})
+			v.control = append(v.control, frame{kind: 0x05, height: f.height, results: f.results})
 		case 0x0b: // end
 			f := v.finishFrame()
-			if f.kind == 0x04 && f.result != "" {
+			if f.kind == 0x04 && len(f.results) != 0 {
 				r.fail("result-producing if requires else")
 			}
 			if len(v.control) != 0 {
-				v.push(f.result)
+				for _, t := range f.results {
+					v.push(t)
+				}
 			}
 		case 0x0c, 0x0d: // br / br_if
 			depth := uint32(ins.Immediate)
@@ -149,18 +151,18 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 				v.pop(I32)
 			}
 			label := v.control[len(v.control)-1-int(depth)]
-			if label.kind != 0x03 && label.result != "" {
-				v.pop(label.result)
+			if label.kind != 0x03 {
+				v.popAll(label.results)
 			}
 			if op == 0x0c {
 				v.unreachable()
 			} else if label.kind != 0x03 {
-				v.push(label.result)
+				for _, t := range label.results {
+					v.push(t)
+				}
 			}
 		case 0x0f: // return
-			if result != "" {
-				v.pop(result)
-			}
+			v.popAll(sig.results)
 			v.unreachable()
 		case 0x10: // call, including forward and recursive references
 			idx := uint32(ins.Immediate)
@@ -211,6 +213,22 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 		case 0x7c, 0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85:
 			v.pop(I64)
 			v.pop(I64)
+			v.push(I64)
+		// Scalar v2 additions. Shift counts are operands of the shifted width;
+		// type validation cannot establish Oak's count < width guard.
+		case 0x74, 0x76: // i32.shl, i32.shr_u
+			v.pop(I32)
+			v.pop(I32)
+			v.push(I32)
+		case 0x86, 0x88: // i64.shl, i64.shr_u
+			v.pop(I64)
+			v.pop(I64)
+			v.push(I64)
+		case 0xa7: // i32.wrap_i64
+			v.pop(I64)
+			v.push(I32)
+		case 0xac, 0xad: // i64.extend_i32_s, i64.extend_i32_u
+			v.pop(I32)
 			v.push(I64)
 		default:
 			r.fail("unsupported opcode 0x%02x", op)

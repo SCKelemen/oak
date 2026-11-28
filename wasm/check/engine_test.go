@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,8 +31,9 @@ func TestWasmEngineValidation(t *testing.T) {
 	}
 	for _, tt := range controlFixtures() {
 		base := scalarFixture(tt.result, tt.code...)
-		// Type-indexed blocks are valid Core Wasm, intentionally outside v1.
-		add(base, tt.name != "unsupported block index")
+		// Type-indexed blocks and the named opcodes are valid Core Wasm,
+		// intentionally outside the profile: the implication stays one-way.
+		add(base, tt.name != "unsupported block index" && !strings.HasPrefix(tt.name, "outside profile"))
 		for i := range base {
 			for _, mask := range []byte{1, 0x40, 0x80, 0xff} {
 				mutated := append([]byte(nil), base...)
@@ -39,6 +41,9 @@ func TestWasmEngineValidation(t *testing.T) {
 				add(mutated, false)
 			}
 		}
+	}
+	for _, tt := range multiValueFixtures() {
+		add(tt.data, true)
 	}
 	// Well-formed non-minimal signed LEB encodings must remain accepted.
 	add(scalarFixture(0x7f, 0x41, 0xaa, 0, 0x0b), true)

@@ -296,8 +296,10 @@ func TestStatefulCopyCurrentOptIRAndWasmRefusals(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("expected current OptIR refusals missing: %v", want)
 	}
-	if _, err := comp.EmitWasm().Get(); err == nil || !strings.Contains(err.Error(), "scalar profile supports function declarations only") {
-		t.Fatalf("current Wasm package-declaration refusal changed: %v", err)
+	// Type declarations are admitted since scalar v2; the spliced standard
+	// library's span parameters are the first refusal now.
+	if _, err := comp.EmitWasm().Get(); err == nil || !strings.Contains(err.Error(), "is outside the scalar and flattened-aggregate OptIR subset") {
+		t.Fatalf("current Wasm span refusal changed: %v", err)
 	} else {
 		t.Log(err)
 	}

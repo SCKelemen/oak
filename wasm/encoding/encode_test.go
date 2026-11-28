@@ -91,8 +91,13 @@ func TestInstructionDecoderRefusalsAndPadding(t *testing.T) {
 	}
 }
 
+// scalarV2Only holds the seven scalar-v2 additions that wasm/check decodes
+// but this assembler does not encode: i32.shl, i32.shr_u, i64.shl,
+// i64.shr_u, i32.wrap_i64, i64.extend_i32_s and i64.extend_i32_u.
+var scalarV2Only = map[byte]bool{0x74: true, 0x76: true, 0x86: true, 0x88: true, 0xa7: true, 0xac: true, 0xad: true}
+
 func FuzzInstructionDecode(f *testing.F) {
-	for _, seed := range [][]byte{{0x41, 0x7f}, {0x20, 0xff, 0xff, 0xff, 0xff, 0x0f}, {0x04, 0x40}, {0xff}} {
+	for _, seed := range [][]byte{{0x41, 0x7f}, {0x20, 0xff, 0xff, 0xff, 0xff, 0x0f}, {0x04, 0x40}, {0xff}, {0xad}, {0x74}} {
 		f.Add(seed)
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -102,6 +107,18 @@ func FuzzInstructionDecode(f *testing.F) {
 		}
 		if n < 1 || n > 11 || n > len(data) {
 			t.Fatalf("invalid consumption %d", n)
+		}
+		if scalarV2Only[i.Opcode] {
+			// wasm/check admits these; the assembler, its Oak twin and its
+			// Lean model cover scalar v1 only (see the package comment).
+			// Pin the boundary so extending the assembler updates this test.
+			if n != 1 || i.Immediate != 0 {
+				t.Fatalf("scalar-v2 opcode 0x%02x decoded with immediate %d over %d bytes", i.Opcode, i.Immediate, n)
+			}
+			if _, err := encoding.Assemble([]encoding.Instruction{{Opcode: i.Opcode}}); err == nil {
+				t.Fatalf("the assembler now covers 0x%02x: drop it from scalarV2Only and round-trip it", i.Opcode)
+			}
+			return
 		}
 		canonical, err := encoding.Assemble([]encoding.Instruction{{Opcode: i.Opcode, Immediate: i.Immediate}})
 		if err != nil {

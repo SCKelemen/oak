@@ -84,6 +84,9 @@ type optIRCallEffectPlanner struct {
 	functions map[string]*ast.FunctionStatement
 	visiting  map[string]bool
 	cache     map[string]optIRCheckedProjection
+	// profile selects extended source forms for a consumer that reviewed
+	// them (optir_profile.go). The zero value is the established subset.
+	profile optIRProfile
 }
 
 type optIRCheckedProjection struct {
@@ -133,7 +136,7 @@ func (planner *optIRCallEffectPlanner) lower(function *ast.FunctionStatement) (o
 	planner.visiting[name] = true
 	defer delete(planner.visiting, name)
 
-	structured, facts, memory, err := lowerCheckedOptIRFunctionWithCalls(function, planner.tc, planner.globals, planner.authorizeCall)
+	structured, facts, memory, err := lowerCheckedOptIRFunctionWithCalls(function, planner.tc, planner.globals, planner.authorizeCall, planner.profile)
 	if err != nil {
 		return optIRCheckedProjection{}, err
 	}
@@ -170,7 +173,7 @@ func (planner *optIRCallEffectPlanner) lowerRoot(function *ast.FunctionStatement
 	if !errors.As(strictErr, &unsupported) {
 		return optIRCheckedProjection{}, strictErr
 	}
-	structured, facts, memory, err := lowerCheckedOptIRFunction(function, planner.tc, planner.globals)
+	structured, facts, memory, err := lowerCheckedOptIRFunctionWithCalls(function, planner.tc, planner.globals, nil, planner.profile)
 	if err != nil {
 		return optIRCheckedProjection{}, strictErr
 	}
@@ -345,6 +348,11 @@ type optIRLowerer struct {
 	env    map[string]optir.Value
 	facts  *optIRFactBuilder
 	memory *optIRMemoryBuilder
+	// profile is the planner's extended-form selection; breakFlag names the
+	// carried Bool of the innermost loop whose body may break, while lowering
+	// a statement context of that body ("" everywhere else).
+	profile   optIRProfile
+	breakFlag string
 }
 
 type optIRFactBuilder struct {
@@ -363,10 +371,10 @@ type optIRMemoryBuilder struct {
 }
 
 func lowerCheckedOptIRFunction(function *ast.FunctionStatement, tc *typechecker.TypeChecker, globals map[string]optir.Type) (optir.Function, optir.CheckedFactAuthority, optir.CheckedMemoryAuthority, error) {
-	return lowerCheckedOptIRFunctionWithCalls(function, tc, globals, nil)
+	return lowerCheckedOptIRFunctionWithCalls(function, tc, globals, nil, optIRProfile{})
 }
 
-func lowerCheckedOptIRFunctionWithCalls(function *ast.FunctionStatement, tc *typechecker.TypeChecker, globals map[string]optir.Type, authorizeCall func(string) (optir.CheckedMemoryCallSummary, error)) (optir.Function, optir.CheckedFactAuthority, optir.CheckedMemoryAuthority, error) {
+func lowerCheckedOptIRFunctionWithCalls(function *ast.FunctionStatement, tc *typechecker.TypeChecker, globals map[string]optir.Type, authorizeCall func(string) (optir.CheckedMemoryCallSummary, error), profile optIRProfile) (optir.Function, optir.CheckedFactAuthority, optir.CheckedMemoryAuthority, error) {
 	if function.Receiver != nil {
 		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, refuseOptIR(function.Token, "methods are not in the first OptIR projection subset")
 	}
@@ -382,11 +390,11 @@ func lowerCheckedOptIRFunctionWithCalls(function *ast.FunctionStatement, tc *typ
 		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, fmt.Errorf("compiler: checked signature for OptIR function %s is unavailable", function.Name.Value)
 	}
 	resultType, supported := checkedOptIRType(tc, signature.ReturnType)
-	if !supported {
+	if !supported && !profile.aggregates {
 		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, refuseOptIR(function.Token, "return type %s is outside the scalar OptIR subset", signature.ReturnType)
 	}
 	lowerer := &optIRLowerer{
-		tc: tc, ids: &optIRIDs{next: 1}, env: map[string]optir.Value{},
+		tc: tc, ids: &optIRIDs{next: 1}, env: map[string]optir.Value{}, profile: profile,
 		facts: &optIRFactBuilder{records: map[string]optir.CheckedFactRecord{}, values: map[string]optir.ValueID{}},
 		memory: &optIRMemoryBuilder{
 			globals: globals, records: map[string]optir.CheckedMemoryAccessRecord{},
@@ -394,11 +402,42 @@ func lowerCheckedOptIRFunctionWithCalls(function *ast.FunctionStatement, tc *typ
 		},
 	}
 	structured := optir.Function{Name: function.Name.Value, Results: []optir.Type{resultType}}
+	// Under the aggregate profile a record or sum result returns its
+	// flattened leaves as several results (optir_aggregate.go).
+	var resultShape *optIRShape
+	if !supported {
+		shape, err := lowerer.shapeOf(signature.ReturnType, function.Token)
+		if err != nil {
+			return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, err
+		}
+		resultShape = shape
+		structured.Results = shape.leafTypes()
+	}
+	type flattenedParameter struct {
+		name  string
+		shape *optIRShape
+		tok   token.Token
+	}
+	var flattened []flattenedParameter
 	for index, parameter := range function.Parameters {
 		if parameter == nil || parameter.Name == nil || parameter.Variadic {
 			return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, refuseOptIR(function.Token, "variadic or unnamed parameters are outside the scalar OptIR subset")
 		}
 		typ, ok := checkedOptIRType(tc, signature.Parameters[index])
+		if !ok && profile.aggregates {
+			shape, err := lowerer.shapeOf(signature.Parameters[index], parameter.Token)
+			if err != nil {
+				return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, err
+			}
+			types := shape.leafTypes()
+			for i, path := range shape.leafPaths() {
+				value := lowerer.ids.value(types[i], parameter.Name.Value+path, optIRSource(parameter.Token))
+				structured.Parameters = append(structured.Parameters, value)
+				lowerer.env[parameter.Name.Value+path] = value
+			}
+			flattened = append(flattened, flattenedParameter{name: parameter.Name.Value, shape: shape, tok: parameter.Token})
+			continue
+		}
 		if !ok {
 			return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, refuseOptIR(parameter.Token, "parameter %s has unsupported type %s", parameter.Name.Value, signature.Parameters[index])
 		}
@@ -406,22 +445,40 @@ func lowerCheckedOptIRFunctionWithCalls(function *ast.FunctionStatement, tc *typ
 		structured.Parameters = append(structured.Parameters, value)
 		lowerer.env[parameter.Name.Value] = value
 	}
+	for _, parameter := range flattened {
+		lowerer.emitTagGuards(&structured.Body, parameter.name, parameter.shape, parameter.tok)
+	}
 
 	var returned optir.Value
+	var aggregate optIRValue
 	var err error
 	switch body := function.Body.(type) {
 	case *ast.BlockExpression:
-		returned, err = lowerer.lowerBlock(body.Block, &structured.Body, true, false)
+		if resultShape != nil {
+			aggregate, err = lowerer.lowerBlockValue(body.Block, resultShape, &structured.Body, false)
+		} else {
+			returned, err = lowerer.lowerBlock(body.Block, &structured.Body, true, false)
+		}
 	default:
-		returned, err = lowerer.lowerExpression(body, &structured.Body)
+		if resultShape != nil {
+			aggregate, err = lowerer.lowerValueAs(body, resultShape, &structured.Body)
+		} else {
+			returned, err = lowerer.lowerExpression(body, &structured.Body)
+		}
 	}
 	if err != nil {
 		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, err
 	}
-	if returned.Type != resultType {
-		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, fmt.Errorf("compiler: OptIR function %s produced %s, checked return is %s", function.Name.Value, returned.Type, resultType)
+	if resultShape != nil {
+		for _, leaf := range aggregate.leaves {
+			structured.Body.Yield = append(structured.Body.Yield, leaf.ID)
+		}
+	} else {
+		if returned.Type != resultType {
+			return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, fmt.Errorf("compiler: OptIR function %s produced %s, checked return is %s", function.Name.Value, returned.Type, resultType)
+		}
+		structured.Body.Yield = []optir.ValueID{returned.ID}
 	}
-	structured.Body.Yield = []optir.ValueID{returned.ID}
 	if lowerer.facts.err != nil {
 		return optir.Function{}, optir.CheckedFactAuthority{}, optir.CheckedMemoryAuthority{}, lowerer.facts.err
 	}
@@ -515,7 +572,7 @@ func (lowerer *optIRLowerer) clone() *optIRLowerer {
 	for name, value := range lowerer.env {
 		environment[name] = value
 	}
-	return &optIRLowerer{tc: lowerer.tc, ids: lowerer.ids, env: environment, facts: lowerer.facts, memory: lowerer.memory}
+	return &optIRLowerer{tc: lowerer.tc, ids: lowerer.ids, env: environment, facts: lowerer.facts, memory: lowerer.memory, profile: lowerer.profile, breakFlag: lowerer.breakFlag}
 }
 
 func (lowerer *optIRLowerer) lowerBlock(block *ast.BlockStatement, region *optir.Region, wantResult, scoped bool) (optir.Value, error) {
@@ -534,6 +591,14 @@ func (lowerer *optIRLowerer) lowerBlock(block *ast.BlockStatement, region *optir
 				}
 			}
 		}()
+	}
+	if lowerer.profile.statements {
+		if wantResult && block.DeferredFrom != 0 {
+			// The checker binds a valued tail before deferred statements and
+			// clears DeferredFrom; a block still marked has no checked value.
+			return optir.Value{}, refuseOptIR(block.Token, "valued block with unresolved deferred statements is outside the OptIR profile")
+		}
+		return lowerer.lowerStatements(block.Statements, region, wantResult, block.Token)
 	}
 	var last optir.Value
 	for index, statement := range block.Statements {
@@ -557,6 +622,11 @@ func (lowerer *optIRLowerer) lowerBlock(block *ast.BlockStatement, region *optir
 }
 
 func (lowerer *optIRLowerer) lowerStatement(statement ast.Statement, region *optir.Region) (optir.Value, bool, error) {
+	if lowerer.profile.statements {
+		if value, produced, handled, err := lowerer.lowerProfileStatement(statement, region); handled {
+			return value, produced, err
+		}
+	}
 	switch current := statement.(type) {
 	case *ast.ExpressionStatement:
 		value, err := lowerer.lowerExpression(current.Expression, region)
@@ -619,6 +689,15 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 	if expression == nil {
 		return optir.Value{}, refuseOptIR(token.Token{}, "nil expression is outside OptIR")
 	}
+	if lowerer.breakFlag != "" {
+		// A break inside a value would need a control transfer that the
+		// carried-flag loop lowering cannot express. Only statement contexts
+		// of the loop body (optir_profile.go) keep the flag; a break reached
+		// from here refuses in lowerStatement.
+		flag := lowerer.breakFlag
+		lowerer.breakFlag = ""
+		defer func() { lowerer.breakFlag = flag }()
+	}
 	sourceToken, positioned := ast.ExpressionToken(expression)
 	if !positioned {
 		return optir.Value{}, refuseOptIR(token.Token{}, "expression %T has no stable source identity", expression)
@@ -633,6 +712,12 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 		if !exists {
 			globalType, isGlobal := lowerer.memory.globals[current.Value]
 			if !isGlobal {
+				if constant, folded := lowerer.profile.constants[current.Value]; folded {
+					return lowerer.emitConstantGlobal(region, current, constant, resultType)
+				}
+				if reason, unreadable := lowerer.profile.globals[current.Value]; unreadable {
+					return optir.Value{}, refuseOptIR(current.Token, "%s", reason)
+				}
 				return optir.Value{}, refuseOptIR(current.Token, "identifier %s is not a scalar local or checked global", current.Value)
 			}
 			if globalType != resultType {
@@ -657,6 +742,13 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 	case *ast.Boolean:
 		return lowerer.emit(region, optir.OpConstBool, resultType, "boolean", sourceToken, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.FormatBool(current.Value)}}), nil
 	case *ast.PrefixExpression:
+		if lowerer.profile.integers && current.Operator == "-" {
+			if literal, isLiteral := current.Right.(*ast.IntegerLiteral); isLiteral {
+				if value, folded := lowerer.negatedLiteral(current, literal, resultType, region); folded {
+					return value, nil
+				}
+			}
+		}
 		operand, err := lowerer.lowerExpression(current.Right, region)
 		if err != nil {
 			return optir.Value{}, err
@@ -667,6 +759,11 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 			code = optir.OpBoolNot
 		case "-":
 			code = optir.OpIntNeg
+		case "^":
+			if lowerer.profile.integers {
+				return lowerer.lowerComplement(current, operand, resultType, region)
+			}
+			return optir.Value{}, refuseOptIR(current.Token, "prefix operator %s is outside the first OptIR subset", current.Operator)
 		default:
 			return optir.Value{}, refuseOptIR(current.Token, "prefix operator %s is outside the first OptIR subset", current.Operator)
 		}
@@ -681,7 +778,21 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 	case *ast.BlockExpression:
 		return lowerer.lowerBlock(current.Block, region, true, true)
 	case *ast.MatchExpression:
+		if lowerer.profile.aggregates {
+			if scrutineeType, err := lowerer.expressionType(current.Scrutinee); err != nil || scrutineeType != optir.TypeBool {
+				value, err := lowerer.lowerMatchValue(current, &optIRShape{leaf: resultType}, region)
+				if err != nil {
+					return optir.Value{}, err
+				}
+				return value.leaves[0], nil
+			}
+		}
 		return lowerer.lowerBooleanMatch(current, resultType, region)
+	case *ast.IndexExpression:
+		if lowerer.profile.aggregates && current.Dot {
+			return lowerer.lowerFieldScalar(current, resultType, region)
+		}
+		return optir.Value{}, refuseOptIR(sourceToken, "expression %T is outside the first OptIR subset", expression)
 	default:
 		return optir.Value{}, refuseOptIR(sourceToken, "expression %T is outside the first OptIR subset", expression)
 	}
@@ -763,6 +874,14 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	if !named || call.ResolvedMethod != "" {
 		return optir.Value{}, refuseOptIR(call.Token, "indirect and method calls are outside the first OptIR subset")
 	}
+	if lowerer.profile.statements && callee.Value == "assert" && !lowerer.profile.declared[callee.Value] {
+		return lowerer.lowerAssert(call, resultType, region)
+	}
+	if lowerer.profile.integers && !lowerer.profile.declared[callee.Value] {
+		if target, operation, source, isConversion := typechecker.ConversionParts(callee.Value); isConversion {
+			return lowerer.lowerConversion(call, target, operation, source, resultType, region)
+		}
+	}
 	if lowerer.tc.FixedWidthName(callee.Value) != "" {
 		if len(call.Arguments) != 1 {
 			return optir.Value{}, refuseOptIR(call.Token, "integer construction requires one scalar operand")
@@ -790,35 +909,13 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 		}
 		return lowerer.emit(region, optir.OpCastInt, resultType, "cast", call.Token, []optir.ValueID{operand.ID}, nil, nil), nil
 	}
-	operands := make([]optir.ValueID, 0, len(call.Arguments))
-	for _, argument := range call.Arguments {
-		value, err := lowerer.lowerExpression(argument, region)
-		if err != nil {
-			return optir.Value{}, err
-		}
-		operands = append(operands, value.ID)
+	operands, err := lowerer.lowerCallOperands(call, region)
+	if err != nil {
+		return optir.Value{}, err
 	}
-	var callID string
-	if lowerer.memory.authorizeCall == nil {
-		lowerer.memory.unsummarizedCall = true
-	} else {
-		summary, err := lowerer.memory.authorizeCall(callee.Value)
-		if err != nil {
-			var unsupported *optIRUnsupported
-			if errors.As(err, &unsupported) {
-				return optir.Value{}, refuseOptIR(call.Token, "call to %s has no checked call-effect summary: %s", callee.Value, unsupported.reason)
-			}
-			return optir.Value{}, err
-		}
-		record, err := optir.NewCheckedMemoryCallRecordWithAccesses(optIRSource(call.Token), callee.Value, summary.Fingerprint(), summary.Accesses())
-		if err != nil {
-			return optir.Value{}, fmt.Errorf("compiler: checked memory call to %s: %w", callee.Value, err)
-		}
-		if _, duplicate := lowerer.memory.callRecords[record.ID]; duplicate {
-			return optir.Value{}, fmt.Errorf("compiler: checked memory call %s is emitted more than once", record.ID)
-		}
-		lowerer.memory.callRecords[record.ID] = record
-		callID = record.ID
+	callID, err := lowerer.callIdentity(callee.Value, call.Token)
+	if err != nil {
+		return optir.Value{}, err
 	}
 	result := lowerer.ids.value(resultType, "call", optIRSource(call.Token))
 	operation := &optir.Operation{
@@ -829,6 +926,56 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	}
 	region.Nodes = append(region.Nodes, optir.Node{Operation: operation})
 	return result, nil
+}
+
+// lowerCallOperands lowers call arguments left to right. Under the aggregate
+// profile an argument of record or sum type contributes its flattened leaves.
+func (lowerer *optIRLowerer) lowerCallOperands(call *ast.InvocationExpression, region *optir.Region) ([]optir.ValueID, error) {
+	operands := make([]optir.ValueID, 0, len(call.Arguments))
+	for _, argument := range call.Arguments {
+		if lowerer.profile.aggregates {
+			value, err := lowerer.lowerValue(argument, region)
+			if err != nil {
+				return nil, err
+			}
+			for _, leaf := range value.leaves {
+				operands = append(operands, leaf.ID)
+			}
+			continue
+		}
+		value, err := lowerer.lowerExpression(argument, region)
+		if err != nil {
+			return nil, err
+		}
+		operands = append(operands, value.ID)
+	}
+	return operands, nil
+}
+
+// callIdentity derives the checked call-effect record of one direct call, or
+// marks the projection as unsummarized when no planner authorizes calls.
+func (lowerer *optIRLowerer) callIdentity(callee string, tok token.Token) (string, error) {
+	if lowerer.memory.authorizeCall == nil {
+		lowerer.memory.unsummarizedCall = true
+		return "", nil
+	}
+	summary, err := lowerer.memory.authorizeCall(callee)
+	if err != nil {
+		var unsupported *optIRUnsupported
+		if errors.As(err, &unsupported) {
+			return "", refuseOptIR(tok, "call to %s has no checked call-effect summary: %s", callee, unsupported.reason)
+		}
+		return "", err
+	}
+	record, err := optir.NewCheckedMemoryCallRecordWithAccesses(optIRSource(tok), callee, summary.Fingerprint(), summary.Accesses())
+	if err != nil {
+		return "", fmt.Errorf("compiler: checked memory call to %s: %w", callee, err)
+	}
+	if _, duplicate := lowerer.memory.callRecords[record.ID]; duplicate {
+		return "", fmt.Errorf("compiler: checked memory call %s is emitted more than once", record.ID)
+	}
+	lowerer.memory.callRecords[record.ID] = record
+	return record.ID, nil
 }
 
 func (lowerer *optIRLowerer) lowerBooleanMatch(match *ast.MatchExpression, resultType optir.Type, region *optir.Region) (optir.Value, error) {
@@ -993,13 +1140,26 @@ func (lowerer *optIRLowerer) mergeEnvironments(thenLowerer, elseLowerer *optIRLo
 }
 
 func (lowerer *optIRLowerer) lowerWhile(loop *ast.WhileStatement, region *optir.Region) error {
-	carriedNames := assignedOuterNames(loop.Body, lowerer.env)
+	breakFlag := ""
+	if lowerer.profile.statements && optIRBlockMayBreak(loop.Body) {
+		breakFlag = lowerer.beginBreakFlag(region, loop)
+		defer delete(lowerer.env, breakFlag)
+	}
+	var carriedNames []string
+	if lowerer.profile.statements {
+		carriedNames = assignedOuterNamesDeep(loop.Body, lowerer.env, breakFlag)
+	} else {
+		carriedNames = assignedOuterNames(loop.Body, lowerer.env)
+	}
 	carried := make(map[string]int, len(carriedNames))
 	initial := make([]optir.ValueID, len(carriedNames))
 	results := make([]optir.Value, len(carriedNames))
 	conditionArguments := make([]optir.Value, len(carriedNames))
 	bodyArguments := make([]optir.Value, len(carriedNames))
 	conditionLowerer, bodyLowerer := lowerer.clone(), lowerer.clone()
+	// A break belongs to its innermost loop: an enclosing loop's flag is
+	// never visible in this condition or body.
+	conditionLowerer.breakFlag, bodyLowerer.breakFlag = "", breakFlag
 	for index, name := range carriedNames {
 		carried[name] = index
 		current := lowerer.env[name]
@@ -1011,7 +1171,13 @@ func (lowerer *optIRLowerer) lowerWhile(loop *ast.WhileStatement, region *optir.
 		bodyLowerer.env[name] = bodyArguments[index]
 	}
 	conditionRegion := optir.Region{Arguments: conditionArguments}
-	condition, err := conditionLowerer.lowerExpression(loop.Condition, &conditionRegion)
+	var condition optir.Value
+	var err error
+	if breakFlag != "" {
+		condition, err = conditionLowerer.lowerBreakCondition(loop, breakFlag, &conditionRegion)
+	} else {
+		condition, err = conditionLowerer.lowerExpression(loop.Condition, &conditionRegion)
+	}
 	if err != nil {
 		return err
 	}
@@ -1185,6 +1351,14 @@ func (lowerer *optIRLowerer) checkedTypeFact(tok token.Token, result optir.Value
 		Dependencies: append([]string(nil), proof.Dependencies...),
 	}
 	if prior, duplicate := lowerer.facts.values[proof.ID]; duplicate && prior != result.ID {
+		if lowerer.profile.statements {
+			// A deferred statement the parser cloned before a break
+			// (docs/spec/10-syntax.md section 4b) keeps its original's
+			// source position, so both copies resolve to one checked proof.
+			// The proof stays bound to its first lowering; the copy carries
+			// no fact, which removes information and grants nothing.
+			return nil
+		}
 		lowerer.facts.err = fmt.Errorf("compiler: checked type proof %s is bound to both OptIR values %d and %d", proof.ID, prior, result.ID)
 		return nil
 	}

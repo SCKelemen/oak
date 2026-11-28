@@ -19,7 +19,7 @@ func TestBuildWasm(t *testing.T) {
 	if err != nil || len(bytes) < 8 || string(bytes[:4]) != "\x00asm" {
 		t.Fatal("no Wasm binary", err)
 	}
-	if report, err := check.Validate(bytes); err != nil || report.Profile != "oak.wasm.scalar.v1" {
+	if report, err := check.Validate(bytes); err != nil || report.Profile != "oak.wasm.scalar.v2" {
 		t.Fatal("CLI wrote invalid Wasm bytes", err)
 	}
 	for _, args := range [][]string{{"--verified"}, {"--native"}, {"--emit-c"}, {"--cpu", "m4"}, {"--asm", "native"}, {"--opt", "3"}, {"--link", "oak"}} {

@@ -136,8 +136,14 @@ Scalar v1 now lowers 32/64-bit division and remainder with zero-divisor traps
 and Oak's signed overflow behavior: division by `-1` becomes wrapping negation
 instead of executing a trapping Wasm `div_s`. The independent validator admits
 the eight new typed opcodes, with a new profile/validator/encoding identity.
-Shifts, casts, narrow integers, floats, memory and pointers still refuse rather
-than receiving a provisional incompatible interpretation.
+
+Scalar v2 lowers shifts with an explicit `count >= width` trap before Wasm's
+modulo-width `shl`/`shr_u`, carries `u8`/`u16`/`i8`/`i16` in canonical `i32`
+form with renormalization after every operation that can leave the range, and
+implements widening plus the `trunc`/`saturating`/`bits`/`checked` conversions
+by their pair rules ([§2.3](../spec/91-wasm.md#23-narrow-integers-shifts-and-conversions)).
+Floats, memory and pointers still refuse rather than receiving a provisional
+incompatible interpretation.
 
 ## Local-first browser architecture
 
@@ -190,12 +196,12 @@ certificate replay. Gate stronger features on their actual evidence.
 
 | Milestone | Deliverable / acceptance gate | State |
 | --- | --- | --- |
-| W0 | Scalar structured-OptIR/CFG emitter, direct `.wasm` CLI/API, fail-closed profile, independent runtime tests | Implemented subset: scalar v1 adds 32/64-bit division/remainder with Oak trap/overflow behavior and exact structured/CFG binding |
+| W0 | Scalar structured-OptIR/CFG emitter, direct `.wasm` CLI/API, fail-closed profile, independent runtime tests | Implemented subset: scalar v2 adds narrow integers, checked shifts, conversions, constant globals, blocks, break, assert and matches to v1's division/remainder and exact structured/CFG binding |
 | B0 | Local compiler/editor/runner prototype; cancellation; explicit unverified status | Initial implementation |
 | W1 | Pinned Core rules, independent bounded decoder/type validator, malformed-byte/engine/fuzz tests; LEB model theorems and finite Go/Lean pins | Partial; universal production decoder/validator refinement open |
 | W2 | Integer/control-flow source-to-decoded-bytes refinement; authoritative certificate admission | Planned |
 | B1 | CI browser tests, incremental diagnostics, accessible editing, measured payload/startup/latency | Partial: bounded reusable sessions, source-linked diagnostics, request timing instrumentation and deterministic lifecycle CI; expanded Chrome harness awaits rerun; incremental compilation, memory measurements and browser CI open |
-| W3 | Memory/spans/aggregates, pointer and allocator contracts; wider source coverage | Planned |
+| W3 | Memory/spans/aggregates, pointer and allocator contracts; wider source coverage | Partial: W3-lite flattens records and non-recursive sums into scalar leaves and multi-value results, with no memory; linear memory, arrays, spans, strings, pointers and allocators planned |
 | W4 | Validated structured lowering, local reuse, direct stack expression emission; measured speed/size gates | Direct returning blocks, bounded acyclic CFGs, compact/acyclic-body loops and nested reducible source control emit eligible single-use expressions on the operand stack. Tests gate bytes and instruction counts. Raw irreducible-CFG structurization, broader local reuse, formal translation validation and representative runtime measurements remain open |
 | H0 | Minimal browser import contracts, explicit capabilities and observable traces | Planned |
 | H1 | Selected versioned WASI interfaces and runtime conformance tests | Planned |
@@ -346,3 +352,35 @@ The nested counter and conditional modules shrank from 203 to 135 bytes and
 255 to 157 bytes respectively. Five local Node/V8 runs showed comparable
 median guest times overall, with slower conditional runs in two processes.
 [Measurements and reproduction command](../../benchmarks/wasm/README.md#stack-expressions-in-nested-loops).
+
+Admission increment (2026-11-28): a lane matrix over 98 programs
+(`golden/*_0_source.oak`, `compiler/testdata/syntax/**` with `main`, `examples/`)
+compared the C lane with direct Wasm, both run on this machine (Deno 2.9.6/V8).
+Of the 80 programs the C lane builds and runs (one, `tail_recursion`, diverges
+by design), direct Wasm admitted 25 before and 46 after. Every admitted program
+agrees with C except that divergent one, which exhausts the Wasm stack where C
+times out; there is no value disagreement. Top-level declarations and folded
+constants, statement forms (blocks, `break`, `assert`, zero locals), narrow
+integers/shifts/conversions, and flattened records/sums each contributed. Of the
+34 still refused, 21 need memory (spans and arrays, 10 of them the spliced
+standard library's `[*]T` parameters); the rest are strings, refinement types,
+extern bodies, floats, a function value, a variadic, a kernel, a method call and
+a measured constant. One library module without `main` now compiles where the C
+lane cannot link. A C-lane bug surfaced on the side: an integer match whose
+default arm binds a name (`| other => ...`) emits an undeclared C identifier. A source pitfall surfaced while
+writing tests: a line ending in a bare identifier followed by a `{` line
+continues as a record literal, so a bare block must not follow such a line.
+
+Evidence: `TestWasmNarrowIntegerExecution` (8,139 calls against `big.Int`
+reference semantics: every narrow operator at all boundary pairs, shift counts
+below/at/above each width, complement, all 46 admitted widening and named
+conversion pairs, and out-of-range narrow arguments), `TestWasmDeclarationAdmission`,
+`TestWasmStatementAdmission` and `TestWasmAggregateExecution` (constants, blocks,
+deferred statements, nested breaks, loop returns, assert traps, records, sums,
+tag guards, multi-value results, generic and checked-conversion `Result`s), plus
+validator tests for each new opcode, its ill-typed variants, excluded neighbors
+and multi-value bodies, with exact engine agreement. Identities are
+`oak.wasm.scalar.v2`, `oak.wasm.check.v2` and encoding recipe v11 (v10 being the
+nested-region stackification above); programs in the v1 subset keep their v10 bytes, and translation verification remains false. The
+seven new opcodes are emitted directly; the assembler and its Lean model still
+cover only the v1 vocabulary.

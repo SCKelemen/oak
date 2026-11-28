@@ -1,6 +1,9 @@
 // Package encoding assembles the instruction vocabulary of oak.wasm.scalar.v1.
 // It validates immediate domains, not stack types, control nesting or indices
 // against a module. Final modules must pass the independent wasm/check validator.
+// The seven scalar-v2 additions (i32/i64 shl and shr_u, i32.wrap_i64,
+// i64.extend_i32_s/u) are emitted directly and admitted by wasm/check; this
+// assembler, its Oak twin and its Lean model do not cover them yet.
 package encoding
 
 import "fmt"
