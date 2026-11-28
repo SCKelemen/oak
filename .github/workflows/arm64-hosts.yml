@@ -6,6 +6,10 @@ name: ARM64 hosts
 # inventory (tools/hosttests) finds them from their host gates in the source,
 # and a gated test that skips on a host satisfying its gates fails the job.
 on:
+  # Nightly full run of the default branch: pushes cancel superseded runs, so
+  # this is the run each workflow is guaranteed to complete every day.
+  schedule:
+    - cron: '3 3 * * *'
   push:
     branches: [ main, master, specification ]
   pull_request:
@@ -15,14 +19,11 @@ on:
 permissions:
   contents: read
 
-# One run per pull request or branch: a newer push cancels the older run.
-# specification takes about a hundred commits a day and macOS runners are
-# scarce, so its newest commit is the one tested. A run started by hand has
-# its own group, so a push never cancels it: dispatch the workflow to test
-# a commit to completion while the queue is long, or to bisect.
+# Cancel superseded automatic PR and push runs (a push cancels the older run on
+# its branch); keep reruns, manual dispatches and nightly runs independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'workflow_dispatch' && format('dispatch-{0}', github.run_id) || github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
 
 jobs:
   host-tests:
