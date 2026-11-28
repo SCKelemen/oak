@@ -4018,10 +4018,12 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		// If pattern narrowed the type, bind it in the environment
 		// This allows the arm body to use the narrowed type
 		if narrowedVariant, ok := narrowedType.(*NarrowedADTVariantType); ok {
-			// Store the narrowed variant type for potential use in the arm body
-			// The scrutinee variable (if it's an identifier) would be narrowed
+			// The scrutinee is narrowed only where its original binding is
+			// visible. A payload of the same name keeps its payload type.
 			if ident, ok := expr.Scrutinee.(*ast.Identifier); ok {
-				tc.env.SetType(ident.Value, narrowedVariant)
+				if _, boundByPattern := armEnv.store[ident.Value]; !boundByPattern {
+					armEnv.SetType(ident.Value, narrowedVariant)
+				}
 			}
 		}
 

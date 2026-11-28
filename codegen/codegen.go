@@ -1421,6 +1421,45 @@ func (cg *CodeGenerator) emitMatchArmReturn(body ast.Expression, tc *typechecker
 	cg.emitExpression(body, tc)
 }
 
+// A non-identifier scrutinee is evaluated once. An identifier shadowed by
+// a payload also needs a temporary because a C local is already in scope
+// in its own initializer.
+func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typechecker.TypeChecker) *ast.MatchExpression {
+	if tc == nil {
+		return match
+	}
+	mangled, resolved := tc.MatchResolution(match)
+	if !resolved || cg.adtTypes[mangled] == nil {
+		return match
+	}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
+		shadows := false
+		for _, arm := range match.Arms {
+			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
+				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
+					shadows = true
+					break
+				}
+			}
+		}
+		if !shadows {
+			return match
+		}
+	}
+	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
+	cg.scrutineeCounter++
+	cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
+	cg.emitExpressionFragment(match.Scrutinee, tc)
+	cg.output.WriteString(";\n")
+	if cg.localTypes == nil {
+		cg.localTypes = map[string]localContainer{}
+	}
+	cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
+	hoisted := *match
+	hoisted.Scrutinee = &ast.Identifier{Token: match.Token, Value: tmp}
+	return &hoisted
+}
+
 // emitMatchStatement emits a statement-position match (side-effecting
 // arms) as tag-guarded statement blocks — the same structure as
 // emitMatchReturn with bodies in statement position. Produced by the
@@ -1454,32 +1493,7 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 		cg.write("  }\n")
 		return
 	}
-	// A non-identifier scrutinee (matching on a call result) evaluates
-	// exactly once: hoist it into a temporary, then guard on the
-	// temporary — never re-evaluate per arm.
-	if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
-		if mangled, resolved := tc.MatchResolution(match); resolved {
-			if _, known := cg.adtTypes[mangled]; known {
-				tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
-				cg.scrutineeCounter++
-				// The temporary is used through the identifier path, so its
-				// declaration must carry the same C spelling.
-				cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(";\n")
-				if cg.localTypes == nil {
-					cg.localTypes = map[string]localContainer{}
-				}
-				cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
-				match = &ast.MatchExpression{
-					BaseNode:  match.BaseNode,
-					Token:     match.Token, // same position: resolution carries over
-					Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
-					Arms:      match.Arms,
-				}
-			}
-		}
-	}
+	match = cg.prepareADTMatch(match, tc)
 	guarded := false
 	emitGuard := func() {
 		if guarded {
@@ -3133,36 +3147,15 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// so arm bodies stay in return position: value arms return, tail calls
 	// inside arms lower to loop/trampoline continues. The shape decision is
 	// discipline.LowerableMatchShape — the same procedure the analyzer uses.
-	if match, ok := expr.(*ast.MatchExpression); ok && discipline.LowerableMatchShape(match) {
-		cg.emitMatchReturn(match, tc)
-		return
-	}
-	// An ADT match on a non-identifier scrutinee (matching directly on a
-	// call result) hoists the scrutinee into a temporary — evaluated once —
-	// then emits the guarded returns against the temporary. The type
-	// checker's recorded resolution names the monomorphized type.
 	if match, ok := expr.(*ast.MatchExpression); ok {
+		if discipline.LowerableMatchShape(match) {
+			cg.emitMatchReturn(cg.prepareADTMatch(match, tc), tc)
+			return
+		}
 		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
-			if mangled, resolved := tc.MatchResolution(match); resolved {
-				if _, known := cg.adtTypes[mangled]; known {
-					tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
-					cg.scrutineeCounter++
-					cg.write(fmt.Sprintf("  %s %s = ", cg.cTypeName(mangled), cIdent(tmp)))
-					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(";\n")
-					if cg.localTypes == nil {
-						cg.localTypes = map[string]localContainer{}
-					}
-					cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
-					hoisted := &ast.MatchExpression{
-						BaseNode:  match.BaseNode,
-						Token:     match.Token, // same position: resolution carries over
-						Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
-						Arms:      match.Arms,
-					}
-					cg.emitMatchReturn(hoisted, tc)
-					return
-				}
+			if prepared := cg.prepareADTMatch(match, tc); prepared != match {
+				cg.emitMatchReturn(prepared, tc)
+				return
 			}
 		}
 	}

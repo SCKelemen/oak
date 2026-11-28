@@ -2,6 +2,7 @@ package borrowchecker
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/typechecker"
@@ -91,11 +92,10 @@ type BorrowChecker struct {
 	// (borrowchecker/regions.go): its body's result must borrow from the
 	// named parameter, checked while the body's borrows are still live.
 	pendingReturn *regionContract
-	// initializers and payloadBindings are the static shape of the function
-	// being checked (borrowchecker/regions.go, collectStatics): what each
-	// local was declared as and what each match payload binding projects.
-	initializers    map[string]ast.Expression
-	payloadBindings map[string]payloadBinding
+	// returnBindings preserves lexical origins after a match arm or block ends.
+	returnBindings map[*ast.Identifier]*returnBinding
+	// Private descriptor keys must also be fresh across nested functions.
+	nextBorrowScope uint64
 
 	// unsafeDepth tracks lexical unsafe-block nesting (Oak.Unsafe.Scope).
 	// Inside an unsafe boundary the checker may admit exactly the
@@ -268,8 +268,8 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	}
 	savedBlockDepth := bc.currentBlockDepth
 	savedPendingReturn := bc.pendingReturn
-	savedInitializers, savedPayloads := bc.initializers, bc.payloadBindings
-	bc.initializers, bc.payloadBindings = collectStatics(stmt.Body)
+	savedBindings := bc.returnBindings
+	bc.returnBindings = nil
 
 	// Reset to function-local state
 	// We keep the outer environment for type lookups, but start fresh for borrows
@@ -332,6 +332,9 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	// the parameter whose owner outlives the call and is checked by
 	// provenance instead; every other view/span return is rejected.
 	bc.pendingReturn = bc.returnContractFor(stmt, env)
+	if bc.pendingReturn != nil && !bc.pendingReturn.checked {
+		bc.returnBindings = collectReturnBindings(stmt.Body)
+	}
 	if body, ok := stmt.Body.(*ast.BlockExpression); ok && bc.pendingReturn != nil {
 		bc.pendingReturn.bodyBlock = body.Block
 	}
@@ -359,7 +362,7 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	bc.consumedOwners = savedConsumedOwners
 	bc.currentBlockDepth = savedBlockDepth
 	bc.pendingReturn = savedPendingReturn
-	bc.initializers, bc.payloadBindings = savedInitializers, savedPayloads
+	bc.returnBindings = savedBindings
 }
 
 // checkBorrowEscape rejects function signatures that would let a borrow
@@ -801,9 +804,12 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 			if ok && scrutinee != "" && variant.Variant != nil {
 				if binding, isBinding := variant.Payload.(*ast.BindingPattern); isBinding && binding.Name != nil {
 					bc.currentBlockDepth++
-					bc.bindPayload(scrutinee, variant.Variant.Value, binding.Name.Value, arm.Pattern)
+					hiddenPrefix := bc.bindPayload(scrutinee, variant.Variant.Value, binding.Name.Value, arm.Pattern)
 					bc.checkExpression(arm.Body, env)
 					bc.dropBorrowsInCurrentBlock()
+					if hiddenPrefix != "" {
+						bc.renameBorrows(func(name string) string { return strings.TrimPrefix(name, hiddenPrefix) })
+					}
 					bc.currentBlockDepth--
 					continue
 				}
@@ -1752,13 +1758,14 @@ func (bc *BorrowChecker) checkIdentifierUse(node ast.Node, name string, env *typ
 		return
 	}
 	if info, isBorrow := bc.activeBorrows[name]; isBorrow && len(info.reborrows) > 0 {
-		title := fmt.Sprintf("writable span %q is suspended by reborrow %q", name, info.reborrows[0])
+		title := fmt.Sprintf("writable span %q is suspended by reborrow %q", name, borrowDisplayName(info.reborrows[0]))
 		if len(info.reborrows) > 1 {
 			title = fmt.Sprintf("writable span %q is suspended by %d live reborrows", name, len(info.reborrows))
 		}
 		d := bc.reportBorrow(node, CodeBorrowSuspended, title)
 		for _, childName := range info.reborrows {
 			if child, ok := bc.activeBorrows[childName]; ok {
+				childName = borrowDisplayName(childName)
 				bc.addBorrowContext(d, childName, child,
 					fmt.Sprintf("reborrow %q temporarily holds part of this writable authority", childName))
 			}
@@ -1908,6 +1915,7 @@ func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string
 			conflictName = spanNames[0]
 			conflict = bc.activeBorrows[conflictName]
 		}
+		conflictName = borrowDisplayName(conflictName)
 
 		if allDisjoint || bc.unsafeDepth > 0 {
 			if !allDisjoint {
@@ -2009,11 +2017,13 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 		if conflict, ok := admitReborrow(siblingRegions, newRegion); !ok {
 			siblingName := siblingNames[conflict]
 			sibling := bc.activeBorrows[siblingName]
+			siblingName = borrowDisplayName(siblingName)
+			sourceDisplay := borrowDisplayName(sourceBorrowName)
 			if bc.unsafeDepth > 0 {
 				// Oak.Unsafe: the unprovable sibling-disjointness obligation
 				// is admitted inside an unsafe boundary, not proven.
 				d := bc.reportUnsafeAssumption(origin,
-					fmt.Sprintf("unsafe assumption: writable reborrow %q is assumed disjoint from live reborrow %q of span %q", subsliceName, siblingName, sourceBorrowName),
+					fmt.Sprintf("unsafe assumption: writable reborrow %q is assumed disjoint from live reborrow %q of span %q", subsliceName, siblingName, sourceDisplay),
 					subsliceName, newRegion, siblingName, sibling.region)
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
@@ -2021,7 +2031,7 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 				d.AddNote("Oak cannot prove the reborrowed regions are disjoint; this unsafe block takes responsibility for that fact")
 			} else {
 				d := bc.reportBorrow(origin, CodeReborrowOverlap,
-					fmt.Sprintf("writable reborrow %q may overlap live reborrow %q of span %q", subsliceName, siblingName, sourceBorrowName))
+					fmt.Sprintf("writable reborrow %q may overlap live reborrow %q of span %q", subsliceName, siblingName, sourceDisplay))
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
 					fmt.Sprintf("reborrow %q is still live here", siblingName))
