@@ -70,7 +70,7 @@ manifest checks. `Compilation.EmitWasm()` retains its return type;
 Hashes and graph nodes identify computations; they do not prove them correct.
 The input digest identifies the checked CFGs, not a full source-frontend
 refinement certificate. Wasm admission is currently byte/type validation only:
-`TranslationVerified=false`, `-verified` refuses, and optimized OptIR candidates
+`TranslationVerified=false`, `--verified` refuses, and optimized OptIR candidates
 still require a future target-specific equivalence/admission path.
 
 ## Browser consumer

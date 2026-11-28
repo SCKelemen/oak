@@ -222,8 +222,8 @@ never having run, answered by `oak test` checking the claim on the
 processor that has the feature (§6.2).
 
 **The measurement.** The difference between `-O0` and `-O2` on a hot loop
-bounds what the C compiler expressed and Oak did not: `oak build -opt 0`
-and `oak build -opt 2` (`115-tooling.md`; the default is `1`) build the
+bounds what the C compiler expressed and Oak did not: `oak build --opt 0`
+and `oak build --opt 2` (`115-tooling.md`; the default is `1`) build the
 same C either way, so the delta is the backend's contribution alone. A
 large delta on a loop the program cares about is a gap to file, with the
 loop.

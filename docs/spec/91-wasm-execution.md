@@ -179,7 +179,7 @@ universal Go parser/lowering/emission refinement or an external-engine theorem.
 The loader and invocation are named Lean models. Their relation to the Go
 module checker and the complete external Core Wasm semantics remains open.
 There is no production admission consumer, no source-text identity theorem,
-and no new authority for `-verified`.
+and no new authority for `--verified`.
 
 ### Source-to-bytecode completion checklist
 

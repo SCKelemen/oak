@@ -56,7 +56,7 @@ type nativeProgram struct {
 	testNames       []string
 	processTrace    *processTracer
 	// emulator runs a foreign target's binary: the emulator's argv prefix
-	// (`oak run -target`'s user-mode QEMU or OAK_EMULATOR), empty on the
+	// (`oak run --target`'s user-mode QEMU or OAK_EMULATOR), empty on the
 	// host. Under `qemu-aarch64 -cpu max` the probe finds every feature the
 	// emulated processor has, so a realization is selected — and its claim
 	// checked — from a test on any host (docs/spec/93-simd.md section 6.2).
@@ -195,13 +195,13 @@ int main(int argc, char **argv) {
 	flags := []string{"-std=c11", "-O1", "-g", "-ffp-contract=off", "-DOAK_CHECK_DISPATCH=1"}
 	versionArgs := []string{"--version"}
 	if pkg.Target.OS != "" && !pkg.Target.IsHost() {
-		// A foreign target compiles through the toolchain `oak build -target`
+		// A foreign target compiles through the toolchain `oak build --target`
 		// resolves — zig cc, a cross clang, a GNU cross compiler — with the
-		// driver's target arguments before the compilation's own; -cc is the
+		// driver's target arguments before the compilation's own; --cc is the
 		// host's compiler and does not apply.
 		drv, err := toolchain.Resolve(pkg.Target, toolchain.Options{CPU: cfg.CPU}, nil, nil)
 		if err != nil {
-			return nil, fmt.Errorf("oak test -target %s: %w", pkg.Target, err)
+			return nil, fmt.Errorf("oak test --target %s: %w", pkg.Target, err)
 		}
 		cc = drv.Path
 		flags = append(append([]string{}, drv.Args...), flags...)

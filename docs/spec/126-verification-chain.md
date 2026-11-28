@@ -174,7 +174,7 @@ zig resolving every target from any host).
 
 Two lanes bypass the C compiler for the functions they cover: `.oakasm`
 units (`94-assembler.md` §7) and the native backend (`nativegen`, `oak
-build -native`), whose output is a unit like any other. For both, the Oak
+build --native`), whose output is a unit like any other. For both, the Oak
 body is the specification and the assembler verifier decides the unit
 against it (§8): a **proof** when the two terms have one linear normal
 form or the bit-level decision closes, **evidence** when a witness set
@@ -1536,12 +1536,12 @@ axiom reports. See `docs/notes/source-bitwise-proof.md`,
 
 The default link is the C compiler's driver (`compileC`), static for Linux
 cross builds, with the manifests' `link`/`framework` inputs and the
-realization shims. `-link oak` instead writes the closed native program's
+realization shims. `--link oak` instead writes the closed native program's
 static ELF in process — on darwin/arm64 an ad-hoc signed Mach-O executable
 that dyld enters at `main` (`94-assembler.md` §9). Both remain **trusted** as
 complete layout/link steps; the AArch64 direct `B`/`BL` patch described above
 is the one proved word-level exception. Finished images are
-**differentially** exercised through `oak run -target` under QEMU where
+**differentially** exercised through `oak run --target` under QEMU where
 present, and the Mach-O ones on Apple silicon against the system-linked
 build of the same bodies. The Mach-O's environment — XNU's loader and
 code-signing enforcement, dyld, libSystem's `exit`, the acceptance of an
@@ -1790,7 +1790,7 @@ for a workload):
    (`whileEvent`: the carried locals as fresh symbols after the loop, the
    theorem under assignments where the symbols denote the exit values);
    what remains is at the edges: most floats and vectors — so `lowerT_eval`
-   covers the bodies `oak build -native` actually verifies rather than their
+   covers the bodies `oak build --native` actually verifies rather than their
    arithmetic alone. This is the step that turns "source theorem implies
    machine behavior" from a statement about expressions into one about
    functions on arm64. **First float slice (2026-09-15):**

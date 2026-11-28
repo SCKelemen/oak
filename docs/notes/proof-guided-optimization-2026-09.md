@@ -992,7 +992,7 @@ Example policy:
 normal native build:
   checked semantic fact + successful final verifier is sufficient
 
--verified profile:
+--verified profile:
   every reachable native body must receive required proven verdict;
   no witnessed/trusted/fallback body is accepted
 ```

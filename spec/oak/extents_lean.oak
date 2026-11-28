@@ -1,7 +1,7 @@
 // The extent laws the bit-level decider leaves to Lean: a division by a
 // constant that is not a power of two, and the page scale whose BDD
 // exceeds the budget. They are proved from the projection —
-// `oak prove -lean out.lean -check` — as the Formal Verification workflow
+// `oak prove --lean out.lean --check` — as the Formal Verification workflow
 // does.
 
 // midpoint_under_bound for a divisor that is not a power of two: the

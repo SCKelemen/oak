@@ -16,7 +16,7 @@ import (
 )
 
 // Executables linked by the Oak assembler on darwin/arm64
-// (docs/spec/94-assembler.md §9): `oak build -link oak` and `-verified`
+// (docs/spec/94-assembler.md §9): `oak build --link oak` and `--verified`
 // write a Mach-O executable whose only code is the natively lowered,
 // checked, encoded functions — no C compiled, no system linker — which the
 // kernel loads, dyld enters at main, and libSystem's exit ends with main's

@@ -41,7 +41,7 @@ compiler's internals, which move freely.
 | Typed test commands (`derive.test_generate/encode/decode`), `oak test` flags, artifact and campaign formats | `110-testing.md` | stabilizing | artifact schema is versioned; the runner rejects other versions |
 | Simulated storage, crashes, scheduling adapters (`SimDisk`, `SimProcess`, `SimSched`) | `110-testing.md` | stabilizing | landed 2026-09-10 |
 | Effect clauses `effects { }` / `forbids { }`, effect rows on function types and record fields | `60-effects-allocation.md` §2, §2a | stabilizing | v1 surface; parameterized effects are direction |
-| Protocol declarations `Name: protocol = { ... }`, record payloads, array and record data, quantifier forms, `fair`/`eventually`, invariant theorems | `112-protocols.md` | stabilizing | the TLA+ projection, `-conform`, and the TLC refinement fallback are tools over it |
+| Protocol declarations `Name: protocol = { ... }`, record payloads, array and record data, quantifier forms, `fair`/`eventually`, invariant theorems | `112-protocols.md` | stabilizing | the TLA+ projection, `--conform`, and the TLC refinement fallback are tools over it |
 | Discipline profiles (`default`/`strict`), safe recursion, bounded loops, located assertions | `85-discipline.md` | stabilizing | |
 | C FFI: `c.extern`, scalar and span boundaries, generated headers | `92-ffi.md` | stabilizing | |
 | Portable SIMD (`simd.*` 128-bit unsigned, `F32x4`/`F64x2`), `arm64` library | `93-simd.md` | stabilizing | wider, signed, and x86-64 vectors are direction (`#111`) |

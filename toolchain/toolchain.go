@@ -42,7 +42,7 @@ type Lookup func(name string) (string, error)
 
 // Options are the build's attributes beyond the target.
 type Options struct {
-	// CPU names the processor (`-cpu`, OAKCPU): passed as -mcpu=<name>;
+	// CPU names the processor (`--cpu`, OAKCPU): passed as -mcpu=<name>;
 	// "" takes the target's default (target.DefaultCPU).
 	CPU string
 }
@@ -133,7 +133,7 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 		}
 	}
 	if t.IsHost() {
-		return Driver{}, fmt.Errorf("no C compiler (cc, zig, clang) on PATH; use -emit-c to write C instead, or set OAK_CC")
+		return Driver{}, fmt.Errorf("no C compiler (cc, zig, clang) on PATH; use --emit-c to write C instead, or set OAK_CC")
 	}
 	return Driver{}, fmt.Errorf("no C compiler on this host can target %s: install zig (one compiler for every target), a clang with OAK_SYSROOT pointing at a %s sysroot, or a GNU cross compiler (%s); or set OAK_CC to one that already targets it", t, t, strings.Join(prefixedNames(t), ", "))
 }
@@ -181,7 +181,7 @@ func (e Emulator) Command() string {
 	return strings.Join(append([]string{e.Path}, e.Args...), " ")
 }
 
-// ResolveEmulator chooses how `oak run -target` executes a binary for t.
+// ResolveEmulator chooses how `oak run --target` executes a binary for t.
 // The host target needs none (a nil emulator, no error). A foreign Linux
 // target runs through `OAK_EMULATOR` (an executable, its arguments from
 // `OAK_EMULATOR_ARGS` split on whitespace), else QEMU's user-mode

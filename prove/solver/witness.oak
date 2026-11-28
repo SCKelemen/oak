@@ -2,7 +2,7 @@
 // section 4; prove/witness.go is the Go twin). Every decided theorem whose
 // parameters the driver enumerates — u8, u16, i8, i16, Bool, and the
 // payload-free sum types the source declares or a protocol's state type,
-// their product within -cases — is called on every element of its domains
+// their product within --cases — is called on every element of its domains
 // by a generated `main` that replaces the file's own; the driver exits
 // with the 1-based index of the first theorem that fails, zero when all
 // hold. The shell writes the driver's source (the file without `main`,

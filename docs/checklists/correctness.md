@@ -183,7 +183,7 @@ simdjson, simdutf, Hyperscan, data-oriented design (DOD), langsec.
       result say whether it holds for an unbounded number of sessions and
       parties or for the finite instance explored (two replicas, payload
       domain `0..3`), and is "checked at N = 2" never rounded up to
-      "verified"? (Tamarin and ProVerif unbounded; TLC and `-cases`
+      "verified"? (Tamarin and ProVerif unbounded; TLC and `--cases`
       bounded) — Oak: `125-verification.md` §3 ladder statuses;
       `112-protocols.md` §4 configuration domains.
 - [ ] **Executability before security.** Does the model carry a sanity
@@ -864,7 +864,7 @@ simdjson, simdutf, Hyperscan, data-oriented design (DOD), langsec.
       is printed and re-runnable. Flakiness is a bug filed against the
       test. Does CI seed each simulation run from the commit hash, and
       does the merge queue test the merge commit? (Go, TB
-      `fuzz.parse_seed`) — Oak: `110-testing.md` Isolation; `-seed`
+      `fuzz.parse_seed`) — Oak: `110-testing.md` Isolation; `--seed`
       flag; commit seeding: not stated.
 - [ ] **Release artifacts rebuild bit-identically.** Is a published binary
       rebuilt from its tag and required to hash-match? (TB
@@ -983,7 +983,7 @@ simdjson, simdutf, Hyperscan, data-oriented design (DOD), langsec.
       P10 recursion rule) — Oak: derived codecs nest only as deep as
       the finite schema, so no runtime depth stack exists
       (`71-codecs.md`); a schemaless JSON reader would need the limit;
-      `110-testing.md` `-max-bytes` bounds input size.
+      `110-testing.md` `--max-bytes` bounds input size.
 - [ ] **Canonical encodings only.** Are non-canonical forms (overlong
       UTF-8, non-minimal varints, leading zeros where forbidden, duplicate
       keys) rejected rather than normalized silently, so two encodings of

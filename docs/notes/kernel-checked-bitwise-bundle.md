@@ -69,7 +69,7 @@ independent checker process. It does not interrupt the existing synchronous
 parser/lowering/emitter internals. Any compiler, bootstrap, proof, protocol,
 resource, cancellation, or subprocess failure returns no checked bundle.
 
-This API does not change `asm.VerdictProven`, the existing `-verified` profile,
+This API does not change `asm.VerdictProven`, the existing `--verified` profile,
 or `wasm.Module.TranslationVerified`. There is no checked-bundle CLI or atomic
 output-publication contract in this first API slice.
 

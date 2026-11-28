@@ -12,7 +12,7 @@ companion of `docs/spec/94-assembler.md` §9, `docs/notes/verification-chain-202
 
 ## 1. What landed
 
-The verified profile. `oak build -verified` refuses a program with any
+The verified profile. `oak build --verified` refuses a program with any
 body the verifier does not prove equal to its Oak source and any body the
 C backend still owns, and prints the burn-down grouped by reason
 (`compiler/compilation.go` `verifiedProfile`). It is the gate the OS pilot
@@ -44,13 +44,13 @@ paragraph in `94-assembler.md` §9 and its end-to-end test):
   byte (`spec/oak/quantifiers.oak`).
 
 Where the stdlib-bearing program stands (`examples/stdlib_builder.oak`,
-`oak build -native -verified`, 2026-09-14 evening): arm64 201 proven, 25
+`oak build --native --verified`, 2026-09-14 evening): arm64 201 proven, 25
 witnessed, 252 trusted; rv64 179 proven, 24 witnessed, 186 trusted; no
 mismatches, no checker refusals. The day began at 115 and 42 proven.
 
 ## 2. The verification burn-down that remains
 
-In leverage order, from the `-verified` burn-down of the same program:
+In leverage order, from the `--verified` burn-down of the same program:
 
 1. **Results beyond sixteen bytes through memory** (the x8 area). The
    summary must read the result leaves back from the caller's area and
@@ -173,7 +173,7 @@ across a label through its guard-fact fixpoint (`bench_search` 53).
 
 **The verified profile is the gate.** An increment that turns a proven
 body witnessed or trusted does not land; the count under
-`oak build -verified` on `examples/stdlib_builder.oak` is reported with
+`oak build --verified` on `examples/stdlib_builder.oak` is reported with
 every increment beside the kernel rows.
 
 ## 4. Next steps

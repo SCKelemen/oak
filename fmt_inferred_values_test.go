@@ -19,7 +19,7 @@ func TestFmtInferredBitwiseValuePreservesMeaning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-w", file}); code != 0 {
+	if code, out := oak(t, "fmt", "-w", file); code != 0 {
 		t.Fatalf("fmt: %d: %s", code, out)
 	}
 	formatted, err := os.ReadFile(file)
@@ -36,7 +36,7 @@ func TestFmtInferredBitwiseValuePreservesMeaning(t *testing.T) {
 	if before != after {
 		t.Fatal("formatting changed emitted bitwise value")
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-l", file}); code != 0 || out != "" {
+	if code, out := oak(t, "fmt", "-l", file); code != 0 || out != "" {
 		t.Fatalf("fmt is not idempotent: %d %q", code, out)
 	}
 }

@@ -141,7 +141,7 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 				// unit spelled option rvc or norvc itself.
 				features := comp.options.Target.CPUFeatures(comp.options.CPU)
 				if fn.VectorFile && !features["v"] {
-					report("%s: asm unit %s uses the vector extension, which the processor lacks: build with -cpu ...+v (or an ISA string with v) — docs/spec/94-assembler.md section 9", unitText.Path, fn.Name)
+					report("%s: asm unit %s uses the vector extension, which the processor lacks: build with --cpu ...+v (or an ISA string with v) — docs/spec/94-assembler.md section 9", unitText.Path, fn.Name)
 					continue
 				}
 				if !fn.CompressedSet {

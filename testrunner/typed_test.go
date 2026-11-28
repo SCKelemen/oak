@@ -49,7 +49,7 @@ PropertyTyped: (data: []u8): () {
 // and a failing history shrinks to the single smallest decodable command.
 func TestDerivedTypedCommands(t *testing.T) {
 	dir := fixture(t, map[string]string{"a_test.oak": typedFixture})
-	code, results, stderr := runCLI(t, "-runs", "200", "-seed", "3", "-timeout", "10s", dir)
+	code, results, stderr := runCLI(t, "--runs", "200", "--seed", "3", "--timeout", "10s", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:9002" {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -57,7 +57,7 @@ func TestDerivedTypedCommands(t *testing.T) {
 	if !reflect.DeepEqual(results[0].Commands, want) {
 		t.Fatalf("minimized typed history: %+v", results[0].Commands)
 	}
-	code, replay, _ := runCLI(t, "-replay", results[0].Artifact, dir)
+	code, replay, _ := runCLI(t, "--replay", results[0].Artifact, dir)
 	if code != 1 || replay[0].Failure != "reproduced invariant:9002" {
 		t.Fatalf("replay: %d %+v", code, replay)
 	}

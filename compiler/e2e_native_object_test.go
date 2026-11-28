@@ -16,7 +16,7 @@ import (
 
 // Freestanding modules realized natively (docs/spec/94-assembler.md §9): a
 // module whose every body is in the native subset is one relocatable
-// object of Oak's own code (`oak build -link oak` on a freestanding
+// object of Oak's own code (`oak build --link oak` on a freestanding
 // target); a module with bodies left to C is the C object and the Oak
 // companion object partially linked by the driver into one relocatable
 // object, so the pilot links one file as before.
@@ -62,8 +62,8 @@ func TestE2ENativeObjectAlone(t *testing.T) {
 }
 
 // The mixed module: the C object and the companion object joined by the
-// driver's partial link, as `oak build -target freestanding/arm64 -native
-// -asm native` does.
+// driver's partial link, as `oak build --target freestanding/arm64 --native
+// --asm native` does.
 func TestE2EFreestandingPartialLink(t *testing.T) {
 	tgt := target.Target{OS: target.OSFreestanding, Arch: target.ArchArm64}
 	drv, err := toolchain.Resolve(tgt, toolchain.Options{}, nil, nil)

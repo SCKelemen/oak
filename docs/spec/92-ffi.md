@@ -454,7 +454,7 @@ typedef char oak_union_layout_Effect[ (sizeof(oak_Effect) == 8u && _Alignof(oak_
 What the proven shape buys:
 
 - **Exported functions.** A `pub` function returning or taking a tagged union
-  is C-callable as is. `oak build -header out.h` (`Compilation.EmitHeader()`)
+  is C-callable as is. `oak build --header out.h` (`Compilation.EmitHeader()`)
   emits the C header of the exported surface: the generated C's typedefs,
   every declared type in dependency order with its layout assertions —
   records, tagged unions, array wrappers, views and spans — emitted by the
@@ -893,7 +893,7 @@ an `unsafe` disjointness assumption).
 
 Status: implemented (`export("symbol")`, `OAK-F0108`, `OAK-F0109`).
 
-The C header of a build (`oak build -header out.h`, §2.6) lists the root
+The C header of a build (`oak build --header out.h`, §2.6) lists the root
 package's `pub` functions under `oak_<name>`. That rule alone puts every C
 ABI entry point of a program into the root package: a numeric runtime whose
 kernels, checks, and benchmarks are all C-callable grows a root file of

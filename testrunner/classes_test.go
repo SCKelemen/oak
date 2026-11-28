@@ -18,7 +18,7 @@ SimCrash: (data: []u8): () {
   assert(len(data) > u32(1000))
 }
 `})
-	code, results, stderr := runCLI(t, "-runs", "2", "-shrink", "0", dir)
+	code, results, stderr := runCLI(t, "--runs", "2", "--shrink", "0", dir)
 	if code != 1 || len(results) != 3 {
 		t.Fatalf("code %d results %+v\n%s", code, results, stderr)
 	}

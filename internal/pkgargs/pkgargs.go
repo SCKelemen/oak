@@ -1,0 +1,163 @@
+// Package pkgargs resolves the package arguments of the oak command
+// (docs/spec/115-tooling.md section 1): a directory, a single .oak file, or
+// a pattern — `./...` and `dir/...` expand to the packages under a
+// directory.
+package pkgargs
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/modules"
+)
+
+// IsPattern reports whether an argument is a package pattern (`./...`,
+// `dir/...`).
+func IsPattern(arg string) bool {
+	return arg == "..." || strings.HasSuffix(arg, "/...")
+}
+
+// Expand turns arguments into package directories: a plain argument stands
+// for itself; `dir/...` expands to every package directory under dir — the
+// module's packages when an oak.mod is above dir, otherwise every directory
+// under dir holding .oak files (hidden, vendor, and testdata directories
+// excluded). An empty list means ".".
+func Expand(args []string) ([]string, error) {
+	if len(args) == 0 {
+		return []string{"."}, nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(dir string) {
+		clean := filepath.Clean(dir)
+		if !seen[clean] {
+			seen[clean] = true
+			out = append(out, clean)
+		}
+	}
+	for _, arg := range args {
+		if !IsPattern(arg) {
+			add(arg)
+			continue
+		}
+		root := strings.TrimSuffix(arg, "...")
+		root = strings.TrimSuffix(root, "/")
+		if root == "" || root == "." {
+			root = "."
+		}
+		dirs, err := packagesUnder(root)
+		if err != nil {
+			return nil, err
+		}
+		if len(dirs) == 0 {
+			return nil, fmt.Errorf("%s: no packages under %s", arg, root)
+		}
+		for _, dir := range dirs {
+			add(dir)
+		}
+	}
+	return out, nil
+}
+
+// packagesUnder lists package directories below root, in sorted order.
+func packagesUnder(root string) ([]string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
+	if moduleDir := EnclosingModule(abs); moduleDir != "" {
+		_, packages, err := compiler.ModulePackages(moduleDir)
+		if err != nil {
+			return nil, err
+		}
+		var dirs []string
+		for _, dir := range packages {
+			if dir == abs || strings.HasPrefix(dir, abs+string(filepath.Separator)) {
+				dirs = append(dirs, relativeOrAbs(dir))
+			}
+		}
+		sort.Strings(dirs)
+		return dirs, nil
+	}
+	var dirs []string
+	err = filepath.WalkDir(abs, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			name := entry.Name()
+			if path != abs && (strings.HasPrefix(name, ".") || name == modules.VendorDir || name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(entry.Name(), ".oak") && !strings.HasSuffix(entry.Name(), "_test.oak") {
+			dir := filepath.Dir(path)
+			if len(dirs) == 0 || dirs[len(dirs)-1] != dir {
+				dirs = append(dirs, dir)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for i, dir := range dirs {
+		dirs[i] = relativeOrAbs(dir)
+	}
+	sort.Strings(dirs)
+	return dirs, nil
+}
+
+// EnclosingModule walks up from dir to the nearest oak.mod, or "".
+func EnclosingModule(dir string) string {
+	for {
+		if info, err := os.Stat(filepath.Join(dir, modules.ManifestFile)); err == nil && !info.IsDir() {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+// relativeOrAbs renders a directory relative to the working directory when
+// that is shorter and does not leave it.
+func relativeOrAbs(dir string) string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return dir
+	}
+	rel, err := filepath.Rel(wd, dir)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return dir
+	}
+	if rel == "." {
+		return "."
+	}
+	return "./" + rel
+}
+
+// Compilation builds a Compilation for a package directory or a single
+// source file.
+func Compilation(target string) (compiler.Compilation, error) {
+	info, err := os.Stat(target)
+	if err != nil {
+		return compiler.Compilation{}, err
+	}
+	if info.IsDir() {
+		return compiler.New().WithPackageDir(target), nil
+	}
+	source, err := os.ReadFile(target)
+	if err != nil {
+		return compiler.Compilation{}, err
+	}
+	return compiler.New().WithSource(target, string(source)), nil
+}

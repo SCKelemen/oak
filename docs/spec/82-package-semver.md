@@ -149,9 +149,9 @@ and `oak mod` never contacts a registry:
 | `oak mod diff previous.json [dir]` | List the public changes since `previous.json`, their levels, and the required version. |
 | `oak mod bump previous.json [dir]` | As `diff`, then enforce: the `version` directive must equal the exact required version. Without a directive the command fails and names the version to add. |
 | `oak mod compat dep-api.json [dir]` | Check this module's sealed imports against a dependency's snapshot (section 8). |
-| `oak mod pack [-o out.tar.gz] [-previous prev.json] [-url location] [dir]` | Build the archive `oak mod download` consumes, carrying `api.json`; with `-previous`, enforce the exact bump first (section 7). |
-| `oak mod upgrade [-dir dir] dep-api.json...` | Among candidate snapshots of one dependency, pick the highest version that satisfies the module's sealed imports (section 8). |
-| `oak mod try path candidate-dir [-dir dir]` | Build every package of the module with `path` replaced by the local candidate, deciding unsealed imports (section 8). |
+| `oak mod pack [-o out.tar.gz] [--previous prev.json] [--url location] [dir]` | Build the archive `oak mod download` consumes, carrying `api.json`; with `--previous`, enforce the exact bump first (section 7). |
+| `oak mod upgrade [--dir dir] dep-api.json...` | Among candidate snapshots of one dependency, pick the highest version that satisfies the module's sealed imports (section 8). |
+| `oak mod try path candidate-dir [--dir dir]` | Build every package of the module with `path` replaced by the local candidate, deciding unsealed imports (section 8). |
 | `oak mod tidy [-w] [dir]` | Reconcile `require` directives with the packages' imports; `-w` rewrites `oak.mod` (`83-modules.md` section 4.5). |
 
 Both `diff` and `bump` snapshot the module through the ordinary package build,
@@ -161,7 +161,7 @@ of the module: each is snapshotted under its own path from its elaborated
 declarations, with every name spelled as a directory package would spell it
 (its own types bare, other packages' types by path), so a nested module's
 API changes classify exactly like a directory's. Only the single-package
-form `oak mod api -package` refuses a package that declares nested modules. The compiler snapshot boundary is `compiler.ModuleAPISnapshot`.
+form `oak mod api --package` refuses a package that declares nested modules. The compiler snapshot boundary is `compiler.ModuleAPISnapshot`.
 
 ## 7. Archive-carried snapshots
 
@@ -182,7 +182,7 @@ archive.
 
 `oak mod pack` is the producer. It requires a `version` directive, snapshots
 the module at that version, optionally enforces the exact bump against a
-previous snapshot (`-previous`), and writes a gzip-compressed tar holding the
+previous snapshot (`--previous`), and writes a gzip-compressed tar holding the
 module's files under one `<last-path-segment>-<version>/` wrapper directory
 plus `api.json`. The packer admits exactly what the extractor admits: regular
 files and directories on relative slash paths; hidden entries, `vendor`,
@@ -226,7 +226,7 @@ against the new version decides them. The compiler entry point is
 
 Unsealed imports (`geo := import(...)`) depend on whatever they reference,
 so no snapshot decides them; a build does. `oak mod try path candidate-dir
-[-dir module]` builds every package of the module with the dependency `path`
+[--dir module]` builds every package of the module with the dependency `path`
 replaced by the local `candidate-dir` — an in-memory `replace` laid over the
 manifest, which is never rewritten — and reports each package as compatible
 or not with the first diagnostics. The candidate must be a module whose
@@ -243,7 +243,7 @@ its source does not honor (section 7).
 Publication CI can produce the candidate snapshot directly from Oak source:
 
 ```sh
-oak mod api -package example/net -version 1.3.0 src/net.oak > current-api.json
+oak mod api --package example/net --package-version 1.3.0 src/net.oak > current-api.json
 oak mod bump previous-api.json current-api.json
 ```
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/fmtcmd"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/token"
 )
@@ -17,7 +18,7 @@ func TestFmtRefusesChangingFieldTagLiteral(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fixture must parse: %v", err)
 	}
-	after, err := compiler.New().WithSource("field_tag.oak", string(canonicalWhitespace([]byte(source)))).Parse().Get()
+	after, err := compiler.New().WithSource("field_tag.oak", string(fmtcmd.CanonicalWhitespace([]byte(source)))).Parse().Get()
 	if err != nil {
 		t.Fatalf("formatted fixture must parse: %v", err)
 	}
@@ -48,10 +49,10 @@ func TestFmtRefusesChangingLiteralMetadata(t *testing.T) {
 
 func assertFmtRefusesRewrite(t *testing.T, source string) {
 	t.Helper()
-	if string(canonicalWhitespace([]byte(source))) == source {
+	if string(fmtcmd.CanonicalWhitespace([]byte(source))) == source {
 		t.Fatal("fixture must exercise a rewrite")
 	}
-	for _, text := range []string{source, string(canonicalWhitespace([]byte(source)))} {
+	for _, text := range []string{source, string(fmtcmd.CanonicalWhitespace([]byte(source)))} {
 		if _, err := compiler.New().WithSource("fixture.oak", text).Parse().Get(); err != nil {
 			t.Fatalf("both fixture versions must parse: %v", err)
 		}
@@ -70,7 +71,7 @@ func assertFmtRefusesRewrite(t *testing.T, source string) {
 			if err := os.WriteFile(file, []byte(source), 0600); err != nil {
 				t.Fatal(err)
 			}
-			code, out := runCLI(t, fmtCommand, append(append([]string{}, mode.args...), file))
+			code, out := oak(t, append(append([]string{"fmt"}, mode.args...), file)...)
 			want := "oak fmt: " + file + " left alone: formatting would change the syntax tree\n"
 			if code != 1 || out != want {
 				t.Errorf("must refuse a changed literal: code=%d output=%q", code, out)
@@ -128,22 +129,22 @@ func TestFmtPreservesMetadataAndFormatsTrivia(t *testing.T) {
 			if err := os.WriteFile(file, []byte(fixture.source), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if code, out := runCLI(t, fmtCommand, []string{file}); code != 0 || out != fixture.want {
+			if code, out := oak(t, "fmt", file); code != 0 || out != fixture.want {
 				t.Fatalf("fmt stdout: code=%d output=%q, want %q", code, out, fixture.want)
 			}
-			if code, out := runCLI(t, fmtCommand, []string{"-l", file}); code != 0 || out != file+"\n" {
+			if code, out := oak(t, "fmt", "-l", file); code != 0 || out != file+"\n" {
 				t.Fatalf("fmt list: code=%d output=%q", code, out)
 			}
 			if data, err := os.ReadFile(file); err != nil || string(data) != fixture.source {
 				t.Fatalf("stdout/list changed the source: %q, %v", data, err)
 			}
-			if code, out := runCLI(t, fmtCommand, []string{"-w", file}); code != 0 || out != "" {
+			if code, out := oak(t, "fmt", "-w", file); code != 0 || out != "" {
 				t.Fatalf("fmt write: code=%d output=%q", code, out)
 			}
 			if data, err := os.ReadFile(file); err != nil || string(data) != fixture.want {
 				t.Fatalf("formatted source: %q, %v", data, err)
 			}
-			if code, out := runCLI(t, fmtCommand, []string{"-l", file}); code != 0 || out != "" {
+			if code, out := oak(t, "fmt", "-l", file); code != 0 || out != "" {
 				t.Fatalf("fmt not idempotent: code=%d output=%q", code, out)
 			}
 		})
@@ -169,7 +170,7 @@ func TestSameSyntaxRejectsMetadataChanges(t *testing.T) {
 					t.Fatalf("both fixture versions must parse: %v", err)
 				}
 			}
-			if err := sameSyntax("fixture.oak", []byte(fixture.before), []byte(fixture.after)); err == nil || !strings.Contains(err.Error(), "formatting would change the syntax tree") {
+			if err := fmtcmd.SameSyntax("fixture.oak", []byte(fixture.before), []byte(fixture.after)); err == nil || !strings.Contains(err.Error(), "formatting would change the syntax tree") {
 				t.Fatalf("must reject changed metadata: %v", err)
 			}
 		})
@@ -185,7 +186,7 @@ func TestSameSyntaxRetainsParseValidation(t *testing.T) {
 		{"invalid_utf8", "// \xff\nvalue := 1", "value := 1", "source is not valid UTF-8"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
-			if err := sameSyntax("fixture.oak", []byte(fixture.before), []byte(fixture.after)); err == nil || !strings.Contains(err.Error(), fixture.want) {
+			if err := fmtcmd.SameSyntax("fixture.oak", []byte(fixture.before), []byte(fixture.after)); err == nil || !strings.Contains(err.Error(), fixture.want) {
 				t.Fatalf("must retain parse rejection %q: %v", fixture.want, err)
 			}
 		})

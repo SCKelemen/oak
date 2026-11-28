@@ -11,7 +11,7 @@ type CPUFeature struct {
 	// Arch is the target architecture the feature belongs to (target.Arch*).
 	Arch string
 	// BaselineMacro is the C preprocessor macro the C compiler defines when
-	// the build's -cpu already guarantees the feature: the dispatched
+	// the build's --cpu already guarantees the feature: the dispatched
 	// function is then the realization outright (the static rule).
 	BaselineMacro string
 	// Attribute is the function attribute that enables the feature for one

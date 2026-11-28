@@ -1,0 +1,128 @@
+package testrunner
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+
+	"github.com/SCKelemen/clix/v2"
+
+	"github.com/SCKelemen/oak/internal/cliapp"
+)
+
+// NewCommand returns `oak test` (docs/spec/110-testing.md): its flags fill
+// a Config, starting from Defaults, and its arguments name the package
+// directories (or `./...` patterns) whose *_test.oak files to run.
+func NewCommand() *clix.Command {
+	cmd := clix.NewCommand("test")
+	cmd.Short = "run the tests of a package"
+	cmd.Usage = "oak test [flags] [directory | ./... ...]"
+	cmd.Long = "Tests live in *_test.oak files."
+	defaults := Defaults()
+	var cfg Config
+	var paths []string
+	fs := cmd.Flags
+	str := func(value *string, name, usage string) {
+		fs.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
+	}
+	// clix's help does not print defaults, so the usage text names them.
+	integer := func(value *int, name string, def int, usage string) {
+		usage = fmt.Sprintf("%s (default %d)", usage, def)
+		fs.IntVar(clix.IntVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: strconv.Itoa(def), Value: value})
+	}
+	duration := func(value *time.Duration, name string, def time.Duration, usage string) {
+		usage = fmt.Sprintf("%s (default %s)", usage, def)
+		fs.DurationVar(clix.DurationVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: def.String(), Value: value})
+	}
+	boolean := func(value *bool, name string, def bool, usage string) {
+		if def {
+			usage += " (default true)"
+		}
+		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: def, Value: value})
+	}
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "cc", Usage: "C compiler executable for the host's test harness (env OAK_CC; default cc)", EnvVar: "OAK_CC"},
+		Default:     defaults.CC,
+		Value:       &cfg.CC,
+	})
+	cliapp.ProfileFlag(fs, &cfg.Profile)
+	cliapp.TargetFlag(fs, &cfg.Target, "build target os/arch (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a); a foreign target is built, not run")
+	cliapp.CPUFlag(fs, &cfg.CPU)
+	str(&cfg.Adapter, "adapter", "trusted deterministic native adapter manifest (also required for replay)")
+	integer(&cfg.Runs, "runs", defaults.Runs, "accepted generated cases per property/simulation/fuzz campaign")
+	integer(&cfg.MaxBytes, "max-bytes", defaults.MaxBytes, "maximum input/choice-tape bytes (0..1048576)")
+	fs.Var(clix.VarOptions{
+		FlagOptions: clix.FlagOptions{Name: "seed", Usage: fmt.Sprintf("reproducible root seed (default %d)", defaults.Seed)},
+		Default:     strconv.FormatUint(defaults.Seed, 10),
+		Value:       &seedValue{value: &cfg.Seed},
+	})
+	integer(&cfg.Shrink, "shrink", defaults.Shrink, "maximum minimization executions; 0 disables")
+	integer(&cfg.MaxDiscards, "max-discards", defaults.MaxDiscards, "maximum rejected generated cases")
+	duration(&cfg.Timeout, "timeout", defaults.Timeout, "per-case process timeout")
+	duration(&cfg.BuildTimeout, "build-timeout", defaults.BuildTimeout, "per-package C compiler timeout")
+	duration(&cfg.ShrinkTimeout, "shrink-timeout", defaults.ShrinkTimeout, "minimization time budget (plus at most one case timeout)")
+	str(&cfg.Run, "run", "test name regular expression")
+	str(&cfg.EmitFuzz, "emit-fuzz-harness", "export one --fuzz target as a libFuzzer C harness (new file)")
+	str(&cfg.Fuzz, "fuzz", "fuzz target regular expression; enables mutation")
+	str(&cfg.Sim, "sim", "simulation name regular expression")
+	str(&cfg.Replay, "replay", "replay one saved artifact against its exact build")
+	str(&cfg.Cover, "cover", "required class sample counts, e.g. 10:5,20:1 (per selected generated test)")
+	integer(&cfg.Workers, "workers", defaults.Workers, "concurrent case executions (1..64); results are identical for every value")
+	str(&cfg.Campaign, "campaign", "directory of resumable campaign state per test; rerun with a larger --runs to continue")
+	boolean(&cfg.JSON, "json", false, "emit one JSON result per test")
+	boolean(&cfg.List, "list", false, "list matching tests without compilation")
+	// -v, as in go test. Before the command name -v is the global
+	// --version; after `test` it is this flag (clix resolves a flag on the
+	// innermost command that defines it).
+	fs.BoolVar(clix.BoolVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "verbose", Short: "v", Usage: "include successful test output"},
+		Value:       &cfg.Verbose,
+	})
+	boolean(&cfg.TraceProcesses, "trace-processes", false, "trace compiler/test argv, cwd, full environment values and exec/fork mode to stderr")
+	boolean(&cfg.Resident, "resident", defaults.Resident, "run cases in resident harness workers, one fresh fork per case; --resident=false runs one process per case")
+	boolean(&cfg.Device, "device", defaults.Device, "replay recorded kernel launches on this machine's GPU and compare with the host (docs/spec/110-testing.md, \"Launch targets\")")
+	boolean(&cfg.Sanitize, "sanitize", false, "enable native address and undefined-behavior sanitizers")
+	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories or ./... patterns", Value: &paths})
+	cmd.Run = func(ctx *clix.Context) error {
+		return cliapp.Status(Run(cfg, paths, ctx.App.Out, ctx.App.Err))
+	}
+	return cmd
+}
+
+// Main runs `oak test` with args, the words after "test", exactly as the
+// oak command does, and returns the exit status: the entry point for a
+// program or a test that embeds the runner.
+func Main(args []string, stdout, stderr io.Writer) int {
+	root := clix.NewCommand("oak")
+	root.AddCommand(NewCommand())
+	app := cliapp.New(root, clix.WithAppOut(stdout), clix.WithAppErr(stderr))
+	args = append([]string{"test"}, args...)
+	err := cliapp.RetiredFlag(root, args)
+	if err == nil {
+		err = app.Run(context.Background(), args)
+	}
+	return cliapp.Exit(stderr, err)
+}
+
+// seedValue is the clix value of --seed: a uint64, which no built-in clix
+// flag type holds.
+type seedValue struct {
+	value *uint64
+}
+
+func (v *seedValue) Set(text string) error {
+	seed, err := strconv.ParseUint(text, 0, 64)
+	if err != nil {
+		return err
+	}
+	*v.value = seed
+	return nil
+}
+
+func (v *seedValue) String() string { return strconv.FormatUint(*v.value, 10) }
+
+// Reset returns the seed to zero before another run of the same app; the
+// default then applies again.
+func (v *seedValue) Reset() { *v.value = 0 }

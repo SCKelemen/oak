@@ -1076,7 +1076,7 @@ theorem named `law_<function>_<law>` — `law_merge_associative`,
 `law_merge_idempotent` — over the operand type, for operators and plain
 functions alike, and runs the discharge
 ladder: when the operand is a record of `u8`, `u16`, `Bool`, or a
-refinement of those small enough for `-cases`, the law is decided
+refinement of those small enough for `--cases`, the law is decided
 exhaustively or refuted with the counterexample operands; a larger operand
 leaves the theorem open for Lean. The REPL's `:lean` states the same
 theorems over the extracted definition (`95-extraction.md`), each with the

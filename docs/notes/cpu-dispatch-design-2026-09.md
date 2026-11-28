@@ -3,7 +3,7 @@
 **Status: design settled and first increment landed, 2026-09-13.** The
 dbs pilot's ask 7 ("vector dispatch across AArch64 feature levels and RVV
 behind one deterministic interface") had three parts; the realizations —
-NEON, RVV, SVE, portable — landed as build-time choices under `-cpu`
+NEON, RVV, SVE, portable — landed as build-time choices under `--cpu`
 (`docs/notes/dbs-feedback-2026-09.md`, ask 7). This note settles the part
 that was still open: choosing between realizations **at run time**, on the
 processor the program finds itself on, without giving up the properties
@@ -15,7 +15,7 @@ use, checkable claims. The normative text is `93-simd.md` §6.
 A binary built for `linux/arm64` at the toolchain baseline (`generic`,
 ARMv8.0-A) runs on a Graviton 3 with SVE, a Neoverse V2 with SVE2, and an
 Apple M-series core with neither. Today the SVE realization of the
-scalable API is selected by `-cpu generic+sve`, which produces a binary
+scalable API is selected by `--cpu generic+sve`, which produces a binary
 that faults on the M-series. The pilot wants one binary that uses SVE
 where it exists and NEON or the portable loop where it does not, and
 wants the choice to be **deterministic**: the same processor, the same
@@ -68,7 +68,7 @@ selects the body. The probe by target:
 | `freestanding/riscv64` | none: `misa` is M-mode only. `rvv` is available only when the build guarantees it |
 
 **4. The static rule.** When the build baseline already guarantees a
-feature (`__ARM_FEATURE_SVE` under `-cpu generic+sve`; `__riscv_vector`
+feature (`__ARM_FEATURE_SVE` under `--cpu generic+sve`; `__riscv_vector`
 under `+v`), the dispatched function *is* that realization: no probe bit
 is consulted and no branch is emitted. Runtime dispatch is only ever the
 difference between the baseline and the processor.
@@ -139,4 +139,4 @@ that is the only thing left to check.
 - **An `OAK_CPU_FEATURES` override** to restrict the probe from the
   environment was considered and rejected: it would make the selection a
   function of something other than the processor. The interpreter's
-  feature set, the QEMU vector-length knob, and `-cpu` cover testing.
+  feature set, the QEMU vector-length knob, and `--cpu` cover testing.

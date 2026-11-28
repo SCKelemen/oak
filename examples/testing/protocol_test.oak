@@ -3,7 +3,7 @@ import(testing)
 
 // A protocol declaration (docs/spec/112-protocols.md) is one fact projected
 // into the state and step types, the initial/legal/next functions, and the
-// TLA+ module `oak protocol -tla IrqLine` renders. Here the step type also
+// TLA+ module `oak protocol --tla IrqLine` renders. Here the step type also
 // derives typed commands, so a generated history is a sequence of protocol
 // steps and the model under test is the transition table itself.
 IrqLine: protocol = {

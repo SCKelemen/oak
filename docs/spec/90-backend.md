@@ -54,7 +54,7 @@ uses a typed materialization/admission DAG. This does not yet generalize native
 instruction semantics or extend the `Oak.Target` refinement theorem. Details:
 [target pipeline boundary](../notes/target-pipeline-2026-09.md).
 
-Status: implemented (`target`, `toolchain`; `oak build -target os/arch`;
+Status: implemented (`target`, `toolchain`; `oak build --target os/arch`;
 `compiler/e2e_cross_test.go`, `Oak.Target`). Motivated by dbs ask 6
 (`docs/notes/dbs-feedback-2026-09.md`): AArch64 and RISC-V are its only
 targets, and a build must work from any developer machine.
@@ -70,9 +70,9 @@ closed; the 64-bit members are LP64 and the two 32-bit members ILP32 —
 the two C data models `92-ffi.md` §2.4 admits — and the target's data
 model decides Oak's machine-sized `int`, `uint`, `ptr`, `uptr`
 (`Oak.Target.dataModel_lp64_or_ilp32`, `int_bits_32`, `ptr_bits`). The
-target comes from `-target`, else `OAKOS`/`OAKARCH` (each defaulting to the
+target comes from `--target`, else `OAKOS`/`OAKARCH` (each defaulting to the
 host's component, as `GOOS`/`GOARCH` do), else the host. A **processor**
-(`-cpu`, else `OAKCPU`, else the target's default) is passed to the C
+(`--cpu`, else `OAKCPU`, else the target's default) is passed to the C
 compiler as `-mcpu`: `cortex_m0`, `cortex_m3`, `cortex_m7`, `cortex_m33`,
 … for Cortex-M (default `cortex_m4`); `generic_rv32+m`/`generic_rv64+m` — soft
 float with the integer multiply, matching the companion object — for
@@ -85,7 +85,7 @@ once, before `main`, by a probe of the processor (`93-simd.md` §6).
 Freestanding RISC-V objects are compiled with the medium-any code model
 so they link at the user's address (RAM at `0x80000000` on the `virt`
 machines). The asm lane reads the same processor: an rv64 unit that uses the
-vector extension needs a `-cpu` with V, and units compress under C
+vector extension needs a `--cpu` with V, and units compress under C
 (`94-assembler.md` §9).
 
 The compiler emits the same C translation unit for every target; what the
@@ -105,13 +105,13 @@ target decides is:
 - **the companion object**: Mach-O for Darwin, ELF elsewhere; an ELF for a
   hosted RISC-V target declares the lp64d float ABI its libc uses, a
   freestanding one lp64 (`Oak.Target.rv64FloatABI`). No object is written
-  when no unit applies. Native body lowering (`nativegen`, `-native`) runs
+  when no unit applies. Native body lowering (`nativegen`, `--native`) runs
   on the targets with a lane — AArch64 and RV64 — and lowers each body on
   the target's lane; a target without one compiles every body as C. With
-  `-link oak` a program whose every body is lowered natively is linked by
+  `--link oak` a program whose every body is lowered natively is linked by
   the Oak assembler into a static ELF executable (Linux and freestanding
   targets on both lanes) with no C compiler and no system linker
-  (`94-assembler.md` §9). The C compiler's `-O` level (`oak build -O`,
+  (`94-assembler.md` §9). The C compiler's `-O` level (`oak build --opt`,
   default 1) is a property of the mechanical layer — register allocation,
   scheduling, selection — never of the program's meaning: no level passes
   fast-math or contraction, and the `-O0` to `-O2` delta on a hot loop
@@ -154,7 +154,7 @@ compiler emits — which the final link supplies (compiler-rt from zig,
 libgcc from a GNU toolchain) beside the host's own startup and linker
 script. Atomics never join that list:
 the object ends with a per-carrier assertion that the target's C11 atomics
-are always lock-free (`65-machine-memory.md` §6), so a `-cpu cortex_m0`
+are always lock-free (`65-machine-memory.md` §6), so a `--cpu cortex_m0`
 build of a program with a `u32` fetch-add fails in the C compiler rather
 than pulling a locked `__atomic_fetch_add_4` from libatomic;
 `-DOAK_ATOMIC_ACCEPT_LOCKED` in `OAK_CFLAGS` accepts the fallback
@@ -172,7 +172,7 @@ clock through `timehost`, and a deliberately failed assertion's message
 arrives over the UART before the trap. Oak has no hidden heap (§3), so
 there is no allocation hook to define.
 
-`oak run -target os/arch` builds as `oak build` does and then executes the
+`oak run --target os/arch` builds as `oak build` does and then executes the
 program: directly for the host target; for a foreign Linux target through
 a user-mode emulator — `OAK_EMULATOR` (its arguments from
 `OAK_EMULATOR_ARGS`), else QEMU's `qemu-<arch>` or `qemu-<arch>-static`
@@ -185,10 +185,10 @@ freestanding build is an object for the user's own harness
 `runWith_explicit`). `compiler/e2e_cross_test.go` runs the linux/riscv64,
 arm64, and amd64 cross builds under `qemu-user-static` in CI, asserting
 both the passing exit and that a failed assertion still fails under the
-emulator. `oak install -target` places the executable under
+emulator. `oak install --target` places the executable under
 `$OAKBIN/<os>_<arch>/`, as `go install` does. The build cache keys on the target, the driver's path and identity,
 and the exact flag list (`115-tooling.md` §3.1), so one C built for two
-targets never shares an entry. `oak test -target os/arch` builds a package's tests through the same
+targets never shares an entry. `oak test --target os/arch` builds a package's tests through the same
 toolchain and reports each test `built`, not run; a freestanding target is
 refused, since the test harness is hosted C. Not yet: running cross-built
 binaries under an emulator from the tooling.
@@ -342,7 +342,7 @@ allocation; the only indirection is the pointer the program wrote.
 Backend output should preserve mappings from generated operations to canonical Oak source spans and stable semantic identities.
 
 **Implemented:** every emitted function and statement is preceded by a
-`// @source:` comment, and with `oak build -lines` (the `LineDirectives`
+`// @source:` comment, and with `oak build --lines` (the `LineDirectives`
 compilation option) also by a C `#line N "file"` directive naming its Oak
 source line, so C compiler diagnostics and debuggers attribute generated
 code to the Oak line that produced it. Spliced standard-library syntax is
@@ -1154,7 +1154,7 @@ remain outside the graph. The design is
    rows it targets before and after (`benchmarks/native`,
    `benchmarks/kernels`) and the verifier's verdict for every body it
    touched; a row that moves while a verdict falls from proven is not a
-   result. `-opt` keeps its one meaning (`115-tooling.md`): the C
+   result. `--opt` keeps its one meaning (`115-tooling.md`): the C
    compiler's level, never Oak's.
 6. **A win elsewhere is a gap here.** A case where C, Rust, or Zig is
    faster because it expresses something Oak cannot is filed as an
@@ -1174,7 +1174,7 @@ remain outside the graph. The design is
    as strong a verdict — so no body ships on a verdict weaker than the
    plain lowering earns, and an admitted body the model prices near the
    plain one is preferred to it on a tie. The search records an
-   optimization report (`-opt-report`, `OAK_OPT_REPORT`): every
+   optimization report (`--opt-report`, `OAK_OPT_REPORT`): every
    transform taken with the fact that licensed it, every one set aside
    with the checker's or the verifier's reason, and the body's
    structural counts before and after. Cost is never correctness: a
@@ -1200,7 +1200,7 @@ verified against its input, the checks composing from source to silicon.
   instruction stream, under the seam checker and the verifier; today a
   candidate search over the lane's transforms keeps the cheapest proven
   body (`docs/notes/optimizer-search-2026-09.md`).
-- **Layer C, per-processor tuning**: cost tables keyed by the `-cpu`
+- **Layer C, per-processor tuning**: cost tables keyed by the `--cpu`
   name, consumed by layer B's selection and scheduling; data, not passes,
   with no obligation of their own, since the verifier judges the tuned
   output and a wrong table costs speed, never meaning.
@@ -1208,7 +1208,7 @@ verified against its input, the checks composing from source to silicon.
 Layer A's rewrites are transforms of the search like the lane's own: the
 identity candidate is the plain body, a transform proposes the rewritten
 one, and the site theorems are proved once per body, not per candidate.
-The `-verified` profile is the end-to-end mode: every body natively
+The `--verified` profile is the end-to-end mode: every body natively
 lowered with a proven verdict, every layer-A rewrite applied decided or
 law-backed — the layer applies nothing else, and reports the sites it
 left as written — nothing left to C.

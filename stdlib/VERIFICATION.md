@@ -20,7 +20,7 @@ fix the other.
   expectations — a Go standard-library package, a published conformance
   file, a reference implementation written for the test, or a Go
   transliteration of the same rules.
-- **Extraction**: the package's Lean image produced by `oak build -lean`
+- **Extraction**: the package's Lean image produced by `oak build --lean`
   and committed under `spec/lean/Oak/Stdlib/` with the drift test
   `compiler/lean_stdlib_extract_test.go`; "—" means the package uses
   constructs the extractor still fails closed on (`docs/spec/95-extraction.md`

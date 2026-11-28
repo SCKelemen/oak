@@ -1,0 +1,141 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+
+	"github.com/SCKelemen/clix/v2"
+
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/toolchain"
+)
+
+// runOptions are the flags of `oak run`.
+type runOptions struct {
+	profile, target, cpu, opt, asm string
+	native                         bool
+}
+
+// newRunCommand returns `oak run`. The package is the first argument
+// (default "."); every later argument is the program's. clix stops reading
+// flags at "--", so arguments that begin with a dash reach the program
+// only after it: `oak run . -- -v input.txt`.
+func newRunCommand() *clix.Command {
+	cmd := clix.NewCommand("run")
+	cmd.Short = "compile and run a package (a foreign Linux target through an emulator)"
+	cmd.Usage = "oak run [flags] [dir] [-- program arguments]"
+	var o runOptions
+	var dir string
+	var programArgs []string
+	fs := cmd.Flags
+	cliapp.ProfileFlag(fs, &o.profile)
+	cliapp.TargetFlag(fs, &o.target, "platform os/arch; a foreign Linux target runs through an emulator (qemu-<arch> or OAK_EMULATOR; default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
+	cliapp.CPUFlag(fs, &o.cpu)
+	cliapp.OptFlag(fs, &o.opt)
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "asm", Usage: "asm units: native or c (docs/spec/94-assembler.md section 9)", Validate: oneOf("native", "c")},
+		Value:       &o.asm,
+	})
+	fs.BoolVar(clix.BoolVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "native", Usage: "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)"},
+		Value:       &o.native,
+	})
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory to run", Positional: true},
+		Default:     ".",
+		Value:       &dir,
+	})
+	fs.ArgsVar(clix.ArgsVarOptions{Name: "args", Usage: "the program's arguments; put them after -- when one begins with a dash", Value: &programArgs})
+	cmd.Run = func(ctx *clix.Context) error {
+		return cliapp.Status(runPackage(ctx.App.In, ctx.App.Out, ctx.App.Err, o, dir, programArgs))
+	}
+	return cmd
+}
+
+// runPackage implements `oak run`: build the package through the module
+// loader, compile the emitted C with the target's C compiler into a
+// temporary directory, execute the binary with the command's stdio and the
+// program arguments, and return its exit status. This is a development
+// convenience over trusted local source, not a sandbox.
+func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir string, programArgs []string) int {
+	tgt, err := target.FromEnv(o.target, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 2
+	}
+	// A foreign target runs through an emulator, resolved before anything
+	// is built so a refusal costs nothing.
+	emulator, err := toolchain.ResolveEmulator(tgt, nil, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 2
+	}
+	if _, err := os.Stat(dir); err != nil {
+		fmt.Fprintf(stderr, "oak run: %v (the package comes first; program arguments follow it, after -- when one begins with a dash)\n", err)
+		return 2
+	}
+	asmMode := o.asm
+	if asmMode == "" {
+		asmMode = defaultAsmMode(tgt)
+	}
+	if err := applyOptLevel(o.opt); err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 2
+	}
+	comp := compiler.New().WithPackageDir(dir).WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
+	if o.native {
+		comp = comp.WithNativeBodies()
+	}
+	comp = comp.WithEntryReachable() // oak run builds an executable
+	code, object, err := emitFor(comp, asmMode, tgt, o.cpu)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	work, err := os.MkdirTemp("", "oak-run-")
+	if err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 1
+	}
+	defer os.RemoveAll(work)
+	binary := filepath.Join(work, "program")
+	inputs, err := comp.LinkInputs()
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: o.cpu}, nil, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 1
+	}
+	if _, err := compileC(stdout, stderr, tgt, drv, code, object, inputs, binary); err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 1
+	}
+	var program *exec.Cmd
+	if emulator == nil {
+		program = exec.Command(binary, programArgs...)
+	} else {
+		// The emulator's argv, then the binary, then the program's own
+		// arguments — one argument vector, never a shell.
+		argv := append(append([]string{}, emulator.Args...), binary)
+		program = exec.Command(emulator.Path, append(argv, programArgs...)...)
+	}
+	program.Stdin, program.Stdout, program.Stderr = stdin, stdout, stderr
+	if err := program.Run(); err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return exitErr.ExitCode()
+		}
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 1
+	}
+	return 0
+}

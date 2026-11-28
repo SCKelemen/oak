@@ -1,6 +1,6 @@
 # Lean extraction
 
-**Status: implemented subset.** `codegen/lean`, `oak build -lean out.lean`,
+**Status: implemented subset.** `codegen/lean`, `oak build --lean out.lean`,
 `Compilation.EmitLean`. The extraction is the roadmap's step 3 for the
 verification experiment (`experiments/verification-poc`): a mechanical
 translation of type-checked Oak into Lean 4 definitions, so that "this Lean
@@ -20,18 +20,18 @@ programs whose behavior is fixed and testable, and the hand-written model
 becomes a proof intermediate whose relation to the extraction is itself
 checkable.
 
-`oak build -lean out.lean` chooses `Oak.<package directory>` as its
+`oak build --lean out.lean` chooses `Oak.<package directory>` as its
 namespace (capitalized and sanitized as an identifier).
-`-lean-namespace Name` supplies the full Lean namespace instead, used in
+`--lean-namespace Name` supplies the full Lean namespace instead, used in
 both the opening `namespace` and closing `end`. For example, two modes of
 one package can be generated and imported into one Lean library directly:
 
 ```sh
-oak build -o canon.c -lean Canon.lean -lean-namespace Ml.Canon ./canon
-oak build -o canon.c -lean CanonBits.lean -lean-namespace Ml.CanonBits -lean-floats bits ./canon
+oak build -o canon.c --lean Canon.lean --lean-namespace Ml.Canon ./canon
+oak build -o canon.c --lean CanonBits.lean --lean-namespace Ml.CanonBits --lean-floats bits ./canon
 ```
 
-The namespace option applies to `-lean`; it does not change Oak package
+The namespace option applies to `--lean`; it does not change Oak package
 identities or generated C. An omitted or empty option keeps the default.
 
 ## 2. The translation
@@ -179,8 +179,8 @@ functions over parameters. A read-only global stays a constant.
 
 **Seventh: `f32` arithmetic and comparisons at the bit level, on request.** Lean's
 `Float32` is the host's binary32 with opaque arithmetic: it computes the
-right bits but a theorem cannot see how `+` rounds. Under `oak build -lean
-out.lean -lean-floats bits` the extraction renders `f32` addition,
+right bits but a theorem cannot see how `+` rounds. Under `oak build --lean
+out.lean --lean-floats bits` the extraction renders `f32` addition,
 subtraction, and multiplication through `Oak.FloatOps.add32`, `sub32`, and
 `mul32` — each one `fma` with an exact operand, so one rounding of the
 exact result over the bit pattern, executable and defined — and a theorem

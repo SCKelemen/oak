@@ -37,15 +37,15 @@ pub add: (a: f32, b: f32): f32 = a + b
 		{"Plain", "Ml.Canon", ""},
 		{"Bits", "Ml.CanonBits", "bits"},
 	} {
-		args := []string{"-o", filepath.Join(work, tt.module+".c"), "-lean", filepath.Join(work, tt.module+".lean")}
+		args := []string{"-o", filepath.Join(work, tt.module+".c"), "--lean", filepath.Join(work, tt.module+".lean")}
 		if tt.namespace != "" {
-			args = append(args, "-lean-namespace", tt.namespace)
+			args = append(args, "--lean-namespace", tt.namespace)
 		}
 		if tt.mode != "" {
-			args = append(args, "-lean-floats", tt.mode)
+			args = append(args, "--lean-floats", tt.mode)
 		}
 		args = append(args, filepath.Join(root, "canon"))
-		if code, out := runCLI(t, buildPackage, args); code != 0 {
+		if code, out := oak(t, append([]string{"build"}, args...)...); code != 0 {
 			t.Fatalf("%s build: %d\n%s", tt.module, code, out)
 		}
 		read := func(ext string) string {

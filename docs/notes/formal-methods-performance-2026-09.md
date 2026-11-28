@@ -186,7 +186,7 @@ three. With the baselines in hand the order of execution is 1, 7, 9, 2,
 
 8. **One Lean extraction per run** in `prove_cmd.go` (N+1 compilations
    to 1), and a persistent `lake env lean` server for `:lean check`.
-   Measurement: wall of `oak prove` on the lattice file with `-lean`.
+   Measurement: wall of `oak prove` on the lattice file with `--lean`.
    Proof: none.
 
 9. **The test runner**: `NumCPU` workers by default, persistent worker
@@ -248,11 +248,11 @@ would, so isolation and determinism are unchanged and every existing
 report, timeout, shrink and replay path is untouched — then replies with
 the wait status and the child's bounded output. A timed-out case kills the
 worker's process group; the pool replaces workers on demand. Windows and
-cross-built harnesses keep one process per case, as does `-resident=false`.
+cross-built harnesses keep one process per case, as does `--resident=false`.
 
 | Measurement | Before | After |
 | --- | ---: | ---: |
-| 500 trivial cases, `oak test -runs 500` | 7.84 s | 0.67 s |
+| 500 trivial cases, `oak test --runs 500` | 7.84 s | 0.67 s |
 | 2,000 trivial cases | 32.1 s (62 cases/s) | 1.83 s (1,090 cases/s) |
 | `go test ./testrunner` | 74 s | 35 s |
 
@@ -351,7 +351,7 @@ shared between theorems), and a static walk over each theorem body and
 the functions it names (`writesGlobals`, a reflective AST walk) looks for
 an assignment to a name the function does not declare — a write to the
 program's state — and keeps the whole file sequential when it finds one.
-Results keep declaration order. `oak prove -lean` performs one Lean
+Results keep declaration order. `oak prove --lean` performs one Lean
 extraction over every theorem and probes theorems one at a time only when
 that fails, so the common case is one compilation instead of N+1.
 
@@ -383,7 +383,7 @@ laws the engines rely on are stated over `Bool` in `Oak.BddComplement`
 (the `mk` normalization, complemented cofactors, the terminal identities),
 and `asm/bdd_complement_test.go` checks the representation invariant on
 built diagrams. Because both engines changed identically, `oak prove
--solver oak -cross go` still agrees node for node over the whole corpus.
+--solver oak --cross go` still agrees node for node over the whole corpus.
 
 | Benchmark | Before | After |
 | --- | ---: | ---: |

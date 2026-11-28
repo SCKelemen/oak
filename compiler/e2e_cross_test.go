@@ -223,7 +223,7 @@ func TestCrossObjectFlags(t *testing.T) {
 }
 
 // A cross-built Linux program runs from the tooling through a user-mode
-// emulator (`oak run -target`, docs/spec/90-backend.md §2a): the binary
+// emulator (`oak run --target`, docs/spec/90-backend.md §2a): the binary
 // zig linked for linux/riscv64 executes under qemu-riscv64 and its exit
 // code is the program's. Skips without a cross compiler or an emulator
 // (macOS has no user-mode QEMU; the CI job installs qemu-user-static).

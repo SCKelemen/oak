@@ -37,11 +37,11 @@ TestWrong: (): () {
 		"oak.mod": "module example.com/emu\noak 0.1.0\n",
 	}
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-target", tgt.String(), "-run", "TestTotal", dir)
+	code, results, stderr := runCLI(t, "--target", tgt.String(), "--run", "TestTotal", dir)
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" {
 		t.Fatalf("a passing test under the emulator: %d %+v %s", code, results, stderr)
 	}
-	code, results, stderr = runCLI(t, "-target", tgt.String(), "-run", "TestWrong", dir)
+	code, results, stderr = runCLI(t, "--target", tgt.String(), "--run", "TestWrong", dir)
 	if code != 1 || len(results) != 1 || results[0].Status != "fail" {
 		t.Fatalf("a failing test under the emulator fails: %d %+v %s", code, results, stderr)
 	}

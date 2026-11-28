@@ -372,7 +372,7 @@ func TestE2ENativeRV64ExtraOnArm64(t *testing.T) {
 }
 
 // A hosted RISC-V build of the natively lowered corpus runs under the
-// user-mode emulator `oak run -target linux/riscv64` would use: the static
+// user-mode emulator `oak run --target linux/riscv64` would use: the static
 // musl binary zig links, with the Oak companion object inside, exits with
 // the program's code. Skips without a cross compiler or an emulator (the
 // CI cross-targets job installs qemu-user-static).

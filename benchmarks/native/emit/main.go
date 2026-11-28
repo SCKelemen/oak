@@ -2,7 +2,7 @@
 // source, or of a whole package directory (its module resolved as
 // `oak build` resolves it), through the native backend
 // (compiler.EmitNative), the way the end-to-end tests build native
-// programs; `oak build -emit-c -native` writes the C alone. Usage:
+// programs; `oak build --emit-c --native` writes the C alone. Usage:
 // go run ./benchmarks/native/emit in.oak|dir out (writes out.c and out.o).
 package main
 

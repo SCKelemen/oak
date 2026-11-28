@@ -690,7 +690,7 @@ func laneBits(elem string) int {
 }
 
 // rvvGuard selects the RISC-V Vector realization: a RISC-V target whose
-// processor has the V extension (`-cpu generic_rv64+v`), unless the
+// processor has the V extension (`--cpu generic_rv64+v`), unless the
 // portable lowering is forced. It is the third realization beside NEON and
 // the portable lane loop; the choice is the preprocessor's, at build time.
 const rvvGuard = "#if defined(__riscv) && defined(__riscv_vector) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)"
@@ -707,7 +707,7 @@ var scalableCompareOps = map[string]struct{ lane, rvv, sve string }{
 }
 
 // sveGuard selects the SVE realization of the scalable API: an AArch64
-// target whose processor has SVE (`-cpu generic+sve`, `neoverse_v2`, …),
+// target whose processor has SVE (`--cpu generic+sve`, `neoverse_v2`, …),
 // unless the portable lowering is forced.
 const sveGuard = "#if defined(__aarch64__) && defined(__ARM_FEATURE_SVE) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)"
 

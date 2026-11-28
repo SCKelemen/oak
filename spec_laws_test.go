@@ -27,12 +27,12 @@ func TestSelfHostedLaws(t *testing.T) {
 		file := file
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			// The decided files are also witnessed in the compiled program.
-			args := []string{"-witness", file}
+			args := []string{"--witness", file}
 			if strings.HasSuffix(file, "_lean.oak") {
 				lean := leanBinary(t)
-				args = []string{"-lean", filepath.Join(t.TempDir(), "laws.lean"), "-check", "-lean-binary", lean, file}
+				args = []string{"--lean", filepath.Join(t.TempDir(), "laws.lean"), "--check", "--lean-binary", lean, file}
 			}
-			code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, args)
+			code, out := oak(t, append([]string{"prove"}, args...)...)
 			if code != 0 || strings.Contains(out, "open ") || strings.Contains(out, "refuted ") {
 				t.Fatalf("exit %d:\n%s", code, out)
 			}

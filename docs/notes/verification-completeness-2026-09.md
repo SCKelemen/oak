@@ -15,7 +15,7 @@ language and toolchain path.
 | Scope | Assessment |
 | --- | ---: |
 | Verification architecture and major proof layers exist | **90–95%** |
-| `-verified` native subset, source to ISA semantics | **80–90%** |
+| `--verified` native subset, source to ISA semantics | **80–90%** |
 | Entire Oak language, every backend, and final executable formally closed | **55–65%** |
 
 ## 1. Summary
@@ -86,7 +86,7 @@ a sufficiently small checked relation.
 
 ### 2.2 The verified build profile is a real boundary
 
-`oak build -verified` is not a synonym for enabling more tests. Every
+`oak build --verified` is not a synonym for enabling more tests. Every
 reachable body must:
 
 - lower through the native lane;
@@ -98,7 +98,7 @@ build and contributes to the reported burn-down list. This fail-closed policy
 prevents a build from silently crossing from proved code into a weaker lane.
 
 The policy is stronger than the current coverage. That is the right order:
-unsupported programs fail instead of diluting the meaning of `-verified`.
+unsupported programs fail instead of diluting the meaning of `--verified`.
 
 ### 2.3 Source semantics and verifier semantics substantially compose
 
@@ -695,7 +695,7 @@ machine code implement the Oak program.
 
 This affects:
 
-- native-lane fallbacks outside `-verified`;
+- native-lane fallbacks outside `--verified`;
 - every amd64 target, which currently has no Oak native lane;
 - Cortex-M targets; and
 - RV32 targets.
@@ -750,7 +750,7 @@ to the already-proved model instead of repeatedly proving parallel models.
 | Object and executable writer proof | **3/10** |
 | Linker proof | **1–2/10** |
 | C-backend end-to-end proof | **4/10** |
-| `-verified` fail-closed policy | **9.5/10** |
+| `--verified` fail-closed policy | **9.5/10** |
 
 The distinction between verifier **coverage** and verifier **TCB closure** is
 essential. `asm.Verify` proves an impressive range of real native bodies, but
@@ -825,7 +825,7 @@ and file structure are next.
 
 Either implement a small verified static linker for the closed native profile
 or state the external linker as the final irreducible trusted boundary. The
-claim made by `-verified` should identify which choice applies to its produced
+claim made by `--verified` should identify which choice applies to its produced
 artifact.
 
 ## 7. Claim discipline

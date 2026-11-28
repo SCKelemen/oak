@@ -12,7 +12,7 @@
 // state and data, and every predicate of interest; the probe is serialized
 // and lowered to terms once (lower_probe) and evaluated on concrete inputs
 // (probe_eval), so no interpreter is needed. The graph is explored
-// breadth first from the initial state, bounded by -cases; liveness is the
+// breadth first from the initial state, bounded by --cases; liveness is the
 // fair-trap search of the Go command: Tarjan's components over the states
 // that avoid the target, weak and strong fairness read off the edges, a
 // failing strongly fair step refining the set. Rows spell states and sets
@@ -1299,16 +1299,17 @@ reason_text: (le: Lem, ew: [*]u32, reason: u32, nsteps: u64, cases: u32, code: u
     ap_lits(le, ew, u64(0x6176207065747320), u64(0x637865207365756C), u32(16))  //  step values exceed 
     ap_lits(le, ew, u64(0x20646565), u64(0x0), u32(4))
     sb_dec(le, ew, u64(cases))
-    ap_lits(le, ew, u64(0x2820736573616320), u64(0x7420656E69666572), u32(16))  //  cases (refine the payload types, or raise -cases)
+    ap_lits(le, ew, u64(0x2820736573616320), u64(0x7420656E69666572), u32(16))  //  cases (refine the payload types, or raise --cases)
     ap_lits(le, ew, u64(0x6F6C796170206568), u64(0x7365707974206461), u32(16))
-    ap_lits(le, ew, u64(0x69617220726F202C), u64(0x657361632D206573), u32(16))
-    ap_lits(le, ew, u64(0x2973), u64(0x0), u32(2))
+    ap_lits(le, ew, u64(0x69617220726F202C), u64(0x7361632D2D206573), u32(16))
+    ap_lits(le, ew, u64(0x297365), u64(0x0), u32(3))
   } | {
   reason == XR_STATES ? {
     ap_lits(le, ew, u64(0x6168742065726F6D), u64(0x206E), u32(10))  // more than 
     sb_dec(le, ew, u64(cases))
-    ap_lits(le, ew, u64(0x6261686361657220), u64(0x657461747320656C), u32(16))  //  reachable states (raise -cases)
-    ap_lits(le, ew, u64(0x6573696172282073), u64(0x2973657361632D20), u32(16))
+    ap_lits(le, ew, u64(0x6261686361657220), u64(0x657461747320656C), u32(16))  //  reachable states (raise --cases)
+    ap_lits(le, ew, u64(0x6573696172282073), u64(0x73657361632D2D20), u32(16))
+    ap_lits(le, ew, u64(0x29), u64(0x0), u32(1))
   } | {
   reason == XR_EVAL ? {
     ap_lits(le, ew, u64(0x697461756C617665), u64(0x656C696166206E6F), u32(16))  // evaluation failed: a term outside the evaluator

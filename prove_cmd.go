@@ -1,75 +1,114 @@
 package main
 
 import (
-	"flag"
 	"fmt"
-	oaktarget "github.com/SCKelemen/oak/target"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/SCKelemen/clix/v2"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/prove"
+	oaktarget "github.com/SCKelemen/oak/target"
 )
 
-// proveCommand implements `oak prove [-lean out.lean] [-cases N] [dir|file.oak]`
-// (docs/spec/125-verification.md section 4): type-check the package, run
-// the discharge ladder over its theorems, print one line per theorem, and
-// with -lean write the Lean projection of the theorems and what they call.
-// The exit status is 0 when every theorem is decided, 1 when one is
-// refuted or open, 2 on usage or compilation errors.
-func proveCommand(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("oak prove", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	leanOut := flags.String("lean", "", "write the Lean projection of the theorems here")
-	check := flags.Bool("check", false, "run Lean on the projection (-lean) and report the statements it proves")
-	leanBinary := flags.String("lean-binary", "lean", "the Lean executable -check runs")
-	cases := flags.Int("cases", prove.DefaultCases, "largest parameter domain the exhaustive decider enumerates")
-	conflicts := flags.Int("conflicts", OakSATBudget, "conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger)")
-	solver := flags.String("solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak)")
-	cnfDir := flags.String("cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
-	cross := flags.String("cross", "go", "with -solver oak or self, compare proof decisions with Go (go) or skip comparison (none); source validation always runs")
-	witness := flags.Bool("witness", false, "also evaluate the exhaustively decided theorems in the compiled program")
-	synthesize := flags.String("synthesize", "", "infer a checked inductive strengthening of this protocol theorem (one source file; -solver go)")
-	candidates := flags.String("candidates", "", "with -synthesize, read a JSON array of candidate predicate strings instead of built-in templates")
-	synthesisRounds := flags.Int("synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
-	synthesisJSON := flags.Bool("synthesis-json", false, "with -synthesize, print the structured evidence and candidate feedback")
-	if err := flags.Parse(args); err != nil {
-		return 2
+// proveOptions are the flags of `oak prove`.
+type proveOptions struct {
+	lean, leanBinary, solver, cnf, cross string
+	synthesize, candidates               string
+	check, witness, synthesisJSON        bool
+	cases, conflicts, synthesisRounds    int
+}
+
+// newProveCommand returns `oak prove` (docs/spec/125-verification.md
+// section 4).
+func newProveCommand() *clix.Command {
+	cmd := clix.NewCommand("prove")
+	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
+	cmd.Usage = "oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]"
+	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors."
+	var o proveOptions
+	var target string
+	fs := cmd.Flags
+	str := func(value *string, name, def, usage string) {
+		fs.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: def, Value: value})
 	}
+	integer := func(value *int, name string, def int, usage string) {
+		fs.IntVar(clix.IntVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Default: strconv.Itoa(def), Value: value})
+	}
+	boolean := func(value *bool, name, usage string) {
+		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
+	}
+	str(&o.lean, "lean", "", "write the Lean projection of the theorems here")
+	boolean(&o.check, "check", "run Lean on the projection (--lean) and report the statements it proves")
+	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
+	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
+	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
+	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
+	str(&o.cnf, "cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
+	str(&o.cross, "cross", "go", "with --solver oak or self, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
+	boolean(&o.witness, "witness", "also evaluate the exhaustively decided theorems in the compiled program")
+	str(&o.synthesize, "synthesize", "", "infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
+	str(&o.candidates, "candidates", "", "with --synthesize, read a JSON array of candidate predicate strings instead of built-in templates")
+	integer(&o.synthesisRounds, "synthesis-rounds", 0, "candidate-pruning rounds (0: candidate count plus one; not an execution bound)")
+	boolean(&o.synthesisJSON, "synthesis-json", "with --synthesize, print the structured evidence and candidate feedback")
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or law file (default .)", Positional: true},
+		Value:       &target,
+	})
+	cmd.Run = func(ctx *clix.Context) error {
+		return cliapp.Status(proveCommand(o, target, ctx.App.Out, ctx.App.Err))
+	}
+	return cmd
+}
+
+// proveCommand implements `oak prove [--lean out.lean] [--cases N]
+// [dir|file.oak]` (docs/spec/125-verification.md section 4): type-check
+// the package (target, "" for the working directory), run the discharge
+// ladder over its theorems, print one line per theorem, and with --lean
+// write the Lean projection of the theorems and what they call. The exit
+// status is 0 when every theorem is decided, 1 when one is refuted or
+// open, 2 on usage or compilation errors.
+func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
+	leanOut, check, leanBinary, cases, conflicts := &o.lean, &o.check, &o.leanBinary, &o.cases, &o.conflicts
+	solver, cnfDir, cross, witness := &o.solver, &o.cnf, &o.cross, &o.witness
+	synthesize, candidates, synthesisRounds, synthesisJSON := &o.synthesize, &o.candidates, &o.synthesisRounds, &o.synthesisJSON
 	// Invalid selectors must not silently choose a different solver or
 	// disable comparison. Validate before reading source or producing output.
 	switch *solver {
 	case "oak", "go", "sat", "self":
 	default:
-		fmt.Fprintf(stderr, "oak prove: invalid -solver value %q; want oak, go, sat, or self\n", *solver)
+		fmt.Fprintf(stderr, "oak prove: invalid --solver value %q; want oak, go, sat, or self\n", *solver)
 		return 2
 	}
 	switch *cross {
 	case "go", "none":
 	default:
-		fmt.Fprintf(stderr, "oak prove: invalid -cross value %q; want go or none\n", *cross)
+		fmt.Fprintf(stderr, "oak prove: invalid --cross value %q; want go or none\n", *cross)
 		return 2
 	}
-	if flags.NArg() > 1 || (*check && *leanOut == "") {
-		fmt.Fprintln(stderr, "usage: oak prove [-lean out.lean [-check [-lean-binary lean]]] [-cases N] [-witness] [-solver oak|go|sat|self] [-cross go|none] [-cnf dir] [-conflicts N] [dir|file.oak]")
+	if *check && *leanOut == "" {
+		fmt.Fprintln(stderr, "usage: oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]")
 		return 2
 	}
-	target := "."
-	if flags.NArg() == 1 {
-		target = flags.Arg(0)
+	given := target != ""
+	if !given {
+		target = "."
 	}
 	target = filepath.Clean(target)
 	if *synthesize == "" && (*candidates != "" || *synthesisRounds != 0 || *synthesisJSON) {
-		fmt.Fprintln(stderr, "oak prove: -candidates, -synthesis-rounds, and -synthesis-json require -synthesize")
+		fmt.Fprintln(stderr, "oak prove: --candidates, --synthesis-rounds, and --synthesis-json require --synthesize")
 		return 2
 	}
 	if *synthesize != "" {
-		if flags.NArg() != 1 || *solver != "go" || *cross != "go" || *leanOut != "" || *check || *witness || *cnfDir != "" {
-			fmt.Fprintln(stderr, "usage: oak prove -solver go -synthesize theorem [-candidates predicates.json] [-synthesis-rounds N] [-synthesis-json] [-cases N] file.oak")
+		if !given || *solver != "go" || *cross != "go" || *leanOut != "" || *check || *witness || *cnfDir != "" {
+			fmt.Fprintln(stderr, "usage: oak prove --solver go --synthesize theorem [--candidates predicates.json] [--synthesis-rounds N] [--synthesis-json] [--cases N] file.oak")
 			return 2
 		}
 		return synthesizeCommand(target, *synthesize, *candidates, *cases, *synthesisRounds, *synthesisJSON, stdout, stderr)
@@ -116,7 +155,7 @@ func proveCommand(args []string, stdout, stderr io.Writer) int {
 	if *solver == "oak" {
 		// The Oak solver (prove/solver/bdd.oak) decides the bit-level rung:
 		// every pending theorem's variants race in one generated program,
-		// and with -check go the Go decider replays the winning order and
+		// and with --cross go the Go decider replays the winning order and
 		// must reach the same verdict with the same number of nodes.
 		var names []string
 		var theorems []oakTheorem
@@ -337,7 +376,7 @@ func lawSources(target string) [][]byte {
 func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut string, witness bool, stdout, stderr io.Writer) int {
 	info, err := os.Stat(target)
 	if err != nil || info.IsDir() {
-		fmt.Fprintf(stderr, "oak prove: -solver self takes one law file, got %s\n", target)
+		fmt.Fprintf(stderr, "oak prove: --solver self takes one law file, got %s\n", target)
 		return 2
 	}
 	// Language validity is required even when proof-decision comparison is

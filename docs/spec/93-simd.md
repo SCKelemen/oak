@@ -237,7 +237,7 @@ the catalog's NaN propagation restored through `vmfne`/`vmerge`,
 `insert`, and `reduce_add` as the pairwise tree from two slide-and-add
 steps, `Oak.Simd.rvv_reduce4`; `94-assembler.md` §9, eleventh increment)
 — lower on the RV64 lane when the processor carries the
-vector extension (`-cpu ...+v`, `94-assembler.md` §9): a fixed vector is
+vector extension (`--cpu ...+v`, `94-assembler.md` §9): a fixed vector is
 one LMUL=1 register whatever the VLEN (VLEN ≥ 128 on every processor with
 V, so the same code runs at 128 and 256), under a configuration the
 lowering sets itself — `vsetivli zero, <lanes>, e<bits>, m1, ta, ma`
@@ -309,7 +309,7 @@ other fixed type.
 **The RISC-V Vector realization (landed; dbs ask 7, first increment).**
 Every helper carries a third branch beside NEON and the lane loop, selected
 by the preprocessor when the target is RISC-V with the V extension
-(`-target linux/riscv64 -cpu generic_rv64+m+v`, or `+v` on a freestanding
+(`--target linux/riscv64 --cpu generic_rv64+m+v`, or `+v` on a freestanding
 processor; `__riscv_vector`): `<riscv_vector.h>` LMUL=1 intrinsics with the
 vector length fixed to the lane count (`vle`/`vse`, `vmv.v.x`, `vadd`,
 `vsub`, `vssubu`, `vand`/`vor`/`vxor`, `vminu`/`vmaxu`, `vmseq` merged to
@@ -508,7 +508,7 @@ predicate `whilelt(0, count)` rebuilt from the extent — zeroing forms for
 the lane-wise operations, `ld1`/`st1` under the predicate, `cmpeq` widened
 to all-ones lanes for `eq`, `ptest` for `any`/`all`, `addv` for the sum,
 and the unpredicated `uqsub` for `subs` (inactive lanes are never read).
-It is selected by an SVE processor (`-target linux/arm64 -cpu
+It is selected by an SVE processor (`--target linux/arm64 --cpu
 neoverse_v2`, or `generic+sve` freestanding; `__ARM_FEATURE_SVE`); the
 fixed 128-bit vectors keep their NEON realization on the same processor.
 The interpreter uses the portable
@@ -683,7 +683,7 @@ freestanding ones; an uninitialized word reads as "no features" and
 selects the body.
 
 **The static rule.** When the build baseline guarantees a feature
-(`-cpu generic+sve` defines `__ARM_FEATURE_SVE`, `+crc` `__ARM_FEATURE_CRC32`,
+(`--cpu generic+sve` defines `__ARM_FEATURE_SVE`, `+crc` `__ARM_FEATURE_CRC32`,
 `+sha2` `__ARM_FEATURE_SHA2`; `+v` defines `__riscv_vector`), the
 dispatched function *is* that realization: no probe bit is consulted, no
 branch emitted. Runtime dispatch is only ever the difference between the

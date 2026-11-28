@@ -24,7 +24,7 @@ func TestOakSolverAgrees(t *testing.T) {
 			continue // open theorems awaiting Lean; nothing for the solver to replay
 		}
 		t.Run(filepath.Base(file), func(t *testing.T) {
-			code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, []string{"-solver", "oak", "-cross", "go", file})
+			code, out := oak(t, "prove", "--solver", "oak", "--cross", "go", file)
 			if code != 0 || strings.Contains(out, "disagrees") || strings.Contains(out, "cannot restate") {
 				t.Fatalf("exit %d:\n%s", code, out)
 			}
@@ -68,7 +68,7 @@ func TestOakSolverAgreesOnSerializedProblems(t *testing.T) {
 	if err := os.WriteFile(file, []byte(theoremConstantsLaws), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, []string{"-solver", "oak", "-cross", "go", file})
+	code, out := oak(t, "prove", "--solver", "oak", "--cross", "go", file)
 	if code != 0 || strings.Contains(out, "disagrees") || strings.Count(out, "the Oak solver); the Go decider agrees") != 2 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
@@ -82,13 +82,13 @@ var scalarLawFiles = map[string]bool{"layout.oak": true, "discharge.oak": true, 
 // TestOakSolverSelfCheck runs the solver package's own main: the diagram
 // laws on a few nodes and a hand-built problem through solve.
 func TestOakSolverSelfCheck(t *testing.T) {
-	code, out := runCLI(t, runPackage, []string{filepath.Join("prove", "solver")})
+	code, out := oak(t, "run", filepath.Join("prove", "solver"))
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s", code, out)
 	}
 }
 
-// TestOakShellAgrees runs the prover written in Oak (-solver self: the
+// TestOakShellAgrees runs the prover written in Oak (--solver self: the
 // checked source to rows and Lean projection, no Go proof decision) on every law
 // file and requires the Go ladder to agree on every row's status and the
 // Go extractor to agree with the projection byte for byte.
@@ -122,7 +122,7 @@ func shellAgrees(t *testing.T) {
 		}
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.lean")
-			code, text := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, []string{"-solver", "self", "-cross", "go", "-witness", "-lean", out, file})
+			code, text := oak(t, "prove", "--solver", "self", "--cross", "go", "--witness", "--lean", out, file)
 			if code != 0 || strings.Contains(text, "disagrees") || !strings.Contains(text, "the Go ladder agrees on") || strings.Contains(text, "agrees on 0 of") || !strings.Contains(text, "the Lean projection agrees with the Go extractor") {
 				t.Fatalf("exit %d:\n%s", code, text)
 			}
@@ -152,7 +152,7 @@ func TestOakLeanAgrees(t *testing.T) {
 		file := file
 		t.Run(filepath.Base(file), func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "out.lean")
-			code, text := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, []string{"-solver", "self", "-cross", "go", "-lean", out, file})
+			code, text := oak(t, "prove", "--solver", "self", "--cross", "go", "--lean", out, file)
 			if code > 1 || strings.Contains(text, "disagrees") || strings.Contains(text, "differs") || !strings.Contains(text, "the Lean projection agrees with the Go extractor") {
 				t.Fatalf("exit %d:\n%s", code, text)
 			}

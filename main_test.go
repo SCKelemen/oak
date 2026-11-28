@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -10,6 +11,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/clix/v2"
+
+	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
 )
 
@@ -26,7 +31,7 @@ func TestNativeCorpusExecutables(t *testing.T) {
 	} {
 		t.Run(filepath.Base(tc.source), func(t *testing.T) {
 			binary := filepath.Join(t.TempDir(), "program")
-			if code, log := runCLI(t, buildPackage, []string{"-native", "-o", binary, tc.source}); code != 0 {
+			if code, log := oak(t, "build", "--native", "-o", binary, tc.source); code != 0 {
 				t.Fatalf("native build exited %d\n%s", code, log)
 			}
 			cmd := exec.CommandContext(t.Context(), binary)
@@ -56,22 +61,7 @@ func writeTree(t *testing.T, files map[string]string) string {
 // run invokes `oak mod` with args, capturing stdout and stderr.
 func run(t *testing.T, args ...string) (int, string) {
 	t.Helper()
-	savedOut, savedErr := os.Stdout, os.Stderr
-	reader, writer, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout, os.Stderr = writer, writer
-	done := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, reader)
-		done <- buf.String()
-	}()
-	code := modCommand(args)
-	writer.Close()
-	os.Stdout, os.Stderr = savedOut, savedErr
-	return code, <-done
+	return oak(t, append([]string{"mod"}, args...)...)
 }
 
 const libV1 = "package geometry\n\npub(opaque) Point: type = struct { x: i32, y: i32 }\npub make: (x: i32, y: i32): Point = Point { x: x, y: y }\npub sum: (p: Point): i32 = p.x + p.y\n"
@@ -123,10 +113,10 @@ func TestModCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("compat: %d\n%s", code, out)
 	}
 	archive := filepath.Join(work, "lib.tar.gz")
-	if code, out := run(t, "pack", "-previous", v1, "-o", archive, "-url", "https://example.com/lib-1.1.0.tar.gz", lib); code != 0 || !strings.Contains(out, "require example.com/lib 1.1.0 https://example.com/lib-1.1.0.tar.gz sha256:") {
+	if code, out := run(t, "pack", "--previous", v1, "-o", archive, "--url", "https://example.com/lib-1.1.0.tar.gz", lib); code != 0 || !strings.Contains(out, "require example.com/lib 1.1.0 https://example.com/lib-1.1.0.tar.gz sha256:") {
 		t.Fatalf("pack: %d\n%s", code, out)
 	}
-	if code, _ := run(t, "pack", "-url", "http://example.com/x.tar.gz", lib); code != 1 {
+	if code, _ := run(t, "pack", "--url", "http://example.com/x.tar.gz", lib); code != 1 {
 		t.Fatalf("pack must refuse a non-HTTPS location: %d", code)
 	}
 	// A breaking 2.0.0 snapshot: upgrade picks 1.1.0, compat rejects 2.0.0.
@@ -141,15 +131,15 @@ func TestModCommandsEndToEnd(t *testing.T) {
 	if code, out := run(t, "compat", v2, app); code != 1 || !strings.Contains(out, "incompatible") {
 		t.Fatalf("compat 2.0.0: %d\n%s", code, out)
 	}
-	if code, out := run(t, "upgrade", "-dir", app, v2, v1, v11); code != 0 || !strings.Contains(out, "require example.com/lib 1.1.0") {
+	if code, out := run(t, "upgrade", "--dir", app, v2, v1, v11); code != 0 || !strings.Contains(out, "require example.com/lib 1.1.0") {
 		t.Fatalf("upgrade: %d\n%s", code, out)
 	}
 	// try: the current lib builds; a breaking candidate does not.
-	if code, out := run(t, "try", "-dir", app, "example.com/lib", lib); code != 0 || !strings.Contains(out, "compatible") {
+	if code, out := run(t, "try", "--dir", app, "example.com/lib", lib); code != 0 || !strings.Contains(out, "compatible") {
 		t.Fatalf("try: %d\n%s", code, out)
 	}
 	breaking := writeTree(t, map[string]string{"oak.mod": "module example.com/lib\nversion 2.0.0\n", "geometry/point.oak": strings.Replace(libV1, "pub sum: (p: Point): i32 = p.x + p.y", "pub sum: (p: Point): i64 = i64(p.x + p.y)", 1)})
-	if code, out := run(t, "try", "-dir", app, "example.com/lib", breaking); code != 1 || !strings.Contains(out, "incompatible") {
+	if code, out := run(t, "try", "--dir", app, "example.com/lib", breaking); code != 1 || !strings.Contains(out, "incompatible") {
 		t.Fatalf("try breaking: %d\n%s", code, out)
 	}
 	// tidy: clean module, then a stale require.
@@ -163,12 +153,12 @@ func TestModCommandsEndToEnd(t *testing.T) {
 	if code, out := run(t, "tidy", app); code != 1 || !strings.Contains(out, "unused: require example.com/stale") {
 		t.Fatalf("tidy report: %d\n%s", code, out)
 	}
-	if code, out := run(t, "tidy", "-w", app); code != 0 || !strings.Contains(out, "rewrote") {
-		t.Fatalf("tidy -w: %d\n%s", code, out)
+	if code, out := run(t, "tidy", "--write", app); code != 0 || !strings.Contains(out, "rewrote") {
+		t.Fatalf("tidy --write: %d\n%s", code, out)
 	}
 	after, _ := os.ReadFile(filepath.Join(app, "oak.mod"))
 	if string(after) != string(manifest) {
-		t.Fatalf("tidy -w must restore the manifest exactly:\n%s", after)
+		t.Fatalf("tidy --write must restore the manifest exactly:\n%s", after)
 	}
 }
 
@@ -177,9 +167,9 @@ func TestModCommandsEndToEnd(t *testing.T) {
 func TestModAPIPackageAndSnapshotFileDiff(t *testing.T) {
 	lib := writeTree(t, map[string]string{"oak.mod": "module example.com/lib\nversion 1.0.0\n", "geometry/point.oak": libV1})
 	work := t.TempDir()
-	code, out := run(t, "api", "-package", "example.com/lib/geometry", "-version", "1.0.0", filepath.Join(lib, "geometry"))
+	code, out := run(t, "api", "--package", "example.com/lib/geometry", "--package-version", "1.0.0", filepath.Join(lib, "geometry"))
 	if code != 0 || !strings.Contains(out, `"package": "example.com/lib/geometry"`) || strings.Contains(out, `"packages"`) {
-		t.Fatalf("api -package: %d\n%s", code, out)
+		t.Fatalf("api --package: %d\n%s", code, out)
 	}
 	prev := filepath.Join(work, "prev.json")
 	if err := os.WriteFile(prev, []byte(out), 0o644); err != nil {
@@ -190,14 +180,14 @@ func TestModAPIPackageAndSnapshotFileDiff(t *testing.T) {
 	if err := os.WriteFile(single, []byte("pub twice: (v: i32): i32 = v * 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := run(t, "api", "-package", "example/net", "-version", "0.1.0", single); code != 0 || !strings.Contains(out, `"twice"`) {
-		t.Fatalf("api -package on a file: %d\n%s", code, out)
+	if code, out := run(t, "api", "--package", "example/net", "--package-version", "0.1.0", single); code != 0 || !strings.Contains(out, `"twice"`) {
+		t.Fatalf("api --package on a file: %d\n%s", code, out)
 	}
 	// Add an export, snapshot at 1.1.0, and enforce between the two files.
 	if err := os.WriteFile(filepath.Join(lib, "geometry", "point.oak"), []byte(libV1+"pub zero: (): Point = make(0, 0)\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	code, out = run(t, "api", "-package", "example.com/lib/geometry", "-version", "1.1.0", filepath.Join(lib, "geometry"))
+	code, out = run(t, "api", "--package", "example.com/lib/geometry", "--package-version", "1.1.0", filepath.Join(lib, "geometry"))
 	if code != 0 {
 		t.Fatal(out)
 	}
@@ -225,20 +215,23 @@ func TestModAPIPackageAndSnapshotFileDiff(t *testing.T) {
 // Round A of go-tool parity: dispatcher-level commands.
 func TestCLIParityCommands(t *testing.T) {
 	// help / version / env
-	if code, out := runCLI(t, helpCommand, nil); code != 0 || !strings.Contains(out, "oak <command> [arguments]") || !strings.Contains(out, "install") {
+	if code, out := oak(t, "help"); code != 0 || !strings.Contains(out, "oak <command> [flags] [arguments]") || !strings.Contains(out, "install") {
 		t.Fatalf("help: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, helpCommand, []string{"mod"}); code != 0 || !strings.Contains(out, "graph [dir]") {
+	if code, out := oak(t, "help", "mod"); code != 0 || !strings.Contains(out, "graph") || !strings.Contains(out, "print the module requirement graph") {
 		t.Fatalf("help mod: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, versionCommand, nil); code != 0 || !strings.HasPrefix(out, "oak version ") {
+	if code, out := oak(t, "version"); code != 0 || !strings.Contains(out, "name = oak") || !strings.Contains(out, "version = ") {
 		t.Fatalf("version: %d\n%s", code, out)
 	}
+	if code, out := oak(t, "--version"); code != 0 || !strings.HasPrefix(out, "oak version ") {
+		t.Fatalf("--version: %d\n%s", code, out)
+	}
 	t.Setenv("OAKMODCACHE", "/tmp/oak-cache-test")
-	if code, out := runCLI(t, envCommand, []string{"OAKMODCACHE"}); code != 0 || strings.TrimSpace(out) != "/tmp/oak-cache-test" {
+	if code, out := oak(t, "env", "OAKMODCACHE"); code != 0 || strings.TrimSpace(out) != "/tmp/oak-cache-test" {
 		t.Fatalf("env NAME: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, envCommand, nil); code != 0 || !strings.Contains(out, `OAKMODCACHE="/tmp/oak-cache-test"`) || !strings.Contains(out, "OAKBIN=") {
+	if code, out := oak(t, "env"); code != 0 || !strings.Contains(out, `OAKMODCACHE="/tmp/oak-cache-test"`) || !strings.Contains(out, "OAKBIN=") {
 		t.Fatalf("env: %d\n%s", code, out)
 	}
 
@@ -249,19 +242,19 @@ func TestCLIParityCommands(t *testing.T) {
 		"main.oak":      "package main\n\ngeo := import(\"example.com/lib/geometry\")\nu := import(\"example.com/app/util\")\n\nmain: (): i32 = geo.sum(geo.make(20, 22)) + u.zero()\n",
 		"util/util.oak": "package util\n\npub zero: (): i32 = { i: u32 = 0\n  running: Bool = true\n  while running { i = i + 1\n    running = i < 3 }\n  0 }\n",
 	})
-	code, out := runCLI(t, listPackages, []string{app})
+	code, out := oak(t, "list", app)
 	if code != 0 || !strings.Contains(out, "example.com/app\n\texample.com/app/util\n\texample.com/lib/geometry") || strings.Contains(out, "example.com/lib/geometry\n") && strings.HasPrefix(out, "example.com/lib") {
 		t.Fatalf("list: %d\n%s", code, out)
 	}
-	code, out = runCLI(t, listPackages, []string{"-json", "-deps", app})
+	code, out = oak(t, "list", "--json", "--deps", app)
 	if code != 0 || !strings.Contains(out, `"path": "example.com/lib/geometry"`) || !strings.Contains(out, `"module": "example.com/lib"`) {
-		t.Fatalf("list -json -deps: %d\n%s", code, out)
+		t.Fatalf("list --json --deps: %d\n%s", code, out)
 	}
-	code, out = runCLI(t, vetPackage, []string{filepath.Join(app, "util")})
+	code, out = oak(t, "vet", filepath.Join(app, "util"))
 	if code != 0 || !strings.Contains(out, "OAK-D0103") || !strings.Contains(out, "1 recorded assumption") {
 		t.Fatalf("vet: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, vetPackage, []string{filepath.Join(lib, "geometry")}); code != 0 || !strings.Contains(out, "no recorded assumptions") {
+	if code, out := oak(t, "vet", filepath.Join(lib, "geometry")); code != 0 || !strings.Contains(out, "no recorded assumptions") {
 		t.Fatalf("vet clean: %d\n%s", code, out)
 	}
 	// An admitted assumption (85-discipline.md section 7) stays in the vet
@@ -271,7 +264,7 @@ func TestCLIParityCommands(t *testing.T) {
 		"main.oak":      "package main\n\nu := import(\"example.com/admitted/util\")\n\nmain: (): i32 = u.zero()\n",
 		"util/util.oak": "package util\n\npub zero: (): i32 = { i: u32 = 0\n  running: Bool = true\n  while running { i = i + 1\n    running = i < 3 }\n  0 }\n",
 	})
-	code, out = runCLI(t, vetPackage, []string{admitted})
+	code, out = oak(t, "vet", admitted)
 	if code != 0 || !strings.Contains(out, "OAK-D0103") || !strings.Contains(out, "admitted by oak.mod (`admit OAK-D0103`)") || !strings.Contains(out, "1 recorded assumption") {
 		t.Fatalf("vet admitted: %d\n%s", code, out)
 	}
@@ -286,7 +279,7 @@ func TestCLIParityCommands(t *testing.T) {
 		t.Fatalf("graph: %d\n%s", code, out)
 	}
 	// edit: require, replace, version, profile; then drops.
-	if code, out := run(t, "edit", "-require", "example.com/extra@2.1.0", "-version", "0.3.0", "-profile", "strict", app); code != 0 || !strings.Contains(out, "rewrote") {
+	if code, out := run(t, "edit", "--require", "example.com/extra@2.1.0", "--module-version", "0.3.0", "--profile", "strict", app); code != 0 || !strings.Contains(out, "rewrote") {
 		t.Fatalf("edit: %d\n%s", code, out)
 	}
 	text, _ := os.ReadFile(filepath.Join(app, "oak.mod"))
@@ -295,17 +288,17 @@ func TestCLIParityCommands(t *testing.T) {
 			t.Fatalf("edit missing %q:\n%s", want, text)
 		}
 	}
-	if code, out := run(t, "edit", "-require", "example.com/lib@1.2.0", "-droprequire", "example.com/extra", "-version", "0.4.0", app); code != 0 {
+	if code, out := run(t, "edit", "--require", "example.com/lib@1.2.0", "--droprequire", "example.com/extra", "--module-version", "0.4.0", app); code != 0 {
 		t.Fatalf("edit 2: %d\n%s", code, out)
 	}
 	text, _ = os.ReadFile(filepath.Join(app, "oak.mod"))
 	if strings.Contains(string(text), "extra") || !strings.Contains(string(text), "require example.com/lib 1.2.0") || strings.Count(string(text), "version ") != 1 || !strings.Contains(string(text), "version 0.4.0") {
 		t.Fatalf("edit 2 result:\n%s", text)
 	}
-	if code, _ := run(t, "edit", "-require", "example.com/lib@nonsense", app); code != 1 {
+	if code, _ := run(t, "edit", "--require", "example.com/lib@nonsense", app); code != 1 {
 		t.Fatalf("edit must reject a bad version: %d", code)
 	}
-	if code, _ := run(t, "edit", "-replace", "example.com/nowhere=>../x", app); code != 1 {
+	if code, _ := run(t, "edit", "--replace", "example.com/nowhere=>../x", app); code != 1 {
 		t.Fatal("edit must refuse a manifest that does not parse (replace without require)")
 	}
 	// init: creates once, refuses twice, rejects library paths.
@@ -321,7 +314,7 @@ func TestCLIParityCommands(t *testing.T) {
 	}
 	// clean: refuses an unset cache, removes an explicit one.
 	t.Setenv("OAKMODCACHE", "")
-	if code, _ := runCLI(t, cleanCommand, []string{"-modcache"}); code != 1 {
+	if code, _ := oak(t, "clean", "--modcache"); code != 1 {
 		t.Fatal("clean must refuse without OAKMODCACHE")
 	}
 	cache := t.TempDir()
@@ -329,7 +322,7 @@ func TestCLIParityCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("OAKMODCACHE", cache)
-	if code, out := runCLI(t, cleanCommand, []string{"-modcache"}); code != 0 || !strings.Contains(out, "removed 1 entry") {
+	if code, out := oak(t, "clean", "--modcache"); code != 0 || !strings.Contains(out, "removed 1 entry") {
 		t.Fatalf("clean: %d\n%s", code, out)
 	}
 	if entries, _ := os.ReadDir(cache); len(entries) != 0 {
@@ -338,19 +331,19 @@ func TestCLIParityCommands(t *testing.T) {
 	// build: executable by default, C with -o x.c, from a single file too.
 	// (The edit above made the module strict, which rejects util's loop;
 	// go back to the default profile first.)
-	if code, _ := run(t, "edit", "-profile", "default", app); code != 0 {
-		t.Fatal("edit -profile default")
+	if code, _ := run(t, "edit", "--profile", "default", app); code != 0 {
+		t.Fatal("edit --profile default")
 	}
 	if _, err := exec.LookPath("cc"); err == nil {
 		bin := filepath.Join(t.TempDir(), "app")
-		if code, out := runCLI(t, buildPackage, []string{"-o", bin, app}); code != 0 || !strings.Contains(out, "Built") {
+		if code, out := oak(t, "build", "-o", bin, app); code != 0 || !strings.Contains(out, "Built") {
 			t.Fatalf("build binary: %d\n%s", code, out)
 		}
 		if info, err := os.Stat(bin); err != nil || info.Mode()&0o111 == 0 {
 			t.Fatalf("build must produce an executable: %v", err)
 		}
 		t.Setenv("OAKBIN", filepath.Join(t.TempDir(), "bin"))
-		if code, out := runCLI(t, installPackage, []string{app}); code != 0 || !strings.Contains(out, "installed") {
+		if code, out := oak(t, "install", app); code != 0 || !strings.Contains(out, "installed") {
 			t.Fatalf("install: %d\n%s", code, out)
 		}
 		// Named after the module (the root package is the clause-less main).
@@ -359,7 +352,7 @@ func TestCLIParityCommands(t *testing.T) {
 		}
 	}
 	cfile := filepath.Join(t.TempDir(), "app.c")
-	if code, out := runCLI(t, buildPackage, []string{"-o", cfile, app}); code != 0 || !strings.Contains(out, "Built") {
+	if code, out := oak(t, "build", "-o", cfile, app); code != 0 || !strings.Contains(out, "Built") {
 		t.Fatalf("build -o x.c: %d\n%s", code, out)
 	}
 	if text, err := os.ReadFile(cfile); err != nil || !strings.Contains(string(text), "int main") {
@@ -369,13 +362,18 @@ func TestCLIParityCommands(t *testing.T) {
 	if err := os.WriteFile(single, []byte("main: (): i32 = 42\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-emit-c", "-o", filepath.Join(filepath.Dir(single), "one.c"), single}); code != 0 {
+	if code, out := oak(t, "build", "--emit-c", "-o", filepath.Join(filepath.Dir(single), "one.c"), single); code != 0 {
 		t.Fatalf("build file: %d\n%s", code, out)
 	}
 }
 
-// runCLI invokes a top-level command function capturing its output.
-func runCLI(t *testing.T, fn func([]string) int, args []string) (int, string) {
+// oak runs the oak command line with args as main does — the check for
+// retired single-dash flags, then the clix app — and returns the exit
+// status App.Main would end the process with, and everything written to
+// standard output and standard error, in order. The process's streams are
+// redirected while it runs, so the output of the programs a command starts
+// (the C compiler, the program `oak run` runs) is captured too.
+func oak(t *testing.T, args ...string) (int, string) {
 	t.Helper()
 	savedOut, savedErr := os.Stdout, os.Stderr
 	reader, writer, err := os.Pipe()
@@ -383,16 +381,38 @@ func runCLI(t *testing.T, fn func([]string) int, args []string) (int, string) {
 		t.Fatal(err)
 	}
 	os.Stdout, os.Stderr = writer, writer
-	done := make(chan string)
+	done := make(chan string, 1)
 	go func() {
 		var buf bytes.Buffer
 		_, _ = io.Copy(&buf, reader)
 		done <- buf.String()
 	}()
-	code := fn(args)
+	// Restored even when the command panics, for tests that recover.
+	defer func() {
+		writer.Close()
+		os.Stdout, os.Stderr = savedOut, savedErr
+	}()
+	code := oakCLI(writer, writer, args...)
 	writer.Close()
 	os.Stdout, os.Stderr = savedOut, savedErr
 	return code, <-done
+}
+
+// oakCLI runs the oak command line with args as main does, its standard
+// output on stdout and its standard error on stderr, and returns the exit
+// status.
+func oakCLI(stdout, stderr io.Writer, args ...string) int {
+	if args == nil {
+		// clix reads os.Args when Run is given nil, which under go test
+		// are the test binary's own flags; no arguments is the empty list.
+		args = []string{}
+	}
+	app := newApp(clix.WithAppIn(strings.NewReader("")), clix.WithAppOut(stdout), clix.WithAppErr(stderr))
+	err := cliapp.RetiredFlag(app.Root, args)
+	if err == nil {
+		err = app.Run(context.Background(), args)
+	}
+	return cliapp.Exit(stderr, err)
 }
 
 // Round B: doc, fmt, mod vendor, mod verify.
@@ -402,45 +422,45 @@ func TestCLIParityRoundB(t *testing.T) {
 		"oak.mod":  "module example.com/app\nrequire example.com/lib 1.0.0\nreplace example.com/lib => " + lib + "\n",
 		"main.oak": "package main\n\ngeo := import(\"example.com/lib/geometry\")\n\nmain: (): i32 = geo.sum(geo.make(20, 22))\n",
 	})
-	// doc: module listing, name filter, opaque rendering, -package form.
-	code, out := runCLI(t, docCommand, []string{lib})
+	// doc: module listing, name filter, opaque rendering, --package form.
+	code, out := oak(t, "doc", lib)
 	if code != 0 || !strings.Contains(out, "package example.com/lib/geometry") || !strings.Contains(out, "pub(opaque) Point: type") || !strings.Contains(out, "pub sum: fn(Point)->i32") {
 		t.Fatalf("doc: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, docCommand, []string{lib, "make"}); code != 0 || strings.Contains(out, "sum") || !strings.Contains(out, "pub make: fn(i32,i32)->Point") {
+	if code, out := oak(t, "doc", lib, "make"); code != 0 || strings.Contains(out, "sum") || !strings.Contains(out, "pub make: fn(i32,i32)->Point") {
 		t.Fatalf("doc name: %d\n%s", code, out)
 	}
-	if code, _ := runCLI(t, docCommand, []string{lib, "absent"}); code != 1 {
+	if code, _ := oak(t, "doc", lib, "absent"); code != 1 {
 		t.Fatal("doc must fail for an unknown name")
 	}
-	if code, out := runCLI(t, docCommand, []string{"-package", "example.com/lib/geometry", filepath.Join(lib, "geometry")}); code != 0 || !strings.Contains(out, "pub make") {
-		t.Fatalf("doc -package: %d\n%s", code, out)
+	if code, out := oak(t, "doc", "--package", "example.com/lib/geometry", filepath.Join(lib, "geometry")); code != 0 || !strings.Contains(out, "pub make") {
+		t.Fatalf("doc --package: %d\n%s", code, out)
 	}
 	// fmt: whitespace canonicalized only when the tree is unchanged.
 	messy := filepath.Join(t.TempDir(), "messy.oak")
 	if err := os.WriteFile(messy, []byte("package main\r\n\r\n\r\n\r\nmain: (): i32 = 42   \r\n\r\n\r\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-l", messy}); code != 0 || strings.TrimSpace(out) != messy {
+	if code, out := oak(t, "fmt", "-l", messy); code != 0 || strings.TrimSpace(out) != messy {
 		t.Fatalf("fmt -l: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{messy}); code != 0 || out != "package main\n\nmain: (): i32 = 42\n" {
+	if code, out := oak(t, "fmt", messy); code != 0 || out != "package main\n\nmain: (): i32 = 42\n" {
 		t.Fatalf("fmt stdout: %d\n%q", code, out)
 	}
-	if code, _ := runCLI(t, fmtCommand, []string{"-w", messy}); code != 0 {
+	if code, _ := oak(t, "fmt", "-w", messy); code != 0 {
 		t.Fatal("fmt -w")
 	}
 	if text, _ := os.ReadFile(messy); string(text) != "package main\n\nmain: (): i32 = 42\n" {
 		t.Fatalf("fmt -w result %q", text)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-l", messy}); code != 0 || strings.TrimSpace(out) != "" {
+	if code, out := oak(t, "fmt", "-l", messy); code != 0 || strings.TrimSpace(out) != "" {
 		t.Fatalf("fmt -l on a formatted file must list nothing: %d\n%s", code, out)
 	}
 	broken := filepath.Join(t.TempDir(), "broken.oak")
 	if err := os.WriteFile(broken, []byte("main: (): i32 = ((( 1 +   \n\n\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-w", broken}); code != 1 || !strings.Contains(out, "left alone") {
+	if code, out := oak(t, "fmt", "-w", broken); code != 1 || !strings.Contains(out, "left alone") {
 		t.Fatalf("fmt must not rewrite a file that does not parse: %d\n%s", code, out)
 	}
 	// vendor: the app builds from vendor/ with no replace and no cache.
@@ -463,10 +483,10 @@ func TestCLIParityRoundB(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("OAKMODCACHE", "")
-	if code, out := runCLI(t, vetPackage, []string{app}); code != 0 {
+	if code, out := oak(t, "vet", app); code != 0 {
 		t.Fatalf("build from vendor: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, listPackages, []string{"-deps", app}); code != 0 || !strings.Contains(out, "example.com/lib/geometry") {
+	if code, out := oak(t, "list", "--deps", app); code != 0 || !strings.Contains(out, "example.com/lib/geometry") {
 		t.Fatalf("list from vendor: %d\n%s", code, out)
 	}
 	// verify: unset cache refused; a recorded entry verifies; an edit is caught.
@@ -510,63 +530,74 @@ func TestCLIParityRoundC(t *testing.T) {
 		"util/util.oak": "package util\n\npub zero: (): i32 = 0\n",
 	})
 	// Patterns expand through the module's packages.
-	dirs, err := expandPackagePatterns([]string{filepath.Join(app, "...")})
+	dirs, err := pkgargs.Expand([]string{filepath.Join(app, "...")})
 	if err != nil || len(dirs) != 2 {
 		t.Fatalf("expand = %v %v", dirs, err)
 	}
-	if code, out := runCLI(t, vetPackage, []string{filepath.Join(app, "...")}); code != 0 || strings.Count(out, "no recorded assumptions") != 2 {
+	if code, out := oak(t, "vet", filepath.Join(app, "...")); code != 0 || strings.Count(out, "no recorded assumptions") != 2 {
 		t.Fatalf("vet pattern: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, listPackages, []string{filepath.Join(app, "util", "...")}); code != 0 || !strings.Contains(out, "example.com/app/util") || strings.Contains(out, "example.com/app\n") {
+	if code, out := oak(t, "list", filepath.Join(app, "util", "...")); code != 0 || !strings.Contains(out, "example.com/app/util") || strings.Contains(out, "example.com/app\n") {
 		t.Fatalf("list pattern: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-emit-c", filepath.Join(app, "...")}); code != 0 || strings.Count(out, "Built") != 2 {
+	if code, out := oak(t, "build", "--emit-c", filepath.Join(app, "...")); code != 0 || strings.Count(out, "Built") != 2 {
 		t.Fatalf("build pattern: %d\n%s", code, out)
 	}
 	for _, name := range []string{"app.c", "util.c"} {
 		os.Remove(name)
 	}
-	if code, _ := runCLI(t, buildPackage, []string{"-o", "x", filepath.Join(app, "...")}); code != 2 {
+	if code, _ := oak(t, "build", "-o", "x", filepath.Join(app, "...")); code != 2 {
 		t.Fatal("build must refuse -o with several packages")
 	}
-	// -h on every flag-bearing command prints usage and exits 0.
-	for _, c := range []struct {
-		fn   func([]string) int
-		want string
-	}{
-		{buildPackage, "usage: oak build"}, {runPackage, "usage: oak run"}, {installPackage, "usage: oak install"},
-		{vetPackage, "usage: oak vet"}, {listPackages, "usage: oak list"}, {docCommand, "usage: oak doc"},
-		{fmtCommand, "usage: oak fmt"}, {cleanCommand, "usage: oak clean"}, {modTidy, "usage: oak mod tidy"},
-		{modEdit, "usage: oak mod edit"}, {modPack, "usage: oak mod pack"}, {modAPI, "usage: oak mod api"},
-		{modUpgrade, "usage: oak mod upgrade"}, {modTry, "usage: oak mod try"}, {lspCommand, "usage: oak lsp"},
+	// -h and --help on every flag-bearing command print its help and exit 0.
+	for _, path := range [][]string{
+		{"build"}, {"run"}, {"install"}, {"vet"}, {"test"}, {"list"}, {"doc"}, {"fmt"}, {"clean"},
+		{"prove"}, {"protocol"}, {"lsp"}, {"mod", "tidy"}, {"mod", "edit"}, {"mod", "pack"},
+		{"mod", "api"}, {"mod", "upgrade"}, {"mod", "try"},
 	} {
-		if code, out := runCLI(t, c.fn, []string{"-h"}); code != 0 || !strings.Contains(out, c.want) {
-			t.Fatalf("-h for %s: %d\n%s", c.want, code, out)
+		for _, help := range []string{"-h", "--help"} {
+			code, out := oak(t, append(append([]string{}, path...), help)...)
+			if want := "oak " + strings.Join(path, " "); code != 0 || !strings.Contains(out, "USAGE\n  "+want) {
+				t.Fatalf("%s %s: %d\n%s", want, help, code, out)
+			}
 		}
 	}
-	if code, out := runCLI(t, vetPackage, []string{"-bogus"}); code != 2 || !strings.Contains(out, "run 'oak vet -h'") {
+	if code, out := oak(t, "vet", "--bogus"); code != 2 || !strings.Contains(out, "unknown flag: --bogus") {
 		t.Fatalf("unknown flag: %d\n%s", code, out)
 	}
+	if code, out := oak(t, "vet", "-bogus"); code != 2 || !strings.Contains(out, "unknown flag: -b") {
+		t.Fatalf("unknown short flag: %d\n%s", code, out)
+	}
 	// Program arguments after -- reach the program (the build must still
-	// succeed and the exit status propagate).
+	// succeed and the exit status propagate); TestRunForwardsProgramArguments
+	// checks the argument vector itself.
 	if _, err := exec.LookPath("cc"); err == nil {
-		if code, _ := runCLI(t, runPackage, []string{app, "--", "alpha", "-beta"}); code != 42 {
+		if code, _ := oak(t, "run", app, "--", "alpha", "-beta"); code != 42 {
 			t.Fatalf("run with program arguments exit = %d", code)
 		}
 	}
-	own, program := splitProgramArgs([]string{"-profile", "strict", "dir", "--", "-x", "y"})
-	if len(own) != 3 || len(program) != 2 || program[0] != "-x" {
-		t.Fatalf("split = %v %v", own, program)
-	}
-	// Completion scripts name every command and mod subcommand.
-	for _, shell := range []string{"bash", "zsh", "fish"} {
-		code, out := runCLI(t, completionCommand, []string{shell})
-		if code != 0 || !strings.Contains(out, "vendor") || !strings.Contains(out, "install") {
-			t.Fatalf("completion %s: %d\n%s", shell, code, out)
+	// Completion is answered by oak itself: the scripts call the hidden
+	// __complete command, which names every command and mod subcommand.
+	for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+		code, out := oak(t, "autocomplete", shell)
+		if code != 0 || !strings.Contains(out, "__complete") {
+			t.Fatalf("autocomplete %s: %d\n%s", shell, code, out)
 		}
 	}
-	if code, _ := runCLI(t, completionCommand, []string{"tcsh"}); code != 2 {
-		t.Fatal("completion must reject an unknown shell")
+	if code, out := oak(t, "completion", "zsh"); code != 0 || !strings.Contains(out, "#compdef oak") {
+		t.Fatalf("completion zsh (the alias): %d\n%s", code, out)
+	}
+	if code, out := oak(t, "__complete", "--shell", "zsh", "--cur=", "--", "oak"); code != 0 || !strings.Contains(out, "install:") || !strings.Contains(out, "mod:") {
+		t.Fatalf("complete commands: %d\n%s", code, out)
+	}
+	if code, out := oak(t, "__complete", "--shell", "zsh", "--cur=", "--", "oak", "mod"); code != 0 || !strings.Contains(out, "vendor:") {
+		t.Fatalf("complete mod subcommands: %d\n%s", code, out)
+	}
+	if code, out := oak(t, "__complete", "--shell", "zsh", "--cur=--ta", "--", "oak", "build"); code != 0 || !strings.Contains(out, "--target:") {
+		t.Fatalf("complete build flags: %d\n%s", code, out)
+	}
+	if code, out := oak(t, "autocomplete", "tcsh"); code != 2 || !strings.Contains(out, "unsupported shell") {
+		t.Fatalf("autocomplete must reject an unknown shell as a usage error: %d\n%s", code, out)
 	}
 }
 
@@ -578,37 +609,37 @@ func TestBuildCache(t *testing.T) {
 	t.Setenv("OAKCACHE", t.TempDir())
 	app := writeTree(t, map[string]string{"oak.mod": "module example.com/app\n", "main.oak": "package main\n\nmain: (): i32 = 42\n"})
 	bin := filepath.Join(t.TempDir(), "app")
-	code, out := runCLI(t, buildPackage, []string{"-o", bin, app})
+	code, out := oak(t, "build", "-o", bin, app)
 	if code != 0 || strings.Contains(out, "(cached)") {
 		t.Fatalf("first build: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin + "2", app}); code != 0 || !strings.Contains(out, "(cached)") {
+	if code, out := oak(t, "build", "-o", bin+"2", app); code != 0 || !strings.Contains(out, "(cached)") {
 		t.Fatalf("second build must hit the cache: %d\n%s", code, out)
 	}
 	if info, err := os.Stat(bin + "2"); err != nil || info.Mode()&0o111 == 0 {
 		t.Fatalf("cached copy must be executable: %v", err)
 	}
-	if code, _ := runCLI(t, runPackage, []string{app}); code != 42 {
+	if code, _ := oak(t, "run", app); code != 42 {
 		t.Fatalf("run from cache exit = %d", code)
 	}
 	// A source change is a miss.
 	if err := os.WriteFile(filepath.Join(app, "main.oak"), []byte("package main\n\nmain: (): i32 = 41\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin + "3", app}); code != 0 || strings.Contains(out, "(cached)") {
+	if code, out := oak(t, "build", "-o", bin+"3", app); code != 0 || strings.Contains(out, "(cached)") {
 		t.Fatalf("changed source must miss: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, cleanCommand, []string{"-cache"}); code != 0 || !strings.Contains(out, "removed build cache") {
-		t.Fatalf("clean -cache: %d\n%s", code, out)
+	if code, out := oak(t, "clean", "--cache"); code != 0 || !strings.Contains(out, "removed build cache") {
+		t.Fatalf("clean --cache: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin + "4", app}); code != 0 || strings.Contains(out, "(cached)") {
+	if code, out := oak(t, "build", "-o", bin+"4", app); code != 0 || strings.Contains(out, "(cached)") {
 		t.Fatalf("after clean the build must miss: %d\n%s", code, out)
 	}
 	t.Setenv("OAKCACHE", "off")
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin + "5", app}); code != 0 || strings.Contains(out, "(cached)") {
+	if code, out := oak(t, "build", "-o", bin+"5", app); code != 0 || strings.Contains(out, "(cached)") {
 		t.Fatalf("disabled cache must miss: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, envCommand, []string{"OAKCACHE"}); code != 0 || strings.TrimSpace(out) != "off" {
+	if code, out := oak(t, "env", "OAKCACHE"); code != 0 || strings.TrimSpace(out) != "off" {
 		t.Fatalf("env OAKCACHE: %d\n%s", code, out)
 	}
 }
@@ -633,8 +664,7 @@ func TestProveCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	leanOut := filepath.Join(dir, "thm.lean")
-	code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) },
-		[]string{"-lean", leanOut, path})
+	code, out := oak(t, "prove", "--lean", leanOut, path)
 	if code != 1 {
 		t.Fatalf("exit %d, want 1 (a refuted and an open theorem):\n%s", code, out)
 	}
@@ -661,8 +691,7 @@ func TestProveCommand(t *testing.T) {
 			t.Errorf("projection lacks %q:\n%s", want, lean)
 		}
 	}
-	code, out = runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) },
-		[]string{filepath.Join(dir, "missing.oak")})
+	code, out = oak(t, "prove", filepath.Join(dir, "missing.oak"))
 	if code != 2 {
 		t.Fatalf("missing file: exit %d, want 2:\n%s", code, out)
 	}
@@ -673,8 +702,7 @@ func TestProveCommand(t *testing.T) {
 // inductively at the bit level, and its liveness under the declared
 // fairness.
 func TestProveVerificationExample(t *testing.T) {
-	code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) },
-		[]string{filepath.Join("examples", "verification_quantum.oak")})
+	code, out := oak(t, "prove", filepath.Join("examples", "verification_quantum.oak"))
 	if code != 0 {
 		t.Fatalf("exit %d, want 0:\n%s", code, out)
 	}

@@ -37,26 +37,26 @@ func runCLI(t *testing.T, args ...string) (int, []Result, string) {
 	// test suites at once, where a healthy case can be starved past it and
 	// report "timeout" (a liveness failure) for what is a correctness or
 	// pass outcome. Tests that exercise the timeout itself pass their own
-	// -timeout; every other run gets a budget that load cannot reach.
+	// --timeout; every other run gets a budget that load cannot reach.
 	hasTimeout, hasBuildTimeout := false, false
 	for _, arg := range args {
 		switch arg {
-		case "-timeout":
+		case "--timeout":
 			hasTimeout = true
-		case "-build-timeout":
+		case "--build-timeout":
 			hasBuildTimeout = true
 		}
 	}
 	if !hasTimeout {
-		args = append([]string{"-timeout", "60s"}, args...)
+		args = append([]string{"--timeout", "60s"}, args...)
 	}
 	if !hasBuildTimeout {
 		// The C compiler's minute is likewise wall time a loaded machine
 		// exceeds (a fixture's build then reports as a failure with no test
 		// name); give it a budget load cannot reach.
-		args = append([]string{"-build-timeout", "10m"}, args...)
+		args = append([]string{"--build-timeout", "10m"}, args...)
 	}
-	args = append([]string{"-json"}, args...)
+	args = append([]string{"--json"}, args...)
 	code := Main(args, &stdout, &stderr)
 	var results []Result
 	for _, line := range strings.Split(strings.TrimSpace(stdout.String()), "\n") {
@@ -119,7 +119,7 @@ SimOrder: (data: []u8): () {
  test_check(second.kind == u32(1) && clock[0].now == u64(20), u32(7))
 }`,
 	})
-	code, results, stderr := runCLI(t, "-runs", "8", dir)
+	code, results, stderr := runCLI(t, "--runs", "8", dir)
 	if code != 0 || len(results) != 4 {
 		t.Fatalf("code %d: %+v\n%s", code, results, stderr)
 	}
@@ -128,15 +128,15 @@ SimOrder: (data: []u8): () {
 			t.Fatalf("%+v", r)
 		}
 	}
-	code, results, stderr = runCLI(t, "-fuzz", "FuzzBytes", "-runs", "20", dir)
+	code, results, stderr = runCLI(t, "--fuzz", "FuzzBytes", "--runs", "20", dir)
 	if code != 0 || len(results) != 1 || results[0].Cases != 20 {
 		t.Fatalf("fuzz: %d %+v %s", code, results, stderr)
 	}
-	code, results, stderr = runCLI(t, "-run", "PropertyRange", "-runs", "5", "-cover", "12:5", dir)
+	code, results, stderr = runCLI(t, "--run", "PropertyRange", "--runs", "5", "--cover", "12:5", dir)
 	if code != 0 {
 		t.Fatalf("coverage: %d %+v %s", code, results, stderr)
 	}
-	code, results, _ = runCLI(t, "-run", "PropertyRange", "-runs", "5", "-cover", "13:1", dir)
+	code, results, _ = runCLI(t, "--run", "PropertyRange", "--runs", "5", "--cover", "13:1", dir)
 	if code != 1 || !strings.Contains(results[0].Failure, "class 13") {
 		t.Fatalf("missed vacuous property: %d %+v", code, results)
 	}
@@ -150,7 +150,7 @@ PropertyFails: (data: []u8): () {
  value: u8 = test_byte(choices, data)
  test_check(value < u8(7), u32(7001))
 }`})
-	code, results, stderr := runCLI(t, "-runs", "4", dir)
+	code, results, stderr := runCLI(t, "--runs", "4", dir)
 	if code != 1 || len(results) != 2 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -170,12 +170,12 @@ PropertyFails: (data: []u8): () {
 	if !bytes.Equal(a.Input, []byte{7}) {
 		t.Fatalf("not minimized: %v", a.Input)
 	}
-	code, results, stderr = runCLI(t, "-replay", failure.Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", failure.Artifact, dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "reproduced invariant:7001" {
 		t.Fatalf("replay: %d %+v %s", code, results, stderr)
 	}
 	// Corpus runs even with a different root seed and before the empty input.
-	code, results, stderr = runCLI(t, "-run", "PropertyFails", "-runs", "1", "-seed", "999", dir)
+	code, results, stderr = runCLI(t, "--run", "PropertyFails", "--runs", "1", "--seed", "999", dir)
 	if code != 1 || results[0].Cases != 1 {
 		t.Fatalf("corpus: %d %+v %s", code, results, stderr)
 	}
@@ -183,7 +183,7 @@ PropertyFails: (data: []u8): () {
 	f := filepath.Join(dir, "a_test.oak")
 	data, _ := os.ReadFile(f)
 	os.WriteFile(f, append(data, []byte("\nTestAdded: (): () {}\n")...), 0600)
-	code, results, _ = runCLI(t, "-replay", failure.Artifact, dir)
+	code, results, _ = runCLI(t, "--replay", failure.Artifact, dir)
 	if code == 0 || !strings.Contains(results[0].Failure, "build mismatch") {
 		t.Fatalf("drift: %d %+v", code, results)
 	}
@@ -195,7 +195,7 @@ TestCrash: (): () { assert(false) }
 TestTimeout: (): () { while true {} }
 TestSurvives: (): () { test_check(true, u32(1)) }
 `})
-	code, results, stderr := runCLI(t, "-runs", "1", "-max-discards", "2", "-timeout", "2s", "-shrink", "0", dir)
+	code, results, stderr := runCLI(t, "--runs", "1", "--max-discards", "2", "--timeout", "2s", "--shrink", "0", dir)
 	if code != 1 || len(results) != 4 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -210,14 +210,14 @@ TestSurvives: (): () { test_check(true, u32(1)) }
 	if err != nil || a.TimeoutNanos != 2000000000 {
 		t.Fatalf("timeout configuration lost: %+v %v", a, err)
 	}
-	code, results, stderr = runCLI(t, "-replay", states["TestTimeout"].Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", states["TestTimeout"].Artifact, dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "reproduced timeout" {
 		t.Fatalf("timeout replay: %d %+v %s", code, results, stderr)
 	}
 }
 func TestNoTestsAndInvalidFlagsFail(t *testing.T) {
 	dir := t.TempDir()
-	for _, args := range [][]string{{dir}, {"-runs", "0", dir}, {"-run", "[", dir}} {
+	for _, args := range [][]string{{dir}, {"--runs", "0", dir}, {"--run", "[", dir}} {
 		var out, err bytes.Buffer
 		if Main(args, &out, &err) != 2 {
 			t.Fatalf("expected error for %v", args)
@@ -234,11 +234,11 @@ FuzzExport: (data: []u8): () {
 `})
 	output := filepath.Join(t.TempDir(), "fuzz.c")
 	var stdout, stderr bytes.Buffer
-	code := Main([]string{"-fuzz", "^FuzzExport$", "-emit-fuzz-harness", output, dir}, &stdout, &stderr)
+	code := Main([]string{"--fuzz", "^FuzzExport$", "--emit-fuzz-harness", output, dir}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("export: %d %s", code, stderr.String())
 	}
-	if Main([]string{"-fuzz", "^FuzzExport$", "-emit-fuzz-harness", output, dir}, &stdout, &stderr) != 2 {
+	if Main([]string{"--fuzz", "^FuzzExport$", "--emit-fuzz-harness", output, dir}, &stdout, &stderr) != 2 {
 		t.Fatal("overwrote existing harness")
 	}
 	clang, err := exec.LookPath("clang")
@@ -325,7 +325,7 @@ func TestIRQMutationDetected(t *testing.T) {
 	files["irq.oak"] = strings.Replace(files["irq.oak"], original, mutant, 1)
 	files["testdata/oak/PropertyIrqHistory/lost-edge.bin"] = string([]byte{0, 2, 5, 2})
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "^PropertyIrqHistory$", "-runs", "1", dir)
+	code, results, stderr := runCLI(t, "--run", "^PropertyIrqHistory$", "--runs", "1", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:2011" {
 		t.Fatalf("mutation escaped: %d %+v %s", code, results, stderr)
 	}
@@ -409,7 +409,7 @@ TableEmpty: (row: []u8): () { test_check(len(row) == u32(0), u32(3)) }`,
 		"testdata/oak/TableHalve/rows/.ignored":     row(1, 2),
 	}
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "TableHalve", dir)
+	code, results, stderr := runCLI(t, "--run", "TableHalve", dir)
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Cases != 3 || results[0].Row != "" {
 		t.Fatalf("table pass: %d %+v %s", code, results, stderr)
 	}
@@ -417,7 +417,7 @@ TableEmpty: (row: []u8): () { test_check(len(row) == u32(0), u32(3)) }`,
 	if err := os.WriteFile(filepath.Join(dir, "testdata/oak/TableHalve/rows/004-wrong.bin"), []byte(row(3, 1.5000000000000002)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	code, results, stderr = runCLI(t, "-run", "TableHalve", dir)
+	code, results, stderr = runCLI(t, "--run", "TableHalve", dir)
 	if code != 1 || len(results) != 1 || results[0].Status != "fail" || results[0].Row != "004-wrong.bin" || results[0].Cases != 4 || !strings.HasPrefix(results[0].Failure, "row 004-wrong.bin: ") {
 		t.Fatalf("table fail: %d %+v %s", code, results, stderr)
 	}
@@ -426,7 +426,7 @@ TableEmpty: (row: []u8): () { test_check(len(row) == u32(0), u32(3)) }`,
 		t.Fatalf("artifact: %v %+v", err, artifact)
 	}
 	// Without rows the target is an error, not a pass.
-	code, results, _ = runCLI(t, "-run", "TableEmpty", dir)
+	code, results, _ = runCLI(t, "--run", "TableEmpty", dir)
 	if code == 0 || len(results) != 1 || results[0].Status != "error" || !strings.Contains(results[0].Failure, "has no rows") {
 		t.Fatalf("missing rows: %d %+v", code, results)
 	}
@@ -434,7 +434,7 @@ TableEmpty: (row: []u8): () { test_check(len(row) == u32(0), u32(3)) }`,
 
 // A table target may declare its own row limit in
 // testdata/oak/<Test>/max_bytes (docs/spec/110-testing.md, "Table
-// targets"): its rows may exceed the run's -max-bytes, the harness accepts
+// targets"): its rows may exceed the run's --max-bytes, the harness accepts
 // them, and a target without the file keeps the run's limit.
 func TestTableRowLimit(t *testing.T) {
 	big := strings.Repeat("x", 600)
@@ -447,11 +447,11 @@ TableNarrow: (row: []u8): () { test_check(len(row) == u32(600), u32(2)) }`,
 		"testdata/oak/TableNarrow/rows/001.bin": big,
 	}
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "TableWide", dir)
+	code, results, stderr := runCLI(t, "--run", "TableWide", dir)
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Cases != 1 {
 		t.Fatalf("declared limit: %d %+v %s", code, results, stderr)
 	}
-	code, results, _ = runCLI(t, "-run", "TableNarrow", dir)
+	code, results, _ = runCLI(t, "--run", "TableNarrow", dir)
 	if code == 0 || len(results) != 1 || results[0].Status != "error" || !strings.Contains(results[0].Failure, "exceeds the input limit") {
 		t.Fatalf("run limit: %d %+v", code, results)
 	}

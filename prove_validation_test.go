@@ -37,7 +37,7 @@ func TestProveRejectsInvalidSourceBeforeResults(t *testing.T) {
 						t.Fatal(err)
 					}
 					var out, errs bytes.Buffer
-					code := proveCommand([]string{"-solver", mode, "-cross", cross, "-lean", lean, "-witness", "-cnf", cnf, file}, &out, &errs)
+					code := oakCLI(&out, &errs, "prove", "--solver", mode, "--cross", cross, "--lean", lean, "--witness", "--cnf", cnf, file)
 					if code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), c.diagnostic) {
 						t.Fatalf("exit %d, stdout %q, stderr %q", code, out.String(), errs.String())
 					}
@@ -69,7 +69,7 @@ func TestSelfProveValidSourceProvenance(t *testing.T) {
 				t.Fatal(err)
 			}
 			var out, errs bytes.Buffer
-			code := proveCommand([]string{"-solver", "self", "-cross", cross, "-lean", lean, file}, &out, &errs)
+			code := oakCLI(&out, &errs, "prove", "--solver", "self", "--cross", cross, "--lean", lean, file)
 			if code != 0 || !strings.Contains(out.String(), "decided   law:") || !strings.Contains(out.String(), "the obligation folds to a constant in the clause engine") {
 				t.Fatalf("exit %d:\n%s%s", code, &out, &errs)
 			}
@@ -130,7 +130,7 @@ func TestProveFrontendDoesNotDecideTheorems(t *testing.T) {
 // Unknown mode selectors are usage errors, never aliases for Go or for
 // disabled comparison. Even a missing input must not be read first.
 func TestProveRejectsInvalidModesBeforeSource(t *testing.T) {
-	for _, flag := range []string{"-solver", "-cross"} {
+	for _, flag := range []string{"--solver", "--cross"} {
 		for _, value := range []string{"bogus", "GO", ""} {
 			for _, input := range []string{"missing", "valid"} {
 				t.Run(flag+"/"+value+"/"+input, func(t *testing.T) {
@@ -148,7 +148,7 @@ func TestProveRejectsInvalidModesBeforeSource(t *testing.T) {
 					t.Setenv("TMPDIR", scratch)
 					lean, cnf := filepath.Join(dir, "out.lean"), filepath.Join(dir, "cnf")
 					var out, errs bytes.Buffer
-					code := proveCommand([]string{flag, value, "-lean", lean, "-witness", "-cnf", cnf, file}, &out, &errs)
+					code := oakCLI(&out, &errs, "prove", flag, value, "--lean", lean, "--witness", "--cnf", cnf, file)
 					want := "invalid " + flag + " value"
 					if code != 2 || out.Len() != 0 || !strings.Contains(errs.String(), want) {
 						t.Fatalf("exit %d, stdout %q, stderr %q; want %q", code, out.String(), errs.String(), want)

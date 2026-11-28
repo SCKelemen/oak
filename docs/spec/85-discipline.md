@@ -19,12 +19,12 @@ the compiler with stable diagnostic codes (`OAK-D01xx`), not new syntax.
 
 Profile selection is a build-level concern, carried by
 `compiler.Options.Profile` (`WithProfile("strict")`) and on the command line
-by `-profile`:
+by `--profile`:
 
 ```text
-oak build -profile strict [-o out.c] [dir]
-oak run   -profile strict [dir]
-oak test  -profile strict [flags] [dir]
+oak build --profile strict [-o out.c] [dir]
+oak run   --profile strict [dir]
+oak test  --profile strict [flags] [dir]
 ```
 
 The flag accepts `default` and `strict`; anything else is a usage error. The
@@ -45,12 +45,12 @@ rejects exactly when the profile is strict. Concretely:
 
 | Owner of the warning | Effective profile |
 | --- | --- |
-| the root package, a package of the root module, or any package outside every module (a single-source build, a REPL session without `oak.mod`) | `-profile` when given, else the root manifest's `profile`, else `default` |
+| the root package, a package of the root module, or any package outside every module (a single-source build, a REPL session without `oak.mod`) | `--profile` when given, else the root manifest's `profile`, else `default` |
 | a package of a dependency module | that module's `profile`, else `default` |
 | the spliced bootstrap library (`import(std)`, `import(testing)`) or a standard library package | `default` — the standard library has no manifest and is judged by its own tests |
 | a monomorphized clone of a generic function (stamped with its instantiation, not a package) | the root profile, so a strict root never loses a warning to a missing stamp |
 
-Errors reject regardless of profile. `-profile strict` on a program that
+Errors reject regardless of profile. `--profile strict` on a program that
 imports the prelude therefore judges the program's own packages strictly
 while the prelude's remaining non-canonical loops (section 3) are reported,
 not fatal; making the prelude itself strict-clean is the standard library's
@@ -294,7 +294,7 @@ writable-disjointness or foreign-buffer contract, `92-ffi.md` section 2.7),
 `OAK-D0103` (a loop without a static bound); an error code, or a warning
 that is not an assumption, fails the manifest (`OAK-M0112`). Admissions are per module, like profiles: a
 dependency's manifest speaks for its own packages and the root's for the
-root's; the command-line `-profile` flag grants none, and a single-source
+root's; the command-line `--profile` flag grants none, and a single-source
 build has no manifest and admits nothing. The motivating case (ml finding
 F22): a strict module that borrows runtime memory through `c.borrow` records
 the foreign-buffer contract as `OAK-B0110` on every borrow, so without an

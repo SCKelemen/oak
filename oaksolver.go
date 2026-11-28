@@ -28,7 +28,7 @@ import (
 
 // The bit-level solver written in Oak (docs/spec/125-verification.md
 // section 7): the twin of asm/blast.go the prover runs beside it under
-// `oak prove -solver oak`.
+// `oak prove --solver oak`.
 //
 //go:embed prove/solver/bdd.oak
 var oakSolverSource string
@@ -133,7 +133,7 @@ var oakCNFSource string
 
 // The certificate rung inside the prover written in Oak
 // (prove/solver/certify.oak): clauses, solver, and checker in one process
-// for `-solver self`.
+// for `--solver self`.
 //
 //go:embed prove/solver/certify.oak
 var oakCertifySource string
@@ -1236,7 +1236,7 @@ func runOakLRAT(formula, certificate string) (OakLRATVerdict, error) {
 
 // OakSATBudget is the conflict budget passed by default: zero, which the
 // solver scales with the obligation (sat_conflicts in prove/solver/sat.oak:
-// 200,000 or 100 per clause, whichever is larger); `oak prove -conflicts N`
+// 200,000 or 100 per clause, whichever is larger); `oak prove --conflicts N`
 // sets a flat budget instead.
 const OakSATBudget = 0
 
@@ -1249,7 +1249,7 @@ func runOakSAT(cnf asm.CNF) (prove.SATOutcome, error) {
 }
 
 // runOakSATWithin is runOakSAT under a conflict budget of the caller's
-// (`oak prove -conflicts N`).
+// (`oak prove --conflicts N`).
 func runOakSATWithin(cnf asm.CNF, budget int) (prove.SATOutcome, error) {
 	encoded, err := encodeOakSATInput(cnf, budget)
 	if err != nil {

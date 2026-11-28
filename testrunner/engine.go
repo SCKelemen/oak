@@ -167,7 +167,7 @@ type tableRow struct {
 // silently truncated case, and a target without rows is an error rather
 // than a vacuous pass.
 // tableRowLimit is the byte limit of a table target's rows: the run's
-// -max-bytes, or the target's own limit when testdata/oak/<Test>/max_bytes
+// --max-bytes, or the target's own limit when testdata/oak/<Test>/max_bytes
 // holds a decimal byte count (docs/spec/110-testing.md, "Table targets";
 // the dbs pilot's round-five item 14). A row is data the author wrote, so
 // a target whose rows are wire frames may say how large they get without
@@ -185,7 +185,7 @@ func tableRowLimit(pkg Package, test Test, max int) int {
 }
 
 // packageInputLimit is the largest input the package's harness must
-// accept: the run's -max-bytes, raised to every table target's own limit.
+// accept: the run's --max-bytes, raised to every table target's own limit.
 func packageInputLimit(pkg Package, max int) int {
 	limit := max
 	for _, test := range pkg.Tests {
@@ -347,7 +347,7 @@ func loadCorpus(pkg Package, test Test, max int) ([][]byte, error) {
 				return nil, err
 			}
 			if len(data) > max {
-				return nil, fmt.Errorf("corpus input exceeds -max-bytes: %s", path)
+				return nil, fmt.Errorf("corpus input exceeds --max-bytes: %s", path)
 			}
 			inputs = append(inputs, data)
 		}

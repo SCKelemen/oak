@@ -34,10 +34,10 @@ func (comp Compilation) EmitWasm() Stage[wasm.Module] {
 
 // EmitWasmWithReport uses the same frontend as EmitWasm and records the typed
 // materialization/admission graph. Straight-line frontend checks stay outside
-// the DAG. Successful byte admission still does not license -verified.
+// the DAG. Successful byte admission still does not license --verified.
 func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 	if comp.options.VerifiedProfile {
-		return Failure[WasmEmission](fmt.Errorf("wasm: source-to-bytes formal verification is not implemented; -verified is unavailable"))
+		return Failure[WasmEmission](fmt.Errorf("wasm: source-to-bytes formal verification is not implemented; --verified is unavailable"))
 	}
 	if comp.options.NativeBodies || comp.options.NativeAsm || len(comp.options.AsmUnits) != 0 || comp.options.CPU != "" {
 		return Failure[WasmEmission](fmt.Errorf("wasm: native/assembly/CPU options are not supported"))

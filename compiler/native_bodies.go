@@ -80,7 +80,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	optIRPlanner := newOptIRCallEffectPlanner(root, tc, checkedOptIRGlobals(root, tc))
 	tables, data := nativeGlobalArrays(root)
 	// The verdict cache (compiler/verdict_cache.go), the optimization
-	// report (opt.Report; printed under -opt-report or OAK_OPT_REPORT), and
+	// report (opt.Report; printed under --opt-report or OAK_OPT_REPORT), and
 	// the lane's candidate search, shared by every body.
 	cacheDir := verdictCacheDir()
 	if comp.options.VerifyFresh {

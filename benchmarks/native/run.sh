@@ -9,7 +9,7 @@ set -e
 cd "$(dirname "$0")"
 in=../state-machines/cross/input.bin
 [ -f "$in" ] || (cd ../state-machines/cross && cc -std=c11 -O2 -o gen_input gen_input.c && ./gen_input)
-(cd ../.. && go run . build -emit-c -o benchmarks/native/utf8_valid_c.c benchmarks/native/utf8_valid.oak >/dev/null)
+(cd ../.. && go run . build --emit-c -o benchmarks/native/utf8_valid_c.c benchmarks/native/utf8_valid.oak >/dev/null)
 (cd ../.. && go run ./benchmarks/native/emit benchmarks/native/utf8_valid.oak benchmarks/native/utf8_valid_native 2>&1 | grep -v "asm unit\|^$" || true)
 cc -std=c11 -O2 -w -DKERNEL_C='"utf8_valid_c.c"' -DLABEL='"C backend (clang -O2)"' -o bench_c bench_utf8.c
 cc -std=c11 -O2 -w -DKERNEL_C='"utf8_valid_native.c"' -DLABEL='"native backend"' -o bench_native bench_utf8.c utf8_valid_native.o

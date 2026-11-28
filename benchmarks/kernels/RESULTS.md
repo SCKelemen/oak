@@ -420,7 +420,7 @@ pair pass leaves alone).
 ## The pilots under the native backend, 2026-09-16
 
 The three test systems (github.com/SCKelemen/dbs, os, ml) built with `oak
-build -native` and measured against their own baselines, on the machine
+build --native` and measured against their own baselines, on the machine
 carrying a load average between 60 and 180 from other work (ratios within
 one run are comparable; runs are not).
 
@@ -469,7 +469,7 @@ Owned arrays of scalars now cross the native boundary as values
 SHA-256 path of the dbs frame scan — `sha256_rounds`, `sha256_compress`,
 `sha256_block`, `sha256_compress_view`, `sha256_init`, `sha256_update`,
 `sha256_final` — from the C backend to the native lane: the scan's
-`oak build -native` leaves 74 bodies to C where it left 89, the chain
+`oak build --native` leaves 74 bodies to C where it left 89, the chain
 hash agrees, and every array-valued body runs under the trusted verdict
 (the verifier stops at a result returned through memory, arrays as
 records). The scan itself got slower, not faster: interleaved with the

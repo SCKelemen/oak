@@ -102,7 +102,7 @@ PropertyCommands: (data: []u8): () {
  testing_trace(u32(400), u64(first.target), u64(second.value))
  test_check(second.value < u32(3), u32(8001))
 }`})
-	code, results, stderr := runCLI(t, "-runs", "1", dir)
+	code, results, stderr := runCLI(t, "--runs", "1", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:8001" {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -115,11 +115,11 @@ PropertyCommands: (data: []u8): () {
 	if err != nil || a.InputFormat != commandFormat {
 		t.Fatalf("artifact %+v %v", a, err)
 	}
-	code, results, stderr = runCLI(t, "-replay", result.Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", result.Artifact, dir)
 	if code != 1 || results[0].Failure != "reproduced invariant:8001" || !reflect.DeepEqual(results[0].Commands, want) {
 		t.Fatalf("replay %d %+v %s", code, results, stderr)
 	}
-	code, results, stderr = runCLI(t, "-runs", "1", "-seed", "99", dir)
+	code, results, stderr = runCLI(t, "--runs", "1", "--seed", "99", dir)
 	if code != 1 || results[0].Cases != 1 {
 		t.Fatalf("corpus %d %+v %s", code, results, stderr)
 	}
@@ -150,7 +150,7 @@ func TestIRQCommandMutationDetected(t *testing.T) {
 	}
 	files["testdata/oak/PropertyIrqCommands/lost-edge.bin"] = string(encodeCommands(history))
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "^PropertyIrqCommands$", "-runs", "1", dir)
+	code, results, stderr := runCLI(t, "--run", "^PropertyIrqCommands$", "--runs", "1", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:2011" {
 		t.Fatalf("mutation escaped: %d %+v %s", code, results, stderr)
 	}
@@ -161,7 +161,7 @@ func TestIRQCommandMutationDetected(t *testing.T) {
 	if len(results[0].Trace) != 4 || results[0].Trace[3].ID != 202 || results[0].Trace[3].A != 2 {
 		t.Fatalf("trace does not describe the minimized history: %+v", results[0].Trace)
 	}
-	code, replay, _ := runCLI(t, "-replay", results[0].Artifact, dir)
+	code, replay, _ := runCLI(t, "--replay", results[0].Artifact, dir)
 	if code != 1 || replay[0].Failure != "reproduced invariant:2011" || !reflect.DeepEqual(replay[0].Commands, want) {
 		t.Fatalf("replay: %d %+v", code, replay)
 	}

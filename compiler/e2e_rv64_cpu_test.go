@@ -11,7 +11,7 @@ import (
 
 // The processor decides the RV64 lane's encodings (docs/spec/94-assembler.md
 // §9, 90-backend.md §2a): a unit that uses the vector extension needs a
-// -cpu with V, and units compress under C unless they spell option rvc or
+// --cpu with V, and units compress under C unless they spell option rvc or
 // norvc themselves.
 const rv64VectorOak = `
 vfirst: (v: []u32) -> u32
@@ -39,7 +39,7 @@ func TestE2ERV64VectorUnitNeedsV(t *testing.T) {
 	for _, c := range []struct {
 		cpu  string
 		want string
-	}{{"generic_rv64+m", "-cpu ...+v"}, {"sifive_u74", "-cpu ...+v"}, {"", "-cpu ...+v"}, {"generic_rv64+m+v", ""}, {"rv64gcv", ""}} {
+	}{{"generic_rv64+m", "--cpu ...+v"}, {"sifive_u74", "--cpu ...+v"}, {"", "--cpu ...+v"}, {"generic_rv64+m+v", ""}, {"rv64gcv", ""}} {
 		comp := New().WithSource("vfirst.oak", rv64VectorOak).WithAsmUnit("vfirst.rv64.oakasm", rv64VectorUnit).WithTarget(bare).WithCPU(c.cpu)
 		_, err := comp.EmitC().Get()
 		switch {
@@ -50,7 +50,7 @@ func TestE2ERV64VectorUnitNeedsV(t *testing.T) {
 		}
 	}
 	// The hosted target's default processor carries no V either.
-	if _, err := New().WithSource("vfirst.oak", rv64VectorOak).WithAsmUnit("vfirst.rv64.oakasm", rv64VectorUnit).WithTarget(rv64Linux).EmitC().Get(); err == nil || !strings.Contains(err.Error(), "-cpu ...+v") {
+	if _, err := New().WithSource("vfirst.oak", rv64VectorOak).WithAsmUnit("vfirst.rv64.oakasm", rv64VectorUnit).WithTarget(rv64Linux).EmitC().Get(); err == nil || !strings.Contains(err.Error(), "--cpu ...+v") {
 		t.Errorf("linux/riscv64 default: %v", err)
 	}
 }
@@ -64,7 +64,7 @@ func rv64ObjectFlags(t *testing.T, comp Compilation) uint32 {
 	return binary.LittleEndian.Uint32(native.Object[48:52])
 }
 
-// Compression follows the processor: C on the -cpu compresses the native
+// Compression follows the processor: C on the --cpu compresses the native
 // encoding and flags the object; the hosted default (rv64gc) compresses;
 // the freestanding default (generic_rv64+m) does not; an explicit option
 // in the unit wins either way.
@@ -87,7 +87,7 @@ func TestE2ERV64CompressionFollowsCPU(t *testing.T) {
 	} {
 		flags := rv64ObjectFlags(t, unit(c.tgt, c.cpu, c.body))
 		if (flags&0x1 != 0) != c.compressed {
-			t.Errorf("%s -cpu %q: e_flags %#x, compressed %v", c.tgt, c.cpu, flags, c.compressed)
+			t.Errorf("%s --cpu %q: e_flags %#x, compressed %v", c.tgt, c.cpu, flags, c.compressed)
 		}
 	}
 }

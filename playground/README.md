@@ -15,7 +15,7 @@ or package installation. The generated `oakc.wasm` and matching Go
 The example sums 0 through 99 and returns 4950. Run invokes a zero-argument
 `main`; other functions are exported for programmatic use. Only the documented
 [scalar profile](../docs/spec/91-wasm.md) is accepted. The CLI alternative is
-`oak build -target core/wasm32 -o program.wasm program.oak`.
+`oak build --target core/wasm32 -o program.wasm program.oak`.
 
 Scalar v1 includes signed/unsigned 32- and 64-bit division and remainder.
 Zero divisors trap; signed overflow preserves Oak's wrapping result. The page

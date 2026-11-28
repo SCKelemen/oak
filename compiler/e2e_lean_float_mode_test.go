@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// -lean-floats bits (docs/spec/95-extraction.md section 3, "Seventh"): f32
+// --lean-floats bits (docs/spec/95-extraction.md section 3, "Seventh"): f32
 // arithmetic, sign operations, and comparisons render through Oak.FloatOps'
 // bit-level operations, so a theorem reaches the rounding, exact bit changes,
 // and IEEE predicates; the default keeps Lean's operators.

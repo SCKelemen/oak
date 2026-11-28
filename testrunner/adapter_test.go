@@ -81,12 +81,12 @@ SimNative: (data: []u8): () {
 }
 `})
 	manifest := compileAdapterFixture(t, dir, "#include <stdint.h>\nuint32_t fixture_apply(uint32_t x) { return x; }\n")
-	code, results, stderr := runCLI(t, "-adapter", manifest, "-runs", "4", dir)
+	code, results, stderr := runCLI(t, "--adapter", manifest, "--runs", "4", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:7002" {
 		t.Fatalf("adapter: %d %+v %s", code, results, stderr)
 	}
 	artifact := results[0].Artifact
-	code, results, stderr = runCLI(t, "-adapter", manifest, "-replay", artifact, dir)
+	code, results, stderr = runCLI(t, "--adapter", manifest, "--replay", artifact, dir)
 	if code != 1 || results[0].Failure != "reproduced invariant:7002" {
 		t.Fatalf("replay: %d %+v %s", code, results, stderr)
 	}
@@ -95,23 +95,23 @@ SimNative: (data: []u8): () {
 	object := filepath.Join(dir, "adapter.o")
 	data, _ := os.ReadFile(object)
 	os.WriteFile(object, append(data, 0), 0600)
-	code, results, _ = runCLI(t, "-adapter", manifest, "-replay", artifact, dir)
+	code, results, _ = runCLI(t, "--adapter", manifest, "--replay", artifact, dir)
 	if code != 2 || !strings.Contains(results[0].Failure, "SHA-256 mismatch") {
 		t.Fatalf("hash drift: %d %+v", code, results)
 	}
 	compileAdapterFixture(t, dir, "#include <stdint.h>\nuint32_t fixture_apply(uint32_t x) { return x + 1; }\n")
-	code, results, _ = runCLI(t, "-adapter", manifest, "-replay", artifact, dir)
+	code, results, _ = runCLI(t, "--adapter", manifest, "--replay", artifact, dir)
 	if code != 2 || !strings.Contains(results[0].Failure, "build mismatch") {
 		t.Fatalf("object drift: %d %+v", code, results)
 	}
-	code, results, _ = runCLI(t, "-runs", "1", dir)
+	code, results, _ = runCLI(t, "--runs", "1", dir)
 	if code != 2 || !strings.Contains(results[0].Failure, "undeclared extern") {
 		t.Fatalf("missing manifest: %d %+v", code, results)
 	}
 	path := filepath.Join(dir, "a_test.oak")
 	source, _ := os.ReadFile(path)
 	os.WriteFile(path, []byte(strings.Replace(string(source), "(x: c.UInt32): c.UInt32", "(x: c.UInt64): c.UInt32", 1)), 0600)
-	code, results, _ = runCLI(t, "-adapter", manifest, "-runs", "1", dir)
+	code, results, _ = runCLI(t, "--adapter", manifest, "--runs", "1", dir)
 	if code != 2 || !strings.Contains(results[0].Failure, "ABI mismatch") {
 		t.Fatalf("ABI drift: %d %+v", code, results)
 	}

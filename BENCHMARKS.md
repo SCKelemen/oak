@@ -100,7 +100,7 @@ their own workloads before any parity claim.
 ## The native backend against the C backend
 
 The rows above are the C backend (clang over the emitted C). The native
-backend (`oak build -native`, the Oak assembler alone, `docs/spec/94-assembler.md`
+backend (`oak build --native`, the Oak assembler alone, `docs/spec/94-assembler.md`
 §9) was measured against it on the same kernels on 2026-09-14, on an Apple
 M4 Max under load; `benchmarks/native/README.md` has the table, the raw
 samples (`benchmarks/native/results/`), and the reasons. The short form:

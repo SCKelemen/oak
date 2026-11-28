@@ -140,7 +140,7 @@ func TestE2ENativeVectorHomes(t *testing.T) {
 		}
 	}
 	// The outcome, whichever transform the candidate search selected
-	// (compiler/native_search.go; -opt-report says which): the vector
+	// (compiler/native_search.go; --opt-report says which): the vector
 	// locals leave their frame slots. A local dead before the call and a
 	// leaf's locals need no slot at all; a local live across one call is
 	// saved and reloaded around it, two accesses; many locals leave at

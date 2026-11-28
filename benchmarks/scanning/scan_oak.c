@@ -1,5 +1,5 @@
 // Oak: http_count, projected from the Http literals declaration in literals.oak
-// (run.sh emits literals.c with `oak build -emit-c`). Build: see run.sh
+// (run.sh emits literals.c with `oak build --emit-c`). Build: see run.sh
 #define main oak_program_main
 #include "literals.c"
 #undef main

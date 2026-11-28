@@ -180,7 +180,7 @@ func outcomeOf(kind asm.VerdictKind) opt.Outcome {
 
 // nativeSearch builds the lane's search: its transform registry, the
 // lane's static cost model, and the beam (OAK_OPT_BEAM overrides the
-// default for experiments; -opt keeps its one meaning, the C compiler's
+// default for experiments; --opt keeps its one meaning, the C compiler's
 // level, docs/spec/90-backend.md §16 item 5).
 func nativeSearch(arch string, report *opt.Report) (*opt.Search, error) {
 	// Reject unknown lanes before constructing the transform search.

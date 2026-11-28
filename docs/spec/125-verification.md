@@ -116,7 +116,7 @@ trap obligation on the legal path only. A candidate the inductive check
 still leaves short of `decided` — a body outside the decider's subset, a
 step that fails only at a state no run reaches — is then evaluated on
 the reachable states themselves, the
-exploration §2b uses (bounded by `-cases`): `invariant: holds on all 3
+exploration §2b uses (bounded by `--cases`): `invariant: holds on all 3
 reachable states` decides a `u32` budget whose reachable values are few,
 and `invariant fails at the reachable state Unlocked with {coins: 0}`
 names a state a run actually reaches, the inductive detail kept in
@@ -137,7 +137,7 @@ A protocol's `eventually` entries (`112-protocols.md` §1) are checked by
 `oak prove` over the reachable states of the projection, without TLC. The
 prover runs `name_initial`, `name_legal`, and `name_next` in the
 interpreter over every step value — payloads enumerated like a theorem's
-parameters, the whole exploration bounded by `-cases` — and labels each
+parameters, the whole exploration bounded by `--cases` — and labels each
 transition by its step and by whether it changed the state or the data.
 Each entry is then a fair-trap search: `eventually T` fails when a fair
 behavior avoiding `T` exists from the initial state, `eventually P -> T`
@@ -168,7 +168,7 @@ the same expression the guards use.
 
 ### 2c. Checked invariant synthesis
 
-`oak prove -solver go -synthesize NAME file.oak` searches for an inductive
+`oak prove --solver go --synthesize NAME file.oak` searches for an inductive
 strengthening of an existing protocol invariant theorem. The source is read
 once and never rewritten. The report binds its exact bytes with SHA-256 and
 names the original property and protocol. This initial route accepts one
@@ -179,7 +179,7 @@ projection, not of arbitrary implementations of the protocol.
 
 The built-in candidate pool contains equalities and order relations between
 same-typed data fields and against literal initial values. An agent or user
-can supply a JSON array of predicate strings with `-candidates predicates.json`.
+can supply a JSON array of predicate strings with `--candidates predicates.json`.
 A supplied empty array disables templates; `null`, trailing data, more than
 64 candidates, predicates over 4096 bytes, and input files over 1 MiB are
 refused. Predicates use the target theorem's parameter names. The allowed
@@ -212,11 +212,11 @@ claiming that the executable first-match interpretation proves properties of
 a different nondeterministic transition relation. Fairness and liveness are
 not synthesized.
 
-`-synthesis-rounds N` bounds pruning rounds (zero selects candidate count plus
+`--synthesis-rounds N` bounds pruning rounds (zero selects candidate count plus
 one). Exhaustion is `open`; this is a search budget, not an execution horizon.
 An accepted inductive invariant covers arbitrary transition counts for the
 declared types and fixed configuration, not arbitrary system sizes.
-`-cases N` controls the existing exhaustive rung. `-synthesis-json` emits the
+`--cases N` controls the existing exhaustive rung. `--synthesis-json` emits the
 structured source identity, retained/rejected predicates, final obligations,
 and status. Exit status is 0 only on acceptance, 1 for an open search, and 2
 for usage, input, or compilation errors. Other solver backends, Lean output,
@@ -226,7 +226,7 @@ route. The ordinary `oak prove` path remains unchanged.
 Example:
 
 ```sh
-oak prove -solver go -synthesize ordered examples/verification_synthesis.oak
+oak prove --solver go --synthesize ordered examples/verification_synthesis.oak
 ```
 
 The example increments two wrapping counters together. Its ordering property
@@ -243,9 +243,9 @@ Every theorem is placed on one rung, from the strongest evidence down:
 
 | Status | Meaning |
 | --- | --- |
-| `decided` | The compiler decided the statement itself, one of two ways. **Exhaustively**: it evaluated the body on every element of its finite parameter domain and every case held — domains are `Bool`, `u8`, `i8`, `u16`, `i16`, payload-free sum types, and declared records of those (the product of the field domains), with the product of the parameter domains bounded (`-cases`, 65536 by default); the evaluator is the interpreter the differential witnesses hold to the compiled program. **At the bit level**: for parameters that are fixed-width scalars or `Bool` of any width, the body was lowered to the assembler verifier's term language (`94-assembler.md` §8; wrapping arithmetic, bitwise operators, comparisons, conditionals, typed locals, counted loops, calls to program functions of the same shape inlined; no views, recursion, or data-dependent loops) and bit-blasted, and its bit is the constant true. A construct that traps on some inputs — a variable shift count reaching the width, a refinement's construction `Name(e)` whose predicate may fail — records its trap condition as an obligation the decider proves impossible first, so a theorem whose body traps is `refuted` at the trapping input rather than read as true; a parameter of a refinement type is its base under the predicate as a hypothesis (the claim is about the values the construction admits), and a callee's refined parameter or return is its base; an `f32` or `f64` is its IEEE 754 bit pattern, with the total operations, comparisons, `min`, `max`, and `total_order` as bit operations (`Oak.FloatBits`) and arithmetic, sqrt, fma, `min_num`/`max_num` beside a NaN, the NaN a `min`/`max` yields, and the conversions as uninterpreted operations (`Oak.Uninterpreted`: decided up to the IEEE operations, no algebraic law assumed; an application whose operand bits are all fixed by the term's structure — a literal, a masked selector — folds to its IEEE value when built, by the known-bits analysis of `Oak.KnownBits`); a parameter of a record or sum type is an aggregate of scalar leaves — one symbolic parameter per field, a tag per union under the hypothesis that it names a variant — and calls pass such values by copy, a span of a local array as an alias (so a callee's write-back is seen), and return them merged leaf by leaf across match arms, so a protocol invariant's inductive step over a `u32` record decides here; an `assert` in a reached body is a trap obligation like a shift's, and every trap obligation carries the path condition under which the program reaches it (the right operand of a short-circuit or only when the left is false, a match arm only when its pattern is the first to match); the term semantics are those of `Oak.AssemblerSemantics`, proved against Arm's ASL and checked against the silicon. The blast orders the parameters' bits interleaved (bit j of every leaf adjacent, so an adder across parameters stays linear); beside it, when the parameters allow, run a second order with each root parameter's leaves in a block of their own (two aggregates related only through their normal forms are exponential interleaved and linear apart) and a third with the control parameters — those a conditional's guard or a shift count reads — before the data ones (several selectors compared to constants are exponential interleaved and linear once the selections are read first); the orders run together over the same terms and the first to decide within the node budget stops the others, the detail naming it (`parameters in blocks`, `control bits first`). A field or element may be read off a call's or a literal's value, and an array element at a data-dependent index reads as the elements merged under the index (a write, every element under it) with the bounds check as a trap obligation. **By certificate**: the same terms as Tseitin clauses — by the clause engine written in Oak (`prove/solver/cnf.oak`, the diagram engine's own term walk under a mode word, the unique table as its gate memo, the same folds) with `asm/cnf.go` as its Go twin (exact ordered formula identity reuses checked evidence; different formulas require independently checked matching verdicts) — the obligation clause "some trap fires or the claim is false", an external SAT solver's `UNSATISFIABLE` verdict counted only with an LRAT certificate that both the Go checker (`prove/lrat.go`) and the checker written in Oak (`prove/solver/lrat.oak`) accept, the detail reading `an LRAT certificate of N steps, checked in Go and in Oak`; a model counts as a counterexample only when the clause engine's own evaluation confirms it (`Oak.RupCheck` states that an accepted certificate refutes its formula; `Oak.Tseitin` states that each gate's clauses hold exactly when the gate variable equals the operation's value, that the engine's folds are identities, and that with every gate determined by the inputs the formula is satisfiable exactly when some input makes the obligation true — the laws the encoder is checked against by truth table, `asm/cnf_test.go`, and against the diagram engine over the corpus; `Oak.SolverLaws` states what the solver relies on for its record to be accepted — the resolvent step is a two-hint chain and is implied by its parents, the replayed reasons in trail order followed by the conflict form a chain from the learned clause's negation, the analysis's marks over a propagation trail give that condition, and the model reconstruction after variable elimination yields a model of the eliminated clauses whenever the resolvents hold). The detail names which, and the case count, BDD node count, or certificate length. |
+| `decided` | The compiler decided the statement itself, one of two ways. **Exhaustively**: it evaluated the body on every element of its finite parameter domain and every case held — domains are `Bool`, `u8`, `i8`, `u16`, `i16`, payload-free sum types, and declared records of those (the product of the field domains), with the product of the parameter domains bounded (`--cases`, 65536 by default); the evaluator is the interpreter the differential witnesses hold to the compiled program. **At the bit level**: for parameters that are fixed-width scalars or `Bool` of any width, the body was lowered to the assembler verifier's term language (`94-assembler.md` §8; wrapping arithmetic, bitwise operators, comparisons, conditionals, typed locals, counted loops, calls to program functions of the same shape inlined; no views, recursion, or data-dependent loops) and bit-blasted, and its bit is the constant true. A construct that traps on some inputs — a variable shift count reaching the width, a refinement's construction `Name(e)` whose predicate may fail — records its trap condition as an obligation the decider proves impossible first, so a theorem whose body traps is `refuted` at the trapping input rather than read as true; a parameter of a refinement type is its base under the predicate as a hypothesis (the claim is about the values the construction admits), and a callee's refined parameter or return is its base; an `f32` or `f64` is its IEEE 754 bit pattern, with the total operations, comparisons, `min`, `max`, and `total_order` as bit operations (`Oak.FloatBits`) and arithmetic, sqrt, fma, `min_num`/`max_num` beside a NaN, the NaN a `min`/`max` yields, and the conversions as uninterpreted operations (`Oak.Uninterpreted`: decided up to the IEEE operations, no algebraic law assumed; an application whose operand bits are all fixed by the term's structure — a literal, a masked selector — folds to its IEEE value when built, by the known-bits analysis of `Oak.KnownBits`); a parameter of a record or sum type is an aggregate of scalar leaves — one symbolic parameter per field, a tag per union under the hypothesis that it names a variant — and calls pass such values by copy, a span of a local array as an alias (so a callee's write-back is seen), and return them merged leaf by leaf across match arms, so a protocol invariant's inductive step over a `u32` record decides here; an `assert` in a reached body is a trap obligation like a shift's, and every trap obligation carries the path condition under which the program reaches it (the right operand of a short-circuit or only when the left is false, a match arm only when its pattern is the first to match); the term semantics are those of `Oak.AssemblerSemantics`, proved against Arm's ASL and checked against the silicon. The blast orders the parameters' bits interleaved (bit j of every leaf adjacent, so an adder across parameters stays linear); beside it, when the parameters allow, run a second order with each root parameter's leaves in a block of their own (two aggregates related only through their normal forms are exponential interleaved and linear apart) and a third with the control parameters — those a conditional's guard or a shift count reads — before the data ones (several selectors compared to constants are exponential interleaved and linear once the selections are read first); the orders run together over the same terms and the first to decide within the node budget stops the others, the detail naming it (`parameters in blocks`, `control bits first`). A field or element may be read off a call's or a literal's value, and an array element at a data-dependent index reads as the elements merged under the index (a write, every element under it) with the bounds check as a trap obligation. **By certificate**: the same terms as Tseitin clauses — by the clause engine written in Oak (`prove/solver/cnf.oak`, the diagram engine's own term walk under a mode word, the unique table as its gate memo, the same folds) with `asm/cnf.go` as its Go twin (exact ordered formula identity reuses checked evidence; different formulas require independently checked matching verdicts) — the obligation clause "some trap fires or the claim is false", an external SAT solver's `UNSATISFIABLE` verdict counted only with an LRAT certificate that both the Go checker (`prove/lrat.go`) and the checker written in Oak (`prove/solver/lrat.oak`) accept, the detail reading `an LRAT certificate of N steps, checked in Go and in Oak`; a model counts as a counterexample only when the clause engine's own evaluation confirms it (`Oak.RupCheck` states that an accepted certificate refutes its formula; `Oak.Tseitin` states that each gate's clauses hold exactly when the gate variable equals the operation's value, that the engine's folds are identities, and that with every gate determined by the inputs the formula is satisfiable exactly when some input makes the obligation true — the laws the encoder is checked against by truth table, `asm/cnf_test.go`, and against the diagram engine over the corpus; `Oak.SolverLaws` states what the solver relies on for its record to be accepted — the resolvent step is a two-hint chain and is implied by its parents, the replayed reasons in trail order followed by the conflict form a chain from the learned clause's negation, the analysis's marks over a propagation trail give that condition, and the model reconstruction after variable elimination yields a model of the eliminated clauses whenever the resolvents hold). The detail names which, and the case count, BDD node count, or certificate length. |
 | `refuted` | One of the deciders found a counterexample. The theorem is false; the assignment is reported. |
-| `proved` | Lean checked the theorem's statement over the extraction of the program (§5): `oak prove -lean out.lean -check` ran Lean on the projection and its statement drew no error. The compiler never awards this rung on its own; it reads Lean's diagnostics. A hand-written proof lives in a module of its own that imports the projection. |
+| `proved` | Lean checked the theorem's statement over the extraction of the program (§5): `oak prove --lean out.lean --check` ran Lean on the projection and its statement drew no error. The compiler never awards this rung on its own; it reads Lean's diagnostics. A hand-written proof lives in a module of its own that imports the projection. |
 | `open` | No decider applies (a domain too large, a parameter type that is not finite) and the statement awaits its Lean proof. The reason is reported. |
 
 The Go LRAT acceptance kernel is `internal/lrat/lrat.go`; `prove/lrat.go`
@@ -619,26 +619,26 @@ the checker and are the next `decided` rung.
 ## 4. `oak prove`
 
 ```text
-oak prove [-lean out.lean [-check [-lean-binary lean]]] [-cases N] [-solver oak|go|sat|self] [-cnf dir] [-conflicts N] [dir|file.oak]
+oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self] [--cnf dir] [--conflicts N] [dir|file.oak]
 ```
 
 type-checks the package (a directory through the module loader, or one
 source file), runs the ladder over its theorems in source order, and
 prints one line per theorem — status, name, detail — and a summary. The
 exit status is 0 when every theorem is `decided` or `proved`, 1 when any
-is `refuted` or `open`, 2 on usage or compilation errors. With `-lean`,
+is `refuted` or `open`, 2 on usage or compilation errors. With `--lean`,
 the Lean projection of the theorems and of every function they call is
 written to the named file (§5); a theorem the extractor cannot state (a
 recursive callee, a construct outside its subset) stays open with the
-extractor's reason and the projection carries the rest. With `-check`,
+extractor's reason and the projection carries the rest. With `--check`,
 Lean is run on the projection — the named executable, `lean` by default,
 invoked directly with the file as its one argument — and its diagnostics
 are read back by line: an open theorem whose statement drew no error is
 `proved`; one whose statement drew an error stays open with Lean's first
 message; an error outside every statement leaves them all open with it.
-`-cases` bounds the exhaustive decider.
+`--cases` bounds the exhaustive decider.
 
-`-solver sat` runs the Go ladder and then the **certificate rung** over
+`--solver sat` runs the Go ladder and then the **certificate rung** over
 every bit-level obligation: the problem table goes to the **clause engine
 written in Oak** (`prove/solver/cnf.oak`), whose clauses go, in the same
 process, to the **SAT solver written in Oak** (`prove/solver/sat.oak`,
@@ -677,13 +677,13 @@ A verdict without an accepted certificate, and a model the clause engine
 does not confirm, change nothing and are reported as such: the solver is
 untrusted, the checkers settle the row. An invariant candidate's summary
 row is read through its generated base and step obligations, since the
-predicate alone is not a theorem over every state. `-conflicts N` is the
+predicate alone is not a theorem over every state. `--conflicts N` is the
 conflicts the solver written in Oak may spend on one obligation, on the
-Go-driven rung and inside `-solver self` alike; by default the budget
+Go-driven rung and inside `--solver self` alike; by default the budget
 scales with the obligation — 200,000 or 100 per clause, whichever is
 larger (`sat_conflicts`), so a 6,442-clause extents row that needs 562,050
 conflicts closes in the corpus while the one needing 1.4 million gives up
-cheaply — and `-conflicts N` sets a flat budget instead; a row past the
+cheaply — and `--conflicts N` sets a flat budget instead; a row past the
 budget keeps the ladder's verdict and says the rung gave no verdict. The solver written in Oak hands its certificate over as the word record it
 kept while learning, not as text: the checker written in Oak checks the
 record in the solver's process and the Go checker reads the same words.
@@ -730,7 +730,7 @@ the same representable-array bounds; CI pins that contract and rejects
 transitive proof holes. The stronger direct checker theorem does not depend
 on this list model. Source-to-CNF correctness and native compilation of the checker remain
 separate proof obligations.
-`-cnf dir` writes every bit-level
+`--cnf dir` writes every bit-level
 obligation's clauses as DIMACS (`name.cnf`) for any solver or checker to
 read; the clause engine agrees with the diagram engine input for input over
 the corpus (`prove/lrat_test.go`), the two checkers accept and refuse the
@@ -744,8 +744,8 @@ the Go clause engine and the Go checker are the twins, the row saying
 engine agrees`. An external solver named by `OAK_SAT_SOLVER` takes the Go
 engine's clauses.
 
-The cross-engine agreement check in `-solver sat` (also used by
-`-solver self -cross go`) compares the exact ordered formula after decoding,
+The cross-engine agreement check in `--solver sat` (also used by
+`--solver self --cross go`) compares the exact ordered formula after decoding,
 including literal order and multiplicity. Equal dimensions do not establish
 agreement. When the formulas differ, the Go formula is solved independently:
 UNSAT needs a certificate accepted by both checkers with matching step counts;
@@ -753,7 +753,7 @@ SAT needs a model satisfying that formula. A solver error, unknown verdict,
 invalid certificate/model, or checker disagreement gives no new rung verdict
 and preserves the prior ladder result. Conflicting checked verdicts make the
 row `open`. A recognized constant fold can supply the Go result without
-invoking the solver. The standalone `-solver self -cross none` path does not
+invoking the solver. The standalone `--solver self --cross none` path does not
 run this Go cross-check.
 
 `Oak.ClauseAgreement` models the finite evidence-comparison policy and proves
@@ -882,19 +882,19 @@ tape reconstructs the bit-vector scaffold without publishing partial bits
 ([design, limits, and measurements](../notes/selfhost-scheduling-2026-10.md)).
 A refuted theorem's counterexample is the path the solver
 walks to the failing root, read back through the parameter bits. With
-`-cross go` (the default) the Go decider replays the winning order and
+`--cross go` (the default) the Go decider replays the winning order and
 must reach the same verdict with the same number of nodes, which the row
 records as `the Go decider agrees`; a difference makes the row `open`
 naming both. For a theorem the Oak lowering decided the row says `lowered and
 decided in Oak`, and the Go lowering and decider must reach the same
 verdict (`the Go lowering and decider agree`; the node counts are each
-lowering's own). `-solver go` keeps the bit-level rung with the Go decider
-alone; `-cross none` skips proof-decision comparison, never source validation.
+lowering's own). `--solver go` keeps the bit-level rung with the Go decider
+alone; `--cross none` skips proof-decision comparison, never source validation.
 Every mode first passes the Go compiler frontend’s syntax, type, borrowing,
 and discipline gates. Go frontend validation is a current dependency; a
 complete checked-source validator in Oak remains follow-on work. Invalid
 source returns exit status 2 before any solver runs, theorem row prints, or
-Lean/witness output is produced. `-solver self` runs
+Lean/witness output is produced. `--solver self` runs
 the proof ladder written in Oak (`prove/solver/shell.oak`): after frontend
 validation, the solver program reads a private unchanged snapshot of the
 validated law file, parses it, and decides every theorem it declares
@@ -910,17 +910,17 @@ lowered to clauses in Oak and checked in Oak`, a row the diagram left
 over its budget decided or refuted by the certificate alone (two of
 `extents_lean.oak`'s rows are), and a row
 whose diagram and certificate disagree left `open` naming it. With
-`-cross none`, no Go proof decision or fallback runs; the frontend validity
-check does not decide theorems. With `-cross go` the Go ladder reuses the
+`--cross none`, no Go proof decision or fallback runs; the frontend validity
+check does not decide theorems. With `--cross go` the Go ladder reuses the
 successfully checked model of the same source snapshot, its own certificate
 rung following the diagram as the shell's does, and every row's status must agree (`the Go ladder
 agrees on N of N rows`; `TestOakShellAgrees` requires it over the corpus,
-`TestOakShellCertificates` the certificate rows). With `-lean out.lean`
+`TestOakShellCertificates` the certificate rows). With `--lean out.lean`
 the shell writes the Lean projection too (`prove/solver/lean.oak`: the
 theorems, the functions they reach, and the record and sum types those
 mention, rendered to the text of §5 from the raw parse tree, the
 expression types the Go extractor reads from the checker taken from the
-serializer's run over each function), and with `-cross go` the Go
+serializer's run over each function), and with `--cross go` the Go
 extractor's projection must match it byte for byte (`the Lean projection
 agrees with the Go extractor`; `TestOakShellAgrees` and
 `TestOakLeanAgrees` require it over the corpus, the Lean files
@@ -934,7 +934,7 @@ concrete states and steps — no interpreter — with the fair-trap search of
 §2b over the graph; `spec/oak/machines.oak` states the machines the Go
 prover's tests use, every row's status the Go ladder's. The compiled
 witness runs from the shell too (`prove/solver/witness.oak`): with
-`-witness` the shell writes the driver's source — the file without its
+`--witness` the shell writes the driver's source — the file without its
 `main`, the generated obligations, and the driver's `main` over the
 enumerable domains, the text `prove/witness.go` writes — has the
 compiler build it and runs the binary through `posix_spawn`, and folds
@@ -945,11 +945,11 @@ are generated and folded into their advisory rows the same way. Every
 row the Go command prints, the shell prints.
 `TestOakSolverAgrees` runs the default over the whole law corpus.
 
-`-witness` evaluates every decided theorem in the compiled program as
+`--witness` evaluates every decided theorem in the compiled program as
 well, whichever decider settled it: `main` is replaced by a generated
 driver that loops over the parameter domains (u8, u16, i8, i16, `Bool`,
 payload-free sum types and a protocol's state type, their product within
-`-cases`) through the width-conversion rows, calls each theorem, and exits
+`--cases`) through the width-conversion rows, calls each theorem, and exits
 with the index of the first theorem that fails; the row gains `witnessed
 in the compiled program`, and a disagreement between the decider and the
 backend is reported as `refuted` — the differential witness of
@@ -1117,7 +1117,7 @@ The decider models an `f32` or `f64` as its bit pattern (`asm/floats_lowering.go
 | `SortLaws`, `PdqsortLaws` | `pair_sorted_and_permuted`, `pair_search_finds` | decided, all 65536 pairs |
 
 Every decided law of the corpus is also witnessed in the compiled
-program (`TestSelfHostedLaws` passes `-witness`), so the interpreter that
+program (`TestSelfHostedLaws` passes `--witness`), so the interpreter that
 decided it and the backend that runs it agree on every case. The library laws are stated over the library itself — the packages
 import `varint`, `encoding`, and `sort` — where the Lean laws are stated
 over the extraction; the two meet in the faithfulness harness
@@ -1280,7 +1280,7 @@ In order of payoff, each reusing a surface that exists:
   (`prove/solver/bdd.oak`: the node table in structure-of-arrays form, an
   open-addressing unique table, a direct-mapped apply cache, an iterative
   apply over an explicit frame stack, and the blaster operation for
-  operation the Go one — done as the twin; `oak prove -solver oak` runs it
+  operation the Go one — done as the twin; `oak prove --solver oak` runs it
   beside the Go decider on every bit-level law and requires the same
   verdict with the same node count, which it reaches on the whole corpus;
   both engines carry **complement edges** — an edge is `2·node + c`, the
@@ -1322,7 +1322,7 @@ In order of payoff, each reusing a surface that exists:
   bare `.Variant` typed by its context — so every one of the corpus's 214
   decided laws decides in Oak: 165 at the bit level, 49 exhaustively, the
   Go decider or interpreter confirming each; and the shell itself is an
-  Oak program — `-solver self` reads the file, decides, and prints the
+  Oak program — `--solver self` reads the file, decides, and prints the
   rows with no Go proof decision on the path, every status the Go ladder's over the
   corpus; and the Lean projection is an Oak program too —
   `prove/solver/lean.oak` renders the theorems, the functions they
@@ -1400,7 +1400,7 @@ In order of payoff, each reusing a surface that exists:
   already models them, division with its zero-divisor obligation like the
   shift's, and the extent facts for linear bounds, inside the compiler,
   each with its Lean law.
-- **A certificate rung.** Landed as `-solver sat` (§3, §4): the clause
+- **A certificate rung.** Landed as `--solver sat` (§3, §4): the clause
   engine, the two LRAT checkers, `Oak.RupCheck`, and the solver written in
   Oak (`prove/solver/sat.oak`) as the rung's default, with clause-database
   reduction, two-watched-literal propagation, minimization, Luby
@@ -1414,7 +1414,7 @@ In order of payoff, each reusing a surface that exists:
   the encoder's laws
   in `Oak.Tseitin`, its code checked against them by truth table; and the
   clause engine as an Oak program beside `asm/cnf.go`, and the whole rung
-  inside the prover written in Oak (`certify.oak`), so `-solver self` runs
+  inside the prover written in Oak (`certify.oak`), so `--solver self` runs
   from the law file to a checked certificate with no Go anywhere on the
   path; and the solver's own laws in `Oak.SolverLaws`: a resolvent is a
   two-hint chain implied by its parents, the replayed reasons in trail
@@ -1424,7 +1424,7 @@ In order of payoff, each reusing a surface that exists:
   widest extents rows (`vector_under_offset_bound`,
   `vector_under_literal_bound`) stop at the rung's two-hundred-thousand-
   conflict budget and close at 562,050 and 1,406,520 conflicts; probing
-  finds no unit in them (CaDiCaL needs 7 and 112 seconds); `-conflicts N`
+  finds no unit in them (CaDiCaL needs 7 and 112 seconds); `--conflicts N`
   raises the budget for a run, and the solver's output is buffered (it was
   one `write` call per byte: the first of those rows went from 101 to 10
   seconds on the text path). The budget scales with the clause count by
@@ -1439,7 +1439,7 @@ In order of payoff, each reusing a surface that exists:
   certificate (never DRAT: checking a DRAT proof costs about what solving
   did, while native LRAT checks faster than it solves), and a small
   checker proved once in Lean validates it — solving and trust as separate
-  artifacts, the `-cross` rule kept so a race never hides a disagreement.
+  artifacts, the `--cross` rule kept so a race never hides a disagreement.
   The trusted base then narrows to the complete clause encoder. Its raw
   gate lists, supplied-list concatenation with the non-settled final
   clause, and exact 1-based initial RUP database are connected by

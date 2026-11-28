@@ -1012,7 +1012,7 @@ it is the place to look before believing a sentence in this README.
 
 Three kinds of evidence back the packages, and they are not interchangeable.
 For `sort`, `varint`, `random`, `uuid`, and the hexadecimal and base64
-codecs the laws are theorems about the Lean image `oak build -lean` produces from the same
+codecs the laws are theorems about the Lean image `oak build --lean` produces from the same
 source the C backend compiles (`docs/spec/95-extraction.md`): a drift test
 keeps the committed image current and `TestLeanStdlibFaithful` runs the image
 and the compiled program on one corpus and compares them byte for byte, so

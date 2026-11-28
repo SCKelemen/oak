@@ -110,7 +110,7 @@ are additional implementation and proof work, not automatically solved by Wasm.
 
 Keep the UI labels separate: source checked; engine validated; translation
 verified; certificate checked. No checkmark for steps not performed. The first
-emitter reports `translationVerified: false`; `-verified` refuses it.
+emitter reports `translationVerified: false`; `--verified` refuses it.
 
 The browser engine/JIT, host imports and the compilation/execution of the proof
 checker remain explicit assumptions unless separately connected. A small Go

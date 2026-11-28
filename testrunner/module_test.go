@@ -70,7 +70,7 @@ import(testing)
 TestFillUsesImportedPackage: (): () { test_check(fill() == u32(2), u32(7)) }
 `,
 	})
-	code, results, stderr := runCLI(t, "-runs", "8", filepath.Join(dir, "app"), filepath.Join(dir, "sched"))
+	code, results, stderr := runCLI(t, "--runs", "8", filepath.Join(dir, "app"), filepath.Join(dir, "sched"))
 	if code != 1 || len(results) != 4 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -91,7 +91,7 @@ TestFillUsesImportedPackage: (): () { test_check(fill() == u32(2), u32(7)) }
 	if err != nil || len(a.Input) != 3 {
 		t.Fatalf("minimized module failure: %+v %v", a, err)
 	}
-	code, replay, _ := runCLI(t, "-replay", bound.Artifact, filepath.Join(dir, "sched"))
+	code, replay, _ := runCLI(t, "--replay", bound.Artifact, filepath.Join(dir, "sched"))
 	if code != 1 || replay[0].Failure != "reproduced invariant:5" {
 		t.Fatalf("module replay: %d %+v", code, replay)
 	}

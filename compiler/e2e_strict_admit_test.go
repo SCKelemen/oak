@@ -86,7 +86,7 @@ func TestStrictModuleAdmitsForeignBorrow(t *testing.T) {
 	})
 	_, err = New().WithPackageDir(root).WithProfile("strict").EmitC().Get()
 	if err == nil || !strings.Contains(err.Error(), "OAK-B0110") {
-		t.Fatalf("-profile strict without a manifest admission must reject, got %v", err)
+		t.Fatalf("--profile strict without a manifest admission must reject, got %v", err)
 	}
 }
 
