@@ -51,6 +51,7 @@ import (
 // could reorder observably.
 type effects struct {
 	effectful bool            // contains a call the C compiler may order freely
+	writesAny bool            // a statement block can assign an enclosing local
 	global    bool            // reads a name that is not a local of the function
 	reads     map[string]bool // roots of the locals it reads
 	writes    map[string]bool // roots an effectful call may write through
@@ -58,6 +59,7 @@ type effects struct {
 
 func (e *effects) merge(o effects) {
 	e.effectful = e.effectful || o.effectful
+	e.writesAny = e.writesAny || o.writesAny
 	e.global = e.global || o.global
 	for name := range o.reads {
 		e.read(name)
@@ -155,8 +157,10 @@ func isArithmeticHelperName(name string) bool {
 // with no value to hold: they are never moved into a temporary.
 func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 	switch e := expr.(type) {
-	case *ast.BlockExpression, *ast.FunctionLiteral, *ast.StringLiteral, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.Identifier, *ast.FieldAccessorExpression:
+	case *ast.FunctionLiteral, *ast.StringLiteral, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
 		return true
+	case *ast.BlockExpression:
+		return e.Result() == nil
 	case *ast.InvocationExpression:
 		if _, ok := boundarySpanArgument(e); ok {
 			return true
@@ -269,12 +273,16 @@ func (cg *CodeGenerator) summarize(expr ast.Expression, tc *typechecker.TypeChec
 		if !x.Dot {
 			e.merge(cg.summarize(x.Index, tc))
 		}
+	case *ast.BlockExpression:
+		if x.Block != nil && len(x.Block.Statements) == 1 && x.Result() != nil {
+			return cg.summarize(x.Result(), tc)
+		}
+		// Statements can assign or pass any enclosing local by reference.
+		// The block will run in its own scope at this point in source order.
+		e.effectful, e.writesAny = true, true
 	default:
 		for _, child := range expressionChildren(expr) {
 			e.merge(cg.summarize(child, tc))
-		}
-		if _, isBlock := expr.(*ast.BlockExpression); isBlock {
-			e.effectful = true
 		}
 	}
 	return e
@@ -360,7 +368,7 @@ func (cg *CodeGenerator) conflicts(member effects, index int, summaries []effect
 		if j == index || !sibling.effectful {
 			continue
 		}
-		if member.global {
+		if member.global || (sibling.writesAny && len(member.reads) > 0) {
 			return true
 		}
 		for name := range member.reads {
@@ -413,7 +421,7 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 		}
 		return false
 	case *ast.BlockExpression:
-		return false
+		return e.Result() != nil && (len(e.Block.Statements) > 1 || cg.needsSequencing(e.Result(), tc))
 	}
 	members := cg.groupOf(expr)
 	if len(members) > 1 && cg.groupNeedsSequencing(members, tc) {
@@ -633,6 +641,15 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			return e
 		}
 		return &rebuilt
+	case *ast.BlockExpression:
+		if result := e.Result(); result != nil {
+			if len(e.Block.Statements) > 1 {
+				return cg.hoistStatementForm(e, e, tc)
+			}
+			if inner := cg.sequence(result, tc); inner != result {
+				return inner
+			}
+		}
 	}
 	return expr
 }
@@ -776,6 +793,14 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 			}
 			defer func() { cg.localTypes = outer }()
 			statements := e.Block.Statements
+			if len(statements) > 1 {
+				cg.write("  {\n")
+				cg.indentLevel++
+				defer func() {
+					cg.indentLevel--
+					cg.write("  }\n")
+				}()
+			}
 			for _, stmt := range statements[:len(statements)-1] {
 				cg.emitStatement(stmt, tc, false)
 			}

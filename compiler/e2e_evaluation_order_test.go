@@ -117,3 +117,30 @@ main: (): u32 {
 		t.Fatalf("compiled: exit %d abnormal %v, want 3", exit, abnormal)
 	}
 }
+
+func TestCCompoundValueEvaluationOrder(t *testing.T) {
+	const prelude = `Big: type = struct { a: u64, b: u64, c: u64 }
+mix: (a: u32, b: u32): u32 { sum := a + b; sum = sum ^ u32(0); sum }
+combine: (v: Big, b: u64): u64 { sum := v.a + b; sum = sum ^ u64(0); sum }
+`
+	for _, test := range []struct {
+		name, body string
+		want       int64
+	}{
+		{"scalar snapshot", "n: u32 = 5; mix(n, true ? { n = n + 1; n } | 0)", 11},
+		{"aggregate snapshot", "v: Big = Big { a: 5, b: 0, c: 0 }; u32_trunc_u64(combine(v, true ? { v.a = 6; v.a } | u64(0)))", 11},
+		{"unchosen arm", "n: u32 = 5; x := mix(n, false ? { n = 9; n } | u32(2)); x + n", 12},
+		{"short-circuit", "n: u32 = 5; b := false && mix(n, true ? { n = 9; n } | 0) == 14; b ? 1 | n", 5},
+		{"repeated condition", "n: u32 = 0; while mix(n, true ? { n = n + 1; n } | 0) < 6 { _ = n }; n", 4},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			src := prelude + "main: (): u32 { " + test.body + " }"
+			if result := interpretChecked(t, src); result != test.want {
+				t.Errorf("interpreter result %d, want %d", result, test.want)
+			}
+			if result, abnormal := buildAndRun(t, "compound", src); abnormal || int64(result) != test.want {
+				t.Fatalf("compiled result %d, abnormal %v, want %d", result, abnormal, test.want)
+			}
+		})
+	}
+}

@@ -545,7 +545,7 @@ func (be *BlockExpression) Result() Expression {
 	if be.Block == nil || len(be.Block.Statements) == 0 {
 		return nil
 	}
-	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok {
+	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok && !exprStmt.Discard {
 		return exprStmt.Expression
 	}
 	return nil
