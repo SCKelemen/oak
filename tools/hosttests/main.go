@@ -531,8 +531,15 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 			sawFailure = true
 		}
 		switch {
-		case r == nil || r.action == "":
+		case r == nil:
 			fmt.Fprintf(w, "NO RESULT %s: selected but never reported\n", name)
+			v.ok = false
+		case r.action == "":
+			// Started and never finished: the package ran out of time (or
+			// crashed) inside it. go test attributes the timeout panic,
+			// which lists every running test and its time, to the test, so
+			// its last lines say where the run stopped.
+			fmt.Fprintf(w, "NO RESULT %s: started but never finished\n%s", name, indent(lastLines(r.output.String(), unfinishedTail)))
 			v.ok = false
 		case r.action == "fail" && isKnown:
 			v.known = append(v.known, fmt.Sprintf("%s (%s)", name, reason))
@@ -566,6 +573,19 @@ func judge(w io.Writer, names []string, tests map[string]gate, results map[strin
 		v.ok = false
 	}
 	return v
+}
+
+// unfinishedTail is how much of an unfinished test's output the report
+// shows: enough for a timeout panic's list of running tests.
+const unfinishedTail = 40
+
+// lastLines is the last n lines of s.
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
 }
 
 func indent(s string) string {
