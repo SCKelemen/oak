@@ -27,6 +27,7 @@ import (
 	"math/bits"
 	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -12170,14 +12171,27 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// budget a build opts into (OAK_VERIFY_BUDGET), the orders racing as
 	// before. Only small terms claim the time: a large term past the
 	// budget stays evidence.
+	//
+	// At most GOMAXPROCS orders run at once. Orders past the processor
+	// count share processors without deciding sooner, and each holds a
+	// diagram of up to the escalated budget: six orders at sixteen million
+	// nodes held fifteen gigabytes and swapped a 7 GB host for an hour. An
+	// order waiting for a processor starts unless another has decided.
 	if budget := escalatedNodeBudget(); budget > 0 && termSize(asmTerm, map[*term]int{})+termSize(oakTerm, map[*term]int{}) <= escalationTermNodes {
 		var stopEscalated atomic.Bool
 		escalated := equalityBlasters(names, params, asmTerm, oakTerm)
 		escalatedResults := make(chan attempt, len(escalated))
+		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
-			bl.withBudget(budget)
-			bl.bdd.stop = &stopEscalated
 			go func(bl *blaster) {
+				processors <- struct{}{}
+				defer func() { <-processors }()
+				if stopEscalated.Load() {
+					escalatedResults <- attempt{exceeded: true}
+					return
+				}
+				bl.withBudget(budget)
+				bl.bdd.stop = &stopEscalated
 				verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
 				escalatedResults <- attempt{verdict, exceeded}
 			}(bl)
