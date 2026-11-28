@@ -23,8 +23,10 @@ def main(bundle, native, report):
     from checkpoint_wasmtime import Checkpoint, CheckpointError
 
     check = TestCase()
-    with tempfile.TemporaryDirectory() as directory:
-        path = Path(directory, "checkpoint.v1")
+    with tempfile.TemporaryDirectory() as root:
+        directory = Path(root, "store")
+        directory.mkdir()
+        path = directory / "checkpoint.v1"
         start = monotonic_ns()
         with Checkpoint(directory) as handle:
             open_ns = monotonic_ns() - start
@@ -80,6 +82,14 @@ def main(bundle, native, report):
                 check.assertEqual(result, value)
                 put.append(middle - begin)
                 get.append(end - middle)
+
+            directory.rename(Path(root, "moved"))
+            directory.mkdir()
+            for operation in (handle.get, lambda: handle.put(snapshot)):
+                with check.assertRaises(CheckpointError) as replaced:
+                    operation()
+                check.assertEqual(replaced.exception.status, 1)
+            check.assertFalse(path.exists())
         handle.close()
         with check.assertRaises(ValueError):
             handle.get()

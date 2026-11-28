@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { WASI } from "node:wasi";
 
@@ -16,7 +16,9 @@ export function openCheckpoint(directory, module) {
   module ??= defaultModule ??= new WebAssembly.Module(
     readFileSync(new URL("./checkpoint-reactor.wasm", import.meta.url)),
   );
-  const wasi = new WASI({ version: "preview1", preopens: { ".": resolve(directory) } });
+  const path = resolve(directory);
+  const identity = statSync(path, { bigint: true });
+  const wasi = new WASI({ version: "preview1", preopens: { ".": path } });
   let imports = wasi.getImportObject();
   const instance = new WebAssembly.Instance(module, imports);
   wasi.initialize(instance);
@@ -24,9 +26,22 @@ export function openCheckpoint(directory, module) {
   const address = guest.checkpoint_buffer();
   const capacity = guest.checkpoint_capacity();
 
+  function checkDirectory() {
+    if (!guest) throw new Error("checkpoint handle is closed");
+    // Node resolves guest file operations through the host preopen path.
+    // Refuse a replacement directory between requests.
+    let current;
+    try {
+      current = statSync(path, { bigint: true });
+    } catch {
+      throw new CheckpointError(1);
+    }
+    if (current.dev !== identity.dev || current.ino !== identity.ino) throw new CheckpointError(1);
+  }
+
   return {
     put(bytes) {
-      if (!guest) throw new Error("checkpoint handle is closed");
+      checkDirectory();
       if (!(bytes instanceof Uint8Array)) throw new TypeError("put expects a Uint8Array");
       if (bytes.byteLength > capacity) throw new CheckpointError(2);
       new Uint8Array(guest.memory.buffer, address, bytes.byteLength).set(bytes);
@@ -34,7 +49,7 @@ export function openCheckpoint(directory, module) {
       if (status) throw new CheckpointError(status);
     },
     get() {
-      if (!guest) throw new Error("checkpoint handle is closed");
+      checkDirectory();
       const size = guest.checkpoint_get_bytes();
       if (size < 0) throw new CheckpointError(-size);
       return new Uint8Array(guest.memory.buffer, address, size).slice();

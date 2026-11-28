@@ -53,7 +53,8 @@ python3 "$app/qualify.py" "$native" "$work/native-probe" --previous "${CHECKPOIN
     --samples 100 --report "$work/native-results.json"
 python3 "$app/qualify.py" "$wasm" "$work/wasi-probe.wasm" --previous "$native" \
     --samples 100 --report "$work/wasi-results.json"
-node --no-warnings "$app/qualify-reactor.mjs" "$work/installed/wasi" "$native" "$work/reactor-node-results.json"
+node --no-warnings "$app/qualify-reactor.mjs" "$work/installed/wasi" "$native" \
+    "$work/reactor-node-results.json" "$work/wasi-results.json"
 set -- "$native_tar" "$wasi_tar" native-results.json wasi-results.json reactor-node-results.json
 if [ -n "${CHECKPOINT_WASMTIME_PYTHON:-}" ]; then
     "$CHECKPOINT_WASMTIME_PYTHON" "$app/qualify.py" "$wasm" "$work/wasi-probe.wasm" \

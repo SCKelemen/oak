@@ -31,17 +31,17 @@ class Checkpoint:
         module = wasmtime.Module.from_file(engine, module_path)
         linker = wasmtime.Linker(engine)
         linker.define_wasi()
-        directory = os.path.abspath(directory)
+        self._path = os.path.abspath(directory)
         self._lock = Lock()
-        self._directory = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        self._directory = os.open(self._path, os.O_RDONLY | os.O_DIRECTORY)
         self._store = None
         try:
             self._store = wasmtime.Store(engine)
             config = wasmtime.WasiConfig()
             config.env = [("CHECKPOINT_HOST_DIRSYNC", "1")]
-            config.preopen_dir(directory, ".")
-            if not os.path.samestat(os.fstat(self._directory), os.stat(directory)):
-                raise OSError("checkpoint directory changed while opening")
+            self._identity = os.fstat(self._directory)
+            config.preopen_dir(self._path, ".")
+            self._check_directory()
             self._store.set_wasi(config)
             guest = linker.instantiate(self._store, module).exports(self._store)
             guest["_initialize"](self._store)
@@ -54,10 +54,19 @@ class Checkpoint:
             self.close()
             raise
 
+    def _check_directory(self):
+        if self._directory is None:
+            raise ValueError("checkpoint handle is closed")
+        try:
+            current = os.stat(self._path)
+        except OSError as err:
+            raise CheckpointError(1) from err
+        if not os.path.samestat(self._identity, current):
+            raise CheckpointError(1)
+
     def put(self, data):
         with self._lock:
-            if self._directory is None:
-                raise ValueError("checkpoint handle is closed")
+            self._check_directory()
             if not isinstance(data, (bytes, bytearray)):
                 raise TypeError("put expects bytes or bytearray")
             if len(data) > self._capacity:
@@ -69,8 +78,7 @@ class Checkpoint:
 
     def get(self):
         with self._lock:
-            if self._directory is None:
-                raise ValueError("checkpoint handle is closed")
+            self._check_directory()
             size = self._get(self._store)
             if size < 0:
                 raise CheckpointError(-size)

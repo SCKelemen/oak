@@ -2,16 +2,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { WASI } from "node:wasi";
 
-const [bundle, native, report] = process.argv.slice(2);
+const [bundle, native, report, cliReport] = process.argv.slice(2);
 const { openCheckpoint, CheckpointError } = await import(pathToFileURL(resolve(bundle, "checkpoint.mjs")));
 const binary = readFileSync(join(bundle, "checkpoint-reactor.wasm"));
-const directory = mkdtempSync(join(tmpdir(), "checkpoint-"));
+const root = mkdtempSync(join(tmpdir(), "checkpoint-"));
+const directory = join(root, "store");
+mkdirSync(directory);
 const path = join(directory, "checkpoint.v1");
 const status = (code) => (error) => error instanceof CheckpointError && error.status === code;
 const now = process.hrtime.bigint;
@@ -74,6 +76,14 @@ try {
     get.push(Number(end - middle));
   }
   const timings = { put: summarize(put), get: summarize(get) };
+  const coldGetMs = JSON.parse(readFileSync(cliReport, "utf8")).timings.get.p50_ms;
+  assert.ok(timings.get.p50_ms <= coldGetMs / 4,
+    `repeated get p50 ${timings.get.p50_ms} ms exceeds one quarter of command p50 ${coldGetMs} ms`);
+  renameSync(directory, join(root, "moved"));
+  mkdirSync(directory);
+  assert.throws(() => handle.put(snapshot), status(1));
+  assert.throws(() => handle.get(), status(1));
+  assert.equal(existsSync(path), false);
   handle.close();
   handle.close();
   assert.throws(() => handle.get(), /closed/);
@@ -81,9 +91,9 @@ try {
   writeFileSync(report, JSON.stringify({
     engine: process.version, host: process.platform, arch: process.arch, open_ns: openNs,
     sha256: createHash("sha256").update(binary).digest("hex"), payload_bytes: 4096,
-    samples_per_operation: put.length, timings,
+    samples_per_operation: put.length, cold_get_p50_ms: coldGetMs, timings,
   }, null, 2) + "\n");
 } finally {
   handle.close();
-  rmSync(directory, { recursive: true });
+  rmSync(root, { recursive: true });
 }

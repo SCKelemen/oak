@@ -59,7 +59,7 @@ with Checkpoint(os.environ["CHECKPOINT_DIR"]) as store:
     print(store.get().decode())
 ```
 
-Operations are synchronous. The Python handle serializes calls from multiple threads. Both bindings raise `CheckpointError` with a numeric `status` from the table below for application errors. Close the handle when the worker exits.
+Operations are synchronous. The Python handle serializes calls from multiple threads. Both bindings raise `CheckpointError` with a numeric `status` from the table below for application errors. Keep the store path stable during each operation. If the directory moves or its path points to a different directory between requests, operations return I/O status 1. Close and reopen the handle to select the new store.
 
 ## Commit and recovery
 
@@ -98,4 +98,4 @@ Qualification checks independent v1 bytes, binary and empty values, size limits,
 
 Each CLI performance report records 100 fresh, checked 4 KiB puts and gets, median and p99 wall latency, and peak child RSS. The clock includes process launch, file I/O, and exit. WASI numbers include Node launch and module instantiation. Compare measurements from the same host and filesystem when setting an application latency budget.
 
-The reactor reports record initial handle-open time separately and time 100 durable 4 KiB puts and 100 validated gets through one live handle. The clock covers the public binding, including the payload copy, filesystem operations and Oak execution. Raw samples and p50 and p99 latency for each host and engine are included in the release checksums.
+The reactor reports record initial handle-open time separately and time 100 durable 4 KiB puts and 100 validated gets through one live handle. The clock covers the public binding, including the payload copy, filesystem operations and Oak execution. The release check requires the median repeated Node get to take at most one quarter of the median one-shot Node get on the same host and filesystem. Raw samples and p50 and p99 latency for each host and engine are included in the release checksums.
