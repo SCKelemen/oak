@@ -15,27 +15,27 @@ func TestMatchExpression_Exhaustiveness(t *testing.T) {
 	}{
 		{
 			"exhaustive match on bool",
-			`x: Bool = true; x ? | true -> 1 | false -> 0`,
+			`x: Bool = true; x ? | true => 1 | false => 0`,
 			false,
 		},
 		{
 			"non-exhaustive match on bool",
-			`x: Bool = true; x ? | true -> 1`,
+			`x: Bool = true; x ? | true => 1`,
 			true, // Missing false case
 		},
 		{
 			"exhaustive match with default",
-			`x: Bool = true; x ? | true -> 1 | _ -> 0`,
+			`x: Bool = true; x ? | true => 1 | _ => 0`,
 			false,
 		},
 		{
 			"exhaustive match on ADT with all variants",
-			`type Option: type = .Some(i32) | .None; x: Option = .Some(5); x ? | .Some(v) -> v | .None -> 0`,
+			`Maybe: type = | Some: i32 | None; x: Maybe = .Some(5); x ? | .Some(v) => v | .None => 0`,
 			false,
 		},
 		{
 			"non-exhaustive match on ADT",
-			`type Option: type = .Some(i32) | .None; x: Option = .Some(5); x ? | .Some(v) -> v`,
+			`Maybe: type = | Some: i32 | None; x: Maybe = .Some(5); x ? | .Some(v) => v`,
 			true, // Missing .None case
 		},
 	}
@@ -43,7 +43,7 @@ func TestMatchExpression_Exhaustiveness(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -63,22 +63,22 @@ func TestMatchExpression_JoinTypes(t *testing.T) {
 	}{
 		{
 			"match with same return types",
-			`x: Bool = true; x ? | true -> 1 | false -> 2`,
-			"u8", // Both branches return u8
+			`x: Bool = true; x ? | true => 1 | false => 2`,
+			"int", // Both branches return int
 		},
 		{
 			"match with different return types creates union",
-			`x: Bool = true; x ? | true -> 1 | false -> "hello"`,
-			"u8 | string", // Union of u8 and string
+			`x: Bool = true; x ? | true => 1 | false => "hello"`,
+			"int | string", // Union of int and string
 		},
 		{
 			"match with never branch",
-			`x: Bool = true; x ? | true -> 1 | false -> (fn() -> never { loop() })()`,
-			"u8", // never is absorbed in join
+			`x: Bool = true; x ? | true => 1 | false => arm64.eret()`,
+			"int", // never is absorbed in join
 		},
 		{
 			"match with any branch",
-			`x: Bool = true; x ? | true -> 1 | false -> (any_value: any)`,
+			`top: any; x: Bool = true; x ? | true => 1 | false => top`,
 			"any", // any is top, so join is any
 		},
 	}
@@ -86,7 +86,7 @@ func TestMatchExpression_JoinTypes(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			// Find the match expression and check its type
@@ -125,20 +125,20 @@ func TestMatchExpression_NeverBranches(t *testing.T) {
 	}{
 		{
 			"match with never branch",
-			`x: Bool = true; x ? | true -> 1 | false -> (fn() -> never { loop() })()`,
+			`x: Bool = true; x ? | true => 1 | false => arm64.eret()`,
 			false, // never is valid in match
 		},
 		{
 			"match with all never branches",
-			`x: Bool = true; x ? | true -> (fn() -> never { loop() })() | false -> (fn() -> never { loop() })()`,
-			false, // All never branches -> never return type
+			`x: Bool = true; x ? | true => arm64.eret() | false => arm64.eret()`,
+			false, // All never branches => never return type
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -158,12 +158,12 @@ func TestMatchExpression_TypeNarrowing(t *testing.T) {
 	}{
 		{
 			"narrowing in match arm",
-			`type Option: type = .Some(i32) | .None; x: Option = .Some(5); x ? | .Some(v) -> v + 1 | .None -> 0`,
+			`Maybe: type = | Some: i32 | None; x: Maybe = .Some(5); x ? | .Some(v) => v + 1 | .None => 0`,
 			false, // v should be narrowed to i32 in .Some arm
 		},
 		{
 			"narrowing with field access",
-			`type Result: type = .Ok(i32) | .Err(string); x: Result = .Ok(42); x ? | .Ok(v) -> v | .Err(e) -> 0`,
+			`Outcome: type = | Ok: i32 | Err: string; x: Outcome = .Ok(42); x ? | .Ok(v) => v | .Err(e) => 0`,
 			false, // v should be i32, e should be string
 		},
 	}
@@ -171,7 +171,7 @@ func TestMatchExpression_TypeNarrowing(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -184,38 +184,14 @@ func TestMatchExpression_TypeNarrowing(t *testing.T) {
 
 // TestMatchExpression_EmptyMatch tests edge cases
 func TestMatchExpression_EmptyMatch(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		hasError bool
-	}{
-		{
-			"match with no arms",
-			`x: Bool = true; x ?`,
-			true, // Empty match should error
-		},
-		{
-			"match on never type",
-			`x: never = (fn() -> never { loop() })(); x ? | _ -> 1`,
-			false, // Match on never is valid (unreachable code)
-		},
+	tc := setupTypeChecker("")
+	tc.CheckExpression(&ast.MatchExpression{Scrutinee: &ast.Boolean{Value: true}})
+	if len(tc.Errors()) == 0 {
+		t.Fatal("empty match accepted")
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
-			tc.CheckProgram(program)
-
-			hasError := len(tc.Errors()) > 0
-			if hasError != tt.hasError {
-				t.Errorf("input %q: expected error=%v, got errors=%v", tt.input, tt.hasError, tc.Errors())
-			}
-		})
-	}
+	checkSyntaxSpec(t, "x: never = arm64.eret(); x ? | _ => 1")
 }
 
-// TestMatchExpression_WildcardPattern tests wildcard patterns
 func TestMatchExpression_WildcardPattern(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -224,17 +200,17 @@ func TestMatchExpression_WildcardPattern(t *testing.T) {
 	}{
 		{
 			"wildcard as last arm",
-			`x: Bool = true; x ? | true -> 1 | _ -> 0`,
+			`x: Bool = true; x ? | true => 1 | _ => 0`,
 			false,
 		},
 		{
 			"wildcard as first arm",
-			`x: Bool = true; x ? | _ -> 0 | true -> 1`,
+			`x: Bool = true; x ? | _ => 0 | true => 1`,
 			false, // Wildcard should match first
 		},
 		{
 			"multiple wildcards",
-			`x: Bool = true; x ? | _ -> 0 | _ -> 1`,
+			`x: Bool = true; x ? | _ => 0 | _ => 1`,
 			false, // Multiple wildcards are allowed (second is unreachable)
 		},
 	}
@@ -242,7 +218,7 @@ func TestMatchExpression_WildcardPattern(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0

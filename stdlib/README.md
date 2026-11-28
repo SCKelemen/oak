@@ -562,8 +562,9 @@ must be distinct and must obey the existing per-pool uniqueness contract.
 | `dlist_splice_front` / `dlist_splice_back` | Number of moved nodes | O(source length) |
 | `intrusive_queue_append` | Number of moved nodes | O(source length), FIFO append using singly linked hooks |
 
-All return `Result[u32,ListTransferError]`. `SameList` rejects equal IDs, including
-self-transfer and self-splice; this check precedes index validation. For single-node
+All return `Result[u32,ListTransferError]`. Two cursor spans with equal list IDs
+return `SameList` before index validation. Passing the same writable cursor
+binding as both arguments produces the borrow diagnostic `OAK-B0108` at compile time. For single-node
 transfer, `OutOfBounds` rejects indices outside the pool, and `NotMember` rejects
 detached nodes or nodes belonging to another list. Expected errors preserve both
 cursors and every node. They do not perform a remove followed by a recoverable

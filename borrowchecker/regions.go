@@ -755,6 +755,19 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 			sources = append(sources, borrowSource{name: name, kind: bc.activeBorrows[name].kind})
 		}
 		return sources, true
+	case *ast.BlockExpression:
+		// Only an expression-only block can forward a source from the
+		// enclosing scope without introducing a new local lifetime.
+		if e.Block != nil && len(e.Block.Statements) == 1 {
+			return bc.sourceBorrows(e.Result(), env)
+		}
+		return nil, false
+	case *ast.MatchExpression:
+		sources := bc.conditionalBorrowSources(e, env)
+		if len(sources) == 1 {
+			return sources, true
+		}
+		return nil, false
 	case *ast.IndexExpression:
 		if !e.Dot {
 			return nil, false
@@ -776,10 +789,8 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 		}
 		return sources, true
 	case *ast.SliceExpression:
-		if ident, isIdent := e.Seq.(*ast.Identifier); isIdent {
-			if _, isOwner := bc.ownerStates[ident.Value]; isOwner {
-				return []borrowSource{{name: ident.Value, kind: BorrowView, isOwner: true}}, true
-			}
+		if owner, _ := bc.sliceOwner(e.Seq, env); owner != "" {
+			return []borrowSource{{name: owner, kind: BorrowView, isOwner: true}}, true
 		}
 		return bc.sourceBorrows(e.Seq, env)
 	case *ast.InvocationExpression:
@@ -824,6 +835,72 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 		return nil, false
 	}
 	return nil, false
+}
+
+// Follow each conditional arm in the enclosing scope. Patterns which bind
+// names need their own provenance environment. Different extents of one
+// source collapse to that source with unknown extent.
+func (bc *BorrowChecker) conditionalBorrowSources(match *ast.MatchExpression, env *typechecker.TypeEnvironment) []borrowSource {
+	var result []borrowSource
+	seen := make(map[borrowSource]bool)
+	for _, arm := range match.Arms {
+		switch arm.Pattern.(type) {
+		case *ast.LiteralPattern, *ast.WildcardPattern:
+		default:
+			return nil
+		}
+		sources, ok := bc.sourceBorrows(arm.Body, env)
+		if !ok || len(sources) != 1 {
+			return nil
+		}
+		source := sources[0]
+		if !seen[source] {
+			result = append(result, source)
+			seen[source] = true
+		}
+	}
+	return result
+}
+
+// A local choice holds every possible loan until its block ends. A
+// writable choice reserves exclusive access to every candidate. Its
+// distinct owner prevents a returned alias from claiming just the first
+// alternative's lifetime.
+func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string, span bool, origin ast.Node) ([]string, bool) {
+	if len(sources) == 0 {
+		return nil, false
+	}
+	if span {
+		for _, source := range sources {
+			if source.kind != BorrowSpan {
+				return nil, false
+			}
+		}
+	}
+	var choices []string
+	for i, source := range sources {
+		name := target
+		if len(sources) > 1 {
+			name = fmt.Sprintf("$choice:%s#%d", target, i)
+			choices = append(choices, name)
+		}
+		switch {
+		case !source.isOwner:
+			bc.createSubsliceWithRegion(source.name, name, nil, origin)
+		case span:
+			bc.createSpanBorrowWithRegion(source.name, name, nil, origin)
+		default:
+			bc.createViewBorrowWithRegion(source.name, name, nil, origin)
+		}
+	}
+	if len(sources) > 1 {
+		if span {
+			bc.createSpanBorrowWithRegion("$choice:"+target, target, nil, origin)
+		} else {
+			bc.createViewBorrowWithRegion("$choice:"+target, target, nil, origin)
+		}
+	}
+	return choices, true
 }
 
 // bindRegionCall is the caller's side: a binding initialized from a

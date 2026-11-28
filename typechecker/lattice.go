@@ -131,24 +131,6 @@ func IsSubtype(t1, t2 Type) bool {
 	return true
 }
 
-// latticeSubtypeWithoutRepresentation reports the semantic lattice steps that
-// are also valid at an ordinary value-flow boundary today. Semantic inclusion
-// alone does not choose a runtime representation: in particular, `T <= any`
-// and `T <= T | U` must not silently introduce boxing, tags, allocation, or
-// RTTI. Exact types need no conversion, and never needs no representation
-// because it produces no value. Feature-specific representation-preserving
-// relations such as numeric widening, refinement erasure, record-shape
-// satisfaction, and alignment are composed by TypeChecker.isAssignable.
-func latticeSubtypeWithoutRepresentation(valueType, targetType Type) bool {
-	if !IsSubtype(valueType, targetType) {
-		return false
-	}
-	if _, isNever := valueType.(*NeverType); isNever {
-		return true
-	}
-	return latticeAtomIdentical(valueType, targetType)
-}
-
 // Join computes the least upper bound (join) of types
 // For union types: join(A, B) = A | B (when defined)
 // For our minimal lattice:

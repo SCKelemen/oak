@@ -9,7 +9,7 @@ import (
 )
 
 func TestIntegerLiteralOverflowProducesClearError(t *testing.T) {
-	input := "9223372036854775808;"
+	input := "18446744073709551616;"
 
 	p := New(scanner.New(input))
 	_ = p.ParseProgram()

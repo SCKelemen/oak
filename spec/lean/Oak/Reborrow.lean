@@ -54,6 +54,44 @@ theorem active_child_rejects_sibling :
     reborrow .childActive = none := by
   rfl
 
+/-- State of the distinct candidate spans of a local writable choice, in
+    source order. Each candidate must grant a reborrow before the joined
+    span can be used, whichever arm is taken at runtime. -/
+def reserveChoice : List WritableState → Option (List WritableState)
+  | [] => some []
+  | parent :: rest => do
+    let child ← reborrow parent
+    let others ← reserveChoice rest
+    pure (child :: others)
+
+/-- Every candidate of an admitted choice is suspended, and releasing its
+    children restores the entire vector of candidate states. Source
+    discovery and distinctness of the candidates are elaboration premises. -/
+theorem choice_suspends_and_restores {before after : List WritableState}
+    (h : reserveChoice before = some after) :
+    (∀ state ∈ after, ¬ ParentUsable state) ∧ after.map releaseChild = before := by
+  induction before generalizing after with
+  | nil =>
+    simp [reserveChoice] at h
+    subst after
+    simp
+  | cons parent rest ih =>
+    cases parent with
+    | childActive | ended => simp [reserveChoice, reborrow] at h
+    | parentUsable =>
+      cases hr : reserveChoice rest with
+      | none => simp [reserveChoice, reborrow, hr] at h
+      | some others =>
+        simp [reserveChoice, reborrow, hr] at h
+        subst after
+        obtain ⟨suspended, restored⟩ := ih hr
+        constructor
+        · intro state member
+          rcases List.mem_cons.mp member with rfl | tail
+          · simp [ParentUsable]
+          · exact suspended state tail
+        · simp [releaseChild, restored]
+
 /-! ### Disjoint sibling reborrows
 
 With exact regions, one parent span may be split into several live writable

@@ -195,8 +195,8 @@ func TestSubtyping(t *testing.T) {
 		{"string not ≤ u8", &StringType{}, &PrimitiveType{Name: "u8"}, false, "nominal types distinct"},
 		{
 			"record1 not ≤ record2 (same shape, different names)",
-			&RecordType{Fields: map[string]Type{"x": &PrimitiveType{Name: "u8"}}},
-			&RecordType{Fields: map[string]Type{"x": &PrimitiveType{Name: "u8"}}},
+			&RecordType{Name: "First", Struct: true, Fields: map[string]Type{"x": &PrimitiveType{Name: "u8"}}},
+			&RecordType{Name: "Second", Struct: true, Fields: map[string]Type{"x": &PrimitiveType{Name: "u8"}}},
 			false,
 			"nominal types: same shape but distinct",
 		},

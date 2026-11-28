@@ -19,8 +19,10 @@ sum: (items: []u8): u32 {
 }
 main: (): i32 {
   buffer: [6]u8 = [6]u8{ 1, 2, 3, 4, 5, 6 }
-  part: []u8 = view(&buffer)[u32(1):u32(4)]
-  assert(len(part) == u32(3) && part[0] == u8(2) && part[2] == u8(4))
+  {
+    part: []u8 = view(&buffer)[u32(1):u32(4)]
+    assert(len(part) == u32(3) && part[0] == u8(2) && part[2] == u8(4))
+  }
   assert(sum(view(&buffer)[u32(4):u32(6)]) == u32(11))
   assert(len(view(&buffer)) == u32(6))
   true ? {

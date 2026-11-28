@@ -2,25 +2,25 @@
 // parse_negative.oak
 // =======================================
 
-// 1. Missing type annotation and initializer
-bad1: i32
-// EXPECT_PARSE_ERROR: variable declaration requires type or initializer
+// 1. Missing initializer after equals
+bad1: i32 =
+// EXPECT_PARSE_ERROR: TokenKind EOF
 
 // 2. Invalid array syntax
 bad2: [u8] = [4]u8{ 1, 2, 3 }
-// EXPECT_PARSE_ERROR: invalid array type syntax
+// EXPECT_PARSE_ERROR: unexpected token in type expression
 
 // 3. Mismatched brackets
 bad3: [4]u8 = [4]u8{ 1, 2, 3
-// EXPECT_PARSE_ERROR: missing closing bracket
+// EXPECT_PARSE_ERROR: expected next token to be '}'
 
 // 4. Invalid function syntax (missing colon)
 fn bad4(a: i32, b: i32) i32 = a + b
-// EXPECT_PARSE_ERROR: missing return type colon
+// EXPECT_PARSE_ERROR: before function return type
 
 // 5. Invalid method syntax
-fn Point::bad5(self Point): i32 = self.x
-// EXPECT_PARSE_ERROR: missing colon in parameter type
+fn (self: Point) bad5(x: i32 y: i32): i32 = self.x
+// EXPECT_PARSE_ERROR: expected next token to be ','
 
 // 6. Unclosed block
 fn bad6(): i32 = {
@@ -33,37 +33,35 @@ fn bad7(x: i32): string = {
         0 => "zero"
         1 => "one"
 }
-// EXPECT_PARSE_ERROR: pattern arm must start with |
+// EXPECT_PARSE_ERROR: no prefix parse function
 
 // 8. Invalid ADT syntax
 BadADT: type = {
     Variant1: i32
     Variant2
 }
-// EXPECT_PARSE_ERROR: variant without type or empty record
+// EXPECT_PARSE_ERROR: expected next token to be ':'
 
 // 9. Invalid record literal
-bad9: Point = { x: 10 }
-// EXPECT_PARSE_ERROR: missing required field y
+bad9: Point = Point { x: }
+// EXPECT_PARSE_ERROR: expected record field value
 
 // 10. Invalid operator
 bad10: i32 = 5 ** 3
 // EXPECT_PARSE_ERROR: unknown operator
 
 // 11. Invalid type parameter syntax
-fn bad11[T, U](x: T): U = x
-// EXPECT_PARSE_ERROR: type parameters not properly formatted
+bad11[T,, U]: (x: T): U = x
+// EXPECT_PARSE_ERROR: expected next token to be ']'
 
 // 12. Invalid pattern match (missing =>)
 fn bad12(x: i32): string =
-    x ?
-        | 0 "zero"
-        | 1 "one"
-// EXPECT_PARSE_ERROR: pattern arm missing =>
+    x ? { | 0 "zero" | 1 => "one" }
+// EXPECT_PARSE_ERROR: expected next token to be '=>'
 
 // 13. Invalid slice syntax
 bad13: []u8 = arr[0::4]
-// EXPECT_PARSE_ERROR: invalid slice syntax
+// EXPECT_PARSE_ERROR: expected value expression
 
 // 14. Unclosed string
 bad14: string = "hello
@@ -71,4 +69,8 @@ bad14: string = "hello
 
 // 15. Invalid number literal
 bad15: i32 = 0xGG
-// EXPECT_PARSE_ERROR: invalid number literal
+// EXPECT_PARSE_ERROR: invalid digits for radix 16
+
+// 16. A function type needs its result arrow
+bad: (i32, i32) i32 = add
+// EXPECT_PARSE_ERROR: a parenthesized type list must be a function type

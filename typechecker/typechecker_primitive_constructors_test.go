@@ -45,7 +45,7 @@ func TestTypeChecker_PrimitiveConstructor_Widening(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -87,7 +87,7 @@ func TestTypeChecker_NarrowingFunction_Trunc(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -119,7 +119,7 @@ func TestTypeChecker_NarrowingFunction_Saturating(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -151,7 +151,7 @@ func TestTypeChecker_NarrowingFunction_Checked(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -188,7 +188,7 @@ func TestTypeChecker_CastableConstructor(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -245,7 +245,7 @@ func TestTypeChecker_LiteralRangeChecking(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0

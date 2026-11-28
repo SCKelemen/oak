@@ -56,6 +56,21 @@ address plus the field's offset in the view's own base register with the
 field's constant length; the verifier trusts a body that passes such a
 derived view to a callee (`94-assembler.md` §5).
 
+A store to a field or owned element inside a view element requires write
+access through that view and is rejected. A span element supplies write
+access subject to its live reborrows. The index expression of a store is
+itself a read. Its field labels select fields without reading variables of
+the same spelling.
+
+A local view or span chosen between owners keeps each possible source
+borrowed through the binding's scope. A writable choice reserves every
+candidate exclusively. Direct use of a source span resumes when the
+choice leaves scope. At entry to an ordinary call the
+callee's writable arguments must be simultaneously available. The same
+span cannot fill two writable parameters. A scalar argument may first
+be computed using that span. A callee's access to global storage also
+respects the loans held by its caller, including argument temporaries.
+
 ## 2a. Alignment facts on views and spans
 
 A view or span type may carry an **alignment fact**: `[* align 4096]u8` is

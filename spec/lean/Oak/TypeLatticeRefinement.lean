@@ -225,6 +225,27 @@ theorem isSubtype_complete {t1 t2 : LatticeTy α}
   have := hle x ((dnfOf_denotes V t1 x).mp hx)
   exact (dnfOf_denotes V t2 x).mpr this
 
+/-- Eliminate the DNF test at the value-flow boundary. Its representation
+    guard admits only bottom or an exact identity. The identity decision
+    must preserve denotation, including for unordered join/meet members. -/
+theorem representation_guard_elides_dnf {a b : LatticeTy α} {guard : Bool}
+    (hguard : guard = true → a = .never ∨
+      ∀ (V : α → Ty Unit), denote V a = denote V b) :
+    (decide (dnfOf a) (dnfOf b) && guard) = guard := by
+  cases hg : guard with
+  | false => simp
+  | true =>
+    cases hd : decide (dnfOf a) (dnfOf b) with
+    | true => rfl
+    | false =>
+      obtain ⟨V, counter⟩ := isSubtype_complete hd
+      apply False.elim
+      apply counter
+      rcases hguard hg with rfl | heq
+      · exact bottom_le _
+      · rw [heq V]
+        exact subtype_refl _
+
 /-! ## Normalizations and decisions rendered by the Go checker
 
 These exact equations are generated from the production `latticeDNFOf` and
