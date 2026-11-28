@@ -1,0 +1,215 @@
+{
+  "host": "Apple M5 Max, Darwin/arm64, macOS 26.6",
+  "go": "go1.27.3",
+  "compiler": "Apple clang 21.0.0 (clang-2100.3.34.2)",
+  "native_compiler_commit": "ff08ec842b29235d9ea9f49ac3c6bc6dd6320f80",
+  "solver_sources_commit": "137f1bf6f8dbce42d918495ce887d6d5dcc46075",
+  "method": "BenchmarkOakSAT, twelve rounds of five fresh processes per formula and backend. Hosted ran first in odd rounds and ARM64 SAT first in even rounds. Models and LRAT were checked before timing and timed bytes were compared with checked output. The two binaries also produced identical complete outputs on the four inputs.",
+  "builds": {
+    "hosted": {
+      "backend": "Oak C backend, -O1",
+      "sha256": "5f14a13b8709db840718b0afe37d4cddf128c80a14f2d2ac4d8f2c43c795ca13"
+    },
+    "arm64-sat": {
+      "backend": "Oak native ARM64 for SAT search and selected helpers, hosted C for remaining bodies, -O1 for C",
+      "sha256": "f1ba38f87ad617348e52aac2955f72dacaa5040353425106e67d43b40c42cd44",
+      "native_search_bodies": [
+        "lrat_words_at",
+        "sat_add_learnt",
+        "sat_allocation_fits",
+        "sat_allocation_words",
+        "sat_analyze",
+        "sat_analyze_from",
+        "sat_assume",
+        "sat_backtrack",
+        "sat_build_occurrences",
+        "sat_bump",
+        "sat_bump_clause",
+        "sat_capacity_fits",
+        "sat_check_model",
+        "sat_conflicts",
+        "sat_decide",
+        "sat_delete_marked",
+        "sat_delete_pair",
+        "sat_eliminate",
+        "sat_emit",
+        "sat_emit_text",
+        "sat_enqueue",
+        "sat_extend",
+        "sat_heap_before",
+        "sat_heap_down",
+        "sat_heap_insert",
+        "sat_heap_pop",
+        "sat_heap_swap",
+        "sat_heap_up",
+        "sat_init",
+        "sat_learn",
+        "sat_lit_true",
+        "sat_luby",
+        "sat_mark_clause",
+        "sat_probe",
+        "sat_probe_clear",
+        "sat_probe_derive",
+        "sat_probe_units",
+        "sat_probe_variable",
+        "sat_propagate",
+        "sat_push_eliminated",
+        "sat_read_clause",
+        "sat_record_cap",
+        "sat_record_finish",
+        "sat_record_learnt",
+        "sat_record_word",
+        "sat_reduce",
+        "sat_report",
+        "sat_report_unknown",
+        "sat_resolve",
+        "sat_set",
+        "sat_solve",
+        "sat_state",
+        "sat_strengthen",
+        "sat_subsume",
+        "sat_watch",
+        "sat_write_lit"
+      ],
+      "sat_layout": "C fallback"
+    }
+  },
+  "cases": {
+    "unit-chain": {
+      "frame_sha256": "d44d93afe328209aaf28956c640abca2aba143b680baa7adfa5d9a0902adb31d",
+      "output_sha256": "3a3a1eae1f4c6288124a0f7a52c4e4c92be279b8e7c3a19c21478a07186cba8c",
+      "ns_per_process": {
+        "hosted": [
+          5794017,
+          5852950,
+          6034892,
+          9403775,
+          5831067,
+          5649600,
+          5821050,
+          5398367,
+          5701017,
+          6064258,
+          5351792,
+          5376417
+        ],
+        "arm64-sat": [
+          7558617,
+          7443967,
+          6676683,
+          7190475,
+          6745350,
+          6891217,
+          6960767,
+          7516058,
+          7267592,
+          6923792,
+          7341767,
+          7447083
+        ]
+      }
+    },
+    "planted-3sat": {
+      "frame_sha256": "45890efca18deafce797c3913b403f0f7040e776758cbe144c5eea7ab7417ab0",
+      "output_sha256": "7be8cc20d7cda03bdbe1ed7ef13fc4656dc1058f8f5a78b247840e1869839a0a",
+      "ns_per_process": {
+        "hosted": [
+          6132908,
+          5746883,
+          5601167,
+          6715725,
+          7383142,
+          8067000,
+          5900100,
+          6238608,
+          5802542,
+          6055108,
+          5698883,
+          5890983
+        ],
+        "arm64-sat": [
+          8062350,
+          6982808,
+          7578867,
+          7700225,
+          7644592,
+          7501925,
+          7116208,
+          6964242,
+          7456625,
+          7741025,
+          6967033,
+          7663000
+        ]
+      }
+    },
+    "pigeonhole-7-into-6": {
+      "frame_sha256": "3f2470a7844d39b4912948e996aa3434df69e63de94694ec2d5b32c420c8e5f1",
+      "output_sha256": "387c88c186db27308ee0a1a7269337848df86871d7a5141d92ce18364d70cf31",
+      "ns_per_process": {
+        "hosted": [
+          8332808,
+          8097358,
+          8023367,
+          8085750,
+          8827483,
+          7708525,
+          8547633,
+          8339342,
+          8729058,
+          8369067,
+          8502608,
+          8268450
+        ],
+        "arm64-sat": [
+          10139858,
+          10090975,
+          9713883,
+          10577000,
+          10254150,
+          10125550,
+          10481733,
+          9702933,
+          9489492,
+          9816267,
+          10638608,
+          10313583
+        ]
+      }
+    },
+    "pigeonhole-8-into-7": {
+      "frame_sha256": "e7ad9525a4027799416071f15c58537a678855133704420ff5c313cbbbd2a202",
+      "output_sha256": "1569a850243df2b769d4178e31ec0e3d477cb705a040210b2dbd10818c33ddf0",
+      "ns_per_process": {
+        "hosted": [
+          40732708,
+          38648200,
+          39033692,
+          39345600,
+          38127067,
+          38380283,
+          39489767,
+          38628783,
+          38352700,
+          38471517,
+          39432542,
+          39254100
+        ],
+        "arm64-sat": [
+          46190500,
+          46330633,
+          46815233,
+          46620433,
+          45457608,
+          46713633,
+          47059617,
+          45365792,
+          45934742,
+          46328692,
+          47433258,
+          46592100
+        ]
+      }
+    }
+  }
+}
