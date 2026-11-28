@@ -184,7 +184,7 @@ no claim about fresh CI execution.
 
 **Exit:** Run required whole-solver acceptance on ARM64, RV64 and Wasm artifacts; fail on missing runners, skipped required cases or unintended C fallback; record target/toolchain identity.
 
-**Current:** Existing native shell test is ARM64-host restricted; compiler fixtures are not whole-solver qualification.
+**Current:** The standalone SAT solver and LRAT checker run as a WASI Preview 1 command built through the C backend. The WASI test checks a model, replays a proof in Go and Oak, and rejects invalid input. Full source-prover target qualification remains open. [Build and run the WASI command](../../tools/solver-wasi/README.md).
 
 **Starting evidence:** [`spec_solver_test.go`](../../spec_solver_test.go), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`.github/workflows/formal.yml`](../../.github/workflows/formal.yml).
 

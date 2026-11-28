@@ -224,13 +224,40 @@ read_fully: (chunk_raw: c.Ptr, dest: [*]u8, n: u32): Bool {
   ok
 }
 
-// words_of assembles little-endian words from the bytes read.
-words_of: (bytes: []u8, words: [*]u32, count: u32): () {
+// words_of decodes a header or a full stream into the beginning of the destination.
+words_of: (bytes: []u8, words: [*]u32, count: u32): () = lrat_words_at(bytes, words, u32(0), count)
+
+// lrat_fill copies n words from src into dst.
+lrat_fill: (dst: [*]u32, src: []u32, n: u32): () {
   i: u32 = 0
-  while i < count {
-    words[i] = u32(bytes[i * u32(4)]) | (u32(bytes[i * u32(4) + u32(1)]) << u32(8)) | (u32(bytes[i * u32(4) + u32(2)]) << u32(16)) | (u32(bytes[i * u32(4) + u32(3)]) << u32(24))
+  while i < n && i < len(src) && i < len(dst) {
+    dst[i] = src[i]
     i = i + u32(1)
   }
+}
+
+// lrat_words_at assembles little-endian words from bytes into words[at..].
+lrat_words_at: (bytes: []u8, words: [*]u32, at: u32, count: u32): () {
+  i: u32 = 0
+  while i < count {
+    words[at + i] = u32(bytes[i * u32(4)]) | (u32(bytes[i * u32(4) + u32(1)]) << u32(8)) | (u32(bytes[i * u32(4) + u32(2)]) << u32(16)) | (u32(bytes[i * u32(4) + u32(3)]) << u32(24))
+    i = i + u32(1)
+  }
+}
+
+// Decode the remaining words in bounded chunks, then require exact EOF.
+read_final_words: (chunk_raw: c.Ptr, words: [*]u32, start: u32): Bool {
+  block: [4096]u8
+  at: u32 = start
+  ok: Bool = at <= len(words)
+  while ok && at < len(words) {
+    count: u32 = len(words) - at
+    count > u32(1024) ? { count = u32(1024) }
+    ok = read_fully(chunk_raw, span(&block), count * u32(4))
+    ok ? { lrat_words_at(view(&block), words, at, count) }
+    at = at + count
+  }
+  ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
 }
 
 solve_one: (l: Layout, mem: [*]u32, p: []u32, index: u32, lowered: u32): () {
