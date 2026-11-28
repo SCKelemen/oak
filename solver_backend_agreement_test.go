@@ -75,15 +75,21 @@ equal(main(), 0);`
 			t.Fatalf("%v\n%s", err, b)
 		}
 	})
-	for _, backend := range []string{"host C", "arm64"} {
+	for _, backend := range []string{"host C", "arm64", "verified Linux ARM64"} {
 		t.Run(backend, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "program")
 			args := []string{"-o", out, source}
-			if backend == "arm64" {
+			switch backend {
+			case "arm64":
 				if runtime.GOARCH != "arm64" {
 					t.Skip("requires an ARM64 host")
 				}
 				args = append([]string{"-native"}, args...)
+			case "verified Linux ARM64":
+				if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
+					t.Skip("requires Linux ARM64 to execute Oak's linked ELF")
+				}
+				args = append([]string{"-verified", "-target", "linux/arm64"}, args...)
 			}
 			code, log := runCLI(t, buildPackage, args)
 			if code != 0 {
