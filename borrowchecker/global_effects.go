@@ -8,18 +8,20 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// Global writes are visible at call sites, where a local view may be live even
-// though no borrow was live when the callee definition was checked. Unknown
-// callees conservatively may write every global owner.
-func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechecker.TypeEnvironment) {
-	bc.globalWrites = make(map[string]map[string]bool)
+// Each present owner maps to its strongest access (false for a read, true
+// for a write). A call must respect the caller's live views and spans,
+// including borrows taken while evaluating its arguments.
+func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typechecker.TypeEnvironment) {
+	bc.globalAccesses = make(map[string]map[string]bool)
 	bc.globalOwners = make(map[string]bool)
 	functions := make(map[string]*ast.FunctionStatement)
 	calls := make(map[string]map[string]bool)
 	for _, statement := range program.Statements {
 		switch node := statement.(type) {
 		case *ast.VariableDeclaration:
-			if array, ok := env.CheckedDeclarationType(node).(*typechecker.ArrayType); ok && !array.IsSlice && !array.IsSpan {
+			// A generated text literal is reachable only through read-only
+			// views. Its backing has no source-level global name.
+			if !node.LiteralStorage && ownsArrayStorage(env.CheckedDeclarationType(node)) {
 				bc.globalOwners[node.Name.Value] = true
 				// A top-level owner is visible to every function, above or
 				// below its declaration (ml F24): register it before the
@@ -30,10 +32,13 @@ func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechec
 			functions[node.Name.Value] = node
 		}
 	}
+	if len(bc.globalOwners) == 0 {
+		return
+	}
 	for name, fn := range functions {
-		writes := make(map[string]bool)
+		accesses := make(map[string]bool)
 		callees := make(map[string]bool)
-		bc.globalWrites[name] = writes
+		bc.globalAccesses[name] = accesses
 		calls[name] = callees
 		var walk func(ast.Node)
 		mark := func(expr ast.Expression) {
@@ -41,7 +46,7 @@ func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechec
 				switch value := expr.(type) {
 				case *ast.Identifier:
 					if bc.globalOwners[value.Value] {
-						writes[value.Value] = true
+						accesses[value.Value] = true
 					}
 					return
 				case *ast.IndexExpression:
@@ -55,6 +60,12 @@ func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechec
 		}
 		walk = func(node ast.Node) {
 			switch value := node.(type) {
+			case *ast.Identifier:
+				if bc.globalOwners[value.Value] {
+					if _, recorded := accesses[value.Value]; !recorded {
+						accesses[value.Value] = false
+					}
+				}
 			case *ast.BlockExpression:
 				if value.Block != nil {
 					walk(value.Block)
@@ -91,7 +102,9 @@ func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechec
 				}
 			case *ast.IndexExpression:
 				walk(value.Left)
-				walk(value.Index)
+				if !value.Dot {
+					walk(value.Index)
+				}
 			case *ast.SliceExpression:
 				walk(value.Seq)
 				walk(value.Low)
@@ -138,27 +151,54 @@ func (bc *BorrowChecker) collectGlobalWrites(program *ast.Program, env *typechec
 			callees["$external"] = true
 		}
 	}
-	changed := true
-	for changed {
-		changed = false
-		for name, callees := range calls {
-			for callee := range callees {
-				effects, known := bc.globalWrites[callee]
-				if !known {
-					if pureBorrowBuiltin(callee) {
-						continue
-					}
-					effects = bc.globalOwners
-				}
-				for owner := range effects {
-					if !bc.globalWrites[name][owner] {
-						bc.globalWrites[name][owner] = true
-						changed = true
-					}
-				}
+	bc.propagateGlobalAccesses(calls)
+}
+
+// Propagate only changes to a callee's callers. Each (function, owner)
+// entry can grow from absent to read to write, including around cycles.
+// At convergence every caller covers every callee's effects, the premise
+// of Oak.GlobalBorrowEffects.call_respects_live_loan.
+func (bc *BorrowChecker) propagateGlobalAccesses(calls map[string]map[string]bool) {
+	callers := make(map[string][]string)
+	pending := make([]string, 0, len(calls))
+	queued := make(map[string]bool)
+	for name, callees := range calls {
+		for callee := range callees {
+			if _, known := bc.globalAccesses[callee]; known {
+				callers[callee] = append(callers[callee], name)
+			} else if !pureBorrowBuiltin(callee) {
+				mergeGlobalAccesses(bc.globalAccesses[name], bc.globalOwners)
+			}
+		}
+		if len(bc.globalAccesses[name]) != 0 {
+			pending = append(pending, name)
+			queued[name] = true
+		}
+	}
+	for len(pending) != 0 {
+		last := len(pending) - 1
+		name := pending[last]
+		pending = pending[:last]
+		queued[name] = false
+		for _, caller := range callers[name] {
+			if mergeGlobalAccesses(bc.globalAccesses[caller], bc.globalAccesses[name]) && !queued[caller] {
+				pending = append(pending, caller)
+				queued[caller] = true
 			}
 		}
 	}
+}
+
+// A present false entry records a read. Merging a write strengthens it.
+func mergeGlobalAccesses(into, from map[string]bool) bool {
+	changed := false
+	for owner, write := range from {
+		if old, seen := into[owner]; !seen || (write && !old) {
+			into[owner] = write
+			changed = true
+		}
+	}
+	return changed
 }
 
 func pureBorrowBuiltin(name string) bool {
@@ -171,7 +211,7 @@ func pureBorrowBuiltin(name string) bool {
 	}
 	// Floating-point intrinsics are pure (docs/spec/20-types.md section
 	// 11.3.5); a program function of the same name has its own entry in
-	// globalWrites and is consulted first.
+	// globalAccesses and is consulted first.
 	if typechecker.FloatIntrinsicName(name) {
 		return true
 	}
@@ -194,24 +234,29 @@ func scalarIntegerName(name string) bool {
 	return false
 }
 
-func (bc *BorrowChecker) checkCallGlobalWrites(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) {
-	if env.CheckedSIMDOperation(call) != "" {
+func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) {
+	if len(bc.globalOwners) == 0 || (len(bc.activeBorrows) == 0 && len(bc.consumedOwners) == 0) || env.CheckedSIMDOperation(call) != "" {
 		return
 	}
 	effects := bc.globalOwners
 	if name, ok := call.Function.(*ast.Identifier); ok {
-		if known, exists := bc.globalWrites[name.Value]; exists {
+		if known, exists := bc.globalAccesses[name.Value]; exists {
 			effects = known
 		} else if pureBorrowBuiltin(name.Value) {
 			return
 		}
 	}
-	names := make([]string, 0, len(effects))
-	for owner := range effects {
-		names = append(names, owner)
+	// Most globals remain free. Only order the owners for which this
+	// call might actually issue a diagnostic.
+	var names []string
+	for owner, write := range effects {
+		state := bc.ownerStates[owner]
+		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] {
+			names = append(names, owner)
+		}
 	}
 	sort.Strings(names)
 	for _, owner := range names {
-		bc.checkIdentifierUse(call, owner, env, true)
+		bc.checkIdentifierUse(call, owner, env, effects[owner])
 	}
 }

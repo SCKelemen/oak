@@ -547,6 +547,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	prologue = append(prologue, asm.Label{Name: g.head, Line: fn.Token.Line})
 	out.Items = append(prologue, body...)
 	out.StackArgs = g.stackArgs
+	out.OutgoingArgs = g.outgoing
 	// Clobbers: the scratch registers, and the argument registers a call
 	// writes beyond the bound parameters (a0 is the result register when
 	// there is a result). Callee-saved registers are saved, never clobbered.

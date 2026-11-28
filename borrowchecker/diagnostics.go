@@ -81,6 +81,15 @@ func (bc *BorrowChecker) Diagnostics() []*diagnostic.Diagnostic {
 	return bc.diagnostics.collector.Diagnostics()
 }
 
+func (bc *BorrowChecker) hasErrorSince(start int) bool {
+	for _, d := range bc.Diagnostics()[start:] {
+		if d.Severity == diagnostic.SeverityError {
+			return true
+		}
+	}
+	return false
+}
+
 func (bc *BorrowChecker) reportBorrow(node ast.Node, code diagnostic.Code, title string) *diagnostic.Diagnostic {
 	if bc.diagnostics == nil {
 		bc.diagnostics = newDiagnosticsState()

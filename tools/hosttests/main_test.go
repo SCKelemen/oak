@@ -99,6 +99,34 @@ func TestRepositoryInventory(t *testing.T) {
 			}
 		}
 	}
+	seen := make(map[string]bool)
+	for index := uint(0); index < 4; index++ {
+		selected, err := shardInventory(inventory, index, 4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for dir, tests := range selected {
+			for name, gates := range tests {
+				key := dir + "/" + name
+				if seen[key] || inventory[dir][name] != gates {
+					t.Fatalf("duplicate or changed host test %s", key)
+				}
+				seen[key] = true
+			}
+		}
+	}
+	for dir, tests := range inventory {
+		for name := range tests {
+			if !seen[dir+"/"+name] {
+				t.Fatalf("missing host test %s/%s", dir, name)
+			}
+		}
+	}
+	for _, shard := range [][2]uint{{0, 0}, {4, 4}} {
+		if _, err := shardInventory(inventory, shard[0], shard[1]); err == nil {
+			t.Fatalf("accepted invalid shard %v", shard)
+		}
+	}
 }
 
 func results(actions map[string]string) map[string]*result {

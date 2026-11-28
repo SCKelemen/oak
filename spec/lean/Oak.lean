@@ -98,6 +98,8 @@ import Oak.StrEncoding
 import Oak.ClosureCapture
 import Oak.BoundedLoop
 import Oak.BorrowStateRefinement
+import Oak.GlobalBorrowEffects
+import Oak.MatchLookahead
 import Oak.TypeLatticeRefinement
 import Oak.TypeLatticeAtomIdentity
 import Oak.ADTSemantics

@@ -237,6 +237,10 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 // build-cache keys; "source" inputs are written into work first. On hosts
 // without frameworks a `framework` line is skipped with one note on notes.
 func linkArguments(tgt target.Target, inputs []compiler.LinkInput, work string, notes io.Writer) ([]string, string, error) {
+	inputs, err := compiler.ResolveSDKLinks(inputs, tgt)
+	if err != nil {
+		return nil, "", err
+	}
 	var args []string
 	var identity strings.Builder
 	noted := false

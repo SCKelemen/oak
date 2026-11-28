@@ -4,17 +4,18 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"fmt"
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/codegen/metal"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -138,7 +139,15 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	linkArgs, linkIdentity, err := linkArguments(inputs, dir)
+	linkTarget := pkg.Target
+	if linkTarget.OS == "" {
+		linkTarget = target.Host()
+	}
+	inputs, err = compiler.ResolveSDKLinks(inputs, linkTarget)
+	if err != nil {
+		return nil, err
+	}
+	linkArgs, linkIdentity, err := linkArguments(inputs, dir, linkTarget)
 	if err != nil {
 		return nil, err
 	}
@@ -273,6 +282,14 @@ int main(int argc, char **argv) {
 	// everywhere but Windows; a cross-built harness runs one process per
 	// case as before.
 	resident := cfg.Resident && residentSupported && (pkg.Target.OS == "" || pkg.Target.IsHost())
+	// A linked Go runtime starts its own threads before main. A forked
+	// child loses those threads. Inspect the finished executable so unused
+	// archives and ordinary native libraries keep the fast worker path.
+	if resident && len(inputs) != 0 {
+		if _, err := buildinfo.ReadFile(binary); err == nil {
+			resident = false
+		}
+	}
 	names := make([]string, len(pkg.Registry))
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
@@ -284,7 +301,7 @@ int main(int argc, char **argv) {
 // and returns an identity covering each object's bytes and each framework's
 // name for the build fingerprint (docs/spec/83-modules.md section 4.6). A
 // `framework` line links only on macOS and is skipped elsewhere.
-func linkArguments(inputs []compiler.LinkInput, dir string) ([]string, string, error) {
+func linkArguments(inputs []compiler.LinkInput, dir string, linkTarget target.Target) ([]string, string, error) {
 	var args []string
 	var identity strings.Builder
 	for _, input := range inputs {
@@ -309,7 +326,7 @@ func linkArguments(inputs []compiler.LinkInput, dir string) ([]string, string, e
 			args = append(args, input.Path)
 		case "framework":
 			fmt.Fprintf(&identity, "framework %s\n", input.Path)
-			if runtime.GOOS == "darwin" {
+			if linkTarget.MachO() {
 				args = append(args, "-framework", input.Path)
 			}
 		}

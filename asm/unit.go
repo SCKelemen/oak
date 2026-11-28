@@ -90,6 +90,9 @@ type Function struct {
 	// signature and holds the body to its reading.
 	StackArgs       int64
 	PackedStackArgs bool
+	// OutgoingArgs is the byte extent at the bottom of this generated frame
+	// reserved for callees to read their stack arguments at a call.
+	OutgoingArgs int64
 	// Constants: the program's constant globals (docs/spec/90-backend.md
 	// §8a — a typed scalar binding with a constant initializer that no
 	// statement writes, borrows, or addresses) folded to their values — set

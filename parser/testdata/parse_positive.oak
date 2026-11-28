@@ -26,7 +26,7 @@ fn add(a: i32, b: i32): i32 = a + b
 fn greet(name: string): string = "Hello, " + name
 
 // 6. Method definitions
-fn Point::distance(self: Point, other: Point): i32 = {
+fn (self: Point) distance(other: Point): i32 = {
     dx: i32 = self.x - other.x
     dy: i32 = self.y - other.y
     dx * dx + dy * dy
@@ -65,8 +65,8 @@ Result[T, E]: type = {
 }
 
 // 11. ADT usage
-maybe: Option[i32] = Option::Some(42)
-nothing: Option[i32] = Option::None
+maybe: Option[i32] = Option.Some(42)
+nothing: Option[i32] = Option.None
 
 // 12. Nested blocks
 fn nested(): i32 = {
@@ -109,12 +109,12 @@ fn field_access(): i32 = {
 
 // 17. Variant expressions
 fn variant_usage(): Option[i32] = {
-    Option::Some(42)
+    Option.Some(42)
 }
 
 // 18. Type parameters and constraints
-fn identity[T](x: T): T = x
-fn constrained[T: Reader](x: T): T = x
+identity[T]: (x: T): T = x
+constrained[T: Reader]: (x: T): T = x
 
 // 19. Intersection types
 Person: type = { name: string, age: i32 }
@@ -123,13 +123,13 @@ Manager: type = Person & Employee
 
 // 20. Complex nested structures
 fn complex(): i32 = {
-    arr: [4]Option[i32] = [4]Option[i32]{
-        Option::Some(1),
-        Option::Some(2),
-        Option::None,
-        Option::Some(4)
-    }
+    arr: [4]Option[i32] = [
+        Option.Some(1),
+        Option.Some(2),
+        Option.None,
+        Option.Some(4)
+    ]
     arr[0] ?
-        | Option::Some(x: i32) => x
-        | Option::None => 0
+        | Option.Some(x) => x
+        | Option.None => 0
 }

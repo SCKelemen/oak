@@ -1,0 +1,41 @@
+package grpctest
+
+import("net/http")
+import("net/internal/nettest")
+import("net/status")
+import("net/grpc")
+
+pub(opaque) Exchange: type = struct { id: i64 }
+
+native_rpc: (path: c.Ptr, pn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_rpc")
+native_enqueue: (id: c.Int64, data: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_enqueue")
+
+exchange: (id: i64): Result[Exchange, status.Code] =
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Exchange { id: id }) }
+pub stream: (method: string): Result[Exchange, status.Code] {
+  path: []u8 = str_bytes(method)
+  exchange(i64(native_rpc(c.span_of(path))))
+}
+pub enqueue: (call: Exchange, message: []u8): status.Code =
+  status.from_native(i64(native_enqueue(c.Int64(call.id), c.span_of(message))))
+pub run: (call: Exchange, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code =
+  nettest.run(call.id, handler)
+pub close: (call: Exchange): () { nettest.close(call.id) }
+pub receive: (call: Exchange, dst: [*]u8): grpc.Received {
+  n: i64 = nettest.read(call.id, dst, u32(2))
+  n == i64(0) - i64(17) ? { .End } | n < i64(0) ? { .Failed(status.from_native(n)) } | { .Message(u32_trunc_u64(u64_bits_i64(n))) }
+}
+
+pub unary: (handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }, method: string, message: []u8, dst: [*]u8): Result[u32, status.Code] {
+  call: Exchange = try stream(method)
+  queued: status.Code = enqueue(call, message)
+  code: status.Code = status.number(queued) == u32(0) ? run(call, handler) | queued
+  reply: Result[u32, status.Code] = status.number(code) == u32(0) ? {
+    status.count(nettest.read(call.id, dst, u32(1)))
+  } | { .Err(code) }
+  close(call)
+  reply
+}
+// The returned channel answers matching unary calls until grpc.close.
+pub stub_unary: (method: string, expected: []u8, reply: []u8, code: status.Code): Result[grpc.Channel, status.Code] =
+  grpc.test_unary_channel(method, expected, reply, code)

@@ -1148,8 +1148,7 @@ func (p *Parser) functionTypeAhead() bool {
 		}
 		return cursor.Peek(i - 1)
 	}
-	const lookaheadLimit = 4096
-	for i := 0; i < lookaheadLimit; i++ {
+	for i := 0; ; i++ {
 		tok := next(i)
 		switch tok.TokenKind {
 		case token.LPAREN:
@@ -1157,20 +1156,24 @@ func (p *Parser) functionTypeAhead() bool {
 		case token.RPAREN:
 			depth--
 			if depth == 0 {
-				for rest := i + 1; rest < i+16; rest++ {
-					after := next(rest)
-					if after.TokenKind == token.TRIVIA || after.TokenKind == token.COMMENT {
-						continue
-					}
-					return after.TokenKind == token.ARROW
-				}
-				return false
+				// next(i+1) is cursor.Peek(i), including for an empty group.
+				return significantAt(cursor, i) == token.ARROW
 			}
 		case token.EOF:
 			return false
 		}
 	}
-	return false
+}
+
+// significantAt returns the first non-trivia kind at or after a raw offset.
+// EOF is itself significant and terminates the scan.
+func significantAt(cursor *token.Cursor, offset int) token.TokenKind {
+	for ; ; offset++ {
+		kind := cursor.Peek(offset).TokenKind
+		if kind != token.TRIVIA && kind != token.COMMENT {
+			return kind
+		}
+	}
 }
 
 // qualifiedTypeReceiver reports whether leftExp is `pkg.Type` immediately
@@ -1630,9 +1633,8 @@ func (p *Parser) selectiveImportAhead() bool {
 		}
 		return cursor.Peek(i - 1)
 	}
-	i := 0
 	expectIdent := true
-	for ; i < 256; i++ {
+	for i := 0; ; i++ {
 		tok := next(i)
 		if tok.TokenKind == token.TRIVIA || tok.TokenKind == token.COMMENT {
 			continue
@@ -1650,7 +1652,7 @@ func (p *Parser) selectiveImportAhead() bool {
 		case token.RBRACE:
 			// `:=` then `import`, skipping trivia.
 			seen := 0
-			for j := i + 1; j < i+64; j++ {
+			for j := i + 1; ; j++ {
 				after := next(j)
 				if after.TokenKind == token.TRIVIA || after.TokenKind == token.COMMENT {
 					continue
@@ -1664,12 +1666,10 @@ func (p *Parser) selectiveImportAhead() bool {
 				}
 				return after.TokenKind == token.IMPORT
 			}
-			return false
 		default:
 			return false
 		}
 	}
-	return false
 }
 
 // parseSelectiveImport parses `{ f, g } := import(path)`.
@@ -2085,6 +2085,16 @@ func (p *Parser) parseADTType() *ast.ADTType {
 		adt.EndToken = p.currentToken
 	}
 
+	return p.finishTypeDeclaration(adt)
+}
+
+// A parenthesized payload is a constructor use. Splitting it off as a
+// second same-line statement would silently change the declared type.
+func (p *Parser) finishTypeDeclaration(adt *ast.ADTType) *ast.ADTType {
+	if p.currentTokenIs(token.IDENT) && p.peekTokenIs(token.LPAREN) && p.peekToken.Line == p.currentToken.EndLine {
+		p.addErrorAtPeekToken("expected ':' before a variant payload type")
+		return nil
+	}
 	return adt
 }
 
@@ -3106,10 +3116,8 @@ func (p *Parser) recordLiteralAhead() bool {
 		return false
 	}
 	depth := 0
-	const lookaheadLimit = 4096
-	for offset, step := 0, 0; step < lookaheadLimit; step++ {
+	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
-		offset++
 		switch tok.TokenKind {
 		case token.TRIVIA, token.COMMENT:
 			continue
@@ -3134,7 +3142,6 @@ func (p *Parser) recordLiteralAhead() bool {
 			return false
 		}
 	}
-	return false
 }
 
 // parseViaClause parses what follows `via` on a protocol transition line
@@ -4279,10 +4286,17 @@ func (p *Parser) parseMatchExpression(left ast.Expression) ast.Expression {
 func (p *Parser) positionalArmsAhead() bool {
 	depth := 0
 	leading := true
-	const lookaheadLimit = 512
-	for i := 1; i < lookaheadLimit; i++ {
-		tok := p.lookaheadSignificant(i)
+	cursor := p.source.(*token.Cursor) // New always buffers its source.
+	// Walk raw tokens once. A long expression before the separator is
+	// still a positional arm, regardless of its length or trivia.
+	for offset, tok := 0, p.peekToken; ; offset, tok = offset+1, cursor.Peek(offset) {
 		switch tok.TokenKind {
+		case token.TRIVIA, token.COMMENT:
+			continue
+		case token.SEMI:
+			if depth == 0 {
+				return false
+			}
 		case token.PIPE:
 			if leading {
 				continue
@@ -4306,7 +4320,6 @@ func (p *Parser) positionalArmsAhead() bool {
 		}
 		leading = false
 	}
-	return false
 }
 
 // parseConditionSugarArms parses the Bool-condition sugar into ordinary
@@ -4385,9 +4398,9 @@ func (p *Parser) parseMatchArms() []*ast.MatchArm {
 		return nil
 	}
 
-	// Accept both -> and => for pattern matching (canvas prefers =>)
+	// The canonical match arrow is =>. The parser also accepts ->.
 	if !p.peekTokenIs(token.ARROW) && !p.peekTokenIs(token.FAT_ARROW) {
-		p.peekError(token.ARROW)
+		p.peekError(token.FAT_ARROW)
 		return nil
 	}
 	p.nextToken() // consume -> or =>
@@ -4414,9 +4427,9 @@ func (p *Parser) parseMatchArms() []*ast.MatchArm {
 			return nil
 		}
 
-		// Accept both -> and => for pattern matching (canvas prefers =>)
+		// The canonical match arrow is =>. The parser also accepts ->.
 		if !p.peekTokenIs(token.ARROW) && !p.peekTokenIs(token.FAT_ARROW) {
-			p.peekError(token.ARROW)
+			p.peekError(token.FAT_ARROW)
 			return nil
 		}
 		p.nextToken() // consume -> or =>
@@ -4599,34 +4612,20 @@ func (p *Parser) bracketGroupPrecedesColon() bool {
 		return true
 	}
 	depth := 1 // the '[' already sitting in peekToken
-	offset := 0
-	const lookaheadLimit = 4096
-	for step := 0; step < lookaheadLimit; step++ {
+	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
-		offset++
 		switch tok.TokenKind {
 		case token.LBRACK:
 			depth++
 		case token.RBRACK:
 			depth--
 			if depth == 0 {
-				// Find the first significant token after the group.
-				for step < lookaheadLimit {
-					step++
-					next := cursor.Peek(offset)
-					offset++
-					if next.TokenKind == token.TRIVIA || next.TokenKind == token.COMMENT {
-						continue
-					}
-					return next.TokenKind == token.COLON
-				}
-				return false
+				return significantAt(cursor, offset+1) == token.COLON
 			}
 		case token.EOF:
 			return false
 		}
 	}
-	return false
 }
 
 // parameterListAhead looks ahead, without consuming tokens, from a position
@@ -4642,17 +4641,8 @@ func (p *Parser) parameterListAhead() bool {
 	// token inside; cursor.Peek(0) is the token after peekToken.
 	if p.peekTokenIs(token.RPAREN) {
 		// Empty parameter list only when a return annotation follows.
-		offset := 0
-		const lookaheadLimit = 16
-		for step := 0; step < lookaheadLimit; step++ {
-			next := cursor.Peek(offset)
-			offset++
-			if next.TokenKind == token.TRIVIA || next.TokenKind == token.COMMENT {
-				continue
-			}
-			return next.TokenKind == token.COLON || next.TokenKind == token.ARROW
-		}
-		return false
+		next := significantAt(cursor, 0)
+		return next == token.COLON || next == token.ARROW
 	}
 	depth := 1
 	if p.peekTokenIs(token.LPAREN) {
@@ -4671,11 +4661,8 @@ func (p *Parser) parameterListAhead() bool {
 	if p.peekTokenIs(token.LBRACK) {
 		bracketDepth++
 	}
-	offset := 0
-	const lookaheadLimit = 4096
-	for step := 0; step < lookaheadLimit; step++ {
+	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
-		offset++
 		switch tok.TokenKind {
 		case token.LPAREN:
 			depth++
@@ -4700,7 +4687,6 @@ func (p *Parser) parameterListAhead() bool {
 			return false
 		}
 	}
-	return false
 }
 
 // callableDefinitionAhead reports whether an IDENT-led statement whose next
@@ -4721,11 +4707,8 @@ func (p *Parser) callableDefinitionAhead() bool {
 	depth := 1
 	braceDepth, bracketDepth := 0, 0
 	sawAnnotation := false
-	offset := 0
-	const lookaheadLimit = 4096
-	for step := 0; step < lookaheadLimit; step++ {
+	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
-		offset++
 		switch tok.TokenKind {
 		case token.LPAREN:
 			depth++
@@ -4736,22 +4719,14 @@ func (p *Parser) callableDefinitionAhead() bool {
 				// return annotation, '=', or a brace block. Nullary shapes
 				// require the annotation ('f() = x' and 'f() {' stay
 				// expression territory).
-				for rest := 0; rest < 16; rest++ {
-					next := cursor.Peek(offset)
-					offset++
-					if next.TokenKind == token.TRIVIA || next.TokenKind == token.COMMENT {
-						continue
-					}
-					switch next.TokenKind {
-					case token.COLON, token.ARROW:
-						return true
-					case token.ASSIGN, token.LBRACE:
-						return sawAnnotation
-					default:
-						return false
-					}
+				switch significantAt(cursor, offset+1) {
+				case token.COLON, token.ARROW:
+					return true
+				case token.ASSIGN, token.LBRACE:
+					return sawAnnotation
+				default:
+					return false
 				}
-				return false
 			}
 		case token.LBRACE:
 			braceDepth++
@@ -4769,7 +4744,6 @@ func (p *Parser) callableDefinitionAhead() bool {
 			return false
 		}
 	}
-	return false
 }
 
 // parseFunctionDefinitionFromName parses the canonical declaration-form
@@ -5387,7 +5361,7 @@ func (p *Parser) parseADTTypeFromName(name *ast.Identifier) *ast.ADTType {
 		return adt
 	}
 
-	return adt
+	return p.finishTypeDeclaration(adt)
 }
 
 // validSectionName admits ELF (.shared) and Mach-O (__DATA,__shared)

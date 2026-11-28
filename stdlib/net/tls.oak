@@ -1,0 +1,6 @@
+package tls
+
+
+
+pub Version: type = Negotiate | Tls12 | Tls13
+pub number: (version: Version): u32 = version ? | .Negotiate => u32(0) | .Tls12 => u32(12) | .Tls13 => u32(13)

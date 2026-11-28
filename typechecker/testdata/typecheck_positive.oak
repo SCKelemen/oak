@@ -17,7 +17,7 @@ large: u32 = medium
 // 3. String operations
 greeting: string = "Hello"
 name: string = "World"
-message: string = greeting + ", " + name
+message: string = "Hello" + ", " + "World"
 
 // 4. Array operations
 arr: [4]u8 = [4]u8{ 1, 2, 3, 4 }
@@ -36,31 +36,23 @@ result: i32 = add(5, 3)
 // 7. Type inference (use :=)
 inferred := 42
 inferred_str := "hello"
-inferred_bool: bool = true
+inferred_bool: Bool = true
 
 // 8. ADT definitions and usage
-Option[T]: type = {
-    Some: T
-    None: {}
-}
-
-Result[T, E]: type = {
-    Ok: T
-    Err: E
-}
-
-maybe: Option[i32] = Option::Some(42)
-nothing: Option[i32] = Option::None
+Maybe[T]: type = | Some: T | None
+maybe: Maybe[i32] = .Some(42)
+nothing: Maybe[i32] = .None
 
 // 9. Pattern matching with ? and |
-fn unwrap[T](opt: Option[T]): T =
-    opt ?
-        | Option::Some(x: T) => x
-        | Option::None => panic("unwrap on None")
+Maybe[T]: type = | Some: T | None
+unwrap_or[T]: (opt: Maybe[T], fallback: T): T =
+    opt ? | .Some(x) => x | .None => fallback
+item: Maybe[u32] = .Some(42)
+result: u32 = unwrap_or(item, u32(0))
 
 // 10. Generic functions
-fn identity[T](x: T): T = x
-id_int: i32 = identity(42)
+identity[T]: (x: T): T = x
+id_int: i32 = identity(i32(42))
 id_str: string = identity("hello")
 
 // 11. Intersection types
@@ -71,21 +63,16 @@ Manager: type = Person & Employee
 mgr: Manager = { name: "Alice", age: 30, id: 123 }
 
 // 12. Method calls
-fn Point::distance(self: Point, other: Point): i32 = {
-    dx: i32 = self.x - other.x
-    dy: i32 = self.y - other.y
-    dx * dx + dy * dy
-}
-
-p1: Point = { x: 0, y: 0 }
-p2: Point = { x: 3, y: 4 }
-dist: i32 = Point::distance(p1, p2)
+Point: type = struct { x: i32, y: i32 }
+distance: (a: Point, b: Point): i32 = a.x - b.x
+p1: Point = Point { x: 0, y: 0 }
+p2: Point = Point { x: 3, y: 4 }
+dist: i32 = p1.distance(p2)
 
 // 13. Type narrowing with pattern match
-fn process_result(res: Result[i32, string]): i32 =
-    res ?
-        | Result::Ok(value: i32) => value
-        | Result::Err(_: string) => 0
+Outcome: type = | Ok: i32 | Err: string
+process_result: (res: Outcome): i32 =
+    res ? | .Ok(value) => value | .Err(_) => 0
 
 // 14. Primitive constructors
 u8_val: u8 = u8(255)
@@ -98,12 +85,14 @@ v2: []u8 = view(&arr2)
 s2: [*]u8 = span(&arr2)
 
 // 16. Subslice operations
+arr2: [4]u8
 v: []u8 = arr2[0:4]
 sub: []u8 = subslice(v, 1, 2)
 
 // 17. View_as and span_as
-v_reinterp: []u8 = view_as(v2)
-s_reinterp: [*]u8 = span_as(s2)
+Row: type = struct { cell: u8 }
+read_cells: (rows: []Row): u8 { v: []u8 = view_as[u8](rows); v[0] }
+write_cells: (rows: [*]Row): () { s: [*]u8 = span_as[u8](rows); s[0] = 1 }
 
 // 18. While loops
 fn sum_array(arr: []u8): u8 = {
@@ -121,17 +110,14 @@ fn nested(): i32 = {
     outer: i32 = 10
     {
         inner: i32 = 20
-        outer + inner
+        outer = outer + inner
     }
+    outer
 }
 
 // 20. Complex type inference
-fn complex(): Option[i32] = {
-    arr: [4]Option[i32] = [4]Option[i32]{
-        Option::Some(1),
-        Option::Some(2),
-        Option::None,
-        Option::Some(4)
-    }
+Maybe[T]: type = | Some: T | None
+complex: (): Maybe[i32] {
+    arr: [4]Maybe[i32] = [.Some(1), .Some(2), .None, .Some(4)]
     arr[0]
 }

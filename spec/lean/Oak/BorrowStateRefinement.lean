@@ -135,4 +135,38 @@ theorem recompute_represents_release (views spans : Nat) :
 theorem both_kinds_flagged :
     ownerStateFor true true = none := rfl
 
+/-- A typed projection path, ordered from the store back to the root as in
+    `TypeChecker.checkIndexAssignmentStatement`. An element of a span has
+    its own write authority. Fields and owned elements inherit authority. -/
+inductive Projection where
+  | field | ownedElement | viewElement | spanElement
+  deriving DecidableEq
+
+inductive WritableProjection : List Projection → Prop where
+  | root : WritableProjection []
+  | field : WritableProjection rest → WritableProjection (.field :: rest)
+  | owned : WritableProjection rest → WritableProjection (.ownedElement :: rest)
+  | span : WritableProjection (.spanElement :: rest)
+
+/-- Static permission only. The independent live-loan check must also allow
+    use of the place from which the projection starts. -/
+def admitProjectedWrite : List Projection → Bool
+  | [] => true
+  | .viewElement :: _ => false
+  | .spanElement :: _ => true
+  | .field :: rest | .ownedElement :: rest => admitProjectedWrite rest
+
+theorem projectedWrite_iff_writable (path : List Projection) :
+    admitProjectedWrite path = true ↔ WritableProjection path := by
+  induction path with
+  | nil => exact ⟨fun _ => .root, fun _ => rfl⟩
+  | cons p rest ih =>
+    cases p with
+    | field =>
+      exact ⟨fun h => .field (ih.mp h), fun h => by cases h with | field h => exact ih.mpr h⟩
+    | ownedElement =>
+      exact ⟨fun h => .owned (ih.mp h), fun h => by cases h with | owned h => exact ih.mpr h⟩
+    | viewElement => exact ⟨fun h => Bool.noConfusion h, fun h => by cases h⟩
+    | spanElement => exact ⟨fun _ => .span, fun _ => rfl⟩
+
 end Oak.BorrowStateRefinement

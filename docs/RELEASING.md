@@ -32,6 +32,24 @@ binary from a clean tagged checkout (Go 1.24 and later), and
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
+## Rehearsing a release candidate
+
+Run the Release workflow against the candidate commit's branch before tagging.
+
+```sh
+gh workflow run release.yml --ref specification
+```
+
+Leave the tag input empty. The run uploads both archives and their checksums
+as workflow artifacts. Each ARM64 host extracts its archive into a temporary
+directory and uses that compiler to build and run the standard-library ring
+example with the C backend, native backend, Oak linker, and WASI target. It
+also executes a Core Wasm loop and runs Oak's own solver on all nine rows of
+the Quantum example. It builds `oakcurl` against the packaged networking SDK
+and exercises HTTP/1.1, HTTP/2 and HTTP/3 against local servers. The archive
+names carry Go's embedded module version. The build checks the revision in
+each compiler against the source commit.
+
 ## Cutting a release
 
 ```sh
@@ -42,21 +60,23 @@ git push origin v0.1.0
 
 For the tag, the workflow:
 
-1. builds `oak` for darwin/arm64 and linux/arm64 with cgo disabled and
-   `-trimpath`, outside the checkout so the version is not stamped `+dirty`,
-   and fails unless each binary reports exactly the tag;
-2. qualifies each archive on its own hardware (`macos-15`,
-   `ubuntu-24.04-arm`), outside any checkout: the checksum verifies, and the C,
-   native and Oak-linked builds of `examples/stdlib_ring.oak` each exit 42;
+1. builds `oak` with cgo disabled and `-trimpath` on darwin/arm64 and
+   linux/arm64, checks its version against the tag, and builds the host's
+   networking SDK with cgo enabled into `oak-libs/<os>/arm64` beside it;
+2. verifies the checksum and runs the same native, Wasm and solver checks
+   on `macos-15` and `ubuntu-24.04-arm`;
 3. creates a draft release with the archives and `SHA256SUMS`, with
    generated notes.
 
 Review the notes, add the migration notes, and publish the draft. To rebuild
-an existing tag, run the workflow by hand with the tag's name; it replaces the
-draft's assets.
+an existing draft, run the workflow by hand with the tag's name to replace
+the draft's assets.
 
 ## Verifying a download
 
 ```sh
-shasum -a 256 -c SHA256SUMS --ignore-missing
+# Download SHA256SUMS and the archive for your host to the same directory.
+archive=oak-v0.1.0-darwin-arm64.tar.gz
+awk -v file="$archive" '$2 == file { print; found++ } END { exit found != 1 }' SHA256SUMS > expected
+shasum -a 256 -c expected
 ```

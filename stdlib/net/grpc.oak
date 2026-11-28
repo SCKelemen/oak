@@ -1,0 +1,96 @@
+package grpc
+
+import("net/http")
+import("net/status")
+
+pub(opaque) Channel: type = struct { id: i64 }
+pub(opaque) Stream: type = struct { id: i64 }
+pub Received: type = Message: u32 | End | Failed: status.Code
+
+native_connect: (target: c.Ptr, n: c.Size, secure: c.UInt32, roots: c.Ptr, rn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_connect")
+native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_disconnect")
+native_unary: (id: c.Int64, path: c.Ptr, pn: c.Size, body: c.Ptr, n: c.Size, dst: c.Ptr, cap: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_unary")
+native_stream: (id: c.Int64, path: c.Ptr, pn: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_open_stream")
+native_half_close: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_half_close")
+native_release: (id: c.Int64): () effects { Os.Syscall } = c.extern("oak_rpc_release")
+native_recv: (id: c.Int64, dst: c.Ptr, cap: c.Size, unary: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_recv")
+native_send: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_send")
+native_finish: (id: c.Int64, code: c.UInt32, msg: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_finish")
+native_is_grpc: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_is_grpc")
+native_match: (id: c.Int64, method: c.Ptr, mn: c.Size, path: c.Ptr, pn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpc_match")
+
+connect_with: (target: string, secure: u32, roots: string): Result[Channel, status.Code] {
+  target_bytes: []u8 = str_bytes(target)
+  anchors: []u8 = str_bytes(roots)
+  id: i64 = i64(native_connect(c.span_of(target_bytes), c.UInt32(secure), c.span_of(anchors)))
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Channel { id: id }) }
+}
+pub connect: (target: string): Result[Channel, status.Code] = connect_with(target, u32(1), "")
+pub connect_tls: (target: string, roots: string): Result[Channel, status.Code] = connect_with(target, u32(1), roots)
+pub connect_plaintext: (target: string): Result[Channel, status.Code] = connect_with(target, u32(0), "")
+pub close: (channel: Channel): () { native_close(c.Int64(channel.id)) }
+pub unary: (channel: Channel, method: string, body: []u8, dst: [*]u8, timeout_ms: u32): Result[u32, status.Code] {
+  method_bytes: []u8 = str_bytes(method)
+  status.count(i64(native_unary(c.Int64(channel.id), c.span_of(method_bytes), c.span_of(body), c.span_mut_of(dst), c.UInt32(timeout_ms))))
+}
+
+pub open_stream: (channel: Channel, method: string, timeout_ms: u32): Result[Stream, status.Code] {
+  method_bytes: []u8 = str_bytes(method)
+  id: i64 = i64(native_stream(c.Int64(channel.id), c.span_of(method_bytes), c.UInt32(timeout_ms)))
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Stream { id: id }) }
+}
+pub close_send: (stream: Stream): status.Code = status.from_native(i64(native_half_close(c.Int64(stream.id))))
+pub close_stream: (stream: Stream): () { native_release(c.Int64(stream.id)) }
+pub send: (stream: Stream, message: []u8): status.Code =
+  status.from_native(i64(native_send(c.Int64(stream.id), c.span_of(message))))
+pub receive: (stream: Stream, dst: [*]u8): Received {
+  n: i64 = i64(native_recv(c.Int64(stream.id), c.span_mut_of(dst), c.UInt32(0)))
+  n == i64(0) - i64(17) ? { .End } |
+  n < i64(0) ? { .Failed(status.from_native(n)) } | { .Message(u32_trunc_u64(u64_bits_i64(n))) }
+}
+
+pub is_rpc: (req: http.Request): Bool = i64(native_is_grpc(c.Int64(req.id))) == i64(1)
+pub matches: (req: http.Request, method: string): Bool {
+  empty: []u8 = str_bytes("")
+  method_bytes: []u8 = str_bytes(method)
+  i64(native_match(c.Int64(req.id), c.span_of(empty), c.span_of(method_bytes))) == i64(1)
+}
+pub incoming: (req: http.Request): Stream = Stream { id: req.id }
+pub read_unary: (req: http.Request, dst: [*]u8): Result[u32, status.Code] =
+  status.count(i64(native_recv(c.Int64(req.id), c.span_mut_of(dst), c.UInt32(1))))
+pub finish: (req: http.Request, code: status.Code, detail: string): status.Code {
+  detail_bytes: []u8 = str_bytes(detail)
+  status.from_native(i64(native_finish(c.Int64(req.id), c.UInt32(status.number(code)), c.span_of(detail_bytes))))
+}
+pub reply: (req: http.Request, message: []u8): status.Code {
+  sent: status.Code = send(incoming(req), message)
+  result: status.Code = finish(req, sent, "")
+  status.number(sent) == u32(0) ? result | sent
+}
+
+// Start a server-streaming call with one request, then receive until End.
+pub server_stream: (channel: Channel, method: string, message: []u8, timeout_ms: u32): Result[Stream, status.Code] {
+  stream: Stream = try open_stream(channel, method, timeout_ms)
+  sent: status.Code = send(stream, message)
+  code: status.Code = status.number(sent) == u32(0) ? close_send(stream) | sent
+  status.number(code) == u32(0) ? { .Ok(stream) } | {
+    close_stream(stream)
+    .Err(code)
+  }
+}
+
+native_client_reply: (id: c.Int64, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpc_client_reply")
+
+// Half-close a client-streaming call, receive its single reply and final
+// status, and release the stream on every path.
+pub close_and_receive: (stream: Stream, dst: [*]u8): Result[u32, status.Code] =
+  status.count(i64(native_client_reply(c.Int64(stream.id), c.span_mut_of(dst))))
+
+native_stub: (path: c.Ptr, pn: c.Size, wanted: c.Ptr, wn: c.Size, response: c.Ptr, n: c.Size, code: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_stub_unary")
+
+// The returned channel answers matching unary calls until grpc.close.
+pub test_unary_channel: (method: string, expected: []u8, response: []u8, code: status.Code): Result[Channel, status.Code] {
+  path: []u8 = str_bytes(method)
+  id: i64 = i64(native_stub(c.span_of(path), c.span_of(expected), c.span_of(response), c.UInt32(status.number(code))))
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Channel { id: id }) }
+}

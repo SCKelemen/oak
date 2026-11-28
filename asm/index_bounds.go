@@ -34,7 +34,12 @@ func termBounds(t *term, memo map[*term]indexBounds) indexBounds {
 	refine := false
 	switch t.kind {
 	case termIte:
-		l, r := boundsAt(t.left, t.width, memo), boundsAt(t.right, t.width, memo)
+		l := boundsAt(t.left, t.width, memo)
+		// The union already covers the word; the other arm cannot narrow it.
+		if l.lo == 0 && l.hi == m {
+			break
+		}
+		r := boundsAt(t.right, t.width, memo)
 		refined, refine = indexBounds{min(l.lo, r.lo), max(l.hi, r.hi)}, true
 	case termBinary:
 		switch t.op {

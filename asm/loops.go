@@ -4542,8 +4542,8 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// every candidate; terms past the size budget (a body of summarized
 	// calls to large functions) leave the loop as evidence rather than
 	// minutes of search.
-	if nodes := loopTermNodes(asmLoops, oakLoops); nodes > loopTermNodeBudget {
-		return evidence(fmt.Sprintf("the loops' terms hold %d nodes, past the coupling's budget of %d", nodes, loopTermNodeBudget))
+	if loopTermsExceedBudget(asmLoops, oakLoops, loopTermNodeBudget) {
+		return evidence(fmt.Sprintf("the loops' terms exceed the coupling's budget of %d nodes", loopTermNodeBudget))
 	}
 	// Coupling. A candidate pairs an Oak loop variable x of event k with a
 	// register r of the same width of the matching asm event through an
@@ -6359,8 +6359,7 @@ func restoreLoopEntryMemories(t *term, ev *loopEvent, memo map[*term]*term, vali
 		memo[t] = t
 		return t
 	}
-	out := *t
-	out.kbDone, out.sigBits = false, 0
+	out := t.copyForRewrite()
 	out.cond, out.left, out.right = cond, left, right
 	out.args = args
 	memo[t] = &out
@@ -6420,8 +6419,7 @@ func substituteMemo(t *term, sigma map[string]*term, memo map[*term]*term) *term
 		memo[t] = t
 		return t
 	}
-	out := *t
-	out.kbDone, out.sigBits = false, 0
+	out := t.copyForRewrite()
 	out.cond, out.left, out.right = cond, left, right
 	if lane, isExtraction := extractedLane(&out); isExtraction {
 		// A lane read out of a register the substitution made a pack of
@@ -6438,24 +6436,31 @@ func substituteMemo(t *term, sigma map[string]*term, memo map[*term]*term) *term
 // over.
 const loopTermNodeBudget = 250000
 
-// loopTermNodes counts the distinct term nodes of every event's terms on
-// both sides.
-func loopTermNodes(asmLoops, oakLoops []*loopEvent) int {
+// Count shared nodes once across both sides. The first node over the limit
+// settles admission. Only an explicit trace needs exact per-event counts.
+func loopTermsExceedBudget(asmLoops, oakLoops []*loopEvent, limit int) bool {
+	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	visited := map[*term]bool{}
-	var count func(t *term)
-	count = func(t *term) {
-		if t == nil || visited[t] {
+	var pending []*term
+	count := func(root *term) {
+		if root == nil || (!trace && len(visited) > limit) {
 			return
 		}
-		visited[t] = true
-		count(t.left)
-		count(t.right)
-		count(t.cond)
-		for _, arg := range t.args {
-			count(arg)
+		pending = append(pending, root)
+		for len(pending) > 0 {
+			t := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			if t == nil || visited[t] {
+				continue
+			}
+			visited[t] = true
+			if !trace && len(visited) > limit {
+				return
+			}
+			pending = append(pending, t.left, t.right, t.cond)
+			pending = append(pending, t.args...)
 		}
 	}
-	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
 	for k, side := range [][]*loopEvent{asmLoops, oakLoops} {
 		for j, ev := range side {
 			before := len(visited)
@@ -6475,6 +6480,9 @@ func loopTermNodes(asmLoops, oakLoops []*loopEvent) int {
 					count(w.guard)
 				}
 			}
+			if !trace && len(visited) > limit {
+				return true
+			}
 			if trace {
 				sideName := "asm"
 				if k == 1 {
@@ -6488,7 +6496,7 @@ func loopTermNodes(asmLoops, oakLoops []*loopEvent) int {
 			}
 		}
 	}
-	return len(visited)
+	return len(visited) > limit
 }
 
 // nodeBudget is the diagram nodes one loop proof may spend across all of
@@ -7826,8 +7834,7 @@ func pruneUnderFacts(premise *term, terms []*term) []*term {
 		cond, left, right := rewrite(t.cond), rewrite(t.left), rewrite(t.right)
 		args, argsChanged := rewriteTermArgs(t.args, rewrite)
 		if cond != t.cond || left != t.left || right != t.right || argsChanged {
-			copy := *t
-			copy.kbDone, copy.sigBits = false, 0
+			copy := t.copyForRewrite()
 			copy.cond, copy.left, copy.right = cond, left, right
 			copy.args = args
 			out = &copy
@@ -7911,8 +7918,7 @@ func pruneUnder(premise *term, terms []*term, widthOf func(string) int) []*term 
 				// the budget.
 				c, l, r := rewrite(t.cond), rewrite(t.left), rewrite(t.right)
 				if c != t.cond || l != t.left || r != t.right {
-					copy := *t
-					copy.kbDone, copy.sigBits = false, 0
+					copy := t.copyForRewrite()
 					copy.cond, copy.left, copy.right = c, l, r
 					out = &copy
 				}
@@ -7943,8 +7949,7 @@ func pruneUnder(premise *term, terms []*term, widthOf func(string) int) []*term 
 				}
 				c, l, r := rewrite(t.cond), rewrite(t.left), rewrite(t.right)
 				if c != t.cond || l != t.left || r != t.right {
-					copy := *t
-					copy.kbDone, copy.sigBits = false, 0
+					copy := t.copyForRewrite()
 					copy.cond, copy.left, copy.right = c, l, r
 					out = &copy
 				}
@@ -7952,8 +7957,7 @@ func pruneUnder(premise *term, terms []*term, widthOf func(string) int) []*term 
 		default:
 			l, r := rewrite(t.left), rewrite(t.right)
 			if l != t.left || r != t.right {
-				copy := *t
-				copy.kbDone, copy.sigBits = false, 0
+				copy := t.copyForRewrite()
 				copy.left, copy.right = l, r
 				out = &copy
 			}
@@ -9054,7 +9058,7 @@ func renameLoopMemory(t *term, from string, entryLog []*spanWrite, base string, 
 		if t.name == from {
 			out = memoryAt(entryLog, index, selectTerm(base, index, t.width))
 		} else if index != t.left {
-			copied := *t
+			copied := t.copyForRewrite()
 			copied.left = index
 			out = &copied
 		} else {
@@ -9076,9 +9080,8 @@ func renameLoopMemory(t *term, from string, entryLog []*spanWrite, base string, 
 		if left == t.left && right == t.right && cond == t.cond {
 			out = t
 		} else {
-			copied := *t
+			copied := t.copyForRewrite()
 			copied.left, copied.right, copied.cond = left, right, cond
-			copied.id = 0
 			out = &copied
 		}
 	}

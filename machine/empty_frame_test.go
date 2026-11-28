@@ -16,12 +16,13 @@ func emptyFrameFixture(body ...asm.Item) *asm.Function {
 
 func TestElideEmptyFrameRemovesExactAdjustments(t *testing.T) {
 	input := emptyFrameFixture(ins("mov", w(0), w(1)))
+	input.OutgoingArgs = 16 // initially reserved for a call that was inlined
 	before := cloneFunction(input)
 	elided, frames, err := ElideEmptyFrame(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if frames != 1 || elided.Frame != 0 {
+	if frames != 1 || elided.Frame != 0 || elided.OutgoingArgs != 0 {
 		t.Fatalf("frames = %d, frame = %d", frames, elided.Frame)
 	}
 	want := "mov w0, w1\nreturn:\nret\n"
