@@ -7080,10 +7080,22 @@ func splitDecideOn(premise, a, b, cond *term, widthOf func(string) int, budget *
 func componentBlaster(names []string, widths map[string]int, premise, a, b *term) *blaster {
 	parent := map[string]string{}
 	find := func(x string) string {
-		for parent[x] != "" && parent[x] != x {
-			x = parent[x]
+		root := x
+		for {
+			next := parent[root]
+			if next == "" || next == root {
+				break
+			}
+			root = next
 		}
-		return x
+		// Compress the path without changing the representative used for
+		// block ordering. A wide comparison can join thousands of atoms.
+		for x != root {
+			next := parent[x]
+			parent[x] = root
+			x = next
+		}
+		return root
 	}
 	union := func(x, y string) {
 		rx, ry := find(x), find(y)

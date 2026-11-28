@@ -26,13 +26,8 @@ func TestGlobalArrayTypeRoundTrip(t *testing.T) {
 	}
 }
 
-func TestGlobalArrayShapeLegacyAndRefusals(t *testing.T) {
-	// The spelling the printer used before 2026-10-08 still reads.
-	for _, text := range []string{"(u8[64])", "u8[64]"} {
-		if _, count, _, ok := globalArrayShape(Global{Type: text, Aggregate: true, Size: 64}); !ok || count != 64 {
-			t.Errorf("%s: legacy spelling not read", text)
-		}
-	}
+// Legacy spellings are covered by TestGlobalArrayTypeSpellings.
+func TestGlobalArrayShapeRefusals(t *testing.T) {
 	for _, g := range []Global{
 		{Type: "[64]u8", Aggregate: true, Size: 63},   // the shape must account for exactly Size
 		{Type: "[64]u8", Aggregate: false, Size: 64},  // a scalar cell is not an array

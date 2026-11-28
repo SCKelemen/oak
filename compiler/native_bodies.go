@@ -104,9 +104,23 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// lowered all the same — a package compiled for its exports has no
 	// entry point of its own, and a test lowers each function it names.
 	graph := nativegen.BuildCallGraph(functions)
+	// An executable's bodies that main does not reach are not lowered at
+	// all (Options.EntryReachable): the C backend keeps them, and no
+	// verdict, fallback, or verifier time is spent on code no path runs.
+	var live map[string]bool
+	if comp.options.EntryReachable {
+		live = graph.EntryReachable()
+	}
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil || fn.Body == nil || fn.AsmBacked || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 {
+			continue
+		}
+		if live != nil && !live[fn.Name.Value] {
+			if result.Unreachable == nil {
+				result.Unreachable = map[string]bool{}
+			}
+			result.Unreachable[fn.Name.Value] = true
 			continue
 		}
 		// A function with a dispatch clause (docs/spec/93-simd.md §6) is the
@@ -291,7 +305,11 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	for _, root := range nativegen.VerdictRoots(result.Verdicts, symbolNames) {
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %s keeps %d caller(s) trusted through its verdict (%s): %s", root.Name, len(root.Blocked), root.Reason, strings.Join(root.Blocked, ", "))))
 	}
-	if unreachable := graph.Unreachable(); len(unreachable) > 0 {
+	if len(result.Unreachable) > 0 {
+		// An executable build's report: the count, not the names — under
+		// a standard-library import they are most of the library.
+		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %d function(s) main does not reach were not lowered (the C backend keeps them; the Oak linker's image holds none)", len(result.Unreachable))))
+	} else if unreachable := graph.Unreachable(); len(unreachable) > 0 {
 		diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: call graph: %d function(s) no entry point reaches after helper expansion: %s", len(unreachable), strings.Join(unreachable, ", "))))
 	}
 	if comp.options.OptReport || os.Getenv("OAK_OPT_REPORT") != "" {
@@ -491,10 +509,13 @@ func nativeOptIRRegionBindings(metadata optir.RegionMemoryMetadata, tc *typechec
 // verdict by Oak name, each body left to the C backend with the reason,
 // and the diagnostics that say the same in prose.
 type nativeLowering struct {
-	Functions   []*asm.Function
-	Data        []asm.DataSymbol
-	Verdicts    map[string]asm.Verdict
-	Fallbacks   map[string]string
+	Functions []*asm.Function
+	Data      []asm.DataSymbol
+	Verdicts  map[string]asm.Verdict
+	Fallbacks map[string]string
+	// Unreachable names the bodies an executable build left unlowered
+	// because its entry point does not reach them (Options.EntryReachable).
+	Unreachable map[string]bool
 	Diagnostics []*diagnostic.Diagnostic
 	// Report is the optimization report: what the candidate search tried,
 	// kept, and set aside for each body, with the facts that licensed it.

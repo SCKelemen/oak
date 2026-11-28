@@ -138,41 +138,33 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 
 	// Declarator. Owned arrays are wrapper-struct values (codegen/arrays.go),
 	// so they take the ordinary type-then-name form.
-	declarator := ""
-	if decl.Type != nil {
-		if fn, isFunction := decl.Type.(*ast.FunctionTypeExpression); isFunction {
-			declarator = "static " + cg.cFunctionPointer(fn, name)
-		}
-		if indexExpr, isIndex := decl.Type.(*ast.IndexExpression); isIndex {
-			// Generic instantiations (Ring[u8, 8]) are struct types, not
-			// arrays — the template's arity disambiguates (codegen/mono.go).
-			if mangled, isGeneric := cg.genericAnnotationName(indexExpr); isGeneric {
-				declarator = fmt.Sprintf("static %s %s", cg.cTypeName(mangled), name)
-			}
-		}
-		if declarator == "" && decl.NativeAddressed {
-			// A natively lowered body addresses this global through its
-			// symbol (docs/spec/94-assembler.md §9): external linkage under
-			// the assembler label the companion object names — a spelling
-			// no function's mangled name can take (cg.globalSymbol).
-			declarator = fmt.Sprintf("%s %s __asm__(OAK_GLOBAL_LABEL(\"%s\"))", cg.parseTypeExpression(decl.Type), name, cg.globalSymbol(decl.Name.Value))
-		}
-		if declarator == "" {
-			storage := "static"
-			if cg.isConstantGlobal(decl) {
-				// A global no statement writes, borrows, or addresses is a
-				// C constant (docs/spec/90-backend.md section 8a): the C
-				// compiler folds it — `x / page_size` becomes a shift where
-				// a mutable static would divide (the OS pilot's R2).
-				storage = "static const"
-			}
-			declarator = fmt.Sprintf("%s %s %s", storage, cg.parseTypeExpression(decl.Type), name)
-		}
-	} else {
-		// Inferred globals need an annotation for static storage.
+	if decl.Type == nil {
 		cg.write(fmt.Sprintf("OAK_GLOBAL_NEEDS_TYPE_ANNOTATION(%s);\n", name))
 		cg.globalError(decl, "global %s needs a type annotation for static storage", decl.Name.Value)
 		return
+	}
+	var declarator string
+	switch typ := decl.Type.(type) {
+	case *ast.FunctionTypeExpression:
+		declarator = cg.cFunctionPointer(typ, name)
+	case *ast.IndexExpression:
+		// Generic instantiations (Ring[u8, 8]) use their concrete struct type.
+		if mangled, ok := cg.genericAnnotationName(typ); ok {
+			declarator = fmt.Sprintf("%s %s", cg.cTypeName(mangled), name)
+		}
+	}
+	storage := "static "
+	if declarator == "" {
+		declarator = fmt.Sprintf("%s %s", cg.parseTypeExpression(decl.Type), name)
+		if !decl.NativeAddressed && cg.isConstantGlobal(decl) {
+			storage = "static const "
+		}
+	}
+	if decl.NativeAddressed {
+		// The companion object addresses the same cell regardless of its C type.
+		declarator += fmt.Sprintf(" __asm__(OAK_GLOBAL_LABEL(\"%s\"))", cg.globalSymbol(decl.Name.Value))
+	} else {
+		declarator = storage + declarator
 	}
 
 	// Declared placement (docs/spec/65-machine-memory.md): the linker

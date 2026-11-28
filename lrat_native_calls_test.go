@@ -110,6 +110,13 @@ func lratRV64CallContract(t *testing.T) string {
 	return c.String()
 }
 
+const lratPreflightMain = `
+main: (): i32 {
+  header: [8]u32 = [8]u32{ u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0), u32(0) }
+  lrat_record_fits(view(&header)) ? i32(1) | i32(0)
+}
+`
+
 // Shared production prefix and linked symbol extraction for both ISA contracts.
 func lratPreflightExecutable(t *testing.T, arch, lane, unit, cpu string) func(string) (elf.Symbol, []byte) {
 	t.Helper()
@@ -117,7 +124,10 @@ func lratPreflightExecutable(t *testing.T, arch, lane, unit, cpu string) func(st
 	if !ok {
 		t.Fatal("preflight extraction boundary lost")
 	}
-	data, err := compiler.New().WithSource("lrat.oak", source+"\nmain: (): i32 = i32(0)\n").
+	// An executable links only the bodies main reaches (docs/spec/94-assembler.md,
+	// "Entry reachability for executables"), so main calls the preflight entry;
+	// lrat_record_fits reaches lrat_header_fits, lrat_fits and lrat_alloc_fits.
+	data, err := compiler.New().WithSource("lrat.oak", source+lratPreflightMain).
 		WithAsmUnit("lrat."+lane+".oakasm", unit).
 		WithTarget(target.Target{OS: target.OSLinux, Arch: arch}).WithCPU(cpu).EmitExecutable().Get()
 	if err != nil {

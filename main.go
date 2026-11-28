@@ -131,7 +131,7 @@ func buildPackage(args []string) int {
 	fs.BoolVar(&nativeBodies, "native", false, "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)")
 	fs.BoolVar(&verifyFresh, "verify-fresh", false, "verify every natively lowered body anew, bypassing the verdict cache under the temporary directory (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
 	fs.BoolVar(&optReport, "opt-report", false, "print the native lane's optimization report: what the candidate search tried, kept, and set aside for each body, with the facts that licensed it (OAK_OPT_REPORT=1 does the same; docs/notes/optimizer-search-2026-09.md)")
-	fs.StringVar(&linkMode, "link", "c", "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, a relocatable object on a freestanding target; implies -native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board)")
+	fs.StringVar(&linkMode, "link", "c", "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, an ad-hoc signed Mach-O executable that dyld starts on darwin/arm64, a relocatable object on a freestanding target; implies -native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board)")
 	fs.BoolVar(&verified, "verified", false, "hold the build to the verified native profile: every body lowered natively with a proven verdict, none witnessed, trusted, or left to C; the refusal lists what holds the program back (implies -link oak; docs/spec/94-assembler.md section 9)")
 	rest, code, stop := parseFlags(fs, args)
 	if stop {
@@ -156,6 +156,12 @@ func buildPackage(args []string) int {
 	}
 	if linkMode != "c" && linkMode != "oak" && linkMode != "oak-image" {
 		fmt.Fprintf(os.Stderr, "oak build: -link takes c, oak, or oak-image, got %q\n", linkMode)
+		return 2
+	}
+	if linkMode == "oak-image" && tgt.OS == target.OSDarwin {
+		// The image is an ELF for an emulator or a board; the Oak-linked
+		// darwin program is the Mach-O executable of -link oak.
+		fmt.Fprintf(os.Stderr, "oak build: -link oak-image writes a standalone ELF image, not a %s executable; use -link oak (docs/spec/94-assembler.md section 9)\n", tgt)
 		return 2
 	}
 	if tgt.CoreWasm() && (verified || nativeBodies || asmGiven || linkMode != "c" || cpu != "" || opt != "" || emitC || strings.HasSuffix(output, ".c") || header != "" || leanOut != "" || metalOut != "" || metalCheck || lines) {
@@ -397,6 +403,10 @@ func buildOne(dir, output, header, leanOut, leanNS, leanFloats, metalOut, profil
 	// In native mode the C carries prototypes for the units the object
 	// realizes; the inline-__asm__ C emitted above is for -emit-c only.
 	var object []byte
+	if !objectOutput {
+		// An executable: native lowering covers what main reaches.
+		comp = comp.WithEntryReachable()
+	}
 	code, object, err = emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -1017,6 +1027,7 @@ func runPackage(args []string) int {
 	if nativeBodies {
 		comp = comp.WithNativeBodies()
 	}
+	comp = comp.WithEntryReachable() // oak run builds an executable
 	code, object, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
