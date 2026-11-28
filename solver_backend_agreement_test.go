@@ -75,7 +75,7 @@ equal(main(), 0);`
 			t.Fatalf("%v\n%s", err, b)
 		}
 	})
-	for _, backend := range []string{"host C", "arm64", "verified Linux ARM64"} {
+	for _, backend := range []string{"host C", "arm64", "verified ARM64"} {
 		t.Run(backend, func(t *testing.T) {
 			out := filepath.Join(t.TempDir(), "program")
 			args := []string{"-o", out, source}
@@ -85,21 +85,27 @@ equal(main(), 0);`
 					t.Skip("requires an ARM64 host")
 				}
 				args = append([]string{"-native"}, args...)
-			case "verified Linux ARM64":
-				if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" {
-					t.Skip("requires Linux ARM64 to execute Oak's linked ELF")
+			case "verified ARM64":
+				if runtime.GOARCH != "arm64" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
+					t.Skip("requires an ARM64 host that can execute Oak's linked binary")
 				}
-				args = append([]string{"-verified", "-target", "linux/arm64"}, args...)
+				args = append([]string{"-verified", "-target", runtime.GOOS + "/arm64"}, args...)
 			}
 			code, log := runCLI(t, buildPackage, args)
 			if code != 0 {
 				t.Fatalf("build exited %d\n%s", code, log)
 			}
 			if backend == "arm64" {
-				for _, symbol := range []string{"advance", "gcd32", "checksum", "main"} {
+				// The executable inlines advance into checksum. The library
+				// object also lowers the externally callable advance body.
+				for _, symbol := range []string{"gcd32", "checksum", "main"} {
 					if !strings.Contains(log, "asm unit "+symbol+": proven equal") {
 						t.Fatalf("missing native verdict for %s\n%s", symbol, log)
 					}
+				}
+				code, objectLog := runCLI(t, buildPackage, []string{"-native", "-o", out + ".o", source})
+				if code != 0 || !strings.Contains(objectLog, "asm unit advance: proven equal") {
+					t.Fatalf("native object exit %d\n%s", code, objectLog)
 				}
 			}
 			if b, err := exec.CommandContext(t.Context(), out).CombinedOutput(); err != nil {
