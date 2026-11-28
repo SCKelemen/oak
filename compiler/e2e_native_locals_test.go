@@ -2,11 +2,11 @@ package compiler
 
 import "testing"
 
-// `oak run -native` panicked ("assignment to entry in nil map",
+// `oak run --native` panicked ("assignment to entry in nil map",
 // asm/verify.go declareLocal) on any function returning a record whose
 // body binds a local: the verifier's Oak lowering never initialized its
 // locals table on the Verify path (docs/notes/oak-requests-2026-09-13.md
-// finding 1). The standard prelude has such functions, so every `-native`
+// finding 1). The standard prelude has such functions, so every `--native`
 // build of a program importing std hit it. The program here is
 // self-contained: the panic needs only a record-returning function that
 // binds a local.

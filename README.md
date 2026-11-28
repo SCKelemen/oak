@@ -61,13 +61,13 @@ it does not print anything.
 ./build/demo
 
 # Inspect the generated C.
-./build/oak build -emit-c -o build/demo.c demo.oak
+./build/oak build --emit-c -o build/demo.c demo.oak
 
 # Run a package from the repository.
 ./build/oak run examples/modules
 ```
 
-Flags precede positional arguments. `oak build` accepts a source file or
+Flags may precede or follow positional arguments, up to `--`. `oak build` accepts a source file or
 package directory; `oak run` takes a package directory. The original
 `oak file.oak` form writes C beside the input. Running `oak` without arguments,
 or `oak repl`, starts the REPL.
@@ -148,7 +148,7 @@ program and target.
 | `freestanding/arm`, `freestanding/riscv32` | C through an external compiler; MCU execution fixtures under QEMU |
 | `core/wasm32` | Experimental direct scalar Wasm emission and independent byte/type validation |
 
-`-target os/arch` selects a target; `OAKOS` and `OAKARCH` provide defaults.
+`--target os/arch` selects a target; `OAKOS` and `OAKARCH` provide defaults.
 Cross-compiling through C needs a suitable toolchain, such as Zig, cross Clang
 with a sysroot, or a GNU cross compiler. Cross-running a Linux package needs
 QEMU or `OAK_EMULATOR`. See [backend rules](docs/spec/90-backend.md) and
@@ -159,14 +159,14 @@ executables using Oak's assembler and linker, without a C compiler or system
 linker:
 
 ```sh
-./build/oak build -verified -target linux/arm64 -o build/demo-arm64 demo.oak
-./build/oak build -verified -target linux/riscv64 -o build/demo-rv64 demo.oak
+./build/oak build --verified --target linux/arm64 -o build/demo-arm64 demo.oak
+./build/oak build --verified --target linux/riscv64 -o build/demo-rv64 demo.oak
 ```
 
-`-native` attempts native lowering within an ordinary build. `-link oak`
+`--native` attempts native lowering within an ordinary build. `--link oak`
 requires all bodies to lower natively and uses Oak's linker; the freestanding
-route emits an object, while `-link oak-image` emits a freestanding image.
-`-verified` implies Oak linking and requires every body to receive a `proven`
+route emits an object, while `--link oak-image` emits a freestanding image.
+`--verified` implies Oak linking and requires every body to receive a `proven`
 verdict, refusing C fallbacks and `trusted` or `witnessed` bodies. This is a
 **scoped compiler admission policy**, not a proof of the complete compiler,
 linked image, loader, runtime, or hardware. The
@@ -175,12 +175,12 @@ linked image, loader, runtime, or hardware. The
 The same standalone scalar example can be emitted as Wasm:
 
 ```sh
-./build/oak build -target core/wasm32 -o build/demo.wasm demo.oak
+./build/oak build --target core/wasm32 -o build/demo.wasm demo.oak
 ```
 
 The [Wasm profile](docs/spec/91-wasm.md) supports scalar functions and control
 flow, with explicit refusals for unsupported forms. It currently has no memory,
-host imports, WASI, or Component Model ABI; `-verified` is refused. For this
+host imports, WASI, or Component Model ABI; `--verified` is refused. For this
 standalone-file path, keep the example free of a `package` declaration.
 The [local browser playground](playground/README.md) compiles and executes
 this subset. Wasm byte validation and execution tests do not establish
@@ -255,15 +255,15 @@ verdict. The [status matrix](docs/spec/STATUS.md) is the detailed evidence map.
 ## Tools and tests
 
 The CLI includes `build`, `run`, `install`, `vet`, `test`, `prove`, `protocol`,
-`list`, `doc`, `fmt`, `env`, `version`, `clean`, `completion`, `repl`, `lsp`,
+`list`, `doc`, `fmt`, `env`, `version`, `clean`, `autocomplete`, `repl`, `lsp`,
 and module/dependency/API commands under `mod`. `oak fmt` is a parse-preserving
 whitespace canonicalizer, not a general reflowing pretty-printer. The
 [VS Code extension](editors/vscode/README.md) connects the language server.
 
 ```sh
 ./build/oak vet examples/modules
-./build/oak test -run '^TestEpoch$' examples/time
-./build/oak test -list examples/testing
+./build/oak test --run '^TestEpoch$' examples/time
+./build/oak test --list examples/testing
 ```
 
 `oak test` supports unit tests, generated properties, fuzz targets, shrinking,

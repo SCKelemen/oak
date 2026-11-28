@@ -69,7 +69,7 @@ TestDecoded: (): () {
   test_check(false, u32(7100))
 }
 `})
-	code, results, stderr := runCLI(t, "-shrink", "0", dir)
+	code, results, stderr := runCLI(t, "--shrink", "0", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:7100" {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -91,7 +91,7 @@ TestDecoded: (): () {
 	if err := os.WriteFile(tampered, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	code, replay, _ := runCLI(t, "-replay", tampered, dir)
+	code, replay, _ := runCLI(t, "--replay", tampered, dir)
 	if code != 2 || replay[0].Status != "error" || replay[0].Divergence == nil {
 		t.Fatalf("divergence not reported: %d %+v", code, replay)
 	}

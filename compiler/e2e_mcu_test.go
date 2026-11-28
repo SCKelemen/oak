@@ -139,7 +139,7 @@ func TestE2EMicrocontrollerTargetsUnderQEMU(t *testing.T) {
 					return path
 				}
 				oakC := write("program.c", code)
-				// The Oak object exactly as `oak build -target` produces it.
+				// The Oak object exactly as `oak build --target` produces it.
 				objArgs := append(append([]string{}, drv.Args...), "-std=c99", "-O1", "-ffp-contract=off", "-c", "-o", filepath.Join(dir, "program.o"), oakC)
 				if out, err := exec.Command(drv.Path, objArgs...).CombinedOutput(); err != nil {
 					t.Fatalf("oak object: %v\n%s", err, out)

@@ -171,7 +171,7 @@ func (s *TraceSchema) describeAll(events []TraceEvent) []string {
 	return out
 }
 
-// eventIDs lists the schema's event IDs in ascending order, for -list output.
+// eventIDs lists the schema's event IDs in ascending order, for --list output.
 func (s *TraceSchema) eventIDs() []uint32 {
 	if s == nil {
 		return nil

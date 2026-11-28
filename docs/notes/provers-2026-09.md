@@ -2,7 +2,7 @@
 
 **Status: extraction done; the first increment of the certificate rung
 landed the same day (`125-verification.md` §3 "By certificate", §4
-`-solver sat`).**
+`--solver sat`).**
 2026-09-13, `specification` branch. Sources read once, on Samuel's ask to
 "check the Tamarin and ProVerif proofs, ParaFROST and cuda-cic, connect to
 crypto proofs, and want a very high-performance proof verification
@@ -179,7 +179,7 @@ remain open; the clause engine written in Oak
 sits beside the Go one and is the rung's default, the two agreeing clause
 for clause in count over the corpus; and the rung runs inside the prover
 written in Oak too (`certify.oak`), the solver recording its steps as
-words for the checker in the same process, so `-solver self` goes from
+words for the checker in the same process, so `--solver self` goes from
 the law file to a checked certificate with no Go on the path — the Go
 engine, the Go checker, and the Go ladder are the twins that must agree;
 and the solver's own laws are stated in `Oak.SolverLaws`, over the relation
@@ -207,7 +207,7 @@ text path spending half its wall time in the kernel: the driver writes
 one byte per `write` call. Both landed the same day: the driver buffers
 its output (flushed when full, before a spawn, at exit; the 562k-conflict
 row from 101 to 10 seconds, kernel time from 42 seconds to nil), and `oak
-prove -conflicts N` sets the solver's budget on both paths, so a row past
+prove --conflicts N` sets the solver's budget on both paths, so a row past
 the default can be asked for its certificate rather than the corpus paying
 for it on every run; the default budget then became 100 conflicts per
 clause with a floor of 200,000, which closes the 562k-conflict row in the
@@ -225,7 +225,7 @@ stopped allocating — the checking itself is about half a second on either
 side, the rest is reading a hundred megabytes of text. The text then went:
 the Go-driven rung takes the solver's word record straight to both
 checkers, the Oak one in the solver's process and the Go one through a
-file, the way `-solver self` has worked since the rung moved in-process. First run with CaDiCaL 3.0.1:
+file, the way `--solver self` has worked since the rung moved in-process. First run with CaDiCaL 3.0.1:
 `spec/oak/machines.oak`'s `bounded__step` — 14,987 BDD nodes under the
 blocked order — closes with a 204-step certificate checked in Go and in
 Oak; `spec/oak/shapes.oak`'s nine rows all agree):

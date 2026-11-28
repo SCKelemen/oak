@@ -44,7 +44,7 @@ Two consequences shape everything below.
 ## What exists (survey of 2026-09-15)
 
 **The C backend** emits C and hands it to the system compiler with
-`-std=c99 -ffp-contract=off` and the one `-O` level `-opt` selects
+`-std=c99 -ffp-contract=off` and the one `-O` level `--opt` selects
 (default 1; `cli.go`). Oak's own work before emission: proof-driven
 bounds-check elimination from the extents typechecker
 (`typechecker/extents.go`, `IndexProven`, consumed at every index site
@@ -66,8 +66,8 @@ dead-path removal wait for validated OptIR transformation and emission. Literal
 negation also stays out of source rewriting so canonicalization never mutates a
 source token that keys checked facts. The independent validation clone receives only
 the concrete generic ADT declarations recorded by the specializing checker;
-they are rebuilt through checked type substitution and never enter emission. `-opt
-0` against `-opt 2` still measures how much generic scalar work the C compiler
+they are rebuilt through checked type substitution and never enter emission. `--opt
+0` against `--opt 2` still measures how much generic scalar work the C compiler
 has left to do.
 
 The first target-neutral middle-end substrate now lives in `optir/`. It keeps
@@ -437,7 +437,7 @@ candidate search over the lane's transforms
 per-processor cost data for layer B's selection and scheduling, still to
 come. The chain: source equals rewritten body (A), rewritten body equals
 instructions (B), instructions mean what Arm's ASL and the RISC-V Sail
-export say (the assembler's proofs); `-verified` demands all of it.
+export say (the assembler's proofs); `--verified` demands all of it.
 
 ## Generic optimization coverage index
 
@@ -520,7 +520,7 @@ are the allocator's case above.
    the local pointers loaded from them, alignment facts as
    `__builtin_assume_aligned`, refinements and extents as
    `__builtin_assume` at loop headers: the C backend "a real backend"
-   (`performance.md` §9). Measured by `-opt 2` before and after on the
+   (`performance.md` §9). Measured by `--opt 2` before and after on the
    kernels; the C compiler's vectorizer is the consumer. **Measured
    2026-09-16 before landing, and found neutral on clang 21:** two store
    loops over a span and a view (`dst[i] = dst[i] + src[i] * k` over
@@ -604,5 +604,5 @@ backends; `benchmarks/kernels` times them against Go and Rust;
 targets before and after, the verifier's verdict per body (proven,
 witnessed, trusted, refused-and-fallen-back), and the host's load; a
 row that moves without its verdict holding is not a result. The native
-lane's numbers are compared to the C backend's at `-opt 2`, and the C
+lane's numbers are compared to the C backend's at `--opt 2`, and the C
 backend's to Rust's, so the two ratios compose into the goal's claim.

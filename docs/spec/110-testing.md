@@ -7,15 +7,15 @@ implemented bootstrap contract and explicitly identifies its limits.
 ## Entry points and discovery
 
 `oak test [flags] [directory | ./... ...]` compiles each selected directory as
-one bootstrap package through the ordinary checked C backend. Flags precede
-paths. An omitted path means the current directory. Recursive discovery skips
+one bootstrap package through the ordinary checked C backend. Flags may precede
+or follow paths. An omitted path means the current directory. Recursive discovery skips
 hidden directories, `vendor`, and `testdata`. Discovery and execution order are
-stable, and overlapping directory arguments are deduplicated. `-target os/arch`
+stable, and overlapping directory arguments are deduplicated. `--target os/arch`
 (`90-backend.md` §2a) builds the tests for that target through its cross
 toolchain and reports each test `built`, not run — a foreign binary cannot
 run here — and refuses a freestanding target, whose harness would need a C
-library; the modes that need a run (`-replay`, `-fuzz`, `-campaign`,
-`-sanitize`) need the host target.
+library; the modes that need a run (`--replay`, `--fuzz`, `--campaign`,
+`--sanitize`) need the host target.
 
 All immediate `.oak` siblings participate in the compilation. Only top-level
 functions in `*_test.oak` register tests. Names have an ASCII identifier spelling
@@ -27,15 +27,15 @@ and start with a prefix followed by an uppercase ASCII letter or underscore:
 | `Property` | `(data: []u8): ()` | Corpus plus generated cases |
 | `Fuzz` | `(data: []u8): ()` | Corpus plus four built-in seeds |
 | `Sim` | `(data: []u8): ()` | Corpus plus generated simulation inputs |
-| `Table` | `(row: []u8): ()` | One execution per row file under `testdata/oak/<Test>/rows`; a `max_bytes` file beside `rows` (a decimal byte count) raises that target's row limit above the run's `-max-bytes` |
+| `Table` | `(row: []u8): ()` | One execution per row file under `testdata/oak/<Test>/rows`; a `max_bytes` file beside `rows` (a decimal byte count) raises that target's row limit above the run's `--max-bytes` |
 | `Launch` | `(): ()` | One execution; every `test_launch` it makes is replayed on the GPU and compared |
 
 Methods, generic tests, extern tests, variadics, and other signatures reject.
 All functions still undergo the normal type, borrow, and discipline checks.
 The application `main` is compiled but is not used as the test entry point.
-`-run` filters all kinds; `-fuzz` selects mutation fuzz campaigns; `-sim` selects
+`--run` filters all kinds; `--fuzz` selects mutation fuzz campaigns; `--sim` selects
 simulation campaigns. No matching tests is an error, including empty discovery.
-`-list` discovers and validates registrations without native compilation.
+`--list` discovers and validates registrations without native compilation.
 
 Bootstrap package source is concatenated in filename order with source-boundary
 comments. Test registrations retain original filename and line. Compiler errors
@@ -54,28 +54,28 @@ imported packages are compiled as their clients see them.
 ## Isolation, outcomes, and reporting
 
 Every normal runner case runs in a fresh native child process. Assertions and
-bounds traps cannot terminate the host runner. `-timeout` bounds each execution;
-`-build-timeout` bounds C compilation.
+bounds traps cannot terminate the host runner. `--timeout` bounds each execution;
+`--build-timeout` bounds C compilation.
 
 **Resident workers.** The fresh process is a fork, not an exec: the runner
 starts one harness process per concurrent case slot in serve mode, sends each
 case to it as a length-checked record (test index, control-report path, input
 bytes), and the worker runs the case in a `fork()` of itself. Each case
 starts from the worker's initial application state, while process start-up (and, under
-`-sanitize`, the sanitizer runtime's initialization) is paid once per worker
+`--sanitize`, the sanitizer runtime's initialization) is paid once per worker
 rather than once per case. Process-bound native services can distinguish a
-fork from a fresh exec; use `-resident=false` when a test needs the latter.
+fork from a fresh exec; use `--resident=false` when a test needs the latter.
 The worker relays the child's wait status and its
 bounded output; a timed-out case kills the worker's process group and the pool
-replaces the worker. `-resident=false` runs one process per case, as Windows
+replaces the worker. `--resident=false` runs one process per case, as Windows
 and cross-built harnesses do. Measured on a trivial property: 62 cases a
 second per process, 1,080 a second resident
 (`testrunner.BenchmarkCampaign`, `BenchmarkCampaignPerProcess`). Native stdout/stderr and the control
 report are independently bounded to 64 KiB. Excess user output is truncated;
 control-report overflow fails the case. The control report is separate from
-stdout, so ordinary test output cannot corrupt `-json` results.
+stdout, so ordinary test output cannot corrupt `--json` results.
 
-**Process diagnostics.** `-trace-processes` writes one JSON record per
+**Process diagnostics.** `--trace-processes` writes one JSON record per
 compiler or harness launch attempt and resident case request to stderr.
 Each `oak-test-process` record includes the executable, exact argv array,
 effective working directory, and full launch environment (`NAME=value`
@@ -97,15 +97,15 @@ process group so a timeout can kill the worker and its active child.
 
 The flag explicitly includes environment values, so its output should be
 reviewed before sharing. It is separate from `-v`, which includes successful
-test output. Process records stay out of stdout's `-json` results, captured
+test output. Process records stay out of stdout's `--json` results, captured
 test output, and replay artifacts; concurrent records do not interleave.
 To compare a service failure under the two isolation modes, run the same
-selection with `-trace-processes` and then with
-`-trace-processes -resident=false`.
+selection with `--trace-processes` and then with
+`--trace-processes --resident=false`.
 
 This is process isolation for trusted development tests, not a security sandbox.
 Tests may use the host permissions available to them. Sanitizers are opt-in via
-`-sanitize` and require a supporting C compiler/runtime.
+`--sanitize` and require a supporting C compiler/runtime.
 
 `import(testing)` provides:
 
@@ -128,13 +128,13 @@ Tests may use the host permissions available to them. Sanitizers are opt-in via
   false was observed, so it is not a correctness failure; see "Failure
   classes" below.
 - `test_assume(condition)`: reject an input. Rejections do not count as passing
-  cases; exceeding `-max-discards` fails. A unit test cannot discard.
+  cases; exceeding `--max-discards` fails. A unit test cannot discard.
 - `testing_classify(id)`: mark a class reached in this execution. Each accepted
   execution counts once per class, even if a loop emits it repeatedly.
 - `testing_trace(id, a, b)`: record an author-defined semantic event with a
   stable `u32` ID and two `u64` payloads. Values are observations, not choices:
   the call consumes no choice-tape bytes and does not affect scheduling.
-- `-cover 10:5,20:1`: require minimum accepted-case counts for these class IDs in
+- `--cover 10:5,20:1`: require minimum accepted-case counts for these class IDs in
   each selected non-unit test. These are semantic labels, not code coverage.
 
 Ordinary `assert` remains always enabled. A generic trap has an exit/signal
@@ -213,23 +213,23 @@ signal; stable invariant IDs are preferred for stateful properties.
 
 Every generated attempt is a pure function of the root seed, the test name and
 the attempt index, so a campaign is the prefix of one deterministic sequence.
-`-workers N` (1..64) prepares and executes up to `N` attempts concurrently and
+`--workers N` (1..64) prepares and executes up to `N` attempts concurrently and
 then consumes their outcomes in attempt order: counts, discards, coverage, the
 failing attempt and its minimized input are identical for every worker count.
 Attempts prepared beyond the stopping point are executed but never counted.
 Each execution writes its own control report, so concurrent cases never share a
 file. Minimization and corpus replay remain sequential.
 
-`-campaign dir` makes a campaign resumable. After every batch the runner writes
+`--campaign dir` makes a campaign resumable. After every batch the runner writes
 `<dir>/<Test>-<package digest>.json` with the engine and build identity, seed,
 input limit, sanitizer mode, next attempt, and the accepted, case, discard and
 class counts. A later invocation with the same identity continues from the next
-attempt with those counts, so `-runs 1000000` can be split across many jobs
+attempt with those counts, so `--runs 1000000` can be split across many jobs
 over time; a satisfied campaign does no new work. State from a different build,
 test, seed or configuration rejects rather than mixing sequences. Results report
 `attempts`, the consumed prefix length including resumed attempts. Sharding
-across machines needs no extra mechanism: give each shard a distinct `-seed`.
-`-replay` never combines with a campaign.
+across machines needs no extra mechanism: give each shard a distinct `--seed`.
+`--replay` never combines with a campaign.
 
 ## Corpus and replay
 
@@ -248,7 +248,7 @@ C compiler version output, and any adapter manifest and object hashes. It is a u
 all host libraries, environment variables, CPU features, or external effects.
 Exact replay still requires preserving the relevant execution environment.
 
-`-replay artifact.json directory` executes exactly one concrete input and checks
+`--replay artifact.json directory` executes exactly one concrete input and checks
 both the build fingerprint and failure signature. A reproduced failure exits
 nonzero. Divergence is reported explicitly, including a now-passing input.
 Filtering does not change the compiled registration table, so selecting one test
@@ -276,14 +276,14 @@ missing side. JSON results carry it as `trace_divergence`.
 A `Table` target is data-driven conformance: the inputs are not generated,
 they are the files of `testdata/oak/<TestName>/rows/`, and each file is one
 row. The runner executes the rows once each in file-name order, skipping
-directories and dotfiles, and counts each executed row as a case. `-runs`,
+directories and dotfiles, and counts each executed row as a case. `--runs`,
 seeds, and the failure corpus do not apply: the rows are the corpus. A target
 whose rows directory is missing or empty is an error, never a vacuous pass;
-a row larger than `-max-bytes` is an error rather than a truncated case.
-`-max-bytes` is the runner's input ceiling for every target kind (choice
+a row larger than `--max-bytes` is an error rather than a truncated case.
+`--max-bytes` is the runner's input ceiling for every target kind (choice
 tapes, corpus inputs, and rows alike); its default is 256 bytes, so a
 table whose rows are longer — a 257-byte conformance vector, say — is run
-as `oak test -max-bytes 4096 ...`, and the refusal names the row and the
+as `oak test --max-bytes 4096 ...`, and the refusal names the row and the
 limit rather than truncating it. The ceiling is per row, not per table.
 
 The row's bytes reach the test as the `[]u8` argument. The row format is the
@@ -296,7 +296,7 @@ without a codec. The ordinary `test_check`, `testing_classify`, and
 Failure identity is the row: the result names the failing row (`row` in the
 JSON result, `row <file>: <signature>` in the failure text), the saved
 artifact carries the row name and the row bytes as its input, and the row is
-never minimized (a shrunk row is no longer the row). `-replay` of such an
+never minimized (a shrunk row is no longer the row). `--replay` of such an
 artifact executes the saved row. Execution stops at the first failing row so
 the reported row is the first in name order; name rows so that the order is
 the one the table's author wants read first.
@@ -343,7 +343,7 @@ spelled in the element's type; a fault the host did not raise fails it
 too. The result carries `launches`, the number recorded, and `device`,
 the GPU's name — or `skipped: <reason>` where there is none (not macOS,
 no C compiler, no device), in which case the host run alone decides and
-the target still passes. `-device=false` records and counts without
+the target still passes. `--device=false` records and counts without
 replaying. A `Launch` target takes no input and has no corpus; it is a
 unit test whose launches are checked twice.
 
@@ -375,12 +375,12 @@ inputs reject. Commit valuable minimized failures, not random campaign output.
 
 ## Fuzzing
 
-`-fuzz` uses deterministic byte insertion, deletion, bit flips, replacement and
+`--fuzz` uses deterministic byte insertion, deletion, bit flips, replacement and
 fresh-input exploration over corpus/built-in seeds. This portable engine is
-mutation fuzzing, not coverage-guided fuzzing. `-runs` is a finite accepted-case
+mutation fuzzing, not coverage-guided fuzzing. `--runs` is a finite accepted-case
 budget, making it usable in CI.
 
-`-fuzz '^FuzzName$' -emit-fuzz-harness path.c` emits one checked translation unit
+`--fuzz '^FuzzName$' --emit-fuzz-harness path.c` emits one checked translation unit
 with `LLVMFuzzerTestOneInput`. Compile it with Clang's
 `-fsanitize=fuzzer,address,undefined` for coverage-guided native fuzzing. Export
 requires one target and refuses to overwrite an existing file. The emitted
@@ -580,7 +580,7 @@ reset it, or route it through the choice tape, itself.
 
 ## Trusted native adapters
 
-`-adapter manifest.json` links a prebuilt native adapter. Where a manifest
+`--adapter manifest.json` links a prebuilt native adapter. Where a manifest
 `link` line is the module's own statement that an archive belongs to its
 build, an adapter manifest is a **separate, pinned assertion of trust** for
 `Sim` targets: digests, scalar bindings, and a determinism contract, supplied
@@ -611,7 +611,7 @@ Object paths resolve relative to the manifest. The runner verifies and snapshots
 their bytes before linking. Thin archives, shared libraries and linker scripts
 reject; accepted inputs are self-contained archives or ELF relocatable objects,
 at most 64 MiB each. Manifest/object identities enter the replay fingerprint;
-locator paths do not. Supply `-adapter` again for replay and preserve the original
+locator paths do not. Supply `--adapter` again for replay and preserve the original
 objects. Replay artifacts never cause automatic native-code loading.
 
 The manifest is an explicit assertion of trust, **not proof of native code's
@@ -645,7 +645,7 @@ fuzz targets cannot have companions in this version.
 Use `TestChoices` to select legal operations against an independent model, then
 emit each operation with `testing_command(TestCommand { kind: ..., target: ...,
 value: ... })`. Emit at most `testing_command_limit()` commands, which is
-`min(256, -max-bytes / 12)`. Exceeding the limit or emitting during execution is
+`min(256, --max-bytes / 12)`. Exceeding the limit or emitting during execution is
 a harness error. Generation runs in its own isolated process; target execution
 starts in a fresh process. Generator discards consume the discard budget.
 
@@ -728,8 +728,8 @@ introduces a command kind, never grows, and never loses a reported failure.
 
 ## Foreign targets under an emulator
 
-`oak test -target os/arch` builds the test harness for the target through
-the toolchain `oak build -target` resolves and, when the tooling has a
+`oak test --target os/arch` builds the test harness for the target through
+the toolchain `oak build --target` resolves and, when the tooling has a
 user-mode emulator for it (`qemu-<arch>`, or `OAK_EMULATOR` with
 `OAK_EMULATOR_ARGS`; `90-backend.md` §2a), runs every case under it; the
 results are the program's. Without an emulator the build is the verdict

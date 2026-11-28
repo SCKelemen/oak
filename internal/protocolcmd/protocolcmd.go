@@ -1,52 +1,87 @@
-package main
+// Package protocolcmd implements `oak protocol` (docs/spec/112-protocols.md):
+// the TLA+ projection of a protocol declaration, from the parsed source
+// alone, and the conformance check of a hand-written module against it.
+package protocolcmd
 
 import (
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/SCKelemen/clix/v2"
+
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/cliapp"
 )
 
-// protocolCommand implements `oak protocol -tla Name [-o out.tla] [-cfg out.cfg] file.oak`
-// (docs/spec/112-protocols.md): the TLA+ projection of one protocol
-// declaration, from the parsed source alone.
-func protocolCommand(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("oak protocol", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	tla := flags.String("tla", "", "protocol name to render as a TLA+ module")
-	output := flags.String("o", "", "write the module here instead of standard output")
-	cfgOut := flags.String("cfg", "", "also write a TLC configuration for the module here")
-	conform := flags.String("conform", "", "protocol name whose projection a hand-written module must agree with")
-	against := flags.String("against", "", "the hand-written TLA+ module to check (with -conform)")
-	jsonOut := flags.Bool("json", false, "with -conform, print the report as JSON")
-	tlc := flags.Bool("tlc", false, "with -conform, run the TLC refinement check even when the normal form judged")
-	againstCfg := flags.String("against-cfg", "", "with -conform, the hand-written module's TLC configuration (its constant values carry into the refinement check)")
-	mapping := flags.String("map", "", "with -conform, the refinement mapping of projection variables to the module's: renames (state=st) or TLA+ expressions (count=Cardinality({k \\in 0..1 : acked[k]})), comma-separated at the top level, `<-` accepted for `=`; @file reads the same pairs, one per line, from a file")
-	outDir := flags.String("out", "", "with -conform, write the refinement modules here (default: a fresh temporary directory)")
-	if err := flags.Parse(args); err != nil {
-		return 2
+// options are the flags of `oak protocol`.
+type options struct {
+	tla, output, cfg             string
+	conform, against, againstCfg string
+	mapping, outDir              string
+	json, tlc                    bool
+}
+
+// NewCommand returns `oak protocol`.
+func NewCommand() *clix.Command {
+	cmd := clix.NewCommand("protocol")
+	cmd.Short = "project a protocol to TLA+, or check a hand-written module against the projection"
+	cmd.Usage = "oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak\n  oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak"
+	var o options
+	var file string
+	str := func(name, short, usage string, value *string) {
+		cmd.Flags.StringVar(clix.StringVarOptions{
+			FlagOptions: clix.FlagOptions{Name: name, Short: short, Usage: usage},
+			Value:       value,
+		})
 	}
-	if *conform != "" {
-		if *against == "" || flags.NArg() != 1 {
-			fmt.Fprintln(stderr, "usage: oak protocol -conform Name -against module.tla [-against-cfg module.cfg] [-map a=b,...] [-tlc] [-out dir] [-json] file.oak")
+	str("tla", "", "protocol name to render as a TLA+ module", &o.tla)
+	str("output", "o", "write the module here instead of standard output", &o.output)
+	str("cfg", "", "also write a TLC configuration for the module here", &o.cfg)
+	str("conform", "", "protocol name whose projection a hand-written module must agree with", &o.conform)
+	str("against", "", "the hand-written TLA+ module to check (with --conform)", &o.against)
+	str("against-cfg", "", "with --conform, the hand-written module's TLC configuration (its constant values carry into the refinement check)", &o.againstCfg)
+	str("map", "", "with --conform, the refinement mapping of projection variables to the module's: renames (state=st) or TLA+ expressions (count=Cardinality({k \\in 0..1 : acked[k]})), comma-separated at the top level, `<-` accepted for `=`; @file reads the same pairs, one per line, from a file", &o.mapping)
+	str("out-dir", "", "with --conform, write the refinement modules here (default: a fresh temporary directory)", &o.outDir)
+	cmd.Flags.BoolVar(clix.BoolVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "json", Usage: "with --conform, print the report as JSON"},
+		Value:       &o.json,
+	})
+	cmd.Flags.BoolVar(clix.BoolVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "tlc", Usage: "with --conform, run the TLC refinement check even when the normal form judged"},
+		Value:       &o.tlc,
+	})
+	cmd.Flags.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{Name: "source", Usage: "the Oak source file declaring the protocol", Positional: true},
+		Value:       &file,
+	})
+	cmd.Run = func(ctx *clix.Context) error {
+		return cliapp.Status(protocol(ctx.App.Out, ctx.App.Err, o, file))
+	}
+	return cmd
+}
+
+// protocol renders the TLA+ module of one protocol declaration, or with
+// --conform checks a hand-written module against it.
+func protocol(stdout, stderr io.Writer, o options, path string) int {
+	if o.conform != "" {
+		if o.against == "" || path == "" {
+			fmt.Fprintln(stderr, "usage: oak protocol --conform Name --against module.tla [--against-cfg module.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak")
 			return 2
 		}
-		renames, err := parseRefinementMapping(*mapping, os.ReadFile)
+		renames, err := parseRefinementMapping(o.mapping, os.ReadFile)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 2
 		}
-		return conformCommand(*conform, *against, flags.Arg(0), conformOptions{json: *jsonOut, tlc: *tlc, againstCfg: *againstCfg, mapping: renames, outDir: *outDir}, stdout, stderr)
+		return conform(o.conform, o.against, path, conformOptions{json: o.json, tlc: o.tlc, againstCfg: o.againstCfg, mapping: renames, outDir: o.outDir}, stdout, stderr)
 	}
-	if *tla == "" || flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: oak protocol -tla Name [-o out.tla] [-cfg out.cfg] file.oak\n       oak protocol -conform Name -against module.tla [-json] file.oak")
+	if o.tla == "" || path == "" {
+		fmt.Fprintln(stderr, "usage: oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak\n       oak protocol --conform Name --against module.tla [--json] file.oak")
 		return 2
 	}
-	path := flags.Arg(0)
 	source, err := os.ReadFile(path)
 	if err != nil {
 		fmt.Fprintf(stderr, "oak protocol: %v\n", err)
@@ -58,7 +93,7 @@ func protocolCommand(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	for _, decl := range compiler.Protocols(tree) {
-		if decl.Name.Value != *tla {
+		if decl.Name.Value != o.tla {
 			continue
 		}
 		theorems := compiler.InvariantTheorems(tree.Root, decl)
@@ -67,31 +102,27 @@ func protocolCommand(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 1
 		}
-		if *cfgOut != "" {
-			if err := os.WriteFile(*cfgOut, []byte(compiler.ProtocolTLCConfigDeclared(decl, compiler.ProtocolDeclarationsOf(tree.Root), theorems)), 0o644); err != nil {
+		if o.cfg != "" {
+			if err := os.WriteFile(o.cfg, []byte(compiler.ProtocolTLCConfigDeclared(decl, compiler.ProtocolDeclarationsOf(tree.Root), theorems)), 0o644); err != nil {
 				fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 				return 1
 			}
 		}
-		if *output == "" {
+		if o.output == "" {
 			fmt.Fprint(stdout, module)
 			return 0
 		}
-		if err := os.WriteFile(*output, []byte(module), 0o644); err != nil {
+		if err := os.WriteFile(o.output, []byte(module), 0o644); err != nil {
 			fmt.Fprintf(stderr, "oak protocol: %v\n", err)
 			return 1
 		}
 		return 0
 	}
-	fmt.Fprintf(stderr, "oak protocol: %s declares no protocol %s\n", path, *tla)
+	fmt.Fprintf(stderr, "oak protocol: %s declares no protocol %s\n", path, o.tla)
 	return 1
 }
 
-// conformCommand implements `oak protocol -conform Name -against module.tla
-// file.oak` (docs/spec/112-protocols.md section 4a): the checker's verdict
-// on whether a hand-written module agrees with the projection. Exit 0 when
-// it agrees, 1 when it differs or uses an unsupported form, 2 on usage or
-// read errors.
+// conformOptions are the settings of the conformance check.
 type conformOptions struct {
 	json       bool
 	tlc        bool
@@ -100,7 +131,12 @@ type conformOptions struct {
 	outDir     string
 }
 
-func conformCommand(name, against, path string, opts conformOptions, stdout, stderr io.Writer) int {
+// conform implements `oak protocol --conform Name --against module.tla
+// file.oak` (docs/spec/112-protocols.md section 4a): the checker's verdict
+// on whether a hand-written module agrees with the projection. Exit 0 when
+// it agrees, 1 when it differs or uses an unsupported form, 2 on usage or
+// read errors.
+func conform(name, against, path string, opts conformOptions, stdout, stderr io.Writer) int {
 	jsonOut := opts.json
 	source, err := os.ReadFile(path)
 	if err != nil {
@@ -153,7 +189,7 @@ func conformCommand(name, against, path string, opts conformOptions, stdout, std
 			fmt.Fprint(stdout, compiler.FormatTLAConformance(report))
 		}
 		if ref := report.Refinement; ref != nil {
-			// Outside the normal form TLC's verdict is the verdict; on -tlc
+			// Outside the normal form TLC's verdict is the verdict; on --tlc
 			// for a module the normal form read, both must agree.
 			switch {
 			case !ref.Ran:
@@ -173,7 +209,7 @@ func conformCommand(name, against, path string, opts conformOptions, stdout, std
 	return 2
 }
 
-// parseRefinementMapping reads the -map flag of `oak protocol -conform`:
+// parseRefinementMapping reads the --map flag of `oak protocol --conform`:
 // `proj=hand` or `proj <- hand` pairs separated by top-level commas (a
 // comma inside (), [], {} or << >> belongs to the expression), where `hand`
 // is a variable of the hand-written module or any TLA+ expression over its
@@ -189,7 +225,7 @@ func parseRefinementMapping(spec string, readFile func(string) ([]byte, error)) 
 	if strings.HasPrefix(spec, "@") {
 		data, err := readFile(strings.TrimPrefix(spec, "@"))
 		if err != nil {
-			return nil, fmt.Errorf("-map: %v", err)
+			return nil, fmt.Errorf("--map: %v", err)
 		}
 		var lines []string
 		for _, line := range strings.Split(string(data), "\n") {
@@ -215,10 +251,10 @@ func parseRefinementMapping(spec string, readFile func(string) ([]byte, error)) 
 		}
 		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
 		if name == "" || value == "" || strings.ContainsAny(name, " \t()[]{}<>.,") {
-			return nil, fmt.Errorf("-map takes proj=hand or proj <- expression pairs, got %q", pair)
+			return nil, fmt.Errorf("--map takes proj=hand or proj <- expression pairs, got %q", pair)
 		}
 		if _, dup := mapping[name]; dup {
-			return nil, fmt.Errorf("-map names %s twice", name)
+			return nil, fmt.Errorf("--map names %s twice", name)
 		}
 		mapping[name] = value
 	}

@@ -32,7 +32,7 @@ type processTraceEvent struct {
 	processContext
 }
 
-// Full environment values are available only through -trace-processes.
+// Full environment values are available only through --trace-processes.
 // Keep them out of result.Output and artifacts, and serialize complete
 // records so concurrent cases cannot interleave their JSON on stderr.
 type processTracer struct {

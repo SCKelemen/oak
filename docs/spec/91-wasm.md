@@ -13,14 +13,14 @@ pointer or memory operations. It has no C fallback, host imports, memory, start
 function, WASI ABI or Component Model output. All admitted functions are exported
 by their checked names; exports are not a stable public component ABI.
 
-`oak build -target core/wasm32 -o program.wasm program.oak` writes binary bytes.
+`oak build --target core/wasm32 -o program.wasm program.oak` writes binary bytes.
 Without `-o`, the single-package output is `out.wasm`. `Compilation.EmitWasm()`
 selects this profile and returns bytes, typed export metadata, a profile identity
 and `TranslationVerified=false`. `ByteValidation` records successful independent
 decoding/type validation of the final bytes and their SHA-256; it is diagnostic,
 not a certificate. Native/assembly/CPU options are incompatible;
 the CLI also rejects native/C/link/optimization/extraction switches for this
-target. `-verified` is unavailable and must fail, never fall back.
+target. `--verified` is unavailable and must fail, never fall back.
 
 `EmitWasmWithReport()` additionally returns diagnostic target and artifact-DAG
 provenance. A checked target description and owned structured-function and CFG

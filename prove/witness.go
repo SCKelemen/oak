@@ -15,7 +15,7 @@ import (
 
 // The compiled witness (docs/spec/125-verification.md section 4). An
 // exhaustively decided theorem was evaluated by the interpreter; `oak
-// prove -witness` evaluates it in the compiled program as well, so a law
+// prove --witness` evaluates it in the compiled program as well, so a law
 // about the backend's own lowering (a protocol's table, an intrinsic's
 // portable form) is checked where it runs. The witness is a syntax
 // rewrite: `main` is replaced by a driver that loops over the same domains

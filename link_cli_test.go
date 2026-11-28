@@ -54,19 +54,19 @@ main: (): i32 {
 	})
 	archiveFixture(t, app, "int oak_cli_hello(int x) { return x + 2; }\n")
 	bin := filepath.Join(t.TempDir(), "linked")
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin, app}); code != 0 || !strings.Contains(out, "Built") {
+	if code, out := oak(t, "build", "-o", bin, app); code != 0 || !strings.Contains(out, "Built") {
 		t.Fatalf("build: %d\n%s", code, out)
 	}
 	if code := exitCode(t, exec.Command(bin).Run()); code != 42 {
 		t.Fatalf("built executable exit = %d, want 42", code)
 	}
-	if code, out := runCLI(t, runPackage, []string{app}); code != 42 {
+	if code, out := oak(t, "run", app); code != 42 {
 		t.Fatalf("run: %d\n%s", code, out)
 	}
 	// The archive's bytes are part of the cache identity: a changed library
 	// yields a different executable, not the cached one.
 	archiveFixture(t, app, "int oak_cli_hello(int x) { return x + 3; }\n")
-	if code, out := runCLI(t, runPackage, []string{app}); code != 43 {
+	if code, out := oak(t, "run", app); code != 43 {
 		t.Fatalf("run after relinking: %d\n%s", code, out)
 	}
 	// A missing archive fails the build naming the directive, before any C
@@ -74,7 +74,7 @@ main: (): i32 {
 	if err := os.Remove(filepath.Join(app, "native", "libhello.a")); err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-o", bin, app}); code == 0 || !strings.Contains(out, "OAK-M0112") || !strings.Contains(out, "link native/libhello.a") {
+	if code, out := oak(t, "build", "-o", bin, app); code == 0 || !strings.Contains(out, "OAK-M0112") || !strings.Contains(out, "link native/libhello.a") {
 		t.Fatalf("missing archive: %d\n%s", code, out)
 	}
 }

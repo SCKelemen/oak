@@ -154,7 +154,7 @@ func ReadModuleSnapshot(path string) (packageapi.ModuleSnapshot, error) {
 		return packageapi.ModuleSnapshot{}, err
 	}
 	// A module snapshot carries "packages"; a single-package snapshot
-	// (`oak mod api -package`) carries "exports" and is read as a module of
+	// (`oak mod api --package`) carries "exports" and is read as a module of
 	// one package, so the same diff and bump rules apply to both shapes.
 	var shape struct {
 		Packages json.RawMessage `json:"packages"`

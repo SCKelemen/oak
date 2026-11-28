@@ -66,7 +66,7 @@ type Options struct {
 	// the assembler lane whose units apply, the companion object's format,
 	// and whether the native body backend (AArch64) runs. Default: the host.
 	Target target.Target
-	// CPU is the processor the build is for (`-cpu`, `OAKCPU`): the asm
+	// CPU is the processor the build is for (`--cpu`, `OAKCPU`): the asm
 	// lane reads its extensions — an rv64 unit that uses the vector file
 	// needs V, and units compress under C (docs/spec/94-assembler.md §9).
 	// Empty means the target's default processor.
@@ -236,7 +236,7 @@ func New() Compilation {
 	}
 }
 
-// WithCPU returns a compilation for the named processor (`-cpu`).
+// WithCPU returns a compilation for the named processor (`--cpu`).
 func (comp Compilation) WithCPU(cpu string) Compilation {
 	comp.options.CPU = cpu
 	return comp

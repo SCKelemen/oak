@@ -129,12 +129,12 @@ func packageCompilation(pkg Package, adapter *nativeAdapter) compiler.Compilatio
 		// root package's *_test.oak files join it only in this test build.
 		comp = compiler.New().WithPackageDir(pkg.Dir).WithTestFiles(true)
 	}
-	// `oak test -profile strict` judges the test build under the strict
+	// `oak test --profile strict` judges the test build under the strict
 	// profile (docs/spec/85-discipline.md section 1).
 	comp = comp.WithProfile(pkg.Profile)
 	if pkg.Target.OS != "" {
-		// `oak test -target` compiles the tests for that target — data model,
-		// asm lane, host boundary — exactly as `oak build -target` would
+		// `oak test --target` compiles the tests for that target — data model,
+		// asm lane, host boundary — exactly as `oak build --target` would
 		// (docs/spec/90-backend.md section 2a).
 		comp = comp.WithTarget(pkg.Target).WithCPU(pkg.CPU)
 	}

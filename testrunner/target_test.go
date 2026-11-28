@@ -10,7 +10,7 @@ import (
 	"github.com/SCKelemen/oak/toolchain"
 )
 
-// `oak test -target` (docs/spec/90-backend.md §2a): a foreign hosted target
+// `oak test --target` (docs/spec/90-backend.md §2a): a foreign hosted target
 // is built through its cross toolchain and, without an emulator, every test
 // is reported "built", not run; a freestanding target is refused, since the
 // test harness is hosted C; run-dependent modes need the host target.
@@ -22,13 +22,13 @@ TestArithmetic: (): () { test_check(double(u32(3)) == u32(6), u32(1)) }
 `,
 	})
 	var stdout, stderr bytes.Buffer
-	if code := Main([]string{"-target", "freestanding/arm", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no test harness") {
+	if code := Main([]string{"--target", "freestanding/arm", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no test harness") {
 		t.Fatalf("freestanding target: code %d, stderr %q", code, stderr.String())
 	}
 	stdout.Reset()
 	stderr.Reset()
-	if code := Main([]string{"-target", "linux/arm64", "-fuzz", ".", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "need the host target") {
-		t.Fatalf("foreign target with -fuzz: code %d, stderr %q", code, stderr.String())
+	if code := Main([]string{"--target", "linux/arm64", "--fuzz", ".", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "need the host target") {
+		t.Fatalf("foreign target with --fuzz: code %d, stderr %q", code, stderr.String())
 	}
 
 	// A foreign hosted target that differs from the host, whichever the host
@@ -45,7 +45,7 @@ TestArithmetic: (): () { test_check(double(u32(3)) == u32(6), u32(1)) }
 	// QEMU; TestForeignTargetRunsUnderEmulator checks real execution there.
 	unavailableEmulator := filepath.Join(t.TempDir(), "unavailable-emulator")
 	t.Setenv("OAK_EMULATOR", unavailableEmulator)
-	code, results, errText := runCLI(t, "-target", foreign.String(), dir)
+	code, results, errText := runCLI(t, "--target", foreign.String(), dir)
 	if code != 0 {
 		t.Fatalf("code %d, stderr %s, results %+v", code, errText, results)
 	}

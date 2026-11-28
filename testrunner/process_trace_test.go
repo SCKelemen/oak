@@ -72,9 +72,9 @@ PropertyConcurrent: (data: []u8): () { test_check(len(data) <= u32(256), u32(3))
 			if mode == "fork" && !residentSupported {
 				t.Skip("resident workers require fork")
 			}
-			args := []string{"-workers", "4", "-runs", "8", "-shrink", "0"}
+			args := []string{"--workers", "4", "--runs", "8", "--shrink", "0"}
 			if mode != "off" {
-				args = append(args, "-trace-processes", "-resident="+strconv.FormatBool(mode == "fork"))
+				args = append(args, "--trace-processes", "--resident="+strconv.FormatBool(mode == "fork"))
 			}
 			code, results, stderr := runCLI(t, append(args, dir)...)
 			// Do not dump stderr here: a process trace includes the host's

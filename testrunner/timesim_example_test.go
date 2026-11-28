@@ -15,7 +15,7 @@ import (
 func TestTimesimExample(t *testing.T) {
 	dir := filepath.Join("..", "examples", "timesim")
 	var stdout, stderr bytes.Buffer
-	code := Main([]string{"-runs", "40", "-timeout", "20s", dir}, &stdout, &stderr)
+	code := Main([]string{"--runs", "40", "--timeout", "20s", dir}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("oak test examples/timesim exited %d\nstdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
 	}

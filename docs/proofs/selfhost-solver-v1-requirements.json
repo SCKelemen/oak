@@ -172,7 +172,7 @@
         "prove_rows_test.go"
       ],
       "exit_criteria": "Account for constants, exhaustive evaluation, witnesses, BDDs and CNF certificates; only checked sound evidence may settle a row, and contradictory evidence must leave it open.",
-      "current_assessment": "Go cross-check response admission now requires complete, unique rows before evidence is accepted. This covers -cross go; -cross none and whole verdict-path semantic composition remain open.",
+      "current_assessment": "Go cross-check response admission now requires complete, unique rows before evidence is accepted. This covers --cross go; --cross none and whole verdict-path semantic composition remain open.",
       "completion_evidence": [],
       "implementation_slice": {
         "wave": 1,

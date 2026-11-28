@@ -405,7 +405,7 @@ generated histories against a hand-written oracle of the same table.
 ## 4. Model-checker module
 
 ```text
-oak protocol -tla Name [-o out.tla] file.oak
+oak protocol --tla Name [-o out.tla] file.oak
 ```
 
 renders a TLA+ module from the parsed declaration alone: one `VARIABLE` per
@@ -417,7 +417,7 @@ declared `CONSTANT` per payload name (`on` -> `On`) — or, for a refined
 payload or a refined field of a record payload, over a **defined set**
 rather than a constant: `Op == {value \in 0..255 : (value < 2)}`, the
 predicate translated like a guard with `value` as its variable, so the
-configuration assigns nothing for it (`oak protocol -cfg` omits it) and
+configuration assigns nothing for it (`oak protocol --cfg` omits it) and
 the domain cannot drift from the declaration — `TypeOK` (`0..255`, `0..65535`, `0..4294967295` and the signed ranges by field width, `BOOLEAN`; `Nat` and `Int` for 64-bit fields), a conservative executable `TLCTypeOK` that widens `u32`/`u64` to `Nat` and `i32`/`i64` to `Int` because TLC cannot represent the complete 32-bit intervals, and
 `Spec`. Guards and effects translate from the subset a line may use: field,
 element and element-field reads (`peers[i].acked`), the payload, literals,
@@ -429,7 +429,7 @@ forms (`Cardinality({k \in 0..N-1 : f[k]})` with `EXTENDS FiniteSets`,
 `[field EXCEPT ![i] = v, ![j].sub = w, ...]`); an `[N]T` field is a
 function `[0..N-1 -> T]`, initialized as one arrow when every element
 agrees and as a `CASE` otherwise, and an element record `R` is the record
-set `[f1: D1, f2: D2]` from the program's declaration (`oak protocol -tla`
+set `[f1: D1, f2: D2]` from the program's declaration (`oak protocol --tla`
 reads it from the same file; `ProtocolTLAWithRecords` takes it);
 anything else stops the export naming the line. The module is complete for what the declaration says and
 checkable as is (TLC checks the modules of both examples above). Declared
@@ -437,8 +437,8 @@ fairness joins `Spec` — `Spec == Init /\ [][Next]_vars /\ WF_vars(Tick) /\
 SF_vars(Resume)`, a payload step as `WF_vars(\E on \in On : Signal(on))` —
 and declared liveness is the property `Liveness`, one conjunct per entry:
 `<>(state = "Yielded")`, `((state = "Running") ~> (state = "Yielded"))`, a
-data side through the same translation as a guard. `oak protocol -tla Name
--cfg out.cfg` also writes the TLC configuration: `SPECIFICATION Spec`,
+data side through the same translation as a guard. `oak protocol --tla Name
+--cfg out.cfg` also writes the TLC configuration: `SPECIFICATION Spec`,
 `INVARIANT TLCTypeOK`, `PROPERTY Liveness` when the declaration states one,
 and a small domain per payload constant (`{TRUE, FALSE}`; for a scalar
 the integers from 0 through one past the largest literal the
@@ -488,7 +488,7 @@ compares the `Invariant_*` definitions by their canonical text.
 ## 4a. Conformance of a hand-written module
 
 ```text
-oak protocol -conform Name -against Custody.tla [-json] file.oak
+oak protocol --conform Name --against Custody.tla [--json] file.oak
 ```
 
 A module written before the declaration, or kept beside it for the
@@ -506,26 +506,26 @@ difference with its kind, action and disjunct: a missing or extra action,
 a missing or extra line (with the closest line on the other side, so a
 changed guard, target or effect shows what it was changed from), and
 `Init`, `TypeOK`, `Next`, constants, variables or states that differ.
-Exit 0 means agreement; 1 a difference or an unsupported form; `-json`
+Exit 0 means agreement; 1 a difference or an unsupported form; `--json`
 prints the report as data.
 
 What the reader does not understand it reports as **unsupported** by line
 — a disjunct without the state conjuncts, a quantifier outside a guard, a
 definition it cannot place — and never judges: for such modules **TLC
 refinement is the check, and the tool runs it**. When the report has an
-unsupported form (or on `-tlc`, for any module), the projection is written
+unsupported form (or on `--tlc`, for any module), the projection is written
 as a module of its own, `<Name>Projection`, and a refinement module
 `<Module>Refinement` extends the hand-written module, instantiates the
 projection under the state mapping — `INSTANCE <Name>Projection WITH state
-<- state, count <- n` (`-map state=st,...` renames, and a value may be any
-TLA+ expression over the module's variables — `-map 'count=Cardinality({k
+<- state, count <- n` (`--map state=st,...` renames, and a value may be any
+TLA+ expression over the module's variables — `--map 'count=Cardinality({k
 \\in 0..1 : acked[k]})'`, commas inside brackets belonging to the
-expression, `<-` accepted for `=`, `-map @file` reading the pairs from a
+expression, `<-` accepted for `=`, `--map @file` reading the pairs from a
 file one per line, the refinement mapping of a hand-written MC module;
 unmapped variables keep their names and must be declared by the module) — and states
 `RefinementSpec == Projection!Spec`; its configuration is `SPECIFICATION
 Spec`, `PROPERTY RefinementSpec`, the module's own constant values from
-`-against-cfg module.cfg`, and the projection's payload domains at their
+`--against-cfg module.cfg`, and the projection's payload domains at their
 defaults unless the module declares the same constant. TLC then decides
 whether **every behavior of the hand-written module is a behavior of the
 projection**: "No error has been found" is agreement (exit 0); a violated
@@ -533,7 +533,7 @@ action property is a behavior the projection does not admit, reported with
 TLC's counterexample (exit 1); and without a Java runtime and
 `tla2tools.jar` (`OAK_JAVA`, `OAK_TLA2TOOLS_JAR`, or
 `~/.cache/tla2tools/tla2tools.jar`) the four files wait in the directory
-the report names (`-out dir` to choose it), exit 2. A set-and-function
+the report names (`--out-dir dir` to choose it), exit 2. A set-and-function
 module — `Parked == {k \in 0..1 : parked[k]}`, `Halt == ... Parked = 0..1
 ...` — is thereby checked against the same projection the normal form
 reads, and a module that halts one parked slot early is caught at the
@@ -555,7 +555,7 @@ only is a reported line, and an empty report means the line sets agree
 ## 4b. The Tamarin projection
 
 ```text
-oak protocol -tamarin Name.spthy [-check [-tamarin-binary tamarin-prover]] file.oak
+oak protocol --tamarin Name.spthy [--check [--tamarin-binary tamarin-prover]] file.oak
 ```
 
 A third reading of the declaration, beside the model-checker module (§4)
@@ -635,8 +635,8 @@ subset is omitted and named in the header. The `eventually` entries and
 `fair` are out of scope — Tamarin is a trace-safety tool — and are listed
 as not projected.
 
-**`-check`.** With `-check`, the command runs `tamarin-prover --prove
-Name.spthy` (the binary on PATH or named by `-tamarin-binary`), reads the
+**`--check`.** With `--check`, the command runs `tamarin-prover --prove
+Name.spthy` (the binary on PATH or named by `--tamarin-binary`), reads the
 summary of the lemmas back by name — `verified (N steps)`,
 `falsified - found trace (N steps)`, or a timeout — and prints one row per
 lemma in the `oak prove` row shape: `verified`, `falsified`, or `open`
@@ -645,7 +645,7 @@ the naturals reading, to be replayed against `oak prove` before it counts
 as a refutation of the declaration; a falsified `exists-trace` lemma is an
 unreachable state, which the model-checker module (§4) would also report.
 Without the binary, the file is written and the check is skipped by name,
-as `-lean -check` skips without Lean.
+as `--lean --check` skips without Lean.
 
 **The worked example.** The `Quantum` declaration of §1 projects to:
 
@@ -653,7 +653,7 @@ as `-lean -check` skips without Lean.
 theory Quantum
 begin
 builtins: natural-numbers
-// oak protocol -tamarin: Quantum, spec/oak/machines.oak
+// oak protocol --tamarin: Quantum, spec/oak/machines.oak
 // Reading: fixed-width fields as naturals (u32 budget); 0 lines not projected.
 
 rule Init:

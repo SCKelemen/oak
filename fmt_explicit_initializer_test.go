@@ -20,16 +20,16 @@ func TestFmtRejectsMissingInitializerWithoutPanic(t *testing.T) {
 					args = append([]string{mode}, args...)
 				}
 				var panicked any
-				safeFmt := func(args []string) (code int) {
+				safeFmt := func(args []string) (code int, out string) {
 					defer func() {
 						if r := recover(); r != nil {
 							panicked = r
 							code = -1
 						}
 					}()
-					return fmtCommand(args)
+					return oak(t, append([]string{"fmt"}, args...)...)
 				}
-				code, out := runCLI(t, safeFmt, args)
+				code, out := safeFmt(args)
 				if panicked != nil {
 					t.Errorf("formatter panicked: %v", panicked)
 				}

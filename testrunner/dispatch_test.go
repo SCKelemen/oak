@@ -37,11 +37,11 @@ TestWrong: (): () {
 		"oak.mod": "module example.com/claims\noak 0.1.0\n",
 	}
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "TestRight", dir)
+	code, results, stderr := runCLI(t, "--run", "TestRight", dir)
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" {
 		t.Fatalf("a true claim passes: %d %+v %s", code, results, stderr)
 	}
-	code, results, stderr = runCLI(t, "-run", "TestWrong", dir)
+	code, results, stderr = runCLI(t, "--run", "TestWrong", dir)
 	if code != 1 || len(results) != 1 || results[0].Status != "fail" {
 		t.Fatalf("a false claim fails the case: %d %+v %s", code, results, stderr)
 	}

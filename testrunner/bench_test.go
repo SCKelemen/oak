@@ -30,7 +30,7 @@ func benchmarkCampaign(b *testing.B, resident bool) {
 	const runs = 2000
 	for i := 0; i < b.N; i++ {
 		var stdout, stderr bytes.Buffer
-		if code := Main([]string{"-json", "-run", "^PropertyAlwaysPasses$", "-runs", strconv.Itoa(runs), "-resident=" + strconv.FormatBool(resident), dir}, &stdout, &stderr); code != 0 {
+		if code := Main([]string{"--json", "--run", "^PropertyAlwaysPasses$", "--runs", strconv.Itoa(runs), "--resident=" + strconv.FormatBool(resident), dir}, &stdout, &stderr); code != 0 {
 			b.Fatalf("exit %d: %s", code, stderr.String())
 		}
 	}

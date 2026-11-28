@@ -41,7 +41,7 @@ rounds. `add32`, `sub32`, and `mul32` below are the same operations at the
 bit level — each is one `fma` with an exact operand, so each is one
 rounding of the exact result, which is IEEE 754-2019 addition,
 subtraction, and multiplication — and the extraction renders `f32`
-arithmetic through them under `-lean-floats bits`
+arithmetic through them under `--lean-floats bits`
 (docs/spec/95-extraction.md section 3). `roundShift_eq_roundNat` is the
 bridge itself: the rounding `Fmt.encode` performs on a significand is the
 integer rounding `Oak.Floats.roundNat` of the evaluation discipline, so the

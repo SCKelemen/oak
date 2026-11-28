@@ -2622,8 +2622,8 @@ The compilation's `EmitNative` emits, in one pass, the C with asm units
 as prototypes (`EmitCExtern`: no `__asm__` text; without an Oak fallback
 body the C fails closed off AArch64) and the companion object; `oak run`
 and `oak build` link the object beside the C. **On AArch64 hosts this is
-the default (`-asm native`)**: the C toolchain compiles the C and links,
-and never sees the assembly. `-asm c` keeps the inline `__asm__` path (the
+the default (`--asm native`)**: the C toolchain compiles the C and links,
+and never sees the assembly. `--asm c` keeps the inline `__asm__` path (the
 portable lowering under `-DOAK_PORTABLE_INTRINSICS` still uses it, since
 the C then defines the functions itself). Checked: `llvm-objdump`
 disassembles our Mach-O and ELF objects to exactly the encoder's words
@@ -2647,7 +2647,7 @@ code to its bindings, clobbers, frame, flags, and callee-saved disciplines
 proves it equal to the Oak body where its subset reaches (a mismatch
 rejects), the encoder and object writer realize it, and the Oak body stays
 as the portable realization under `OAK_PORTABLE_INTRINSICS` — the
-differential oracle. `Compilation.WithNativeBodies()` (CLI `-native`)
+differential oracle. `Compilation.WithNativeBodies()` (CLI `--native`)
 switches it on; a function outside the subset is left to the C backend
 with the reason reported. So is a function with a `dispatch` clause
 (`93-simd.md` §6), whatever its body: the function is the selection
@@ -3076,7 +3076,7 @@ chunks), `classify` (a union built by nested conditionals and returned),
 `score` agree on every witness (their products exceed the BDD budget).
 Witness runs assign leaves like scalars.
 **Fifteenth increment — generic instantiations.** A survey of the
-examples under `-native` showed the dominant reason bodies stayed with the
+examples under `--native` showed the dominant reason bodies stayed with the
 C backend was generic instantiations (`Option[u32]`, `Result[u32, …]` — some
 two hundred functions), so the compiler now specializes every instantiation
 the type checker recorded (`ADTInstantiations`) into a monomorphic
@@ -3106,7 +3106,7 @@ wide index, and a wide index past 2^32 trapping in both realizations;
 **Sixteenth increment — constant globals, and the prover through the
 backend.** The prover written in Oak (`prove/solver`, 125-verification.md
 §7) is the first whole program held to this chapter's discipline: built
-with `-native` (`OAK_SOLVER_NATIVE=1` for the binary `oak prove -solver
+with `--native` (`OAK_SOLVER_NATIVE=1` for the binary `oak prove --solver
 self` runs), every function the backend reaches is checked, verified
 against its Oak body, and encoded by the Oak assembler, and the C build of
 the same source is the oracle — the two binaries print identical rows over
@@ -3580,7 +3580,7 @@ indices outgrow the diagrams); no disagreement, the rows identical. Found
 on the way: `oak build` compiled the program twice — once through the C
 emitter up front, once through `emitFor` in the chosen asm mode — so
 every native build ran the backend and the verifier twice; the first
-compile now happens only for `-emit-c`, halving the native build. What
+compile now happens only for `--emit-c`, halving the native build. What
 keeps the rest trusted: 18 callers pass more than eight argument words
 (`px_node`), which the summary does not yet read from the outgoing area;
 17 call the byte writer that reaches foreign code; 17 call `sb_str`,
@@ -4370,7 +4370,7 @@ fallback body is emitted under the negation of *its unit's* lane condition
 (`!(defined(__riscv) && (__riscv_xlen == 64))` for an rv64 unit), the
 companion object follows the target (ELF `EM_RISCV` with the lp64d float
 ABI for a hosted RISC-V target, lp64 for freestanding), and `oak build
--target linux/riscv64` links the assembled unit into a static musl binary
+--target linux/riscv64` links the assembled unit into a static musl binary
 through `zig cc` from any host.
 
 **Span element memory (landed).** A `[]T`/`[*]T` parameter arrives as the
@@ -4618,12 +4618,12 @@ object writer pads to the next entry in `nop` words closed by one `c.nop`
 alone would never reach the boundary (`pad_words_misses`).
 
 **The processor decides (landed).** The compiler reads the RISC-V
-extensions of `-cpu` (`target.CPUFeatures`: `+c`/`+v` on a zig-style name
+extensions of `--cpu` (`target.CPUFeatures`: `+c`/`+v` on a zig-style name
 such as `generic_rv64+m+a+c+v`, or the letters of an ISA string such as
 `rv64gcv`; a named processor without them carries none; the freestanding
 default `generic_rv64+m` has neither; a hosted RISC-V target assumes its
 toolchain's `rv64gc`). A unit that uses the vector file is refused unless
-the processor has V, naming `-cpu ...+v`; and unless a unit spells
+the processor has V, naming `--cpu ...+v`; and unless a unit spells
 `option rvc` or `norvc` itself, its native encoding compresses exactly
 when the processor has C — the same choice the C toolchain's assembler
 makes for the inline realization under that `-mcpu`, so the two
@@ -4631,8 +4631,8 @@ realizations of a unit carry the same instruction sizes
 (`compiler/e2e_rv64_cpu_test.go`).
 
 **The native backend's RV64 lane (first increment landed; `nativegen/rv64.go`).**
-The compiler's own output joins the units on this lane: `oak build -native
--target linux/riscv64` (or `freestanding/riscv64`) lowers a type-checked Oak
+The compiler's own output joins the units on this lane: `oak build --native
+--target linux/riscv64` (or `freestanding/riscv64`) lowers a type-checked Oak
 function of the fixed-width integer subset to an asm function of the rv64
 lane — the object an `.rv64.oakasm` unit yields — so the seam checker
 above holds it to the LP64 contract, the callee-saved obligation, the
@@ -5027,7 +5027,7 @@ the verifier trusts the derived spans' bodies on both lanes as before (a
 derived base is not a span parameter to the summary).
 
 **Executables linked by the Oak assembler (landed; `asm/executable.go`,
-`oak build -link oak`).** A program whose every body the native backend
+`oak build --link oak`).** A program whose every body the native backend
 lowered links into a final ELF64 executable here, with no system linker
 and no C toolchain: `Compilation.EmitExecutable` refuses — naming the
 functions — unless every Oak function with a body was lowered natively
@@ -5354,15 +5354,15 @@ mask, the `hcr`/`vttbr`/`vtcr`/`sp_el1`/`elr`/`spsr` writes, `isb`, and
 an `eret_x0` entry) lowers, is admitted, and encodes for
 `freestanding/arm64` — the bodies that kept the pilot's modules in C.
 
-**Freestanding modules realized natively (landed).** `oak build -target
-freestanding/arm64 -native -asm native` produces the one relocatable
+**Freestanding modules realized natively (landed).** `oak build --target
+freestanding/arm64 --native --asm native` produces the one relocatable
 object the build promises: the C compiles to its object and the driver's
 partial link (`-r`) joins it with the Oak companion object, so the pilot
-links one file as before while some bodies stay with C. `-link oak` on a
+links one file as before while some bodies stay with C. `--link oak` on a
 freestanding target writes the Oak object alone (`EmitNativeObject`: every
 body native, no globals, no extern bindings, `main` not required — a
-module exports its `pub` functions); `-link oak-image` writes the
-standalone image with the start stub; on Linux `-link oak` is the static
+module exports its `pub` functions); `--link oak-image` writes the
+standalone image with the start stub; on Linux `--link oak` is the static
 executable. Checked (`compiler/e2e_native_object_test.go`): the native
 object of the integer corpus for both lanes with every function a symbol,
 the refusal by name, and the partially linked mixed module.
@@ -7351,7 +7351,7 @@ register and cannot touch this frame; a later write still forgets it), a
 constant is part of the label fixpoint's state (kept where every
 predecessor agrees), and a compare against a register holding a known
 constant is the constant guard it is (`asm/check_test.go`, "guard against
-a register holding a constant"). With these, `oak build -native` of the
+a register holding a constant"). With these, `oak build --native` of the
 stdlib-bearing program succeeds on both lanes: every body the backend
 lowers is admitted by the checker.
 
@@ -7428,18 +7428,18 @@ denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
 both kinds of global (`allNative`). On the stdlib-bearing program the
 tables lowered every body that indexed a global on both lanes with no
-checker refusal, and `oak build -link oak` moved from refusing the first
+checker refusal, and `oak build --link oak` moved from refusing the first
 global to naming the bodies still with the C backend (36 on AArch64, 120
 on RV64). Pinned: `compiler/e2e_native_tables_test.go` (both lanes
 native; the C build agrees; the freestanding executables carry the bytes
 and run under QEMU), `asm/isa_test.go` (the `adrl` sample), the object
 and executable writers' tests.
 
-**The verified profile (2026-09-14).** `oak build -verified` holds a
+**The verified profile (2026-09-14).** `oak build --verified` holds a
 program to the verified native profile: every body the program reaches is
 lowered by the native backend and carries a proven verdict — none
 witnessed, none trusted, none left to the C backend — and the Oak
-assembler links it alone (`-link oak` is implied). The theorem such a
+assembler links it alone (`--link oak` is implied). The theorem such a
 build stands for is the chain of this section: each body's Oak semantics
 (the extraction, `Oak.LoweringRefinement`) equals the emitted assembly's
 (`Oak.AssemblerSemantics`, `Oak.ArmASL`, the Sail bridges) under the
@@ -8134,7 +8134,7 @@ loop; the wrong constant to the callee a mismatch).
 
 **The verdict cache, identity masks, and the coupling's candidates
 (2026-09-14).** Three things, found in order. First, the builds were
-cached but the verifications were not: every `oak build -native`
+cached but the verifications were not: every `oak build --native`
 re-verified every body. A verdict is a function of what the verifier
 reads — the lowered assembly as the checker sees it, the Oak body after
 inlining, the bodies of the program functions the body can reach through
@@ -8147,7 +8147,7 @@ program takes every verdict from the cache; an edit re-verifies the
 edited function and the functions that reach it, no other; a changed
 compiler (its size and modification time, as the solver caches key)
 invalidates everything. The build reports `N of M verdicts from the
-verdict cache`; `oak build -verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
+verdict cache`; `oak build --verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
 it for the full check. `TestVerdictCache` pins the cold build, the warm
 build with identical verdicts, the callee change that re-verifies the
 callee, its caller, and `main` but not an unrelated body, and the
@@ -9707,7 +9707,7 @@ tables; today these are written per lane (`licm.go` names AArch64
 mnemonics throughout) or gated to one (this reduction was, until the
 paragraph above). Per ISA and per core, below that: selection and fusion
 (`madd`, `csel`; `sh2add` and `zext.w` under Zba), addressing modes, the
-RV64 canonical-form rewrites, and scheduling against the `-cpu` model's
+RV64 canonical-form rewrites, and scheduling against the `--cpu` model's
 latencies. Across all three the seam checker and the verifier stay the
 gate, and the checker reads ISA-specific idioms (`cmp; b.hs`, `bgeu z,
 norm`): a shared pass must treat a guard idiom as one unit or the checker

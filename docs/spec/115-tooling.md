@@ -14,42 +14,58 @@ oak help [command]
 ```
 
 `oak` with no arguments starts the REPL; `oak file.oak` compiles one file to
-C beside it (the original single-file mode). Flags precede positional
-arguments and every command answers `-h` with its usage and flags; an unknown
-flag is a usage error. **Package patterns**: where a command takes package
-directories, `./...` and `dir/...` expand to every package under the
-directory — the module's packages when an `oak.mod` is above it, otherwise
-every directory holding `.oak` files (hidden, `vendor`, and `testdata`
-directories excluded) — so `oak build ./...`, `oak vet ./...`, `oak list
-./util/...`, `oak fmt -l ./...`, and `oak test ./...` do what their Go
-counterparts do. `oak run [dir] -- args` passes everything after `--` to the
-program. Every command exits 0 on success, 1 on a failed check or build, 2
-on a usage error. Every command is offline unless this chapter says otherwise;
-external programs (the C compiler, Lean) are invoked with fixed argument lists
-and never through a shell; nothing is written outside the paths a command
-names or the module cache.
+C beside it (the original single-file mode). **Flags** follow the clix
+conventions (github.com/SCKelemen/clix): a long flag takes two dashes,
+`--target linux/riscv64` or `--target=linux/riscv64`, and a few have a
+one-letter short, `-o` for `--output`, `-l`/`-w` for `oak fmt`'s
+`--list`/`--write`, `-v` for `oak test`'s `--verbose`; shorts cluster
+(`-lw`). Flags may stand before or after positional arguments; `--` ends
+them, and everything after it is positional. The Go flag package's
+single-dash long spelling (`-target`) is retired: it is a usage error that
+names the two-dash spelling. Every command answers `-h`/`--help` and `oak
+help <command>` with its usage and flags, a group such as `oak mod` shows
+its help when it is given no subcommand, and an unknown flag, command, or
+extra argument is a usage error. **Environment**: a flag that has a
+variable (section 3) reads it only when the flag is absent from the command
+line, and its default only when both are absent; no flag reads any other
+variable or a configuration file. **Package patterns**: where a command
+takes package directories, `./...` and `dir/...` expand to every package
+under the directory — the module's packages when an `oak.mod` is above it,
+otherwise every directory holding `.oak` files (hidden, `vendor`, and
+`testdata` directories excluded) — so `oak build ./...`, `oak vet ./...`,
+`oak list ./util/...`, `oak fmt -l ./...`, and `oak test ./...` do what
+their Go counterparts do. `oak run [dir] [arguments]` passes the arguments
+after the package to the program, and every argument after `--`
+unchanged, flags included (`oak run . -- -v input`). Every command exits 0
+on success, 1 on a failed check or build, 2 on a usage error; `oak run`
+exits with the program's status, and `oak prove` and `oak test` with their
+verdicts (`125-verification.md`, `110-testing.md`). Every command is
+offline unless this chapter says otherwise; external programs (the C
+compiler, Lean) are invoked with fixed argument lists and never through a
+shell; nothing is written outside the paths a command names or the module
+cache.
 
 | Command | Go counterpart | What it does |
 |---|---|---|
-| `oak build [-o out] [-emit-c] [-header out.h] [-lean out.lean] [-lean-namespace Name] [-lean-floats bits] [-metal out.metal] [-metal-check] [-native] [-verify-fresh] [-link c\|oak\|oak-image] [-target os/arch] [-cpu name] [-opt 0..3] [-profile p] [-lines] [dir\|file.oak]` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` says otherwise. `-emit-c`, or an `-o` ending in `.c`, writes the C instead. `-link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `-link oak-image` writes a standalone freestanding image with Oak's start stub; the default `-link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `-header` and `-lean` write the exported C header and the Lean extraction alongside (`-lean-namespace Name` chooses its full namespace; `-lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `-metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `-native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body under the temporary directory (`compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `-verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). |
-| `oak run [-profile p] [dir]` | `go run` | Build into a temporary directory and run with this process's stdio; the program's exit status is propagated. |
-| `oak install [-profile p] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
-| `oak vet [-profile p] [dir\|file.oak]` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). |
-| `oak test [flags] [dir]` | `go test` | Run the package's tests (`110-testing.md`); `-target os/arch` builds them for a target and reports `built`, not run; `-device=false` records `Launch` targets' kernel launches without replaying them on the GPU. |
-| `oak protocol -tla Name [-o out.tla] [-cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
-| `oak protocol -conform Name -against module.tla [-against-cfg m.cfg] [-map a=b,...] [-tlc] [-out dir] [-json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `-tlc`, is checked by TLC refinement with the generated modules written to `-out`. |
-| `oak prove [-lean out.lean] [-cases n] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). |
-| `oak doc [-package P] [dir] [name]` | `go doc` | The public declarations of the module's packages (or one package) with their canonical types, from the API snapshot; a name filters. |
-| `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone. `-l` lists, `-w` writes, neither prints. Layout-sensitive indentation is never touched. |
-| `oak list [-json] [-deps] [dir]` | `go list` | The packages of the module with their imports; `-deps` includes every package a build reaches (dependencies and standard library), `-json` emits one object per package with `path`, `dir`, `module`, `imports`. |
-| `oak mod ...` | `go mod` | Module maintenance, section 2. |
-| `oak clean [-cache] [-modcache]` | `go clean -cache/-modcache` | `-cache` removes the build cache (section 3); `-modcache` empties the module cache. Only an explicit `$OAKMODCACHE` that is a directory is touched; the tool never guesses a location to delete. |
-| `oak env [NAME...]` | `go env` | Print the environment oak reads: `OAKMODCACHE`, `OAKBIN`, `OAK_LEAN_DIR`, and the derived `OAKROOT` (the module root of the working directory). |
+| `oak build [-o out] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub; the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body under the temporary directory (`compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). |
+| `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [dir] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator (section 3). |
+| `oak install [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
+| `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). |
+| `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU. |
+| `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
+| `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
+| `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`). |
+| `oak doc [--package P] [dir] [name]` | `go doc` | The public declarations of the module's packages (or one package) with their canonical types, from the API snapshot; a name filters. |
+| `oak fmt [-l] [-w] [file\|dir]...` | `gofmt` | Canonicalize whitespace: CRLF to LF, trailing whitespace removed, blank-line runs collapsed, one final newline. A file is rewritten only when the result parses to the same syntax tree, so formatting cannot change meaning; a file that does not parse is reported and left alone. `-l` (`--list`) lists, `-w` (`--write`) writes, neither prints. Layout-sensitive indentation is never touched. |
+| `oak list [--json] [--deps] [dir\|pattern]` | `go list` | The packages of the module with their imports; `--deps` includes every package a build reaches (dependencies and standard library), `--json` emits one object per package with `path`, `dir`, `module`, `imports`. |
+| `oak mod <subcommand>` | `go mod` | Module maintenance, section 2; `oak mod` alone lists the subcommands. |
+| `oak clean [--cache] [--modcache]` | `go clean -cache/-modcache` | `--cache` removes the build cache (section 3); `--modcache` empties the module cache; one of the two is required. Only an explicit `$OAKMODCACHE` that is a directory is touched; the tool never guesses a location to delete. |
+| `oak env [NAME...]` | `go env` | Print the environment oak reads (section 3) with the value each resolves to, and the derived `OAKROOT` (the module root of the working directory); `oak help environment` describes them. |
 | `oak repl` | — | The interactive session (`83-modules.md` section 10). |
 | `oak lsp` | `gopls` | The language server over stdio (section 4). |
-| `oak version` | `go version` | The module version and VCS revision the Go toolchain recorded in the binary. |
-| `oak help [command]` | `go help` | Usage. |
-| `oak completion bash\|zsh\|fish` | — | A shell completion script generated from the command tables; nothing from the invocation is interpolated. |
+| `oak version`, `oak --version` | `go version` | The module version, VCS revision and time, and Go version the Go toolchain recorded in the binary; `--version` prints `oak version <version>` alone. |
+| `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
+| `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
 ## 2. Module maintenance
 
@@ -58,7 +74,7 @@ names or the module cache.
 | `oak mod init <module-path> [dir]` | `go mod init` | Create `oak.mod` with `module` and `oak` directives; refuses to overwrite and rejects standard-library paths. |
 | `oak mod download [dir]` | `go mod download` | Fetch pinned requirements into the cache, verifying digests and carried `api.json` (`83-modules.md` 4.4). **Network.** |
 | `oak mod tidy [-w] [dir]` | `go mod tidy` | Reconcile `require` directives with imports (`83-modules.md` 4.5). |
-| `oak mod edit [-require p@v] [-droprequire p] [-replace p=>dir] [-dropreplace p] [-version v] [-profile p] [dir]` | `go mod edit` | Rewrite directives line by line; the result must parse (a `replace` without its `require` is rejected, as always); `-droprequire` also drops the module's `replace`. |
+| `oak mod edit [--require p@v] [--droprequire p] [--replace p=>dir] [--dropreplace p] [--module-version v] [--profile p] [dir]` | `go mod edit` | Rewrite directives line by line, in command-line order; the result must parse (a `replace` without its `require` is rejected, as always); `--droprequire` also drops the module's `replace`. |
 | `oak mod vendor [dir]` | `go mod vendor` | Copy the dependency modules a build would locate (replace directives, then the cache, at the versions minimal version selection picks) into `vendor/<module path>/` — regular `.oak` files, `oak.mod`, `api.json` only, every destination checked to lie under `vendor/` — and write `vendor/modules.txt`. A vendored module takes precedence over replace directives and the cache when the loader locates it (`83-modules.md` 4.3), so the tree builds with neither. |
 | `oak mod verify [dir]` | `go mod verify` | Every download writes a record beside the cached module (`.oakdigest`: the verified archive digest and a hash over the extracted files). `verify` recomputes the tree hash of each cached requirement and reports `modified`, `missing`, or `unrecorded` entries. |
 | `oak mod graph [dir]` | `go mod graph` | The requirement graph reachable from the module, one `module requirement@version` line per edge, root first, following `replace` directives and the cache. |
@@ -69,23 +85,24 @@ names or the module cache.
 
 | Variable | Meaning |
 |---|---|
-| `OAKMODCACHE` | The module cache, `<cache>/<path>@v<version>`. Unset means dependencies resolve only through `replace` directives; `oak mod download` and `oak clean -modcache` require it. |
+| `OAKMODCACHE` | The module cache, `<cache>/<path>@v<version>`. Unset means dependencies resolve only through `replace` directives; `oak mod download` and `oak clean --modcache` require it. |
 | `OAKBIN` | Where `oak install` puts executables. Default `$HOME/.oak/bin`, created on demand. |
 | `OAK_LEAN_DIR` | The `spec/lean` directory for the REPL's `:lean check`; default: found above the working directory. |
 | `OAKCACHE` | The build cache of compiled executables. Default: the user cache directory, `oak/`; `off` disables it. |
-| `OAKOS`, `OAKARCH` | The target platform when `-target` is not given (`90-backend.md` §2a); each defaults to the host's component. |
-| `OAKOPT` | The C compiler optimization level for executables when `-opt` is not given, `0`..`3`; default `1`. `oak build -opt 0` against `-opt 2` on a hot loop measures what the C compiler expressed and Oak did not (`05-ergonomics-and-cost.md`, the mechanical backend); `oak run` and `oak install` take `-opt` too. |
-| `OAKCPU` | The processor when `-cpu` is not given, passed as `-mcpu`; default: the target's (`cortex_m4` for `freestanding/arm`, soft-float `generic_rv32`/`generic_rv64` for freestanding RISC-V, the toolchain baseline elsewhere). |
-| `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. |
+| `OAKOS`, `OAKARCH` | The target platform when `--target` is not given (`90-backend.md` §2a); each defaults to the host's component. |
+| `OAKOPT` | `--opt`'s variable: the C compiler optimization level for executables when `--opt` is not given, `0`..`3`; default `1`; another value is a usage error. `oak build --opt 0` against `--opt 2` on a hot loop measures what the C compiler expressed and Oak did not (`05-ergonomics-and-cost.md`, the mechanical backend); `oak run` and `oak install` take `--opt` too. |
+| `OAKCPU` | `--cpu`'s variable: the processor when `--cpu` is not given, passed to the C compiler as `-mcpu` and to the asm lane (`94-assembler.md` §9), never to a `core/wasm32` build; default: the target's (`cortex_m4` for `freestanding/arm`, soft-float `generic_rv32`/`generic_rv64` for freestanding RISC-V, the toolchain baseline elsewhere). |
+| `OAK_OPT_REPORT` | Set (to any value), the native lane prints its optimization report for every compilation, as `oak build --opt-report` does; the compiler reads it itself. |
+| `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. It is also `oak test --cc`'s variable, the host compiler of the test harness. |
 | `OAK_SYSROOT` | The sysroot a cross `clang` needs for a hosted target. |
-| `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run -target` executes a foreign Linux program with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH), and its arguments split on whitespace. |
+| `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run --target` executes a foreign Linux program with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH), and its arguments split on whitespace. |
 
 ### 3.1 The build cache
 
 **Object output.** `oak build -o name.o` on a hosted target compiles the
 emitted C to one relocatable object instead of linking an executable —
 the C compiler's `-c`, no link inputs, no `-lm` — with asm units inlined
-(`-asm c`; `-asm native` is refused, since it would need a second
+(`--asm c`; `--asm native` is refused, since it would need a second
 object). A host harness links the object against its own driver: the
 native backend's differential test on the host, the OS pilot's N5
 (`docs/notes/os-language-requests-2026-09.md`). Freestanding targets
@@ -103,13 +120,13 @@ Lookup verifies the executable digest and rejects corrupt, legacy, symlinked
 or non-executable entries as misses. Any cache failure is a miss, never a
 failed build. This development cache does not authenticate artifacts or make
 system headers, libraries and compiler subtools hermetic; storage must remain
-stable between lookup and use. `oak clean -cache` removes the entries;
+stable between lookup and use. `oak clean --cache` removes the entries;
 `OAKCACHE=off` bypasses the cache entirely.
 
 ## 4. Not provided, and why
 
 - `oak get` — Oak has no registry and the compiler never fetches. Adding a
-  dependency is `oak mod edit -require path@version` (or a pinned `require`
+  dependency is `oak mod edit --require path@version` (or a pinned `require`
   line with a location and digest) followed by `oak mod download`.
 - A pretty-printing `oak fmt` — the whitespace canonicalizer above is what a
   layout-sensitive syntax admits safely; reflowing tokens needs a

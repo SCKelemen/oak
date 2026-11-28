@@ -2,7 +2,7 @@
 
 `Oak.BitwiseSource` adds an independent byte-level recognizer and source
 semantics to the existing named Wasm-module checker. It does not authorize a
-production `TranslationVerified` or `-verified` result.
+production `TranslationVerified` or `--verified` result.
 
 ## Language boundary
 
@@ -202,7 +202,7 @@ Lean recognizer. The formal workflow runs both the fixed malformed-object suite
 and this fresh-emission test, with an exact exported-theorem axiom audit.
 
 This closes native object/name/entry-to-body identity in the stated model only.
-No compiler API, `asm.VerdictProven`, `WithVerifiedProfile`, `-verified`, or Wasm
+No compiler API, `asm.VerdictProven`, `WithVerifiedProfile`, `--verified`, or Wasm
 `TranslationVerified` authority is promoted. A production kernel-checked artifact
 API would still need request-specific proof checking, proof/import identity,
 byte custody and fail-closed integration.

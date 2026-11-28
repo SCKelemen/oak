@@ -23,7 +23,7 @@ func TestFmtRefusesTruncatedInput(t *testing.T) {
 				if mode != "stdout" {
 					args = append([]string{mode}, args...)
 				}
-				if code, out := runCLI(t, fmtCommand, args); code != 1 || !strings.Contains(out, "does not parse") {
+				if code, out := oak(t, append([]string{"fmt"}, args...)...); code != 1 || !strings.Contains(out, "does not parse") {
 					t.Fatalf("invalid input must fail the syntax guard: code=%d output=%q", code, out)
 				}
 				if got, err := os.ReadFile(file); err != nil || string(got) != input {

@@ -236,7 +236,7 @@ theorem resolve_zig (h : Host) (t : Target) (hz : h.hasZig = true) (hs : support
     · exact ⟨finish .host t (t == h.platform), by simp [ho, hs, hh, hc]⟩
     · exact ⟨finish .zig t (t == h.platform), by simp [ho, hs, hh, hz, hc]⟩
 
-/-! ## Running a cross build (`oak run -target`, `toolchain.ResolveEmulator`) -/
+/-! ## Running a cross build (`oak run --target`, `toolchain.ResolveEmulator`) -/
 
 /-- What a host has for running foreign binaries: QEMU's user-mode
     emulator per architecture, or an explicit `OAK_EMULATOR`. -/

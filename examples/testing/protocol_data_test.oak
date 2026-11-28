@@ -3,7 +3,7 @@ import(testing)
 
 // A protocol with a data record (docs/spec/112-protocols.md §1): a scheduling
 // quantum with a wake flag. Guards choose between the two `tick` lines,
-// effects rewrite the record; `oak protocol -tla Quantum` renders the same
+// effects rewrite the record; `oak protocol --tla Quantum` renders the same
 // machine for TLC. Generated histories are protocol steps; the invariants are
 // the data facts the guards and effects maintain.
 Quantum: protocol = {

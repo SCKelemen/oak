@@ -22,7 +22,7 @@ TestNeFails: (): () {
 TestSignedFails: (): () {
  test_check_eq_i64(i64(0) - i64(9), i64(4), u32(7004))
 }`})
-	code, results, stderr := runCLI(t, "-runs", "8", dir)
+	code, results, stderr := runCLI(t, "--runs", "8", dir)
 	if code != 1 || len(results) != 3 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -46,13 +46,13 @@ TestSignedFails: (): () {
 	if eq.Artifact == "" {
 		t.Fatalf("no artifact: %+v", eq)
 	}
-	code, results, stderr = runCLI(t, "-replay", eq.Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", eq.Artifact, dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "reproduced invariant:7002" || results[0].Got != "1" {
 		t.Fatalf("replay: %d %+v %s", code, results, stderr)
 	}
 	// The terminal form prints the same line.
 	var stdout strings.Builder
-	if Main([]string{"-run", "^TestSignedFails$", "-timeout", "60s", "-build-timeout", "10m", dir}, &stdout, &stdout) != 1 || !strings.Contains(stdout.String(), "invariant:7004 (got -9, want 4)") {
+	if Main([]string{"--run", "^TestSignedFails$", "--timeout", "60s", "--build-timeout", "10m", dir}, &stdout, &stdout) != 1 || !strings.Contains(stdout.String(), "invariant:7004 (got -9, want 4)") {
 		t.Fatalf("terminal output:\n%s", stdout.String())
 	}
 }

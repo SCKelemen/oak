@@ -17,7 +17,7 @@ import (
 
 // The SVE realization of the scalable API (docs/spec/93-simd.md §1.4, §4,
 // §5): the extent-independence program the portable and RVV witnesses run
-// is compiled for arm64 with `-cpu generic+sve`, linked with a bare-metal
+// is compiled for arm64 with `--cpu generic+sve`, linked with a bare-metal
 // harness that enables SVE at EL1 (CPACR_EL1.ZEN and ZCR_EL1.LEN), and run
 // under qemu-system-aarch64 at three hardware vector lengths — 128, 256,
 // and 512 bits — selected with the `sve-max-vq` knob; each run must print

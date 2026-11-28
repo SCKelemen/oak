@@ -7,7 +7,7 @@ import (
 	"github.com/SCKelemen/oak/diagnostic"
 )
 
-// The dbs pilot's `-native` panic (docs/notes/dbs-feedback-2026-09.md): a
+// The dbs pilot's `--native` panic (docs/notes/dbs-feedback-2026-09.md): a
 // function whose result is a block or match — `x == u32(7) ? { u8(0) } |
 // { u8(1) }` — declares a local on the native lowering's result path,
 // where the locals map was never created ("assignment to entry in nil

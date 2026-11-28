@@ -1,7 +1,7 @@
 # The native backend against the C backend
 
 The question this harness answers: when the same Oak function is emitted
-by the native backend (the Oak assembler alone, `oak build -native`;
+by the native backend (the Oak assembler alone, `oak build --native`;
 `docs/spec/94-assembler.md` §9) instead of the C backend (clang over the
 emitted C), how far behind is it, and why? The OS pilot is moving to the
 native backend, so this is the gap that decides whether the golden-case
@@ -239,7 +239,7 @@ that is materialized.
 
 The current OS `stage2.oak` at `c44958a7` was compiled sequentially with clean
 compiler binaries, baseline `65070a4bbc63c5a713d5d6b1b64900d7f921cfe6`
-and this increment, using `oak build -native -verify-fresh -opt-report`. Both
+and this increment, using `oak build --native --verify-fresh --opt-report`. Both
 runs bypassed the verdict cache and produced 22 fresh verdicts.
 
 | Whole stage-2 compile | Before | After | Change |
@@ -494,7 +494,7 @@ does not address package-level arrays yet, and the kernel is otherwise
 what the C backend runs at simdutf's speed. `bench_utf8.c` times it over
 the state-machines harness's 64 MB of valid UTF-8, best of five; `emit`
 writes the native C and companion object the way the end-to-end tests
-build (the CLI's `-emit-c` writes the C alone). `run.sh` does everything.
+build (the CLI's `--emit-c` writes the C alone). `run.sh` does everything.
 
 ## Results
 

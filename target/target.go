@@ -61,11 +61,11 @@ func (t Target) DataModel() (intBits, ptrBits int) {
 }
 
 // DefaultCPU is the processor a target compiles for when the build names
-// none (`-cpu`, OAKCPU): the toolchain's baseline for the hosted targets
+// none (`--cpu`, OAKCPU): the toolchain's baseline for the hosted targets
 // (""), and for the freestanding ones a processor whose defaults match the
 // companion object — soft-float RV64IM/RV32IM (`generic_rv64+m`,
 // `generic_rv32+m`; without M the C runtime's software multiply is called
-// for every product) and the Cortex-M4 for Arm (the most common STM32 core; `-cpu cortex_m0`,
+// for every product) and the Cortex-M4 for Arm (the most common STM32 core; `--cpu cortex_m0`,
 // `cortex_m3`, `cortex_m7`, `cortex_m33` name the others).
 // CPUFeatures reads the RISC-V extensions a processor name carries, for
 // the asm lane's choices (docs/spec/94-assembler.md §9): `+c`/`+v`

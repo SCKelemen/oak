@@ -38,7 +38,7 @@ Counting merged PRs or theorem declarations does not measure completeness.
 
 ## Name the self-hosting boundary
 
-`-solver self -cross none` currently runs the proof ladder in Oak, but the Go
+`--solver self --cross none` currently runs the proof ladder in Oak, but the Go
 frontend still validates syntax, types, borrowing and discipline before the
 solver sees a private source snapshot. This is an implemented self-hosted
 **proof engine**, not yet an independently self-hosted source admission pipeline.
@@ -144,7 +144,7 @@ no claim about fresh CI execution.
 
 **Exit:** Account for constants, exhaustive evaluation, witnesses, BDDs and CNF certificates; only checked sound evidence may settle a row, and contradictory evidence must leave it open.
 
-**Current:** Go cross-check response admission now requires complete, unique rows before evidence is accepted. This covers -cross go; -cross none and whole verdict-path semantic composition remain open.
+**Current:** Go cross-check response admission now requires complete, unique rows before evidence is accepted. This covers --cross go; --cross none and whole verdict-path semantic composition remain open.
 
 **Starting evidence:** [`prove/solver/shell.oak`](../../prove/solver/shell.oak), [`prove/solver/certify.oak`](../../prove/solver/certify.oak), [`clause_agreement_test.go`](../../clause_agreement_test.go), [`spec/lean/Oak/LRATRecordSoundness.lean`](../../spec/lean/Oak/LRATRecordSoundness.lean), [`spec/lean/Oak/SATModelSoundness.lean`](../../spec/lean/Oak/SATModelSoundness.lean), [`prove_rows_test.go`](../../prove_rows_test.go).
 

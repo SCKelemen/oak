@@ -14,7 +14,7 @@ that agree:
 - the **C backend** compiles it as an ordinary function, so a host loop
   over grid positions computes the launch on the CPU (the `oak run` and
   `oak test` realization);
-- the **Metal emitter** (`codegen/metal`, `oak build -metal out.metal`)
+- the **Metal emitter** (`codegen/metal`, `oak build --metal out.metal`)
   compiles it to a compute kernel with a launch descriptor the host binds
   by (section 3);
 - the **Lean extraction** (`95-extraction.md`) states it as a definition,
@@ -400,7 +400,7 @@ index, which any buffer the tiles cover already guarantees.
   The *tools* do run kernels on the device (§9): the emitted text is
   checked against its stated form, the C realization is executed, and the
   same kernels run on this machine's GPU in the tests and compile on it
-  under `-metal-check` — through the framework's run-time compiler, so
+  under `--metal-check` — through the framework's run-time compiler, so
   the Xcode toolchain is not needed.
 - SIMD-group operations and atomics beyond the fault word. Threadgroup
   memory, lanes, and barriers are in (section 2a). Reductions are
@@ -631,7 +631,7 @@ writes the spans and the fault word back:
   compiler, the runner does not build, no device), or `""`; tests skip on a
   reason, tools report it.
 - `gpu.Check(ctx, source)` compiles the source on the device and returns
-  the driver's errors. `oak build -metal out.metal -metal-check` runs it
+  the driver's errors. `oak build --metal out.metal --metal-check` runs it
   after writing the file: exit 0 and the device's name on success, exit 1
   with the driver's message when the device rejects the source, exit 2
   when there is no device.

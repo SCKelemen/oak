@@ -1,11 +1,11 @@
-package main
+package protocolcmd
 
 import (
 	"errors"
 	"testing"
 )
 
-// -map takes renames and TLA+ expressions alike (docs/spec/112-protocols.md
+// --map takes renames and TLA+ expressions alike (docs/spec/112-protocols.md
 // §4a; the dbs pilot's round-five item 9): commas inside brackets belong to
 // the expression, `<-` reads as `=`, and @file loads the pairs from a file.
 func TestParseRefinementMapping(t *testing.T) {

@@ -145,7 +145,7 @@ func TestE2ENativeGlobals(t *testing.T) {
 	if _, code, abnormal := buildAndRunFrom(t, "native_globals_c", New().WithSource("globals.oak", nativeGlobalsProgram)); abnormal || code != 1136%256 {
 		t.Fatalf("C backend: exit = (%d, abnormal=%v), want %d", code, abnormal, 1136%256)
 	}
-	// Inline-asm mode (`oak build -native -o`, the OS pilot's object path):
+	// Inline-asm mode (`oak build --native -o`, the OS pilot's object path):
 	// the native bodies go into the C as top-level assembly blocks, whose
 	// adrp/add operands spell the global through the platform's page
 	// macros — once malformed C ("expected ')'") that blocked five ports.

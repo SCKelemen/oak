@@ -46,7 +46,7 @@ func TestModuleProfileStrictRootIgnoresDependencyWarnings(t *testing.T) {
 	}
 	// The command-line flag says the same thing.
 	if _, err := New().WithPackageDir(root + "/app").WithProfile("strict").EmitC().Get(); err != nil {
-		t.Fatalf("-profile strict must judge only the root module: %v", err)
+		t.Fatalf("--profile strict must judge only the root module: %v", err)
 	}
 }
 
@@ -61,7 +61,7 @@ func TestModuleProfileStrictRootRejectsItsOwnWarnings(t *testing.T) {
 	}
 	// The command-line flag overrides the manifest for the root module.
 	if _, err := New().WithPackageDir(root).WithProfile("default").EmitC().Get(); err != nil {
-		t.Fatalf("-profile default must override the manifest's strict: %v", err)
+		t.Fatalf("--profile default must override the manifest's strict: %v", err)
 	}
 }
 

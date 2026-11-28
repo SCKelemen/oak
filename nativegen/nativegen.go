@@ -1784,7 +1784,7 @@ type Lane struct {
 	// Tables are the program's constant tables by Oak name (GlobalArrayOf):
 	// a body reads one through its data symbol's address.
 	Tables map[string]GlobalArray
-	// Vector marks a RISC-V processor with the vector extension (`-cpu
+	// Vector marks a RISC-V processor with the vector extension (`--cpu
 	// ...+v`): the rv64 lane lowers the fixed simd vectors there
 	// (nativegen/rv64_simd.go) and leaves them to the C backend otherwise.
 	Vector bool

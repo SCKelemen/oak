@@ -56,7 +56,7 @@ sat_solve: (l: SatLayout, mem: [*]u32): u32 {
 	// The self-hosted shell checks the same original formula before using a
 	// SAT answer to contradict its diagram result. No Go cross-check runs.
 	var out, errOut bytes.Buffer
-	code := proveCommand([]string{"-solver", "self", "-cross", "none", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+	code := oakCLI(&out, &errOut, "prove", "--solver", "self", "--cross", "none", filepath.Join("spec", "oak", "machines.oak"))
 	if code != 0 || strings.Contains(out.String(), "disagrees") || !strings.Contains(out.String(), "oak prove: 15 decided") {
 		t.Fatalf("self-hosted shell trusted fabricated SAT evidence: exit %d\n%s%s", code, out.String(), errOut.String())
 	}

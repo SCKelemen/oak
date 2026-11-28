@@ -126,8 +126,8 @@ The planning substrate of §16 Phase A is implemented on `specification`:
   strength, then the plain reduction) is replaced by one search per
   body with a `Driver` that lowers, keys, measures, checks, and verifies
   through the verdict cache. The compiler's diagnostics keep their
-  phrasing; `-opt-report` / `OAK_OPT_REPORT=1` print the report;
-  `OAK_OPT_BEAM` overrides the beam for experiments. `-opt` keeps its
+  phrasing; `--opt-report` / `OAK_OPT_REPORT=1` print the report;
+  `OAK_OPT_BEAM` overrides the beam for experiments. `--opt` keeps its
   one meaning (the C compiler's level).
 - The executable-oriented source pipeline has an explicit specialization
   boundary. Conservative private-leaf inlining runs before specialization;

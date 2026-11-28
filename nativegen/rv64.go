@@ -244,7 +244,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	// backend, whose portable lane loop realizes them.
 	usesVector := mentionsVector(fn)
 	if usesVector && !vector {
-		return nil, unsupported("the fixed simd vectors need the vector extension: build with -cpu ...+v (or an ISA string with v)")
+		return nil, unsupported("the fixed simd vectors need the vector extension: build with --cpu ...+v (or an ISA string with v)")
 	}
 	for i := len(rvScratch) - 1; i >= 0; i-- {
 		if usesVector && rvScratch[i] == rvVAddr {

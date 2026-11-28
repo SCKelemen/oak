@@ -26,7 +26,7 @@ type bitwiseModuleCase struct {
 
 // This produces actual compiler output from source. Fixture agreement and the
 // generated Lean claims are evidence for these exact artifacts, not a universal
-// Go parser/lowering/emitter refinement or permission to enable -verified.
+// Go parser/lowering/emitter refinement or permission to enable --verified.
 func bitwiseModuleCases(t *testing.T) []bitwiseModuleCase {
 	t.Helper()
 	cases := []bitwiseModuleCase{{name: "and", symbol: "&", opcode: 0x71}, {name: "or", symbol: "|", opcode: 0x72}, {name: "xor", symbol: "^", opcode: 0x73}}

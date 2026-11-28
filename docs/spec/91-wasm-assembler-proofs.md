@@ -267,6 +267,6 @@ laws do not establish source compilation, module admission, or runtime behavior.
 | Modules and environment | Oak module writer and symbolic linking, layout/index/section-length proofs, declared browser/WASI imports and runtime contracts |
 | Self-hosting | Compile and run the complete Oak compiler/prover/assembler on Wasm and independently check the exact resulting module artifacts |
 
-`TranslationVerified` remains false and `-verified` continues to refuse. ARM64
+`TranslationVerified` remains false and `--verified` continues to refuse. ARM64
 or RV64 theorems cannot discharge these Wasm obligations; instruction encoding
 theorems cannot authorize a source-to-module claim.

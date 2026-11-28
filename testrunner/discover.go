@@ -34,12 +34,12 @@ type Package struct {
 	// Profile is the discipline profile the test build is judged under
 	// ("" or "default", or "strict"; docs/spec/85-discipline.md section 1).
 	Profile string
-	// Target is the build target of the test binary (`oak test -target`,
+	// Target is the build target of the test binary (`oak test --target`,
 	// docs/spec/90-backend.md section 2a); the zero value is the host. A
 	// foreign target is built through its cross toolchain and not run.
 	Target target.Target
-	// CPU is the processor of the test build (`oak test -cpu`): the asm
-	// lane reads its extensions as `oak build -cpu` does.
+	// CPU is the processor of the test build (`oak test --cpu`): the asm
+	// lane reads its extensions as `oak build --cpu` does.
 	CPU      string
 	Tests    []Test
 	Registry []Test

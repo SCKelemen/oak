@@ -245,7 +245,7 @@ or the verifier, not in the program:
    llvm-objdump and QEMU.
 8. **amd64.** Only through a lane. Until then, amd64 binaries are the C
    compiler's, checked by the differential corpus alone.
-9. **A real program all the way down.** `oak build -link oak` links a
+9. **A real program all the way down.** `oak build --link oak` links a
    program from the Oak assembler alone, so every body and every global
    must be native. Measured on the stdlib-bearing program
    (2026-09-13): the first refusal was its first global. **Closed for
@@ -260,7 +260,7 @@ or the verifier, not in the program:
    local without an initializer) and 120 on RV64 (local spans and views,
    span-of-record parameters, expression depth past the scratch
    registers, calls through a value, floating-point record results).
-   **The verified profile (2026-09-14):** `oak build -verified` refuses
+   **The verified profile (2026-09-14):** `oak build --verified` refuses
    any witnessed, trusted, or C body and prints the burn-down list
    (`94-assembler.md` §9, "The verified profile"). Its first day closed,
    on both lanes: record results of two chunks, calls returning or taking
@@ -288,7 +288,7 @@ or the verifier, not in the program:
 ## 5. How to reproduce the tally
 
 ```
-go build -o /tmp/oak . && OAK_NATIVE_DUMP=1 /tmp/oak build -native -target linux/riscv64 -o /tmp/sb examples/stdlib_builder.oak 2>&1 | grep -c 'proven equal'
+go build -o /tmp/oak . && OAK_NATIVE_DUMP=1 /tmp/oak build --native --target linux/riscv64 -o /tmp/sb examples/stdlib_builder.oak 2>&1 | grep -c 'proven equal'
 ```
 
 The diagnostics name every verdict (`proven equal`, `agrees with its Oak

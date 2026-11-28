@@ -37,7 +37,7 @@ These pilots test whether Oak can keep executable security-protocol state machin
 - an idealized DH-ratchet transition that advances epochs and resets per-epoch counters;
 - close-state invariants clearing root/send/receive key liveness.
 
-Each model has executable tests and protocol-invariant theorem candidates. Because Oak protocol declarations project to ordinary Oak state/step/data types, they are also suitable for generated property histories and `oak protocol -tla` model generation. Protocols without an explicit resource clause additionally project a static typestate handle whose transitions consume the source handle, which is the mechanism used by the one-use secret pilot.
+Each model has executable tests and protocol-invariant theorem candidates. Because Oak protocol declarations project to ordinary Oak state/step/data types, they are also suitable for generated property histories and `oak protocol --tla` model generation. Protocols without an explicit resource clause additionally project a static typestate handle whose transitions consume the source handle, which is the mechanism used by the one-use secret pilot.
 
 ## What these proofs mean
 

@@ -200,7 +200,7 @@ SimLogRecovery: (data: []u8): () {
 }
 `,
 	})
-	code, results, stderr := runCLI(t, "-runs", "64", filepath.Join(dir, "log"))
+	code, results, stderr := runCLI(t, "--runs", "64", filepath.Join(dir, "log"))
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" {
 		t.Fatalf("code %d: %+v\n%s", code, results, stderr)
 	}

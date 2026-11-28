@@ -1,5 +1,5 @@
 // The SAT solver written in Oak, emitting LRAT (docs/spec/125-verification.md
-// §3 "By certificate", §4 `-solver sat`; docs/notes/provers-2026-09.md). A
+// §3 "By certificate", §4 `--solver sat`; docs/notes/provers-2026-09.md). A
 // conflict-driven clause-learning solver in the strict profile — no
 // recursion, every loop bounded by a count checked against the storage it
 // indexes, one caller-owned word arena laid out by offsets (as bdd.oak) —
@@ -1111,7 +1111,7 @@ sat_subsume: (l: SatLayout, mem: [*]u32): () {
 // budget stands; zero asks for SAT_DEFAULT_CONFLICTS or
 // SAT_CONFLICTS_PER_CLAUSE per clause, whichever is larger (a 6,442-clause
 // extents row closes at 562,050 conflicts, about ten seconds once the
-// output is buffered; docs/spec/125-verification.md §4 `-conflicts`).
+// output is buffered; docs/spec/125-verification.md §4 `--conflicts`).
 SAT_DEFAULT_CONFLICTS: u32 = 200000
 SAT_CONFLICTS_PER_CLAUSE: u32 = 100
 

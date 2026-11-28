@@ -74,7 +74,7 @@ func TestTLARefinementModules(t *testing.T) {
 	if ref.Config != "SPECIFICATION Spec\nPROPERTY RefinementSpec\nCONSTANTS\n    Who = {0, 1, 2, 3}\n" {
 		t.Fatalf("config:\n%s", ref.Config)
 	}
-	// A renamed state variable maps through -map; a missing one is an error.
+	// A renamed state variable maps through --map; a missing one is an error.
 	renamed := strings.Replace(strings.Replace(slotsSetsModule, "VARIABLES state,", "VARIABLES st,", 1), "state", "st", -1)
 	renamed = strings.Replace(renamed, "VARIABLES st,", "VARIABLES st,", 1)
 	if _, err := ProtocolRefinement(decl, renamed, RecordDeclarations(tree.Root), nil, ""); err == nil || !strings.Contains(err.Error(), "declares no variable state") {
@@ -90,7 +90,7 @@ func TestTLARefinementModules(t *testing.T) {
 	// A module with constants of its own needs their values.
 	own := strings.Replace(slotsSetsModule, "CONSTANTS Who", "CONSTANTS Who, Limit", 1)
 	if _, err := ProtocolRefinement(decl, own, RecordDeclarations(tree.Root), nil, ""); err == nil || !strings.Contains(err.Error(), "Limit") {
-		t.Fatalf("the module's own constants need -against-cfg: %v", err)
+		t.Fatalf("the module's own constants need --against-cfg: %v", err)
 	}
 	withCfg, err := ProtocolRefinement(decl, own, RecordDeclarations(tree.Root), nil, "SPECIFICATION Spec\nCONSTANTS\n    Who = {0, 1}\n    Limit = 2\n")
 	if err != nil {

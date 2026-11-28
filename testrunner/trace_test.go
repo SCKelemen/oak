@@ -20,7 +20,7 @@ SimTrace: (data: []u8): () {
   test_check(value < u8(7), u32(7003))
 }
 `})
-	code, results, stderr := runCLI(t, "-runs", "4", dir)
+	code, results, stderr := runCLI(t, "--runs", "4", dir)
 	if code != 1 || len(results) != 1 || results[0].Failure != "invariant:7003" {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -36,7 +36,7 @@ SimTrace: (data: []u8): () {
 	if !bytes.Contains(raw, []byte(`"18446744073709551615"`)) {
 		t.Fatalf("64-bit payload not lossless JSON: %s", raw)
 	}
-	code, results, stderr = runCLI(t, "-replay", result.Artifact, dir)
+	code, results, stderr = runCLI(t, "--replay", result.Artifact, dir)
 	if code != 1 || results[0].Failure != "reproduced invariant:7003" {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -45,7 +45,7 @@ SimTrace: (data: []u8): () {
 	tampered := filepath.Join(t.TempDir(), "trace.json")
 	raw, _ = json.Marshal(a)
 	os.WriteFile(tampered, raw, 0600)
-	code, results, stderr = runCLI(t, "-replay", tampered, dir)
+	code, results, stderr = runCLI(t, "--replay", tampered, dir)
 	if code != 2 || !strings.Contains(results[0].Failure, "trace diverged") {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
@@ -53,7 +53,7 @@ SimTrace: (data: []u8): () {
 	a.TraceVersion, a.Trace, a.TraceTruncated = 0, nil, false
 	raw, _ = json.Marshal(a)
 	os.WriteFile(tampered, raw, 0600)
-	code, results, _ = runCLI(t, "-replay", tampered, dir)
+	code, results, _ = runCLI(t, "--replay", tampered, dir)
 	if code != 1 || results[0].Failure != "reproduced invariant:7003" {
 		t.Fatalf("legacy replay: %d %+v", code, results)
 	}
@@ -75,11 +75,11 @@ TestTraceTimeout: (): () { testing_trace(u32(46), u64(3), u64(4)); while true {}
 	// The bound and crash cases run under the helper's load-proof budget;
 	// only the case that must time out gets the two-second one, so a loaded
 	// machine cannot turn the bound case into a timeout.
-	code, results, stderr := runCLI(t, "-run", "^TestTrace(Bound|Crash)$", "-shrink", "0", dir)
+	code, results, stderr := runCLI(t, "--run", "^TestTrace(Bound|Crash)$", "--shrink", "0", dir)
 	if code != 1 || len(results) != 2 {
 		t.Fatalf("%d %+v %s", code, results, stderr)
 	}
-	code, timeouts, stderr := runCLI(t, "-run", "^TestTraceTimeout$", "-timeout", "2s", "-shrink", "0", dir)
+	code, timeouts, stderr := runCLI(t, "--run", "^TestTraceTimeout$", "--timeout", "2s", "--shrink", "0", dir)
 	if code != 1 || len(timeouts) != 1 {
 		t.Fatalf("%d %+v %s", code, timeouts, stderr)
 	}
@@ -89,7 +89,7 @@ TestTraceTimeout: (): () { testing_trace(u32(46), u64(3), u64(4)); while true {}
 			if r.Failure != "invariant:7004" || len(r.Trace) != traceLimit || !r.TraceTruncated || r.Trace[traceLimit-1].A != traceLimit-1 {
 				t.Fatalf("trace bound: %+v", r)
 			}
-			code, replay, _ := runCLI(t, "-replay", r.Artifact, dir)
+			code, replay, _ := runCLI(t, "--replay", r.Artifact, dir)
 			if code != 1 || replay[0].Failure != "reproduced invariant:7004" {
 				t.Fatalf("truncated replay: %d %+v", code, replay)
 			}

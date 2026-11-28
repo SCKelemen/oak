@@ -45,7 +45,7 @@ func TestOakSyntaxAgrees(t *testing.T) {
 			}
 			dump := filepath.Join(t.TempDir(), "dump.txt")
 			t.Setenv("OAK_SOLVER_DUMP", dump)
-			code, out := runCLI(t, func(args []string) int { return proveCommand(args, os.Stdout, os.Stderr) }, []string{"-solver", "oak", "-cross", "none", file})
+			code, out := oak(t, "prove", "--solver", "oak", "--cross", "none", file)
 			if code != 0 {
 				t.Fatalf("exit %d:\n%s", code, out)
 			}

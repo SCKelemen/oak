@@ -3,7 +3,6 @@ package testrunner
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -23,7 +22,7 @@ type Config struct {
 	CC       string
 	Profile  string // discipline profile: "", "default", or "strict"
 	// Target and CPU select the build target of the test binaries
-	// (`-target os/arch`, `-cpu`; docs/spec/90-backend.md section 2a). The
+	// (`--target os/arch`, `--cpu`; docs/spec/90-backend.md section 2a). The
 	// empty target is the host, resolved as `oak build` resolves it
 	// (OAKOS/OAKARCH, else the host). A foreign hosted target is built
 	// through its cross toolchain and every test is reported "built", not
@@ -124,48 +123,12 @@ func (r *Result) setValues(out outcome) {
 }
 
 // Main is usable without os.Exit, including by CLI integration tests.
-func Main(args []string, stdout, stderr io.Writer) int {
-	cfg := Defaults()
-	flags := flag.NewFlagSet("oak test", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.StringVar(&cfg.CC, "cc", cfg.CC, "C compiler executable")
-	flags.StringVar(&cfg.Profile, "profile", "", "discipline profile: default or strict (docs/spec/85-discipline.md)")
-	flags.StringVar(&cfg.Target, "target", "", "build target os/arch (docs/spec/90-backend.md section 2a); a foreign target is built, not run")
-	flags.StringVar(&cfg.CPU, "cpu", "", "processor for -mcpu (default: the target's)")
-	flags.StringVar(&cfg.Adapter, "adapter", "", "trusted deterministic native adapter manifest (also required for replay)")
-	flags.IntVar(&cfg.Runs, "runs", cfg.Runs, "accepted generated cases per property/simulation/fuzz campaign")
-	flags.IntVar(&cfg.MaxBytes, "max-bytes", cfg.MaxBytes, "maximum input/choice-tape bytes (0..1048576)")
-	flags.Uint64Var(&cfg.Seed, "seed", cfg.Seed, "reproducible root seed")
-	flags.IntVar(&cfg.Shrink, "shrink", cfg.Shrink, "maximum minimization executions; 0 disables")
-	flags.IntVar(&cfg.MaxDiscards, "max-discards", cfg.MaxDiscards, "maximum rejected generated cases")
-	flags.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "per-case process timeout")
-	flags.DurationVar(&cfg.BuildTimeout, "build-timeout", cfg.BuildTimeout, "per-package C compiler timeout")
-	flags.DurationVar(&cfg.ShrinkTimeout, "shrink-timeout", cfg.ShrinkTimeout, "minimization time budget (plus at most one case timeout)")
-	flags.StringVar(&cfg.Run, "run", "", "test name regular expression")
-	flags.StringVar(&cfg.EmitFuzz, "emit-fuzz-harness", "", "export one -fuzz target as a libFuzzer C harness (new file)")
-	flags.StringVar(&cfg.Fuzz, "fuzz", "", "fuzz target regular expression; enables mutation")
-	flags.StringVar(&cfg.Sim, "sim", "", "simulation name regular expression")
-	flags.StringVar(&cfg.Replay, "replay", "", "replay one saved artifact against its exact build")
-	flags.StringVar(&cfg.Cover, "cover", "", "required class sample counts, e.g. 10:5,20:1 (per selected generated test)")
-	flags.IntVar(&cfg.Workers, "workers", cfg.Workers, "concurrent case executions (1..64); results are identical for every value")
-	flags.StringVar(&cfg.Campaign, "campaign", "", "directory of resumable campaign state per test; rerun with a larger -runs to continue")
-	flags.BoolVar(&cfg.JSON, "json", false, "emit one JSON result per test")
-	flags.BoolVar(&cfg.List, "list", false, "list matching tests without compilation")
-	flags.BoolVar(&cfg.Verbose, "v", false, "include successful test output")
-	flags.BoolVar(&cfg.TraceProcesses, "trace-processes", false, "trace compiler/test argv, cwd, full environment values and exec/fork mode to stderr")
-	flags.BoolVar(&cfg.Resident, "resident", cfg.Resident, "run cases in resident harness workers, one fresh fork per case; off runs one process per case")
-	flags.BoolVar(&cfg.Device, "device", cfg.Device, "replay recorded kernel launches on this machine's GPU and compare with the host (docs/spec/110-testing.md, \"Launch targets\")")
-	flags.BoolVar(&cfg.Sanitize, "sanitize", false, "enable native address and undefined-behavior sanitizers")
-	flags.Usage = func() {
-		fmt.Fprintln(stderr, "Usage: oak test [flags] [directory | ./... ...]\nFlags precede paths. Tests live in *_test.oak files.")
-		flags.PrintDefaults()
-	}
-	if err := flags.Parse(args); err != nil {
-		if err == flag.ErrHelp {
-			return 0
-		}
-		return 2
-	}
+// Run runs the tests of the package directories (or `./...` patterns)
+// in paths with cfg, writes the report to stdout and diagnostics to
+// stderr, and returns the exit status of `oak test`: 0 when every selected
+// test passes, 1 when one fails, 2 on an invalid configuration or a build
+// error. NewCommand is the command line that fills cfg.
+func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
@@ -189,16 +152,16 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		// nothing to link it against; and a foreign hosted binary cannot run
 		// here, so the modes that need a run are refused up front.
 		if tgt.Freestanding() {
-			fmt.Fprintf(stderr, "oak test -target %s: freestanding targets have no test harness; build the package with oak build -target instead\n", tgt)
+			fmt.Fprintf(stderr, "oak test --target %s: freestanding targets have no test harness; build the package with oak build --target instead\n", tgt)
 			return 2
 		}
 		if cfg.Replay != "" || cfg.Fuzz != "" || cfg.EmitFuzz != "" || cfg.Campaign != "" || cfg.Sanitize {
-			fmt.Fprintf(stderr, "oak test -target %s builds the tests without running them; -replay, -fuzz, -emit-fuzz-harness, -campaign and -sanitize need the host target\n", tgt)
+			fmt.Fprintf(stderr, "oak test --target %s builds the tests without running them; --replay, --fuzz, --emit-fuzz-harness, --campaign and --sanitize need the host target\n", tgt)
 			return 2
 		}
 	}
 	if cfg.EmitFuzz != "" && (cfg.Fuzz == "" || cfg.Replay != "" || cfg.List) {
-		fmt.Fprintln(stderr, "-emit-fuzz-harness requires -fuzz and cannot combine with replay/list")
+		fmt.Fprintln(stderr, "--emit-fuzz-harness requires --fuzz and cannot combine with replay/list")
 		return 2
 	}
 	run, err := regexp.Compile(cfg.Run)
@@ -233,7 +196,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		cfg.Sanitize = a.Sanitize
 		replay = &a
 	}
-	packages, err := Discover(flags.Args())
+	packages, err := Discover(paths)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -324,9 +287,9 @@ func Main(args []string, stdout, stderr io.Writer) int {
 			if result.Artifact != "" {
 				adapterFlag := ""
 				if cfg.Adapter != "" {
-					adapterFlag = fmt.Sprintf(" -adapter %q", cfg.Adapter)
+					adapterFlag = fmt.Sprintf(" --adapter %q", cfg.Adapter)
 				}
-				fmt.Fprintf(stdout, "  replay: oak test%s -replay %q %q\n", adapterFlag, result.Artifact, result.Package)
+				fmt.Fprintf(stdout, "  replay: oak test%s --replay %q %q\n", adapterFlag, result.Artifact, result.Package)
 			}
 			if result.Output != "" {
 				fmt.Fprintln(stdout, result.Output)
@@ -374,7 +337,7 @@ func Main(args []string, stdout, stderr io.Writer) int {
 		}
 		if !cfg.target.IsHost() {
 			// A foreign Linux target runs under the emulator `oak run
-			// -target` would use (qemu-<arch>, or OAK_EMULATOR with
+			// --target` would use (qemu-<arch>, or OAK_EMULATOR with
 			// OAK_EMULATOR_ARGS: `-cpu max` gives the emulated processor
 			// every feature, so a dispatched function's realization is
 			// selected and its claim checked from a test on any host,
@@ -538,7 +501,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 					return false
 				}
 			} else {
-				result.Device = "skipped: -device=false"
+				result.Device = "skipped: --device=false"
 			}
 		}
 		if out.status == "pass" {

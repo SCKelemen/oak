@@ -1,0 +1,423 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/SCKelemen/clix/v2"
+
+	"github.com/SCKelemen/oak/codegen/metal/gpu"
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/pkgargs"
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/toolchain"
+)
+
+// buildOptions are the flags of `oak build`.
+type buildOptions struct {
+	output, header, lean, leanNamespace, leanFloats, metal string
+	profile, target, cpu, opt, asm, link                   string
+	emitC, metalCheck, lines, native, verifyFresh          bool
+	optReport, verified                                    bool
+	// cpuGiven and optGiven report --cpu and --opt on the command line, as
+	// opposed to OAKCPU and OAKOPT, which a core/wasm32 build ignores.
+	cpuGiven, optGiven bool
+}
+
+// newBuildCommand returns `oak build` (docs/spec/115-tooling.md).
+func newBuildCommand() *clix.Command {
+	cmd := clix.NewCommand("build")
+	cmd.Short = "compile a package to an executable (or C with -o x.c / --emit-c)"
+	cmd.Usage = "oak build [flags] [dir|file.oak|pattern]..."
+	var o buildOptions
+	var packages []string
+	fs := cmd.Flags
+	str := func(value *string, name, short, usage string) {
+		fs.StringVar(clix.StringVarOptions{FlagOptions: clix.FlagOptions{Name: name, Short: short, Usage: usage}, Value: value})
+	}
+	boolean := func(value *bool, name, usage string) {
+		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
+	}
+	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
+	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
+	cliapp.CPUFlag(fs, &o.cpu)
+	cliapp.OptFlag(fs, &o.opt)
+	boolean(&o.emitC, "emit-c", "write C instead of an executable")
+	str(&o.header, "header", "", "write the C header of the exported surface (docs/spec/92-ffi.md section 2.6)")
+	str(&o.lean, "lean", "", "write the Lean 4 extraction of the package (docs/spec/95-extraction.md)")
+	str(&o.leanNamespace, "lean-namespace", "", "namespace for --lean (default: Oak.<package directory>; docs/spec/95-extraction.md)")
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{
+			Name:     "lean-floats",
+			Usage:    "how --lean renders f32 arithmetic: bits for Oak.FloatOps' bit-level operations (docs/spec/95-extraction.md section 3)",
+			Validate: oneOf("bits"),
+		},
+		Value: &o.leanFloats,
+	})
+	str(&o.metal, "metal", "", "write the Metal Shading Language of the package's kernels (docs/spec/56-kernels.md)")
+	boolean(&o.metalCheck, "metal-check", "with --metal, compile the emitted kernels on this machine's GPU device and report the driver's errors (docs/spec/56-kernels.md section 9)")
+	cliapp.ProfileFlag(fs, &o.profile)
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{
+			Name:     "asm",
+			Usage:    "asm units: native (Oak assembler companion object) or c (inline __asm__; default native where the target has a lane; docs/spec/94-assembler.md section 9)",
+			Validate: oneOf("native", "c"),
+		},
+		Value: &o.asm,
+	})
+	boolean(&o.lines, "lines", "emit #line directives so C diagnostics point at Oak source")
+	boolean(&o.native, "native", "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)")
+	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache under the temporary directory (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
+	// OAK_OPT_REPORT is the compiler's own switch (any value turns the
+	// report on, for every compilation), so the flag does not read it.
+	boolean(&o.optReport, "opt-report", "print the native lane's optimization report: what the candidate search tried, kept, and set aside for each body, with the facts that licensed it (OAK_OPT_REPORT=1 does the same; docs/notes/optimizer-search-2026-09.md)")
+	fs.StringVar(clix.StringVarOptions{
+		FlagOptions: clix.FlagOptions{
+			Name:     "link",
+			Usage:    "link: c (the target's C compiler links the emitted C and the companion object), oak (the Oak assembler alone realizes the natively lowered bodies: a static ELF executable on Linux, a relocatable object on a freestanding target; implies --native), or oak-image (a standalone freestanding image with Oak's start stub, for an emulator or a bare board); default c",
+			Validate: oneOf("c", "oak", "oak-image"),
+		},
+		Default: "c",
+		Value:   &o.link,
+	})
+	boolean(&o.verified, "verified", "hold the build to the verified native profile: every body lowered natively with a proven verdict, none witnessed, trusted, or left to C; the refusal lists what holds the program back (implies --link oak; docs/spec/94-assembler.md section 9)")
+	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories, source files, or patterns (default .)", Value: &packages})
+	cmd.Run = func(ctx *clix.Context) error {
+		o.cpuGiven, o.optGiven = fs.Changed("cpu"), fs.Changed("opt")
+		return cliapp.Status(buildPackage(ctx.App.Out, ctx.App.Err, o, packages))
+	}
+	return cmd
+}
+
+// oneOf is a flag check that accepts the empty string (the flag's
+// default) and the listed values.
+func oneOf(values ...string) func(string) error {
+	return func(value string) error {
+		if value == "" {
+			return nil
+		}
+		for _, allowed := range values {
+			if value == allowed {
+				return nil
+			}
+		}
+		return fmt.Errorf("takes %s, got %q", strings.Join(values, " or "), value)
+	}
+}
+
+// buildPackage implements `oak build [flags] [dir|file.oak|pattern]...`
+// (docs/spec/115-tooling.md): the package at dir (default ".") and
+// everything it imports, resolved through the enclosing module's oak.mod
+// (docs/spec/83-modules.md), compile to one C translation unit, which the
+// system C compiler turns into an executable named after the package (or
+// `--output`); `--emit-c`, or an `--output` ending in .c, writes the C.
+func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) int {
+	tgt, err := target.FromEnv(o.target, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 2
+	}
+	asmGiven := o.asm != ""
+	if o.asm == "" {
+		o.asm = defaultAsmMode(tgt)
+	}
+	if tgt.CoreWasm() && (o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines) {
+		fmt.Fprintln(stderr, "oak build: core/wasm32 scalar profile does not support --verified, native/C/link/CPU/optimization/extraction options")
+		return 2
+	}
+	if !tgt.CoreWasm() {
+		if err := applyOptLevel(o.opt); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 2
+		}
+	}
+	if o.verified && o.link == "c" {
+		o.link = "oak"
+	}
+	if o.link != "c" {
+		o.native = true
+	}
+	targets, err := pkgargs.Expand(packages)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
+	}
+	if len(targets) > 1 && (o.output != "" || o.header != "" || o.lean != "" || o.metal != "") {
+		fmt.Fprintln(stderr, "oak build: --output, --header, --lean, and --metal apply to a single package")
+		return 2
+	}
+	if tgt.CoreWasm() && len(targets) != 1 {
+		fmt.Fprintln(stderr, "oak build: core/wasm32 requires exactly one package")
+		return 2
+	}
+	for _, dir := range targets {
+		if code := buildOne(stdout, stderr, dir, o, tgt, asmGiven); code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+// buildOne builds a single package or file. o.asm is already resolved for
+// the target; asmGiven reports whether --asm named it.
+func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.Target, asmGiven bool) int {
+	comp, err := pkgargs.Compilation(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
+	}
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt)
+	output := o.output
+	if tgt.CoreWasm() {
+		module, err := comp.EmitWasm().Get()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		if output == "" {
+			output = "out.wasm"
+		}
+		if err := os.WriteFile(output, module.Bytes, 0o644); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		fmt.Fprintf(stderr, "Wasm %s: source checked; bytes validated; translation NOT formally verified (%d bytes)\n", module.Profile, len(module.Bytes))
+		return 0
+	}
+	// The processor selects the asm lane's extensions. The Wasm profile
+	// above has none, so an OAKCPU in the environment never reaches it.
+	comp = comp.WithCPU(o.cpu)
+	if o.lines {
+		comp = comp.WithLineDirectives()
+	}
+	if o.native {
+		comp = comp.WithNativeBodies()
+	}
+	if o.verifyFresh {
+		// Every natively lowered body is verified anew, the verdict cache
+		// bypassed (compiler/verdict_cache.go).
+		comp = comp.WithVerifyFresh()
+	}
+	if o.optReport {
+		comp = comp.WithOptReport()
+	}
+	if o.verified {
+		comp = comp.WithVerifiedProfile()
+	}
+	emitC := o.emitC || strings.HasSuffix(output, ".c")
+	// The C is emitted once, by emitFor below in the chosen asm mode; only
+	// --emit-c needs it here (the inline-__asm__ form). Compiling the
+	// program up front as well ran the native backend and its verifier
+	// twice per build.
+	var code string
+	if emitC {
+		emitted, err := comp.EmitC().Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		code = emitted
+	}
+	if o.lean != "" {
+		namespace := o.leanNamespace
+		if namespace == "" {
+			namespace = "Oak." + leanNamespace(dir)
+		}
+		extracted, err := comp.WithLeanFloats(o.leanFloats).EmitLean(namespace).Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(o.lean, []byte(extracted), 0o644); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+	}
+	if o.metal != "" {
+		result, err := comp.EmitMetal().Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		if len(result.Kernels) == 0 {
+			fmt.Fprintf(stderr, "oak build: %s declares no kernels\n", dir)
+			return 1
+		}
+		if err := os.WriteFile(o.metal, []byte(result.Source), 0o644); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		if o.metalCheck {
+			// The device's own compiler judges the emitted source
+			// (docs/spec/56-kernels.md section 9): no Xcode toolchain, the
+			// Metal framework at run time.
+			if reason := gpu.Available(); reason != "" {
+				fmt.Fprintf(stderr, "oak build: --metal-check: %s\n", reason)
+				return 2
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			if err := gpu.Check(ctx, result.Source); err != nil {
+				fmt.Fprintf(stderr, "oak build: the device rejects %s:\n%v\n", o.metal, err)
+				return 1
+			}
+			device, _ := gpu.Device()
+			fmt.Fprintf(stderr, "oak build: %s compiles on %s (%d kernels)\n", o.metal, device, len(result.Kernels))
+		}
+	}
+	if o.header != "" {
+		api, err := comp.EmitHeader().Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "%v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(o.header, []byte(api), 0o644); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+	}
+	if output == "" {
+		abs, err := filepath.Abs(dir)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		output = strings.TrimSuffix(filepath.Base(abs), ".oak")
+		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+			if name, nameErr := executableName(dir); nameErr == nil {
+				output = name
+			}
+		}
+		if emitC {
+			output += ".c"
+		} else if tgt.Freestanding() {
+			output += ".o"
+		}
+	}
+	if emitC {
+		if err := os.WriteFile(output, []byte(code), 0o644); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Built %s -> %s\n", dir, output)
+		return 0
+	}
+	// Object output (docs/spec/115-tooling.md): `-o name.o` on a hosted
+	// target compiles the emitted C to one relocatable object instead of
+	// linking an executable — the OS pilot's N5, a host-linked native
+	// differential harness that links the object against its own driver.
+	// Asm units are inlined (--asm c) so one object results.
+	asmMode := o.asm
+	objectOutput := strings.HasSuffix(output, ".o") && !tgt.Freestanding() && o.link == "c"
+	if objectOutput {
+		if asmGiven && asmMode == "native" {
+			fmt.Fprintln(stderr, "oak build: object output (-o name.o) inlines the asm units; --asm native would need a second object")
+			return 2
+		}
+		asmMode = "c"
+	}
+	if o.link == "oak" && tgt.Freestanding() {
+		// A freestanding module realized by the Oak assembler alone: one
+		// relocatable object of natively lowered bodies, no C compiled
+		// (docs/spec/94-assembler.md §9).
+		object, err := comp.EmitNativeObject(compiler.ObjectFormat(tgt)).Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		if err := os.WriteFile(output, object, 0o644); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Built %s -> %s (an object of the Oak assembler's code alone)\n", dir, output)
+		return 0
+	}
+	if o.link == "oak" || o.link == "oak-image" {
+		// The Oak assembler links the natively lowered program itself
+		// (docs/spec/94-assembler.md §9): no C compiler, no system linker.
+		image, err := comp.EmitExecutable().Get()
+		if err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		output = strings.TrimSuffix(output, ".o")
+		if o.link == "oak-image" && !strings.HasSuffix(output, ".elf") {
+			output += ".elf"
+		}
+		if err := os.WriteFile(output, image, 0o755); err != nil {
+			fmt.Fprintf(stderr, "oak build: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Built %s -> %s (linked by the Oak assembler)\n", dir, output)
+		return 0
+	}
+	// An executable, like `go build`: the emitted C compiled by the target's
+	// C compiler into the named output, through the build cache. Every
+	// build is a cross build; the host is only the default target.
+	// In native mode the C carries prototypes for the units the object
+	// realizes; the inline-__asm__ C emitted above is for --emit-c only.
+	var object []byte
+	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	inputs, err := comp.LinkInputs()
+	if err != nil {
+		fmt.Fprintf(stderr, "%v\n", err)
+		return 1
+	}
+	drv, err := toolchain.Resolve(tgt, toolchain.Options{CPU: o.cpu}, nil, nil)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
+	}
+	if objectOutput {
+		drv.Object = true
+	}
+	cached, err := compileC(stdout, stderr, tgt, drv, code, object, inputs, output)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak build: %v\n", err)
+		return 1
+	}
+	if cached {
+		fmt.Fprintf(stdout, "Built %s -> %s (cached)\n", dir, output)
+		return 0
+	}
+	fmt.Fprintf(stdout, "Built %s -> %s\n", dir, output)
+	return 0
+}
+
+// leanNamespace derives a Lean namespace component from a package
+// directory: its base name capitalized, with every character outside the
+// identifier alphabet spelled as an underscore.
+func leanNamespace(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		abs = dir
+	}
+	var out strings.Builder
+	for i, r := range filepath.Base(abs) {
+		switch {
+		case r >= 'a' && r <= 'z':
+			if i == 0 {
+				r -= 'a' - 'A'
+			}
+			out.WriteRune(r)
+		case (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9' && i > 0):
+			out.WriteRune(r)
+		default:
+			out.WriteByte('_')
+		}
+	}
+	if out.Len() == 0 {
+		return "Package"
+	}
+	return out.String()
+}

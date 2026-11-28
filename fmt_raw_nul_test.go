@@ -28,7 +28,7 @@ func TestFmtRejectsRawNULOutsideText(t *testing.T) {
 				if mode != "stdout" {
 					args = append([]string{mode}, args...)
 				}
-				if code, out := runCLI(t, fmtCommand, args); code != 1 || !strings.Contains(out, "unexpected NUL character") {
+				if code, out := oak(t, append([]string{"fmt"}, args...)...); code != 1 || !strings.Contains(out, "unexpected NUL character") {
 					t.Fatalf("raw NUL must fail the syntax guard: code=%d output=%q", code, out)
 				}
 				if got, err := os.ReadFile(file); err != nil || string(got) != input {
@@ -50,7 +50,7 @@ func TestFmtPreservesRawNULInsideText(t *testing.T) {
 			if err := os.WriteFile(file, []byte(input), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if code, out := runCLI(t, fmtCommand, []string{"-w", file}); code != 0 {
+			if code, out := oak(t, "fmt", "-w", file); code != 0 {
 				t.Fatalf("valid text NUL failed formatting: %d %s", code, out)
 			}
 			got, err := os.ReadFile(file)

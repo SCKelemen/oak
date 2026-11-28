@@ -30,7 +30,7 @@ func writeSatRungFile(t *testing.T) string {
 func TestCertificateRungSkipsWithoutSolver(t *testing.T) {
 	t.Setenv("OAK_SAT_SOLVER", "oak-no-such-solver")
 	var out, errOut bytes.Buffer
-	proveCommand([]string{"-solver", "sat", writeSatRungFile(t)}, &out, &errOut)
+	oakCLI(&out, &errOut, "prove", "--solver", "sat", writeSatRungFile(t))
 	text := out.String()
 	for _, want := range []string{"the certificate rung was skipped", "decided   mask_bound: at the bit level", "refuted   overflow: counterexample"} {
 		if !strings.Contains(text, want) {
@@ -39,11 +39,11 @@ func TestCertificateRungSkipsWithoutSolver(t *testing.T) {
 	}
 }
 
-// -cnf writes one DIMACS file per bit-level obligation.
+// --cnf writes one DIMACS file per bit-level obligation.
 func TestCertificateRungWritesClauses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cnf")
 	var out, errOut bytes.Buffer
-	proveCommand([]string{"-solver", "go", "-cnf", dir, writeSatRungFile(t)}, &out, &errOut)
+	oakCLI(&out, &errOut, "prove", "--solver", "go", "--cnf", dir, writeSatRungFile(t))
 	for _, name := range []string{"mask_bound", "overflow"} {
 		text, err := os.ReadFile(filepath.Join(dir, name+".cnf"))
 		if err != nil {
@@ -72,7 +72,7 @@ func TestCertificateRungTrustsOnlyCheckedAnswers(t *testing.T) {
 	// A "model" of one literal that satisfies nothing about the obligation.
 	t.Setenv("OAK_SAT_SOLVER", fake("model", "echo 's SATISFIABLE'\necho 'v 1 0'\nexit 10\n"))
 	var out, errOut bytes.Buffer
-	proveCommand([]string{"-solver", "sat", writeSatRungFile(t)}, &out, &errOut)
+	oakCLI(&out, &errOut, "prove", "--solver", "sat", writeSatRungFile(t))
 	if text := out.String(); !strings.Contains(text, "decided   mask_bound: at the bit level") || !strings.Contains(text, "model is not a counterexample") {
 		t.Fatalf("a bogus model must change no row:\n%s%s", text, errOut.String())
 	}
@@ -80,7 +80,7 @@ func TestCertificateRungTrustsOnlyCheckedAnswers(t *testing.T) {
 	t.Setenv("OAK_SAT_SOLVER", fake("cert", "echo 's UNSATISFIABLE'\necho '1 0 1 0' > \"$4\"\nexit 20\n"))
 	out.Reset()
 	errOut.Reset()
-	proveCommand([]string{"-solver", "sat", writeSatRungFile(t)}, &out, &errOut)
+	oakCLI(&out, &errOut, "prove", "--solver", "sat", writeSatRungFile(t))
 	text := out.String()
 	if !strings.Contains(text, "refuted   overflow: counterexample") || !strings.Contains(text, "certificate was refused, so its verdict does not count") {
 		t.Fatalf("a refused certificate must change no row:\n%s%s", text, errOut.String())
@@ -97,7 +97,7 @@ func TestCertificateRungTrustsOnlyCheckedAnswers(t *testing.T) {
 func TestCertificateRungWithSolver(t *testing.T) {
 	run := func(t *testing.T) {
 		var out, errOut bytes.Buffer
-		proveCommand([]string{"-solver", "sat", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+		oakCLI(&out, &errOut, "prove", "--solver", "sat", filepath.Join("spec", "oak", "machines.oak"))
 		text := out.String()
 		for _, want := range []string{"bounded__step: at the bit level", "an LRAT certificate of", "checked in Go and in Oak", "oak prove: 15 decided"} {
 			if !strings.Contains(text, want) {
@@ -112,7 +112,7 @@ func TestCertificateRungWithSolver(t *testing.T) {
 		t.Setenv("OAK_SAT_SOLVER", "")
 		run(t)
 		var out, errOut bytes.Buffer
-		proveCommand([]string{"-solver", "sat", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+		oakCLI(&out, &errOut, "prove", "--solver", "sat", filepath.Join("spec", "oak", "machines.oak"))
 		if !strings.Contains(out.String(), "lowered to clauses in Oak, checked in Go and in Oak; the Go clause engine agrees") {
 			t.Fatalf("the Oak path must lower, solve, and check in Oak with the Go engine agreeing:\n%s", out.String())
 		}
@@ -131,7 +131,7 @@ func TestCertificateRungWithSolver(t *testing.T) {
 // checked in Oak, and the Go ladder agrees on every row.
 func TestOakShellCertificates(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := proveCommand([]string{"-solver", "self", "-cross", "go", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+	code := oakCLI(&out, &errOut, "prove", "--solver", "self", "--cross", "go", filepath.Join("spec", "oak", "machines.oak"))
 	text := out.String()
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, text, errOut.String())
@@ -146,26 +146,26 @@ func TestOakShellCertificates(t *testing.T) {
 	}
 }
 
-// -conflicts bounds the solver on both paths: under a budget of one
+// --conflicts bounds the solver on both paths: under a budget of one
 // conflict every row that needs learning gives up, on the Go-driven rung
 // and inside the shell, and the rows keep the ladder's verdict.
 func TestCertificateRungBudget(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := proveCommand([]string{"-solver", "sat", "-conflicts", "1", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+	code := oakCLI(&out, &errOut, "prove", "--solver", "sat", "--conflicts", "1", filepath.Join("spec", "oak", "machines.oak"))
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
 	}
 	if text := out.String(); !strings.Contains(text, "the solver gave up") || strings.Contains(text, "an LRAT certificate of") {
-		t.Fatalf("-solver sat -conflicts 1 must give up on every learned row:\n%s", text)
+		t.Fatalf("--solver sat --conflicts 1 must give up on every learned row:\n%s", text)
 	}
 	out.Reset()
 	errOut.Reset()
-	code = proveCommand([]string{"-solver", "self", "-cross", "none", "-conflicts", "1", filepath.Join("spec", "oak", "machines.oak")}, &out, &errOut)
+	code = oakCLI(&out, &errOut, "prove", "--solver", "self", "--cross", "none", "--conflicts", "1", filepath.Join("spec", "oak", "machines.oak"))
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
 	}
 	if text := out.String(); !strings.Contains(text, "the certificate rung gave no verdict") || strings.Contains(text, "an LRAT certificate of") || !strings.Contains(text, "bounded__step: at the bit level") {
-		t.Fatalf("-solver self -conflicts 1 must give up on every learned row and keep the diagram's verdict:\n%s", text)
+		t.Fatalf("--solver self --conflicts 1 must give up on every learned row and keep the diagram's verdict:\n%s", text)
 	}
 }
 
@@ -175,7 +175,7 @@ func TestCertificateRungBudget(t *testing.T) {
 // million still gives up, so the corpus pays only for what closes.
 func TestScaledBudgetClosesWideRow(t *testing.T) {
 	var out, errOut bytes.Buffer
-	code := proveCommand([]string{"-solver", "sat", filepath.Join("spec", "oak", "extents.oak")}, &out, &errOut)
+	code := oakCLI(&out, &errOut, "prove", "--solver", "sat", filepath.Join("spec", "oak", "extents.oak"))
 	if code != 0 {
 		t.Fatalf("exit %d:\n%s%s", code, out.String(), errOut.String())
 	}

@@ -19,7 +19,7 @@ func TestFmtKernelClausePreservesMeaning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-w", file}); code != 0 {
+	if code, out := oak(t, "fmt", "-w", file); code != 0 {
 		t.Fatalf("fmt: %d: %s", code, out)
 	}
 	formatted, err := os.ReadFile(file)
@@ -36,7 +36,7 @@ func TestFmtKernelClausePreservesMeaning(t *testing.T) {
 	if before.Source != after.Source {
 		t.Fatal("formatting changed emitted kernel")
 	}
-	if code, out := runCLI(t, fmtCommand, []string{"-l", file}); code != 0 || out != "" {
+	if code, out := oak(t, "fmt", "-l", file); code != 0 || out != "" {
 		t.Fatalf("fmt is not idempotent: %d %q", code, out)
 	}
 }
@@ -50,7 +50,7 @@ func TestFmtStdoutRefusesChangingLiteralContents(t *testing.T) {
 	if _, err := compiler.New().WithSource(file, source).Parse().Get(); err != nil {
 		t.Fatalf("fixture must parse: %v", err)
 	}
-	if code, out := runCLI(t, fmtCommand, []string{file}); code != 1 || !strings.Contains(out, "formatting would change the syntax tree") {
+	if code, out := oak(t, "fmt", file); code != 1 || !strings.Contains(out, "formatting would change the syntax tree") {
 		t.Fatalf("must not print a changed string literal: code=%d output=%q", code, out)
 	}
 	data, err := os.ReadFile(file)

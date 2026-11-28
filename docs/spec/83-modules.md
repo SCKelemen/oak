@@ -207,7 +207,7 @@ boundary without a directory; the directory rule of section 2 is unchanged.
 A module snapshot (`82-package-semver.md` section 6) covers nested modules
 as packages under their own paths, spelled exactly as a directory package
 would spell itself, so publishing and the exact-bump rule see them; a
-single-package snapshot (`oak mod api -package`) of a package that declares
+single-package snapshot (`oak mod api --package`) of a package that declares
 nested modules still refuses rather than emit an incomplete claim.
 
 ## 4. Modules
@@ -242,7 +242,7 @@ replace example.com/dep => ../dep
 - `profile <default|strict>` — at most once; the discipline profile every
   package of this module is judged under (`85-discipline.md` section 1). A
   module that declares none is judged under `default`. The command-line
-  `-profile` flag overrides the declaration for the root module only.
+  `--profile` flag overrides the declaration for the root module only.
 - `steady <package-path> <function>` — a steady-state entry point
   (`85-discipline.md` section 4): a function of a package of this module
   after which the program may not allocate. The compiler checks it as if it
@@ -782,7 +782,7 @@ naming the import to add (`encode` needs `import("json")`, text needs
   exactly its `pub` declarations; `Compilation.APISnapshot` projects only
   those. `pub(opaque)` types contribute their name but no definition or ABI,
   and named types are spelled by name inside every signature.
-  `oak mod api -package P` snapshots one package from a directory or a
+  `oak mod api --package P` snapshots one package from a directory or a
   single file. Versions
   attach to modules: `oak.mod` may declare `version`, `oak mod api` snapshots
   every package of the module, `oak mod diff`/`oak mod bump` classify the

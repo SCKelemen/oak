@@ -46,7 +46,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	}
 	if cnfDir != "" {
 		if err := os.MkdirAll(cnfDir, 0o755); err != nil {
-			fmt.Fprintf(stdout, "oak prove: -cnf %s: %v\n", cnfDir, err)
+			fmt.Fprintf(stdout, "oak prove: --cnf %s: %v\n", cnfDir, err)
 			cnfDir = ""
 		}
 	}
@@ -67,7 +67,7 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 		}
 		if cnfDir != "" && cnf.Text != "" {
 			if err := os.WriteFile(filepath.Join(cnfDir, r.Name+".cnf"), []byte(cnf.Text), 0o644); err != nil {
-				fmt.Fprintf(stdout, "oak prove: -cnf %s: %v\n", r.Name, err)
+				fmt.Fprintf(stdout, "oak prove: --cnf %s: %v\n", r.Name, err)
 			}
 		}
 		if solve == nil {

@@ -6,7 +6,7 @@ import Oak.FloatOps
 `Oak.LoweringRefinement` relates the extraction and verifier lowerings for the
 shared integer and aggregate language.  This module starts the corresponding
 floating-point seam with the binary32 operations emitted by
-`oak build -lean-floats bits`: `+`, `-`, `*`, `/`, `fma`, and the six
+`oak build --lean-floats bits`: `+`, `-`, `*`, `/`, `fma`, and the six
 comparisons.
 
 For addition, subtraction, multiplication, and fused multiply-add, the source
@@ -139,7 +139,7 @@ def lowerCompareOp : SourceCompareOp → VerifierCompareOp
   | .gt => .gt
   | .ge => .ge
 
-/-- The extraction's `-lean-floats bits` reading of the four operations. -/
+/-- The extraction's `--lean-floats bits` reading of the four operations. -/
 def SourceOp.eval : SourceOp → Float32 → Float32 → Float32
   | .add => Oak.FloatOps.add32
   | .sub => Oak.FloatOps.sub32

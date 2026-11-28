@@ -38,7 +38,7 @@ theory Quantum
 begin
 builtins: natural-numbers
 /*
-  oak protocol -tamarin Quantum.spthy spec/oak/machines.oak
+  oak protocol --tamarin Quantum.spthy spec/oak/machines.oak
   Reading: budget: u32 as a natural (%1 is one; %+ is addition); the
   naturals reading admits every trace of the width reading and more.
   Lines not projected: 0. Theorems not projected: 0. Entries out of scope:
@@ -129,18 +129,18 @@ that never reach a width; `oak prove` decides the width reading exactly
 (`paid__step` refutes at `coins: 255`, which no natural-number lemma sees).
 A `falsified` lemma is a trace over the naturals to be replayed against
 `oak prove` before it counts. The export's header states the direction;
-`-check` prints it above the rows.
+`--check` prints it above the rows.
 
 ## What it would take to implement
 
-- `protocol` command: `-tamarin path` beside `-tla`; the projection
+- `protocol` command: `--tamarin path` beside `--tla`; the projection
   written from the same declaration reading the model-checker module
   uses (`prove/protocols.go` reads the declaration; the TLA+ writer is
   the shape to follow).
 - The guard subset of §4, rewritten over fact arguments; subtraction as
   the `%+` pattern; `[N]Bool` unrolled; anything else counted and
   commented.
-- `-check`: `exec` of `tamarin-prover --prove`, the summary block parsed
+- `--check`: `exec` of `tamarin-prover --prove`, the summary block parsed
   by lemma name, rows in the prove shape; skipped by name without the
   binary.
 - Tests: the Quantum text above as the golden projection; the check

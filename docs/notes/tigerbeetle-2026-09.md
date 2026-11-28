@@ -49,7 +49,7 @@ expressible with a recorded contract that a fact could replace.
 | 8 | `random_int_exponential`, `random_id` hot/cold, Zipfian | `test_range` uniform with acknowledged modulo bias (`110-testing.md` "Choice tapes"); `random.oak` uniform xoshiro. No exponential, geometric, weighted-enum, or Zipfian sampler. TigerBeetle uses floats here and says so; an Oak version should be integer-only — a geometric sampler over the tape with a Lean law. | (a) library |
 | 9 | Swarm testing: every knob drawn from the seed, a random subset of variants disabled per run | The tape can supply configuration (its first bytes), and shrinking then removes faults — which the VOPR cannot do. Missing is the convention and helper (`random_enum_weights` → `test_weights(choices, data, n)`). | (a) library |
 | 10 | Static allocation sized from CLI arguments at startup, not `.bss` | `iosim` uses compile-time fixed globals; runtime-sized ownership goes through `Buffer[T]`/`c.own` (`92-ffi.md` §2.8). Both satisfy `steady` (`83-modules.md` §4.1). `StaticAllocator`'s `init → static → deinit` is a typestate Oak can declare (`112-protocols.md` §5a). | not a gap |
-| 11 | `constants.verify` tier; `tidy.zig` style tests | `-profile strict` is the analogue of `config_verify`; there is no "expensive verification on" switch and no style test. | (a) tooling |
+| 11 | `constants.verify` tier; `tidy.zig` style tests | `--profile strict` is the analogue of `config_verify`; there is no "expensive verification on" switch and no style test. | (a) tooling |
 
 ## Correctness lessons for the dbs frame-scan port
 

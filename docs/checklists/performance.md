@@ -874,7 +874,7 @@ proof-search guidance; `docs/notes/provers-2026-09.md`.
       assignment is enough — and is "node budget exceeded" a hand-off to
       the next engine rather than a downgrade to evidence? (ParaFROST and
       CaDiCaL versus ROBDD practice) — Oak: `asm/blast.go` node budget,
-      three orders raced; the certificate rung `-solver sat` decides a row
+      three orders raced; the certificate rung `--solver sat` decides a row
       the budget left open (`125-verification.md` §3, §4); `open` — the
       hand-off is a flag, not automatic.
 - [ ] **Solver untrusted, certificate checked.** Does every fast decider
@@ -942,4 +942,4 @@ proof-search guidance; `docs/notes/provers-2026-09.md`.
 - [ ] **Race, then agree.** When several strategies race, does the row
       record which won, and does a second engine replay it to the same
       verdict, so a race never hides a disagreement? (Oak's own practice)
-      — Oak: `125-verification.md` §4 `-cross go`; keep it for a SAT rung.
+      — Oak: `125-verification.md` §4 `--cross go`; keep it for a SAT rung.

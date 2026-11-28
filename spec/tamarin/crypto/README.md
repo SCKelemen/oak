@@ -20,7 +20,7 @@ modeled as one atomic step. A real implementation needs a durable atomic
 nonce-consumption contract to refine this model under concurrency/crashes.
 
 The current files are hand-written protocol models. They are not generated
-from Oak source. `oak protocol -tamarin` is currently a specified future
+from Oak source. `oak protocol --tamarin` is currently a specified future
 projection, not an implemented security verifier. No connection between
 these model proofs and compiled Oak bytes is claimed. See
 [`stdlib/CRYPTO.md`](../../../stdlib/CRYPTO.md) for the refinement roadmap.

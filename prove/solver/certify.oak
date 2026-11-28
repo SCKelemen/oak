@@ -3,7 +3,7 @@
 // cnf.oak, solved by sat.oak with its steps recorded, and the record
 // checked by lrat.oak — all in this process, no text between the stages
 // and no Go anywhere on the path from the law file to the verdict
-// (docs/spec/125-verification.md §4 `-solver self`). The outcome goes to
+// (docs/spec/125-verification.md §4 `--solver self`). The outcome goes to
 // the shell as words: out[0] the kind (CERT_*), out[1] the certificate's
 // step count, and for a model the marked counterexample bits from out[4]
 // in the shape race_views produces, out[3] their count.
@@ -17,7 +17,7 @@ CERT_REFUSED: u32 = 5
 CERT_MODEL_UNCONFIRMED: u32 = 6
 
 // cert_conflicts is the requested conflict budget: OAK_PROVE_CONFLICTS
-// (`oak prove -conflicts N`) when set to digits, else zero, which
+// (`oak prove --conflicts N`) when set to digits, else zero, which
 // sat_conflicts scales with the clause count.
 cert_conflicts: (): u32 {
   buf: [16]u8

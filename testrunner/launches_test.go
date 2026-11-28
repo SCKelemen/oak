@@ -46,7 +46,7 @@ TestPlain: (): () { test_check(true, u32(3)) }
 		"oak.mod": "module example.com/launch\noak 0.1.0\n",
 	}
 	dir := fixture(t, files)
-	code, results, stderr := runCLI(t, "-run", "LaunchRelu", dir)
+	code, results, stderr := runCLI(t, "--run", "LaunchRelu", dir)
 	if code != 0 || len(results) != 1 || results[0].Status != "pass" || results[0].Kind != "launch" || results[0].Launches != 2 {
 		t.Fatalf("launch target: %d %+v %s", code, results, stderr)
 	}
@@ -57,13 +57,13 @@ TestPlain: (): () { test_check(true, u32(3)) }
 	} else if !strings.HasPrefix(results[0].Device, "skipped: ") {
 		t.Fatalf("without a device the result says why: %+v", results[0])
 	}
-	// -device=false records and counts but does not replay.
-	code, results, stderr = runCLI(t, "-device=false", "-run", "LaunchRelu", dir)
-	if code != 0 || len(results) != 1 || results[0].Launches != 2 || results[0].Device != "skipped: -device=false" {
+	// --device=false records and counts but does not replay.
+	code, results, stderr = runCLI(t, "--device=false", "--run", "LaunchRelu", dir)
+	if code != 0 || len(results) != 1 || results[0].Launches != 2 || results[0].Device != "skipped: --device=false" {
 		t.Fatalf("launch target without device: %d %+v %s", code, results, stderr)
 	}
 	// A plain test in the same package records no launches.
-	code, results, _ = runCLI(t, "-run", "TestPlain", dir)
+	code, results, _ = runCLI(t, "--run", "TestPlain", dir)
 	if code != 0 || len(results) != 1 || results[0].Launches != 0 || results[0].Device != "" {
 		t.Fatalf("plain test: %d %+v", code, results)
 	}
