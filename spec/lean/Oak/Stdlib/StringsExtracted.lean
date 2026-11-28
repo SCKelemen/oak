@@ -941,23 +941,21 @@ def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
   let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
   pure ()
 
-def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (same : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
+def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide (i < n)) then do
-      let same := (same && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8))))
+    if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop1 left right n same i fuel
-    else pure (same, i)
+      equal.loop1 left right n i fuel
+    else pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (left.size.toUInt32)
   let r1 ← (
     if (n == (right.size.toUInt32)) then (do
-      let same : Bool := true
       let i : UInt32 := (0 : UInt32)
-      let (same, i) ← equal.loop1 left right n same i fuel
-      pure same)
+      let i ← equal.loop1 left right n i fuel
+      pure (i == n))
     else (do
       pure false))
   pure r1
@@ -1126,25 +1124,19 @@ def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Op
       pure (if found then (Option_u32.Some at_) else Option_u32.None)))
   pure r3
 
-def find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (index : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+def find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide (i < n)) then do
-      let index ← (if ((index == n) && ((src.getD i.toNat (0 : UInt8)) == needle)) then (do
-          let index := i
-          pure index)
-        else (do
-          pure index))
+    if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) != needle)) then do
       let i := (i + (1 : UInt32))
-      find.loop1 src needle n index i fuel
-    else pure (index, i)
+      find.loop1 src needle n i fuel
+    else pure i
 
 def find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
   let n : UInt32 := (src.size.toUInt32)
-  let index : UInt32 := n
   let i : UInt32 := (0 : UInt32)
-  let (index, i) ← find.loop1 src needle n index i fuel
-  pure (if (index == n) then Option_u32.None else (Option_u32.Some index))
+  let i ← find.loop1 src needle n i fuel
+  pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
 
 def text_index_byte (src : Array UInt8) (value : UInt8) (fuel : Nat) : Option (Option_u32) := do
   let r1 ← text_require src fuel
