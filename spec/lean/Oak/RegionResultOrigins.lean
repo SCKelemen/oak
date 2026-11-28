@@ -97,4 +97,33 @@ theorem reader_pair_count (fields owners : List Nat) :
   | nil => simp [readerPairs]
   | cons h t ih => simpa [readerPairs, Nat.succ_mul, Nat.add_comm] using ih
 
+/-- A parent is suspended while it has a live child edge. The checker
+removes edges by the child's private descriptor key. This model keeps
+the identity of *other* simultaneous loans through the same parent. -/
+def releaseChildren (live : List (Nat × Nat)) : List Nat → List (Nat × Nat)
+  | [] => live
+  | key :: rest => releaseChildren (live.filter (·.2 != key)) rest
+
+theorem live_after_release (live : List (Nat × Nat)) (keys : List Nat) :
+    (p, c) ∈ releaseChildren live keys ↔ (p, c) ∈ live ∧ c ∉ keys := by
+  induction keys generalizing live with
+  | nil => simp [releaseChildren]
+  | cons key rest ih =>
+    simp [releaseChildren, ih, List.mem_filter, and_assoc]
+
+/-- Once each backing loan is associated with its visible descriptor,
+releasing the descriptor restores precisely the parents for which every
+live child belonged to that group. -/
+theorem parent_available_after_release (live : List (Nat × Nat)) (keys : List Nat) :
+    (∀ c, (p, c) ∉ releaseChildren live keys) ↔
+    (∀ c, (p, c) ∈ live → c ∈ keys) := by
+  constructor
+  · intro free c mem
+    by_cases h : c ∈ keys
+    · exact h
+    · exact False.elim (free c ((live_after_release live keys).mpr ⟨mem, h⟩))
+  · intro all c mem
+    obtain ⟨edge, outside⟩ := (live_after_release live keys).mp mem
+    exact outside (all c edge)
+
 end Oak.RegionResultOrigins

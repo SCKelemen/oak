@@ -56,7 +56,10 @@ type borrowInfo struct {
 	owner string // The owner variable name
 	// origins is immutable. It records every possible backing owner when a
 	// descriptor can select among several loans. Nil denotes owner alone.
-	origins    *borrowOrigins
+	origins *borrowOrigins
+	// backing holds additional live loans taken by this descriptor. Derived
+	// descriptors share its origins but do not own its cleanup.
+	backing    *[]string
 	kind       borrowKind // Whether this is a view or span
 	blockDepth int        // Block depth where this borrow was created
 	region     *Region    // Exact absolute owner region, or nil when not statically known
@@ -572,6 +575,11 @@ func (bc *BorrowChecker) dropBorrow(name string) {
 	}
 	delete(bc.activeBorrows, name)
 	delete(bc.ownerOf, name)
+	if info.backing != nil {
+		for _, backing := range *info.backing {
+			bc.dropBorrow(backing)
+		}
+	}
 }
 
 // removeName removes the first occurrence of name, preserving creation order.
@@ -720,9 +728,9 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 
 // After checking an initializer or call argument, account for its backing
 // storage if the expression itself did not introduce a loan.
-func (bc *BorrowChecker) completeDirectBorrow(value ast.Expression, name string, array *typechecker.ArrayType, origin ast.Node, env *typechecker.TypeEnvironment) []string {
+func (bc *BorrowChecker) completeDirectBorrow(value ast.Expression, name string, array *typechecker.ArrayType, origin ast.Node, env *typechecker.TypeEnvironment) {
 	if _, tracked := bc.activeBorrows[name]; tracked {
-		return nil
+		return
 	}
 	if literal, ok := value.(*ast.ArrayLiteral); ok || value == nil {
 		region := &Region{}
@@ -734,7 +742,7 @@ func (bc *BorrowChecker) completeDirectBorrow(value ast.Expression, name string,
 		} else {
 			bc.createViewBorrowWithRegion("$storage:"+name, name, region, origin)
 		}
-		return nil
+		return
 	}
 	var sources []borrowSource
 	if match, ok := value.(*ast.MatchExpression); ok {
@@ -742,11 +750,9 @@ func (bc *BorrowChecker) completeDirectBorrow(value ast.Expression, name string,
 	} else {
 		sources, _ = bc.sourceBorrows(value, env)
 	}
-	choices, bound := bc.bindBorrowSources(sources, name, array.IsSpan, value)
-	if !bound {
+	if !bc.bindBorrowSources(sources, name, array.IsSpan, value) {
 		bc.reportBorrow(origin, CodeBorrowEscape, "cannot establish the backing owner of this view or span")
 	}
-	return choices
 }
 
 // checkTypeExpression determines if a type expression represents an owned array, view, or span
@@ -1321,8 +1327,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 			bc.checkExpression(arg, env, name)
 			temporaries = append(temporaries, name)
 			if !bc.hasErrorSince(before) {
-				choices := bc.completeDirectBorrow(arg, name, array, arg, env)
-				temporaries = append(temporaries, choices...)
+				bc.completeDirectBorrow(arg, name, array, arg, env)
 			}
 			if arg == retainedRegionArg {
 				retainedTemp = name

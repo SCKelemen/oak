@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"maps"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -894,10 +895,7 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 		return nil, false
 	case *ast.MatchExpression:
 		sources := bc.conditionalBorrowSources(e, env)
-		if len(sources) == 1 {
-			return sources, true
-		}
-		return nil, false
+		return sources, len(sources) > 0
 	case *ast.IndexExpression:
 		if !e.Dot {
 			return nil, false
@@ -980,13 +978,14 @@ func (bc *BorrowChecker) conditionalBorrowSources(match *ast.MatchExpression, en
 			return nil
 		}
 		sources, ok := bc.sourceBorrows(arm.Body, env)
-		if !ok || len(sources) != 1 {
+		if !ok {
 			return nil
 		}
-		source := sources[0]
-		if !seen[source] {
-			result = append(result, source)
-			seen[source] = true
+		for _, source := range sources {
+			if !seen[source] {
+				result = append(result, source)
+				seen[source] = true
+			}
 		}
 	}
 	return result
@@ -996,22 +995,27 @@ func (bc *BorrowChecker) conditionalBorrowSources(match *ast.MatchExpression, en
 // writable choice reserves exclusive access to every candidate. Its
 // distinct owner prevents a returned alias from claiming just the first
 // alternative's lifetime.
-func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string, span bool, origin ast.Node) ([]string, bool) {
+func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string, span bool, origin ast.Node) bool {
 	if len(sources) == 0 {
-		return nil, false
+		return false
 	}
 	if span {
 		for _, source := range sources {
 			if source.kind != BorrowSpan {
-				return nil, false
+				return false
 			}
 		}
 	}
 	var choices []string
+	var prefix string
+	if len(sources) > 1 {
+		prefix = bc.freshBackingPrefix()
+		choices = make([]string, 0, len(sources))
+	}
 	for i, source := range sources {
 		name := target
 		if len(sources) > 1 {
-			name = fmt.Sprintf("$choice:%s#%d", target, i)
+			name = prefix + strconv.Itoa(i)
 			choices = append(choices, name)
 		}
 		switch {
@@ -1024,20 +1028,38 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 		}
 	}
 	if len(sources) > 1 {
-		origins := make(map[string]bool)
+		origins := make(map[string]bool, len(choices))
 		for _, name := range choices {
 			if info, ok := bc.activeBorrows[name]; ok {
 				info.addOrigins(origins)
 			}
 		}
 		if span {
-			bc.createSpanBorrowWithRegion("$choice:"+target, target, nil, origin)
+			bc.createSpanBorrowWithRegion(prefix, target, nil, origin)
 		} else {
-			bc.createViewBorrowWithRegion("$choice:"+target, target, nil, origin)
+			bc.createViewBorrowWithRegion(prefix, target, nil, origin)
 		}
 		bc.setBorrowOrigins(target, &borrowOrigins{owners: origins})
+		bc.retainBacking(target, choices)
 	}
-	return choices, true
+	return true
+}
+
+// Private backing loans cannot be mistaken for fields of a returned
+// record, and stay distinct when a match arm shadows a visible name.
+func (bc *BorrowChecker) freshBackingPrefix() string {
+	bc.nextBorrowScope++
+	return "$backing:" + strconv.FormatUint(bc.nextBorrowScope, 10) + ":"
+}
+
+func (bc *BorrowChecker) retainBacking(name string, backing []string) {
+	if len(backing) == 0 {
+		return
+	}
+	if loan, ok := bc.activeBorrows[name]; ok {
+		loan.backing = &backing
+		bc.activeBorrows[name] = loan
+	}
 }
 
 // bindRegionCall is the caller's side: a binding initialized from a
@@ -1067,8 +1089,10 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 	derive := func(name string, kind borrowKind) bool {
 		count := 0
 		var origins *borrowOrigins
+		var prefix string
+		var backing []string
 		if len(sources) > 1 {
-			origins = &borrowOrigins{owners: make(map[string]bool)}
+			origins = &borrowOrigins{owners: make(map[string]bool, len(sources))}
 		}
 		for _, source := range sources {
 			// A span source yields a view result as a reborrow that
@@ -1080,7 +1104,12 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			}
 			borrowName := name
 			if count > 0 {
-				borrowName = fmt.Sprintf("%s#%d", name, count)
+				if prefix == "" {
+					prefix = bc.freshBackingPrefix()
+					backing = make([]string, 0, len(sources)-1)
+				}
+				borrowName = prefix + strconv.Itoa(count)
+				backing = append(backing, borrowName)
 			}
 			count++
 			switch {
@@ -1098,6 +1127,7 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			}
 		}
 		bc.setBorrowOrigins(name, origins)
+		bc.retainBacking(name, backing)
 		return count > 0
 	}
 	switch ret := fn.ReturnType.(type) {
