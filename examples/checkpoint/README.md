@@ -4,7 +4,7 @@ Checkpoint stores one binary value of up to 4 KiB. A producer runs `checkpoint p
 
 ## Run an installed build
 
-Extract the archive for macOS ARM64, Linux ARM64, or WASI. Verify the release files with `shasum -a 256 -c SHA256SUMS` in the directory containing the archives and reports. The native archive contains the executable. The WASI archive contains a Preview 1 command and launchers for Node and Wasmtime. BUILD-INFO identifies the source revision and build tools.
+Extract the archive for macOS ARM64, Linux ARM64, or WASI. Verify the release files with `shasum -a 256 -c SHA256SUMS` in the directory containing the archives and reports. The native archive contains the executable. The WASI archive contains a Preview 1 command, a reusable reactor, and Node and Wasmtime bindings for both. BUILD-INFO identifies the source revision and build tools.
 
 From the extracted native archive, try a new, private store.
 
@@ -30,9 +30,40 @@ wasmtime_runner="$PWD/run-wasmtime.py"
 (cd "$store" && python3 "$wasmtime_runner" "$module" get)
 ```
 
+## Repeated requests from one process
+
+For a service or worker, open a store once and reuse its Wasm instance. Each get reads the current file, validates it, and returns an independent copy. Each put completes the same publication and sync steps as the CLI. All interfaces can share a store. Set `CHECKPOINT_DIR` to an existing private directory.
+
+An ES module next to the extracted Node binding can use the following code.
+
+```js
+import { openCheckpoint } from "./checkpoint.mjs";
+
+const store = openCheckpoint(process.env.CHECKPOINT_DIR);
+try {
+  store.put(new TextEncoder().encode("offset=417"));
+  console.log(new TextDecoder().decode(store.get()));
+} finally {
+  store.close();
+}
+```
+
+A Python worker can use the extracted binding on its module search path with `wasmtime==51.0.0` installed.
+
+```python
+import os
+from checkpoint_wasmtime import Checkpoint
+
+with Checkpoint(os.environ["CHECKPOINT_DIR"]) as store:
+    store.put(b"offset=417")
+    print(store.get().decode())
+```
+
+Operations are synchronous. The Python handle serializes calls from multiple threads. Both bindings raise `CheckpointError` with a numeric `status` from the table below for application errors. Keep the store path stable during each operation. If the directory moves or its path points to a different directory between requests, operations return I/O status 1. Close and reopen the handle to select the new store.
+
 ## Commit and recovery
 
-Use a private directory on a local filesystem that supports exclusive creation, atomic same-directory rename, and syncing files and directories. Each writer creates a separate staging file, writes and syncs it, closes it, renames it to `checkpoint.v1`, then syncs the directory. macOS native builds use `F_FULLFSYNC` for the data file. The Node WASI host provides both sync operations. Wasmtime 51's Preview 1 implementation accepts file sync on regular files. When it refuses the final directory sync, the supplied Wasmtime launcher syncs the same pinned directory before reporting success. A bare Wasmtime invocation can return status 5 after publication. Keep the directory private because the WASI host controls created-file permissions.
+Use a private directory on a local filesystem that supports exclusive creation, atomic same-directory rename, and syncing files and directories. Each writer creates a separate staging file, writes and syncs it, closes it, renames it to `checkpoint.v1`, then syncs the directory. macOS native builds use `F_FULLFSYNC` for the data file. The Node WASI host provides both sync operations. Wasmtime 51's Preview 1 implementation accepts file sync on regular files. When it refuses the final directory sync, the supplied Wasmtime bindings sync the same pinned directory before reporting success. A bare Wasmtime invocation can return status 5 after publication. Keep the directory private because the WASI host controls created-file permissions.
 
 Readers validate a single opened file and see a complete old or new value. Concurrent successful writes replace each other in rename order. Repeating a put with the same bytes gives the same stored value. A retry can supersede an intervening writer. The interface provides unconditional replacement.
 
@@ -61,8 +92,10 @@ sh examples/checkpoint/build.sh wasi build/checkpoint/checkpoint.wasm
 sh examples/checkpoint/release.sh
 ```
 
-The release script builds both archives on the current ARM64 host, extracts them, and tests the installed commands. CI also runs the Wasmtime suite on both hosts and tests upgrades from the preceding revision whenever it contains Checkpoint. Set `CHECKPOINT_WASMTIME_PYTHON` to the Python executable with Wasmtime installed to repeat that suite locally. By default it checks replacement and rollback between native and WASI. Set `CHECKPOINT_PREVIOUS` to an absolute path to an earlier native or WASI binary to test that upgrade as well. Results, archives, and checksums appear under `build/checkpoint/macos-arm64` or `build/checkpoint/linux-arm64`.
+The release script builds both archives on the current ARM64 host, extracts them, and tests the installed commands and reactor bindings. CI also runs the Wasmtime suite on both hosts and tests upgrades from the preceding revision whenever it contains Checkpoint. Set `CHECKPOINT_WASMTIME_PYTHON` to the Python executable with Wasmtime installed to repeat that suite locally. By default it checks replacement and rollback between native and WASI. Set `CHECKPOINT_PREVIOUS` to an absolute path to an earlier native or WASI binary to test that upgrade as well. Results, archives, and checksums appear under `build/checkpoint/macos-arm64` or `build/checkpoint/linux-arm64`.
 
-Qualification checks independent v1 bytes, binary and empty values, size limits, damaged records, concurrent readers and writers, and actual process kills immediately before file sync, rename, and directory sync. A separate instrumented executable pauses at each boundary and injects I/O errors. The public executable recovers the store. These tests exercise process failure. Device power-loss guarantees depend on the filesystem, hardware, and WASI host.
+Qualification checks independent v1 bytes, binary and empty values, size limits, damaged records, concurrent readers and writers, and actual process kills after a partial write and immediately before file sync, rename, and directory sync. A separate instrumented executable pauses at each boundary and injects I/O errors. The public executable recovers the store. These tests exercise process failure. Device power-loss guarantees depend on the filesystem, hardware, and WASI host.
 
-Each performance report records 100 fresh, checked 4 KiB puts and gets, median and p99 wall latency, and peak child RSS. The clock includes process launch, file I/O, and exit. WASI numbers include Node launch and module instantiation. Compare measurements from the same host and filesystem when setting an application latency budget.
+Each CLI performance report records 100 fresh, checked 4 KiB puts and gets, median and p99 wall latency, and peak child RSS. The clock includes process launch, file I/O, and exit. WASI numbers include Node launch and module instantiation. Compare measurements from the same host and filesystem when setting an application latency budget.
+
+The reactor reports record initial handle-open time separately and time 100 durable 4 KiB puts and 100 validated gets through one live handle. The clock covers the public binding, including the payload copy, filesystem operations and Oak execution. The release check requires the median repeated Node get to take at most one quarter of the median one-shot Node get on the same host and filesystem. Raw samples and p50 and p99 latency for each host and engine are included in the release checksums.

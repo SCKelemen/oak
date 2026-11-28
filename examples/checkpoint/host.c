@@ -4,6 +4,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdint.h>
+#if !defined(__wasi__)
+#include <signal.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +25,7 @@ static const char current[] = "checkpoint.v1";
 #include "test_hooks.h"
 #else
 #define checkpoint_fault(phase) 0
+#define checkpoint_write(fd, data, size, done) write(fd, data, size)
 #endif
 
 /* Negative results pass an exit status back to the Oak caller. Read one more
@@ -33,9 +37,49 @@ static int read_bounded(FILE *stream, void *dst, size_t cap, int oversized) {
     return next == EOF ? (int)size : -oversized;
 }
 
+#ifdef CHECKPOINT_REACTOR
+/* This buffer belongs to one Wasm instance. Each synchronous operation calls
+   the same Oak entry point as the command, including validation and sync. */
+static unsigned char exchange[4096];
+static size_t exchange_size;
+
+unsigned char *checkpoint_buffer(void) { return exchange; }
+uint32_t checkpoint_capacity(void) { return sizeof exchange; }
+
+int checkpoint_read_input(void *dst, size_t cap) {
+    if (exchange_size > cap) return -2;
+    memcpy(dst, exchange, exchange_size);
+    return (int)exchange_size;
+}
+
+int checkpoint_write_output(const void *src, size_t n) {
+    if (n > sizeof exchange) return 1;
+    memcpy(exchange, src, n);
+    exchange_size = n;
+    return 0;
+}
+
+int checkpoint_put_bytes(uint32_t size) {
+    if (size > sizeof exchange) return 2;
+    exchange_size = size;
+    return oak_checkpoint_put();
+}
+
+/* A nonnegative result is the validated payload length, including zero.
+   Negative results carry the same error statuses as the command. */
+int checkpoint_get_bytes(void) {
+    int status = oak_checkpoint_get();
+    return status ? -status : (int)exchange_size;
+}
+#else
 int checkpoint_read_input(void *dst, size_t cap) {
     return read_bounded(stdin, dst, cap, 2);
 }
+
+int checkpoint_write_output(const void *src, size_t n) {
+    return fwrite(src, 1, n, stdout) == n && fflush(stdout) == 0 ? 0 : 1;
+}
+#endif
 
 int checkpoint_read_record(void *dst, size_t cap) {
     struct stat st;
@@ -55,10 +99,6 @@ int checkpoint_read_record(void *dst, size_t cap) {
     int size = read_bounded(file, dst, cap, 4);
     if (fclose(file) != 0) return -1;
     return size;
-}
-
-int checkpoint_write_output(const void *src, size_t n) {
-    return fwrite(src, 1, n, stdout) == n && fflush(stdout) == 0 ? 0 : 1;
 }
 
 static int sync_fd(int fd, int data_file) {
@@ -105,7 +145,7 @@ int checkpoint_publish(const void *src, size_t n) {
     }
     size_t done = 0;
     while (done < n) {
-        ssize_t written = write(fd, (const char *)src + done, n - done);
+        ssize_t written = checkpoint_write(fd, (const char *)src + done, n - done, done);
         if (written < 0 && errno == EINTR) continue;
         if (written <= 0) break;
         done += (size_t)written;
@@ -136,7 +176,11 @@ int checkpoint_publish(const void *src, size_t n) {
     return status;
 }
 
+#ifndef CHECKPOINT_REACTOR
 int main(int argc, char **argv) {
+#ifndef __wasi__
+    signal(SIGPIPE, SIG_IGN);
+#endif
     int status;
     if (argc == 2 && strcmp(argv[1], "put") == 0) status = oak_checkpoint_put();
     else if (argc == 2 && strcmp(argv[1], "get") == 0) status = oak_checkpoint_get();
@@ -151,3 +195,4 @@ int main(int argc, char **argv) {
     if (status && status != 6) fprintf(stderr, "checkpoint: %s\n", messages[status]);
     return status;
 }
+#endif
