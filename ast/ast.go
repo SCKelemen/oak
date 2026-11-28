@@ -262,6 +262,33 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 	return rl.FieldOrder
 }
 
+// FieldNames returns every field name: source order where it is known, then
+// any field present only in the Fields map, sorted. A pass that checks or
+// reports per field iterates these names rather than the map, so its
+// diagnostics, and which field fails first, never depend on Go's map
+// iteration order. Values are read from Fields, which rewrites keep current.
+func (rl *RecordLiteral) FieldNames() []string {
+	names := make([]string, 0, len(rl.Fields))
+	seen := make(map[string]bool, len(rl.Fields))
+	for _, field := range rl.FieldOrder {
+		if _, present := rl.Fields[field.Name]; present && !seen[field.Name] {
+			seen[field.Name] = true
+			names = append(names, field.Name)
+		}
+	}
+	if len(names) == len(rl.Fields) {
+		return names
+	}
+	unordered := make([]string, 0, len(rl.Fields)-len(names))
+	for name := range rl.Fields {
+		if !seen[name] {
+			unordered = append(unordered, name)
+		}
+	}
+	sort.Strings(unordered)
+	return append(names, unordered...)
+}
+
 func (rl *RecordLiteral) expressionNode()      {}
 func (rl *RecordLiteral) TokenLiteral() string { return rl.Token.Literal }
 func (rl *RecordLiteral) String() string {

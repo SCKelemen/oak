@@ -3554,7 +3554,11 @@ func (p *Parser) parseArrayType() ast.Expression {
 		// Could be fixed-size array: [N]Type
 		// But could also be array literal: [N, ...]
 		// Check what comes after the integer
-		size = p.parseIntegerLiteral().(*ast.IntegerLiteral)
+		literal, isInt := p.parseIntegerLiteral().(*ast.IntegerLiteral)
+		if !isInt {
+			return nil // parseIntegerLiteral reported the malformed literal
+		}
+		size = literal
 		// parseIntegerLiteral doesn't advance, so currentToken is still the INT
 		// Check peekToken to see if it's ] (array type) or , (array literal)
 		if !p.peekTokenIs(token.RBRACK) {
@@ -4083,10 +4087,10 @@ func (p *Parser) parseWhileStatement() *ast.WhileStatement {
 	// body, never a composite literal.
 	wasDisabled := p.braceLiteralDisabled
 	p.braceLiteralDisabled = true
-	stmt.Condition = p.parseExpression(LOWEST)
+	stmt.Condition = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a loop condition after 'while'")
 	p.braceLiteralDisabled = wasDisabled
 
-	if !p.expectPeek(token.LBRACE) {
+	if stmt.Condition == nil || !p.expectPeek(token.LBRACE) {
 		return nil
 	}
 
