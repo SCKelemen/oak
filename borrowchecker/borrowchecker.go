@@ -635,7 +635,8 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 	// it carries is accounted for (borrowchecker/aggregate_storage.go); the
 	// binding then borrows those owners itself. Anything else fails closed.
 	declared := env.CheckedDeclarationType(vd)
-	if !bc.bindAggregateBorrows(varName, declared, vd.Value, env) {
+	boundRecord := bc.bindAggregateBorrows(varName, declared, vd.Value, env)
+	if !boundRecord {
 		// A region-indexed call binds its result through the call itself
 		// (borrowchecker/regions.go); anything else fails closed.
 		if _, _, _, isRegionCall := regionCallResult(vd.Value, env); !isRegionCall {
@@ -645,7 +646,7 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 
 	// Check if the value expression creates a borrow (check before we register the variable)
 	before := len(bc.Diagnostics())
-	if vd.Value != nil {
+	if vd.Value != nil && !boundRecord {
 		bc.checkExpression(vd.Value, env, varName)
 		// Projection and derived expressions must retain a multi-region
 		// record's selected owner even when there is no named aggregate.
@@ -829,16 +830,16 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 			bc.createViewBorrowWithRegion("$literal-match:"+targetVar, targetVar, nil, e)
 		}
 	case *ast.RecordLiteral:
-		for _, field := range e.Fields {
-			// A Buffer binding named as a field value moves into the record
-			// (docs/spec/92-ffi.md section 2.8.6): rejected while a borrow
-			// of it is live, dead afterward; the record binding holds the
-			// custody from here on.
-			if ident, isIdent := field.(*ast.Identifier); isIdent && bc.bufferOwners[ident.Value] {
-				bc.consumeBuffer(ident.Value, e, "move into a record")
-				continue
+		if len(e.FieldOrder) == 0 {
+			// Map-only ASTs have no source order. Visit every field for
+			// compatibility; borrowed record bindings require an order.
+			for _, field := range e.Fields {
+				bc.checkRecordField(field, env)
 			}
-			bc.checkExpression(field, env)
+		} else {
+			for _, field := range e.FieldOrder {
+				bc.checkRecordField(field.Value, env)
+			}
 		}
 	case *ast.ArrayLiteral:
 		for _, element := range e.Elements {
