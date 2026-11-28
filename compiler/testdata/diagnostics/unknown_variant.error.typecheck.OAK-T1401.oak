@@ -1,0 +1,5 @@
+Shape: type = | Circle | Square
+main: (): i32 {
+  s: Shape = .Triangle
+  0
+}

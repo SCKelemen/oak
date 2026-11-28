@@ -84,6 +84,22 @@ argument, a return, an array element). They are asserted by
 | `OAK-T1502` | An array literal's element count differs from its type's length. |
 | `OAK-T1503` | A constant shift count is at or beyond the operand's width. |
 
+Each core type code also has a public-pipeline case in
+`compiler/testdata/diagnostics`.
+
+**Core syntax codes.** The parser's common errors carry these codes, asserted
+with and without layout by `parser/codes_test.go`; the constants live in
+`parser/diagnostics.go`.
+
+| Code | Condition |
+| --- | --- |
+| `OAK-P1001` | The grammar requires a different token next. |
+| `OAK-P1002` | An expression is required and none begins here: a missing operand, initializer or condition, or a token that cannot start an expression. |
+| `OAK-P1003` | A token cannot begin a statement, such as one closing brace too many. |
+| `OAK-P1004` | A block is still open at the end of the input. |
+| `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
+| `OAK-P1006` | A numeric literal does not parse or is out of range. |
+
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`

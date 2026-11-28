@@ -9,6 +9,8 @@ import (
 // TestCoreTypeCodes is the structural test (docs/spec/15-diagnostics.md
 // section 12) of the core type codes (section 2): each program raises its
 // condition's stable code at the expected position, whatever the wording.
+// The diagnostics corpus (testdata/diagnostics) holds one public-pipeline
+// case per code; this test adds the positions.
 func TestCoreTypeCodes(t *testing.T) {
 	cases := []struct {
 		code, source string

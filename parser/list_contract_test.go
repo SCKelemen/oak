@@ -144,7 +144,7 @@ func TestRecordBoundaryPreservesSupportedForms(t *testing.T) {
 func TestRequiredListFailuresPreserveExistingDiagnostics(t *testing.T) {
 	for _, tc := range []struct{ input, message string }{
 		{"x := [1 + ,2]", "expected operand after"},
-		{"x := [1,", "no prefix parse function defined for TokenKind EOF"},
+		{"x := [1,", "expected an expression, found end of input"},
 		{"x := [1,* 2]", "unknown operator"},
 		{"x := [1,\x00]", "unexpected NUL character"},
 		{`x := [1,"unclosed`, "unclosed string literal"},
