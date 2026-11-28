@@ -38,6 +38,15 @@ arguments, `fd_write` to standard error and `proc_exit`; any other call
 returns ENOSYS, so a program whose C needs more of WASI fails visibly rather
 than running on a pretend host.
 
+`--require c,wasm,...` names lanes that must run at least one program on
+this host: a required lane that is unavailable (no Zig, no Wasm engine) or
+refuses everything makes the command exit 2, so CI cannot pass a lane that
+agreed by running nothing. CI runs the matrix in two places: the x86-64 WASI
+job in `wasm.yml` checks `c` and `wasip1`, and the `lanes` job of
+`arm64-hosts.yml` runs every lane each arm64 host can execute (Oak's Mach-O
+link on darwin/arm64, the static ELF lanes on linux/arm64) for pushes to
+`specification` and the nightly run.
+
 The default corpus is `golden/*_0_source.oak`, `examples/*.oak` and the
 `compiler/testdata/syntax` programs that declare `main`. Agreement here is
 execution evidence on this corpus, not a translation proof for any lane.

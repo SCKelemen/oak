@@ -191,6 +191,28 @@ func selectLanes(all []lane, names string) ([]lane, error) {
 	return out, nil
 }
 
+// unmetRequirements names each required lane that ran no program: a lane
+// unavailable on this host ("-" everywhere: no Zig, no Wasm engine) or one
+// that refused or failed to build every program. CI names the lanes a host
+// must run, so a missing tool cannot pass as a lane that agreed by running
+// nothing (docs/notes/production-arm64-wasm-2026-11.md, gate G1).
+func unmetRequirements(required []string, results []result) []string {
+	var unmet []string
+	for _, name := range required {
+		ran := false
+		for _, r := range results {
+			if _, err := strconv.Atoi(r.Cells[name]); err == nil {
+				ran = true
+				break
+			}
+		}
+		if !ran {
+			unmet = append(unmet, name)
+		}
+	}
+	return unmet
+}
+
 type result struct {
 	File      string            `json:"file"`
 	Reference string            `json:"reference"`
@@ -310,6 +332,7 @@ func main() {
 	keep := flag.String("keep", "", "keep artifacts and logs under this directory")
 	timeout := flag.Duration("timeout", 20*time.Second, "time limit for one program run")
 	only := flag.String("lanes", "", "comma-separated lanes to run (default: all)")
+	require := flag.String("require", "", "comma-separated lanes that must run at least one program here; a required lane that is unavailable or runs nothing fails the command")
 	flag.Parse()
 
 	work := *keep
@@ -353,6 +376,17 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
+	var required []string
+	if *require != "" {
+		requiredLanes, err := selectLanes(ls, *require)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "--require: %v (among the selected lanes)\n", err)
+			os.Exit(2)
+		}
+		for _, l := range requiredLanes {
+			required = append(required, l.name)
+		}
+	}
 	results := make([]result, len(files))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, *jobs)
@@ -380,6 +414,10 @@ func main() {
 	}
 	if disagreements > 0 {
 		os.Exit(1)
+	}
+	if unmet := unmetRequirements(required, results); len(unmet) != 0 {
+		fmt.Fprintf(os.Stderr, "required lanes ran no program here: %s (a missing Zig or Wasm engine, or every build refused)\n", strings.Join(unmet, ", "))
+		os.Exit(2)
 	}
 }
 

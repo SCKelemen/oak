@@ -60,3 +60,20 @@ func TestSelectLanes(t *testing.T) {
 		t.Fatalf("no selection keeps every lane, got %d", len(got))
 	}
 }
+
+func TestUnmetRequirements(t *testing.T) {
+	results := []result{
+		{File: "a.oak", Cells: map[string]string{"c": "42", "wasm": "-", "wasip1": "refuse", "native": "trap"}},
+		{File: "b.oak", Cells: map[string]string{"c": "7", "wasm": "-", "wasip1": "build-error", "native": "7"}},
+	}
+	if got := unmetRequirements([]string{"c", "native"}, results); len(got) != 0 {
+		t.Fatalf("lanes that ran a program are met, got %v", got)
+	}
+	got := unmetRequirements([]string{"c", "wasm", "wasip1"}, results)
+	if len(got) != 2 || got[0] != "wasm" || got[1] != "wasip1" {
+		t.Fatalf("an unavailable lane and one that ran nothing are unmet, got %v", got)
+	}
+	if got := unmetRequirements(nil, results); len(got) != 0 {
+		t.Fatalf("no requirement is met, got %v", got)
+	}
+}
