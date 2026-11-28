@@ -403,6 +403,10 @@ func buildOne(dir, output, header, leanOut, leanNS, leanFloats, metalOut, profil
 	// In native mode the C carries prototypes for the units the object
 	// realizes; the inline-__asm__ C emitted above is for -emit-c only.
 	var object []byte
+	if !objectOutput {
+		// An executable: native lowering covers what main reaches.
+		comp = comp.WithEntryReachable()
+	}
 	code, object, err = emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -1023,6 +1027,7 @@ func runPackage(args []string) int {
 	if nativeBodies {
 		comp = comp.WithNativeBodies()
 	}
+	comp = comp.WithEntryReachable() // oak run builds an executable
 	code, object, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)

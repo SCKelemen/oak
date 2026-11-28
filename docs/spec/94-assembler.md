@@ -5032,7 +5032,8 @@ lowered links into a final ELF64 executable here on Linux and the
 freestanding boards (on darwin/arm64 into a Mach-O executable, below),
 with no system linker and no C toolchain: `Compilation.EmitExecutable`
 refuses — naming the functions — unless every Oak function with a body
-was lowered natively (and the program declares `main`, no globals, and
+that `main` reaches was lowered natively (see "Entry reachability for
+executables" below) (and the program declares `main`, no globals, and
 no extern bindings: a natively linked program has no C to provide
 them), then encodes the
 functions and lays them out after a `_start` stub at the target's load
@@ -7535,6 +7536,41 @@ accepts a body only when every one of them is accepted too, to a fixpoint
 is trusted, witnessed, left to the C backend, or outside the native lane
 is refused as "proven, resting on a callee that is not proven", naming
 the callee — the chain the profile stands on is closed, not assumed.
+
+**Entry reachability for executables (2026-11-28).** "Every body the
+program reaches" is now what the native backend lowers in an executable
+build, not every body the program declares. `Options.EntryReachable`
+(set by `EmitExecutable`, and by the CLI's executable builds and `oak
+run`, not for objects, libraries, or tests, whose exported or named
+functions are entry points too) restricts native lowering and verification
+to `nativegen.CallGraph.EntryReachable`: `main`, every kernel, and
+everything they mention by name — a call, a function used as a value, a
+dispatch realization — over the program after source-level inlining and
+operator rewriting. Exported functions `main` never mentions are not
+roots: nothing outside a static executable calls them. The bodies left out
+stay in the program, so the C backend still emits them; the Oak linker
+encodes only lowered bodies, and a lowered body that named one would leave
+an undefined symbol, which it refuses (`executable: undefined symbols`), so
+an edge the graph missed fails closed rather than linking. Neither the
+verified profile nor `allNative` counts the unreached bodies
+(`SemanticModel.NativeUnreachable`). Before this, an executable that
+imported the standard library lowered and verified every library body:
+`examples/stdlib_ring.oak` spent 612 s of wall time and 10.5 GB of
+resident memory on 726 verdicts for a program that reaches 7, and now
+builds in 4.5 s and 290 MB with the verdict cache off; `-link oak` links
+it for linux/arm64, and `-verified` refuses it on one reached body (`main`,
+a local `[*]RingCursor`) instead of hundreds of unreached ones. The same
+change fixed the hot spot that profiling found first: the BDD variable
+order's union-find (`componentBlaster`) walked uncompressed parent chains,
+quadratic in a comparison's atoms; `find` now compresses paths without
+changing any root, so the order, and every verdict, is unchanged. Pinned:
+`nativegen/callgraph_test.go` (`TestCallGraphEntryReachable`: exports
+`main` never mentions are out, a function passed as a value is in, a
+program without `main` has no entry reach) and
+`compiler/e2e_verified_profile_test.go`
+(`TestE2EVerifiedProfileIgnoresUnreachableBodies`: an unreached C body
+neither refuses the profile nor the Oak linker; the same body reached from
+`main` still refuses, naming it).
 
 **Record results of two chunks, aggregate call summaries, unknown frame
 bytes (2026-09-14).** The first burn-down of the verified profile. A

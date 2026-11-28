@@ -97,6 +97,18 @@ type Options struct {
 	// facts that licensed it (opt.Report; docs/notes/optimizer-search-2026-09.md
 	// §9) — to standard error. OAK_OPT_REPORT=1 does the same.
 	OptReport bool
+	// EntryReachable marks an executable build: the native backend lowers
+	// and verifies only the bodies `main` (or a kernel) reaches
+	// (nativegen.CallGraph.EntryReachable). The rest stay in the program,
+	// so the C backend still emits them, and the Oak linker, which encodes
+	// only lowered bodies, refuses an undefined symbol should a lowered body
+	// name one. Off for a library, an object, or a test, whose exported or
+	// named functions are entry points too. Without it an executable that
+	// imports the standard library lowered and verified every library body
+	// (726 for examples/stdlib_ring.oak, minutes and gigabytes of verifier
+	// work for code no path executes), and the verified profile refused a
+	// program for a library body it never calls.
+	EntryReachable bool
 }
 
 // Compilation is the public, Roslyn-style compiler value. With* methods return
@@ -210,6 +222,11 @@ type SemanticModel struct {
 	// verified profile reads both (verifiedProfile).
 	NativeVerdicts  map[string]asm.Verdict
 	NativeFallbacks map[string]string
+	// NativeUnreachable names the bodies an executable build did not lower
+	// because its entry point does not reach them (Options.EntryReachable):
+	// the C backend still emits them, the Oak linker's image holds none of
+	// them, and neither the verified profile nor allNative counts them.
+	NativeUnreachable map[string]bool
 	// Optimizations records passed, missed, and analyzed candidates with their
 	// checked basis. It is output-only: no remark can authorize a transform.
 	Optimizations OptimizationReport
@@ -290,6 +307,14 @@ func (comp Compilation) Target() target.Target { return comp.options.Target }
 // (nativegen) where its subset reaches, realizing them like asm units.
 func (comp Compilation) WithNativeBodies() Compilation {
 	comp.options.NativeBodies = true
+	return comp
+}
+
+// WithEntryReachable returns a compilation built as an executable: native
+// lowering and verification cover only the bodies its entry point reaches
+// (Options.EntryReachable).
+func (comp Compilation) WithEntryReachable() Compilation {
+	comp.options.EntryReachable = true
 	return comp
 }
 
@@ -589,7 +614,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		for name, verdict := range asmVerdicts {
 			native.Verdicts[name] = verdict
 		}
-		model := &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, Optimizations: optimizations}
+		model := &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
 		model.Diagnostics = append(model.Diagnostics, tc.Diagnostics()...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
 
@@ -851,6 +876,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.InlineHelpers = true
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
+	comp.options.EntryReachable = true // an executable: main is the entry point
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64
@@ -1034,6 +1060,12 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireMain bool) err
 			}
 			if d.Name.Value == "main" && d.Receiver == nil {
 				hasMain = true
+			}
+			if lowered.Model.NativeUnreachable[d.Name.Value] {
+				// No entry point reaches it, so the image does not hold it;
+				// a lowered body that named it would leave an undefined
+				// symbol, which the linker refuses.
+				continue
 			}
 			if d.Body != nil && !d.NativeBacked && !d.AsmBacked && d.ExternSymbol == "" {
 				left = append(left, d.Name.Value)

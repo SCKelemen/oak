@@ -25,14 +25,17 @@ main: (): i32 {
 // trusted verdict on both lanes: there is no returning input to compare.
 // (A loop with a `break` was the example until `break` became verifiable,
 // docs/spec/94-assembler.md §9 "Loops that break".) The strict profile
-// must reject the body, while an ordinary native build links.
-const verifiedProfileHeldProgram = `held: (n: u32): u32 {
+// must reject the body, while an ordinary native build links. main reaches
+// held (the profile holds the bodies main reaches) on a path it never
+// takes, and `pub` keeps the leaf out of the source-level inliner, so held
+// is its own body rather than an arm of main's.
+const verifiedProfileHeldProgram = `pub held: (n: u32): u32 {
   zero: u32 = u32(0)
   n / zero
 }
 
 main: (): i32 {
-  i32_bits_u32(u32(6) - u32(6))
+  u32(6) == u32(6) ? i32_bits_u32(u32(6) - u32(6)) | i32_bits_u32(held(u32(1)))
 }
 `
 
@@ -69,9 +72,36 @@ func TestE2EVerifiedProfileRefusesTrustedBodies(t *testing.T) {
 	}
 }
 
+// The verified profile and the Oak linker hold the bodies main reaches
+// (Options.VerifiedProfile, Options.EntryReachable): a body no entry point
+// reaches is not lowered, not in the image, and does not refuse the build,
+// while the same body reached from main still does.
+func TestE2EVerifiedProfileIgnoresUnreachableBodies(t *testing.T) {
+	tgt := target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv64}
+	unreached := "scale: (x: f64) -> f64 = x * 2.0\n\nmain: (): i32 {\n  i32(7) - i32(7)\n}\n"
+	comp := New().WithSource("verified.oak", unreached).WithTarget(tgt)
+	image, err := comp.WithVerifiedProfile().EmitExecutable().Get()
+	if err != nil {
+		t.Fatalf("an unreached C body refused the verified profile: %v", err)
+	}
+	if _, err := comp.EmitExecutable().Get(); err != nil {
+		t.Fatalf("an unreached C body refused the Oak linker: %v", err)
+	}
+	reached := "pub scale: (x: f64) -> f64 = x * 2.0\n\nmain: (): i32 {\n  scale(1.0) == 2.0 ? 0 | 1\n}\n"
+	if _, err := New().WithSource("verified.oak", reached).WithTarget(tgt).WithVerifiedProfile().EmitExecutable().Get(); err == nil || !strings.Contains(err.Error(), "scale") {
+		t.Fatalf("a reached C body must still refuse, naming it: %v", err)
+	}
+	// Last: runImage skips the test where no system emulator is installed.
+	if code := runImage(t, tgt, image); code != 0 {
+		t.Fatalf("the executable exited %d, want 0", code)
+	}
+}
+
 // A body left to the C backend is refused with its reason.
 func TestE2EVerifiedProfileRefusesCBodies(t *testing.T) {
-	source := "scale: (x: f64) -> f64 = x * 2.0\n\nmain: (): i32 {\n  scale(1.0) == 2.0 ? 0 | 1\n}\n"
+	// pub keeps scale out of the source-level inliner: its own body, reached
+	// from main, rather than an unreached copy of a helper main inlined.
+	source := "pub scale: (x: f64) -> f64 = x * 2.0\n\nmain: (): i32 {\n  scale(1.0) == 2.0 ? 0 | 1\n}\n"
 	_, err := New().WithSource("verified.oak", source).WithTarget(target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv64}).WithVerifiedProfile().EmitExecutable().Get()
 	if err == nil || !strings.Contains(err.Error(), "left to the C backend: ") || !strings.Contains(err.Error(), "scale") {
 		t.Fatalf("a C body linked under the verified profile, or the reason is missing: %v", err)

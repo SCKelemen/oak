@@ -547,7 +547,9 @@ func plural(n int, one, many string) string {
 // units' companion object) and compiles it with the system C compiler into
 // binary (fixed argument list, no shell).
 func compileBinary(comp compiler.Compilation, binary, asmMode string, tgt target.Target, cpu string) error {
-	comp = comp.WithTarget(tgt).WithCPU(cpu)
+	// Every caller builds an executable (oak install, the Oak solver, the
+	// compiled witness): native lowering covers what main reaches.
+	comp = comp.WithTarget(tgt).WithCPU(cpu).WithEntryReachable()
 	code, object, err := emitFor(comp, asmMode, tgt, cpu)
 	if err != nil {
 		return err
