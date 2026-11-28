@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"strings"
 	"testing"
 )
 
@@ -96,6 +97,48 @@ func TestRepositoryInventory(t *testing.T) {
 			if tests[name] != 0 {
 				t.Errorf("excluded test %s is still selected", name)
 			}
+		}
+	}
+}
+
+func results(actions map[string]string) map[string]*result {
+	out := map[string]*result{}
+	for name, action := range actions {
+		out[name] = &result{action: action}
+	}
+	return out
+}
+
+// judge fails a run on a new failure, a missing result, a skip on a host
+// that satisfies the test's gates, or an exit no failure explains; a known
+// failure, a skip for a gate the host lacks, and subtest skips pass.
+func TestJudge(t *testing.T) {
+	known := sortedKeys(knownFailures)[0]
+	tests := map[string]gate{
+		"TestPass": gateArm64, "TestDarwinOnly": gateArm64 | gateDarwin, known: gateArm64,
+	}
+	names := sortedKeys(tests)
+	linux := gateArm64 | gateNotDarwin
+	darwin := gateArm64 | gateDarwin
+	var sink strings.Builder
+	for _, c := range []struct {
+		name    string
+		actions map[string]string
+		host    gate
+		exited  bool
+		ok      bool
+	}{
+		{"all pass", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, true},
+		{"known failure explains the exit", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", known: "fail"}, darwin, true, true},
+		{"new failure", map[string]string{"TestPass": "fail", "TestDarwinOnly": "pass", known: "pass"}, darwin, true, false},
+		{"darwin test skips on linux", map[string]string{"TestPass": "pass", "TestDarwinOnly": "skip", known: "pass"}, linux, false, true},
+		{"darwin test skips on darwin", map[string]string{"TestPass": "pass", "TestDarwinOnly": "skip", known: "pass"}, darwin, false, false},
+		{"missing result", map[string]string{"TestPass": "pass", known: "pass"}, darwin, false, false},
+		{"unexplained exit", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", known: "pass"}, darwin, true, false},
+		{"subtest skip", map[string]string{"TestPass": "pass", "TestPass/lane": "skip", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, true},
+	} {
+		if v := judge(&sink, names, tests, results(c.actions), c.host, c.exited); v.ok != c.ok {
+			t.Errorf("%s: ok = %v, want %v", c.name, v.ok, c.ok)
 		}
 	}
 }

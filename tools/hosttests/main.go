@@ -484,49 +484,11 @@ func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeo
 		return false, err
 	}
 	waitErr := cmd.Wait()
-	ok := true
-	var passed, skipped, known []string
-	for _, name := range names {
-		r := results[name]
-		reason, isKnown := knownFailures[name]
-		switch {
-		case r == nil || r.action == "":
-			fmt.Fprintf(w, "NO RESULT %s: selected but never reported\n", name)
-			ok = false
-		case r.action == "fail" && isKnown:
-			known = append(known, fmt.Sprintf("%s (%s)", name, reason))
-		case r.action == "fail":
-			fmt.Fprintf(w, "FAIL %s (%.1fs)\n%s", name, r.elapsed, indent(r.output.String()))
-			ok = false
-		case r.action == "skip":
-			if missing := tests[name] &^ host; missing != 0 {
-				skipped = append(skipped, fmt.Sprintf("%s (needs %s)", name, missing))
-				continue
-			}
-			fmt.Fprintf(w, "SKIPPED ON ITS OWN HOST %s (gates %s satisfied)\n%s", name, tests[name], indent(r.output.String()))
-			ok = false
-		default:
-			if isKnown {
-				fmt.Fprintf(w, "NOW PASSES %s: remove it from knownFailures\n", name)
-			}
-			passed = append(passed, name)
-		}
-	}
-	// Subtests that skip are reported, not failed: several tests choose a
-	// lane per host inside one function.
-	var subSkips []string
-	for name, r := range results {
-		if strings.Contains(name, "/") && r.action == "skip" {
-			subSkips = append(subSkips, name)
-		}
-	}
-	sort.Strings(subSkips)
-	if waitErr != nil && ok {
-		// go test failed without a failing selected test: a build error,
-		// a panic outside a test, or a test the pattern caught by mistake.
+	v := judge(w, names, tests, results, host, waitErr != nil)
+	if v.unexplainedExit {
 		fmt.Fprintf(w, "go test exited with %v\n%s", waitErr, indent(stray.String()))
-		ok = false
 	}
+	passed, known, skipped, subSkips, ok := v.passed, v.known, v.skipped, v.subSkips, v.ok
 	slowest := append([]string(nil), passed...)
 	sort.Slice(slowest, func(i, j int) bool { return results[slowest[i]].elapsed > results[slowest[j]].elapsed })
 	if len(slowest) > 10 {
@@ -546,6 +508,66 @@ func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeo
 		fmt.Fprintf(w, "  slow %6.1fs %s\n", results[name].elapsed, name)
 	}
 	return ok, nil
+}
+
+// verdict is judge's account of one package run.
+type verdict struct {
+	ok                     bool
+	passed, known, skipped []string
+	subSkips               []string
+	unexplainedExit        bool
+}
+
+// judge decides a package run from its test results. A selected test fails
+// the run when it fails (unless it is a known failure), never reports, or
+// skips as a whole on a host that satisfies its gates. A non-zero go test
+// exit that no failing test explains (a build error, a panic outside a
+// test) fails it too. Failures and unexpected skips are written to w.
+func judge(w io.Writer, names []string, tests map[string]gate, results map[string]*result, host gate, exited bool) verdict {
+	v := verdict{ok: true}
+	sawFailure := false // a failing test explains go test's exit status
+	for _, name := range names {
+		r := results[name]
+		reason, isKnown := knownFailures[name]
+		if r != nil && r.action == "fail" {
+			sawFailure = true
+		}
+		switch {
+		case r == nil || r.action == "":
+			fmt.Fprintf(w, "NO RESULT %s: selected but never reported\n", name)
+			v.ok = false
+		case r.action == "fail" && isKnown:
+			v.known = append(v.known, fmt.Sprintf("%s (%s)", name, reason))
+		case r.action == "fail":
+			fmt.Fprintf(w, "FAIL %s (%.1fs)\n%s", name, r.elapsed, indent(r.output.String()))
+			v.ok = false
+		case r.action == "skip":
+			if missing := tests[name] &^ host; missing != 0 {
+				v.skipped = append(v.skipped, fmt.Sprintf("%s (needs %s)", name, missing))
+				continue
+			}
+			fmt.Fprintf(w, "SKIPPED ON ITS OWN HOST %s (gates %s satisfied)\n%s", name, tests[name], indent(r.output.String()))
+			v.ok = false
+		default:
+			if isKnown {
+				fmt.Fprintf(w, "NOW PASSES %s: remove it from knownFailures\n", name)
+			}
+			v.passed = append(v.passed, name)
+		}
+	}
+	// Subtests that skip are reported, not failed: several tests choose a
+	// lane per host inside one function.
+	for name, r := range results {
+		if strings.Contains(name, "/") && r.action == "skip" {
+			v.subSkips = append(v.subSkips, name)
+		}
+	}
+	sort.Strings(v.subSkips)
+	if exited && !sawFailure {
+		v.unexplainedExit = true
+		v.ok = false
+	}
+	return v
 }
 
 func indent(s string) string {
