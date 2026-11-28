@@ -40,7 +40,7 @@ SOURCE_BINDINGS = {
     'spec/lean/Oak/Stdlib/BytesExtracted.lean': 'c5a917e2b9d8ee9e8e3bcec0aaecbb609f042fb2143e6a6c577ef8666cab1b0d',
     # This freezes the production specialization/layout observations, not their
     # unproved semantic connection to physical ABI execution.
-    'compiler/stateful_copy_contract_test.go': 'c73802dda42b813075b6faf708783f1b36898f9431c27e5805f6e3bd69f886b8',
+    'compiler/stateful_copy_contract_test.go': '3cbc69b07aed572a04b1cc002c024dee9dc4c13b324f54e66904053094d54768',
 }
 
 

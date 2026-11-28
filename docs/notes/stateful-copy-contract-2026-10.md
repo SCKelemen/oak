@@ -319,6 +319,11 @@ or ABI value preservation. The source lane must establish that join explicitly.
 
 ## 5. Current refusals and target boundaries
 
+Since `9946a805`, the Core Wasm scalar v2 profile accepts the fixture's type
+declarations. The first refusal in the spliced package is now the
+`[*]RingCursor` parameter to `ring_check`. The copy still requires linear
+memory for its source and destination spans.
+
 The source language accepts this caller and the real package. At this baseline:
 
 - OptIR refuses `copy_checked` with
