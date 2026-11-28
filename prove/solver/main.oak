@@ -102,6 +102,7 @@ main_body: (): i32 {
   failures = workspace_self_check() ? { failures } | { failures + u32(2048) }
   failures = resume_self_check() ? { failures } | { failures + u32(4096) }
   failures = resume_fairness_check() ? { failures } | { failures + u32(8192) }
+  failures = sat_arena_self_check() ? { failures } | { failures + u32(16384) }
   failures == u32(0) ? { i32(0) } | {
     write_u32(failures)
     write_byte(u8(10))
@@ -199,6 +200,30 @@ ite_self_check: (): Bool {
     free(c.disown(arena))
   }
   ok
+}
+
+// Solve twice in dirty storage. A stale deletion mark (2) would discard
+// fresh resolvents. Check the certificate and then the reconstructed model.
+sat_arena_self_check: (): Bool {
+  l: SatLayout = sat_layout(u32(2), u32(64), u32(128), u32(256))
+  mem: [2048]u32
+  i: u32 = 0
+  while i < l.total { mem[i] = u32(2); i = i + u32(1) }
+  no: [20]u32 = [20]u32{LRAT_MAGIC, 2, 4, 12, 0, 64, 128, 0, 2, 1, 3, 2, 0, 3, 2, 1, 2, 2, 0, 2}
+  ok: Bool = sat_init(l, span(&mem), view(&no), u32(100), true) && sat_solve(l, span(&mem)) == SAT_UNSATISFIABLE
+  n: u32 = sat_record_finish(l, span(&mem))
+  checked: [3]u32
+  true ? {
+    data: []u32 = view(&mem)
+    ok = ok && n > u32(0) && lrat_check_record(view(&no), subslice(data, l.record_at, n), span(&checked)) == LRAT_ACCEPTED
+  }
+  yes: [13]u32 = [13]u32{LRAT_MAGIC, 2, 2, 5, 0, 64, 128, 0, 1, 1, 2, 0, 3}
+  ok = ok && sat_init(l, span(&mem), view(&yes), u32(100), true) && sat_solve(l, span(&mem)) == SAT_SATISFIABLE
+  data: []u32 = view(&mem)
+  ok && sat_check_model(view(&yes), subslice(data, l.assign_at, l.vars)) &&
+    mem[l.store_at + l.store_cap - u32(1)] == u32(2) &&
+    mem[l.occ_list_at + l.store_cap - u32(1)] == u32(2) &&
+    mem[l.elim_at + l.store_cap - u32(1)] == u32(2)
 }
 
 // Compare heap decisions with the former scan through activity changes,

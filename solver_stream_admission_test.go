@@ -109,6 +109,7 @@ func TestOakSolverStreamAllocationFailures(t *testing.T) {
 	}
 	source := strings.Replace(oakSolverDriverSource, "main: (): i32 {", "driver_unused_main: (): i32 {", 1) + `
 reset_stream: (mask: c.UInt32): () = c.extern("stream_test_reset")
+reset_sat: (mask: c.UInt32): () = c.extern("sat_test_reset")
 outstanding: (): c.UInt32 = c.extern("lrat_test_live")
 bad: (): c.UInt32 = c.extern("lrat_test_bad")
 main: (): i32 {
@@ -119,6 +120,14 @@ main: (): i32 {
   assert(result == (mask == u32(0) ? { i32(0) } | { i32(3) }))
   assert(outstanding() == c.UInt32(0))
   assert(bad() == c.UInt32(0))
+  mask = mask + u32(1)
+ }
+ mask = u32(0)
+ while mask < u32(8) {
+  reset_sat(c.UInt32(mask))
+  assert(sat_main() == i32(0))
+  write_flush()
+  assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
   mask = mask + u32(1)
  }
  i32(0)
@@ -135,11 +144,19 @@ main: (): i32 {
 #include <string.h>
 static size_t stream_at;
 static const unsigned char stream_bytes[24]={0,0,0,0, 1,0,0,0, 0,16,0,0, 2,0,0,0, 0,0,0,0, 0,0,0,0};
-void stream_test_reset(uint32_t mask) {lrat_test_reset_mask(mask);stream_at=0;}
+// One variable and one positive unit clause in the little-endian SAT protocol.
+static const unsigned char sat_bytes[]={
+ 'T','B','R','L', 1,0,0,0, 1,0,0,0, 2,0,0,0, 0,0,0,0,
+ 16,0,0,0, 32,0,0,0, 10,0,0,0, 1,0,0,0, 1,0,0,0
+};
+static const unsigned char *input;
+static size_t length;
+void stream_test_reset(uint32_t mask) {lrat_test_reset_mask(mask);stream_at=0;input=stream_bytes;length=sizeof(stream_bytes);}
+void sat_test_reset(uint32_t mask) {lrat_test_reset_mask(mask);stream_at=0;input=sat_bytes;length=sizeof(sat_bytes);}
 uint64_t stream_test_read(int fd,void *dest,size_t n) {
  if(fd!=0) abort();
- if(n>sizeof(stream_bytes)-stream_at) n=sizeof(stream_bytes)-stream_at;
- memcpy(dest,stream_bytes+stream_at,n);stream_at+=n;return n;
+ if(n>length-stream_at) n=length-stream_at;
+ memcpy(dest,input+stream_at,n);stream_at+=n;return n;
 }
 `
 	cpath, spath, bin := filepath.Join(dir, "entry.c"), filepath.Join(dir, "shim.c"), filepath.Join(dir, "entry")
@@ -157,5 +174,7 @@ uint64_t stream_test_read(int fd,void *dest,size_t n) {
 	cmd.Env = append(os.Environ(), "OAK_SOLVER_CANCEL_FD=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("failure masks: %v\n%s", err, out)
+	} else if !strings.HasSuffix(string(out), "s SATISFIABLE\nv 1 0\n"+strings.Repeat("s UNKNOWN 5 0\n", 7)) {
+		t.Fatalf("unexpected SAT outcomes across allocation masks:\n%s", out)
 	}
 }
