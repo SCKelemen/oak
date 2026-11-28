@@ -783,6 +783,9 @@ func (comp Compilation) EmitC() Stage[string] {
 		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
 			return "", err
 		}
+		if err := checkExportInternalNames(lowered.Root, comp.options.PackageName); err != nil {
+			return "", err
+		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(comp.options.NativeAsm)
@@ -832,6 +835,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 			}
 		}
 		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
+			return NativeOutput{}, err
+		}
+		if err := checkExportInternalNames(lowered.Root, comp.options.PackageName); err != nil {
 			return NativeOutput{}, err
 		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
