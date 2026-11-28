@@ -89,11 +89,11 @@ func installRuntime(ctx context.Context, archivePath string, profile installatio
 	if profile.authority != expectedSeal || profile.sources == nil || profile.identity == nil || profile.selfTest == nil {
 		return nil, errors.New("bitwisecheck: incomplete or mismatched private installation profile")
 	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return nil, errors.New("bitwisecheck: only Linux amd64 hosts are supported")
-	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
+	}
+	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+		return nil, errors.New("bitwisecheck: only Linux amd64 hosts are supported")
 	}
 	if fi, e := os.Stat("/usr/bin/zstd"); e != nil || !fi.Mode().IsRegular() || fi.Mode().Perm()&0111 == 0 {
 		return nil, errors.New("bitwisecheck: trusted host /usr/bin/zstd is required")
