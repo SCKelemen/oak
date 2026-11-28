@@ -43,7 +43,9 @@ C is not Oak's semantic definition and should not prevent future native/LLVM/etc
 
 The C/native target set below now has an experimental sibling, `core/wasm32`.
 It emits Wasm bytes directly, not C or ELF/Mach-O, and is specified separately
-in [91-wasm.md](91-wasm.md). Existing C/native target theorems do not yet cover
+in [91-wasm.md](91-wasm.md). `wasip1/wasm32` (2026-11-28) is instead a member
+of the C set: the same translation unit compiled against wasi-libc into a WASI
+preview 1 command module. Existing C/native target theorems do not yet cover
 this extension. See the [target maturity matrix](../targets.md).
 
 `Target.Describe()` now supplies an explicit checked baseline description of
@@ -64,9 +66,10 @@ Every build is a cross build; the host is only the default target. A
 as Go spells them: `linux/arm64`, `linux/amd64`, `linux/riscv64`,
 `darwin/arm64`, `darwin/amd64`, the operating-system-less
 `freestanding/{arm64,amd64,riscv64}` (a kernel, a hypervisor, a 64-bit
-microcontroller), and the 32-bit microcontroller members
-`freestanding/arm` (Cortex-M, Thumb) and `freestanding/riscv32`. The set is
-closed; the 64-bit members are LP64 and the two 32-bit members ILP32 —
+microcontroller), the 32-bit microcontroller members
+`freestanding/arm` (Cortex-M, Thumb) and `freestanding/riscv32`, and
+`wasip1/wasm32`, a WASI preview 1 module (spelled as Go's `GOOS=wasip1`). The
+set is closed; the 64-bit members are LP64 and the three 32-bit members ILP32 —
 the two C data models `92-ffi.md` §2.4 admits — and the target's data
 model decides Oak's machine-sized `int`, `uint`, `ptr`, `uptr`
 (`Oak.Target.dataModel_lp64_or_ilp32`, `int_bits_32`, `ptr_bits`). The
@@ -123,7 +126,11 @@ target decides is:
   static and hermetic; `clang --target=…` with `--sysroot=$OAK_SYSROOT`
   for a hosted target (skipped without one) or `-ffreestanding -nostdlib`
   for freestanding; a GNU cross compiler by prefix (`riscv64-linux-gnu-gcc`,
-  `riscv64-elf-gcc`). Nothing found is a refusal naming what to install.
+  `riscv64-elf-gcc`). For WASI, zig's bundled wasi-libc
+  (`--target=wasm32-wasi`) or clang (`--target=wasm32-wasip1`) with
+  `OAK_SYSROOT` at a wasi-libc sysroot; a WASI link strips debug information
+  (`-Wl,--strip-debug`), since wasi-libc's DWARF is 900 KB of a module that
+  is 22 KB without it. Nothing found is a refusal naming what to install.
   The driver is an argv the tooling executes directly, never a shell. A
   resolved driver targets the requested platform, `OAK_CC` wins, the host
   resolves whenever `cc` exists, and with zig every supported target
@@ -131,7 +138,9 @@ target decides is:
   `resolve_host`, `resolve_zig`).
 - **linking**: Linux cross builds link statically (a binary that runs on
   any distribution); Darwin never does; a freestanding target compiles to
-  a relocatable object (`name.o`) the user links with their own startup.
+  a relocatable object (`name.o`) the user links with their own startup; a
+  WASI target links a command module (`name.wasm`) whose `_start` runs
+  `main` and exits with its status (`Oak.Target.wasip1_profile`).
   `framework` manifest lines apply to Darwin targets, not Darwin hosts.
 
 **Freestanding builds and the host boundary.** The object needs no libc:
@@ -176,8 +185,10 @@ there is no allocation hook to define.
 program: directly for the host target; for a foreign Linux target through
 a user-mode emulator — `OAK_EMULATOR` (its arguments from
 `OAK_EMULATOR_ARGS`), else QEMU's `qemu-<arch>` or `qemu-<arch>-static`
-on PATH — as one argument vector, the emulator, the static binary, the
-program's arguments; the program's exit code is `oak run`'s. Without an
+on PATH — and for a WASI module through `OAK_EMULATOR`, else Wasmtime
+(`wasmtime run --dir=.`, the working directory preopened), as one argument
+vector, the runner, the binary, the program's arguments; the program's exit
+code is `oak run`'s. Without an
 emulator the run is refused before anything is built, naming what to
 install; a foreign Darwin target has no user-mode emulator, and a
 freestanding build is an object for the user's own harness

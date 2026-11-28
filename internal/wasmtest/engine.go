@@ -38,6 +38,28 @@ func (e Engine) Command(ctx context.Context, script string, args ...string) *exe
 	return cmd
 }
 
+// RunFile runs the script file at path with args, without a shell: `node
+// path args...` or `deno run --allow-read path args...`, so the script may
+// read the files its arguments name. A module too large for one argument
+// (Linux caps each at 128 KiB) travels by path this way.
+func (e Engine) RunFile(ctx context.Context, path string, args ...string) *exec.Cmd {
+	var argv []string
+	switch e.name {
+	case "node":
+		argv = append([]string{"--no-warnings", path}, args...)
+	case "deno":
+		argv = append([]string{"run", "--allow-read", path}, args...)
+	default:
+		panic("wasmtest: invalid engine")
+	}
+	if e.path == "" {
+		panic("wasmtest: missing executable")
+	}
+	cmd := exec.CommandContext(ctx, e.path, argv...)
+	cmd.WaitDelay = time.Second
+	return cmd
+}
+
 type reporter interface {
 	Helper()
 	Logf(string, ...any)

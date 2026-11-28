@@ -47,7 +47,7 @@ target. Verified-profile coverage keeps growing on its own track
 | --- | --- | --- | --- | --- |
 | P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; BLAKE3's budget failure and the native self-hosted solver build are its listed gaps | G1, G3 | In progress |
 | P1 | Release engineering | Version from build information; a release workflow that builds and checksums darwin/arm64 and linux/arm64 binaries on a tag; release notes; the first 0.x tag | G4, G5 | Open |
-| P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | Open |
+| P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | Open |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |

@@ -165,3 +165,18 @@ func TestWasmEngineCommandRejectsInvalidEngine(t *testing.T) {
 		}()
 	}
 }
+
+func TestRunFileArguments(t *testing.T) {
+	for _, tc := range []struct {
+		engine Engine
+		want   []string
+	}{
+		{Engine{"node", "/bin/node"}, []string{"/bin/node", "--no-warnings", "run.mjs", "a.wasm"}},
+		{Engine{"deno", "/bin/deno"}, []string{"/bin/deno", "run", "--allow-read", "run.mjs", "a.wasm"}},
+	} {
+		cmd := tc.engine.RunFile(context.Background(), "run.mjs", "a.wasm")
+		if strings.Join(cmd.Args, " ") != strings.Join(tc.want, " ") {
+			t.Errorf("%s: %q, want %q", tc.engine.name, cmd.Args, tc.want)
+		}
+	}
+}
