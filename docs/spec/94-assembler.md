@@ -8103,6 +8103,12 @@ implies a collected Oak trap. Crucially, this obligation does **not**
 assume the machine does not trap. A fresh source lowering records
 path-conditioned asserts, division/shift traps, and supported array/span
 bounds; SIMD end-index checks widen before addition to avoid u32 wrap.
+Trap path facts match by typed expression structure. A comparison can carry
+its Boolean result in any register width. Its operand widths and the argument
+widths of any enclosed function application remain part of the match.
+For bitwise Boolean operations the verifier compares the observed low bit.
+Proving that this bit is clear can settle a branch only when its condition
+is known to be Boolean.
 An unsupported lowering, unproved implication, or exhausted decision
 budget cannot produce `Proven`; it remains labelled evidence. Concrete
 trap mismatches are still early refutations. The verdict-cache namespace

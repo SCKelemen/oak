@@ -66,3 +66,45 @@ func TestSameUnderFacts(t *testing.T) {
 		t.Fatal("where the stack is empty the summary's result is zero, not the element")
 	}
 }
+
+// The result of a comparison is Boolean in any carrier. Its operands still
+// have their original widths, including comparisons passed into another call.
+func TestTrapFactIdentity(t *testing.T) {
+	wide := cmpTerm("eq", paramTerm("x", 32), constTerm(0, 32))
+	narrow := cmpTerm("eq", paramTerm("x", 8), constTerm(0, 8))
+	choose := func(c *term) *term { return iteTerm(c, constTerm(7, 32), constTerm(9, 32)) }
+	if got := newTrapFacts([]*term{truncate(wide, 1)}).settle(choose(wide)); got.kind != termConst || got.value != 7 {
+		t.Fatal("a comparison should match the same comparison read at one bit")
+	}
+	if got := newTrapFacts([]*term{narrow}).settle(choose(wide)); got.kind != termIte {
+		t.Fatal("comparing eight bits must not settle a comparison of all 32 bits")
+	}
+	// Both calls have Boolean arguments, but an application also observes
+	// each argument's width. Only the outer predicate may change carriers.
+	call := func(arg *term) *term { return applyTerm("p", 1, arg) }
+	if newTrapFacts([]*term{call(wide)}).onPath(call(truncate(wide, 1))) {
+		t.Fatal("application arguments with different widths matched")
+	}
+	word := paramTerm("flags", 64)
+	bit := binaryTerm("and", word, constTerm(1, 64))
+	clear := binaryTerm("xor", bit, constTerm(1, 64))
+	if !newTrapFacts([]*term{clear}).onPath(truncate(clear, 1)) {
+		t.Fatal("reading the flag through a one-bit carrier changed its predicate")
+	}
+	if got := newTrapFacts([]*term{clear}).settle(choose(word)); got.kind != termIte {
+		t.Fatal("a clear low bit does not prove the full word is zero")
+	}
+}
+
+func TestTrapFactsOnSharedDAG(t *testing.T) {
+	fact := cmpTerm("eq", paramTerm("x", 32), constTerm(0, 32))
+	for _, op := range []string{"and", "or"} {
+		root := fact
+		for i := 0; i < 40; i++ {
+			root = &term{kind: termBinary, op: op, width: 1, left: root, right: root}
+		}
+		if parts := booleanParts(root, op); len(parts) != 1 || parts[0] != fact {
+			t.Fatalf("%s did not preserve the unique operand", op)
+		}
+	}
+}

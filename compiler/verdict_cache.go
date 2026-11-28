@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-5-truncated-parameter-extension"
+	verdictCacheNamespace     = "verdict-cache-6-typed-trap-facts"
 	verdictCacheFormatVersion = 2
 )
 

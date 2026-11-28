@@ -1,6 +1,7 @@
 package asm
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"strings"
@@ -127,12 +128,13 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		// end's path is a premise, under which the implication decider
 		// settles the source traps' guards from the path's facts before
 		// any diagram, and the claim is that some source trap holds there.
+		proof := sourceTrapProof{source: oak}
 		for k, end := range trapDisjuncts(bad) {
 			if end.kind == termBinary && end.op == "and" {
 				path := binaryTerm("and", premise, end.left)
 				// The syntactic decision first: it costs a walk, where the
 				// diagrams over a walker's end ran for minutes.
-				if sourceTrapOnPath(path, oak) {
+				if proof.onPath(path, 0) {
 					continue
 				}
 				if small, some := smallTraps(oak); some {
@@ -292,6 +294,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	// the whole exceeded the diagrams (protocol_line_done's seven guarded
 	// pushes trap on 14 ends).
 	trace := os.Getenv("OAK_VERIFY_TRACE") != ""
+	proofContext := sourceTrapProof{source: oakTrap}
 	for k, end := range trapDisjuncts(bad) {
 		// An end's condition is a premise: the machine's path to its trap
 		// implies an Oak trap. The implication decider (the loop prover's)
@@ -304,7 +307,7 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 			// obligations decide their ends): a walk over the end's path
 			// and the source traps, where the diagrams over unmap_page's
 			// ends exceeded their budget.
-			if sourceTrapOnPath(end.left, oakTrap) {
+			if proofContext.onPath(end.left, 0) {
 				if trace {
 					fmt.Fprintf(os.Stderr, "verify %s: trap-domain end %d proven on its path\n", fn.Name, k)
 				}
@@ -342,7 +345,8 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 // masks are folded, where their bit-level implication exceeded the
 // budget. A disjunct that is the constant 1 after pruning holds outright.
 func sourceTrapOnPath(path, oak *term) bool {
-	return sourceTrapOnPathDepth(path, oak, sourceTrapSplitDepth)
+	proof := sourceTrapProof{source: oak}
+	return proof.onPath(path, 0)
 }
 
 // sourceTrapSplitDepth bounds the conditional facts a path is split on:
@@ -350,13 +354,27 @@ func sourceTrapOnPath(path, oak *term) bool {
 // `c and X` and `not c and Y`, each of which must reach a source trap.
 const sourceTrapSplitDepth = 8
 
-func sourceTrapOnPathDepth(path, oak *term, depth int) bool {
+// All machine ends at this scope refer to the same Oak trap expression.
+type sourceTrapProof struct {
+	source     *term
+	normalized [sourceTrapSplitDepth + 1]*term
+}
+
+func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 	// Respelled before pruning: the machine's index masks and the Oak
 	// side's meet only once both are in the one spelling, and the facts
 	// are read from the respelled path.
 	cmemo, cbool := newCanonicalTable(), map[*term]bool{}
 	path = respell(canonicalMemo(truncate(path, 1), cmemo, cbool))
-	oak = respell(canonicalMemo(truncate(oak, 1), cmemo, cbool))
+	oak := p.normalized[depth]
+	if oak == nil {
+		input := p.source
+		if depth > 0 {
+			input = p.normalized[depth-1]
+		}
+		oak = respell(canonicalMemo(truncate(input, 1), cmemo, cbool))
+		p.normalized[depth] = oak
+	}
 	// Each conjunct of the path is settled by the others (a call
 	// summary's result carries the callee's branch as a conditional, and
 	// the path holds the branch as a fact), then respelled again.
@@ -368,17 +386,17 @@ func sourceTrapOnPathDepth(path, oak *term, depth int) bool {
 		others := make([]*term, 0, len(facts)-1)
 		others = append(others, facts[:i]...)
 		others = append(others, facts[i+1:]...)
-		facts[i] = respell(canonicalMemo(truncate(settleBySpelling(facts[i], others), 1), cmemo, cbool))
+		facts[i] = respell(canonicalMemo(truncate(newTrapFacts(others).settle(facts[i]), 1), cmemo, cbool))
 	}
 	facts = conjunctsOf(conjoinAll(facts))
 	for i, fact := range facts {
-		if fact.kind == termIte && depth > 0 {
+		if fact.kind == termIte && depth < sourceTrapSplitDepth {
 			rest := make([]*term, 0, len(facts))
 			rest = append(rest, facts[:i]...)
 			rest = append(rest, facts[i+1:]...)
 			taken := append(append([]*term{}, rest...), truncate(fact.cond, 1), truncate(fact.left, 1))
 			skipped := append(append([]*term{}, rest...), notTerm(truncate(fact.cond, 1)), truncate(fact.right, 1))
-			return sourceTrapOnPathDepth(conjoinAll(taken), oak, depth-1) && sourceTrapOnPathDepth(conjoinAll(skipped), oak, depth-1)
+			return p.onPath(conjoinAll(taken), depth+1) && p.onPath(conjoinAll(skipped), depth+1)
 		}
 	}
 	for i, fact := range facts {
@@ -410,58 +428,21 @@ func sourceTrapOnPathDepth(path, oak *term, depth int) bool {
 	if facts[0].kind == termConst && facts[0].value&1 == 0 {
 		return true
 	}
+	known := newTrapFacts(facts)
+	if known.contradictory() {
+		return true
+	}
 	pruned := pruneUnderFacts(path, []*term{oak})[0]
-	// The facts settle the source traps' conditionals by spelling too:
-	// the pruner's structural match is bounded (sameTermBudget), and a
-	// page-table index runs past it, so `(leaf eq root) ? 0 : guard`
-	// under the fact `leaf ne root` was left in place.
-	settled := settleBySpelling(respell(canonicalMemo(truncate(pruned, 1), cmemo, cbool)), facts)
+	// The pruner's match is bounded by sameTermBudget. Use full structural
+	// identity for conditionals whose page-table indices exceed that limit.
+	settled := known.settle(respell(canonicalMemo(truncate(pruned, 1), cmemo, cbool)))
 	traps := disjunctsOf(respell(canonicalMemo(truncate(settled, 1), cmemo, cbool)))
-	// Spellings compare as text: a comparison is read at one bit on one
-	// side and at its operands' width on the other, and equalTerms keeps
-	// the widths apart where the value is the same.
-	spelled := make([]string, len(facts))
-	for i, f := range facts {
-		spelled[i] = f.String()
-	}
-	negation := func(t *term) (string, bool) {
-		if t.kind == termBinary && t.op == "xor" && t.right.kind == termConst && t.right.value == 1 {
-			return t.left.String(), true
-		}
-		if neg := negatedCmp(t); neg != nil {
-			return neg.String(), true
-		}
-		return "", false
-	}
-	// A path that asserts a fact and its complement (the executor keeps
-	// infeasible paths in the trap disjunction) traps nowhere: vacuous.
-	for i, f := range facts {
-		if not, ok := negation(f); ok {
-			for j, text := range spelled {
-				if j != i && text == not {
-					return true
-				}
-			}
-		}
-	}
-	onPath := func(t *term) bool {
-		if t.kind == termConst {
-			return t.value&1 == 1
-		}
-		text := t.String()
-		for _, fact := range spelled {
-			if fact == text {
-				return true
-			}
-		}
-		return false
-	}
 	// A source trap is a conjunction (its guards and the bound); it holds
 	// on the path when each conjunct does.
 	for _, trap := range traps {
 		holds := true
 		for _, part := range conjunctsOf(trap) {
-			if !onPath(part) {
+			if !known.onPath(part) {
 				holds = false
 				break
 			}
@@ -477,8 +458,8 @@ func sourceTrapOnPathDepth(path, oak *term, depth int) bool {
 				fmt.Fprintf(os.Stderr, "  source trap: %s\n", trap)
 			}
 		}
-		for _, fact := range spelled {
-			if fact != "1" {
+		for _, fact := range facts {
+			if fact.kind != termConst || fact.value != 1 {
 				fmt.Fprintf(os.Stderr, "  path fact: %s\n", fact)
 			}
 		}
@@ -486,23 +467,125 @@ func sourceTrapOnPathDepth(path, oak *term, depth int) bool {
 	return false
 }
 
-// settleBySpelling rewrites the one-bit conditionals and conjuncts of t
-// that the facts decide by their spelling: a conditional whose condition
-// is a fact takes its then-arm, one whose condition's negation is a fact
-// its else-arm, and a conjunct that is a fact is 1. Spellings carry no
-// widths, so a comparison read at one bit on one side and at its
-// operands' width on the other still meets.
-func settleBySpelling(t *term, facts []*term) *term {
-	holds, refuted := map[string]bool{}, map[string]bool{}
-	for _, f := range facts {
-		holds[f.String()] = true
-		if f.kind == termBinary && f.op == "xor" && f.right.kind == termConst && f.right.value == 1 {
-			refuted[f.left.String()] = true
+// A fact is the low bit of a term. Comparisons produce 0 or 1 at any
+// result width, but the operand widths still determine the comparison.
+// Intern the exact expression DAG so even large facts compare without
+// rendering their diagnostic text (which is truncated for display).
+type trapFactNode struct {
+	kind              termKind
+	name, op, args    string
+	width, declared   int
+	value             uint64
+	left, right, cond int
+}
+
+type trapFacts struct {
+	nodes          map[trapFactNode]int
+	terms          map[*term]int
+	predicates     map[*term]int
+	holds, refuted map[int]bool
+}
+
+func newTrapFacts(facts []*term) *trapFacts {
+	f := &trapFacts{nodes: make(map[trapFactNode]int), terms: make(map[*term]int), predicates: make(map[*term]int),
+		holds: make(map[int]bool), refuted: make(map[int]bool)}
+	for _, fact := range facts {
+		f.holds[f.predicate(fact)] = true
+		if fact.kind == termBinary && fact.op == "xor" && fact.right.kind == termConst && fact.right.value == 1 {
+			f.refuted[f.predicate(fact.left)] = true
 		}
-		if neg := negatedCmp(f); neg != nil {
-			refuted[neg.String()] = true
+		if neg := negatedCmp(fact); neg != nil {
+			f.refuted[f.predicate(neg)] = true
 		}
 	}
+	return f
+}
+
+func (f *trapFacts) predicate(t *term) int {
+	if id := f.predicates[t]; id != 0 {
+		return id
+	}
+	var id int
+	switch {
+	case t.kind == termCmp:
+		id = f.intern(t, 1)
+	case t.kind == termConst:
+		id = f.nodeID(trapFactNode{kind: termConst, width: 1, value: t.value & 1})
+	case t.kind == termBinary && (t.op == "and" || t.op == "or" || t.op == "xor"):
+		// Bitwise operators compute bit zero from the operands' bit zero
+		// independently of the widths used to carry the result. In
+		// particular, reading (word & 1) as a predicate reads word's low bit.
+		if t.op == "and" && t.right.kind == termConst && t.right.value&1 != 0 {
+			id = f.predicate(t.left)
+		} else {
+			id = f.nodeID(trapFactNode{kind: termBinary, op: t.op, width: 1,
+				left: f.predicate(t.left), right: f.predicate(t.right)})
+		}
+	default:
+		id = f.id(t)
+	}
+	f.predicates[t] = id
+	return id
+}
+
+func (f *trapFacts) id(t *term) int {
+	if t == nil {
+		return 0
+	}
+	if id := f.terms[t]; id != 0 {
+		return id
+	}
+	id := f.intern(t, t.width)
+	f.terms[t] = id
+	return id
+}
+
+func (f *trapFacts) intern(t *term, width int) int {
+	key := trapFactNode{kind: t.kind, name: t.name, op: t.op, width: width, value: t.value,
+		left: f.id(t.left), right: f.id(t.right), cond: f.id(t.cond)}
+	if t.kind == termParam {
+		key.declared = t.declaredWidth()
+	}
+	if len(t.args) > 0 {
+		var args []byte
+		for _, arg := range t.args {
+			args = binary.AppendUvarint(args, uint64(f.id(arg)))
+		}
+		key.args = string(args)
+	}
+	return f.nodeID(key)
+}
+
+func (f *trapFacts) nodeID(key trapFactNode) int {
+	if id := f.nodes[key]; id != 0 {
+		return id
+	}
+	id := len(f.nodes) + 1
+	f.nodes[key] = id
+	return id
+}
+
+func (f *trapFacts) contradictory() bool {
+	for id := range f.refuted {
+		if f.holds[id] {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *trapFacts) onPath(t *term) bool {
+	if t.kind == termConst {
+		return t.value&1 == 1
+	}
+	return f.holds[f.predicate(t)]
+}
+
+func (f *trapFacts) settle(t *term) *term {
+	if len(f.holds) == 0 {
+		return t
+	}
+	boolean := map[*term]bool{}
 	memo := map[*term]*term{}
 	var walk func(*term) *term
 	walk = func(t *term) *term {
@@ -516,10 +599,10 @@ func settleBySpelling(t *term, facts []*term) *term {
 		switch t.kind {
 		case termIte:
 			cond := walk(t.cond)
-			switch text := cond.String(); {
-			case holds[text]:
+			switch id := f.predicate(cond); {
+			case f.holds[id]:
 				out = adaptWidth(walk(t.left), t.width)
-			case refuted[text]:
+			case f.refuted[id] && booleanValued(cond, boolean):
 				out = adaptWidth(walk(t.right), t.width)
 			default:
 				left, right := walk(t.left), walk(t.right)
@@ -528,13 +611,14 @@ func settleBySpelling(t *term, facts []*term) *term {
 				}
 			}
 		case termBinary:
-			if (t.op == "and" || t.op == "or") && (t.width == 1 || booleanValued(t, map[*term]bool{})) {
+			if (t.op == "and" || t.op == "or") && (t.width == 1 || booleanValued(t, boolean)) {
 				left, right := walk(t.left), walk(t.right)
 				value := func(x *term) *term {
-					if holds[x.String()] {
+					id := f.predicate(x)
+					if f.holds[id] {
 						return constTerm(1, x.width)
 					}
-					if refuted[x.String()] {
+					if f.refuted[id] {
 						return constTerm(0, x.width)
 					}
 					return x
@@ -564,18 +648,28 @@ func settleBySpelling(t *term, facts []*term) *term {
 // disjunctsOf flattens a Boolean or-chain; conjunctsOf an and-chain (a
 // Boolean read at a wider width, `(a and b) and c` over comparisons,
 // flattens the same).
-func disjunctsOf(t *term) []*term {
-	if t.kind == termBinary && t.op == "or" && (t.width == 1 || booleanValued(t, map[*term]bool{})) {
-		return append(disjunctsOf(t.left), disjunctsOf(t.right)...)
-	}
-	return []*term{t}
-}
+func disjunctsOf(t *term) []*term { return booleanParts(t, "or") }
 
-func conjunctsOf(t *term) []*term {
-	if t.kind == termBinary && t.op == "and" && (t.width == 1 || booleanValued(t, map[*term]bool{})) {
-		return append(conjunctsOf(t.left), conjunctsOf(t.right)...)
+func conjunctsOf(t *term) []*term { return booleanParts(t, "and") }
+
+func booleanParts(t *term, op string) []*term {
+	var parts []*term
+	seen, boolean := map[*term]bool{}, map[*term]bool{}
+	var walk func(*term)
+	walk = func(t *term) {
+		if seen[t] {
+			return // repeating a Boolean operand does not change and/or
+		}
+		seen[t] = true
+		if t.kind == termBinary && t.op == op && booleanValued(t, boolean) {
+			walk(t.left)
+			walk(t.right)
+		} else {
+			parts = append(parts, t)
+		}
 	}
-	return []*term{t}
+	walk(t)
+	return parts
 }
 
 // conjoinAll is the and-chain of the terms (1 for none).
@@ -604,8 +698,13 @@ func trapDisjuncts(bad *term) []*term {
 	}
 	trap, rest := bad.left, bad.right
 	var ends []*term
+	seen := map[*term]bool{}
 	var walk func(t *term)
 	walk = func(t *term) {
+		if seen[t] {
+			return
+		}
+		seen[t] = true
 		if t.kind == termBinary && t.op == "or" {
 			walk(t.left)
 			walk(t.right)
@@ -614,7 +713,7 @@ func trapDisjuncts(bad *term) []*term {
 		ends = append(ends, t)
 	}
 	walk(trap)
-	if len(ends) == 1 {
+	if len(ends) == 1 && ends[0] == trap {
 		return []*term{bad}
 	}
 	out := make([]*term, len(ends))
