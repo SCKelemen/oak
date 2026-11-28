@@ -58,7 +58,7 @@ The unrestricted native build remains the open solver gate. In cold runs on macO
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: process inputs, byte streams and entropy follow one deterministic pattern — portable value, native edge, simulated realization, freestanding hook ([host capabilities](host-capabilities-2026-11.md)); clocks build on WASI; memory comes from `pagesnative` at the edge, with failure plans in arenas |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |
 | P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | Open |
-| P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | Open |
+| P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | In progress: the core type errors carry stable codes `OAK-T1001`–`OAK-T1503` (#824); specialized type errors and the parser still use the fallback codes; DWARF and completion are open. |
 | P8 | Performance gates | Benchmarks with regression thresholds on ARM64 hardware | G9 | Checkpoint gates repeated WASI reads on both hosts. The broader compiler, runtime and solver thresholds remain open. |
 
 P0 comes first because no other gate can be checked without it. P1 starts the
