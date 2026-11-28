@@ -14,12 +14,16 @@ import (
 // writer input; the independent Lean recognizer decodes the final name, address,
 // extent and load bytes. No extracted final address is a trusted checker input.
 func TestNativeBitwiseImageLean(t *testing.T) {
-	if findLake() == "" {
+	lake := findLake()
+	if lake == "" {
 		if os.Getenv("OAK_REQUIRE_NATIVE_IMAGE_LEAN") == "1" {
 			t.Fatal("OAK_REQUIRE_NATIVE_IMAGE_LEAN=1 requires lake")
 		}
 		t.Skip("lake unavailable; formal CI requires complete native-image kernel checks")
 	}
+	// The Python fixture checker launches Lake by name, including when
+	// findLake discovers the installation under ~/.elan/bin.
+	t.Setenv("PATH", filepath.Dir(lake)+string(os.PathListSeparator)+os.Getenv("PATH"))
 	python, err := exec.LookPath("python3")
 	if err != nil {
 		t.Fatal("native-image fixture gate requires python3")
