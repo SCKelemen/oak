@@ -43,7 +43,9 @@ target. Verified-profile coverage keeps growing on its own track
 
 Checkpoint passed native and WASI qualification on both ARM64 hosts. All 36 writer/reader combinations exchanged records between private local filesystems. The release check enforces a repeated-read latency threshold. [Qualification results and measurements](../../benchmarks/checkpoint/README.md)
 
-The default self-hosted solver passed agreement checks on both hosts. In a separate macOS ARM64 run, `TestOakShellAgreesNative` spent 53 minutes building the whole solver through the native backend before the one-hour test shard expired. The timeout stack was in candidate validation during native lowering. [Solver runtime measurements](../../benchmarks/solver/README.md)
+The default self-hosted solver passed agreement checks on both hosts. A solver built with nine functions selected for native ARM64 lowering also passed all 17 files in the shell agreement corpus on macOS and Debian. The checks cover the Go reference results, compiled witnesses and Lean projection. On this selection, computing the shared program fingerprint once reduced mean cold-build CPU time by 33.5% on macOS and 10.9% in the four-vCPU Linux VM. Each mean covers two builds per revision. [Compiler measurements](../../benchmarks/native/README.md#compiling-the-native-solver) and [solver runtime measurements](../../benchmarks/solver/README.md).
+
+The unrestricted native build remains the open solver gate. In cold runs on macOS ARM64 and Debian ARM64, the first law file was still compiling the solver when the 45-minute per-run limit expired. The macOS timeout stack was in native candidate validation. On Linux, validation of three assembly candidates each for `cnf_emit_binary` and `cnf_emit_mux` took 16.9 and 17.1 minutes respectively. All six received witness-checked verdicts. Those two functions accounted for about 34 of the 45 minutes. An earlier macOS test shard also expired after spending 53 minutes on the build.
 
 ## Work, in order
 
