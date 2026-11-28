@@ -1,0 +1,313 @@
+{
+  "baseline_commit": "c861ccef1658743f089d17eb4d862bc7cc6d0d87",
+  "candidate_solver_commit": "5332fa2ad5524bec32a482b4a552e94ab2f6a964",
+  "host": "Apple M5 Max, Darwin/arm64, macOS 26.6",
+  "go": "go1.27.3",
+  "compiler": "Apple clang 21.0.0 (clang-2100.3.34.2)",
+  "oak_build": "default hosted solver, Oak C backend, -O1",
+  "cadical_build": "rel-3.0.1 (c60730422e758ef1cebe7aeddf2dda31c996bf04), default ./configure && make, -O3",
+  "cadical_args": [
+    "-q",
+    "--lrat",
+    "--no-binary",
+    "-",
+    "-"
+  ],
+  "binary_sha256": {
+    "before": "9ac8a7e17e37bad2c1b9421525a4b6631e22fcdb1d311bac9e2e6b0cb819d1c4",
+    "after": "288b3b5b5535d062d04a5bd1aa4e2bd319f752595f08d64ffcfcf75aa9174bef",
+    "cadical": "450759f195c9e1c2a4f2fb70044659430800db8d483ec0dc0805de23f4855f47"
+  },
+  "method": "Go benchmark ns/op, each sample times five fresh processes. Twelve rounds use the six permutations of before, after and CaDiCaL twice. All four cases run in the listed order for each solver. Preparation and parsing the first model or checking the first UNSAT certificate are outside the timer. Every measured output is compared to the checked output for the same binary. Both Oak versions produced byte-identical results, including proof and diagnostics. Oak reads its binary word format and CaDiCaL reads the corresponding DIMACS text. Both write models and text LRAT to a pipe.",
+  "workloads": [
+    {
+      "name": "unit-chain",
+      "dimacs_sha256": "a7f7ce2035fa7b0459e295414fd9911742e0c77ce45712f3169cdac946a623e9",
+      "shape": "p cnf 1025 1025",
+      "oak_verdict": "SATISFIABLE",
+      "oak_counters": "c 0 0 0 512 0 0 0 512 0",
+      "oak_output_sha256": "3a3a1eae1f4c6288124a0f7a52c4e4c92be279b8e7c3a19c21478a07186cba8c",
+      "nanoseconds_per_process": {
+        "before": [
+          7746975,
+          8270617,
+          8457350,
+          7816992,
+          8323558,
+          8618433,
+          9138867,
+          8055658,
+          8439875,
+          7978875,
+          7660175,
+          7996683
+        ],
+        "after": [
+          5516917,
+          7137842,
+          5632058,
+          5589883,
+          5957683,
+          6189525,
+          5550542,
+          6309508,
+          5634883,
+          5378592,
+          6102750,
+          5576517
+        ],
+        "cadical": [
+          6155158,
+          6241467,
+          6079767,
+          6392942,
+          6339200,
+          6342258,
+          6452200,
+          7632850,
+          6809175,
+          6362817,
+          6356917,
+          6671200
+        ]
+      },
+      "peak_rss_bytes": {
+        "before": [
+          18989056,
+          18972672,
+          18989056,
+          18972672,
+          18972672,
+          18972672,
+          18972672
+        ],
+        "after": [
+          2080768,
+          2080768,
+          2097152,
+          2080768,
+          2080768,
+          2080768,
+          2080768
+        ]
+      }
+    },
+    {
+      "name": "planted-3sat",
+      "dimacs_sha256": "7f983ab458d70ae9b4abbc9b1fb186425bbc1ce027981f23ab38f3783f499c88",
+      "shape": "p cnf 96 412",
+      "oak_verdict": "SATISFIABLE",
+      "oak_counters": "c 99 95 0 1 0 0 134 10328 2530",
+      "oak_output_sha256": "7be8cc20d7cda03bdbe1ed7ef13fc4656dc1058f8f5a78b247840e1869839a0a",
+      "nanoseconds_per_process": {
+        "before": [
+          10373192,
+          8509375,
+          7866008,
+          8000217,
+          7702425,
+          9627450,
+          7855058,
+          8272258,
+          7762508,
+          8277992,
+          7591783,
+          8027675
+        ],
+        "after": [
+          5705200,
+          5642408,
+          5593250,
+          5601975,
+          6241800,
+          5737583,
+          5474142,
+          5161967,
+          5615183,
+          5908467,
+          6340867,
+          5543433
+        ],
+        "cadical": [
+          5825108,
+          6528142,
+          6242467,
+          5697750,
+          6680825,
+          6623383,
+          6343817,
+          6061492,
+          6460583,
+          5907308,
+          6052117,
+          6757717
+        ]
+      },
+      "peak_rss_bytes": {
+        "before": [
+          18038784,
+          18038784,
+          18038784,
+          18038784,
+          18038784,
+          18038784,
+          18038784
+        ],
+        "after": [
+          1982464,
+          2015232,
+          2015232,
+          1998848,
+          1998848,
+          1998848,
+          1998848
+        ]
+      }
+    },
+    {
+      "name": "pigeonhole-7-into-6",
+      "dimacs_sha256": "025c015d04a706c3f6c2156a9513958ba8ef62a6fbf613109d6efd0c858fbe02",
+      "shape": "p cnf 42 133",
+      "oak_verdict": "UNSATISFIABLE",
+      "oak_counters": "c 1407 21 0 6 0 0 1670 161480 99963",
+      "oak_output_sha256": "387c88c186db27308ee0a1a7269337848df86871d7a5141d92ce18364d70cf31",
+      "nanoseconds_per_process": {
+        "before": [
+          10151233,
+          11185167,
+          10950217,
+          10748908,
+          10634883,
+          10708975,
+          10320867,
+          10066675,
+          10374767,
+          11154467,
+          10414175,
+          9928150
+        ],
+        "after": [
+          8213625,
+          8746158,
+          7953233,
+          7984317,
+          7829400,
+          8493358,
+          8867275,
+          9351875,
+          7829300,
+          7849225,
+          7947150,
+          8129933
+        ],
+        "cadical": [
+          8602267,
+          9090567,
+          9819942,
+          9380200,
+          9148783,
+          15804817,
+          9013983,
+          9114875,
+          9117008,
+          8831583,
+          9188642,
+          8394800
+        ]
+      },
+      "peak_rss_bytes": {
+        "before": [
+          17268736,
+          17268736,
+          17268736,
+          17268736,
+          17268736,
+          17268736,
+          17268736
+        ],
+        "after": [
+          2031616,
+          2031616,
+          2031616,
+          2031616,
+          2031616,
+          2031616,
+          2031616
+        ]
+      }
+    },
+    {
+      "name": "pigeonhole-8-into-7",
+      "dimacs_sha256": "9d3cf44ea2c5ff0475e8ace839471cd56afbe7f08c421d4a9539c0e32ac8cc1e",
+      "shape": "p cnf 56 204",
+      "oak_verdict": "UNSATISFIABLE",
+      "oak_counters": "c 11124 24 0 7 0 0 13258 2977881 2077272",
+      "oak_output_sha256": "1569a850243df2b769d4178e31ec0e3d477cb705a040210b2dbd10818c33ddf0",
+      "nanoseconds_per_process": {
+        "before": [
+          40892508,
+          43364233,
+          41384092,
+          41041242,
+          40899808,
+          40146742,
+          41142400,
+          41556342,
+          40651742,
+          41275725,
+          41060300,
+          41260258
+        ],
+        "after": [
+          38930275,
+          39044133,
+          40044017,
+          39745683,
+          38985383,
+          41138317,
+          38050350,
+          38538592,
+          38201225,
+          38925867,
+          37587308,
+          38277550
+        ],
+        "cadical": [
+          30719200,
+          30340858,
+          30470375,
+          30278375,
+          30607025,
+          30663300,
+          29946600,
+          30437533,
+          30688800,
+          29799425,
+          29586658,
+          30116058
+        ]
+      },
+      "peak_rss_bytes": {
+        "before": [
+          17432576,
+          17432576,
+          17432576,
+          17432576,
+          17432576,
+          17432576,
+          17432576
+        ],
+        "after": [
+          2244608,
+          2244608,
+          2244608,
+          2244608,
+          2244608,
+          2260992,
+          2244608
+        ]
+      }
+    }
+  ],
+  "rss_method": "Separate Darwin /usr/bin/time -l runs. Seven alternating pairs per case. Peak resident set size in bytes. Each output is checked against the recorded Oak output."
+}
