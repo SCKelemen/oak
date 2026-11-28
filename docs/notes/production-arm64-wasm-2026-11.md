@@ -37,23 +37,27 @@ target. Verified-profile coverage keeps growing on its own track
 
 | Target | Backends | CI on the target | Largest gaps |
 | --- | --- | --- | --- |
-| darwin/arm64 | C through the host compiler; native AArch64 with C fallback; Oak-linked Mach-O executables (#805) | None until `arm64-hosts.yml`; the checkpoint example is qualified on `macos-15` (`checkpoint.yml`) | G1, G4–G9 |
-| linux/arm64 | C; native AArch64; Oak-linked static ELF | One `ubuntu-24.04-arm` job runs three tests; other ARM64 coverage is QEMU on x86-64 | G1, G4–G9 |
-| Wasm | Direct core/wasm32 emitter (scalar profile v2, 46 of 80 corpus programs, no linear memory); C backend compiled to wasm32-wasi by Zig (the solver and the checkpoint example) | Node runs the direct emitter's modules; Wasmtime and Node run the WASI builds | WASI is not a registered target; no linear memory in the direct emitter; G4–G9 |
+| darwin/arm64 | Host C compiler, native AArch64 with C fallback, Oak-linked Mach-O executables (#805) | `arm64-hosts.yml` runs host-gated tests on `macos-15`. `checkpoint.yml` qualifies the installed application. | Whole-solver native build (G3), G4–G9 |
+| linux/arm64 | Host C compiler, native AArch64, Oak-linked static ELF | `arm64-hosts.yml` runs host-gated tests on `ubuntu-24.04-arm`. `checkpoint.yml` qualifies the installed application. | Whole-solver native build (G3), G4–G9 |
+| Wasm | Direct core/wasm32 scalar v2 emitter (46 of 80 corpus programs) and the registered `wasip1/wasm32` C target (#814) | Node runs direct-emitter modules. Wasmtime and Node run WASI builds. | Linear memory in the direct emitter (G2), G4–G9 |
+
+Checkpoint passed native and WASI qualification on both ARM64 hosts. All 36 writer/reader combinations exchanged records between private local filesystems. The release check enforces a repeated-read latency threshold. [Qualification results and measurements](../../benchmarks/checkpoint/README.md)
+
+The default self-hosted solver passed agreement checks on both hosts. In a separate macOS ARM64 run, `TestOakShellAgreesNative` spent 53 minutes building the whole solver through the native backend before the one-hour test shard expired. The timeout stack was in candidate validation during native lowering. [Solver runtime measurements](../../benchmarks/solver/README.md)
 
 ## Work, in order
 
 | # | Workstream | First deliverable | Gates | State |
 | --- | --- | --- | --- | --- |
 | P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the native self-hosted solver build remains excluded | G1, G3 | In progress |
-| P1 | Release engineering | Version from build information; a release workflow that builds and checksums darwin/arm64 and linux/arm64 binaries on a tag; release notes; the first 0.x tag | G4, G5 | Open |
+| P1 | Release engineering | Build and qualify both ARM64 archives on a tag, draft release notes, publish the first 0.x release | G4, G5 | The tag-triggered draft release workflow landed in #813. The first release is pending. |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: `hostinput` reads arguments, environment and standard input on every hosted target and WASI; the allocator and entropy remain |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |
 | P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | Open |
 | P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | Open |
-| P8 | Performance gates | An arm64 benchmark job with thresholds | G9 | Open |
+| P8 | Performance gates | Benchmarks with regression thresholds on ARM64 hardware | G9 | Checkpoint gates repeated WASI reads on both hosts. The broader compiler, runtime and solver thresholds remain open. |
 
 P0 comes first because no other gate can be checked without it. P1 starts the
 compatibility clock: STABILITY.md requires a surface to survive a release
