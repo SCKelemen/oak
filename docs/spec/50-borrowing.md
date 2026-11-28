@@ -484,8 +484,15 @@ they landed and the shape each admits.
    lexical borrows have already dropped: a value assembled inside nested
    conditionals is followed through the locals' declarations, record
    literals, and payload bindings back to the region's owners, always as
-   a superset of what the value can hold, so the trace can only reject
-   more. Strings and unions of borrows are outside the path form and fail
+   a superset of what the value can hold. Separate match arms may reuse
+   a payload name. Each use traces to the scrutinee and variant of its
+   own arm. A payload may also bind the name of the scrutinee or an
+   enclosing descriptor. Within the arm that name denotes the payload.
+   The enclosing loan still protects its owner and is visible under its
+   original name after the arm ends. A slice of an inline array copied into a payload binding
+   borrows the local copy and cannot escape. A slice of an array field
+   reached by indexing a caller's view or span borrows the caller's
+   storage. Strings and unions of borrows are outside the path form and fail
    closed. This is what a derived decoder needs to hand back views
    (`71-codecs.md` §13a); executed there in both realizations.
 
