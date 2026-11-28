@@ -76,7 +76,9 @@ func TestNativeMaterializationKeyIsOrderIndependentAndComplete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := driver(true).MaterializationKey(opt.Identity(lane(true)))
+	shared := driver(true)
+	shared.programKey = nativeMaterializationProgramKey(shared.functions, shared.records, shared.adts, shared.constants)
+	got, err := shared.MaterializationKey(opt.Identity(lane(true)))
 	if err != nil {
 		t.Fatal(err)
 	}

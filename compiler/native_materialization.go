@@ -26,22 +26,18 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 		return "", fmt.Errorf("compiler: native materialization has configuration %T, expected nativegen.Lane", candidate.Config)
 	}
 	digest := sha256.New()
-	// v32 admits adjacent alias labels in final cleanup and makes that
-	// post-schedule child reachable after ordinary cleanup; v31 added fixed-point
-	// carrier reuse; v33 added the leaf-coloring execution choice and stable
-	// fallback marker. Preserve every recipe input to avoid reusing another
-	// candidate's body.
-	writeNativeMaterializationPart(digest, "oak.native.materialization.v33")
+	writeNativeMaterializationPart(digest, "oak.native.materialization.v34")
 	writeNativeLane(digest, lane)
 	if d.source == nil {
 		writeNativeMaterializationPart(digest, "source:nil")
 	} else {
 		writeNativeMaterializationPart(digest, "source", d.source.String())
 	}
-	writeNativeFunctions(digest, d.functions)
-	writeNativeRecords(digest, d.records)
-	writeNativeADTs(digest, d.adts)
-	writeNativeConstants(digest, d.constants)
+	programKey := d.programKey
+	if programKey == "" {
+		programKey = nativeMaterializationProgramKey(d.functions, d.records, d.adts, d.constants)
+	}
+	writeNativeMaterializationPart(digest, "program", programKey)
 	writeNativeMaterializationPart(digest, "declarations", d.declarations)
 	fingerprint := d.tcFingerprint
 	if fingerprint == "" {
@@ -49,6 +45,18 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 	}
 	writeNativeMaterializationPart(digest, "typechecker", fingerprint)
 	return hex.EncodeToString(digest.Sum(nil)), nil
+}
+
+// These source spellings are shared by all functions and candidate lanes in
+// one checked program. The native backing markers assigned during lowering
+// do not change them.
+func nativeMaterializationProgramKey(functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant) string {
+	digest := sha256.New()
+	writeNativeFunctions(digest, functions)
+	writeNativeRecords(digest, records)
+	writeNativeADTs(digest, adts)
+	writeNativeConstants(digest, constants)
+	return hex.EncodeToString(digest.Sum(nil))
 }
 
 func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
