@@ -449,6 +449,38 @@ the implication prover (9 percent), the memo table's growth (5 percent —
 only a bounded, lossy computed table would remove it, at the price of
 hit rate), and the witness valuations (5 percent).
 
+### ARM64 verifier allocation, November 2026
+
+The Go verifier now allocates each BDD hash table on its first insertion.
+On the ARM64 span-map build, a diagnostic run constructed 166 diagrams.
+Only 105 inserted a unique node and 96 inserted an operation-cache entry.
+An active table still starts at 65,536 slots. The node array doubles up to
+65,536 nodes and grows by half thereafter, with its capacity capped at the
+proof's node budget.
+
+Eight alternating pairs of fresh processes on an Apple M5 Max with Go
+1.27.3, four Go CPUs and the verdict cache disabled gave the following
+medians against `37e48894`. Allocated MB counts all bytes allocated during
+a build or proof. The time-change column uses the median of the eight paired
+changes. [Per-run measurements and benchmark settings](../../benchmarks/native/results/bdd-storage-2026-11-28.json).
+
+| Workload | ms/op, before → after | Paired time change | Allocated MB/op, before → after |
+| --- | ---: | ---: | ---: |
+| ARM64 span-map build | 470.94 → 452.27 | −4.3% | 1076.15 → 863.99 |
+| ARM64 twelve-join build | 61.85 → 62.14 | +0.5% | 69.49 → 69.45 |
+| 64-bit adder proof, 18,275 nodes | 0.839 → 0.789 | −6.8% | 4.04 → 3.67 |
+| 12-bit multiplier proof, 1,063,805 nodes | 191.71 → 190.05 | −1.9% | 404.07 → 345.40 |
+
+The span-map build was faster in all eight pairs. The twelve-join results
+varied from 0.3% faster to 2.0% slower. In four additional pairs, the median
+peak resident memory fell from 100.3 to 94.8 MB for the span-map build and
+from 309.6 to 266.8 MB for the multiplier proof.
+
+Both revisions emitted identical span-map object bytes and six matching
+verifier verdicts. All five map kernels matched a C reference on ARM64 for
+lengths 0 through 256. The Oak and Go solvers agreed node for node across
+17 files in the self-hosted law corpus.
+
 ## 5. What carries over from the codec track, unchanged
 
 The discipline is the same one that took the derived JSON decoder from
