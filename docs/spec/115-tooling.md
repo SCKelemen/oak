@@ -34,9 +34,15 @@ under the directory — the module's packages when an `oak.mod` is above it,
 otherwise every directory holding `.oak` files (hidden, `vendor`, and
 `testdata` directories excluded) — so `oak build ./...`, `oak vet ./...`,
 `oak list ./util/...`, `oak fmt -l ./...`, and `oak test ./...` do what
-their Go counterparts do. `oak run [dir] [arguments]` passes the arguments
-after the package to the program, and every argument after `--`
-unchanged, flags included (`oak run . -- -v input`). Every command exits 0
+their Go counterparts do. **A single file** stands for a package where a
+command takes `file.oak`: a file whose only imports are `import(std)` and
+`import(testing)` compiles alone, and a file that imports a package by path
+(`import("host")`) compiles as a root package of that one file, its imports
+resolved through the module enclosing its directory and the standard
+library; sibling files are not part of it. `oak run [dir|file.oak]
+[arguments]` passes the arguments after the package or file to the
+program, and every argument after `--` unchanged, flags included (`oak run
+. -- -v input`). Every command exits 0
 on success, 1 on a failed check or build, 2 on a usage error; `oak run`
 exits with the program's status, and `oak prove` and `oak test` with their
 verdicts (`125-verification.md`, `110-testing.md`). Every command is
@@ -48,7 +54,7 @@ cache.
 | Command | Go counterpart | What it does |
 |---|---|---|
 | `oak build [-o out] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, an ad-hoc signed Mach-O executable that dyld enters at `main` on darwin/arm64, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub (refused for darwin); the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body under the temporary directory (`compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). |
-| `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [dir] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). |
+| `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [dir\|file.oak] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). |
 | `oak install [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
 | `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). |
 | `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU. |

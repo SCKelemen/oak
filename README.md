@@ -67,10 +67,25 @@ it does not print anything.
 ./build/oak run examples/modules
 ```
 
-Flags may precede or follow positional arguments, up to `--`. `oak build` accepts a source file or
-package directory; `oak run` takes a package directory. The original
-`oak file.oak` form writes C beside the input. Running `oak` without arguments,
-or `oak repl`, starts the REPL.
+A program that prints imports the `host` package, which owns standard output.
+Save this as `hello.oak` and run it with `./build/oak run hello.oak`:
+
+```oak
+import("host")
+
+main: (): i32 {
+  _ = host.host_write_all(host.host_stdout(), text_literal("hello, world\n"))
+  0
+}
+```
+
+Flags may precede or follow positional arguments, up to `--`. `oak build`,
+`oak run` and `oak vet` accept a source file or a package directory; a file
+that imports packages resolves them as a one-file package would, through the
+enclosing module and the standard library. The arguments after the file or
+package, and everything after `--`, go to the program
+(`oak run hello.oak -- -v`). The original `oak file.oak` form writes C beside
+the input. Running `oak` without arguments, or `oak repl`, starts the REPL.
 
 For a complete application, [Checkpoint](examples/checkpoint/README.md) stores a
 durable restart value on macOS ARM64, Linux ARM64, and WASI. Its release
