@@ -96,7 +96,12 @@ equal(main(), 0);`
 				t.Fatalf("build exited %d\n%s", code, log)
 			}
 			if backend == "arm64" {
-				for _, symbol := range []string{"advance", "gcd32", "checksum", "main"} {
+				// An executable lowers only the bodies main reaches after
+				// inlining (docs/spec/94-assembler.md, "Entry reachability
+				// for executables"). advance is folded into checksum, whose
+				// proof covers it, so the image has no advance body; the
+				// core wasm lane above still checks advance as an export.
+				for _, symbol := range []string{"gcd32", "checksum", "main"} {
 					if !strings.Contains(log, "asm unit "+symbol+": proven equal") {
 						t.Fatalf("missing native verdict for %s\n%s", symbol, log)
 					}
