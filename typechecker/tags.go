@@ -36,7 +36,7 @@ func (tc *TypeChecker) checkTagDeclaration(decl *ast.TagDeclaration) {
 	}
 	name := decl.Name.Value
 	if _, exists := tc.tagSchemas[name]; exists {
-		tc.addError(decl.Name, "tag schema %s is already declared", name)
+		tc.addCodedError(decl.Name, CodeRedeclared, "tag schema %s is already declared", name)
 		return
 	}
 	schemaType := tc.parseRecordTypeFromLiteral(decl.Schema)

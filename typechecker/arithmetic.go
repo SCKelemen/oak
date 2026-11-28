@@ -46,7 +46,7 @@ func (tc *TypeChecker) checkArithmeticFunction(funcName string, args []ast.Expre
 		return nil
 	}
 	if len(args) != 2 {
-		tc.addError(call, "%s expects 2 arguments, got %d", funcName, len(args))
+		tc.addCodedError(call, CodeArgumentCount, "%s expects 2 arguments, got %d", funcName, len(args))
 		return nil
 	}
 	primType := &PrimitiveType{Name: prim}

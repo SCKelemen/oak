@@ -459,7 +459,7 @@ func (tc *TypeChecker) libraryQualifiedType(ident *ast.Identifier) (Type, bool) 
 		tc.addError(ident, "the c library has no type c.%s", member)
 		return nil, true
 	case "arm64":
-		tc.addError(ident, "arm64.%s is an instruction function, not a type", member)
+		tc.addCodedError(ident, CodeUnknownType, "arm64.%s is an instruction function, not a type", member)
 		return nil, true
 	case "simd":
 		if simdTypeNames[member] {
@@ -661,7 +661,7 @@ func (tc *TypeChecker) checkCatalogCall(expr *ast.InvocationExpression, library,
 		return nil
 	}
 	if len(expr.Arguments) != len(signature.Parameters) {
-		tc.addError(expr, "%s.%s takes %d argument(s), got %d", library, member, len(signature.Parameters), len(expr.Arguments))
+		tc.addCodedError(expr, CodeArgumentCount, "%s.%s takes %d argument(s), got %d", library, member, len(signature.Parameters), len(expr.Arguments))
 		return nil
 	}
 	for i, arg := range expr.Arguments {

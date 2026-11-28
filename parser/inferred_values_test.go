@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/scanner"
 )
 
@@ -78,7 +77,7 @@ func TestInferredValueDiagnostics(t *testing.T) {
 		t.Fatalf("missing explicit-type migration diagnostic: %s", got)
 	}
 	first := p.Diagnostics()[0]
-	if first.Code != string(diagnostic.CodeParserGeneric) || first.Range.Start.Line != 0 || first.Range.Start.Character != 6 {
+	if first.Code != CodeExpectedExpression || first.Range.Start.Line != 0 || first.Range.Start.Character != 6 {
 		t.Fatalf("migration diagnostic must point to :=: %#v", first)
 	}
 
