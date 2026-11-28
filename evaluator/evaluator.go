@@ -85,6 +85,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isError(left) {
 			return left
 		}
+		// Equatable aggregates are values. The right operand may mutate
+		// the storage named on the left before equality is computed.
+		if node.Operator == "==" || node.Operator == "!=" {
+			if _, directRead := node.Right.(*ast.Identifier); !directRead {
+				left = copyValue(left)
+			}
+		}
 		// Short-circuit connectives (docs/spec/10-syntax.md): the right
 		// operand evaluates only when the left leaves the result open.
 		if node.Operator == "&&" || node.Operator == "||" {
@@ -1031,17 +1038,17 @@ func isTruthy(obj object.Object) bool {
 	}
 }
 
+// Capture each argument as it is evaluated. Evaluating a later argument
+// can mutate the storage that an earlier aggregate expression read.
 func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Object {
-	result := []object.Object{}
-
-	for _, e := range exps {
+	result := make([]object.Object, len(exps))
+	for i, e := range exps {
 		evaluated := Eval(e, env)
 		if isError(evaluated) {
 			return []object.Object{evaluated}
 		}
-		result = append(result, evaluated)
+		result[i] = copyValue(evaluated)
 	}
-
 	return result
 }
 
@@ -1049,6 +1056,20 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 // the prover uses to run a theorem over concrete inputs
 // (docs/spec/125-verification.md). Aggregates pass by value as in a call.
 func Apply(fn object.Object, args []object.Object) object.Object {
+	// A direct caller retains its argument slice and values. Scalar-only
+	// calls can reuse the slice because their snapshots are identical.
+	var snapshots []object.Object
+	for i, arg := range args {
+		if snapshot := copyValue(arg); snapshot != arg {
+			if snapshots == nil {
+				snapshots = append([]object.Object(nil), args...)
+			}
+			snapshots[i] = snapshot
+		}
+	}
+	if snapshots != nil {
+		args = snapshots
+	}
 	return applyFunction(fn, args)
 }
 
@@ -1085,33 +1106,18 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 func extendFunctionEnv(fn *object.Function, args []object.Object) *object.Environment {
 	env := object.NewEnclosedEnvironment(fn.Env)
 
-	if fn.Variadic && len(fn.Parameters) > 0 {
-		fixed := len(fn.Parameters) - 1
-		for paramIdx := 0; paramIdx < fixed && paramIdx < len(args); paramIdx++ {
-			// Owned arrays are values: a parameter receives its own copy, as
-			// compiled code copies in (views and spans stay borrowed windows).
-			if owned, isArray := args[paramIdx].(*object.Array); isArray {
-				env.Set(fn.Parameters[paramIdx].Value, &object.Array{Elements: append([]object.Object(nil), owned.Elements...)})
-				continue
-			}
-			if owned, isArray := args[paramIdx].(*object.Array); isArray {
-				env.Set(fn.Parameters[paramIdx].Value, &object.Array{Elements: append([]object.Object(nil), owned.Elements...)})
-				continue
-			}
-			env.Set(fn.Parameters[paramIdx].Value, args[paramIdx])
-		}
-		// Bundle the trailing arguments (possibly none) for the last name.
-		rest := &object.Array{Elements: append([]object.Object(nil), args[fixed:]...)}
-		env.Set(fn.Parameters[fixed].Value, rest)
-		return env
+	fixed := len(fn.Parameters)
+	if fn.Variadic && fixed > 0 {
+		fixed--
 	}
-
-	for paramIdx, param := range fn.Parameters {
-		if paramIdx < len(args) {
-			env.Set(param.Value, copyValue(args[paramIdx])) // aggregates pass by value
-		}
+	for i := 0; i < fixed && i < len(args); i++ {
+		env.Set(fn.Parameters[i].Value, args[i])
 	}
-
+	if fn.Variadic && len(fn.Parameters) != 0 {
+		// The caller's immutable tail view holds the evaluated snapshots.
+		tail := append([]object.Object(nil), args[min(fixed, len(args)):]...)
+		env.Set(fn.Parameters[fixed].Value, &object.Array{Elements: tail})
+	}
 	return env
 }
 
@@ -1195,7 +1201,7 @@ func matchesVariant(obj object.Object, pattern *ast.VariantPattern) bool {
 func bindPattern(obj object.Object, pattern ast.Pattern, env *object.Environment) {
 	switch p := pattern.(type) {
 	case *ast.BindingPattern:
-		env.Set(p.Name.Value, obj)
+		env.Set(p.Name.Value, copyValue(obj))
 	case *ast.VariantPattern:
 		if p.Payload != nil {
 			if adtVal, ok := obj.(*object.ADTValue); ok && adtVal.Value != nil {
@@ -1376,6 +1382,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expre
 		return newError("method %s not found for type %s", methodName, receiverTypeName)
 	}
 
+	recv = copyValue(recv)
 	// Evaluate method arguments
 	methodArgs := evalExpressions(args, env)
 	if len(methodArgs) == 1 && isError(methodArgs[0]) {
@@ -1520,6 +1527,9 @@ func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environmen
 	existing, ok := lookupCached(as.Name, env)
 	if !ok {
 		return newError("variable not declared: %s", as.Name.Value)
+	}
+	if unavailable, failed := existing.(*object.Error); failed {
+		return unavailable
 	}
 	if _, atomic := existing.(*object.AtomicCell); atomic {
 		return newError("Atomic[T] cells are not directly assignable; use atomic_store_*")
@@ -1712,7 +1722,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if idx.Value < 0 || idx.Value >= int64(view.Len) {
 			return newError("span index out of bounds: %d (length: %d)", idx.Value, view.Len)
 		}
-		view.Array.Elements[view.Start+int(idx.Value)] = value
+		view.Array.Elements[view.Start+int(idx.Value)] = copyValue(value)
 		return NULL
 	}
 	array, ok := seq.(*object.Array)
@@ -1722,7 +1732,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if idx.Value < 0 || idx.Value >= int64(len(array.Elements)) {
 		return newError("array index out of bounds: %d (length: %d)", idx.Value, len(array.Elements))
 	}
-	array.Elements[idx.Value] = value
+	array.Elements[idx.Value] = copyValue(value)
 	return NULL
 }
 

@@ -116,12 +116,9 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if len(theorems) == 0 && liveness == 0 {
 		return nil, nil
 	}
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if e, isErr := evaluated.(*object.Error); isErr {
-			return nil, fmt.Errorf("prove: loading the program in the interpreter: %s", e.Message)
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return nil, fmt.Errorf("prove: loading the program in the interpreter: %w", err)
 	}
 	functions := map[string]*ast.FunctionStatement{}
 	for _, stmt := range model.Tree.Root.Statements {
@@ -133,7 +130,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	// Each theorem is prepared in order (its domains through the checker
 	// and the interpreter), then decided — the enumeration or the bit-level
 	// rung — on a worker per CPU, since deciding reads shared state only.
-	// A theorem body that assigns a global keeps the whole file sequential.
+	// A proof reads immutable globals. Access to unquantified package state fails closed.
 	preps := make([]prepared, len(theorems))
 	for i, theorem := range theorems {
 		preps[i] = prepare(env, model.TypeChecker, functions, decls, theorem, cases, deferred)
@@ -143,7 +140,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if workers > len(theorems) {
 		workers = len(theorems)
 	}
-	if workers < 2 || writesGlobals(theorems, functions) {
+	if workers < 2 {
 		for i := range preps {
 			results[i] = preps[i].run(model.TypeChecker, decls, functions)
 		}
@@ -360,75 +357,6 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 // decide settles one theorem: prepare, then run.
 func decide(env *object.Environment, tc *typechecker.TypeChecker, functions map[string]*ast.FunctionStatement, decls asm.Declarations, theorem *ast.FunctionStatement, cases int, deferred bool) Result {
 	return prepare(env, tc, functions, decls, theorem, cases, deferred).run(tc, decls, functions)
-}
-
-// writesGlobals reports whether any theorem, or a function its body names,
-// assigns to a name the function does not declare itself — a write to the
-// shared program state, which forbids deciding theorems in parallel. The
-// callee set is the same over-approximation loopHeavy uses (every function
-// whose name occurs in the text), and any identifier in an indexed
-// assignment's target counts as its base.
-func writesGlobals(theorems []*ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
-	checked := map[string]bool{}
-	var check func(fn *ast.FunctionStatement) bool
-	check = func(fn *ast.FunctionStatement) bool {
-		if fn == nil || fn.Name == nil || fn.Body == nil || checked[fn.Name.Value] {
-			return false
-		}
-		checked[fn.Name.Value] = true
-		locals := map[string]bool{}
-		for _, param := range fn.Parameters {
-			if param != nil && param.Name != nil {
-				locals[param.Name.Value] = true
-			}
-		}
-		if fn.Receiver != nil && fn.Receiver.Name != nil {
-			locals[fn.Receiver.Name.Value] = true
-		}
-		walkAST(fn.Body, func(n ast.Node) {
-			switch d := n.(type) {
-			case *ast.VariableDeclaration:
-				if d.Name != nil {
-					locals[d.Name.Value] = true
-				}
-			case *ast.BindingPattern:
-				if d.Name != nil {
-					locals[d.Name.Value] = true
-				}
-			}
-		})
-		writes := false
-		walkAST(fn.Body, func(n ast.Node) {
-			switch a := n.(type) {
-			case *ast.AssignmentStatement:
-				if a.Name != nil && !locals[a.Name.Value] {
-					writes = true
-				}
-			case *ast.IndexAssignmentStatement:
-				walkAST(a.Target, func(m ast.Node) {
-					if id, isIdent := m.(*ast.Identifier); isIdent && !locals[id.Value] {
-						writes = true
-					}
-				})
-			}
-		})
-		if writes {
-			return true
-		}
-		text := fn.Body.String()
-		for name, callee := range functions {
-			if !checked[name] && strings.Contains(text, name) && check(callee) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, theorem := range theorems {
-		if check(theorem) {
-			return true
-		}
-	}
-	return false
 }
 
 // walkAST visits every node under root in depth-first order, by reflection
@@ -748,12 +676,9 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if cases <= 0 {
 		cases = DefaultCases
 	}
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if _, isErr := evaluated.(*object.Error); isErr {
-			return Result{}, false
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return Result{}, false
 	}
 	functions := map[string]*ast.FunctionStatement{}
 	var theorem *ast.FunctionStatement

@@ -470,6 +470,17 @@ func MutatedGlobals(program *ast.Program) map[string]bool {
 // index-assigns, or takes the address of (`&g`, the operand of span, view,
 // and address_of): the globals that must stay mutable statics.
 func mutatedGlobals(program *ast.Program) map[string]bool {
+	return assignedOrAddressed(program, true)
+}
+
+// VariableGlobalValues identifies assignments and escaping addresses for the
+// proof interpreter. A view borrows storage read-only and does not by itself
+// make an otherwise immutable array's elements vary between invocations.
+func VariableGlobalValues(program *ast.Program) map[string]bool {
+	return assignedOrAddressed(program, false)
+}
+
+func assignedOrAddressed(program *ast.Program, includeReadOnlyViews bool) map[string]bool {
 	mutated := map[string]bool{}
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
@@ -479,6 +490,14 @@ func mutatedGlobals(program *ast.Program) map[string]bool {
 				return
 			}
 			switch node := v.Interface().(type) {
+			case *ast.InvocationExpression:
+				fn, direct := node.Function.(*ast.Identifier)
+				if !includeReadOnlyViews && direct && fn.Value == "view" && len(node.Arguments) == 1 {
+					if addr, ok := node.Arguments[0].(*ast.PrefixExpression); ok && addr.Operator == "&" {
+						walk(reflect.ValueOf(addr.Right))
+						return
+					}
+				}
 			case *ast.AssignmentStatement:
 				if node.Name != nil {
 					mutated[node.Name.Value] = true
@@ -544,7 +563,7 @@ func ConstantScalarGlobals(program *ast.Program) map[string]*ast.VariableDeclara
 	candidates := map[string]*ast.VariableDeclaration{}
 	for _, stmt := range program.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
-		if !isDecl || decl.Name == nil || decl.Value == nil || decl.Type == nil || decl.Section != "" || mutated[decl.Name.Value] {
+		if !isDecl || decl.Name == nil || decl.Value == nil || decl.Type == nil || decl.Section != "" || decl.Measured != nil || mutated[decl.Name.Value] {
 			continue
 		}
 		if typeName, isIdent := decl.Type.(*ast.Identifier); !isIdent || !scalarGlobalTypes[typeName.Value] {

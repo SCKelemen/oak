@@ -617,7 +617,12 @@ evaluation error leaves membership undecided. A universal theorem over an
 empty domain holds in zero cases. The Oak solver bounds every aggregate
 cardinality by its unsigned 32-bit case budget and decodes record fields in
 mixed radix. `Oak.SolverDomain` proves the sum and product checks extracted
-from the solver and the arithmetic used to split a record rank. A theorem
+from the solver and the arithmetic used to split a record rank. Package state
+is an additional input to a theorem that accesses it (95-extraction.md §3).
+The finite interpreter enumerates explicit parameters and can read fixed
+globals. Access to mutable package storage or a host measurement leaves
+that evaluation open. The Lean statement takes the incoming package state
+as parameters and checks the Boolean result of a state update. A theorem
 outside the lowering's subset keeps the interpreter. Direction
 (§6): the extent facts (`50-borrowing.md`) decide a linear fragment inside
 the checker and are the next `decided` rung.

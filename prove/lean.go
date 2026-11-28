@@ -169,7 +169,7 @@ func CheckWithLean(leanBinary, path, projection string, results []Result) ([]Res
 				accepted, reason := leanProofEvidence(probe.qualified, msg.Data)
 				if accepted {
 					evidence[probe.name] = true
-				} else {
+				} else if _, reported := errors[probe.name]; !reported {
 					errors[probe.name] = reason
 				}
 			case "error":

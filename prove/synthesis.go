@@ -7,9 +7,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
-	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
-	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/token"
@@ -458,12 +456,9 @@ func synthesisDecide(model *compiler.SemanticModel, names []string, cases int) (
 			}
 		}
 	})
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
-	if evaluated := evaluator.Eval(model.Tree.Root, env); evaluated != nil {
-		if e, ok := evaluated.(*object.Error); ok {
-			return nil, fmt.Errorf("synthesis: loading checked source: %s", e.Message)
-		}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		return nil, fmt.Errorf("synthesis: loading checked source: %w", err)
 	}
 	functions := map[string]*ast.FunctionStatement{}
 	for _, stmt := range model.Tree.Root.Statements {

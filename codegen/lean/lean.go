@@ -866,7 +866,7 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 	out.WriteString(strings.Join(lines, "\n"))
 	out.WriteString("\n")
 	if fn.Theorem {
-		out.WriteString(em.theoremStatement(fn, params))
+		out.WriteString(em.theoremStatement(fn, params, len(resultTypes) > 1))
 	}
 	return out.String(), nil
 }
@@ -892,7 +892,7 @@ func TheoremDeclarationName(oakName string) string { return ident(oakName) + "_h
 // `toNat` views expose, `bv_decide` for fixed-width bit-vector claims —
 // and a statement none of them settles is left for a hand-written proof
 // in a module of its own; the build reports it open.
-func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) string {
+func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string, returnsState bool) string {
 	var out strings.Builder
 	name := ident(fn.Name.Value)
 	// A parameter of a refinement type carries its predicate as a
@@ -911,12 +911,23 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) 
 		}
 	}
 	out.WriteString("set_option linter.unusedSimpArgs false in\n")
-	fmt.Fprintf(&out, "theorem %s %s %s(fuel : Nat) : %s", TheoremDeclarationName(fn.Name.Value), strings.Join(params, " "),
-		strings.Join(append(hypotheses, ""), " "), name)
+	fmt.Fprintf(&out, "theorem %s %s %s(fuel : Nat) : ", TheoremDeclarationName(fn.Name.Value), strings.Join(params, " "),
+		strings.Join(append(hypotheses, ""), " "))
+	if returnsState {
+		out.WriteByte('(')
+	}
+	out.WriteString(name)
 	for _, p := range fn.Parameters {
 		out.WriteString(" " + ident(p.Name.Value))
 	}
-	out.WriteString(" fuel = some true := by\n")
+	for _, g := range em.touched[functionKey(fn)] {
+		out.WriteString(" " + ident(g))
+	}
+	out.WriteString(" fuel")
+	if returnsState {
+		out.WriteString(").map Prod.fst")
+	}
+	out.WriteString(" = some true := by\n")
 	// The theorem and every extracted function it reaches are unfolded, so
 	// the deciders see one term.
 	unfolds := []string{name}
