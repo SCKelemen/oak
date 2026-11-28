@@ -117,7 +117,10 @@ sha256_block_hw: (h: [*]u32, block: []u8, k: []u32): () dispatch { sha2: sha256_
 }
 
 // sha256_block_asm: the AArch64 unit's declaration; its body is the unit.
-sha256_block_asm: (h: [*]u32, block: []u8, k: []u32): ()
+// The unit computes over the memory it is given and touches nothing else,
+// so it declares no effects (60-effects-allocation.md §2): code under
+// `forbids` may hash.
+sha256_block_asm: (h: [*]u32, block: []u8, k: []u32): () effects { }
 
 // One compression of a 64-byte block read in place from the input: the
 // bulk path of `sha256_update`, which never copies a full block. The one
@@ -308,8 +311,9 @@ crc32c_word_at: (chunk: []u8, at: u32): u64 {
 crc32c_step7: (state: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64): u32 dispatch { crc: crc32c_step7_asm } =
   crc32c_word(crc32c_word(crc32c_word(crc32c_word(crc32c_word(crc32c_word(crc32c_word(state, a), b), c), d), e), f), g)
 
-// crc32c_step7_asm: the AArch64 unit's declaration; its body is the unit.
-crc32c_step7_asm: (state: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64): u32
+// crc32c_step7_asm: the AArch64 unit's declaration; its body is the unit,
+// a pure computation over its arguments, so it declares no effects.
+crc32c_step7_asm: (state: u32, a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64): u32 effects { }
 
 // crc32c_word folds one little-endian 64-bit word through the table, low
 // byte first, exactly as the byte loop does.

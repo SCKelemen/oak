@@ -248,12 +248,58 @@ var objcSource string
 //go:embed host.oak
 var hostSource string
 
-// hostinput is a library package only (import("hostinput")): the host's
-// inputs to a program from Oak — its arguments, its environment, and its
-// standard input (docs/spec/90-backend.md §2a).
+// process is a library package only (import("process")): a program's
+// arguments and environment as one value over caller-owned storage, pure,
+// captured at the edge by processnative and simulated by processsim.
 //
-//go:embed hostinput.oak
-var hostinputSource string
+//go:embed process.oak
+var processSource string
+
+// processnative is a library package only (import("processnative")): the
+// platform layer's capture of the host's arguments and environment into a
+// process value (Host.Read), over the code generator's shims.
+//
+//go:embed processnative.oak
+var processnativeSource string
+
+// processsim is a library package only (import("processsim")): process
+// inputs drawn from the choice tape for property tests, fuzzing and
+// deterministic simulation.
+//
+//go:embed processsim.oak
+var processsimSource string
+
+// streamnative is a library package only (import("streamnative")): the
+// platform layer's byte-stream edge, filling and draining buffer cursors
+// from and to descriptors (Host.Read, Host.Write).
+//
+//go:embed streamnative.oak
+var streamnativeSource string
+
+// streamsim is a library package only (import("streamsim")): simulated
+// byte-stream edges over buffer cursors, with tape-drawn short reads and
+// writes, errors and early ends of input.
+//
+//go:embed streamsim.oak
+var streamsimSource string
+
+// crypto/drbg is a library package only (import("crypto/drbg")): HMAC_DRBG
+// over HMAC-SHA-256 (NIST SP 800-90A), a pure, seedable generator.
+//
+//go:embed crypto/drbg.oak
+var cryptoDRBGSource string
+
+// entropynative is a library package only (import("entropynative")): the
+// platform layer's operating-system entropy (Host.Entropy) for seeding.
+//
+//go:embed entropynative.oak
+var entropynativeSource string
+
+// entropysim is a library package only (import("entropysim")): entropy and
+// generator seeds drawn from the choice tape.
+//
+//go:embed entropysim.oak
+var entropysimSource string
 
 // slab is a library package only (import("slab")): a bounded typed slab
 // over caller-owned storage with generation handles
@@ -557,7 +603,14 @@ var Packages = map[string]string{
 	"timehost":        timehostSource,
 	"arena":           arenaSource,
 	"host":            hostSource,
-	"hostinput":       hostinputSource,
+	"process":         processSource,
+	"processnative":   processnativeSource,
+	"processsim":      processsimSource,
+	"streamnative":    streamnativeSource,
+	"streamsim":       streamsimSource,
+	"crypto/drbg":     cryptoDRBGSource,
+	"entropynative":   entropynativeSource,
+	"entropysim":      entropysimSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
 	"objc":            objcSource,

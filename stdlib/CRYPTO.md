@@ -24,6 +24,7 @@ No production-security or FIPS-validation claim follows from this increment.
 | `crypto/hkdf` | `extract256(salt, ikm, out)` | RFC 5869 Extract, SHA-256. Empty salt has the RFC default semantics. Writes 32 bytes, preserving any suffix; short output is unchanged. |
 | `crypto/hkdf` | `expand256(prk, info, out)` | Fill exactly `len(out)` bytes. Require `len(prk) >= 32` and `len(out) <= 8160`; otherwise return false without mutation. A valid PRK and zero output succeed. |
 | `crypto/hkdf` | `key256(salt, ikm, info, out)` | Extract then Expand. More than 8160 output bytes fail without mutation. |
+| `crypto/drbg` | `drbg_instantiate(state, seed)`, `drbg_generate(state, out, additional)`, `drbg_reseed(state, seed)`, `drbg_uninstantiate(state)` | NIST SP 800-90A Rev. 1 HMAC_DRBG over HMAC-SHA-256, state in a caller-owned record. Seeds of at least 32 bytes; at most 65536 bytes per request; generation refuses after 2^48 requests until a reseed; failures write nothing. Reproduces the NIST CAVP `HMAC_DRBG.rsp` SHA-256 vector. Entropy enters only through the seed (`entropynative`, or `entropysim` under test). |
 
 All inputs are borrowed read-only views; outputs are exclusive mutable spans.
 Ordinary Oak borrowing requires disjoint input and output storage. All work

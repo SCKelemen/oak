@@ -1,0 +1,192 @@
+// A program's command-line arguments and environment variables as one value
+// (stdlib/README.md, "process"; docs/notes/host-capabilities-2026-11.md).
+// Pure Oak, no host. The platform layer captures the host's inputs once, at
+// the edge (processnative); a unit test builds the value by hand
+// (inputs_add_arg, inputs_add_env); a simulation or a fuzzer draws one from
+// the choice tape (processsim). Code that parses arguments or reads its
+// configuration takes the record and its store and never reads the host, so
+// it runs unchanged under a unit test, a fuzzer, a deterministic simulation,
+// an emulator and in production, and it can say so: `forbids { Host.Read }`.
+//
+// The record describes a caller-owned byte store of length-prefixed entries,
+// each a u32 little-endian length and then that many bytes. The first `args`
+// entries are the arguments, argument 0 the program's name; then come `env`
+// pairs of entries, a variable's name and its value. Arguments, names and
+// values are bytes, not text: a host passes any bytes but NUL.
+package process
+
+import("bytes")
+import("endian")
+
+pub Inputs: type = struct { args: u32, env: u32, used: u32 }
+
+pub inputs_empty: (): Inputs = Inputs { args: u32(0), env: u32(0), used: u32(0) }
+
+check: (inputs: [*]Inputs, capacity: u32): () {
+  assert(len(inputs) == u32(1))
+  assert(inputs[0].used <= capacity)
+}
+
+// fits reports whether entries of the given lengths, each with its 4-byte
+// prefix, fit after the used part of a store of the given capacity.
+fits: (inputs: [*]Inputs, capacity: u32, first: u32, second: u32, count: u32): Bool {
+  room: u32 = capacity - inputs[0].used
+  need_first: Bool = room >= u32(4) && room - u32(4) >= first
+  rest: u32 = need_first ? room - u32(4) - first | u32(0)
+  count == u32(1) ? need_first | need_first && rest >= u32(4) && rest - u32(4) >= second
+}
+
+// put writes one entry at offset at and returns the offset after it. The
+// caller has checked that it fits.
+put: (store: [*]u8, at: u32, entry: []u8): u32 {
+  _ = endian.write_u32_le(store, at, len(entry))
+  _ = bytes.copy_at(store, at + u32(4), entry)
+  at + u32(4) + len(entry)
+}
+
+read_len: (store: []u8, at: u32): u32 = endian.read_u32_le(store, at) ? | .Ok(v) => v | .Err(e) => u32(0)
+
+// entry_offset walks the length prefixes to the offset of entry k, counting
+// arguments, names and values alike.
+entry_offset: (store: []u8, k: u32): u32 {
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < k {
+    at = at + u32(4) + read_len(store, at)
+    i = i + u32(1)
+  }
+  at
+}
+
+// inputs_valid_name: a host variable's name is non-empty and holds no '='
+// or NUL.
+pub inputs_valid_name: (name: []u8): Bool = valid_name(name)
+
+valid_name: (name: []u8): Bool {
+  ok: Bool = len(name) != u32(0)
+  i: u32 = u32(0)
+  while ok && i < len(name) {
+    ok = name[i] != u8(61) && name[i] != u8(0)
+    i = i + u32(1)
+  }
+  ok
+}
+
+// inputs_add_arg appends an argument. Arguments come before the environment,
+// so it is false, with no change, once a variable was added, and when the
+// argument does not fit.
+pub inputs_add_arg: (inputs: [*]Inputs, store: [*]u8, arg: []u8): Bool {
+  check(inputs, len(store))
+  ok: Bool = inputs[0].env == u32(0) && fits(inputs, len(store), len(arg), u32(0), u32(1))
+  ok ? {
+    inputs[0].used = put(store, inputs[0].used, arg)
+    inputs[0].args = inputs[0].args + u32(1)
+  }
+  ok
+}
+
+// inputs_add_env appends a variable. A later entry for a name wins, as a
+// host's environment holds one value per name. False, with no change, for an
+// empty name or one holding '=' or NUL, and when the pair does not fit.
+pub inputs_add_env: (inputs: [*]Inputs, store: [*]u8, name: []u8, value: []u8): Bool {
+  check(inputs, len(store))
+  ok: Bool = valid_name(name) && fits(inputs, len(store), len(name), len(value), u32(2))
+  ok ? {
+    at: u32 = put(store, inputs[0].used, name)
+    inputs[0].used = put(store, at, value)
+    inputs[0].env = inputs[0].env + u32(1)
+  }
+  ok
+}
+
+// inputs_arg_fits and inputs_env_fits say whether inputs_reserve_arg and
+// inputs_reserve_env would succeed: the platform layer sizes a capture with
+// them before copying bytes from the host straight into the store.
+pub inputs_arg_fits: (inputs: [*]Inputs, capacity: u32, n: u32): Bool {
+  check(inputs, capacity)
+  inputs[0].env == u32(0) && fits(inputs, capacity, n, u32(0), u32(1))
+}
+
+pub inputs_env_fits: (inputs: [*]Inputs, capacity: u32, name: []u8, value_len: u32): Bool {
+  check(inputs, capacity)
+  valid_name(name) && fits(inputs, capacity, len(name), value_len, u32(2))
+}
+
+// inputs_reserve_arg appends an argument of n bytes for the caller to fill
+// and returns the n-byte span it occupies in the store. The caller checks
+// inputs_arg_fits first; a reservation that does not fit traps.
+pub inputs_reserve_arg[R]: (inputs: [*]Inputs, store: Span[u8, R], n: u32): Span[u8, R] {
+  assert(inputs_arg_fits(inputs, len(store), n))
+  at: u32 = inputs[0].used
+  _ = endian.write_u32_le(store, at, n)
+  inputs[0].used = at + u32(4) + n
+  inputs[0].args = inputs[0].args + u32(1)
+  subslice(store, at + u32(4), n)
+}
+
+// inputs_reserve_env appends a variable named name whose value of value_len
+// bytes the caller fills, and returns the value's span. The caller checks
+// inputs_env_fits first; a reservation that does not fit traps.
+pub inputs_reserve_env[R]: (inputs: [*]Inputs, store: Span[u8, R], name: []u8, value_len: u32): Span[u8, R] {
+  assert(inputs_env_fits(inputs, len(store), name, value_len))
+  at: u32 = put(store, inputs[0].used, name)
+  _ = endian.write_u32_le(store, at, value_len)
+  inputs[0].used = at + u32(4) + value_len
+  inputs[0].env = inputs[0].env + u32(1)
+  subslice(store, at + u32(4), value_len)
+}
+
+pub inputs_arg_count: (inputs: [*]Inputs): u32 {
+  assert(len(inputs) == u32(1))
+  inputs[0].args
+}
+
+pub inputs_env_count: (inputs: [*]Inputs): u32 {
+  assert(len(inputs) == u32(1))
+  inputs[0].env
+}
+
+// inputs_arg is argument i as a view of the store, or the empty view when
+// there is no such argument (inputs_arg_count says how many there are).
+pub inputs_arg[R]: (inputs: [*]Inputs, store: View[u8, R], i: u32): View[u8, R] {
+  check(inputs, len(store))
+  i >= inputs[0].args ? subslice(store, u32(0), u32(0)) | {
+    at: u32 = entry_offset(store, i)
+    subslice(store, at + u32(4), read_len(store, at))
+  }
+}
+
+// find_env is the index of the last pair named name, or env when none is.
+find_env: (inputs: [*]Inputs, store: []u8, name: []u8): u32 {
+  found: u32 = inputs[0].env
+  at: u32 = entry_offset(store, inputs[0].args)
+  k: u32 = u32(0)
+  while k < inputs[0].env {
+    n: u32 = read_len(store, at)
+    key: []u8 = subslice(store, at + u32(4), n)
+    bytes.equal(key, name) ? { found = k }
+    at = at + u32(4) + n
+    at = at + u32(4) + read_len(store, at)
+    k = k + u32(1)
+  }
+  found
+}
+
+// inputs_env_present reports whether a variable named name was captured;
+// it tells an unset variable from one set to the empty value.
+pub inputs_env_present: (inputs: [*]Inputs, store: []u8, name: []u8): Bool {
+  check(inputs, len(store))
+  find_env(inputs, store, name) < inputs[0].env
+}
+
+// inputs_env is the value of the variable named name as a view of the store,
+// or the empty view when it was not captured (inputs_env_present tells the
+// two apart).
+pub inputs_env[R]: (inputs: [*]Inputs, store: View[u8, R], name: []u8): View[u8, R] {
+  check(inputs, len(store))
+  k: u32 = find_env(inputs, store, name)
+  k >= inputs[0].env ? subslice(store, u32(0), u32(0)) | {
+    at: u32 = entry_offset(store, inputs[0].args + u32(2) * k + u32(1))
+    subslice(store, at + u32(4), read_len(store, at))
+  }
+}

@@ -1,0 +1,99 @@
+// The native realization of process inputs (stdlib/README.md,
+// "processnative"; docs/notes/host-capabilities-2026-11.md). Importing this
+// package is the one place a program admits it reads its arguments and
+// environment (`Host.Read`), and it is the platform layer that imports it:
+// main captures the host's inputs once into a `process.Inputs` record and
+// its store, and everything after takes that value and never sees this
+// package. A test builds the value by hand and a simulation draws it from
+// the tape (processsim), so the consumer cannot tell the difference.
+//
+// The bytes come through shims the code generator defines for a program
+// that binds them (docs/spec/90-backend.md §2a): the argc/argv that main
+// keeps, and getenv, on every hosted target, wasi-libc included. A
+// freestanding build has no arguments and no environment, so a capture
+// there records nothing. Each capture copies straight from the host into
+// the store and is all-or-nothing: a store too small for it leaves the
+// record as it was and returns false.
+package processnative
+
+import("process")
+
+oak_host_arg_count: (): c.Int64 effects { Host.Read } = c.extern("oak_host_arg_count")
+oak_host_arg_copy: (index: c.Int64, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_arg_copy")
+oak_host_env_copy: (name: c.Ptr, name_len: c.Size, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_env_copy")
+
+// length_u32 narrows a length already checked to lie in 0 through
+// 4294967295: the same-width reinterpretation, then the truncation, are
+// both exact.
+length_u32: (n: i64): u32 = u32_trunc_u64(u64_bits_i64(n))
+
+// arg_len is the length of argument i, or -1 when there is none.
+arg_len: (i: u32, nothing: [*]u8): i64 effects { Host.Read } = i64(oak_host_arg_copy(c.Int64(i64(i)), c.span_mut_of(nothing)))
+
+// processnative_args appends every argument, the program's name first, to
+// inputs and store. False, with no change, when they do not all fit
+// (processnative_args_size says how much they need) or a variable was
+// already captured.
+pub processnative_args: (inputs: [*]process.Inputs, store: [*]u8): Bool effects { Host.Read } {
+  assert(len(inputs) == u32(1))
+  saved: process.Inputs = inputs[0]
+  count: i64 = i64(oak_host_arg_count())
+  // Length queries copy nothing, into a scratch span of their own.
+  one: [1]u8
+  whole: [*]u8 = span(&one)
+  nothing: [*]u8 = subslice(whole, u32(0), u32(0))
+  ok: Bool = true
+  i: u32 = u32(0)
+  while ok && i64(i) < count {
+    n: i64 = arg_len(i, nothing)
+    ok = n >= i64(0) && n <= i64(4294967295) && process.inputs_arg_fits(inputs, len(store), length_u32(n))
+    ok ? {
+      dst: [*]u8 = process.inputs_reserve_arg(inputs, store, length_u32(n))
+      ok = i64(oak_host_arg_copy(c.Int64(i64(i)), c.span_mut_of(dst))) == n
+    }
+    i = i + u32(1)
+  }
+  !ok ? { inputs[0] = saved }
+  ok
+}
+
+// processnative_args_size is the store size every argument needs: each
+// argument's bytes and a 4-byte length.
+pub processnative_args_size: (): u64 effects { Host.Read } {
+  count: i64 = i64(oak_host_arg_count())
+  one: [1]u8
+  whole: [*]u8 = span(&one)
+  nothing: [*]u8 = subslice(whole, u32(0), u32(0))
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i64(i) < count {
+    n: i64 = arg_len(i, nothing)
+    n >= i64(0) ? { total = total + u64(4) + u64_bits_i64(n) }
+    i = i + u32(1)
+  }
+  total
+}
+
+// processnative_env captures the variable named name, when the host sets it,
+// into inputs and store. True when it was captured or is unset (the record
+// then has no entry for it, so inputs_env_present is false); false, with no
+// change, when the name is invalid (empty, holding '=' or NUL, or 1024 bytes
+// or longer, which the host lookup refuses) or the value does not fit.
+pub processnative_env: (inputs: [*]process.Inputs, store: [*]u8, name: []u8): Bool effects { Host.Read } {
+  assert(len(inputs) == u32(1))
+  valid: Bool = process.inputs_valid_name(name) && len(name) < u32(1024)
+  one: [1]u8
+  whole: [*]u8 = span(&one)
+  nothing: [*]u8 = subslice(whole, u32(0), u32(0))
+  n: i64 = !valid ? i64(0) - i64(1) | i64(oak_host_env_copy(c.span_of(name), c.span_mut_of(nothing)))
+  n < i64(0) ? { valid } | {
+    ok: Bool = n <= i64(4294967295) && process.inputs_env_fits(inputs, len(store), name, length_u32(n))
+    ok ? {
+      saved: process.Inputs = inputs[0]
+      dst: [*]u8 = process.inputs_reserve_env(inputs, store, name, length_u32(n))
+      ok = i64(oak_host_env_copy(c.span_of(name), c.span_mut_of(dst))) == n
+      !ok ? { inputs[0] = saved }
+    }
+    ok
+  }
+}

@@ -1,0 +1,132 @@
+// Simulated process inputs (stdlib/README.md, "processsim";
+// docs/spec/110-testing.md, "Choice tapes and property testing"): arguments
+// and environment variables drawn from the choice tape, biased to the
+// shapes argument and configuration parsers get wrong, so a property test,
+// a fuzzer or a deterministic simulation feeds a pure consumer exactly the
+// value processnative captures in production. Pure Oak over the process
+// package and the testing module's tape. An exhausted tape reads as zero,
+// and zero is the plainest choice everywhere — no arguments beyond the
+// program's name, an unset variable, a one-letter word — so a shrunk tape
+// is a simpler run.
+//
+// Argument shapes, by the tape's choice:
+//   0 a short lowercase word          5 "--name=value"
+//   1 the empty argument               6 a short-flag cluster, "-abc"
+//   2 "-"                              7 a value that starts with "-", "-1"
+//   3 "--"                             8 raw bytes, invalid UTF-8 included (never NUL)
+//   4 "--name"                         9 a long argument, up to 1024 bytes
+package processsim
+
+import("process")
+import(testing)
+
+// put_word writes one to eight lowercase letters drawn from the tape at
+// dst[at:] and returns the offset after them.
+put_word: (dst: [*]u8, at: u32, choices: [*]TestChoices, data: []u8): u32 {
+  n: u32 = test_range(choices, data, u32(1), u32(8))
+  i: u32 = u32(0)
+  next: u32 = at
+  while i < n && next < len(dst) {
+    dst[next] = u8(97) + test_byte(choices, data) % u8(26)
+    next = next + u32(1)
+    i = i + u32(1)
+  }
+  next
+}
+
+put_byte: (dst: [*]u8, at: u32, value: u8): u32 {
+  at < len(dst) ? {
+    dst[at] = value
+    at + u32(1)
+  } | { at }
+}
+
+// gen_arg writes one generated argument into dst and returns its length.
+gen_arg: (dst: [*]u8, choices: [*]TestChoices, data: []u8): u32 {
+  kind: u32 = test_range(choices, data, u32(0), u32(9))
+  at: u32 = u32(0)
+  kind == u32(0) ? { at = put_word(dst, at, choices, data) } |
+  kind == u32(2) ? { at = put_byte(dst, at, u8(45)) } |
+  kind == u32(3) ? { at = put_byte(dst, put_byte(dst, at, u8(45)), u8(45)) } |
+  kind == u32(4) ? { at = put_word(dst, put_byte(dst, put_byte(dst, at, u8(45)), u8(45)), choices, data) } |
+  kind == u32(5) ? {
+    at = put_word(dst, put_byte(dst, put_byte(dst, at, u8(45)), u8(45)), choices, data)
+    at = put_word(dst, put_byte(dst, at, u8(61)), choices, data)
+  } |
+  kind == u32(6) ? { at = put_word(dst, put_byte(dst, at, u8(45)), choices, data) } |
+  kind == u32(7) ? { at = put_byte(dst, put_byte(dst, at, u8(45)), u8(48) + test_byte(choices, data) % u8(10)) } |
+  kind == u32(8) ? {
+    n: u32 = test_range(choices, data, u32(1), u32(32))
+    i: u32 = u32(0)
+    while i < n {
+      b: u8 = test_byte(choices, data)
+      at = put_byte(dst, at, b == u8(0) ? u8(255) | b)
+      i = i + u32(1)
+    }
+  } |
+  kind == u32(9) ? {
+    n: u32 = test_range(choices, data, u32(64), u32(1024))
+    i: u32 = u32(0)
+    while i < n {
+      at = put_byte(dst, at, u8(97) + u8_trunc_u32(i % u32(26)))
+      i = i + u32(1)
+    }
+  } | { }
+  at
+}
+
+// processsim_args appends the program's name, "sim", and then up to max
+// arguments drawn from the tape to inputs and store, and returns how many
+// entries it added in all. It stops early when the store is full.
+pub processsim_args: (inputs: [*]process.Inputs, store: [*]u8, max: u32, choices: [*]TestChoices, data: []u8): u32 {
+  name: [3]u8 = [3]u8{ u8(115), u8(105), u8(109) }
+  ok: Bool = process.inputs_add_arg(inputs, store, view(&name))
+  added: u32 = ok ? u32(1) | u32(0)
+  count: u32 = test_range(choices, data, u32(0), max)
+  scratch: [1024]u8
+  i: u32 = u32(0)
+  while ok && i < count {
+    n: u32 = gen_arg(span(&scratch), choices, data)
+    whole: []u8 = view(&scratch)
+    arg: []u8 = subslice(whole, u32(0), n)
+    ok = process.inputs_add_arg(inputs, store, arg)
+    ok ? { added = added + u32(1) }
+    i = i + u32(1)
+  }
+  added
+}
+
+// gen_value writes one generated value into dst and returns its length: a
+// word, the empty value, an argument-shaped value, raw bytes, or a value
+// holding '='.
+gen_value: (dst: [*]u8, choices: [*]TestChoices, data: []u8): u32 {
+  kind: u32 = test_range(choices, data, u32(0), u32(4))
+  n: u32 = u32(0)
+  kind == u32(0) ? { n = put_word(dst, u32(0), choices, data) } |
+  kind == u32(2) ? { n = gen_arg(dst, choices, data) } |
+  kind == u32(3) ? {
+    count: u32 = test_range(choices, data, u32(1), u32(16))
+    i: u32 = u32(0)
+    while i < count {
+      b: u8 = test_byte(choices, data)
+      n = put_byte(dst, n, b == u8(0) ? u8(255) | b)
+      i = i + u32(1)
+    }
+  } |
+  kind == u32(4) ? { n = put_word(dst, put_byte(dst, put_word(dst, u32(0), choices, data), u8(61)), choices, data) } | { }
+  n
+}
+
+// processsim_env decides from the tape whether the variable named name is
+// set and, when it is, appends it with a generated value (gen_value). It
+// returns whether the variable is now present; an unset draw, an invalid
+// name and a full store all leave it absent.
+pub processsim_env: (inputs: [*]process.Inputs, store: [*]u8, name: []u8, choices: [*]TestChoices, data: []u8): Bool {
+  set: Bool = test_bool(choices, data)
+  !set ? { false } | {
+    scratch: [1024]u8
+    n: u32 = gen_value(span(&scratch), choices, data)
+    whole: []u8 = view(&scratch)
+    process.inputs_add_env(inputs, store, name, subslice(whole, u32(0), n))
+  }
+}
