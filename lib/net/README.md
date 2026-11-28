@@ -163,6 +163,34 @@ version or trust store on the HTTP client requires an HTTPS URL. HTTP/3 uses
 QUIC and TLS 1.3. Standard gRPC clients use the HTTP/2 listener.
 [HTTP/3 server](https://quic-go.net/docs/http3/server/) · [gRPC wire protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md)
 
+## GET, POST, and fixed-size buffers
+
+Create an HTTP client once and share it across requests so the transport can
+reuse connections. Supply your own response storage and timeout in milliseconds.
+
+```oak
+buf: [8192]u8
+get_reply: http.Response = try http.get(agent, url, span(&buf), u32(5000))
+post_reply: http.Response = try http.post(agent, url, "application/json", str_bytes("{\"ok\":true}"), span(&buf), u32(5000))
+```
+
+`get`, `post`, and `fetch` commit the response bytes on success. Read the
+first `reply.size` bytes before reusing the buffer. For a hot loop where the
+caller can discard partial output on error, `http.fetch_into(agent, method,
+url, media, body, dst, timeout_ms)` reads directly into `dst`. Its response
+limit is the size of that destination. A buffered POST can borrow its input
+during the call. A replay or an early response can require an owned copy.
+
+For larger or unknown-length POSTs, call `http.start_upload`, then
+`http.write_upload` for each chunk. Each successful write consumes the whole
+chunk, so the producer can immediately refill it. `http.finish_upload`
+consumes the upload and returns a streamed response. An early HTTP response
+can interrupt a write; finish to retrieve its status, or call
+`http.cancel_upload` to abandon it. Streaming uploads return redirects to
+the caller. On the server, `http.read_body_chunk` fills a reusable buffer
+and returns zero at EOF. One deadline covers upload and response reads.
+[Oak upload client](native/testdata/client.oak) · [Oak receiving handler](native/testdata/server.oak)
+
 ## Request and stream lifetimes
 
 - `http.serve(server, handler)` dispatches one Oak handler at a time. A long
@@ -196,7 +224,8 @@ QUIC and TLS 1.3. Standard gRPC clients use the HTTP/2 listener.
   Each transfer uses one deadline across headers and body. Its body can exceed
   4 MiB. `http.read_response_head` copies a status line and the response headers
   into a caller buffer for inspection.
-- Buffered HTTP requests and responses and individual gRPC messages have a 4 MiB limit.
+- The buffered HTTP helpers and individual gRPC messages have a 4 MiB limit.
+  Direct response reads and streamed request and response bodies can exceed it.
   Applications can supply smaller buffers. Read the first returned-length bytes of a response buffer. Release channels, HTTP clients, listeners, connections, and
   streams with their corresponding close functions.
 
@@ -209,6 +238,18 @@ object models for arbitrary protobuf schemas remain open work.
 ```sh
 make -C lib/net test
 ```
+
+Run just the HTTP fuzz campaigns or the allocation benchmarks with these targets.
+
+```sh
+make -C lib/net fuzz-http FUZZTIME=30s
+make -C lib/net bench-http
+```
+
+The HTTP campaigns vary GET and POST payloads, query strings, buffer capacities,
+read boundaries, final read errors, replayed POST bodies, and upload chunks.
+The loopback benchmark measures compiled Oak applications against four other
+clients. [Benchmark and results](../../benchmarks/http/README.md)
 
 The target builds the archive and CLI, runs race-checked Go unit tests,
 executes Go coverage-guided fuzzing and Oak property and fuzz campaigns,

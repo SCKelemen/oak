@@ -41,6 +41,10 @@ pub matches: (req: Request, method: string, path: string): Bool {
 }
 pub read_body: (req: Request, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_body(c.Int64(req.id), c.span_mut_of(dst))))
+native_body_chunk: (id: c.Int64, dst: c.Ptr, cap: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_read_body_chunk")
+// Read incoming POST data into a reusable nonempty buffer. Zero signals EOF.
+pub read_body_chunk: (req: Request, dst: [*]u8): Result[u32, status.Code] =
+  status.count(i64(native_body_chunk(c.Int64(req.id), c.span_mut_of(dst))))
 pub respond: (req: Request, code: u32, media: string, body: []u8): status.Code {
   media_bytes: []u8 = str_bytes(media)
   status.from_native(i64(native_reply(c.Int64(req.id), c.UInt32(code), c.span_of(media_bytes), c.span_of(body))))
@@ -86,7 +90,7 @@ pub(opaque) Client: type = struct { id: i64 }
 pub Response: type = struct { status: u32, size: u32, protocol: u32, tls_version: u32 }
 
 native_http_client: (protocol: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_client")
-native_http_fetch: (id: c.Int64, method: c.Ptr, method_len: c.Size, url: c.Ptr, url_len: c.Size, media: c.Ptr, media_len: c.Size, body: c.Ptr, body_len: c.Size, dst: c.Ptr, dst_len: c.Size, meta: c.Ptr, meta_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_fetch")
+native_http_fetch: (id: c.Int64, method: c.Ptr, method_len: c.Size, url: c.Ptr, url_len: c.Size, media: c.Ptr, media_len: c.Size, body: c.Ptr, body_len: c.Size, dst: c.Ptr, dst_len: c.Size, meta: c.Ptr, meta_len: c.Size, ms: c.UInt32, direct: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_fetch_mode")
 native_http_client_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_client_close")
 
 pub client: (protocol: Protocol, version: tls.Version, roots: string): Result[Client, status.Code] {
@@ -95,19 +99,28 @@ pub client: (protocol: Protocol, version: tls.Version, roots: string): Result[Cl
   value: i64 = i64(native_http_client(c.UInt32(proto), c.UInt32(tls.number(version)), c.span_of(roots_bytes)))
   value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Client { id: value }) }
 }
-pub fetch: (agent: Client, method: string, url: string, media: string, body: []u8, dst: [*]u8, timeout_ms: u32): Result[Response, status.Code] {
+pub fetch: (agent: Client, method: string, url: string, media: string, body: []u8, dst: [*]u8, timeout_ms: u32): Result[Response, status.Code] =
+  fetch_body(agent, method, url, media, body, dst, timeout_ms, u32(0))
+
+// Read directly into a caller-owned destination. Discard its contents on error.
+pub fetch_into: (agent: Client, method: string, url: string, media: string, body: []u8, dst: [*]u8, timeout_ms: u32): Result[Response, status.Code] =
+  fetch_body(agent, method, url, media, body, dst, timeout_ms, u32(1))
+
+fetch_body: (agent: Client, method: string, url: string, media: string, body: []u8, dst: [*]u8, timeout_ms: u32, direct: u32): Result[Response, status.Code] {
   method_bytes: []u8 = str_bytes(method)
   url_bytes: []u8 = str_bytes(url)
   media_bytes: []u8 = str_bytes(media)
   fields: [4]u32
   meta: [*]u32 = span(&fields)
-  result: i64 = i64(native_http_fetch(c.Int64(agent.id), c.span_of(method_bytes), c.span_of(url_bytes), c.span_of(media_bytes), c.span_of(body), c.span_mut_of(dst), c.span_mut_of(meta), c.UInt32(timeout_ms)))
+  result: i64 = i64(native_http_fetch(c.Int64(agent.id), c.span_of(method_bytes), c.span_of(url_bytes), c.span_of(media_bytes), c.span_of(body), c.span_mut_of(dst), c.span_mut_of(meta), c.UInt32(timeout_ms), c.UInt32(direct)))
   result < i64(0) ? { .Err(status.from_native(result)) } | {
     .Ok(Response { status: meta[0], size: meta[1], protocol: meta[2], tls_version: meta[3] })
   }
 }
 pub get: (agent: Client, url: string, dst: [*]u8, timeout_ms: u32): Result[Response, status.Code] =
   fetch(agent, "GET", url, "", str_bytes(""), dst, timeout_ms)
+pub post: (agent: Client, url: string, media: string, body: []u8, dst: [*]u8, timeout_ms: u32): Result[Response, status.Code] =
+  fetch(agent, "POST", url, media, body, dst, timeout_ms)
 pub close_client: (agent: Client): () { native_http_client_close(c.Int64(agent.id)) }
 
 native_client_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_http_client_header")
@@ -142,3 +155,29 @@ pub read_response: (body: Body, dst: [*]u8): Result[u32, status.Code] =
 pub read_response_head: (body: Body, dst: [*]u8): Result[u32, status.Code] =
   status.count(i64(native_response_head(c.Int64(body.id), c.span_mut_of(dst))))
 pub close_response: (body: Body): () { native_close_response(c.Int64(body.id)) }
+
+// Stream a request of unknown length. Finish consumes the upload and returns
+// the response; cancel releases an unfinished upload. Both directions share
+// the deadline supplied to start_upload.
+pub(opaque) Upload: type = struct { id: i64 }
+native_start_upload: (id: c.Int64, method: c.Ptr, mn: c.Size, url: c.Ptr, un: c.Size, media: c.Ptr, cn: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_start_upload")
+native_write_upload: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_write_upload")
+native_finish_upload: (id: c.Int64, meta: c.Ptr, fields: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_http_finish_upload")
+native_cancel_upload: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_http_cancel_upload")
+
+pub start_upload: (agent: Client, method: string, url: string, media: string, timeout_ms: u32): Result[Upload, status.Code] {
+  verb: []u8 = str_bytes(method)
+  address: []u8 = str_bytes(url)
+  content: []u8 = str_bytes(media)
+  id: i64 = i64(native_start_upload(c.Int64(agent.id), c.span_of(verb), c.span_of(address), c.span_of(content), c.UInt32(timeout_ms)))
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Upload { id: id }) }
+}
+pub write_upload: (upload: Upload, body: []u8): Result[u32, status.Code] =
+  status.count(i64(native_write_upload(c.Int64(upload.id), c.span_of(body))))
+pub finish_upload: (upload: Upload): Result[Transfer, status.Code] {
+  fields: [3]u32
+  meta: [*]u32 = span(&fields)
+  id: i64 = i64(native_finish_upload(c.Int64(upload.id), c.span_mut_of(meta)))
+  id < i64(0) ? { .Err(status.from_native(id)) } | { .Ok(Transfer { status: meta[0], protocol: meta[1], tls_version: meta[2], body: Body { id: id } }) }
+}
+pub cancel_upload: (upload: Upload): () { native_cancel_upload(c.Int64(upload.id)) }

@@ -10,7 +10,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"sync"
 	"unsafe"
@@ -40,6 +39,10 @@ func oak_http_open_response(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsaf
 		cancel()
 		return result(0, err)
 	}
+	return registerResponse(resp, cancel, meta)
+}
+
+func registerResponse(resp *http.Response, cancel context.CancelFunc, meta unsafe.Pointer) C.int64_t {
 	info := responseMetadata(resp)
 	*(*[3]uint32)(meta) = [3]uint32{info.status, info.protocol, info.tls}
 	return C.int64_t(responseBodies.add(&clientResponse{response: resp, cancel: cancel}))
@@ -63,17 +66,7 @@ func oak_http_read_response(id C.int64_t, dst unsafe.Pointer, cap C.size_t) C.in
 func (r *clientResponse) read(dst []byte) (int, error) {
 	r.readMu.Lock()
 	defer r.readMu.Unlock()
-	for r.readErr == nil {
-		n, err := r.response.Body.Read(dst)
-		r.readErr = err
-		if n > 0 {
-			return n, nil
-		}
-	}
-	if r.readErr == io.EOF {
-		return 0, nil
-	}
-	return 0, networkError(r.readErr)
+	return readHTTPChunk(r.response.Body, dst, &r.readErr)
 }
 
 //export oak_http_response_head
@@ -96,8 +89,7 @@ func oak_http_response_head(id C.int64_t, dst unsafe.Pointer, cap C.size_t) C.in
 
 //export oak_http_close_response
 func oak_http_close_response(id C.int64_t) {
-	if r, ok := responseBodies.get(int64(id)); ok {
-		responseBodies.remove(int64(id))
+	if r, ok := responseBodies.take(int64(id)); ok {
 		r.cancel()
 		_ = r.response.Body.Close()
 	}

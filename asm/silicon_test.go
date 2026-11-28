@@ -224,6 +224,7 @@ func TestSiliconDifferential(t *testing.T) {
 
 	// The verifier's view: each body as a term over a and b.
 	terms := make([]*term, len(cases))
+	hostBodies := make([][]string, len(cases))
 	for i, c := range cases {
 		decl := "f: (a, b: u64) -> u64"
 		regs := "  bind x0 = a\n  bind x1 = b\n"
@@ -247,18 +248,27 @@ func TestSiliconDifferential(t *testing.T) {
 			t.Fatalf("%s: the verifier does not model this body (%s)", c.name, reason)
 		}
 		terms[i] = truncate(result, c.width)
+		// Exercise the host spelling that Oak supplies to the C assembler.
+		// The final ret belongs to the verifier fixture; the harness returns r0.
+		for _, item := range unit.Functions[0].Items[:len(unit.Functions[0].Items)-1] {
+			instr, ok := item.(Instruction)
+			if !ok {
+				t.Fatalf("%s: unsupported harness item %T", c.name, item)
+			}
+			hostBodies[i] = append(hostBodies[i], renderInstruction(unit.Functions[0], instr, nil, nil, nil))
+		}
 	}
 
 	// The silicon's view: the same bodies as inline asm, pinned registers.
 	var source strings.Builder
 	source.WriteString("#include <stdio.h>\n#include <stdint.h>\n")
-	for i, c := range cases {
+	for i, lines := range hostBodies {
 		fmt.Fprintf(&source, "static uint64_t run_%d(uint64_t a, uint64_t b) {\n", i)
 		source.WriteString("  register uint64_t r0 __asm__(\"x0\") = a;\n  register uint64_t r1 __asm__(\"x1\") = b;\n")
 		source.WriteString("  register uint64_t r9 __asm__(\"x9\") = 0;\n  register uint64_t r10 __asm__(\"x10\") = 0;\n")
 		source.WriteString("  __asm__ volatile(\n")
-		for _, line := range strings.Split(c.body, "\n") {
-			fmt.Fprintf(&source, "    %q\n", strings.TrimSpace(line)+"\n\t")
+		for _, line := range lines {
+			fmt.Fprintf(&source, "    %q\n", line+"\n\t")
 		}
 		source.WriteString("    : \"+r\"(r0), \"+r\"(r1), \"+r\"(r9), \"+r\"(r10) : : \"cc\", \"v0\", \"v1\", \"v2\", \"v3\");\n  return r0;\n}\n")
 	}

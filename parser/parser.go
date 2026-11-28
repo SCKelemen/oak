@@ -3562,7 +3562,10 @@ func (p *Parser) parseArrayType() ast.Expression {
 		// Could be fixed-size array: [N]Type
 		// But could also be array literal: [N, ...]
 		// Check what comes after the integer
-		size = p.parseIntegerLiteral().(*ast.IntegerLiteral)
+		size, _ = p.parseIntegerLiteral().(*ast.IntegerLiteral)
+		if size == nil {
+			return nil
+		}
 		// parseIntegerLiteral doesn't advance, so currentToken is still the INT
 		// Check peekToken to see if it's ] (array type) or , (array literal)
 		if !p.peekTokenIs(token.RBRACK) {

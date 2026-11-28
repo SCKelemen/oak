@@ -789,8 +789,8 @@ func (lowerer *optIRLowerer) lowerExpression(expression ast.Expression, region *
 		}
 		return lowerer.lowerBooleanMatch(current, resultType, region)
 	case *ast.IndexExpression:
-		if lowerer.profile.aggregates && current.Dot {
-			return lowerer.lowerFieldScalar(current, resultType, region)
+		if lowerer.profile.aggregates {
+			return lowerer.lowerMemberScalar(current, resultType, region)
 		}
 		return optir.Value{}, refuseOptIR(sourceToken, "expression %T is outside the first OptIR subset", expression)
 	default:
@@ -873,6 +873,17 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	callee, named := call.Function.(*ast.Identifier)
 	if !named || call.ResolvedMethod != "" {
 		return optir.Value{}, refuseOptIR(call.Token, "indirect and method calls are outside the first OptIR subset")
+	}
+	if lowerer.profile.aggregates && callee.Value == "len" && !lowerer.profile.declared[callee.Value] && len(call.Arguments) == 1 {
+		arg := call.Arguments[0]
+		typ, _, _ := lowerer.checkedAggregateType(arg)
+		array, owned := typ.(*typechecker.ArrayType)
+		if _, local := arg.(*ast.Identifier); local && owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
+			if _, err := lowerer.lowerValue(arg, region); err != nil {
+				return optir.Value{}, err
+			}
+			return lowerer.emit(region, optir.OpConstInt, resultType, "array.len", call.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.FormatInt(array.Length, 10)}}), nil
+		}
 	}
 	if lowerer.profile.statements && callee.Value == "assert" && !lowerer.profile.declared[callee.Value] {
 		return lowerer.lowerAssert(call, resultType, region)

@@ -144,7 +144,7 @@ func TestWasmRefusals(t *testing.T) {
 		"main: (): f32 = f32(1)",
 		"main: (x: u64): u128 = u128(x)",
 		"main: (x: i32): i32 = x & i32(1)",
-		"main: (): u32 { a: [2]u32; a[0] }",
+		"main: (i: u32): u32 { a: [2]u32; a[i] = u32(5); a[0] }",
 		"g: u32 = 1\nset: (): () { g = u32(2) }\nmain: (): u32 = g",
 		"TILE: u32 (measured: 2, 8) = 4\nmain: (): u32 = TILE",
 		"main: (): i32 = missing()",
