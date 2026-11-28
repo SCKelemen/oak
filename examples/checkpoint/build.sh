@@ -25,7 +25,7 @@ case "$target" in
         "${CC:-cc}" -O2 -std=c11 "$@" "$app/host.c" "$work/record.o" -lm -o "$work/application"
         ;;
     wasi)
-        "$OAK" build -emit-c -o "$work/record.c" "$app"
+        "$OAK" build --emit-c -o "$work/record.c" "$app"
         "${ZIG:-zig}" cc -target wasm32-wasi -O2 -flto -s -DOAK_PORTABLE_INTRINSICS \
             "$@" "$app/host.c" "$work/record.c" -o "$work/application"
         ;;
