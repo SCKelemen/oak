@@ -1,0 +1,48 @@
+package status
+
+import(std)
+
+// The canonical gRPC status codes. All native operations use the same
+// mapping. A zero-length message is a successful payload.
+pub Code: type = Success | Cancelled | Unknown | InvalidArgument | DeadlineExceeded | NotFound | AlreadyExists | PermissionDenied | ResourceExhausted | FailedPrecondition | Aborted | OutOfRange | Unimplemented | Internal | Unavailable | DataLoss | Unauthenticated
+
+pub number: (code: Code): u32 = code ?
+  | .Success => u32(0)
+  | .Cancelled => u32(1)
+  | .Unknown => u32(2)
+  | .InvalidArgument => u32(3)
+  | .DeadlineExceeded => u32(4)
+  | .NotFound => u32(5)
+  | .AlreadyExists => u32(6)
+  | .PermissionDenied => u32(7)
+  | .ResourceExhausted => u32(8)
+  | .FailedPrecondition => u32(9)
+  | .Aborted => u32(10)
+  | .OutOfRange => u32(11)
+  | .Unimplemented => u32(12)
+  | .Internal => u32(13)
+  | .Unavailable => u32(14)
+  | .DataLoss => u32(15)
+  | .Unauthenticated => u32(16)
+
+pub from_native: (value: i64): Code =
+  value == i64(0) ? .Success |
+  value == i64(0) - i64(1) ? .Cancelled |
+  value == i64(0) - i64(3) ? .InvalidArgument |
+  value == i64(0) - i64(4) ? .DeadlineExceeded |
+  value == i64(0) - i64(5) ? .NotFound |
+  value == i64(0) - i64(6) ? .AlreadyExists |
+  value == i64(0) - i64(7) ? .PermissionDenied |
+  value == i64(0) - i64(8) ? .ResourceExhausted |
+  value == i64(0) - i64(9) ? .FailedPrecondition |
+  value == i64(0) - i64(10) ? .Aborted |
+  value == i64(0) - i64(11) ? .OutOfRange |
+  value == i64(0) - i64(12) ? .Unimplemented |
+  value == i64(0) - i64(13) ? .Internal |
+  value == i64(0) - i64(14) ? .Unavailable |
+  value == i64(0) - i64(15) ? .DataLoss |
+  value == i64(0) - i64(16) ? .Unauthenticated |
+  .Unknown
+
+pub count: (value: i64): Result[u32, Code] =
+  value < i64(0) ? { .Err(from_native(value)) } | { .Ok(u32_trunc_u64(u64_bits_i64(value))) }

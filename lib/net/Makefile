@@ -1,0 +1,29 @@
+.DEFAULT_GOAL := oakcurl
+OAK ?= $(abspath ../../build/oak)
+SDK := $(dir $(abspath $(OAK)))oak-libs/$(shell go env GOOS)/$(shell go env GOARCH)
+
+.PHONY: native cli oakcurl generate test
+
+native:
+	mkdir -p "$(SDK)"
+	cd native && go build -tags netgo -trimpath -buildmode=c-archive -o "$(SDK)/liboaknet.a" .
+
+cli:
+	mkdir -p "$(dir $(abspath $(OAK)))"
+	go build -C ../.. -o "$(OAK)" .
+
+oakcurl: native cli
+	"$(OAK)" build -o "$(dir $(abspath $(OAK)))oakcurl" ../../cmd/oakcurl
+
+generate:
+	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
+
+test: oakcurl
+	cd native && OAK="$(OAK)" go test -race -count=1 ./...
+	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
+	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
+	"$(OAK)" test --fuzz '^FuzzWireFields$$' --seed 42 --runs 1000 ../../examples/protobuf
+	"$(OAK)" test --seed 42 --runs 100 ../../examples/networking
+	"$(OAK)" test --seed 42 --runs 100 ../../cmd/oakcurl
+	python3 tools/mutations.py "$(OAK)"
+	cd native && OAK="$(OAK)" OAKCURL="$(dir $(abspath $(OAK)))oakcurl" go test -tags=integration -count=1 -v

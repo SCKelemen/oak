@@ -307,7 +307,8 @@ type LinkInput struct {
 	// Kind is "object" for a `link` line (Path is the absolute path of the
 	// archive or object), "framework" for a `framework` line (Path is the
 	// framework name), or "source" for the C shim a standard library
-	// realization links (Path is the file name to write Source under).
+	// realization links (Path is the file name to write Source under). An
+	// "sdk" input is a target archive shipped alongside the Oak executable.
 	Kind string
 	Path string
 	// Source is the C text of a "source" input (stdlib.NativeShims).
@@ -2598,6 +2599,7 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	// A standard library realization's shim follows the manifests' inputs:
 	// linked whenever the package is part of the program, once.
 	var shimmed []string
+	usesNetwork := false
 	seenShim := map[string]bool{}
 	for path, pkg := range l.packages {
 		if pkg.Dir != "<stdlib>" {
@@ -2606,6 +2608,10 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 		realization := path
 		if target, replaced := l.realizations[path]; replaced {
 			realization = target
+		}
+		switch realization {
+		case "net/http", "net/tcp", "net/udp", "net/quic", "net/stream":
+			usesNetwork = true
 		}
 		if _, hasShim := stdlib.NativeShims[realization]; hasShim && !seenShim[realization] {
 			seenShim[realization] = true
@@ -2616,6 +2622,9 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 	for _, path := range shimmed {
 		shim := stdlib.NativeShims[path]
 		links = append(links, LinkInput{Module: "stdlib", Kind: "source", Path: shim.File, Source: shim.Source})
+	}
+	if usesNetwork {
+		links = append(links, LinkInput{Module: "stdlib", Kind: "sdk", Path: "liboaknet.a"})
 	}
 	return links
 }

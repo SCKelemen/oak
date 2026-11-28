@@ -1,0 +1,27 @@
+package main
+
+import("net/http")
+import("example.com/networking/echo")
+
+import("net/status")
+
+handle: (req: http.Request): status.Code {
+  http.matches(req, "GET", "/header") ? {
+    data: [32]u8
+    received: Result[u32, status.Code] = http.header(req, "X-Request-Id", span(&data))
+    value: []u8 = view(&data)
+    received ? | .Ok(n) => http.respond(req, u32(200), "text/plain", subslice(value, u32(0), n)) | .Err(e) => e
+  } | http.matches(req, "GET", "/forgotten") ? { .Internal } | { echo.handle(req) }
+}
+
+write_ready: (fd: c.Int, data: c.Ptr, count: c.Size): c.Long effects { Host.Write } = c.extern("write")
+serve: (server: http.Server): i32 {
+  port: u32 = http.port(server) ? | .Ok(n) => n | .Err(e) => u32(0)
+  encoded: [2]u8 = [u8_trunc_u32(port >> u32(8)), u8_trunc_u32(port)]
+  signal: []u8 = view(&encoded)
+  _ = write_ready(c.Int(1), c.span_of(signal))
+  _ = http.serve(server, handle)
+  http.close(server)
+  i32(0)
+}
+main: (): i32 = http.listen_all("127.0.0.1:0", "CERT_FILE", "KEY_FILE") ? | .Ok(s) => serve(s) | .Err(e) => i32(1)
