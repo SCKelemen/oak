@@ -172,6 +172,9 @@ type CodeGenerator struct {
 	// protocolTables records which protocols' transition tables (or
 	// shift rows) have been emitted, so the three step functions share one.
 	protocolTables map[string]bool
+	// matchAliases maps the name an expression-position catch-all arm
+	// binds to the scrutinee it stands for (emitInlineArmBody).
+	matchAliases map[string]*matchAlias
 	// lineDirectives enables #line directives before every function and
 	// statement (docs/spec/90-backend.md section 10), so C diagnostics and
 	// debuggers attribute generated code to the Oak source line.
@@ -1387,14 +1390,81 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			cg.write("  }\n")
 			continue
 		}
-		// Wildcard: unconditional; later arms are unreachable by
-		// exhaustiveness analysis.
+		// Wildcard or catch-all binding: unconditional; later arms are
+		// unreachable by exhaustiveness analysis.
+		if catchAllName(arm.Pattern) != "" {
+			cg.write("  {\n")
+			restore := cg.emitCatchAllBinding(arm.Pattern, match.Scrutinee, tc)
+			cg.emitMatchArmReturn(arm.Body, tc)
+			restore()
+			cg.write("  }\n")
+			return
+		}
 		cg.emitMatchArmReturn(arm.Body, tc)
 		return
 	}
 	// Exhaustiveness is checked upstream; if control ever falls through the
 	// guards, that impossibility is a fail-stop, never undefined behavior.
 	cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+}
+
+// catchAllName is the name a catch-all arm binds (`| other => ...`), or ""
+// for a wildcard and for `_`, which binds nothing.
+func catchAllName(pattern ast.Pattern) string {
+	if binding, ok := pattern.(*ast.BindingPattern); ok && binding.Name != nil && binding.Name.Value != "_" {
+		return binding.Name.Value
+	}
+	return ""
+}
+
+// emitCatchAllBinding declares the name a catch-all arm binds: a copy of
+// the scrutinee, of the checker's recorded type, visible to the arm body
+// alone (docs/spec/30-adts-patterns.md). It returns the restore function
+// for the local-type table. Before this, the arm read an undeclared C
+// identifier.
+func (cg *CodeGenerator) emitCatchAllBinding(pattern ast.Pattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) func() {
+	name := catchAllName(pattern)
+	if name == "" {
+		return func() {}
+	}
+	cType, container := cg.checkedCType(scrutinee, tc)
+	if known := cg.localContainerOf(scrutinee); known.kind != containerUnknown {
+		container = known
+	}
+	cg.write(fmt.Sprintf("    %s %s = ", cType, cIdent(name)))
+	cg.emitExpressionFragment(scrutinee, tc)
+	cg.output.WriteString(";\n")
+	if cg.localTypes == nil {
+		cg.localTypes = make(map[string]localContainer)
+	}
+	previous, existed := cg.localTypes[name]
+	cg.localTypes[name] = container
+	return func() {
+		if existed {
+			cg.localTypes[name] = previous
+		} else {
+			delete(cg.localTypes, name)
+		}
+	}
+}
+
+// checkedCType is an expression's C type from the checker's recorded type,
+// with its local-container class; __typeof__ when the type has no C
+// spelling, as for sequenced temporaries (sequenceTemporary).
+func (cg *CodeGenerator) checkedCType(expr ast.Expression, tc *typechecker.TypeChecker) (string, localContainer) {
+	var checked typechecker.Type
+	if tc != nil {
+		if tok, positioned := ast.ExpressionToken(expr); positioned {
+			checked, _ = tc.ExpressionTypeAt(tok)
+		}
+		if checked == nil && tc.Env() != nil {
+			checked = tc.Env().CheckedExpressionType(expr)
+		}
+	}
+	if typeExpr, ok := checkedTypeExpression(checked); ok {
+		return cg.parseTypeExpression(typeExpr), cg.classifyContainer(typeExpr)
+	}
+	return fmt.Sprintf("__typeof__( %s )", cg.fragmentText(expr, tc)), localContainer{kind: containerUnknown}
 }
 
 // Keep simple value arms in their existing expression form. A compound arm
@@ -1535,13 +1605,21 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 			cg.write("  }\n")
 			continue
 		}
-		// A fallback executes only when no preceding arm matched.
+		// A fallback executes only when no preceding arm matched. A
+		// catch-all that names the scrutinee declares it in its own block.
+		block := guarded || catchAllName(arm.Pattern) != ""
 		if guarded {
 			cg.write("  else {\n")
+		} else if block {
+			cg.write("  {\n")
+		}
+		restore := cg.emitCatchAllBinding(arm.Pattern, match.Scrutinee, tc)
+		if block {
 			cg.indentLevel++
 		}
 		emitBody(arm.Body)
-		if guarded {
+		restore()
+		if block {
 			cg.indentLevel--
 			cg.write("  }\n")
 		}
@@ -3163,9 +3241,48 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			}
 		}
 	}
+	// A match whose catch-all names the scrutinee (`| other => ...`) needs
+	// that binding declared, which only the guarded form can do: hoist a
+	// non-identifier scrutinee into a temporary, evaluated once, then emit
+	// the guarded returns against it.
+	if match, ok := expr.(*ast.MatchExpression); ok && hasCatchAllBinding(match) {
+		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
+			tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
+			cg.scrutineeCounter++
+			cType, container := cg.checkedCType(match.Scrutinee, tc)
+			cg.write(fmt.Sprintf("  %s %s = ", cType, cIdent(tmp)))
+			cg.emitExpressionFragment(match.Scrutinee, tc)
+			cg.output.WriteString(";\n")
+			if cg.localTypes == nil {
+				cg.localTypes = map[string]localContainer{}
+			}
+			cg.localTypes[tmp] = container
+			hoisted := &ast.MatchExpression{
+				BaseNode:  match.BaseNode,
+				Token:     match.Token, // same position: resolution carries over
+				Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
+				Arms:      match.Arms,
+			}
+			if discipline.LowerableMatchShape(hoisted) {
+				cg.emitMatchReturn(hoisted, tc)
+				return
+			}
+			expr = hoisted
+		}
+	}
 	cg.write("  return ")
 	cg.emitExpressionFragment(expr, tc)
 	cg.write(";\n")
+}
+
+// hasCatchAllBinding reports a match with an arm that binds its scrutinee.
+func hasCatchAllBinding(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if catchAllName(arm.Pattern) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // emitStatementExpression emits C code for an expression used as a statement
@@ -3313,6 +3430,17 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("oak_Bool_False")
 		}
 	case *ast.Identifier:
+		// The name an expression-position catch-all binds reads its
+		// scrutinee (emitInlineArmBody). The scrutinee's own names belong
+		// to the enclosing scope, so the alias steps aside while it emits.
+		if alias, aliased := cg.matchAliases[e.Value]; aliased {
+			cg.restoreMatchAlias(e.Value, alias.outer)
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(alias.value, tc)
+			cg.output.WriteString(" )")
+			cg.matchAliases[e.Value] = alias
+			return
+		}
 		// A program function named as a value (passed to a higher-order
 		// function, stored in a function-typed binding) is its C symbol. A
 		// local of the same name — scope is per package, so an imported
@@ -3931,7 +4059,7 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 		for i, arm := range expr.Arms {
 			last := i == len(expr.Arms)-1
 			if last {
-				cg.emitExpressionFragment(arm.Body, tc)
+				cg.emitInlineArmBody(expr, arm, tc)
 				break
 			}
 			cg.output.WriteString("( ")
@@ -3943,12 +4071,72 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 				cg.output.WriteString("1") // wildcard
 			}
 			cg.output.WriteString(" ) ? ")
-			cg.emitExpressionFragment(arm.Body, tc)
+			cg.emitInlineArmBody(expr, arm, tc)
 			cg.output.WriteString(" : ")
 		}
 	}
 
 	cg.output.WriteString(" )")
+}
+
+// emitInlineArmBody emits an arm of an expression-position match. A C
+// expression cannot declare the name a catch-all binds, so each read of the
+// name reads the scrutinee again. That is exact when the scrutinee calls
+// nothing effectful and the arm cannot change what the scrutinee reads
+// (inlineBindingExact). Anything else is an error that names the fix,
+// never C with an undeclared identifier.
+func (cg *CodeGenerator) emitInlineArmBody(match *ast.MatchExpression, arm *ast.MatchArm, tc *typechecker.TypeChecker) {
+	name := catchAllName(arm.Pattern)
+	if name == "" {
+		cg.emitExpressionFragment(arm.Body, tc)
+		return
+	}
+	if !cg.inlineBindingExact(match.Scrutinee, arm.Body, tc) {
+		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the catch-all arm `%s => ...` is inside a larger expression, where C cannot declare `%s`, and its scrutinee could change before `%s` is read; bind the match to a local on its own line first", arm.Token.Line, arm.Token.Column, name, name, name))
+		cg.output.WriteString("0")
+		return
+	}
+	if cg.matchAliases == nil {
+		cg.matchAliases = map[string]*matchAlias{}
+	}
+	outer := cg.matchAliases[name]
+	cg.matchAliases[name] = &matchAlias{value: match.Scrutinee, outer: outer}
+	cg.emitExpressionFragment(arm.Body, tc)
+	cg.restoreMatchAlias(name, outer)
+}
+
+// matchAlias is the scrutinee an expression-position catch-all's name
+// stands for, and the binding of the same name it shadows.
+type matchAlias struct {
+	value ast.Expression
+	outer *matchAlias
+}
+
+func (cg *CodeGenerator) restoreMatchAlias(name string, alias *matchAlias) {
+	if alias == nil {
+		delete(cg.matchAliases, name)
+	} else {
+		cg.matchAliases[name] = alias
+	}
+}
+
+// inlineBindingExact reports whether reading the scrutinee again at each
+// use of the binding is the binding's value: the scrutinee makes no
+// effectful call (it would run again), no call in the arm writes a root the
+// scrutinee reads, and no effectful call in the arm runs while the
+// scrutinee reads a global (codegen/sequence.go summarize).
+func (cg *CodeGenerator) inlineBindingExact(scrutinee, body ast.Expression, tc *typechecker.TypeChecker) bool {
+	read := cg.summarize(scrutinee, tc)
+	if read.effectful {
+		return false
+	}
+	arm := cg.summarize(body, tc)
+	for root := range read.reads {
+		if arm.writes[root] {
+			return false
+		}
+	}
+	return !(read.global && arm.effectful)
 }
 
 // Helper functions for name mangling and type parsing

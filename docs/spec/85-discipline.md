@@ -82,9 +82,10 @@ Current enforcement:
   `continue` in a `while (1)` frame): accepted silently, genuinely
   constant-stack. Lowerable tail sites are the body result, block trailing
   expressions, and the arms of result-position matches over an identifier
-  scrutinee with literal/wildcard patterns — so terminating recursion
-  (base case + tail call) lowers, with base-case arms becoming guarded
-  returns.
+  scrutinee with literal, wildcard, catch-all binding (`| m => f(m - 1)`,
+  the binding declared in its arm) and variant patterns — so terminating
+  recursion (base case + tail call) lowers, with base-case arms becoming
+  guarded returns.
 - Mutual tail recursion whose members share one signature (types and
   parameter names) and whose member calls all sit in result position
   **compiles to a trampoline**: one engine function with a state tag per
@@ -92,7 +93,7 @@ Current enforcement:
   single frame, and thin wrappers preserving each member's identity. This
   is the cooperative state-machine / superloop shape of embedded firmware.
 - Tail-only cycles the backend does not lower yet (mismatched signatures,
-  binding/variant-pattern arms, non-identifier scrutinees) are accepted
+  nested patterns, non-identifier scrutinees) are accepted
   with the recorded obligation
   `OAK-D0102` (warning): eliminable in principle, elimination not yet
   guaranteed. Strict profile treats this as a rejection until lowering

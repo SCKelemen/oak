@@ -414,11 +414,15 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 }
 
 // matchNeedsHoist reports whether a value-position match cannot inline as a
-// C expression: variant patterns need tag guards and payload bindings, and
+// C expression: variant patterns need tag guards and payload bindings, a
+// named catch-all (`| other => ...`) needs its binding declared, and
 // statement-bearing block arms need statement position.
 func matchNeedsHoist(match *ast.MatchExpression) bool {
 	for _, arm := range match.Arms {
 		if _, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant {
+			return true
+		}
+		if binding, isBinding := arm.Pattern.(*ast.BindingPattern); isBinding && binding.Name != nil && binding.Name.Value != "_" {
 			return true
 		}
 		if branchCarriesStatements(arm.Body) {

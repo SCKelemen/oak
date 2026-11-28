@@ -363,7 +363,10 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 		case *ast.LiteralPattern, *ast.WildcardPattern:
 		case *ast.BindingPattern:
 			// `_` parses as a binding named "_": semantically the wildcard.
-			if pattern.Name == nil || pattern.Name.Value != "_" {
+			// A named catch-all (`| other => ...`) binds the scrutinee; the
+			// backend declares it before the arm body (codegen
+			// emitCatchAllBinding).
+			if pattern.Name == nil {
 				return false
 			}
 		case *ast.VariantPattern:
