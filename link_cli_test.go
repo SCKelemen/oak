@@ -82,10 +82,10 @@ main: (): i32 {
 	}
 }
 
-// `oak build -link oak` and `-verified` for darwin/arm64 write a Mach-O
+// `oak build --link oak` and `--verified` for darwin/arm64 write a Mach-O
 // executable with the Oak assembler alone (docs/spec/94-assembler.md §9):
 // no C compiler and no system linker run, so the build works on any host;
-// an arm64 Mac runs it. `-link oak-image`, the freestanding ELF image,
+// an arm64 Mac runs it. `--link oak-image`, the freestanding ELF image,
 // refuses the target.
 func TestBuildLinkOakDarwinExecutable(t *testing.T) {
 	app := writeTree(t, map[string]string{"demo.oak": `twice: (value: i32): i32 = value + value
@@ -98,11 +98,11 @@ main: (): i32 {
 	source := filepath.Join(app, "demo.oak")
 	dir := t.TempDir()
 	linked, verified := filepath.Join(dir, "demo"), filepath.Join(dir, "demo-verified")
-	if code, out := runCLI(t, buildPackage, []string{"-link", "oak", "-target", "darwin/arm64", "-o", linked, source}); code != 0 || !strings.Contains(out, "linked by the Oak assembler") {
-		t.Fatalf("-link oak: %d\n%s", code, out)
+	if code, out := oak(t, "build", "--link", "oak", "--target", "darwin/arm64", "-o", linked, source); code != 0 || !strings.Contains(out, "linked by the Oak assembler") {
+		t.Fatalf("--link oak: %d\n%s", code, out)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-verified", "-target", "darwin/arm64", "-o", verified, source}); code != 0 || !strings.Contains(out, "linked by the Oak assembler") {
-		t.Fatalf("-verified: %d\n%s", code, out)
+	if code, out := oak(t, "build", "--verified", "--target", "darwin/arm64", "-o", verified, source); code != 0 || !strings.Contains(out, "linked by the Oak assembler") {
+		t.Fatalf("--verified: %d\n%s", code, out)
 	}
 	image, err := os.ReadFile(linked)
 	if err != nil {
@@ -114,10 +114,10 @@ main: (): i32 {
 	}
 	file.Close()
 	if again, err := os.ReadFile(verified); err != nil || !bytes.Equal(again, image) {
-		t.Fatalf("-verified and -link oak wrote different images (%v)", err)
+		t.Fatalf("--verified and --link oak wrote different images (%v)", err)
 	}
-	if code, out := runCLI(t, buildPackage, []string{"-link", "oak-image", "-target", "darwin/arm64", "-o", filepath.Join(dir, "image"), source}); code != 2 || !strings.Contains(out, "use -link oak") {
-		t.Fatalf("-link oak-image for darwin: %d\n%s", code, out)
+	if code, out := oak(t, "build", "--link", "oak-image", "--target", "darwin/arm64", "-o", filepath.Join(dir, "image"), source); code != 2 || !strings.Contains(out, "use --link oak") {
+		t.Fatalf("--link oak-image for darwin: %d\n%s", code, out)
 	}
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		t.Skipf("the executable runs on darwin/arm64, not %s/%s", runtime.GOOS, runtime.GOARCH)

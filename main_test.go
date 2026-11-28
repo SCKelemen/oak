@@ -31,7 +31,7 @@ func TestNativeCorpusExecutables(t *testing.T) {
 	} {
 		t.Run(filepath.Base(tc.source), func(t *testing.T) {
 			binary := filepath.Join(t.TempDir(), "program")
-			if code, log := runCLI(t, buildPackage, []string{"-native", "-o", binary, tc.source}); code != 0 {
+			if code, log := oak(t, "build", "--native", "-o", binary, tc.source); code != 0 {
 				t.Fatalf("native build exited %d\n%s", code, log)
 			}
 			cmd := exec.CommandContext(t.Context(), binary)

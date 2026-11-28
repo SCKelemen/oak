@@ -5076,7 +5076,7 @@ language (strings, the assertion message, the host boundary) as Oak or
 asm units, and the compiler itself in Oak.
 
 **Mach-O executables on darwin/arm64 (2026-11-28; `asm/macho_executable.go`,
-`oak build -link oak` and `-verified`).** For `darwin/arm64` the same
+`oak build --link oak` and `--verified`).** For `darwin/arm64` the same
 admission, layout, and relocation resolution write a Mach-O executable —
 no C compiler, no system linker — in the only form arm64 macOS runs:
 position-independent, started by dyld, and code-signed. There is no start
@@ -5118,7 +5118,7 @@ with `CS_EXECSEG_MAIN_BINARY`. The image is a function of the program: no
 timestamps; `LC_UUID` is SHA-256 of the signed bytes (the UUID zero) as an
 RFC 9562 version-8 UUID, and the signing identifier is `oak-` with its
 first eight bytes in hex. Refused besides what the ELF writer refuses:
-another lane, a load address other than 0x100000000, and `-link
+another lane, a load address other than 0x100000000, and `--link
 oak-image`, which is the freestanding ELF image. Checked
 (`asm/macho_executable_test.go`, on any host): Go's `debug/macho` decodes
 the header, the load commands and their sizes, the segment and section
@@ -5130,13 +5130,13 @@ Executed on an arm64 Mac (`compiler/e2e_native_darwin_exec_test.go`,
 darwin/arm64 hosts only): 53 programs — the native execution corpus, the
 constant tables, 37 syntax-corpus programs and 9 golden sources — linked by
 Oak pass `codesign --verify --strict` and dyld's own validator
-(`dyld_info -validate_only`), run, and exit as the system-linked `-native`
+(`dyld_info -validate_only`), run, and exit as the system-linked `--native`
 build of the same bodies does, and as the syntax corpus's file names
 record; one flipped `__text` bit in the unit test's image makes the kernel
-kill it, so the signature is load-bearing; a `-verified` build is
+kill it, so the signature is load-bearing; a `--verified` build is
 byte-identical to the plain link (`link_cli_test.go`); a C body, an
 extern binding, a global, a missing `main`, an unproven body under
-`-verified`, and `darwin/amd64` refuse by name. The proof boundary does
+`--verified`, and `darwin/amd64` refuse by name. The proof boundary does
 not move: the Mach-O container (load
 commands, symbol tables, the fixups and trie encodings, the signature) is
 trusted as the ELF writer is, and the environment — XNU's Mach-O loader and
@@ -7557,8 +7557,8 @@ verified profile nor `allNative` counts the unreached bodies
 imported the standard library lowered and verified every library body:
 `examples/stdlib_ring.oak` spent 612 s of wall time and 10.5 GB of
 resident memory on 726 verdicts for a program that reaches 7, and now
-builds in 4.5 s and 290 MB with the verdict cache off; `-link oak` links
-it for linux/arm64, and `-verified` refuses it on one reached body (`main`,
+builds in 4.5 s and 290 MB with the verdict cache off; `--link oak` links
+it for linux/arm64, and `--verified` refuses it on one reached body (`main`,
 a local `[*]RingCursor`) instead of hundreds of unreached ones. The same
 change fixed the hot spot that profiling found first: the BDD variable
 order's union-find (`componentBlaster`) walked uncompressed parent chains,

@@ -64,7 +64,7 @@ model checking is not "any N"; proofs can take hours.
 | `#gen_theorems`: one obligation per (invariant, action) | One base and one step obligation per invariant theorem (`prove/protocols.go`) | The step is over every line at once: a failure does not name the action, and a Lean proof cannot be split per line |
 | Ladder of named claims | `decided` / `refuted` / `proved` / `open`, with the rung in the detail (`holds on all 288 reachable states`, `step open (...)`) (`125-verification.md` §3) | The rung reached is prose in the detail, not a field a tool can read |
 | Inductive invariants, counterexamples to induction | Step obligations decided by enumeration or at the bit level | **Open for array-valued data** (finding 2) |
-| `#updr` synthesis | `oak prove -solver go -synthesize` (`125-verification.md` §2c), scalar data only | **Refuses array fields and imports** (finding 2) |
+| `#updr` synthesis | `oak prove --solver go --synthesize` (`125-verification.md` §2c), scalar data only | **Refuses array fields and imports** (finding 2) |
 | Proof audit: statement, `sorry`, axioms | Axiom allow-lists in the LRAT and CNF Lean audits (`lrat_native_axioms_test.go`, `cnf_proof_audit_test.go`) | No statement-preservation check for projected protocol theorems |
 | SMT trust toggle | Checked SAT certificates (LRAT) through the Go kernel and the Oak checker (`internal/lrat`, `prove/solver/lrat.oak`) | Oak is already stronger on this axis for the bit-level rung |
 | Violations come with valid traces | A refuted invariant reports the violating state | **No trace** (finding 3) |
@@ -118,7 +118,7 @@ to.
 **2. Arrays stop the inductive and synthesis rungs.** Every protocol here
 with array data reports its step obligation `open (parameter d: field
 stages: [3]u8 is not a finite scalar, enum, or record type)`, and
-`-synthesize consistency` on two-phase commit refuses with `field stages
+`--synthesize consistency` on two-phase commit refuses with `field stages
 must have a fixed-width integer or Bool type`. Quint proves `agreement`
 inductive and synthesizes its strengthening; Oak decides it only on the
 reachable states of a fixed size. Fixed arrays are finite records, so
@@ -146,7 +146,7 @@ Each increment names its acceptance evidence; none claims more.
 | --- | --- | --- |
 | Q1 | Golden suite and this note | Landed: 13 rows agree with Quint; the format test refuses malformed lines |
 | Q2 | Every-line reading in `oak prove` for reachable states and liveness | A golden protocol where the first-line reading passes and the every-line reading is refuted, pinned both ways; `RingDemon`'s liveness checked under every line |
-| Q3 | Array-valued data in step obligations and synthesis | `agreement__step` decided; `consistency__step` refuted with a counterexample state that is unreachable (the post's narrative); `-synthesize consistency` returns a checked strengthening, compared with Quint's nine `#updr` clauses |
+| Q3 | Array-valued data in step obligations and synthesis | `agreement__step` decided; `consistency__step` refuted with a counterexample state that is unreachable (the post's narrative); `--synthesize consistency` returns a checked strengthening, compared with Quint's nine `#updr` clauses |
 | Q4 | Counterexample traces | Refutations print the shortest trace; the trace replays through the compiled projection under the C and native AArch64 lanes, and under Wasm once it admits protocol code |
 | Q5 | TLC cross-check of the golden suite | With `OAK_TLA2TOOLS_JAR` set (as `ci.yml` does), TLC's distinct-state count equals Oak's (288 for two-phase commit) and each invariant's verdict agrees. Not run on the authoring machine, which has no JVM |
 | Q6 | Quint in CI at the pinned commit | `quint run` / `quint verify` re-derive each `quint=` verdict, replacing the transcription step |

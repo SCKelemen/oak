@@ -53,6 +53,6 @@ a reviewed edit to the golden rather than silently.
    modeling decision: how sets become flag arrays, how a nondeterministic
    initial state becomes boot steps, how Quint's per-action fairness maps
    to Oak's per-step fairness.
-3. Run `oak prove -solver go file.oak`, compare every row with Quint's
+3. Run `oak prove --solver go file.oak`, compare every row with Quint's
    stated verdict, and write the `// expect` lines. A disagreement is a
    finding: record it in the note before choosing what the golden says.

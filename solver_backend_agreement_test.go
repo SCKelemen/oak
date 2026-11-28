@@ -26,12 +26,12 @@ func TestWasmSolverBackendAgreement(t *testing.T) {
 		args        []string
 		certificate string
 	}{
-		{"self-hosted proof", []string{"-solver", "self", "-cross", "none"}, "lowered to clauses in Oak and checked in Oak"},
-		{"SAT cross-check", []string{"-solver", "sat"}, "checked in Go and in Oak"},
+		{"self-hosted proof", []string{"--solver", "self", "--cross", "none"}, "lowered to clauses in Oak and checked in Oak"},
+		{"SAT cross-check", []string{"--solver", "sat"}, "checked in Go and in Oak"},
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			var output bytes.Buffer
-			code := proveCommand(append(mode.args, source), &output, &output)
+			code := oakCLI(&output, &output, append(append([]string{"prove"}, mode.args...), source)...)
 			text := output.String()
 			if code != 0 || !strings.Contains(text, "advance_step:") || !strings.Contains(text, mode.certificate) || !strings.Contains(text, "oak prove: 1 decided") {
 				t.Fatalf("exit %d\n%s", code, text)
@@ -41,7 +41,7 @@ func TestWasmSolverBackendAgreement(t *testing.T) {
 	t.Run("core wasm", func(t *testing.T) {
 		engine := wasmtest.Require(t)
 		out := filepath.Join(t.TempDir(), "program.wasm")
-		if code, log := runCLI(t, buildPackage, []string{"-target", "core/wasm32", "-o", out, source}); code != 0 {
+		if code, log := oak(t, "build", "--target", "core/wasm32", "-o", out, source); code != 0 {
 			t.Fatalf("build exited %d\n%s", code, log)
 		}
 		module, err := os.ReadFile(out)
@@ -84,14 +84,14 @@ equal(main(), 0);`
 				if runtime.GOARCH != "arm64" {
 					t.Skip("requires an ARM64 host")
 				}
-				args = append([]string{"-native"}, args...)
+				args = append([]string{"--native"}, args...)
 			case "verified ARM64":
 				if runtime.GOARCH != "arm64" || (runtime.GOOS != "linux" && runtime.GOOS != "darwin") {
 					t.Skip("requires an ARM64 host that can execute Oak's linked binary")
 				}
-				args = append([]string{"-verified", "-target", runtime.GOOS + "/arm64"}, args...)
+				args = append([]string{"--verified", "--target", runtime.GOOS + "/arm64"}, args...)
 			}
-			code, log := runCLI(t, buildPackage, args)
+			code, log := oak(t, append([]string{"build"}, args...)...)
 			if code != 0 {
 				t.Fatalf("build exited %d\n%s", code, log)
 			}
@@ -103,7 +103,7 @@ equal(main(), 0);`
 						t.Fatalf("missing native verdict for %s\n%s", symbol, log)
 					}
 				}
-				code, objectLog := runCLI(t, buildPackage, []string{"-native", "-o", out + ".o", source})
+				code, objectLog := oak(t, "build", "--native", "-o", out+".o", source)
 				if code != 0 || !strings.Contains(objectLog, "asm unit advance: proven equal") {
 					t.Fatalf("native object exit %d\n%s", code, objectLog)
 				}
