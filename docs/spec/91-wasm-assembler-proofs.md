@@ -24,6 +24,13 @@ changing either the destination prefix or its spare backing storage.
 This is 58 opcode forms in total. All other opcodes refuse. Numeric instructions are the scalar-v1 comparisons,
 add/subtract/multiply, divide/remainder and bitwise operations; `i64.eqz`, shifts,
 memory, floating point, SIMD and extension prefixes are not silently admitted.
+The scalar-v2 profile ([91-wasm.md](91-wasm.md) §2.3–§2.4) adds seven opcodes
+(`i32.shl`, `i32.shr_u`, `i64.shl`, `i64.shr_u`, `i32.wrap_i64`,
+`i64.extend_i32_s`, `i64.extend_i32_u`) and multi-value function results. The
+production emitter writes them directly and the independent `wasm/check`
+decoder/validator admits them, but this assembler, its Oak twin and the Lean
+instruction model are unchanged: the model theorems and finite production pins
+below cover the v1 vocabulary only. Extending all three is open.
 `else` and `end` are tokens, not standalone well-typed programs. The assembler
 does not claim index resolution, control nesting, stack typing, or trap freedom.
 
@@ -263,7 +270,7 @@ laws do not establish source compilation, module admission, or runtime behavior.
 | Implementation refinement | Prove Go encoder and exact module parser/type-validator correspondence; discharge compiler/extractor correspondence beyond the stated modeling boundary |
 | Decoded semantics | Extend scalar type safety through control/calls and prove full validator correspondence |
 | Compiler correctness | Source/OptIR-to-decoded-Wasm refinement, edge-copy and structured/dispatch control proofs, certificate identity and authoritative admission |
-| Language/library coverage | Narrow integers, conversions and checked shifts; memory/aggregates/globals; explicit float/SIMD/atomic profiles; corresponding stdlib coverage |
+| Language/library coverage | Assembler, Oak twin and Lean model for the v2 shift/wrap/extend opcodes and multi-value types; memory, arrays, spans and mutable globals; explicit float/SIMD/atomic profiles; corresponding stdlib coverage |
 | Modules and environment | Oak module writer and symbolic linking, layout/index/section-length proofs, declared browser/WASI imports and runtime contracts |
 | Self-hosting | Compile and run the complete Oak compiler/prover/assembler on Wasm and independently check the exact resulting module artifacts |
 

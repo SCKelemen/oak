@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	Profile          = "oak.wasm.scalar.v1"
-	Validator        = "oak.wasm.check.v1"
+	Profile          = "oak.wasm.scalar.v2"
+	Validator        = "oak.wasm.check.v2"
 	CoreSpecRevision = "779957d81feca2ec6a372c40a9130e28ef390645"
 	MaxModuleBytes   = 1 << 20
 	maxFunctions     = 128
 	maxParameters    = 64
+	maxResults       = 16    // scalar v2 multi-value results (flattened aggregates)
 	maxLocals        = 16449 // SSA locals, parameters and dispatcher PC
 	maxTotalLocals   = 65536
 	maxInstructions  = 262144
@@ -97,7 +98,7 @@ func Validate(data []byte) (Report, error) {
 				for j, count := 0, s.count(maxParameters); j < count && s.err == nil; j++ {
 					sig.parameters = append(sig.parameters, s.valueType())
 				}
-				for j, count := 0, s.count(1); j < count && s.err == nil; j++ {
+				for j, count := 0, s.count(maxResults); j < count && s.err == nil; j++ {
 					sig.results = append(sig.results, s.valueType())
 				}
 				types = append(types, sig)

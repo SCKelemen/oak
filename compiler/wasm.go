@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/target"
@@ -13,7 +12,9 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-const wasmEncodeRevision = "oak.wasm.encode.v10/" + wasm.Profile
+// v11: the nested-region stackification (v10 upstream) merged with the
+// scalar.v2 forms (v10 on that branch); neither v10 names this encoder.
+const wasmEncodeRevision = "oak.wasm.encode.v11/" + wasm.Profile
 
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.
@@ -50,13 +51,14 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		if len(model.AsmFunctions) != 0 {
 			return WasmEmission{}, fmt.Errorf("wasm: assembler units are unsupported")
 		}
+		profile, functions, err := wasmDeclarations(model)
+		if err != nil {
+			return WasmEmission{}, err
+		}
 		planner := newOptIRCallEffectPlanner(model.Tree.Root, model.TypeChecker, nil)
+		planner.profile = profile
 		var inputs []wasm.FunctionInput
-		for _, stmt := range model.Tree.Root.Statements {
-			fn, ok := stmt.(*ast.FunctionStatement)
-			if !ok {
-				return WasmEmission{}, fmt.Errorf("wasm: scalar profile supports function declarations only (got %T)", stmt)
-			}
+		for _, fn := range functions {
 			if fn.Name == nil || fn.Body == nil || fn.ExternSymbol != "" || fn.AsmBacked || len(fn.TypeParams) != 0 || fn.Receiver != nil || len(fn.Dispatch) != 0 {
 				return WasmEmission{}, fmt.Errorf("wasm: requires concrete, non-extern, non-dispatched functions")
 			}

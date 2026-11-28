@@ -462,9 +462,11 @@ func classifyMemoryCallEffect(reads, writes bool) MemoryCallEffect {
 func isKnownMemoryOperation(code string) bool {
 	switch code {
 	case OpConstBool, OpConstInt, OpConstUnit, OpCopy, OpCastInt,
+		OpIntTrunc, OpIntSaturate, OpIntBits,
 		OpBoolNot, OpIntNeg, OpIntAdd, OpIntSub, OpIntMul, OpIntDiv, OpIntRem,
 		OpIntAnd, OpIntOr, OpIntXor, OpIntShl, OpIntShr,
 		OpEqual, OpNotEqual, OpLess, OpLessEqual, OpGreater, OpGreaterEqual,
+		OpAssert, // its only effect is the trap: control, not memory state
 		OpLoadRegion,
 		OpStoreRegion:
 		return true

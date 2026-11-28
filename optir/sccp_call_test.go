@@ -36,7 +36,6 @@ func TestSCCPCallRequiresClosedSchema(t *testing.T) {
 		wantError string
 	}{
 		{name: "no result", mutate: func(call *Operation) { call.Results = nil }, wantError: "0 results"},
-		{name: "multiple results", mutate: func(call *Operation) { call.Results = append(call.Results, sccpValue(3, "u32")) }, wantError: "2 results"},
 		{name: "no effect", mutate: func(call *Operation) { call.Effects = nil }, wantError: "exactly one call effect"},
 		{name: "wrong effect", mutate: func(call *Operation) { call.Effects = []Effect{EffectReadMemory} }, wantError: "exactly one call effect"},
 		{name: "duplicate effect", mutate: func(call *Operation) { call.Effects = []Effect{EffectCall, EffectCall} }, wantError: "exactly one call effect"},
@@ -58,6 +57,24 @@ func TestSCCPCallRequiresClosedSchema(t *testing.T) {
 				t.Fatalf("malformed call error = %v, want substring %q", err, test.wantError)
 			}
 		})
+	}
+}
+
+// A direct call to a callee with a flattened aggregate result (the Wasm
+// profile's multi-value calls) has several results; each stays overdefined.
+func TestSCCPMultiResultCallStaysOverdefined(t *testing.T) {
+	call := validSCCPCall()
+	call.Results = append(call.Results, sccpValue(3, "u32"))
+	cfg := sccpCallCFG(call)
+	cfg.Blocks[0].Terminator.Values = []ValueID{3}
+	result, err := AnalyzeSCCP(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range result.Values {
+		if (value.Value == 2 || value.Value == 3) && value.State != LatticeOverdefined {
+			t.Fatalf("call result %d is %v, want overdefined", value.Value, value.State)
+		}
 	}
 }
 
