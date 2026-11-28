@@ -33,9 +33,10 @@ go run ./tools/lanes --oak build/oak --lanes c,wasm,c-wasm   # a subset of lanes
 the refusal (`wasm: scalar profile supports function declarations only`,
 `link: main stayed with the C backend`, ...). `OAK_WASM_TEST_ENGINE=deno|node`
 picks the Wasm engine; otherwise Deno, then a Node that starts, is used. The
-WASI host in `run.mjs` provides `proc_exit` and `fd_write` only, so a
-program whose C needs more of WASI fails visibly rather than running on a
-pretend host.
+WASI host in `run.mjs` is minimal and stated: an empty environment, no
+arguments, `fd_write` to standard error and `proc_exit`; any other call
+returns ENOSYS, so a program whose C needs more of WASI fails visibly rather
+than running on a pretend host.
 
 The default corpus is `golden/*_0_source.oak`, `examples/*.oak` and the
 `compiler/testdata/syntax` programs that declare `main`. Agreement here is
