@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -337,53 +338,78 @@ sat_mode: (): Bool {
 // they are learned, then the verdict line and, when satisfiable, the model.
 sat_main: (): i32 {
   chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  header_bytes_raw: c.Ptr = malloc(c.Size(LRAT_HEADER_WORDS * u32(4)))
-  header_words_raw: c.Ptr = malloc(c.Size(LRAT_HEADER_WORDS * u32(4)))
-  header_ok: Bool = false
-  h: [8]u32
-  unsafe {
-    header_bytes: Buffer[u8] = c.own[u8](header_bytes_raw, LRAT_HEADER_WORDS * u32(4))
-    header_ok = read_fully(chunk_raw, span(&header_bytes), LRAT_HEADER_WORDS * u32(4))
-    header_words: Buffer[u32] = c.own[u32](header_words_raw, LRAT_HEADER_WORDS)
-    words_of(view(&header_bytes), span(&header_words), LRAT_HEADER_WORDS)
-    lrat_fill(span(&h), view(&header_words), LRAT_HEADER_WORDS)
-    free(c.disown(header_words))
-    free(c.disown(header_bytes))
+  chunk_raw == c.null() ? { sat_report_unknown(SAT_EXCEEDED_STORE, u32(0)) } | {
+    header_bytes: [32]u8
+    h: [8]u32
+    read_fully(chunk_raw, span(&header_bytes), u32(32)) ? {
+      words_of(view(&header_bytes), span(&h), LRAT_HEADER_WORDS)
+      sat_read_formula(chunk_raw, view(&h))
+    } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
+    free(chunk_raw)
   }
-  header_ok = header_ok && h[u32(0)] == LRAT_MAGIC
-  variables: u32 = header_ok ? { h[u32(1)] } | { u32(0) }
-  body_words: u32 = header_ok ? { h[u32(3)] } | { u32(0) }
-  clause_cap: u32 = header_ok ? { h[u32(5)] + u32(1) } | { u32(1) }
-  store_cap: u32 = header_ok ? { h[u32(6)] + u32(1) } | { u32(1) }
-  budget: u32 = header_ok ? { h[u32(7)] } | { u32(0) }
-  total: u32 = LRAT_HEADER_WORDS + body_words
-  l: SatLayout = sat_layout(variables, clause_cap, store_cap, u32(0))
-  bytes_raw: c.Ptr = malloc(c.Size(body_words * u32(4) + u32(4)))
-  words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
-  arena_raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
-  status: u32 = SAT_MALFORMED
-  unsafe {
-    body: Buffer[u8] = c.own[u8](bytes_raw, body_words * u32(4) + u32(4))
-    body_ok: Bool = body_words == u32(0) || read_fully(chunk_raw, span(&body), body_words * u32(4))
-    words: Buffer[u32] = c.own[u32](words_raw, total)
-    lrat_fill(span(&words), view(&h), LRAT_HEADER_WORDS)
-    lrat_words_at(view(&body), span(&words), LRAT_HEADER_WORDS, body_words)
-    arena: Buffer[u32] = c.own[u32](arena_raw, l.total)
-    header_ok && body_ok && sat_init(l, span(&arena), view(&words), budget, false) ? {
-      status = sat_solve(l, span(&arena))
-    } | { }
-    status == SAT_SATISFIABLE ? {
-      arena_view: []u32 = view(&arena)
-      assignment: []u32 = subslice(arena_view, l.assign_at, variables)
-      sat_check_model(view(&words), assignment) ? { } | { status = SAT_MALFORMED }
-    } | { }
-    sat_report(l, span(&arena), status, variables)
-    free(c.disown(arena))
-    free(c.disown(words))
-    free(c.disown(body))
-  }
-  free(chunk_raw)
   0
+}
+
+sat_read_formula: (chunk_raw: c.Ptr, h: []u32): () {
+  n: u32 = h[u32(3)]
+  h[u32(0)] == LRAT_MAGIC && h[u32(4)] == u32(0) && h[u32(2)] <= n ? {
+    // Leave room for the header and the extra slot in each arena capacity.
+    fits: Bool = n <= u32(1073741823) - LRAT_HEADER_WORDS &&
+      h[u32(5)] < SAT_NONE && h[u32(6)] < SAT_NONE &&
+      sat_allocation_fits(h[u32(1)], h[u32(5)] + u32(1), h[u32(6)] + u32(1), u32(0))
+    fits ? {
+      total: u32 = LRAT_HEADER_WORDS + n
+      raw: c.Ptr = malloc(c.Size(total * u32(4)))
+      raw != c.null() ? {
+        unsafe {
+          words: Buffer[u32] = c.own[u32](raw, total)
+          lrat_fill(span(&words), h, LRAT_HEADER_WORDS)
+          read_final_words(chunk_raw, span(&words), LRAT_HEADER_WORDS) ? {
+            sat_run_formula(view(&words))
+          } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
+          free(c.disown(words))
+        }
+      } | { sat_report_unknown(SAT_EXCEEDED_STORE, u32(0)) }
+    } | { sat_report_unknown(SAT_EXCEEDED_STORE, u32(0)) }
+  } | { sat_report_unknown(SAT_MALFORMED, u32(0)) }
+}
+
+// Decode the remaining words in bounded chunks, then require exact EOF.
+read_final_words: (chunk_raw: c.Ptr, words: [*]u32, start: u32): Bool {
+  block: [4096]u8
+  at: u32 = start
+  ok: Bool = at <= len(words)
+  while ok && at < len(words) {
+    count: u32 = len(words) - at
+    count > u32(1024) ? { count = u32(1024) }
+    ok = read_fully(chunk_raw, span(&block), count * u32(4))
+    ok ? { lrat_words_at(view(&block), words, at, count) }
+    at = at + count
+  }
+  ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
+}
+
+// The standalone reader has checked both capacity increments and the arena footprint.
+sat_run_formula: (words: []u32): () {
+  variables: u32 = words[u32(1)]
+  l: SatLayout = sat_layout(variables, words[u32(5)] + u32(1), words[u32(6)] + u32(1), u32(0))
+  raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
+  raw != c.null() ? {
+    unsafe {
+      arena: Buffer[u32] = c.own[u32](raw, l.total)
+      status: u32 = SAT_MALFORMED
+      sat_init(l, span(&arena), words, words[u32(7)], false) ? {
+        status = sat_solve(l, span(&arena))
+      } | { status = sat_state(l, span(&arena), ST_STATUS) }
+      status == SAT_SATISFIABLE ? {
+        arena_view: []u32 = view(&arena)
+        assignment: []u32 = subslice(arena_view, l.assign_at, variables)
+        sat_check_model(words, assignment) ? { } | { status = SAT_MALFORMED }
+      }
+      sat_report(l, span(&arena), status, variables)
+      free(c.disown(arena))
+    }
+  } | { sat_report_unknown(SAT_EXCEEDED_STORE, u32(0)) }
 }
 
 // sat_report writes the verdict line and, when satisfiable, the model.
@@ -412,9 +438,9 @@ sat_report: (l: SatLayout, arena: [*]u32, status: u32, variables: u32): () {
   write_byte(u8(32))
   write_u32(sat_state(l, arena, ST_BLOCK_HITS))
   write_byte(u8(10))
-  write_byte(u8(115))
-  write_byte(u8(32))
   status == SAT_SATISFIABLE ? {
+    write_byte(u8(115))
+    write_byte(u8(32))
     write_byte(u8(83))
     write_byte(u8(65))
     write_byte(u8(84))
@@ -440,6 +466,8 @@ sat_report: (l: SatLayout, arena: [*]u32, status: u32, variables: u32): () {
     write_byte(u8(10))
   } | {
     status == SAT_UNSATISFIABLE ? {
+      write_byte(u8(115))
+      write_byte(u8(32))
       write_byte(u8(85))
       write_byte(u8(78))
       write_byte(u8(83))
@@ -455,20 +483,18 @@ sat_report: (l: SatLayout, arena: [*]u32, status: u32, variables: u32): () {
       write_byte(u8(69))
       write_byte(u8(10))
     } | {
-      write_byte(u8(85))
-      write_byte(u8(78))
-      write_byte(u8(75))
-      write_byte(u8(78))
-      write_byte(u8(79))
-      write_byte(u8(87))
-      write_byte(u8(78))
-      write_byte(u8(32))
-      write_u32(status)
-      write_byte(u8(32))
-      write_u32(sat_state(l, arena, ST_CONFLICTS))
-      write_byte(u8(10))
+      sat_report_unknown(status, sat_state(l, arena, ST_CONFLICTS))
     }
   }
+}
+
+sat_report_unknown: (status: u32, conflicts: u32): () {
+  prefix: [10]u8 = [10]u8{115, 32, 85, 78, 75, 78, 79, 87, 78, 32} // "s UNKNOWN "
+  write_span(view(&prefix), u32(0), u32(10))
+  write_u32(status)
+  write_byte(u8(32))
+  write_u32(conflicts)
+  write_byte(u8(10))
 }
 
 // cnf_mode: OAK_SOLVER_MODE=cnf selects the clause engine (cnf.oak) with
@@ -486,92 +512,104 @@ cnf_mode: (): Bool {
 
 // cnf_main reads a four-word header { problem words, node budget, clause
 // region words, conflict budget } and the problem table, lowers the terms
-// to clauses in Oak, prints the formula (p, f, and i lines), then solves
-// it in this process, the certificate lines streaming as they are learned,
-// and prints the verdict. A lowering that folds the obligation to a
-// constant prints "s CONSTANT 1" (proven) or "s CONSTANT 2" (refuted); one
-// that exceeds a budget or meets an unsupported term prints "s UNKNOWN 7".
+// to clauses in Oak, prints the formula (p, f, and i lines), and solves it.
+// For UNSAT it checks the recorded proof in Oak and writes the record if
+// requested. A constant obligation prints "s CONSTANT 1" (proven) or
+// "s CONSTANT 2" (refuted). Admission and lowering failures print "s UNKNOWN 7".
 cnf_main: (): i32 {
-  chunk_raw: c.Ptr = malloc(c.Size(CHUNK))
-  header_bytes_raw: c.Ptr = malloc(c.Size(u32(16)))
-  header_words_raw: c.Ptr = malloc(c.Size(u32(16)))
-  h: [4]u32
-  header_ok: Bool = false
-  unsafe {
-    header_bytes: Buffer[u8] = c.own[u8](header_bytes_raw, u32(16))
-    header_ok = read_fully(chunk_raw, span(&header_bytes), u32(16))
-    header_words: Buffer[u32] = c.own[u32](header_words_raw, u32(4))
-    words_of(view(&header_bytes), span(&header_words), u32(4))
-    h = copy_header(view(&header_words))
-    free(c.disown(header_words))
-    free(c.disown(header_bytes))
+  chunk: c.Ptr = malloc(c.Size(CHUNK))
+  reported: Bool = false
+  chunk != c.null() ? {
+    // The four driver words and the eight problem header words are fixed.
+    bytes: [48]u8
+    header: [12]u32
+    read_fully(chunk, span(&bytes), u32(48)) ? {
+      words_of(view(&bytes), span(&header), u32(12))
+      combined: []u32 = view(&header)
+      inner: []u32 = subslice(combined, u32(4), HEADER_WORDS)
+      reported = cnf_read_problem(chunk, header[0], header[1], header[2], header[3], inner)
+    }
+    free(chunk)
   }
-  problem_words: u32 = header_ok ? { h[u32(0)] } | { u32(0) }
-  node_budget: u32 = header_ok ? { h[u32(1)] } | { u32(1) }
-  clause_words: u32 = header_ok ? { h[u32(2)] } | { u32(64) }
-  conflict_budget: u32 = header_ok ? { h[u32(3)] } | { u32(0) }
-  bytes_raw: c.Ptr = malloc(c.Size(problem_words * u32(4) + u32(4)))
-  words_raw: c.Ptr = malloc(c.Size(problem_words * u32(4) + u32(4)))
-  unsafe {
-    body: Buffer[u8] = c.own[u8](bytes_raw, problem_words * u32(4) + u32(4))
-    body_ok: Bool = problem_words > u32(0) && read_fully(chunk_raw, span(&body), problem_words * u32(4))
-    problem: Buffer[u32] = c.own[u32](words_raw, problem_words + u32(1))
-    words_of(view(&body), span(&problem), problem_words)
-    terms: u32 = body_ok && problem_words >= HEADER_WORDS ? { problem_terms(view(&problem)) } | { u32(0) }
-    l: Layout = layout_for_clauses(node_budget, terms + u32(1), clause_words)
-    arena_raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
-    arena: Buffer[u32] = c.own[u32](arena_raw, l.total)
-    outcome: u32 = body_ok && terms > u32(0) ? { cnf_lower(l, span(&arena), view(&problem)) } | { NONE }
-    outcome == NONE ? {
-      write_byte(u8(115))
-      write_byte(u8(32))
-      write_byte(u8(85))
-      write_byte(u8(78))
-      write_byte(u8(75))
-      write_byte(u8(78))
-      write_byte(u8(79))
-      write_byte(u8(87))
-      write_byte(u8(78))
-      write_byte(u8(32))
-      write_byte(u8(55))
-      write_byte(u8(10))
-    } | {
-      outcome != CNF_CLAUSE ? {
-        write_byte(u8(115))
-        write_byte(u8(32))
-        write_byte(u8(67))
-        write_byte(u8(79))
-        write_byte(u8(78))
-        write_byte(u8(83))
-        write_byte(u8(84))
-        write_byte(u8(65))
-        write_byte(u8(78))
-        write_byte(u8(84))
-        write_byte(u8(32))
+  !reported ? {
+    line: [12]u8 = [12]u8{115, 32, 85, 78, 75, 78, 79, 87, 78, 32, 55, 10} // "s UNKNOWN 7"
+    write_span(view(&line), u32(0), len(view(&line)))
+  }
+  0
+}
+
+cnf_read_problem: (chunk: c.Ptr, words: u32, cap: u32, clause_words: u32, conflicts: u32, header: []u32): Bool {
+  terms: u32 = problem_terms(header)
+  size: u64 = u64(HEADER_WORDS) + u64(problem_leaves(header)) * u64(LEAF_WORDS) +
+    u64(terms) * u64(TERM_WORDS) + u64(problem_roots(header)) + u64(problem_select_slots(header)) * u64(64)
+  reported: Bool = false
+  size == u64(words) && words <= u32(1073741823) && terms > u32(0) && problem_roots(header) > u32(0) &&
+    cap <= u32(1073741824) && clause_words >= LRAT_HEADER_WORDS ? {
+    // A single-variant BDD arena has the complete base layout. The dedicated
+    // CNF protocol supplies its clause region independently of the term count.
+    total: u64 = bdd_allocation_words(cap, terms + u32(1), next_pow2(cap * u32(2)), u32(1)) + u64(clause_words)
+    total <= u64(1073741823) ? {
+      raw: c.Ptr = malloc(c.Size(words * u32(4)))
+      raw != c.null() ? {
+        unsafe {
+          problem: Buffer[u32] = c.own[u32](raw, words)
+          lrat_fill(span(&problem), header, HEADER_WORDS)
+          read_final_words(chunk, span(&problem), HEADER_WORDS) ? {
+            l: Layout = layout_for_clauses(cap, terms + u32(1), clause_words)
+            reported = cnf_run_problem(l, view(&problem), conflicts)
+          }
+          free(c.disown(problem))
+        }
+      }
+    }
+  }
+  reported
+}
+
+cnf_run_problem: (l: Layout, problem: []u32, conflicts: u32): Bool {
+  raw: c.Ptr = malloc(c.Size(l.total * u32(4)))
+  reported: Bool = false
+  raw != c.null() ? {
+    unsafe {
+      arena: Buffer[u32] = c.own[u32](raw, l.total)
+      outcome: u32 = cnf_lower(l, span(&arena), problem)
+      outcome == CNF_PROVEN || outcome == CNF_REFUTED ? {
+        prefix: [11]u8 = [11]u8{115, 32, 67, 79, 78, 83, 84, 65, 78, 84, 32} // "s CONSTANT "
+        write_span(view(&prefix), u32(0), len(view(&prefix)))
         write_u32(outcome)
         write_byte(u8(10))
+        reported = true
       } | {
-        cnf_write_formula(l, span(&arena))
-        cnf_set_capacities(span(&arena), l.clauses_at, conflict_budget)
-        region_view: []u32 = view(&arena)
-        variables: u32 = region_view[l.clauses_at + u32(1)]
-        literal_words: u32 = region_view[l.clauses_at + u32(3)]
-        clause_cap: u32 = region_view[l.clauses_at + u32(5)]
-        store_cap: u32 = region_view[l.clauses_at + u32(6)]
-        // The solver runs quiet and records its certificate as words; the
-        // record is checked here by the checker written in Oak (the line
-        // lrat status additions deletions) and written to the file
-        // OAK_RECORD_FILE names for the Go checker, so no certificate text
-        // is printed or parsed.
-        clause_count: u32 = region_view[l.clauses_at + u32(2)]
-        record_cap: u32 = sat_record_cap(sat_conflicts(conflict_budget, clause_count), LRAT_HEADER_WORDS + literal_words)
-        sl: SatLayout = sat_layout(variables, clause_cap, store_cap, record_cap)
-        sat_raw: c.Ptr = malloc(c.Size(sl.total * u32(4)))
+        outcome == CNF_CLAUSE && cnf_sat_capacity_fits(span(&arena), l.clauses_at) ? {
+          cnf_write_formula(l, span(&arena))
+          cnf_set_capacities(span(&arena), l.clauses_at, conflicts)
+          region: []u32 = view(&arena)
+          words: u32 = LRAT_HEADER_WORDS + region[l.clauses_at + u32(3)]
+          reported = cnf_solve_formula(subslice(region, l.clauses_at, words), conflicts)
+        }
+      }
+      free(c.disown(arena))
+    }
+  }
+  reported
+}
+
+cnf_solve_formula: (formula: []u32, conflict_budget: u32): Bool {
+  variables: u32 = formula[u32(1)]
+  clause_cap: u32 = formula[u32(5)]
+  store_cap: u32 = formula[u32(6)]
+  record_cap: u32 = sat_record_cap(sat_conflicts(conflict_budget, formula[u32(2)]), len(formula))
+  reported: Bool = false
+  sat_allocation_fits(variables, clause_cap, store_cap, record_cap) ? {
+    sl: SatLayout = sat_layout(variables, clause_cap, store_cap, record_cap)
+    sat_raw: c.Ptr = malloc(c.Size(sl.total * u32(4)))
+    sat_raw != c.null() ? {
+      unsafe {
         sat_arena: Buffer[u32] = c.own[u32](sat_raw, sl.total)
         status: u32 = SAT_MALFORMED
-        sat_init(sl, span(&sat_arena), subslice(region_view, l.clauses_at, LRAT_HEADER_WORDS + literal_words), conflict_budget, true) ? {
+        sat_init(sl, span(&sat_arena), formula, conflict_budget, true) ? {
           status = sat_solve(sl, span(&sat_arena))
-        } | { }
+        } | { status = sat_state(sl, span(&sat_arena), ST_STATUS) }
         status == SAT_UNSATISFIABLE ? {
           length: u32 = sat_record_finish(sl, span(&sat_arena))
           checked: [3]u32
@@ -581,16 +619,19 @@ cnf_main: (): i32 {
           length > u32(0) ? {
             sat_view: []u32 = view(&sat_arena)
             record: []u32 = subslice(sat_view, sl.record_at, length)
-            formula: []u32 = subslice(region_view, l.clauses_at, LRAT_HEADER_WORDS + literal_words)
             accepted: u32 = lrat_check_record(formula, record, span(&checked))
             checked[u32(0)] = accepted
             path_buf: [1024]u8
-            path_len: u32 = copy_env(c_getenv(c.cstr("OAK_RECORD_FILE\0")), span(&path_buf))
-            path_len > u32(0) ? {
-              path_view: []u8 = view(&path_buf)
-              path: []u8 = subslice(path_view, u32(0), path_len + u32(1))
-              write_words_file(path, record) ? { } | { checked[u32(0)] = LRAT_CAPACITY }
-            } | { }
+            path_env: c.Ptr = c_getenv(c.cstr("OAK_RECORD_FILE\0"))
+            requested: []u8 = c.borrow_string(path_env)
+            len(requested) > u32(0) ? {
+              path_len: u32 = copy_env(path_env, span(&path_buf))
+              path_len > u32(0) ? {
+                path_view: []u8 = view(&path_buf)
+                path: []u8 = subslice(path_view, u32(0), path_len + u32(1))
+                write_words_file(path, record) ? { } | { checked[u32(0)] = LRAT_CAPACITY }
+              } | { checked[u32(0)] = LRAT_CAPACITY }
+            }
           } | { }
           write_byte(u8(108))
           write_byte(u8(114))
@@ -603,23 +644,22 @@ cnf_main: (): i32 {
           write_byte(u8(32))
           write_u32(checked[u32(2)])
           write_byte(u8(10))
+          checked[u32(0)] == LRAT_ACCEPTED ? { } | {
+            status = checked[u32(0)] == LRAT_CAPACITY ? { SAT_EXCEEDED_STORE } | { SAT_MALFORMED }
+          }
         } | { }
         status == SAT_SATISFIABLE ? {
           sat_view: []u32 = view(&sat_arena)
-          formula: []u32 = subslice(region_view, l.clauses_at, LRAT_HEADER_WORDS + literal_words)
           assignment: []u32 = subslice(sat_view, sl.assign_at, variables)
           sat_check_model(formula, assignment) ? { } | { status = SAT_MALFORMED }
         } | { }
         sat_report(sl, span(&sat_arena), status, variables)
         free(c.disown(sat_arena))
+        reported = true
       }
     }
-    free(c.disown(arena))
-    free(c.disown(problem))
-    free(c.disown(body))
   }
-  free(chunk_raw)
-  0
+  reported
 }
 
 lrat_main: (): i32 {
@@ -909,20 +949,10 @@ func oakSolverBinary() (string, error) {
 	}
 	native := os.Getenv("OAK_SOLVER_NATIVE") != ""
 	sources := map[string]string{"oak.mod": "module oak.prove.solver\noak 0.1.0\n", "bdd.oak": oakSolverSource, "lower.oak": oakLoweringSource, "syntax.oak": oakSyntaxSource, "tree.oak": oakTreeSource, "protocol.oak": oakProtocolSource, "shell.oak": oakShellSource, "lean.oak": oakLeanSource, "explore.oak": oakExploreSource, "witness.oak": oakWitnessSource, "driver.oak": oakDriverHelpersSource, "lrat.oak": oakLRATSource, "lrat.arm64.oakasm": oakLRATArm64Source, "lrat.rv64.oakasm": oakLRATRV64Source, "sat.oak": oakSATSource, "model.oak": oakModelSource, "cnf.oak": oakCNFSource, "certify.oak": oakCertifySource, "main.oak": oakSolverDriverSource}
-	// JSON gives unambiguous field boundaries and sorts source-map keys.
-	inputs, err := json.Marshal(struct {
-		Version                          string
-		Compiler, CCompiler, Target, Asm string
-		Driver                           toolchain.Driver
-		Flags                            []string
-		Native                           bool
-		Sources                          map[string]string
-	}{"oak-solver-cache-v2", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, sources})
+	key, err := oakSolverCacheKey(compilerIdentity, ccIdentity, host, drv, native, sources)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(inputs)
-	key := hex.EncodeToString(sum[:])
 	dir := filepath.Join(os.TempDir(), "oak-solver-"+key)
 	return oakSolverCachedBinary(dir, key, func(work, binary string) error {
 		for name, text := range sources {
@@ -939,6 +969,37 @@ func oakSolverBinary() (string, error) {
 		}
 		return nil
 	})
+}
+
+func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Target, drv toolchain.Driver, native bool, sources map[string]string) (string, error) {
+	// Handwritten asm units go through verification even when the solver's
+	// Oak bodies use the C backend. Native-body selection and optimizer
+	// settings additionally affect which machine code a native build emits.
+	settings := map[string]string{
+		"OAK_VERIFY_ONLY":   os.Getenv("OAK_VERIFY_ONLY"),
+		"OAK_VERIFY_OFF":    os.Getenv("OAK_VERIFY_OFF"),
+		"OAK_VERIFY_BUDGET": os.Getenv("OAK_VERIFY_BUDGET"),
+	}
+	if native {
+		for _, name := range []string{"OAK_NATIVE_ONLY", "OAK_NATIVE_LOOP_RESULT_HOMES", "OAK_NATIVE_UNROLL_SMALL", "OAK_OPT_BEAM", "OAK_OPT_SKIP"} {
+			settings[name] = os.Getenv(name)
+		}
+	}
+	// JSON gives unambiguous field boundaries and sorts source-map keys.
+	inputs, err := json.Marshal(struct {
+		Version                          string
+		Compiler, CCompiler, Target, Asm string
+		Driver                           toolchain.Driver
+		Flags                            []string
+		Native                           bool
+		Settings                         map[string]string
+		Sources                          map[string]string
+	}{"oak-solver-cache-v3", compilerIdentity, ccIdentity, host.String(), defaultAsmMode(host), drv, ccArgs(), native, settings, sources})
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(inputs)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 func oakSolverFileDigest(path string) (string, error) {
@@ -1424,23 +1485,13 @@ func runOakSAT(cnf asm.CNF) (prove.SATOutcome, error) {
 // runOakSATWithin is runOakSAT under a conflict budget of the caller's
 // (`oak prove -conflicts N`).
 func runOakSATWithin(cnf asm.CNF, budget int) (prove.SATOutcome, error) {
-	words, err := prove.EncodeLRATWords(cnf.Text, "")
+	encoded, err := encodeOakSATInput(cnf, budget)
 	if err != nil {
 		return prove.SATOutcome{}, err
 	}
-	// Capacities: learned clauses up to eight times the formula plus a
-	// floor, their literals up to sixty-four times the store.
-	literals := words[6]
-	words[5] = 8*words[2] + 65536
-	words[6] = 64*literals + 1<<20
-	words[7] = uint32(budget)
 	solver, err := oakSolverBinary()
 	if err != nil {
 		return prove.SATOutcome{}, err
-	}
-	encoded := make([]byte, 4*len(words))
-	for i, w := range words {
-		binary.LittleEndian.PutUint32(encoded[4*i:], w)
 	}
 	run := exec.Command(solver)
 	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=sat")
@@ -1451,6 +1502,26 @@ func runOakSATWithin(cnf asm.CNF, budget int) (prove.SATOutcome, error) {
 		return prove.SATOutcome{}, fmt.Errorf("oak sat solver: %v", err)
 	}
 	return prove.ParseSolverOutput(string(out), true)
+}
+
+func encodeOakSATInput(cnf asm.CNF, budget int) ([]byte, error) {
+	words, err := prove.EncodeLRATWords(cnf.Text, "")
+	if err != nil {
+		return nil, err
+	}
+	// The reader adds one slot to each capacity before laying out the arena.
+	clauses := 8*uint64(words[2]) + 65536
+	store := 64*uint64(words[6]) + 1<<20
+	if clauses >= math.MaxUint32 || store >= math.MaxUint32 || budget < 0 || uint64(budget) > math.MaxUint32 ||
+		uint64(len(words)) > math.MaxUint32/4 || len(words) > math.MaxInt/4 {
+		return nil, fmt.Errorf("Oak SAT frame exceeds the supported capacity")
+	}
+	words[5], words[6], words[7] = uint32(clauses), uint32(store), uint32(budget)
+	encoded := make([]byte, 4*len(words))
+	for i, w := range words {
+		binary.LittleEndian.PutUint32(encoded[4*i:], w)
+	}
+	return encoded, nil
 }
 
 // OakClauseRun is what the clause engine written in Oak and the solver

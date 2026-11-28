@@ -7079,19 +7079,17 @@ func splitDecideOn(premise, a, b, cond *term, widthOf func(string) int, budget *
 // by the facts).
 func componentBlaster(names []string, widths map[string]int, premise, a, b *term) *blaster {
 	parent := map[string]string{}
-	// find compresses the path it walks onto the root it reaches. Only
-	// entries that already named a parent are rewritten, so the roots, the
-	// partition, and the unregistered ("") marks the walks below read are
-	// exactly those of an uncompressed walk: compression changes the cost,
-	// not the blocks or their order. Without it, linkAll's chain of unions
-	// grew one link per member and every find walked it whole — quadratic
-	// in a comparison's atoms, and minutes of a stdlib body's loop proof
-	// (examples/stdlib_ring.oak spent its native build here).
 	find := func(x string) string {
 		root := x
-		for parent[root] != "" && parent[root] != root {
-			root = parent[root]
+		for {
+			next := parent[root]
+			if next == "" || next == root {
+				break
+			}
+			root = next
 		}
+		// Compress the path without changing the representative used for
+		// block ordering. A wide comparison can join thousands of atoms.
 		for x != root {
 			next := parent[x]
 			parent[x] = root
@@ -7181,7 +7179,6 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 				for m := range members {
 					list = append(list, m)
 				}
-				sort.Strings(list)
 				weak = append(weak, list)
 			}
 		}
@@ -7234,14 +7231,23 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 	}
 	// Weak adjacency between blocks, and the order: from the sides' block
 	// along the weak links, reversed.
-	adjacent := map[string][]string{}
-	for _, members := range weak {
-		for i := range members {
-			for j := range members {
-				bi, bj := find(members[i]), find(members[j])
-				if bi != bj {
-					adjacent[bi] = append(adjacent[bi], bj)
-				}
+	// A connective joins every pair of its blocks. Store the blocks once,
+	// then expand the group the first time the walk reaches any member.
+	groupsForBlock := map[string][]int{}
+	for group, members := range weak {
+		seen := map[string]bool{}
+		blocks := members[:0]
+		for _, member := range members {
+			block := find(member)
+			if !seen[block] {
+				seen[block] = true
+				blocks = append(blocks, block)
+			}
+		}
+		weak[group] = blocks
+		if len(blocks) > 1 {
+			for _, block := range blocks {
+				groupsForBlock[block] = append(groupsForBlock[block], group)
 			}
 		}
 	}
@@ -7259,14 +7265,18 @@ func componentBlaster(names []string, widths map[string]int, premise, a, b *term
 			block := queue[0]
 			queue = queue[1:]
 			order = append(order, block)
-			next := append([]string(nil), adjacent[block]...)
-			sort.Strings(next)
-			for _, n := range next {
-				if !queued[n] {
-					queued[n] = true
-					queue = append(queue, n)
+			var next []string
+			for _, group := range groupsForBlock[block] {
+				for _, n := range weak[group] {
+					if !queued[n] {
+						queued[n] = true
+						next = append(next, n)
+					}
 				}
+				weak[group] = nil
 			}
+			sort.Strings(next)
+			queue = append(queue, next...)
 		}
 	}
 	for _, block := range blocks {

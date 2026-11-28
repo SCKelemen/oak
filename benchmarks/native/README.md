@@ -7,6 +7,49 @@ emitted C), how far behind is it, and why? The OS pilot is moving to the
 native backend, so this is the gap that decides whether the golden-case
 results hold there.
 
+## Byte search and equality on ARM64
+
+`bytes.find` stops at the first match and `bytes.equal` at the first
+difference. Previously both loops counted through the remaining suffix.
+The table gives median nanoseconds per native call on an Apple M5 Max for
+4,096-byte resident views, across 24 paired samples against `8797ffe1`.
+
+| Input | Find, before → after | Equal, before → after |
+| --- | ---: | ---: |
+| Mixed positions and full scans | 1,945 → 607 | 1,493 → 635 |
+| First byte decides | 1,931 → 1.19 | 1,934 → 1.80 |
+| Middle byte decides | 1,947 → 504 | 1,569 → 530 |
+| Last byte decides | 1,937 → 983 | 1,146 → 1,030 |
+| No match / no difference | 1,840 → 982 | 1,154 → 1,034 |
+
+Each mixed corpus contains 48 views with a pseudorandom first match or
+difference and 16 views with none. Mixed 64-byte searches fell from 41.1 to
+12.5 ns and comparisons from 27.9 to 14.4 ns. Comparing identical 64-byte
+views rose from 19.8 to 21.8 ns, with individual pairs varying in both
+directions. The driver checks each input against `memchr` or `memcmp` and
+validates the checksum of every timed batch. Both native function bodies
+received proven verdicts on each revision. [All samples and object hashes](results/byte-scans-2026-11-28.json).
+
+From each revision, build the same fixture and set `out` to a distinct
+absolute output prefix. The dylib contains the Oak-generated ARM64 object.
+
+```sh
+OAK_VERIFY_CACHE=0 go run ./benchmarks/native/emit compiler/testdata/stateful_copy "$out"
+clang -arch arm64 -dynamiclib "$out.o" -o "$out.dylib"
+```
+
+Build the driver once. Run it three times, swapping library order for the
+second invocation. Set `baseline` and `candidate` to the corresponding output
+prefixes. Each process alternates the timed order within every pair. In the
+second CSV, the candidate occupies the first timing column.
+
+```sh
+clang -arch arm64 -std=c11 -O2 benchmarks/native/byte_scans.c -o /tmp/byte_scans
+/tmp/byte_scans "$baseline.dylib" "$candidate.dylib" > scan-1.csv
+/tmp/byte_scans "$candidate.dylib" "$baseline.dylib" > scan-2.csv
+/tmp/byte_scans "$baseline.dylib" "$candidate.dylib" > scan-3.csv
+```
+
 ## Numerical optimization experiments
 
 [Measured FMA maps and reductions](exact_fma/README.md) compare C, native

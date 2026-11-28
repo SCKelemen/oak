@@ -25,30 +25,47 @@ import (
 // RISC-V's virt board, semihosting SYS_EXIT on AArch64's — so an emulator
 // exits with the program's code. A trap (`brk`/`ebreak` from a failed
 // guard) has no handler: the machine stops there.
+//
+// darwin/arm64 takes the same functions, admission, layout and relocation
+// resolution into a Mach-O executable instead (macho_executable.go): there
+// is no stub, because dyld calls the entry as C's main and passes its
+// result to exit.
 
 // ExecutableOptions are the target facts the executable records.
 type ExecutableOptions struct {
-	// OS is "linux" or "freestanding"; Arch the lane (ArchArm64, ArchRV64).
+	// OS is "linux", "freestanding", or "darwin"; Arch the lane (ArchArm64,
+	// ArchRV64; darwin takes ArchArm64 alone).
 	OS, Arch string
-	// Entry is the C symbol the stub calls: the program's main.
+	// Entry is the C symbol the stub calls: the program's main. On darwin
+	// it is the LC_MAIN entry dyld calls itself.
 	Entry string
 	// Base is the load address; 0 takes the target's default (0x10000 on
 	// Linux, RAM's start on the freestanding boards: 0x80000000 for the
-	// RISC-V virt machine, 0x40000000 for the AArch64 one).
+	// RISC-V virt machine, 0x40000000 for the AArch64 one). On darwin the
+	// address is fixed at 0x100000000, above the 4 GiB __PAGEZERO, and the
+	// kernel slides the position-independent image from there.
 	Base uint64
 	// StackTop is the freestanding stub's initial sp, a multiple of
 	// 65536; 0 takes Base + 1 MiB.
 	StackTop uint64
 	// Data are the program's constant data symbols, placed read-only after
-	// the text in the one loaded segment (ObjectOptions.Data).
+	// the text in the one loaded segment (ObjectOptions.Data; on darwin the
+	// __TEXT,__const section).
 	Data []DataSymbol
 	// RV64FloatABI is the e_flags float ABI, as ObjectOptions spells it.
 	RV64FloatABI string
+	// Identifier is the darwin code signature's identifier (the
+	// CodeDirectory's identOffset string): letters, digits, '.', '-', '_',
+	// at most 128 bytes. Empty derives one from the image's content
+	// ("oak-" and the first 8 bytes of its LC_UUID in hex), so the same
+	// program always yields the same bytes.
+	Identifier string
 }
 
 const (
 	OSLinux        = "linux"
 	OSFreestanding = "freestanding"
+	OSDarwin       = "darwin"
 )
 
 func (o ExecutableOptions) base() uint64 {
@@ -56,6 +73,8 @@ func (o ExecutableOptions) base() uint64 {
 		return o.Base
 	}
 	switch {
+	case o.OS == OSDarwin:
+		return machoTextAddress
 	case o.OS == OSLinux:
 		return 0x10000
 	case o.Arch == ArchRV64:
@@ -168,9 +187,40 @@ func encodeStart(o ExecutableOptions) (EncodedFunction, error) {
 	return EncodedFunction{Symbol: "_start", Bytes: code, Relocs: relocs, Align: 4, Arch: o.Arch}, nil
 }
 
-// WriteExecutable links the encoded functions of a compilation with the
-// target's start stub into a static ELF64 executable.
+// admitExecutableFunctions checks what every executable format requires
+// of the program's functions: whole instructions of the executable's lane
+// at an alignment within the page profile, and relocations of that lane at
+// instruction boundaries.
+func admitExecutableFunctions(functions []EncodedFunction, o ExecutableOptions) error {
+	for _, fn := range functions {
+		width := 4
+		if fn.Compressed && o.Arch == ArchRV64 {
+			width = 2
+		}
+		if fn.Compressed && o.Arch != ArchRV64 || len(fn.Bytes)%width != 0 ||
+			fn.Align < 0 || fn.Align > 4096 || (fn.Align != 0 && fn.Align < int64(width)) {
+			return fmt.Errorf("executable: %s has invalid instruction extent or alignment", fn.Symbol)
+		}
+		for _, r := range fn.Relocs {
+			if rv64Reloc(r.Kind) != (o.Arch == ArchRV64) || r.Offset%width != 0 {
+				return fmt.Errorf("executable: %s has a wrong-lane or misaligned relocation", fn.Symbol)
+			}
+		}
+		if fn.Arch != o.Arch && !(fn.Arch == "" && o.Arch == ArchArm64) {
+			return fmt.Errorf("executable: %s is %s code in a %s executable", fn.Symbol, fn.Arch, o.Arch)
+		}
+	}
+	return nil
+}
+
+// WriteExecutable links the encoded functions of a compilation into an
+// executable for the target: on Linux and the freestanding boards a static
+// ELF64 with the target's start stub; on darwin/arm64 a Mach-O executable
+// that dyld starts at the entry itself (writeMachOExecutable).
 func WriteExecutable(functions []EncodedFunction, o ExecutableOptions) ([]byte, error) {
+	if o.OS == OSDarwin {
+		return writeMachOExecutable(functions, o)
+	}
 	if o.Arch != ArchArm64 && o.Arch != ArchRV64 {
 		return nil, fmt.Errorf("executable: no lane %q", o.Arch)
 	}
@@ -199,23 +249,8 @@ func WriteExecutable(functions []EncodedFunction, o ExecutableOptions) ([]byte, 
 		return nil, err
 	}
 	all := append([]EncodedFunction{start}, functions...)
-	for _, fn := range functions {
-		width := 4
-		if fn.Compressed && o.Arch == ArchRV64 {
-			width = 2
-		}
-		if fn.Compressed && o.Arch != ArchRV64 || len(fn.Bytes)%width != 0 ||
-			fn.Align < 0 || fn.Align > 4096 || (fn.Align != 0 && fn.Align < int64(width)) {
-			return nil, fmt.Errorf("executable: %s has invalid instruction extent or alignment", fn.Symbol)
-		}
-		for _, r := range fn.Relocs {
-			if rv64Reloc(r.Kind) != (o.Arch == ArchRV64) || r.Offset%width != 0 {
-				return nil, fmt.Errorf("executable: %s has a wrong-lane or misaligned relocation", fn.Symbol)
-			}
-		}
-		if fn.Arch != o.Arch && !(fn.Arch == "" && o.Arch == ArchArm64) {
-			return nil, fmt.Errorf("executable: %s is %s code in a %s executable", fn.Symbol, fn.Arch, o.Arch)
-		}
+	if err := admitExecutableFunctions(functions, o); err != nil {
+		return nil, err
 	}
 	layout, err := layOut(all)
 	if err != nil {

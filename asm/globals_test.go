@@ -167,3 +167,16 @@ func TestCheckerRegionNarrowedInPlace(t *testing.T) {
 		t.Fatalf("a guard admitting elements past the narrowed region must be refused")
 	}
 }
+func TestGlobalArrayTypeSpellings(t *testing.T) {
+	for _, name := range []string{"[64]i16", "(i16[64])", "i16[64]"} {
+		elem, count, signed, ok := globalArrayShape(Global{Type: name, Aggregate: true, Size: 128})
+		if !ok || elem != 2 || count != 64 || !signed {
+			t.Errorf("%s: element %d, count %d, signed %v, recognized %v", name, elem, count, signed, ok)
+		}
+	}
+	for _, name := range []string{"[63]i16", "(i16[64]", "[64]Record", "[4611686018427387920]u64"} {
+		if _, _, _, ok := globalArrayShape(Global{Type: name, Aggregate: true, Size: 128}); ok {
+			t.Errorf("%s was admitted as a 128-byte scalar array", name)
+		}
+	}
+}
