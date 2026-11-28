@@ -678,6 +678,17 @@ var arm64HelperSources = map[string]string{
 `,
 }
 
+// hostBoundaryShims are the host package's C entry points, which the
+// code generator defines itself (emitHostBoundary, emitHostReads), with
+// their C parameter lists.
+var hostBoundaryShims = map[string]string{
+	"oak_host_write_call": "int64_t fd, const uint8_t *buf, size_t len",
+	"oak_host_read_call":  "int64_t fd, uint8_t *buf, size_t len",
+	"oak_host_arg_count":  "void",
+	"oak_host_arg_copy":   "int64_t index, uint8_t *buf, size_t len",
+	"oak_host_env_copy":   "const uint8_t *name, size_t name_len, uint8_t *buf, size_t len",
+}
+
 // emitExternPrototype emits the foreign declaration an extern binding
 // asserts (docs/spec/92-ffi.md section 2.3). The symbol is re-validated
 // against the C identifier grammar before emission (defense in depth behind
@@ -689,15 +700,15 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 		cg.write("OAK_INVALID_EXTERN_SYMBOL;\n")
 		return
 	}
-	if symbol == "oak_host_write_call" {
-		// The host boundary's write hook is declared once, by
-		// emitHostBoundary, with the signature the freestanding chapter
+	if params, ok := hostBoundaryShims[symbol]; ok {
+		// The host boundary's shims are declared once, by emitHostBoundary
+		// and emitHostReads, with the signatures the freestanding chapter
 		// fixes; a second prototype spelled from the Oak binding's C types
-		// (void * for c.Ptr) would conflict with it. A program that
+		// (void * for c.Ptr) would conflict with them. A program that
 		// includes foreign headers calls through the asm-labeled alias, so
 		// that alias gets the boundary's signature too.
 		if len(cg.foreignHeaders) != 0 {
-			cg.write(fmt.Sprintf("extern int64_t %s( int64_t fd, const uint8_t *buf, size_t len ) __asm__(OAK_ASM_SYMBOL(\"%s\"));\n", cg.externCallee(symbol), symbol))
+			cg.write(fmt.Sprintf("extern int64_t %s( %s ) __asm__(OAK_ASM_SYMBOL(\"%s\"));\n", cg.externCallee(symbol), params, symbol))
 		}
 		return
 	}

@@ -1508,6 +1508,27 @@ weak address itself. Text formatting stays in caller storage (`float`,
 the host. `compiler/e2e_host_test.go` runs it hosted and cross-compiles it
 for a Cortex-M4 with no libc symbol.
 
+## `hostinput`: a program's arguments, environment and input (`import("hostinput")`)
+
+`stdlib/hostinput.oak` is the reading side of the host boundary
+(`docs/spec/90-backend.md` §2a), so a command-line program needs no C host:
+`hostinput_arg_count()` is the argument count, the program's name first;
+`hostinput_arg(i, dst)` and `hostinput_env(name, dst)` copy an argument or
+an environment variable's value into caller storage and return its full
+length, or -1 when it does not exist, so a truncated copy is visible and
+can be retried with more room; `hostinput_read(fd, dst)` reads from a
+descriptor (`hostinput_stdin()` is 0), returning 0 at the end of the input
+and a negative count for a host error. Every function declares
+`Host.Read`, so `forbids { Host.Read }` keeps a parser away from the host,
+and nothing allocates. Hosted builds, wasi-libc among them, define the
+shims over `argv`, `getenv` and `read(2)` (behind a weak `oak_host_read` a
+harness may replace); a freestanding build reads through the firmware's
+`oak_host_read` and has no arguments or environment. The shims and a
+`main(int argc, char **argv)` are emitted only for a program that imports
+this package; a program that only writes through `host` keeps its C
+unchanged. `host_reads_cli_test.go` runs it natively, through `oak run`,
+and under Wasmtime as a `wasip1/wasm32` module.
+
 ## `slab`: a bounded typed slab with generation handles (`import("slab")`)
 
 `stdlib/slab.oak` is the runtime-in-Oak answer to allocation without a heap

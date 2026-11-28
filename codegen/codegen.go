@@ -40,6 +40,10 @@ type CodeGenerator struct {
 	// write shim, so the hosted definition of oak_host_write and the shim
 	// are emitted (pay-for-use; every other program's C is unchanged).
 	usesHostWrite bool
+	// usesHostRead, usesHostArgs and usesHostEnv record the host package's
+	// input, argument and environment shims, emitted the same way; only a
+	// program that reads its arguments gets a main that keeps argc/argv.
+	usesHostRead, usesHostArgs, usesHostEnv bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
@@ -425,7 +429,19 @@ func (cg *CodeGenerator) emitEntryPoint() {
 		return
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
-	cg.write("int main(void) {" + "\n")
+	if cg.usesHostArgs {
+		// The host package reads the arguments (emitHostReads); a program
+		// that never asks keeps main(void).
+		cg.write("int main(int argc, char **argv) {\n")
+		cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+		cg.write("  oak_host_argc_value = argc;\n")
+		cg.write("  oak_host_argv_value = argv;\n")
+		cg.write("#else\n")
+		cg.write("  (void)argc; (void)argv;\n")
+		cg.write("#endif\n")
+	} else {
+		cg.write("int main(void) {" + "\n")
+	}
 	if len(cg.dispatchSlots) > 0 {
 		// The processor probe runs once, before anything dispatched can be
 		// called (docs/spec/93-simd.md section 6.1).
@@ -622,7 +638,11 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.write("#include <stdint.h>\n")
 	cg.write("#include <stddef.h>\n")
 	cg.usesHostWrite = programBindsExtern(program, "oak_host_write_call")
+	cg.usesHostRead = programBindsExtern(program, "oak_host_read_call")
+	cg.usesHostArgs = programBindsExtern(program, "oak_host_arg_count") || programBindsExtern(program, "oak_host_arg_copy")
+	cg.usesHostEnv = programBindsExtern(program, "oak_host_env_copy")
 	cg.emitHostBoundary()
+	cg.emitHostReads()
 	// <math.h> and the float helpers only when the program uses floating
 	// point, so every other program stays freestanding.
 	usesFloats := programUsesFloats(program)
@@ -2639,6 +2659,79 @@ func (cg *CodeGenerator) emitHostBoundary() {
 		cg.write("  if (&oak_host_write == 0) { return 0; }\n")
 		cg.write("  return oak_host_write(fd, buf, len);\n")
 		cg.write("}\n")
+	}
+	cg.write("#endif\n")
+}
+
+// emitHostReads emits the host package's input, argument and environment
+// shims (docs/spec/90-backend.md §2a), each only for a program that binds
+// it. Hosted builds define them over the C library: read(2) behind a weak
+// oak_host_read hook (a harness may supply its own, as for oak_host_write),
+// the argc/argv main keeps, and getenv. Each copies into caller storage of
+// the given capacity and returns the full length, so a caller can tell a
+// truncated copy and retry; -1 means no such argument or variable. A
+// freestanding build reads through the firmware's oak_host_read when it
+// defines one and otherwise sees end of input, no arguments and no
+// environment.
+func (cg *CodeGenerator) emitHostReads() {
+	if !cg.usesHostRead && !cg.usesHostArgs && !cg.usesHostEnv {
+		return
+	}
+	cg.write("/* host boundary reads (docs/spec/90-backend.md section 2a): input, arguments, environment */\n")
+	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+	if cg.usesHostRead {
+		cg.write("#include <errno.h>\n#include <unistd.h>\n")
+		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) __attribute__((weak));\n")
+		cg.write("int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) {\n")
+		cg.write("  ssize_t n;\n")
+		cg.write("  do { n = read((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n")
+		cg.write("  return (int64_t)n;\n")
+		cg.write("}\n")
+		cg.write("static inline int64_t oak_host_read_call(int64_t fd, uint8_t *buf, size_t len) { return oak_host_read(fd, buf, len); }\n")
+	}
+	if cg.usesHostArgs || cg.usesHostEnv {
+		cg.write("#include <string.h>\n")
+	}
+	if cg.usesHostArgs {
+		cg.write("static int oak_host_argc_value;\n")
+		cg.write("static char **oak_host_argv_value;\n")
+		cg.write("static inline int64_t oak_host_arg_count(void) { return oak_host_argc_value < 0 ? 0 : (int64_t)oak_host_argc_value; }\n")
+		cg.write("static inline int64_t oak_host_arg_copy(int64_t index, uint8_t *buf, size_t len) {\n")
+		cg.write("  if (index < 0 || index >= (int64_t)oak_host_argc_value || oak_host_argv_value == 0 || oak_host_argv_value[index] == 0) { return -1; }\n")
+		cg.write("  const char *s = oak_host_argv_value[index];\n")
+		cg.write("  size_t n = strlen(s);\n")
+		cg.write("  if (len != 0 && n != 0) { memcpy(buf, s, n < len ? n : len); }\n")
+		cg.write("  return (int64_t)n;\n")
+		cg.write("}\n")
+	}
+	if cg.usesHostEnv {
+		cg.write("#include <stdlib.h>\n")
+		cg.write("static inline int64_t oak_host_env_copy(const uint8_t *name, size_t name_len, uint8_t *buf, size_t len) {\n")
+		cg.write("  char key[1024];\n")
+		cg.write("  if (name_len == 0 || name_len >= sizeof key || memchr(name, 0, name_len) != 0 || memchr(name, '=', name_len) != 0) { return -1; }\n")
+		cg.write("  memcpy(key, name, name_len);\n")
+		cg.write("  key[name_len] = 0;\n")
+		cg.write("  const char *v = getenv(key);\n")
+		cg.write("  if (v == 0) { return -1; }\n")
+		cg.write("  size_t n = strlen(v);\n")
+		cg.write("  if (len != 0 && n != 0) { memcpy(buf, v, n < len ? n : len); }\n")
+		cg.write("  return (int64_t)n;\n")
+		cg.write("}\n")
+	}
+	cg.write("#else\n")
+	if cg.usesHostRead {
+		cg.write("extern int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len) __attribute__((weak));\n")
+		cg.write("static inline int64_t oak_host_read_call(int64_t fd, uint8_t *buf, size_t len) {\n")
+		cg.write("  if (&oak_host_read == 0) { return 0; }\n")
+		cg.write("  return oak_host_read(fd, buf, len);\n")
+		cg.write("}\n")
+	}
+	if cg.usesHostArgs {
+		cg.write("static inline int64_t oak_host_arg_count(void) { return 0; }\n")
+		cg.write("static inline int64_t oak_host_arg_copy(int64_t index, uint8_t *buf, size_t len) { (void)index; (void)buf; (void)len; return -1; }\n")
+	}
+	if cg.usesHostEnv {
+		cg.write("static inline int64_t oak_host_env_copy(const uint8_t *name, size_t name_len, uint8_t *buf, size_t len) { (void)name; (void)name_len; (void)buf; (void)len; return -1; }\n")
 	}
 	cg.write("#endif\n")
 }
