@@ -631,11 +631,12 @@ the Lean projection of the theorems and of every function they call is
 written to the named file (§5); a theorem the extractor cannot state (a
 recursive callee, a construct outside its subset) stays open with the
 extractor's reason and the projection carries the rest. With `--check`,
-Lean is run on the projection — the named executable, `lean` by default,
-invoked directly with the file as its one argument — and its diagnostics
-are read back by line: an open theorem whose statement drew no error is
-`proved`; one whose statement drew an error stays open with Lean's first
-message; an error outside every statement leaves them all open with it.
+the named Lean executable (`lean` by default) reads the written projection
+and an appended `#print axioms` query for each open theorem over standard
+input. A row becomes `proved` only when Lean reports its declaration's
+permitted axiom dependencies (§5). A missing report, an extra assumption,
+or an error in the statement leaves that row open. An error outside the
+statements and queries leaves every open row open.
 `--cases` bounds the exhaustive decider.
 
 `--solver sat` runs the Go ladder and then the **certificate rung** over
@@ -1026,7 +1027,10 @@ of them settles fails to check, and its proof is written by hand in a
 module that imports the projection; the projection is regenerated, never
 edited. The axioms of a checked statement are the standard three at most
 (`propext`, `Classical.choice`, `Quot.sound`), as for every theorem in
-`spec/lean`.
+`spec/lean`. The `--check` driver feeds Lean the exact saved projection
+and asks for each open statement's axiom dependencies in the same process.
+Promotion requires Lean's report for that declaration. A direct or transitive
+`sorryAx` or another assumption leaves that row open.
 
 What the projection does not say: the extractor's and the compiler's
 fidelity to the binary, which the extraction lane's tests and the

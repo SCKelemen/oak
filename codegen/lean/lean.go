@@ -880,6 +880,10 @@ func (em *emitter) predicateTerm(predicate ast.Expression, binding string) (stri
 	return em.expr(predicate, "Bool")
 }
 
+// TheoremDeclarationName is the Lean constant carrying a source theorem's
+// universal claim. Proof admission uses the same escaping as emission.
+func TheoremDeclarationName(oakName string) string { return ident(oakName) + "_holds" }
+
 // theoremStatement states a theorem's universal claim over its extracted
 // definition (docs/spec/125-verification.md section 5): for every
 // argument and every fuel, the definition returns `some true`. The proof
@@ -907,7 +911,7 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) 
 		}
 	}
 	out.WriteString("set_option linter.unusedSimpArgs false in\n")
-	fmt.Fprintf(&out, "theorem %s_holds %s %s(fuel : Nat) : %s", name, strings.Join(params, " "),
+	fmt.Fprintf(&out, "theorem %s %s %s(fuel : Nat) : %s", TheoremDeclarationName(fn.Name.Value), strings.Join(params, " "),
 		strings.Join(append(hypotheses, ""), " "), name)
 	for _, p := range fn.Parameters {
 		out.WriteString(" " + ident(p.Name.Value))
@@ -935,7 +939,15 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) 
 	out.WriteString("  simp only [pure, bind, Option.bind_some, Option.bind_none, oak_bind_ite, Option.ite_none_right_eq_some, Option.some.injEq, decide_eq_true_eq] at *\n")
 	// A statement over a sum type or under a guard splits on its matches
 	// and conditionals first, then each case goes to the same deciders.
-	out.WriteString("  first | rfl | decide | omega | bv_decide | ((repeat' split) <;> (try simp_all) <;> first | rfl | decide | omega | bv_decide)\n")
+	// Normalizing unsigned arithmetic before omega gives a kernel proof of
+	// modular linear bounds. Pinned Lean's bv_decide can use native
+	// certificate evaluation, whose extra axiom cannot advance a proof row.
+	out.WriteString("  first | rfl | decide | omega | (simp [" +
+		"UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.toNat_sub, " +
+		"UInt16.lt_iff_toNat_lt, UInt16.le_iff_toNat_le, UInt16.toNat_sub, " +
+		"UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, UInt32.toNat_sub, " +
+		"UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, UInt64.toNat_sub] at * <;> omega) | " +
+		"((repeat' split) <;> (try simp_all) <;> first | rfl | decide | omega) | bv_decide | ((repeat' split) <;> (try simp_all) <;> bv_decide)\n")
 	return out.String()
 }
 

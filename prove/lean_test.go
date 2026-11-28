@@ -21,23 +21,15 @@ theorem b_holds (x : UInt32) (fuel : Nat) : b x fuel = some true := by
 end Oak.Theorems
 `
 
-// Lean's diagnostics are placed by line inside the statements they fall
-// in; a statement without an error is proved, one with an error stays open
-// and carries the message.
-func TestLeanDiagnosticsPlacement(t *testing.T) {
-	ranges := statementRanges(sampleProjection)
-	if r, ok := ranges["a"]; !ok || r[0] != 6 || r[1] != 9 {
-		t.Fatalf("a: range %v (%v)", r, ok)
+func TestLeanStatementLocations(t *testing.T) {
+	got := projectionStatements(sampleProjection)
+	want := []leanStatement{{name: "a_holds", qualified: "Oak.Theorems.a_holds", start: 6, end: 9}, {name: "b_holds", qualified: "Oak.Theorems.b_holds", start: 13, end: 16}}
+	if len(got) != len(want) {
+		t.Fatalf("statements: %v", got)
 	}
-	if r, ok := ranges["b"]; !ok || r[0] != 13 || r[1] != 16 {
-		t.Fatalf("b: range %v (%v)", r, ok)
-	}
-	output := "/tmp/x.lean:16:2: error: unsolved goals\n  x : UInt32\n/tmp/x.lean:17:10: warning: something\n"
-	errors := leanErrors(output, ranges)
-	if len(errors) != 1 || errors["b"] != "unsolved goals" {
-		t.Fatalf("errors: %v", errors)
-	}
-	if names := statedTheorems(sampleProjection); len(names) != 2 || names[0] != "a" || names[1] != "b" {
-		t.Fatalf("stated: %v", names)
+	for i := range got {
+		if got[i] != want[i] {
+			t.Errorf("statement %d = %+v, want %+v", i, got[i], want[i])
+		}
 	}
 }
