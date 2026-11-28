@@ -46,26 +46,29 @@ jobs:
           echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
           test "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")"
 
+      # Build outside the checkout: an untracked file in it would make Go
+      # stamp the version as "$TAG+dirty".
       - name: Build
         run: |
-          mkdir -p dist
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
           for target in darwin/arm64 linux/arm64; do
             goos=${target%/*} goarch=${target#*/}
             name="oak-$TAG-$goos-$goarch"
-            mkdir -p "dist/$name"
-            CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -o "dist/$name/oak" .
-            # The binary must report the tag as its version.
-            go version -m "dist/$name/oak" | grep -E "^[[:space:]]+mod[[:space:]]+github.com/SCKelemen/oak[[:space:]]+$TAG[[:space:]]"
-            cp README.md "dist/$name/"
-            tar -C dist -czf "dist/$name.tar.gz" "$name"
-            rm -r "dist/$name"
+            mkdir -p "$dist/$name"
+            CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -o "$dist/$name/oak" .
+            # The binary must report exactly the tag as its version.
+            go version -m "$dist/$name/oak" | grep -E "^[[:space:]]+mod[[:space:]]+github.com/SCKelemen/oak[[:space:]]+$TAG[[:space:]]"
+            cp README.md "$dist/$name/"
+            tar -C "$dist" -czf "$dist/$name.tar.gz" "$name"
+            rm -r "${dist:?}/${name:?}"
           done
-          (cd dist && sha256sum oak-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
+          (cd "$dist" && sha256sum oak-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
 
       - uses: actions/upload-artifact@v4
         with:
           name: release-archives
-          path: dist/
+          path: ${{ runner.temp }}/dist/
           if-no-files-found: error
 
   qualify:
