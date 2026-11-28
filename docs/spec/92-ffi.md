@@ -728,7 +728,9 @@ no foreign memory and rejects `c.own` and `c.disown`.
 #### 2.8.4 Arenas over a buffer (`import("arena")`)
 
 `stdlib/arena.oak` is bump allocation over an owner's element index space:
-an `Arena { used, capacity }` hands out **offsets**, never memory.
+an `Arena { used, capacity, reservations, fail_at }` hands out **offsets**,
+never memory, and may carry a failure plan for allocation-failure testing
+(`arena_failing`: reservations fail once `fail_at` have succeeded).
 `arena_reserve(a, count, align)` returns a `Reservation { ok, offset,
 arena }` — the aligned start of a range that fits after every earlier
 reservation, and the arena after it, or `ok = false` with the arena

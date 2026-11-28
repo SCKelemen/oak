@@ -688,8 +688,18 @@ var hostBoundaryShims = map[string]string{
 	"oak_host_arg_copy":               "int64_t index, uint8_t *buf, size_t len",
 	"oak_host_env_copy":               "const uint8_t *name, size_t name_len, uint8_t *buf, size_t len",
 	"oak_host_entropy_call":           "uint8_t *buf, size_t len",
+	"oak_host_pages_map_call":         "size_t len",
+	"oak_host_pages_unmap_call":       "void *p, size_t len",
+	"oak_host_pages_ok":               "void *p",
 	"oak_time_native_realtime_nanos":  "void",
 	"oak_time_native_monotonic_nanos": "void",
+}
+
+// hostBoundaryShimReturns are the shims whose C result is not int64_t.
+var hostBoundaryShimReturns = map[string]string{
+	"oak_host_pages_map_call":   "void *",
+	"oak_host_pages_unmap_call": "int32_t",
+	"oak_host_pages_ok":         "int32_t",
 }
 
 // emitExternPrototype emits the foreign declaration an extern binding
@@ -711,7 +721,11 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 		// includes foreign headers calls through the asm-labeled alias, so
 		// that alias gets the boundary's signature too.
 		if len(cg.foreignHeaders) != 0 {
-			cg.write(fmt.Sprintf("extern int64_t %s( %s ) __asm__(OAK_ASM_SYMBOL(\"%s\"));\n", cg.externCallee(symbol), params, symbol))
+			returns := "int64_t"
+			if r, ok := hostBoundaryShimReturns[symbol]; ok {
+				returns = r
+			}
+			cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_ASM_SYMBOL(\"%s\"));\n", returns, cg.externCallee(symbol), params, symbol))
 		}
 		return
 	}

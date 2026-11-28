@@ -8,11 +8,25 @@ package arena
 // reservation that does not fit fails explicitly and leaves the arena as it
 // was. Everything is u32 arithmetic with the overflow cases decided, so the
 // interpreter and every backend agree.
+//
+// An arena may carry a failure plan for allocation-failure testing
+// (docs/notes/host-capabilities-2026-11.md): once `fail_at` reservations
+// have succeeded, every later reservation fails as if the arena were full,
+// as Zig's FailingAllocator does. Running the code under test once for each
+// plan from 0 until a run finishes with arena_reservations below its plan
+// exercises every allocation-failure path in turn (Zig's
+// checkAllAllocationFailures); a tape-drawn plan fuzzes them. An ordinary
+// arena's plan is never reached.
 
 pub Arena: type = struct {
   used: u32
   capacity: u32
+  reservations: u32
+  fail_at: u32
 }
+
+// The plan of an arena that only fails when it is full.
+pub ARENA_NEVER_FAILS: u32 = 4294967295
 
 // The outcome of a reservation: the offset of the range and the arena
 // after it, or ok = false with the arena unchanged.
@@ -22,11 +36,19 @@ pub Reservation: type = struct {
   arena: Arena
 }
 
-pub arena_new: (capacity: u32): Arena = Arena { used: u32(0), capacity: capacity }
+pub arena_new: (capacity: u32): Arena = Arena { used: u32(0), capacity: capacity, reservations: u32(0), fail_at: ARENA_NEVER_FAILS }
+
+// arena_failing is an arena of the given capacity whose reservations fail
+// once fail_at of them have succeeded.
+pub arena_failing: (capacity: u32, fail_at: u32): Arena = Arena { used: u32(0), capacity: capacity, reservations: u32(0), fail_at: fail_at }
+
+// arena_reservations counts the reservations that have succeeded since the
+// arena was made; a reset does not clear it, so a plan spans resets.
+pub arena_reservations: (a: Arena): u32 = a.reservations
 
 pub arena_remaining: (a: Arena): u32 = a.capacity - a.used
 
-pub arena_reset: (a: Arena): Arena = Arena { used: u32(0), capacity: a.capacity }
+pub arena_reset: (a: Arena): Arena = Arena { used: u32(0), capacity: a.capacity, reservations: a.reservations, fail_at: a.fail_at }
 
 // The smallest multiple of align at or above offset, for align a power of
 // two (align 0 and 1 leave the offset alone). An offset that cannot be
@@ -46,9 +68,9 @@ pub arena_align_up: (offset: u32, align: u32): u32 {
 // count) lies within the capacity and after every earlier reservation.
 pub arena_reserve: (a: Arena, count: u32, align: u32): Reservation {
   start: u32 = arena_align_up(a.used, align)
-  fits: Bool = start >= a.used && start <= a.capacity && count <= a.capacity - start
+  fits: Bool = start >= a.used && start <= a.capacity && count <= a.capacity - start && a.reservations < a.fail_at
   fits ? {
-    Reservation { ok: true, offset: start, arena: Arena { used: start + count, capacity: a.capacity } }
+    Reservation { ok: true, offset: start, arena: Arena { used: start + count, capacity: a.capacity, reservations: a.reservations + u32(1), fail_at: a.fail_at } }
   } | {
     Reservation { ok: false, offset: u32(0), arena: a }
   }

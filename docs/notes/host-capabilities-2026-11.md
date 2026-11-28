@@ -15,7 +15,7 @@ The time port already had the shape; every facility now follows it.
 | Part | Role | Effects |
 | --- | --- | --- |
 | Portable value (`time`, `process`, `buffer`, `crypto/drbg`, `random`) | A record and caller-owned storage, with pure operations. Library and application code take these and nothing else. | none |
-| Native edge (`timenative`, `processnative`, `streamnative`, `entropynative`) | The one package that admits the host access, imported only by the platform layer (`main`), which fills or refreshes the values. | the facility's: `Os.Syscall`, `Host.Read`, `Host.Write`, `Host.Entropy` |
+| Native edge (`timenative`, `processnative`, `streamnative`, `entropynative`, `pagesnative`) | The one package that admits the host access, imported only by the platform layer (`main`), which fills or refreshes the values. | the facility's: `Os.Syscall`, `Host.Read`, `Host.Write`, `Host.Entropy`, `Memory.Allocate` |
 | Simulated realization (`timesim`, `processsim`, `streamsim`, `entropysim`, `iosim`) | Drives the same values from the choice tape, with faults and a ledger. Pure Oak, so a `Sim` build admits it. | none |
 | Freestanding realization (`timehost`, the weak `oak_host_read`/`oak_host_write`/`oak_host_entropy` hooks) | Reads the facility through hooks a kernel, firmware or emulator harness defines. | the facility's |
 
@@ -55,7 +55,7 @@ Rules:
 | Entropy, generators | `crypto/drbg` (HMAC_DRBG), `random.Xoshiro` | `entropynative_fill`, `entropynative_drbg` over getentropy | `entropysim_fill` (draws per decision), `entropysim_drbg` (seeds), unavailability fault | weak `oak_host_entropy` (a hardware generator); fails when absent | The operating system only seeds |
 | Clocks | `time.TimeSource` | `timenative` (generated `clock_gettime` shims; WASI since #817) | `timesim`: jumps, stalls, coarse, drift, bound breaks | `timehost` hooks | Monotonic never decreases; deadlines take it |
 | Files | `io` port | `ionative` | `iosim`: torn and lost writes, errors | `oak_io_host_*` | Unchanged here |
-| Memory pages | — | — | — | — | Open: see below |
+| Memory | `arena` (offsets, with failure plans), `slab` over a caller span | `pagesnative_map/unmap` over mmap (macOS, Linux) and wasi-libc's allocator | `arena_failing`: fail after N successes; exhaustive and tape-drawn plans | weak `oak_host_pages_map/unmap` | The platform owns the region as a `Buffer[u8]`; code after setup can `forbids { Memory.Allocate }` |
 | Threads | — | — | `sim_sched` | — | Oak creates no threads; a `Sim` build rejects atomics |
 
 ## How each kind of test uses it
@@ -117,11 +117,10 @@ deterministic).
 
 ## Open
 
-- **A page allocator port** (`pages`, `pagesnative` over `mmap` and
-  `memory.grow`, `pagessim`): a bounded backing store with fail-at-N and a
-  quota, and an exhaustive mode that fails each allocation in turn and
-  reports swallowed failures, as Zig's `checkAllAllocationFailures` does;
-  `forbids { Memory.Allocate }` after initialization, as TigerStyle asks.
+- **Allocation-failure helpers in the test runner**: arenas carry failure
+  plans and a test can iterate them, but the runner does not yet drive the
+  exhaustive loop or report a failure the code swallowed, as Zig's
+  `checkAllAllocationFailures` reports `NondeterministicMemoryUsage`.
 - **A determinism check** in the test runner that runs a simulation twice and
   compares its trace, as madsim and Marionette do.
 - **Checked UTF-8 views** of arguments and values for code that wants text,

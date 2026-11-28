@@ -1606,6 +1606,21 @@ bytes and an application label. A freestanding build reads the firmware's
 hook, a hardware generator, and fails when there is none, so a board
 cannot seed silently from nothing.
 
+### `pagesnative`: memory from the host (`import("pagesnative")`)
+
+`stdlib/pagesnative.oak` declares `Memory.Allocate`:
+`pagesnative_map(bytes, ok)` returns the address of `bytes` of zeroed memory
+(at most 4 GiB - 1, a `Buffer`'s length), with `ok[0]` saying whether it
+came, and `pagesnative_unmap(p, bytes)` hands it back. The platform layer
+owns the region as a `Buffer[u8]` (`c.own[u8](p, bytes)` in an `unsafe`
+block, 92-ffi.md §2.8) and hands a span of it, with an `arena` or `slab`,
+to code that allocates by bookkeeping and can `forbids { Memory.Allocate }`;
+a test hands the same code a fixed array and an arena with a failure plan.
+The shims the code generator defines map anonymous pages on macOS and Linux
+(zero and committed lazily), take 64 KiB-aligned zeroed memory from
+wasi-libc's allocator in a WASI module, and call a kernel's weak hooks on a
+freestanding target, failing without them.
+
 ### `entropysim`: entropy from the tape (`import("entropysim")`)
 
 `stdlib/entropysim.oak` fills bytes straight from the tape
@@ -1646,6 +1661,15 @@ program carves the ranges with `subslice` over `view(&b)` or `span(&b)` of
 a `Buffer[T]` or a fixed array, so the borrow checker decides what may be
 live at once. Executed over a libc allocation in
 `compiler/e2e_buffers_test.go`.
+
+An arena may carry a **failure plan** for allocation-failure testing:
+`arena_failing(capacity, fail_at)` fails every reservation, as if full, once
+`fail_at` have succeeded (`arena_new`'s plan, `ARENA_NEVER_FAILS`, is never
+reached), and `arena_reservations` counts the successes across resets.
+Running the code under test once per plan from 0 until a run completes
+without reaching it exercises every allocation-failure path in turn, as
+Zig's `checkAllAllocationFailures` does, and a tape-drawn plan fuzzes them;
+the consumer's source does not change (`host_capabilities_cli_test.go`).
 
 ## `objsim`: the object-store port (`import("objstore")`)
 
