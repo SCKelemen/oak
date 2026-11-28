@@ -32,7 +32,13 @@ jobs:
         env:
           OAK_REQUIRE_WASM_TESTS: '1'
           OAK_WASM_TEST_ENGINE: node
-        run: go test -race . ./wasm/... ./playground ./compiler ./target ./toolchain ./optir -run 'Test(BuildWasm|Wasm|Instruction|E2ESelfHostedWasm|Compile|LEB|FailClosedCFG|Spellings|ResolveOrder|TargetDescription|Emission|SnapshotCFG|OptIRGraphSnapshot)' -count=1
+        # Formal Verification requires these decoded-execution Lean checks
+        # with -race. Keep the independent engine checks here on every host.
+        run: >-
+          go test -race . ./wasm/... ./playground ./compiler ./target ./toolchain ./optir
+          -run 'Test(BuildWasm|Wasm|Instruction|E2ESelfHostedWasm|Compile|LEB|FailClosedCFG|Spellings|ResolveOrder|TargetDescription|Emission|SnapshotCFG|OptIRGraphSnapshot)'
+          -skip '^TestWasm(Execution|Control|Calls|Module|Typing|CallComposition|ConditionalSource)Lean$'
+          -count=1
       - name: Test bounded browser compiler sessions
         run: node --test playground/compiler-session_test.mjs
       - name: Test fail-closed engine selection
