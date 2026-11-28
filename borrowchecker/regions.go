@@ -16,6 +16,7 @@ package borrowchecker
 
 import (
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -630,6 +631,50 @@ func (bc *BorrowChecker) arrayPlaceOwners(place ast.Expression, env *typechecker
 	}
 }
 
+// A descriptor and its aliases may share this immutable set. Its identity
+// also lets a whole-record return union shared field origins just once.
+type borrowOrigins struct {
+	owners map[string]bool
+}
+
+func (info borrowInfo) addOrigins(owners map[string]bool) {
+	if info.origins == nil {
+		owners[info.owner] = true
+	} else {
+		maps.Copy(owners, info.origins.owners)
+	}
+}
+
+func (bc *BorrowChecker) aggregateOrigins(names []string) map[string]bool {
+	owners := make(map[string]bool)
+	var last *borrowOrigins
+	for _, name := range names {
+		info := bc.activeBorrows[name]
+		if info.origins != nil {
+			if info.origins == last {
+				continue
+			}
+			last = info.origins
+		}
+		info.addOrigins(owners)
+	}
+	return owners
+}
+
+// The individual loans govern live access. The visible descriptor records
+// the union of their origins so a later return, copy or reborrow must
+// still satisfy the signature for every possible selection.
+func (bc *BorrowChecker) setBorrowOrigins(name string, origins *borrowOrigins) {
+	if origins == nil || len(origins.owners) == 0 {
+		return
+	}
+	info, ok := bc.activeBorrows[name]
+	if ok && (len(origins.owners) > 1 || !origins.owners[info.owner]) {
+		info.origins = origins
+		bc.activeBorrows[name] = info
+	}
+}
+
 // provenanceOwners traces a borrow-valued expression to the set of owners
 // it borrows: a tracked binding or field, a record binding's fields,
 // `view(&owner)`/`span(&owner)`, a subslice or reinterpretation of a traced
@@ -649,13 +694,11 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 	switch e := expr.(type) {
 	case *ast.Identifier:
 		if info, tracked := bc.activeBorrows[e.Value]; tracked {
-			return map[string]bool{info.owner: true}, true
+			info.addOrigins(owners)
+			return owners, true
 		}
 		if names := bc.aggregateBorrowNames(e.Value); len(names) > 0 {
-			for _, name := range names {
-				owners[bc.activeBorrows[name].owner] = true
-			}
-			return owners, true
+			return bc.aggregateOrigins(names), true
 		}
 		if _, isOwner := bc.ownerStates[e.Value]; isOwner {
 			// An owned array named where a borrow is expected borrows
@@ -679,13 +722,11 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 			return nil, false
 		}
 		if info, tracked := bc.activeBorrows[path]; tracked {
-			return map[string]bool{info.owner: true}, true
+			info.addOrigins(owners)
+			return owners, true
 		}
 		if names := bc.aggregateBorrowNames(path); len(names) > 0 {
-			for _, name := range names {
-				owners[bc.activeBorrows[name].owner] = true
-			}
-			return owners, true
+			return bc.aggregateOrigins(names), true
 		}
 		if value, ok := bc.staticValue(e, 0); ok {
 			return bc.provenanceOwners(value, env)
@@ -750,7 +791,8 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 				// slots behind a span parameter).
 				if base, isElementField := elementFieldBase(e.Arguments[0]); isElementField {
 					if info, tracked := bc.activeBorrows[base]; tracked {
-						return map[string]bool{info.owner: true}, true
+						info.addOrigins(owners)
+						return owners, true
 					}
 				}
 			}
@@ -982,11 +1024,18 @@ func (bc *BorrowChecker) bindBorrowSources(sources []borrowSource, target string
 		}
 	}
 	if len(sources) > 1 {
+		origins := make(map[string]bool)
+		for _, name := range choices {
+			if info, ok := bc.activeBorrows[name]; ok {
+				info.addOrigins(origins)
+			}
+		}
 		if span {
 			bc.createSpanBorrowWithRegion("$choice:"+target, target, nil, origin)
 		} else {
 			bc.createViewBorrowWithRegion("$choice:"+target, target, nil, origin)
 		}
+		bc.setBorrowOrigins(target, &borrowOrigins{owners: origins})
 	}
 	return choices, true
 }
@@ -1017,6 +1066,10 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 	}
 	derive := func(name string, kind borrowKind) bool {
 		count := 0
+		var origins *borrowOrigins
+		if len(sources) > 1 {
+			origins = &borrowOrigins{owners: make(map[string]bool)}
+		}
 		for _, source := range sources {
 			// A span source yields a view result as a reborrow that
 			// suspends the span while it lives; the result's view type
@@ -1038,7 +1091,13 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			default:
 				bc.createSubsliceWithRegion(source.name, borrowName, nil, call)
 			}
+			if origins != nil {
+				if info, ok := bc.activeBorrows[borrowName]; ok {
+					info.addOrigins(origins.owners)
+				}
+			}
 		}
+		bc.setBorrowOrigins(name, origins)
 		return count > 0
 	}
 	switch ret := fn.ReturnType.(type) {
@@ -1055,9 +1114,29 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 		if !complete {
 			return fail(fmt.Sprintf("cannot bind %q: the result of %q carries borrowed storage outside the view/span form", targetVar, callee))
 		}
+		// Every read-only field of this single-region result can select
+		// the same set of read-only inputs. Their live protections have
+		// the same lexical end; take them once, then share the descriptor
+		// summary. Writable sources still need their own suspension checks.
+		shareReads := len(sources) > 1 && len(fields) > 1
+		for _, source := range sources {
+			if source.kind != BorrowView {
+				shareReads = false
+				break
+			}
+		}
+		var shared string
 		for _, field := range fields {
-			if !derive(withPrefix(targetVar, field.path), field.kind) {
-				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", targetVar, withPrefix(targetVar, field.path), kindName(field.kind), callee))
+			name := withPrefix(targetVar, field.path)
+			if shared != "" && field.kind == BorrowView {
+				bc.createSubsliceWithRegion(shared, name, nil, call)
+				continue
+			}
+			if !derive(name, field.kind) {
+				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", targetVar, field.path, kindName(field.kind), callee))
+			}
+			if shareReads && field.kind == BorrowView {
+				shared = name
 			}
 		}
 	}

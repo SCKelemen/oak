@@ -37,11 +37,12 @@ func (bc *BorrowChecker) checkAggregateType(origin ast.Node, typ typechecker.Typ
 // aggregateBorrow is one borrow a record binding carries: the field path
 // that holds it and the borrow it reproduces.
 type aggregateBorrow struct {
-	path   string
-	owner  string
-	kind   borrowKind
-	region *Region
-	origin ast.Node
+	path    string
+	owner   string
+	origins *borrowOrigins
+	kind    borrowKind
+	region  *Region
+	origin  ast.Node
 }
 
 // bindAggregateBorrows admits a local record binding whose type carries
@@ -74,6 +75,7 @@ func (bc *BorrowChecker) bindAggregateBorrows(name string, declared typechecker.
 		} else {
 			bc.createViewBorrowWithRegion(borrow.owner, borrow.path, borrow.region, borrow.origin)
 		}
+		bc.setBorrowOrigins(borrow.path, borrow.origins)
 	}
 	return true
 }
@@ -132,14 +134,14 @@ func (bc *BorrowChecker) collectAggregateBorrows(path string, value ast.Expressi
 						if nested.kind != BorrowView {
 							return false
 						}
-						*borrows = append(*borrows, aggregateBorrow{path: fieldPath + name[len(fv.Value):], owner: nested.owner, kind: BorrowView, region: nested.region, origin: fv})
+						*borrows = append(*borrows, aggregateBorrow{path: fieldPath + name[len(fv.Value):], owner: nested.owner, origins: nested.origins, kind: BorrowView, region: nested.region, origin: fv})
 					}
 					continue
 				}
 				if info.kind != BorrowView {
 					return false
 				}
-				*borrows = append(*borrows, aggregateBorrow{path: fieldPath, owner: info.owner, kind: BorrowView, region: info.region, origin: fv})
+				*borrows = append(*borrows, aggregateBorrow{path: fieldPath, owner: info.owner, origins: info.origins, kind: BorrowView, region: info.region, origin: fv})
 			case *ast.RecordLiteral:
 				if !bc.collectAggregateBorrows(fieldPath, fv, env, borrows) {
 					return false
@@ -160,7 +162,7 @@ func (bc *BorrowChecker) collectAggregateBorrows(path string, value ast.Expressi
 			if info.kind != BorrowView {
 				return false
 			}
-			*borrows = append(*borrows, aggregateBorrow{path: path + borrowName[len(v.Value):], owner: info.owner, kind: BorrowView, region: info.region, origin: v})
+			*borrows = append(*borrows, aggregateBorrow{path: path + borrowName[len(v.Value):], owner: info.owner, origins: info.origins, kind: BorrowView, region: info.region, origin: v})
 			found = true
 		}
 		return found

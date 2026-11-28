@@ -53,7 +53,10 @@ type Region struct {
 
 // borrowInfo tracks information about an active borrow
 type borrowInfo struct {
-	owner      string     // The owner variable name
+	owner string // The owner variable name
+	// origins is immutable. It records every possible backing owner when a
+	// descriptor can select among several loans. Nil denotes owner alone.
+	origins    *borrowOrigins
 	kind       borrowKind // Whether this is a view or span
 	blockDepth int        // Block depth where this borrow was created
 	region     *Region    // Exact absolute owner region, or nil when not statically known
@@ -2048,6 +2051,7 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 	bc.ownerOf[subsliceName] = sourceInfo.owner
 	bc.activeBorrows[subsliceName] = borrowInfo{
 		owner:      sourceInfo.owner,
+		origins:    sourceInfo.origins,
 		kind:       sourceInfo.kind,
 		blockDepth: bc.currentBlockDepth,
 		region:     newRegion,
