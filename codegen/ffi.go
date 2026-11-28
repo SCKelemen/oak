@@ -682,11 +682,13 @@ var arm64HelperSources = map[string]string{
 // code generator defines itself (emitHostBoundary, emitHostReads), with
 // their C parameter lists.
 var hostBoundaryShims = map[string]string{
-	"oak_host_write_call": "int64_t fd, const uint8_t *buf, size_t len",
-	"oak_host_read_call":  "int64_t fd, uint8_t *buf, size_t len",
-	"oak_host_arg_count":  "void",
-	"oak_host_arg_copy":   "int64_t index, uint8_t *buf, size_t len",
-	"oak_host_env_copy":   "const uint8_t *name, size_t name_len, uint8_t *buf, size_t len",
+	"oak_host_write_call":             "int64_t fd, const uint8_t *buf, size_t len",
+	"oak_host_read_call":              "int64_t fd, uint8_t *buf, size_t len",
+	"oak_host_arg_count":              "void",
+	"oak_host_arg_copy":               "int64_t index, uint8_t *buf, size_t len",
+	"oak_host_env_copy":               "const uint8_t *name, size_t name_len, uint8_t *buf, size_t len",
+	"oak_time_native_realtime_nanos":  "void",
+	"oak_time_native_monotonic_nanos": "void",
 }
 
 // emitExternPrototype emits the foreign declaration an extern binding
