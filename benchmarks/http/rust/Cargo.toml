@@ -1,0 +1,8 @@
+[package]
+name = "oak-http-ureq-bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+ureq = { version = "=3.1.2", default-features = false }

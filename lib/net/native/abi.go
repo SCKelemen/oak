@@ -90,17 +90,30 @@ func oak_rpc_http_body(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_t {
 	}
 	var count int
 	err := r.apply(func() error {
-		data, err := io.ReadAll(io.LimitReader(r.http.Body, int64(min(int(n), messageLimit))+1))
-		if err != nil {
-			return err
+		if r.bodyErr != nil {
+			if r.bodyErr == io.EOF {
+				return nil
+			}
+			return networkError(r.bodyErr)
 		}
-		if len(data) > int(n) || len(data) > messageLimit {
-			return tooLarge
-		}
-		count = copy(bytesAt(out, n), data)
-		return nil
+		var readErr error
+		count, readErr = readBoundedHTTPBody(r.http.Body, bytesAt(out, n))
+		return readErr
 	}, false, nil)
 	return result(int64(count), err)
+}
+
+//export oak_http_read_body_chunk
+func oak_http_read_body_chunk(id C.int64_t, out unsafe.Pointer, n C.size_t) C.int64_t {
+	r, ok := requests.get(int64(id))
+	if !ok || r.http == nil {
+		return result(0, expired)
+	}
+	if n == 0 {
+		return result(0, invalid)
+	}
+	read := r.perform(operation{bodyChunk: bytesAt(out, n)})
+	return result(int64(read.n), read.err)
 }
 
 //export oak_rpc_http_reply

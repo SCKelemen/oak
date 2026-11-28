@@ -2,7 +2,17 @@
 OAK ?= $(abspath ../../build/oak)
 SDK := $(dir $(abspath $(OAK)))oak-libs/$(shell go env GOOS)/$(shell go env GOARCH)
 
-.PHONY: native cli oakcurl generate test
+.PHONY: native cli oakcurl generate test fuzz-http bench-http
+
+FUZZTIME ?= 3s
+
+fuzz-http:
+	cd native && for target in FuzzHTTPGetPost FuzzHTTPPostLifetime FuzzHTTPUploadChunks; do \
+		go test -run '^$$' -fuzz "^$$target$$" -fuzztime=$(FUZZTIME) -parallel=3 || exit 1; \
+	done
+
+bench-http:
+	cd native && go test -run '^$$' -bench '^BenchmarkHTTPFetch(Into)?$$' -benchmem -count=5
 
 native:
 	mkdir -p "$(SDK)"
@@ -18,7 +28,7 @@ oakcurl: native cli
 generate:
 	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
 
-test: oakcurl
+test: oakcurl fuzz-http
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
