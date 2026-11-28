@@ -103,6 +103,7 @@ main_body: (): i32 {
   failures = resume_self_check() ? { failures } | { failures + u32(4096) }
   failures = resume_fairness_check() ? { failures } | { failures + u32(8192) }
   failures = sat_arena_self_check() ? { failures } | { failures + u32(16384) }
+  failures = sat_watch_self_check() ? { failures } | { failures + u32(32768) }
   failures == u32(0) ? { i32(0) } | {
     write_u32(failures)
     write_byte(u8(10))
@@ -200,6 +201,32 @@ ite_self_check: (): Bool {
     free(c.disown(arena))
   }
   ok
+}
+
+// Move each watch of (a | b | c | d), then compact the clause from index
+// one to zero. Falsifying c must still enqueue d with the remapped reason.
+sat_watch_self_check: (): Bool {
+  l: SatLayout = sat_layout(u32(4), u32(8), u32(16), u32(0))
+  mem: [512]u32
+  header: [8]u32 = [8]u32{LRAT_MAGIC, 4, 0, 0, 0, 0, 0, 0}
+  ok: Bool = sat_init(l, span(&mem), view(&header), u32(100), true)
+  mem[l.learnt_at] = u32(1)
+  ok = ok && sat_add_learnt(l, span(&mem), u32(1), u32(1)) == u32(0)
+  mem[l.learnt_at + u32(1)] = u32(3)
+  mem[l.learnt_at + u32(2)] = u32(5)
+  mem[l.learnt_at + u32(3)] = u32(7)
+  ok = ok && sat_add_learnt(l, span(&mem), u32(4), u32(2)) == u32(1)
+  sat_assume(l, span(&mem), u32(0))
+  ok = ok && sat_propagate(l, span(&mem)) == SAT_NONE
+  sat_assume(l, span(&mem), u32(2))
+  ok = ok && sat_propagate(l, span(&mem)) == SAT_NONE &&
+    mem[l.watch_block_at + u32(2)] == u32(7) && mem[l.watch_block_at + u32(3)] == u32(5)
+  mem[l.lock_at] = u32(2)
+  sat_delete_marked(l, span(&mem))
+  ok = ok && mem[l.watch_block_at] == u32(7) && mem[l.watch_block_at + u32(1)] == u32(5)
+  sat_assume(l, span(&mem), u32(4))
+  ok && sat_propagate(l, span(&mem)) == SAT_NONE &&
+    mem[l.assign_at + u32(3)] == u32(2) && mem[l.reason_at + u32(3)] == u32(0)
 }
 
 // Solve twice in dirty storage. A stale deletion mark (2) would discard
