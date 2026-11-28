@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SCKelemen/oak/buildcache"
@@ -135,9 +136,22 @@ func applyOptLevel(flag string) error {
 	return nil
 }
 
-// ccArgs is the flag list for one compile: the fixed flags and the level.
+// cDebugInfo makes the C compiler write DWARF (-g) from the #line
+// directives of a --debug build (docs/spec/90-backend.md section 10). The
+// build command sets it with applyDebugInfo and clears it on return, so it
+// never carries into another command run by the same process.
+var cDebugInfo bool
+
+func applyDebugInfo(enabled bool) { cDebugInfo = enabled }
+
+// ccArgs is the flag list for one compile: the fixed flags, the level, and
+// -g for a debug build.
 func ccArgs() []string {
-	return append(append([]string{}, ccFlags...), fmt.Sprintf("-O%d", cOptLevel))
+	args := append(append([]string{}, ccFlags...), fmt.Sprintf("-O%d", cOptLevel))
+	if cDebugInfo {
+		args = append(args, "-g")
+	}
+	return args
 }
 
 // compileC turns emitted C (and an optional asm companion object) into the
@@ -164,6 +178,11 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 		return false, err
 	}
 	flags := append(append([]string{}, drv.Args...), ccArgs()...)
+	if cDebugInfo {
+		// A WASI driver strips debug sections at link (package toolchain);
+		// a debug build keeps them.
+		flags = slices.DeleteFunc(flags, func(flag string) bool { return flag == "-Wl,--strip-debug" })
+	}
 	if drv.Static {
 		flags = append(flags, "-static")
 	}
@@ -171,7 +190,10 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 		flags = append(flags, "-c")
 	}
 	key := ""
-	if identity, err := buildcache.CompilerIdentity(drv.Path); err == nil {
+	// On macOS the debug map is a .dSYM bundle beside the executable,
+	// which the cache does not hold, so a debug build there compiles.
+	cacheable := !(cDebugInfo && tgt.OS == target.OSDarwin)
+	if identity, err := buildcache.CompilerIdentity(drv.Path); err == nil && cacheable {
 		key = buildcache.Key("oak-exe-v2", tgt.String(), code, string(object), identity, strings.Join(flags, " "), linkIdentity)
 		if cached, ok := buildcache.Lookup(key); ok {
 			if err := buildcache.Copy(cached, binary); err == nil {
