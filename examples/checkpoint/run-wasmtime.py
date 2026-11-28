@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 
 import wasmtime
+from checkpoint_wasmtime import CheckpointError, complete_put
 
 
 def main():
@@ -35,10 +36,10 @@ def main():
             if exit_trap.code != 6 or action != "put":
                 return exit_trap.code
             try:
-                os.fsync(directory)
-            except OSError as err:
-                print(f"checkpoint: checkpoint published, directory sync failed: {err}", file=sys.stderr)
-                return 5
+                complete_put(exit_trap.code, directory)
+            except CheckpointError as err:
+                print(f"checkpoint: checkpoint published, directory sync failed: {err.__cause__}", file=sys.stderr)
+                return err.status
         return 0
     finally:
         os.close(directory)

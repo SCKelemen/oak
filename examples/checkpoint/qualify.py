@@ -58,6 +58,13 @@ def check_format(app, directory):
         raise RuntimeError("v1 oracle disagrees with the golden file")
     path.write_bytes(fixture)
     invoke(app, directory, "get", expected=b"123456789")
+    reader, writer = os.pipe()
+    os.close(reader)
+    with os.fdopen(writer, "wb") as closed_pipe:
+        proc = subprocess.run(app + ["get"], cwd=directory, stdout=closed_pipe,
+                              stderr=subprocess.PIPE, timeout=30)
+    if proc.returncode != 1 or b"I/O failed" not in proc.stderr:
+        raise RuntimeError(f"closed output pipe: exit {proc.returncode}, stderr {proc.stderr!r}")
     for n in (0, 1, 55, 56, 57, LIMIT):
         data = bytes(i % 251 for i in range(n))
         invoke(app, directory, "put", data)
@@ -87,7 +94,8 @@ def check_format(app, directory):
 
 
 def check_recovery(app, probe, directory):
-    for phase, visible, status in (("file-sync", b"old", 1), ("rename", b"old", 1),
+    for phase, visible, status in (("partial-write", b"old", 1), ("file-sync", b"old", 1),
+                                    ("rename", b"old", 1),
                                     ("directory-sync", b"new", 5)):
         invoke(app, directory, "put", b"old")
         invoke(probe, directory, "put", b"new", status=status, extra_env={"CHECKPOINT_FAIL_AT": phase})
@@ -151,9 +159,10 @@ def check_upgrade(app, previous, directory):
 def check_wasmtime_sync_error(app, directory):
     # Exercise the real guest and inject failure only into the embedding's
     # last fsync. A visible replacement must still be reported as uncertain.
-    script = """import runpy, sys
+    script = """import os, runpy, sys
 from unittest.mock import patch
 sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
 with patch("os.fsync", side_effect=OSError("injected directory sync failure")):
     runpy.run_path(sys.argv[0], run_name="__main__")
 """
