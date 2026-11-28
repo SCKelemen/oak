@@ -291,16 +291,14 @@ func (lowerer *optIRLowerer) lowerAggregate(expression ast.Expression, shape *op
 	case *ast.VariantExpression:
 		return lowerer.lowerVariant(current, shape, region)
 	case *ast.IndexExpression:
-		if _, fixed := optIRMemberName(current); fixed {
-			value, err := lowerer.lowerMember(current, region)
-			if err != nil {
-				return optIRValue{}, err
-			}
-			if !sameOptIRShape(value.shape, shape) {
-				return optIRValue{}, refuseOptIR(current.Token, "field of shape %s where %s is expected", value.shape.describe(), shape.describe())
-			}
-			return value, nil
+		value, err := lowerer.lowerMember(current, region)
+		if err != nil {
+			return optIRValue{}, err
 		}
+		if !sameOptIRShape(value.shape, shape) {
+			return optIRValue{}, refuseOptIR(current.Token, "member of shape %s where %s is expected", value.shape.describe(), shape.describe())
+		}
+		return value, nil
 	case *ast.InvocationExpression:
 		return lowerer.lowerAggregateCall(current, shape, region)
 	case *ast.MatchExpression:
@@ -507,8 +505,8 @@ func optIRMemberName(target *ast.IndexExpression) (string, bool) {
 func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region *optir.Region) (optIRValue, error) {
 	name, named := optIRMemberName(expression)
 	baseType, baseToken, aggregate := lowerer.checkedAggregateType(expression.Left)
-	if !named || !aggregate {
-		return optIRValue{}, refuseOptIR(expression.Token, "member access needs a flattened record field or literal array index")
+	if !aggregate || (expression.Dot && !named) {
+		return optIRValue{}, refuseOptIR(expression.Token, "member access needs a flattened record field or owned array")
 	}
 	baseShape, err := lowerer.shapeOf(baseType, baseToken)
 	if err != nil {
@@ -521,6 +519,13 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 	if err != nil {
 		return optIRValue{}, err
 	}
+	if !expression.Dot {
+		array, ok := baseType.(*typechecker.ArrayType)
+		if !ok || array.IsSlice || array.IsSpan {
+			return optIRValue{}, refuseOptIR(expression.Token, "index requires an owned fixed array")
+		}
+		return lowerer.lowerArrayRead(expression, base, region)
+	}
 	offset := 0
 	for _, field := range baseShape.fields {
 		count := field.shape.count()
@@ -530,6 +535,59 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 		offset += count
 	}
 	return optIRValue{}, refuseOptIR(expression.Token, "%s has no member %s", baseShape.describe(), name)
+}
+
+// lowerArrayRead evaluates the index once. Bounded fixed arrays live in SSA
+// locals, so a binary decision tree selects an element in logarithmic depth.
+func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, array optIRValue, region *optir.Region) (optIRValue, error) {
+	n := len(array.shape.fields)
+	element := array.shape.fields[0].shape
+	stride := element.count()
+	at := func(i int) optIRValue {
+		return optIRValue{shape: element, leaves: array.leaves[i*stride : (i+1)*stride]}
+	}
+	if literal, ok := expr.Index.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < int64(n) {
+		return at(int(literal.Value)), nil
+	}
+	index, err := lowerer.lowerExpression(expr.Index, region)
+	if err != nil {
+		return optIRValue{}, err
+	}
+	width, integer := optIRIntegerType(index.Type)
+	if !integer || width > 64 {
+		return optIRValue{}, refuseOptIR(expr.Token, "array index requires an integer of at most 64 bits")
+	}
+	// The unsigned comparison also rejects every negative signed index.
+	if index.Type[0] == 'i' {
+		unsigned := optir.Type("u" + strconv.Itoa(width))
+		index = lowerer.emitPlain(region, optir.OpIntBits, unsigned, "index.bits", expr.Token, []optir.ValueID{index.ID}, nil, nil)
+	}
+	lessThan := func(r *optir.Region, limit int) optir.Value {
+		bound := lowerer.emitPlain(r, optir.OpConstInt, index.Type, "index.bound", expr.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.Itoa(limit)}})
+		return lowerer.emitPlain(r, optir.OpLess, optir.TypeBool, "index.below", expr.Token, []optir.ValueID{index.ID, bound.ID}, nil, nil)
+	}
+	valid := lessThan(region, n)
+	lowerer.emitPlain(region, optir.OpAssert, optir.Type("()"), "index.guard", expr.Token, []optir.ValueID{valid.ID}, []optir.Effect{optir.EffectTrap}, nil)
+
+	var choose func(*optir.Region, int, int) optIRValue
+	choose = func(r *optir.Region, lo, hi int) optIRValue {
+		if hi-lo == 1 {
+			return at(lo)
+		}
+		mid := lo + (hi-lo)/2
+		condition := lessThan(r, mid)
+		var left, right optir.Region
+		a, b := choose(&left, lo, mid), choose(&right, mid, hi)
+		result := optIRValue{shape: element}
+		for i, leaf := range a.leaves {
+			left.Yield = append(left.Yield, leaf.ID)
+			right.Yield = append(right.Yield, b.leaves[i].ID)
+			result.leaves = append(result.leaves, lowerer.ids.value(leaf.Type, "index.element", optIRSource(expr.Token)))
+		}
+		r.Nodes = append(r.Nodes, optir.Node{If: &optir.If{Condition: condition.ID, Results: result.leaves, Then: left, Else: right}})
+		return result
+	}
+	return choose(region, 0, n), nil
 }
 
 func (lowerer *optIRLowerer) lowerMemberScalar(expression *ast.IndexExpression, resultType optir.Type, region *optir.Region) (optir.Value, error) {

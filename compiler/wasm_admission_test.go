@@ -714,6 +714,11 @@ func TestWasmFixedArrayExecution(t *testing.T) {
 read: (x: Record): u8 = x.data[1]
 pair: (x: u8): [2]u8 = [2]u8{x, u8(7)}
 from_call: (x: u8): u8 = pair(x)[0]
+indexed: (i: i64): i32 { a: [3]i32 = [12, 16, 42]
+  a[i] }
+sized: (a: [3]u16): u32 = len(a)
+row: (i: u8): [2]u8 { a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i] }
 update: (x: Record): Record {
   x.data[1] = x.data[0]
   x
@@ -744,6 +749,15 @@ main: (): i32 {
 	runWasmCases(t, engine, module, []wasmCase{
 		{"main", []string{}, "42"},
 		{"from_call", []string{"250"}, "250"},
+		{"indexed", []string{"0"}, "12"},
+		{"indexed", []string{"1"}, "16"},
+		{"indexed", []string{"2"}, "42"},
+		{"indexed", []string{"3"}, "trap"},
+		{"indexed", []string{"-1"}, "trap"},
+		{"indexed", []string{"4294967296"}, "trap"},
+		{"sized", []string{"1", "2", "3"}, "3"},
+		{"row", []string{"1"}, "5,7"},
+		{"row", []string{"2"}, "trap"},
 		{"pair", []string{"250"}, "250,7"},
 		{"read", []string{"1", "250", "6"}, "250"},
 		{"read", []string{"1", "256", "6"}, "trap"},

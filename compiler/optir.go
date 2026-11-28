@@ -874,6 +874,17 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	if !named || call.ResolvedMethod != "" {
 		return optir.Value{}, refuseOptIR(call.Token, "indirect and method calls are outside the first OptIR subset")
 	}
+	if lowerer.profile.aggregates && callee.Value == "len" && !lowerer.profile.declared[callee.Value] && len(call.Arguments) == 1 {
+		arg := call.Arguments[0]
+		typ, _, _ := lowerer.checkedAggregateType(arg)
+		array, owned := typ.(*typechecker.ArrayType)
+		if _, local := arg.(*ast.Identifier); local && owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
+			if _, err := lowerer.lowerValue(arg, region); err != nil {
+				return optir.Value{}, err
+			}
+			return lowerer.emit(region, optir.OpConstInt, resultType, "array.len", call.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: strconv.FormatInt(array.Length, 10)}}), nil
+		}
+	}
 	if lowerer.profile.statements && callee.Value == "assert" && !lowerer.profile.declared[callee.Value] {
 		return lowerer.lowerAssert(call, resultType, region)
 	}
