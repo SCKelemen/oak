@@ -1,0 +1,101 @@
+package main
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"testing"
+)
+
+const fixture = "package fixture\n\nimport (\n\t\"runtime\"\n\t\"testing\"\n)\n\n" +
+	"func requireArm64Host(t *testing.T) {\n\tif runtime.GOARCH != \"arm64\" {\n\t\tt.Skip(\"arm64 only\")\n\t}\n}\n\n" +
+	"func requireDarwinArm64Host(t *testing.T) {}\n\n" +
+	// A package helper that skips on the host is a gate; one that only
+	// branches on it is not.
+	"func skipOffDarwin(t *testing.T) {\n\tif runtime.GOOS != \"darwin\" {\n\t\tt.Skipf(\"darwin only\")\n\t}\n}\n\n" +
+	"func pickLane() string {\n\tif runtime.GOARCH == \"arm64\" {\n\t\treturn \"native\"\n\t}\n\treturn \"qemu\"\n}\n\n" +
+	"func buildNative(t *testing.T) { requireDarwinArm64Host(t) }\n\n" +
+	"func TestDirect(t *testing.T) { requireArm64Host(t) }\n\n" +
+	"func TestThroughHelper(t *testing.T) { buildNative(t) }\n\n" +
+	"func TestThroughSkippingHelper(t *testing.T) { skipOffDarwin(t) }\n\n" +
+	"func TestBranchingHelperOnly(t *testing.T) { _ = pickLane() }\n\n" +
+	"func TestOwnComparison(t *testing.T) {\n\tt.Run(\"sub\", func(t *testing.T) {\n\t\tif \"arm64\" != runtime.GOARCH {\n\t\t\tt.Skip()\n\t\t}\n\t})\n}\n\n" +
+	// A raw string whose lines start with a closing brace, before the gate:
+	// a line-based scan ends the function there and misses the gate.
+	"func TestRawStringBeforeGate(t *testing.T) {\n\t_ = `\nfunction f() {\n}\n`\n\tif runtime.GOOS == \"darwin\" {\n\t\treturn\n\t}\n}\n\n" +
+	"func TestOtherOS(t *testing.T) {\n\tif runtime.GOOS == \"windows\" {\n\t\tt.Skip()\n\t}\n}\n\n" +
+	// Skipping on macOS needs another system, not macOS: not host-gated.
+	"func TestSkipsOnDarwin(t *testing.T) {\n\tif runtime.GOOS == \"darwin\" {\n\t\tt.Skip(\"needs an ELF toolchain\")\n\t}\n}\n\n" +
+	// Either side of || states a need; a conjunction states none.
+	"func TestLinuxOrDarwinArm64(t *testing.T) {\n\tif runtime.GOARCH != \"arm64\" || (runtime.GOOS != \"linux\" && runtime.GOOS != \"darwin\") {\n\t\tt.Skip()\n\t}\n}\n\n" +
+	"func TestArm64OffDarwin(t *testing.T) {\n\trequireArm64Host(t)\n\tif runtime.GOOS == \"darwin\" {\n\t\tt.Skip()\n\t}\n}\n\n" +
+	"func TestUngated(t *testing.T) {}\n\n" +
+	"func Testlowercase(t *testing.T) { requireArm64Host(t) }\n\n" +
+	"func TestMain(m *testing.M) {}\n\n" +
+	"func BenchmarkGated(b *testing.B) { requireArm64Host(nil) }\n"
+
+func TestGatedTests(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "fixture_test.go", fixture, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := gatedTests([]*ast.File{f})
+	want := map[string]gate{
+		"TestDirect":                gateArm64,
+		"TestThroughHelper":         gateArm64 | gateDarwin,
+		"TestThroughSkippingHelper": gateDarwin,
+		"TestOwnComparison":         gateArm64,
+		"TestRawStringBeforeGate":   gateDarwin,
+		"TestLinuxOrDarwinArm64":    gateArm64,
+		"TestArm64OffDarwin":        gateArm64 | gateNotDarwin,
+	}
+	for name, g := range want {
+		if got[name] != g {
+			t.Errorf("%s: gates %q, want %q", name, got[name], g)
+		}
+	}
+	for name := range got {
+		if _, ok := want[name]; !ok {
+			t.Errorf("%s selected with gates %q; it runs on every host", name, got[name])
+		}
+	}
+}
+
+func TestGateString(t *testing.T) {
+	if s := (gateArm64 | gateDarwin | gateSME).String(); s != "arm64,darwin,sme" {
+		t.Fatalf("got %q", s)
+	}
+	if s := gate(0).String(); s != "" {
+		t.Fatalf("empty gate printed %q", s)
+	}
+}
+
+// The repository's inventory must keep finding the tests the arm64 jobs
+// exist for; a parser or naming change must not empty it silently.
+func TestRepositoryInventory(t *testing.T) {
+	dirs := []string{"../..", "../../asm", "../../compiler", "../../testrunner"}
+	inventory, err := inventoryOf(dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for dir, name := range map[string]string{
+		"../..":            "TestWasmSolverBackendAgreement",
+		"../../asm":        "TestWriteExecutableDarwinRuns",
+		"../../compiler":   "TestE2ENativeDarwinExecutable",
+		"../../testrunner": "TestDispatchClaimsAreChecked",
+	} {
+		if inventory[dir][name] == 0 {
+			t.Errorf("%s: %s is no longer selected", dir, name)
+		}
+	}
+	if n := len(inventory["../../compiler"]); n < 150 {
+		t.Errorf("compiler: only %d host-gated tests found", n)
+	}
+	for name := range excluded {
+		for _, tests := range inventory {
+			if tests[name] != 0 {
+				t.Errorf("excluded test %s is still selected", name)
+			}
+		}
+	}
+}

@@ -1,0 +1,565 @@
+// Command hosttests lists and runs the tests that execute only on an arm64
+// host. CI's test shards run on x86-64, where these tests skip, so the arm64
+// jobs in .github/workflows/arm64-hosts.yml run exactly this set on
+// linux/arm64 and darwin/arm64 hardware.
+//
+// A test is host-gated when it needs an arm64 host, macOS or SME: it calls a
+// gate helper (requireArm64Host, requireDarwinArm64Host, requireSME,
+// skipWithoutObjC, or a package helper whose skip guard tests runtime.GOARCH
+// or runtime.GOOS), directly or through other functions of the package; a
+// skip guard in its own body skips off arm64 or off macOS; or it branches on
+// runtime.GOARCH == "arm64" or runtime.GOOS == "darwin". A test that only
+// skips on macOS (for an ELF toolchain, say) runs on the x86-64 shards and is
+// not selected; on a macOS host its skip is expected.
+//
+//	go run ./tools/hosttests          # list the gated tests and their gates
+//	go run ./tools/hosttests --run    # run them on this host
+//
+// --run fails when a selected test fails, never reports a result, or is
+// skipped as a whole on a host that satisfies every gate it declares: a
+// gated test that skips on the hardware it exists for is not coverage.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// gate is what a test needs from its host.
+type gate uint8
+
+const (
+	gateArm64     gate = 1 << iota // an AArch64 host
+	gateDarwin                     // macOS: Mach-O execution, Objective-C
+	gateSME                        // the Scalable Matrix Extension
+	gateNotArm64                   // skips on AArch64
+	gateNotDarwin                  // skips on macOS (an ELF toolchain, for example)
+
+	// positiveGates are the needs that make a test host-gated; a test that
+	// only skips on some host runs on the x86-64 shards already.
+	positiveGates = gateArm64 | gateDarwin | gateSME
+)
+
+func (g gate) String() string {
+	var parts []string
+	for _, p := range []struct {
+		bit  gate
+		name string
+	}{{gateArm64, "arm64"}, {gateDarwin, "darwin"}, {gateSME, "sme"}, {gateNotArm64, "!arm64"}, {gateNotDarwin, "!darwin"}} {
+		if g&p.bit != 0 {
+			parts = append(parts, p.name)
+		}
+	}
+	return strings.Join(parts, ",")
+}
+
+// gateHelpers are the helpers whose call states a gate outright.
+var gateHelpers = map[string]gate{
+	"requireArm64Host":       gateArm64,
+	"requireDarwinArm64Host": gateArm64 | gateDarwin,
+	"requireSME":             gateArm64 | gateSME,
+	"skipWithoutObjC":        gateArm64 | gateDarwin,
+}
+
+// excluded holds gated tests the arm64 jobs do not run, each with its
+// reason. Every entry is a known gap, not a pass.
+var excluded = map[string]string{
+	"TestOakShellAgreesNative": "builds the whole self-hosted solver natively, which takes longer than the package's 45-minute deadline",
+}
+
+// knownFailures holds gated tests that run but currently fail on arm64
+// hardware, each with its reason. Their failure is reported without failing
+// the job; a pass is reported so the entry can be removed. Every entry is a
+// known gap, not a pass.
+var knownFailures = map[string]string{
+	"TestE2ENativeBlake3PackageAgreesWithReference": "the coupling search exceeds its budget on the complete BLAKE3 update, leaving it witnessed rather than proven",
+}
+
+// defaultPackages are the directories whose tests carry host gates.
+var defaultPackages = []string{".", "./asm", "./compiler", "./testrunner"}
+
+func main() {
+	run := flag.Bool("run", false, "run the gated tests instead of listing them")
+	packages := flag.String("packages", strings.Join(defaultPackages, ","), "comma-separated package directories")
+	timeout := flag.Duration("timeout", 90*time.Minute, "go test -timeout for each package")
+	flag.Parse()
+	dirs := strings.Split(*packages, ",")
+	inventory, err := inventoryOf(dirs)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "hosttests:", err)
+		os.Exit(2)
+	}
+	if !*run {
+		list(os.Stdout, inventory)
+		return
+	}
+	host := hostGates()
+	failed := false
+	for _, dir := range dirs {
+		tests := inventory[dir]
+		if len(tests) == 0 {
+			continue
+		}
+		ok, err := runPackage(os.Stdout, dir, tests, host, *timeout)
+		if err != nil {
+			fmt.Fprintf(os.Stdout, "hosttests: %s: %v\n", dir, err)
+			ok = false
+		}
+		failed = failed || !ok
+	}
+	if failed {
+		os.Exit(1)
+	}
+}
+
+// inventoryOf maps each directory to its gated tests (name to gates),
+// without the excluded ones. A directory with no gated test is an error:
+// the inventory would otherwise shrink silently.
+func inventoryOf(dirs []string) (map[string]map[string]gate, error) {
+	out := map[string]map[string]gate{}
+	for _, dir := range dirs {
+		files, err := parseTestFiles(dir)
+		if err != nil {
+			return nil, err
+		}
+		tests := gatedTests(files)
+		for name := range tests {
+			if _, skip := excluded[name]; skip {
+				delete(tests, name)
+			}
+		}
+		if len(tests) == 0 {
+			return nil, fmt.Errorf("%s: no host-gated tests found", dir)
+		}
+		out[dir] = tests
+	}
+	return out, nil
+}
+
+func parseTestFiles(dir string) ([]*ast.File, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		return nil, err
+	}
+	fset := token.NewFileSet()
+	var files []*ast.File
+	for _, path := range paths {
+		f, err := parser.ParseFile(fset, path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, err
+		}
+		// External test packages (package x_test) share the directory and
+		// may share helper names; they are parsed alike.
+		files = append(files, f)
+	}
+	return files, nil
+}
+
+// gatedTests returns each top-level Test function in files that needs a
+// host gate, with the gates it needs.
+func gatedTests(files []*ast.File) map[string]gate {
+	funcs := map[string]*ast.FuncDecl{}
+	for _, f := range files {
+		for _, d := range f.Decls {
+			if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Body != nil {
+				funcs[fn.Name.Name] = fn
+			}
+		}
+	}
+	memo := map[string]gate{}
+	visiting := map[string]bool{}
+	// helperGates is the gate a call to name implies: a declared gate
+	// helper, a package helper that skips on the host's GOARCH or GOOS, or
+	// a package function that calls one of those.
+	var helperGates func(name string) gate
+	helperGates = func(name string) gate {
+		if g, ok := gateHelpers[name]; ok {
+			return g
+		}
+		if g, ok := memo[name]; ok {
+			return g
+		}
+		fn := funcs[name]
+		if fn == nil || visiting[name] {
+			return 0
+		}
+		visiting[name] = true
+		// A helper's own host comparisons count only where they guard a
+		// skip; a helper that merely branches on the host does not gate.
+		guards, _ := hostComparisons(fn.Body)
+		g := callGates(fn.Body, funcs, helperGates) | guards
+		visiting[name] = false
+		memo[name] = g
+		return g
+	}
+	out := map[string]gate{}
+	for name, fn := range funcs {
+		if !isTest(fn) {
+			continue
+		}
+		guards, branches := hostComparisons(fn.Body)
+		if g := callGates(fn.Body, funcs, helperGates) | guards | branches; g&positiveGates != 0 {
+			out[name] = g
+		}
+	}
+	return out
+}
+
+// callGates is the union of the gates of every package function body
+// calls, closures included.
+func callGates(body *ast.BlockStmt, funcs map[string]*ast.FuncDecl, helperGates func(string) gate) gate {
+	var g gate
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if id, ok := call.Fun.(*ast.Ident); ok {
+				if _, local := funcs[id.Name]; local || gateHelpers[id.Name] != 0 {
+					g |= helperGates(id.Name)
+				}
+			}
+		}
+		return true
+	})
+	return g
+}
+
+// hostComparisons reads runtime.GOARCH against "arm64" and runtime.GOOS
+// against "darwin" in body, closures included. guards are the needs stated
+// by skip guards, `if <condition> { ... t.Skip ... }`: a guard skips when
+// its condition holds, so `GOOS != "darwin"` needs macOS and `GOOS ==
+// "darwin"` needs another system. Either side of || skips on its own and
+// states a need; a conjunction states none by itself. branches are the
+// hosts whose code paths other comparisons select, which a test exercises
+// only on that host.
+func hostComparisons(body *ast.BlockStmt) (guards, branches gate) {
+	inGuard := map[*ast.BinaryExpr]bool{}
+	ast.Inspect(body, func(n ast.Node) bool {
+		stmt, ok := n.(*ast.IfStmt)
+		if !ok || !skips(stmt.Body) {
+			return true
+		}
+		var need func(ast.Expr)
+		need = func(e ast.Expr) {
+			switch e := e.(type) {
+			case *ast.ParenExpr:
+				need(e.X)
+			case *ast.BinaryExpr:
+				switch e.Op {
+				case token.LOR:
+					need(e.X)
+					need(e.Y)
+				case token.EQL, token.NEQ:
+					if g := comparisonGate(e); g != 0 {
+						inGuard[e] = true
+						if e.Op == token.NEQ {
+							guards |= g
+						} else {
+							guards |= negated(g)
+						}
+					}
+				}
+			}
+		}
+		need(stmt.Cond)
+		// Comparisons under a conjunction state no need, but they are part
+		// of the guard, not a branch.
+		ast.Inspect(stmt.Cond, func(n ast.Node) bool {
+			if b, ok := n.(*ast.BinaryExpr); ok {
+				inGuard[b] = true
+			}
+			return true
+		})
+		return true
+	})
+	ast.Inspect(body, func(n ast.Node) bool {
+		if b, ok := n.(*ast.BinaryExpr); ok && !inGuard[b] && (b.Op == token.EQL || b.Op == token.NEQ) {
+			branches |= comparisonGate(b)
+		}
+		return true
+	})
+	return guards, branches
+}
+
+// comparisonGate is the host b compares against: gateArm64 for
+// runtime.GOARCH and "arm64", gateDarwin for runtime.GOOS and "darwin",
+// in either order; zero otherwise.
+func comparisonGate(b *ast.BinaryExpr) gate {
+	for _, pair := range [][2]ast.Expr{{b.X, b.Y}, {b.Y, b.X}} {
+		switch runtimeField(pair[0]) + "=" + stringLit(pair[1]) {
+		case "GOARCH=arm64":
+			return gateArm64
+		case "GOOS=darwin":
+			return gateDarwin
+		}
+	}
+	return 0
+}
+
+func negated(g gate) gate {
+	var out gate
+	if g&gateArm64 != 0 {
+		out |= gateNotArm64
+	}
+	if g&gateDarwin != 0 {
+		out |= gateNotDarwin
+	}
+	return out
+}
+
+// skips reports whether body calls a Skip method (t.Skip, t.Skipf,
+// t.SkipNow).
+func skips(body *ast.BlockStmt) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if call, ok := n.(*ast.CallExpr); ok {
+			if sel, ok := call.Fun.(*ast.SelectorExpr); ok {
+				switch sel.Sel.Name {
+				case "Skip", "Skipf", "SkipNow":
+					found = true
+				}
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func runtimeField(e ast.Expr) string {
+	sel, ok := e.(*ast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "runtime" {
+		return ""
+	}
+	return sel.Sel.Name
+}
+
+func stringLit(e ast.Expr) string {
+	lit, ok := e.(*ast.BasicLit)
+	if !ok || lit.Kind != token.STRING {
+		return ""
+	}
+	s, err := strconv.Unquote(lit.Value)
+	if err != nil {
+		return ""
+	}
+	return s
+}
+
+// isTest reports whether fn is a top-level test: func TestXxx(t *testing.T).
+func isTest(fn *ast.FuncDecl) bool {
+	name := fn.Name.Name
+	if !strings.HasPrefix(name, "Test") || name == "TestMain" {
+		return false
+	}
+	if rest := name[len("Test"):]; rest != "" && rest[0] >= 'a' && rest[0] <= 'z' {
+		return false
+	}
+	params := fn.Type.Params.List
+	if len(params) != 1 || len(params[0].Names) > 1 {
+		return false
+	}
+	star, ok := params[0].Type.(*ast.StarExpr)
+	if !ok {
+		return false
+	}
+	sel, ok := star.X.(*ast.SelectorExpr)
+	return ok && sel.Sel.Name == "T"
+}
+
+func list(w io.Writer, inventory map[string]map[string]gate) {
+	total := 0
+	for _, dir := range sortedKeys(inventory) {
+		tests := inventory[dir]
+		for _, name := range sortedKeys(tests) {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", dir, name, tests[name])
+		}
+		total += len(tests)
+	}
+	fmt.Fprintf(w, "%d host-gated tests\n", total)
+	for _, name := range sortedKeys(excluded) {
+		fmt.Fprintf(w, "excluded: %s (%s)\n", name, excluded[name])
+	}
+	for _, name := range sortedKeys(knownFailures) {
+		fmt.Fprintf(w, "known failure: %s (%s)\n", name, knownFailures[name])
+	}
+}
+
+// hostGates is the set of gates this host satisfies.
+func hostGates() gate {
+	var g gate
+	if runtime.GOARCH == "arm64" {
+		g |= gateArm64
+	} else {
+		g |= gateNotArm64
+	}
+	if runtime.GOOS == "darwin" {
+		g |= gateDarwin
+		if out, err := exec.Command("sysctl", "-n", "hw.optional.arm.FEAT_SME").Output(); err == nil && strings.TrimSpace(string(out)) == "1" {
+			g |= gateSME
+		}
+	} else {
+		g |= gateNotDarwin
+	}
+	return g
+}
+
+// testEvent is one line of `go test -json` (cmd/test2json).
+type testEvent struct {
+	Action  string
+	Package string
+	Test    string
+	Output  string
+	Elapsed float64
+}
+
+type result struct {
+	action  string
+	elapsed float64
+	output  strings.Builder
+}
+
+// runPackage runs dir's gated tests and reports whether every one of them
+// passed, or skipped only for a gate this host does not satisfy.
+func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeout time.Duration) (bool, error) {
+	names := sortedKeys(tests)
+	pattern := "^(" + strings.Join(names, "|") + ")$"
+	fmt.Fprintf(w, "== %s: %d tests, timeout %s\n", dir, len(names), timeout)
+	cmd := exec.Command("go", "test", "-json", "-count=1", "-timeout", timeout.String(), "-run", pattern, dir)
+	cmd.Stderr = os.Stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return false, err
+	}
+	start := time.Now()
+	if err := cmd.Start(); err != nil {
+		return false, err
+	}
+	results := map[string]*result{}
+	var stray bytes.Buffer
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 1<<20), 64<<20)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		var ev testEvent
+		if json.Unmarshal(line, &ev) != nil || ev.Action == "" {
+			stray.Write(line)
+			stray.WriteByte('\n')
+			continue
+		}
+		if ev.Test == "" {
+			if ev.Action == "output" {
+				stray.WriteString(ev.Output)
+			}
+			continue
+		}
+		r := results[ev.Test]
+		if r == nil {
+			r = &result{}
+			results[ev.Test] = r
+		}
+		switch ev.Action {
+		case "output":
+			r.output.WriteString(ev.Output)
+		case "pass", "fail", "skip":
+			r.action, r.elapsed = ev.Action, ev.Elapsed
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return false, err
+	}
+	waitErr := cmd.Wait()
+	ok := true
+	var passed, skipped, known []string
+	for _, name := range names {
+		r := results[name]
+		reason, isKnown := knownFailures[name]
+		switch {
+		case r == nil || r.action == "":
+			fmt.Fprintf(w, "NO RESULT %s: selected but never reported\n", name)
+			ok = false
+		case r.action == "fail" && isKnown:
+			known = append(known, fmt.Sprintf("%s (%s)", name, reason))
+		case r.action == "fail":
+			fmt.Fprintf(w, "FAIL %s (%.1fs)\n%s", name, r.elapsed, indent(r.output.String()))
+			ok = false
+		case r.action == "skip":
+			if missing := tests[name] &^ host; missing != 0 {
+				skipped = append(skipped, fmt.Sprintf("%s (needs %s)", name, missing))
+				continue
+			}
+			fmt.Fprintf(w, "SKIPPED ON ITS OWN HOST %s (gates %s satisfied)\n%s", name, tests[name], indent(r.output.String()))
+			ok = false
+		default:
+			if isKnown {
+				fmt.Fprintf(w, "NOW PASSES %s: remove it from knownFailures\n", name)
+			}
+			passed = append(passed, name)
+		}
+	}
+	// Subtests that skip are reported, not failed: several tests choose a
+	// lane per host inside one function.
+	var subSkips []string
+	for name, r := range results {
+		if strings.Contains(name, "/") && r.action == "skip" {
+			subSkips = append(subSkips, name)
+		}
+	}
+	sort.Strings(subSkips)
+	if waitErr != nil && ok {
+		// go test failed without a failing selected test: a build error,
+		// a panic outside a test, or a test the pattern caught by mistake.
+		fmt.Fprintf(w, "go test exited with %v\n%s", waitErr, indent(stray.String()))
+		ok = false
+	}
+	slowest := append([]string(nil), passed...)
+	sort.Slice(slowest, func(i, j int) bool { return results[slowest[i]].elapsed > results[slowest[j]].elapsed })
+	if len(slowest) > 10 {
+		slowest = slowest[:10]
+	}
+	fmt.Fprintf(w, "%s: %d passed, %d known failures, %d skipped for a gate this host lacks, %d subtests skipped, %s\n", dir, len(passed), len(known), len(skipped), len(subSkips), time.Since(start).Round(time.Second))
+	for _, s := range known {
+		fmt.Fprintf(w, "  known failure %s\n", s)
+	}
+	for _, s := range skipped {
+		fmt.Fprintf(w, "  skip %s\n", s)
+	}
+	for _, s := range subSkips {
+		fmt.Fprintf(w, "  subtest skip %s\n", s)
+	}
+	for _, name := range slowest {
+		fmt.Fprintf(w, "  slow %6.1fs %s\n", results[name].elapsed, name)
+	}
+	return ok, nil
+}
+
+func indent(s string) string {
+	if s == "" {
+		return ""
+	}
+	return "    " + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n    ") + "\n"
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
