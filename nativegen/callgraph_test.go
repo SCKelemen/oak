@@ -50,6 +50,42 @@ func TestCallGraphEdgesReachabilityAndOrder(t *testing.T) {
 	}
 }
 
+// An executable's entry reach: main and what it mentions, not the exported
+// functions main never calls; a library (no main) has no entry reach.
+func TestCallGraphEntryReachable(t *testing.T) {
+	const source = `
+leaf: (x: u32): u32 = x + u32(1)
+pub exported: (x: u32): u32 = leaf(x)
+pub unused: (x: u32): u32 = x * u32(3)
+twice: (x: u32): u32 = x + x
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+main: (): u32 = exported(u32(1)) + apply(twice, u32(2))
+`
+	_, functions, _, _ := checkedFillFunction(t, source, "main")
+	g := BuildCallGraph(functions)
+	live := g.EntryReachable()
+	// twice is reached as a value passed to apply, not called by name.
+	for _, name := range []string{"main", "exported", "leaf", "apply", "twice"} {
+		if !live[name] {
+			t.Errorf("%s: main reaches it, entry reach lacks it: %v", name, live)
+		}
+	}
+	if live["unused"] {
+		t.Errorf("unused: exported but never reached from main, yet in the entry reach: %v", live)
+	}
+	// The library reading still roots every export.
+	if !g.Reachable()["unused"] {
+		t.Errorf("unused: the root's reach must keep exported functions")
+	}
+	const library = `
+pub api: (x: u32): u32 = x + u32(1)
+`
+	_, libraryFunctions, _, _ := checkedFillFunction(t, library, "api")
+	if reach := BuildCallGraph(libraryFunctions).EntryReachable(); reach != nil {
+		t.Fatalf("a program without main has no entry reach, got %v", reach)
+	}
+}
+
 func TestVerdictRootsFollowCallReasons(t *testing.T) {
 	verdicts := map[string]asm.Verdict{
 		"words":  {Kind: asm.VerdictTrusted, Message: "asm unit h__words: not verified (a frame load at a data-dependent index)"},

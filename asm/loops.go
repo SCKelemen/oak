@@ -7079,11 +7079,25 @@ func splitDecideOn(premise, a, b, cond *term, widthOf func(string) int, budget *
 // by the facts).
 func componentBlaster(names []string, widths map[string]int, premise, a, b *term) *blaster {
 	parent := map[string]string{}
+	// find compresses the path it walks onto the root it reaches. Only
+	// entries that already named a parent are rewritten, so the roots, the
+	// partition, and the unregistered ("") marks the walks below read are
+	// exactly those of an uncompressed walk: compression changes the cost,
+	// not the blocks or their order. Without it, linkAll's chain of unions
+	// grew one link per member and every find walked it whole — quadratic
+	// in a comparison's atoms, and minutes of a stdlib body's loop proof
+	// (examples/stdlib_ring.oak spent its native build here).
 	find := func(x string) string {
-		for parent[x] != "" && parent[x] != x {
-			x = parent[x]
+		root := x
+		for parent[root] != "" && parent[root] != root {
+			root = parent[root]
 		}
-		return x
+		for x != root {
+			next := parent[x]
+			parent[x] = root
+			x = next
+		}
+		return root
 	}
 	union := func(x, y string) {
 		rx, ry := find(x), find(y)
