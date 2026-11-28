@@ -1,9 +1,7 @@
 name: Release
 
-# On a version tag, build oak for darwin/arm64 and linux/arm64, run each
-# binary on its own hardware outside the checkout (C, native, and Oak-linked
-# builds of a standard-library program), and publish a draft GitHub release
-# with the archives and their SHA-256 checksums. A person publishes the draft.
+# Qualify both ARM64 compiler archives and their Wasm output. A version tag
+# produces a draft release. A dispatch without a tag rehearses the selected ref.
 # See docs/RELEASING.md.
 on:
   push:
@@ -11,8 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to rebuild (for example v0.1.0)
-        required: true
+        description: Existing release tag to build (leave empty to rehearse this ref)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -22,115 +21,83 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ inputs.tag || (github.event_name == 'push' && github.ref_name) || '' }}
 
 jobs:
-  build:
-    name: Build archives
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ env.TAG }}
-          # Go stamps the main module's version from the tag (Go 1.24+),
-          # which needs the tag and a clean tree.
-          fetch-depth: 0
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version: '1.27.1'
-
-      - name: Check the tag
-        run: |
-          echo "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
-          test "$(git rev-parse HEAD)" = "$(git rev-parse "$TAG^{commit}")"
-
-      # Build outside the checkout: an untracked file in it would make Go
-      # stamp the version as "$TAG+dirty".
-      - name: Build
-        run: |
-          dist="$RUNNER_TEMP/dist"
-          mkdir -p "$dist"
-          for target in darwin/arm64 linux/arm64; do
-            goos=${target%/*} goarch=${target#*/}
-            name="oak-$TAG-$goos-$goarch"
-            mkdir -p "$dist/$name"
-            CGO_ENABLED=0 GOOS=$goos GOARCH=$goarch go build -trimpath -o "$dist/$name/oak" .
-            # The binary must report exactly the tag as its version.
-            go version -m "$dist/$name/oak" | grep -E "^[[:space:]]+mod[[:space:]]+github.com/SCKelemen/oak[[:space:]]+$TAG[[:space:]]"
-            cp README.md "$dist/$name/"
-            tar -C "$dist" -czf "$dist/$name.tar.gz" "$name"
-            rm -r "${dist:?}/${name:?}"
-          done
-          (cd "$dist" && sha256sum oak-*.tar.gz > SHA256SUMS && cat SHA256SUMS)
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-archives
-          path: ${{ runner.temp }}/dist/
-          if-no-files-found: error
-
   qualify:
-    name: Qualify on ${{ matrix.host }}
-    needs: build
+    name: Build and qualify on ${{ matrix.host }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - host: darwin/arm64
+          - host: darwin-arm64
             runner: macos-15
-          - host: linux/arm64
+          - host: linux-arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+          cache-dependency-path: |
+            go.sum
+            lib/net/native/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.15.2'
+      - name: Build the compiler archive and native SDK
+        run: sh .github/scripts/build-release.sh "$RUNNER_TEMP/dist" "$TAG"
+      - name: Test the extracted compiler on native and Wasm applications
+        run: sh .github/scripts/qualify-release.sh "$RUNNER_TEMP/dist"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: qualified-${{ matrix.host }}
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+
+  archives:
+    name: Assemble qualified archives
+    needs: qualify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: release-archives
-          path: dist
-
-      # Only the example program comes from the repository; the binary under
-      # test is the archived one, run outside any checkout.
-      - uses: actions/checkout@v4
-        with:
-          ref: refs/tags/${{ env.TAG }}
-          path: source
-          sparse-checkout: examples/stdlib_ring.oak
-          sparse-checkout-cone-mode: false
-
-      - name: Verify, unpack, and run the binary
+          pattern: qualified-*
+          path: qualified
+      - name: Verify both archives and combine the checksums
         run: |
-          set -eu
-          host="${{ matrix.host }}"
-          name="oak-$TAG-${host%/*}-${host#*/}"
-          cd dist
-          grep " $name.tar.gz\$" SHA256SUMS > expected
-          if command -v sha256sum >/dev/null; then sha256sum -c expected; else shasum -a 256 -c expected; fi
-          work="$RUNNER_TEMP/qualify"
-          mkdir -p "$work/app"
-          tar -C "$work" -xzf "$name.tar.gz"
-          oak="$work/$name/oak"
-          cp "$GITHUB_WORKSPACE/source/examples/stdlib_ring.oak" "$work/app/"
-          cd "$work/app"
-          "$oak" --version | grep -F "oak version $TAG"
-          # stdlib_ring exits 42 when its checks hold.
-          for mode in c native oak; do
-            case $mode in
-              c) flags= ;;
-              native) flags=--native ;;
-              oak) flags="--link oak" ;;
-            esac
-            "$oak" build $flags -o "ring-$mode" stdlib_ring.oak
-            status=0
-            "./ring-$mode" || status=$?
-            echo "$mode: exit $status"
-            test "$status" -eq 42
+          mkdir dist
+          for host in darwin-arm64 linux-arm64; do
+            (cd "qualified/qualified-$host" && sha256sum -c SHA256SUMS)
+            set -- "qualified/qualified-$host"/oak-*-"$host".tar.gz
+            test "$#" -eq 1
+            name=${1##*/}
+            version=${name%-$host.tar.gz}
+            if [ -n "${first:-}" ]; then test "$version" = "$first"; fi
+            first=$version
+            cp "$1" dist/
+            cat "qualified/qualified-$host/SHA256SUMS" >> dist/SHA256SUMS
           done
+          (cd dist && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist/
+          if-no-files-found: error
 
   publish:
     name: Publish the draft release
-    needs: qualify
+    if: github.event_name == 'push' || inputs.tag != ''
+    needs: archives
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -147,6 +114,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           if gh release view "$TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
             gh release upload "$TAG" dist/* --clobber
           else
             gh release create "$TAG" dist/* --draft --verify-tag --generate-notes --title "Oak $TAG"
