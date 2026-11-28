@@ -147,6 +147,12 @@ func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (s
 	// More parameters than the registers hold are read from the caller's
 	// outgoing area below (the shared layout), so their count is no bar.
 	lo := newLowering(callee)
+	if x.env == nil {
+		if x.appliedCallees == nil {
+			x.appliedCallees = make(map[string]bool)
+		}
+		lo.recordApplications = x.appliedCallees
+	}
 	lo.arch = x.arch
 	lo.records, lo.adts, lo.constants = x.fn.Records, x.fn.ADTs, x.fn.Constants
 	// The span arguments bound to the caller's owned frame arrays, written

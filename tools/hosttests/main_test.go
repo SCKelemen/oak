@@ -113,7 +113,8 @@ func results(actions map[string]string) map[string]*result {
 // that satisfies the test's gates, or an exit no failure explains; a known
 // failure, a skip for a gate the host lacks, and subtest skips pass.
 func TestJudge(t *testing.T) {
-	known := sortedKeys(knownFailures)[0]
+	const known = "TestKnownFailure"
+	allowlist := map[string]string{known: "test fixture"}
 	tests := map[string]gate{
 		"TestPass": gateArm64, "TestDarwinOnly": gateArm64 | gateDarwin, known: gateArm64,
 	}
@@ -137,7 +138,7 @@ func TestJudge(t *testing.T) {
 		{"unexplained exit", map[string]string{"TestPass": "pass", "TestDarwinOnly": "pass", known: "pass"}, darwin, true, false},
 		{"subtest skip", map[string]string{"TestPass": "pass", "TestPass/lane": "skip", "TestDarwinOnly": "pass", known: "pass"}, darwin, false, true},
 	} {
-		if v := judge(&sink, names, tests, results(c.actions), c.host, c.exited); v.ok != c.ok {
+		if v := judge(&sink, names, tests, results(c.actions), allowlist, c.host, c.exited); v.ok != c.ok {
 			t.Errorf("%s: ok = %v, want %v", c.name, v.ok, c.ok)
 		}
 	}

@@ -29,6 +29,10 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	if lo.concrete != nil || lo.expandCallApplications || !lo.finiteCallApplication(callee, map[string]bool{}) {
 		return nil, false
 	}
+	name := callee.Name.Value
+	if lo.allowedApplications != nil && !lo.allowedApplications[name] {
+		return nil, false
+	}
 	var args []*term
 	bits := 0
 	for _, param := range callee.Parameters {
@@ -68,6 +72,9 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	// boundaries are where suppressing the body pays for the Ackermann input.
 	if !bodyHasLoop(callee.Body, lo.functions) && bits+resultBits < callApplicationMinBits {
 		return nil, false
+	}
+	if lo.recordApplications != nil {
+		lo.recordApplications[name] = true
 	}
 	return args, true
 }

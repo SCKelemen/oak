@@ -86,9 +86,7 @@ var excluded = map[string]string{
 // hardware, each with its reason. Their failure is reported without failing
 // the job; a pass is reported so the entry can be removed. Every entry is a
 // known gap, not a pass.
-var knownFailures = map[string]string{
-	"TestE2ENativeBlake3PackageAgreesWithReference": "the coupling search exceeds its budget on the complete BLAKE3 update, leaving it witnessed rather than proven",
-}
+var knownFailures = map[string]string{}
 
 // defaultPackages are the directories whose tests carry host gates.
 var defaultPackages = []string{".", "./asm", "./compiler", "./testrunner"}
@@ -484,7 +482,7 @@ func runPackage(w io.Writer, dir string, tests map[string]gate, host gate, timeo
 		return false, err
 	}
 	waitErr := cmd.Wait()
-	v := judge(w, names, tests, results, host, waitErr != nil)
+	v := judge(w, names, tests, results, knownFailures, host, waitErr != nil)
 	if v.unexplainedExit {
 		fmt.Fprintf(w, "go test exited with %v\n%s", waitErr, indent(stray.String()))
 	}
@@ -523,12 +521,12 @@ type verdict struct {
 // skips as a whole on a host that satisfies its gates. A non-zero go test
 // exit that no failing test explains (a build error, a panic outside a
 // test) fails it too. Failures and unexpected skips are written to w.
-func judge(w io.Writer, names []string, tests map[string]gate, results map[string]*result, host gate, exited bool) verdict {
+func judge(w io.Writer, names []string, tests map[string]gate, results map[string]*result, known map[string]string, host gate, exited bool) verdict {
 	v := verdict{ok: true}
 	sawFailure := false // a failing test explains go test's exit status
 	for _, name := range names {
 		r := results[name]
-		reason, isKnown := knownFailures[name]
+		reason, isKnown := known[name]
 		if r != nil && r.action == "fail" {
 			sawFailure = true
 		}

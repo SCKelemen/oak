@@ -2646,6 +2646,9 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
+	// appliedCallees records opaque calls in the machine execution, including
+	// calls encountered while expanding another callee's Oak body.
+	appliedCallees map[string]bool
 	// probing: the loop summarizer is running a body once to discover the
 	// frame slots its indexed stores reach (summarizeLoop); a call is then
 	// a clobber of the caller-saved registers, not summarized (its summary
@@ -5527,6 +5530,10 @@ type oakLowering struct {
 
 	// expandCallApplications recovers body-level proofs after machine inlining.
 	expandCallApplications bool
+	// Machine lowering records eligible callees. Source lowering keeps only
+	// those calls opaque and expands the bodies of helpers the machine inlined.
+	recordApplications  map[string]bool
+	allowedApplications map[string]bool
 	// returnSlot names the local the body builds in the result area
 	// (ReturnSlotLocal); its large array fields are span memories, as
 	// are those of the frame locals in spanFieldLocals (the backend's
@@ -10836,7 +10843,8 @@ func verifyExecutionWithApplications(fn *Function, sig *ast.FunctionStatement, o
 		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (every path traps) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
 	lowering := prepareLowering(fn, sig, nil)
-	lowering.expandCallApplications = expandCalls
+	lowering.expandCallApplications = expandCalls || len(exec.appliedCallees) == 0
+	lowering.allowedApplications = exec.appliedCallees
 	lowering.resultChunk = chunk
 	lowering.machineTrap = exec.trap
 	for _, event := range exec.loops {

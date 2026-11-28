@@ -9255,6 +9255,13 @@ Bits bodies still require the open part: a sound argument for every mutable
 memory state a callee reads, including caller stores between two dynamic
 applications.
 
+During native comparison the machine execution records the callees it
+represents as applications. The source lowering expands an inlined wrapper
+and can keep its inner call as the same application seen on the machine
+side. For example, the BLAKE3 update proof expands the absorption helper
+and compares both calls to the compression function with their full argument
+lists. Concrete witnesses still execute the callee bodies.
+
 **Equality bit by bit, conjunctions from the deepest literal up
 (2026-10-05).** The study of the coupling-search bucket began with
 `ident`: its loop proof spent its whole allowance before the callee

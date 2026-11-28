@@ -54,6 +54,25 @@ func TestFiniteCallApplicationDoesNotImportCalleeLoops(t *testing.T) {
 	if verdict.Kind != VerdictProven || !strings.Contains(verdict.Message, "sum_to") {
 		t.Fatalf("finite looping callee: got %s: %s", verdict.Kind, verdict.Message)
 	}
+	// The machine can inline a wrapper while retaining the call to sum_to.
+	// Compare the wrapper body against that call, including any extra work.
+	wrapped, err := parseSignatureWithBody(decl + " = wrap(n)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		body   string
+		proven bool
+	}{{"sum_to(n)", true}, {"sum_to(n) + u32(1)", false}} {
+		wrapper, err := parseSignatureWithBody("wrap: (n: u32) -> u32 = " + tc.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn.Callees["wrap"] = wrapper
+		if v := Verify(fn, sig, wrapped.Body); (v.Kind == VerdictProven) != tc.proven {
+			t.Fatalf("wrap = %s: %s", tc.body, v.Message)
+		}
+	}
 }
 
 func TestFiniteCallLowersToApplication(t *testing.T) {
