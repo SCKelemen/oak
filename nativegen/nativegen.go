@@ -8364,6 +8364,7 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		args = append(args, a)
 	}
+	lastWrite := lastArgumentWrite(e.Arguments)
 	for i, arg := range e.Arguments {
 		p := callee.Parameters[i]
 		if p.Variadic {
@@ -8377,7 +8378,7 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 					push(i, argument{types: []scalar{s}, isConst: true, constant: v})
 					continue
 				}
-				if ident, isIdent := arg.(*ast.Identifier); isIdent {
+				if ident, isIdent := arg.(*ast.Identifier); isIdent && i >= lastWrite {
 					if v, inReg := g.regs[ident.Value]; inReg && v > 7 && v < vecBase {
 						if t, known := g.types[ident.Value]; known && t == s {
 							push(i, argument{regs: []int{v}, types: []scalar{s}, fixed: true})
@@ -8407,14 +8408,11 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			if rec.layout != layout {
 				return 0, unsupported("a call to %s: a %s where %s is expected", ident.Value, rec.layout.name, layout.name)
 			}
-			if layout.size > 16 && rec.paramRef {
-				// An in-place parameter passed on: the same address (the
-				// callee copies it if it writes its own; a read-only one
-				// reads the caller's memory, which nothing writes meanwhile).
-				push(i, argument{regs: []int{rec.reg}, types: []scalar{scalars["u64"]}, fixed: true})
-				continue
-			}
-			if layout.size > 16 && g.readsInPlace(callee, p) {
+			if layout.size > 16 && i >= lastWrite && g.readsInPlace(callee, p) {
+				if rec.paramRef {
+					push(i, argument{regs: []int{rec.reg}, types: []scalar{scalars["u64"]}, fixed: true})
+					continue
+				}
 				// The callee only reads: the address of the caller's own
 				// storage, no copy.
 				base, err := g.alloc(scalars["u64"])

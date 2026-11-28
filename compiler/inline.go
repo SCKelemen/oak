@@ -58,6 +58,9 @@ type inlineCandidate struct {
 	// writesThroughParam: an element or field write on a parameter, visible
 	// to the caller when the parameter is a span.
 	writesThroughParam bool
+	// mayWriteCaller covers a global write, a write through a parameter or
+	// an operation whose effects the source pass cannot establish.
+	mayWriteCaller bool
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
 }
@@ -331,7 +334,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for name := range params {
 		delete(cand.free, name)
 	}
-	collectWrites(reflect.ValueOf(body), params, cand)
+	in.collectWrites(reflect.ValueOf(body), params, cand)
 	paramTypes := map[string]ast.Expression{}
 	for _, p := range fn.Parameters {
 		paramTypes[p.Name.Value] = p.Type
@@ -657,6 +660,24 @@ func (h *hoister) walkFields(v reflect.Value) {
 	}
 }
 
+// These builtins can inspect values or trap while evaluating actuals.
+// A call through a value, an ordinary function, or another builtin
+// conservatively requires earlier by-value arguments to be captured.
+func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
+	id, named := call.Function.(*ast.Identifier)
+	if !named || call.ResolvedMethod != "" || in.functions[id.Value] != nil {
+		return false
+	}
+	if scalarTypeSyntax(id) {
+		return true
+	}
+	switch id.Value {
+	case "len", "view", "span", "subslice", "subview":
+		return true
+	}
+	return false
+}
+
 // pureBuiltinCall reports whether a call names no user function: a type
 // conversion, len, or another builtin. Reordering a pure read across one
 // changes nothing but which trap fires first.
@@ -705,11 +726,16 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			return nil, nil, false
 		}
 	}
+	lastWrite := ast.LastPotentialArgumentWrite(call.Arguments, in.readOnlyArgumentCall)
+	maySubstitute := func(i int, p *ast.FunctionParameter) bool {
+		id, ok := call.Arguments[i].(*ast.Identifier)
+		return ok && i >= lastWrite && (scope.declared[id.Value] || !cand.mayWriteCaller) &&
+			!cand.assigned[p.Name.Value] && !cand.declared[id.Value] && !in.refinedParameter(p.Type) &&
+			(!cand.writesThroughParam || scalarTypeSyntax(p.Type) || spanOrViewSyntax(p.Type)) &&
+			in.declaredAs(scope, id.Value, p.Type)
+	}
 	for i, p := range cand.fn.Parameters {
-		if ident, isIdent := call.Arguments[i].(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) {
-			continue
-		}
-		if !scalarTypeSyntax(p.Type) {
+		if !scalarTypeSyntax(p.Type) && !maySubstitute(i, p) {
 			return nil, nil, false
 		}
 	}
@@ -721,8 +747,8 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	var stmts []ast.Statement
 	for i, p := range cand.fn.Parameters {
 		arg := call.Arguments[i]
-		if ident, isIdent := arg.(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) {
-			rename[p.Name.Value] = ident.Value
+		if maySubstitute(i, p) {
+			rename[p.Name.Value] = arg.(*ast.Identifier).Value
 			continue
 		}
 		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] {
@@ -982,18 +1008,32 @@ func collectReferencedNames(v reflect.Value, into map[string]bool) {
 
 // collectWrites records which parameters the body assigns and whether it
 // writes an element or member through one.
-func collectWrites(v reflect.Value, params map[string]bool, cand *inlineCandidate) {
+func (in *inliner) collectWrites(v reflect.Value, params map[string]bool, cand *inlineCandidate) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.AssignmentStatement:
-			if n.Name != nil && params[n.Name.Value] {
+			if n.Name == nil {
+				cand.mayWriteCaller = true
+			} else if params[n.Name.Value] {
 				cand.assigned[n.Name.Value] = true
+			} else if !cand.declared[n.Name.Value] {
+				cand.mayWriteCaller = true
 			}
 		case *ast.IndexAssignmentStatement:
-			if root := indexRoot(n.Target); root != nil && params[root.Value] {
+			root := indexRoot(n.Target)
+			if root == nil || !cand.declared[root.Value] {
+				cand.mayWriteCaller = true
+			}
+			if root != nil && params[root.Value] {
 				cand.writesThroughParam = true
 				cand.writtenParams[root.Value] = true
 			}
+		case *ast.InvocationExpression:
+			if !in.readOnlyArgumentCall(n) {
+				cand.mayWriteCaller = true
+			}
+		case *ast.UnsafeBlock:
+			cand.mayWriteCaller = true
 		}
 		return true
 	})

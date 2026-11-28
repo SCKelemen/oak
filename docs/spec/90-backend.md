@@ -451,9 +451,12 @@ the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
 locals, `__inl<N>_a<i>` for copied arguments, `__inl<N>_r` for the result,
 three spellings that cannot meet (a local named `a1` or `r` once collided
 with the temporaries) — a plain
-identifier argument substitutes for a parameter the helper never assigns
-(so the caller's facts about it apply unchanged) when the caller declares
-it with the parameter's own type spelling: the pass runs before the type
+identifier argument can substitute for a parameter the helper never
+assigns when the later arguments preserve its value. A package variable
+also requires the helper to preserve caller-visible state. Earlier
+by-value arguments that may change keep their evaluation point through
+a scalar temporary or the original aggregate call. Substitution requires
+the parameter's own type spelling: the pass runs before the type
 checker, and a substituted name is the one argument no seam remains to
 check, so a name of another spelling, or one the pass has no declaration
 for (a pattern binding), binds through the typed temporary below, whose

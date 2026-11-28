@@ -3436,7 +3436,8 @@ covers; the verifier leaves a body with stack parameters trusted (the
 incoming area is not in its model yet). Alongside, a call no longer holds
 every argument in a scratch register until the moves: a constant is
 materialized into its place at the move, a variable whose home is no
-argument register is read there at the move, and a computed stack argument
+argument register can be read there at the move if later arguments
+preserve its value, and a computed stack argument
 can go straight to its ABI slot once later arguments no longer need the
 outgoing area. Before a nested call that uses stack arguments, the caller
 saves the value in its own frame and copies it to its ABI slot after
@@ -6415,7 +6416,10 @@ u32(1)` reads and writes `[x21, #96]`, and the return copies nothing
 argument whose callee only reads it — the callee's body never assigns,
 borrows, or addresses the parameter (`recordParamTouched`), is a body and
 not an extern or a unit, and no parameter of the callee is a writable
-span, through which it could reach the caller's storage — is passed as
+span, through which it could reach the caller's storage — can use the
+original address if later argument expressions preserve its value. A
+potential write takes a by-value copy while evaluating this argument.
+With stable storage it is passed as
 the address of the caller's own storage, `add x9, sp, #off` for a frame
 record or `add x9, xR, #off` for one behind a register, where before a
 temp was filled and its address passed (`sha256_compress(next.h,
@@ -7293,8 +7297,10 @@ binding of its own there: a body of at most eight statements and no loop,
 every parameter a scalar, record, owned array, span, or view, the result a
 scalar, record, owned array, or unit, no dispatch and no effects row
 (`aggregateHelper`). The call's argument copies, the callee's prologue,
-epilogue, and result copy go with the `bl`. Binding: an identifier
-argument to a parameter the callee never assigns substitutes as before; a
+epilogue, and result copy go with the `bl`. An argument whose later
+arguments might write its storage is copied at its original evaluation
+point. A stable caller-local identifier can substitute for a parameter
+the callee only reads. A
 field-path argument — `next.h`, `acc.h` — to a parameter the callee never
 assigns, borrows, or addresses (`recordParamTouched`), when no parameter of
 the callee is a writable span (through which it could reach the path's
@@ -7309,7 +7315,10 @@ the callees taken at their Oak bodies. The theorem is the substitution
 lemma over a small expression language: evaluating the body with the
 parameter replaced by the argument equals evaluating it in the environment
 that binds the parameter to the argument's value, the declared copy
-(`Oak.Inlining.eval_subst`). `TestNativeShapesAggregateInline` pins
+(`Oak.Inlining.eval_subst`). `Oak.Inlining.delayed_read_iff_stable`
+proves that equality for every helper body is equivalent to the
+argument's value staying stable until the body starts.
+`TestNativeShapesAggregateInline` pins
 `absorb`, whose loop drives `acc.h = step(acc.h, k)` and `fold(acc.h)`
 with no `bl`; `TestE2ENativeAggregateInline` agrees with the C backend.
 On the SHA-256 path, `sha256_compress` and `sha256_block` fold into
