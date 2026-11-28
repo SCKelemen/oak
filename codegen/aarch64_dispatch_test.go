@@ -123,3 +123,26 @@ func TestAArch64DispatchRefinement(t *testing.T) {
 		t.Fatalf("with SVE in the baseline the dispatched function must not consult the probed word:\n%s", dispatched)
 	}
 }
+
+// A short realization would otherwise be forced inline: GCC then refuses
+// to inline its target("+crc") body into the dispatch wrapper, which lacks
+// the feature ("inlining failed in call to 'always_inline' …: target
+// specific option mismatch"; Clang accepts it, so only Linux ARM64 hosts
+// saw it). Realizations are never forced inline; the wrapper calls them.
+func TestDispatchRealizationsAreNotForcedInline(t *testing.T) {
+	generated := generateSourceC(t, `
+package main
+
+wrong: (x: u32) -> u32 dispatch { crc: wrong_realization } = x + u32(1)
+
+wrong_realization: (x: u32) -> u32 = x + u32(2)
+
+main: () -> i32 = i32_bits_u32(wrong(u32(1)))
+`)
+	if !strings.Contains(generated, `__attribute__((target("+crc"))) u32 oak_wrong_realization( u32 x )`) {
+		t.Fatalf("the realization lost its target attribute:\n%s", generated)
+	}
+	if strings.Contains(generated, "OAK_INLINE u32 oak_wrong_realization") {
+		t.Fatalf("a dispatch realization is forced inline:\n%s", generated)
+	}
+}
