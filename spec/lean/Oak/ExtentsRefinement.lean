@@ -17,11 +17,31 @@ transliterations whose laws `Oak.Extents` states individually
 (`guard_without_wrap`, `bound_through_upper`, `kill_is_conservative`, …).
 The Go decision is maintained as a line-for-line transliteration of
 `indexUnder` below; `docs/spec/50-borrowing.md` names both. Go's `int64`
-bounds and offsets are the non-negative values the recognizers admit
-(`constantIndex` refuses negatives), modeled as `Nat`; dead facts are
+bounds and offsets have to fit the non-negative `Int64` range.
+`mulAddFits_iff` below establishes the arithmetic criterion for that bridge.
+Unrepresentable bounds are discarded. Dead facts are
 filtered before the decision, as every Go loop skips them. -/
 
 namespace Oak.ExtentsRefinement
+
+/-- The Go checker's high/low product test for the natural-number bound
+`x*k+c`. The two halves of `bits.Mul64` represent the product `p` by quotient
+and remainder modulo 2^64. The subtraction is exact under `c ≤ limit`. -/
+theorem mulAddFits_iff (p c limit word : Nat) (hc : c ≤ limit) (hl : limit < word) :
+    p / word = 0 ∧ p % word ≤ limit - c ↔ p + c ≤ limit := by
+  constructor
+  · rintro ⟨hi, lo⟩
+    have parts := Nat.mod_add_div p word
+    simp [hi] at parts
+    omega
+  · intro fits
+    have small : p < word := by omega
+    simp only [Nat.div_eq_of_lt small, Nat.mod_eq_of_lt small, true_and]
+    omega
+
+theorem int64MulAddFits (x k c : Nat) (hc : c ≤ 2^63 - 1) :
+    x*k / 2^64 = 0 ∧ x*k % 2^64 ≤ 2^63 - 1 - c ↔ x*k + c ≤ 2^63 - 1 :=
+  mulAddFits_iff (x*k) c (2^63 - 1) (2^64) hc (by decide)
 
 /-- The live facts `indexUnder` consults, as the checker stores them
     (`extentFact`): the container, the other binding, the literal bound,

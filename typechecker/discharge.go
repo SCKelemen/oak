@@ -1,6 +1,8 @@
 package typechecker
 
 import (
+	"math"
+
 	"github.com/SCKelemen/oak/ast"
 )
 
@@ -73,7 +75,9 @@ func upperBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case "<":
 			return k, true
 		case "<=":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	if isValue(infix.Right) {
@@ -85,7 +89,9 @@ func upperBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case ">":
 			return k, true
 		case ">=":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	return 0, false
@@ -103,7 +109,9 @@ func lowerBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case ">=":
 			return k, true
 		case ">":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	if isValue(infix.Right) {
@@ -115,7 +123,9 @@ func lowerBoundOf(infix *ast.InfixExpression) (int64, bool) {
 		case "<=":
 			return k, true
 		case "<":
-			return k + 1, true
+			if k < math.MaxInt64 {
+				return k + 1, true
+			}
 		}
 	}
 	return 0, false

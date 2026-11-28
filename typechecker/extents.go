@@ -34,6 +34,7 @@ import (
 	"encoding/hex"
 	"hash"
 	"math"
+	"math/bits"
 	"strconv"
 	"strings"
 
@@ -488,7 +489,9 @@ func touchedBy(assigned map[string]bool, path string) bool {
 func constantIndex(expr ast.Expression) (int64, bool) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		return e.Value, true
+		// Wide literals carry their u64 magnitude as a negative int64 bit
+		// pattern. No signed extent or predicate bound represents them.
+		return e.Value, !e.Wide
 	case *ast.InfixExpression:
 		// A sum, product, or difference of two literals converted to one
 		// unsigned type (`u32(0) + u32(3)`, the shape an inlined helper's
@@ -717,7 +720,7 @@ func scaledIndex2(expr ast.Expression) (name1 string, scale1 int64, name2 string
 	products := 0
 	for _, addend := range addends {
 		if k, isConst := constantIndex(addend); isConst {
-			if k < 0 {
+			if k < 0 || offset > math.MaxInt64-k {
 				return "", 0, "", 0, 0, false
 			}
 			offset += k
@@ -935,11 +938,15 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		case "<":
 			return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst}}, nil, aliased
 		case "<=":
-			return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			if rightConst < math.MaxInt64 {
+				return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			}
 		case ">=":
 			return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst}}, nil, aliased
 		case ">":
-			return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			if rightConst < math.MaxInt64 {
+				return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			}
 		}
 	}
 	if rightIsIndex && !rightIsConst && rightOffset == 0 && leftIsConst && leftConst >= 0 && local(rightIndex) {
@@ -947,11 +954,15 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		case ">":
 			return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst}}, nil, aliased
 		case ">=":
-			return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			if leftConst < math.MaxInt64 {
+				return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			}
 		case "<=":
 			return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst}}, nil, aliased
 		case "<":
-			return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			if leftConst < math.MaxInt64 {
+				return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			}
 		}
 	}
 
@@ -965,7 +976,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 			return []extentFact{{kind: factUpperBound, container: leftLen, other: rightIndex}}, nil, aliased
 		}
 	case ">":
-		if leftIsLen && rightIsConst && rightConst >= 0 && container(leftLen) {
+		if leftIsLen && rightIsConst && rightConst >= 0 && rightConst < math.MaxInt64 && container(leftLen) {
 			return []extentFact{{kind: factMinLen, container: leftLen, bound: rightConst + 1}}, nil, aliased
 		}
 		// n > i between two local bindings: i < n.
@@ -998,7 +1009,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 			return []extentFact{{kind: factIndexBound, container: minusLen, other: leftIndex, offset: minusK - 1}}, nil, aliased
 		}
 	case "<":
-		if leftIsConst && rightIsLen && leftConst >= 0 && container(rightLen) {
+		if leftIsConst && rightIsLen && leftConst >= 0 && leftConst < math.MaxInt64 && container(rightLen) {
 			return []extentFact{{kind: factMinLen, container: rightLen, bound: leftConst + 1}}, nil, aliased
 		}
 		if leftIsIndex && !leftIsConst && leftOffset == 0 && rightIsLen && local(leftIndex) && container(rightLen) {
@@ -1383,6 +1394,20 @@ func (tc *TypeChecker) provenBelow(index ast.Expression, bound int64) bool {
 	return tc.indexUnder(index, "", &ArrayType{Length: bound, ElementType: &UnitType{}})
 }
 
+// extentMulAdd computes x*k+c in the nonnegative int64 range used for
+// proof facts. Oak evaluates machine arithmetic at its source width, but
+// the upper bounds used to justify check removal are natural numbers.
+func extentMulAdd(x, k, c int64) (int64, bool) {
+	if x < 0 || k < 0 || c < 0 {
+		return 0, false
+	}
+	hi, lo := bits.Mul64(uint64(x), uint64(k))
+	if hi != 0 || lo > uint64(math.MaxInt64-c) {
+		return 0, false
+	}
+	return int64(lo) + c, true
+}
+
 // indexUnder decides whether the live facts prove index < the extent of
 // the container name (typed arr), by the laws of Oak.Extents. It is
 // maintained as a line-for-line transliteration of
@@ -1409,6 +1434,11 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		}
 		return false
 	}
+	// Convert an inclusive maximum to a required length only when its
+	// successor is representable by the facts.
+	lengthAbove := func(maximum int64, exact bool) bool {
+		return exact && maximum < math.MaxInt64 && lengthAtLeast(maximum+1)
+	}
 	// literalUpper: the live literal bound on a binding, if any.
 	literalUpper := func(binding string) (int64, bool) {
 		bound, found := int64(0), false
@@ -1434,12 +1464,12 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		proven = lengthAtLeast(bound)
 	} else if mask, isMasked := maskedIndex(indexExpr); isMasked {
 		// e & M < len whenever M < len (Oak.Extents.masked_under_length).
-		proven = lengthAtLeast(mask + 1)
+		proven = lengthAbove(mask, true)
 	} else if index, scale, offset, isScaled := scaledIndex(indexExpr); isScaled {
 		// i * K + j under i < U needs (U - 1) * K + j < len
 		// (Oak.Extents.scaled_under_bound).
 		if upper, bounded := literalUpper(index); bounded && upper >= 1 {
-			proven = lengthAtLeast((upper-1)*scale + offset + 1)
+			proven = lengthAbove(extentMulAdd(upper-1, scale, offset))
 		}
 		// i * K + j under i < len(c) / K with j < K (Oak.Extents.div_bound_scaled).
 		for _, fact := range tc.extentFacts {
@@ -1453,7 +1483,9 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		u1, bounded1 := literalUpper(n1)
 		u2, bounded2 := literalUpper(n2)
 		if bounded1 && bounded2 && u1 >= 1 && u2 >= 1 {
-			proven = lengthAtLeast((u1-1)*k1 + (u2-1)*k2 + c + 1)
+			if first, exact := extentMulAdd(u1-1, k1, c); exact {
+				proven = lengthAbove(extentMulAdd(u2-1, k2, first))
+			}
 		}
 	} else if index, k, isMinus := minusIndex(indexExpr); isMinus {
 		// i - K under K <= L <= i and i < U needs U - K <= len
@@ -1483,7 +1515,7 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		}
 	} else if index, offset, isIndex := offsetIndex(indexExpr); isIndex {
 		// i + j under i < K needs K + j <= len (Oak.Extents.literal_bound_under_length).
-		if upper, bounded := literalUpper(index); bounded && lengthAtLeast(upper+offset) {
+		if upper, bounded := literalUpper(index); bounded && upper <= math.MaxInt64-offset && lengthAtLeast(upper+offset) {
 			proven = true
 		}
 		// i + j under i < len(c) / K with j < K (Oak.Extents.div_bound_under_length).
@@ -1545,6 +1577,9 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	// (docs/spec/50-borrowing.md, lower bound; literal bound): `i: u32 =
 	// 16` is `16 <= i` and `i < 17` until the binding is written.
 	if k, isConst := constantIndex(decl.Value); isConst && k >= 0 {
+		if k == math.MaxInt64 {
+			return []extentFact{{kind: factLowerLit, other: decl.Name.Value, bound: k}}
+		}
 		return []extentFact{
 			{kind: factLowerLit, other: decl.Name.Value, bound: k},
 			{kind: factIndexLit, other: decl.Name.Value, bound: k + 1},
@@ -1625,7 +1660,7 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 				facts = append(facts, extentFact{kind: factUpperBound, container: container, other: decl.Name.Value})
 				continue
 			}
-			if k, isConst := constantIndex(operand); isConst && k >= 0 {
+			if k, isConst := constantIndex(operand); isConst && k >= 0 && k < math.MaxInt64 {
 				facts = append(facts, extentFact{kind: factIndexLit, other: decl.Name.Value, bound: k + 1})
 				continue
 			}
@@ -1787,15 +1822,10 @@ func (tc *TypeChecker) scaled2DeclarationBound(decl *ast.VariableDeclaration) (i
 		if !ok || upper <= 0 || !fitsUnsignedExclusive(upper, term.bits) {
 			return 0, false
 		}
-		factor := upper - 1
-		if term.scale != 0 && factor > math.MaxInt64/term.scale {
+		maximum, ok = extentMulAdd(upper-1, term.scale, maximum)
+		if !ok {
 			return 0, false
 		}
-		contribution := factor * term.scale
-		if maximum > math.MaxInt64-contribution {
-			return 0, false
-		}
-		maximum += contribution
 	}
 	if maximum == math.MaxInt64 {
 		return 0, false
@@ -2195,7 +2225,9 @@ func (tc *TypeChecker) loopExitFact(loop *ast.WhileStatement) []extentFact {
 	case "<":
 		return []extentFact{{kind: factLowerLit, other: index, bound: k}}
 	case "<=":
-		return []extentFact{{kind: factLowerLit, other: index, bound: k + 1}}
+		if k < math.MaxInt64 {
+			return []extentFact{{kind: factLowerLit, other: index, bound: k + 1}}
+		}
 	}
 	return nil
 }
