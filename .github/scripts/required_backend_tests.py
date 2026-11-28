@@ -795,6 +795,19 @@ def check_inventory(suite):
         raise ValueError(f"{suite.package}: expected {suite.roots}, selected {names}")
 
 
+def download_modules():
+    """Fetch the module graph before any validated `go test -json` run.
+
+    The go command reports module downloads ("go: downloading ...") on
+    stderr, which run_suite merges into the JSON stream so that compiler and
+    process errors cannot escape validation. On a runner with a cold module
+    cache every suite then failed as "invalid Go test JSON". Downloading first,
+    outside the validated stream, keeps the stream strict and the result
+    independent of the cache.
+    """
+    subprocess.run(["go", "mod", "download"], check=True)
+
+
 def run_suite(suite):
     command = ["go", "test"] + (["-race"] if suite.race else []) + ["-json", "-count=1", "-timeout=" + suite.timeout,
                suite.package, "-run", suite.pattern]
@@ -834,6 +847,7 @@ def main(argv=None):
                 check_inventory(suite)
                 print(f"{name}: {len(suite.roots)} roots selected exactly", flush=True)
         else:
+            download_modules()
             run_suite(SUITES[args.suite])
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"Required backend checks FAILED: {error}", file=sys.stderr, flush=True)
