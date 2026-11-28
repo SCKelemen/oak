@@ -78,11 +78,19 @@ earlier automatic validations on the same PR. Manual runs, reruns and
 the existing nightly suites keep their independent groups.
 `verification-poc.yml` retains its commit-message opt-in.
 
+The Darwin host job reached its two-hour compiler package limit after 102 of
+197 tests. Four shards now partition the discovered host tests by name. The
+four longest completed tests in that run fall in different shards. The
+`Native host tests (darwin/arm64)` check requires all four shard results,
+and the nine-function solver corpus runs once per host.
+
 The **Full native solver** workflow runs nightly and can also be dispatched
 with `gh workflow run native-solver.yml --ref specification`. On each ARM64
-host it builds one test executable. Eight jobs partition native functions by
+host it builds one test executable. Thirty-two jobs partition native functions by
 source name and run the standard compiler and verifier, with up to two shards
-running per host. They upload the verifier's individual results for that run.
+running per host. Each completed shard uploads its results so a failed-job
+retry can retain them. Candidate names appear in the log before verification
+starts, including when the runner is interrupted.
 A final job starts in a fresh directory, restores those results for the same
 host and test executable, builds the solver with unrestricted native selection,
 and runs every file in `TestOakShellAgreesNative`. Cache misses undergo normal

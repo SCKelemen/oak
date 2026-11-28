@@ -117,12 +117,16 @@ func (d *nativeDriver) Check(c *opt.Candidate) []string {
 func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 	fn := c.Body.(*asm.Function)
 	start := time.Now()
+	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
 	key := ""
 	if d.cacheDir != "" {
 		key = verdictCacheKey(fn, d.source, d.functions, d.declarations)
 	}
 	verdict, cached := cachedVerdict(d.cacheDir, key, d.functions)
 	if !cached {
+		if timing {
+			fmt.Fprintf(os.Stderr, "verifying: %s (%s)\n", d.source.Name.Value, c.Name())
+		}
 		verdict = asm.Verify(fn, d.source, verifiedBody(fn, d.source))
 		storeVerdict(d.cacheDir, key, verdict)
 	} else {
@@ -130,7 +134,7 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 	}
 	*d.verified++
 	d.verdicts[fn] = verdict
-	if os.Getenv("OAK_NATIVE_TIMING") != "" {
+	if timing {
 		// A profiling aid: how long each body's verification took.
 		note := ""
 		if cached {
