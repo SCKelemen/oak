@@ -1,0 +1,39 @@
+package main
+
+import("github.com/sckelemen/oak/lib/rpc/netstream")
+import("github.com/sckelemen/oak/lib/rpc/tcp")
+import("github.com/sckelemen/oak/lib/rpc/tls")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+
+write_ready: (fd: c.Int, data: c.Ptr, count: c.Size): c.Long effects { Host.Write } = c.extern("write")
+
+// The independent Go peer sends its negotiated TLS version on each connection.
+exchange: (conn: netstream.Stream, version: u8): Result[Bool, rpcstatus.Code] {
+  data: [1]u8
+  read: u32 = try netstream.read(conn, span(&data), u32(3000))
+  sent: u32 = try netstream.write(conn, view(&data), u32(3000))
+  netstream.close(conn)
+  .Ok(read == u32(1) && sent == u32(1) && data[0] == version)
+}
+serve: (server: tcp.Listener, version: u8): Result[Bool, rpcstatus.Code] {
+  conn: netstream.Stream = try tcp.accept(server)
+  exchange(conn, version)
+}
+dial: (version: tls.Version, expected: u8): Result[Bool, rpcstatus.Code] {
+  conn: netstream.Stream = try tcp.dial_tls("GO_ADDR", version, "CERT_FILE", u32(3000))
+  exchange(conn, expected)
+}
+check: (): Result[Bool, rpcstatus.Code] {
+  server: tcp.Listener = try tcp.listen_tls("127.0.0.1:0", "CERT_FILE", "KEY_FILE")
+  port: u32 = try tcp.port(server)
+  encoded: [2]u8 = [u8_trunc_u32(port >> u32(8)), u8_trunc_u32(port)]
+  ready: []u8 = view(&encoded)
+  _ = write_ready(c.Int(1), c.span_of(ready))
+  a: Bool = try serve(server, u8(12))
+  b: Bool = try serve(server, u8(13))
+  tcp.close(server)
+  c: Bool = try dial(.Tls12, u8(12))
+  d: Bool = try dial(.Tls13, u8(13))
+  .Ok(a && b && c && d)
+}
+main: (): i32 = check() ? | .Ok(ok) => { ok ? i32(0) | i32(77) } | .Err(e) => i32_bits_u32(rpcstatus.number(e))

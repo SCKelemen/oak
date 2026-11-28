@@ -92,11 +92,14 @@ type operation struct {
 type request struct {
 	ctx          context.Context
 	path, method string
-	stream       grpc.ServerStream
-	http         *http.Request
-	writer       http.ResponseWriter
-	ops          chan operation
-	done         chan struct{}
+	stream       interface {
+		RecvMsg(any) error
+		SendMsg(any) error
+	}
+	http   *http.Request
+	writer http.ResponseWriter
+	ops    chan operation
+	done   chan struct{}
 }
 
 var servers handles[*listener]

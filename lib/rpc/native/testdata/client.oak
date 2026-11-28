@@ -55,6 +55,10 @@ check_rpc: (): Result[Bool, rpcstatus.Code] {
   last_size: u32 = try svc_echo.finish_last(upload, span(&buf))
   assert(last_size == u32(3) && buf[2] == u8(65))
   grpc.close(channel)
+  default_channel: grpc.Channel = try grpc.connect("OAK_ADDR")
+  untrusted: Bool = grpc.unary(default_channel, "/oak.echo.v1.Echo/Unary", view(&msg), span(&buf), u32(3000)) ? | .Err(e) => rpcstatus.number(e) == u32(14) | .Ok(n) => false
+  grpc.close(default_channel)
+  assert(untrusted)
   peer: grpc.Channel = try grpc.connect_plaintext("GO_ADDR")
   count: u32 = try grpc.unary(peer, "/grpc.health.v1.Health/Check", str_bytes(""), span(&buf), u32(4000))
   grpc.close(peer)

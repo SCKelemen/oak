@@ -65,6 +65,8 @@ starts from the worker's initial application state, while process start-up (and,
 `--sanitize`, the sanitizer runtime's initialization) is paid once per worker
 rather than once per case. Process-bound native services can distinguish a
 fork from a fresh exec; use `--resident=false` when a test needs the latter.
+A harness that links the Go runtime (such as an Oak networking test)
+automatically uses fresh processes so its runtime threads start for each case.
 The worker relays the child's wait status and its
 bounded output; a timed-out case kills the worker's process group and the pool
 replaces the worker. `--resident=false` runs one process per case, as Windows

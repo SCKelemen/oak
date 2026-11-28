@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"fmt"
 	"github.com/SCKelemen/oak/buildcache"
@@ -273,6 +274,14 @@ int main(int argc, char **argv) {
 	// everywhere but Windows; a cross-built harness runs one process per
 	// case as before.
 	resident := cfg.Resident && residentSupported && (pkg.Target.OS == "" || pkg.Target.IsHost())
+	// A linked Go runtime starts its own threads before main. A forked
+	// child loses those threads. Inspect the finished executable so unused
+	// archives and ordinary native libraries keep the fast worker path.
+	if resident && len(inputs) != 0 {
+		if _, err := buildinfo.ReadFile(binary); err == nil {
+			resident = false
+		}
+	}
 	names := make([]string, len(pkg.Registry))
 	for i, test := range pkg.Registry {
 		names[i] = test.Name

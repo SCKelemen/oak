@@ -4,7 +4,7 @@ on:
     - cron: '39 3 * * *'
   workflow_dispatch:
   push:
-    branches: [codex/oak-library-ports]
+    branches: [specification, codex/oak-library-ports]
   pull_request:
     branches: [specification]
 concurrency:

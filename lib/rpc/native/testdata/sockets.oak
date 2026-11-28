@@ -43,6 +43,8 @@ check_tcp: (): Result[Bool, rpcstatus.Code] {
   eof: u32 = try netstream.read(server, span(&empty), u32(3000))
   netstream.close(client)
   netstream.close(server)
+  stale: Bool = netstream.read(client, span(&empty), u32(5)) ? | .Err(e) => rpcstatus.number(e) == u32(9) | .Ok(n) => false
+  assert(stale)
   tcp.close(socket)
   .Ok(wrote == u32(4) && ok && eof == u32(0))
 }
@@ -66,12 +68,20 @@ check_udp: (): Result[Bool, rpcstatus.Code] {
   back: [4]u8
   remote: [80]u8
   ack: udp.Packet = try udp.receive_from(client, span(&back), span(&remote), u32(3000))
+  oversized: u32 = try udp.send_to(client, address, str_bytes("abcde"), u32(3000))
+  guard: [1]u8 = [u8(73)]
+  source: [1]u8 = [u8(74)]
+  short: Bool = udp.receive_from(server, span(&guard), span(&source), u32(3000)) ? | .Err(e) => rpcstatus.number(e) == u32(8) | .Ok(p) => false
+  timeout: Bool = udp.receive_from(server, span(&buf), span(&sender), u32(5)) ? | .Err(e) => rpcstatus.number(e) == u32(4) | .Ok(p) => false
+  assert(oversized == u32(5) && short && timeout && guard[0] == u8(73) && source[0] == u8(74))
   udp.close(server)
   udp.close(client)
   .Ok(sent == u32(4) && packet.size == sent && bytes.equal(view(&buf), str_bytes("ping")) && replied == u32(0) && ack.size == u32(0))
 }
 check_quic: (): Result[Bool, rpcstatus.Code] {
   socket: quic.Listener = try quic.listen("127.0.0.1:0", "CERT_FILE", "KEY_FILE", "oak-test")
+  idle: Bool = quic.accept(socket, u32(5)) ? | .Err(e) => rpcstatus.number(e) == u32(4) | .Ok(conn) => false
+  assert(idle)
   port: u32 = try quic.port(socket)
   store: [32]u8
   size: u32 = endpoint(span(&store), port)

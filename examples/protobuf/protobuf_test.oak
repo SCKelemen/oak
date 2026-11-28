@@ -65,3 +65,19 @@ TestProto3ImplicitText: (): () {
   rejected: Bool = protobuf.get_text(view(&bad), u32(1)) ? | .Ok(w) => false | .Err(e) => true
   test_check(last_ok && missing && rejected, u32(109))
 }
+
+malformed_error: (err: protobuf.Error): Bool = err ? | .Malformed => true | .UnsupportedWireType => false | .NoSpace => false
+unsupported_error: (err: protobuf.Error): Bool = err ? | .Malformed => false | .UnsupportedWireType => true | .NoSpace => false
+
+TestFixedWidthAndInvalidTags: (): () {
+  fixed: [14]u8 = [u8(9),u8(1),u8(2),u8(3),u8(4),u8(5),u8(6),u8(7),u8(8),u8(21),u8(9),u8(10),u8(11),u8(12)]
+  data: []u8 = view(&fixed)
+  wide: Bool = protobuf.read(data, u32(0)) ? | .Ok(f) => f.wire == u32(1) && f.size == u32(8) && f.start == u32(1) && f.next == u32(9) | .Err(e) => false
+  narrow: Bool = protobuf.read(data, u32(9)) ? | .Ok(f) => f.wire == u32(5) && f.size == u32(4) && f.start == u32(10) && f.next == u32(14) | .Err(e) => false
+  short: Bool = protobuf.read(subslice(data, u32(0), u32(8)), u32(0)) ? | .Ok(f) => false | .Err(e) => true
+  short32: Bool = protobuf.read(subslice(data, u32(9), u32(4)), u32(0)) ? | .Ok(f) => false | .Err(e) => true
+  tags: [2]u8 = [u8(0),u8(11)]
+  zero: Bool = protobuf.read(view(&tags), u32(0)) ? | .Ok(f) => false | .Err(e) => malformed_error(e)
+  group: Bool = protobuf.read(view(&tags), u32(1)) ? | .Ok(f) => false | .Err(e) => unsupported_error(e)
+  test_check(wide && narrow && short && short32 && zero && group, u32(110))
+}

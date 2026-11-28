@@ -1,0 +1,112 @@
+package main
+
+import(testing)
+import("bytes")
+import("github.com/sckelemen/oak/lib/rpc/grpc")
+import("github.com/sckelemen/oak/lib/rpc/examples/svc_echo")
+import("github.com/sckelemen/oak/lib/rpc/examples/echo")
+import("github.com/sckelemen/oak/lib/rpc/http")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+import("github.com/sckelemen/oak/lib/rpc/rpctest")
+
+// Pass the same handler as the service's main passes to http.serve.
+TestHealth: (): () {
+  dst: [3]u8
+  ok: Bool = rpctest.http_call(echo.handle, "GET", "/healthz", str_bytes(""), span(&dst)) ?
+    | .Ok(reply) => reply.status == u32(200) && reply.size == u32(3) && bytes.equal(view(&dst), str_bytes("ok\n"))
+    | .Err(code) => false
+  test_check(ok, u32(201))
+}
+
+TestInvalidEchoMessage: (): () {
+  malformed: [1]u8 = [u8(128)]
+  dst: [1]u8 = [u8(77)]
+  rejected: Bool = rpctest.unary(echo.handle, "/oak.echo.v1.Echo/Unary", view(&malformed), span(&dst)) ?
+    | .Err(code) => rpcstatus.number(code) == u32(3)
+    | .Ok(n) => false
+  test_check(rejected && dst[0] == u8(77), u32(202))
+}
+
+chat: (data: []u8): Result[Bool, rpcstatus.Code] {
+  call: rpctest.Exchange = try rpctest.rpc("/oak.echo.v1.Echo/Chat")
+  first: rpcstatus.Code = rpctest.enqueue(call, data)
+  second: rpcstatus.Code = rpctest.enqueue(call, str_bytes(""))
+  code: rpcstatus.Code = rpctest.run(call, echo.handle)
+  dst: [256]u8
+  same: Bool = rpctest.receive(call, span(&dst)) ?
+    | .Message(n) => {
+      whole: []u8 = view(&dst)
+      bytes.equal(subslice(whole, u32(0), n), data)
+    }
+    | .Failed(e) => false
+    | .End => false
+  empty: Bool = rpctest.receive(call, span(&dst)) ? | .Message(n) => n == u32(0) | .End => false | .Failed(e) => false
+  end: Bool = rpctest.receive(call, span(&dst)) ? | .End => true | .Message(n) => false | .Failed(e) => false
+  rpctest.close(call)
+  .Ok(rpcstatus.number(first) == u32(0) && rpcstatus.number(second) == u32(0) && rpcstatus.number(code) == u32(0) && same && empty && end)
+}
+
+PropertyChatPreservesMessages: (data: []u8): () {
+  test_assume(len(data) <= u32(256))
+  ok: Bool = chat(data) ? | .Ok(value) => value | .Err(e) => false
+  test_check(ok, u32(203))
+}
+
+// This handler exercises the application's view of a request, including its
+// target with query string, input header and body, and response headers.
+reflect: (req: http.Request): rpcstatus.Code {
+  method: [4]u8
+  path: [12]u8
+  hdr: [3]u8
+  verb: Bool = http.request_method(req, span(&method)) ? | .Ok(n) => n == u32(4) && bytes.equal(view(&method), str_bytes("POST")) | .Err(e) => false
+  target_ok: Bool = http.request_target(req, span(&path)) ? | .Ok(n) => n == u32(12) && bytes.equal(view(&path), str_bytes("/reflect?q=1")) | .Err(e) => false
+  header_ok: Bool = http.header(req, "X-Id", span(&hdr)) ? | .Ok(n) => n == u32(3) && bytes.equal(view(&hdr), str_bytes("123")) | .Err(e) => false
+  !verb || !target_ok || !header_ok ? http.text(req, u32(400), "") | {
+    _ = http.response_header(req, "X-Seen", "yes")
+    data: [16]u8
+    read: Result[u32, rpcstatus.Code] = http.read_body(req, span(&data))
+    value: []u8 = view(&data)
+    read ? | .Ok(n) => http.respond(req, u32(201), "text/plain", subslice(value, u32(0), n)) | .Err(e) => e
+  }
+}
+
+round_trip: (): Result[Bool, rpcstatus.Code] {
+  call: rpctest.Exchange = try rpctest.http_request("POST", "/reflect?q=1", str_bytes("hello"))
+  header: rpcstatus.Code = rpctest.request_header(call, "X-Id", "123")
+  ran: rpcstatus.Code = rpctest.run(call, reflect)
+  out: [5]u8
+  value: [3]u8
+  response_ok: Bool = rpctest.response(call, span(&out)) ? | .Ok(r) => r.status == u32(201) && r.size == u32(5) | .Err(e) => false
+  header_ok: Bool = rpctest.response_header(call, "x-seen", span(&value)) ? | .Ok(n) => n == u32(3) | .Err(e) => false
+  rpctest.close(call)
+  .Ok(rpcstatus.number(header) == u32(0) && rpcstatus.number(ran) == u32(0) && response_ok && header_ok && bytes.equal(view(&out), str_bytes("hello")) && bytes.equal(view(&value), str_bytes("yes")))
+}
+TestHttpRequestAndResponse: (): () {
+  ok: Bool = round_trip() ? | .Ok(value) => value | .Err(e) => false
+  test_check(ok, u32(204))
+}
+
+// Use the generated binding exactly as an application would. The test channel
+// checks the outgoing bytes and supplies a success or failure to the caller.
+client_call: (channel: grpc.Channel, message: []u8): Result[u8, rpcstatus.Code] {
+  out: [3]u8
+  n: u32 = try svc_echo.call_unary(channel, message, span(&out), u32(1000))
+  n == u32(3) ? { .Ok(out[2]) } | { .Err(.DataLoss) }
+}
+check_client: (code: rpcstatus.Code): Result[Bool, rpcstatus.Code] {
+  message: [3]u8 = [u8(10), u8(1), u8(65)]
+  reply: [3]u8 = [u8(10), u8(1), u8(66)]
+  channel: grpc.Channel = try rpctest.stub_unary("/oak.echo.v1.Echo/Unary", view(&message), view(&reply), code)
+  result: Result[u8, rpcstatus.Code] = client_call(channel, view(&message))
+  different: Bool = client_call(channel, str_bytes("")) ? | .Ok(value) => false | .Err(e) => rpcstatus.number(e) == u32(3)
+  grpc.close(channel)
+  correct: Bool = result ?
+    | .Ok(value) => rpcstatus.number(code) == u32(0) && value == u8(66)
+    | .Err(e) => rpcstatus.number(code) != u32(0) && rpcstatus.number(e) == rpcstatus.number(code)
+  .Ok(different && correct)
+}
+TestClientUsesGeneratedMethod: (): () {
+  success: Bool = check_client(.Success) ? | .Ok(value) => value | .Err(e) => false
+  denied: Bool = check_client(.PermissionDenied) ? | .Ok(value) => value | .Err(e) => false
+  test_check(success && denied, u32(205))
+}

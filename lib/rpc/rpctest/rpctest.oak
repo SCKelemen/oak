@@ -1,0 +1,84 @@
+// Run a production Oak handler with a recorded HTTP request or a finite
+// sequence of gRPC messages. Each exchange is dispatched exactly once.
+package rpctest
+
+import("github.com/sckelemen/oak/lib/rpc/http")
+import("github.com/sckelemen/oak/lib/rpc/grpc")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+
+pub(opaque) Exchange: type = struct { id: i64 }
+pub Response: type = struct { status: u32, size: u32 }
+
+native_http: (method: c.Ptr, mn: c.Size, target: c.Ptr, tn: c.Size, body: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http")
+native_rpc: (path: c.Ptr, pn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_rpc")
+native_enqueue: (id: c.Int64, data: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_enqueue")
+native_header: (id: c.Int64, key: c.Ptr, kn: c.Size, value: c.Ptr, vn: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_set_header")
+native_begin: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_begin")
+native_end: (id: c.Int64, req: c.Int64, code: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_end")
+native_read: (id: c.Int64, dst: c.Ptr, n: c.Size, mode: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response")
+native_http_status: (id: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_http_status")
+native_response_header: (id: c.Int64, key: c.Ptr, kn: c.Size, dst: c.Ptr, n: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response_header")
+native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_close")
+
+exchange: (id: i64): Result[Exchange, rpcstatus.Code] =
+  id < i64(0) ? { .Err(rpcstatus.from_native(id)) } | { .Ok(Exchange { id: id }) }
+pub http_request: (method: string, target: string, body: []u8): Result[Exchange, rpcstatus.Code] {
+  verb: []u8 = str_bytes(method)
+  path: []u8 = str_bytes(target)
+  exchange(i64(native_http(c.span_of(verb), c.span_of(path), c.span_of(body))))
+}
+pub rpc: (method: string): Result[Exchange, rpcstatus.Code] {
+  path: []u8 = str_bytes(method)
+  exchange(i64(native_rpc(c.span_of(path))))
+}
+pub request_header: (call: Exchange, name: string, value: string): rpcstatus.Code {
+  key: []u8 = str_bytes(name)
+  text: []u8 = str_bytes(value)
+  rpcstatus.from_native(i64(native_header(c.Int64(call.id), c.span_of(key), c.span_of(text))))
+}
+pub enqueue: (call: Exchange, message: []u8): rpcstatus.Code =
+  rpcstatus.from_native(i64(native_enqueue(c.Int64(call.id), c.span_of(message))))
+pub close: (call: Exchange): () { native_close(c.Int64(call.id)) }
+
+pub run: (call: Exchange, handler: (http.Request) -> rpcstatus.Code effects { Os.Syscall, Thread.Block }): rpcstatus.Code {
+  req: i64 = i64(native_begin(c.Int64(call.id)))
+  req < i64(0) ? rpcstatus.from_native(req) | {
+    code: rpcstatus.Code = handler(http.Request { id: req })
+    rpcstatus.from_native(i64(native_end(c.Int64(call.id), c.Int64(req), c.UInt32(rpcstatus.number(code)))))
+  }
+}
+pub response: (call: Exchange, dst: [*]u8): Result[Response, rpcstatus.Code] {
+  status: u32 = try rpcstatus.count(i64(native_http_status(c.Int64(call.id))))
+  size: u32 = try rpcstatus.count(i64(native_read(c.Int64(call.id), c.span_mut_of(dst), c.UInt32(0))))
+  .Ok(Response { status: status, size: size })
+}
+pub response_header: (call: Exchange, name: string, dst: [*]u8): Result[u32, rpcstatus.Code] {
+  key: []u8 = str_bytes(name)
+  rpcstatus.count(i64(native_response_header(c.Int64(call.id), c.span_of(key), c.span_mut_of(dst))))
+}
+pub receive: (call: Exchange, dst: [*]u8): grpc.Received {
+  n: i64 = i64(native_read(c.Int64(call.id), c.span_mut_of(dst), c.UInt32(2)))
+  n == i64(0) - i64(17) ? { .End } | n < i64(0) ? { .Failed(rpcstatus.from_native(n)) } | { .Message(u32_trunc_u64(u64_bits_i64(n))) }
+}
+
+pub unary: (handler: (http.Request) -> rpcstatus.Code effects { Os.Syscall, Thread.Block }, method: string, message: []u8, dst: [*]u8): Result[u32, rpcstatus.Code] {
+  call: Exchange = try rpc(method)
+  queued: rpcstatus.Code = enqueue(call, message)
+  code: rpcstatus.Code = rpcstatus.number(queued) == u32(0) ? run(call, handler) | queued
+  reply: Result[u32, rpcstatus.Code] = rpcstatus.number(code) == u32(0) ? {
+    rpcstatus.count(i64(native_read(c.Int64(call.id), c.span_mut_of(dst), c.UInt32(1))))
+  } | { .Err(code) }
+  close(call)
+  reply
+}
+pub http_call: (handler: (http.Request) -> rpcstatus.Code effects { Os.Syscall, Thread.Block }, method: string, target: string, body: []u8, dst: [*]u8): Result[Response, rpcstatus.Code] {
+  call: Exchange = try http_request(method, target, body)
+  code: rpcstatus.Code = run(call, handler)
+  reply: Result[Response, rpcstatus.Code] = rpcstatus.number(code) == u32(0) ? { response(call, dst) } | { .Err(code) }
+  close(call)
+  reply
+}
+
+// The returned channel answers matching unary calls until grpc.close.
+pub stub_unary: (method: string, expected: []u8, reply: []u8, code: rpcstatus.Code): Result[grpc.Channel, rpcstatus.Code] =
+  grpc.test_unary_channel(method, expected, reply, code)

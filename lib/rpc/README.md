@@ -76,6 +76,53 @@ or other scalar types supply their own message codecs. The Oak field reader
 handles wire types 0, 1, 2, and 5 and reports deprecated groups as unsupported.
 [Generated example](examples/svc_echo/service.oak) · [Protobuf wire format](https://protobuf.dev/programming-guides/encoding/)
 
+## Test your application
+
+Put a `*_test.oak` file beside your application and import `rpctest`. Pass
+the same handler your server passes to `http.serve`. This example calls the
+echo service's health route and checks its HTTP status and body. It runs
+in-process with caller-owned buffers and uses no listening port.
+
+```oak
+package main
+
+import(testing)
+import("bytes")
+import("github.com/sckelemen/oak/lib/rpc/examples/echo")
+import("github.com/sckelemen/oak/lib/rpc/rpctest")
+
+TestHealth: (): () {
+  dst: [3]u8
+  ok: Bool = rpctest.http_call(echo.handle, "GET", "/healthz", str_bytes(""), span(&dst)) ?
+    | .Ok(r) => r.status == u32(200) && r.size == u32(3) && bytes.equal(view(&dst), str_bytes("ok\n"))
+    | .Err(code) => false
+  test_check(ok, u32(201))
+}
+```
+
+After building the native archive, run the package's tests with `oak test .`.
+The example application also shows a generated client receiving a success
+and a permission error, and a streaming handler property that can be replayed
+by seed. From the repository root, run the example with these commands.
+
+```sh
+make -C lib/rpc native cli
+lib/rpc/native/.build/oak test examples/networking
+lib/rpc/native/.build/oak test --run '^PropertyChatPreservesMessages$' --seed 42 --runs 100 examples/networking
+```
+
+| Test subject | Fixture |
+| --- | --- |
+| HTTP handler | `rpctest.http_call(handler, verb, target, body, dst)` returns status and byte count. For headers, create an exchange with `http_request`, set `request_header`, call `run`, and inspect `response` and `response_header`. |
+| Unary gRPC handler | `rpctest.unary(handler, method, message, dst)` checks that a successful handler returned exactly one reply and propagates the final RPC status. |
+| Streaming gRPC handler | Create an exchange with `rpctest.rpc(method)`, `enqueue` each input message, then `run` the handler. The input ends after the last queued message. Call `receive` to inspect each reply and its final status. |
+| Unary gRPC client | Pass the channel from `rpctest.stub_unary(method, expected, reply, code)` to your own client function or generated binding. The stub checks the method and request bytes on every call. Release it with `grpc.close`. |
+| Live clients and servers | Bind to `127.0.0.1:0`, get the assigned port from the listener, and connect a peer using the desired protocol. The integration suite demonstrates this for streaming gRPC, protocol negotiation, certificate validation and sockets. |
+
+Call `rpctest.close` when finished with a manually created exchange. The
+single-call handler helpers release their exchanges automatically.
+[Runnable application tests](../../examples/networking/handler_test.oak) · [Loopback integration tests](native/interop_test.go)
+
 ## Choose a transport
 
 | Oak entry point | Wire behavior |

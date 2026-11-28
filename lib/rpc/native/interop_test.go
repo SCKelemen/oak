@@ -79,7 +79,8 @@ func TestOakNetworking(t *testing.T) {
 	}
 	build := func(t *testing.T, name string, replacements ...string) string {
 		t.Helper()
-		pkg := filepath.Join(dir, name)
+		buildDir := t.TempDir()
+		pkg := filepath.Join(buildDir, name)
 		if err := os.Mkdir(pkg, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -93,7 +94,7 @@ func TestOakNetworking(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		bin := filepath.Join(dir, name+".bin")
+		bin := filepath.Join(buildDir, name+".bin")
 		if out, err := exec.CommandContext(ctx, oak, "build", "-o", bin, pkg).CombinedOutput(); err != nil {
 			t.Fatalf("build %s: %v\n%s", name, err, out)
 		}
@@ -111,21 +112,86 @@ func TestOakNetworking(t *testing.T) {
 	t.Run("tcp_udp_quic", func(t *testing.T) {
 		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))
 	})
-	server := exec.CommandContext(ctx, build(t, "server", "CERT_FILE", cert, "KEY_FILE", key))
-	out, err := server.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
+	start := func(t *testing.T, bin string) (*exec.Cmd, string) {
+		t.Helper()
+		server := exec.CommandContext(ctx, bin)
+		out, err := server.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		server.Stderr = os.Stderr
+		if err = server.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if server.ProcessState == nil {
+				_ = server.Process.Kill()
+				_ = server.Wait()
+			}
+		})
+		var port [2]byte
+		if _, err = io.ReadFull(out, port[:]); err != nil {
+			t.Fatalf("server readiness: %v", err)
+		}
+		return server, net.JoinHostPort("127.0.0.1", strconv.Itoa(int(binary.BigEndian.Uint16(port[:]))))
 	}
-	server.Stderr = os.Stderr
-	if err = server.Start(); err != nil {
-		t.Fatal(err)
+	for _, secure := range []bool{false, true} {
+		t.Run(fmt.Sprintf("http_tcp_listener/tls_%t", secure), func(t *testing.T) {
+			scheme, root, listen := "http", "", `http.listen("127.0.0.1:0")`
+			if secure {
+				scheme, root, listen = "https", cert, fmt.Sprintf(`http.listen_tls("127.0.0.1:0", %q, %q)`, cert, key)
+			}
+			_, addr := start(t, build(t, "server", `http.listen_all("127.0.0.1:0", "CERT_FILE", "KEY_FILE")`, listen))
+			for _, protocol := range []uint32{1, 2} {
+				c, err := newHTTPClient(protocol, 0, root)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer c.close()
+				buf := make([]byte, 3)
+				call, cancel := context.WithTimeout(ctx, 4*time.Second)
+				resp, err := c.fetch(call, "GET", scheme+"://"+addr+"/healthz", "", nil, buf)
+				cancel()
+				if err != nil || resp.protocol != protocol || resp.status != 200 || string(buf) != "ok\n" {
+					t.Fatalf("HTTP %d on %s: %+v %q %v", protocol, scheme, resp, buf, err)
+				}
+			}
+		})
 	}
-	defer func() { _ = server.Process.Kill(); _ = server.Wait() }()
-	var port [2]byte
-	if _, err = io.ReadFull(out, port[:]); err != nil {
-		t.Fatalf("server readiness: %v", err)
-	}
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(int(binary.BigEndian.Uint16(port[:]))))
+	t.Run("raw_tcp_tls", func(t *testing.T) {
+		ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		pair, err := tls.LoadX509KeyPair(cert, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, addr := start(t, build(t, "tcptls", "CERT_FILE", cert, "KEY_FILE", key, "GO_ADDR", ln.Addr().String()))
+		// As a client, pin each version. As a server, allow both and check
+		// that the Oak dialer's version selection reaches the wire.
+		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			dialer := &net.Dialer{Timeout: 3 * time.Second}
+			conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{MinVersion: version, MaxVersion: version, RootCAs: roots})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkTLSByte(t, conn, version)
+		}
+		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			_ = ln.SetDeadline(time.Now().Add(5 * time.Second))
+			conn, err := ln.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkTLSByte(t, tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12}), version)
+		}
+		if err := server.Wait(); err != nil {
+			t.Fatalf("Oak TLS peer: %v", err)
+		}
+	})
+	_, addr := start(t, build(t, "server", "CERT_FILE", cert, "KEY_FILE", key))
 
 	// An ordinary generated-message peer uses the default protobuf codec.
 	cc, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})))
@@ -157,4 +223,26 @@ func TestOakNetworking(t *testing.T) {
 	t.Run("http_tls_and_grpc", func(t *testing.T) {
 		run(t, build(t, "client", "CERT_FILE", cert, "BASE_URL", fmt.Sprintf("https://%s", addr), "OAK_ADDR", addr, "GO_ADDR", goListener.Addr().String()))
 	})
+}
+
+func checkTLSByte(t *testing.T, conn *tls.Conn, want uint16) {
+	t.Helper()
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if got := conn.ConnectionState().Version; got != want {
+		t.Fatalf("negotiated %x, want %x", got, want)
+	}
+	value := byte(12 + want - tls.VersionTLS12)
+	if _, err := conn.Write([]byte{value}); err != nil {
+		t.Fatal(err)
+	}
+	var reply [1]byte
+	if _, err := io.ReadFull(conn, reply[:]); err != nil || reply[0] != value {
+		t.Fatalf("echo for %x: %x, %v", want, reply, err)
+	}
 }
