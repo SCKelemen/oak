@@ -184,7 +184,7 @@ no claim about fresh CI execution.
 
 **Exit:** Run required whole-solver acceptance on ARM64, RV64 and Wasm artifacts; fail on missing runners, skipped required cases or unintended C fallback; record target/toolchain identity.
 
-**Current:** Existing native shell test is ARM64-host restricted; compiler fixtures are not whole-solver qualification.
+**Current:** The standalone SAT solver and LRAT checker run as a WASI Preview 1 command built through the C backend. The WASI test checks a model, replays a proof in Go and Oak, and rejects invalid input. Full source-prover target qualification remains open. [Build and run the WASI command](../../tools/solver-wasi/README.md).
 
 **Starting evidence:** [`spec_solver_test.go`](../../spec_solver_test.go), [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml), [`.github/workflows/formal.yml`](../../.github/workflows/formal.yml).
 
@@ -200,7 +200,7 @@ no claim about fresh CI execution.
 
 **Exit:** Define representative deterministic workloads, per-target memory/time budgets and regression thresholds; publish decided/open coverage and distributions at the release SHA.
 
-**Current:** A four-formula ARM64 host benchmark measures standalone SAT time and peak RSS, checks models and certificates, and compares against CaDiCaL. Whole-solver target budgets and release thresholds remain open. [Samples and reproduction](../../benchmarks/solver/README.md).
+**Current:** Five deterministic formulas exercise the standalone SAT solver on hosted ARM64, native ARM64 and WASI. Each run checks its model or certificate. The ARM64 measurements include a CaDiCaL comparison and four peak-RSS cases. Whole-solver target budgets and release thresholds remain open. [Samples and reproduction](../../benchmarks/solver/README.md).
 
 **Starting evidence:** [`solver_bench_test.go`](../../solver_bench_test.go), [`docs/notes/selfhost-performance-2026-10.md`](../../docs/notes/selfhost-performance-2026-10.md).
 

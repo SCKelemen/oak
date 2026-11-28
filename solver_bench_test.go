@@ -125,7 +125,16 @@ func BenchmarkCaDiCaLSAT(b *testing.B) {
 	benchmarkSAT(b, solver, true)
 }
 
-func benchmarkSAT(b *testing.B, solver string, cadical bool) {
+// Include a fresh Node process and WASI instance in each elapsed time.
+func BenchmarkWASISAT(b *testing.B) {
+	module := os.Getenv("OAK_WASI_SOLVER")
+	if module == "" {
+		b.Skip("set OAK_WASI_SOLVER to the built WASI command")
+	}
+	benchmarkSAT(b, "node", false, "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, "sat")
+}
+
+func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...string) {
 	chain := unitChain(1025)
 	// A satisfiable 3-CNF at about 4.3 clauses per variable. Each clause
 	// has three distinct variables and agrees with the planted assignment
@@ -149,6 +158,7 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool) {
 	}
 	holes, pigeons := pigeonhole(6)
 	largerHoles, largerPigeons := pigeonhole(7)
+	largestHoles, largestPigeons := pigeonhole(8)
 	for _, tc := range []struct {
 		name    string
 		vars    int
@@ -159,6 +169,7 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool) {
 		{"planted-3sat", 96, planted, true},
 		{"pigeonhole-7-into-6", holes, pigeons, false},
 		{"pigeonhole-8-into-7", largerHoles, largerPigeons, false},
+		{"pigeonhole-9-into-8", largestHoles, largestPigeons, false},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			cnf := cnfOf(tc.vars, tc.clauses)
@@ -166,7 +177,7 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			var args []string
+			args := commandArgs
 			exitCode := 0
 			if cadical {
 				input = []byte(cnf.Text)
@@ -201,6 +212,16 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool) {
 				}
 				if _, err := prove.CheckLRAT(cnf.Text, outcome.Certificate); err != nil {
 					b.Fatal(err)
+				}
+			}
+			if dir := os.Getenv("OAK_SAT_BENCH_FIXTURES"); dir != "" && !cadical {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					b.Fatal(err)
+				}
+				for suffix, data := range map[string][]byte{".frame": input, ".out": want} {
+					if err := os.WriteFile(filepath.Join(dir, tc.name+suffix), data, 0o644); err != nil {
+						b.Fatal(err)
+					}
 				}
 			}
 			for b.Loop() {

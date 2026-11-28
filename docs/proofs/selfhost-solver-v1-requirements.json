@@ -263,11 +263,14 @@
       ],
       "evidence_paths": [
         "spec_solver_test.go",
+        "solver_wasi_test.go",
+        "tools/solver-wasi/build.sh",
+        ".github/workflows/wasm.yml",
         ".github/workflows/ci.yml",
         ".github/workflows/formal.yml"
       ],
       "exit_criteria": "Run required whole-solver acceptance on ARM64, RV64 and Wasm artifacts; fail on missing runners, skipped required cases or unintended C fallback; record target/toolchain identity.",
-      "current_assessment": "Existing native shell test is ARM64-host restricted; compiler fixtures are not whole-solver qualification.",
+      "current_assessment": "The standalone SAT solver and LRAT checker run as a WASI Preview 1 command built through the C backend. The WASI test checks a model, replays a proof in Go and Oak, and rejects invalid input. Full source-prover target qualification remains open.",
       "completion_evidence": []
     },
     {
@@ -317,10 +320,12 @@
         "solver_bench_test.go",
         "docs/notes/selfhost-performance-2026-10.md",
         "benchmarks/solver/README.md",
-        "benchmarks/solver/sat-runtime-2026-11-28.json"
+        "benchmarks/solver/sat-runtime-2026-11-28.json",
+        "benchmarks/solver/sat-arm64-runtime-2026-11-28.json",
+        "benchmarks/solver/sat-propagation-2026-11-28.json"
       ],
       "exit_criteria": "Define representative deterministic workloads, per-target memory/time budgets and regression thresholds; publish decided/open coverage and distributions at the release SHA.",
-      "current_assessment": "Standalone SAT host measurements cover four deterministic formulas with checked models and certificates and a CaDiCaL comparison on ARM64. Whole-solver target budgets and release thresholds remain open.",
+      "current_assessment": "Standalone SAT measurements cover five deterministic formulas with checked models and certificates on hosted ARM64, native ARM64 and WASI, with a CaDiCaL comparison on ARM64. Whole-solver target budgets and release thresholds remain open.",
       "completion_evidence": []
     },
     {
