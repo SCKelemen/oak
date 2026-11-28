@@ -14,3 +14,22 @@ Each measurement includes launching a command, processing a 4 KiB value and exit
 | Linux, WASI on Node 22 | 588.77 ms | 2,910.78 ms | 602.95 ms | 3,729.95 ms |
 
 Each row has 100 observations per operation. The WASI timings include a fresh Node process and compilation of the module on every command. Wasmtime ran the correctness and failure checks. The record includes peak child RSS from `wait4`. On Linux this measurement can include the launcher's resident pages at exec, so it is an upper bound for the small native process. [Raw samples, toolchain identities and artifact hashes](2026-11-28.json)
+
+## Repeated requests through a WASI reactor
+
+At `59a78ba8`, a worker can open a Checkpoint handle and use it across requests. The measurements below cover the public binding, payload copy, Oak record processing and filesystem operations. Each put completes the file and directory syncs. Each get reads and validates the file. Each row contains 100 checked 4 KiB put/get pairs. The macOS store used APFS on an Apple M5 Max. The Linux store used ext4 in a four-vCPU Debian 12 ARM64 VM on the same machine. Other workloads were active.
+
+| Host | Interface | Put p50 | Put p99 | Get p50 | Get p99 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| macOS ARM64 | Native command | 9.74 ms | 22.58 ms | 5.819 ms | 15.38 ms |
+| macOS ARM64 | Node 26 command | 93.72 ms | 193.85 ms | 80.944 ms | 147.94 ms |
+| macOS ARM64 | Node 26 reactor | 12.84 ms | 31.12 ms | 0.124 ms | 0.38 ms |
+| macOS ARM64 | Wasmtime 51 reactor | 6.29 ms | 31.31 ms | 0.508 ms | 23.58 ms |
+| Linux ARM64 | Native command | 1.98 ms | 12.79 ms | 0.349 ms | 0.69 ms |
+| Linux ARM64 | Node 22 command | 61.34 ms | 277.32 ms | 56.187 ms | 295.18 ms |
+| Linux ARM64 | Node 22 reactor | 0.96 ms | 2.06 ms | 0.043 ms | 0.15 ms |
+| Linux ARM64 | Wasmtime 51 reactor | 1.23 ms | 2.48 ms | 0.377 ms | 2.27 ms |
+
+Each release build measures the cold and repeated Node paths on the same host. The repeated-read median must be at most one quarter of the cold median. Wasmtime's macOS get p99 reached 23.58 ms in this run. The reports include individual observations and the first handle-open time. [Raw samples, build identities and release checksums](2026-11-28-reactor.json)
+
+The two builds produced byte-identical command modules and byte-identical reactors. Each of the six native and reactor interfaces wrote a record that all six could read, using unchanged committed bytes copied between the hosts' local filesystems. A separate experiment with both operating systems accessing a single live Lima VirtioFS directory encountered a stale guest lookup after a host rename. Use local stores and transfer committed records between hosts.
