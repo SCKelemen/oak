@@ -224,6 +224,7 @@ sat_add_learnt: (l: SatLayout, mem: [*]u32, n: u32, id: u32): u32 {
     mem[l.starts_at + c] = used
     mem[l.lengths_at + c] = n
     mem[l.ids_at + c] = id
+    mem[l.lock_at + c] = u32(0)
     mem[l.cact_at + c] = u32(0)
     j: u32 = 0
     while j < n {
@@ -241,25 +242,27 @@ sat_add_learnt: (l: SatLayout, mem: [*]u32, n: u32, id: u32): u32 {
   result
 }
 
-// sat_dedupe removes repeated literals from the clause in the learnt
-// buffer and reports its length, or SAT_NONE when the clause holds a
-// literal and its negation (a tautology, true under every assignment,
-// which the search need not store). The seen array marks polarities met
-// and is cleared.
-sat_dedupe: (l: SatLayout, mem: [*]u32, n: u32): u32 {
+// Read a framed clause directly into the learnt buffer, retaining at most
+// one literal per variable. SAT_NONE skips a tautology. Check the rest of a
+// tautology too, since an out-of-range literal makes the input malformed.
+sat_read_clause: (l: SatLayout, mem: [*]u32, words: []u32, at: u32, n: u32): u32 {
   kept: u32 = 0
   taut: Bool = false
+  valid: Bool = true
   j: u32 = 0
-  while j < n {
-    lit: u32 = mem[l.learnt_at + j]
+  while valid && j < n {
+    lit: u32 = words[at + j]
     w: u32 = lit / u32(2)
-    mark: u32 = u32(1) + lit % u32(2)
-    prior: u32 = mem[l.seen_at + w]
-    prior == u32(0) ? {
-      mem[l.seen_at + w] = mark
-      mem[l.learnt_at + kept] = lit
-      kept = kept + u32(1)
-    } | { prior != mark ? { taut = true } | { } }
+    valid = w < l.vars
+    valid && !taut ? {
+      mark: u32 = u32(1) + lit % u32(2)
+      prior: u32 = mem[l.seen_at + w]
+      prior == u32(0) ? {
+        mem[l.seen_at + w] = mark
+        mem[l.learnt_at + kept] = lit
+        kept = kept + u32(1)
+      } | { prior != mark ? { taut = true } }
+    }
     j = j + u32(1)
   }
   j = u32(0)
@@ -267,18 +270,27 @@ sat_dedupe: (l: SatLayout, mem: [*]u32, n: u32): u32 {
     mem[l.seen_at + mem[l.learnt_at + j] / u32(2)] = u32(0)
     j = j + u32(1)
   }
-  taut ? { SAT_NONE } | { kept }
+  !valid ? { sat_set(l, mem, ST_STATUS, SAT_MALFORMED); SAT_NONE } | {
+    taut ? { SAT_NONE } | { kept }
+  }
 }
 
-// sat_init clears the arena and loads the formula from the word table
+// sat_init initializes the arena and loads the formula from the word table
 // (lrat.oak's protocol: header, then `n, lit...` per clause). Units are
 // enqueued at level zero; an empty clause settles the run at once.
 sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): Bool {
-  // Everything but the record is cleared; the record is written before it
-  // is read, and left untouched its pages cost nothing (a budget-sized
-  // record can run to hundreds of megabytes).
+  // Reset variable state and scratch, independently of the reserved clause,
+  // literal and proof capacities. sat_add_learnt initializes each live
+  // clause and sat_watch links only initialized nodes. Compaction fills its
+  // remap for kept clauses; occurrence lists, the elimination stack and
+  // the record write their entries before publishing their lengths.
   i: u32 = 0
-  while i < l.record_at {
+  while i < l.starts_at {
+    mem[i] = u32(0)
+    i = i + u32(1)
+  }
+  i = l.learnt_at
+  while i < l.remap_at {
     mem[i] = u32(0)
     i = i + u32(1)
   }
@@ -315,9 +327,9 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
   clause_count: u32 = ok ? { words[u32(2)] } | { u32(0) }
   sat_set(l, mem, ST_BUDGET, sat_conflicts(budget, clause_count))
   literal_words: u32 = ok ? { words[u32(3)] } | { u32(0) }
-  ok = ok && LRAT_HEADER_WORDS + literal_words <= len(words)
+  ok = ok && words[u32(4)] == u32(0) && literal_words == len(words) - LRAT_HEADER_WORDS
   // The record: the header and the clauses as given, the steps to follow.
-  copy: u32 = LRAT_HEADER_WORDS + literal_words
+  copy: u32 = len(words)
   ok && l.record_cap >= copy ? {
     i = u32(0)
     while i < copy {
@@ -328,24 +340,18 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
     sat_set(l, mem, ST_RECORD_ON, u32(1))
   } | { }
   at: u32 = LRAT_HEADER_WORDS
-  end: u32 = LRAT_HEADER_WORDS + literal_words
+  end: u32 = len(words)
   c: u32 = 0
   while c < clause_count && ok {
     n: u32 = at < end ? { words[at] } | { u32(0) }
-    ok = at < end && at + u32(1) + n <= end && n <= l.vars + u32(1)
+    ok = at < end && n <= end - at - u32(1)
     ok ? {
-      j: u32 = 0
-      while j < n && ok {
-        lit: u32 = words[at + u32(1) + j]
-        ok = lit / u32(2) < l.vars
-        mem[l.learnt_at + j] = lit
-        j = j + u32(1)
-      }
-      distinct: u32 = ok ? { sat_dedupe(l, mem, n) } | { u32(0) }
-      ok && distinct != SAT_NONE ? {
+      distinct: u32 = sat_read_clause(l, mem, words, at + u32(1), n)
+      ok = sat_state(l, mem, ST_STATUS) != SAT_MALFORMED
+      distinct != SAT_NONE ? {
         added: u32 = sat_add_learnt(l, mem, distinct, c + u32(1))
         ok = added != SAT_NONE
-        distinct == u32(0) ? { sat_set(l, mem, ST_STATUS, SAT_UNSATISFIABLE) } | { }
+        distinct == u32(0) && ok ? { sat_set(l, mem, ST_STATUS, SAT_UNSATISFIABLE) } | { }
         distinct == u32(1) && ok ? {
           lit: u32 = mem[l.learnt_at]
           a: u32 = mem[l.assign_at + lit / u32(2)]
@@ -360,13 +366,16 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
     } | { }
     c = c + u32(1)
   }
+  ok = ok && at == end
   ok ? {
     sat_set(l, mem, ST_NEXT_ID, clause_count + u32(1))
     sat_set(l, mem, ST_INITIAL, clause_count)
     sat_set(l, mem, ST_REDUCE_LIMIT, clause_count / u32(3) + u32(300))
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_eliminate(l, mem) } | { }
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_subsume(l, mem) } | { }
-  } | { sat_set(l, mem, ST_STATUS, SAT_MALFORMED) }
+  } | {
+    sat_state(l, mem, ST_STATUS) != SAT_EXCEEDED_STORE ? { sat_set(l, mem, ST_STATUS, SAT_MALFORMED) }
+  }
   ok
 }
 
@@ -989,7 +998,6 @@ sat_strengthen: (l: SatLayout, mem: [*]u32, d: u32, c: u32, drop: u32): () {
   sat_set(l, mem, ST_STRENGTHENED, sat_state(l, mem, ST_STRENGTHENED) + u32(1))
   kept == u32(0) ? { sat_set(l, mem, ST_STATUS, SAT_UNSATISFIABLE) } | {
     added: u32 = sat_add_learnt(l, mem, kept, id)
-    added != SAT_NONE ? { mem[l.lock_at + added] = u32(0) } | { }
     added != SAT_NONE && kept == u32(1) ? {
       u: u32 = mem[l.learnt_at]
       a: u32 = mem[l.assign_at + u / u32(2)]

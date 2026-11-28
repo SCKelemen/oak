@@ -70,10 +70,9 @@ func validateStructuredLimits(function optir.Function) error {
 }
 
 // bindStructuredArguments maps lexical loop-region arguments onto the same
-// locals as their carried results. They are read-only SSA names for the
-// current iteration, so aliases avoid adding unused locals to established raw
-// CFG encodings.
-func (f *function) bindStructuredArguments() error {
+// locals as their carried results. When the tree supplies the function body,
+// deferred definitions must also read those lexical names.
+func (f *function) bindStructuredArguments(structuredTree bool) error {
 	var bindRegion func(optir.Region) error
 	bindValue := func(value optir.Value) error {
 		if got, ok := f.types[value.ID]; !ok || got != value.Type {
@@ -100,6 +99,12 @@ func (f *function) bindStructuredArguments() error {
 				for _, result := range node.Operation.Results {
 					if err := bindValue(result); err != nil {
 						return err
+					}
+					// Projection preserves operation result IDs and their uses,
+					// but substitutes header/body parameters for lexical loop
+					// operands. The tree emitter reads the lexical aliases.
+					if _, planned := f.stackDefinitions[result.ID]; structuredTree && planned {
+						f.stackDefinitions[result.ID] = *node.Operation
 					}
 				}
 			case node.If != nil:
@@ -144,8 +149,8 @@ func (f *function) structuredBody(b *binary, functions map[string]*function) err
 	if err := f.structuredRegion(b, f.structured.Body, functions); err != nil {
 		return err
 	}
-	if f.cfg.Results[0] != "()" {
-		f.get(b, f.structured.Body.Yield[0])
+	if err := f.returnValues(b, f.structured.Body.Yield, functions); err != nil {
+		return err
 	}
 	b.op(0x0b) // function end
 	return nil
@@ -160,46 +165,47 @@ func (f *function) structuredRegion(b *binary, region optir.Region, functions ma
 			}
 		case node.If != nil:
 			branch := node.If
-			f.get(b, branch.Condition)
+			if err := f.emitValue(b, branch.Condition, functions); err != nil {
+				return err
+			}
 			b.op(0x04, 0x40) // if, empty block type; results live in locals
 			if err := f.structuredRegion(b, branch.Then, functions); err != nil {
 				return err
 			}
-			f.parallelValues(b, branch.Results, branch.Then.Yield)
+			if err := f.parallelValues(b, branch.Results, branch.Then.Yield, functions); err != nil {
+				return err
+			}
 			b.op(0x05) // else
 			if err := f.structuredRegion(b, branch.Else, functions); err != nil {
 				return err
 			}
-			f.parallelValues(b, branch.Results, branch.Else.Yield)
+			if err := f.parallelValues(b, branch.Results, branch.Else.Yield, functions); err != nil {
+				return err
+			}
 			b.op(0x0b)
 		case node.While != nil:
 			loop := node.While
-			f.parallelValues(b, loop.Results, loop.Initial)
+			if err := f.parallelValues(b, loop.Results, loop.Initial, functions); err != nil {
+				return err
+			}
 			b.op(0x02, 0x40, 0x03, 0x40) // exit block; repeating loop
 			if err := f.structuredRegion(b, loop.Condition, functions); err != nil {
 				return err
 			}
-			f.get(b, loop.Condition.Yield[0])
+			if err := f.emitValue(b, loop.Condition.Yield[0], functions); err != nil {
+				return err
+			}
 			b.op(0x45, 0x0d, 0x01) // i32.eqz; br_if exit block
 			if err := f.structuredRegion(b, loop.Body, functions); err != nil {
 				return err
 			}
-			f.parallelValues(b, loop.Results, loop.Body.Yield)
+			if err := f.parallelValues(b, loop.Results, loop.Body.Yield, functions); err != nil {
+				return err
+			}
 			b.op(0x0c, 0x00, 0x0b, 0x0b) // continue; end loop and exit
 		default:
 			return fmt.Errorf("unsupported empty structured node")
 		}
 	}
 	return nil
-}
-
-func (f *function) parallelValues(b *binary, destinations []optir.Value, sources []optir.ValueID) {
-	// Snapshot every source before writing any destination: loop-carried swaps
-	// and multi-result control nodes have simultaneous SSA edge semantics.
-	for _, source := range sources {
-		f.get(b, source)
-	}
-	for i := len(destinations) - 1; i >= 0; i-- {
-		b.local(0x21, f.locals[destinations[i].ID])
-	}
 }

@@ -217,14 +217,12 @@ func forwardRegionLoads(
 	memorySSA RegionMemorySSA,
 ) (CFG, RegionMemoryMetadata, RegionLoadForwardingReport, error) {
 	definitions, predecessors := transformGraphInfo(cfg)
-	reachable := make(map[BlockID]bool, len(cfg.Blocks))
 	blocks := make(map[BlockID]*Block, len(cfg.Blocks))
 	for index := range cfg.Blocks {
 		block := &cfg.Blocks[index]
-		reachable[block.ID] = true
 		blocks[block.ID] = block
 	}
-	dominators := computeDominators(cfg.Entry, reachable, predecessors)
+	dominators := computeDominators(loopReversePostOrder(cfg.Entry, blocks), predecessors)
 	nextValue := nextRegionLoadValueID(cfg)
 	nextBlock := nextRegionLoadBlockID(cfg)
 
@@ -246,7 +244,7 @@ func forwardRegionLoads(
 	}
 	order := make([]blockOrder, 0, len(cfg.Blocks))
 	for _, block := range cfg.Blocks {
-		order = append(order, blockOrder{id: block.ID, depth: len(dominators[block.ID])})
+		order = append(order, blockOrder{id: block.ID, depth: dominators[block.ID].Depth})
 	}
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].depth != order[j].depth {
@@ -475,7 +473,7 @@ func storedRegionValue(
 	versions map[MemoryVersionID]MemoryVersion,
 	accesses map[MemoryAccessID]MemoryAccess,
 	definitions map[ValueID]definition,
-	dominators map[BlockID]map[BlockID]bool,
+	dominators dominatorTree,
 	replacements map[ValueID]ValueID,
 ) (ValueID, RegionLoadForwardingKind) {
 	value, storeLocation, exists := canonicalStoredRegionValue(memory, region, typ, blocks, metadata, versions, accesses, definitions, replacements)
@@ -541,7 +539,7 @@ func planRegionLoadPhi(
 	versions map[MemoryVersionID]MemoryVersion,
 	accesses map[MemoryAccessID]MemoryAccess,
 	definitions map[ValueID]definition,
-	dominators map[BlockID]map[BlockID]bool,
+	dominators dominatorTree,
 	edgeLoads map[regionLoadKey][]availableRegionLoad,
 	replacements map[ValueID]ValueID,
 	splitEdges map[regionLoadSplitEdge]BlockID,
@@ -550,7 +548,7 @@ func planRegionLoadPhi(
 ) (*regionLoadPhiPlan, error) {
 	version, exists := versions[memory]
 	if !exists || version.Kind != MemoryVersionPhi || version.Region != region || len(version.Incoming) < 2 ||
-		(version.Block != use.block && !dominators[use.block][version.Block]) {
+		(version.Block != use.block && !dominators.dominates(version.Block, use.block)) {
 		return nil, nil
 	}
 	plan := &regionLoadPhiPlan{block: version.Block}
@@ -684,7 +682,7 @@ func availableRegionValueAt(
 	use operationLocation,
 	available map[regionLoadKey][]availableRegionLoad,
 	definitions map[ValueID]definition,
-	dominators map[BlockID]map[BlockID]bool,
+	dominators dominatorTree,
 	replacements map[ValueID]ValueID,
 ) ValueID {
 	candidates := available[key]

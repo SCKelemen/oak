@@ -60,10 +60,9 @@ per copied byte. It does not trap for an in-contract call.
 `equal(left, right)` returns true exactly when the views have the same length
 and the byte at every index is equal. A length mismatch returns false.
 
-The reference implementation does O(1) work for a length mismatch and
-O(`len(left)`) work for equal lengths, with O(1) auxiliary storage and no
-allocation. This is ordinary sequence equality. It makes no constant-time,
-secret-independent timing, or other side-channel claim; cryptographic callers
+A length mismatch takes O(1) work. For equal lengths, the reference
+implementation stops at the first difference or the end, using O(1) auxiliary
+storage. Execution time depends on the common prefix. Cryptographic callers
 must use a separately specified operation.
 
 ## 4. `find`
@@ -72,9 +71,9 @@ must use a separately specified operation.
 `src[i] == needle`, or `None` when no such index exists. Empty input returns
 `None`.
 
-It reads at most `len(src)` bytes in ascending index order, performs
-O(`len(src)`) work in the reference implementation, uses O(1) auxiliary
-storage, and does not allocate. It makes no secret-independent timing claim.
+The reference implementation reads bytes in ascending order, stopping at the first match.
+A match at index `i` takes `i + 1` byte comparisons. An absent byte takes
+`len(src)` comparisons. The scan uses O(1) auxiliary storage.
 
 ## 5. Ranges, initialization, movement, and ordering
 
@@ -143,7 +142,9 @@ remaining correspondence is explicitly recorded.
   successful contents, destination size, and every destination-frame byte
   for lengths below `2^32`, a source that fits the destination interval, and
   fuel strictly above the source length. `range_fits_success_iff` identifies
-  the exact nonwrapping range guard.
+  the exact nonwrapping range guard. `equal_at_stop` and `find_at_stop`
+  characterize both scans at the first deciding index or the logical end.
+  An index of `k` needs at most `k + 1` loop-fuel steps.
 - **Refined:** not yet. The extractor/compiler correspondence remains the
   project-wide boundary described by `95-extraction.md` and
   `126-verification-chain.md`.
@@ -154,7 +155,4 @@ including whole frames, empty/exact/short ranges, hostile offsets, and fuel
 boundaries. These are correspondence tests, not compiler-refinement proofs.
 
 Full extracted semantic theorems for successful overlap-safe movement and its
-frames, remaining move-rejection cases, equal-length equality, lexicographic
-order, and first-index search remain open. Correspondence coverage is scoped
-to copying. Optimized implementations and benchmarks follow those laws rather
-than changing the API.
+frames, remaining move-rejection cases, and lexicographic order remain open.

@@ -1,5 +1,7 @@
 package machine
 
+import "github.com/SCKelemen/oak/internal/dominance"
+
 // Dominators and natural loops over the lifted control-flow graph
 // (docs/notes/optimizer-search-2026-09.md §10.2, Phase C): the
 // dominator tree by the iterative algorithm of Cooper, Harvey, and
@@ -9,7 +11,7 @@ package machine
 // Dominance is the dominator tree of a function.
 type Dominance struct {
 	f     *Function
-	idom  []int // immediate dominator by block index; -1 for the entry and unreachable blocks
+	idom  []int // immediate dominator by reverse-postorder rank; -1 for the entry
 	order []int // reverse postorder of the reachable blocks, by index
 	rpo   []int // position in the reverse postorder, -1 for unreachable blocks
 }
@@ -17,9 +19,9 @@ type Dominance struct {
 // Dominators computes the dominator tree.
 func (f *Function) Dominators() *Dominance {
 	n := len(f.Blocks)
-	d := &Dominance{f: f, idom: make([]int, n), rpo: make([]int, n)}
-	for i := range d.idom {
-		d.idom[i], d.rpo[i] = -1, -1
+	d := &Dominance{f: f, rpo: make([]int, n)}
+	for i := range d.rpo {
+		d.rpo[i] = -1
 	}
 	if n == 0 {
 		return d
@@ -42,50 +44,24 @@ func (f *Function) Dominators() *Dominance {
 		d.rpo[post[i]] = len(d.order)
 		d.order = append(d.order, post[i])
 	}
-	d.idom[0] = 0
-	intersect := func(a, b int) int {
-		for a != b {
-			for d.rpo[a] > d.rpo[b] {
-				a = d.idom[a]
-			}
-			for d.rpo[b] > d.rpo[a] {
-				b = d.idom[b]
-			}
-		}
-		return a
-	}
-	for changed, iter := true, 0; changed && iter <= n+1; iter++ {
-		changed = false
-		for _, bi := range d.order[1:] {
-			b := f.Blocks[bi]
-			newIdom := -1
-			for _, p := range b.Preds {
-				if d.rpo[p.Index] < 0 || d.idom[p.Index] < 0 {
-					continue // unreachable, or not yet processed
-				}
-				if newIdom < 0 {
-					newIdom = p.Index
-				} else {
-					newIdom = intersect(p.Index, newIdom)
-				}
-			}
-			if newIdom >= 0 && d.idom[bi] != newIdom {
-				d.idom[bi] = newIdom
-				changed = true
-			}
-		}
-	}
-	d.idom[0] = -1
+	d.idom = dominance.Immediate(len(d.order),
+		func(rank int) []*Block { return f.Blocks[d.order[rank]].Preds },
+		func(block *Block) int { return d.rpo[block.Index] },
+	)
 	return d
 }
 
 // Idom is the immediate dominator of a block, nil for the entry and for
 // blocks the flow never reaches.
 func (d *Dominance) Idom(b *Block) *Block {
-	if b == nil || d.idom[b.Index] < 0 {
+	if !d.Reachable(b) {
 		return nil
 	}
-	return d.f.Blocks[d.idom[b.Index]]
+	parent := d.idom[d.rpo[b.Index]]
+	if parent < 0 {
+		return nil
+	}
+	return d.f.Blocks[d.order[parent]]
 }
 
 // Reachable reports whether the flow reaches the block from the entry.
@@ -93,15 +69,12 @@ func (d *Dominance) Reachable(b *Block) bool { return b != nil && d.rpo[b.Index]
 
 // Dominates reports whether a dominates b (every block dominates itself).
 func (d *Dominance) Dominates(a, b *Block) bool {
-	if a == nil || b == nil || !d.Reachable(a) || !d.Reachable(b) {
+	if !d.Reachable(a) || !d.Reachable(b) {
 		return false
 	}
 	for x := b; x != nil; x = d.Idom(x) {
 		if x == a {
 			return true
-		}
-		if d.idom[x.Index] < 0 {
-			break
 		}
 	}
 	return false

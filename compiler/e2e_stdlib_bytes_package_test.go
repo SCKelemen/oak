@@ -52,6 +52,17 @@ main: (): i32 {
   missing_present: Bool = missing ? | .Some(i) => true | .None => false
   assert(first_index == u32(1))
   assert(!missing_present)
+  empty: []u8 = src[u32(3):u32(3)]
+  assert(bytes.equal(empty, empty))
+  empty_hit: Bool = bytes.find(empty, u8(0)) ? | .Some(i) => true | .None => false
+  assert(!empty_hit)
+  // The returned index is relative to the view and the first duplicate wins.
+  repeats: [4]u8
+  repeats[1] = u8(255)
+  repeats[3] = u8(255)
+  tail: []u8 = view(&repeats)[u32(1):u32(4)]
+  hit: u32 = bytes.find(tail, u8(255)) ? | .Some(i) => i | .None => u32(99)
+  assert(hit == u32(0))
 
   assert(bytes.range_fits(u32(3), u32(3), u32(0)))
   assert(!bytes.range_fits(u32(3), u32(4), u32(0)))

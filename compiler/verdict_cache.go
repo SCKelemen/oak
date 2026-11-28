@@ -53,7 +53,7 @@ type decodedVerdict struct {
 
 // verdictCacheDir is the directory of cached verdicts, "" when disabled.
 func verdictCacheDir() string {
-	if os.Getenv("OAK_VERIFY_CACHE") == "0" || os.Getenv("OAK_VERIFY_ONLY") != "" {
+	if os.Getenv("OAK_VERIFY_CACHE") == "0" || os.Getenv("OAK_VERIFY_ONLY") != "" || os.Getenv("OAK_VERIFY_OFF") != "" {
 		return ""
 	}
 	return filepath.Join(os.TempDir(), "oak-verify-cache")

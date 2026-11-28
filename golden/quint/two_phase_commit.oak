@@ -1,0 +1,98 @@
+// Two-phase commit for three participants: a port of Quint's
+// examples/classic/distributed/TwoPhaseCommit/two_phase_commit.qnt
+// (quint-co/quint 42c827c, Apache-2.0), itself after Lamport's TwoPhase.tla.
+//
+// The coordinator's stage is the control state; a participant's stage is a
+// u8 (0 working, 1 prepared, 2 committed, 3 aborted). Quint's message set is
+// a flag per message: prepared[p] for ParticipantPrepared(p), commit_sent for
+// CoordinatorCommit, abort_sent for CoordinatorAbort. Participant actions
+// leave the coordinator where it is, so each is one line per control state.
+//
+// quint: examples/classic/distributed/TwoPhaseCommit/two_phase_commit.qnt
+//
+// Golden rows (golden/quint/README.md). Quint's verdicts: `consistency`
+// and `agreement` hold (the README's verify column; the spec's comment
+// that agreement is inductive), and `allCommitted` is an observation, a
+// reachable state, whose negation is refuted with that state as witness.
+// The inductive step stays open while the data record holds arrays: Quint
+// proves agreement inductive for any number of participants; Oak decides it
+// on the 288 reachable states of three.
+// expect "consistency" decided quint=holds "holds on all 288 reachable states"
+// expect "agreement" decided quint=holds "holds on all 288 reachable states"
+// expect "never_all_committed" refuted quint=witness "stages: [2, 2, 2]"
+
+Participant: type = u8 where value < u8(3)
+
+TwoPhase: protocol = {
+  data { stages: [3]u8, votes: [3]Bool, prepared: [3]Bool, commit_sent: Bool, abort_sent: Bool }
+  init { stages: [3]u8{ 0, 0, 0 }, votes: [3]Bool{ false, false, false }, prepared: [3]Bool{ false, false, false }, commit_sent: false, abort_sent: false }
+  initial Working
+  receives_vote(p: Participant): Working -> Working when data.prepared[u32(p)] then { data.votes[u32(p)] = true }
+  decides_commit: Working -> Committed when all(data.votes) then { data.commit_sent = true }
+  decides_abort: Working -> Aborted then { data.abort_sent = true }
+  prepares(p: Participant): Working -> Working when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  prepares(p: Participant): Committed -> Committed when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  prepares(p: Participant): Aborted -> Aborted when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  aborts(p: Participant): Working -> Working when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  aborts(p: Participant): Committed -> Committed when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  aborts(p: Participant): Aborted -> Aborted when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  commits(p: Participant): Working -> Working when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+  commits(p: Participant): Committed -> Committed when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+  commits(p: Participant): Aborted -> Aborted when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+}
+
+// Quint `consistency`: no participant commits while another aborts.
+// Quint reports it holds, and that it is not inductive on its own.
+consistency: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+  ok: Bool = true
+  i: u32 = 0
+  while i < u32(3) {
+    k: u32 = 0
+    while k < u32(3) {
+      ok = ok && !(d.stages[i] == u8(2) && d.stages[k] == u8(3))
+      k = k + u32(1)
+    }
+    i = i + u32(1)
+  }
+  ok
+}
+
+// Quint `agreement`: consistency with the auxiliary invariants that make it
+// inductive (stageDomain and votesSubset hold by construction here: the
+// arrays have exactly three slots).
+agreement: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+  // commitMsg, abortMsg
+  ok: Bool = d.commit_sent == (s == .Committed) && d.abort_sent == (s == .Aborted)
+  j: u32 = 0
+  while j < u32(3) {
+    // votesSent, sentNotWorking, committedNeedsMsg, abortedPrepared,
+    // commitHasAllVotes, and the four stage values
+    ok = ok && (!d.votes[j] || d.prepared[j])
+    ok = ok && (!d.prepared[j] || d.stages[j] != u8(0))
+    ok = ok && (d.stages[j] != u8(2) || d.commit_sent)
+    ok = ok && (!(d.stages[j] == u8(3) && d.prepared[j]) || d.abort_sent)
+    ok = ok && (s != .Committed || d.votes[j])
+    ok = ok && d.stages[j] <= u8(3)
+    j = j + u32(1)
+  }
+  // consistency
+  i: u32 = 0
+  while i < u32(3) {
+    k: u32 = 0
+    while k < u32(3) {
+      ok = ok && !(d.stages[i] == u8(2) && d.stages[k] == u8(3))
+      k = k + u32(1)
+    }
+    i = i + u32(1)
+  }
+  ok
+}
+
+// Quint `allCommitted` as an observation: the run where every participant
+// commits exists, so its negation is refuted, and the refutation is the
+// witness (Quint's idiom of an invariant expected to fail).
+never_all_committed: theorem (s: TwoPhaseState, d: TwoPhaseData) {
+  !(d.stages[0] == u8(2) && d.stages[1] == u8(2) && d.stages[2] == u8(2))
+}
+
+main: (): i32 = 0

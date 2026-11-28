@@ -125,26 +125,16 @@ dispatcher fallback. None grants formal source-to-Wasm equivalence.
 
 ## Nested structured regions
 
-`compiler/wasm_nested_loop_test.go` compares the unchanged public raw-CFG
-dispatcher route with production lowering supplied both checked structured OptIR
-and its exact CFG. Nested counters shrink 337→203 bytes and 140→66 instructions;
-adding a conditional inner body shrinks 437→255 bytes and 189→88 instructions.
-Normal tests execute both lanes against independent nested-loop references and
-cover calls, lazy division traps, Unit results, zero trips and Bool guards.
+The first structured loop emitter used checked structured OptIR and its exact
+CFG. Compared with the dispatcher at the time, nested counters shrank from
+337 to 203 bytes and from 140 to 66 instructions. With a conditional inner
+body, the figures fell from 437 to 255 bytes and from 189 to 88 instructions.
 
-```sh
-OAK_REQUIRE_WASM_TESTS=1 OAK_WASM_TEST_ENGINE=deno OAK_WASM_BENCHMARKS=1 \
-  go test ./compiler -run '^TestWasmNestedLoopTiming$' -count=3 -v
-```
-
-The opt-in benchmark uses the conditional inner body, a fresh engine per test,
-15 warmup batches per lane, seven alternating samples and four calls at `n=1000`
-per sample. Compilation and instantiation are excluded and every result is
-checked. [All three local samples](nested-loop-2026-09-17.json) have median
-structured/dispatcher ratios of 0.087–0.100 under Deno 2.9.6 / V8
-15.0.245.2-rusty. This small quadratic-loop microbenchmark on a shared
-Darwin/arm64 host is not a stable speedup estimate, Chrome result, representative
-application result, timing CI gate or formal proof.
+The September benchmark timed the conditional inner body in three fresh
+Deno 2.9.6 / V8 15.0.245.2-rusty processes on Darwin/arm64. Each process
+ran 15 warmup batches per variant and seven alternating samples of four calls
+at `n=1000`. The ratio of median structured to dispatcher time ranged from
+0.087 to 0.100. [September samples](nested-loop-2026-09-17.json).
 
 ## Pure single-use stack expressions
 
@@ -166,3 +156,28 @@ seven alternating samples and eight calls of roughly ten million iterations.
 both lanes; ratios of medians ranged from 0.884 to 1.519. This does not establish
 a runtime improvement. The deterministic module/instruction reduction is the
 result; elapsed time remains an observation rather than a gate.
+
+## Stack expressions in nested loops
+
+Recipe v10 emits eligible single-use expressions directly on the Wasm stack
+inside nested structured regions. The regression test executes the raw CFG
+dispatcher, retained production v9 bytes from `4ac851d0`, and current output
+against independent reference loops.
+
+| Kernel | Module bytes, v9 → v10 | Wasm instructions, v9 → v10 | Median v10/v9 time across five processes (range) |
+| --- | ---: | ---: | ---: |
+| Nested counters | 203 → 135 | 66 → 44 | 0.992 (0.978–1.006) |
+| Conditional inner body | 255 → 157 | 88 → 56 | 1.000 (0.996–1.124) |
+
+Each process compiled and instantiated all three modules before timing on an
+Apple M5 Max with Node 26.13.0 and V8 14.6. Each batch checked eight inputs
+from 1000 to 1049 in increments of seven. Six warmup batches per variant
+preceded nine measured rounds with rotating order. The table summarizes each
+process's ratio of median batch times. Two processes took 11–12% longer for
+the v10 conditional kernel. Neither kernel showed a repeatable execution-time
+gain. [Per-round measurements](nested-stack-expression-2026-11-28.json).
+
+```sh
+OAK_REQUIRE_WASM_TESTS=1 OAK_WASM_TEST_ENGINE=node OAK_WASM_BENCHMARKS=1 \
+  go test ./compiler -run '^TestWasmNestedLoopTiming$' -count=5 -v
+```
