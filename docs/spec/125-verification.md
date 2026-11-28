@@ -611,7 +611,13 @@ rung runs in the solver too: the theorem is lowered to terms, the domain
 sized from the parameters' types, and every assignment evaluated in the
 interpreter's order (parameters in declaration order, values ascending,
 the last parameter fastest), the row reading `all N cases; enumerated in
-Oak` with the Go interpreter's enumeration as the cross-check; a theorem
+Oak` with the Go interpreter's enumeration as the cross-check. The finite
+rung admits a refined value when its predicate evaluates to true. A predicate
+evaluation error leaves membership undecided. A universal theorem over an
+empty domain holds in zero cases. The Oak solver bounds every aggregate
+cardinality by its unsigned 32-bit case budget and decodes record fields in
+mixed radix. `Oak.SolverDomain` proves the sum and product checks extracted
+from the solver and the arithmetic used to split a record rank. A theorem
 outside the lowering's subset keeps the interpreter. Direction
 (§6): the extent facts (`50-borrowing.md`) decide a linear fragment inside
 the checker and are the next `decided` rung.

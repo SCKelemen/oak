@@ -182,10 +182,15 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 	// The step values are enumerated once and tried at every reachable
 	// state, so their number is bounded by cases before they are built: a
 	// payload record of two u8 fields alone is 65536 steps.
-	if size, sizeReason := domainSize(tc, env, stepType); sizeReason == "" && size > int64(cases) {
+	space := newFiniteDomains(tc, env)
+	size, sizeReason := space.size(stepType)
+	if sizeReason != "" {
+		return nil, "steps: " + sizeReason
+	}
+	if size > int64(cases) {
 		return nil, fmt.Sprintf("steps: %d step values exceed %d cases (refine the payload types, or raise --cases)", size, cases)
 	}
-	steps, reason := valuesOf(tc, env, stepType)
+	steps, reason := space.values(stepType)
 	if reason != "" {
 		return nil, "steps: " + reason
 	}

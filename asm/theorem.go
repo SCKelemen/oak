@@ -104,6 +104,22 @@ func DecideTheoremWith(sig *ast.FunctionStatement, functions map[string]*ast.Fun
 	return decideTheorem(sig, functions, guards, decls)
 }
 
+// TotalPredicate reports whether lowering a domain-membership predicate
+// produced a Boolean value with no possible trap. A trap while deciding
+// membership is not a counterexample to a theorem about admitted values.
+func TotalPredicate(sig *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, guards map[string]Guard, decls Declarations) bool {
+	lowered, refusal := lowerTheorem(sig, functions, guards, decls)
+	if refusal != nil {
+		return false
+	}
+	for _, trap := range lowered.traps {
+		if trap.kind != termConst || trap.value != 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // DecideTheorem decides a theorem declaration: every parameter a
 // fixed-width scalar or Bool, the body in the verifier's subset (wrapping
 // arithmetic, bitwise operators, comparisons, conditionals, typed locals,
