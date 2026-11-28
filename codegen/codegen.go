@@ -50,6 +50,9 @@ type CodeGenerator struct {
 	usesNativeClocks bool
 	// usesPages records pagesnative's page-memory shims (emitPages).
 	usesPages bool
+	// unsupportedLayoutDefined: OAK_UNSUPPORTED_RECORD_LAYOUT is defined
+	// (emitUnsupportedRecordLayout).
+	unsupportedLayoutDefined bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
@@ -3961,8 +3964,15 @@ func (cg *CodeGenerator) cTypeName(oakName string) string {
 }
 
 func (cg *CodeGenerator) cFunctionName(oakName string) string {
-	if cg.packageName != "" && cg.packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", cg.packageName, oakName)
+	return CFunctionName(cg.packageName, oakName)
+}
+
+// CFunctionName is the C symbol of an Oak function compiled as part of
+// packageName: oak_<name> for the main package, oak_<package>_<name>
+// otherwise. Exports may not take one (compiler/export_names.go).
+func CFunctionName(packageName, oakName string) string {
+	if packageName != "" && packageName != "main" {
+		return fmt.Sprintf("oak_%s_%s", packageName, oakName)
 	}
 	return fmt.Sprintf("oak_%s", oakName)
 }
