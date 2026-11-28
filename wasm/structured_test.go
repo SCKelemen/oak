@@ -57,3 +57,58 @@ func TestStructuredInputRejectsSharedOrDeepControl(t *testing.T) {
 		t.Fatal("deep structured control reached recursive validation", err)
 	}
 }
+
+// OptIR permits extension operations. Even when Unit has no Wasm result
+// carrier, the backend must check each deferred definition against its profile.
+func TestWasmDiscardedUnitChecksDeferredOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		code       string
+		attributes []optir.Attribute
+		wantError  string
+	}{
+		{"unit", optir.OpConstUnit, nil, ""},
+		{"extension", "extension.unit", nil, "unsupported operation"},
+		{"attribute", optir.OpConstUnit, []optir.Attribute{{Name: "extra", Value: "1"}}, "unexpected attributes"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loop := func(condition optir.ValueID, body optir.Region) optir.Node {
+				return optir.Node{While: &optir.While{Condition: optir.Region{
+					Nodes: []optir.Node{{Operation: &optir.Operation{Code: optir.OpConstBool,
+						Results:    []optir.Value{{ID: condition, Type: optir.TypeBool}},
+						Attributes: []optir.Attribute{{Name: optir.AttributeValue, Value: "false"}}}}},
+					Yield: []optir.ValueID{condition},
+				}, Body: body}}
+			}
+			function := optir.Function{Name: "unit", Results: []optir.Type{"()"}, Body: optir.Region{
+				Nodes: []optir.Node{
+					loop(1, optir.Region{Nodes: []optir.Node{loop(2, optir.Region{})}}),
+					{Operation: &optir.Operation{Code: tc.code, Results: []optir.Value{{ID: 3, Type: "()"}}, Attributes: tc.attributes}},
+					{Operation: &optir.Operation{Code: optir.OpCopy, Results: []optir.Value{{ID: 4, Type: "()"}}, Operands: []optir.ValueID{3}}},
+				}, Yield: []optir.ValueID{4},
+			}}
+			cfg, err := optir.Project(function)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(t *testing.T, m Module, err error) {
+				t.Helper()
+				if tc.wantError == "" {
+					if err != nil || m.ByteValidation == nil {
+						t.Fatalf("valid Unit copy refused: %v", err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), tc.wantError) || len(m.Bytes) != 0 {
+					t.Fatalf("wanted %q and no module, got %v (%d bytes)", tc.wantError, err, len(m.Bytes))
+				}
+			}
+			t.Run("raw", func(t *testing.T) {
+				m, err := Emit([]optir.CFG{cfg})
+				check(t, m, err)
+			})
+			t.Run("structured", func(t *testing.T) {
+				m, err := EmitStructured([]FunctionInput{{Structured: function, CFG: cfg}})
+				check(t, m, err)
+			})
+		})
+	}
+}

@@ -123,31 +123,6 @@ func (f *function) emitValue(b *binary, id optir.ValueID, functions map[string]*
 	return err
 }
 
-// discardValue accounts for a deferred pure tree whose Oak Unit result has no
-// Core Wasm carrier. Non-deferred dependencies have already executed in their
-// source position; calls, traps and effects are never eligible for this path.
-func (f *function) discardValue(id optir.ValueID) error {
-	operation, planned := f.stackDefinitions[id]
-	if !planned {
-		return nil
-	}
-	if f.stackActive[id] {
-		return fmt.Errorf("cyclic discarded stack expression at value %d", id)
-	}
-	if f.stackConsumed[id] {
-		return fmt.Errorf("stack expression %d was consumed more than once", id)
-	}
-	f.stackActive[id] = true
-	f.stackConsumed[id] = true
-	for _, operand := range operation.Operands {
-		if err := f.discardValue(operand); err != nil {
-			return err
-		}
-	}
-	delete(f.stackActive, id)
-	return nil
-}
-
 func (f *function) validateStackExpressions() error {
 	if len(f.stackActive) != 0 {
 		return fmt.Errorf("stack-expression emission ended with an active cycle")
