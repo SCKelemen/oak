@@ -304,6 +304,8 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 			output += ".c"
 		} else if tgt.Freestanding() {
 			output += ".o"
+		} else if tgt.WASI() {
+			output += ".wasm"
 		}
 	}
 	if emitC {

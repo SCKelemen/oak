@@ -43,7 +43,11 @@ func (t Target) Describe() (Description, error) {
 	case ArchArm, ArchRiscv32:
 		d.PointerBits = 32
 	case ArchWasm32:
-		d.PointerBits, d.CIntBits, d.Backend = 32, 0, BackendWasm
+		// Core Wasm is Oak's direct emitter; WASI compiles Oak's C (ILP32).
+		d.PointerBits = 32
+		if t.OS == OSCore {
+			d.CIntBits, d.Backend = 0, BackendWasm
+		}
 	default:
 		return Description{}, fmt.Errorf("target %s has no architecture description", t)
 	}
@@ -56,6 +60,8 @@ func (t Target) Describe() (Description, error) {
 		d.Environment, d.Container = "freestanding", "elf"
 	case OSCore:
 		d.Environment, d.Container = "core-import-free", "wasm"
+	case OSWasip1:
+		d.Environment, d.Container = "wasi-preview1", "wasm"
 	default:
 		return Description{}, fmt.Errorf("target %s has no environment description", t)
 	}

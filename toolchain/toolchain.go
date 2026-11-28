@@ -63,6 +63,7 @@ type Options struct {
 //
 // Freestanding targets always add -ffreestanding -nostdlib, drop unwind
 // tables (no runtime to read them), and compile to a relocatable object.
+// WASI targets link with -Wl,--strip-debug.
 // A processor (opts.CPU, else the target's default) is passed as -mcpu.
 func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) string) (Driver, error) {
 	description, err := t.Describe()
@@ -100,6 +101,12 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 			}
 		} else if t.StaticLink() && !t.IsHost() {
 			d.Static = true
+		}
+		if t.WASI() && d.Kind != "explicit" {
+			// wasi-libc's objects carry DWARF: about 900 KB of a 1.5 MB
+			// module that is 22 KB without it. OAK_CC with OAK_CFLAGS keeps
+			// debug information when it is wanted.
+			d.Args = append(d.Args, "-Wl,--strip-debug")
 		}
 		return d, nil
 	}
@@ -171,7 +178,7 @@ func prefixedNames(t target.Target) []string {
 // §2a): an argv prefix — the emulator and its arguments — to which the
 // binary and the program's own arguments are appended.
 type Emulator struct {
-	Kind string // "explicit" (OAK_EMULATOR), "qemu"
+	Kind string // "explicit" (OAK_EMULATOR), "qemu", "wasmtime"
 	Path string
 	Args []string
 }
@@ -187,8 +194,9 @@ func (e Emulator) Command() string {
 // `OAK_EMULATOR_ARGS` split on whitespace), else QEMU's user-mode
 // emulator by architecture (`qemu-riscv64`, `qemu-aarch64`, `qemu-x86_64`,
 // or the `-static` spellings distributions install) — a static musl binary
-// needs no sysroot. A foreign Darwin or freestanding target cannot be run
-// from the tooling and is refused.
+// needs no sysroot. A WASI module runs through Wasmtime with the working
+// directory preopened (`wasmtime run --dir=.`). A foreign Darwin or
+// freestanding target cannot be run from the tooling and is refused.
 func ResolveEmulator(t target.Target, look Lookup, getenv func(string) string) (*Emulator, error) {
 	if look == nil {
 		look = exec.LookPath
@@ -205,6 +213,12 @@ func ResolveEmulator(t target.Target, look Lookup, getenv func(string) string) (
 			return nil, fmt.Errorf("OAK_EMULATOR=%s: %v", name, err)
 		}
 		return &Emulator{Kind: "explicit", Path: path, Args: strings.Fields(getenv("OAK_EMULATOR_ARGS"))}, nil
+	}
+	if t.WASI() {
+		if path, err := look("wasmtime"); err == nil {
+			return &Emulator{Kind: "wasmtime", Path: path, Args: []string{"run", "--dir=."}}, nil
+		}
+		return nil, fmt.Errorf("cannot run a %s module on this %s host: no WASI runtime on PATH (install Wasmtime, https://wasmtime.dev, or set OAK_EMULATOR)", t, target.Host())
 	}
 	if t.OS != target.OSLinux {
 		if t.Freestanding() {

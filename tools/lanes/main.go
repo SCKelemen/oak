@@ -149,16 +149,14 @@ func lanes(e *env) []lane {
 			out += ".wasm"
 			return e.oakBuild(out, "--target", "core/wasm32", "-o", out, src)
 		}, run: func(e *env, artifact string) string { return e.runWasm(artifact) }},
-		{name: "c-wasm", build: func(e *env, src, out string) (string, error) {
+		// The wasip1/wasm32 target: Oak's C compiled against wasi-libc by
+		// the toolchain oak resolves (zig cc --target=wasm32-wasi).
+		{name: "wasip1", build: func(e *env, src, out string) (string, error) {
 			if e.zig == "" {
 				return "", errUnavailable
 			}
-			c := out + ".c"
-			if _, err := e.oakBuild(c, "--emit-c", "-o", c, src); err != nil {
-				return "", err
-			}
-			module := out + ".wasm"
-			return module, e.command(nil, e.zig, "cc", "-target", "wasm32-wasi", "-O2", "-o", module, c)
+			out += ".wasm"
+			return e.oakBuild(out, "--target", "wasip1/wasm32", "-o", out, src)
 		}, run: func(e *env, artifact string) string { return e.runWasm(artifact) }},
 	}
 }

@@ -12,7 +12,7 @@ the end-to-end check across Oak's own backends and the external ones:
 | `verified` | the verified profile: every reached body proven, Oak's linker, host target | as `oak-link` |
 | `oak-link-linux`, `verified-linux` | the same for `linux/arm64` (static ELF) | build only, unless the host is Linux AArch64 |
 | `wasm` | Oak's direct `core/wasm32` emitter | yes, under Deno or Node |
-| `c-wasm` | the C backend's output compiled for `wasm32-wasi` by Zig | yes, with Zig and a Wasm engine |
+| `wasip1` | `oak build --target wasip1/wasm32`: the C backend's output compiled against wasi-libc by Zig | yes, with Zig and a Wasm engine |
 
 The reference status is the `NN` of a `.exitNN.oak` file name, else the `c`
 lane's. A lane that runs a program and reaches another status prints
@@ -26,7 +26,7 @@ go build -o build/oak .
 go run ./tools/lanes --oak build/oak            # default corpus, table
 go run ./tools/lanes --oak build/oak --json     # machine-readable
 go run ./tools/lanes --oak build/oak --keep /tmp/lanes golden/records_0_source.oak
-go run ./tools/lanes --oak build/oak --lanes c,wasm,c-wasm   # a subset of lanes
+go run ./tools/lanes --oak build/oak --lanes c,wasm,wasip1   # a subset of lanes
 ```
 
 `--keep` retains every artifact and a `.log` per refused build, which names

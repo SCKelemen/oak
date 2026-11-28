@@ -102,7 +102,7 @@ func TestWasmEncodingMatchesLean(t *testing.T) {
 		claims++
 	}
 	// Exhaust the target universe, including unsupported cross-pairings.
-	for _, osName := range []string{"linux", "darwin", "freestanding", "core"} {
+	for _, osName := range []string{"linux", "darwin", "freestanding", "core", "wasip1"} {
 		for _, arch := range []string{"arm64", "amd64", "riscv64", "arm", "riscv32", "wasm32"} {
 			targetValue := target.Target{OS: osName, Arch: arch}
 			_, ptr := targetValue.DataModel()

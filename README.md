@@ -151,11 +151,12 @@ program and target.
 | `darwin/amd64`, `linux/amd64`, `freestanding/amd64` | C through an external compiler; no Oak-native x86-64 verifier |
 | `freestanding/arm`, `freestanding/riscv32` | C through an external compiler; MCU execution fixtures under QEMU |
 | `core/wasm32` | Experimental direct scalar Wasm emission and independent byte/type validation |
+| `wasip1/wasm32` | C compiled against wasi-libc into a WASI preview 1 command module (Zig or a wasi-libc Clang sysroot); runs under Wasmtime |
 
 `--target os/arch` selects a target; `OAKOS` and `OAKARCH` provide defaults.
 Cross-compiling through C needs a suitable toolchain, such as Zig, cross Clang
 with a sysroot, or a GNU cross compiler. Cross-running a Linux package needs
-QEMU or `OAK_EMULATOR`. See [backend rules](docs/spec/90-backend.md) and
+QEMU or `OAK_EMULATOR`; a WASI module runs under Wasmtime. See [backend rules](docs/spec/90-backend.md) and
 [toolchain configuration](docs/spec/115-tooling.md).
 
 For the scalar `demo.oak` above, these commands produce native executables

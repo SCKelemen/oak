@@ -8,7 +8,9 @@ compiler driver from what a host has, in a fixed order. The theorems are
 the tooling's promises:
 
 * supported native targets use LP64 or ILP32; Core Wasm uses 32-bit
-  pointer metadata and never resolves through the C toolchain;
+  pointer metadata and never resolves through the C toolchain; WASI
+  (`wasip1/wasm32`) is an ILP32 C target in a Wasm container, run by
+  Wasmtime;
 * the lane of a target is a function of its architecture alone, so a unit
   applies to a target exactly when its lane matches (`94-assembler.md` §9);
 * resolution is total over the availability record: it yields a driver or
@@ -24,11 +26,12 @@ namespace Oak.Target
 
 inductive OS where
   | linux | darwin | freestanding | core
+  | wasip1 -- WASI preview 1: Oak's C against wasi-libc, in a Wasm module
   deriving DecidableEq, Repr
 
 inductive Arch where
   | arm64 | amd64 | riscv64
-  | arm | riscv32 | wasm32 -- 32-bit microcontroller and Core Wasm architectures
+  | arm | riscv32 | wasm32 -- 32-bit microcontroller, Core Wasm and WASI architectures
   deriving DecidableEq, Repr
 
 structure Target where
@@ -42,11 +45,12 @@ def Arch.word32 : Arch → Bool
   | _ => false
 
 /-- The closed set: Darwin has no RISC-V platform; the microcontroller
-    architectures exist freestanding only. -/
+    architectures exist freestanding only; wasm32 exists as Core Wasm and
+    as WASI, and those systems have no other architecture. -/
 def supported (t : Target) : Bool :=
   match t.os, t.arch with
-  | .core, .wasm32 => true
-  | .core, _ | _, .wasm32 => false
+  | .core, .wasm32 | .wasip1, .wasm32 => true
+  | .core, _ | .wasip1, _ | _, .wasm32 => false
   | .darwin, .riscv64 => false
   | .linux, .arm | .linux, .riscv32 | .darwin, .arm | .darwin, .riscv32 => false
   | _, _ => true
@@ -77,9 +81,12 @@ theorem int_bits_32 (t : Target) : (dataModel t).intBits = 32 := by
 theorem ptr_bits (t : Target) : (dataModel t).ptrBits = (if t.arch.word32 then 32 else 64) := by
   unfold dataModel; split <;> simp_all [lp64, ilp32]
 
-theorem hosted_lp64 (t : Target) (h : supported t = true) (hos : t.os ≠ .freestanding) (hc : t.os ≠ .core) : dataModel t = lp64 := by
+/-- Hosted native targets are LP64; WASI, the hosted Wasm target, is ILP32. -/
+theorem hosted_lp64 (t : Target) (h : supported t = true) (hos : t.os ≠ .freestanding) (hc : t.os ≠ .core) (hw : t.os ≠ .wasip1) : dataModel t = lp64 := by
   obtain ⟨os, arch⟩ := t
   cases os <;> cases arch <;> simp_all [supported, dataModel, Arch.word32]
+
+theorem wasip1_ilp32 : dataModel ⟨.wasip1, .wasm32⟩ = ilp32 := by decide
 
 /-- The assembler lane of an architecture (`Function.Arch` in Go): arm64,
     rv64, or none for amd64. -/
@@ -120,7 +127,7 @@ inductive Format where
   deriving DecidableEq, Repr
 
 def format (t : Target) : Format :=
-  if t.os = .core then .wasm else if t.os = .darwin then .macho else .elf
+  if t.os = .core ∨ t.os = .wasip1 then .wasm else if t.os = .darwin then .macho else .elf
 
 def staticLink (t : Target) : Bool := t.os == .linux
 def freestanding (t : Target) : Bool := t.os == .freestanding
@@ -239,21 +246,25 @@ theorem resolve_zig (h : Host) (t : Target) (hz : h.hasZig = true) (hs : support
 /-! ## Running a cross build (`oak run --target`, `toolchain.ResolveEmulator`) -/
 
 /-- What a host has for running foreign binaries: QEMU's user-mode
-    emulator per architecture, or an explicit `OAK_EMULATOR`. -/
+    emulator per architecture, Wasmtime for WASI modules, or an explicit
+    `OAK_EMULATOR`. -/
 structure Runners where
   qemuUser : Arch → Bool
+  wasmtime : Bool
   explicit : Bool
 
 /-- How `oak run` executes a program for `t` on host platform `p`:
     directly for the host target; through the explicit emulator when set;
-    through user-mode QEMU for a foreign Linux target; never otherwise. -/
+    through Wasmtime for a WASI module; through user-mode QEMU for a foreign
+    Linux target; never otherwise. -/
 inductive Run where
-  | direct | explicit | qemu
+  | direct | explicit | wasmtime | qemu
   deriving DecidableEq, Repr
 
 def runWith (p : Target) (r : Runners) (t : Target) : Option Run :=
   if t = p then some .direct
   else if r.explicit then some .explicit
+  else if t.os = .wasip1 then (if r.wasmtime then some .wasmtime else none)
   else if t.os = .linux ∧ r.qemuUser t.arch then some .qemu
   else none
 
@@ -262,11 +273,13 @@ theorem runWith_host (p : Target) (r : Runners) : runWith p r p = some .direct :
   simp [runWith]
 
 /-- Without an explicit emulator, a foreign target runs only when it is a
-    Linux target with a user-mode emulator on the host: freestanding and
-    Darwin cross builds are refused (fail closed). -/
+    Linux target with a user-mode emulator on the host, or a WASI module with
+    Wasmtime: freestanding and Darwin cross builds are refused (fail closed). -/
 theorem runWith_foreign (p : Target) (r : Runners) (t : Target) (ht : t ≠ p) (he : r.explicit = false) :
-    (runWith p r t).isSome = true ↔ (t.os = .linux ∧ r.qemuUser t.arch = true) := by
-  simp [runWith, ht, he]
+    (runWith p r t).isSome = true ↔
+      (t.os = .linux ∧ r.qemuUser t.arch = true) ∨ (t.os = .wasip1 ∧ r.wasmtime = true) := by
+  obtain ⟨os, arch⟩ := t
+  cases os <;> simp [runWith, ht, he] <;> split <;> simp_all
 
 theorem runWith_freestanding_none (p : Target) (r : Runners) (a : Arch)
     (ht : (⟨.freestanding, a⟩ : Target) ≠ p) (he : r.explicit = false) :
@@ -285,8 +298,25 @@ theorem core_wasm_profile :
     lane ⟨.core, .wasm32⟩ = none ∧
     format ⟨.core, .wasm32⟩ = .wasm := by decide
 
-theorem wasm_only_core (os : OS) : supported ⟨os, .wasm32⟩ = true ↔ os = .core := by
+theorem wasm_only_core_or_wasip1 (os : OS) : supported ⟨os, .wasm32⟩ = true ↔ os = .core ∨ os = .wasip1 := by
   cases os <;> decide
+
+theorem wasip1_only_wasm (a : Arch) : supported ⟨.wasip1, a⟩ = true ↔ a = .wasm32 := by
+  cases a <;> decide
+
+/-- WASI is a C target: ILP32, no native lane, a Wasm container; zig
+    resolves it from any host, and it runs through Wasmtime or the explicit
+    emulator only. -/
+theorem wasip1_profile :
+    supported ⟨.wasip1, .wasm32⟩ = true ∧
+    dataModel ⟨.wasip1, .wasm32⟩ = ilp32 ∧
+    lane ⟨.wasip1, .wasm32⟩ = none ∧
+    format ⟨.wasip1, .wasm32⟩ = .wasm ∧
+    staticLink ⟨.wasip1, .wasm32⟩ = false ∧
+    freestanding ⟨.wasip1, .wasm32⟩ = false := by decide
+
+theorem resolve_wasip1_zig (h : Host) (hz : h.hasZig = true) : ∃ d, resolve h ⟨.wasip1, .wasm32⟩ = some d :=
+  resolve_zig h ⟨.wasip1, .wasm32⟩ hz (by decide) (by decide)
 
 theorem core_only_wasm (a : Arch) : supported ⟨.core, a⟩ = true ↔ a = .wasm32 := by
   cases a <;> decide

@@ -1,7 +1,9 @@
 // Package target names the platforms Oak compiles for (docs/spec/90-backend.md
 // §2a): an operating system and an architecture, spelled `os/arch` as Go
 // spells them. C/native targets emit a C translation unit; core/wasm32
-// instead emits an experimental scalar Wasm module (91-wasm.md).
+// instead emits an experimental scalar Wasm module (91-wasm.md), while
+// wasip1/wasm32 compiles the C translation unit to a WASI preview 1 command
+// module against wasi-libc.
 // The target decides which assembler lane applies to `.oakasm`
 // units, the companion object's format, and which C compiler the tooling
 // drives (package toolchain). Every build is a cross build: the host is
@@ -28,6 +30,7 @@ const (
 	OSDarwin       = "darwin"
 	OSFreestanding = "freestanding" // no operating system: a relocatable object the user links with their own startup
 	OSCore         = "core"         // import-free Core WebAssembly, not an operating system
+	OSWasip1       = "wasip1"       // WASI preview 1: a Wasm command module for a WASI host (Wasmtime, Node), as Go's GOOS=wasip1
 
 	ArchArm64   = "arm64"
 	ArchAmd64   = "amd64"
@@ -39,14 +42,16 @@ const (
 
 // supported is the closed set of targets the tooling drives. The 64-bit
 // members are LP64 (32-bit int, 64-bit long and pointer), the 32-bit
-// microcontroller members ILP32 — the two C data models the C backend
-// admits (docs/spec/92-ffi.md §2.4). Core Wasm is a separate output profile.
+// microcontroller members and WASI ILP32 — the two C data models the C
+// backend admits (docs/spec/92-ffi.md §2.4). Core Wasm is a separate output
+// profile.
 var supported = []Target{
 	{OSLinux, ArchArm64}, {OSLinux, ArchAmd64}, {OSLinux, ArchRiscv64},
 	{OSDarwin, ArchArm64}, {OSDarwin, ArchAmd64},
 	{OSFreestanding, ArchArm64}, {OSFreestanding, ArchAmd64}, {OSFreestanding, ArchRiscv64},
 	{OSFreestanding, ArchArm}, {OSFreestanding, ArchRiscv32},
 	{OSCore, ArchWasm32},
+	{OSWasip1, ArchWasm32},
 }
 
 // DataModel is the target's data model as the widths of the
@@ -157,6 +162,11 @@ func (t Target) IsHost() bool { return t == Host() }
 // CoreWasm identifies the experimental scalar module emitter, not a C lane.
 func (t Target) CoreWasm() bool { return t.OS == OSCore && t.Arch == ArchWasm32 }
 
+// WASI identifies a WASI preview 1 command module: Oak's C compiled for
+// wasm32 against wasi-libc, run by a WASI host
+// (https://github.com/WebAssembly/WASI/blob/main/legacy/preview1/docs.md).
+func (t Target) WASI() bool { return t.OS == OSWasip1 && t.Arch == ArchWasm32 }
+
 // Parse reads `os/arch`. The empty string is the host.
 func Parse(text string) (Target, error) {
 	if text == "" {
@@ -245,7 +255,8 @@ func (t Target) llvmArch() string {
 }
 
 // ZigTriple is the target as `zig cc --target=` spells it: musl for Linux
-// (a hermetic static libc), macos, or freestanding.
+// (a hermetic static libc), macos, wasi (zig ships wasi-libc), or
+// freestanding.
 func (t Target) ZigTriple() string {
 	if t.CoreWasm() {
 		return ""
@@ -255,6 +266,8 @@ func (t Target) ZigTriple() string {
 		return t.llvmArch() + "-linux-musl"
 	case OSDarwin:
 		return t.llvmArch() + "-macos-none"
+	case OSWasip1:
+		return "wasm32-wasi"
 	}
 	if t.Arch == ArchArm {
 		return "thumb-freestanding-eabi"
@@ -272,6 +285,8 @@ func (t Target) LLVMTriple() string {
 		return t.llvmArch() + "-unknown-linux-musl"
 	case OSDarwin:
 		return t.llvmArch() + "-apple-macosx"
+	case OSWasip1:
+		return "wasm32-wasip1" // with OAK_SYSROOT at a wasi-libc sysroot
 	}
 	if t.Arch == ArchArm {
 		return "thumbv7em-none-eabi"

@@ -139,3 +139,33 @@ func TestResolveEmulator(t *testing.T) {
 		t.Fatalf("freestanding refusal: %v", err)
 	}
 }
+
+// A WASI module compiles through zig's bundled wasi-libc, or through clang
+// with a wasi-libc sysroot, and runs through Wasmtime unless OAK_EMULATOR
+// names another runtime.
+func TestWASIToolchain(t *testing.T) {
+	wasi := target.Target{OS: target.OSWasip1, Arch: target.ArchWasm32}
+	none := envOf(nil)
+	d, err := Resolve(wasi, Options{}, lookupOf("cc", "zig", "clang"), none)
+	if err != nil || d.Kind != "zig" || strings.Join(d.Args, " ") != "cc --target=wasm32-wasi -Wl,--strip-debug" || d.Static || d.Object {
+		t.Fatalf("zig driver: %+v, %v", d, err)
+	}
+	if _, err := Resolve(wasi, Options{}, lookupOf("cc", "clang"), none); err == nil {
+		t.Fatal("clang without a wasi-libc sysroot cannot link a WASI module")
+	}
+	d, err = Resolve(wasi, Options{}, lookupOf("clang"), envOf(map[string]string{"OAK_SYSROOT": "/opt/wasi-sysroot"}))
+	if err != nil || d.Kind != "clang" || strings.Join(d.Args, " ") != "--target=wasm32-wasip1 --sysroot=/opt/wasi-sysroot -Wl,--strip-debug" {
+		t.Fatalf("clang driver: %+v, %v", d, err)
+	}
+	e, err := ResolveEmulator(wasi, lookupOf("wasmtime", "qemu-aarch64"), none)
+	if err != nil || e.Kind != "wasmtime" || e.Path != "/tools/wasmtime" || strings.Join(e.Args, " ") != "run --dir=." {
+		t.Fatalf("wasmtime: %+v, %v", e, err)
+	}
+	if _, err := ResolveEmulator(wasi, lookupOf("qemu-aarch64"), none); err == nil || !strings.Contains(err.Error(), "Wasmtime") {
+		t.Fatalf("missing runtime: %v", err)
+	}
+	e, err = ResolveEmulator(wasi, lookupOf("node"), envOf(map[string]string{"OAK_EMULATOR": "node", "OAK_EMULATOR_ARGS": "run-wasi.mjs"}))
+	if err != nil || e.Kind != "explicit" || strings.Join(e.Args, " ") != "run-wasi.mjs" {
+		t.Fatalf("OAK_EMULATOR: %+v, %v", e, err)
+	}
+}

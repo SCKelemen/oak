@@ -114,3 +114,33 @@ func TestCPUFeatures(t *testing.T) {
 		t.Errorf("arm64 reports RISC-V features: %v", features)
 	}
 }
+
+// wasip1/wasm32 is a C-backend target: ILP32, no native lane, a Wasm
+// container for a WASI preview 1 host, compiled by zig's or clang's wasm32
+// driver against wasi-libc.
+func TestWASITarget(t *testing.T) {
+	wasi, err := Parse("wasip1/wasm32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wasi.WASI() || wasi.CoreWasm() || wasi.Freestanding() || wasi.MachO() || wasi.StaticLink() || wasi.AsmArch() != "" {
+		t.Fatalf("wasip1/wasm32 classified wrongly: %+v", wasi)
+	}
+	if i, p := wasi.DataModel(); i != 32 || p != 32 {
+		t.Fatalf("data model %d/%d, want ILP32", i, p)
+	}
+	if wasi.ZigTriple() != "wasm32-wasi" || wasi.LLVMTriple() != "wasm32-wasip1" || wasi.GNUPrefixes() != nil {
+		t.Fatalf("triples %q %q %q", wasi.ZigTriple(), wasi.LLVMTriple(), wasi.GNUPrefixes())
+	}
+	d, err := wasi.Describe()
+	if err != nil || d.Backend != BackendC || d.Environment != "wasi-preview1" || d.Container != "wasm" || d.CIntBits != 32 || d.PointerBits != 32 || d.NativeISA != "" {
+		t.Fatalf("description %+v, %v", d, err)
+	}
+	core := Target{OSCore, ArchWasm32}
+	if core.WASI() {
+		t.Fatal("core/wasm32 is not WASI")
+	}
+	if _, err := Parse("wasi/wasm32"); err == nil {
+		t.Fatal("the target is spelled wasip1/wasm32, as Go spells GOOS=wasip1")
+	}
+}
