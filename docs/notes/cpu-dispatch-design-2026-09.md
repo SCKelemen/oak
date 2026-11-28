@@ -82,7 +82,7 @@ out of a loop that calls the function. Kernels and other contexts that
 forbid indirect calls are unaffected.
 
 **6. One translation unit, two lowerings.** Every realization named in
-an `sve` slot is emitted with `__attribute__((target("sve")))` and in
+an `sve` slot is emitted with `__attribute__((target("+sve")))` and in
 **SVE mode**: its scalable-API locals are the sizeless `svuint8_t` family
 and its helpers the `__sve`-suffixed copies, which the backend emits
 beside the baseline helpers when the program has such a slot (guarded by

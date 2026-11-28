@@ -1,0 +1,56 @@
+package checkpoint
+
+import("endian")
+import("hash")
+
+read_input: (buf: c.Ptr, size: c.Size): c.Int = c.extern("checkpoint_read_input")
+read_record: (buf: c.Ptr, size: c.Size): c.Int = c.extern("checkpoint_read_record")
+publish: (buf: c.Ptr, size: c.Size): c.Int = c.extern("checkpoint_publish")
+write_output: (buf: c.Ptr, size: c.Size): c.Int = c.extern("checkpoint_write_output")
+
+// V1 is "OAK1", the payload size and CRC-32C, both little-endian, then the payload.
+header: (dst: [*]u8, n: u32, crc: u32): () {
+  dst[0] = u8(79)
+  dst[1] = u8(65)
+  dst[2] = u8(75)
+  dst[3] = u8(49)
+  _ = endian.write_u32_le(dst, u32(4), n)
+  _ = endian.write_u32_le(dst, u32(8), crc)
+}
+
+input_payload: (space: [*]u8): i32 {
+  payload: [*]u8 = subslice(space, u32(12), u32(4096))
+  i32(read_input(c.span_mut_of(payload)))
+}
+
+payload_crc: (record: []u8, n: u32): u32 = hash.crc32c(subslice(record, u32(12), n))
+
+pub checkpoint_put: (): i32 {
+  record: [4108]u8
+  got: i32 = input_payload(span(&record))
+  got < 0 ? { 0 - got } | {
+    n: u32 = u32_bits_i32(got)
+    crc: u32 = payload_crc(view(&record), n)
+    header(span(&record), n, crc)
+    full: []u8 = view(&record)
+    bytes: []u8 = subslice(full, u32(0), u32(12) + n)
+    i32(publish(c.span_of(bytes)))
+  }
+}
+
+load: (space: [*]u8): i32 = i32(read_record(c.span_mut_of(space)))
+
+pub checkpoint_get: (): i32 {
+  record: [4108]u8
+  got: i32 = load(span(&record))
+  got < 0 ? { 0 - got } | { got < 12 ? { 4 } | {
+    n: u32 = u32_bits_i32(got) - u32(12)
+    full: []u8 = view(&record)
+    data: []u8 = subslice(full, u32(12), n)
+    expected: [12]u8
+    header(span(&expected), n, hash.crc32c(data))
+    i: u32 = 0
+    while i < u32(12) && record[i] == expected[i] { i = i + u32(1) }
+    i == u32(12) ? { i32(write_output(c.span_of(data))) } | { 4 }
+  } }
+}

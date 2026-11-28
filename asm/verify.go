@@ -9662,10 +9662,28 @@ func (x *pathExecutor) frameSpanAccess(instr Instruction, state *symbolicState, 
 	return "", true
 }
 
+// GlobalArrayType is the type text of a top-level array of integer scalars
+// as the native backend writes it into Global.Type, from the array's own
+// shape: `[64]u8`. The backend writes it rather than handing over the AST
+// printer's spelling, which this file must not depend on: when the printer
+// moved from `(u8[64])` to `[64]u8` (2026-10-08), globalArrayShape stopped
+// recognizing every writable top-level array and their bodies fell back to
+// "not modeled", unseen by CI's x86-64 hosts
+// (compiler/e2e_native_global_array_test.go).
+func GlobalArrayType(bits int, signed bool, count int64) string {
+	sign := "u"
+	if signed {
+		sign = "i"
+	}
+	return fmt.Sprintf("[%d]%s%d", count, sign, bits)
+}
+
 // globalArrayShape reads a writable top-level array's shape from its
-// declared type text: the element size in bytes, the element count, and the
-// element's signedness. Only arrays of integer scalars are spans; a
-// record or an array of records stays outside.
+// type text (GlobalArrayType's `[64]u8`; older dumps' spellings are read
+// too): the element size in bytes, the element count, and the element's
+// signedness. Only arrays of integer scalars are spans; a record or an
+// array of records stays outside. The shape must account for exactly the
+// global's Size, so a misread text cannot admit another layout.
 func globalArrayShape(global Global) (elem int64, count int64, signed bool, ok bool) {
 	if !global.Aggregate {
 		return 0, 0, false, false

@@ -72,6 +72,10 @@ package directory; `oak run` takes a package directory. The original
 `oak file.oak` form writes C beside the input. Running `oak` without arguments,
 or `oak repl`, starts the REPL.
 
+For a complete application, [Checkpoint](examples/checkpoint/README.md) stores a
+durable restart value on macOS ARM64, Linux ARM64, and WASI. Its release
+workflow exercises installed binaries through process crashes and upgrades.
+
 ## Language essentials
 
 Oak uses declarations such as `name: (parameters): Result = expression`,

@@ -700,7 +700,7 @@ a loop that calls the function. The selection is deterministic
 same realization, on every call and every run.
 
 **One translation unit, two lowerings.** A realization named in an `sve`
-slot is emitted with `__attribute__((target("sve")))` and in SVE mode:
+slot is emitted with `__attribute__((target("+sve")))` and in SVE mode:
 its scalable-API locals are the sizeless `svuint8_t` family and its
 helpers the `__sve`-suffixed copies, which the backend emits beside the
 baseline helpers when the program has such a slot (under
