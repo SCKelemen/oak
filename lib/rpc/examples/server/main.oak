@@ -1,0 +1,12 @@
+package main
+
+import("github.com/sckelemen/oak/lib/rpc/http")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+import("github.com/sckelemen/oak/lib/rpc/examples/echo")
+
+serve: (server: http.Server): i32 {
+  reason: rpcstatus.Code = http.serve(server, echo.handle)
+  http.close(server)
+  i32_bits_u32(rpcstatus.number(reason))
+}
+main: (): i32 = http.listen("127.0.0.1:50051") ? | .Ok(server) => serve(server) | .Err(e) => i32(1)

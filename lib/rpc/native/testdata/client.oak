@@ -1,0 +1,73 @@
+package main
+
+import("bytes")
+import("github.com/sckelemen/oak/lib/rpc/http")
+import("github.com/sckelemen/oak/lib/rpc/grpc")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+import("github.com/sckelemen/oak/lib/rpc/tls")
+import("github.com/sckelemen/oak/lib/rpc/examples/svc_echo")
+
+check_http: (protocol: http.Protocol, version: tls.Version, major: u32, tls_id: u32): Result[Bool, rpcstatus.Code] {
+  agent: http.Client = try http.client(protocol, version, "CERT_FILE")
+  buf: [3]u8
+  resp: http.Response = try http.get(agent, "BASE_URL/healthz", span(&buf), u32(4000))
+  http.close_client(agent)
+  .Ok(resp.status == u32(200) && resp.size == u32(3) && resp.protocol == major && resp.tls_version == tls_id && bytes.equal(view(&buf), str_bytes("ok\n")))
+}
+check_headers: (): Result[Bool, rpcstatus.Code] {
+  agent: http.Client = try http.client(.Http3, .Tls13, "CERT_FILE")
+  assert(rpcstatus.number(http.client_header(agent, "X-Request-Id", "123")) == u32(0))
+  data: [64]u8
+  resp: http.Response = try http.get(agent, "BASE_URL/header", span(&data), u32(3000))
+  ok: Bool = resp.status == u32(200) && resp.size == u32(3) && data[0] == u8(49) && data[2] == u8(51)
+  fallback: http.Response = try http.get(agent, "BASE_URL/forgotten", span(&data), u32(3000))
+  http.close_client(agent)
+  outsider: http.Client = try http.client(.Http2, .Tls13, "")
+  refused: Bool = http.get(outsider, "BASE_URL/healthz", span(&data), u32(3000)) ? | .Err(e) => true | .Ok(r) => false
+  http.close_client(outsider)
+  .Ok(ok && fallback.status == u32(500) && refused)
+}
+
+check_rpc: (): Result[Bool, rpcstatus.Code] {
+  channel: grpc.Channel = try grpc.connect_tls("OAK_ADDR", "CERT_FILE")
+  stream: grpc.Stream = try svc_echo.open_chat(channel, u32(4000))
+  msg: [3]u8 = [u8(10), u8(1), u8(65)]
+  assert(rpcstatus.number(grpc.send(stream, view(&msg))) == u32(0))
+  buf: [16]u8
+  got: Bool = grpc.receive(stream, span(&buf)) ? | .Message(n) => n == u32(3) && buf[2] == u8(65) | .End => false | .Failed(e) => false
+  assert(got)
+  assert(rpcstatus.number(grpc.close_send(stream)) == u32(0))
+  end: Bool = grpc.receive(stream, span(&buf)) ? | .Message(n) => false | .End => true | .Failed(e) => false
+  grpc.close_stream(stream)
+  twice: grpc.Stream = try svc_echo.call_twice(channel, view(&msg), u32(4000))
+  i: u32 = u32(0)
+  while i < u32(2) {
+    match: Bool = grpc.receive(twice, span(&buf)) ? | .Message(n) => n == u32(3) && buf[2] == u8(65) | .End => false | .Failed(e) => false
+    assert(match)
+    i = i + u32(1)
+  }
+  twice_end: Bool = grpc.receive(twice, span(&buf)) ? | .End => true | .Message(n) => false | .Failed(e) => false
+  assert(twice_end)
+  grpc.close_stream(twice)
+  upload: grpc.Stream = try svc_echo.open_last(channel, u32(4000))
+  assert(rpcstatus.number(grpc.send(upload, str_bytes(""))) == u32(0))
+  assert(rpcstatus.number(grpc.send(upload, view(&msg))) == u32(0))
+  last_size: u32 = try svc_echo.finish_last(upload, span(&buf))
+  assert(last_size == u32(3) && buf[2] == u8(65))
+  grpc.close(channel)
+  peer: grpc.Channel = try grpc.connect_plaintext("GO_ADDR")
+  count: u32 = try grpc.unary(peer, "/grpc.health.v1.Health/Check", str_bytes(""), span(&buf), u32(4000))
+  grpc.close(peer)
+  .Ok(end && count == u32(2) && buf[0] == u8(8) && buf[1] == u8(1))
+}
+check: (): Result[Bool, rpcstatus.Code] {
+  a: Bool = try check_http(.Http11, .Tls12, u32(1), u32(12))
+  b: Bool = try check_http(.Http11, .Tls13, u32(1), u32(13))
+  c: Bool = try check_http(.Http2, .Tls12, u32(2), u32(12))
+  d: Bool = try check_http(.Http2, .Tls13, u32(2), u32(13))
+  e: Bool = try check_http(.Http3, .Tls13, u32(3), u32(13))
+  headers: Bool = try check_headers()
+  rpc: Bool = try check_rpc()
+  .Ok(a && b && c && d && e && headers && rpc)
+}
+main: (): i32 = check() ? | .Ok(ok) => { ok ? i32(0) | i32(77) } | .Err(e) => i32_bits_u32(rpcstatus.number(e))

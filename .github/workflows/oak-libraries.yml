@@ -21,5 +21,7 @@ jobs:
           go-version: '1.27.1'
       - name: Native Oak library models
         run: go test ./compiler -run '^TestE2EOakLibraries' -count=1
+      - name: Oak network protocol matrix and verification
+        run: make -C lib/rpc test
       - name: Check formatting
         run: test -z "$(gofmt -l stdlib/source.go compiler/e2e_oak_libraries_test.go)"

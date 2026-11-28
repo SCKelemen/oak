@@ -240,6 +240,13 @@ records package-specific tests, public/reference oracles, Lean extractions,
 proved laws, benchmarks, and remaining gaps. Neither the complete v1 package
 set nor universal proofs of all library functions are finished.
 
+## Networking
+
+The networking library provides Oak gRPC clients and servers, HTTP/1.1–3,
+TLS 1.2–1.3, TCP, UDP, and QUIC. Build its native transport with
+`make -C lib/rpc native`. The guide includes a runnable echo service,
+schema generation, and the protocol test matrix. [Oak networking](lib/rpc/README.md)
+
 ## Verification and self-hosting
 
 Save a theorem as `laws.oak`:

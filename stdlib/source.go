@@ -85,6 +85,9 @@ var sortSource string
 //go:embed varint.oak
 var varintSource string
 
+//go:embed protobuf.oak
+var protobufSource string
+
 //go:embed random.oak
 var randomSource string
 
@@ -586,6 +589,7 @@ var Packages = map[string]string{
 	"bitset_algebra":  bitsetAlgebraSource,
 	"sort":            sortSource,
 	"varint":          varintSource,
+	"protobuf":        protobufSource,
 	"random":          randomSource,
 	"uuid":            uuidSource,
 	"path":            pathSource,

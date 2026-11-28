@@ -1,0 +1,16 @@
+package netstream
+
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+
+pub Stream: type = struct { id: i64 }
+
+native_net_stream_io: (id: c.Int64, data: c.Ptr, data_len: c.Size, write: c.UInt32, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_io")
+native_net_stream_finish: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_finish")
+native_net_stream_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_net_stream_close")
+
+pub read: (stream: Stream, dst: [*]u8, timeout_ms: u32): Result[u32, rpcstatus.Code] =
+  rpcstatus.count(i64(native_net_stream_io(c.Int64(stream.id), c.span_mut_of(dst), c.UInt32(0), c.UInt32(timeout_ms))))
+pub write: (stream: Stream, data: []u8, timeout_ms: u32): Result[u32, rpcstatus.Code] =
+  rpcstatus.count(i64(native_net_stream_io(c.Int64(stream.id), c.span_of(data), c.UInt32(1), c.UInt32(timeout_ms))))
+pub close_write: (stream: Stream): rpcstatus.Code = rpcstatus.from_native(i64(native_net_stream_finish(c.Int64(stream.id))))
+pub close: (stream: Stream): () { native_net_stream_close(c.Int64(stream.id)) }

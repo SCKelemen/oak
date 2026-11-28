@@ -1,0 +1,72 @@
+package echo
+
+import("github.com/sckelemen/oak/lib/rpc/http")
+import("github.com/sckelemen/oak/lib/rpc/grpc")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+import("github.com/sckelemen/oak/lib/rpc/examples/svc_echo")
+
+chat: (req: http.Request): rpcstatus.Code {
+  stream: grpc.Stream = grpc.incoming(req)
+  running: Bool = true
+  code: rpcstatus.Code = .Success
+  while running {
+    buffer: [4096]u8
+    received: grpc.Received = grpc.receive(stream, span(&buffer))
+    received ?
+      | .End => { running = false }
+      | .Failed(e) => { code = e; running = false }
+      | .Message(n) => {
+        data: []u8 = view(&buffer)
+        code = grpc.send(stream, subslice(data, u32(0), n))
+        running = rpcstatus.number(code) == u32(0)
+      }
+  }
+  grpc.finish(req, code, "")
+}
+
+twice: (req: http.Request): rpcstatus.Code {
+  buffer: [4096]u8
+  count: Result[u32, rpcstatus.Code] = grpc.read_unary(req, span(&buffer))
+  count ?
+    | .Err(e) => grpc.finish(req, e, "cannot read request")
+    | .Ok(n) => {
+      data: []u8 = view(&buffer)
+      message: []u8 = subslice(data, u32(0), n)
+      first: rpcstatus.Code = grpc.send(grpc.incoming(req), message)
+      rpcstatus.number(first) == u32(0) ? grpc.reply(req, message) | grpc.finish(req, first, "")
+    }
+}
+last: (req: http.Request): rpcstatus.Code {
+  buffer: [4096]u8
+  count: u32 = u32(0)
+  reading: Bool = true
+  code: rpcstatus.Code = .Success
+  while reading {
+    grpc.receive(grpc.incoming(req), span(&buffer)) ?
+      | .Message(n) => { count = n }
+      | .End => { reading = false }
+      | .Failed(e) => { code = e; reading = false }
+  }
+  data: []u8 = view(&buffer)
+  rpcstatus.number(code) == u32(0) ? grpc.reply(req, subslice(data, u32(0), count)) | grpc.finish(req, code, "")
+}
+
+pub handle: (req: http.Request): rpcstatus.Code {
+  svc_echo.is_unary(req) ? {
+    buffer: [4096]u8
+    read_result: Result[u32, rpcstatus.Code] = grpc.read_unary(req, span(&buffer))
+    data: []u8 = view(&buffer)
+    read_result ?
+      | .Ok(n) => {
+        message: []u8 = subslice(data, u32(0), n)
+        svc_echo.get_message_text(message) ?
+          | .Ok(field) => grpc.reply(req, message)
+          | .Err(e) => grpc.finish(req, .InvalidArgument, "invalid Echo message")
+      }
+      | .Err(e) => { grpc.finish(req, e, "cannot read unary message") }
+  } | svc_echo.is_twice(req) ? { twice(req) } | svc_echo.is_last(req) ? { last(req) } | svc_echo.is_chat(req) ? { chat(req) } | http.matches(req, "GET", "/healthz") ? {
+    http.text(req, u32(200), "ok\n")
+  } | grpc.is_rpc(req) ? {
+    grpc.finish(req, .Unimplemented, "unknown method")
+  } | { http.text(req, u32(404), "route not found\n") }
+}

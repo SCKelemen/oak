@@ -1,0 +1,38 @@
+package tcp
+
+import("github.com/sckelemen/oak/lib/rpc/netstream")
+import("github.com/sckelemen/oak/lib/rpc/rpcstatus")
+import("github.com/sckelemen/oak/lib/rpc/tls")
+
+pub(opaque) Listener: type = struct { id: i64 }
+
+native_tcp_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_listen")
+native_tcp_accept: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_accept")
+native_tcp_dial: (address: c.Ptr, address_len: c.Size, secure: c.UInt32, version: c.UInt32, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_dial")
+native_tcp_stop: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_tcp_stop")
+native_net_port: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_port")
+
+listen_with: (address: string, cert: string, key: string): Result[Listener, rpcstatus.Code] {
+  address_bytes: []u8 = str_bytes(address)
+  cert_bytes: []u8 = str_bytes(cert)
+  key_bytes: []u8 = str_bytes(key)
+  value: i64 = i64(native_tcp_listen(c.span_of(address_bytes), c.span_of(cert_bytes), c.span_of(key_bytes)))
+  value < i64(0) ? { .Err(rpcstatus.from_native(value)) } | { .Ok(Listener { id: value }) }
+}
+pub listen: (address: string): Result[Listener, rpcstatus.Code] = listen_with(address, "", "")
+pub listen_tls: (address: string, cert: string, key: string): Result[Listener, rpcstatus.Code] =
+  len(str_bytes(cert)) == u32(0) || len(str_bytes(key)) == u32(0) ? { .Err(.InvalidArgument) } | { listen_with(address, cert, key) }
+pub accept: (socket: Listener): Result[netstream.Stream, rpcstatus.Code] {
+  value: i64 = i64(native_tcp_accept(c.Int64(socket.id)))
+  value < i64(0) ? { .Err(rpcstatus.from_native(value)) } | { .Ok(netstream.Stream { id: value }) }
+}
+dial_with: (address: string, secure: u32, version: tls.Version, roots: string, timeout_ms: u32): Result[netstream.Stream, rpcstatus.Code] {
+  address_bytes: []u8 = str_bytes(address)
+  roots_bytes: []u8 = str_bytes(roots)
+  value: i64 = i64(native_tcp_dial(c.span_of(address_bytes), c.UInt32(secure), c.UInt32(tls.number(version)), c.span_of(roots_bytes), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(rpcstatus.from_native(value)) } | { .Ok(netstream.Stream { id: value }) }
+}
+pub dial: (address: string, timeout_ms: u32): Result[netstream.Stream, rpcstatus.Code] = dial_with(address, u32(0), .Negotiate, "", timeout_ms)
+pub dial_tls: (address: string, version: tls.Version, roots: string, timeout_ms: u32): Result[netstream.Stream, rpcstatus.Code] = dial_with(address, u32(1), version, roots, timeout_ms)
+pub port: (socket: Listener): Result[u32, rpcstatus.Code] = rpcstatus.count(i64(native_net_port(c.Int64(socket.id))))
+pub close: (socket: Listener): () { native_tcp_stop(c.Int64(socket.id)) }

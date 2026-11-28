@@ -1,0 +1,67 @@
+package main
+
+import(testing)
+import("protobuf")
+import("bytes")
+
+written: (r: Result[u32, protobuf.Error]): u32 = r ? | .Ok(n) => n | .Err(e) => u32(0)
+
+TestWireBoundaries: (): () {
+  word: [4]u8 = [u8(8), u8(172), u8(130), u8(0)]
+  ok: Bool = protobuf.read(view(&word), u32(0)) ? | .Ok(f) => f.number == u32(1) && f.value == u64(300) && f.next == u32(4) | .Err(e) => false
+  test_check(ok, u32(101))
+  bad: [3]u8 = [u8(10), u8(2), u8(42)]
+  rejected: Bool = protobuf.read(view(&bad), u32(0)) ? | .Ok(f) => false | .Err(e) => true
+  test_check(rejected, u32(102))
+  overflow: [11]u8 = [u8(8), u8(128), u8(128), u8(128), u8(128), u8(128), u8(128), u8(128), u8(128), u8(128), u8(2)]
+  invalid_word: Bool = protobuf.read(view(&overflow), u32(0)) ? | .Ok(f) => false | .Err(e) => true
+  test_check(invalid_word, u32(108))
+  dst: [3]u8 = [u8(7), u8(8), u8(9)]
+  test_check(written(protobuf.put_bytes(span(&dst), u32(0), u32(1), str_bytes("xx"))) == u32(0), u32(103))
+  test_check(dst[0] == u8(7) && dst[1] == u8(8) && dst[2] == u8(9), u32(104))
+}
+
+PropertyWireRoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  number: u32 = test_range(choices, data, u32(1), u32(536870911))
+  high: u32 = test_u32(choices, data)
+  low: u32 = test_u32(choices, data)
+  value: u64 = (u64(high) << u64(32)) | u64(low)
+  dst: [64]u8
+  end: u32 = written(protobuf.put_uint(span(&dst), u32(3), number, value))
+  ok: Bool = protobuf.read(view(&dst), u32(3)) ? | .Ok(f) => f.number == number && f.wire == u32(0) && f.value == value && f.next == end | .Err(e) => false
+  test_check(ok, u32(105))
+  width: u32 = len(data) < u32(40) ? len(data) | u32(40)
+  payload: []u8 = subslice(data, u32(0), width)
+  other: [64]u8
+  next: u32 = written(protobuf.put_bytes(span(&other), u32(0), number, payload))
+  storage: []u8 = view(&other)
+  good: Bool = protobuf.read(storage, u32(0)) ?
+    | .Ok(f) => f.wire == u32(2) && f.number == number && f.next == next && bytes.equal(subslice(storage, f.start, f.size), payload)
+    | .Err(e) => false
+  test_check(good, u32(106))
+}
+
+FuzzWireFields: (data: []u8): () {
+  offset: u32 = u32(0)
+  valid: Bool = true
+  while valid && offset < len(data) {
+    protobuf.read(data, offset) ?
+      | .Ok(f) => {
+        test_check(f.next > offset && f.next <= len(data) && f.start > offset && f.size <= len(data) - f.start, u32(107))
+        offset = f.next
+      }
+      | .Err(e) => { valid = false }
+  }
+}
+
+TestProto3ImplicitText: (): () {
+  // Two instances of field 1 separated by an unknown varint field 2.
+  fields: [8]u8 = [u8(10), u8(1), u8(97), u8(16), u8(8), u8(10), u8(1), u8(98)]
+  last_ok: Bool = protobuf.get_text(view(&fields), u32(1)) ? | .Ok(w) => w.start == u32(7) && w.size == u32(1) | .Err(e) => false
+  missing: Bool = protobuf.get_text(view(&fields), u32(3)) ? | .Ok(w) => w.size == u32(0) | .Err(e) => false
+  bad: [6]u8 = [u8(10), u8(1), u8(255), u8(10), u8(1), u8(97)]
+  rejected: Bool = protobuf.get_text(view(&bad), u32(1)) ? | .Ok(w) => false | .Err(e) => true
+  test_check(last_ok && missing && rejected, u32(109))
+}
