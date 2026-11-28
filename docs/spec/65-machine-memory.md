@@ -431,6 +431,10 @@ grant: [4096]u8 (section: "__DATA,grant")   // Mach-O: segment,section
 
 The section name admits only `[A-Za-z0-9_.,$]`, so nothing but a plain
 section spelling reaches generated C (`__attribute__((section(...)))`).
+The spelling belongs to the target's object format: for a darwin target a
+name without a segment (no comma, such as `.shared`) is rejected at the
+declaration as `OAK-R0401`, which suggests the `__DATA,` form, rather
+than reaching clang (`compiler/section_spelling.go`).
 The same clause position carries a measured range, `(measured: lo, hi)`,
 for a constant supplied at load (`60-effects-allocation.md` §10b); a
 declaration has one clause or the other.

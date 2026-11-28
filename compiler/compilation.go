@@ -780,6 +780,9 @@ func (comp Compilation) EmitC() Stage[string] {
 				return "", fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
 			}
 		}
+		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
+			return "", err
+		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(comp.options.NativeAsm)
@@ -827,6 +830,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 			if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.TypeParams) != 0 {
 				return NativeOutput{}, fmt.Errorf("codegen: generic function %s requires supported explicit specialization", fn.Name.Value)
 			}
+		}
+		if err := checkSectionSpellings(lowered.Root, comp.options.Target); err != nil {
+			return NativeOutput{}, err
 		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)

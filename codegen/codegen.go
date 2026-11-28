@@ -50,6 +50,9 @@ type CodeGenerator struct {
 	usesNativeClocks bool
 	// usesPages records pagesnative's page-memory shims (emitPages).
 	usesPages bool
+	// unsupportedLayoutDefined: OAK_UNSUPPORTED_RECORD_LAYOUT is defined
+	// (emitUnsupportedRecordLayout).
+	unsupportedLayoutDefined bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
