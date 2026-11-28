@@ -153,7 +153,7 @@ func (tc *TypeChecker) checkAtomicInvocation(name string, expr *ast.InvocationEx
 		return nil, false
 	}
 	if len(expr.Arguments) != int(spec.Arity) {
-		tc.addError(expr, "%s expects %d arguments, got %d", name, spec.Arity, len(expr.Arguments))
+		tc.addCodedError(expr, CodeArgumentCount, "%s expects %d arguments, got %d", name, spec.Arity, len(expr.Arguments))
 		if spec.ReturnsValue() {
 			return nil, true
 		}

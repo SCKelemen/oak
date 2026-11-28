@@ -27,7 +27,7 @@ func (tc *TypeChecker) checkQuantifierExpression(expr *ast.QuantifierExpression)
 		}
 		typ := tc.ParseTypeExpression(binder.Type)
 		if typ == nil {
-			tc.addError(binder.Name, "quantifier binder %s: %s is not a type", binder.Name.Value, binder.Type)
+			tc.addCodedError(binder.Name, CodeUnknownType, "quantifier binder %s: %s is not a type", binder.Name.Value, binder.Type)
 			continue
 		}
 		if reason := tc.QuantifierDomainReason(typ); reason != "" {

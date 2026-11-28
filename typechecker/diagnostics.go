@@ -1,6 +1,8 @@
 package typechecker
 
 import (
+	"fmt"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/lsp"
@@ -30,6 +32,52 @@ const (
 	// listed by `oak vet`, never a rejection.
 	CodeGuardWrap = "OAK-T0701"
 )
+
+// The core type errors (docs/spec/15-diagnostics.md section 2, "Core type
+// codes"). Each identifies one semantic condition wherever it arises; the
+// message says where.
+const (
+	// Names and declarations.
+	CodeUndefinedName = "OAK-T1001" // a name with no binding in scope
+	CodeUnknownType   = "OAK-T1002" // a type position names no type
+	CodeRedeclared    = "OAK-T1003" // a binding repeats a name in scope (no shadowing)
+
+	// Values against types.
+	CodeTypeMismatch     = "OAK-T1101" // a value's type is not the one its position requires
+	CodeConditionNotBool = "OAK-T1102" // a condition is not Bool (no truthiness)
+	CodeOperandTypes     = "OAK-T1103" // an operator's operands are outside its domain
+
+	// Calls.
+	CodeArgumentCount = "OAK-T1201" // a call passes the wrong number of arguments
+	CodeNotCallable   = "OAK-T1202" // a call's callee is not a function
+
+	// Records.
+	CodeUnknownField = "OAK-T1301" // a field access or literal names a field the record lacks
+	CodeMissingField = "OAK-T1302" // a record literal omits a required field
+
+	// Algebraic data types.
+	CodeUnknownVariant = "OAK-T1401" // a variant the ADT does not declare
+	CodeVariantPayload = "OAK-T1402" // a payload given to a bare variant, or missing from one that needs it
+
+	// Constants and literals.
+	CodeLiteralRange    = "OAK-T1501" // a literal outside its type's range
+	CodeArrayLength     = "OAK-T1502" // an array literal's element count differs from its type's length
+	CodeShiftCountRange = "OAK-T1503" // a constant shift count at or beyond the operand's width
+)
+
+// addCodedError is addError with a stable code: the message, its "[type
+// error]" prefix included, is unchanged, and the code identifies the
+// condition for tools, tests and documentation.
+func (tc *TypeChecker) addCodedError(node ast.Node, code, format string, args ...interface{}) {
+	message := fmt.Sprintf("[type error] "+format, args...)
+	var d *diagnostic.Diagnostic
+	if node != nil {
+		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", code, message)
+	} else {
+		d = diagnostic.NewDiagnosticWithCode(lsp.Range{}, "typechecker", code, message)
+	}
+	tc.diagnostics.AddDiagnostic(d)
+}
 
 func (tc *TypeChecker) addTypeDiagnostic(node ast.Node, code, title string) *diagnostic.Diagnostic {
 	var d *diagnostic.Diagnostic

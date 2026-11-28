@@ -60,6 +60,30 @@ Codes use the `OAK-<category><number>` family. Initial category prefixes are:
 specific stable code has not yet been assigned. User-facing production errors
 should migrate toward specific nonzero codes.
 
+**Core type codes.** The type errors a program most often meets carry these
+codes wherever they arise; the message names the position (a variable, an
+argument, a return, an array element). They are asserted by
+`compiler/type_codes_test.go`, and the constants live in
+`typechecker/diagnostics.go`.
+
+| Code | Condition |
+| --- | --- |
+| `OAK-T1001` | A name has no binding in scope. |
+| `OAK-T1002` | A type position names no type. |
+| `OAK-T1003` | A binding repeats a name already in scope; Oak has no shadowing. |
+| `OAK-T1101` | A value's type is not the type its position requires. |
+| `OAK-T1102` | A condition (`if`, `while`, `assert`, `static_assert`) is not `Bool`; there is no truthiness. |
+| `OAK-T1103` | An operator's operands are outside its domain, such as mixed widths, signed bitwise operands or non-`Bool` logic. |
+| `OAK-T1201` | A call passes the wrong number of arguments. |
+| `OAK-T1202` | A call's callee is not a function. |
+| `OAK-T1301` | A field access names a field the record lacks. |
+| `OAK-T1302` | A record literal omits a required field. |
+| `OAK-T1401` | A variant the ADT does not declare. |
+| `OAK-T1402` | A payload given to a bare variant, or missing from one that needs it. |
+| `OAK-T1501` | A literal lies outside its type's range. |
+| `OAK-T1502` | An array literal's element count differs from its type's length. |
+| `OAK-T1503` | A constant shift count is at or beyond the operand's width. |
+
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`

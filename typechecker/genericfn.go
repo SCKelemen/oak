@@ -141,7 +141,7 @@ func (tc *TypeChecker) resolveGenericInvocation(expr *ast.InvocationExpression) 
 	// Inference: match each argument's checked type against the parameter's
 	// type expression; a bare type-parameter position binds directly.
 	if len(expr.Arguments) != len(template.Parameters) {
-		tc.addError(expr, "%s expects %d arguments, got %d", ident.Value, len(template.Parameters), len(expr.Arguments))
+		tc.addCodedError(expr, CodeArgumentCount, "%s expects %d arguments, got %d", ident.Value, len(template.Parameters), len(expr.Arguments))
 		return nil, true
 	}
 	paramSet := make(map[string]bool, len(template.TypeParams))
@@ -219,7 +219,7 @@ func (tc *TypeChecker) bindFieldAccessorTypeParams(paramType ast.Expression, acc
 	}
 	fieldType, found := record.Fields[accessor.Field.Value]
 	if !found {
-		tc.addError(at, "argument %d: field %s not found in record type %s", argPosition, accessor.Field.Value, record)
+		tc.addCodedError(at, CodeUnknownField, "argument %d: field %s not found in record type %s", argPosition, accessor.Field.Value, record)
 		return false
 	}
 	return tc.bindTypeParams(fn.Return, fieldType, paramSet, bindings, at, argPosition)
@@ -351,7 +351,7 @@ func (tc *TypeChecker) checkConstArguments(expr *ast.InvocationExpression, templ
 				return false
 			}
 			if !tc.literalFitsInType(constant.Value, kind) {
-				tc.addError(expr, "%s: literal %d does not fit in type %s (const parameter %s)", template.Name.Value, constant.Value, kind, param.Name.Value)
+				tc.addCodedError(expr, CodeLiteralRange, "%s: literal %d does not fit in type %s (const parameter %s)", template.Name.Value, constant.Value, kind, param.Name.Value)
 				return false
 			}
 			continue

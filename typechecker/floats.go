@@ -122,7 +122,7 @@ func (tc *TypeChecker) checkFloatLiteral(lit *ast.FloatLiteral, expected Type) T
 		}
 	}
 	if _, ok := FloatLiteralValue(lit.Text, name); !ok {
-		tc.addError(lit, "floating-point literal %s does not fit in type %s", lit.Text, name)
+		tc.addCodedError(lit, CodeLiteralRange, "floating-point literal %s does not fit in type %s", lit.Text, name)
 		return &PrimitiveType{Name: name}
 	}
 	tc.recordFloatWidth(lit.Token, name)
@@ -148,7 +148,7 @@ func (tc *TypeChecker) checkFloatArithmetic(expr *ast.InfixExpression, left, rig
 	leftPrim, leftOk := left.(*PrimitiveType)
 	rightPrim, rightOk := right.(*PrimitiveType)
 	if !leftOk || !rightOk || !IsFloatName(leftPrim.Name) || !IsFloatName(rightPrim.Name) {
-		tc.addError(expr, "operator %s requires two floating-point operands, got %s and %s; conversions between integers and floats are explicit (docs/spec/20-types.md section 11.3.4)", expr.Operator, left, right)
+		tc.addCodedError(expr, CodeOperandTypes, "operator %s requires two floating-point operands, got %s and %s; conversions between integers and floats are explicit (docs/spec/20-types.md section 11.3.4)", expr.Operator, left, right)
 		return nil
 	}
 	if expr.Operator == "%" {
@@ -166,7 +166,7 @@ func (tc *TypeChecker) checkFloatComparison(expr *ast.InfixExpression, left, rig
 		return nil
 	}
 	if !tc.isFloatType(left) || !tc.isFloatType(right) {
-		tc.addError(expr, "operator %s requires two floating-point operands, got %s and %s; conversions between integers and floats are explicit (docs/spec/20-types.md section 11.3.4)", expr.Operator, left, right)
+		tc.addCodedError(expr, CodeOperandTypes, "operator %s requires two floating-point operands, got %s and %s; conversions between integers and floats are explicit (docs/spec/20-types.md section 11.3.4)", expr.Operator, left, right)
 		return nil
 	}
 	return &BoolType{}
