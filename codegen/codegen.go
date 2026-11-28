@@ -124,6 +124,10 @@ type CodeGenerator struct {
 	// tailLoopFunction is set while emitting a loop-lowered self-tail-recursive
 	// function: its tail self-call emits parameter rebinding plus continue.
 	tailLoopFunction *ast.FunctionStatement
+	// returnsVoid is set while emitting the body of a function that returns
+	// nothing: a guarded match arm there ends in `return;`, since its body
+	// returns no value to stop at (emitMatchReturn).
+	returnsVoid bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
 	// frame. trampolineMember maps a member to its group key; tailGroup maps
@@ -1269,7 +1273,10 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	}
 
 	// Emit function body (can be expression or block)
+	savedVoid := cg.returnsVoid
+	cg.returnsVoid = returnType == "void"
 	cg.emitFunctionBody(fn.Body, tc)
+	cg.returnsVoid = savedVoid
 
 	if lowered {
 		cg.write("  }\n")
@@ -1349,6 +1356,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			cg.emitExpressionFragment(pattern.Value, tc)
 			cg.output.WriteString(" ) {\n")
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.endVoidArm()
 			cg.write("  }\n")
 			continue
 		case *ast.VariantPattern:
@@ -1371,7 +1379,9 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			variantName := pattern.Variant.Value
 			cg.write("  if ( ")
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s ) {\n", cName, variantName))
+			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.emitPayloadLiteralGuard(arm, pattern, match.Scrutinee, tc)
+			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				payloadType := "OAK_UNKNOWN_PAYLOAD"
@@ -1386,6 +1396,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
+			cg.endVoidArm()
 			restorePayload()
 			cg.write("  }\n")
 			continue
@@ -1406,6 +1417,34 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 	// Exhaustiveness is checked upstream; if control ever falls through the
 	// guards, that impossibility is a fail-stop, never undefined behavior.
 	cg.write("  __builtin_trap(); /* unreachable: exhaustive match */\n")
+}
+
+// endVoidArm ends a guarded arm of a match in return position inside a
+// function that returns nothing. A value arm returns its value; a unit
+// arm's statements fall through, which ran the arms after the matching one
+// (a wildcard's body as well) and then reached the unreachable trap.
+func (cg *CodeGenerator) endVoidArm() {
+	if cg.returnsVoid {
+		cg.write("    return;\n")
+	}
+}
+
+// emitPayloadLiteralGuard adds a variant arm's payload test to its tag
+// guard: `.Some(true)` matches only a Some whose payload is true. A payload
+// that is a binding or a wildcard tests nothing more; any other nested
+// pattern is an error, since guarding on the tag alone took the arm for
+// every payload.
+func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
+	switch payload := pattern.Payload.(type) {
+	case nil, *ast.BindingPattern, *ast.WildcardPattern:
+	case *ast.LiteralPattern:
+		cg.output.WriteString(" && ")
+		cg.emitExpressionFragment(scrutinee, tc)
+		cg.output.WriteString(fmt.Sprintf(".payload.%s == ", pattern.Variant.Value))
+		cg.emitExpressionFragment(payload.Value, tc)
+	default:
+		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the pattern %s nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", arm.Token.Line, arm.Token.Column, pattern.String()))
+	}
 }
 
 // catchAllName is the name a catch-all arm binds (`| other => ...`), or ""
@@ -1523,8 +1562,28 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 	}
 	// A non-identifier scrutinee (matching on a call result) evaluates
 	// exactly once: hoist it into a temporary, then guard on the
-	// temporary — never re-evaluate per arm.
+	// temporary — never re-evaluate per arm. A sum-type scrutinee takes
+	// its monomorphized C type; a scalar one the checker's recorded type.
 	if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
+		mangled, resolved := tc.MatchResolution(match)
+		if _, isADT := cg.adtTypes[mangled]; !resolved || !isADT {
+			tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
+			cg.scrutineeCounter++
+			cType, container := cg.checkedCType(match.Scrutinee, tc)
+			cg.write(fmt.Sprintf("  %s %s = ", cType, cIdent(tmp)))
+			cg.emitExpressionFragment(match.Scrutinee, tc)
+			cg.output.WriteString(";\n")
+			if cg.localTypes == nil {
+				cg.localTypes = map[string]localContainer{}
+			}
+			cg.localTypes[tmp] = container
+			match = &ast.MatchExpression{
+				BaseNode:  match.BaseNode,
+				Token:     match.Token,
+				Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
+				Arms:      match.Arms,
+			}
+		}
 		if mangled, resolved := tc.MatchResolution(match); resolved {
 			if _, known := cg.adtTypes[mangled]; known {
 				tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
@@ -1584,7 +1643,9 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 			variantName := pattern.Variant.Value
 			emitGuard()
 			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s ) {\n", cName, variantName))
+			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
+			cg.emitPayloadLiteralGuard(arm, pattern, match.Scrutinee, tc)
+			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
 				payloadType := "OAK_UNKNOWN_PAYLOAD"
@@ -3241,11 +3302,14 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			}
 		}
 	}
-	// A match whose catch-all names the scrutinee (`| other => ...`) needs
-	// that binding declared, which only the guarded form can do: hoist a
-	// non-identifier scrutinee into a temporary, evaluated once, then emit
-	// the guarded returns against it.
-	if match, ok := expr.(*ast.MatchExpression); ok && hasCatchAllBinding(match) {
+	// Any other match on a non-identifier scrutinee hoists it into a
+	// temporary, so the scrutinee is evaluated exactly once
+	// (docs/spec/30-adts-patterns.md): the ternary chain re-evaluated a
+	// call per arm, running its effects again and testing later arms
+	// against later results. The guarded form then also declares a
+	// catch-all binding (`| other => ...`). A Bool condition match was
+	// handled above and evaluates its condition once.
+	if match, ok := expr.(*ast.MatchExpression); ok {
 		if _, isIdent := match.Scrutinee.(*ast.Identifier); !isIdent {
 			tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
 			cg.scrutineeCounter++
@@ -4042,8 +4106,14 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	}
 
 	if isADT {
-		// ADT match - emit switch inline (simplified)
-		cg.output.WriteString("/* match expression */")
+		// A sum-type match needs tag guards and payload bindings, which a
+		// C expression cannot hold. The lowering moves value matches into
+		// statements and return position takes the guarded form, so one
+		// reaching here has a shape nothing lowers yet, such as a nested
+		// payload pattern. It used to emit a placeholder comment the C
+		// compiler then rejected without naming the Oak source.
+		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		cg.output.WriteString("0")
 	} else if trueBody, falseBody, isBool := boolMatchBranches(expr); isBool {
 		// Bool condition match: a plain C ternary, condition evaluated once.
 		cg.output.WriteString("( ")
@@ -4055,7 +4125,17 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	} else {
 		// Scalar match - a guarded ternary chain; the final arm is the
 		// unconditional else (exhaustiveness is checked upstream, so a
-		// match reaching codegen always has a last arm to fall to).
+		// match reaching codegen always has a last arm to fall to). The
+		// chain reads the scrutinee once per arm, so a scrutinee that makes
+		// an effectful call cannot take this form: the lowering hoists such
+		// a match out of declarations and assignments, and one deeper in an
+		// expression is an error rather than a call run once per arm.
+		if cg.summarize(expr.Scrutinee, tc).effectful {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match's scrutinee calls a function and sits inside a larger expression, where C would call it once per arm; bind the scrutinee or the match to a local first", expr.Token.Line, expr.Token.Column))
+			cg.output.WriteString("0")
+			cg.output.WriteString(" )")
+			return
+		}
 		for i, arm := range expr.Arms {
 			last := i == len(expr.Arms)-1
 			if last {

@@ -418,6 +418,11 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 // named catch-all (`| other => ...`) needs its binding declared, and
 // statement-bearing block arms need statement position.
 func matchNeedsHoist(match *ast.MatchExpression) bool {
+	// A call scrutinee is evaluated once in statement position (a
+	// temporary); the inline ternary chain would call it once per arm.
+	if _, isCall := match.Scrutinee.(*ast.InvocationExpression); isCall {
+		return true
+	}
 	for _, arm := range match.Arms {
 		if _, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant {
 			return true

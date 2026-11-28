@@ -378,7 +378,9 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 				if payload.Name == nil {
 					return false
 				}
-			case *ast.WildcardPattern:
+			case *ast.WildcardPattern, *ast.LiteralPattern:
+				// A literal payload joins the tag guard (codegen
+				// emitPayloadLiteralGuard).
 			default:
 				return false
 			}
