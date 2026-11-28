@@ -1,0 +1,57 @@
+{
+  "host": "Apple M5 Max, darwin/arm64",
+  "go_version": "go1.27.3",
+  "baseline": "0b7a5cf5e10d1381260158b3d67f50965d807e01",
+  "candidate": "221a3bb4594c2497bc6c4b3e5eb5ce1ba2d5bf86",
+  "workload": "oak build --native on the complete embedded solver source package, with the nine listed functions selected for native lowering",
+  "native_functions": [
+    "solver_init",
+    "next_pow2",
+    "node_count",
+    "exceeded",
+    "work_tick",
+    "scheduled_op",
+    "bdd_allocation_words",
+    "bdd_allocation_fits",
+    "fop_arity"
+  ],
+  "environment": {
+    "GOMAXPROCS": "4",
+    "OAKCACHE": "off",
+    "OAK_VERIFY_CACHE": "0"
+  },
+  "runs": [
+    {
+      "revision": "after",
+      "wall_seconds": 37.91,
+      "user_cpu_seconds": 60.63,
+      "system_cpu_seconds": 1.96,
+      "peak_resident_bytes": 3155443712,
+      "executable_sha256": "7111be2e279ef980ae52f2901e3cc5844e5a48f8238799d8268014c6c05e2d76"
+    },
+    {
+      "revision": "before",
+      "wall_seconds": 94.34,
+      "user_cpu_seconds": 95.17,
+      "system_cpu_seconds": 3.5,
+      "peak_resident_bytes": 3396354048,
+      "executable_sha256": "7111be2e279ef980ae52f2901e3cc5844e5a48f8238799d8268014c6c05e2d76"
+    },
+    {
+      "revision": "before",
+      "wall_seconds": 59.98,
+      "user_cpu_seconds": 91.04,
+      "system_cpu_seconds": 2.42,
+      "peak_resident_bytes": 3002925056,
+      "executable_sha256": "7111be2e279ef980ae52f2901e3cc5844e5a48f8238799d8268014c6c05e2d76"
+    },
+    {
+      "revision": "after",
+      "wall_seconds": 48.29,
+      "user_cpu_seconds": 63.47,
+      "system_cpu_seconds": 1.75,
+      "peak_resident_bytes": 2930245632,
+      "executable_sha256": "7111be2e279ef980ae52f2901e3cc5844e5a48f8238799d8268014c6c05e2d76"
+    }
+  ]
+}

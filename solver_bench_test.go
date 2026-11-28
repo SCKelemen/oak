@@ -7,12 +7,34 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/prove"
 )
+
+// Compile the real solver package with a fixed set of native candidates.
+// Source loading, native search and verification, C compilation and linking
+// are all timed. Each iteration gets an empty solver-binary cache.
+func BenchmarkOakNativeSolverBuild(b *testing.B) {
+	if runtime.GOARCH != "arm64" || (runtime.GOOS != "darwin" && runtime.GOOS != "linux") {
+		b.Skip("requires a hosted ARM64 target")
+	}
+	b.Setenv("OAK_SOLVER_NATIVE", "1")
+	b.Setenv("OAK_NATIVE_ONLY", "solver_init,next_pow2,node_count,exceeded,work_tick,scheduled_op,bdd_allocation_words,bdd_allocation_fits,fop_arity")
+	b.Setenv("OAK_VERIFY_CACHE", "0")
+	b.Setenv("OAKCACHE", "off")
+	for b.Loop() {
+		b.StopTimer()
+		b.Setenv("TMPDIR", b.TempDir())
+		b.StartTimer()
+		if _, err := oakSolverBinary(); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
 
 // Build outside the timed region. Each iteration includes a fresh process
 // and the whole self-hosted proof pipeline, including certificate checks.

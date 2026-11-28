@@ -7,6 +7,25 @@ emitted C), how far behind is it, and why? The OS pilot is moving to the
 native backend, so this is the gap that decides whether the golden-case
 results hold there.
 
+## Compiling the native solver
+
+The optimizer fingerprints the checked program once per native lowering pass.
+On an Apple M5 Max, a cold build of the complete solver package with nine
+functions selected for native lowering used 93.46 and 98.67 seconds of CPU
+before this change, and 62.59 and 65.22 seconds afterward. All four builds
+produced the same executable bytes. Other workloads ran on the host, and
+elapsed times varied more than CPU time. [Individual timings, build settings and checksums](results/solver-native-build-2026-11-28.json)
+
+Run the same selection through the solver's normal build path on macOS or
+Linux ARM64. Each benchmark iteration starts with empty caches.
+
+```sh
+GOMAXPROCS=4 go test . -run '^$' -bench '^BenchmarkOakNativeSolverBuild$' -benchtime=1x
+```
+
+`TestOakShellAgreesNative` exercises the unrestricted native build and
+checks the resulting solver on the specification corpus.
+
 ## Byte search and equality on ARM64
 
 `bytes.find` stops at the first match and `bytes.equal` at the first
