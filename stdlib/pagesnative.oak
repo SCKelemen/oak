@@ -1,0 +1,41 @@
+// The native source of memory beyond caller-owned arrays (stdlib/README.md,
+// "pagesnative"; docs/notes/host-capabilities-2026-11.md). Importing this
+// package is the one place a program admits it takes memory from the host
+// (`Memory.Allocate`), and it is the platform layer that imports it: main
+// maps a region once, owns it as a Buffer[u8] (92-ffi.md §2.8), and hands a
+// span of it, with an `arena` or `slab` over it, to code that allocates by
+// bookkeeping and can say `forbids { Memory.Allocate }`. A test hands the
+// same code a fixed array instead, and an arena with a failure plan
+// (arena_failing) drives its allocation-failure paths deterministically.
+//
+// The memory comes from shims the code generator defines for a program that
+// binds them (docs/spec/90-backend.md §2a): anonymous pages from mmap on
+// macOS and Linux, zeroed and committed lazily; 64 KiB-aligned, zeroed
+// memory from wasi-libc's allocator in a WASI module; and on a freestanding
+// target the kernel's weak oak_host_pages_map/unmap hooks, without which a
+// map fails. The region is at most 4 GiB - 1 bytes, as a Buffer's length is.
+//
+//   void *oak_host_pages_map(size_t len);
+//   int32_t oak_host_pages_unmap(void *p, size_t len);
+package pagesnative
+
+oak_host_pages_map_call: (length: c.Size): c.Ptr effects { Memory.Allocate } = c.extern("oak_host_pages_map_call")
+oak_host_pages_unmap_call: (p: c.Ptr, length: c.Size): c.Int32 effects { Memory.Allocate } = c.extern("oak_host_pages_unmap_call")
+oak_host_pages_ok: (p: c.Ptr): c.Int32 effects { } = c.extern("oak_host_pages_ok")
+
+// pagesnative_map maps bytes of zeroed memory and returns its address, with
+// ok[0] saying whether it did; zero bytes is a failure. On success the
+// program owns the region until pagesnative_unmap: in an unsafe block,
+// `c.own[u8](p, bytes)` makes it a Buffer[u8].
+pub pagesnative_map: (bytes: u32, ok: [*]Bool): c.Ptr effects { Memory.Allocate } {
+  assert(len(ok) == u32(1))
+  p: c.Ptr = oak_host_pages_map_call(c.Size(bytes))
+  ok[0] = bytes != u32(0) && i32(oak_host_pages_ok(p)) != i32(0)
+  p
+}
+
+// pagesnative_unmap hands a mapped region back — the pointer `c.disown`
+// returns and the size it was mapped with — and reports whether the host
+// took it.
+pub pagesnative_unmap: (p: c.Ptr, bytes: u32): Bool effects { Memory.Allocate } =
+  i32(oak_host_pages_unmap_call(p, c.Size(bytes))) == i32(0)

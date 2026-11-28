@@ -301,6 +301,13 @@ var entropynativeSource string
 //go:embed entropysim.oak
 var entropysimSource string
 
+// pagesnative is a library package only (import("pagesnative")): the
+// platform layer's page memory from the host (Memory.Allocate), owned as a
+// Buffer and handed to arenas.
+//
+//go:embed pagesnative.oak
+var pagesnativeSource string
+
 // slab is a library package only (import("slab")): a bounded typed slab
 // over caller-owned storage with generation handles
 // (docs/spec/60-effects-allocation.md sections 7 and 8).
@@ -611,6 +618,7 @@ var Packages = map[string]string{
 	"crypto/drbg":     cryptoDRBGSource,
 	"entropynative":   entropynativeSource,
 	"entropysim":      entropysimSource,
+	"pagesnative":     pagesnativeSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
 	"objc":            objcSource,

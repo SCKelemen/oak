@@ -48,6 +48,8 @@ type CodeGenerator struct {
 	usesHostEntropy bool
 	// usesNativeClocks records timenative's clock shims (emitNativeClocks).
 	usesNativeClocks bool
+	// usesPages records pagesnative's page-memory shims (emitPages).
+	usesPages bool
 	// constantContext is set while emitting C integer constant expressions
 	// (file-scope initializers, static_assert), where arithmetic must stay
 	// a plain operator rather than a helper call.
@@ -638,6 +640,15 @@ func (cg *CodeGenerator) escapeCString(s string) string {
 // emitHeader emits the standard header with includes and type aliases
 func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.write("/* Generated C code from Oak */\n")
+	cg.usesPages = programBindsExtern(program, "oak_host_pages_map_call") || programBindsExtern(program, "oak_host_pages_unmap_call")
+	if cg.usesPages {
+		// MAP_ANONYMOUS and posix_memalign need more than strict -std=c99
+		// shows: glibc and musl withhold them without _DEFAULT_SOURCE, the
+		// macOS SDK without _DARWIN_C_SOURCE. Both precede every header,
+		// and _DEFAULT_SOURCE implies the POSIX.1-2008 the clocks need.
+		cg.write("#if !defined(_DEFAULT_SOURCE)\n#define _DEFAULT_SOURCE 1\n#endif\n")
+		cg.write("#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)\n#define _DARWIN_C_SOURCE 1\n#endif\n")
+	}
 	cg.usesNativeClocks = programBindsExtern(program, "oak_time_native_realtime_nanos") || programBindsExtern(program, "oak_time_native_monotonic_nanos")
 	if cg.usesNativeClocks && len(cg.foreignHeaders) == 0 {
 		// clock_gettime is POSIX: strict -std=c99 builds withhold it from
@@ -656,6 +667,7 @@ func (cg *CodeGenerator) emitHeader(program *ast.Program) {
 	cg.emitHostBoundary()
 	cg.emitHostReads()
 	cg.emitNativeClocks()
+	cg.emitPages()
 	// <math.h> and the float helpers only when the program uses floating
 	// point, so every other program stays freestanding.
 	usesFloats := programUsesFloats(program)
@@ -2799,6 +2811,52 @@ func (cg *CodeGenerator) emitNativeClocks() {
 	cg.write("#else\n")
 	cg.write("#error \"timenative reads the operating system's clocks; a freestanding build reads time through timehost (docs/spec/90-backend.md section 2a)\"\n")
 	cg.write("#endif\n")
+}
+
+// emitPages emits pagesnative's shims for a program that binds them
+// (docs/spec/90-backend.md §2a): zeroed, page-aligned memory the program
+// owns until it hands it back. macOS and Linux map anonymous pages (zero
+// and committed lazily); wasi-libc has no mmap, so a WASI module takes
+// 64 KiB-aligned memory from its allocator and zeroes it. A freestanding
+// build calls the kernel's weak hooks, and fails without them. Each map
+// returns NULL on failure, which oak_host_pages_ok reports to Oak, which
+// cannot compare foreign pointers.
+func (cg *CodeGenerator) emitPages() {
+	if !cg.usesPages {
+		return
+	}
+	cg.write("/* page memory (docs/spec/90-backend.md section 2a): pagesnative's shims */\n")
+	cg.write("#if __STDC_HOSTED__ && !defined(OAK_FREESTANDING)\n")
+	cg.write("#if defined(__wasi__)\n")
+	cg.write("#include <stdlib.h>\n#include <string.h>\n")
+	cg.write("void *oak_host_pages_map(size_t len) __attribute__((weak));\n")
+	cg.write("void *oak_host_pages_map(size_t len) {\n")
+	cg.write("  void *p = 0;\n")
+	cg.write("  if (len == 0 || posix_memalign(&p, 65536, len) != 0) { return 0; }\n")
+	cg.write("  memset(p, 0, len);\n")
+	cg.write("  return p;\n")
+	cg.write("}\n")
+	cg.write("int32_t oak_host_pages_unmap(void *p, size_t len) __attribute__((weak));\n")
+	cg.write("int32_t oak_host_pages_unmap(void *p, size_t len) { (void)len; free(p); return 0; }\n")
+	cg.write("#else\n")
+	cg.write("#include <sys/mman.h>\n")
+	cg.write("#if !defined(MAP_ANONYMOUS)\n#define MAP_ANONYMOUS MAP_ANON\n#endif\n")
+	cg.write("void *oak_host_pages_map(size_t len) __attribute__((weak));\n")
+	cg.write("void *oak_host_pages_map(size_t len) {\n")
+	cg.write("  if (len == 0) { return 0; }\n")
+	cg.write("  void *p = mmap(0, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);\n")
+	cg.write("  return p == MAP_FAILED ? 0 : p;\n")
+	cg.write("}\n")
+	cg.write("int32_t oak_host_pages_unmap(void *p, size_t len) __attribute__((weak));\n")
+	cg.write("int32_t oak_host_pages_unmap(void *p, size_t len) { return munmap(p, len) == 0 ? 0 : -1; }\n")
+	cg.write("#endif\n")
+	cg.write("#else\n")
+	cg.write("extern void *oak_host_pages_map(size_t len) __attribute__((weak));\n")
+	cg.write("extern int32_t oak_host_pages_unmap(void *p, size_t len) __attribute__((weak));\n")
+	cg.write("#endif\n")
+	cg.write("static inline void *oak_host_pages_map_call(size_t len) { if (&oak_host_pages_map == 0) { return 0; } return oak_host_pages_map(len); }\n")
+	cg.write("static inline int32_t oak_host_pages_unmap_call(void *p, size_t len) { if (&oak_host_pages_unmap == 0) { return -1; } return oak_host_pages_unmap(p, len); }\n")
+	cg.write("static inline int32_t oak_host_pages_ok(void *p) { return p != 0; }\n")
 }
 
 // programBindsExtern reports whether any extern binding in the program

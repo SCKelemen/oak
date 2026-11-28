@@ -420,12 +420,88 @@ func TestEntropySeedsAGeneratorAtTheEdge(t *testing.T) {
 	}
 }
 
+// pagesApp maps a megabyte at the edge, owns it as a Buffer, and hands a
+// core that forbids Memory.Allocate an arena over it; the memory arrives
+// zeroed and goes back to the host.
+const pagesApp = `import("arena")
+import("pagesnative")
+
+// The core allocates by bookkeeping over the span it is handed, and says so.
+squares: (heap: [*]u8, a: arena.Arena, n: u32): u64 forbids { Memory.Allocate } {
+  r: arena.Reservation = arena.arena_reserve(a, n, u32(64))
+  total: u64 = u64(0)
+  r.ok ? {
+    region: [*]u8 = subslice(heap, r.offset, n)
+    i: u32 = u32(0)
+    while i < n {
+      region[i] = u8_trunc_u32((i * i) % u32(251))
+      total = total + u64(region[i])
+      i = i + u32(1)
+    }
+  }
+  total
+}
+
+expected: (n: u32): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < n {
+    total = total + u64((i * i) % u32(251))
+    i = i + u32(1)
+  }
+  total
+}
+
+ends_zero: (bytes: []u8): Bool = bytes[0] == u8(0) && bytes[len(bytes) - u32(1)] == u8(0)
+
+main: (): i32 {
+  okb: [1]Bool
+  size: u32 = u32(1048576)
+  p: c.Ptr = pagesnative.pagesnative_map(size, span(&okb))
+  got: u64 = u64(0)
+  zeroed: Bool = false
+  freed: Bool = false
+  okb[0] ? {
+    unsafe {
+      heap: Buffer[u8] = c.own[u8](p, size)
+      zeroed = ends_zero(view(&heap))
+      capacity: u32 = len(heap)
+      got = squares(span(&heap), arena.arena_new(capacity), u32(65536))
+      freed = pagesnative.pagesnative_unmap(c.disown(heap), size)
+    }
+  }
+  refused: [1]Bool
+  _ = pagesnative.pagesnative_map(u32(0), span(&refused))
+  okb[0] && zeroed && freed && !refused[0] && got == expected(u32(65536)) ? i32(0) | i32(1)
+}
+`
+
+func TestPagesMappedAtTheEdge(t *testing.T) {
+	app := writeApp(t, "pages", pagesApp)
+	binary := filepath.Join(t.TempDir(), "pages")
+	if code, out := oak(t, "build", "-o", binary, app); code != 0 {
+		t.Fatalf("build exited %d\n%s", code, out)
+	}
+	if out, code := runWith(t, "", []string{}, binary); code != 0 {
+		t.Fatalf("pages: exit %d\n%s", code, out)
+	}
+	wasmtime := wasmtimeOrSkip(t)
+	module := filepath.Join(t.TempDir(), "pages.wasm")
+	if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, app); code != 0 {
+		t.Fatalf("WASI build exited %d\n%s", code, log)
+	}
+	if out, code := runWith(t, "", os.Environ(), wasmtime, "run", module); code != 0 {
+		t.Fatalf("WASI pages: exit %d\n%s", code, out)
+	}
+}
+
 // The simulated realizations under `oak test`: the same tape draws the same
 // inputs; streams lose and duplicate nothing through every fault; entropy
 // from the tape seeds a generator reproducibly and its unavailability fault
 // fires; a zero tape is the plainest run.
 const simulatedTests = `package main
 
+import("arena")
 import("buffer")
 import("crypto/drbg")
 import("entropysim")
@@ -543,6 +619,64 @@ PropertyEntropySimReplays: (data: []u8): () {
   test_check(ok && same, u32(8303))
 }
 
+// store_pairs reserves a header, n keys and n values from the arena it is
+// handed and returns how many of the three reservations it made; it stops
+// at the first that fails and never writes outside what it reserved.
+store_pairs: (heap: [*]u8, start: arena.Arena, n: u32): u32 forbids { Memory.Allocate } {
+  done: u32 = u32(0)
+  header: arena.Reservation = arena.arena_reserve(start, u32(64), u32(64))
+  header.ok ? {
+    done = u32(1)
+    keys: arena.Reservation = arena.arena_reserve(header.arena, n * u32(4), u32(8))
+    keys.ok ? {
+      done = u32(2)
+      values: arena.Reservation = arena.arena_reserve(keys.arena, n * u32(4), u32(8))
+      values.ok ? {
+        done = u32(3)
+        region: [*]u8 = subslice(heap, values.offset, n * u32(4))
+        i: u32 = u32(0)
+        while i < len(region) {
+          region[i] = u8(1)
+          i = i + u32(1)
+        }
+      }
+    }
+  }
+  done
+}
+
+// 8400 under each failure plan the consumer stops exactly at the plan;
+// 8401 once the plan is out of reach it completes, every failure path run.
+TestEveryAllocationFailure: (): () {
+  store: [4096]u8
+  plan: u32 = u32(0)
+  finished: Bool = false
+  while !finished && plan < u32(16) {
+    done: u32 = store_pairs(span(&store), arena.arena_failing(u32(4096), plan), u32(100))
+    test_check(done == plan || (done == u32(3) && plan >= u32(3)), u32(8400))
+    finished = done == u32(3)
+    plan = plan + u32(1)
+  }
+  test_check(finished && plan == u32(4), u32(8401))
+  ordinary: arena.Arena = arena.arena_new(u32(4096))
+  test_check(store_pairs(span(&store), ordinary, u32(100)) == u32(3), u32(8401))
+}
+
+// 8402 a tape-drawn plan, and a reset that keeps it.
+PropertyAllocationFailurePlan: (data: []u8): () {
+  t: [1]TestChoices
+  choices: [*]TestChoices = span(&t)
+  choices[0] = TestChoices { offset: u32(0) }
+  plan: u32 = test_range(choices, data, u32(0), u32(5))
+  store: [4096]u8
+  a: arena.Arena = arena.arena_failing(u32(4096), plan)
+  done: u32 = store_pairs(span(&store), a, u32(50))
+  test_check(done == (plan < u32(3) ? plan | u32(3)), u32(8402))
+  first: arena.Reservation = arena.arena_reserve(a, u32(8), u32(1))
+  kept: arena.Arena = arena.arena_reset(first.ok ? first.arena | a)
+  test_check(arena.arena_reservations(kept) == (plan == u32(0) ? u32(0) | u32(1)), u32(8402))
+}
+
 TestEntropySimUnavailable: (): () {
   roll: [4]u8 = [4]u8{ u8(7), u8(0), u8(0), u8(0) }
   t: [1]TestChoices
@@ -572,7 +706,7 @@ func TestSimulatedHostCapabilities(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("oak test exited %d\n%s", code, out)
 	}
-	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyEntropySimReplays", "TestEntropySimUnavailable"} {
+	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
 		if !strings.Contains(out, "PASS") || !strings.Contains(out, name) {
 			t.Fatalf("%s did not pass\n%s", name, out)
 		}
@@ -592,7 +726,7 @@ func TestHostCapabilitiesArePayForUse(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
-		for _, absent := range []string{"oak_host_arg", "oak_host_read", "oak_host_env", "oak_host_entropy", "getentropy"} {
+		for _, absent := range []string{"oak_host_arg", "oak_host_read", "oak_host_env", "oak_host_entropy", "getentropy", "oak_host_pages", "mmap("} {
 			if strings.Contains(code, absent) {
 				t.Errorf("%s: emits %s", name, absent)
 			}
@@ -605,6 +739,7 @@ func TestHostCapabilitiesArePayForUse(t *testing.T) {
 		echoApp:    {"int main(int argc, char **argv) {", "oak_host_argv_value = argv;", "getenv(key)"},
 		upperApp:   {"read((int)fd, buf, len)", "int main(void) {"},
 		entropyApp: {"getentropy(buf + done, n)", "int main(void) {"},
+		pagesApp:   {"MAP_PRIVATE | MAP_ANONYMOUS", "posix_memalign(&p, 65536, len)", "#define _DEFAULT_SOURCE 1", "int main(void) {"},
 	} {
 		code, err := compiler.New().WithPackageDir(writeApp(t, "app", app)).EmitC().Get()
 		if err != nil {
