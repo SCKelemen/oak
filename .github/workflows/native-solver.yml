@@ -1,0 +1,23 @@
+name: Full native solver
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-solver-${{ github.event_name == 'schedule' && github.run_attempt == 1 && github.ref || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: false
+
+jobs:
+  solver:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04-arm, macos-15]
+    uses: ./.github/workflows/native-solver-host.yml
+    with:
+      runner: ${{ matrix.runner }}

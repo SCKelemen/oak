@@ -51,7 +51,7 @@ The unrestricted native build remains the open solver gate. In cold runs on macO
 
 | # | Workstream | First deliverable | Gates | State |
 | --- | --- | --- | --- | --- |
-| P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the native self-hosted solver build remains excluded | G1, G3 | In progress |
+| P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the nine-function native solver runs on push, and the unrestricted solver has a dedicated nightly and manual workflow | G1, G3 | In progress |
 | P1 | Release engineering | Build and qualify both ARM64 archives on a tag, draft release notes, publish the first 0.x release | G4, G5 | The tag-triggered draft release workflow landed in #813. The first release is pending. |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
@@ -70,16 +70,22 @@ as linear memory lands.
 
 ## CI policy
 
-Runner capacity, not test time, bounds CI: two sessions push to
-`specification` many times an hour and each push starts about twenty
-workflows, so on 2026-11-28 the queue held 446 runs and results arrived
-hours late. Since then a push cancels the older automatic run of the same
-workflow on its branch, as pull requests already did, and every workflow that
-runs on push also runs nightly (03:00 to 04:00 UTC, staggered) on the default
-branch, which is `specification`. Reruns, manual dispatches and nightly runs
-are never cancelled: dispatch a workflow (`gh workflow run <file> --ref
-specification`) to test a commit to completion, or to bisect.
-`verification-poc.yml` keeps its commit-message opt-in and runs each opted-in
-push to completion.
+On each branch, a push workflow that has started runs to completion. GitHub
+keeps one pending push per workflow and branch, replacing it when a newer
+push arrives. The main CI matrix holds a single slot through its aggregate
+checks so its shards report on the same commit. Pull requests supersede
+earlier automatic validations on the same PR. Manual runs, reruns and
+the existing nightly suites keep their independent groups.
+`verification-poc.yml` retains its commit-message opt-in.
+
+The **Full native solver** workflow runs nightly and can also be dispatched
+with `gh workflow run native-solver.yml --ref specification`. On each ARM64
+host it builds one test executable. Eight jobs partition native functions by
+source name and run the standard compiler and verifier, with up to two shards
+running per host. They upload the verifier's individual results for that run.
+A final job starts in a fresh directory, restores those results for the same
+host and test executable, builds the solver with unrestricted native selection,
+and runs every file in `TestOakShellAgreesNative`. Cache misses undergo normal
+verification. A passing final job is the qualification result for that host.
 
 Update the State column as work lands, with the commit or PR that moved it.

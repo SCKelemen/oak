@@ -1,7 +1,5 @@
 name: Standard library
 on:
-  # Nightly full run of the default branch: pushes cancel superseded runs, so
-  # this is the run each workflow is guaranteed to complete every day.
   schedule:
     - cron: '51 3 * * *'
   workflow_dispatch:
@@ -9,11 +7,9 @@ on:
     branches: [specification, codex/stdlib-foundation, codex/stdlib-bits-endian, codex/stdlib-buffers, codex/stdlib-collections, codex/stdlib-splice, codex/stdlib-heap, codex/stdlib-serenity, codex/stdlib-strings, codex/borrow-storage, codex/runtime-strings, codex/json-codecs, codex/json-codecs-integration, codex/derived-json, codex/derived-json-integration, codex/decode-json, codex/decode-json-integration, codex/json-arrays, codex/json-options, codex/json-optimize, codex/json-speed, codex/json-gap]
   pull_request:
     branches: [specification]
-# Cancel superseded automatic PR and push runs (a push cancels the older run on
-# its branch); keep reruns, manual dispatches and nightly runs independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
   stdlib-content:

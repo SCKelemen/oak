@@ -79,7 +79,7 @@ var gateHelpers = map[string]gate{
 // excluded holds gated tests the arm64 jobs do not run, each with its
 // reason. Every entry is a known gap, not a pass.
 var excluded = map[string]string{
-	"TestOakShellAgreesNative": "builds the whole self-hosted solver natively, which takes longer than the package's 45-minute deadline",
+	"TestOakShellAgreesNative": "the full native solver workflow precomputes verifier results across jobs and runs this corpus on each ARM64 host",
 }
 
 // knownFailures holds gated tests that run but currently fail on arm64

@@ -1,0 +1,106 @@
+name: Native solver on one ARM64 host
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build the test executable shared by all jobs on this host
+        run: |
+          test "$(go env GOARCH)" = arm64
+          go test -c -o "$RUNNER_TEMP/oak.test" .
+          "$RUNNER_TEMP/oak.test" -test.list '^TestOakShellAgreesNative$' | grep -Fx TestOakShellAgreesNative
+          # tar preserves the mode and mtime used in the compiler's verdict key.
+          tar -czf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP" oak.test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-test-${{ inputs.runner }}
+          path: ${{ runner.temp }}/solver-test.tgz
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  verify:
+    needs: prepare
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-test-${{ inputs.runner }}
+          path: ${{ runner.temp }}
+      - name: Verify this shard of native solver functions
+        env:
+          OAK_CI_PREPARE_NATIVE_SOLVER: '1'
+          OAK_NATIVE_ONLY: shard:${{ matrix.shard }}/${{ strategy.job-total }}
+          OAK_NATIVE_TIMING: '1'
+          OAKCACHE: 'off'
+          TMPDIR: ${{ runner.temp }}/shard
+        run: |
+          mkdir "$TMPDIR"
+          tar -xzf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestPrepareNativeSolver$' -test.timeout 330m
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solver-verdicts-${{ inputs.runner }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/shard/oak-verify-cache/*.verdict
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  agreement:
+    needs: verify
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 195
+    env:
+      OAKCACHE: 'off'
+      OAK_NATIVE_ONLY: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: solver-test-${{ inputs.runner }}
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: solver-verdicts-${{ inputs.runner }}-*
+          path: ${{ runner.temp }}/agreement/oak-verify-cache
+          merge-multiple: true
+      - name: Build the unrestricted native solver from the verified candidates
+        env:
+          TMPDIR: ${{ runner.temp }}/agreement
+          OAK_CI_PREPARE_NATIVE_SOLVER: '1'
+          OAK_NATIVE_TIMING: '1'
+        run: |
+          compgen -G "$TMPDIR/oak-verify-cache/*.verdict" >/dev/null
+          tar -xzf "$RUNNER_TEMP/solver-test.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestPrepareNativeSolver$' -test.timeout 140m
+      - name: Run the full agreement corpus
+        env:
+          TMPDIR: ${{ runner.temp }}/agreement
+        run: |
+          "$RUNNER_TEMP/oak.test" -test.v -test.run '^TestOakShellAgreesNative$' -test.timeout 45m

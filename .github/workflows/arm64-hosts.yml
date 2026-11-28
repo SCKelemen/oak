@@ -6,8 +6,6 @@ name: ARM64 hosts
 # inventory (tools/hosttests) finds them from their host gates in the source,
 # and a gated test that skips on a host satisfying its gates fails the job.
 on:
-  # Nightly full run of the default branch: pushes cancel superseded runs, so
-  # this is the run each workflow is guaranteed to complete every day.
   schedule:
     - cron: '3 3 * * *'
   push:
@@ -19,11 +17,9 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded automatic PR and push runs (a push cancels the older run on
-# its branch); keep reruns, manual dispatches and nightly runs independent.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && github.run_attempt == 1 }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 jobs:
   host-tests:
@@ -68,3 +64,8 @@ jobs:
           OAK_REQUIRE_WASM_TESTS: '1'
           OAK_WASM_TEST_ENGINE: node
         run: go run ./tools/hosttests --run --timeout 120m
+
+      - name: Check the solver corpus with nine native functions
+        env:
+          OAK_NATIVE_ONLY: solver_init,next_pow2,node_count,exceeded,work_tick,scheduled_op,bdd_allocation_words,bdd_allocation_fits,fop_arity
+        run: go test -v . -run '^TestOakShellAgreesNative$' -count=1 -timeout 30m

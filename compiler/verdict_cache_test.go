@@ -16,6 +16,35 @@ import (
 	"github.com/SCKelemen/oak/scanner"
 )
 
+func TestNativeBodySelection(t *testing.T) {
+	for _, raw := range []string{"shard:", "shard:1", "shard:0/0", "shard:8/8", "shard:-1/8", "shard:0/8,add"} {
+		if _, err := nativeBodySelection(raw); err == nil {
+			t.Errorf("accepted invalid selection %q", raw)
+		}
+	}
+	for _, raw := range []string{"test_module.add_one", nativeUnitName("test_module.add_one")} {
+		selects, err := nativeBodySelection("sub," + raw)
+		if err != nil || !selects("sub") || !selects("test_module.add_one") || selects("add") {
+			t.Fatalf("explicit selection %q: %v", raw, err)
+		}
+	}
+	for _, name := range []string{"main", "cnf_emit_mux", "cnf_emit_binary", "test_module.add_one", "test__add_uone"} {
+		owners := 0
+		for i := 0; i < 8; i++ {
+			selects, err := nativeBodySelection(fmt.Sprintf("shard:%d/8", i))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if selects(name) {
+				owners++
+			}
+		}
+		if owners != 1 {
+			t.Errorf("%q belongs to %d shards", name, owners)
+		}
+	}
+}
+
 // The verdict cache (compiler/verdict_cache.go): a second build of the same
 // program takes every verdict from the cache; a change to a callee's body
 // re-verifies the callee and its callers and no other body; WithVerifyFresh
@@ -31,7 +60,7 @@ func TestVerdictCache(t *testing.T) {
 			"other: (a: u32) -> u32 = a * u32(3)\n" +
 			"main: (): i32 { assert(twice(u32(1)) > u32(0))\n  assert(other(u32(1)) == u32(3))\n  0 }\n"
 	}
-	tally := func(source string, fresh bool) (fromCache, verified int, verdicts map[string]string, native map[string]asm.Verdict) {
+	tally := func(t *testing.T, source string, fresh bool) (fromCache, verified int, verdicts map[string]string, native map[string]asm.Verdict) {
 		t.Helper()
 		verdicts = map[string]string{}
 		comp := New().WithSource("cache.oak", source).WithNativeBodies()
@@ -58,14 +87,32 @@ func TestVerdictCache(t *testing.T) {
 		}
 		return fromCache, verified, verdicts, model.NativeVerdicts
 	}
-	cold, total, first, firstNative := tally(program("a + u32(1)"), false)
+	cold, total, first, firstNative := tally(t, program("a + u32(1)"), false)
 	if cold != 0 || total < 3 {
 		t.Fatalf("a cold build must verify every body itself, got %d of %d from the cache", cold, total)
 	}
-	warm, again, second, secondNative := tally(program("a + u32(1)"), false)
+	warm, again, second, secondNative := tally(t, program("a + u32(1)"), false)
 	if warm != total || again != total {
 		t.Fatalf("a second build of the same program must take every verdict from the cache, got %d of %d", warm, again)
 	}
+	t.Run("shards warm an unrestricted build", func(t *testing.T) {
+		t.Setenv("TMPDIR", t.TempDir())
+		t.Setenv("OAK_VERIFY_CACHE", "")
+		verified := 0
+		for shard := 0; shard < 2; shard++ {
+			t.Setenv("OAK_NATIVE_ONLY", fmt.Sprintf("shard:%d/2", shard))
+			hits, count, _, _ := tally(t, program("a + u32(1)"), false)
+			if hits != 0 || count == 0 {
+				t.Fatalf("shard %d: %d of %d cached", shard, hits, count)
+			}
+			verified += count
+		}
+		t.Setenv("OAK_NATIVE_ONLY", "")
+		hits, count, _, _ := tally(t, program("a + u32(1)"), false)
+		if hits != total || count != total || verified != total {
+			t.Fatalf("shards verified %d candidates; unrestricted build reused %d of %d, want %d", verified, hits, count, total)
+		}
+	})
 	for name, verdict := range first {
 		if second[name] != verdict {
 			t.Errorf("%s: the cached verdict differs:\n  %s\n  %s", name, verdict, second[name])
@@ -88,11 +135,11 @@ func TestVerdictCache(t *testing.T) {
 	}
 	// A change to inc's body invalidates inc, its caller twice, and main
 	// (which reaches inc through twice); other keeps its key.
-	changed, changedTotal, _, _ := tally(program("a + u32(2)"), false)
+	changed, changedTotal, _, _ := tally(t, program("a + u32(2)"), false)
 	if changedTotal != total || changed != 1 {
 		t.Fatalf("after a callee change exactly the bodies reaching it must be re-verified, got %d of %d from the cache", changed, changedTotal)
 	}
-	fresh, freshTotal, _, _ := tally(program("a + u32(2)"), true)
+	fresh, freshTotal, _, _ := tally(t, program("a + u32(2)"), true)
 	if fresh != 0 || freshTotal != total {
 		t.Fatalf("WithVerifyFresh must bypass the cache, got %d of %d", fresh, freshTotal)
 	}
