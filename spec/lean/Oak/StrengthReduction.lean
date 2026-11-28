@@ -36,7 +36,21 @@ theorem udiv_pow_two_32 (x k : BitVec 32) : x / (1#32 <<< k) = x >>> k := by
   · exact BitVec.udiv_twoPow_eq_of_lt hk
   · have hk' : 32 ≤ k.toNat := Nat.le_of_not_lt hk
     rw [BitVec.shiftLeft_eq_zero hk', BitVec.udiv_zero, BitVec.ushiftRight_eq_zero hk']
-theorem umod_pow_two_32 (x k : BitVec 32) : x % (1#32 <<< k) = x &&& ((1#32 <<< k) - 1) := by bv_decide
+theorem umod_pow_two_32 (x k : BitVec 32) : x % (1#32 <<< k) = x &&& ((1#32 <<< k) - 1) := by
+  rw [BitVec.shiftLeft_eq']
+  by_cases hk : k.toNat < 32
+  · change x % BitVec.twoPow 32 k.toNat = x &&& (BitVec.twoPow 32 k.toNat - 1)
+    have hpow := BitVec.toNat_twoPow_of_lt hk
+    have hle : (1 : BitVec 32) ≤ BitVec.twoPow 32 k.toNat := by
+      rw [BitVec.le_def, hpow]
+      exact Nat.two_pow_pos _
+    apply BitVec.eq_of_toNat_eq
+    rw [BitVec.toNat_umod, BitVec.toNat_and, BitVec.toNat_sub_of_le hle, hpow]
+    exact (Nat.and_two_pow_sub_one_eq_mod _ _).symm
+  · have hl : 32 ≤ k.toNat := Nat.le_of_not_gt hk
+    rw [BitVec.shiftLeft_eq_zero hl]
+    simp only [BitVec.umod_zero]
+    exact (BitVec.and_allOnes (x := x)).symm
 
 /-- A nonzero constant divisor never meets the zero-divisor trap: the
     lowering's `cbz` on the divisor can go. -/

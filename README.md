@@ -240,6 +240,14 @@ records package-specific tests, public/reference oracles, Lean extractions,
 proved laws, benchmarks, and remaining gaps. Neither the complete v1 package
 set nor universal proofs of all library functions are finished.
 
+## Networking
+
+Import `net/http` for HTTP clients and servers, `net/grpc` for RPCs, and
+`net/tcp`, `net/udp`, or `net/quic` for sockets. Run `make -C lib/net`
+to build Oak, its native networking archive, and `build/oakcurl`. The client
+can fetch an HTTP response with `build/oakcurl https://example.com`.
+[Networking and testing guide](lib/net/README.md) · [oakcurl](cmd/oakcurl/README.md)
+
 ## Verification and self-hosting
 
 Save a theorem as `laws.oak`:

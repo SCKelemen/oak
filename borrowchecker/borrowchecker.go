@@ -67,7 +67,7 @@ type borrowInfo struct {
 // BorrowChecker tracks borrow states and enforces borrowing rules
 type BorrowChecker struct {
 	staticStringFunctions map[string]bool
-	globalWrites          map[string]map[string]bool
+	globalAccesses        map[string]map[string]bool
 	globalOwners          map[string]bool
 	// ownerStates maps owned array variable names to their current borrow state
 	ownerStates map[string]BorrowState
@@ -148,7 +148,7 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.unsafeDepth = 0
 	bc.consumedOwners = make(map[string]bool)
 	bc.staticStringFunctions = make(map[string]bool)
-	bc.collectGlobalWrites(program, env)
+	bc.collectGlobalAccesses(program, env)
 	for _, statement := range program.Statements {
 		if fn, ok := statement.(*ast.FunctionStatement); ok && fn.Name != nil && literalStringResult(fn.Body) {
 			bc.staticStringFunctions[fn.Name.Value] = true
@@ -218,6 +218,13 @@ func (bc *BorrowChecker) checkBlockStatement(block *ast.BlockStatement, env *typ
 	}
 }
 
+func ownsArrayStorage(typ typechecker.Type) bool {
+	if array, ok := typ.(*typechecker.ArrayType); ok {
+		return !array.IsSlice && !array.IsSpan && array.Length >= 0
+	}
+	return typechecker.HoldsOwnedArray(typ)
+}
+
 // checkFunctionStatement handles function definitions with local scope
 // Functions create a new lexical scope for borrow checking:
 // - Borrows created inside the function do not affect outer scope (state is restored)
@@ -284,11 +291,8 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 		bc.checkAggregateType(stmt.Receiver.Type, receiverType, env, false)
 		bc.registerBorrowParameter(stmt.Receiver.Name.Value, receiverType, stmt.Receiver.Type)
 		if receiverType != nil {
-			if arrType, ok := receiverType.(*typechecker.ArrayType); ok {
-				if !arrType.IsSlice && !arrType.IsSpan && arrType.Length >= 0 {
-					// Receiver is an owned array
-					bc.ownerStates[stmt.Receiver.Name.Value] = Free
-				}
+			if ownsArrayStorage(receiverType) {
+				bc.ownerStates[stmt.Receiver.Name.Value] = Free
 			}
 			funcEnv.SetType(stmt.Receiver.Name.Value, receiverType)
 		}
@@ -315,11 +319,8 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 		bc.checkAggregateType(param.Type, paramType, env, false)
 		bc.registerBorrowParameter(param.Name.Value, paramType, param.Type)
 		if paramType != nil {
-			if arrType, ok := paramType.(*typechecker.ArrayType); ok {
-				if !arrType.IsSlice && !arrType.IsSpan && arrType.Length >= 0 {
-					// Parameter is an owned array
-					bc.ownerStates[param.Name.Value] = Free
-				}
+			if ownsArrayStorage(paramType) {
+				bc.ownerStates[param.Name.Value] = Free
 			}
 			funcEnv.SetType(param.Name.Value, paramType)
 		}
@@ -516,12 +517,26 @@ func (bc *BorrowChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignment
 	}
 	bc.checkAggregateStorage(stmt.Value, env, true)
 	bc.checkExpression(stmt.Value, env)
-	bc.checkExpression(stmt.Target.Index, env)
-	if ident, ok := stmt.Target.Left.(*ast.Identifier); ok {
-		bc.checkIdentifierUse(ident, ident.Value, env, true)
-		return
+	// Field names are selectors. Only bracket indices evaluate as reads.
+	// The storage reached by a chain of fields and elements is written.
+	var place ast.Expression = stmt.Target
+	for {
+		switch p := place.(type) {
+		case *ast.IndexExpression:
+			if p.Dot {
+				bc.checkProjectedBorrowUse(p, env)
+			} else {
+				bc.checkExpression(p.Index, env)
+			}
+			place = p.Left
+		case *ast.Identifier:
+			bc.checkIdentifierUse(p, p.Value, env, true)
+			return
+		default:
+			bc.checkExpression(place, env)
+			return
+		}
 	}
-	bc.checkExpression(stmt.Target.Left, env)
 }
 
 // dropBorrowsInCurrentBlock removes borrows created in the current block
@@ -615,6 +630,7 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 	}
 
 	// Check if the value expression creates a borrow (check before we register the variable)
+	before := len(bc.Diagnostics())
 	if vd.Value != nil {
 		bc.checkExpression(vd.Value, env, varName)
 		// Projection and derived expressions must retain a multi-region
@@ -624,6 +640,9 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 				bc.bindMultipleRegionProjection(vd.Value, varName, env)
 			}
 		}
+	}
+	if array, ok := declared.(*typechecker.ArrayType); ok && (array.IsSlice || array.IsSpan) && !bc.hasErrorSince(before) {
+		bc.completeDirectBorrow(vd.Value, varName, array, vd.Name, env)
 	}
 	if _, text := env.CheckedDeclarationType(vd).(*typechecker.StringType); text {
 		valueType := env.CheckedExpressionType(vd.Value)
@@ -693,6 +712,37 @@ func (bc *BorrowChecker) checkVariableDeclaration(vd *ast.VariableDeclaration, e
 	}
 }
 
+// After checking an initializer or call argument, account for its backing
+// storage if the expression itself did not introduce a loan.
+func (bc *BorrowChecker) completeDirectBorrow(value ast.Expression, name string, array *typechecker.ArrayType, origin ast.Node, env *typechecker.TypeEnvironment) []string {
+	if _, tracked := bc.activeBorrows[name]; tracked {
+		return nil
+	}
+	if literal, ok := value.(*ast.ArrayLiteral); ok || value == nil {
+		region := &Region{}
+		if literal != nil {
+			region.Length = int64(len(literal.Elements))
+		}
+		if array.IsSpan {
+			bc.createSpanBorrowWithRegion("$storage:"+name, name, region, origin)
+		} else {
+			bc.createViewBorrowWithRegion("$storage:"+name, name, region, origin)
+		}
+		return nil
+	}
+	var sources []borrowSource
+	if match, ok := value.(*ast.MatchExpression); ok {
+		sources = bc.conditionalBorrowSources(match, env)
+	} else {
+		sources, _ = bc.sourceBorrows(value, env)
+	}
+	choices, bound := bc.bindBorrowSources(sources, name, array.IsSpan, value)
+	if !bound {
+		bc.reportBorrow(origin, CodeBorrowEscape, "cannot establish the backing owner of this view or span")
+	}
+	return choices
+}
+
 // checkTypeExpression determines if a type expression represents an owned array, view, or span
 func (bc *BorrowChecker) checkTypeExpression(typeExpr ast.Expression, varName string, env *typechecker.TypeEnvironment) {
 	// This is handled in checkVariableDeclaration by querying the type environment
@@ -725,6 +775,13 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 		bc.checkSliceExpression(e, env, targetVar)
 	case *ast.IndexExpression:
 		bc.checkIndexExpression(e, env)
+		if targetVar != "" && e.Dot {
+			if path, ok := fieldPath(e); ok {
+				if source, tracked := bc.activeBorrows[path]; tracked {
+					bc.createSubsliceWithRegion(path, targetVar, source.region, e)
+				}
+			}
+		}
 	case *ast.InfixExpression:
 		// Check both sides
 		bc.checkExpression(e.Left, env)
@@ -859,6 +916,21 @@ func (bc *BorrowChecker) extractSliceRegion(slice *ast.SliceExpression, ownerLen
 	}, true
 }
 
+// sliceOwner resolves an owned array at the actual slice occurrence. For
+// an array field the containing record owns the storage and stays borrowed.
+func (bc *BorrowChecker) sliceOwner(seq ast.Expression, env *typechecker.TypeEnvironment) (string, *typechecker.ArrayType) {
+	array, ok := env.CheckedExpressionType(seq).(*typechecker.ArrayType)
+	if !ok || array.IsSlice || array.IsSpan || array.Length < 0 {
+		return "", nil
+	}
+	if name, ok := bufferPathOwner(seq); ok {
+		if _, owner := bc.ownerStates[name]; owner {
+			return name, array
+		}
+	}
+	return "", nil
+}
+
 // checkSliceExpression checks slice operations for borrow creation
 func (bc *BorrowChecker) checkSliceExpression(slice *ast.SliceExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	// A borrow named as the sequence of a bound slice is a derivation source,
@@ -886,22 +958,10 @@ func (bc *BorrowChecker) checkSliceExpression(slice *ast.SliceExpression, env *t
 	// According to the spec, slicing an owned array [N]T creates a View borrow
 	// Slicing a View/[]T or Span/[*]T creates a derived subslice (no new borrow)
 
-	// Extract owner from slice.Seq - only returns non-empty for true owners
-	ownerName := bc.extractOwnerName(slice.Seq)
-	if ownerName != "" {
-		// This is slicing an owned array - creates a View borrow
+	if owner, array := bc.sliceOwner(slice.Seq, env); owner != "" {
 		if targetVar != "" {
-			// Try to extract region information for disjointness checks
-			var region *Region
-			if scheme, ok := env.Get(ownerName); ok {
-				if arrType, ok := scheme.Type.(*typechecker.ArrayType); ok && arrType.Length >= 0 {
-					// We know the owner's length - try to extract constant bounds
-					if r, ok := bc.extractSliceRegion(slice, arrType.Length); ok {
-						region = r
-					}
-				}
-			}
-			bc.createViewBorrowWithRegion(ownerName, targetVar, region, slice)
+			region, _ := bc.extractSliceRegion(slice, array.Length)
+			bc.createViewBorrowWithRegion(owner, targetVar, region, slice)
 		}
 		return
 	}
@@ -1088,12 +1148,28 @@ func bufferPathOwner(expr ast.Expression) (string, bool) {
 func (bc *BorrowChecker) checkIndexExpression(index *ast.IndexExpression, env *typechecker.TypeEnvironment) {
 	// Indexing doesn't create borrows, but we should check the expressions
 	bc.checkExpression(index.Left, env)
-	bc.checkExpression(index.Index, env)
+	if index.Dot {
+		bc.checkProjectedBorrowUse(index, env)
+	} else {
+		bc.checkExpression(index.Index, env)
+	}
+}
+
+// A tracked field holds its own loan. A live writable child suspends use
+// through that field just as it would suspend use through a named span.
+func (bc *BorrowChecker) checkProjectedBorrowUse(index *ast.IndexExpression, env *typechecker.TypeEnvironment) {
+	if len(bc.activeBorrows) == 0 {
+		return
+	}
+	if path, ok := fieldPath(index); ok {
+		if info, tracked := bc.activeBorrows[path]; tracked && len(info.reborrows) > 0 {
+			bc.checkIdentifierUse(index, path, env, false)
+		}
+	}
 }
 
 // checkInvocationExpression checks function calls for borrow operations
 func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
-	bc.checkCallGlobalWrites(call, env)
 	// An Objective-C message send (docs/spec/92-ffi.md section 2.12) calls
 	// the runtime under a signature the program asserts for the selector's
 	// implementation: the same kind of contract c.fn_at records, under the
@@ -1140,38 +1216,32 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 			bc.recomputeOwnerStatesFromActiveBorrows()
 		}
 	}()
-	// A direct view(&owner) or span(&owner) argument is a borrow for the
-	// duration of this call. When that exact argument supplies the region of
-	// a named borrowed result, bindRegionCall below transfers the borrow into
-	// the result instead; creating a second temporary would make an inline
-	// writable return conflict with itself.
+	// Check effects while argument temporaries and any retained result
+	// borrow are live, before the cleanup above releases temporaries.
+	defer bc.checkCallGlobalAccesses(call, env)
+	// A region result takes over its argument's loan after every argument
+	// has been evaluated. Keep the argument live until that transfer.
 	var retainedRegionArg ast.Expression
+	var retainedTemp string
 	if targetVar != "" {
-		if _, arg, _, ok := regionCallResult(call, env); ok {
-			retainedRegionArg = arg
+		_, retainedRegionArg, _, _ = regionCallResult(call, env)
+	}
+	ordinaryCall := true
+	if callee, named := call.Function.(*ast.Identifier); named {
+		// A builtin that derives or observes a descriptor checks its
+		// source itself. An ordinary callee receives the loan.
+		switch callee.Value {
+		case "subslice", "view_as", "span_as", "len", "str_bytes", "str_from_utf8":
+			ordinaryCall = false
 		}
 	}
+	var namedSpans []string
 	for i, arg := range call.Arguments {
 		if inner, ok := arg.(*ast.InvocationExpression); ok && isStringViewConversion(inner) {
 			name := fmt.Sprintf("$argument:%d:%p", i, call)
 			bc.checkStringViewCall(inner, env, name)
 			temporaries = append(temporaries, name)
 			continue
-		}
-		if inner, ok := arg.(*ast.InvocationExpression); ok && arg != retainedRegionArg {
-			if ident, isIdent := inner.Function.(*ast.Identifier); isIdent {
-				name := fmt.Sprintf("$argument:%d:%p", i, call)
-				switch ident.Value {
-				case "view":
-					bc.checkViewCall(inner, env, name)
-					temporaries = append(temporaries, name)
-					continue
-				case "span":
-					bc.checkSpanCall(inner, env, name)
-					temporaries = append(temporaries, name)
-					continue
-				}
-			}
 		}
 		// A boundary span (docs/spec/92-ffi.md section 2.5.2) is a read use
 		// of the view's owner, or a write use of the span's owner, for the
@@ -1209,17 +1279,66 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		// closed.
 		regionAccepted := false
 		if callee, isIdent := call.Function.(*ast.Identifier); isIdent && regionParameterAccepts(callee.Value, i, env) {
-			if _, traced := bc.sourceBorrows(arg, env); traced {
+			if sources, traced := bc.sourceBorrows(arg, env); traced {
 				regionAccepted = true
+				if !isDirectBorrowType(env.CheckedExpressionType(arg)) {
+					for _, source := range sources {
+						if !source.isOwner && source.kind == BorrowSpan {
+							namedSpans = append(namedSpans, source.name)
+						}
+					}
+				}
 			}
 		}
 		if !regionAccepted {
 			bc.checkAggregateStorage(arg, env, false)
 		}
+		array, borrowed := env.CheckedExpressionType(arg).(*typechecker.ArrayType)
+		if ordinaryCall && borrowed && (array.IsSlice || array.IsSpan) {
+			// A named descriptor already holds a live loan. A nested call
+			// may use it to finish evaluating a scalar argument before the
+			// outer callee receives any of its parameters.
+			if path, ok := fieldPath(arg); ok {
+				if _, tracked := bc.activeBorrows[path]; tracked {
+					bc.checkExpression(arg, env)
+					if array.IsSpan {
+						namedSpans = append(namedSpans, path)
+					}
+					continue
+				}
+			}
+			name := fmt.Sprintf("$argument:%d:%p", i, call)
+			before := len(bc.Diagnostics())
+			bc.checkExpression(arg, env, name)
+			temporaries = append(temporaries, name)
+			if !bc.hasErrorSince(before) {
+				choices := bc.completeDirectBorrow(arg, name, array, arg, env)
+				temporaries = append(temporaries, choices...)
+			}
+			if arg == retainedRegionArg {
+				retainedTemp = name
+			}
+			continue
+		}
 		if i == 0 && skipDerivationSource {
 			continue
 		}
 		bc.checkExpression(arg, env)
+	}
+
+	// Every named span must still be available at entry to the callee.
+	// Distinct live spans already passed sibling/owner admission when
+	// created. Passing the same binding twice would bypass that admission.
+	seen := make(map[string]bool)
+	for _, path := range namedSpans {
+		if seen[path] {
+			bc.reportBorrow(call, CodeReborrowOverlap, fmt.Sprintf("writable span %q is passed to more than one parameter of the same call", path))
+			continue
+		}
+		seen[path] = true
+		if info := bc.activeBorrows[path]; len(info.reborrows) != 0 {
+			bc.checkIdentifierUse(call, path, env, false)
+		}
 	}
 
 	// An inbound buffer borrow (docs/spec/92-ffi.md section 2.7): the
@@ -1316,6 +1435,10 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 		// A region-indexed function (docs/spec/50-borrowing.md section 8c):
 		// the binding reborrows the argument in the region position.
 		if targetVar != "" {
+			if retainedTemp != "" {
+				bc.dropBorrow(retainedTemp)
+				bc.recomputeOwnerStatesFromActiveBorrows()
+			}
 			bc.bindRegionCall(call, targetVar, env)
 		}
 	}
@@ -1457,18 +1580,19 @@ func (bc *BorrowChecker) checkViewCall(call *ast.InvocationExpression, env *type
 	}
 
 	if targetVar != "" {
-		// view() creates a view of the entire array - region is [0, length)
-		var region *Region
-		if scheme, ok := env.Get(ownerName); ok {
-			if arrType, ok := scheme.Type.(*typechecker.ArrayType); ok && arrType.Length >= 0 {
-				region = &Region{
-					Offset: 0,
-					Length: arrType.Length,
-				}
-			}
-		}
+		region := borrowOperandRegion(call.Arguments[0], env)
 		bc.createViewBorrowWithRegion(ownerName, targetVar, region, call)
 	}
+}
+
+// Resolve the length at this occurrence, including local bindings and array fields.
+func borrowOperandRegion(operand ast.Expression, env *typechecker.TypeEnvironment) *Region {
+	if address, ok := operand.(*ast.PrefixExpression); ok && address.Operator == "&" {
+		if array, ok := env.CheckedExpressionType(address.Right).(*typechecker.ArrayType); ok && !array.IsSlice && !array.IsSpan && array.Length >= 0 {
+			return &Region{Length: array.Length}
+		}
+	}
+	return nil
 }
 
 // checkSpanCall handles span() calls: creates a unique writable borrow
@@ -1490,16 +1614,7 @@ func (bc *BorrowChecker) checkSpanCall(call *ast.InvocationExpression, env *type
 	}
 
 	if targetVar != "" {
-		// span() creates a span of the entire array - region is [0, length)
-		var region *Region
-		if scheme, ok := env.Get(ownerName); ok {
-			if arrType, ok := scheme.Type.(*typechecker.ArrayType); ok && arrType.Length >= 0 {
-				region = &Region{
-					Offset: 0,
-					Length: arrType.Length,
-				}
-			}
-		}
+		region := borrowOperandRegion(call.Arguments[0], env)
 		bc.createSpanBorrowWithRegion(ownerName, targetVar, region, call)
 	}
 }

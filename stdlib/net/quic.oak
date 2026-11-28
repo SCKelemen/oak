@@ -1,0 +1,44 @@
+package quic
+
+netstream := import("net/stream")
+import("net/status")
+
+pub(opaque) Listener: type = struct { id: i64 }
+pub(opaque) Connection: type = struct { id: i64 }
+
+native_quic_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size, alpn: c.Ptr, alpn_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_listen")
+native_quic_accept: (id: c.Int64, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_accept")
+native_quic_dial: (address: c.Ptr, address_len: c.Size, alpn: c.Ptr, alpn_len: c.Size, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_dial")
+native_quic_stream: (id: c.Int64, open: c.UInt32, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_stream")
+native_quic_stop: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_stop")
+native_quic_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_close")
+native_net_port: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_port")
+
+pub listen: (address: string, cert: string, key: string, alpn: string): Result[Listener, status.Code] {
+  address_bytes: []u8 = str_bytes(address)
+  cert_bytes: []u8 = str_bytes(cert)
+  key_bytes: []u8 = str_bytes(key)
+  alpn_bytes: []u8 = str_bytes(alpn)
+  value: i64 = i64(native_quic_listen(c.span_of(address_bytes), c.span_of(cert_bytes), c.span_of(key_bytes), c.span_of(alpn_bytes)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Listener { id: value }) }
+}
+pub accept: (socket: Listener, timeout_ms: u32): Result[Connection, status.Code] {
+  value: i64 = i64(native_quic_accept(c.Int64(socket.id), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Connection { id: value }) }
+}
+pub dial: (address: string, alpn: string, roots: string, timeout_ms: u32): Result[Connection, status.Code] {
+  address_bytes: []u8 = str_bytes(address)
+  alpn_bytes: []u8 = str_bytes(alpn)
+  roots_bytes: []u8 = str_bytes(roots)
+  value: i64 = i64(native_quic_dial(c.span_of(address_bytes), c.span_of(alpn_bytes), c.span_of(roots_bytes), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Connection { id: value }) }
+}
+stream_with: (conn: Connection, open: u32, timeout_ms: u32): Result[netstream.Stream, status.Code] {
+  value: i64 = i64(native_quic_stream(c.Int64(conn.id), c.UInt32(open), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(netstream.Stream { id: value }) }
+}
+pub open_stream: (conn: Connection, timeout_ms: u32): Result[netstream.Stream, status.Code] = stream_with(conn, u32(1), timeout_ms)
+pub accept_stream: (conn: Connection, timeout_ms: u32): Result[netstream.Stream, status.Code] = stream_with(conn, u32(0), timeout_ms)
+pub port: (socket: Listener): Result[u32, status.Code] = status.count(i64(native_net_port(c.Int64(socket.id))))
+pub close: (conn: Connection): () { native_quic_close(c.Int64(conn.id)) }
+pub stop: (socket: Listener): () { native_quic_stop(c.Int64(socket.id)) }

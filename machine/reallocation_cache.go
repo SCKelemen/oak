@@ -35,12 +35,13 @@ type ReallocationCache struct {
 }
 
 type reallocationDecision struct {
-	Arch     string
-	Frame    int64
-	Items    []asm.Item
-	Clobbers []asm.Register
-	Objects  []FrameObject
-	Options  AllocationOptions
+	Arch         string
+	Frame        int64
+	OutgoingArgs int64
+	Items        []asm.Item
+	Clobbers     []asm.Register
+	Objects      []FrameObject
+	Options      AllocationOptions
 }
 
 type reallocationPayload struct {
@@ -83,7 +84,7 @@ func (c *ReallocationCache) ApplyWithOptions(fn *asm.Function, objects []FrameOb
 		return reallocateSummary(fn, objects, options)
 	}
 	input, encodable := encodeReallocation(reallocationDecision{
-		Arch: fn.Arch, Frame: fn.Frame, Items: fn.Items, Clobbers: fn.Clobbers, Objects: objects, Options: options,
+		Arch: fn.Arch, Frame: fn.Frame, OutgoingArgs: fn.OutgoingArgs, Items: fn.Items, Clobbers: fn.Clobbers, Objects: objects, Options: options,
 	}, reallocationCacheBytes)
 	if !encodable {
 		return reallocateSummary(fn, objects, options)
@@ -213,7 +214,7 @@ var reallocationEncodingTypes = func() map[reflect.Type]uint64 {
 // Reject struct extensions until the key and payload copier are reviewed
 // together, even if a new field happens to use an already allowed type.
 var reallocationEncodingFields = map[reflect.Type]int{
-	reflect.TypeOf(reallocationDecision{}): 6, reflect.TypeOf(reallocationPayload{}): 3, reflect.TypeOf(ReallocationSummary{}): 4, reflect.TypeOf(AllocationOptions{}): 1,
+	reflect.TypeOf(reallocationDecision{}): 7, reflect.TypeOf(reallocationPayload{}): 3, reflect.TypeOf(ReallocationSummary{}): 4, reflect.TypeOf(AllocationOptions{}): 1,
 	reflect.TypeOf(asm.Instruction{}): 6, reflect.TypeOf(asm.Label{}): 2, reflect.TypeOf(asm.Align{}): 2,
 	reflect.TypeOf(asm.Register{}): 6, reflect.TypeOf(asm.Memory{}): 7, reflect.TypeOf(asm.RegisterList{}): 1,
 	reflect.TypeOf(asm.Immediate{}): 3, reflect.TypeOf(asm.FloatImmediate{}): 1, reflect.TypeOf(asm.Symbol{}): 2,

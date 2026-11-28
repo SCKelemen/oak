@@ -21,7 +21,7 @@ func TestTypeChecker_InterfaceType(t *testing.T) {
 
 	for _, tt := range tests {
 		tc := setupTypeChecker(tt.input)
-		program := parseProgram(tt.input)
+		program := parseSyntaxSpec(t, tt.input)
 		tc.CheckProgram(program)
 
 		hasError := len(tc.Errors()) > 0
@@ -41,8 +41,8 @@ func TestTypeChecker_InterfaceSatisfaction(t *testing.T) {
 			name: "type implements interface with matching method",
 			input: `
 Reader: interface = fn (self) read() -> i32
-Uart: type = { port: u32 }
-fn (u: *Uart) read() -> i32 { 0 }
+Uart: type = | Port: u32 | Closed
+fn (u: Uart) read() -> i32 { 0 }
 `,
 			hasError: false,
 		},
@@ -50,7 +50,7 @@ fn (u: *Uart) read() -> i32 { 0 }
 			name: "type missing required method",
 			input: `
 Reader: interface = fn (self) read() -> i32
-Uart: type = { port: u32 }
+Uart: type = | Port: u32 | Closed
 `,
 			hasError: true, // Uart doesn't implement read method
 		},
@@ -58,8 +58,8 @@ Uart: type = { port: u32 }
 			name: "method with wrong return type",
 			input: `
 Reader: interface = fn (self) read() -> i32
-Uart: type = { port: u32 }
-fn (u: *Uart) read() -> u32 { 0 }
+Uart: type = | Port: u32 | Closed
+fn (u: Uart) read() -> u32 { 0 }
 `,
 			hasError: true, // Return type mismatch
 		},
@@ -67,8 +67,8 @@ fn (u: *Uart) read() -> u32 { 0 }
 			name: "method with wrong parameter count",
 			input: `
 Reader: interface = fn (self) read() -> i32
-Uart: type = { port: u32 }
-fn (u: *Uart) read(extra: i32) -> i32 { 0 }
+Uart: type = | Port: u32 | Closed
+fn (u: Uart) read(extra: i32) -> i32 { 0 }
 `,
 			hasError: true, // Parameter count mismatch
 		},
@@ -77,7 +77,11 @@ fn (u: *Uart) read(extra: i32) -> i32 { 0 }
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tc := setupTypeChecker(tt.input)
-			program := parseProgram(tt.input)
+			program := parseSyntaxSpec(t, tt.input+`
+requires_reader[T: Reader]: (device: T): T = device
+port: Uart
+checked: Uart = requires_reader(port)
+`)
 			tc.CheckProgram(program)
 
 			hasError := len(tc.Errors()) > 0
@@ -91,12 +95,12 @@ fn (u: *Uart) read(extra: i32) -> i32 { 0 }
 func TestTypeChecker_InterfaceMethodParameters(t *testing.T) {
 	input := `
 Reader: interface = fn (self) read(buf: i32, len: u32) -> i32
-Uart: type = { port: u32 }
-fn (u: *Uart) read(buf: i32, len: u32) -> i32 { 0 }
+Uart: type = | Port: u32 | Closed
+fn (u: Uart) read(buf: i32, len: u32) -> i32 { 0 }
 `
 
 	tc := setupTypeChecker(input)
-	program := parseProgram(input)
+	program := parseSyntaxSpec(t, input)
 	tc.CheckProgram(program)
 
 	if len(tc.Errors()) > 0 {

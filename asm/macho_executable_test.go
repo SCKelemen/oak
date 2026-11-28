@@ -517,9 +517,22 @@ func TestWriteExecutableDarwinRuns(t *testing.T) {
 	if err := os.WriteFile(bad, tampered, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := exec.Command(bad).Run(); err == nil {
-		t.Fatal("a tampered image ran")
-	} else if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != -1 {
-		t.Fatalf("a tampered image ended with %v, want death by signal", err)
+	err = exec.Command(bad).Run()
+	if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == -1 {
+		return // killed: the kernel enforced the signature
 	}
+	// The image ran. Whether the kernel enforces code signatures is the
+	// host's policy, not the image's: GitHub's macOS runners are virtual
+	// machines that run a tampered image (the flipped bit turns `mov w0,
+	// #42` into `mov w1, #42`, so it exits with argc, 1). What the image
+	// owes is a signature that covers __text, which codesign checks on any
+	// host.
+	codesign, lookErr := exec.LookPath("codesign")
+	if lookErr != nil {
+		t.Fatalf("a tampered image ended with %v instead of death by signal, and there is no codesign to tell a relaxed host from an unbound signature", err)
+	}
+	if out, verifyErr := exec.Command(codesign, "--verify", "--strict", bad).CombinedOutput(); verifyErr == nil {
+		t.Fatalf("a tampered image ended with %v and codesign accepts it: the signature does not cover __text\n%s", err, out)
+	}
+	t.Logf("this host's kernel ran a tampered image (%v); codesign rejects it, so the signature covers __text", err)
 }

@@ -58,9 +58,15 @@ func TestRegionsOverlapHalfOpenSemantics(t *testing.T) {
 			overlap: false,
 		},
 		{
-			name:    "negative offsets still use interval arithmetic",
+			name:    "negative offsets fail closed",
 			left:    &Region{Offset: -8, Length: 4},
 			right:   &Region{Offset: -6, Length: 4},
+			overlap: true,
+		},
+		{
+			name:    "overflow conflicts with an empty region",
+			left:    &Region{Offset: maxRegionInt64, Length: 1},
+			right:   &Region{Offset: 0, Length: 0},
 			overlap: true,
 		},
 		{

@@ -1,7 +1,6 @@
 package parser
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -14,11 +13,11 @@ func TestParser_ADTTypeRouting(t *testing.T) {
 		expected string // Expected AST node type or error message
 	}{
 		{
-			input:    "Encoding: type = {}",
+			input:    "Encoding: type = | Utf8 | Utf16",
 			expected: "ADTType", // Should parse as ADT type definition
 		},
 		{
-			input:    "Utf8: type = {}",
+			input:    "Mode: type = | Read | Write",
 			expected: "ADTType",
 		},
 		{
@@ -32,20 +31,8 @@ func TestParser_ADTTypeRouting(t *testing.T) {
 		p := New(l)
 		program := p.ParseProgram()
 
-		if len(p.Errors()) > 0 {
-			// Check if error is about routing bug
-			hasRoutingBug := false
-			for _, err := range p.Errors() {
-				if strings.Contains(err, "routing bug") || strings.Contains(err, "unexpected token in type expression: type") {
-					hasRoutingBug = true
-					t.Errorf("Parser routing bug for input %q: %v", tt.input, p.Errors())
-					break
-				}
-			}
-			if !hasRoutingBug {
-				// Other errors are okay for now
-				continue
-			}
+		if errs := p.Errors(); len(errs) > 0 {
+			t.Fatalf("%s: %v", tt.input, errs)
 		}
 
 		if len(program.Statements) == 0 {

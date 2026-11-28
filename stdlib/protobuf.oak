@@ -1,0 +1,109 @@
+package protobuf
+
+import("bytes")
+import("varint")
+
+pub Error: type = Malformed | UnsupportedWireType | NoSpace
+// For bytes and fixed-width fields, start and size identify a view in src.
+// For a varint, value contains its decoded bits. next starts the next field.
+pub Field: type = struct { number: u32, wire: u32, value: u64, start: u32, size: u32, next: u32 }
+Word: type = struct { bits: u64, next: u32, valid: Bool }
+
+// Protobuf readers accept padded varints. The existing Oak varint encoder
+// emits the shortest form, and its canonical-only reader has a stricter contract.
+read_word: (src: []u8, offset: u32): Word {
+  at: u32 = offset
+  width: u32 = u32(0)
+  bits: u64 = u64(0)
+  valid: Bool = false
+  while at < len(src) && width < u32(10) && !valid {
+    octet: u8 = src[at]
+    bits = bits | (u64(octet & u8(127)) << u64(width * u32(7)))
+    at = at + u32(1)
+    width = width + u32(1)
+    valid = octet < u8(128) && (width < u32(10) || octet <= u8(1))
+  }
+  Word { bits: bits, next: at, valid: valid }
+}
+valid_number: (number: u32): Bool = number > u32(0) && number <= u32(536870911)
+
+pub read: (src: []u8, offset: u32): Result[Field, Error] {
+  tag: Word = read_word(src, offset)
+  number: u32 = u32_trunc_u64(tag.bits >> u64(3))
+  wire: u32 = u32_trunc_u64(tag.bits & u64(7))
+  !tag.valid || tag.bits > u64(4294967295) || !valid_number(number) ? { .Err(.Malformed) } |
+  wire == u32(0) ? {
+    item: Word = read_word(src, tag.next)
+    item.valid ? { .Ok(Field { number: number, wire: wire, value: item.bits, start: tag.next, size: item.next - tag.next, next: item.next }) } | { .Err(.Malformed) }
+  } | wire == u32(2) ? {
+    length: Word = read_word(src, tag.next)
+    !length.valid || length.bits > u64(len(src) - length.next) ? { .Err(.Malformed) } | {
+      n: u32 = u32_trunc_u64(length.bits)
+      .Ok(Field { number: number, wire: wire, value: u64(0), start: length.next, size: n, next: length.next + n })
+    }
+  } | wire == u32(1) || wire == u32(5) ? {
+    width: u32 = wire == u32(1) ? u32(8) | u32(4)
+    bytes.range_fits(len(src), tag.next, width) ? {
+      .Ok(Field { number: number, wire: wire, value: u64(0), start: tag.next, size: width, next: tag.next + width })
+    } | { .Err(.Malformed) }
+  } | { .Err(.UnsupportedWireType) }
+}
+
+// Both writers return the next offset and leave dst untouched on failure.
+pub put_uint: (dst: [*]u8, offset: u32, number: u32, value: u64): Result[u32, Error] {
+  tag: u64 = u64(number) << u64(3)
+  header: u32 = varint.varint_size(tag)
+  width: u32 = header + varint.varint_size(value)
+  !valid_number(number) ? { .Err(.Malformed) } |
+  !bytes.range_fits(len(dst), offset, width) ? { .Err(.NoSpace) } | {
+    _ = varint.varint_encode(dst, offset, tag)
+    _ = varint.varint_encode(dst, offset + header, value)
+    .Ok(offset + width)
+  }
+}
+pub put_bytes: (dst: [*]u8, offset: u32, number: u32, data: []u8): Result[u32, Error] {
+  tag: u64 = (u64(number) << u64(3)) | u64(2)
+  key_size: u32 = varint.varint_size(tag)
+  header: u32 = key_size + varint.varint_size(u64(len(data)))
+  !valid_number(number) ? { .Err(.Malformed) } |
+  !bytes.range_fits(len(dst), offset, header) || !bytes.range_fits(len(dst), offset + header, len(data)) ? { .Err(.NoSpace) } | {
+    _ = varint.varint_encode(dst, offset, tag)
+    _ = varint.varint_encode(dst, offset + key_size, u64(len(data)))
+    _ = bytes.copy_at(dst, offset + header, data)
+    .Ok(offset + header + len(data))
+  }
+}
+
+// Proto3 implicit-presence scalars default to zero or empty. The last
+// matching occurrence wins. Scan to the end to also validate trailing fields.
+last: (src: []u8, number: u32, wire: u32, text_field: Bool): Result[Field, Error] {
+  found: Field = Field { number: number, wire: wire, value: u64(0), start: u32(0), size: u32(0), next: u32(0) }
+  offset: u32 = u32(0)
+  ok: Bool = true
+  reason: Error = .Malformed
+  while offset < len(src) && ok {
+    read(src, offset) ?
+      | .Err(e) => { reason = e; ok = false }
+      | .Ok(f) => {
+        f.number == number && f.wire == wire ? {
+          found = f
+          text_field && !is_valid_utf8(subslice(src, f.start, f.size)) ? { ok = false }
+        }
+        offset = f.next
+      }
+  }
+  ok ? { .Ok(found) } | { .Err(reason) }
+}
+pub Window: type = struct { start: u32, size: u32 }
+pub get_bytes: (src: []u8, number: u32): Result[Window, Error] {
+  field: Field = try last(src, number, u32(2), false)
+  .Ok(Window { start: field.start, size: field.size })
+}
+pub get_text: (src: []u8, number: u32): Result[Window, Error] {
+  field: Field = try last(src, number, u32(2), true)
+  .Ok(Window { start: field.start, size: field.size })
+}
+pub get_uint: (src: []u8, number: u32): Result[u64, Error] {
+  field: Field = try last(src, number, u32(0), false)
+  .Ok(field.value)
+}

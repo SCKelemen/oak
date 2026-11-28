@@ -81,7 +81,7 @@ func ElideEmptyFrame(fn *asm.Function) (*asm.Function, int, error) {
 	}
 	lifted.reindex()
 	lifted.Asm.Items = lifted.Items()
-	lifted.Asm.Frame = 0
+	lifted.Asm.Frame, lifted.Asm.OutgoingArgs = 0, 0
 	return lifted.Asm, 1, nil
 }
 

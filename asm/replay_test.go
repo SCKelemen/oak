@@ -51,7 +51,10 @@ func readTermDAG(path string) (roots []*term, widths map[string]int, err error) 
 			if err != nil || id != len(nodes) {
 				return nil, nil, fmt.Errorf("line %d: node %q out of order", line, fields[0])
 			}
-			kind, _ := strconv.Atoi(fields[1])
+			kind, err := strconv.Atoi(fields[1])
+			if err != nil || kind < 0 || kind > int(termQuant) {
+				return nil, nil, fmt.Errorf("line %d: invalid term kind %q", line, fields[1])
+			}
 			width, _ := strconv.Atoi(fields[2])
 			declared, _ := strconv.Atoi(fields[3])
 			value, _ := strconv.ParseUint(fields[6], 10, 64)

@@ -29,6 +29,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"hash/fnv"
 	"io"
 	"os"
 	"os/exec"
@@ -95,9 +96,14 @@ func main() {
 	run := flag.Bool("run", false, "run the gated tests instead of listing them")
 	packages := flag.String("packages", strings.Join(defaultPackages, ","), "comma-separated package directories")
 	timeout := flag.Duration("timeout", 90*time.Minute, "go test -timeout for each package")
+	shard := flag.Uint("shard", 0, "zero-based host-test shard")
+	shards := flag.Uint("shards", 1, "number of host-test shards")
 	flag.Parse()
 	dirs := strings.Split(*packages, ",")
 	inventory, err := inventoryOf(dirs)
+	if err == nil {
+		inventory, err = shardInventory(inventory, *shard, *shards)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hosttests:", err)
 		os.Exit(2)
@@ -123,6 +129,33 @@ func main() {
 	if failed {
 		os.Exit(1)
 	}
+}
+
+// Shard by test name so unrelated additions leave existing tests in place.
+func shardInventory(inventory map[string]map[string]gate, index, count uint) (map[string]map[string]gate, error) {
+	if index >= count {
+		return nil, fmt.Errorf("shard %d outside %d shards", index, count)
+	}
+	if count == 1 {
+		return inventory, nil
+	}
+	selected := make(map[string]map[string]gate)
+	for dir, tests := range inventory {
+		for name, gates := range tests {
+			h := fnv.New32a()
+			h.Write([]byte(name))
+			if uint(h.Sum32())%count == index {
+				if selected[dir] == nil {
+					selected[dir] = make(map[string]gate)
+				}
+				selected[dir][name] = gates
+			}
+		}
+	}
+	if len(selected) == 0 {
+		return nil, fmt.Errorf("no host tests in shard %d of %d", index, count)
+	}
+	return selected, nil
 }
 
 // inventoryOf maps each directory to its gated tests (name to gates),

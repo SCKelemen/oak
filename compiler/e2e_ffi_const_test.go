@@ -191,3 +191,16 @@ main: (): i32 { i32(X) }
 		t.Fatalf("expected the interpreter to reject c.const, got %s", result.Inspect())
 	}
 }
+
+// Host hooks are generated static functions and have no external symbol to
+// resolve. A target header must still allow an optimized call to such a hook.
+func TestE2ETargetConstantWithHostArgs(t *testing.T) {
+	src := `arg_count: (): c.Int64 effects { Host.Read } = c.extern("oak_host_arg_count")
+eof: c.Int = c.const("EOF","<stdio.h>")
+main: (): i32 { i64(arg_count()) > i64(0) && i32(eof) < i32(0) ? 42 | 0 }
+`
+	_, code, abnormal := buildAndRunFrom(t, "ffi_const_host", New().WithSource("ffi_const_host.oak", src))
+	if abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
+	}
+}

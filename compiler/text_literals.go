@@ -70,7 +70,9 @@ func lowerTextLiterals(program *ast.Program) error {
 			if err != nil {
 				return nil, err
 			}
-			globals = append(globals, tree.Root.Statements...)
+			array := tree.Root.Statements[0].(*ast.VariableDeclaration)
+			array.LiteralStorage = true
+			globals = append(globals, array)
 		}
 		tree, err := New().WithSource("text_literal.oak", "view(&"+owner+")").Parse().Get()
 		if err != nil {

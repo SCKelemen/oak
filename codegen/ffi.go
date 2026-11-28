@@ -678,28 +678,20 @@ var arm64HelperSources = map[string]string{
 `,
 }
 
-// hostBoundaryShims are the host package's C entry points, which the
-// code generator defines itself (emitHostBoundary, emitHostReads), with
-// their C parameter lists.
-var hostBoundaryShims = map[string]string{
-	"oak_host_write_call":             "int64_t fd, const uint8_t *buf, size_t len",
-	"oak_host_read_call":              "int64_t fd, uint8_t *buf, size_t len",
-	"oak_host_arg_count":              "void",
-	"oak_host_arg_copy":               "int64_t index, uint8_t *buf, size_t len",
-	"oak_host_env_copy":               "const uint8_t *name, size_t name_len, uint8_t *buf, size_t len",
-	"oak_host_entropy_call":           "uint8_t *buf, size_t len",
-	"oak_host_pages_map_call":         "size_t len",
-	"oak_host_pages_unmap_call":       "void *p, size_t len",
-	"oak_host_pages_ok":               "void *p",
-	"oak_time_native_realtime_nanos":  "void",
-	"oak_time_native_monotonic_nanos": "void",
-}
-
-// hostBoundaryShimReturns are the shims whose C result is not int64_t.
-var hostBoundaryShimReturns = map[string]string{
-	"oak_host_pages_map_call":   "void *",
-	"oak_host_pages_unmap_call": "int32_t",
-	"oak_host_pages_ok":         "int32_t",
+// These functions are defined in the generated translation unit. Call their
+// C definitions directly, including when the program imports foreign headers.
+var hostBoundaryShims = map[string]bool{
+	"oak_host_write_call":             true,
+	"oak_host_read_call":              true,
+	"oak_host_arg_count":              true,
+	"oak_host_arg_copy":               true,
+	"oak_host_env_copy":               true,
+	"oak_host_entropy_call":           true,
+	"oak_host_pages_map_call":         true,
+	"oak_host_pages_unmap_call":       true,
+	"oak_host_pages_ok":               true,
+	"oak_time_native_realtime_nanos":  true,
+	"oak_time_native_monotonic_nanos": true,
 }
 
 // emitExternPrototype emits the foreign declaration an extern binding
@@ -713,20 +705,7 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 		cg.write("OAK_INVALID_EXTERN_SYMBOL;\n")
 		return
 	}
-	if params, ok := hostBoundaryShims[symbol]; ok {
-		// The host boundary's shims are declared once, by emitHostBoundary
-		// and emitHostReads, with the signatures the freestanding chapter
-		// fixes; a second prototype spelled from the Oak binding's C types
-		// (void * for c.Ptr) would conflict with them. A program that
-		// includes foreign headers calls through the asm-labeled alias, so
-		// that alias gets the boundary's signature too.
-		if len(cg.foreignHeaders) != 0 {
-			returns := "int64_t"
-			if r, ok := hostBoundaryShimReturns[symbol]; ok {
-				returns = r
-			}
-			cg.write(fmt.Sprintf("extern %s %s( %s ) __asm__(OAK_ASM_SYMBOL(\"%s\"));\n", returns, cg.externCallee(symbol), params, symbol))
-		}
+	if hostBoundaryShims[symbol] {
 		return
 	}
 	returnType := "void"
@@ -768,7 +747,7 @@ func (cg *CodeGenerator) emitExternPrototype(fn *ast.FunctionStatement) {
 // for target constants — Oak's asm-labeled declaration of it (section
 // 2.11). The symbol has passed ValidCSymbol at the call sites that use this.
 func (cg *CodeGenerator) externCallee(symbol string) string {
-	if len(cg.foreignHeaders) != 0 {
+	if len(cg.foreignHeaders) != 0 && !hostBoundaryShims[symbol] {
 		return "oak_extern_" + symbol
 	}
 	return symbol

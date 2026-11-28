@@ -121,7 +121,7 @@ func crossLink(t *testing.T, tgt target.Target, comp Compilation) string {
 	if err != nil || drv.Kind == "host" {
 		t.Skipf("no cross compiler for %s on this host (%v)", tgt, err)
 	}
-	native, err := comp.EmitNative(ObjectFormat(tgt)).Get()
+	native, err := comp.WithTarget(tgt).EmitNative(ObjectFormat(tgt)).Get()
 	if err != nil {
 		t.Fatal(err)
 	}

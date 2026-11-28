@@ -23,7 +23,8 @@ Oak prefers a tight syntactic surface in which punctuation carries a stable mean
 | `[*]T` | writable span |
 | `[N]T` | fixed-size owned array |
 
-`->` is not a match-arm spelling. `=>` is not a function-type spelling.
+Write match arms with `=>`. The parser also accepts `->` in a match arm
+for compatibility with older source. Function types use `->`.
 
 `Type::Case` is legacy syntax and not canonical.
 
@@ -747,9 +748,9 @@ Semicolons may separate statements in explicit single-line blocks, but normal Oa
 
 ## 6. ADTs
 
-Inline declarations take no leading pipe — the `=` already introduces the
-alternatives, and payload-carrying variants are unambiguous (aliases are
-bare identifiers, records use braces):
+Canonical inline declarations put the first variant immediately after `=`.
+The parser also accepts a leading pipe. A colon introduces a variant's
+payload type.
 
 ```oak
 Case: type = Upper | Lower | Title | Modifier | Other
@@ -764,6 +765,9 @@ Option[T]: type =
   | Some: T
   | None
 ```
+
+The declaration `Some: T` gives the constructor its argument type.
+A value expression such as `.Some(x)` supplies that argument.
 
 An indexed constructor writes its explicit result after `=>`:
 

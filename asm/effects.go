@@ -119,17 +119,78 @@ func cloneWrites(log map[string][]*spanWrite) map[string][]*spanWrite {
 	return out
 }
 
+// A lowering reuses structural index bounds across reads of its write logs.
+// Entries describe immutable terms and do not depend on the store, guard or
+// span. Drop large maps between reads so a long lowering can release old DAGs.
+type spanReader struct {
+	bounds        map[*term]indexBounds
+	recentIndexes [8]*term
+	nextIndex     int
+	predicates    map[storePredicateKey]*term
+}
+
+const maxRetainedSpanEntries = 32 * 1024
+
+// Two loads at the same index test the same store predicates even when
+// their write logs, entry memories and returned values differ.
+type storePredicateKey struct{ read, write, guard *term }
+
+func (reader *spanReader) canonicalReadIndex(index *term) *term {
+	for _, previous := range reader.recentIndexes {
+		budget := sameTermBudget
+		if sameTerm(index, previous, &budget) {
+			return previous
+		}
+	}
+	reader.recentIndexes[reader.nextIndex] = index
+	reader.nextIndex = (reader.nextIndex + 1) % len(reader.recentIndexes)
+	return index
+}
+
+// When the addresses might alias, the store applies precisely when its
+// guard holds and the indices are equal. Only the predicate is reusable.
+func (reader *spanReader) storePredicate(index, sharedIndex *term, w *spanWrite) *term {
+	key := storePredicateKey{sharedIndex, w.index, w.guard}
+	if sharedIndex != nil {
+		if hit := reader.predicates[key]; hit != nil {
+			return hit
+		}
+	}
+	hit := truncate(cmpTerm("eq", index, w.index), 1)
+	if w.guard != nil {
+		hit = binaryTerm("and", truncate(w.guard, 1), hit)
+	}
+	if sharedIndex != nil {
+		reader.predicates[key] = hit
+	}
+	return hit
+}
+
+func memoryAt(log []*spanWrite, index, base *term) *term {
+	var reader spanReader
+	return reader.memoryAt(log, index, base)
+}
+
 // memoryAt is the element of span at index after the writes in log, over
 // the entry memory base: the newest write whose guard holds at an equal
 // index, else the next older, else the entry value. A constant index
 // against a constant write index folds, so straight-line code at literal
 // indices costs no conditional.
-func memoryAt(log []*spanWrite, index, base *term) *term {
+func (reader *spanReader) memoryAt(log []*spanWrite, index, base *term) *term {
 	if len(log) == 0 {
 		return base
 	}
 	value := base
 	index = truncate(index, 32)
+	// Short logs already fold cheaply. Long logs build a conditional for
+	// each unresolved store and frequently revisit the same read addresses.
+	var sharedIndex *term
+	if len(log) >= 32 {
+		sharedIndex = reader.canonicalReadIndex(index)
+		if reader.predicates == nil || len(reader.predicates) >= maxRetainedSpanEntries {
+			reader.predicates = make(map[storePredicateKey]*term)
+		}
+	}
 	memo, seen := map[*term]*linearForm{}, map[*term]bool{}
 	var form *linearForm
 	if len(log) > 0 {
@@ -137,7 +198,9 @@ func memoryAt(log []*spanWrite, index, base *term) *term {
 	}
 	type relation struct{ known, equal bool }
 	relations := map[*term]relation{}
-	bounds := map[*term]indexBounds{}
+	if len(reader.bounds) > maxRetainedSpanEntries {
+		reader.bounds = nil
+	}
 	var readBounds indexBounds
 	boundsReady := false
 	relate := func(other *term) (bool, bool) {
@@ -152,15 +215,18 @@ func memoryAt(log []*spanWrite, index, base *term) *term {
 		}
 		if !known {
 			if !boundsReady {
-				readBounds, boundsReady = boundsAt(index, 32, bounds), true
+				if reader.bounds == nil {
+					reader.bounds = make(map[*term]indexBounds)
+				}
+				readBounds, boundsReady = boundsAt(index, 32, reader.bounds), true
 			}
 			// The full word cannot be disjoint from any nonempty interval.
 			// Avoid walking every write's DAG for an unbounded read.
-			if (readBounds.lo != 0 || readBounds.hi != mask(32)) && readBounds.disjoint(boundsAt(other, 32, bounds)) {
+			if (readBounds.lo != 0 || readBounds.hi != mask(32)) && readBounds.disjoint(boundsAt(other, 32, reader.bounds)) {
 				known, equal = true, false
 			}
 		}
-		if !known && boundedIndexSumsDisjoint(index, other, 32, bounds) {
+		if !known && boundedIndexSumsDisjoint(index, other, 32, reader.bounds) {
 			known, equal = true, false
 		}
 		relations[other] = relation{known, equal}
@@ -206,14 +272,9 @@ func memoryAt(log []*spanWrite, index, base *term) *term {
 		}
 		var hit *term
 		if !known {
-			hit = truncate(cmpTerm("eq", index, w.index), 1)
-		}
-		if w.guard != nil {
-			if hit == nil {
-				hit = truncate(w.guard, 1)
-			} else {
-				hit = binaryTerm("and", truncate(w.guard, 1), hit)
-			}
+			hit = reader.storePredicate(index, sharedIndex, w)
+		} else if w.guard != nil {
+			hit = truncate(w.guard, 1)
 		}
 		if hit == nil {
 			value = w.value
@@ -386,7 +447,7 @@ func withTrap(effects *pathEffects, trap *term) *pathEffects {
 // the newest store on the path at that index, else the entry memory
 // (element), which in a concrete run is the witness memory's value.
 func (x *pathExecutor) elementIn(state *symbolicState, span string, index *term, width int) *term {
-	return x.noteRead(span, len(state.writes[span]), index, memoryAt(state.writes[span], index, x.element(span, index, width)))
+	return x.noteRead(span, len(state.writes[span]), index, x.spanReader.memoryAt(state.writes[span], index, x.element(span, index, width)))
 }
 
 // spanStore executes a store through a span parameter's base: the
@@ -842,10 +903,9 @@ func alignReads(t *term, asmReads map[*term]spanRead, oakReads map[readKey][]*te
 			return alignReads(arg, asmReads, oakReads, oakTable, upto, memo)
 		})
 		if cond != t.cond || left != t.left || right != t.right || argsChanged {
-			copied := *t
+			copied := t.copyForRewrite()
 			copied.cond, copied.left, copied.right = cond, left, right
 			copied.args = args
-			copied.id, copied.kbDone, copied.sigBits = 0, false, 0
 			out = &copied
 		}
 	}

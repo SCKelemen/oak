@@ -399,4 +399,4 @@ func TestTypeChecker_UndefinedVariable(t *testing.T) {
 	}
 }
 
-// Helper functions are now in typechecker_test_helper.go
+// Helper functions are now in typechecker_helper_test.go

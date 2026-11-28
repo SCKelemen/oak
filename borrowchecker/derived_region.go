@@ -53,19 +53,13 @@ func deriveRegion(parent, relative *Region) (*Region, bool) {
 // Oak.ReborrowRefinement.regionsOverlap, which proves the result is false
 // exactly when Oak.BorrowRegions.Disjoint holds for validated known regions.
 func regionsOverlap(r1, r2 *Region) bool {
-	if r1 == nil || r2 == nil {
-		return true
-	}
-	if r1.Offset < 0 || r1.Length < 0 || r2.Offset < 0 || r2.Length < 0 {
-		return true
-	}
-	if r1.Length == 0 || r2.Length == 0 {
-		return false
-	}
 	end1, ok1 := regionEnd(r1)
 	end2, ok2 := regionEnd(r2)
 	if !ok1 || !ok2 {
 		return true
+	}
+	if r1.Length == 0 || r2.Length == 0 {
+		return false
 	}
 	return r1.Offset < end2 && r2.Offset < end1
 }

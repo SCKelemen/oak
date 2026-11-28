@@ -42,8 +42,10 @@ main: (): i32 {
   ok = ok && apply_aligned(takes_plain, aligned) == u32(8192)
   // A join of two arms that both carry the fact keeps it.
   flag: Bool = len(aligned) > u32(0)
-  joined: [* align 4096]u8 = flag ? { aligned } | { aligned2 }
-  ok = ok && needs_sector(joined) == u32(8192)
+  {
+    joined: [* align 4096]u8 = flag ? { aligned } | { aligned2 }
+    ok = ok && needs_sector(joined) == u32(8192)
+  }
   ok = ok && g(aligned) == u32(8192)
   ok = ok && needs_sector(keep(aligned)) == u32(8192)
   plain: [8]u8

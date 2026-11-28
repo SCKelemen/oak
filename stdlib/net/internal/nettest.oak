@@ -1,0 +1,19 @@
+package nettest
+
+import("net/http")
+import("net/status")
+
+native_begin: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_begin")
+native_end: (id: c.Int64, req: c.Int64, code: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_end")
+native_read: (id: c.Int64, dst: c.Ptr, n: c.Size, mode: c.UInt32): c.Int64 effects { Os.Syscall } = c.extern("oak_rpctest_response")
+native_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_rpctest_close")
+
+pub run: (id: i64, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code {
+  req: i64 = i64(native_begin(c.Int64(id)))
+  req < i64(0) ? status.from_native(req) | {
+    code: status.Code = handler(http.Request { id: req })
+    status.from_native(i64(native_end(c.Int64(id), c.Int64(req), c.UInt32(status.number(code)))))
+  }
+}
+pub read: (id: i64, dst: [*]u8, mode: u32): i64 = i64(native_read(c.Int64(id), c.span_mut_of(dst), c.UInt32(mode)))
+pub close: (id: i64): () { native_close(c.Int64(id)) }

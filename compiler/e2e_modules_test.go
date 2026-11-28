@@ -203,24 +203,26 @@ func TestE2EModulesNoSuchMemberRejected(t *testing.T) {
 }
 
 func TestE2EModulesOpaqueProjectionRejected(t *testing.T) {
-	root := writeModule(t, map[string]string{
-		"oak.mod": helloManifest,
-		"geometry/point.oak": `package geometry
+	for _, body := range []string{"p.x", "p.x = 3\n  0"} {
+		root := writeModule(t, map[string]string{
+			"oak.mod": helloManifest,
+			"geometry/point.oak": `package geometry
 
 pub(opaque) Point: type = struct { x: i32, y: i32 }
 pub make: (x: i32, y: i32): Point = Point { x: x, y: y }
 `,
-		"main.oak": `package main
+			"main.oak": `package main
 
 import("example.com/hello/geometry")
 
 main: (): i32 = {
   p := geometry.make(1, 2)
-  p.x
+  ` + body + `
 }
 `,
-	})
-	expectModuleError(t, root, ".", "OAK-M0110")
+		})
+		expectModuleError(t, root, ".", "OAK-M0110")
+	}
 }
 
 func TestE2EModulesOpaqueConstructionRejected(t *testing.T) {

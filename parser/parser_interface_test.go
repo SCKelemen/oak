@@ -22,7 +22,7 @@ func TestParser_InterfaceType(t *testing.T) {
 		},
 		{
 			name:     "interface with receiver type",
-			input:    "IntrusiveListNode[T, Tag]: interface = fn (self: *T) hook(_: Tag) -> *ListHook[T, Tag]",
+			input:    "IntrusiveListNode[T, Tag]: interface = fn (self: T) hook(_: Tag) -> ListHook[T, Tag]",
 			wantName: "IntrusiveListNode",
 			wantErr:  false,
 		},
@@ -109,7 +109,7 @@ func TestParser_InterfaceMethod_Parameters(t *testing.T) {
 }
 
 func TestParser_InterfaceMethod_ReceiverType(t *testing.T) {
-	input := "IntrusiveListNode[T, Tag]: interface = fn (self: *T) hook(_: Tag) -> *ListHook[T, Tag]"
+	input := "IntrusiveListNode[T, Tag]: interface = fn (self: T) hook(_: Tag) -> ListHook[T, Tag]"
 
 	lxr := scanner.New(input)
 	p := New(lxr)

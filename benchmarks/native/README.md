@@ -33,6 +33,28 @@ GOMAXPROCS=4 go test . -run '^$' -bench '^BenchmarkOakNativeSolverBuild$' -bench
 `TestOakShellAgreesNative` exercises the unrestricted native build and
 checks the resulting solver on the specification corpus.
 
+### Verifier cost on the solver's UTF-8 function
+
+One cold build per revision on the same macOS ARM64 host selected
+`OAK_NATIVE_ONLY=utf8_valid`. This function exercises symbolic reads through
+long write logs. The verifier now shares store predicates and index bounds
+across reads and stops counting distinct loop terms at the proof budget.
+
+| Measurement | Before | After |
+| --- | ---: | ---: |
+| Whole solver build, wall seconds | 1,274.98 | 206.78 |
+| Peak resident memory, GiB | 11.26 | 7.11 |
+| Schedule and reallocate candidate, seconds | 386.61 | 55.86 |
+| Hoist invariants and late cleanup candidate, seconds | 372.71 | 48.94 |
+| Identity candidate, seconds | 476.89 | 66.80 |
+
+All three candidates on each build agreed with Oak on five concrete inputs.
+The two solver executables had the same SHA-256 digest,
+`c3e2672e292c2ff9edaff416cec138511660f0917466e98279d865cef8d879a7`.
+Both runs shared the machine with other workloads and used the Go CPU and
+heap profilers, `GOMAXPROCS=3`, `GOMEMLIMIT=4GiB`, `OAKCACHE=off`, and a
+fresh `TMPDIR`. The times measure compilation and candidate verification.
+
 ## Byte search and equality on ARM64
 
 `bytes.find` stops at the first match and `bytes.equal` at the first

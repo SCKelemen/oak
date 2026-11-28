@@ -3893,12 +3893,32 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	if arr, isArray := seqType.(*ArrayType); isArray && !stmt.Target.Dot {
 		tc.recordIndexProof(stmt.Target, arr)
 	}
+	// Check the authority on the path to the stored element. A field or
+	// an owned-array element inherits its containing place's authority.
+	// A span provides its own writable access at the indirection.
+	for place := stmt.Target; place != nil; {
+		if !place.Dot {
+			if array, ok := tc.env.CheckedExpressionType(place.Left).(*ArrayType); ok {
+				if array.IsSlice {
+					tc.addError(place.Left, "cannot write through a read-only view []%s; use a span ([*]T) or the owner", array.ElementType)
+					return
+				}
+				if array.IsSpan {
+					break
+				}
+			}
+		}
+		place, _ = place.Left.(*ast.IndexExpression)
+	}
 	// Record field assignment: p.x = value (docs/spec/40-records.md).
 	if stmt.Target.Dot {
 		record, isRecord := seqType.(*RecordType)
 		fieldIdent, isIdent := stmt.Target.Index.(*ast.Identifier)
 		if !isRecord || !isIdent {
 			tc.addError(stmt.Target.Left, "cannot assign a field of %s", seqType)
+			return
+		}
+		if record.Name != "" && !tc.checkOpaqueProjection(stmt.Target.Token, record.Name, stmt.Target, "write a field of") {
 			return
 		}
 		fieldType, declared := record.Fields[fieldIdent.Value]
@@ -3920,10 +3940,6 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	arrType, ok := seqType.(*ArrayType)
 	if !ok {
 		tc.addError(stmt.Target.Left, "cannot index-assign into %s", seqType)
-		return
-	}
-	if arrType.IsSlice {
-		tc.addError(stmt.Target.Left, "cannot write through a read-only view []%s; use a span ([*]T) or the owner", arrType.ElementType)
 		return
 	}
 	indexType := tc.checkExpression(stmt.Target.Index, &PrimitiveType{Name: "u32"})
@@ -4442,7 +4458,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
 	// We check this BEFORE checking leftType because type names aren't in the value environment
-	if leftIdent, ok := expr.Left.(*ast.Identifier); ok {
+	if leftIdent, ok := expr.Left.(*ast.Identifier); ok && expr.Dot {
 		adtTypeName := leftIdent.Value
 		if adtDef, ok := tc.adtTypes[adtTypeName]; ok {
 			if !tc.checkOpaqueProjection(expr.Token, adtTypeName, expr, "name a variant of") {
@@ -4480,7 +4496,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 
 	// A constrained type variable exposes only fields guaranteed by its semantic
 	// record-shape requirements, never fields that happen to exist on one caller.
-	if typeVar, ok := leftType.(*TypeVar); ok {
+	if typeVar, ok := leftType.(*TypeVar); ok && expr.Dot {
 		ident, isIdent := expr.Index.(*ast.Identifier)
 		if !isIdent {
 			tc.addError(expr, "generic record field access requires identifier, got %T", expr.Index)
@@ -4494,7 +4510,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	}
 
 	// Handle record field access: record.field
-	if recordType, ok := leftType.(*RecordType); ok {
+	if recordType, ok := leftType.(*RecordType); ok && expr.Dot {
 		if recordType.Name != "" && !tc.checkOpaqueProjection(expr.Token, recordType.Name, expr, "read a field of") {
 			return nil
 		}
@@ -4511,7 +4527,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	}
 
 	// Handle array indexing: array[index]
-	if arrayType, ok := leftType.(*ArrayType); ok {
+	if arrayType, ok := leftType.(*ArrayType); ok && !expr.Dot {
 		indexType := tc.checkExpression(expr.Index, &PrimitiveType{Name: "u32"})
 		if indexType == nil {
 			return nil
@@ -4810,10 +4826,9 @@ func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
 		return true
 	}
 
-	// The lattice admits exact types and bottom without introducing a runtime
-	// representation. Top and nontrivial joins/meets remain static until Oak
-	// specifies their value representation explicitly.
-	if latticeSubtypeWithoutRepresentation(valueType, varType) {
+	// Exact identity was checked above. Bottom is the only remaining
+	// representation-free lattice rule (Oak.TypeLattice.bottom_le).
+	if _, bottom := valueType.(*NeverType); bottom {
 		return true
 	}
 

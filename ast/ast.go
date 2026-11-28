@@ -749,6 +749,9 @@ type VariableDeclaration struct {
 	// §9): the C emitter gives it external linkage under the assembler
 	// label the native code names. Set by the native backend.
 	NativeAddressed bool
+	// LiteralStorage is hygienically generated backing for a text literal.
+	// Source programs can only obtain a read-only view of this array.
+	LiteralStorage bool
 	// Section is the declared linker section of a static
 	// (ring: [8]u64 (section: "shared")); empty for the default
 	// (docs/spec/65-machine-memory.md). Fixed addresses stay with the

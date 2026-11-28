@@ -15,6 +15,14 @@ The experimental crypto packages `crypto/subtle`, `crypto/hmac`, and
 contracts, Go-inspired package plan, RFC tests, Tamarin models, and outstanding
 ARM64/RV64 implementation and side-channel proof obligations.
 
+## Networking
+
+Use `import("net/http")` for HTTP clients and servers and
+`import("net/grpc")` for RPCs. Each has a sibling test package,
+`net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
+`net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
+[Build instructions and examples](../lib/net/README.md)
+
 ## Values and generic functions
 
 `Option[T]`, `Result[T,E]`, and `Overflow` have canonical declarations within a
@@ -562,8 +570,9 @@ must be distinct and must obey the existing per-pool uniqueness contract.
 | `dlist_splice_front` / `dlist_splice_back` | Number of moved nodes | O(source length) |
 | `intrusive_queue_append` | Number of moved nodes | O(source length), FIFO append using singly linked hooks |
 
-All return `Result[u32,ListTransferError]`. `SameList` rejects equal IDs, including
-self-transfer and self-splice; this check precedes index validation. For single-node
+All return `Result[u32,ListTransferError]`. Two cursor spans with equal list IDs
+return `SameList` before index validation. Passing the same writable cursor
+binding as both arguments produces the borrow diagnostic `OAK-B0108` at compile time. For single-node
 transfer, `OutOfBounds` rejects indices outside the pool, and `NotMember` rejects
 detached nodes or nodes belonging to another list. Expected errors preserve both
 cursors and every node. They do not perform a remove followed by a recoverable
