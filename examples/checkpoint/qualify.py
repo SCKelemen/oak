@@ -162,8 +162,8 @@ with patch("os.fsync", side_effect=OSError("injected directory sync failure")):
 
 
 def measure(app, directory, count):
-    # Spawn directly so the Python interpreter's high-water mark is excluded.
-    # Regular files avoid pipe backpressure while wait4 collects one child's RSS.
+    # Regular files avoid pipe backpressure. Linux wait4 can include pages
+    # resident at exec, which sets a launcher-dependent floor for small CLIs.
     rows = {"put": [], "get": []}
     previous = Path.cwd()
     os.chdir(directory)
