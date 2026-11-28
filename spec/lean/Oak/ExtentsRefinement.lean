@@ -181,6 +181,29 @@ def indexUnder (facts : List Fact) (name : String) (static : Option Nat) : Shape
 /-- Every fact in a list holds. -/
 def Holds (env : Env) (facts : List Fact) : Prop := ∀ f ∈ facts, f.holds env
 
+/-- The binding and container paths used by a resolved proposition. A
+pattern rebinding hides every path rooted at the newly introduced name. -/
+def Fact.paths : Fact → List String
+  | .minLen c _ => [c]
+  | .indexBound c o _ | .sameLen c o | .divIndex c o _ => [c, o]
+  | .indexLit o _ | .lowerLit o _ => [o]
+
+theorem Fact.holds_congr (f : Fact) (a b : Env)
+    (agree : ∀ p ∈ f.paths, a.value p = b.value p ∧ a.len p = b.len p) :
+    f.holds a ↔ f.holds b := by
+  cases f <;> simp_all [Fact.paths, Fact.holds]
+
+/-- Entering a scope may change arbitrarily many values and lengths at
+hidden paths. Every retained proposition still holds if all its paths
+retain their denotations. -/
+theorem holds_visible_after_rebinding (facts : List Fact) (a b : Env) (visible : String → Bool)
+    (holds : Holds a facts)
+    (agree : ∀ p, visible p = true → a.value p = b.value p ∧ a.len p = b.len p) :
+    Holds b (facts.filter fun f => f.paths.all visible) := by
+  intro f member
+  obtain ⟨before, kept⟩ := List.mem_filter.mp member
+  exact (f.holds_congr a b (fun p hp => agree p (List.all_eq_true.mp kept p hp))).mp (holds f before)
+
 theorem lengthAtLeast_sound {facts : List Fact} {name : String} {static : Option Nat} {n : Nat}
     {env : Env} (hfacts : Holds env facts) (hstatic : ∀ N, static = some N → env.len name = N)
     (h : lengthAtLeast facts name static n = true) : n ≤ env.len name := by
@@ -483,5 +506,8 @@ example : indexUnder [Fact.indexLit "i" 6] "v" (some 8) (Shape.offset "i" 2) = t
 example : indexUnder [Fact.indexLit "i" 4] "v" (some 8) (Shape.scaled "i" 2 1) = true := by decide
 example : indexUnder [Fact.minLen "v" 4, Fact.indexLit "i" 4] "v" none (Shape.offset "i" 0) = true := by decide
 example : indexUnder [Fact.indexLit "i" 9] "v" (some 8) (Shape.offset "i" 0) = false := by decide
+
+example : indexUnder [] "" (some 8) (Shape.offset "x" 0) = false := by decide
+example : indexUnder [Fact.indexLit "x" 8] "" (some 8) (Shape.offset "x" 0) = true := by decide
 
 end Oak.ExtentsRefinement

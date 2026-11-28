@@ -598,9 +598,6 @@ type TypeChecker struct {
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
-	// boolFacts remembers, per Bool binding, the extent facts of the
-	// condition assigned to it (typechecker/extents.go).
-	boolFacts map[string][]extentFact
 	// globalIndexNames are the top-level scalar variables admitted as
 	// index participants of extent facts (typechecker/extents.go
 	// globalIndexBinding); a call to a program function kills their facts.
@@ -2562,12 +2559,14 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	// Type check function body (BlockStatement - check last expression)
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
+	outerFacts := tc.enterCallableFacts(fn.Parameters, paramTypes)
 	var returnType Type
 	if typed {
 		returnType = tc.checkBlockExpression(fn.Body, declaredReturn)
 	} else {
 		returnType = tc.checkBlockExpression(fn.Body)
 	}
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if returnType == nil {
 		returnType = &UnitType{}
@@ -4012,6 +4011,11 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			continue
 		}
 
+		tc.restoreDead(armsBefore)
+		// Capture the pattern's own binders before installing a narrowed
+		// type for the original scrutinee.
+		shadowed := tc.hidePatternFacts(armEnv.store)
+
 		// Type narrowing: use lattice narrowing
 		narrowedType := NarrowType(scrutineeType, arm.Pattern)
 
@@ -4032,7 +4036,6 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		var armType Type
 		// Arms are alternatives: each starts from the facts live before the
 		// match, and the union of their kills applies afterwards.
-		tc.restoreDead(armsBefore)
 		armMark := tc.enterArmFacts(expr, arm)
 		if statementPosition {
 			armType = tc.checkExpressionContext(arm.Body, true)
@@ -4042,6 +4045,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			armType = tc.checkExpression(arm.Body)
 		}
 		tc.popExtentFacts(armMark)
+		tc.restorePatternFacts(shadowed)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		if armType == nil {
 			// Unreachable or error - use never type
@@ -5204,18 +5208,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// return type.
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
-	// Parameters of a refined type carry the refinement's predicate into
-	// the body as extent facts (typechecker/refinements.go); the facts are
-	// read in the body's scope, where the parameters are local bindings.
-	var refinementFacts []extentFact
-	for i, param := range stmt.Parameters {
-		if i < len(paramTypes) {
-			refinementFacts = append(refinementFacts, tc.refinementFacts(param.Name.Value, paramTypes[i])...)
-		}
-	}
-	refinementMark := tc.pushExtentFacts(refinementFacts)
+	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
-	tc.popExtentFacts(refinementMark)
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if bodyType == nil {
 		bodyType = &UnitType{}

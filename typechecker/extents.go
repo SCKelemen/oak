@@ -35,6 +35,7 @@ import (
 	"hash"
 	"math"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -42,27 +43,31 @@ import (
 	"github.com/SCKelemen/oak/token"
 )
 
-type extentFactKind int
+type extentFactKind uint8
 
 const (
-	factMinLen     extentFactKind = iota // len(container) >= bound
-	factIndexBound                       // index < len(container)
-	factSameLen                          // len(container) == len(other)
-	factUpperBound                       // other <= len(container), other a local binding
-	factIndexLit                         // other < bound, a literal bound on a local binding
-	factLowerLit                         // bound <= other, a literal lower bound on a local binding
-	factBelow                            // other < via, a guard between two local bindings
-	factDivUpper                         // other <= len(container) / bound, a quotient binding
-	factDivIndex                         // other < len(container) / bound
-	factLenAlias                         // other == len(container), a binding declared as the length
+	factMinLen      extentFactKind = iota // len(container) >= bound
+	factIndexBound                        // index < len(container)
+	factSameLen                           // len(container) == len(other)
+	factUpperBound                        // other <= len(container), other a local binding
+	factIndexLit                          // other < bound, a literal bound on a local binding
+	factLowerLit                          // bound <= other, a literal lower bound on a local binding
+	factBelow                             // other < via, a guard between two local bindings
+	factDivUpper                          // other <= len(container) / bound, a quotient binding
+	factDivIndex                          // other < len(container) / bound
+	factLenAlias                          // other == len(container), a binding declared as the length
+	factConditional                       // establishes conditionalKind only when condition is true
+	factShadowed                          // a participant is hidden by a pattern binding
 )
 
 type extentFact struct {
-	kind      extentFactKind
-	container string
-	other     string // factIndexBound: the index binding; factSameLen: the other container
-	bound     int64  // factMinLen
-	offset    int64  // factIndexBound: i + offset < len(container) (0 for a plain bound)
+	kind            extentFactKind
+	conditionalKind extentFactKind
+	condition       *ast.Identifier
+	container       string
+	other           string // factIndexBound: the index binding; factSameLen: the other container
+	bound           int64  // factMinLen
+	offset          int64  // factIndexBound: i + offset < len(container) (0 for a plain bound)
 	// dead marks a fact invalidated by a later assignment to one of its
 	// bindings (flow-sensitive kill); a dead fact proves nothing but keeps
 	// its stack position so scope marks stay valid.
@@ -197,21 +202,33 @@ func (tc *TypeChecker) popExtentFacts(mark int) {
 	tc.extentFacts = tc.extentFacts[:mark]
 }
 
-// localBinding reports whether name (a binding or a field path) is rooted
-// at a binding no callee can reassign: one the current scope resolves and
-// that is not a global (Oak forbids shadowing, so a global name is the
-// global). A package qualifier (`hash.TABLE`) is not a binding at all and
-// is refused.
+// A spelling denotes the top-level variable only while lexical lookup
+// still resolves the declaration that supplied its value.
+func (tc *TypeChecker) visibleGlobal(name string) (*TypeScheme, bool) {
+	if tc.globalEnv == nil {
+		return nil, false
+	}
+	global, exists := tc.globalEnv.Get(name)
+	if !exists {
+		return nil, false
+	}
+	visible, ok := tc.env.Get(name)
+	return global, ok && visible == global
+}
+
+// localBinding reports whether a binding or a field path is rooted at a
+// visible local. A pattern binding can share a spelling with a global.
 func (tc *TypeChecker) localBinding(name string) bool {
 	if tc.globalEnv == nil || tc.env == tc.globalEnv {
 		return false
 	}
 	root := pathRoot(name)
-	if _, isGlobal := tc.globalEnv.Get(root); isGlobal {
+	binding, bound := tc.env.Get(root)
+	if !bound {
 		return false
 	}
-	_, bound := tc.env.Get(root)
-	return bound
+	global, found := tc.globalEnv.Get(root)
+	return !found || global != binding
 }
 
 // globalIndexBinding admits a top-level unsigned scalar variable as an
@@ -225,7 +242,7 @@ func (tc *TypeChecker) globalIndexBinding(name string) bool {
 	if tc.globalEnv == nil || tc.env == tc.globalEnv || strings.Contains(name, ".") {
 		return false
 	}
-	scheme, isGlobal := tc.globalEnv.Get(name)
+	scheme, isGlobal := tc.visibleGlobal(name)
 	if !isGlobal || scheme == nil {
 		return false
 	}
@@ -402,7 +419,7 @@ func (tc *TypeChecker) globalStaticArray(name string) bool {
 	if tc.globalEnv == nil || strings.Contains(name, ".") {
 		return false
 	}
-	scheme, isGlobal := tc.globalEnv.Get(name)
+	scheme, isGlobal := tc.visibleGlobal(name)
 	if !isGlobal || scheme == nil {
 		return false
 	}
@@ -560,8 +577,11 @@ func constantIndex(expr ast.Expression) (int64, bool) {
 // placed, signed, or otherwise unsupported globals remain ordinary bindings.
 func (tc *TypeChecker) extentConstant(expr ast.Expression) (int64, bool) {
 	if ident, isIdent := expr.(*ast.Identifier); isIdent {
-		value, exact := tc.extentIntegerGlobals[ident.Value]
-		return value, exact
+		if value, exact := tc.extentIntegerGlobals[ident.Value]; exact {
+			_, global := tc.visibleGlobal(ident.Value)
+			return value, global
+		}
+		return 0, false
 	}
 	return constantIndex(expr)
 }
@@ -840,12 +860,13 @@ func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair) 
 // boolBindingFacts returns the facts a Bool binding remembers, marked as
 // recovered through the binding.
 func (tc *TypeChecker) boolBindingFacts(name string) []extentFact {
-	stored := tc.boolFacts[name]
-	facts := make([]extentFact, 0, len(stored))
-	for _, fact := range stored {
-		if fact.dead {
+	var facts []extentFact
+	for _, fact := range tc.extentFacts {
+		if fact.dead || fact.kind != factConditional || fact.condition.Value != name {
 			continue
 		}
+		fact.kind = fact.conditionalKind
+		fact.condition = nil
 		fact.viaBinding = true
 		facts = append(facts, fact)
 	}
@@ -1122,25 +1143,25 @@ func factNames(facts []extentFact) map[string]bool {
 
 // dependsOn reports whether a fact mentions any of the names.
 func (fact extentFact) dependsOn(names map[string]bool) bool {
-	return (fact.container != "" && touchedBy(names, fact.container)) ||
+	return (fact.condition != nil && names[fact.condition.Value]) ||
+		(fact.container != "" && touchedBy(names, fact.container)) ||
 		(fact.other != "" && touchedBy(names, fact.other)) ||
 		(fact.via != "" && touchedBy(names, fact.via))
 }
 
-// rememberBoolFacts records the facts a Bool binding's new value carries
-// (none clears any earlier association).
+// A Bool assignment records conditional facts on the same lexical stack as
+// ordinary facts. Popping a scope and joining branch invalidations therefore
+// apply equally to the condition, its participants, and direct bounds.
 func (tc *TypeChecker) rememberBoolFacts(name *ast.Identifier, facts []extentFact) {
 	if name == nil {
 		return
 	}
-	if tc.boolFacts == nil {
-		tc.boolFacts = make(map[string][]extentFact)
+	for _, fact := range facts {
+		fact.condition = name
+		fact.conditionalKind = fact.kind
+		fact.kind = factConditional
+		tc.extentFacts = append(tc.extentFacts, fact)
 	}
-	if len(facts) == 0 {
-		delete(tc.boolFacts, name.Value)
-		return
-	}
-	tc.boolFacts[name.Value] = facts
 }
 
 // loopConditionFacts derives the facts a while condition establishes for
@@ -1294,7 +1315,18 @@ func assignedNames(node ast.Node, into map[string]bool) {
 	case *ast.MatchExpression:
 		assignedNames(n.Scrutinee, into)
 		for _, arm := range n.Arms {
-			assignedNames(arm.Body, into)
+			bound := patternBindingNames(arm.Pattern)
+			if len(bound) == 0 {
+				assignedNames(arm.Body, into)
+				continue
+			}
+			written := map[string]bool{}
+			assignedNames(arm.Body, written)
+			for path := range written {
+				if !slices.Contains(bound, pathRoot(path)) {
+					into[path] = true
+				}
+			}
 		}
 	case *ast.InvocationExpression:
 		for _, arg := range n.Arguments {
@@ -1319,20 +1351,6 @@ func (tc *TypeChecker) killFacts(names map[string]bool) {
 		if fact.dependsOn(names) {
 			fact.dead = true
 		}
-	}
-	// Remembered Bool conditions die with their bindings or participants.
-	for bound, facts := range tc.boolFacts {
-		if names[bound] {
-			delete(tc.boolFacts, bound)
-			continue
-		}
-		kept := facts[:0]
-		for _, fact := range facts {
-			if !fact.dependsOn(names) {
-				kept = append(kept, fact)
-			}
-		}
-		tc.boolFacts[bound] = kept
 	}
 }
 
@@ -1544,7 +1562,7 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 	if tc.indexDecisionHook != nil {
 		var live []extentFact
 		for _, fact := range tc.extentFacts {
-			if !fact.dead {
+			if !fact.dead && fact.kind != factConditional && fact.kind != factShadowed {
 				live = append(live, fact)
 			}
 		}
@@ -1953,6 +1971,77 @@ func (tc *TypeChecker) enterDeclarationFacts(decl *ast.VariableDeclaration, rest
 	tc.pushExtentFacts(facts)
 }
 
+// A callable body runs at invocation. Its parameters supply the entry
+// facts independently of the flow state where the callable was defined.
+func (tc *TypeChecker) enterCallableFacts(params []*ast.FunctionParameter, types []Type) []extentFact {
+	outer := tc.extentFacts
+	tc.extentFacts = nil
+	for i, param := range params {
+		if i < len(types) {
+			tc.pushExtentFacts(tc.refinementFacts(param.Name.Value, types[i]))
+		}
+	}
+	return outer
+}
+
+type shadowedExtentFact struct {
+	index int
+	prior extentFact
+}
+
+// A payload introduces a new binding even when its spelling matches an
+// outer scalar, Bool condition, or field-path root. Keep each outer fact
+// in its stack slot so writes to its other participants still invalidate
+// it, while making the fact unavailable inside the arm.
+func (tc *TypeChecker) hidePatternFacts(bindings map[string]*TypeScheme) []shadowedExtentFact {
+	if len(bindings) == 0 {
+		return nil
+	}
+	var saved []shadowedExtentFact
+	for i := range tc.extentFacts {
+		fact := &tc.extentFacts[i]
+		if fact.dead {
+			continue
+		}
+		prior := *fact
+		hide := func(path string) string {
+			root := pathRoot(path)
+			if _, shadowed := bindings[root]; !shadowed {
+				return path
+			}
+			fact.kind = factShadowed
+			// A call may still write a hidden global. Preserve its name
+			// for that invalidation even while the fact is unavailable.
+			if tc.globalIndexNames[root] {
+				return path
+			}
+			return ""
+		}
+		fact.container = hide(fact.container)
+		fact.other = hide(fact.other)
+		fact.via = hide(fact.via)
+		if fact.condition != nil {
+			if _, shadowed := bindings[fact.condition.Value]; shadowed {
+				fact.kind = factShadowed
+				fact.condition = nil
+			}
+		}
+		if *fact != prior {
+			saved = append(saved, shadowedExtentFact{i, prior})
+		}
+	}
+	return saved
+}
+
+func (tc *TypeChecker) restorePatternFacts(saved []shadowedExtentFact) {
+	for _, entry := range saved {
+		fact := &tc.extentFacts[entry.index]
+		dead := fact.dead
+		*fact = entry.prior
+		fact.dead = dead
+	}
+}
+
 // enterArmFacts gives the TRUE arm of a Bool ?-match the facts its
 // condition establishes (the sugar lowers `cond ? a | b` to true/false
 // literal arms, so the true arm is the fall-through under the check).
@@ -2186,19 +2275,6 @@ func (tc *TypeChecker) killFactsAssignedByExcept(node ast.Node, keepLower, keepU
 		if fact.dependsOn(names) {
 			fact.dead = true
 		}
-	}
-	for bound, facts := range tc.boolFacts {
-		if names[bound] {
-			delete(tc.boolFacts, bound)
-			continue
-		}
-		kept := facts[:0]
-		for _, fact := range facts {
-			if !fact.dependsOn(names) {
-				kept = append(kept, fact)
-			}
-		}
-		tc.boolFacts[bound] = kept
 	}
 }
 
