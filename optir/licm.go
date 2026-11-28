@@ -52,7 +52,7 @@ func HoistLoopInvariantsWithAnalysis(cfg CFG, analysis LoopAnalysis) (CFG, LICMR
 		blocks[block.ID] = block
 	}
 	definitions, _ := transformGraphInfo(result)
-	dominators, err := dominatorSetsFromLoopAnalysis(result, analysis)
+	dominators, err := dominatorTreeFromLoopAnalysis(result.Entry, blocks, analysis)
 	if err != nil {
 		return CFG{}, LICMReport{}, err
 	}
@@ -102,53 +102,42 @@ func HoistLoopInvariantsWithAnalysis(cfg CFG, analysis LoopAnalysis) (CFG, LICMR
 	return result, report, nil
 }
 
-func dominatorSetsFromLoopAnalysis(cfg CFG, analysis LoopAnalysis) (map[BlockID]map[BlockID]bool, error) {
-	blocks := make(map[BlockID]bool, len(cfg.Blocks))
-	for _, block := range cfg.Blocks {
-		blocks[block.ID] = true
+// Rebuild the index from the authenticated loop artifact. Every parent must
+// precede its child in reverse postorder, so each chain ends at the entry.
+func dominatorTreeFromLoopAnalysis(entry BlockID, blocks map[BlockID]*Block, analysis LoopAnalysis) (dominatorTree, error) {
+	order := analysis.ReversePostOrder
+	if len(order) != len(blocks) || len(analysis.Dominators) != len(blocks) || len(order) == 0 || order[0] != entry {
+		return nil, fmt.Errorf("optir: LICM loop analysis has inconsistent dominator coverage")
 	}
-	records := make(map[BlockID]Dominator, len(analysis.Dominators))
+	records := make(map[BlockID]Dominator, len(order))
 	for _, record := range analysis.Dominators {
-		if !blocks[record.Block] {
-			return nil, fmt.Errorf("optir: LICM loop analysis names missing dominator block %d", record.Block)
-		}
-		if _, exists := records[record.Block]; exists {
-			return nil, fmt.Errorf("optir: LICM loop analysis repeats dominator block %d", record.Block)
-		}
 		records[record.Block] = record
 	}
-	if len(records) != len(blocks) {
-		return nil, fmt.Errorf("optir: LICM loop analysis has %d dominators for %d blocks", len(records), len(blocks))
-	}
-
-	sets := make(map[BlockID]map[BlockID]bool, len(records))
-	for block, record := range records {
-		set := map[BlockID]bool{block: true}
-		seen := map[BlockID]bool{block: true}
-		current := record
-		depth := 0
-		for current.HasImmediate {
-			parent, exists := records[current.Immediate]
-			if !exists {
-				return nil, fmt.Errorf("optir: LICM dominator %d has missing parent %d", current.Block, current.Immediate)
-			}
-			if seen[parent.Block] {
-				return nil, fmt.Errorf("optir: LICM dominator chain for block %d contains a cycle", block)
-			}
-			seen[parent.Block] = true
-			set[parent.Block] = true
-			current = parent
-			depth++
+	rank := make(map[BlockID]int, len(order))
+	parents := make([]int, len(order))
+	for i, id := range order {
+		record, found := records[id]
+		if _, duplicate := rank[id]; !found || duplicate || blocks[id] == nil {
+			return nil, fmt.Errorf("optir: LICM invalid dominator coverage at block %d", id)
 		}
-		if current.Block != cfg.Entry || depth != record.Depth {
-			return nil, fmt.Errorf("optir: LICM dominator chain for block %d is inconsistent", block)
+		if i == 0 {
+			if record.HasImmediate || record.Depth != 0 {
+				return nil, fmt.Errorf("optir: LICM invalid entry dominator")
+			}
+			parents[i] = -1
+		} else {
+			p, known := rank[record.Immediate]
+			if !record.HasImmediate || !known || record.Depth != records[record.Immediate].Depth+1 {
+				return nil, fmt.Errorf("optir: LICM inconsistent dominator chain for block %d", id)
+			}
+			parents[i] = p
 		}
-		sets[block] = set
+		rank[id] = i
 	}
-	return sets, nil
+	return indexDominatorTree(order, parents), nil
 }
 
-func canHoistLoopOperation(operation Operation, preheader BlockID, members map[BlockID]bool, definitions map[ValueID]BlockID, dominators map[BlockID]map[BlockID]bool) bool {
+func canHoistLoopOperation(operation Operation, preheader BlockID, members map[BlockID]bool, definitions map[ValueID]BlockID, dominators dominatorTree) bool {
 	if !isClosedPureOperation(operation) || !locationIndependentOperationFacts(operation) {
 		return false
 	}
@@ -160,7 +149,7 @@ func canHoistLoopOperation(operation Operation, preheader BlockID, members map[B
 		if definition == preheader {
 			continue
 		}
-		if members[definition] || !dominators[preheader][definition] {
+		if members[definition] || !dominators.dominates(definition, preheader) {
 			return false
 		}
 	}

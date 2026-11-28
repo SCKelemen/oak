@@ -92,7 +92,7 @@ func (f *function) regionLoopBody(b *binary, loop regionLoopShape, functions map
 	if err := f.operations(b, loop.exit, functions); err != nil {
 		return err
 	}
-	if err := f.returnValue(b, loop.exit.Terminator, functions); err != nil {
+	if err := f.returnValues(b, loop.exit.Terminator.Values, functions); err != nil {
 		return err
 	}
 	b.op(0x0b) // function end

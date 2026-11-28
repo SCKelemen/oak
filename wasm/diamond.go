@@ -51,7 +51,7 @@ func (f *function) diamondBody(b *binary, diamond diamondShape, functions map[st
 	if err := f.operations(b, diamond.merge, functions); err != nil {
 		return err
 	}
-	if err := f.returnValue(b, diamond.merge.Terminator, functions); err != nil {
+	if err := f.returnValues(b, diamond.merge.Terminator.Values, functions); err != nil {
 		return err
 	}
 	b.op(0x0b) // merge executes once, then the function returns its result

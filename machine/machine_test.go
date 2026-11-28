@@ -691,6 +691,18 @@ func TestDominatorsAndLoops(t *testing.T) {
 	}
 }
 
+func TestDominatorsIgnoreUnreachablePredecessor(t *testing.T) {
+	entry, dead, join := &Block{Index: 0}, &Block{Index: 1}, &Block{Index: 2}
+	entry.Succs, dead.Succs = []*Block{join, join}, []*Block{join}
+	join.Preds = []*Block{dead, entry, entry}
+	f := Function{Blocks: []*Block{entry, dead, join}}
+	dom := f.Dominators()
+	if dom.Idom(join) != entry || !dom.Dominates(entry, join) || dom.Reachable(dead) ||
+		dom.Idom(dead) != nil || dom.Dominates(dead, join) || dom.Dominates(entry, dead) {
+		t.Fatal("unreachable predecessor changed the dominator tree")
+	}
+}
+
 func TestSimplifyPropagatesAndEliminates(t *testing.T) {
 	// `mov w10, w9; add w0, w0, w10` with w9 live after: the add reads w9
 	// and the copy goes; a dead frame reload goes, and so does the store

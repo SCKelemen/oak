@@ -88,7 +88,7 @@ func (f *function) forwardRegion(b *binary, order []optir.BlockID, functions map
 		}
 		switch t := block.Terminator; t.Kind {
 		case optir.TerminatorReturn:
-			if err := f.returnValue(b, t, functions); err != nil {
+			if err := f.returnValues(b, t.Values, functions); err != nil {
 				return err
 			}
 			if i != len(order)-1 || !returnAtEnd {

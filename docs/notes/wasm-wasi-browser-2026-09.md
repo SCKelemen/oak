@@ -196,7 +196,7 @@ certificate replay. Gate stronger features on their actual evidence.
 | W2 | Integer/control-flow source-to-decoded-bytes refinement; authoritative certificate admission | Planned |
 | B1 | CI browser tests, incremental diagnostics, accessible editing, measured payload/startup/latency | Partial: bounded reusable sessions, source-linked diagnostics, request timing instrumentation and deterministic lifecycle CI; expanded Chrome harness awaits rerun; incremental compilation, memory measurements and browser CI open |
 | W3 | Memory/spans/aggregates, pointer and allocator contracts; wider source coverage | Planned |
-| W4 | Validated structured lowering, local reuse, direct stack expression emission; measured speed/size gates | Direct returning blocks, bounded acyclic CFGs, compact/acyclic-body loops and recursively nested reducible source control; total pure single-use same-block expressions stackify on raw-CFG paths and their locals are compacted. Raw irreducible-CFG structurization, broader local reuse, structured-tree stackification, formal translation validation and representative runtime measurements remain open |
+| W4 | Validated structured lowering, local reuse, direct stack expression emission; measured speed/size gates | Direct returning blocks, bounded acyclic CFGs, compact/acyclic-body loops and nested reducible source control emit eligible single-use expressions on the operand stack. Tests gate bytes and instruction counts. Raw irreducible-CFG structurization, broader local reuse, formal translation validation and representative runtime measurements remain open |
 | H0 | Minimal browser import contracts, explicit capabilities and observable traces | Planned |
 | H1 | Selected versioned WASI interfaces and runtime conformance tests | Planned |
 | C0 | WIT mapping and component generation, explicit borrowed/owned resources and Canonical ABI | Planned |
@@ -339,3 +339,10 @@ inputs. Three longer Deno/V8 runs were inconclusive (median ratios 0.884–1.519
 with extreme noise), so this is a static-size result rather than a runtime claim.
 Encoding is v9; final-byte admission, scalar/check profiles and unverified
 translation status are unchanged.
+
+On 2026-11-28, recipe v10 extended stack expressions to nested structured
+regions using the exact CFG for use counts and lexical operands for emission.
+The nested counter and conditional modules shrank from 203 to 135 bytes and
+255 to 157 bytes respectively. Five local Node/V8 runs showed comparable
+median guest times overall, with slower conditional runs in two processes.
+[Measurements and reproduction command](../../benchmarks/wasm/README.md#stack-expressions-in-nested-loops).

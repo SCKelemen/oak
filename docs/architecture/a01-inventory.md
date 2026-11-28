@@ -257,3 +257,39 @@ language imports and Lean/Sail dependency graphs separately; establish feature
 and performance baselines; and close the documented production-to-model and
 whole-source-to-executable proof obligations. This inventory does not claim
 ARM64/RV64/Wasm parity or v1.0 readiness.
+
+## A01.6 follow-up, November 2026
+
+Machine IR and OptIR now share immediate-dominator construction. OptIR indexes
+the tree with subtree intervals so SSA verification and optimization passes can
+answer dominance queries in constant time with linear storage. Each IR supplies
+its own reachable-block order and predecessors. OptIR rejects unreachable CFG
+blocks. Machine IR permits them and excludes their edges from the analysis.
+
+Deleting a candidate dominator and checking reachability independently reproduced
+all 74,976 pairwise answers on the 4,686 reachable four-block graph topologies
+with up to two successors per block. The corpus includes two-entry cycles,
+self-loops, and conditional branches with duplicate successors.
+
+On an Apple M5 Max with Go 1.27.3, eight pairs of source-to-artifact builds gave
+the following medians against `cdbb9206`. Each sample ran in a fresh process with
+four Go CPUs and the native verdict cache disabled. The baseline ran first in
+odd-numbered pairs. Fixture loading, process startup, linking a driver, and guest execution
+are outside the timed region. [Benchmark source](../../compiler/control_flow_bench_test.go)
+and [paired samples](../../benchmarks/control-flow-emission-2026-11-28.json).
+
+| Target and workload | Baseline ms/build | Candidate ms/build | Median paired time change | Allocated MB/build, before → after |
+| --- | ---: | ---: | ---: | ---: |
+| ARM64, twelve sequential joins | 86.21 | 62.89 | −27.0% | 85.84 → 69.48 |
+| ARM64, span maps in `map_add.oak` | 476.96 | 479.59 | +0.4% | 1077.70 → 1074.29 |
+| Wasm, twelve sequential joins | 3.244 | 2.318 | −28.7% | 2.972 → 2.285 |
+| Wasm, loop calling a conditional helper | 0.585 | 0.549 | −5.7% | 0.537 → 0.509 |
+
+All four emitted artifacts matched the baseline byte for byte. The 488-byte
+ARM64 object and 561-byte Wasm module for the twelve joins each matched a
+wrapping-u32 reference on 65,536 inputs when executed on macOS ARM64 and Node
+26.13.0, respectively. Run the benchmarks from the repository root.
+
+```sh
+OAK_VERIFY_CACHE=0 go test ./compiler -run '^$' -bench '^BenchmarkControlFlowEmission$' -benchmem -cpu=4 -count=8
+```

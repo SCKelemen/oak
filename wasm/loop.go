@@ -65,7 +65,7 @@ func (f *function) loopBody(b *binary, loop loopShape, functions map[string]*fun
 			if err := f.operations(b, loop.exit, functions); err != nil {
 				return err
 			}
-			if err := f.returnValue(b, loop.exit.Terminator, functions); err != nil {
+			if err := f.returnValues(b, loop.exit.Terminator.Values, functions); err != nil {
 				return err
 			}
 			b.op(0x0f)
