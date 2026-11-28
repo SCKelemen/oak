@@ -653,8 +653,9 @@ func suggestsIncomplete(errors []string) bool {
 			// This could be incomplete, but also could be a real error
 			// We'll be conservative and not treat it as incomplete
 		}
-		// Check for "no prefix parse function" - this often means incomplete input
-		if strings.Contains(lower, "no prefix parse function") {
+		// "expected an expression, found end of input" (OAK-P1002) - this
+		// often means incomplete input
+		if strings.Contains(lower, "expected an expression") {
 			return true
 		}
 		// Check for "nil expression" - might indicate incomplete parsing

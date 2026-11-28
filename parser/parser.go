@@ -154,7 +154,7 @@ func (p *Parser) nextToken() {
 	// Skip ILLEGAL tokens and report errors
 	// Note: zero-initialized tokens have TokenKind == 0 (ILLEGAL), but Line == 0 indicates uninitialized
 	for p.currentToken.TokenKind == token.ILLEGAL && p.currentToken.Line > 0 {
-		p.addErrorAtToken(&p.currentToken, illegalTokenMessage(p.currentToken))
+		p.addCodedErrorAtToken(&p.currentToken, CodeMalformedToken, illegalTokenMessage(p.currentToken))
 		// Skip the illegal token and continue
 		p.currentToken = p.peekToken
 		p.peekToken = p.source.NextToken()
@@ -168,7 +168,7 @@ func (p *Parser) nextToken() {
 
 		// Skip any ILLEGAL tokens that appear after trivia/comments
 		for p.currentToken.TokenKind == token.ILLEGAL && p.currentToken.Line > 0 {
-			p.addErrorAtToken(&p.currentToken, illegalTokenMessage(p.currentToken))
+			p.addCodedErrorAtToken(&p.currentToken, CodeMalformedToken, illegalTokenMessage(p.currentToken))
 			p.currentToken = p.peekToken
 			p.peekToken = p.source.NextToken()
 		}
@@ -177,7 +177,7 @@ func (p *Parser) nextToken() {
 	// Skip ILLEGAL tokens in peekToken
 	// Note: zero-initialized tokens have TokenKind == 0 (ILLEGAL), but Line == 0 indicates uninitialized
 	for p.peekToken.TokenKind == token.ILLEGAL && p.peekToken.Line > 0 {
-		p.addErrorAtToken(&p.peekToken, illegalTokenMessage(p.peekToken))
+		p.addCodedErrorAtToken(&p.peekToken, CodeMalformedToken, illegalTokenMessage(p.peekToken))
 		// Skip the illegal token
 		p.peekToken = p.source.NextToken()
 	}
@@ -189,7 +189,7 @@ func (p *Parser) nextToken() {
 
 		// Skip any ILLEGAL tokens that appear after trivia/comments
 		for p.peekToken.TokenKind == token.ILLEGAL && p.peekToken.Line > 0 {
-			p.addErrorAtToken(&p.peekToken, illegalTokenMessage(p.peekToken))
+			p.addCodedErrorAtToken(&p.peekToken, CodeMalformedToken, illegalTokenMessage(p.peekToken))
 			p.peekToken = p.source.NextToken()
 		}
 	}
@@ -240,7 +240,7 @@ func (p *Parser) parseBlockStatement() *ast.BlockStatement {
 	}
 	p.blockDepth--
 	if p.currentTokenIs(token.EOF) {
-		p.addErrorAtToken(&blocc.Token, "missing closing brace: expected '}' before end of input")
+		p.addCodedErrorAtToken(&blocc.Token, CodeUnclosedBlock, "missing closing brace: expected '}' before end of input")
 	}
 	p.desugarDefers(blocc)
 	return blocc
@@ -443,11 +443,11 @@ func (p *Parser) parseExpressionStatement() *ast.ExpressionStatement {
 		if len(p.diagnostics.Errors()) == errorsBefore {
 			switch p.currentToken.TokenKind {
 			case token.RBRACE:
-				p.addErrorAtCurrentToken("unexpected '}': no block is open here (one closing brace too many?)")
+				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, "unexpected '}': no block is open here (one closing brace too many?)")
 			case token.RPAREN, token.RBRACK:
-				p.addErrorAtCurrentToken(fmt.Sprintf("unexpected '%s': nothing is open here", p.currentToken.Literal))
+				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, fmt.Sprintf("unexpected '%s': nothing is open here", p.currentToken.Literal))
 			default:
-				p.addErrorAtCurrentToken(fmt.Sprintf("unexpected %s '%s': not a statement", p.currentToken.TokenKind, p.currentToken.Literal))
+				p.addCodedErrorAtToken(&p.currentToken, CodeStrayToken, fmt.Sprintf("unexpected %s '%s': not a statement", p.currentToken.TokenKind, p.currentToken.Literal))
 			}
 		}
 		return nil
@@ -472,7 +472,7 @@ func (p *Parser) parseExpression(precendece Precedence) ast.Expression {
 	prefix := p.prefixParseFns[p.currentToken.TokenKind]
 	if prefix == nil {
 		if p.infixParseFns[p.currentToken.TokenKind] != nil {
-			p.addErrorAtCurrentToken(fmt.Sprintf("unknown operator %q in prefix position: expected an expression", p.currentToken.Literal))
+			p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, fmt.Sprintf("unknown operator %q in prefix position: expected an expression", p.currentToken.Literal))
 			return nil
 		}
 		p.noPrefixParseFn(p.currentToken.TokenKind)
@@ -718,7 +718,7 @@ func (p *Parser) parseFloatLiteral() ast.Expression {
 			lit.Value = value
 			return lit
 		}
-		p.addErrorAtCurrentToken(fmt.Sprintf("floating-point literal out of range: %q", lit.Text))
+		p.addCodedErrorAtToken(&p.currentToken, CodeMalformedNumber, fmt.Sprintf("floating-point literal out of range: %q", lit.Text))
 		return nil
 	}
 	lit.Value = value
@@ -746,7 +746,7 @@ func (p *Parser) parseIntegerLiteral() ast.Expression {
 	if strings.ContainsAny(literal, "rR") {
 		value, wide, err := p.parseRadixLiteral(literal)
 		if err != nil {
-			p.addErrorAtCurrentToken(fmt.Sprintf("invalid radix literal %q: %v", literal, err))
+			p.addCodedErrorAtToken(&p.currentToken, CodeMalformedNumber, fmt.Sprintf("invalid radix literal %q: %v", literal, err))
 			return nil
 		}
 		lit.Value = value
@@ -770,7 +770,7 @@ func (p *Parser) parseIntegerLiteral() ast.Expression {
 		} else {
 			msg = fmt.Sprintf("could not parse %q as integer", literal)
 		}
-		p.addErrorAtCurrentToken(msg)
+		p.addCodedErrorAtToken(&p.currentToken, CodeMalformedNumber, msg)
 		return nil
 	}
 
@@ -1316,7 +1316,7 @@ func (p *Parser) collectTrailingTrivia() []token.Token {
 
 func (p *Parser) peekError(t token.TokenKind) {
 	msg := fmt.Sprintf("expected next token to be '%s', received %s", t, p.peekToken.TokenKind)
-	p.addErrorAtPeekToken(msg)
+	p.addCodedErrorAtToken(&p.peekToken, CodeUnexpectedToken, msg)
 }
 
 // pratt and whitney parsing engines
@@ -1346,9 +1346,10 @@ const (
 	INDEX       // record.field or array[index] - highest precedence
 )
 
+// noPrefixParseFn reports a token that cannot begin an expression where
+// one is required.
 func (p *Parser) noPrefixParseFn(t token.TokenKind) {
-	msg := fmt.Sprintf("no prefix parse function defined for TokenKind %s", t)
-	p.addErrorAtCurrentToken(msg)
+	p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, "expected an expression, found "+describeToken(p.currentToken))
 }
 
 // parseRequiredExpression gives required value positions a diagnostic when the
@@ -1364,7 +1365,7 @@ func (p *Parser) parseRequiredExpression(precedence Precedence, at token.Token, 
 // required expression, including lexical errors encountered by nextToken.
 func (p *Parser) requireExpression(value ast.Expression, at token.Token, message string, errorsBefore int) ast.Expression {
 	if value == nil && len(p.diagnostics.Errors()) == errorsBefore {
-		p.addErrorAtToken(&at, message)
+		p.addCodedErrorAtToken(&at, CodeExpectedExpression, message)
 	}
 	return value
 }
@@ -1408,7 +1409,7 @@ func firstRune(s string) (rune, int) {
 func (p *Parser) parsePipelineExpression(left ast.Expression) ast.Expression {
 	tok := p.currentToken
 	if left == nil {
-		p.addErrorAtToken(&tok, fmt.Sprintf("expected operand before %q", tok.Literal))
+		p.addCodedErrorAtToken(&tok, CodeExpectedExpression, fmt.Sprintf("expected operand before %q", tok.Literal))
 		return nil
 	}
 	precedence := p.currentPrecedence()
@@ -1428,7 +1429,7 @@ func (p *Parser) parsePipelineExpression(left ast.Expression) ast.Expression {
 
 func (p *Parser) parseInfixExpression(left ast.Expression) ast.Expression {
 	if left == nil {
-		p.addErrorAtCurrentToken(fmt.Sprintf("expected operand before %q", p.currentToken.Literal))
+		p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, fmt.Sprintf("expected operand before %q", p.currentToken.Literal))
 		return nil
 	}
 	exp := &ast.InfixExpression{
@@ -5582,11 +5583,11 @@ func (p *Parser) parseShortVariableDeclaration() *ast.VariableDeclaration {
 	}
 
 	if p.peekTokenIs(token.EOF) || p.peekTokenIs(token.SEMI) || p.peekTokenIs(token.RBRACE) {
-		p.addErrorAtCurrentToken("expected value expression after :=")
+		p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, "expected value expression after :=")
 		return nil
 	}
 	if p.peekTokenIs(token.PIPE) {
-		p.addErrorAtCurrentToken("expected value expression after :=; declare an ADT with Name: type = | Variant | ...")
+		p.addCodedErrorAtToken(&p.currentToken, CodeExpectedExpression, "expected value expression after :=; declare an ADT with Name: type = | Variant | ...")
 		return nil
 	}
 	stmt.Value = p.parseAssignedExpression()

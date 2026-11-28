@@ -8,7 +8,7 @@ func (tc *TypeChecker) checkStringViewBuiltin(name string, call *ast.InvocationE
 		result = &ArrayType{IsSlice: true, Length: -1, ElementType: &PrimitiveType{Name: "u8"}}
 	}
 	if len(call.Arguments) != 1 {
-		tc.addError(call, "%s expects exactly one argument", name)
+		tc.addCodedError(call, CodeArgumentCount, "%s expects exactly one argument", name)
 		return result
 	}
 	input := tc.checkExpression(call.Arguments[0])

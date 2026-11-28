@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/modules"
 )
@@ -146,7 +147,12 @@ func relativeOrAbs(dir string) string {
 }
 
 // Compilation builds a Compilation for a package directory or a single
-// source file.
+// source file. A file whose only imports are the bootstrap modules
+// (import(std), import(testing)) compiles alone. A file that imports a
+// package by path, such as import("host"), compiles as a one-file root
+// package: its imports resolve through the module enclosing its directory
+// and the standard library, as a package directory's would, and sibling
+// files are not part of it.
 func Compilation(target string) (compiler.Compilation, error) {
 	info, err := os.Stat(target)
 	if err != nil {
@@ -159,5 +165,31 @@ func Compilation(target string) (compiler.Compilation, error) {
 	if err != nil {
 		return compiler.Compilation{}, err
 	}
-	return compiler.New().WithSource(target, string(source)), nil
+	single := compiler.New().WithSource(target, string(source))
+	if !importsPackages(single) {
+		return single, nil
+	}
+	return compiler.New().WithSessionSources(filepath.Dir(target), map[string]string{
+		filepath.Base(target): string(source),
+	}), nil
+}
+
+// importsPackages reports whether a single-file compilation imports
+// anything beyond the bootstrap modules. A file that does not parse reports
+// false, so the error comes from the ordinary single-file path.
+func importsPackages(single compiler.Compilation) bool {
+	tree, err := single.Parse().Get()
+	if err != nil {
+		return false
+	}
+	for _, stmt := range tree.Root.Statements {
+		imp, ok := stmt.(*ast.ImportStatement)
+		if !ok {
+			continue
+		}
+		if imp.Alias != nil || imp.Path == nil || (imp.Path.Value != "std" && imp.Path.Value != "testing") {
+			return true
+		}
+	}
+	return false
 }

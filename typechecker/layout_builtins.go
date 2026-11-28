@@ -183,7 +183,7 @@ func (tc *TypeChecker) checkStaticAssert(expr *ast.InvocationExpression) Type {
 	}
 	condType := tc.checkExpression(expr.Arguments[0])
 	if condType != nil && !condType.Equals(&BoolType{}) {
-		tc.addError(expr.Arguments[0], "static_assert condition must be Bool, got %s", condType)
+		tc.addCodedError(expr.Arguments[0], CodeConditionNotBool, "static_assert condition must be Bool, got %s", condType)
 	}
 	if !tc.layoutConstant(expr.Arguments[0]) {
 		tc.addError(expr.Arguments[0], "static_assert condition must be a compile-time constant over size_of/align_of/offset_of, literals, and operators; runtime conditions use assert")

@@ -1241,7 +1241,7 @@ func (tc *TypeChecker) checkTestLaunch(expr *ast.InvocationExpression) Type {
 	params := fnType.Parameters[1:]
 	args := expr.Arguments[2:]
 	if len(args) != len(params) {
-		tc.addError(expr, "test_launch: kernel %s takes %d arguments after the position, got %d", kernel.Value, len(params), len(args))
+		tc.addCodedError(expr, CodeArgumentCount, "test_launch: kernel %s takes %d arguments after the position, got %d", kernel.Value, len(params), len(args))
 		return &UnitType{}
 	}
 	for i, arg := range args {
@@ -1798,7 +1798,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.isNumericType(primType) {
-					tc.addError(e, "literal %s does not fit in type %s", e.Token.Literal, primType.Name)
+					tc.addCodedError(e, CodeLiteralRange, "literal %s does not fit in type %s", e.Token.Literal, primType.Name)
 					return primType
 				}
 				// Non-integer primitive context: fall through to default inference
@@ -1873,7 +1873,7 @@ func (tc *TypeChecker) checkFieldAccessorExpression(expr *ast.FieldAccessorExpre
 	}
 	fieldType, found := record.Fields[expr.Field.Value]
 	if !found {
-		tc.addError(expr, "field %s not found in record type %s", expr.Field.Value, record)
+		tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", expr.Field.Value, record)
 		return nil
 	}
 	if record.Name == "" || !record.Struct {
@@ -1902,7 +1902,7 @@ func (tc *TypeChecker) checkIdentifier(ident *ast.Identifier) Type {
 		}
 	}
 	if !ok {
-		tc.addError(ident, "undefined variable: %s", ident.Value)
+		tc.addCodedError(ident, CodeUndefinedName, "undefined variable: %s", ident.Value)
 		return nil
 	}
 	// Instantiate the scheme to get a fresh type, then overlay equations staged
@@ -1925,7 +1925,7 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
 					return prim
 				}
-				tc.addError(expr, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
+				tc.addCodedError(expr, CodeLiteralRange, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
 				return prim
 			}
 		}
@@ -2065,7 +2065,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		if tc.isNumericType(leftType) && tc.isNumericType(rightType) {
 			return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType))
 		}
-		tc.addError(expr, "operator + requires numeric types or strings, got %s and %s", leftType, rightType)
+		tc.addCodedError(expr, CodeOperandTypes, "operator + requires numeric types or strings, got %s and %s", leftType, rightType)
 		return nil
 	case "-", "*", "/", "%":
 		if tc.isFloatLike(leftType) || tc.isFloatLike(rightType) {
@@ -2073,7 +2073,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		}
 		// Arithmetic operators require numeric types
 		if !tc.isNumericType(leftType) || !tc.isNumericType(rightType) {
-			tc.addError(expr, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
 		return tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType))
@@ -2092,7 +2092,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 			return &BoolType{}
 		}
 		if !tc.areCompatibleTypes(leftType, rightType) {
-			tc.addError(expr, "operator %s requires compatible types, got %s and %s", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires compatible types, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
 		if !tc.checkAggregateEquality(expr, leftType) {
@@ -2104,7 +2104,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		// operands are Bool; the right operand evaluates only when needed.
 		bool_ := &BoolType{}
 		if !leftType.Equals(bool_) || !rightType.Equals(bool_) {
-			tc.addError(expr, "operator %s requires Bool operands, got %s and %s", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires Bool operands, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
 		return bool_
@@ -2117,18 +2117,18 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		leftPrim, leftIsPrim := leftType.(*PrimitiveType)
 		rightPrim, rightIsPrim := rightType.(*PrimitiveType)
 		if !leftIsPrim || !rightIsPrim || leftPrim.Name[0] != 'u' || rightPrim.Name[0] != 'u' {
-			tc.addError(expr, "operator %s requires unsigned fixed-width operands, got %s and %s (bitwise on signed values is a modeling smell: convert explicitly)", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires unsigned fixed-width operands, got %s and %s (bitwise on signed values is a modeling smell: convert explicitly)", expr.Operator, leftType, rightType)
 			return nil
 		}
 		if leftPrim.Name != rightPrim.Name {
-			tc.addError(expr, "operator %s requires same-width operands, got %s and %s (no implicit promotion)", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires same-width operands, got %s and %s (no implicit promotion)", expr.Operator, leftType, rightType)
 			return nil
 		}
 		if expr.Operator == "<<" || expr.Operator == ">>" {
 			width := tc.getBitWidth(leftPrim.Name)
 			if lit, isLit := expr.Right.(*ast.IntegerLiteral); isLit {
 				if lit.Value < 0 || lit.Value >= int64(width) {
-					tc.addError(expr, "shift count %d out of range for %s (width %d)", lit.Value, leftPrim.Name, width)
+					tc.addCodedError(expr, CodeShiftCountRange, "shift count %d out of range for %s (width %d)", lit.Value, leftPrim.Name, width)
 					return nil
 				}
 			}
@@ -2148,7 +2148,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		// Ordering compares machine integers of one signedness; widths
 		// promote as in arithmetic, mixed signedness is rejected.
 		if !tc.isNumericType(leftType) || !tc.isNumericType(rightType) {
-			tc.addError(expr, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
+			tc.addCodedError(expr, CodeOperandTypes, "operator %s requires numeric types, got %s and %s", expr.Operator, leftType, rightType)
 			return nil
 		}
 		if tc.recordArithmetic(expr, tc.promoteNumericTypes(expr, leftType, rightType)) == nil {
@@ -2275,7 +2275,7 @@ func (tc *TypeChecker) areCompatibleTypes(left, right Type) bool {
 // checkBorrowBuiltin types view(&owner) -> []T and span(&owner) -> [*]T.
 func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpression) Type {
 	if len(expr.Arguments) != 1 {
-		tc.addError(expr, "%s expects exactly one argument: &owner of an owned array", name)
+		tc.addCodedError(expr, CodeArgumentCount, "%s expects exactly one argument: &owner of an owned array", name)
 		return nil
 	}
 	prefix, ok := expr.Arguments[0].(*ast.PrefixExpression)
@@ -2500,7 +2500,7 @@ func (tc *TypeChecker) checkFieldAccessorInvocation(field string, expr *ast.Invo
 		if result, found := record.Fields[field]; found {
 			return result
 		}
-		tc.addError(expr, "field %s not found in record type %s", field, record)
+		tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", field, record)
 		return nil
 	}
 	if typeVar, ok := argType.(*TypeVar); ok {
@@ -2586,7 +2586,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			if returnType.Equals(declaredReturn) && !tc.alignmentAssignable(returnType, declaredReturn) {
 				tc.addError(fn, "function literal: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", declaredReturn, returnType)
 			} else {
-				tc.addError(fn, "function literal: expected return type %s, got %s", declaredReturn, returnType)
+				tc.addCodedError(fn, CodeTypeMismatch, "function literal: expected return type %s, got %s", declaredReturn, returnType)
 			}
 			return nil
 		}
@@ -2719,7 +2719,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// are u32, matching the view/span structs.
 		if ident.Value == "len" {
 			if len(expr.Arguments) != 1 {
-				tc.addError(expr, "len expects exactly one argument")
+				tc.addCodedError(expr, CodeArgumentCount, "len expects exactly one argument")
 				return &PrimitiveType{Name: "u32"}
 			}
 			argType := tc.checkExpression(expr.Arguments[0])
@@ -2801,7 +2801,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			}
 			condType := tc.checkExpression(expr.Arguments[0])
 			if condType != nil && !condType.Equals(&BoolType{}) {
-				tc.addError(expr.Arguments[0], "assert condition must be Bool, got %s", condType)
+				tc.addCodedError(expr.Arguments[0], CodeConditionNotBool, "assert condition must be Bool, got %s", condType)
 			}
 			return &UnitType{}
 		}
@@ -2882,7 +2882,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 	fnType, ok := funcType.(*FunctionType)
 	if !ok {
-		tc.addError(expr, "attempting to call non-function type: %s", funcType)
+		tc.addCodedError(expr, CodeNotCallable, "attempting to call non-function type: %s", funcType)
 		return nil
 	}
 
@@ -2981,7 +2981,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			return nil
 		}
 	} else if effectiveArgs != len(fnType.Parameters) {
-		tc.addError(expr, "function expects %d arguments, got %d", len(fnType.Parameters), effectiveArgs)
+		tc.addCodedError(expr, CodeArgumentCount, "function expects %d arguments, got %d", len(fnType.Parameters), effectiveArgs)
 		return nil
 	}
 
@@ -3058,7 +3058,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			resolvedExpected := merged.Apply(expectedType)
 			if !tc.isAssignable(resolvedArgument, resolvedExpected) {
 				validCall = false
-				tc.addError(expr.Arguments[i], "argument %d: expected %s, got %s", i+1, resolvedExpected, resolvedArgument)
+				tc.addCodedError(expr.Arguments[i], CodeTypeMismatch, "argument %d: expected %s, got %s", i+1, resolvedExpected, resolvedArgument)
 				continue
 			}
 			bindings = merged
@@ -3067,7 +3067,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 
 		if !tc.isAssignable(argType, expectedType) {
 			validCall = false
-			tc.addError(expr.Arguments[i], "argument %d: expected %s, got %s", i+1, expectedType, argType)
+			tc.addCodedError(expr.Arguments[i], CodeTypeMismatch, "argument %d: expected %s, got %s", i+1, expectedType, argType)
 		}
 	}
 	if len(tc.Errors()) != beforeArguments {
@@ -3132,7 +3132,7 @@ var reinterpretScalars = map[string]bool{
 func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax ast.Expression, expr *ast.InvocationExpression) Type {
 	name := callee.Value
 	if len(expr.Arguments) != 1 {
-		tc.addError(expr, "%s expects exactly one argument", name)
+		tc.addCodedError(expr, CodeArgumentCount, "%s expects exactly one argument", name)
 		return nil
 	}
 	target := tc.parseTypeExpression(targetSyntax)
@@ -3229,7 +3229,7 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 		if len(args) > 0 {
 			node = args[0]
 		}
-		tc.addError(node, "primitive constructor %s expects 1 argument, got %d", typeName, len(args))
+		tc.addCodedError(node, CodeArgumentCount, "primitive constructor %s expects 1 argument, got %d", typeName, len(args))
 		return nil
 	}
 
@@ -3241,7 +3241,7 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 	if intLit, ok := args[0].(*ast.IntegerLiteral); ok {
 		// Check if literal fits in target type
 		if !tc.literalFits(intLit, typeName) {
-			tc.addError(intLit, "literal %s does not fit in type %s", intLit.Token.Literal, typeName)
+			tc.addCodedError(intLit, CodeLiteralRange, "literal %s does not fit in type %s", intLit.Token.Literal, typeName)
 			return nil
 		}
 		// Literal fits - return target type
@@ -3530,7 +3530,7 @@ func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expres
 		if len(args) > 0 {
 			node = args[0]
 		}
-		tc.addError(node, "narrowing function %s expects 1 argument, got %d", funcName, len(args))
+		tc.addCodedError(node, CodeArgumentCount, "narrowing function %s expects 1 argument, got %d", funcName, len(args))
 		return nil
 	}
 
@@ -3615,7 +3615,7 @@ func (tc *TypeChecker) checkCastableConstructor(typeName string, args []ast.Expr
 		if len(args) > 0 {
 			node = args[0]
 		}
-		tc.addError(node, "Castable constructor %s expects 1 argument, got %d", typeName, len(args))
+		tc.addCodedError(node, CodeArgumentCount, "Castable constructor %s expects 1 argument, got %d", typeName, len(args))
 		return nil
 	}
 
@@ -3782,7 +3782,7 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 	}
 	if record, isRecord := recvType.(*RecordType); isRecord {
 		if _, isField := record.Fields[member.Value]; isField {
-			tc.addError(member, "%s is a field of %s, not a function: uniform call syntax never reads a field (docs/spec/10-syntax.md section 13); bind the field and call the value", member.Value, record.DisplayName())
+			tc.addCodedError(member, CodeNotCallable, "%s is a field of %s, not a function: uniform call syntax never reads a field (docs/spec/10-syntax.md section 13); bind the field and call the value", member.Value, record.DisplayName())
 			return nil
 		}
 	}
@@ -3857,13 +3857,13 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 	methodType := Instantiate(methodScheme, unifier)
 	fnType, ok := methodType.(*FunctionType)
 	if !ok {
-		tc.addError(recvExpr, "method %s is not a function type", methodName)
+		tc.addCodedError(recvExpr, CodeNotCallable, "method %s is not a function type", methodName)
 		return nil
 	}
 
 	// Check argument count (method has receiver as first parameter, so args should match parameters)
 	if len(args) != len(fnType.Parameters) {
-		tc.addError(recvExpr, "method %s expects %d arguments, got %d", methodName, len(fnType.Parameters), len(args))
+		tc.addCodedError(recvExpr, CodeArgumentCount, "method %s expects %d arguments, got %d", methodName, len(fnType.Parameters), len(args))
 		return nil
 	}
 
@@ -3875,7 +3875,7 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		}
 		expectedType := fnType.Parameters[i]
 		if !tc.isAssignable(argType, expectedType) {
-			tc.addError(arg, "method %s argument %d: expected %s, got %s", methodName, i+1, expectedType, argType)
+			tc.addCodedError(arg, CodeTypeMismatch, "method %s argument %d: expected %s, got %s", methodName, i+1, expectedType, argType)
 		}
 	}
 
@@ -3903,7 +3903,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		}
 		fieldType, declared := record.Fields[fieldIdent.Value]
 		if !declared {
-			tc.addError(stmt.Target.Index, "field %s not found in %s", fieldIdent.Value, record.DisplayName())
+			tc.addCodedError(stmt.Target.Index, CodeUnknownField, "field %s not found in %s", fieldIdent.Value, record.DisplayName())
 			return
 		}
 		if _, isBuffer := fieldType.(*BufferType); isBuffer {
@@ -4149,7 +4149,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			}
 			adtDef, exists := tc.adtTypes[adtName]
 			if !exists {
-				tc.addError(p, "ADT type %s not found", adtName)
+				tc.addCodedError(p, CodeUnknownType, "ADT type %s not found", adtName)
 				return nil
 			}
 			if !tc.checkOpaqueProjection(p.Token, adtName, p, "match") {
@@ -4157,7 +4157,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			}
 			variant, found := tc.findADTVariant(adtName, p.Variant.Value)
 			if !found {
-				tc.addError(p, "variant %s not found in ADT %s", p.Variant.Value, adtName)
+				tc.addCodedError(p, CodeUnknownVariant, "variant %s not found in ADT %s", p.Variant.Value, adtName)
 				return nil
 			}
 			bindings, _, reachable := tc.variantIndexBindings(adtDef, variant, typeArgs)
@@ -4166,7 +4166,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			}
 			if p.Payload != nil {
 				if variant.Payload == "" {
-					tc.addError(p, "variant %s of ADT %s does not accept a payload", variant.Name, adtName)
+					tc.addCodedError(p, CodeVariantPayload, "variant %s of ADT %s does not accept a payload", variant.Name, adtName)
 					return nil
 				}
 				expectedPayload := tc.instantiatedVariantPayload(adtName, variant, bindings)
@@ -4174,7 +4174,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 					return nil
 				}
 			} else if variant.Payload != "" {
-				tc.addError(p, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtName, variant.Payload)
+				tc.addCodedError(p, CodeVariantPayload, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtName, variant.Payload)
 				return nil
 			}
 			return &NarrowedADTVariantType{ADTName: adtName, VariantName: variant.Name, TypeArgs: typeArgs}
@@ -4231,7 +4231,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 
 	adtDef, ok := tc.adtTypes[adtTypeName]
 	if !ok {
-		tc.addError(expr, "ADT type %s not found", adtTypeName)
+		tc.addCodedError(expr, CodeUnknownType, "ADT type %s not found", adtTypeName)
 		return nil
 	}
 	if !tc.checkOpaqueProjection(expr.Token, adtTypeName, expr, "construct") {
@@ -4239,7 +4239,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 	}
 	variant, found := tc.findADTVariant(adtTypeName, expr.Variant.Value)
 	if !found {
-		tc.addError(expr, "variant %s not found in ADT %s", expr.Variant.Value, adtTypeName)
+		tc.addCodedError(expr, CodeUnknownVariant, "variant %s not found in ADT %s", expr.Variant.Value, adtTypeName)
 		return nil
 	}
 
@@ -4265,17 +4265,17 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 
 	if expr.Payload != nil {
 		if variant.Payload == "" {
-			tc.addError(expr, "variant %s of ADT %s does not accept a payload", variant.Name, adtTypeName)
+			tc.addCodedError(expr, CodeVariantPayload, "variant %s of ADT %s does not accept a payload", variant.Name, adtTypeName)
 			return nil
 		}
 		expectedPayload := tc.instantiatedVariantPayload(adtTypeName, variant, bindings)
 		actualPayload := tc.checkExpression(expr.Payload, expectedPayload)
 		if expectedPayload == nil || actualPayload == nil || !tc.isAssignable(actualPayload, expectedPayload) {
-			tc.addError(expr.Payload, "variant %s payload: expected %s, got %s", variant.Name, expectedPayload, actualPayload)
+			tc.addCodedError(expr.Payload, CodeTypeMismatch, "variant %s payload: expected %s, got %s", variant.Name, expectedPayload, actualPayload)
 			return nil
 		}
 	} else if variant.Payload != "" {
-		tc.addError(expr, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtTypeName, variant.Payload)
+		tc.addCodedError(expr, CodeVariantPayload, "variant %s of ADT %s requires a payload of type %s", variant.Name, adtTypeName, variant.Payload)
 		return nil
 	}
 
@@ -4310,7 +4310,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 				expr.TypeName = &ast.Identifier{Token: expr.TypeName.Token, Value: instance.Name}
 				namedType, ok = instance, true
 			} else {
-				tc.addError(expr.TypeName, "type %s not found", typeName)
+				tc.addCodedError(expr.TypeName, CodeUnknownType, "type %s not found", typeName)
 				return nil
 			}
 		}
@@ -4415,7 +4415,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 			declared := expectedRecord.Fields[name]
 			given, present := fields[name]
 			if !present {
-				tc.addError(expr, "record literal: missing field %s of %s", name, expectedRecord.DisplayName())
+				tc.addCodedError(expr, CodeMissingField, "record literal: missing field %s of %s", name, expectedRecord.DisplayName())
 				valid = false
 				continue
 			}
@@ -4459,7 +4459,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 						return &ADTType{Name: adtTypeName}
 					}
 				}
-				tc.addError(expr, "variant %s not found in ADT %s", variantName, adtTypeName)
+				tc.addCodedError(expr, CodeUnknownVariant, "variant %s not found in ADT %s", variantName, adtTypeName)
 				return nil
 			}
 		}
@@ -4503,7 +4503,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			if fieldType, ok := recordType.Fields[fieldName]; ok {
 				return fieldType
 			}
-			tc.addError(expr, "field %s not found in record type %s", fieldName, recordType)
+			tc.addCodedError(expr, CodeUnknownField, "field %s not found in record type %s", fieldName, recordType)
 			return nil
 		}
 		tc.addError(expr, "record field access requires identifier, got %T", expr.Index)
@@ -4633,9 +4633,9 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// Variable already exists - redefinition is not allowed
 		// Use assignment statement (x = value) instead of variable declaration (x: type = value)
 		if stmt.Type != nil {
-			tc.addError(stmt.Name, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; cannot redeclare with type annotation. Use assignment (x = value) instead", stmt.Name.Value)
 		} else {
-			tc.addError(stmt.Name, "variable %s already declared; Oak does not allow shadowing or redefinition", stmt.Name.Value)
+			tc.addCodedError(stmt.Name, CodeRedeclared, "variable %s already declared; Oak does not allow shadowing or redefinition", stmt.Name.Value)
 		}
 		return
 	}
@@ -4748,7 +4748,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				if sub == nil {
 					// Try assignability check as fallback
 					if !tc.isAssignable(valueType, varType) {
-						tc.addError(stmt, "variable %s: expected type %s, got %s", stmt.Name.Value, varType, valueType)
+						tc.addCodedError(stmt, CodeTypeMismatch, "variable %s: expected type %s, got %s", stmt.Name.Value, varType, valueType)
 					}
 				} else {
 					// Unification discovers generic equations; the substituted
@@ -4756,7 +4756,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 					resolvedValue := sub.Apply(valueType)
 					resolvedVariable := sub.Apply(varType)
 					if !tc.isAssignable(resolvedValue, resolvedVariable) {
-						tc.addError(stmt, "variable %s: expected type %s, got %s", stmt.Name.Value, resolvedVariable, resolvedValue)
+						tc.addCodedError(stmt, CodeTypeMismatch, "variable %s: expected type %s, got %s", stmt.Name.Value, resolvedVariable, resolvedValue)
 					} else {
 						// Commit equations for a blocked initializer only after
 						// the complete declaration succeeds.
@@ -4936,7 +4936,7 @@ func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
 	// This prevents accidental "silent declaration by typo" (e.g., cont = 1 vs count = 1)
 	varScheme, ok := tc.env.Get(stmt.Name.Value)
 	if !ok {
-		tc.addError(stmt.Name, "undefined variable: %s", stmt.Name.Value)
+		tc.addCodedError(stmt.Name, CodeUndefinedName, "undefined variable: %s", stmt.Name.Value)
 		return
 	}
 
@@ -5113,7 +5113,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	if stmt.Receiver != nil {
 		// Check for shadowing: receiver name must not conflict with outer scope
 		if tc.shadowsVisibleBinding(stmt.Receiver.Name.Value, stmt.Receiver.Name.Token) {
-			tc.addError(stmt.Receiver.Name, "receiver '%s' already declared in outer scope; Oak does not allow shadowing", stmt.Receiver.Name.Value)
+			tc.addCodedError(stmt.Receiver.Name, CodeRedeclared, "receiver '%s' already declared in outer scope; Oak does not allow shadowing", stmt.Receiver.Name.Value)
 			return
 		}
 		receiverType := tc.parseTypeExpressionInEnv(stmt.Receiver.Type, funcEnv)
@@ -5133,11 +5133,11 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		// this rule in its own declaration scope; globals declared between
 		// the template and the instantiating call are not shadowing.
 		if !tc.checkingSpecialization && tc.shadowsVisibleBinding(param.Name.Value, param.Name.Token) {
-			tc.addError(param.Name, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", param.Name.Value)
+			tc.addCodedError(param.Name, CodeRedeclared, "parameter '%s' already declared in outer scope; Oak does not allow shadowing", param.Name.Value)
 			return
 		}
 		if paramNames[param.Name.Value] {
-			tc.addError(param.Name, "duplicate parameter name '%s'; Oak does not allow shadowing", param.Name.Value)
+			tc.addCodedError(param.Name, CodeRedeclared, "duplicate parameter name '%s'; Oak does not allow shadowing", param.Name.Value)
 			return
 		}
 		paramNames[param.Name.Value] = true
@@ -5220,7 +5220,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			// section 2a): a declaration may not claim more than the borrow gives.
 			tc.addError(stmt, "function %s: returns %s, but the body yields %s: a declaration may not claim more than the borrow gives", stmt.Name.Value, returnType, bodyType)
 		} else {
-			tc.addError(stmt, "function %s: expected return type %s, got %s", stmt.Name.Value, returnType, bodyType)
+			tc.addCodedError(stmt, CodeTypeMismatch, "function %s: expected return type %s, got %s", stmt.Name.Value, returnType, bodyType)
 		}
 	} else if !tc.alignmentAssignable(bodyType, returnType) {
 		// The declared fact on a returned view or span is a claim about
@@ -5579,7 +5579,7 @@ func (tc *TypeChecker) checkADTVariantLiteralTag(adtName, variantName string, li
 func (tc *TypeChecker) checkIfStatement(stmt *ast.IfStatement) {
 	conditionType := tc.checkExpression(stmt.Condition)
 	if conditionType != nil && !conditionType.Equals(&BoolType{}) {
-		tc.addError(stmt.Condition, "if condition must be Bool, got %s", conditionType)
+		tc.addCodedError(stmt.Condition, CodeConditionNotBool, "if condition must be Bool, got %s", conditionType)
 	}
 	// Each branch starts from the same fact state; kills in one branch do
 	// not reach the other, and their union applies after the statement.
@@ -5633,7 +5633,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	tc.killFactsAssignedByExcept(stmt, tc.lowerBoundsSurviving(stmt, conditionFacts), tc.upperBoundsSurviving(stmt, conditionFacts))
 	conditionType := tc.checkExpression(stmt.Condition)
 	if conditionType != nil && !conditionType.Equals(&BoolType{}) {
-		tc.addError(stmt.Condition, "while condition must be bool, got %s", conditionType)
+		tc.addCodedError(stmt.Condition, CodeConditionNotBool, "while condition must be bool, got %s", conditionType)
 	}
 
 	// The loop condition dominates the body on every iteration: `i < len(v)`
@@ -5960,7 +5960,7 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 
 		// Check that the number of elements matches the array size
 		if !expectedArray.IsSlice && int64(len(expr.Elements)) != expectedArray.Length {
-			tc.addError(expr, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
+			tc.addCodedError(expr, CodeArrayLength, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
 			return nil
 		}
 
@@ -5974,9 +5974,9 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 			// Check if element type is assignable to expected element type
 			if !tc.isAssignable(elemType, expectedArray.ElementType) {
 				if i < len(expr.Elements) {
-					tc.addError(expr.Elements[i], "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
+					tc.addCodedError(expr.Elements[i], CodeTypeMismatch, "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
 				} else {
-					tc.addError(expr, "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
+					tc.addCodedError(expr, CodeTypeMismatch, "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
 				}
 			}
 		}
@@ -5994,13 +5994,13 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 	if expectedArray, ok := expected.(*ArrayType); ok {
 		if !expectedArray.IsSlice && !expectedArray.IsSpan &&
 			int64(len(expr.Elements)) != expectedArray.Length {
-			tc.addError(expr, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
+			tc.addCodedError(expr, CodeArrayLength, "array literal has %d elements, expected %d", len(expr.Elements), expectedArray.Length)
 			return nil
 		}
 		for i, elem := range expr.Elements {
 			elemType := tc.checkExpression(elem, expectedArray.ElementType)
 			if elemType != nil && !tc.isAssignable(elemType, expectedArray.ElementType) {
-				tc.addError(elem, "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
+				tc.addCodedError(elem, CodeTypeMismatch, "array element %d: expected type %s, got %s", i, expectedArray.ElementType, elemType)
 			}
 		}
 		if expr.Type == nil {
@@ -6066,17 +6066,17 @@ func (tc *TypeChecker) checkArrayLiteral(expr *ast.ArrayLiteral, expectedType ..
 				commonType = tc.promoteNumericTypes(expr.Elements[i], commonType, elemType)
 				if commonType == nil {
 					if i+1 < len(expr.Elements) {
-						tc.addError(expr.Elements[i+1], "array element %d: incompatible types %s and %s", i+1, firstType, elemType)
+						tc.addCodedError(expr.Elements[i+1], CodeTypeMismatch, "array element %d: incompatible types %s and %s", i+1, firstType, elemType)
 					} else {
-						tc.addError(expr, "array element %d: incompatible types %s and %s", i+1, firstType, elemType)
+						tc.addCodedError(expr, CodeTypeMismatch, "array element %d: incompatible types %s and %s", i+1, firstType, elemType)
 					}
 					commonType = firstType // Fallback
 				}
 			} else {
 				if i+1 < len(expr.Elements) {
-					tc.addError(expr.Elements[i+1], "array element %d: expected type %s, got %s", i+1, commonType, elemType)
+					tc.addCodedError(expr.Elements[i+1], CodeTypeMismatch, "array element %d: expected type %s, got %s", i+1, commonType, elemType)
 				} else {
-					tc.addError(expr, "array element %d: expected type %s, got %s", i+1, commonType, elemType)
+					tc.addCodedError(expr, CodeTypeMismatch, "array element %d: expected type %s, got %s", i+1, commonType, elemType)
 				}
 			}
 		}
@@ -7037,7 +7037,7 @@ func (tc *TypeChecker) flattenRecordComposition(expr ast.Expression, fields *map
 		// This should be a record type
 		typeScheme, ok := tc.env.Get(ident.Value)
 		if !ok {
-			tc.addError(ident, "type %s not found in record composition", ident.Value)
+			tc.addCodedError(ident, CodeUnknownType, "type %s not found in record composition", ident.Value)
 			return
 		}
 

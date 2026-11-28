@@ -10,8 +10,8 @@ import (
 
 	"github.com/SCKelemen/clix/v2"
 
-	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
+	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
@@ -22,14 +22,15 @@ type runOptions struct {
 	native                         bool
 }
 
-// newRunCommand returns `oak run`. The package is the first argument
-// (default "."); every later argument is the program's. clix stops reading
-// flags at "--", so arguments that begin with a dash reach the program
-// only after it: `oak run . -- -v input.txt`.
+// newRunCommand returns `oak run`. The package directory or single .oak
+// file is the first argument (default "."); every later argument is the
+// program's. clix stops reading flags at "--", so arguments that begin with
+// a dash reach the program only after it: `oak run . -- -v input.txt`,
+// `oak run hello.oak -- -v`.
 func newRunCommand() *clix.Command {
 	cmd := clix.NewCommand("run")
-	cmd.Short = "compile and run a package (a foreign Linux target through an emulator)"
-	cmd.Usage = "oak run [flags] [dir] [-- program arguments]"
+	cmd.Short = "compile and run a package or one file (a foreign Linux target through an emulator)"
+	cmd.Usage = "oak run [flags] [dir|file.oak] [-- program arguments]"
 	var o runOptions
 	var dir string
 	var programArgs []string
@@ -47,7 +48,7 @@ func newRunCommand() *clix.Command {
 		Value:       &o.native,
 	})
 	fs.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory to run", Positional: true},
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "package directory or .oak file to run", Positional: true},
 		Default:     ".",
 		Value:       &dir,
 	})
@@ -59,7 +60,7 @@ func newRunCommand() *clix.Command {
 }
 
 // runPackage implements `oak run`: build the package through the module
-// loader, compile the emitted C with the target's C compiler into a
+// loader (or the single file, as `oak build file.oak` does), compile the emitted C with the target's C compiler into a
 // temporary directory, execute the binary with the command's stdio and the
 // program arguments, and return its exit status. This is a development
 // convenience over trusted local source, not a sandbox.
@@ -88,7 +89,12 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 		fmt.Fprintf(stderr, "oak run: %v\n", err)
 		return 2
 	}
-	comp := compiler.New().WithPackageDir(dir).WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
+	comp, err := pkgargs.Compilation(dir)
+	if err != nil {
+		fmt.Fprintf(stderr, "oak run: %v\n", err)
+		return 1
+	}
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr))
 	if o.native {
 		comp = comp.WithNativeBodies()
 	}
