@@ -155,6 +155,39 @@ func (g *CallGraph) Reachable() map[string]bool {
 	return seen
 }
 
+// EntryReachable is the set of functions an executable's entry point
+// reaches: `main` and every kernel, with everything they mention, but not
+// the exported functions, which only a library's or an object's linker can
+// call. Nil when the program has no `main`, since then its exports are its
+// entry points (Reachable). The edges are the graph's own: every mention of
+// a function by name, so a function used as a value, a dispatch
+// realization, or a callee of a body left to the C backend is reached all
+// the same.
+func (g *CallGraph) EntryReachable() map[string]bool {
+	entry := g.Nodes["main"]
+	if entry == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var visit func(n *CallNode)
+	visit = func(n *CallNode) {
+		if seen[n.Name] {
+			return
+		}
+		seen[n.Name] = true
+		for _, e := range n.Out {
+			visit(e.Callee)
+		}
+	}
+	visit(entry)
+	for _, e := range g.Root.Out {
+		if e.Callee.Fn != nil && e.Callee.Fn.Kernel {
+			visit(e.Callee)
+		}
+	}
+	return seen
+}
+
 // Unreachable lists the functions the root does not reach, sorted: bodies
 // no entry point calls, which the native lane lowers for nothing.
 func (g *CallGraph) Unreachable() []string {

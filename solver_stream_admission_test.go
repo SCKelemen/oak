@@ -12,27 +12,108 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/prove"
 )
+
+func encodeSolverTestWords(words []uint32) []byte {
+	b := make([]byte, 4*len(words))
+	for i, w := range words {
+		binary.LittleEndian.PutUint32(b[4*i:], w)
+	}
+	return b
+}
+
+// A one-bit parameter as the theorem's claim. Its negation has one SAT model.
+func cnfParameterFrame() []uint32 {
+	problem := []uint32{1, 1, 1, 0, 0, 0, 0, 0}
+	problem = append(problem, 1) // leaf width, followed by its 64 variable IDs
+	problem = append(problem, make([]uint32, 64)...)
+	problem = append(problem, 0, 0, 1, 0, 0, 0, 0, 0) // parameter term
+	problem = append(problem, 0)                      // root term
+	return append([]uint32{uint32(len(problem)), 64, 128, 10}, problem...)
+}
+
+func TestOakCNFStreamAdmission(t *testing.T) {
+	solver, err := oakSolverBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(input []byte, want string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, solver)
+		cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE=")
+		cmd.Stdin = bytes.NewReader(input)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.HasSuffix(string(out), want) {
+			t.Fatalf("CNF frame of %d bytes: %v, got %q, want suffix %q", len(input), err, out, want)
+		}
+	}
+	const unknown = "s UNKNOWN 7\n"
+	words := cnfParameterFrame()
+	frame := encodeSolverTestWords(words)
+	run(frame, "s SATISFIABLE\nv -1 0\n")
+	for _, n := range []int{0, 15, 16, 47, 48, len(frame) - 4, len(frame) - 1} {
+		run(frame[:n], unknown)
+	}
+	run(append(append([]byte(nil), frame...), 0), unknown)
+	for _, change := range []struct{ word, value uint32 }{
+		{0, words[0] + 1}, {1, ^uint32(0)}, {2, 7}, {2, ^uint32(0)},
+		{4, 0}, {6, 0}, {8, 1}, {uint32(len(words) - 1), 1},
+	} {
+		bad := append([]uint32(nil), words...)
+		bad[change.word] = change.value
+		run(encodeSolverTestWords(bad), unknown)
+	}
+}
+
+func TestOakCNFRecordFailure(t *testing.T) {
+	source, err := os.ReadFile(filepath.Join("prove", "testdata", "solver-backends.oak"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := compiler.New().WithSource("claim.oak", string(source)).SemanticModel().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, reason, err := prove.ProblemFor(model, "advance_step", "interleaved", asm.NodeBudget)
+	if err != nil || reason != "" {
+		t.Fatalf("lower theorem: %s, %v", reason, err)
+	}
+	solver, err := oakSolverBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := append([]uint32{uint32(len(p.Words)), uint32(asm.NodeBudget), uint32(p.Terms)*6144 + 65536, OakSATBudget}, p.Words...)
+	for name, path := range map[string]string{"directory": t.TempDir(), "overlong": strings.Repeat("x", 1100)} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, solver)
+			cmd.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+path)
+			cmd.Stdin = bytes.NewReader(encodeSolverTestWords(frame))
+			out, err := cmd.CombinedOutput()
+			if err != nil || !bytes.Contains(out, []byte("\nlrat 7 ")) || !bytes.Contains(out, []byte("\ns UNKNOWN 5 ")) || bytes.Contains(out, []byte("s UNSATISFIABLE")) {
+				t.Fatalf("record failure did not produce an unknown verdict: %v\n%s", err, out[max(0, len(out)-256):])
+			}
+		})
+	}
+}
 
 func TestOakSolverStreamAdmission(t *testing.T) {
 	solver, err := oakSolverBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	encode := func(words []uint32) []byte {
-		b := make([]byte, 4*len(words))
-		for i, w := range words {
-			binary.LittleEndian.PutUint32(b[4*i:], w)
-		}
-		return b
-	}
 	// One true constant, one root, one named theorem; no source files.
 	p := []uint32{1, 0, 1, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0}
 	body := append([]uint32{0, 0, 1, uint32(len(p))}, p...)
 	body = append(body, 1, uint32('x'))
 	words := append([]uint32{1, 1, 4096, uint32(len(body))}, body...)
-	good := encode(words)
+	good := encodeSolverTestWords(words)
 	run := func(name string, input []byte, valid bool) {
 		t.Helper()
 		t.Run(name, func(t *testing.T) {
@@ -68,11 +149,11 @@ func TestOakSolverStreamAdmission(t *testing.T) {
 	for name, f := range faults {
 		bad := append([]uint32{}, words...)
 		bad[f[0]] = f[1]
-		run(name, encode(bad), false)
+		run(name, encodeSolverTestWords(bad), false)
 	}
 	// File metadata must fit both its input span and the widened parser arena.
 	for _, n := range []uint32{^uint32(0), 67108864} {
-		run(fmt.Sprintf("source-size-%d", n), encode([]uint32{0, 1, 4096, 3, 0, 1, n}), false)
+		run(fmt.Sprintf("source-size-%d", n), encodeSolverTestWords([]uint32{0, 1, 4096, 3, 0, 1, n}), false)
 	}
 }
 
@@ -110,6 +191,7 @@ func TestOakSolverStreamAllocationFailures(t *testing.T) {
 	source := strings.Replace(oakSolverDriverSource, "main: (): i32 {", "driver_unused_main: (): i32 {", 1) + `
 reset_stream: (mask: c.UInt32): () = c.extern("stream_test_reset")
 reset_sat: (mask: c.UInt32): () = c.extern("sat_test_reset")
+reset_cnf: (mask: c.UInt32): () = c.extern("cnf_test_reset")
 outstanding: (): c.UInt32 = c.extern("lrat_test_live")
 bad: (): c.UInt32 = c.extern("lrat_test_bad")
 main: (): i32 {
@@ -126,6 +208,14 @@ main: (): i32 {
  while mask < u32(8) {
   reset_sat(c.UInt32(mask))
   assert(sat_main() == i32(0))
+  write_flush()
+  assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
+  mask = mask + u32(1)
+ }
+ mask = u32(0)
+ while mask < u32(16) {
+  reset_cnf(c.UInt32(mask))
+  assert(cnf_main() == i32(0))
   write_flush()
   assert(outstanding() == c.UInt32(0) && bad() == c.UInt32(0))
   mask = mask + u32(1)
@@ -159,6 +249,13 @@ uint64_t stream_test_read(int fd,void *dest,size_t n) {
  memcpy(dest,input+stream_at,n);stream_at+=n;return n;
 }
 `
+	var cnfBytes []string
+	for _, b := range encodeSolverTestWords(cnfParameterFrame()) {
+		cnfBytes = append(cnfBytes, fmt.Sprint(b))
+	}
+	shim += "static const unsigned char cnf_bytes[]={" + strings.Join(cnfBytes, ",") + "};\n" + `
+void cnf_test_reset(uint32_t mask) {lrat_test_reset_mask(mask);stream_at=0;input=cnf_bytes;length=sizeof(cnf_bytes);}
+`
 	cpath, spath, bin := filepath.Join(dir, "entry.c"), filepath.Join(dir, "shim.c"), filepath.Join(dir, "entry")
 	for path, s := range map[string]string{cpath: generated, spath: shim} {
 		if err := os.WriteFile(path, []byte(s), 0600); err != nil {
@@ -174,7 +271,11 @@ uint64_t stream_test_read(int fd,void *dest,size_t n) {
 	cmd.Env = append(os.Environ(), "OAK_SOLVER_CANCEL_FD=")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("failure masks: %v\n%s", err, out)
-	} else if !strings.HasSuffix(string(out), "s SATISFIABLE\nv 1 0\n"+strings.Repeat("s UNKNOWN 5 0\n", 7)) {
-		t.Fatalf("unexpected SAT outcomes across allocation masks:\n%s", out)
+	} else {
+		text := string(out)
+		if !strings.Contains(text, "s SATISFIABLE\nv 1 0\n"+strings.Repeat("s UNKNOWN 5 0\n", 7)) ||
+			!strings.Contains(text, "s SATISFIABLE\nv -1 0\n") || strings.Count(text, "s UNKNOWN 7\n") != 15 {
+			t.Fatalf("unexpected SAT or CNF outcomes across allocation masks:\n%s", out)
+		}
 	}
 }

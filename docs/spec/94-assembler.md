@@ -5028,11 +5028,14 @@ derived base is not a span parameter to the summary).
 
 **Executables linked by the Oak assembler (landed; `asm/executable.go`,
 `oak build -link oak`).** A program whose every body the native backend
-lowered links into a final ELF64 executable here, with no system linker
-and no C toolchain: `Compilation.EmitExecutable` refuses — naming the
-functions — unless every Oak function with a body was lowered natively
-(and the program declares `main`, no globals, and no extern bindings: a
-natively linked program has no C to provide them), then encodes the
+lowered links into a final ELF64 executable here on Linux and the
+freestanding boards (on darwin/arm64 into a Mach-O executable, below),
+with no system linker and no C toolchain: `Compilation.EmitExecutable`
+refuses — naming the functions — unless every Oak function with a body
+that `main` reaches was lowered natively (see "Entry reachability for
+executables" below) (and the program declares `main`, no globals, and
+no extern bindings: a natively linked program has no C to provide
+them), then encodes the
 functions and lays them out after a `_start` stub at the target's load
 address (0x10000 on Linux; the start of RAM on the freestanding boards,
 0x80000000 for RISC-V's virt machine, 0x40000000 for AArch64's), resolves
@@ -5071,6 +5074,75 @@ encoding, and the linking are the compiler's. What remains for
 self-hosting: the runtime the C shell still provides for the rest of the
 language (strings, the assertion message, the host boundary) as Oak or
 asm units, and the compiler itself in Oak.
+
+**Mach-O executables on darwin/arm64 (2026-11-28; `asm/macho_executable.go`,
+`oak build -link oak` and `-verified`).** For `darwin/arm64` the same
+admission, layout, and relocation resolution write a Mach-O executable —
+no C compiler, no system linker — in the only form arm64 macOS runs:
+position-independent, started by dyld, and code-signed. There is no start
+stub: `LC_MAIN` enters the program's `main` itself, which dyld calls as
+C's `main(argc, argv, envp, apple)` and whose `i32` result it passes to
+libSystem's `exit` — the contract the Linux stub keeps with the `exit`
+system call, whose Darwin numbering is not a stable interface. The image
+is `MH_EXECUTE` for `CPU_TYPE_ARM64`/`CPU_SUBTYPE_ARM64_ALL` with
+`MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE`, in three segments:
+`__PAGEZERO` (4 GiB, no access: the kernel's hard page zero), `__TEXT`
+(r-x at 0x100000000 from file offset 0, padded to the 16 KiB arm64 page:
+the headers, `__text` with the functions at their alignment, and `__const`
+with the constant tables), and `__LINKEDIT` (r--: the
+`LC_DYLD_CHAINED_FIXUPS` payload of an image with no fixups — a version-0
+header, a zero chain start for each of the three segments, no imports — an
+export trie naming `__mh_execute_header` alone, the symbol table with the
+functions and tables as local symbols, and the code signature last,
+16-aligned, ending the segment and the file). The thirteen load commands,
+in the system linker's order: the segments, `LC_DYLD_CHAINED_FIXUPS`,
+`LC_DYLD_EXPORTS_TRIE`, `LC_SYMTAB`, `LC_DYSYMTAB`, `LC_LOAD_DYLINKER`
+(`/usr/lib/dyld`), `LC_UUID`, `LC_BUILD_VERSION` (macOS; minos and sdk
+12.0, the deployment target from which Apple's linker writes chained
+fixups by default; no older release is claimed), `LC_MAIN`,
+`LC_LOAD_DYLIB` (`/usr/lib/libSystem.B.dylib`, compatibility 1.0.0, from
+which the program imports nothing: dyld refuses a main executable that
+links no dylib — "missing LC_LOAD_DYLIB (must link with at least
+libSystem.dylib)", enforced for binaries claiming a current SDK — and
+Apple's linker will not write one), and `LC_CODE_SIGNATURE`. No `__DATA`:
+a natively linked program has no writable globals. Every reference in the
+text is PC-relative — the B/BL/B.cond immediates and the ADRP+ADD pairs —
+so the image needs no rebase or bind: the kernel slides it by a multiple
+of the 16 KiB page, which preserves each displacement and ADRP's 4 KiB page
+difference. The signature is ad hoc (`kern/cs_blobs.h`): an
+embedded-signature SuperBlob with one CodeDirectory (version
+`CS_SUPPORTSEXECSEG`, flags `CS_ADHOC | CS_LINKER_SIGNED`, no special
+slots) holding the SHA-256 hash of each 4 KiB page before the signature,
+`codeLimit` the signature's offset, and `__TEXT` as the executable segment
+with `CS_EXECSEG_MAIN_BINARY`. The image is a function of the program: no
+timestamps; `LC_UUID` is SHA-256 of the signed bytes (the UUID zero) as an
+RFC 9562 version-8 UUID, and the signing identifier is `oak-` with its
+first eight bytes in hex. Refused besides what the ELF writer refuses:
+another lane, a load address other than 0x100000000, and `-link
+oak-image`, which is the freestanding ELF image. Checked
+(`asm/macho_executable_test.go`, on any host): Go's `debug/macho` decodes
+the header, the load commands and their sizes, the segment and section
+bounds, the symbol partition, and libSystem as the only dependency; the
+test recomputes every page hash and the UUID, decodes the fixups and the
+trie, and decodes each patched BL, B, B.cond and ADRP+ADD word to its
+target; the same program links to the same bytes; the refusals refuse.
+Executed on an arm64 Mac (`compiler/e2e_native_darwin_exec_test.go`,
+darwin/arm64 hosts only): 53 programs — the native execution corpus, the
+constant tables, 37 syntax-corpus programs and 9 golden sources — linked by
+Oak pass `codesign --verify --strict` and dyld's own validator
+(`dyld_info -validate_only`), run, and exit as the system-linked `-native`
+build of the same bodies does, and as the syntax corpus's file names
+record; one flipped `__text` bit in the unit test's image makes the kernel
+kill it, so the signature is load-bearing; a `-verified` build is
+byte-identical to the plain link (`link_cli_test.go`); a C body, an
+extern binding, a global, a missing `main`, an unproven body under
+`-verified`, and `darwin/amd64` refuse by name. The proof boundary does
+not move: the Mach-O container (load
+commands, symbol tables, the fixups and trie encodings, the signature) is
+trusted as the ELF writer is, and the environment — XNU's Mach-O loader and
+code-signing enforcement, its acceptance of an ad-hoc signature, dyld, and
+libSystem's `exit` — is assumed, outside every per-body verdict. Assumed
+too: macOS 12 or later on Apple silicon (exercised on macOS 26).
 
 The AArch64 direct-branch patch is a first formally specified part of that
 in-process link. `Oak.ObjectRelocation` states the exact `B`/`BL` opcode,
@@ -5363,7 +5435,8 @@ freestanding target writes the Oak object alone (`EmitNativeObject`: every
 body native, no globals, no extern bindings, `main` not required — a
 module exports its `pub` functions); `-link oak-image` writes the
 standalone image with the start stub; on Linux `-link oak` is the static
-executable. Checked (`compiler/e2e_native_object_test.go`): the native
+executable, on darwin/arm64 the signed Mach-O one (above). Checked
+(`compiler/e2e_native_object_test.go`): the native
 object of the integer corpus for both lanes with every function a symbol,
 the refusal by name, and the partially linked mixed module.
 
@@ -7463,6 +7536,41 @@ accepts a body only when every one of them is accepted too, to a fixpoint
 is trusted, witnessed, left to the C backend, or outside the native lane
 is refused as "proven, resting on a callee that is not proven", naming
 the callee — the chain the profile stands on is closed, not assumed.
+
+**Entry reachability for executables (2026-11-28).** "Every body the
+program reaches" is now what the native backend lowers in an executable
+build, not every body the program declares. `Options.EntryReachable`
+(set by `EmitExecutable`, and by the CLI's executable builds and `oak
+run`, not for objects, libraries, or tests, whose exported or named
+functions are entry points too) restricts native lowering and verification
+to `nativegen.CallGraph.EntryReachable`: `main`, every kernel, and
+everything they mention by name — a call, a function used as a value, a
+dispatch realization — over the program after source-level inlining and
+operator rewriting. Exported functions `main` never mentions are not
+roots: nothing outside a static executable calls them. The bodies left out
+stay in the program, so the C backend still emits them; the Oak linker
+encodes only lowered bodies, and a lowered body that named one would leave
+an undefined symbol, which it refuses (`executable: undefined symbols`), so
+an edge the graph missed fails closed rather than linking. Neither the
+verified profile nor `allNative` counts the unreached bodies
+(`SemanticModel.NativeUnreachable`). Before this, an executable that
+imported the standard library lowered and verified every library body:
+`examples/stdlib_ring.oak` spent 612 s of wall time and 10.5 GB of
+resident memory on 726 verdicts for a program that reaches 7, and now
+builds in 4.5 s and 290 MB with the verdict cache off; `-link oak` links
+it for linux/arm64, and `-verified` refuses it on one reached body (`main`,
+a local `[*]RingCursor`) instead of hundreds of unreached ones. The same
+change fixed the hot spot that profiling found first: the BDD variable
+order's union-find (`componentBlaster`) walked uncompressed parent chains,
+quadratic in a comparison's atoms; `find` now compresses paths without
+changing any root, so the order, and every verdict, is unchanged. Pinned:
+`nativegen/callgraph_test.go` (`TestCallGraphEntryReachable`: exports
+`main` never mentions are out, a function passed as a value is in, a
+program without `main` has no entry reach) and
+`compiler/e2e_verified_profile_test.go`
+(`TestE2EVerifiedProfileIgnoresUnreachableBodies`: an unreached C body
+neither refuses the profile nor the Oak linker; the same body reached from
+`main` still refuses, naming it).
 
 **Record results of two chunks, aggregate call summaries, unknown frame
 bytes (2026-09-14).** The first burn-down of the verified profile. A

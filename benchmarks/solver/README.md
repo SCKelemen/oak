@@ -36,3 +36,23 @@ Set `OAK_SAT_BENCH_BINARY` to a previously built Oak solver executable to time
 that artifact with the same harness. The raw record compares Oak `c861ccef`
 with `5332fa2a`. Peak RSS came from seven separate alternating pairs using
 Darwin's `/usr/bin/time -l`.
+
+## Oak native ARM64 SAT runtime
+
+On the same M5 Max, a second run compared the hosted solver with a build that
+selected all 53 functions in `prove/solver/sat.oak` for native ARM64 lowering.
+Oak emitted 52 of those functions and four additional input, model, and
+reporting helpers through its ARM64 backend. The C backend handled
+`sat_layout` and the rest of the hosted solver.
+
+| Formula | Hosted Oak median (ms) | Native ARM64 SAT median (ms) |
+| --- | ---: | ---: |
+| 1,025-variable implication chain | 5.81 | 7.23 |
+| 96-variable planted 3-SAT, 412 clauses | 5.98 | 7.54 |
+| 7 pigeons, 6 holes | 8.34 | 10.13 |
+| 8 pigeons, 7 holes | 38.84 | 46.46 |
+
+Each median covers twelve rounds of five fresh processes. The two builds ran
+first in alternating rounds and produced identical model or certificate output
+for every formula. The native SAT path took 20–26% longer on these four
+end-to-end workloads. [Paired timings, binary hashes and native functions](sat-arm64-runtime-2026-11-28.json).

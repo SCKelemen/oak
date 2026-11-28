@@ -66,3 +66,44 @@ func BenchmarkWideComponentOrder(b *testing.B) {
 		})
 	}
 }
+
+// One comparison joins every operand of the sum. A separate parameter keeps
+// the component ordering active when the verifier lays out these variables.
+func strongComponentOrder(size int) ([]string, map[string]int, *term, *term) {
+	names := []string{"isolated"}
+	widths := map[string]int{"isolated": 32}
+	sum := constTerm(0, 32)
+	for i := 0; i < size; i++ {
+		name := fmt.Sprintf("p%04d", i)
+		names = append(names, name)
+		widths[name] = 32
+		sum = binaryTerm("add", sum, paramTerm(name, 32))
+	}
+	return names, widths, cmpTerm("eq", sum, constTerm(1, 32)), paramTerm(names[1], 32)
+}
+
+func TestStrongComponentOrder(t *testing.T) {
+	names, widths, premise, side := strongComponentOrder(32)
+	bl := componentBlaster(names, widths, premise, side, constTerm(0, 32))
+	if bl == nil || bl.groupBase["isolated"] != 0 {
+		t.Fatal("expected the isolated parameter before the sum")
+	}
+	for i, name := range names[1:] {
+		if bl.groupBase[name] != 64 || bl.groupPos[name] != i || bl.groupSize[name] != len(names)-1 {
+			t.Fatalf("%s: base %d, position %d, size %d", name, bl.groupBase[name], bl.groupPos[name], bl.groupSize[name])
+		}
+	}
+}
+
+func BenchmarkStrongComponentOrder(b *testing.B) {
+	for _, size := range []int{256, 1024} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			names, widths, premise, side := strongComponentOrder(size)
+			zero := constTerm(0, 32)
+			b.ReportAllocs()
+			for b.Loop() {
+				componentBlaster(names, widths, premise, side, zero)
+			}
+		})
+	}
+}

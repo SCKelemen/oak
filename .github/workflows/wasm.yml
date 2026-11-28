@@ -54,10 +54,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Prove and execute the same Oak source
+      - name: Check proofs and run ARM64 and Wasm executables
         env:
           OAK_REQUIRE_WASM_TESTS: '1'
           OAK_WASM_TEST_ENGINE: node
         run: |
           test "$(go env GOARCH)" = arm64
-          go test -v . -run '^TestWasmSolverBackendAgreement$' -count=1 -timeout=10m
+          go test -v . ./compiler -run '^(TestWasmSolverBackendAgreement|TestNativeCorpusExecutables|TestE2ENativeGlobalArrayProven)$' -count=1 -timeout=10m
