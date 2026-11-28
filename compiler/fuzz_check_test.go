@@ -14,7 +14,8 @@ var importsStd = regexp.MustCompile(`import\(\s*"?std"?\s*\)`)
 // the standard library, typing, borrow, resource and discipline checks) on
 // arbitrary input. Checking must finish without panicking and either accept
 // the program or reject it with an error, and it must be deterministic: the
-// same source gives the same verdict and the same diagnostics.
+// same source gives the same verdict and the same diagnostics, in the same
+// order, as docs/spec/15-diagnostics.md section 11 (Determinism) requires.
 //
 // Seeds that import the umbrella std package are left out: checking one
 // checks the whole standard library, about a second, which slows both the

@@ -8,7 +8,8 @@ import (
 // TestCheckDiagnosticsAreDeterministic pins what FuzzCheck found: diagnostics
 // that followed Go's map iteration order (rendering a record type, checking a
 // record literal's fields, reporting definition-less declarations) now come
-// out in source or name order, the same on every run.
+// out in source or name order, the same on every run
+// (docs/spec/15-diagnostics.md section 11, Determinism).
 func TestCheckDiagnosticsAreDeterministic(t *testing.T) {
 	cases := []struct {
 		name, source string
