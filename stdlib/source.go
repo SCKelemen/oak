@@ -248,6 +248,13 @@ var objcSource string
 //go:embed host.oak
 var hostSource string
 
+// hostinput is a library package only (import("hostinput")): the host's
+// inputs to a program from Oak — its arguments, its environment, and its
+// standard input (docs/spec/90-backend.md §2a).
+//
+//go:embed hostinput.oak
+var hostinputSource string
+
 // slab is a library package only (import("slab")): a bounded typed slab
 // over caller-owned storage with generation handles
 // (docs/spec/60-effects-allocation.md sections 7 and 8).
@@ -550,6 +557,7 @@ var Packages = map[string]string{
 	"timehost":        timehostSource,
 	"arena":           arenaSource,
 	"host":            hostSource,
+	"hostinput":       hostinputSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
 	"objc":            objcSource,

@@ -1,0 +1,61 @@
+// The host's inputs to a program, from Oak (docs/spec/90-backend.md §2a;
+// stdlib/README.md): its command-line arguments, its environment, and its
+// standard input. Importing this package is the one place a program admits
+// it reads them (`Host.Read`), as importing `host` is where it admits it
+// writes; code that parses arguments or input takes the bytes in caller
+// storage and never sees this package.
+//
+// Hosted builds define the shims over the C library — the argc/argv that
+// main keeps, getenv, and read(2) behind a weak oak_host_read hook that a
+// harness may replace — and wasi-libc does the same for wasip1/wasm32. A
+// freestanding build reads through the firmware's oak_host_read when it
+// defines one and otherwise sees end of input, with no arguments and no
+// environment. Each call copies into caller storage for that call only
+// and returns the full length, so a caller can tell a truncated copy and
+// retry with more room; -1 means no such argument or variable.
+//
+//   int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len);
+package hostinput
+
+// The extern bindings name the code generator's shims (92-ffi.md §2.3),
+// emitted only for a program that binds them.
+oak_host_arg_count: (): c.Int64 effects { Host.Read } = c.extern("oak_host_arg_count")
+oak_host_arg_copy: (index: c.Int64, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_arg_copy")
+oak_host_env_copy: (name: c.Ptr, name_len: c.Size, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_env_copy")
+oak_host_read_call: (fd: c.Int64, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_read_call")
+
+// hostinput_arg_count is the number of command-line arguments, the
+// program's own name (argv[0]) first among them; zero on a freestanding
+// target.
+pub hostinput_arg_count: (): u32 effects { Host.Read } {
+  n: i64 = i64(oak_host_arg_count())
+  // The shim reports a C int's range, 0 through 2147483647.
+  n > i64(2147483647) ? u32(2147483647) | u32_bits_i32(i32_trunc_i64(n))
+}
+
+// hostinput_arg copies argument index into dst and returns its length in
+// bytes, or -1 when there is no such argument. A longer argument is copied
+// only up to len(dst) bytes, and its full length is still returned.
+pub hostinput_arg: (index: u32, dst: [*]u8): i64 effects { Host.Read } {
+  i64(oak_host_arg_copy(c.Int64(i64(index)), c.span_mut_of(dst)))
+}
+
+// hostinput_env copies the value of the environment variable name into dst
+// and returns its length in bytes, or -1 when the variable is unset or the
+// name is empty, 1024 bytes or longer, or holds NUL or '='. A longer value
+// is copied only up to len(dst) bytes, and its full length is still
+// returned.
+pub hostinput_env: (name: []u8, dst: [*]u8): i64 effects { Host.Read } {
+  len(name) == u32(0) ? i64(0) - i64(1) | i64(oak_host_env_copy(c.span_of(name), c.span_mut_of(dst)))
+}
+
+// hostinput_read reads up to len(dst) bytes from descriptor fd into dst
+// and returns how many it read: 0 at the end of the input, a negative count
+// for a host error, and possibly fewer than len(dst) before the end. An
+// empty span reads nothing and returns 0 without crossing the boundary.
+pub hostinput_read: (fd: i64, dst: [*]u8): i64 effects { Host.Read } {
+  len(dst) == u32(0) ? i64(0) | i64(oak_host_read_call(c.Int64(fd), c.span_mut_of(dst)))
+}
+
+// The descriptor standard input arrives on.
+pub hostinput_stdin: (): i64 = i64(0)

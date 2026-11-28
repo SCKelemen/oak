@@ -49,7 +49,7 @@ target. Verified-profile coverage keeps growing on its own track
 | P1 | Release engineering | Version from build information; a release workflow that builds and checksums darwin/arm64 and linux/arm64 binaries on a tag; release notes; the first 0.x tag | G4, G5 | Open |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
-| P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | Open |
+| P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: `hostinput` reads arguments, environment and standard input on every hosted target and WASI; the allocator and entropy remain |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |
 | P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | Open |
 | P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | Open |
