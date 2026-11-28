@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/target"
+	wasmprofile "github.com/SCKelemen/oak/wasm"
 )
 
 // The command tree passes clix's definition checks, but for one overlap
@@ -148,7 +149,7 @@ func TestTargetEnvironmentPrecedence(t *testing.T) {
 	t.Setenv("OAKOPT", "")
 	// The environment selects core/wasm32 when --target is absent.
 	wasm := filepath.Join(dir, "env.wasm")
-	if code, out := oak(t, "build", "-o", wasm, file); code != 0 || !strings.Contains(out, "Wasm oak.wasm.scalar.v1") {
+	if code, out := oak(t, "build", "-o", wasm, file); code != 0 || !strings.Contains(out, "Wasm "+wasmprofile.Profile) {
 		t.Fatalf("OAKOS/OAKARCH build: %d\n%s", code, out)
 	}
 	if data, err := os.ReadFile(wasm); err != nil || !bytes.HasPrefix(data, []byte("\x00asm")) {
