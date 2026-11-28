@@ -4,7 +4,7 @@ Checkpoint stores one binary value of up to 4 KiB. A producer runs `checkpoint p
 
 ## Run an installed build
 
-Extract the archive for macOS ARM64, Linux ARM64, or WASI. Verify the release files with `shasum -a 256 -c SHA256SUMS` in the directory containing the archives and reports. The native archive contains the executable. The WASI archive contains a standalone Preview 1 command and a Node runner.
+Extract the archive for macOS ARM64, Linux ARM64, or WASI. Verify the release files with `shasum -a 256 -c SHA256SUMS` in the directory containing the archives and reports. The native archive contains the executable. The WASI archive contains a Preview 1 command and launchers for Node and Wasmtime. BUILD-INFO identifies the source revision and build tools.
 
 From the extracted native archive, try a new, private store.
 
@@ -23,9 +23,16 @@ module="$PWD/checkpoint.wasm"
 (cd "$store" && node --no-warnings "$runner" "$module" get)
 ```
 
+The Wasmtime launcher uses the Python package `wasmtime==51.0.0`. With it installed, run the same module from the same store.
+
+```sh
+wasmtime_runner="$PWD/run-wasmtime.py"
+(cd "$store" && python3 "$wasmtime_runner" "$module" get)
+```
+
 ## Commit and recovery
 
-Use a private directory on a local filesystem that supports exclusive creation, atomic same-directory rename, and syncing files and directories. Each writer creates a separate staging file, writes and syncs it, closes it, renames it to `checkpoint.v1`, then syncs the directory. macOS native builds use `F_FULLFSYNC` for the data file. WASI uses the sync operations provided by its host. Keep the directory private because the WASI host controls created-file permissions.
+Use a private directory on a local filesystem that supports exclusive creation, atomic same-directory rename, and syncing files and directories. Each writer creates a separate staging file, writes and syncs it, closes it, renames it to `checkpoint.v1`, then syncs the directory. macOS native builds use `F_FULLFSYNC` for the data file. The Node WASI host provides both sync operations. Wasmtime 51's Preview 1 implementation accepts file sync on regular files. When it refuses the final directory sync, the supplied Wasmtime launcher syncs the same pinned directory before reporting success. A bare Wasmtime invocation can return status 5 after publication. Keep the directory private because the WASI host controls created-file permissions.
 
 Readers validate a single opened file and see a complete old or new value. Concurrent successful writes replace each other in rename order. Repeating a put with the same bytes gives the same stored value. A retry can supersede an intervening writer. The interface provides unconditional replacement.
 
@@ -54,7 +61,7 @@ sh examples/checkpoint/build.sh wasi build/checkpoint/checkpoint.wasm
 sh examples/checkpoint/release.sh
 ```
 
-The release script builds both archives on the current ARM64 host, extracts them, and tests the installed commands. By default it checks replacement and rollback between native and WASI. Set `CHECKPOINT_PREVIOUS` to an absolute path to an earlier native or WASI binary to test that upgrade as well. Results, archives, and checksums appear under `build/checkpoint/macos-arm64` or `build/checkpoint/linux-arm64`.
+The release script builds both archives on the current ARM64 host, extracts them, and tests the installed commands. CI also runs the Wasmtime suite on both hosts and tests upgrades from the preceding revision whenever it contains Checkpoint. Set `CHECKPOINT_WASMTIME_PYTHON` to the Python executable with Wasmtime installed to repeat that suite locally. By default it checks replacement and rollback between native and WASI. Set `CHECKPOINT_PREVIOUS` to an absolute path to an earlier native or WASI binary to test that upgrade as well. Results, archives, and checksums appear under `build/checkpoint/macos-arm64` or `build/checkpoint/linux-arm64`.
 
 Qualification checks independent v1 bytes, binary and empty values, size limits, damaged records, concurrent readers and writers, and actual process kills immediately before file sync, rename, and directory sync. A separate instrumented executable pauses at each boundary and injects I/O errors. The public executable recovers the store. These tests exercise process failure. Device power-loss guarantees depend on the filesystem, hardware, and WASI host.
 

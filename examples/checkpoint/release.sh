@@ -23,12 +23,23 @@ sh "$app/build.sh" wasi "$work/wasi/checkpoint.wasm"
 sh "$app/build.sh" native "$work/native-probe" --test-hooks
 sh "$app/build.sh" wasi "$work/wasi-probe.wasm" --test-hooks
 cp "$app/README.md" "$work/native/README.md"
-cp "$app/README.md" "$app/run-wasi.mjs" "$work/wasi/"
+cp "$app/README.md" "$app/run-wasi.mjs" "$app/run-wasmtime.py" "$work/wasi/"
+revision=${CHECKPOINT_SOURCE_REVISION:-${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD 2>/dev/null || echo unrecorded)}}
+{
+    echo "source_revision=$revision"
+    echo "build_host=$platform"
+    echo "oak_sha256=$(shasum -a 256 "$OAK" | cut -d' ' -f1)"
+    echo "cc=$("${CC:-cc}" --version | head -n 1)"
+    echo "zig=$("${ZIG:-zig}" version)"
+    echo "node=$(node --version)"
+} > "$work/BUILD-INFO"
+cp "$work/BUILD-INFO" "$work/native/"
+cp "$work/BUILD-INFO" "$work/wasi/"
 
 native_tar="checkpoint-$platform.tar.gz"
 wasi_tar=checkpoint-wasi.tar.gz
-COPYFILE_DISABLE=1 tar -czf "$work/$native_tar" -C "$work/native" checkpoint README.md
-COPYFILE_DISABLE=1 tar -czf "$work/$wasi_tar" -C "$work/wasi" checkpoint.wasm run-wasi.mjs README.md
+COPYFILE_DISABLE=1 tar -czf "$work/$native_tar" -C "$work/native" checkpoint README.md BUILD-INFO
+COPYFILE_DISABLE=1 tar -czf "$work/$wasi_tar" -C "$work/wasi" checkpoint.wasm run-wasi.mjs run-wasmtime.py README.md BUILD-INFO
 tar -xzf "$work/$native_tar" -C "$work/installed/native"
 tar -xzf "$work/$wasi_tar" -C "$work/installed/wasi"
 native="$work/installed/native/checkpoint"
@@ -37,5 +48,10 @@ python3 "$app/qualify.py" "$native" "$work/native-probe" --previous "${CHECKPOIN
     --samples 100 --report "$work/native-results.json"
 python3 "$app/qualify.py" "$wasm" "$work/wasi-probe.wasm" --previous "$native" \
     --samples 100 --report "$work/wasi-results.json"
-(cd "$work" && shasum -a 256 "$native_tar" "$wasi_tar" native-results.json wasi-results.json > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
-cp "$work/$native_tar" "$work/$wasi_tar" "$work/native-results.json" "$work/wasi-results.json" "$work/SHA256SUMS" "$out/"
+set -- "$native_tar" "$wasi_tar" native-results.json wasi-results.json
+if [ -n "${CHECKPOINT_WASMTIME_PYTHON:-}" ]; then
+    "$CHECKPOINT_WASMTIME_PYTHON" "$app/qualify.py" "$wasm" "$work/wasi-probe.wasm" \
+        --wasmtime --previous "$native" --report "$work/wasmtime-results.json"
+    set -- "$@" wasmtime-results.json
+fi
+(cd "$work" && shasum -a 256 "$@" > SHA256SUMS && shasum -a 256 -c SHA256SUMS && cp "$@" SHA256SUMS "$out/")

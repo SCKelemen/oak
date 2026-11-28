@@ -25,9 +25,28 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tested Wasmtime embedding
+        run: |
+          python -m venv "$RUNNER_TEMP/checkpoint-wasmtime"
+          "$RUNNER_TEMP/checkpoint-wasmtime/bin/python" -m pip install wasmtime==51.0.0
+          echo "CHECKPOINT_WASMTIME_PYTHON=$RUNNER_TEMP/checkpoint-wasmtime/bin/python" >> "$GITHUB_ENV"
       - uses: mlugg/setup-zig@v2
         with:
           version: '0.15.2'
+      - name: Check out the upgrade baseline
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.before }}
+          path: previous-checkpoint
+      - name: Build the previous revision for the upgrade test
+        if: hashFiles('previous-checkpoint/examples/checkpoint/build.sh') != ''
+        run: |
+          sh previous-checkpoint/examples/checkpoint/build.sh native "$RUNNER_TEMP/previous-checkpoint"
+          echo "CHECKPOINT_PREVIOUS=$RUNNER_TEMP/previous-checkpoint" >> "$GITHUB_ENV"
       - name: Build and qualify installed native and WASI archives
         run: sh examples/checkpoint/release.sh build/checkpoint/qualified
       - uses: actions/upload-artifact@v4

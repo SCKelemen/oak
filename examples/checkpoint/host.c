@@ -116,7 +116,19 @@ int checkpoint_publish(const void *src, size_t n) {
     if (prepared && !checkpoint_fault("rename") && rename(staging, current) == 0) {
         /* Readers can already see the new record. A failed directory sync
            has a different status so the caller can reconcile the outcome. */
-        status = checkpoint_fault("directory-sync") || sync_fd(dir, 0) < 0 ? 5 : 0;
+        if (checkpoint_fault("directory-sync")) {
+            status = 5;
+        } else if (sync_fd(dir, 0) == 0) {
+            status = 0;
+        } else {
+            status = 5;
+#ifdef __wasi__
+            /* Some Preview 1 engines admit fd_sync only on regular files.
+               The optional embedding completes this final operation itself. */
+            if ((errno == EBADF || errno == ENOTSUP || errno == ENOSYS) &&
+                getenv("CHECKPOINT_HOST_DIRSYNC") != NULL) status = 6;
+#endif
+        }
     } else {
         unlink(staging);
     }
@@ -136,6 +148,6 @@ int main(int argc, char **argv) {
         "", "I/O failed", "payload exceeds 4096 bytes", "checkpoint is missing",
         "invalid checkpoint record", "checkpoint published, directory sync failed"
     };
-    if (status) fprintf(stderr, "checkpoint: %s\n", messages[status]);
+    if (status && status != 6) fprintf(stderr, "checkpoint: %s\n", messages[status]);
     return status;
 }

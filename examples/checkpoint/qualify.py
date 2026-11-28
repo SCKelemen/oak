@@ -18,13 +18,15 @@ HERE = Path(__file__).resolve().parent
 LIMIT = 4096
 
 
-def command(path):
+def command(path, use_wasmtime=False):
     path = path.resolve(strict=True)
     if path.suffix == ".wasm":
-        runner = path.with_name("run-wasi.mjs")
+        script = "run-wasmtime.py" if use_wasmtime else "run-wasi.mjs"
+        runner = path.with_name(script)
         if not runner.is_file():
-            runner = HERE / "run-wasi.mjs"
-        return ["node", "--no-warnings", str(runner), str(path)]
+            runner = HERE / script
+        engine = [sys.executable] if use_wasmtime else ["node", "--no-warnings"]
+        return engine + [str(runner), str(path)]
     return [str(path)]
 
 
@@ -146,6 +148,19 @@ def check_upgrade(app, previous, directory):
     invoke(previous, directory, "get", expected=b"after upgrade")
 
 
+def check_wasmtime_sync_error(app, directory):
+    # Exercise the real guest and inject failure only into the embedding's
+    # last fsync. A visible replacement must still be reported as uncertain.
+    script = """import runpy, sys
+from unittest.mock import patch
+sys.argv = sys.argv[1:]
+with patch("os.fsync", side_effect=OSError("injected directory sync failure")):
+    runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+    invoke([app[0], "-c", script, *app[1:]], directory, "put", b"uncertain", status=5)
+    invoke(app, directory, "get", expected=b"uncertain")
+
+
 def measure(app, directory, count):
     # Spawn directly so the Python interpreter's high-water mark is excluded.
     # Regular files avoid pipe backpressure while wait4 collects one child's RSS.
@@ -194,24 +209,30 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("app", type=Path)
     parser.add_argument("probe", type=Path, help="same build with --test-hooks")
+    parser.add_argument("--wasmtime", action="store_true", help="use the Wasmtime embedding for WASI")
     parser.add_argument("--previous", type=Path, help="exercise upgrade and rollback with this CLI")
     parser.add_argument("--samples", type=int, default=0, help="fresh 4 KiB put/get pairs")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     if args.samples < 0:
         parser.error("--samples must be nonnegative")
-    app = command(args.app)
+    app = command(args.app, args.wasmtime)
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
         check_format(app, directory)
-        check_recovery(app, command(args.probe), directory)
+        check_recovery(app, command(args.probe, args.wasmtime), directory)
         check_concurrency(app, directory)
+        if args.wasmtime:
+            check_wasmtime_sync_error(app, directory)
         if args.previous:
-            check_upgrade(app, command(args.previous), directory)
+            check_upgrade(app, command(args.previous, args.wasmtime), directory)
         result = {"host": platform.platform(), "arch": platform.machine(), "artifact": args.app.name,
                   "sha256": hashlib.sha256(args.app.read_bytes()).hexdigest(), "payload_bytes": LIMIT,
                   "samples_per_operation": args.samples, "format_recovery_concurrency": "passed"}
-        if args.app.suffix == ".wasm":
+        if args.wasmtime:
+            from importlib.metadata import version
+            result["wasmtime"] = version("wasmtime")
+        elif args.app.suffix == ".wasm":
             result["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
         if args.previous:
             result["upgrade_rollback_peer_sha256"] = hashlib.sha256(args.previous.read_bytes()).hexdigest()
