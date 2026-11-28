@@ -181,13 +181,17 @@ func (cg *CodeGenerator) emitUnionLayout(typeName, cName string, adt *ast.ADTTyp
 
 // emitUnsupportedRecordLayout fails a record closed (docs/spec/40-records.md
 // section 6): no layout is guessed for fields that cannot be placed, and the
-// C compiler stops on a static assertion naming the Oak record instead of an
-// unknown identifier. The macro is defined once, before its first use.
+// C compiler stops on a negative-size array whose name carries the Oak record,
+// instead of on an unknown identifier. The array is used, not _Static_assert,
+// because glibc's headers replace _Static_assert under -std=c99 with a
+// bit-field check whose error drops the message. The macro is defined once,
+// before its first use.
 func (cg *CodeGenerator) emitUnsupportedRecordLayout(cName string) {
 	if !cg.unsupportedLayoutDefined {
 		cg.unsupportedLayoutDefined = true
 		cg.write("#ifndef OAK_UNSUPPORTED_RECORD_LAYOUT\n" +
-			"#define OAK_UNSUPPORTED_RECORD_LAYOUT(T) _Static_assert(0, \"Oak record \" #T \" has no supported C layout: one of its fields cannot be placed in a C struct (docs/spec/40-records.md section 6)\")\n" +
+			"/* An Oak record has no supported C layout: one of its fields cannot be placed in a C struct (docs/spec/40-records.md section 6). */\n" +
+			"#define OAK_UNSUPPORTED_RECORD_LAYOUT(T) typedef char oak_record_##T##_has_no_supported_C_layout[-1]\n" +
 			"#endif\n")
 	}
 	cg.write(fmt.Sprintf("OAK_UNSUPPORTED_RECORD_LAYOUT(%s);\n\n", cName))

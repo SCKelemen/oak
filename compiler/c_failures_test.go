@@ -21,7 +21,7 @@ func TestUnplaceableRecordFailsClosedWithItsName(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EmitC: %v", err)
 	}
-	if !strings.Contains(code, "#define OAK_UNSUPPORTED_RECORD_LAYOUT(T) _Static_assert(0,") || !strings.Contains(code, "OAK_UNSUPPORTED_RECORD_LAYOUT(oak_Person);") {
+	if !strings.Contains(code, "#define OAK_UNSUPPORTED_RECORD_LAYOUT(T) typedef char oak_record_##T##_has_no_supported_C_layout[-1]") || !strings.Contains(code, "OAK_UNSUPPORTED_RECORD_LAYOUT(oak_Person);") {
 		t.Fatalf("the record must fail closed through the defined assertion:\n%s", code)
 	}
 	if strings.Count(code, "#define OAK_UNSUPPORTED_RECORD_LAYOUT") != 1 {
@@ -39,7 +39,9 @@ func TestUnplaceableRecordFailsClosedWithItsName(t *testing.T) {
 	if err == nil {
 		t.Fatal("the C compiler accepted a record that has no layout")
 	}
-	if !strings.Contains(string(out), "Oak record oak_Person has no supported C layout") {
+	// GCC and Clang both quote the array's name; glibc under -std=c99 would
+	// have dropped a _Static_assert message.
+	if !strings.Contains(string(out), "oak_record_oak_Person_has_no_supported_C_layout") {
 		t.Fatalf("the C compiler's error must name the record:\n%s", out)
 	}
 }
