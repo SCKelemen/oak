@@ -26,6 +26,7 @@ go build -o build/oak .
 go run ./tools/lanes --oak build/oak            # default corpus, table
 go run ./tools/lanes --oak build/oak --json     # machine-readable
 go run ./tools/lanes --oak build/oak --keep /tmp/lanes golden/records_0_source.oak
+go run ./tools/lanes --oak build/oak --lanes c,wasm,c-wasm   # a subset of lanes
 ```
 
 `--keep` retains every artifact and a `.log` per refused build, which names

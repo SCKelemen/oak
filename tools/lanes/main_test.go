@@ -46,3 +46,17 @@ func TestDeclaresMain(t *testing.T) {
 		t.Error("an indented main is not a top-level declaration")
 	}
 }
+
+func TestSelectLanes(t *testing.T) {
+	all := []lane{{name: "c"}, {name: "native"}, {name: "wasm"}}
+	got, err := selectLanes(all, "wasm, c")
+	if err != nil || len(got) != 2 || got[0].name != "c" || got[1].name != "wasm" {
+		t.Fatalf("selectLanes(wasm, c) = %v, %v; want [c wasm] in table order", got, err)
+	}
+	if _, err := selectLanes(all, "c,nope"); err == nil {
+		t.Fatal("an unknown lane name must be refused")
+	}
+	if got, _ := selectLanes(all, ""); len(got) != 3 {
+		t.Fatalf("no selection keeps every lane, got %d", len(got))
+	}
+}

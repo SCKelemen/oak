@@ -165,6 +165,34 @@ func lanes(e *env) []lane {
 
 var errUnavailable = errors.New("lane unavailable on this host")
 
+// selectLanes keeps the named lanes, in their table order. Without the c
+// lane, a program's reference is its `.exitNN.oak` name or nothing.
+func selectLanes(all []lane, names string) ([]lane, error) {
+	if names == "" {
+		return all, nil
+	}
+	want := map[string]bool{}
+	for _, name := range strings.Split(names, ",") {
+		want[strings.TrimSpace(name)] = true
+	}
+	var out []lane
+	for _, l := range all {
+		if want[l.name] {
+			out = append(out, l)
+			delete(want, l.name)
+		}
+	}
+	if len(want) != 0 {
+		var unknown []string
+		for name := range want {
+			unknown = append(unknown, name)
+		}
+		sort.Strings(unknown)
+		return nil, fmt.Errorf("unknown lanes: %s", strings.Join(unknown, ", "))
+	}
+	return out, nil
+}
+
 type result struct {
 	File      string            `json:"file"`
 	Reference string            `json:"reference"`
@@ -283,6 +311,7 @@ func main() {
 	asJSON := flag.Bool("json", false, "print results as JSON")
 	keep := flag.String("keep", "", "keep artifacts and logs under this directory")
 	timeout := flag.Duration("timeout", 20*time.Second, "time limit for one program run")
+	only := flag.String("lanes", "", "comma-separated lanes to run (default: all)")
 	flag.Parse()
 
 	work := *keep
@@ -321,7 +350,11 @@ func main() {
 		}
 	}
 
-	ls := lanes(e)
+	ls, err := selectLanes(lanes(e), *only)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
 	results := make([]result, len(files))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, *jobs)
