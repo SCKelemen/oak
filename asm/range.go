@@ -26,7 +26,7 @@ func maxValueDeclared(t *term, widthOf func(string) int) uint64 {
 		if v, seen := memo[t]; seen {
 			return v
 		}
-		v := maxValueOfWith(t, memo, bound)
+		v := maxValueOfWith(t, bound)
 		memo[t] = v
 		return v
 	}
@@ -49,17 +49,13 @@ func maxValueMemo(t *term, memo map[*term]uint64) uint64 {
 	if bound, seen := memo[t]; seen {
 		return bound
 	}
-	bound := maxValueOf(t, memo)
+	bound := maxValueOfWith(t, func(u *term) uint64 { return maxValueMemo(u, memo) })
 	memo[t] = bound
 	return bound
 }
 
-func maxValueOf(t *term, memo map[*term]uint64) uint64 {
-	return maxValueOfWith(t, memo, func(u *term) uint64 { return maxValueMemo(u, memo) })
-}
-
 // maxValueOfWith bounds one node given a bound for its operands.
-func maxValueOfWith(t *term, memo map[*term]uint64, sub func(*term) uint64) uint64 {
+func maxValueOfWith(t *term, sub func(*term) uint64) uint64 {
 	m := mask(t.width)
 	switch t.kind {
 	case termConst:
@@ -67,34 +63,31 @@ func maxValueOfWith(t *term, memo map[*term]uint64, sub func(*term) uint64) uint
 	case termCmp:
 		return 1
 	case termIte:
-		l, r := sub(t.left), sub(t.right)
-		if l < r {
-			l = r
-		}
-		if l > m {
-			l = m
-		}
-		return l
-	case termBinary:
 		l := sub(t.left)
-		var r uint64
-		if t.right != nil {
-			r = sub(t.right)
+		if l >= m {
+			return m
+		}
+		return min(m, max(l, sub(t.right)))
+	case termBinary:
+		rightBound := func() uint64 {
+			if t.right == nil {
+				return 0
+			}
+			return sub(t.right)
 		}
 		switch t.op {
 		case "and":
-			if l < r {
-				return l & m
-			}
-			return r & m
+			return min(sub(t.left), rightBound()) & m
 		case "or", "xor":
-			return bitsBound(l|r) & m
+			return bitsBound(sub(t.left)|rightBound()) & m
 		case "add":
+			l, r := sub(t.left), rightBound()
 			if l+r < l || l+r > m {
 				return m
 			}
 			return l + r
 		case "mul":
+			l, r := sub(t.left), rightBound()
 			if l == 0 || r == 0 {
 				return 0
 			}
@@ -107,6 +100,7 @@ func maxValueOfWith(t *term, memo map[*term]uint64, sub func(*term) uint64) uint
 			if t.right.kind != termConst {
 				return m
 			}
+			l := sub(t.left)
 			count := t.right.value % uint64(t.width)
 			if l > m>>uint(count) {
 				return m
@@ -116,7 +110,7 @@ func maxValueOfWith(t *term, memo map[*term]uint64, sub func(*term) uint64) uint
 			if t.right.kind != termConst {
 				return m
 			}
-			return l >> uint(t.right.value%uint64(t.width))
+			return sub(t.left) >> uint(t.right.value%uint64(t.width))
 		case "sub":
 			// A remainder by a power of two spelled as a subtraction,
 			// `x - (x >> k) << k` or `x - (x >> k) * 2^k` (the machine's

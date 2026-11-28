@@ -39,7 +39,7 @@ import (
 
 // --- terms ---------------------------------------------------------------
 
-type termKind int
+type termKind uint8
 
 const (
 	termParam termKind = iota
@@ -868,7 +868,7 @@ func (x *pathExecutor) recordSpanWideValue(arg recordSpanArg, span string, place
 		if !okPlace {
 			return nil, 0, false
 		}
-		part := memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.concrete))
+		part := x.spanReader.memoryAt(state.writes[memory], idx, recordFieldTerm(span, idx, leafName, leaf.width, x.concrete))
 		shifted := binaryTerm("shl", zeroExtend(part, width), constTerm(uint64(at[i]*8), width))
 		if value == nil {
 			value = shifted
@@ -929,7 +929,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 			return true, fmt.Sprintf("a %d-byte load at offset %d of a %s element, which is no field", size, at, nested), false
 		}
 		linear := binaryTerm("add", binaryTerm("mul", truncate(record, 32), constTerm(uint64(length), 32)), truncate(elem, 32))
-		value := memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.concrete))
+		value := x.spanReader.memoryAt(state.writes[nested+prefix], linear, recordFieldTerm(nested, linear, prefix, leaf.width, x.concrete))
 		if isSignExtendingLoad(instr.Mnemonic) && leaf.width == int(size)*8 {
 			state.write(dest, extendTerm(value, leaf.width, widthOf(dest.Class), true))
 		} else {
@@ -957,7 +957,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		leaf, _ := arg.leafAt(offset, stride)
 		leafWidth, signed = leaf.width, leaf.signed
 		linear := binaryTerm("add", binaryTerm("mul", truncate(index, 32), constTerm(uint64(length), 32)), truncate(j, 32))
-		value = memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[span+prefix], linear, recordFieldTerm(span, linear, prefix, leafWidth, x.concrete))
 	} else {
 		leaf, isLeaf := arg.leafAt(offset, size)
 		if !isLeaf {
@@ -971,7 +971,7 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 		}
 		leafWidth, signed = leaf.width, leaf.signed
 		memory, leafName, at := arg.leafMemory(span, index, leaf)
-		value = memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.concrete))
+		value = x.spanReader.memoryAt(state.writes[memory], at, recordFieldTerm(span, at, leafName, leafWidth, x.concrete))
 	}
 	_ = signed
 	if isSignExtendingLoad(instr.Mnemonic) && leafWidth == int(size)*8 {
@@ -982,35 +982,37 @@ func (x *pathExecutor) recordSpanLoad(instr Instruction, dest Register, mem Memo
 	return true, "", true
 }
 
-// term is a fixed-width bitvector expression. Width is 32 or 64.
+// term is a fixed-width bitvector expression. Large verifier runs build
+// millions of nodes. Keep the pointers together and pack the small fields.
 type term struct {
-	kind  termKind
-	width int
-	// declared is a parameter's declared width when the term reads it at
-	// another (a zero-extension or truncation copies the parameter at the
-	// use width): an element parameter's fixed-memory value is its
-	// declared width's, whatever width it is read at. Zero: the width.
-	declared int
-	// id is the term's index in the termEvaluator that last numbered it,
-	// one-based; zero before any numbering. Only the witness pass sets it,
-	// before the variable orders' goroutines start reading the terms.
-	id    int32
 	name  string // termParam
-	value uint64 // termConst (already masked to width)
-	op    string // termBinary: add sub and or xor shl shr; termCmp: condition code
+	op    string // termBinary operator or termCmp condition code
 	left  *term
 	right *term
 	cond  *term   // termIte
 	args  []*term // termApply, in semantic argument order
-	// The known-bits memo (knownBits, asm/floats_ops.go): set once computed.
-	kbDone  bool
+	value uint64  // termConst (already masked to width)
+	width int
+	// declared is a parameter's input width when read at another width.
+	// Zero means the width of the node.
+	declared int
+	// The known-bits memo (knownBits, asm/floats_ops.go).
 	kbValue uint64
 	kbKnown uint64
-	// sigBits is the significant-bits memo (significantBits): the count
-	// plus one, zero before it is computed. Canonicalization asks for it
-	// at every comparison, and the operands of a body's comparisons share
-	// their subgraph; a walk per comparison was quadratic.
-	sigBits int32
+	// id is the one-based termEvaluator index. The witness pass sets it
+	// before the variable orders' goroutines start reading the terms.
+	id int32
+	// sigBits is the memoized significant-bit count plus one (at most 65).
+	sigBits uint8
+	kind    termKind
+	kbDone  bool
+}
+
+// A rewritten term has a new evaluator identity and operand-dependent facts.
+func (t *term) copyForRewrite() term {
+	out := *t
+	out.id, out.sigBits, out.kbDone = 0, 0, false
+	return out
 }
 
 // conditionHolds is the ARM condition-code semantics over the NZCV flags
@@ -1211,7 +1213,9 @@ func significantBitsMemo(t *term, memo map[*term]int) int {
 		}
 	}
 	memo[t] = n
-	t.sigBits = int32(n) + 1
+	if n >= 0 && n <= 64 {
+		t.sigBits = uint8(n) + 1
+	}
 	return n
 }
 
@@ -2651,6 +2655,7 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
+	spanReader spanReader
 	// appliedCallees records opaque calls in the machine execution, including
 	// calls encountered while expanding another callee's Oak body.
 	appliedCallees map[string]bool
@@ -3460,7 +3465,7 @@ func (x *pathExecutor) resultAreaChunks(state *symbolicState) ([]*term, string, 
 					// over the unknown entry memory (zero once the fill
 					// is complete, collapseZeroFill).
 					index := constTerm(uint64(off/fs.elem), 32)
-					return truncate(memoryAt(state.writes[fs.name], index, selectTerm(fs.name, index, int(fs.elem)*8)), width)
+					return truncate(x.spanReader.memoryAt(state.writes[fs.name], index, selectTerm(fs.name, index, int(fs.elem)*8)), width)
 				}
 				value, ok := state.loadSlot(resultAreaBase+leaf.offset, size)
 				if !ok {
@@ -5529,6 +5534,7 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
+	spanReader        spanReader
 	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
 	inferredLocalSeen bool
 	inferenceBlocked  bool // monotonic: legacy explicit shadow/rebinding occurred
@@ -6640,7 +6646,7 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 	agg, okAgg := aggregateFrom(typ, path, func(name string, leaf *oakType) *term {
 		memory := span + name
 		entry := recordFieldTerm(span, idx, name, leaf.width, lo.concrete != nil)
-		return lo.noteRead(memory, len(lo.writes[memory]), idx, memoryAt(lo.writes[memory], idx, entry))
+		return lo.noteRead(memory, len(lo.writes[memory]), idx, lo.spanReader.memoryAt(lo.writes[memory], idx, entry))
 	})
 	if !okAgg {
 		return nil, fmt.Sprintf("%s as a value", e.String()), true, false
@@ -7812,7 +7818,7 @@ func (lo *oakLowering) materialized(v *oakValue) *oakValue {
 		out := &oakValue{typ: v.typ, elems: make([]*oakValue, v.typ.length)}
 		for k := int64(0); k < v.typ.length; k++ {
 			index := constTerm(uint64(k), 32)
-			out.elems[k] = &oakValue{typ: v.typ.elem, scalar: memoryAt(lo.writes[v.span], index, lo.spanEntry(v.span, index, contract.elemWidth))}
+			out.elems[k] = &oakValue{typ: v.typ.elem, scalar: lo.spanReader.memoryAt(lo.writes[v.span], index, lo.spanEntry(v.span, index, contract.elemWidth))}
 		}
 		return out
 	}
@@ -7840,7 +7846,7 @@ func (lo *oakLowering) spanBackedElement(base *oakValue, index *term) (*oakValue
 		return nil, "an index past the array's length on this input", false
 	}
 	contract := lo.spans[base.span]
-	return &oakValue{typ: base.typ.elem, scalar: memoryAt(lo.writes[base.span], index, lo.spanEntry(base.span, index, contract.elemWidth))}, "", true
+	return &oakValue{typ: base.typ.elem, scalar: lo.spanReader.memoryAt(lo.writes[base.span], index, lo.spanEntry(base.span, index, contract.elemWidth))}, "", true
 }
 
 // spanEntry is a span-backed field's element before any write: zero for
@@ -8170,7 +8176,7 @@ func (lo *oakLowering) localSpanValue(name string) *oakValue {
 	out := &oakValue{typ: &oakType{kind: oakArray, elem: elemType, length: length}, elems: make([]*oakValue, length)}
 	for k := int64(0); k < length; k++ {
 		index := constTerm(uint64(k), 32)
-		out.elems[k] = &oakValue{typ: elemType, scalar: memoryAt(lo.writes[name], index, constTerm(0, contract.elemWidth))}
+		out.elems[k] = &oakValue{typ: elemType, scalar: lo.spanReader.memoryAt(lo.writes[name], index, constTerm(0, contract.elemWidth))}
 	}
 	return out
 }
@@ -8718,7 +8724,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 				return nil, contract, fmt.Sprintf("an index past len(%s) on this input", span), false
 			}
 		}
-		return lo.noteRead(span, len(lo.writes[span]), constTerm(k, 32), memoryAt(lo.writes[span], constTerm(k, 32), entry)), contract, "", true
+		return lo.noteRead(span, len(lo.writes[span]), constTerm(k, 32), lo.spanReader.memoryAt(lo.writes[span], constTerm(k, 32), entry)), contract, "", true
 	}
 	ident, isIdent := index.Left.(*ast.Identifier)
 	if !isIdent || index.Dot {
@@ -8744,7 +8750,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 	idx = lo.spanIndex(ident.Value, idx) // a derived span: start + i in the root
 	span := lo.spanRoot(ident.Value)
 	if lo.concrete != nil && idx.kind == termConst {
-		return lo.noteRead(span, len(lo.writes[span]), idx, memoryAt(lo.writes[span], idx, constTerm(elementValue(span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
+		return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, constTerm(elementValue(span, idx.value, contract.elemWidth), contract.elemWidth))), contract, "", true
 	}
 	entry := selectTerm(span, idx, contract.elemWidth)
 	if lo.zeroSpans[span] {
@@ -8756,7 +8762,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 		// decider keeps the read whole, as its Oak twin builds it.
 		entry = selectSplit(span, idx, contract.elemWidth, 0)
 	}
-	return lo.noteRead(span, len(lo.writes[span]), idx, memoryAt(lo.writes[span], idx, entry)), contract, "", true
+	return lo.noteRead(span, len(lo.writes[span]), idx, lo.spanReader.memoryAt(lo.writes[span], idx, entry)), contract, "", true
 }
 
 // selectSplit builds a span read at an index holding a conditional by
@@ -9644,7 +9650,7 @@ func (x *pathExecutor) frameSpanAccess(instr Instruction, state *symbolicState, 
 			var value *term
 			for e := int64(0); e < size/fs.elem; e++ {
 				at := constTerm(uint64(off/fs.elem+int64(k)*(size/fs.elem)+e), 32)
-				part := zeroExtend(x.noteRead(fs.name, len(state.writes[fs.name]), at, memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width))), int(size)*8)
+				part := zeroExtend(x.noteRead(fs.name, len(state.writes[fs.name]), at, x.spanReader.memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width))), int(size)*8)
 				if e > 0 {
 					part = binaryTerm("shl", part, constTerm(uint64(e*int64(width)), int(size)*8))
 				}
@@ -9664,7 +9670,7 @@ func (x *pathExecutor) frameSpanAccess(instr Instruction, state *symbolicState, 
 		if k > 0 {
 			at = binaryTerm("add", index, constTerm(uint64(k), 32))
 		}
-		value := x.noteRead(fs.name, len(state.writes[fs.name]), at, memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width)))
+		value := x.noteRead(fs.name, len(state.writes[fs.name]), at, x.spanReader.memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width)))
 		if isSignExtendingLoad(instr.Mnemonic) {
 			state.write(reg, extendTerm(value, width, widthOf(reg.Class), true))
 		} else {
@@ -11257,7 +11263,7 @@ func (lo *oakLowering) recordSpanField(e *ast.IndexExpression) (t *term, width i
 		return nil, 0, handled, reason, false
 	}
 	entry := recordFieldTerm(place.span, place.index, place.leafName, place.width, lo.concrete != nil)
-	return lo.noteRead(place.memory, len(lo.writes[place.memory]), place.index, memoryAt(lo.writes[place.memory], place.index, entry)), place.width, true, "", true
+	return lo.noteRead(place.memory, len(lo.writes[place.memory]), place.index, lo.spanReader.memoryAt(lo.writes[place.memory], place.index, entry)), place.width, true, "", true
 }
 
 // memoryContract is the element contract of a memory a body stores
@@ -12449,7 +12455,7 @@ func (x *pathExecutor) resultSpanLoad(state *symbolicState, addr, size int64) (*
 	var value *term
 	for e := int64(0); e < size/fs.elem; e++ {
 		at := constTerm(uint64(off/fs.elem+e), 32)
-		part := zeroExtend(x.noteRead(fs.name, len(state.writes[fs.name]), at, memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width))), int(size)*8)
+		part := zeroExtend(x.noteRead(fs.name, len(state.writes[fs.name]), at, x.spanReader.memoryAt(state.writes[fs.name], at, x.element(fs.name, at, width))), int(size)*8)
 		if e > 0 {
 			part = binaryTerm("shl", part, constTerm(uint64(e*int64(width)), int(size)*8))
 		}

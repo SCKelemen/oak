@@ -393,7 +393,7 @@ func (lo *oakLowering) vectorLoad(source, index ast.Expression, shape typechecke
 		} else {
 			entry = selectTerm(name, position, bits)
 		}
-		lanes[k] = memoryAt(lo.writes[root], position, entry)
+		lanes[k] = lo.spanReader.memoryAt(lo.writes[root], position, entry)
 	}
 	return lanes, "", true
 }

@@ -83,6 +83,68 @@ func TestIndexBoundsWordEdges(t *testing.T) {
 	}
 }
 
+func TestRepeatedReadUsesCurrentStoreAndGuard(t *testing.T) {
+	reader := spanReader{}
+	writeIndex := paramTerm("write", 32)
+	g := paramTerm("g", 1)
+	h := paramTerm("h", 1)
+	log := make([]*spanWrite, 32)
+	for i := range log {
+		log[i] = &spanWrite{index: constTerm(100, 32), value: constTerm(0, 32)}
+	}
+	for _, tc := range []struct {
+		guard       *term
+		value, base uint64
+	}{{g, 11, 1}, {g, 22, 2}, {h, 33, 3}, {nil, 44, 4}} {
+		log[len(log)-1] = &spanWrite{index: writeIndex, guard: tc.guard, value: constTerm(tc.value, 32)}
+		got := reader.memoryAt(log, paramTerm("read", 32), constTerm(tc.base, 32))
+		for _, read := range []uint64{1, 2} {
+			for _, bit := range []uint64{0, 1} {
+				env := map[string]uint64{"write": 1, "read": read, "g": bit, "h": 1 - bit}
+				want := tc.base
+				if read == 1 && (tc.guard == nil || tc.guard.eval(env) != 0) {
+					want = tc.value
+				}
+				if value := got.eval(env); value != want {
+					t.Fatalf("store %d, %v: got %d, want %d", tc.value, env, value, want)
+				}
+			}
+		}
+	}
+}
+
+func TestLoopMemoryRewriteRecomputesIndexBounds(t *testing.T) {
+	index := paramTerm("index", 32)
+	read := selectTerm("loop1.buffer", index, 8)
+	offset := binaryTerm("and", read, constTerm(3, 8))
+	if b := boundsAt(offset, 8, map[*term]indexBounds{}); b != (indexBounds{0, 3}) || significantBits(offset) != 2 {
+		t.Fatalf("unexpected initial index bounds: %+v", b)
+	}
+	rewritten := renameLoopMemory(offset, "loop1.buffer", []*spanWrite{{memory: zeroMemory}}, "buffer", 8, map[*term]*term{})
+	if b := boundsAt(rewritten, 8, map[*term]indexBounds{}); b != (indexBounds{}) || significantBits(rewritten) != 0 {
+		t.Fatalf("zero-filled memory retained earlier index bounds: %+v", b)
+	}
+}
+
+func TestLoopTermBudgetCountsSharedNodesOnce(t *testing.T) {
+	x := paramTerm("x", 32)
+	y := paramTerm("y", 32)
+	app := applyTerm("callee", 32, x, y, x)
+	event := &loopEvent{
+		cond:   app,
+		vars:   []string{"x"},
+		header: map[string]*term{"x": x},
+		writes: map[string][]*spanWrite{"buf": {{index: x, value: y, guard: app}}},
+	}
+	events := []*loopEvent{event}
+	for _, trace := range []string{"", "1"} {
+		t.Setenv("OAK_VERIFY_TRACE", trace)
+		if loopTermsExceedBudget(events, events, 3) || !loopTermsExceedBudget(events, events, 2) {
+			t.Fatalf("three distinct terms across both sides, trace %q", trace)
+		}
+	}
+}
+
 func TestMemoryAtBoundedRegions(t *testing.T) {
 	x, y := paramTerm("x", 32), paramTerm("y", 32)
 	low := binaryTerm("and", x, constTerm(255, 32))
