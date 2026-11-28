@@ -32,6 +32,7 @@ func TestE2EStdlibIntrusiveTransferTrace(t *testing.T) {
 			for q := 0; q < 4; q++ {
 				fmt.Fprintf(&src, "state%d: [1]IntrusiveCursor\nq%d: [*]IntrusiveCursor = span(&state%d)\nintrusive_init(q%d, u32(%d))\n", q, q, q, q, q+1)
 			}
+			src.WriteString("mirror_state: [1]IntrusiveCursor\nmirror: [*]IntrusiveCursor = span(&mirror_state)\n")
 			lists := [3][]int{}
 			for i := 0; i < 8; i++ {
 				q := i % 3
@@ -83,13 +84,25 @@ func TestE2EStdlibIntrusiveTransferTrace(t *testing.T) {
 					}
 					lists[from] = nil
 				}
-				fmt.Fprintf(&src, "true ? {\nr: Result[u32, ListTransferError] = %s_%s(q%d, q%d, s", family, name, to, from)
+				sourceCursor := fmt.Sprintf("q%d", from)
+				if from == to {
+					// The library compares logical IDs. Give it two distinct
+					// storage locations containing the same cursor state.
+					fmt.Fprintf(&src, "mirror[0] = q%d[0]\n", from)
+					sourceCursor = "mirror"
+				}
+				fmt.Fprintf(&src, "true ? {\nr: Result[u32, ListTransferError] = %s_%s(q%d, %s, s", family, name, to, sourceCursor)
 				if op < 2 {
 					fmt.Fprintf(&src, ", u32(%d)", index)
 				}
 				fmt.Fprintf(&src, ")\nassert(transfer_code(r) == u32(%d))\n", code)
 				if code == 0 {
 					fmt.Fprintf(&src, "assert(transfer_value(r) == u32(%d))\n", value)
+				}
+				if from == to {
+					for _, field := range []string{"head", "tail", "count", "id"} {
+						fmt.Fprintf(&src, "assert(mirror[0].%s == q%d[0].%s)\n", field, from, field)
+					}
 				}
 				src.WriteString("}\n")
 				next, prev, owner := [8]int{}, [8]int{}, [8]int{}
@@ -130,6 +143,18 @@ func TestE2EStdlibIntrusiveTransferTrace(t *testing.T) {
 				t.Fatalf("exit=(%d,%v)", code, abnormal)
 			}
 		})
+	}
+}
+
+func TestStdlibSelfSpliceBorrowRejected(t *testing.T) {
+	src := transferTestPrelude + `
+Task: type = struct { slist: SListHook }
+self_splice: (q: [*]IntrusiveCursor, nodes: [*]Task): Result[u32, ListTransferError] =
+  slist_splice_back(q, q, nodes)
+`
+	_, err := New().WithSource("self_splice.oak", src).Check().Get()
+	if err == nil || !strings.Contains(err.Error(), "OAK-B0108") {
+		t.Fatalf("expected repeated writable cursor to be rejected, got %v", err)
 	}
 }
 

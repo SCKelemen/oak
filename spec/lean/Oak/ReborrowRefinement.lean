@@ -39,21 +39,17 @@ def regionEnd? (r : ConcreteRegion) : Option Int :=
   else if r.length > maxInt64 - r.offset then none
   else some (r.offset + r.length)
 
-/-- Transliteration of `borrowchecker.regionsOverlap`, branch for branch:
-    unknown (nil) regions overlap everything; malformed regions overlap
-    everything; zero-length regions overlap nothing; regions whose end
-    cannot be validated overlap everything; otherwise the half-open
-    interval test decides. -/
+/-- The compiler validates both ends before testing for empty or disjoint
+    half-open intervals. Unknown and invalid bounds conservatively conflict. -/
 def regionsOverlap : Option ConcreteRegion → Option ConcreteRegion → Bool
   | none, _ => true
   | _, none => true
   | some a, some b =>
-    if a.offset < 0 || a.length < 0 || b.offset < 0 || b.length < 0 then true
-    else if a.length == 0 || b.length == 0 then false
-    else
-      match regionEnd? a, regionEnd? b with
-      | some endA, some endB => a.offset < endB && b.offset < endA
-      | _, _ => true
+    match regionEnd? a, regionEnd? b with
+    | some endA, some endB =>
+      if a.length == 0 || b.length == 0 then false
+      else a.offset < endB && b.offset < endA
+    | _, _ => true
 
 /-- Transliteration of `borrowchecker.admitReborrow`: a candidate child is
     admitted only when it may not overlap any live sibling. Unknown regions
@@ -92,7 +88,7 @@ theorem regionEnd?_eq_some_iff_valid {r : ConcreteRegion} :
     simp [c1, c2]
 
 /-- Validation fails closed: an invalid region has no end and therefore
-    conservatively overlaps every known non-empty region. -/
+    conservatively overlaps every region. -/
 theorem regionEnd?_eq_none_of_invalid {r : ConcreteRegion} (h : ¬ Valid r) :
     regionEnd? r = none := by
   unfold regionEnd? Valid maxInt64 at *
@@ -113,9 +109,7 @@ theorem regionsOverlap_eq_false_iff_disjoint {a b : ConcreteRegion}
   obtain ⟨hb1, hb2, hb3⟩ := hb
   have ea := regionEnd?_eq_some_iff_valid.mpr ⟨ha1, ha2, ha3⟩
   have eb := regionEnd?_eq_some_iff_valid.mpr ⟨hb1, hb2, hb3⟩
-  have c1 : (a.offset < 0 || a.length < 0 || b.offset < 0 || b.length < 0) = false := by
-    simp; omega
-  simp only [regionsOverlap, ea, eb, c1, Bool.false_eq_true, if_false]
+  simp only [regionsOverlap, ea, eb]
   unfold Oak.BorrowRegions.Disjoint Oak.BorrowRegions.Region.finish toAbstract
   by_cases hz : a.length == 0 || b.length == 0
   · simp [hz]
@@ -142,30 +136,29 @@ theorem regionsOverlap_unknown_right (r : Option ConcreteRegion) :
     regionsOverlap r none = true := by
   cases r <;> rfl
 
-/-- A malformed (negative-field) region conservatively overlaps. -/
+/-- Invalid bounds on either side conflict even with a known empty region. -/
+theorem regionsOverlap_invalid_left {a : ConcreteRegion} (b : Option ConcreteRegion)
+    (h : ¬ Valid a) : regionsOverlap (some a) b = true := by
+  cases b <;> simp [regionsOverlap, regionEnd?_eq_none_of_invalid h]
+
+theorem regionsOverlap_invalid_right (a : Option ConcreteRegion) {b : ConcreteRegion}
+    (h : ¬ Valid b) : regionsOverlap a (some b) = true := by
+  cases a with
+  | none => rfl
+  | some a =>
+    cases ha : regionEnd? a <;> simp [regionsOverlap, ha, regionEnd?_eq_none_of_invalid h]
+
 theorem regionsOverlap_malformed {a : ConcreteRegion} (b : ConcreteRegion)
     (h : a.offset < 0 ∨ a.length < 0) :
-    regionsOverlap (some a) (some b) = true := by
-  have c : (a.offset < 0 || a.length < 0 || b.offset < 0 || b.length < 0) = true := by
-    simp; omega
-  unfold regionsOverlap
-  simp [c]
+    regionsOverlap (some a) (some b) = true :=
+  regionsOverlap_invalid_left _ (by unfold Valid; omega)
 
-/-- An overflowing region conservatively overlaps every non-empty region:
-    its end cannot be validated, so the interval test is never reached. -/
 theorem regionsOverlap_overflow {a b : ConcreteRegion}
-    (hpos : 0 < a.length ∧ 0 < b.length)
-    (hnonneg : 0 ≤ a.offset ∧ 0 ≤ b.offset)
+    (_hpos : 0 < a.length ∧ 0 < b.length)
+    (_hnonneg : 0 ≤ a.offset ∧ 0 ≤ b.offset)
     (hover : a.offset + a.length > maxInt64) :
-    regionsOverlap (some a) (some b) = true := by
-  obtain ⟨hal, hbl⟩ := hpos
-  obtain ⟨hao, hbo⟩ := hnonneg
-  have hinvalid : ¬ Valid a := by unfold Valid; omega
-  have ea := regionEnd?_eq_none_of_invalid hinvalid
-  have c1 : (a.offset < 0 || a.length < 0 || b.offset < 0 || b.length < 0) = false := by
-    simp; omega
-  have cz : (a.length == 0 || b.length == 0) = false := by simp; omega
-  simp only [regionsOverlap, ea, c1, cz, Bool.false_eq_true, if_false]
+    regionsOverlap (some a) (some b) = true :=
+  regionsOverlap_invalid_left _ (by unfold Valid; omega)
 
 /-- **Admission correspondence.** On the compiler's known validated inputs,
     the concrete sibling loop decides exactly the abstract admission law. -/

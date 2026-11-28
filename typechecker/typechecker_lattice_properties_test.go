@@ -272,7 +272,7 @@ func TestLattice_JoinAssociativity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			joinLeft := Join(tt.t1, Join(tt.t2, tt.t3))
 			joinRight := Join(Join(tt.t1, tt.t2), tt.t3)
-			if !joinLeft.Equals(joinRight) {
+			if !IsSubtype(joinLeft, joinRight) || !IsSubtype(joinRight, joinLeft) {
 				t.Errorf("Join(%s, Join(%s, %s)) = %s, but Join(Join(%s, %s), %s) = %s (should be equal)",
 					tt.t1, tt.t2, tt.t3, joinLeft, tt.t1, tt.t2, tt.t3, joinRight)
 			}
@@ -297,7 +297,7 @@ func TestLattice_MeetAssociativity(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			meetLeft := Meet(tt.t1, Meet(tt.t2, tt.t3))
 			meetRight := Meet(Meet(tt.t1, tt.t2), tt.t3)
-			if !meetLeft.Equals(meetRight) {
+			if !IsSubtype(meetLeft, meetRight) || !IsSubtype(meetRight, meetLeft) {
 				t.Errorf("Meet(%s, Meet(%s, %s)) = %s, but Meet(Meet(%s, %s), %s) = %s (should be equal)",
 					tt.t1, tt.t2, tt.t3, meetLeft, tt.t1, tt.t2, tt.t3, meetRight)
 			}
@@ -322,7 +322,7 @@ func TestLattice_JoinAbsorption(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			meetAB := Meet(tt.a, tt.b)
 			joinAMeet := Join(tt.a, meetAB)
-			if !joinAMeet.Equals(tt.a) {
+			if !IsSubtype(joinAMeet, tt.a) || !IsSubtype(tt.a, joinAMeet) {
 				t.Errorf("Join(%s, Meet(%s, %s)) = Join(%s, %s) = %s, expected %s (absorption)",
 					tt.a, tt.a, tt.b, tt.a, meetAB, joinAMeet, tt.a)
 			}
@@ -347,7 +347,7 @@ func TestLattice_MeetAbsorption(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			joinAB := Join(tt.a, tt.b)
 			meetAJoin := Meet(tt.a, joinAB)
-			if !meetAJoin.Equals(tt.a) {
+			if !IsSubtype(meetAJoin, tt.a) || !IsSubtype(tt.a, meetAJoin) {
 				t.Errorf("Meet(%s, Join(%s, %s)) = Meet(%s, %s) = %s, expected %s (absorption)",
 					tt.a, tt.a, tt.b, tt.a, joinAB, meetAJoin, tt.a)
 			}

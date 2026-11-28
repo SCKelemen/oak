@@ -170,7 +170,7 @@ func TestTypeChecker_PositiveCases(t *testing.T) {
 
 		t.Run(name, func(t *testing.T) {
 			testCase := tc // Avoid shadowing
-			program := parseProgram(testCase.code)
+			program := parseSyntaxSpec(t, testCase.code)
 			if program == nil {
 				t.Fatalf("Failed to parse program for case %d", testCase.number)
 			}
@@ -186,69 +186,35 @@ func TestTypeChecker_PositiveCases(t *testing.T) {
 	}
 }
 
-// TestTypeChecker_NegativeCases tests all negative cases from typecheck_negative.oak
 func TestTypeChecker_NegativeCases(t *testing.T) {
-	// Read the test file
-	wd, _ := os.Getwd()
-	testFile := filepath.Join(wd, "testdata", "typecheck_negative.oak")
-	if _, err := os.Stat(testFile); os.IsNotExist(err) {
-		// Try relative to package
-		testFile = filepath.Join("typechecker", "testdata", "typecheck_negative.oak")
-	}
+	checkNegativeCases(t, "testdata/typecheck_negative.oak")
+}
 
-	content, err := os.ReadFile(testFile)
+func TestTypeChecker_AdvancedTypesNegative(t *testing.T) {
+	checkNegativeCases(t, "testdata/types_advanced_negative.oak")
+}
+
+func checkNegativeCases(t *testing.T, path string) {
+	t.Helper()
+	content, err := os.ReadFile(path)
 	if err != nil {
-		t.Fatalf("Failed to read test file %s: %v (cwd: %s)", testFile, err, wd)
+		t.Fatal(err)
 	}
-
 	cases := parseTestCases(string(content))
-
 	if len(cases) == 0 {
-		t.Fatal("No test cases found in typecheck_negative.oak")
+		t.Fatalf("no cases in %s", path)
 	}
-
-	for _, tc := range cases {
-		if tc.code == "" {
-			continue // Skip empty cases
-		}
-
-		name := tc.description
-		if name == "" {
-			name = fmt.Sprintf("case_%d", tc.number)
-		}
-
-		t.Run(name, func(t *testing.T) {
-			testCase := tc // Avoid shadowing
-			program := parseProgram(testCase.code)
-			if program == nil {
-				// Parser errors are acceptable for some negative cases
-				t.Logf("Parser failed for case %d (may be expected)", testCase.number)
-				return
+	for _, c := range cases {
+		t.Run(c.description, func(t *testing.T) {
+			if c.expectedError == "" {
+				t.Fatal("missing expected type diagnostic")
 			}
-
-			typeChecker := setupTypeChecker(testCase.code)
-			typeChecker.CheckProgram(program)
-
-			errors := typeChecker.Errors()
-			if len(errors) == 0 {
-				t.Errorf("Expected type error containing '%s', but got no errors", testCase.expectedError)
-				return
-			}
-
-			// Check if any error contains the expected substring
-			found := false
-			errorText := strings.Join(errors, " | ")
-			if strings.Contains(errorText, testCase.expectedError) {
-				found = true
-			} else {
-				// Try case-insensitive match
-				if strings.Contains(strings.ToLower(errorText), strings.ToLower(testCase.expectedError)) {
-					found = true
-				}
-			}
-
-			if !found {
-				t.Errorf("Expected error containing '%s', but got:\n%s", testCase.expectedError, errorText)
+			program := parseSyntaxSpec(t, c.code)
+			checker := setupTypeChecker(c.code)
+			checker.CheckProgram(program)
+			got := strings.Join(checker.Errors(), "\n")
+			if !strings.Contains(strings.ToLower(got), strings.ToLower(c.expectedError)) {
+				t.Fatalf("want %q, got %q", c.expectedError, got)
 			}
 		})
 	}
