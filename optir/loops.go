@@ -3,6 +3,7 @@ package optir
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"sort"
 )
 
@@ -113,17 +114,16 @@ func AnalyzeLoopStructure(cfg CFG) (LoopStructure, error) {
 		return LoopStructure{}, err
 	}
 	blocks, predecessors, _, _, _ := loopGraphInfo(cfg)
-	reachable := make(map[BlockID]bool, len(blocks))
-	for id := range blocks {
-		reachable[id] = true
-	}
-	dominatorSets := computeDominators(cfg.Entry, reachable, predecessors)
+	order := loopReversePostOrder(cfg.Entry, blocks)
+	dominators := computeDominators(order, predecessors)
 	structure := LoopStructure{
-		ReversePostOrder: loopReversePostOrder(cfg.Entry, blocks),
+		ReversePostOrder: order,
 		inputFingerprint: fingerprintCFG(cfg),
 	}
-	structure.Dominators = publicDominators(dominatorSets)
-	structure.BackEdges = loopBackEdges(blocks, dominatorSets)
+	for _, id := range sortedBlockIDs(dominators) {
+		structure.Dominators = append(structure.Dominators, dominators[id].Dominator)
+	}
+	structure.BackEdges = loopBackEdges(blocks, dominators)
 	builders := buildNaturalLoops(structure.BackEdges, predecessors)
 	finishNaturalLoops(builders, blocks, predecessors)
 	for _, loop := range builders {
@@ -244,71 +244,45 @@ func loopGraphInfo(cfg CFG) (map[BlockID]*Block, map[BlockID][]BlockID, map[Bloc
 }
 
 func loopReversePostOrder(entry BlockID, blocks map[BlockID]*Block) []BlockID {
-	type frame struct {
-		block      BlockID
-		successors []BlockID
-		next       int
+	type visit struct {
+		id   BlockID
+		exit bool
 	}
-	successors := func(id BlockID) []BlockID {
-		edges := transformEdges(blocks[id].Terminator)
-		result := make([]BlockID, len(edges))
-		for index, edge := range edges {
-			result[index] = edge.Target
-		}
-		return result
-	}
-	visited := map[BlockID]bool{entry: true}
-	stack := []frame{{block: entry, successors: successors(entry)}}
-	postorder := make([]BlockID, 0, len(blocks))
-	for len(stack) > 0 {
-		top := &stack[len(stack)-1]
-		if top.next < len(top.successors) {
-			next := top.successors[top.next]
-			top.next++
-			if !visited[next] {
-				visited[next] = true
-				stack = append(stack, frame{block: next, successors: successors(next)})
-			}
+	visited := make(map[BlockID]bool, len(blocks))
+	work := []visit{{id: entry}}
+	order := make([]BlockID, 0, len(blocks))
+	for len(work) != 0 {
+		last := len(work) - 1
+		item := work[last]
+		work = work[:last]
+		if item.exit {
+			order = append(order, item.id)
 			continue
 		}
-		postorder = append(postorder, top.block)
-		stack = stack[:len(stack)-1]
-	}
-	result := make([]BlockID, len(postorder))
-	for index := range postorder {
-		result[index] = postorder[len(postorder)-1-index]
-	}
-	return result
-}
-
-func publicDominators(sets map[BlockID]map[BlockID]bool) []Dominator {
-	ids := sortedBlockIDs(sets)
-	result := make([]Dominator, 0, len(ids))
-	for _, id := range ids {
-		record := Dominator{Block: id, Depth: len(sets[id]) - 1}
-		bestDepth := -1
-		for candidate := range sets[id] {
-			if candidate == id {
-				continue
-			}
-			depth := len(sets[candidate])
-			if depth > bestDepth || (depth == bestDepth && candidate < record.Immediate) {
-				record.Immediate = candidate
-				record.HasImmediate = true
-				bestDepth = depth
-			}
+		if visited[item.id] {
+			continue
 		}
-		result = append(result, record)
+		visited[item.id] = true
+		work = append(work, visit{id: item.id, exit: true})
+		// Push in reverse so true is visited first, including at shared joins.
+		t := blocks[item.id].Terminator
+		switch t.Kind {
+		case TerminatorCondBranch:
+			work = append(work, visit{id: t.False.Target}, visit{id: t.True.Target})
+		case TerminatorBranch:
+			work = append(work, visit{id: t.True.Target})
+		}
 	}
-	return result
+	slices.Reverse(order)
+	return order
 }
 
-func loopBackEdges(blocks map[BlockID]*Block, dominators map[BlockID]map[BlockID]bool) []FlowEdge {
+func loopBackEdges(blocks map[BlockID]*Block, dominators dominatorTree) []FlowEdge {
 	seen := map[FlowEdge]bool{}
 	for _, id := range sortedBlockIDs(blocks) {
 		for _, edge := range transformEdges(blocks[id].Terminator) {
 			candidate := FlowEdge{From: id, To: edge.Target}
-			if dominators[id][edge.Target] {
+			if dominators.dominates(edge.Target, id) {
 				seen[candidate] = true
 			}
 		}
