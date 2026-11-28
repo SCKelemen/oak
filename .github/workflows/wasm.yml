@@ -111,7 +111,7 @@ jobs:
           OAK_WASM_TEST_ENGINE: node
         run: |
           go build -o build/oak .
-          go run ./tools/lanes --oak build/oak --lanes c,wasip1
+          go run ./tools/lanes --oak build/oak --lanes c,wasip1 --require-execution
 
   solver-backend-agreement:
     name: Self-hosted solver, ARM64 and Core Wasm
