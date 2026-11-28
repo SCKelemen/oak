@@ -9661,11 +9661,28 @@ func (x *pathExecutor) frameSpanAccess(instr Instruction, state *symbolicState, 
 	return "", true
 }
 
-// globalArrayShape reads a writable top-level array's shape from its
-// declared type text (`(u8[64])`, the type printer's spelling of
-// `[64]u8`): the element size in bytes, the element count, and the
-// element's signedness. Only arrays of integer scalars are spans; a
-// record or an array of records stays outside.
+// GlobalArrayType is the type text of a top-level array of integer scalars
+// as the native backend writes it into Global.Type, from the array's own
+// shape: `[64]u8`. The backend writes it rather than handing over the AST
+// printer's spelling, which this file must not depend on: when the printer
+// moved from `(u8[64])` to `[64]u8` (2026-10-08), globalArrayShape stopped
+// recognizing every writable top-level array and their bodies fell back to
+// "not modeled", unseen by CI, whose hosts do not run the arm64-host tests
+// (compiler/e2e_native_global_array_test.go).
+func GlobalArrayType(bits int, signed bool, count int64) string {
+	sign := "u"
+	if signed {
+		sign = "i"
+	}
+	return fmt.Sprintf("[%d]%s%d", count, sign, bits)
+}
+
+// globalArrayShape reads a writable top-level array's shape from its type
+// text (GlobalArrayType's `[64]u8`; the legacy `(u8[64])` is read too):
+// the element size in bytes, the element count, and the element's
+// signedness. Only arrays of integer scalars are spans; a record or an
+// array of records stays outside. The shape must account for exactly the
+// global's Size, so a misread text cannot admit another layout.
 func globalArrayShape(global Global) (elem int64, count int64, signed bool, ok bool) {
 	if !global.Aggregate {
 		return 0, 0, false, false
@@ -9674,11 +9691,15 @@ func globalArrayShape(global Global) (elem int64, count int64, signed bool, ok b
 	if m == nil {
 		return 0, 0, false, false
 	}
-	count, err := strconv.ParseInt(m[2], 10, 64)
+	countText, elemType := m[1], m[2]
+	if countText == "" {
+		elemType, countText = m[3], m[4] // the legacy spelling
+	}
+	count, err := strconv.ParseInt(countText, 10, 64)
 	if err != nil || count <= 0 {
 		return 0, 0, false, false
 	}
-	switch m[1] {
+	switch elemType {
 	case "u8", "i8":
 		elem = 1
 	case "u16", "i16":
@@ -9693,10 +9714,12 @@ func globalArrayShape(global Global) (elem int64, count int64, signed bool, ok b
 	if elem*count != global.Size {
 		return 0, 0, false, false
 	}
-	return elem, count, m[1][0] == 'i', true
+	return elem, count, elemType[0] == 'i', true
 }
 
-var globalArrayType = regexp.MustCompile(`^\(?([ui](?:8|16|32|64))\[([0-9]+)\]\)?$`)
+// globalArrayType matches `[N]T` (groups 1, 2) or the legacy `(T[N])`,
+// `T[N]` (groups 3, 4), T an integer scalar.
+var globalArrayType = regexp.MustCompile(`^(?:\[([0-9]+)\]([ui](?:8|16|32|64))|\(?([ui](?:8|16|32|64))\[([0-9]+)\]\)?)$`)
 
 // declareGlobalArrays makes the program's writable top-level arrays
 // readable and writable as spans named by the global (the machine side
