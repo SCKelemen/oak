@@ -56,3 +56,46 @@ Each median covers twelve rounds of five fresh processes. The two builds ran
 first in alternating rounds and produced identical model or certificate output
 for every formula. The native SAT path took 20–26% longer on these four
 end-to-end workloads. [Paired timings, binary hashes and native functions](sat-arm64-runtime-2026-11-28.json).
+
+## Watched-clause propagation on ARM64 and WASI
+
+The SAT solver now reads the other watched literal from the watch entry and
+accumulates visit and hit counts locally. On ARM64, `sat_propagate` shrank
+from 317 to 235 instructions and its inner helper call disappeared. All five
+models or proofs and their search counters matched byte for byte across the
+hosted, native and WASI builds. On the largest case, both the independent Go
+checker and the WASI checker accepted 91,239 additions and 80,417 deletions.
+
+The table reports median CPU milliseconds on the M5 Max across twelve rounds.
+
+| Formula | ARM64 before | ARM64 after | Hosted C after | WASI before | WASI after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Implication chain | 2.82 | 2.80 | 2.72 | 4.04 | 0.71 |
+| Planted 3-SAT | 2.99 | 3.02 | 2.91 | 2.40 | 1.01 |
+| 7 pigeons, 6 holes | 6.24 | 5.82 | 5.76 | 3.61 | 4.97 |
+| 8 pigeons, 7 holes | 46.75 | 40.48 | 39.12 | 39.85 | 40.26 |
+| 9 pigeons, 8 holes | 968.47 | 807.31 | 779.94 | 763.77 | 798.29 |
+
+The ARM64 columns time fresh solver processes, including startup and writing
+stdout. Both revisions use Oak compiler `ff08ec84` with the same native SAT
+functions selected. The WASI columns use Node 26.13.0 with default V8 settings.
+Each solve starts a fresh Wasm instance inside a running Node process. CPU time
+includes V8 worker threads. With eager optimizing compilation before timing,
+the largest WASI case measured 732.50 ms before and 731.74 ms after. Other
+workloads were active on this host, and wall times varied between rounds.
+
+A separate twelve-round comparison measured 37.57 ms of CPU for optimized
+native Oak and 28.23 ms for CaDiCaL 3.0.1 on eight pigeons. On nine pigeons
+the respective medians were 792.07 ms and 337.78 ms. Both solvers emitted
+independently checked text certificates. [Raw CPU and wall samples, binary hashes and formula identities](sat-propagation-2026-11-28.json).
+
+These commands export the checked inputs and compare two WASI artifacts from the repository root.
+
+```sh
+OAK_WASI_SOLVER=build/solver.wasm OAK_SAT_BENCH_FIXTURES=build/solver-fixtures \
+  go test . -run '^$' -bench '^BenchmarkWASISAT$' -benchtime=1x
+node --no-warnings benchmarks/solver/wasi-pair.mjs before.wasm build/solver.wasm \
+  build/solver-fixtures/pigeonhole-9-into-8.frame build/solver-fixtures/pigeonhole-9-into-8.out
+```
+
+For the eager comparison, pass `--no-liftoff --no-wasm-lazy-compilation` to Node.

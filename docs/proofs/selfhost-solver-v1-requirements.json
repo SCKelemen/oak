@@ -320,10 +320,12 @@
         "solver_bench_test.go",
         "docs/notes/selfhost-performance-2026-10.md",
         "benchmarks/solver/README.md",
-        "benchmarks/solver/sat-runtime-2026-11-28.json"
+        "benchmarks/solver/sat-runtime-2026-11-28.json",
+        "benchmarks/solver/sat-arm64-runtime-2026-11-28.json",
+        "benchmarks/solver/sat-propagation-2026-11-28.json"
       ],
       "exit_criteria": "Define representative deterministic workloads, per-target memory/time budgets and regression thresholds; publish decided/open coverage and distributions at the release SHA.",
-      "current_assessment": "Standalone SAT host measurements cover four deterministic formulas with checked models and certificates and a CaDiCaL comparison on ARM64. Whole-solver target budgets and release thresholds remain open.",
+      "current_assessment": "Standalone SAT measurements cover five deterministic formulas with checked models and certificates on hosted ARM64, native ARM64 and WASI, with a CaDiCaL comparison on ARM64. Whole-solver target budgets and release thresholds remain open.",
       "completion_evidence": []
     },
     {

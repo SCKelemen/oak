@@ -214,6 +214,16 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...stri
 					b.Fatal(err)
 				}
 			}
+			if dir := os.Getenv("OAK_SAT_BENCH_FIXTURES"); dir != "" && !cadical {
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					b.Fatal(err)
+				}
+				for suffix, data := range map[string][]byte{".frame": input, ".out": want} {
+					if err := os.WriteFile(filepath.Join(dir, tc.name+suffix), data, 0o644); err != nil {
+						b.Fatal(err)
+					}
+				}
+			}
 			for b.Loop() {
 				if !bytes.Equal(run(), want) {
 					b.Fatal("solver output changed between runs")

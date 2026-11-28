@@ -200,7 +200,7 @@ no claim about fresh CI execution.
 
 **Exit:** Define representative deterministic workloads, per-target memory/time budgets and regression thresholds; publish decided/open coverage and distributions at the release SHA.
 
-**Current:** A four-formula ARM64 host benchmark measures standalone SAT time and peak RSS, checks models and certificates, and compares against CaDiCaL. Whole-solver target budgets and release thresholds remain open. [Samples and reproduction](../../benchmarks/solver/README.md).
+**Current:** Five deterministic formulas exercise the standalone SAT solver on hosted ARM64, native ARM64 and WASI. Each run checks its model or certificate. The ARM64 measurements include a CaDiCaL comparison and four peak-RSS cases. Whole-solver target budgets and release thresholds remain open. [Samples and reproduction](../../benchmarks/solver/README.md).
 
 **Starting evidence:** [`solver_bench_test.go`](../../solver_bench_test.go), [`docs/notes/selfhost-performance-2026-10.md`](../../docs/notes/selfhost-performance-2026-10.md).
 
