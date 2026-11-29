@@ -1,7 +1,7 @@
 # Known failures of the regression corpus: one line for each lane of a case
 # that fails on `specification` today.
 #
-#   <case>  <lane>  <finding>  [#<pull request that fixes it>]
+#   <case>  <lane>  <finding>  [#<pull request that fixes it>, or its branch]
 #
 # The corpus test fails when a lane that is not listed here fails, and
 # reports "now passes; remove from the ledger" when a listed lane passes
@@ -10,7 +10,11 @@
 # with a new case for a finding that is still open, never to excuse a lane
 # that used to pass. README.md has the details.
 #
-# Last full run: `specification` @ fbd61336, darwin/arm64, Apple clang 21.
+# A pull request or branch is named on a line only after a compiler built
+# from it passed that lane with the case's header unchanged.
+#
+# Last full run: 2026-11-29, `specification` @ b991ce49, darwin/arm64,
+# Apple clang 21.
 
 adt-patterns-records/f01-nested-literal-payload-declaration              build     adt-patterns-records F1; prove-engine F5  #833
 adt-patterns-records/f01-nested-literal-payload-declaration              sanitize  adt-patterns-records F1; prove-engine F5  #833
@@ -38,34 +42,27 @@ c-backend/01-store-call-index-once                                       build  
 c-backend/01-store-call-index-once                                       sanitize  c-backend F1; redteam-memory-safety MS-1  #836
 c-backend/02-slice-bound-once                                            build     c-backend F2; redteam-memory-safety MS-1
 c-backend/02-slice-bound-once                                            sanitize  c-backend F2; redteam-memory-safety MS-1
-c-backend/03-string-trigraph                                             build     c-backend F3
-c-backend/03-string-trigraph                                             sanitize  c-backend F3
-c-backend/04-global-initializer-add-wraps                                build     c-backend F4; redteam-arith-types F4
-c-backend/04-global-initializer-add-wraps                                sanitize  c-backend F4; redteam-arith-types F4
-c-backend/04-global-initializer-operators-wrap                           build     c-backend F4; redteam-arith-types F4
-c-backend/04-global-initializer-operators-wrap                           sanitize  c-backend F4; redteam-arith-types F4
+c-backend/03-string-trigraph                                             build     c-backend F3  #857
+c-backend/03-string-trigraph                                             sanitize  c-backend F3  #857
+c-backend/04-global-initializer-add-wraps                                build     c-backend F4; redteam-arith-types F4  #851
+c-backend/04-global-initializer-add-wraps                                sanitize  c-backend F4; redteam-arith-types F4  #851
+c-backend/04-global-initializer-operators-wrap                           build     c-backend F4; redteam-arith-types F4  #851
+c-backend/04-global-initializer-operators-wrap                           sanitize  c-backend F4; redteam-arith-types F4  #851
 c-backend/05-complement-u16                                              build     c-backend F5; redteam-arith-types F2  #841
 c-backend/05-complement-u16                                              sanitize  c-backend F5; redteam-arith-types F2  #841
 c-backend/05-complement-u8                                               build     c-backend F5; redteam-arith-types F2  #841
 c-backend/05-complement-u8                                               sanitize  c-backend F5; redteam-arith-types F2  #841
 c-backend/05-complement-u8-index                                         build     c-backend F5; redteam-arith-types F2  #841
 c-backend/05-complement-u8-index                                         sanitize  c-backend F5; redteam-arith-types F2  #841
-c-backend/06-scalar-match-scrutinee-once                                 build     c-backend F6; redteam-memory-safety MS-2  #833
-c-backend/06-scalar-match-scrutinee-once                                 sanitize  c-backend F6; redteam-memory-safety MS-2  #833
 c-backend/11-user-function-named-like-helper                             build     c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-helper                             sanitize  c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-macro                              build     c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-macro                              sanitize  c-backend F11; compiler-pipeline F4
 c-backend/11-user-global-named-like-libc                                 build     c-backend F11
 c-backend/11-user-global-named-like-libc                                 sanitize  c-backend F11
-c-backend/12-adt-match-as-operand                                        build     c-backend F12; adt-patterns-records F6
-c-backend/12-adt-match-as-operand                                        sanitize  c-backend F12; adt-patterns-records F6
 c-backend/12-match-binder-arm                                            build     c-backend F12; adt-patterns-records F6  #833
 c-backend/12-match-binder-arm                                            sanitize  c-backend F12; adt-patterns-records F6  #833
 
-compiler-pipeline/f01-generic-type-instances-distinct                    frontend  compiler-pipeline F1; redteam-memory-safety MS-13  #845
-compiler-pipeline/f01-generic-type-instances-distinct                    build     compiler-pipeline F1; redteam-memory-safety MS-13  #845
-compiler-pipeline/f01-generic-type-instances-distinct                    sanitize  compiler-pipeline F1; redteam-memory-safety MS-13  #845
 compiler-pipeline/f03-generic-function-at-generic-type                   frontend  compiler-pipeline F3
 compiler-pipeline/f03-generic-function-at-generic-type                   build     compiler-pipeline F3
 compiler-pipeline/f03-generic-function-at-generic-type                   sanitize  compiler-pipeline F3
@@ -81,7 +78,6 @@ effects-discipline-memory/f01-global-index-fact-span-store               sanitiz
 effects-discipline-memory/f02-forbidden-effect-through-inferred-binding  frontend  effects-discipline-memory F2
 effects-discipline-memory/f03-forbids-on-generic-function                frontend  effects-discipline-memory F3
 
-prove-engine/f02-quantified-shift-count-theorem                          prove     prove-engine F2; redteam-arith-types F7  #837 #845
 prove-engine/f05-match-theorems-hold-in-the-build                        build     prove-engine F5; adt-patterns-records F1; adt-patterns-records F2  #833
 prove-engine/f05-match-theorems-hold-in-the-build                        sanitize  prove-engine F5; adt-patterns-records F1; adt-patterns-records F2  #833
 
@@ -93,28 +89,23 @@ redteam-arith-types/02-complement-theorem-false                          sanitiz
 redteam-arith-types/02-complement-theorem-true                           build     redteam-arith-types F2; c-backend F5  #841
 redteam-arith-types/02-complement-theorem-true                           sanitize  redteam-arith-types F2; c-backend F5  #841
 redteam-arith-types/02-complement-theorem-true                           prove     redteam-arith-types F2; c-backend F5  #841
-redteam-arith-types/03-literal-only-arithmetic                           build     redteam-arith-types F3; c-backend F4
-redteam-arith-types/03-literal-only-arithmetic                           sanitize  redteam-arith-types F3; c-backend F4
-redteam-arith-types/04-global-initializers-theorem                       build     redteam-arith-types F4; c-backend F4
-redteam-arith-types/04-global-initializers-theorem                       sanitize  redteam-arith-types F4; c-backend F4
-redteam-arith-types/04-global-saturating-conversion                      build     redteam-arith-types F4
-redteam-arith-types/04-global-saturating-conversion                      sanitize  redteam-arith-types F4
+redteam-arith-types/03-literal-only-arithmetic                           build     redteam-arith-types F3; c-backend F4  #851
+redteam-arith-types/03-literal-only-arithmetic                           sanitize  redteam-arith-types F3; c-backend F4  #851
+redteam-arith-types/04-global-initializers-theorem                       build     redteam-arith-types F4; c-backend F4  #851
+redteam-arith-types/04-global-initializers-theorem                       sanitize  redteam-arith-types F4; c-backend F4  #851
+redteam-arith-types/04-global-saturating-conversion                      build     redteam-arith-types F4  #851
+redteam-arith-types/04-global-saturating-conversion                      sanitize  redteam-arith-types F4  #851
 redteam-arith-types/05-integer-constructor-of-float                      frontend  redteam-arith-types F5
 redteam-arith-types/07-float-trunc-trap-theorem                          prove     redteam-arith-types F7
-redteam-arith-types/07-shift-count-at-width-theorem                      prove     redteam-arith-types F7; prove-engine F2; cli-dx F1; compiler-pipeline F2  #837 #845
-redteam-arith-types/08-radix-literal-after-float-literal                 frontend  redteam-arith-types F8
-redteam-arith-types/08-radix-literal-after-float-literal                 build     redteam-arith-types F8
-redteam-arith-types/08-radix-literal-after-float-literal                 sanitize  redteam-arith-types F8
+redteam-arith-types/08-radix-literal-after-float-literal                 frontend  redteam-arith-types F8  branch sam/scanner-radix-float (no pull request yet)
+redteam-arith-types/08-radix-literal-after-float-literal                 build     redteam-arith-types F8  branch sam/scanner-radix-float (no pull request yet)
+redteam-arith-types/08-radix-literal-after-float-literal                 sanitize  redteam-arith-types F8  branch sam/scanner-radix-float (no pull request yet)
 redteam-arith-types/09-static-assert-false-in-oak-arithmetic             frontend  redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              build     redteam-arith-types F9; types-as-proofs F3
 redteam-arith-types/09-static-assert-true-in-oak-arithmetic              sanitize  redteam-arith-types F9; types-as-proofs F3
 
 redteam-memory-safety/ms01-sliced-view-element-once                      build     redteam-memory-safety MS-1
 redteam-memory-safety/ms01-sliced-view-element-once                      sanitize  redteam-memory-safety MS-1
-redteam-memory-safety/ms02-literal-match-return-scrutinee-once           build     redteam-memory-safety MS-2; c-backend F6  #833
-redteam-memory-safety/ms02-literal-match-return-scrutinee-once           sanitize  redteam-memory-safety MS-2; c-backend F6  #833
-redteam-memory-safety/ms02-literal-match-statement-scrutinee-once        build     redteam-memory-safety MS-2; c-backend F6  #833
-redteam-memory-safety/ms02-literal-match-statement-scrutinee-once        sanitize  redteam-memory-safety MS-2; c-backend F6  #833
 redteam-memory-safety/ms03-defer-clone-refinement                        build     redteam-memory-safety MS-3
 redteam-memory-safety/ms03-defer-clone-refinement                        sanitize  redteam-memory-safety MS-3
 redteam-memory-safety/ms03-defer-clone-store                             build     redteam-memory-safety MS-3
@@ -147,14 +138,14 @@ syntax-frontend/f04-malformed-return-is-not-dropped                      fronten
 
 type-system/f01-signed-index-store                                       build     type-system F1; redteam-memory-safety MS-5  #838
 type-system/f01-signed-index-store                                       sanitize  type-system F1; redteam-memory-safety MS-5  #838
-type-system/f02-refined-arithmetic-as-index                              build     type-system F2
-type-system/f02-refined-arithmetic-as-index                              sanitize  type-system F2
-type-system/f02-refined-binding-from-arithmetic                          frontend  type-system F2
-type-system/f02-refined-binding-from-literal                             frontend  type-system F2
-type-system/f02-refined-parameter-from-literal                           frontend  type-system F2
+type-system/f02-refined-arithmetic-as-index                              build     type-system F2  #848
+type-system/f02-refined-arithmetic-as-index                              sanitize  type-system F2  #848
+type-system/f02-refined-binding-from-arithmetic                          frontend  type-system F2  #848
+type-system/f02-refined-binding-from-literal                             frontend  type-system F2  #848
+type-system/f02-refined-parameter-from-literal                           frontend  type-system F2  #848
 type-system/f03-int-width-theorem                                        build     c-backend F10: an unannotated integer binding is declared `oak_int` (road map A19)
 type-system/f03-int-width-theorem                                        sanitize  c-backend F10: an unannotated integer binding is declared `oak_int` (road map A19)
 type-system/f03-int-width-theorem                                        prove     type-system F3; language-design-freeze F5
-type-system/f05-unknown-type-name                                        frontend  type-system F5
+type-system/f05-unknown-type-name                                        frontend  type-system F5  #853
 
 types-as-proofs/f03-static-assert-false                                  frontend  types-as-proofs F3; redteam-arith-types F9

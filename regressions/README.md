@@ -10,7 +10,7 @@ a regression suite and passes on `specification`"; this is that suite.
 | File | Content |
 | --- | --- |
 | `cases/<report>/<finding>-<what>.oak` | One program. Its header states the **correct** behavior on each lane. |
-| `ledger.txt` | The lanes of cases that fail today, with the finding and the pull request that fixes it when one is known. |
+| `ledger.txt` | The lanes of cases that fail today, with the finding and the pull request that fixes it when one is known, and the date and commit of the last full run. |
 | `corpus.go` | Reads the two formats. |
 | `regressions_test.go` | `TestCorpus`: runs every case through the `oak` command. |
 
@@ -106,8 +106,13 @@ A program the front end must reject has only the `frontend` line.
 `ledger.txt` has one line for each lane of a case that fails today:
 
 ```
-<case>  <lane>  <finding>  [#<pull request>]
+<case>  <lane>  <finding>  [#<pull request>, or its branch]
 ```
+
+A pull request, or a branch that has no number yet, is named on a line only
+after a compiler built from it passed that lane with the header unchanged.
+The file's header gives the date and the commit of the last full run, so a
+reader can tell how fresh the ledger is.
 
 `TestCorpus` applies two rules.
 
