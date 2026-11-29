@@ -1,0 +1,138 @@
+import(std)
+import(testing)
+
+// strconv properties through the flat spellings of import(std): every u64
+// and i64 formats within its published maximum and parses back to itself, a
+// destination one byte short is refused untouched, and on arbitrary bytes
+// the parsers agree with a reference written the slow way (one division per
+// digit) and with the scanners they complete.
+
+strconv_written: (result: Result[u32, StrconvFormatError]): u32 = result ? | .Ok(count) => count | .Err(reason) => u32(4294967295)
+strconv_kind_u64: (result: Result[u64, StrconvParseError]): u32 = result ? | .Ok(got) => u32(0) | .Err(reason) => strconv_error_kind(reason)
+strconv_kind_i64: (result: Result[i64, StrconvParseError]): u32 = result ? | .Ok(got) => u32(0) | .Err(reason) => strconv_error_kind(reason)
+strconv_error_kind: (reason: StrconvParseError): u32 = reason ? | .Empty => u32(1) | .InvalidDigit(at) => u32(2) | .OutOfRange => u32(3)
+strconv_value_u64: (result: Result[u64, StrconvParseError]): u64 = result ? | .Ok(got) => got | .Err(reason) => (reason ? | .Empty => u64(0) | .InvalidDigit(at) => u64(at) | .OutOfRange => u64(0))
+strconv_value_i64: (result: Result[i64, StrconvParseError]): i64 = result ? | .Ok(got) => got | .Err(reason) => i64(0)
+strconv_state_kind: (state: StrconvScanState): u32 = state ? | .Digits => u32(0) | .NoDigits => u32(1) | .OutOfRange => u32(3)
+
+// A u64 of uniformly chosen bit length, so short and long numerals are both
+// common.
+strconv_draw_u64: (choices: [*]TestChoices, data: []u8): u64 {
+  high: u64 = u64(test_u32(choices, data))
+  low: u64 = u64(test_u32(choices, data))
+  shift: u64 = u64(test_range(choices, data, u32(0), u32(63)))
+  ((high << u64(32)) | low) >> shift
+}
+
+// 7400 the count is within the published maximum, 7401 parsing the written
+// bytes returns the value, 7402 the scan stops at the first byte after it,
+// 7403 one byte short is refused, 7404 and leaves the destination untouched.
+PropertyStrconvU64RoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  value: u64 = strconv_draw_u64(choices, data)
+  buf: [24]u8
+  n: u32 = strconv_written(strconv_format_u64(span(&buf), u32(2), value))
+  test_check(n >= u32(1) && n <= STRCONV_MAX_DECIMAL_U64, u32(7400))
+  n <= STRCONV_MAX_DECIMAL_U64 ? {
+    parsed: Result[u64, StrconvParseError] = strconv_parse_u64(view(&buf)[2:u32(2) + n])
+    test_check(strconv_kind_u64(parsed) == u32(0) && strconv_value_u64(parsed) == value, u32(7401))
+    found: StrconvScan = strconv_scan_u64(view(&buf), u32(2))
+    test_check(strconv_state_kind(found.state) == u32(0) && found.end == u32(2) + n && found.value == value, u32(7402))
+    short: [24]u8
+    test_check(strconv_written(strconv_format_u64(span(&short)[0:u32(1) + n], u32(2), value)) == u32(4294967295), u32(7403))
+    untouched: Bool = true
+    i: u32 = u32(0)
+    while i < u32(24) {
+      short[i] != u8(0) ? { untouched = false }
+      i = i + u32(1)
+    }
+    test_check(untouched, u32(7404))
+  }
+}
+
+// 7410 the count is within the published maximum, 7411 parsing the written
+// bytes returns the value, 7412 a negative value begins with '-' and no
+// other value does.
+PropertyStrconvI64RoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  magnitude: u64 = strconv_draw_u64(choices, data)
+  value: i64 = test_bool(choices, data) ? i64_bits_u64(u64(0) - magnitude) | i64_bits_u64(magnitude)
+  buf: [20]u8
+  n: u32 = strconv_written(strconv_format_i64(span(&buf), u32(0), value))
+  test_check(n >= u32(1) && n <= STRCONV_MAX_DECIMAL_I64, u32(7410))
+  n <= STRCONV_MAX_DECIMAL_I64 ? {
+    parsed: Result[i64, StrconvParseError] = strconv_parse_i64(view(&buf)[0:n])
+    test_check(strconv_kind_i64(parsed) == u32(0) && strconv_value_i64(parsed) == value, u32(7411))
+    test_check((buf[0] == u8(45)) == (value < i64(0)), u32(7412))
+  }
+}
+
+// The reference: the first failure in input order, with overflow decided by
+// one division per digit instead of the package's precomputed bound.
+strconv_reference_kind: (data: []u8): u32 {
+  kind: u32 = len(data) == u32(0) ? u32(1) | u32(0)
+  value: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(data) && kind == u32(0) {
+    unit: u8 = data[i]
+    unit < u8(48) || unit > u8(57) ? { kind = u32(2) } | {
+      digit: u64 = u64(unit - u8(48))
+      value > (u64(18446744073709551615) - digit) / u64(10) ? { kind = u32(3) } | { value = value * u64(10) + digit }
+    }
+    i = i + u32(1)
+  }
+  kind
+}
+
+strconv_reference_value: (data: []u8): u64 {
+  kind: u32 = u32(0)
+  value: u64 = u64(0)
+  at: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(data) && kind == u32(0) {
+    unit: u8 = data[i]
+    unit < u8(48) || unit > u8(57) ? {
+      kind = u32(2)
+      at = u64(i)
+    } | {
+      digit: u64 = u64(unit - u8(48))
+      value > (u64(18446744073709551615) - digit) / u64(10) ? { kind = u32(3) } | { value = value * u64(10) + digit }
+    }
+    i = i + u32(1)
+  }
+  kind == u32(0) ? value | kind == u32(2) ? at | u64(0)
+}
+
+// Arbitrary bytes are ordinary input. 7420 the parse agrees with the
+// reference in kind and in value or position, 7421 the scan never ends past
+// the input and its end and state are the parse's, 7422 an accepted
+// canonical numeral is what the formatter writes for its value, 7423 the
+// signed parser agrees with the unsigned one on unsigned text within its
+// range.
+FuzzStrconvParse: (data: []u8): () {
+  parsed: Result[u64, StrconvParseError] = strconv_parse_u64(data)
+  kind: u32 = strconv_kind_u64(parsed)
+  test_check(kind == strconv_reference_kind(data), u32(7420))
+  test_check(strconv_value_u64(parsed) == strconv_reference_value(data), u32(7420))
+  found: StrconvScan = strconv_scan_u64(data, u32(0))
+  test_check(found.end <= len(data), u32(7421))
+  kind == u32(0) ? { test_check(strconv_state_kind(found.state) == u32(0) && found.end == len(data), u32(7421)) }
+  kind == u32(3) ? { test_check(strconv_state_kind(found.state) == u32(3), u32(7421)) }
+  kind == u32(0) && len(data) <= u32(20) && (len(data) == u32(1) || data[0] != u8(48)) ? {
+    buf: [20]u8
+    n: u32 = strconv_written(strconv_format_u64(span(&buf), u32(0), strconv_value_u64(parsed)))
+    same: Bool = n == len(data)
+    i: u32 = u32(0)
+    while same && i < n {
+      buf[i] != data[i] ? { same = false }
+      i = i + u32(1)
+    }
+    test_check(same, u32(7422))
+  }
+  kind == u32(0) && strconv_value_u64(parsed) <= u64(9223372036854775807) ? {
+    signed: Result[i64, StrconvParseError] = strconv_parse_i64(data)
+    test_check(strconv_kind_i64(signed) == u32(0) && u64_bits_i64(strconv_value_i64(signed)) == strconv_value_u64(parsed), u32(7423))
+  }
+}
