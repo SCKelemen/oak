@@ -1159,6 +1159,7 @@ leaf_variable: (p: []u32, leaf: u32, bit: u32): u32 = p[HEADER_WORDS + leaf * LE
 // start with the low window and record the bounds of the remaining IDs.
 // Wider sparse ranges use the same scratch as a hash table. If it fills,
 // both halves are checked independently, retaining all IDs in an odd split.
+// Oak.ProblemVariableWindows proves the bitmap identity and split coverage.
 problem_variables_valid: (p: []u32): Bool {
   seen: [1024]u32
   pending_start: [30]u32

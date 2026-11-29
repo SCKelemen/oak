@@ -49,6 +49,8 @@ refuse: (l: Layout, mem: [*]u32, p: []u32): () {
  assert(solve_resume(l, mem, p, u32(4096)) == STATUS_UNSUPPORTED)
 }
 main: (): i32 {
+ // The exclusive endpoint used by Oak.ProblemVariableWindows.split_exact.
+ assert(CNF_VAR_KEY == (u32(1) << u32(30)))
  l: Layout = layout_for(u32(4096), u32(8))
  raw: c.Ptr = malloc(c.Size((l.total + REPLAY_WORDS) * u32(4)))
  assert(raw != c.null())
