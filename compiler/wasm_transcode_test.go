@@ -61,6 +61,10 @@ for (const n of [1,4,16,32]) {
     checkText(wide+c);
   }
 }
+// Put a supplementary lead in every lane, then vary the scalar tail.
+for (let i=0;i<16;++i) {
+  for (const tail of ["","λ","界","😀"]) checkText("x".repeat(i)+"😀"+"x".repeat(30-i)+tail);
+}
 checkText("λ".repeat(17)+"😀"+"界".repeat(29));
 // Keep input and output disjoint in the module's initial memory while
 // checking all scalar values against the engine's standard text encoding.

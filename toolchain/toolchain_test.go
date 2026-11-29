@@ -74,19 +74,30 @@ func TestResolveOrder(t *testing.T) {
 	// Freestanding: an object, no libc, clang needs no sysroot.
 	bare := target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv64}
 	d, err = Resolve(bare, Options{}, lookupOf("cc", "clang"), none)
-	if err != nil || d.Kind != "clang" || !d.Object || d.Static || !strings.Contains(strings.Join(d.Args, " "), "-mcpu=generic_rv64+m -ffreestanding -nostdlib -fno-unwind-tables -fno-asynchronous-unwind-tables -DOAK_FREESTANDING -mcmodel=medany") {
-		t.Fatalf("freestanding: %+v %v", d, err)
+	if err != nil || d.Kind != "clang" || !d.Object || d.Static || !strings.Contains(strings.Join(d.Args, " "), "-march=rv64im -mabi=lp64 -ffreestanding -nostdlib -fno-unwind-tables -fno-asynchronous-unwind-tables -DOAK_FREESTANDING -mcmodel=medany") {
+		t.Fatalf("freestanding clang rv64: %+v %v", d, err)
 	}
 	d, err = Resolve(bare, Options{}, lookupOf("riscv64-elf-gcc"), none)
-	if err != nil || d.Kind != "gnu" || strings.Contains(strings.Join(d.Args, " "), "-mcpu") {
-		t.Fatalf("freestanding gnu (no LLVM processor names for RISC-V gcc): %+v %v", d, err)
+	if err != nil || d.Kind != "gnu" || !strings.Contains(strings.Join(d.Args, " "), "-march=rv64im -mabi=lp64") || strings.Contains(strings.Join(d.Args, " "), "-mcpu") {
+		t.Fatalf("freestanding gnu rv64 must emit -march=rv64im -mabi=lp64: %+v %v", d, err)
+	}
+	// ISA string `--cpu rv64gcv` translates to zig's generic_rv64+... form and
+	// to -march/-mabi on clang and GNU.
+	if d, err = Resolve(bare, Options{CPU: "rv64gcv"}, lookupOf("zig"), none); err != nil || !strings.Contains(strings.Join(d.Args, " "), "-mcpu=generic_rv64+m+a+f+d+c+v") {
+		t.Fatalf("zig rv64gcv translation: %+v %v", d, err)
+	}
+	if d, err = Resolve(bare, Options{CPU: "rv64gcv"}, lookupOf("clang"), none); err != nil || !strings.Contains(strings.Join(d.Args, " "), "-march=rv64imafdcv -mabi=lp64d") {
+		t.Fatalf("clang rv64gcv: %+v %v", d, err)
 	}
 	// Microcontrollers: the Cortex-M default, an explicit processor, the
-	// environment, and the GNU spelling.
+	// environment, and clang/GNU hyphenated spellings.
 	mcu := target.Target{OS: target.OSFreestanding, Arch: target.ArchArm}
 	d, err = Resolve(mcu, Options{}, lookupOf("zig"), none)
 	if err != nil || strings.Join(d.Args, " ") != "cc --target=thumb-freestanding-eabi -mcpu=cortex_m4 -ffreestanding -nostdlib -fno-unwind-tables -fno-asynchronous-unwind-tables -DOAK_FREESTANDING" || !d.Object {
 		t.Fatalf("cortex-m default: %+v %v", d, err)
+	}
+	if d, err = Resolve(mcu, Options{}, lookupOf("clang"), none); err != nil || d.Kind != "clang" || !strings.Contains(strings.Join(d.Args, " "), "-mcpu=cortex-m4") {
+		t.Fatalf("clang arm spelling must use hyphen: %+v %v", d, err)
 	}
 	if d, _ = Resolve(mcu, Options{CPU: "cortex_m0"}, lookupOf("zig"), none); !strings.Contains(strings.Join(d.Args, " "), "-mcpu=cortex_m0") {
 		t.Fatalf("explicit cpu: %+v", d)
@@ -99,7 +110,10 @@ func TestResolveOrder(t *testing.T) {
 	}
 	rv32 := target.Target{OS: target.OSFreestanding, Arch: target.ArchRiscv32}
 	if d, _ = Resolve(rv32, Options{}, lookupOf("zig"), none); !strings.Contains(strings.Join(d.Args, " "), "--target=riscv32-freestanding-none -mcpu=generic_rv32+m") {
-		t.Fatalf("rv32: %+v", d)
+		t.Fatalf("rv32 zig: %+v", d)
+	}
+	if d, err = Resolve(rv32, Options{}, lookupOf("riscv64-elf-gcc"), none); err != nil || d.Kind != "gnu" || !strings.Contains(strings.Join(d.Args, " "), "-march=rv32im -mabi=ilp32") {
+		t.Fatalf("rv32 multilib gnu: %+v %v", d, err)
 	}
 	// An explicit OAK_CC is never second-guessed with a processor flag.
 	if d, _ = Resolve(mcu, Options{CPU: "cortex_m0"}, lookupOf("mycc"), envOf(map[string]string{"OAK_CC": "mycc"})); strings.Contains(strings.Join(d.Args, " "), "-mcpu") {

@@ -647,10 +647,21 @@ def utf8_validate (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
 def utf8_to_utf16_size.loop1 (src : Array UInt8) (total : UInt32) (limit : UInt32) (at_ : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
+    if (decide ((limit - at_) >= (16 : UInt32))) then do
+      let block : (Vector UInt8 16) := (Oak.Simd.Bytes16.load src at_)
+      let wide : (Vector UInt8 16) := (Oak.Simd.Bytes16.subSat block (Oak.Simd.Bytes16.splat (112 : UInt8)))
+      let total := (total + (Oak.Simd.popcount32 (Oak.Simd.Bytes16.mask wide)))
+      let at_ := (at_ + (16 : UInt32))
+      utf8_to_utf16_size.loop1 src total limit at_ fuel
+    else pure (total, at_)
+
+def utf8_to_utf16_size.loop2 (src : Array UInt8) (total : UInt32) (limit : UInt32) (at_ : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
     if (decide (at_ < limit)) then do
       let total := (total + (if (decide ((src.getD at_.toNat (0 : UInt8)) >= (240 : UInt8))) then (1 : UInt32) else (0 : UInt32)))
       let at_ := (at_ + (1 : UInt32))
-      utf8_to_utf16_size.loop1 src total limit at_ fuel
+      utf8_to_utf16_size.loop2 src total limit at_ fuel
     else pure (total, at_)
 
 def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_TextError) := do
@@ -661,9 +672,15 @@ def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
     | (.Ok count) => (do
       let total : UInt32 := count
       let total ← (if (decide (((src.size.toUInt32) - count) >= (3 : UInt32))) then (do
-          let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
-          let at_ : UInt32 := (0 : UInt32)
-          let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+          let total ← (if (count == ((src.size.toUInt32) / (4 : UInt32))) then (do
+              let total := (count + count)
+              pure total)
+            else (do
+              let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
+              let at_ : UInt32 := (0 : UInt32)
+              let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+              let (total, at_) ← utf8_to_utf16_size.loop2 src total limit at_ fuel
+              pure total))
           pure total)
         else (do
           pure total))

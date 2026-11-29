@@ -835,6 +835,10 @@ exercises this behavior under reproducible delivery schedules. Run it with
 
 ## Matching primitive slices (`import("slices")`)
 
+`equal(left, right)` compares two complete views. Different lengths return
+false immediately. For equal lengths it reads pairs in order through the first
+mismatch. Two empty views compare equal.
+
 `has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
 compare elements in place. An offset counts elements from the start of the
 supplied view. An empty pattern matches at the end. Any offset past the end
@@ -857,11 +861,51 @@ accept a caller-supplied comparison through the `_by` variants.
 same_half: (a: f16, b: f16): Bool = f32(a) == f32(b)
 starts_with: (samples: []f16, pat: []f16): Bool =
   slices.has_prefix_by(samples, pat, same_half)
+
+same_count: (sample: u16, expected: u32): Bool = u32(sample) == expected
+counts_agree: (samples: [*]u16, expected: []u32): Bool =
+  slices.equal_by(view(samples), expected, same_count)
+```
+
+`equal_by` can compare different widths or phantom tags when the predicate
+explicitly accepts both types. It uses constant space and passes individual
+elements to the predicate. The caller can keep both arrays in their original representation.
+
+`find` and `find_last` return the first and last indices of a single element.
+They count from zero in the supplied view and return `.None` on a miss.
+Use `contains` when only membership matters. The `_by` forms accept a key
+of a different type and stop at the first successful comparison in their
+search direction. For example, these functions search a writable span using
+a wider key without converting the array.
+
+```oak
+first_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_by(view(samples), key, same_count)
+last_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_last_by(view(samples), key, same_count)
+```
+
+To compact a buffer, pass the writable span and the unread element range
+to `move_within`. Offsets start at the beginning of that span. Moves in
+either direction support overlap, use constant space, and return the count
+on success. An invalid source or destination returns `.Err(.OutOfBounds)`
+before any write.
+
+```oak
+compact: (records: [*]u32, consumed: u32, unread: u32): Result[u32, slices.RangeError] =
+  slices.move_within(records, u32(0), consumed, unread)
 ```
 
 The specialized byte and validated UTF-8 operations live in `bytes` and
-`strings`. Run `oak test ./examples/slices --seed 42 --runs 1000` to
-exercise the element matching laws and replay chunked writes. [Runnable tests](../examples/slices/match_test.oak)
+`strings`. The example package checks equality against an elementwise model
+and replays chunked writes through a writable span. The same test entry
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), and [buffer compaction simulation](../examples/slices/move_test.oak)
+
+```sh
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search|Move)$' --runs 1000 --seed 42
+```
 
 ## Ordering and comparison (`import("cmp")`)
 

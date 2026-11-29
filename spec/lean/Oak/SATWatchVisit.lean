@@ -99,6 +99,14 @@ theorem unit (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt3
   rw [sat_propagate.loop2]
   simp [readWatch, live, sat_lit_true, miss, doneScan, unassigned, added]
 
+/-- The watch-node encoding cannot produce the no-conflict sentinel as its clause index. -/
+theorem clause_index_ne_none (node : UInt32) : node >>> (1 : UInt32) ≠ SAT_NONE := by
+  intro eq
+  have bound := node.toNat_lt
+  have sentinel := congrArg UInt32.toNat eq
+  simp [SAT_NONE, Nat.shiftRight_eq_div_pow] at sentinel
+  omega
+
 /-- A conflicting watch returns the clause in this iteration. Earlier visits
 to the list contribute their existing counters and the arena stays intact. -/
 theorem conflict (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt32)
@@ -109,18 +117,12 @@ theorem conflict (l : SatLayout) (m : Array UInt32) (visits hits f prev node : U
     sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
       some (m, w.clause, visits + 1, hits, node, w.next) := by
   have doneScan := exhausted_run l m f prev node w fuel closed enough
-  have realClause : node >>> (1 : UInt32) ≠ SAT_NONE := by
-    intro eq
-    have bound := node.toNat_lt
-    have sentinel := congrArg UInt32.toNat eq
-    simp [SAT_NONE, Nat.shiftRight_eq_div_pow] at sentinel
-    omega
   cases fuel with
   | zero => omega
   | succ fuel =>
     subst w
     simp [readWatch] at doneScan assigned unsatisfied
     rw [sat_propagate.loop2]
-    simp [readWatch, live, sat_lit_true, unsatisfied, assigned, doneScan, sat_propagate.loop2, realClause]
+    simp [readWatch, live, sat_lit_true, unsatisfied, assigned, doneScan, sat_propagate.loop2, clause_index_ne_none]
 
 end Oak.SATPropagation.WatchVisit

@@ -293,6 +293,26 @@ for(const total of [0,1,8,16,17,33,256]) {
 `)
 }
 
+func TestWasmByteMaskAndPopulationCount(t *testing.T) {
+	const source = `mask: (src: []u8): u32 = simd.movemask_u8x16(simd.load_u8x16(src, u32(0)))
+ones: (word: u32): u32 = simd.popcount_u32(word)`
+	runStorageModule(t, source, `
+const mem = new Uint8Array(e.memory.buffer);
+const at = mem.length - 16;
+function ones(x) {
+  let n = 0;
+  while (x) { x &= x - 1; ++n; }
+  return n;
+}
+for (let m = 0; m < 65536; ++m) {
+  for (let i = 0; i < 16; ++i) mem[at+i] = (m >> i & 1) * 128 + ((m + i) & 127);
+  if (e.mask(at,16) !== m) throw Error("lane mask " + m);
+  const word = m | ((m * 40503) << 16);
+  if (e.ones(word) !== ones(word)) throw Error("popcount " + word);
+}
+`)
+}
+
 func TestWasmStorageValuesAndBounds(t *testing.T) {
 	const source = `Pair: type = struct { value: u32 }
 make: (x: u32): Pair = Pair { value: x }

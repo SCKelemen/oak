@@ -312,18 +312,20 @@ type vectorSignature struct {
 }
 
 var byteVectorInstructions = map[string]vectorSignature{
-	"load_u8x16":  {0, "v128", []optir.Type{"u32", "u32", "u32"}},
-	"store_u8x16": {11, "()", []optir.Type{"u32", "u32", "u32", "v128"}},
-	"tbl_u8x16":   {14, "v128", []optir.Type{"v128", "v128"}},
-	"splat_u8x16": {15, "v128", []optir.Type{"u8"}},
-	"eq_u8x16":    {35, "v128", []optir.Type{"v128", "v128"}},
-	"and_u8x16":   {78, "v128", []optir.Type{"v128", "v128"}},
-	"or_u8x16":    {80, "v128", []optir.Type{"v128", "v128"}},
-	"xor_u8x16":   {81, "v128", []optir.Type{"v128", "v128"}},
-	"subs_u8x16":  {115, "v128", []optir.Type{"v128", "v128"}},
-	"prev_u8x16":  {13, "v128", []optir.Type{"v128", "v128", "u32"}},
-	"any_u8x16":   {83, "Bool", []optir.Type{"v128"}},
-	"shr_u8x16":   {109, "v128", []optir.Type{"v128", "u32"}},
+	"load_u8x16":     {0, "v128", []optir.Type{"u32", "u32", "u32"}},
+	"store_u8x16":    {11, "()", []optir.Type{"u32", "u32", "u32", "v128"}},
+	"tbl_u8x16":      {14, "v128", []optir.Type{"v128", "v128"}},
+	"splat_u8x16":    {15, "v128", []optir.Type{"u8"}},
+	"eq_u8x16":       {35, "v128", []optir.Type{"v128", "v128"}},
+	"and_u8x16":      {78, "v128", []optir.Type{"v128", "v128"}},
+	"or_u8x16":       {80, "v128", []optir.Type{"v128", "v128"}},
+	"xor_u8x16":      {81, "v128", []optir.Type{"v128", "v128"}},
+	"subs_u8x16":     {115, "v128", []optir.Type{"v128", "v128"}},
+	"prev_u8x16":     {13, "v128", []optir.Type{"v128", "v128", "u32"}},
+	"any_u8x16":      {83, "Bool", []optir.Type{"v128"}},
+	"movemask_u8x16": {100, "u32", []optir.Type{"v128"}},
+	"popcount_u32":   {0x69, "u32", []optir.Type{"u32"}},
+	"shr_u8x16":      {109, "v128", []optir.Type{"v128", "u32"}},
 }
 
 // A direct SSA literal needs no runtime guard when it is in the intrinsic's
@@ -392,7 +394,11 @@ func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*f
 			return err
 		}
 	}
-	b.op(0xfd, sig.code)
+	if name == "popcount_u32" {
+		b.op(sig.code) // i32.popcnt is a scalar instruction.
+	} else {
+		b.op(0xfd, sig.code)
+	}
 	return nil
 }
 
@@ -433,7 +439,7 @@ func pureVectorOp(op optir.Operation) bool {
 		return false
 	}
 	switch op.Attributes[0].Value {
-	case "eq_u8x16", "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16":
+	case "eq_u8x16", "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16", "movemask_u8x16", "popcount_u32":
 		return true
 	}
 	return false

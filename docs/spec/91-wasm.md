@@ -134,6 +134,10 @@ register-only SIMD helpers when their arguments have already been evaluated.
 A shift qualifies only if its count is a constant below eight. The size
 budget limits expansion across the module.
 
+The storage profile lowers `simd.movemask_u8x16` to `i8x16.bitmask` and
+`simd.popcount_u32` to `i32.popcnt`. Bit zero of the mask comes from the
+first byte in memory. Both operations return a `u32`.
+
 The storage profile also supports byte-wise XOR, unsigned saturating subtraction
 and `simd.prev_u8x16(prev, cur, n)`. A count in 0..16 selects the 16 bytes
 of `prev ++ cur` starting at lane `16 - n`. A larger count traps. Literal
