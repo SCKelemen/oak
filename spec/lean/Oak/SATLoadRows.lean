@@ -59,14 +59,9 @@ private theorem classify_eq (l a k c fuel) : classify l a k c fuel =
       (apply congrArg; funext z; split <;> split <;> rfl)
   · simp [classify,real]
 
-/-- The induction step uses the concrete insert contract, including the
-new row's live ID and the exact scratch value subsequently enqueued. -/
+/-- One successful source iteration preserves the full loading state, including
+the new row’s live ID when its unit literal becomes a trail reason. -/
 theorem consume_preserves {l m words at_ n c fuel out} (s : LoaderState l m)
-    (insertRun : ∀ {b k id f added next}, LoaderState l b → k.toNat≤l.vars.toNat →
-      (∀ i : Nat, i<k.toNat → varIndex (get l b .scratch i)<l.vars.toNat) →
-      sat_add_learnt l b k id f=some (added,next) → added≠SAT_NONE →
-      LoaderState l next ∧ added.toNat<ActiveDB.count l next ∧
-        ∀ i : Nat, i<k.toNat → get l next .scratch i=get l b .scratch i)
     (run : consume l m words at_ n c fuel=some (out,true)) : LoaderState l out := by
   obtain ⟨⟨k,a⟩,rd,act⟩ := Option.bind_eq_some_iff.mp run
   change classify l a k c fuel=some (out,true) at act
@@ -92,7 +87,7 @@ theorem consume_preserves {l m words at_ n c fuel out} (s : LoaderState l m)
     have ⟨eq,ok⟩ := Prod.mk.inj (Option.some.inj success)
     subst v
     have realID : added≠SAT_NONE := bne_iff_ne.mp ok
-    obtain ⟨inserted,live,scratch⟩ := insertRun wideState small wideWords addedRun realID
+    obtain ⟨inserted,live,scratch⟩ := wideState.insert small wideWords addedRun realID
     simp only [ok,Bool.and_true] at unitRun
     split at unitRun
     · rename_i one

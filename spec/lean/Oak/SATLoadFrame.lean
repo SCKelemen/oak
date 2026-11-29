@@ -8,7 +8,7 @@ open Oak SATEnqueue PropagationTrail WatchReachability WatchCache WatchSearch.Re
 /-- These are the physical cells used by the loading invariant. The reader
 temporarily marks variables and writes scratch. Loading also updates flags. -/
 def preserved (r : Region) (i : Nat) : Prop :=
-  r ≠ .scratch ∧ r ≠ .seen ∧ (r = .state → i = 0 ∨ i = 1 ∨ i = 3)
+  r ≠ .scratch ∧ r ≠ .seen ∧ (r = .state → i = 0 ∨ i = 1 ∨ i = 3 ∨ i = 4)
 
 theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.size)
     (same : ∀ r i, preserved r i → i < cap l r → get l out r i=get l m r i) : LoaderState l out := by
@@ -89,7 +89,8 @@ theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.siz
     exact (same .blockers _ (by simp [preserved]) hv).trans (by simpa only [cached,ad] using old.cache n live)
   refine ⟨⟨s.world.layout.of_size size,size.symm ▸ s.world.storage,coherent,
     ⟨hdr.transport old.db,bound,fun c hc i hi => codes _ (bound c hc i hi)⟩,forest,cache,?_⟩,
-    s.layout.of_size size,?_,?_,codes,reset⟩
+    s.layout.of_size size,?_,?_,codes,reset,
+    (same .state 4 (by simp [preserved]) (by simp [cap])).trans s.qhead⟩
   · intro c hc wide
     change 2 ≤ get l out .cursors c.toNat ∧ (get l out .cursors c.toNat).toNat < ActiveDB.width l out c
     rw [reset c hc (by omega)]; exact ⟨by decide,wide⟩
@@ -104,7 +105,7 @@ theorem LoaderState.reader {l m out words at_ n k} (s : LoaderState l m)
   s.frame rd.size (fun r i h hi => rd.other r i h.1 h.2.1 hi)
 
 theorem LoaderState.flag {l m} (s : LoaderState l m) (k x : UInt32) (hi : k.toNat<40)
-    (flag : k.toNat≠0 ∧ k.toNat≠1 ∧ k.toNat≠3) :
+    (flag : k.toNat≠0 ∧ k.toNat≠1 ∧ k.toNat≠3 ∧ k.toNat≠4) :
     LoaderState l (m.setIfInBounds (l.state_at+k).toNat x) := by
   have ad := address s.layout .state (i:=k) hi
   change (l.state_at+k).toNat=_ at ad
@@ -115,7 +116,7 @@ theorem LoaderState.flag {l m} (s : LoaderState l m) (k x : UInt32) (hi : k.toNa
   rw [write_read s.layout rfl .state r hi bound]
   apply if_neg
   rintro ⟨rfl,rfl⟩
-  rcases keep.2.2 rfl with eq | eq | eq <;> simp_all
+  rcases keep.2.2 rfl with eq | eq | eq | eq <;> simp_all
 
 /-- A unit loaded from input has an allocated trail slot as soon as its variable
 is free. Keep the physical database frontier and every initialized cursor. -/
@@ -139,7 +140,8 @@ theorem LoaderState.enqueue {l m out w c fuel} (s : LoaderState l m)
       (neq .reason _ safe.2.2.1 valid) (neq .trail _ safe.2.2.2.1 room.trailRoom) counter
     simp only [get,Array.getD_eq_getD_getElem?,unchanged]
   have u : used l out = used l m := same .state 1 (by simp [cap]) (by simp)
-  refine ⟨s.world.enqueue room free (fun _ => live) run,s.layout.of_size e.size,?_,u ▸ s.usedBound,?_,?_⟩
+  refine ⟨s.world.enqueue room free (fun _ => live) run,s.layout.of_size e.size,?_,u ▸ s.usedBound,?_,?_,
+    (same .state 4 (by simp [cap]) (by simp)).trans s.qhead⟩
   · intro d hd
     rw [hdr.count_eq] at hd
     rw [hdr.starts _ hd,hdr.widths _ hd,u]; exact s.packed _ hd
