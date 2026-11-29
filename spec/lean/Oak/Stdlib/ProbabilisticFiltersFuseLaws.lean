@@ -480,7 +480,7 @@ private theorem fuse8_copy_loop (scratch : Array UInt64) (cells : UInt32) (fuel 
 private theorem trunc8_fuse (a b c : UInt64) :
     (a &&& 255).toUInt8 ^^^ (b &&& 255).toUInt8 ^^^ (c &&& 255).toUInt8 =
       ((a ^^^ b ^^^ c) &&& 255).toUInt8 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `fuse8_contains` on a valid configuration and a large enough storage is
 the three-cell comparison, for every fuel. -/
@@ -721,7 +721,7 @@ private theorem fuse16_copy_loop (scratch : Array UInt64) (cells : UInt32) (fuel
 private theorem trunc16_fuse (a b c : UInt64) :
     (a &&& 65535).toUInt16 ^^^ (b &&& 65535).toUInt16 ^^^ (c &&& 65535).toUInt16 =
       ((a ^^^ b ^^^ c) &&& 65535).toUInt16 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `fuse16_contains` on a valid configuration and a large enough storage is
 the three-cell comparison, for every fuel. -/
