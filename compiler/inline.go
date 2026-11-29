@@ -28,9 +28,11 @@ import (
 	"reflect"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/token"
@@ -77,9 +79,16 @@ type inliner struct {
 	refinements map[string]bool
 	// globalTypes is the declared type of every package-level variable.
 	globalTypes map[string]ast.Expression
-	counter     int
-	caller      string
-	applied     map[inlineEdge]int
+	// mutableGlobals names the globals some statement assigns, stores into
+	// or takes the address of (codegen.MutatedGlobals): package state a
+	// helper's body may not read or write if it is to be spliced, since a
+	// splice moves its reads and writes across the caller's other operands
+	// and turns a by-value argument naming one into a by-name read of it
+	// (docs/spec/10-syntax.md section 3d).
+	mutableGlobals map[string]bool
+	counter        int
+	caller         string
+	applied        map[inlineEdge]int
 }
 
 // refinedParameter reports a parameter type naming a refinement or a
@@ -115,7 +124,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 	if program == nil {
 		return nil
 	}
-	in := &inliner{functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
+	in := &inliner{functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}, mutableGlobals: codegen.MutatedGlobals(program)}
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
 		case *ast.ADTType:
@@ -331,6 +340,26 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for name := range params {
 		delete(cand.free, name)
 	}
+	// A helper that touches mutable package state stays a call: its
+	// writes and reads are effects the caller's other operands may
+	// observe, and this pass models only writes through span parameters.
+	for name := range cand.free {
+		if in.mutableGlobals[name] {
+			return nil
+		}
+	}
+	atomic := false
+	walkSyntax(reflect.ValueOf(body), func(node any) bool {
+		if call, isCall := node.(*ast.InvocationExpression); isCall {
+			if ident, isIdent := call.Function.(*ast.Identifier); isIdent && strings.HasPrefix(ident.Value, "atomic_") {
+				atomic = true
+			}
+		}
+		return !atomic
+	})
+	if atomic {
+		return nil
+	}
 	collectWrites(reflect.ValueOf(body), params, cand)
 	paramTypes := map[string]ast.Expression{}
 	for _, p := range fn.Parameters {
@@ -447,16 +476,18 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		// index (`pages[cell(t, j)] = u64(0)`) is spliced before the
 		// statement like one in the value, so neither backend keeps the
 		// call in the loop — then the value's, in evaluation order.
-		var hoisted []ast.Statement
+		// One hoister walks both, so a call left in the target stops the
+		// value's helpers from moving above it.
+		h := &hoister{in: in, scope: scope}
 		if s.Target != nil {
 			var target ast.Expression = s.Target
-			hoisted = append(hoisted, in.hoistOperands(&target, scope)...)
+			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
 				s.Target = rewritten
 			}
 		}
-		hoisted = append(hoisted, in.hoistOperands(&s.Value, scope)...)
-		return append(hoisted, s)
+		h.walk(&s.Value)
+		return append(h.hoisted, s)
 	case *ast.ExpressionStatement:
 		if s.Expression == nil {
 			return []ast.Statement{s}
@@ -497,9 +528,14 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
 		if cand := in.candidateOf(e); cand != nil {
+			// The arguments in order, through one hoister: a call left in
+			// an earlier argument stops a later argument's helpers from
+			// moving above it.
+			h := &hoister{in: in, scope: scope}
 			for i := range e.Arguments {
-				hoisted = append(hoisted, in.hoistOperands(&e.Arguments[i], scope)...)
+				h.walk(&e.Arguments[i])
 			}
+			hoisted = append(hoisted, h.hoisted...)
 			stmts, tail, ok := in.expand(e, cand, scope, true)
 			if !ok || (!statement && containsBlock(tail)) {
 				return hoisted, false
@@ -582,7 +618,10 @@ func (h *hoister) walk(slot *ast.Expression) {
 			}
 			return
 		}
-		if h.blocked || !scalarTypeSyntax(cand.fn.ReturnType) {
+		if h.blocked || !scalarTypeSyntax(cand.fn.ReturnType) || cand.writesThroughParam {
+			// A helper writing through a span parameter stays in place in
+			// operand position: an operand to its left may read the memory
+			// it writes.
 			h.blocked = true
 			return
 		}
@@ -721,7 +760,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	var stmts []ast.Statement
 	for i, p := range cand.fn.Parameters {
 		arg := call.Arguments[i]
-		if ident, isIdent := arg.(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) {
+		if ident, isIdent := arg.(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) && !in.namesMutableGlobal(scope, ident.Value) && !addressedIn(call.Arguments, ident.Value) {
 			rename[p.Name.Value] = ident.Value
 			continue
 		}
@@ -945,6 +984,18 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 // phantom instantiation (Idx[Thread] for Idx[Timer]) — is bound through a
 // typed temporary, whose declaration the checker types as it would have
 // typed the argument.
+// namesMutableGlobal reports whether a name at the call site is a mutable
+// package global rather than a caller local or parameter that shadows one:
+// a parameter renamed to it would read the global at each use instead of
+// its value at the call.
+func (in *inliner) namesMutableGlobal(scope *callerScope, name string) bool {
+	if !in.mutableGlobals[name] {
+		return false
+	}
+	_, typed := scope.types[name]
+	return !scope.declared[name] && !typed
+}
+
 func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expression) bool {
 	declared, known := scope.types[name]
 	if !known {
@@ -997,6 +1048,25 @@ func collectWrites(v reflect.Value, params map[string]bool, cand *inlineCandidat
 		}
 		return true
 	})
+}
+
+// addressedIn reports whether an argument passes a name by address
+// (`span(&x)`, `view(&x)`, `&x`): the callee may then write the variable
+// through it, so a parameter renamed to the same name would read the
+// written value instead of the one passed.
+func addressedIn(args []ast.Expression, name string) bool {
+	found := false
+	for _, arg := range args {
+		walkSyntax(reflect.ValueOf(arg), func(node any) bool {
+			if prefix, isPrefix := node.(*ast.PrefixExpression); isPrefix && prefix.Operator == "&" {
+				if ident, isIdent := prefix.Right.(*ast.Identifier); isIdent && ident.Value == name {
+					found = true
+				}
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 func indexRoot(e ast.Expression) *ast.Identifier {
