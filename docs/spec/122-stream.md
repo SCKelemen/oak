@@ -468,7 +468,7 @@ no dynamic dispatch from a static constraint):
   examples from the repository root, use the same seed across these runs.
 
   ```sh
-  oak test --run '^(Test|Property)StreamWrite' --seed 42 examples/io/streamcopy/tests
+  oak test --sanitize --run '^(Test|Property)StreamWrite' --seed 42 examples/io/streamcopy/tests
   oak test --sim '^SimStreamWriteChunks$' --seed 42 --runs 500 examples/io/streamcopy/tests
   oak test --sanitize --fuzz '^FuzzStreamWriteWindow$' --seed 42 --runs 1000 examples/io/streamcopy/tests
   ```
@@ -480,8 +480,9 @@ no dynamic dispatch from a static constraint):
   request; a sink that takes nothing and one that takes everything). The
   helpers take function values, so they are extracted per bound operation,
   not as templates, and not over the in-memory realization, whose literal
-  lifts to a name that is not a Lean identifier. The extracted `write` reassembles the destination
-  prefix and the updated writable window after `copy_prefix` returns.
+  lifts to a name that is not a Lean identifier. The extracted `write`
+  reassembles the destination prefix and the updated writable window after
+  `copy_prefix` returns.
   See §2 of `95-extraction.md` for span write-back.
 
 - **Proved:** `spec/lean/Oak/Stdlib/StreamLaws.lean`, over the extraction,

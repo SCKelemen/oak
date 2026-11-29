@@ -1,5 +1,32 @@
 # Standard library benchmark results
 
+## In-memory stream writes, 2026-11-29
+
+Each runner appends about 4 MiB of resident data after a five-byte prefix.
+The last write exceeds the available space by three bytes. Before timing,
+each backend checks the whole destination, including the retained prefix.
+Timed calls accumulate the accepted count and last copied byte. The Oak
+runner also checks the returned status and cause. The table gives medians
+from 31 traversals on an Apple M5 Max with Apple Clang 21 at `-O2` and Go
+1.27.3. Units are nanoseconds per write.
+
+| Block | Oak `stream.write` | C bounded `memcpy` | Go `copy` |
+| --- | ---: | ---: | ---: |
+| 17 bytes | 3.28 | 2.42 | 2.52 |
+| 4,096 bytes | 91.80 | 110.35 | 112.14 |
+
+Before the change, Apple Clang already hoisted the destination bounds check
+outside the byte loop. The shared copy loop emits direct indexing even at
+the C source level. A separate 31-pair comparison alternated the old and
+new executables. The median new/old time ratio was 0.97 for 17-byte writes
+and 1.02 for 4,096-byte writes. The middle halves ranged from 0.94 to
+1.14 and from 0.94 to 1.44 respectively on this busy host. The timing
+effect of the change is within the variation across runs.
+[Raw samples, corpus checksums, build revisions and paired-run procedure](stream-write-2026-11-29-m5max.json)
+
+Reproduce the steady-state comparison at each recorded revision with
+`python3 benchmarks/stdlib/run.py --only stream/write --samples 31 --inspect /tmp/oak-write-c --output /tmp/oak-write.json`.
+
 ## Length-limited reads, 2026-11-29
 
 Each implementation read 16,384 adjacent 257-byte frames from resident
