@@ -15,7 +15,8 @@ import (
 const sessionObligationsFile = "../spec/lean/Oak/SessionObligations.lean"
 
 // exampleSession records one obligation of each stated kind: an unbounded
-// flag-controlled loop, a conditional countdown, a mutual tail cycle, and an
+// flag-controlled loop, a conditional countdown, a mutual tail cycle whose
+// different arities cannot share a trampoline frame, and an
 // admitted span overlap whose regions are known.
 var exampleSession = []string{
 	"loop: (): u32 = { i: u32 = 0\n  running: Bool = true\n  while running { i = i + 1\n    running = i < 10 }\n  i }",
@@ -28,7 +29,7 @@ var exampleSession = []string{
 	"walk: (n: u32, cs: [2]P): u32 = { p: P = P { v: 0, on: true }\n  q: Q = Q { p: p, k: 1 }\n  while p.on { r: P = p\n    p.v = bump(r)\n    q.p.v = p.v\n    cs[0].v = cs[0].v + q.p.v\n    p.on = cs[0].v < n }\n  p.v }",
 	"Step: type = Idle | Count: u32",
 	"drive: (n: u32): u32 = { s: Step = Step.Count(0)\n  total: u32 = 0\n  while total < n { s = s ? .Idle => Step.Count(1) | .Count(k) => k < 3 ? Step.Count(k + 1) | Step.Idle\n    total = total + (s ? .Idle => 1 | .Count(k) => k) }\n  total }",
-	"ping: (n: u32): u32 = n == 0 ? 0 | pong(n - 1)\n\npong: (n: u32): u32 = n == 0 ? 1 | ping(n - 1)",
+	"ping: (n: u32): u32 = n == 0 ? 0 | pong(n - 1, 1)\n\npong: (n: u32, base: u32): u32 = n == 0 ? base | ping(n - 1)",
 	"shared: [16]u8",
 	"unsafe {\n  a: [*]u8 = span(&shared)\n  b: [*]u8 = span(&shared)\n}",
 }
