@@ -871,15 +871,29 @@ counts_agree: (samples: [*]u16, expected: []u32): Bool =
 explicitly accepts both types. It uses constant space and passes individual
 elements to the predicate. The caller can keep both arrays in their original representation.
 
+`find` and `find_last` return the first and last indices of a single element.
+They count from zero in the supplied view and return `.None` on a miss.
+Use `contains` when only membership matters. The `_by` forms accept a key
+of a different type and stop at the first successful comparison in their
+search direction. For example, these functions search a writable span using
+a wider key without converting the array.
+
+```oak
+first_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_by(view(samples), key, same_count)
+last_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_last_by(view(samples), key, same_count)
+```
+
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Runnable tests](../examples/slices/match_test.oak)
+points work in application packages. [Matching tests](../examples/slices/match_test.oak) and [search tests](../examples/slices/search_test.oak)
 
 ```sh
-oak test ./examples/slices --run '^(PropertySliceMatch|TestSliceMatch)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSliceMatch$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSliceMatch$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)

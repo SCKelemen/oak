@@ -51,7 +51,7 @@ theorem find_empty (needle : UInt8) (fuel : Nat) :
 
 /-- A scan that advances one index at a time needs fuel only through its first
 stopping position, including the final guard evaluation. -/
-private theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
+theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
     (step : ∀ i f, loop i (f + 1) = if advance i then loop (i + 1) f else some i)
     (k : UInt32) (hprefix : ∀ j < k, advance j = true) (stop : advance k = false)
     (fuel : Nat) (i : UInt32) (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :

@@ -47,3 +47,52 @@ pub has_prefix_by[T]: (src: []T, prefix: []T, same: (T, T) -> Bool effects { }):
 
 pub has_suffix_by[T]: (src: []T, suffix: []T, same: (T, T) -> Bool effects { }): Bool =
   len(suffix) <= len(src) && match_at_by(src, suffix, len(src) - len(suffix), same)
+
+// Internally the view length marks a miss. It is outside the index range
+// even when the view has the maximum u32 length.
+first_offset[T]: (src: []T, value: T): u32 {
+  i: u32 = 0
+  while i < len(src) && src[i] != value {
+    i = i + u32(1)
+  }
+  i
+}
+
+pub find[T]: (src: []T, value: T): Option[u32] {
+  i: u32 = first_offset(src, value)
+  i == len(src) ? .None | .Some(i)
+}
+
+pub contains[T]: (src: []T, value: T): Bool = first_offset(src, value) < len(src)
+
+pub find_last[T]: (src: []T, value: T): Option[u32] {
+  end: u32 = len(src)
+  while end > u32(0) && src[end - u32(1)] != value {
+    end = end - u32(1)
+  }
+  end == u32(0) ? .None | .Some(end - u32(1))
+}
+
+first_offset_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): u32 {
+  i: u32 = 0
+  while i < len(src) && !same(src[i], key) {
+    i = i + u32(1)
+  }
+  i
+}
+
+pub find_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Option[u32] {
+  i: u32 = first_offset_by(src, key, same)
+  i == len(src) ? .None | .Some(i)
+}
+
+pub contains_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Bool =
+  first_offset_by(src, key, same) < len(src)
+
+pub find_last_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Option[u32] {
+  end: u32 = len(src)
+  while end > u32(0) && !same(src[end - u32(1)], key) {
+    end = end - u32(1)
+  }
+  end == u32(0) ? .None | .Some(end - u32(1))
+}

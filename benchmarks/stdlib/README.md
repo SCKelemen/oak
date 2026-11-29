@@ -11,6 +11,12 @@ exercise equality and mismatches at the first or last element. Each backend
 uses the same distinct buffers. The C reference checks the lengths before
 calling `memcmp` with the runtime width.
 
+`slices/find_u32` and `slices/find_last_u32` search views of zero through 40
+elements. Rows cycle through misses, hits at the front or back, and duplicate
+hits. The checksum includes each returned position. Oak also runs a widening
+comparator against a `u64` key. Go uses `slices.Index` for forward search.
+The reverse Go reference and both C references use scalar loops.
+
 ```sh
 python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```

@@ -19,6 +19,7 @@ func slicesPackage(t *testing.T, source string) Compilation {
 
 func TestStdlibPrimitiveSliceMatches(t *testing.T) {
 	var program, main strings.Builder
+	program.WriteString(sliceSearchPosition)
 	main.WriteString("main: (): i32 {\n")
 	for _, typ := range strings.Fields("Bool byte rune int uint ptr uptr u8 u16 u32 u64 u128 i8 i16 i32 i64 f32 f64") {
 		a, b := "1", "2"
@@ -36,6 +37,8 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
   {
     r: []%[1]s = view(s)
     p: []%[1]s = r[u32(1):u32(3)]
+    assert(pos(slices.find(r,r[1])) == u32(2) && pos(slices.find_last(r,r[1])) == u32(4))
+    assert(slices.contains(p,r[0]) && !slices.contains(p[0:0],r[0]))
     assert(slices.equal(p,r[1:3]) && !slices.equal(r[0:2],p))
     assert(!slices.equal(r,p) && !slices.equal(p,r))
     assert(!slices.has_prefix(r,p) && !slices.has_suffix(r,p))
@@ -56,6 +59,8 @@ check_%[1]s: (): () {
   a[2] = %[1]s_round_f32(0.0)
   v: []%[1]s = view(&a)
   p: []%[1]s = v[u32(2):u32(3)]
+  assert(pos(slices.find_by(v,p[0],eq_%[1]s)) == u32(2))
+  assert(pos(slices.find_last_by(v,p[0],eq_%[1]s)) == u32(3) && slices.contains_by(v,p[0],eq_%[1]s))
   assert(slices.equal_by(v[1:2],p,eq_%[1]s))
   assert(!slices.has_prefix_by(v,p,eq_%[1]s) && slices.has_suffix_by(v,p,eq_%[1]s))
   assert(slices.match_at_by(v,p,u32(1),eq_%[1]s) && !slices.match_at_by(v,p,u32(3),eq_%[1]s))
@@ -74,6 +79,8 @@ check_%[1]s: (): () {
   storage[1] = 0.0
   storage[2] = f%[1]d_bits_u%[1]d(u%[1]d(%[2]s))
   v: []f%[1]d = view(&storage)
+  assert(pos(slices.find(v,v[1])) == u32(1) && pos(slices.find_last(v,v[0])) == u32(2))
+  assert(!slices.contains(v,v[2]) && pos(slices.find_last(v,v[2])) == u32(0))
   assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
   assert(slices.match_at(v, v[u32(0):u32(1)], u32(1)))
   assert(!slices.has_suffix(v, v[u32(2):u32(3)]) && !slices.has_prefix(v,v))
@@ -86,9 +93,13 @@ check_%[1]s: (): () {
 	checkOnEveryLane(t, "primitive_slices", func() Compilation { return comp }, 42, false)
 }
 
+const sliceSearchPosition = `
+pos: (o: Option[u32]): u32 = o ? | .Some(i) => i + u32(1) | .None => u32(0)
+`
+
 // A non-symmetric predicate exercises the order of the _by arguments.
 // The source spans already start inside their owners.
-const sliceWindows = `
+const sliceWindows = sliceSearchPosition + `
 Tagged[Unit]: type = struct { raw: u32 }
 same_tag: (a: Tagged[u8], b: Tagged[u8]): Bool = a.raw == b.raw
 same_raw: (a: Tagged[u8], b: Tagged[u16]): Bool = a.raw == b.raw
@@ -105,6 +116,14 @@ check_equality: (): () {
   wide: [3]u32 = [512,257,65535]
   a: []u16 = view(&samples)
   b: []u32 = view(&wide)
+  assert(pos(slices.find_by(a,u32(256),same_wide)) == u32(2))
+  assert(slices.contains_by(a,u32(256),same_wide))
+  assert(pos(slices.find_last_by(a[0:2],u32(512),same_wide)) == u32(1))
+  assert(pos(slices.find_last_by(a[2:2],u32(65535),same_wide)) == u32(0))
+  assert(pos(slices.find(a,u16(256))) == u32(2) && !slices.contains(a,u16(257)))
+  assert(pos(slices.find_last(a,u16(256))) == u32(2))
+  reversed: [3]u16 = [65535,256,512]
+  assert(pos(slices.find_last_by(view(&reversed),u32(256),same_wide)) == u32(2))
   assert(slices.equal_by(a[0:1],b[0:1],same_wide))
   assert(slices.equal_by[u16,u32](a[3:3],b[0:0],same_wide))
   assert(!slices.equal_by(a,b,same_wide))
@@ -132,6 +151,7 @@ main: (): i32 {
   r: []Tagged[u8] = view(&tags)
   other: [1]Tagged[u16]
   other[0].raw = u32(2)
+  assert(pos(slices.find_by(r,other[0],same_raw)) == u32(2))
   assert(slices.equal_by(r[1:2],view(&other),same_raw))
   assert(slices.has_prefix_by(r, r[0:1], same_tag))
   a: [5]u16 = [99,512,255,256,99]
@@ -154,6 +174,9 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"predicate_arguments", "equal_by(subslice(src, offset, n), needle, same)", "equal_by(needle, subslice(src, offset, n), same)", 1},
 		{"predicate_stride", "same(left[i], right[i])", "same(left[0], right[0])", 1},
 		{"length_guard", "len(left) != n ? { return false }", "len(left) < n ? { return false }", 2},
+		{"search_skip_matches", "src[i] != value", "src[i] == value", 1},
+		{"search_reverse_position", ".Some(end - u32(1))", ".Some(end)", 2},
+		{"search_predicate", "!same(src[i], key)", "same(src[i], key)", 1},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			source := stdlib.Packages["slices"]
@@ -196,6 +219,7 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"element mismatch", "b: [2]u32\nslices.match_at(view(s),view(&b),u32(0)) ? 1 | 0", "type"},
 		{"equal mismatch", "b: [2]u32\nslices.equal(view(s),view(&b)) ? 1 | 0", "type"},
 		{"equal comparator mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.equal_by(view(&b), view(&c), same_tag) ? 1 | 0", "type"},
+		{"search key tag mismatch", "b: [2]Tagged[u8]\nc: [1]Tagged[u16]\nslices.contains_by(view(&b), c[0], same_tag) ? 1 | 0", "type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := base + "take_reversed: (s: [*]i32, r: []i32): () { s[0] = r[0] }\nmain: (): i32 {\na: [2]i32\ns: [*]i32 = span(&a)\n" + c.body + "\n}"
@@ -222,9 +246,14 @@ func TestWasmProjectedSliceMatch(t *testing.T) {
 	comp := slicesPackage(t, `
 matches: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src), pat, at)
 eq: (src: [*]u32, other: []u32): Bool = slices.equal(view(src), other)
+has: (src: [*]u32, value: u32): Bool = slices.contains(view(src), value)
+first: (src: []u32, value: u32): u32 =
+  slices.find(src,value) ? | .Some(i) => i+u32(1) | .None => u32(0)
+last: (src: []u32, value: u32): u32 =
+  slices.find_last(src,value) ? | .Some(i) => i+u32(1) | .None => u32(0)
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches", "eq"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -234,6 +263,11 @@ if (!e.matches(base, 3, base+16, 0, 3) || e.matches(base, 3, base, 0, -1))
 if (words.join() !== "1,257,2,257") throw Error("match changed the span");
 if (!e.eq(base+4, 1, base+12, 1) || e.eq(base, 2, base, 1))
   throw Error("wrong whole-view equality");
+if (!e.has(base+4, 3, 257) || e.has(base+4, 3, 1) || e.has(base+16, 0, 0))
+  throw Error("wrong membership result");
+if (e.first(base+4, 3, 257) !== 1 || e.last(base+4, 3, 257) !== 3 ||
+    e.first(base+4, 3, 1) !== 0 || e.last(base+16, 0, 0) !== 0)
+  throw Error("wrong first or last position");
 `)
 }
 

@@ -8,6 +8,11 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.SlicesU32
 
+inductive Option_u32 where
+  | Some (payload : UInt32)
+  | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 def equal_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -29,6 +34,53 @@ def equal_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option
 
 def slices_equal (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← equal_u32 a b fuel
+  pure r1
+
+def first_offset_u32.loop1 (src : Array UInt32) (value : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < (src.size.toUInt32))) && ((src.getD i.toNat (0 : UInt32)) != value)) then do
+      let i := (i + (1 : UInt32))
+      first_offset_u32.loop1 src value i fuel
+    else pure i
+
+def first_offset_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let i ← first_offset_u32.loop1 src value i fuel
+  pure i
+
+def find_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← first_offset_u32 src value fuel
+  let i : UInt32 := r1
+  pure (if (i == (src.size.toUInt32)) then Option_u32.None else (Option_u32.Some i))
+
+def slices_find (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← find_u32 s value fuel
+  pure r1
+
+def find_last_u32.loop1 (src : Array UInt32) (value : UInt32) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ > (0 : UInt32))) && ((src.getD (end_ - (1 : UInt32)).toNat (0 : UInt32)) != value)) then do
+      let end_ := (end_ - (1 : UInt32))
+      find_last_u32.loop1 src value end_ fuel
+    else pure end_
+
+def find_last_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let end_ : UInt32 := (src.size.toUInt32)
+  let end_ ← find_last_u32.loop1 src value end_ fuel
+  pure (if (end_ == (0 : UInt32)) then Option_u32.None else (Option_u32.Some (end_ - (1 : UInt32))))
+
+def slices_find_last (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← find_last_u32 s value fuel
+  pure r1
+
+def contains_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← first_offset_u32 src value fuel
+  pure (decide (r1 < (src.size.toUInt32)))
+
+def slices_contains (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← contains_u32 s value fuel
   pure r1
 
 def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do

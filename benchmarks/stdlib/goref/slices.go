@@ -36,11 +36,35 @@ func setupSliceRows(scale float64, varying bool, pattern *[slicePatternLen]uint3
 
 func init() {
 	var pattern [slicePatternLen]uint32
-	var rows, equalRows []uint32
-	var matchJob, equalJob *workload
+	var rows, equalRows, searchRows []uint32
+	var matchJob, equalJob, firstJob, lastJob *workload
 	setup := func(scale float64) {
 		rows = setupSliceRows(scale, false, &pattern, matchJob)
 		equalRows = setupSliceRows(scale, true, &pattern, equalJob)
+		count := scaled(scale, 32768)
+		searchRows = make([]uint32, count*sliceRowWidth)
+		elements := 0
+		for i := range count {
+			n := i % (sliceRowWidth + 1)
+			row := searchRows[i*sliceRowWidth : i*sliceRowWidth+n]
+			key := 0x80000000 + uint32(i)
+			for j := range row {
+				row[j] = key ^ uint32(j+1)
+			}
+			if n > 0 {
+				switch i % 4 {
+				case 1:
+					row[0] = key
+				case 2:
+					row[n-1] = key
+				case 3:
+					row[n/4], row[n-1-n/4] = key, key
+				}
+			}
+			elements += n
+		}
+		firstJob.items, firstJob.bytes = uint64(count), uint64(elements*4)
+		lastJob.items, lastJob.bytes = firstJob.items, firstJob.bytes
 	}
 	matchJob = register("slices/match_u32", "go", setup, func() uint64 {
 		var sum uint64
@@ -66,6 +90,31 @@ func init() {
 			sum *= 31
 			if slices.Equal(equalRows[at:at+n], pattern[:m]) {
 				sum++
+			}
+		}
+		return sum
+	})
+	firstJob = register("slices/find_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(searchRows); i, pos = i+1, pos+sliceRowWidth {
+			n := i % (sliceRowWidth + 1)
+			at := slices.Index(searchRows[pos:pos+n], 0x80000000+uint32(i))
+			sum = 31*sum + uint64(at+1)
+		}
+		return sum
+	})
+	lastJob = register("slices/find_last_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(searchRows); i, pos = i+1, pos+sliceRowWidth {
+			n := i % (sliceRowWidth + 1)
+			row := searchRows[pos : pos+n]
+			key := 0x80000000 + uint32(i)
+			sum *= 31
+			for j := len(row); j > 0; j-- {
+				if row[j-1] == key {
+					sum += uint64(j)
+					break
+				}
 			}
 		}
 		return sum

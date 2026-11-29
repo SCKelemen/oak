@@ -6,4 +6,13 @@ pub match_view: (src: []u32, pat: []u32, at: u32): Bool = slices.match_at(src,pa
 pub match_span: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src),pat,at)
 pub equal_view: (a: []u32, b: []u32): Bool = slices.equal(a,b)
 pub equal_span: (a: [*]u32, b: []u32): Bool = slices.equal(view(a),b)
+pub first_position: (src: []u32, value: u32): u32 =
+  slices.find(src, value) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub last_position: (src: []u32, value: u32): u32 =
+  slices.find_last(src, value) ? | .Some(i) => i + u32(1) | .None => u32(0)
+same_wide: (element: u32, key: u64): Bool = u64(element) == key
+pub first_position_by: (src: []u32, key: u64): u32 =
+  slices.find_by(src, key, same_wide) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub last_position_by: (src: []u32, key: u64): u32 =
+  slices.find_last_by(src, key, same_wide) ? | .Some(i) => i + u32(1) | .None => u32(0)
 main: (): i32 = 0

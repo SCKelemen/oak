@@ -185,6 +185,15 @@ and invoke it with the source element first. A named span supplies either
 operand through `view(s)`. Each operation uses constant auxiliary space
 and takes at most one element comparison per pattern element.
 
+`find(src, value)` and `find_last(src, value)` return the first and last
+matching element positions as `Option[u32]`. Index zero is the start of the
+supplied view. An empty view or an absent value yields `.None`.
+`contains(src, value)` reports whether the forward search finds a match.
+All three use the element's equality. The corresponding `_by(src, key, same)`
+forms accept a pure `(T, K) -> Bool`. They visit elements in search order,
+pass the element first, and stop as soon as the comparison succeeds.
+All six use constant auxiliary space.
+
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the
 guard every range-checked foundation package states, so it sits below them
