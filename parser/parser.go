@@ -4137,10 +4137,10 @@ func (p *Parser) parseWhileStatement() *ast.WhileStatement {
 	// body, never a composite literal.
 	wasDisabled := p.braceLiteralDisabled
 	p.braceLiteralDisabled = true
-	stmt.Condition = p.parseExpression(LOWEST)
+	stmt.Condition = p.parseRequiredExpression(LOWEST, p.currentToken, "expected a loop condition after 'while'")
 	p.braceLiteralDisabled = wasDisabled
 
-	if !p.expectPeek(token.LBRACE) {
+	if stmt.Condition == nil || !p.expectPeek(token.LBRACE) {
 		return nil
 	}
 
