@@ -1992,3 +1992,22 @@ walk from the leaf to the root was slower than the 24-byte tree on insert
 (1k: 31.8 against 28.4 ns, insert+erase 45.8 against 37.9 ns); counting on
 the way down removed that. The rest of this section's tree rows predate
 the change.
+
+## Matching 32-bit elements, 2026-11-29
+
+Each lookup matches 32 `u32` elements at one of nine offsets in a 40-element
+row. Half match, a quarter differ in the first element and a quarter in the
+last. Each sample visits the same 32,768 resident rows. The C reference uses
+a compile-time 128-byte `memcmp`. The Oak functions take a pattern view with
+a runtime length. The Go reference calls `slices.Equal` on the selected window.
+
+| Median per lookup, 31 samples on Apple M5 Max | ns |
+| --- | ---: |
+| Oak `slices.match_at(src, pat, at)` | 8.12 |
+| Oak `slices.match_at(view(span_arg), pat, at)` | 6.99 |
+| Go `slices.Equal` | 7.24 |
+| C `memcmp` | 3.66 |
+
+All four checksums agreed. The difference between the two Oak medians is
+specific to this run on a shared host. The span projection passes the
+original pointer and length. [Raw timings, compiler flags and checksums](slices-match-u32-2026-11-29-m5max.json)
