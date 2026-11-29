@@ -193,7 +193,7 @@ func (cg *CodeGenerator) emitArithmeticCall(call *ast.InvocationExpression, tc *
 	cg.emitExpressionFragment(call.Arguments[1], tc)
 	if op == "trapping" {
 		// Like assert: the trap names the Oak call site.
-		cg.output.WriteString(fmt.Sprintf(", %q, %d", cg.sourceFile, ident.Token.Line))
+		cg.output.WriteString(fmt.Sprintf(", %s, %d", cStringLiteral(cg.sourceFile), ident.Token.Line))
 	}
 	cg.output.WriteString(" )")
 	return true

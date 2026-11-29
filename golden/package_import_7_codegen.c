@@ -53,7 +53,7 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "encoding/utf8";
+static const u8 str_lit_0[14] = { 101, 110, 99, 111, 100, 105, 110, 103, 47, 117, 116, 102, 56, 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,

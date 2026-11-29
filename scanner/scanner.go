@@ -477,7 +477,7 @@ func (s *Scanner) isRadixTailChar(ch rune) bool {
 // readString scans the body of a string literal and returns its decoded
 // bytes. The escape sequences of docs/spec/10-syntax.md section 2a are
 // processed here, once, so every later phase (the evaluator, `text_literal`,
-// the C backend's own re-escaping) sees the bytes the program means:
+// the C backend's byte array) sees the bytes the program means:
 //
 //	\n \t \r \0 \\ \"    the usual C set
 //	\xHH                 one byte, two hex digits

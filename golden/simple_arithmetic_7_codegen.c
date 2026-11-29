@@ -53,9 +53,9 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "five";
-static const u8 str_lit_1[] = "eight";
-static const u8 str_lit_2[] = "other";
+static const u8 str_lit_0[5] = { 102, 105, 118, 101, 0 };
+static const u8 str_lit_1[6] = { 101, 105, 103, 104, 116, 0 };
+static const u8 str_lit_2[6] = { 111, 116, 104, 101, 114, 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,

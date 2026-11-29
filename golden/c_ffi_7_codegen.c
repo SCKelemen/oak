@@ -53,7 +53,7 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "putchar";
+static const u8 str_lit_0[8] = { 112, 117, 116, 99, 104, 97, 114, 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,

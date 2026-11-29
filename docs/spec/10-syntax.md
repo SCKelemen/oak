@@ -85,8 +85,8 @@ the intended or permitted state.
 
 A string literal is delimited by double quotes and holds UTF-8 text
 (`70-strings.md`). The scanner decodes the following escape sequences, once,
-so every later phase — the evaluator, `text_literal`, the C backend's own
-re-escaping — sees the bytes the program means:
+so every later phase — the evaluator, `text_literal`, the C backend's byte
+array (`90-backend.md` §8b) — sees the bytes the program means:
 
 | Escape | Byte |
 | --- | --- |

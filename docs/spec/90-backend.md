@@ -327,6 +327,36 @@ global initializer are the plain operator at the checked width, so
 `(u32(0xFFFF) << 16) | u32(0xFFFF)` is a C integer constant expression
 (R5); the checker has already bounded the shift count.
 
+## 8b. String literals
+
+Each distinct string literal is emitted as one static constant byte array
+and is used by that array's address and the literal's length. The array
+holds the bytes the scanner decoded (`10-syntax.md` §2a), in order, and then
+one NUL, which the length does not count and which ends the C string that
+`c.String` makes of a literal (`92-ffi.md` §2.5.3). The C backend writes the
+array's bound and spells each byte as a number, the way a `text_literal`
+array is spelled, so `"éa"` is
+
+```c
+static const u8 str_lit_0[4] = { 195, 169, 97, 0 };
+```
+
+The bytes are never spelled as a C string literal, because what a C string
+literal means depends on what follows an escape and on the dialect. A
+hexadecimal escape has no length limit: `"\x01"` before `2` is the one byte
+`0x12`, and `"\xc3\xa9"` before `a` is an error in clang and, with a
+warning, one truncated byte in GCC. `??!` is a trigraph in the ISO dialects
+before C23, and `oak build` compiles with one (`-std=c99`). Either would
+leave the array shorter than the length its uses carry, so a read of the
+literal would run past the array's end.
+
+Where C accepts only a string literal — the source file name a trap helper
+prints, and the file of a `#line` directive (§10) — the backend writes
+printable ASCII as itself, except `\"`, `\\` and `\?` for those three
+characters, and every other byte as a three-digit octal escape. An octal
+escape ends after its third digit, and escaping each `?` leaves no `??` to
+begin a trigraph, so the literal is the name's bytes in every dialect.
+
 ## 9. Function values/closures
 
 A plain function value may lower to a function pointer.
