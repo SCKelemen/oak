@@ -158,8 +158,8 @@ u32 oak_bits__leading_uzeros_uu8( u8 x ) {
 
 | Operations | Builtin form | Gate: the builtin is an instruction of the target |
 | --- | --- | --- |
-| `count_ones_u8`..`u64` | `__builtin_popcount` / `ll` on the operand widened to `u32` | `OAK_BITS_COUNT_ONES`: AArch64 with NEON, x86 with POPCNT, RISC-V with Zbb |
-| `leading_zeros_*`, `trailing_zeros_*`, `bit_len_*` | `__builtin_clz` / `ctz` / `ll`, never evaluated at zero: a `x == 0u` selection supplies the width (or 0), and the narrow trailing count ORs in a sentinel bit at the operand's width | `OAK_BITS_COUNT_ZEROS`: AArch64, x86-64, RISC-V with Zbb, 32-bit Arm with CLZ under clang |
+| `count_ones_u8`..`u64` | `__builtin_popcount` / `ll` on the operand widened to `u32` | `OAK_BITS_COUNT_ONES`: AArch64 with NEON, x86 with POPCNT, RV64 with Zbb |
+| `leading_zeros_*`, `trailing_zeros_*`, `bit_len_*` | `__builtin_clz` / `ctz` / `ll`, never evaluated at zero: a `x == 0u` selection supplies the width (or 0), and the narrow trailing count ORs in a sentinel bit at the operand's width | `OAK_BITS_COUNT_ZEROS`: AArch64, x86-64, RV64 with Zbb, 32-bit Arm with CLZ under clang |
 | `add_carry_u32/u64`, `sub_borrow_u32/u64` | two `__builtin_add_overflow` / `sub` steps, the outgoing bit their disjunction | `OAK_BITS_CARRY`: every GNU-compatible compiler (the builtins are inline arithmetic) |
 | `mul_wide_u64` | `(unsigned __int128)a * b`, split into its two words | `OAK_BITS_MUL_WIDE`: `__int128` on AArch64, x86-64, and RV64 with M |
 
@@ -236,10 +236,12 @@ LLVM 23, which agree except where noted):
 | `rotate_left_u32/u64` | `neg`, `ror` | the Oak body, unoptimized |
 | `rotate_*_u8/u16` | two shifts and an `orr` (there is no narrow rotate) | the Oak body, unoptimized |
 
-Before the builtin forms, at `-O1` the four counting families were 13- to
-19-instruction shift-and-mask sequences, `sub_borrow_u64` was `subs`,
-`sub`, `ccmp`, `cset` with no `sbcs`, and `mul_wide_u64` on Apple clang 21
-was 15 instructions with four widening multiplies at every level.
+The Oak bodies alone (`-DOAK_PORTABLE_INTRINSICS`) compile at `-O1` to
+shift-and-mask sequences of 13 to 18 instructions for the four 64-bit
+counting operations, to two flag-setting subtractions with no `sbcs` for
+`sub_borrow_u64` (`subs`, `ccmp`, `sub`, `cset` on Apple clang 21), and — on Apple clang 21 at every level, on LLVM 23 at
+`-O1` — to 14 instructions with four widening multiplies for
+`mul_wide_u64`.
 
 Other targets (`TestStdlibBitsX8664InstructionSelection`,
 `TestE2EStdlibBitsPackageFreestanding32`, `TestStdlibBitsGccRiscv64`):
@@ -305,19 +307,33 @@ it changes nothing any other realization consumes.
   Go's `math/bits`: located assertions at the boundary values of every
   width (0, 1, the top bit and its neighbors, all ones, alternating bits)
   and at seventeen rotation counts from 0 through `2^32 - 1`; every `u8`
-  operand through the interpreter and the C backend at `-O0`, `-O1`, and
-  `-O2`; every `u8` and `u16` operand and 100,000 structured random samples
-  per run (uniform words, random bit lengths, and the neighbors of random
-  powers of two) compiled at `-O1` and `-O2`, compared by checksum with an
-  independent Go computation. The same file builds the package for
-  Cortex-M4 and Cortex-M0+ freestanding, checks allocator and
-  unrelated-package absence and namespace isolation, runs the natively
-  lowered program, pins the AArch64 instruction selection, and runs the
-  committed Lean extraction on 148 cases against `math/bits`.
-  `benchmarks/stdlib` (`bits/*`) refuses to time a workload whose Oak and Go
-  checksums differ; against Go's `math/bits` the six workloads measured
-  0.33× to 1.24× of Go's time with Apple clang 21 at `-O2`, except the
-  64-bit product at 1.96× (0.92× with LLVM 23).
+  operand through the interpreter; and, compiled, every `u8` and `u16`
+  operand and 100,000 structured random samples per run (uniform words,
+  random bit lengths, and the neighbors of random powers of two), compared
+  by checksum with an independent Go computation. Every compiled check
+  runs in both C forms — the builtin forms and, with
+  `-DOAK_PORTABLE_INTRINSICS`, the Oak bodies — at `-O0`, `-O1`, and `-O2`
+  with the system compiler and, where installed, an upstream LLVM clang
+  (Apple clang 21 and LLVM 23 here), and once more under ASan and UBSan,
+  whose `builtin` check reports a count-zeros builtin evaluated at zero.
+  The same file builds the package for Cortex-M4 and Cortex-M0+
+  freestanding, checks allocator and unrelated-package absence and
+  namespace isolation, runs the natively lowered program, pins the
+  instruction selection of section 3.2 (AArch64 at `-O0`, `-O1`, `-O2`
+  per clang; x86-64 at the baseline and with POPCNT; Cortex-M; RV64 with
+  gcc 16, with and without Zbb), and runs the committed Lean extraction on
+  148 cases against `math/bits`. `codegen/bits_realization_test.go` pins
+  the emitted builtin forms to their Lean transliteration and the keying
+  to the embedded package. `benchmarks/stdlib` (`bits/*`) refuses to time a
+  workload whose Oak and Go checksums differ. Against Go's `math/bits` at
+  `-O1`, the build default, five of the six workloads measured 0.92× to
+  1.15× of Go's time with Apple clang 21 and LLVM 23 (before the builtin
+  forms: `count_ones` 1.8×, `mul_wide` 1.8× to 1.9×, `carry` 1.2×); the
+  sixth, `zeros`, measured 2.1× to 2.4× (before: 2.6× to 3.1×) and is then
+  the same code as a C loop over the builtins — the remainder is a
+  dependent accumulation chain that clang leaves at `-O1`, not the count.
+  At `-O2` all six measured 0.33× to 1.06×. The machine was loaded and
+  differences under about 10% are noise (`benchmarks/stdlib/RESULTS.md`).
 - **Modeled:** `spec/lean/Oak/Stdlib/BitsExtracted.lean` is generated from the
   checked Oak package and held by the extraction drift test.
 - **Proved:** `BitsLaws.lean` proves 133 theorems, each for every operand:
@@ -336,20 +352,29 @@ it changes nothing any other realization consumes.
   The bit-level theorems use `bv_decide` and so rest on its
   native-evaluation axiom; the six arithmetic theorems use only Lean's
   standard axioms. `spec/oak/stdlib_bits` decides 61 Oak theorems with the
-  built-in prover, including the instruction equalities of section 3.
+  built-in prover, including the instruction equalities of section 3.1.
+  `BitsRealization.lean` proves 21 theorems: each builtin form the C
+  backend emits equals the extracted definition for every operand, over
+  the builtins' documented contract, and never evaluates a count-zeros
+  builtin at zero (section 3.1 states the trust base).
 - **Refined:** partially. The native AArch64 lane proves each of the 45
   emitted units equal to its Oak body
-  (`TestE2EStdlibBitsPackageNative`). The C path is tested, not proved:
-  neither the C backend's emission of these bodies nor the C compiler's
-  instruction selection has a machine-checked correspondence, and the RV64
-  native lane is not exercised.
+  (`TestE2EStdlibBitsPackageNative`). On the C path, the 21 builtin forms
+  are proved equal to the definitions and their emitted text is pinned to
+  the proof; the C backend's emission of the Oak bodies and of the
+  surrounding functions, the C compiler's implementation of the builtins,
+  and its instruction selection (pinned, not proved) have no
+  machine-checked correspondence, and the RV64 native lane is not
+  exercised.
 
 Not proved, and why: that rotation preserves the population count at 32 and
 64 bits, and the additive composition of right rotations (the left form is
 proved at every width) — the SAT problems did not finish in a reasonable
-budget and no arithmetic proof was written. Remaining work: a `umulh`
-instruction function with a decided equality, so the 64-bit product has a
-realization on every AArch64 compiler; idiom selection in the native
-backend from the same decided equalities; execution evidence on a
-big-endian and on a 32-bit target, where the package is so far built but
-not run.
+budget and no arithmetic proof was written. Remaining work: instruction
+selection in the native backend (section 3.2: the counts and reversals
+from the decided equalities; `umulh`, `adcs`, and `sbcs` need instruction
+semantics that do not exist yet); builtin or instruction forms for
+reversal and rotation where a compiler does not recognize the body; a
+gcc that targets the host, to run and not only compile the gcc path; a
+Core Wasm realization; execution evidence on a big-endian and on a 32-bit
+target, where the package is so far built but not run.
