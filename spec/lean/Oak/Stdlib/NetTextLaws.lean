@@ -1,6 +1,6 @@
 import Oak.Stdlib.NetExtracted
-import Oak.Stdlib.PathExtracted
-import Oak.Stdlib.UrlExtracted
+import Oak.Stdlib.PathGlobLaws
+import Oak.Stdlib.UrlIPLiteralLaws
 import Oak.Stdlib.RegexRangeExtracted
 
 namespace Oak.Stdlib.Net
@@ -70,3 +70,31 @@ theorem find_range_contract (start stop size : UInt32) (fuel : Nat) :
   by_cases h : start ≤ stop <;> by_cases k : stop ≤ size <;> simp [regex__checked_urange, h, k]
 
 end Oak.Stdlib.RegexRange
+
+namespace Oak.Stdlib
+
+/-- A capacity check for two Oak spans and one separator agrees with natural
+number addition even when their combined size exceeds the u32 address space. -/
+private theorem combined_short_iff (capacity a b : UInt32) :
+    capacity.toUInt64 < a.toUInt64 + 1 + b.toUInt64 ↔
+      capacity.toNat < a.toNat + 1 + b.toNat := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  rw [UInt64.lt_iff_toNat_lt]
+  simp only [UInt64.toNat_add, UInt32.toNat_toUInt64, UInt64.reduceToNat]
+  rw [Nat.mod_eq_of_lt (show a.toNat + 1 < 2^64 by omega), Nat.mod_eq_of_lt (by omega)]
+
+theorem Path.join_short_preserves_destination (dst a b : Array UInt8) (fuel : Nat)
+    (nonempty : a.size.toUInt32 ≠ 0 ∨ b.size.toUInt32 ≠ 0)
+    (short : dst.size.toUInt32.toNat < a.size.toUInt32.toNat + 1 + b.size.toUInt32.toNat) :
+    Path.path_join dst a b fuel = some (.Err .DestinationTooSmall, dst) := by
+  have h := (combined_short_iff _ _ _).mpr short
+  rcases nonempty with ha | hb <;> simp_all [Path.path_join]
+
+theorem Url.resolve_short_preserves_destination (dst base ref : Array UInt8) (fuel : Nat)
+    (short : dst.size.toUInt32.toNat < base.size.toUInt32.toNat + 1 + ref.size.toUInt32.toNat) :
+    Url.url_resolve dst base ref fuel = some (.Err .DestinationTooSmall, dst) := by
+  have h := (combined_short_iff _ _ _).mpr short
+  simp [Url.url_resolve, h]
+
+end Oak.Stdlib

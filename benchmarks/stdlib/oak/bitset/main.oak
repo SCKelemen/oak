@@ -1,0 +1,10 @@
+package main
+
+import("bitset")
+
+pub bench_count: (data: []u8, bits: u32): u32 {
+  result: Result[u32, bitset.Error] = bitset.count_ones(data, bits)
+  result ? | .Ok(count) => count | .Err(e) => u32(4294967295)
+}
+
+main: (): i32 = 0

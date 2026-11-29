@@ -753,6 +753,17 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 		return out
 	}
 	eligible := codegen.ConstantScalarGlobals(root)
+	visitFoldedGlobals(root, tc, func(decl *ast.VariableDeclaration, value object.Object) {
+		if c, ok := foldedScalarGlobal(eligible, decl, value); ok {
+			out[decl.Name.Value] = c
+		}
+	})
+	return out
+}
+
+// visitFoldedGlobals evaluates static initializers in declaration order at
+// their checked widths. Each consumer selects the storage it can represent.
+func visitFoldedGlobals(root *ast.Program, tc *typechecker.TypeChecker, visit func(*ast.VariableDeclaration, object.Object)) {
 	env := object.NewEnvironment()
 	env.SetCheckedTypes(tc)
 	folded := map[string]bool{}
@@ -770,26 +781,32 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 			continue
 		}
 		folded[decl.Name.Value] = true
-		typeName, isIdent := decl.Type.(*ast.Identifier)
-		if _, isEligible := eligible[decl.Name.Value]; !isEligible || !isIdent || !constantScalarTypes[typeName.Value] {
-			continue
-		}
-		value, bound := env.Get(decl.Name.Value)
-		if !bound {
-			continue
-		}
-		switch v := value.(type) {
-		case *object.Integer:
-			out[decl.Name.Value] = asm.Constant{Type: typeName.Value, Value: uint64(v.Value)}
-		case *object.Boolean:
-			bit := uint64(0)
-			if v.Value {
-				bit = 1
-			}
-			out[decl.Name.Value] = asm.Constant{Type: typeName.Value, Value: bit}
+		if value, bound := env.Get(decl.Name.Value); bound {
+			visit(decl, value)
 		}
 	}
-	return out
+}
+
+func foldedScalarGlobal(eligible map[string]*ast.VariableDeclaration, decl *ast.VariableDeclaration, value object.Object) (asm.Constant, bool) {
+	typeName, named := decl.Type.(*ast.Identifier)
+	if !named || eligible[decl.Name.Value] != decl || !constantScalarTypes[typeName.Value] {
+		return asm.Constant{}, false
+	}
+	return scalarConstantValue(typeName.Value, value)
+}
+
+func scalarConstantValue(typeName string, value object.Object) (asm.Constant, bool) {
+	switch v := value.(type) {
+	case *object.Integer:
+		return asm.Constant{Type: typeName, Value: uint64(v.Value)}, true
+	case *object.Boolean:
+		bit := uint64(0)
+		if v.Value {
+			bit = 1
+		}
+		return asm.Constant{Type: typeName, Value: bit}, true
+	}
+	return asm.Constant{}, false
 }
 
 // joinLines spells the kept lines for the diagnostic.

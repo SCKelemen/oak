@@ -18,6 +18,7 @@ type Parser struct {
 	pendingReturns        []pendingReturnBody
 	globalReturnValues    map[string]bool
 	staticReturnFunctions map[string]bool
+	returnSourceNames     map[string]bool
 	functionDepth         int
 	sawReturn             bool // Avoid scanning return-free files for nested function exits.
 	source                token.LookaheadSource
@@ -222,6 +223,12 @@ func (p *Parser) nextToken() {
 			p.addCodedErrorAtToken(&p.peekToken, CodeMalformedToken, illegalTokenMessage(p.peekToken))
 			p.peekToken = p.source.NextToken()
 		}
+	}
+	if p.currentToken.TokenKind == token.IDENT && strings.HasPrefix(p.currentToken.Literal, "return__") {
+		if p.returnSourceNames == nil {
+			p.returnSourceNames = make(map[string]bool)
+		}
+		p.returnSourceNames[p.currentToken.Literal] = true
 	}
 
 	if p.currentToken.TokenKind == token.EOF && p.currentToken.Line > 0 {
@@ -908,7 +915,10 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 		if !p.expectPeek(token.LBRACE) {
 			return nil
 		}
+		leaveReturnScope := p.enterReturnScope()
+		defer leaveReturnScope()
 		lit.Body = p.parseBlockStatement()
+		p.lowerReturns(lit.Body, nil, false, lit.Arguments, nil)
 		return lit
 	}
 
@@ -1250,6 +1260,13 @@ func (p *Parser) parseTopLevel() ast.Statement {
 }
 
 func (p *Parser) ParseProgram() *ast.Program {
+	return p.ParseProgramBeforeReturnLowering(nil)
+}
+
+// ParseProgramBeforeReturnLowering allows a read-only check of the source
+// tree immediately before return lowering renames or discards statements.
+// The observer runs only when the program has pending return bodies.
+func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *ast.Program {
 	p.parsingProgram = true
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
@@ -1309,6 +1326,9 @@ func (p *Parser) ParseProgram() *ast.Program {
 
 	p.parsingProgram = false
 	if len(p.pendingReturns) > 0 {
+		if inspect != nil {
+			inspect(program)
+		}
 		p.globalReturnValues = make(map[string]bool)
 		p.staticReturnFunctions = make(map[string]bool)
 		for _, stmt := range program.Statements {

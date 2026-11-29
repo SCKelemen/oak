@@ -55,11 +55,13 @@ func buildAndRunFrom(t *testing.T, name string, comp Compilation, ccFlags ...str
 			t.Fatalf("compilation failed: %v", err)
 		}
 		output = native.C
-		objPath := filepath.Join(dir, name+"_asm.o")
-		if err := os.WriteFile(objPath, native.Object, 0o644); err != nil {
-			t.Fatal(err)
+		if native.Object != nil {
+			objPath := filepath.Join(dir, name+"_asm.o")
+			if err := os.WriteFile(objPath, native.Object, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			objects = append(objects, objPath)
 		}
-		objects = append(objects, objPath)
 	} else {
 		var err error
 		output, err = comp.EmitC().Get()
