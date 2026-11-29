@@ -233,7 +233,7 @@ theorem rb_try_erase_not_linked {nodes : Array TreeNode} (hsz : nodes.size < 429
 
 /-! ## Decided on the extraction: every order of up to five elements -/
 
-namespace Decided
+namespace DecidedTree
 
 def fuel : Nat := 100000
 
@@ -336,6 +336,6 @@ theorem rb_build_sorted_agrees_with_fold :
     (List.range 13).all (fun n => checkBuild rbKind distinct n && checkBuild rbKind paired n) = true := by
   native_decide
 
-end Decided
+end DecidedTree
 
 end Oak.Stdlib.Intrusive

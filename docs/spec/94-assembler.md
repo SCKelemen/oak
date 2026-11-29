@@ -7515,7 +7515,11 @@ whose length is its element count; `span(&T)` is refused, the table
 being read-only. The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
-both kinds of global (`allNative`). On the stdlib-bearing program the
+both kinds of global (`allNative`). Measured constants (§10b of
+`60-effects-allocation.md`) use writable storage initialized from the
+host and range-checked before `main`. The system-linked mixed build supplies
+this startup hook through the C backend. The Oak linker currently refuses
+a program declaring a measured constant. On the stdlib-bearing program the
 tables lowered every body that indexed a global on both lanes with no
 checker refusal, and `oak build --link oak` moved from refusing the first
 global to naming the bodies still with the C backend (36 on AArch64, 120

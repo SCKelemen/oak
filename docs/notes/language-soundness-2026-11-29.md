@@ -213,3 +213,98 @@ typechecker and borrowchecker passed. A 60-second frontend fuzz run
 completed 1,111,156 executions. A build from an empty Lean cache passed
 452 jobs, and the combined proof tree passed all 456 jobs after upstream
 additions.
+
+## Follow-up on borrow presence, theorem execution and native stores
+
+A sealed sum can hide its constructors and still store a view. The checker
+now carries the checked payload table into the sealed type. An unannotated
+forwarder for a sum containing `[]u8` receives the same escape diagnostic
+through a sealed or transparent import. The owned-payload controls pass.
+
+`Oak.BorrowSources.solve_exact` proves that a finite unfolding with stored
+borrows has a witness in the all-owned binding or in one singleton binding.
+This bounds the number of nominal borrow contexts for an arity-`k` sum by
+`k+1`. The production Go implementation agreed with the executable model on
+1,568 decisions over 196 mutually recursive generic graphs. A mutation
+that always selected the first parameter failed this comparison. On a
+12-parameter recursive permutation with no stored borrow, median query time
+fell from 1.637 ms to 8.079 µs and allocations fell from 31,462 to seven.
+With a stored parameter the same query fell from 65.2 µs to 6.5 µs. These
+are medians of nine alternating runs of 80 queries per process.
+
+Nested returns after arm-local declarations now share the continuation when
+the guard is a literal or a stable Boolean parameter. Each executed path
+retains its declarations, loan origins, and side effects.
+`Oak.ReturnValues.factorLocalGuards_correct` proves the transformation for
+the trace model. With eight independently guarded fields the parser emitted
+one final consumer and 1,987 normalized bytes, down from 256 consumers and
+82,231 bytes. Median parse time fell from 204 ms to 0.54 ms and allocated
+memory fell from 81.9 MB to 0.55 MB. The original lowering remains available
+for mutable and effectful guards, where independent operands can still
+produce exponential output. The frontend also keeps distinct type facts for
+generated blocks and scalar expressions that share a source token. In the
+regression, both the interpreter and compiled C produce effect traces 35,
+12 and 45 on the normal, early-return and alternate paths.
+
+The proof deciders now retain traps on reached constant-folded shifts,
+preserve index and scrutinee effects, and use the checked width for compound
+integer operands. The standalone Oak solver merges each branch's writes
+alongside its result. Its snapshot table grows by 128 KiB per lowerer.
+An unmergeable conditional write through a caller-owned span leaves the
+standalone theorem open. A 64-element dynamic lookup fell from 110 to 61 µs
+and from 1,161 to 519 allocations after type inspection stopped executing
+the index. Checking a previously omitted constant shift trap added about
+0.65 µs and five allocations in the lowering microbenchmark.
+
+The self-hosted solver used to decide that arrays of 65 elements were equal
+after comparing only their first 63 elements. The regression now refutes
+that claim at the final element, field and variant payload. The new cursor
+reuses its frame for the last child, including a tested chain of 70 records.
+`Oak.AggregateEquality.root_exact` proves complete traversal for every
+reported verdict in the cursor model. Exhausting the implementation's
+bounded stack leaves the obligation open. Floating record fields and
+active sum payloads now use IEEE equality in the interpreter and solver.
+The tests exercise NaN and both signs of zero.
+
+Production Go and compiled Oak now validate live hint IDs even on a
+tautological LRAT addition. Lean checks the liveness rule on the extracted
+Oak loop and the existing proofs of propagation soundness and scratch
+restoration. The production Go checker also consumes DIMACS fields
+incrementally and takes ownership of its parsed clauses. On a 4,096-variable
+implication chain, nine alternating runs gave median checking times of
+741 and 603 µs. Allocations fell from 16,436 to 8,242.
+
+On ARM64, a sliced view must check an index against its own length before
+translating it to an offset in the owner. `Oak.Extents.checkedSubviewIndex_exact`
+proves the high-word check, relative bound and final 32-bit addition give the
+mathematical owner offset for every valid view. A negative machine control that
+traps at a valid subview index now receives a mismatch. Native indexed
+stores retain source order when evaluating the receiver, index and value.
+On a physical Darwin/ARM64 host a signed index of -2 traps for both a load
+and a store on a span of length 4,294,967,295. Index zero returns 42 in
+generated C and the verified native object. The native verifier's existing
+contract compares results and effects where Oak returns and requires a
+source trap for each machine trap. Checking that the machine also traps
+on every source-trapping input is a stronger obligation.
+
+Stable local store operands also allow the compiler to inline the final
+helper calls in the 256-mask return fixture. Across two independent sets
+of 11 interleaved physical runs the median fell from 3.967 to 3.613 ns/mask
+and from 3.533 to 3.240 ns/mask. All 256 results and effect traces matched.
+The measured driver was C in the mixed ARM64 build. The linked driver
+shrank from 472 to 420 bytes and made no helper calls in this fixture.
+
+Call liveness now follows receiver, index, value order. A native
+receiver failure occurs before a calling subscript mutates shared memory.
+The physical successful control increments the same counter exactly once.
+The existing slot-bound and nested-loop elision checks still demand the
+original number of redundant checks removed. The stage-two replica exercises
+the resulting register lifetimes through a calling index.
+
+Two profile limits were also reproduced on the clean specification branch.
+Loading a measured global needs the C startup path. The Darwin fixture now
+checks refusal from the all-native linker and runs the same system-linked
+image with defaults (40), valid overrides (84), and an invalid override
+that aborts before main. The verifier still lacks the guarded induction
+summary for the SIMD search helper `literal_at`. The assertions in
+`TestE2ENativeLiteralsVerdicts` also fail on the baseline at `8027e22e`.

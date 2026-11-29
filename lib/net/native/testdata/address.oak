@@ -1,7 +1,9 @@
 package main
 
 import("bytes")
+import("encoding")
 import("net")
+import("net/status")
 
 check: (host: string, port: string, expected: string): Bool {
   dst: [256]u8
@@ -16,6 +18,21 @@ scopes: (host: string, loop: Bool, private_ip: Bool, link: Bool, multi: Bool, if
     net.is_interface_local_multicast(ip) == iface && net.is_unspecified(ip) == any_ip
   }
   result
+}
+wire: (host: string, hex: string): Result[Bool, status.Code] {
+  expected: [16]u8
+  n: u32 = encoding.hex_decode(span(&expected), str_bytes(hex)) ? | .Ok(v) => v | .Err(e) => u32(0)
+  data: []u8 = view(&expected)
+  raw: []u8 = data[u32(0):n]
+  ip: net.IP = try net.ip_from_bytes(raw)
+  text: [39]u8
+  size: u32 = try net.format_ip(ip, span(&text))
+  name: []u8 = view(&text)
+  parsed: net.IP = try net.parse_ip(host)
+  out: [16]u8
+  written: u32 = try net.ip_to_bytes(parsed, span(&out))
+  octets: []u8 = view(&out)
+  .Ok(bytes.equal(name[u32(0):size], str_bytes(host)) && bytes.equal(octets[u32(0):written], raw))
 }
 main: (): i32 {
   ok: Bool = true

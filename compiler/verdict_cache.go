@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-8-completed-witness"
+	verdictCacheNamespace     = "verdict-cache-9-element-index-domain"
 	verdictCacheFormatVersion = 2
 )
 
