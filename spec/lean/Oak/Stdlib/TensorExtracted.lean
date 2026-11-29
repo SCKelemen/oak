@@ -8,6 +8,31 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.Tensor
 
+inductive Error where
+  | Rank
+  | Extent
+  | Axis
+  | Range
+  | Overflow
+  | Count
+  | Copy
+  | Bounds
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure Strided where
+  rank : UInt32
+  s0 : UInt32
+  s1 : UInt32
+  s2 : UInt32
+  s3 : UInt32
+  t0 : UInt32
+  t1 : UInt32
+  t2 : UInt32
+  t3 : UInt32
+  offset : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited Strided := ⟨{ rank := (0 : UInt32), s0 := (0 : UInt32), s1 := (0 : UInt32), s2 := (0 : UInt32), s3 := (0 : UInt32), t0 := (0 : UInt32), t1 := (0 : UInt32), t2 := (0 : UInt32), t3 := (0 : UInt32), offset := (0 : UInt32) }⟩
+
 structure Tensor2 where
   data : Array Float32
   rows : UInt32
@@ -41,6 +66,17 @@ structure ColMajor2 where
   cols : UInt32
   deriving Repr, BEq, DecidableEq
 instance : Inhabited ColMajor2 := ⟨{ data := (#[] : Array Float32), rows := (0 : UInt32), cols := (0 : UInt32) }⟩
+
+inductive Result_Strided_Error where
+  | Ok (payload : Strided)
+  | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def MAX_RANK : UInt32 := (4 : UInt32)
+
+def COUNT_LIMIT : UInt64 := (4294967295 : UInt64)
+
+def COUNT_OVER : UInt64 := (4294967296 : UInt64)
 
 def tensor_of (data : Array Float32) (rows : UInt32) (cols : UInt32) (fuel : Nat) : Option (Tensor2) := do
   let () ← (if (decide ((rows * cols) <= (data.size.toUInt32))) then pure () else none)
@@ -313,5 +349,58 @@ def matvec_rows (w : RowMajor2) (x : Array Float32) (out : Array Float32) (fuel 
   let i : UInt32 := (0 : UInt32)
   let (out, i) ← matvec_rows.loop1 w x out i fuel
   pure ((), out)
+
+def clamp (n : UInt64) (fuel : Nat) : Option (UInt64) := do
+  pure (if (decide (n > COUNT_LIMIT)) then COUNT_OVER else n)
+
+def count4 (a : UInt32) (b : UInt32) (c : UInt32) (d : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← clamp ((a.toUInt64) * (b.toUInt64)) fuel
+  let r2 ← clamp (r1 * (c.toUInt64)) fuel
+  let r3 ← clamp (r2 * (d.toUInt64)) fuel
+  pure r3
+
+def last4 (v : Strided) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← clamp (((v.s0 - (1 : UInt32)).toUInt64) * (v.t0.toUInt64)) fuel
+  let r2 ← clamp ((v.offset.toUInt64) + r1) fuel
+  let r3 ← clamp (((v.s1 - (1 : UInt32)).toUInt64) * (v.t1.toUInt64)) fuel
+  let r4 ← clamp (r2 + r3) fuel
+  let r5 ← clamp (((v.s2 - (1 : UInt32)).toUInt64) * (v.t2.toUInt64)) fuel
+  let r6 ← clamp (r4 + r5) fuel
+  let r7 ← clamp (((v.s3 - (1 : UInt32)).toUInt64) * (v.t3.toUInt64)) fuel
+  let r8 ← clamp (r6 + r7) fuel
+  pure r8
+
+def checked (v : Strided) (len : UInt32) (fuel : Nat) : Option (Result_Strided_Error) := do
+  let r1 ← (
+    if ((decide (v.rank < (1 : UInt32))) || (decide (v.rank > MAX_RANK))) then (do
+      pure (Result_Strided_Error.Err Error.Rank))
+    else (do
+      let w : Strided := ({ rank := v.rank, s0 := v.s0, s1 := (if (decide (v.rank > (1 : UInt32))) then v.s1 else (1 : UInt32)), s2 := (if (decide (v.rank > (2 : UInt32))) then v.s2 else (1 : UInt32)), s3 := (if (decide (v.rank > (3 : UInt32))) then v.s3 else (1 : UInt32)), t0 := v.t0, t1 := (if (decide (v.rank > (1 : UInt32))) then v.t1 else (0 : UInt32)), t2 := (if (decide (v.rank > (2 : UInt32))) then v.t2 else (0 : UInt32)), t3 := (if (decide (v.rank > (3 : UInt32))) then v.t3 else (0 : UInt32)), offset := v.offset } : Strided)
+      let r2 ← (
+        if ((((w.s0 == (0 : UInt32)) || (w.s1 == (0 : UInt32))) || (w.s2 == (0 : UInt32))) || (w.s3 == (0 : UInt32))) then (do
+          pure (Result_Strided_Error.Err Error.Extent))
+        else (do
+          let r3 ← count4 w.s0 w.s1 w.s2 w.s3 fuel
+          let r4 ← (
+            if (decide (r3 > COUNT_LIMIT)) then (do
+              pure (Result_Strided_Error.Err Error.Overflow))
+            else (do
+              let r5 ← last4 w fuel
+              pure (if (decide (r5 >= (len.toUInt64))) then (Result_Strided_Error.Err Error.Bounds) else (Result_Strided_Error.Ok w))))
+          pure r4))
+      pure r2))
+  pure r1
+
+def tensor_view (t : Tensor2) (fuel : Nat) : Option (Result_Strided_Error) := do
+  let r1 ← checked ({ rank := (2 : UInt32), s0 := t.rows, s1 := t.cols, s2 := (1 : UInt32), s3 := (1 : UInt32), t0 := t.row_stride, t1 := t.col_stride, t2 := (0 : UInt32), t3 := (0 : UInt32), offset := t.offset } : Strided) (t.data.size.toUInt32) fuel
+  pure r1
+
+def required_len (v : Strided) (fuel : Nat) : Option (UInt32) := do
+  pure (((((v.offset + ((v.s0 - (1 : UInt32)) * v.t0)) + ((v.s1 - (1 : UInt32)) * v.t1)) + ((v.s2 - (1 : UInt32)) * v.t2)) + ((v.s3 - (1 : UInt32)) * v.t3)) + (1 : UInt32))
+
+def tensor_of_view (data : Array Float32) (v : Strided) (fuel : Nat) : Option (Tensor2) := do
+  let r1 ← required_len v fuel
+  let () ← (if ((v.rank == (2 : UInt32)) && (decide (r1 <= (data.size.toUInt32)))) then pure () else none)
+  pure ({ data := data, rows := v.s0, cols := v.s1, row_stride := v.t0, col_stride := v.t1, offset := v.offset } : Tensor2)
 
 end Oak.Stdlib.Tensor
