@@ -85,6 +85,31 @@ func (lv *callLiveness) operand(expr ast.Expression, deferred *[]string) {
 	lv.inner(expr)
 }
 
+// keepPlace extends the local inputs of an address that may be formed
+// again after an intervening call. Field names are not value operands.
+func (lv *callLiveness) keepPlace(place ast.Expression, end int) {
+	note := func(node ast.Node) {
+		if name, ok := node.(*ast.Identifier); ok {
+			lv.noteUse(name.Value, end)
+		}
+	}
+	for {
+		switch p := place.(type) {
+		case *ast.Identifier:
+			lv.noteUse(p.Value, end)
+			return
+		case *ast.IndexExpression:
+			if !p.Dot {
+				walk(p.Index, note)
+			}
+			place = p.Left
+		default:
+			walk(place, note)
+			return
+		}
+	}
+}
+
 // inner visits a node's children: nested statements get frames of their
 // own, expressions record their identifiers and calls.
 func (lv *callLiveness) inner(node ast.Node) {
@@ -114,10 +139,14 @@ func (lv *callLiveness) inner(node ast.Node) {
 			lv.use(e.Name.Value) // conservatively a read: the home must hold
 		}
 	case *ast.IndexAssignmentStatement:
-		// The lowering evaluates the value first, then the target's index
-		// (elementStore); the numbering follows the lowering.
-		lv.inner(e.Value)
+		// Source order keeps the value's homes live across calls in the
+		// receiver and index. A final address can still read the target
+		// after the value, including a record-span base rematerialized
+		// after a call. Keep its operands until the store is emitted.
 		lv.inner(e.Target)
+		lv.inner(e.Value)
+		end := lv.next()
+		lv.keepPlace(e.Target, end)
 	case *ast.WhileStatement:
 		start := lv.pos
 		lv.inner(e.Condition)
@@ -152,6 +181,9 @@ func (lv *callLiveness) inner(node ast.Node) {
 			var deferred []string
 			lv.operand(e.Index, &deferred)
 			end := lv.next()
+			if mentionsCall(e.Index) {
+				lv.keepPlace(e.Left, end)
+			}
 			for _, name := range deferred {
 				lv.noteUse(name, end)
 			}

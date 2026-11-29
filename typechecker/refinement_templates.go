@@ -155,8 +155,8 @@ func (tc *TypeChecker) RefinementApplicationName(expr ast.Expression) (string, b
 		}
 		atoms = append(atoms, strconv.FormatInt(literal.Value, 10))
 	}
-	mangled := Instantiation{ADT: name, Args: atoms}.MangledName()
-	return mangled, set.seen[mangled]
+	mangled, cached := tc.specializationName(Instantiation{ADT: name, Args: atoms})
+	return mangled, cached && set.seen[mangled]
 }
 
 // rewriteRefinementApplications walks every node reachable from value and
@@ -280,7 +280,12 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 		atoms = append(atoms, digits)
 		bindings[param.Name.Value] = &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: literal.Value}
 	}
-	mangled := Instantiation{ADT: name, Args: atoms}.MangledName()
+	inst := Instantiation{ADT: name, Args: atoms}
+	mangled, allocated := tc.specializationName(inst)
+	if mangled == "" {
+		tc.addTypeDiagnostic(node, CodeRefinementShape, "refinement specialization name is already in use")
+		return nil
+	}
 	if !set.seen[mangled] {
 		predicate, okSubst := substituteExpr(template.Refinement, bindings)
 		if !okSubst {
@@ -301,6 +306,9 @@ func (tc *TypeChecker) refinementApplication(node *ast.IndexExpression, set *ref
 			Refinement: predicate,
 			Exported:   template.Exported,
 			Opaque:     template.Opaque,
+		}
+		if !allocated {
+			tc.registerSpecialization(mangled, inst)
 		}
 		set.seen[mangled] = true
 		set.instances[name] = append(set.instances[name], specialized)

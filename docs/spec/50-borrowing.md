@@ -70,6 +70,9 @@ callee's writable arguments must be simultaneously available. The same
 span cannot fill two writable parameters. A scalar argument may first
 be computed using that span. A callee's access to global storage also
 respects the loans held by its caller, including argument temporaries.
+An atomic operation is such an access only of the owner its cell operand
+names, and of none where it reaches the cell through a span
+(`65-machine-memory.md` §1).
 
 ## 2a. Alignment facts on views and spans
 
@@ -430,6 +433,34 @@ parameter's. The new lemma is that the caller-side reborrow is
 well-formed whenever the argument's borrow was: the result is bound no
 deeper than the caller's scope and its owner is the argument's owner.
 Subslices carry the region-coordinate translation of section 7 unchanged.
+
+A region signature must account for every view or span that its parameter
+or result can store. Type arguments are resolved in the scope of each
+application. For example, a payload of type `Box[Box[T]]` carries the
+descriptor stored in `T` through both boxes. An array of views inside a
+generic payload still needs a destination lifetime. A separate tracked
+view in the same record cannot satisfy that obligation.
+
+Sealing an imported sum as an abstract type hides its constructors. Its
+checked payloads still determine whether it stores a borrow, so sealing
+cannot remove a lifetime obligation.
+
+For borrow presence, a generic payload can store a descriptor of its own
+or one supplied by an argument. If a combination of arguments introduces
+a borrow, at least one of those arguments does so on its own.
+`Oak.BorrowSources.solve_exact` proves this finite-graph decision agrees
+with a finite unfolding under the full argument binding. The Go checker
+uses this rule to examine at most one all-owned binding and one binding
+per parameter in each nominal definition. The executable Go–Lean bridge
+compares the two implementations on mutually recursive type definitions.
+
+The current checker represents each borrow by a finite field path. It
+declines recursive shapes with unbounded borrowed paths and stops after
+65,536 visits in a single path enumeration. An incomplete enumeration
+cannot authorize a region signature. `Oak.BorrowPathCoverage.paths_exact`
+establishes completeness for successful enumerations in the finite shape
+model. `paths_substitute` proves that looking up an argument in its
+application environment agrees with substituting it throughout the payload.
 
 ### Increments
 

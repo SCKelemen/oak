@@ -273,6 +273,13 @@ func (lowerer *optIRLowerer) lowerAggregate(expression ast.Expression, shape *op
 	}
 	switch current := expression.(type) {
 	case *ast.Identifier:
+		if at := lowerer.constantTableReader(current, shape); at != nil {
+			value := optIRValue{shape: shape}
+			for i := range shape.fields {
+				value.leaves = append(value.leaves, at(region, i).leaves...)
+			}
+			return value, nil
+		}
 		return lowerer.aggregateBinding(current.Value, shape, current.Token)
 	case *ast.ArrayLiteral:
 		if len(current.Elements) != len(shape.fields) {
@@ -501,6 +508,37 @@ func optIRMemberName(target *ast.IndexExpression) (string, bool) {
 	return "", false
 }
 
+// constantTableReader materializes each folded element in the region that
+// needs it. A direct indexed read can skip all other elements. Taking an
+// owned copy instead materializes every element in the caller's region.
+func (lowerer *optIRLowerer) constantTableReader(expr ast.Expression, shape *optIRShape) func(*optir.Region, int) optIRValue {
+	id, ok := expr.(*ast.Identifier)
+	if !ok {
+		return nil
+	}
+	table := lowerer.profile.tables[id.Value]
+	if len(table) == 0 || len(shape.fields) != len(table) {
+		return nil
+	}
+	for i, c := range table {
+		if shape.fields[i].shape.leaf != c.typ {
+			return nil
+		}
+	}
+	if _, local := lowerer.env[id.Value+shape.leafPaths()[0]]; local {
+		return nil
+	}
+	return func(r *optir.Region, i int) optIRValue {
+		c := table[i]
+		code := optir.OpConstInt
+		if c.typ == optir.TypeBool {
+			code = optir.OpConstBool
+		}
+		leaf := lowerer.emitPlain(r, code, c.typ, id.Value, id.Token, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: c.spelling}})
+		return optIRValue{shape: shape.fields[i].shape, leaves: []optir.Value{leaf}}
+	}
+}
+
 // lowerMember selects a field or fixed element. Lowering the base once
 // preserves the effects of a call that returns an aggregate.
 func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region *optir.Region) (optIRValue, error) {
@@ -516,16 +554,16 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 	if baseShape.sum || baseShape.leaf != "" {
 		return optIRValue{}, refuseOptIR(expression.Token, "field %s of %s is outside the OptIR profile", name, baseShape.describe())
 	}
-	base, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
-	if err != nil {
-		return optIRValue{}, err
-	}
 	if !expression.Dot {
 		array, ok := baseType.(*typechecker.ArrayType)
 		if !ok || array.IsSlice || array.IsSpan {
 			return optIRValue{}, refuseOptIR(expression.Token, "index requires an owned fixed array")
 		}
-		return lowerer.lowerArrayRead(expression, base, region)
+		return lowerer.lowerArrayRead(expression, baseShape, region)
+	}
+	base, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
+	if err != nil {
+		return optIRValue{}, err
 	}
 	offset := 0
 	for _, field := range baseShape.fields {
@@ -540,15 +578,22 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 
 // lowerArrayRead evaluates the index once. Bounded fixed arrays live in SSA
 // locals, so a binary decision tree selects an element in logarithmic depth.
-func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, array optIRValue, region *optir.Region) (optIRValue, error) {
-	n := len(array.shape.fields)
-	element := array.shape.fields[0].shape
-	stride := element.count()
-	at := func(i int) optIRValue {
-		return optIRValue{shape: element, leaves: array.leaves[i*stride : (i+1)*stride]}
+func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *optIRShape, region *optir.Region) (optIRValue, error) {
+	n := len(shape.fields)
+	element := shape.fields[0].shape
+	at := lowerer.constantTableReader(expr.Left, shape)
+	if at == nil {
+		array, err := lowerer.lowerAggregate(expr.Left, shape, region)
+		if err != nil {
+			return optIRValue{}, err
+		}
+		stride := element.count()
+		at = func(_ *optir.Region, i int) optIRValue {
+			return optIRValue{shape: element, leaves: array.leaves[i*stride : (i+1)*stride]}
+		}
 	}
 	if literal, ok := expr.Index.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < int64(n) {
-		return at(int(literal.Value)), nil
+		return at(region, int(literal.Value)), nil
 	}
 	index, err := lowerer.arrayIndex(expr, region)
 	if err != nil {
@@ -559,7 +604,7 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, array opt
 	var choose func(*optir.Region, int, int) optIRValue
 	choose = func(r *optir.Region, lo, hi int) optIRValue {
 		if hi-lo == 1 {
-			return at(lo)
+			return at(r, lo)
 		}
 		mid := lo + (hi-lo)/2
 		condition := lowerer.compareArrayIndex(r, index, mid, optir.OpLess, expr.Token)

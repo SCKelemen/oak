@@ -34,6 +34,11 @@ PropertyRange: (data: []u8): () {
 }
 ```
 
+A `theorem` may be declared in a test file and names what a test names. `oak
+test` does not check it: `--list` shows it, a run ends by saying how many the
+test files declare, and `oak prove <directory>` discharges it over the same
+program (`docs/spec/125-verification.md` section 4.2).
+
 A failure prints an exact replay command and saves its minimized input under
 `testdata/oak/<TestName>/`. Keep useful failures in version control. Ordinary
 runs execute the corpus before exploring new inputs. `--replay` checks the exact
@@ -114,11 +119,17 @@ For coverage-guided fuzzing:
 
 ```sh
 ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
-clang -std=c11 -O1 -g -fsanitize=fuzzer,address,undefined \
-  -fno-sanitize-recover=all build/fuzz.c -o build/fuzz
+clang -std=c99 -ffp-contract=off -O1 -g \
+  -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+  build/fuzz.c -o build/fuzz
 mkdir -p build/fuzz-corpus
 ./build/fuzz -max_len=256 -runs=100000 build/fuzz-corpus
 ```
+
+The first two flags are the C dialect `oak build` and `oak test` compile
+with (`docs/spec/90-backend.md` §2b). Keep them: under a later C standard
+clang may delete a loop that never ends, and the fuzzer then cannot find the
+hang.
 
 Use a new output path for each export. libFuzzer executes many inputs in one
 process, so reset all tested state per call. Copy useful libFuzzer crash files

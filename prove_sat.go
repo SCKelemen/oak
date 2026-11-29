@@ -115,8 +115,9 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 				results[i].Detail = "at the bit level (" + note + ")"
 			}
 		case outcome.Satisfiable:
+			holds, err := prove.ModelSatisfies(cnf.Text, outcome.Model)
 			params := cnf.ModelParams(outcome.Model)
-			if !cnf.Evaluate(params) {
+			if err != nil || !holds || !cnf.Evaluate(params) {
 				results[i].Detail += "; the SAT solver's model is not a counterexample under the clause engine's evaluation, so its verdict does not count"
 				continue
 			}

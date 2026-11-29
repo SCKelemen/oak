@@ -42,13 +42,12 @@ func evalQuantifierExpression(node *ast.QuantifierExpression, env *object.Enviro
 			return nil
 		}
 		name := node.Binders[i].Name.Value
-		for rank := range domains[i].size {
-			scope.Set(name, domains[i].value(rank))
-			if decided := walk(i + 1); decided != nil {
-				return decided
+		return domains[i].each(func(value object.Object) object.Object {
+			if !scope.AssignAt(0, i, name, value) {
+				scope.Set(name, value)
 			}
-		}
-		return nil
+			return walk(i + 1)
+		})
 	}
 	if decided := walk(0); decided != nil {
 		return decided
@@ -69,23 +68,39 @@ type binderDomain struct {
 	pages    []*[domainPageSize]object.Integer
 }
 
-func (d *binderDomain) value(rank int) object.Object {
+func (d *binderDomain) each(visit func(object.Object) object.Object) object.Object {
 	if d.bools {
-		return nativeBoolToBooleanObject(rank != 0)
+		if decided := visit(FALSE); decided != nil {
+			return decided
+		}
+		return visit(TRUE)
 	}
 	if d.variants != nil {
-		return d.variants[rank]
-	}
-	page := rank / domainPageSize
-	if page == len(d.pages) {
-		values := new([domainPageSize]object.Integer)
-		first := d.first + int64(page*domainPageSize)
-		for i := range values {
-			values[i].Value = first + int64(i)
+		for _, value := range d.variants {
+			if decided := visit(value); decided != nil {
+				return decided
+			}
 		}
-		d.pages = append(d.pages, values)
+		return nil
 	}
-	return &d.pages[page][rank%domainPageSize]
+	for start := 0; start < d.size; start += domainPageSize {
+		page := start / domainPageSize
+		if page == len(d.pages) {
+			values := new([domainPageSize]object.Integer)
+			first := d.first + int64(start)
+			for j := range values {
+				values[j].Value = first + int64(j)
+			}
+			d.pages = append(d.pages, values)
+		}
+		values := d.pages[page]
+		for j := range min(domainPageSize, d.size-start) {
+			if decided := visit(&values[j]); decided != nil {
+				return decided
+			}
+		}
+	}
+	return nil
 }
 
 // Domain declarations are validated before any assignment is visited.
@@ -113,10 +128,15 @@ func quantifierDomain(typeExpr ast.Expression, env *object.Environment) (binderD
 	}
 	values := make([]object.Object, 0, len(adt.Variants))
 	for _, variant := range adt.Variants {
-		if variant.Payload != "" {
+		value := &object.ADTValue{TypeName: ident.Value, Variant: variant.Name}
+		switch variant.Payload {
+		case "":
+		case "()":
+			value.Value = NULL
+		default:
 			return binderDomain{}, newError("quantifier over %s: variant %s carries a payload", ident.Value, variant.Name)
 		}
-		values = append(values, &object.ADTValue{TypeName: ident.Value, Variant: variant.Name})
+		values = append(values, value)
 	}
 	return binderDomain{size: len(values), variants: values}, nil
 }

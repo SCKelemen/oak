@@ -95,3 +95,15 @@ func TestReturnDiagnostics(t *testing.T) {
 		}
 	}
 }
+
+func TestReturnNearestCallableScopeAndExpressionBody(t *testing.T) {
+	body, errs := parseFunctionBody(t, "f: (): i32 = true ? { return 7 } | 2")
+	if len(errs) != 0 || body == nil || hasReturn(t, body) {
+		t.Fatalf("expression body: %v %v", body, errs)
+	}
+	p := New(scanner.New("global: i32 = true ? { return 3 } | 0"))
+	p.ParseProgram()
+	if !strings.Contains(strings.Join(p.Errors(), " "), "inside a function body") {
+		t.Fatalf("global return: %v", p.Errors())
+	}
+}

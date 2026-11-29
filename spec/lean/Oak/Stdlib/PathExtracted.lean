@@ -243,7 +243,7 @@ def path_join (dst : Array UInt8) (a : Array UInt8) (b : Array UInt8) (fuel : Na
       pure ((Result_u32_PathError.Ok (0 : UInt32)), dst))
     else (do
       let (r2, dst) ← (
-        if (decide ((dst.size.toUInt32) < (((a.size.toUInt32) + (1 : UInt32)) + (b.size.toUInt32)))) then (do
+        if (decide (((dst.size.toUInt32).toUInt64) < ((((a.size.toUInt32).toUInt64) + (1 : UInt64)) + ((b.size.toUInt32).toUInt64)))) then (do
           pure ((Result_u32_PathError.Err PathError.DestinationTooSmall), dst))
         else (do
           let (r3, dst) ← path_copy dst (0 : UInt32) a (0 : UInt32) (a.size.toUInt32) fuel
@@ -775,17 +775,16 @@ def path_component_next (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option
   pure (r1 + (1 : UInt32))
 
 def path_is_double_star (pattern : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← path_component_end pattern at_ fuel
-  pure (((r1 == (at_ + (2 : UInt32))) && ((pattern.getD at_.toNat (0 : UInt8)) == (42 : UInt8))) && ((pattern.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) == (42 : UInt8)))
+  pure (((((decide (at_ <= (pattern.size.toUInt32))) && (decide (((pattern.size.toUInt32) - at_) >= (2 : UInt32)))) && ((pattern.getD at_.toNat (0 : UInt8)) == (42 : UInt8))) && ((pattern.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) == (42 : UInt8))) && ((((pattern.size.toUInt32) - at_) == (2 : UInt32)) || ((pattern.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)) == (47 : UInt8))))
 
 def path_match_glob_code.loop2 (pattern : Array UInt8) (name : Array UInt8) (pn : UInt32) (p : UInt32) (result : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (p < pn)) && (result == (0 : UInt32))) then do
-      let r9 ← path_component_end pattern p fuel
-      let end_ : UInt32 := r9
-      let r10 ← path_validate_rest (pattern.extract p.toNat end_.toNat) (0 : UInt32) name fuel
-      let result ← (if r10 then (do
+      let r8 ← path_component_end pattern p fuel
+      let end_ : UInt32 := r8
+      let r9 ← path_validate_rest (pattern.extract p.toNat end_.toNat) (0 : UInt32) name fuel
+      let result ← (if r9 then (do
           let result := (2 : UInt32)
           pure result)
         else (do
@@ -807,29 +806,33 @@ def path_match_glob_code.loop1 (pattern : Array UInt8) (name : Array UInt8) (pn 
       let (p, s, star_p, star_s, has_star, result, stepped) ← (if (decide (p <= pn)) then (do
           let r1 ← path_is_double_star pattern p fuel
           let (p, s, star_p, star_s, has_star, result, stepped) ← (if r1 then (do
-              let r2 ← path_component_next pattern p fuel
-              let star_p := r2
-              let star_s := s
-              let has_star := true
-              let p := star_p
+              let (p, star_p, star_s, has_star, result) ← (if ((pn - p) == (2 : UInt32)) then (do
+                  let result := (1 : UInt32)
+                  pure (p, star_p, star_s, has_star, result))
+                else (do
+                  let star_p := (p + (3 : UInt32))
+                  let star_s := s
+                  let has_star := true
+                  let p := star_p
+                  pure (p, star_p, star_s, has_star, result)))
               let stepped := true
               pure (p, s, star_p, star_s, has_star, result, stepped))
             else (do
               let (p, s, result, stepped) ← (if (decide (s <= nn)) then (do
-                  let r3 ← path_component_end pattern p fuel
-                  let r4 ← path_component_end name s fuel
-                  let r5 ← path_match_code (pattern.extract p.toNat r3.toNat) (name.extract s.toNat r4.toNat) fuel
-                  let part : UInt32 := r5
+                  let r2 ← path_component_end pattern p fuel
+                  let r3 ← path_component_end name s fuel
+                  let r4 ← path_match_code (pattern.extract p.toNat r2.toNat) (name.extract s.toNat r3.toNat) fuel
+                  let part : UInt32 := r4
                   let (p, s, result, stepped) ← (if (part == (2 : UInt32)) then (do
                       let result := (2 : UInt32)
                       let stepped := true
                       pure (p, s, result, stepped))
                     else (do
                       let (p, s, stepped) ← (if (part == (1 : UInt32)) then (do
-                          let r6 ← path_component_next pattern p fuel
-                          let p := r6
-                          let r7 ← path_component_next name s fuel
-                          let s := r7
+                          let r5 ← path_component_next pattern p fuel
+                          let p := r5
+                          let r6 ← path_component_next name s fuel
+                          let s := r6
                           let stepped := true
                           pure (p, s, stepped))
                         else (do
@@ -850,8 +853,8 @@ def path_match_glob_code.loop1 (pattern : Array UInt8) (name : Array UInt8) (pn 
           pure (p, s, star_p, star_s, has_star, result, stepped)))
       let (p, s, star_s, result) ← (if ((!stepped) && (result == (3 : UInt32))) then (do
           let (p, s, star_s, result) ← (if (has_star && (decide (star_s <= nn))) then (do
-              let r8 ← path_component_next name star_s fuel
-              let star_s := r8
+              let r7 ← path_component_next name star_s fuel
+              let star_s := r7
               let s := star_s
               let p := star_p
               pure (p, s, star_s, result))
