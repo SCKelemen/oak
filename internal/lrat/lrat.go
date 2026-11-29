@@ -295,6 +295,13 @@ func rup(db *database, clause Clause, hints []int64, assigned *assignment) error
 	assigned.next()
 	for _, lit := range clause {
 		if assigned.holds(lit) {
+			// The target is tautological. Its hints need no propagation,
+			// but every reference must still name a live RUP clause.
+			for _, id := range hints {
+				if _, alive := db.get(uint64(id)); id <= 0 || !alive {
+					return fmt.Errorf("hint %d is not a live RUP hint", id)
+				}
+			}
 			return nil
 		}
 		assigned.set(-lit)
