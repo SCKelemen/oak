@@ -52,6 +52,9 @@ main: (): i32 {
 		main func(t *testing.T) int64
 	}{
 		{"interpretChecked", func(t *testing.T) int64 { return interpretChecked(t, program) }},
+		{"interpretCompilation", func(t *testing.T) int64 {
+			return interpretCompilation(t, New().WithSource("variants.oak", program))
+		}},
 		{"interpretModule", func(t *testing.T) int64 { return interpretModule(t, module(t)) }},
 		{"interpretScopedMain", func(t *testing.T) int64 {
 			return interpretScopedMain(t, New().WithPackageDir(module(t)))
