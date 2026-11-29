@@ -471,6 +471,8 @@ func (tc *TypeChecker) recordArithmetic(expr *ast.InfixExpression, result Type) 
 
 // recordNegation notes the fixed-width type of one unary minus, so the
 // backend emits the total negation helper for that width.
+// recordNegation records the fixed-width type a prefix `-` or `^` wraps
+// in: the operand's own (docs/spec/20-types.md section 11.1).
 func (tc *TypeChecker) recordNegation(expr *ast.PrefixExpression, prim *PrimitiveType) Type {
 	if name := tc.FixedWidthName(prim.Name); name != "" {
 		if tc.arithmeticTypes == nil {
@@ -686,6 +688,16 @@ func (tc *TypeChecker) ADTInstantiations() []Instantiation {
 func (tc *TypeChecker) VariantResolution(expr *ast.VariantExpression) (string, bool) {
 	mangled, ok := tc.variantResolutions[positionKey(expr.Token)]
 	return mangled, ok
+}
+
+// VariantNames returns the checked symbol and, for a generic instantiation,
+// the declaration that an interpreter of the original syntax registers.
+func (tc *TypeChecker) VariantNames(expr *ast.VariantExpression) (symbol, declaration string, ok bool) {
+	symbol, ok = tc.VariantResolution(expr)
+	if _, generic := tc.adtInstantiations[symbol]; ok && generic {
+		declaration = tc.specializationNames[symbol].ADT
+	}
+	return symbol, declaration, ok
 }
 
 // MatchResolution reports the mangled instantiation of a match scrutinee,

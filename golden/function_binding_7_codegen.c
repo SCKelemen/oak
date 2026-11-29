@@ -477,7 +477,7 @@ OAK_INLINE i32 oak_addi32( i32 a, i32 b );
 i32 oak_scale( i32 base, i32 factor, i32 offset );
 i32 oak_fact( i32 n, i32 acc );
 
-// @source: unknown.oak:1:0-1:31
+// @source: unknown.oak:1:0-1:32
 // @package: main
 // @kind: function
 // @identifier: addi32
@@ -486,7 +486,7 @@ OAK_INLINE i32 oak_addi32( i32 a, i32 b ) {
     return oak_add_i32( a, b )  ;
 }
 
-// @source: unknown.oak:3:0-5:0
+// @source: unknown.oak:3:0-5:1
 // @package: main
 // @kind: function
 // @identifier: scale
@@ -495,7 +495,7 @@ i32 oak_scale( i32 base, i32 factor, i32 offset ) {
     return oak_addi32( oak_mul_i32( base, factor ), offset )  ;
 }
 
-// @source: unknown.oak:7:0-9:28
+// @source: unknown.oak:7:0-9:29
 // @package: main
 // @kind: function
 // @identifier: fact

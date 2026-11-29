@@ -812,8 +812,8 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Use EndToken if available, otherwise fall back to last variant
 	if adt.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(adt.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else if len(adt.Variants) > 0 {
 		// Fallback: use last variant
@@ -821,19 +821,19 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		if lastVariant.Literal != nil {
 			if recordLit, ok := lastVariant.Literal.(*ast.RecordLiteral); ok {
 				endLoc := cg.getSourceLocation(recordLit.EndToken)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			} else {
 				endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-				loc.EndLine = endLoc.Line
-				loc.EndCol = endLoc.Column
+				loc.EndLine = endLoc.EndLine
+				loc.EndCol = endLoc.EndCol
 				loc.ByteEnd = endLoc.ByteEnd
 			}
 		} else {
 			endLoc := cg.getSourceLocation(lastVariant.Name.Token)
-			loc.EndLine = endLoc.Line
-			loc.EndCol = endLoc.Column
+			loc.EndLine = endLoc.EndLine
+			loc.EndCol = endLoc.EndCol
 			loc.ByteEnd = endLoc.ByteEnd
 		}
 	}
@@ -1203,8 +1203,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// Use EndToken if available
 	if fn.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(fn.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: estimate from body (shouldn't happen if parser is correct)
@@ -3418,8 +3418,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist.
+		// unary ^ does not exist. C promotes a u8 or u16 operand to int
+		// before complementing, so `~x` is negative and widens to
+		// 2^64 - 1: the result is narrowed back to the operand's type,
+		// where Oak's complement is total (the checker recorded it).
 		if operator == "^" {
+			width, known := "", false
+			if tc != nil {
+				width, known = tc.ArithmeticType(e.Token)
+			}
+			if known && (width == "u8" || width == "u16") {
+				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
+				cg.emitExpressionFragment(e.Right, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
 			operator = "~"
 		}
 		cg.output.WriteString(operator)
@@ -3669,7 +3682,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				factor := reinterpretation.Factor
 				element := cg.parseTypeExpression(&ast.Identifier{Value: reinterpretation.Element})
 				if ident.Value == "view_as" {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (const %s *)( ", cg.emitViewType(element), element))
+					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitViewType(element), readOnlyElementType(element)))
 				} else {
 					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitSpanType(element), element))
 				}
@@ -4168,6 +4181,15 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	return "void"
 }
 
+// A view makes its elements read-only. For a pointer-valued element, const
+// qualifies the pointer stored in the array, so indexing preserves its type.
+func readOnlyElementType(element string) string {
+	if strings.HasSuffix(element, "*") {
+		return element + " const"
+	}
+	return "const " + element
+}
+
 // emitViewType emits a view type struct and returns the type name
 func (cg *CodeGenerator) emitViewType(elementType string) string {
 	viewTypeName := fmt.Sprintf("oak_view_%s", elementIdent(elementType))
@@ -4181,7 +4203,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// Emit view struct (read-only slice)
 	cg.write(fmt.Sprintf("typedef struct %s {\n", viewTypeName))
 	cg.indentLevel++
-	cg.write(fmt.Sprintf("  const %s* base;\n", elementType))
+	cg.write(fmt.Sprintf("  %s* base;\n", readOnlyElementType(elementType)))
 	cg.write("  u32       len;\n")
 	cg.indentLevel--
 	cg.write(fmt.Sprintf("} %s;\n", viewTypeName))
@@ -4444,52 +4466,37 @@ func statementToken(stmt ast.Statement) token.Token {
 	return token.Token{}
 }
 
-// getSourceLocation extracts source location from a token
+// Scanner columns are already one-based UTF-16 in the token's own file.
+// For older hand-built tokens without an end position, the root source
+// text can supply the range when both byte offsets refer to that file.
 func (cg *CodeGenerator) getSourceLocation(tok token.Token) SourceLocation {
+	file := cg.tokenSourceFile(tok)
+	line, column := tok.Line, tok.Column
+	endLine, endColumn := tok.EndLine, tok.EndColumn
+	if endLine <= 0 || endColumn <= 0 {
+		endLine, endColumn = line, column
+		if file == cg.sourceFile && cg.sourceText != "" && tok.ByteStart >= 0 && tok.ByteEnd > tok.ByteStart {
+			if cg.sourceIndex == nil {
+				cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
+			}
+			start := cg.sourceIndex.Position(tok.ByteStart, line)
+			end := cg.sourceIndex.Position(tok.ByteEnd, endLine)
+			line, column = start.Line+1, start.Character+1
+			endLine, endColumn = end.Line+1, end.Character+1
+		}
+	}
 	return SourceLocation{
-		File:      cg.sourceFile,
-		Line:      tok.Line,
-		Column:    tok.Column,
-		EndLine:   tok.Line, // Default: same as start
-		EndCol:    tok.Column,
-		ByteStart: tok.ByteStart,
-		ByteEnd:   tok.ByteEnd,
-		Package:   cg.packageName,
+		File: file, Line: line, Column: column, EndLine: endLine, EndCol: endColumn,
+		ByteStart: tok.ByteStart, ByteEnd: tok.ByteEnd, Package: cg.packageName,
 	}
 }
 
-// formatSourceRange formats a source location as LSP-style range (file:startLine:startCol-endLine:endCol)
-// Uses UTF-16 code units for character offsets (LSP standard)
+// Source-range comments use zero-based UTF-16 positions, as in LSP.
 func (cg *CodeGenerator) formatSourceRange(loc SourceLocation) string {
-	// Convert UTF-8 positions (1-based) to UTF-16 positions (0-based for LSP)
-	var startPos, endPos lsp.Position
-
-	if cg.sourceText != "" && loc.ByteStart >= 0 && loc.ByteEnd >= 0 {
-		// Use actual byte offsets from tokens for accurate conversion
-		if cg.sourceIndex == nil {
-			cg.sourceIndex = lsp.NewPositionIndex(cg.sourceText)
-		}
-		startPos = cg.sourceIndex.Position(loc.ByteStart, loc.Line)
-		endPos = cg.sourceIndex.Position(loc.ByteEnd, loc.EndLine)
-	} else {
-		// Fallback: use column directly (assumes 1:1 mapping, which is true for ASCII)
-		// This is less accurate but works when source text isn't available
-		startPos = lsp.Position{
-			Line:      loc.Line - 1,   // Convert to zero-based
-			Character: loc.Column - 1, // Convert to zero-based
-		}
-		endPos = lsp.Position{
-			Line:      loc.EndLine - 1, // Convert to zero-based
-			Character: loc.EndCol - 1,  // Convert to zero-based
-		}
+	if loc.Line == loc.EndLine && loc.Column == loc.EndCol {
+		return fmt.Sprintf("%s:%d:%d", loc.File, loc.Line-1, loc.Column-1)
 	}
-
-	if startPos.Line == endPos.Line && startPos.Character == endPos.Character {
-		// Single position
-		return fmt.Sprintf("%s:%d:%d", loc.File, startPos.Line, startPos.Character)
-	}
-	// Range
-	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, startPos.Line, startPos.Character, endPos.Line, endPos.Character)
+	return fmt.Sprintf("%s:%d:%d-%d:%d", loc.File, loc.Line-1, loc.Column-1, loc.EndLine-1, loc.EndCol-1)
 }
 
 // emitBlockStatement emits a block statement
@@ -5017,12 +5024,14 @@ func (cg *CodeGenerator) emitArrayInitializer(expr *ast.ArrayLiteral, tc *typech
 
 // emitRecordLiteral emits a record literal
 func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechecker.TypeChecker) {
-	// C99 designated initializers in declaration order (deterministic
-	// output; layout-significant order is the struct's own).
+	// A named record needs a C99 compound literal when used as an
+	// expression, including when Oak inferred its name from context.
+	name := expr.CheckedTypeName
 	if expr.TypeName != nil {
-		// Typed construction is a compound literal usable in any
-		// expression position: ((oak_Point){ .x = ..., .y = ... }).
-		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(expr.TypeName.Value)))
+		name = expr.TypeName.Value
+	}
+	if name != "" {
+		cg.output.WriteString(fmt.Sprintf("((%s)", cg.cTypeName(name)))
 	}
 	cg.output.WriteString("{ ")
 	first := true
@@ -5035,7 +5044,7 @@ func (cg *CodeGenerator) emitRecordLiteral(expr *ast.RecordLiteral, tc *typechec
 		first = false
 	}
 	cg.output.WriteString(" }")
-	if expr.TypeName != nil {
+	if name != "" {
 		cg.output.WriteString(")")
 	}
 }
@@ -5163,8 +5172,8 @@ func (cg *CodeGenerator) emitRecordType(typeName string, recordLit *ast.RecordLi
 	// Use EndToken if available
 	if recordLit.EndToken.Line > 0 {
 		endLoc := cg.getSourceLocation(recordLit.EndToken)
-		loc.EndLine = endLoc.Line
-		loc.EndCol = endLoc.Column
+		loc.EndLine = endLoc.EndLine
+		loc.EndCol = endLoc.EndCol
 		loc.ByteEnd = endLoc.ByteEnd
 	} else {
 		// Fallback: use start position

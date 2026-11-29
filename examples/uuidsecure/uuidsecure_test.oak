@@ -1,0 +1,94 @@
+// Property tests for the uuidsecure package (stdlib/uuidsecure.oak), run
+// with `oak test examples/uuidsecure`. The generator is a crypto/drbg seeded
+// from the choice tape (entropysim), so the code under test mints
+// unpredictable identifiers in production and reproducible ones here, and
+// the tape can make the entropy source fail.
+package main
+
+import("uuid")
+import("uuidsecure")
+import("entropysim")
+import("crypto/drbg")
+import(testing)
+
+all_bytes: (src: []u8, value: u8): Bool {
+  same: Bool = true
+  i: u32 = u32(0)
+  while i < len(src) {
+    same = same && src[i] == value
+    i = i + u32(1)
+  }
+  same
+}
+
+fill_bytes: (dst: [*]u8, value: u8): () {
+  i: u32 = u32(0)
+  while i < len(dst) {
+    dst[i] = value
+    i = i + u32(1)
+  }
+}
+
+version_of: (v: []u8): u32 = uuid.uuid_version(v) ? | .Some(n) => n | .None => u32(99)
+variant_of: (v: []u8): u32 = uuid.uuid_variant(v) ? | .Some(n) => n | .None => u32(99)
+millis_of: (v: []u8): u64 = uuid.uuid_v7_millis(v) ? | .Some(n) => n | .None => u64(0) - u64(1)
+
+// seed draws the fault switch and the generator's seed from the tape.
+seed: (state: [*]drbg.Drbg, choices: [*]TestChoices, data: []u8): Bool {
+  label: [4]u8 = [4]u8{ u8(117), u8(117), u8(105), u8(100) }
+  faults: u32 = test_bool(choices, data) ? entropysim.ENTROPYSIM_UNAVAILABLE | u32(0)
+  state[0] = drbg.drbg_empty()
+  entropysim.entropysim_drbg(state, view(&label), faults, choices, data)
+}
+
+// 7260 a seeded generator yields version 4 values with the RFC variant,
+// 7261 version 7 values that carry the timestamp, 7262 monotonic values
+// that increase while the clock stands still and when it is set back,
+// 7263 two draws differ, 7264 the same tape yields the same values,
+// 7265 without a seed every entry point reports RandomUnavailable and
+// leaves the destination and the monotonic state unchanged.
+PropertyUuidSecureFromTape: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  st: [1]drbg.Drbg
+  state: [*]drbg.Drbg = span(&st)
+  seeded: Bool = seed(state, choices, data)
+  millis: u64 = (u64(test_range(choices, data, u32(0), u32(65535))) << u64(32)) | u64(test_u32(choices, data))
+  gens: [1]uuid.UuidV7State
+  gens[0] = uuid.uuid_v7_state()
+  gen: [*]uuid.UuidV7State = span(&gens)
+  first: [16]u8
+  second: [16]u8
+  third: [16]u8
+  fill_bytes(span(&first), u8(90))
+  fill_bytes(span(&second), u8(90))
+  fill_bytes(span(&third), u8(90))
+  seeded ? {
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v4(state, span(&first))) == u32(16), u32(7260))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v4(state, span(&second))) == u32(16), u32(7260))
+    test_check(version_of(view(&first)) == u32(4) && variant_of(view(&first)) == u32(1), u32(7260))
+    test_check(!uuid.uuid_equal(view(&first), view(&second)), u32(7263))
+    // The same tape, read again from the start, seeds the same generator.
+    tape2: [1]TestChoices
+    choices2: [*]TestChoices = span(&tape2)
+    st2: [1]drbg.Drbg
+    state2: [*]drbg.Drbg = span(&st2)
+    test_check(seed(state2, choices2, data), u32(7264))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v4(state2, span(&third))) == u32(16) && uuid.uuid_equal(view(&third), view(&first)), u32(7264))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v7(millis, state, span(&third))) == u32(16), u32(7261))
+    test_check(version_of(view(&third)) == u32(7) && variant_of(view(&third)) == u32(1) && millis_of(view(&third)) == millis, u32(7261))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v7_monotonic(gen, millis, state, span(&first))) == u32(16), u32(7262))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v7_monotonic(gen, millis, state, span(&second))) == u32(16), u32(7262))
+    test_check(uuid.uuid_written(uuidsecure.uuidsecure_v7_monotonic(gen, millis / u64(2), state, span(&third))) == u32(16), u32(7262))
+    test_check(uuid.uuid_compare(view(&first), view(&second)) == i32(0) - i32(1) && uuid.uuid_compare(view(&second), view(&third)) == i32(0) - i32(1), u32(7262))
+    test_check(version_of(view(&third)) == u32(7) && variant_of(view(&third)) == u32(1) && millis_of(view(&third)) >= millis, u32(7262))
+    testing_classify(u32(188))
+  } | {
+    test_check(uuid.uuid_failure(uuidsecure.uuidsecure_v4(state, span(&first))) == u32(6), u32(7265))
+    test_check(uuid.uuid_failure(uuidsecure.uuidsecure_v7(millis, state, span(&second))) == u32(6), u32(7265))
+    test_check(uuid.uuid_failure(uuidsecure.uuidsecure_v7_monotonic(gen, millis, state, span(&third))) == u32(6), u32(7265))
+    test_check(all_bytes(view(&first), u8(90)) && all_bytes(view(&second), u8(90)) && all_bytes(view(&third), u8(90)), u32(7265))
+    test_check(gen[0].millis == u64(0) && gen[0].counter == u64(0), u32(7265))
+    testing_classify(u32(189))
+  }
+}

@@ -211,7 +211,9 @@ LS_RET_BLOCK: u32 = 13
 LS_LEAF_SP: u32 = 14
 LS_STMTS: u32 = 16
 LS_QUANT_DEPTH: u32 = 17
-LS_CONDITIONAL_DEPTH: u32 = 18
+// First call depth private to a symbolic short-circuit operand.
+// Zero means that no symbolic short circuit encloses the frame.
+LS_GUARD_PRIVATE_DEPTH: u32 = 18
 
 lower_layout: (max_terms: u32, leaves: u32): Lower {
   sym_at: u32 = 0
@@ -1152,37 +1154,78 @@ merge_snapshot: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, slot: u32, cond: u3
 
 Contract: type = struct { width: u32, signed: Bool, ok: Bool }
 
+// CONTRACT_STACK bounds contract_of's walk; CONTRACT_FALLBACK marks a
+// shift's count on it.
+CONTRACT_STACK: u32 = 256
+CONTRACT_FALLBACK: u32 = 0x80000000
+
+// contract_of is the operand contract of an expression (asm/verify.go
+// operandContract): a typed leaf's own; `!x` Bool; `-x` and `^x` their
+// operand's; an infix its operands' promoted to the wider, the left one's
+// on a tie (docs/spec/20-types.md section 11.1: one signedness, widths
+// promoting); a shift its left operand's, else its count's (`1 << k`
+// has k's type). The walk visits the operand tree left to right and keeps
+// the widest contract it meets. seen holds how many contracts had been
+// met when a shift's count was pushed, so the count is read only when the
+// shifted operand met none. A tree deeper than the stack fails the
+// lowering rather than yield a contract read from part of it.
 contract_of: (lw: Lower, w: [*]u32, sx: []u32, node: u32): Contract {
-  stack: [64]u32
+  stack: [256]u32
+  seen: [256]u32
   sp: u32 = 1
   stack[u32(0)] = node
+  found: u32 = 0
   out: Contract = Contract { width: u32(0), signed: false, ok: false }
-  while sp > u32(0) && !out.ok {
+  while sp > u32(0) {
     sp = sp - u32(1)
-    n: u32 = stack[sp]
-    kind: u32 = node_kind(sx, n)
-    typ: u32 = node_type(sx, n)
-    kind == SYN_SYM ? {
-      sym: u32 = node_a(sx, n)
-      (sym_value(lw, w, sym) != NONE && sym_value(lw, w, sym) != AGG) ? { out = Contract { width: scalar_width(sx, sym_type(lw, w, sym)), signed: scalar_signed(sx, sym_type(lw, w, sym)), ok: true } } | { }
-    } | {
-    // `!x` is Bool; `-x` and `^x` have their operand's contract.
-    kind == SYN_PREFIX ? { node_a(sx, n) == u32(0) ? { out = Contract { width: u32(1), signed: false, ok: true } } | { stack[sp] = node_b(sx, n) ; sp = sp + u32(1) } } | {
-    (kind == SYN_CONV || kind == SYN_FLOATCONV) ? { out = Contract { width: node_a(sx, n), signed: node_b(sx, n) != u32(0), ok: true } } | {
-    ((kind == SYN_CALL || kind == SYN_FLOATCALL) && is_scalar_type(sx, typ)) ? { out = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
-    kind == SYN_INSTR ? { out = Contract { width: node_b(sx, n), signed: false, ok: true } } | {
-    kind == SYN_LEN ? { out = Contract { width: u32(32), signed: false, ok: true } } | {
-    (kind == SYN_BUILTIN || kind == SYN_QUANT) ? { out = Contract { width: u32(1), signed: false, ok: true } } | {
-    ((kind == SYN_FIELD || kind == SYN_INDEX || kind == SYN_MATCH) && is_scalar_type(sx, typ)) ? { out = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
-    kind == SYN_INFIX ? {
-      sp + u32(2) <= u32(64) ? {
-        stack[sp] = node_c(sx, n)
-        stack[sp + u32(1)] = node_b(sx, n)
-        sp = sp + u32(2)
+    entry: u32 = stack[sp]
+    ((entry & CONTRACT_FALLBACK) != u32(0) && seen[sp] != found) ? { } | {
+      n: u32 = entry & ^CONTRACT_FALLBACK
+      kind: u32 = node_kind(sx, n)
+      typ: u32 = node_type(sx, n)
+      own: Contract = Contract { width: u32(0), signed: false, ok: false }
+      kind == SYN_SYM ? {
+        sym: u32 = node_a(sx, n)
+        (sym_value(lw, w, sym) != NONE && sym_value(lw, w, sym) != AGG) ? { own = Contract { width: scalar_width(sx, sym_type(lw, w, sym)), signed: scalar_signed(sx, sym_type(lw, w, sym)), ok: true } } | { }
+      } | {
+      // `!x` is Bool; `-x` and `^x` have their operand's contract (one
+      // entry popped, one pushed: the stack cannot overflow here).
+      kind == SYN_PREFIX ? { node_a(sx, n) == u32(0) ? { own = Contract { width: u32(1), signed: false, ok: true } } | { stack[sp] = node_b(sx, n) ; sp = sp + u32(1) } } | {
+      (kind == SYN_CONV || kind == SYN_FLOATCONV) ? { own = Contract { width: node_a(sx, n), signed: node_b(sx, n) != u32(0), ok: true } } | {
+      ((kind == SYN_CALL || kind == SYN_FLOATCALL) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
+      kind == SYN_INSTR ? { own = Contract { width: node_b(sx, n), signed: false, ok: true } } | {
+      kind == SYN_LEN ? { own = Contract { width: u32(32), signed: false, ok: true } } | {
+      (kind == SYN_BUILTIN || kind == SYN_QUANT) ? { own = Contract { width: u32(1), signed: false, ok: true } } | {
+      ((kind == SYN_FIELD || kind == SYN_INDEX || kind == SYN_MATCH) && is_scalar_type(sx, typ)) ? { own = Contract { width: scalar_width(sx, typ), signed: scalar_signed(sx, typ), ok: true } } | {
+      kind == SYN_INFIX ? {
+        sp + u32(2) <= CONTRACT_STACK ? {
+          shift: Bool = node_a(sx, n) == IOP_SHL || node_a(sx, n) == IOP_SHR
+          stack[sp] = shift ? { node_c(sx, n) | CONTRACT_FALLBACK } | { node_c(sx, n) }
+          seen[sp] = found
+          stack[sp + u32(1)] = node_b(sx, n)
+          sp = sp + u32(2)
+        } | {
+          fail_at(lw, w, u32(51))
+          sp = u32(0)
+        }
+      } | { } } } } } } } } }
+      own.ok ? {
+        found = found + u32(1)
+        (!out.ok || own.width > out.width) ? { out = own } | { }
       } | { }
-    } | { } } } } } } } } }
+    }
   }
   out
+}
+
+// adapt_typed views a scalar of the type typ at the width: a signed type
+// read into a wider context sign-extends, since widening is
+// value-preserving (docs/spec/20-types.md section 11.1); otherwise the
+// term is adapted (zero-extended or truncated), as asm/verify.go lower
+// reads a parameter, local, field, or element.
+adapt_typed: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, t: u32, typ: u32, width: u32): u32 {
+  widens: Bool = typ != NONE && is_scalar_type(sx, typ) && scalar_signed(sx, typ) && scalar_width(sx, typ) > u32(1) && scalar_width(sx, typ) < width
+  widens ? { t_extend(lw, w, b, t_adapt(lw, w, b, t, scalar_width(sx, typ)), scalar_width(sx, typ), width, true) } | { t_adapt(lw, w, b, t, width) }
 }
 
 // --- the machine ---------------------------------------------------------
@@ -1476,8 +1519,24 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
     } }
   } | {
     phase == u32(0) ? {
-      w[f + u32(3)] = u32(1)
-      push_frame_l(lw, w, F_EXPR, node_b(sx, node), width)
+      // An operation narrower than its context (`x + 1` over u32 in a u64
+      // result) wraps at its own width and is then widened by its type's
+      // signedness (docs/spec/20-types.md section 11.1; asm/verify.go
+      // lower). Word 5 holds that width, word 6 the sign.
+      contract: Contract = contract_of(lw, w, sx, node)
+      (contract.ok && contract.width > u32(1) && contract.width < width) ? {
+        w[f + u32(5)] = contract.width
+        w[f + u32(6)] = contract.signed ? { u32(1) } | { u32(0) }
+        w[f + u32(3)] = u32(3)
+        push_frame_l(lw, w, F_EXPR, node, contract.width)
+      } | {
+        w[f + u32(3)] = u32(1)
+        push_frame_l(lw, w, F_EXPR, node_b(sx, node), width)
+      }
+    } | {
+    phase == u32(3) ? {
+      set_state(lw, w, LS_RET, t_extend(lw, w, b, ret, w[f + u32(5)], width, w[f + u32(6)] != u32(0)))
+      pop_frame_l(lw, w)
     } | {
     phase == u32(1) ? {
       w[f + u32(4)] = ret
@@ -1490,7 +1549,7 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
       } | { }
       set_state(lw, w, LS_RET, t_binary(lw, w, b, bop, w[f + u32(4)], ret))
       pop_frame_l(lw, w)
-    } }
+    } } }
   } } }
 }
 
@@ -1508,7 +1567,7 @@ step_access: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, wid
   phase == u32(1) ? {
     block: u32 = state(lw, w, LS_RET_BLOCK)
     kind == SYN_FIELD ? {
-      set_state(lw, w, LS_RET, t_adapt(lw, w, b, leaf_at(lw, w, block, field_offset(sx, base_type, node_b(sx, node))), width))
+      set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, block, field_offset(sx, base_type, node_b(sx, node))), node_type(sx, node), width))
       pop_frame_l(lw, w)
     } | {
       w[f + u32(4)] = block
@@ -1525,11 +1584,11 @@ step_access: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, wid
       is_const(lw, w, b, ret) ? {
         k: u32 = u32_trunc_u64(tvalue(lw, w, b, ret))
         k >= type_length(sx, seq_type) ? { fail_at(lw, w, u32(10)) } | {
-          set_state(lw, w, LS_RET, t_adapt(lw, w, b, leaf_at(lw, w, block, k * elem_leaves), width))
+          set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, block, k * elem_leaves), node_type(sx, node), width))
         }
       } | {
         merged: u32 = element_under_index(lw, w, b, sx, block, seq_type, ret)
-        merged == NONE ? { } | { set_state(lw, w, LS_RET, t_adapt(lw, w, b, leaf_at(lw, w, merged, u32(0)), width)) }
+        merged == NONE ? { } | { set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, merged, u32(0)), node_type(sx, node), width)) }
       }
     }
     pop_frame_l(lw, w)
@@ -1542,42 +1601,56 @@ step_access: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, wid
 // (continuation bytes still due), lo and hi (the next continuation's
 // range: E0 A0-BF, ED 80-9F, F0 90-BF, F4 80-8F, else 80-BF), ok.
 utf8_valid: (lw: Lower, w: [*]u32, b: [*]u32, block: u32, n: u32): u32 {
-  need: u32 = t_const(lw, w, b, u32(0), u32(8))
-  lo: u32 = t_const(lw, w, b, u32(128), u32(8))
-  hi: u32 = t_const(lw, w, b, u32(191), u32(8))
-  ok: u32 = t_const(lw, w, b, u32(1), u32(1))
-  zero8: u32 = t_const(lw, w, b, u32(0), u32(8))
-  one8: u32 = t_const(lw, w, b, u32(1), u32(8))
-  two8: u32 = t_const(lw, w, b, u32(2), u32(8))
-  three8: u32 = t_const(lw, w, b, u32(3), u32(8))
-  i: u32 = 0
-  while i < n {
-    bv: u32 = t_adapt(lw, w, b, leaf_at(lw, w, block, i), u32(8))
-    lead: u32 = t_cmp(lw, w, b, CC_EQ, need, zero8)
-    ascii: u32 = t_cmp(lw, w, b, CC_LO, bv, t_const(lw, w, b, u32(128), u32(8)))
-    two: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(194), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(223), u32(8))))
-    e0: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(224), u32(8)))
-    ed: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(237), u32(8)))
-    three_lo: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(225), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(236), u32(8))))
-    three_hi: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(238), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(239), u32(8))))
-    f0: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(240), u32(8)))
-    f4: u32 = t_cmp(lw, w, b, CC_EQ, bv, t_const(lw, w, b, u32(244), u32(8)))
-    four: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, t_const(lw, w, b, u32(241), u32(8))), t_cmp(lw, w, b, CC_LS, bv, t_const(lw, w, b, u32(243), u32(8))))
-    any3: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, e0, ed), t_orbit(lw, w, b, three_lo, three_hi))
-    any4: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, f0, f4), four)
-    lead_ok: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, ascii, two), t_orbit(lw, w, b, any3, any4))
-    cont_ok: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, lo), t_cmp(lw, w, b, CC_LS, bv, hi))
-    lead_need: u32 = t_ite(lw, w, b, two, one8, t_ite(lw, w, b, any3, two8, t_ite(lw, w, b, any4, three8, zero8)))
-    cont_need: u32 = t_binary(lw, w, b, BOP_SUB, need, one8)
-    lead_lo: u32 = t_ite(lw, w, b, e0, t_const(lw, w, b, u32(160), u32(8)), t_ite(lw, w, b, f0, t_const(lw, w, b, u32(144), u32(8)), t_const(lw, w, b, u32(128), u32(8))))
-    lead_hi: u32 = t_ite(lw, w, b, ed, t_const(lw, w, b, u32(159), u32(8)), t_ite(lw, w, b, f4, t_const(lw, w, b, u32(143), u32(8)), t_const(lw, w, b, u32(191), u32(8))))
-    ok = t_andbit(lw, w, b, ok, t_ite(lw, w, b, lead, lead_ok, cont_ok))
-    need = t_ite(lw, w, b, lead, lead_need, cont_need)
-    lo = t_ite(lw, w, b, lead, lead_lo, t_const(lw, w, b, u32(128), u32(8)))
-    hi = t_ite(lw, w, b, lead, lead_hi, t_const(lw, w, b, u32(191), u32(8)))
-    i = i + u32(1)
+  n == u32(0) ? { t_const(lw, w, b, u32(1), u32(1)) } | {
+    ok: u32 = t_const(lw, w, b, u32(1), u32(1))
+    zero8: u32 = t_const(lw, w, b, u32(0), u32(8))
+    one8: u32 = t_const(lw, w, b, u32(1), u32(8))
+    two8: u32 = t_const(lw, w, b, u32(2), u32(8))
+    three8: u32 = t_const(lw, w, b, u32(3), u32(8))
+    cont_min: u32 = t_const(lw, w, b, u32(128), u32(8))
+    cont_max: u32 = t_const(lw, w, b, u32(191), u32(8))
+    need: u32 = zero8
+    lo: u32 = cont_min
+    hi: u32 = cont_max
+    two_min: u32 = t_const(lw, w, b, u32(194), u32(8))
+    two_max: u32 = t_const(lw, w, b, u32(223), u32(8))
+    e0_byte: u32 = t_const(lw, w, b, u32(224), u32(8))
+    ed_byte: u32 = t_const(lw, w, b, u32(237), u32(8))
+    ef_byte: u32 = t_const(lw, w, b, u32(239), u32(8))
+    f0_byte: u32 = t_const(lw, w, b, u32(240), u32(8))
+    f4_byte: u32 = t_const(lw, w, b, u32(244), u32(8))
+    second_e0_min: u32 = t_const(lw, w, b, u32(160), u32(8))
+    second_f0_min: u32 = t_const(lw, w, b, u32(144), u32(8))
+    second_ed_max: u32 = t_const(lw, w, b, u32(159), u32(8))
+    second_f4_max: u32 = t_const(lw, w, b, u32(143), u32(8))
+    i: u32 = 0
+    while i < n {
+      bv: u32 = t_adapt(lw, w, b, leaf_at(lw, w, block, i), u32(8))
+      lead: u32 = t_cmp(lw, w, b, CC_EQ, need, zero8)
+      ascii: u32 = t_cmp(lw, w, b, CC_LO, bv, cont_min)
+      two: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, two_min), t_cmp(lw, w, b, CC_LS, bv, two_max))
+      e0: u32 = t_cmp(lw, w, b, CC_EQ, bv, e0_byte)
+      ed: u32 = t_cmp(lw, w, b, CC_EQ, bv, ed_byte)
+      // E0–EF and F0–F4 are contiguous lead classes. Only their
+      // first continuation limits distinguish the exceptional leads.
+      any3: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, e0_byte), t_cmp(lw, w, b, CC_LS, bv, ef_byte))
+      f0: u32 = t_cmp(lw, w, b, CC_EQ, bv, f0_byte)
+      f4: u32 = t_cmp(lw, w, b, CC_EQ, bv, f4_byte)
+      any4: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, f0_byte), t_cmp(lw, w, b, CC_LS, bv, f4_byte))
+      lead_ok: u32 = t_orbit(lw, w, b, t_orbit(lw, w, b, ascii, two), t_orbit(lw, w, b, any3, any4))
+      cont_ok: u32 = t_andbit(lw, w, b, t_cmp(lw, w, b, CC_HS, bv, lo), t_cmp(lw, w, b, CC_LS, bv, hi))
+      lead_need: u32 = t_ite(lw, w, b, two, one8, t_ite(lw, w, b, any3, two8, t_ite(lw, w, b, any4, three8, zero8)))
+      cont_need: u32 = t_binary(lw, w, b, BOP_SUB, need, one8)
+      lead_lo: u32 = t_ite(lw, w, b, e0, second_e0_min, t_ite(lw, w, b, f0, second_f0_min, cont_min))
+      lead_hi: u32 = t_ite(lw, w, b, ed, second_ed_max, t_ite(lw, w, b, f4, second_f4_max, cont_max))
+      ok = t_andbit(lw, w, b, ok, t_ite(lw, w, b, lead, lead_ok, cont_ok))
+      need = t_ite(lw, w, b, lead, lead_need, cont_need)
+      lo = t_ite(lw, w, b, lead, lead_lo, cont_min)
+      hi = t_ite(lw, w, b, lead, lead_hi, cont_max)
+      i = i + u32(1)
+    }
+    t_andbit(lw, w, b, ok, t_cmp(lw, w, b, CC_EQ, need, zero8))
   }
-  t_andbit(lw, w, b, ok, t_cmp(lw, w, b, CC_EQ, need, zero8))
 }
 
 // step_view_ops advances `len` and the byte builtin in scalar position:
@@ -1626,14 +1699,31 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   kind == SYN_FLOATCALL ? { step_float_call(lw, w, b, sx, f, node, width, phase, ret) } | {
   kind == SYN_SYM ? {
     t: u32 = sym_value(lw, w, node_a(sx, node))
-    (t == NONE || t == AGG) ? { fail_at(lw, w, u32(11)) } | { set_state(lw, w, LS_RET, t_adapt(lw, w, b, t, width)) }
+    (t == NONE || t == AGG) ? { fail_at(lw, w, u32(11)) } | { set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, t, sym_type(lw, w, node_a(sx, node)), width)) }
     pop_frame_l(lw, w)
   } | {
   kind == SYN_PREFIX ? {
     op: u32 = node_a(sx, node)
     phase == u32(0) ? {
-      w[f + u32(3)] = u32(1)
-      op == u32(0) ? { push_frame_l(lw, w, F_COND, node, u32(1)) } | { push_frame_l(lw, w, F_EXPR, node_b(sx, node), width) }
+      // A complement or negation narrower than its context works at its
+      // operand's width and is then widened by its type's signedness
+      // (docs/spec/20-types.md section 11.1): `^x` over a u8 is at most
+      // 255 in a u64 context. Word 5 holds that width, word 6 the sign.
+      narrow: Contract = Contract { width: u32(0), signed: false, ok: false }
+      (op != u32(0) && float_shape(sx, node_b(sx, node)) == u32(0)) ? { narrow = contract_of(lw, w, sx, node_b(sx, node)) } | { }
+      (narrow.ok && narrow.width > u32(1) && narrow.width < width) ? {
+        w[f + u32(5)] = narrow.width
+        w[f + u32(6)] = narrow.signed ? { u32(1) } | { u32(0) }
+        w[f + u32(3)] = u32(2)
+        push_frame_l(lw, w, F_EXPR, node, narrow.width)
+      } | {
+        w[f + u32(3)] = u32(1)
+        op == u32(0) ? { push_frame_l(lw, w, F_COND, node, u32(1)) } | { push_frame_l(lw, w, F_EXPR, node_b(sx, node), width) }
+      }
+    } | {
+    phase == u32(2) ? {
+      set_state(lw, w, LS_RET, t_extend(lw, w, b, ret, w[f + u32(5)], width, w[f + u32(6)] != u32(0)))
+      pop_frame_l(lw, w)
     } | {
       op == u32(0) ? { set_state(lw, w, LS_RET, t_zero_extend(lw, w, b, t_truncate(lw, w, b, ret, u32(1)), width)) } | {
         op == u32(1) ? { set_state(lw, w, LS_RET, t_binary(lw, w, b, BOP_XOR, ret, t_const64(lw, w, b, mask64(width), width))) } | {
@@ -1646,7 +1736,7 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         }
       }
       pop_frame_l(lw, w)
-    }
+    } }
   } | {
   kind == SYN_INFIX ? { step_infix(lw, w, b, sx, f, node, width, phase, ret) } | {
   kind == SYN_COND ? {
@@ -2088,16 +2178,16 @@ step_cond: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         pop_frame_l(lw, w)
       } | {
         w[f + u32(4)] = ret
-        w[f + u32(5)] = state(lw, w, LS_CONDITIONAL_DEPTH)
+        w[f + u32(5)] = state(lw, w, LS_GUARD_PRIVATE_DEPTH)
         !is_const(lw, w, b, guard) ? {
-          set_state(lw, w, LS_CONDITIONAL_DEPTH, w[f + u32(5)] + u32(1))
+          set_state(lw, w, LS_GUARD_PRIVATE_DEPTH, state(lw, w, LS_DEPTH) + u32(1))
         } | { }
         w[f + u32(3)] = u32(2)
         push_path(lw, w, b, guard)
         push_frame_l(lw, w, F_COND, node_c(sx, node), u32(1))
       }
     } | {
-      set_state(lw, w, LS_CONDITIONAL_DEPTH, w[f + u32(5)])
+      set_state(lw, w, LS_GUARD_PRIVATE_DEPTH, w[f + u32(5)])
       pop_path(lw, w)
       bop: u32 = node_a(sx, node) == IOP_OROR ? { BOP_OR } | { BOP_AND }
       set_state(lw, w, LS_RET, t_binary(lw, w, b, bop, t_truncate(lw, w, b, w[f + u32(4)], u32(1)), t_truncate(lw, w, b, ret, u32(1))))
@@ -2240,7 +2330,11 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       // top-level statements: under a conditional the caller's merge
       // would not see it (reason 40).
       owner == NONE ? { } | {
-        state(lw, w, LS_STMTS) != w[lw.entry_at + state(lw, w, LS_DEPTH)] + u32(1) ? { fail_at(lw, w, u32(40)) } | { rebind_owners(lw, w, sym, fresh) }
+        // A span can carry the guarded frame's owner through several
+        // calls. Refuse before changing any owner on a symbolic path.
+        state(lw, w, LS_GUARD_PRIVATE_DEPTH) != u32(0) ? { fail_at(lw, w, u32(55)) } | {
+          state(lw, w, LS_STMTS) != w[lw.entry_at + state(lw, w, LS_DEPTH)] + u32(1) ? { fail_at(lw, w, u32(40)) } | { rebind_owners(lw, w, sym, fresh) }
+        }
       }
     }
     w[f + u32(3)] = u32(0)
@@ -2253,7 +2347,10 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   } | {
     stmt: u32 = list_item(sx, start, index)
     kind: u32 = node_kind(sx, stmt)
-    ((kind == SYN_ASSIGN || kind == SYN_ASSIGNPLACE || kind == SYN_WHILE) && (state(lw, w, LS_QUANT_DEPTH) != u32(0) || state(lw, w, LS_CONDITIONAL_DEPTH) != u32(0))) ? { fail_at(lw, w, u32(55)) } | { }
+    private_depth: u32 = state(lw, w, LS_GUARD_PRIVATE_DEPTH)
+    // The right operand can compute with its callees' local values. A
+    // write reaching the guarded frame would also affect the skipped path.
+    ((kind == SYN_ASSIGN || kind == SYN_ASSIGNPLACE || kind == SYN_WHILE) && (state(lw, w, LS_QUANT_DEPTH) != u32(0) || state(lw, w, LS_DEPTH) < private_depth)) ? { fail_at(lw, w, u32(55)) } | { }
     last: Bool = index + u32(1) == count
     kind == SYN_VARDECL ? {
       typ: u32 = node_b(sx, stmt)

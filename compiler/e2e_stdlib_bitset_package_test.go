@@ -58,6 +58,27 @@ main: (): i32 {
     range_error: Bool = outside ? | .Ok(value) => false | .Err(reason) => !is_storage_error(reason)
     assert(range_error && bits[0] == before)
   }
+  // Exhaust both a complete byte and each partial tail, with a spare byte.
+  corpus: [3]u8
+  corpus[2] = u8(255)
+  octet: u32 = u32(0)
+  while octet < u32(256) {
+    corpus[0] = u8_trunc_u32(octet)
+    corpus[1] = ^corpus[0]
+    width: u32 = u32(0)
+    expected: u32 = u32(0)
+    while width <= u32(16) {
+      counted: Result[u32, bitset.Error] = bitset.count_ones(view(&corpus), width)
+      actual: u32 = counted ? | .Ok(value) => value | .Err(e) => u32(99)
+      assert(actual == expected)
+      width < u32(16) ? {
+        byte_value: u8 = corpus[width / u32(8)]
+        expected = expected + u32((byte_value >> u8_trunc_u32(width % u32(8))) & u8(1))
+      }
+      width = width + u32(1)
+    }
+    octet = octet + u32(1)
+  }
   42
 }
 `
@@ -85,7 +106,7 @@ func TestE2EStdlibBitsetPackage(t *testing.T) {
 		t.Fatalf("check failed: %v", err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if evalErr, isErr := result.(*object.Error); isErr {
 			t.Fatalf("interpreter error evaluating bitset package: %s", evalErr.Message)

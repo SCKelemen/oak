@@ -167,3 +167,27 @@ func TestProveRejectsInvalidModesBeforeSource(t *testing.T) {
 		}
 	}
 }
+
+// The interpreter sees the generic declaration in the source tree. The
+// checker selected an escaped specialization because Box_Left is occupied.
+func TestProveGenericVariantDeclaration(t *testing.T) {
+	const source = `Left: type = | Bad | Good
+Right: type = | Bad | Fine
+Box[T]: type = | Wrap: T
+Box_Left: type = | Reserved
+pack: (flag: Bool): Box[Left] = flag ? .Wrap(.Good) | .Wrap(.Bad)
+unpack: (v: Box[Left]): Left = v ? | .Wrap(x) => x
+right_bad: (): Right = .Bad
+roundtrip: theorem (flag: Bool) { (unpack(pack(flag)) == Left.Good) == flag && right_bad() == Right.Bad }
+always_good: theorem (flag: Bool) { unpack(pack(flag)) == Left.Good }
+`
+	path := filepath.Join(t.TempDir(), "variants.oak")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
+		t.Fatal(err)
+	}
+	code, output := oak(t, "prove", "--solver", "go", "--cases", "4", path)
+	if code != 1 || !strings.Contains(output, "decided   roundtrip: all 2 cases") ||
+		!strings.Contains(output, "refuted   always_good: counterexample flag = false") {
+		t.Fatalf("exit %d:\n%s", code, output)
+	}
+}

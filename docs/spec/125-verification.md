@@ -850,6 +850,14 @@ verifier fixtures check the Go implementation; the laws are not a formal
 refinement of that implementation. This optimization does not change the
 standalone Oak lowering or the certificate acceptance rules.
 
+When the right operand of `&&` or `||` depends on a symbolic guard,
+a called function can update its own locals and run counted loops with
+concrete iteration bounds. A trap in the call is an obligation only for
+inputs that reach it. The source solver declines a guarded write through
+a borrowed span, including a span forwarded by another function.
+The Go verifier also requires each loop test to fold before taking
+the next iteration under a symbolic guard.
+
 The bit-level rung is decided by the solver written in Oak
 (`prove/solver/bdd.oak`, §7) by default: a theorem the exhaustive decider
 does not reach is lowered to the decider's terms and serialized under
@@ -1154,13 +1162,16 @@ The decider models an `f32` or `f64` as its bit pattern (`asm/floats_lowering.go
 | `VarintLaws` | `roundtrip_u16` (encode then decode is the identity, in `varint_size` bytes), `size_u16`, `zigzag_roundtrip_i16`, `zigzag_small` | decided, all 65536 cases each |
 | `EncodingLaws`, `Base64Laws` | `hex_roundtrip` (both alphabets), `base64_roundtrip_two` (padded), `base64_url_roundtrip_one` | decided, exhaustively |
 | `SortLaws`, `PdqsortLaws` | `pair_sorted_and_permuted`, `pair_search_finds` | decided, all 65536 pairs |
+| — (`Oak.Rings` is a hand model of the claims and the publication order; it does not state the admission test) | the ring capacity bound of `65-machine-memory.md` §1: `occupied_slot_is_refused` (the two admission tests of `rings.oak`, transcribed, refuse a claimed or published slot one round on, at every position, for every capacity from two to 2^31) and `one_slot_is_admitted` (with one slot they admit it: why the bound is two); `mpsc_full_ring_refuses_push`, `mpmc_full_ring_refuses_push`, `mpsc_full_ring_refuses_publish`, `mpmc_full_ring_refuses_publish` (the library's two-slot rings refuse a third item and keep the two they hold, from 256 start positions on both sides of the counters' wrap); `spsc_one_slot_holds_one_item` (the SPSC ring, which has no sequence cells, at one slot) | the first two decided at the bit level; the other five decided, all 65536 cases each |
 
 Every decided law of the corpus is also witnessed in the compiled
 program (`TestSelfHostedLaws` passes `--witness`), so the interpreter that
 decided it and the backend that runs it agree on every case. The library laws are stated over the library itself — the packages
-import `varint`, `encoding`, and `sort` — where the Lean laws are stated
+import `varint`, `encoding`, `sort`, and `rings` — where the Lean laws are stated
 over the extraction; the two meet in the faithfulness harness
-(`95-extraction.md` §6). The witnesses are the three-witness rule (`92-ffi.md` §3.1) as proof
+(`95-extraction.md` §6). The ring laws have no extraction to meet: they
+are stated over `stdlib/rings.oak` because the Lean model beside it is
+written by hand, and they state the producer side of the handshake. The witnesses are the three-witness rule (`92-ffi.md` §3.1) as proof
 rather than test: the portable lowering, transcribed as an Oak function,
 is stated equal to the instruction function and the decider settles it
 for every input; the validity intrinsic is stated against the table it

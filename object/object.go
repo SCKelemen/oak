@@ -314,7 +314,7 @@ type Environment struct {
 	// result type of an arithmetic or negation token, so the interpreter
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
-	variantResolution func(*ast.VariantExpression) (string, bool)
+	variantResolution func(*ast.VariantExpression) (string, string, bool)
 }
 
 func NewEnvironment() *Environment {
@@ -724,14 +724,29 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	VariantResolution(*ast.VariantExpression) (string, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
-	e.variantResolution = checker.VariantResolution
+	if generics, ok := checker.(interface {
+		VariantNames(*ast.VariantExpression) (string, string, bool)
+	}); ok {
+		e.variantResolution = generics.VariantNames
+	} else {
+		e.variantResolution = func(expr *ast.VariantExpression) (string, string, bool) {
+			name, ok := checker.VariantResolution(expr)
+			return name, "", ok
+		}
+	}
 }
 
 func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {
 	if e.variantResolution == nil {
 		return "", false
 	}
-	return e.variantResolution(expr)
+	symbol, declaration, ok := e.variantResolution(expr)
+	if ok && declaration != "" {
+		if _, concrete := e.GetADTType(symbol); !concrete {
+			return declaration, true
+		}
+	}
+	return symbol, ok
 }
 
 // ArithmeticWidth reports the recorded fixed-width type of a token, if an

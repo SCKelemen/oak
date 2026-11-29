@@ -411,8 +411,8 @@ chain is now **Lean-refined**: `rippleCarry`/`rippleSum` are the blaster's
 recurrences verbatim, `rippleCarry_eq_carry` identifies the chain's carry
 with `BitVec.carry`, `rippleSum_eq_add` gives bit i of `a + b`, and
 `rippleSum_eq_sub` gives bit i of `a - b` through the complement chain with
-carry-in 1), **witness-checked** only when the bit-level decision exceeds
-its node budget (evidence, labeled so — a build that opts in with
+carry-in 1), **witness-checked** only when at least one in-domain input
+completed and agreed and the bit-level decision exceeds its node budget (evidence, labeled so — a build that opts in with
 `OAK_VERIFY_BUDGET=high`, or a node count, retries a small equality of a
 few hundred term nodes once under that budget with the orders racing as
 before: the OS pilot's `translate` and `unmap_page`, 64-bit descriptor
