@@ -400,6 +400,40 @@ func operandsMayWrite(exprs ...ast.Expression) bool {
 	return false
 }
 
+// aggregateReadPrecedesWrite recognizes helpers that consume their aggregate values
+// before any write through a span. A single scalar result has no store, and
+// an indexed scalar store evaluates its place and its entire value first.
+// Calls can hide writes and aggregate stores can interleave loads and stores.
+func aggregateReadPrecedesWrite(fn *ast.FunctionStatement) bool {
+	noCalls := func(*ast.InvocationExpression) bool { return false }
+	onlyReads := func(expr ast.Expression) bool { return !ast.ExpressionMayWrite(expr, noCalls, nil) }
+	block, ok := fn.Body.(*ast.BlockExpression)
+	if !ok {
+		return isScalarSyntax(fn.ReturnType) && onlyReads(fn.Body)
+	}
+	if block.Block == nil || len(block.Block.Statements) != 1 {
+		return false
+	}
+	if tail, ok := block.Block.Statements[0].(*ast.ExpressionStatement); ok {
+		return isScalarSyntax(fn.ReturnType) && onlyReads(tail.Expression)
+	}
+	store, ok := block.Block.Statements[0].(*ast.IndexAssignmentStatement)
+	if !ok || store.Target == nil || store.Target.Dot || !onlyReads(store.Target) || !onlyReads(store.Value) {
+		return false
+	}
+	dest, ok := store.Target.Left.(*ast.Identifier)
+	if !ok {
+		return false
+	}
+	for _, param := range fn.Parameters {
+		if param.Name.Value == dest.Value {
+			span, ok := spanOf(param.Type)
+			return ok && span.writable && !span.atomic
+		}
+	}
+	return false
+}
+
 // bindArguments binds actuals in source order. A delayed read must have a
 // caller-local root, stay stable through the following actuals and the
 // expanded body, and be total even if the formal has no uses.
@@ -412,6 +446,7 @@ func (in *inliner) bindArguments(callee *ast.FunctionStatement, call *ast.Invoca
 	})
 	lastWrite := lastArgumentWrite(call.Arguments)
 	writableSpan := writableSpanParam(callee)
+	stableAggregate := !writableSpan || inPlace < 0 && aggregateReadPrecedesWrite(callee)
 	substitute := map[string]ast.Expression{}
 	var declared []*ast.VariableDeclaration
 	for i, p := range callee.Parameters {
@@ -423,7 +458,7 @@ func (in *inliner) bindArguments(callee *ast.FunctionStatement, call *ast.Invoca
 		rename[name] = fresh
 		if i >= lastWrite && !assigned[name] {
 			aggregate := isAggregateSyntax(p.Type)
-			readOnly := !aggregate || (!writableSpan && !recordParamTouched(callee, name))
+			readOnly := !aggregate || (stableAggregate && !recordParamTouched(callee, name))
 			if id, ok := arg.(*ast.Identifier); ok && in.locals[id.Value] && readOnly {
 				rename[name] = id.Value
 				continue
