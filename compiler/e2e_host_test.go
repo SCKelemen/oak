@@ -70,10 +70,12 @@ func TestE2EHostWriteDeclaresTheHookOnce(t *testing.T) {
 	if !strings.Contains(output, "do { n = oak_host_libc_write((int)fd, buf, len); } while (n < 0 && errno == EINTR);\n  return (int64_t)n;\n") || strings.Contains(output, "fwrite(") {
 		t.Fatalf("hosted definition does not return write(2)'s result:\n%s", output)
 	}
-	// write is bound by an asm label under Oak's own name, and <unistd.h>
-	// stays out: its prototypes would conflict with a program's own extern
-	// bindings of write, read or close (docs/spec/92-ffi.md §2.11).
-	if !strings.Contains(output, "extern ptrdiff_t oak_host_libc_write(int fd, const void *buf, size_t len) __asm__(OAK_HOST_LABEL(\"write\"));") || strings.Contains(output, "<unistd.h>") {
+	// write is declared under Oak's own name, bound by an asm label, and
+	// <unistd.h> stays out: its prototypes would conflict with a program's
+	// own extern bindings of write, read or close (docs/spec/92-ffi.md
+	// §2.11). TestE2EHostWriteBesideAnExternWrite builds and runs such a
+	// program.
+	if !strings.Contains(output, "extern ptrdiff_t oak_host_libc_write(int fd, const void *buf, size_t len) __asm__(") || strings.Contains(output, "<unistd.h>") {
 		t.Fatalf("hosted definition declares write through a header:\n%s", output)
 	}
 }
