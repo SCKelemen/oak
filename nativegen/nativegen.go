@@ -3914,17 +3914,18 @@ func (g *generator) resultRecordInto(expr ast.Expression, outs []int) error {
 	return nil
 }
 
-// frameSize is the frame in bytes: the [x29, x30] pair when the body
-// calls, the slots, rounded up to 16.
+// frameSize includes the outgoing arguments, saved registers and local slots.
+// Only the end of the frame may be trimmed: slot and vector offsets have
+// already been emitted relative to the reserved GPR save area.
 func (g *generator) frameSize() int64 {
-	// saveArea is provisioned conservatively before lowering when a function
-	// has scalar parameters. A leaf whose values all remain in their argument
-	// registers consumes none of that reservation and needs no stack movement.
-	if !g.hasCalls && g.usedCallee == 0 && g.usedCalleeV == 0 && g.nslots == 0 &&
-		len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
-		return 0
+	end := g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots
+	if g.nslots == 0 && g.usedCalleeV == 0 && len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
+		if !g.hasCalls && g.usedCallee == 0 {
+			return 0
+		}
+		end = g.saveBase() + 8*int64(g.usedCallee)
 	}
-	return (g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots + 15) / 16 * 16
+	return (end + 15) / 16 * 16
 }
 
 // saveBaseV is the frame offset of the d8–d15 save area: past the
