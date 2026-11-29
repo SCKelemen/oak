@@ -786,8 +786,10 @@ func (cg *CodeGenerator) sequenceGroup(members []ast.Expression, tc *typechecker
 		return isIdent && cg.programFunctions[ident.Value] == nil
 	}
 	needsGroup := cg.groupNeedsSequencing(members, tc)
-	sensitive, summaries := cg.sensitiveMembers(members, tc)
-	if !needsGroup && lastStatementOnly > 0 {
+	var sensitive []bool
+	var summaries []effects
+	if needsGroup || lastStatementOnly > 0 {
+		sensitive, summaries = cg.sensitiveMembers(members, tc)
 		for i := range members {
 			needsGroup = needsGroup || snapshot(i, sensitive)
 		}
