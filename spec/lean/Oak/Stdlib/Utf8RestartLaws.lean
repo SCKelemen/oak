@@ -107,7 +107,7 @@ private theorem valid_prefix (bs : List (BitVec 8)) (n : Nat) (fits : n ≤ bs.l
       back_take bs (Nat.le_refl n) (by decide : 0 < 2), back_take bs (Nat.le_refl n) (by decide : 0 < 1)]
       using edge
 
-private theorem vector_byte (src : Array UInt8) (i : Nat) :
+theorem vector_byte (src : Array UInt8) (i : Nat) :
     byteAt (vectorBytes src) i = (src.getD i 0).toBitVec := by
   simp [byteAt, vectorBytes, List.getD_eq_getElem?_getD, Array.getD]
   split <;> simp_all

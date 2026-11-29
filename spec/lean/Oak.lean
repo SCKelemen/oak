@@ -90,7 +90,7 @@ import Oak.Utf8Stream
 import Oak.Utf8Flat
 import Oak.Utf8Blocks
 import Oak.Utf8Locate
-import Oak.Stdlib.Utf8VectorLaws
+import Oak.Stdlib.Utf8VectorScanLaws
 import Oak.JsonDigits
 import Oak.BorrowRegions
 import Oak.Reborrow
