@@ -619,7 +619,7 @@ the checker and are the next `decided` rung.
 ## 4. `oak prove`
 
 ```text
-oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self] [--cnf dir] [--conflicts N] [dir|file.oak]
+oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self|wasm] [--solver-module file] [--cnf dir] [--conflicts N] [dir|file.oak]
 ```
 
 type-checks the package (a directory through the module loader, or one
@@ -637,6 +637,13 @@ are read back by line: an open theorem whose statement drew no error is
 `proved`; one whose statement drew an error stays open with Lean's first
 message; an error outside every statement leaves them all open with it.
 `--cases` bounds the exhaustive decider.
+
+`--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
+It uses the Oak solver's theorem stream, variable orders and verdict
+reconciliation. The host type-checks the package, runs compiled witnesses
+when requested and replays decisions with `--cross go`. This mode requires
+Node 22 or later and uses the `solver.wasm` beside the compiler.
+`--solver-module file` selects another build.
 
 `--solver sat` runs the Go ladder and then the **certificate rung** over
 every bit-level obligation: the problem table goes to the **clause engine

@@ -58,3 +58,9 @@ cp -R "$root/cmd/oakcurl" .
 "$oak" prove --solver oak verification_quantum.oak > proof.log
 cat proof.log
 grep -Fx 'oak prove: 9 decided' proof.log
+
+cp "$root/prove/testdata/solver-backends.oak" .
+"$oak" prove --solver wasm --cross go solver-backends.oak > wasi-proof.log
+cat wasi-proof.log
+grep -F 'the Go lowering and decider agree' wasi-proof.log
+grep -Fx 'oak prove: 1 decided' wasi-proof.log

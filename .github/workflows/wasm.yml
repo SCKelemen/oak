@@ -51,7 +51,7 @@ jobs:
         run: sh playground/build.sh
 
   wasi-solver:
-    name: Standalone SAT and LRAT on WASI
+    name: Oak theorem, SAT and LRAT engines on WASI
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
