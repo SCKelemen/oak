@@ -885,15 +885,26 @@ last_count: (samples: [*]u16, key: u32): Option[u32] =
   slices.find_last_by(view(samples), key, same_count)
 ```
 
+To compact a buffer, pass the writable span and the unread element range
+to `move_within`. Offsets start at the beginning of that span. Moves in
+either direction support overlap, use constant space, and return the count
+on success. An invalid source or destination returns `.Err(.OutOfBounds)`
+before any write.
+
+```oak
+compact: (records: [*]u32, consumed: u32, unread: u32): Result[u32, slices.RangeError] =
+  slices.move_within(records, u32(0), consumed, unread)
+```
+
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Matching tests](../examples/slices/match_test.oak) and [search tests](../examples/slices/search_test.oak)
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), and [buffer compaction simulation](../examples/slices/move_test.oak)
 
 ```sh
-oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search)$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSlice(Match|Search)$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search|Move)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)

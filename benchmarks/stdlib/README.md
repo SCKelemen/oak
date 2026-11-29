@@ -17,6 +17,12 @@ hits. The checksum includes each returned position. Oak also runs a widening
 comparator against a `u64` key. Go uses `slices.Index` for forward search.
 The reverse Go reference and both C references use scalar loops.
 
+`slices/move_u32` moves 1–128 elements at a time within a 256-word buffer.
+Moves alternate direction, with source and destination starts one or 128
+elements apart. Every timed batch starts with fresh values. The checksum
+includes the returned counts, the last word of each destination, and the
+complete final buffer. The references use C `memmove` and Go `copy`.
+
 ```sh
 python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```

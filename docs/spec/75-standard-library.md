@@ -194,6 +194,15 @@ forms accept a pure `(T, K) -> Bool`. They visit elements in search order,
 pass the element first, and stop as soon as the comparison succeeds.
 All six use constant auxiliary space.
 
+`slices.move_within(storage, dst, src, count)` copies elements between two
+ranges of one writable span. Offsets and count are in elements, relative
+to that span. A successful move returns `.Ok(count)`. Every destination
+element takes its value from the original source range, including when the
+ranges overlap. Elements outside the destination retain their values.
+If either range exceeds the span, the call returns `.Err(.OutOfBounds)`
+before writing. A zero-length range can start anywhere through the end
+of the span. Equal source and destination offsets still require a valid range.
+
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the
 guard every range-checked foundation package states, so it sits below them

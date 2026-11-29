@@ -251,6 +251,7 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 
 	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
 	{name: "slices", file: "SlicesU32Extracted.lean", namespace: "Oak.Stdlib.SlicesU32", driver: `
+slices_move: (s: [*]u32, dst: u32, src: u32, count: u32): Result[u32, RangeError] = move_within(s, dst, src, count)
 slices_equal: (a: []u32, b: []u32): Bool = equal(a, b)
 slices_find: (s: []u32, value: u32): Option[u32] = find(s, value)
 slices_find_last: (s: []u32, value: u32): Option[u32] = find_last(s, value)

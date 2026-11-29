@@ -8,10 +8,71 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.SlicesU32
 
+inductive RangeError where
+  | OutOfBounds
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
   deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u32_RangeError where
+  | Ok (payload : UInt32)
+  | Err (payload : RangeError)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def move_elements_u32.loop1 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < count)) then do
+      let storage := storage.setIfInBounds (dst + i).toNat (storage.getD (src + i).toNat (0 : UInt32))
+      let i := (i + (1 : UInt32))
+      move_elements_u32.loop1 storage dst src count i fuel
+    else pure (storage, i)
+
+def move_elements_u32.loop2 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i > (0 : UInt32))) then do
+      let i := (i - (1 : UInt32))
+      let storage := storage.setIfInBounds (dst + i).toNat (storage.getD (src + i).toNat (0 : UInt32))
+      move_elements_u32.loop2 storage dst src i fuel
+    else pure (storage, i)
+
+def move_elements_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let storage ← (if (decide (dst < src)) then (do
+      let i : UInt32 := (0 : UInt32)
+      let (storage, i) ← move_elements_u32.loop1 storage dst src count i fuel
+      pure storage)
+    else (do
+      let i : UInt32 := count
+      let (storage, i) ← move_elements_u32.loop2 storage dst src i fuel
+      pure storage))
+  pure ((), storage)
+
+def move_within_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let r1 ← index_range_fits (storage.size.toUInt32) dst count fuel
+  let r2 ← index_range_fits (storage.size.toUInt32) src count fuel
+  let (r3, storage) ← (
+    if ((!r1) || (!r2)) then (do
+      pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), storage))
+    else (do
+      let (r4, storage) ← (
+        if ((dst == src) || (count == (0 : UInt32))) then (do
+          pure ((Result_u32_RangeError.Ok count), storage))
+        else (do
+          let (r5, storage) ← move_elements_u32 storage dst src count fuel
+          pure ((Result_u32_RangeError.Ok count), storage)))
+      pure (r4, storage)))
+  pure (r3, storage)
+
+def slices_move (s : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, s) ← move_within_u32 s dst src count fuel
+  pure (r1, s)
 
 def equal_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
@@ -82,9 +143,6 @@ def contains_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bo
 def slices_contains (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← contains_u32 s value fuel
   pure r1
-
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def match_at_u32 (src : Array UInt32) (needle : Array UInt32) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (needle.size.toUInt32)

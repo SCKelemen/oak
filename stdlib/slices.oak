@@ -96,3 +96,34 @@ pub find_last_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Op
   }
   end == u32(0) ? .None | .Some(end - u32(1))
 }
+
+pub RangeError: type = | OutOfBounds
+
+// The ranges fit and have distinct starts. Read from the end that cannot
+// be overwritten by the next destination store.
+move_elements[T]: (storage: [*]T, dst: u32, src: u32, count: u32): () {
+  dst < src ? {
+    i: u32 = 0
+    while i < count {
+      storage[dst + i] = storage[src + i]
+      i = i + u32(1)
+    }
+  } | {
+    i: u32 = count
+    while i > u32(0) {
+      i = i - u32(1)
+      storage[dst + i] = storage[src + i]
+    }
+  }
+}
+
+// Move elements between two ranges of the same exclusive span. Validate both
+// ranges before writing, including empty ranges and moves to the same offset.
+pub move_within[T]: (storage: [*]T, dst: u32, src: u32, count: u32): Result[u32, RangeError] {
+  !index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count) ? {
+    return .Err(.OutOfBounds)
+  }
+  dst == src || count == u32(0) ? { return .Ok(count) }
+  move_elements(storage, dst, src, count)
+  .Ok(count)
+}
