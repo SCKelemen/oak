@@ -80,6 +80,29 @@ mul_one_quiet: theorem (p: u16) {
 // Two applications of one operation to the same operands are two NaNs.
 two_applications: theorem (x: f32, y: f32) { u32_bits_f32(x + y) == u32_bits_f32(x + y) }
 
+// The word-level rung (asm/wordlevel.go) folds an operation whose operands
+// its forms make constant and substitutes a parameter an equality
+// hypothesis fixes or equates: neither may bring back Arm's NaN or one NaN
+// for two applications. Each of the three was decided by word-level
+// normalization before the lowering gave an application its own NaN.
+fold_payload_by_cancellation: theorem (n: u32) {
+  u32_bits_f32(f32_bits_u32((n ^ n) | u32(0x7fa00000)) * f32_bits_u32(u32(0x3f800000))) == u32(0x7fe00000)
+}
+fold_payload_under_hypothesis: theorem (p: u32) {
+  p != u32(0x7fa00000) || u32_bits_f32(f32_bits_u32(p) * f32_bits_u32(u32(0x3f800000))) == u32(0x7fe00000)
+}
+equal_operands_two_applications: theorem (x: f32, y: f32) {
+  u32_bits_f32(x) != u32_bits_f32(y) || u32_bits_f32(x * x) == u32_bits_f32(y * y)
+}
+equal_operands_same: theorem (x: f32, y: f32) {
+  a: f32 = x * x
+  b: f32 = y * y
+  u32_bits_f32(x) != u32_bits_f32(y) || (is_nan(a) && is_nan(b)) || u32_bits_f32(a) == u32_bits_f32(b)
+}
+is_nan_under_hypothesis: theorem (p: u32) {
+  p != u32(0x7fa00000) || is_nan(f32_bits_u32(p) * f32_bits_u32(u32(0x3f800000)))
+}
+
 // What stays decided: whether the result is a NaN; the quiet bit where no
 // operand is a signaling NaN; one bound value against itself; two
 // applications up to the NaN.
@@ -157,12 +180,12 @@ main: (): i32 {
 }
 `
 	verdicts, out := proveVerdicts(t, "probes.oak", theorems+"\nmain: (): i32 = 0\n")
-	for _, name := range []string{"min_nan_is_quiet", "fold_payload", "widen_quiet", "mul_one_quiet", "two_applications"} {
+	for _, name := range []string{"min_nan_is_quiet", "fold_payload", "widen_quiet", "mul_one_quiet", "two_applications", "fold_payload_by_cancellation", "fold_payload_under_hypothesis", "equal_operands_two_applications"} {
 		if verdicts[name] != "open" {
 			t.Errorf("%s is %q, want open: the claim is about which NaN an operation yields", name, verdicts[name])
 		}
 	}
-	for _, name := range []string{"min_nan_is_nan", "fold_is_nan", "mul_one_is_nan", "zero_over_zero_is_quiet", "quiet_in_quiet_out", "numbers_make_quiet", "one_binding", "same_up_to_nan"} {
+	for _, name := range []string{"min_nan_is_nan", "fold_is_nan", "mul_one_is_nan", "zero_over_zero_is_quiet", "quiet_in_quiet_out", "numbers_make_quiet", "one_binding", "same_up_to_nan", "equal_operands_same", "is_nan_under_hypothesis"} {
 		if verdicts[name] != "decided" {
 			t.Errorf("%s is %q, want decided: it holds for every NaN the rule allows", name, verdicts[name])
 		}
