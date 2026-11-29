@@ -115,6 +115,40 @@ func TestCPUFeatures(t *testing.T) {
 	}
 }
 
+// The A extension is decided only for a processor name that spells its
+// extensions (docs/spec/69-riscv-memory-refinement.md §3): the freestanding
+// defaults lack it, the hosted baseline has it, and a named processor is
+// left to the C build's lock-free assertion.
+func TestCPUFeaturesLacksAtomicExtension(t *testing.T) {
+	bare := Target{OS: OSFreestanding, Arch: ArchRiscv64}
+	bare32 := Target{OS: OSFreestanding, Arch: ArchRiscv32}
+	linux := Target{OS: OSLinux, Arch: ArchRiscv64}
+	for _, c := range []struct {
+		tgt       Target
+		cpu       string
+		processor string
+		lacks     bool
+	}{
+		{bare, "", "generic_rv64+m", true},
+		{bare32, "", "generic_rv32+m", true},
+		{bare, "generic_rv64+m", "generic_rv64+m", true},
+		{bare, "generic_rv64+m+a", "generic_rv64+m+a", false},
+		{bare, "rv64imc", "rv64imc", true},
+		{bare, "rv64imac", "rv64imac", false},
+		{bare, "rv64gc", "rv64gc", false},
+		{bare, "sifive_u74", "sifive_u74", false},
+		{linux, "", "", false},
+		{linux, "generic_rv64+m", "generic_rv64+m", true},
+		{Target{OS: OSFreestanding, Arch: ArchArm64}, "", "", false},
+		{Target{OS: OSFreestanding, Arch: ArchArm}, "cortex_m0", "", false},
+	} {
+		processor, lacks := c.tgt.LacksAtomicExtension(c.cpu)
+		if processor != c.processor || lacks != c.lacks {
+			t.Errorf("%s %q: (%q, %v), want (%q, %v)", c.tgt, c.cpu, processor, lacks, c.processor, c.lacks)
+		}
+	}
+}
+
 // wasip1/wasm32 is a C-backend target: ILP32, no native lane, a Wasm
 // container for a WASI preview 1 host, compiled by zig's or clang's wasm32
 // driver against wasi-libc.

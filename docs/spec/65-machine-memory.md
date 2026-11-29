@@ -307,7 +307,11 @@ instead of linking a hidden lock. A build that has audited the fallback and
 accepts it defines `OAK_ATOMIC_ACCEPT_LOCKED`; that define is the "accepted
 bounded implementation" and is visible in the build line, not in the
 program. Under the strict profile the block has no opt-out: the
-zero-warning posture reaches the C build (`85-discipline.md` §7). Carriers the program never declares are not asserted, so a
+zero-warning posture reaches the C build (`85-discipline.md` §7). One case is
+reported by Oak before the C compiler runs: a RISC-V processor known to lack
+the A extension, which admits no carrier, is refused against each cell's
+declaration as `OAK-R0402` (`69-riscv-memory-refinement.md` §3); the same
+opt-out lifts it. Carriers the program never declares are not asserted, so a
 `u32`-only program still builds on a core without 64-bit exclusives.
 (`codegen/memory.go` `emitAtomicAdmission`; `compiler/e2e_atomic_admission_test.go`
 cross-compiles the same C for Cortex-M4, where it builds, and Cortex-M0+,

@@ -210,7 +210,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	// The processor selects the asm lane's extensions. The Wasm profile
 	// above has none, so an OAKCPU in the environment never reaches it.
-	comp = comp.WithCPU(o.cpu)
+	comp = comp.WithCPU(o.cpu).WithLockedAtomicsAccepted(toolchain.AcceptsLockedAtomics(nil))
 	if o.lines {
 		comp = comp.WithLineDirectives()
 	}

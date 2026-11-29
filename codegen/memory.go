@@ -492,6 +492,21 @@ func (cg *CodeGenerator) noteAtomicCarrier(typeExpr ast.Expression) {
 		cg.atomicCarriers = make(map[string]bool)
 	}
 	cg.atomicCarriers[carrier] = true
+	for _, seen := range cg.atomicCells {
+		if seen == typeExpr {
+			return
+		}
+	}
+	cg.atomicCells = append(cg.atomicCells, typeExpr)
+}
+
+// AtomicCells returns the Atomic[T] type expressions the generated program
+// declares storage for — named cells, record fields, locals — in emission
+// order, each once. They are the declarations the lock-free admission
+// block asserts for, so a target-level refusal can name them
+// (docs/spec/65-machine-memory.md §6).
+func (cg *CodeGenerator) AtomicCells() []ast.Expression {
+	return append([]ast.Expression(nil), cg.atomicCells...)
 }
 
 // lockFreeConditionC is the C integer constant expression that holds when

@@ -31,6 +31,10 @@ type CodeGenerator struct {
 	// <stdatomic.h> was emitted, which the block's macros need.
 	atomicCarriers  map[string]bool
 	atomicsIncluded bool
+	// atomicCells are the Atomic[T] type expressions those carriers were
+	// read from, in emission order: the declarations a target that admits
+	// no atomic is reported against (AtomicCells).
+	atomicCells []ast.Expression
 	// strictAdmission drops the OAK_ATOMIC_ACCEPT_LOCKED opt-out from the
 	// lock-free admission block: a strict-profile build never accepts a
 	// locked atomic fallback (docs/spec/85-discipline.md §7).

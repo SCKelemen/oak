@@ -80,9 +80,66 @@ orders are spelled literally.
 ## 3. Lock-free admission
 
 The RISC-V compile carries the same `_Static_assert(__atomic_always_lock_free(...))`
-admission for `u8`, `u16`, `u32`, `u64` as the AArch64 layer, so a `rv64gc`
-build of a program with a `u32` fetch-add fails in the C compiler rather
-than pulling a locked routine from libatomic.
+admission for `u8`, `u16`, `u32`, `u64` as the AArch64 layer, so a build
+whose carrier is not lock-free fails in the C compiler rather than pulling a
+locked routine from libatomic.
+
+**The A extension.** Every mapping in §1 and §2 is a load or store between
+fences, an AMO, or an LR/SC pair. The AMOs and LR/SC are the A extension;
+a processor without it has no lock-free read-modify-write, and a C compiler
+reports every carrier as not lock-free there (the max lock-free size is 0).
+This chapter therefore covers a build only for a processor with A, and the
+toolchain's defaults are:
+
+| Target | Default processor | A | A program with an atomic cell |
+| --- | --- | --- | --- |
+| `linux/riscv64` | the toolchain's baseline, `rv64gc` | yes | builds; atomics are the instructions of §2, no libatomic reference |
+| `freestanding/riscv64` | `generic_rv64+m` (RV64IM) | no | refused by Oak (`OAK-R0402`) |
+| `freestanding/riscv32` | `generic_rv32+m` (RV32IM) | no | refused by Oak (`OAK-R0402`) |
+
+The refusal is Oak's, not the C compiler's. When the build's processor
+(`--cpu`, else `OAKCPU`, else the target's default) is known to lack A, the
+C stage reports each atomic cell the program declares storage for — the
+program's own before the standard library's, at most eight — against the
+word `Atomic` of its declaration, with code `OAK-R0402`:
+
+```text
+error[OAK-R0402]: cell.oak:3:7: Atomic[u32] cannot be built for
+freestanding/riscv64: RISC-V atomics need the A extension (lr/sc and the
+amo instructions), which the processor generic_rv64+m (the default for
+freestanding/riscv64) does not have; build with --cpu generic_rv64+m+a
+(docs/spec/69-riscv-memory-refinement.md section 3)
+```
+
+No C compiler is run and nothing is written; `--emit-c` is refused the same
+way. A program that declares no cell builds for these processors as before.
+
+"Known to lack A" is decided only for a processor name that spells its
+extensions: a `generic…` name with feature suffixes (`generic_rv64+m`), or
+an ISA string (`rv64imc`). For any other named processor (`sifive_u74`) Oak
+does not decide, and the static assertion above remains the check. The
+processor is Oak's, as it is for the asm lane (`90-backend.md` §2a): a
+compiler named by `OAK_CC`, and a GNU cross compiler, are not passed
+`-mcpu`, so a build through one of them for a processor with A names it
+with `--cpu`.
+
+The audited opt-out of `65-machine-memory.md` §6 lifts the refusal with the
+assertion it lifts: `OAK_CC` with `-DOAK_ATOMIC_ACCEPT_LOCKED` in
+`OAK_CFLAGS`, under the default profile only. Such a build calls the C
+library's locked `__atomic_*` routines, which the build must supply and
+which this chapter does not cover: none of §1, §2 or §4 describes it. The
+strict profile has no opt-out.
+
+`TestE2EAtomicExtensionRefusedOnRISCVWithoutA` holds the table and the
+opt-out for both emitters; `TestE2EAtomicExtensionAgreesWithTheCCompiler`
+compiles the same C without A (the C compiler's assertion fails) and with A
+(`amoadd.w`, no `__atomic_` reference); `TestBuildRefusesAtomicsOnRISCVWithoutA`
+runs `oak build` for the two freestanding defaults.
+
+Whether the freestanding defaults should carry A is not decided here. The
+64-bit default is RV64IM because the C the backend emits leans on the
+integer multiply and the companion object is soft-float; A changes neither.
+It would change the default ISA of a target, which is the owner's decision.
 
 ## 4. Formal instruction-class model
 

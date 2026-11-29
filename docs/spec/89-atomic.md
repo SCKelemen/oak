@@ -327,18 +327,21 @@ of a multi-field record element.
 
 ## 9. Gaps and follow-ups
 
-- **A located admission diagnostic.** `75-standard-library.md` §3.1 asks for
-  a located explanation. The target and processor are known when the C is
-  emitted, where `compiler/section_spelling.go` already reports a
-  target-dependent rule against a declaration. The same stage should reject
-  an `Atomic[T]` declaration whose carrier §6 rejects for the build's target
-  and processor, under the strict profile (the default profile's opt-out is
-  a C define the compiler cannot see), with the static assertion kept as the
-  backstop for processors the table does not name.
+- **A located admission diagnostic, beyond RISC-V.**
+  `75-standard-library.md` §3.1 asks for a located explanation. It exists
+  for one case: a RISC-V processor known to lack the A extension is refused
+  against each `Atomic[T]` declaration as `OAK-R0402`
+  (`compiler/atomic_extension.go`; `69-riscv-memory-refinement.md` §3), in
+  both profiles, with the default profile's opt-out read from the build
+  environment. The other rejections of §6 — a 64-bit carrier on a 32-bit
+  target, any carrier on a Cortex-M0 — still reach the user as the C
+  compiler's static assertion, which also remains the backstop for
+  processors whose names do not spell their extensions.
 - **The freestanding RISC-V defaults admit no atomic.** `generic_rv64+m` and
-  `generic_rv32+m` lack the A extension, so every program with a cell fails
-  its C build on the default freestanding RISC-V processor until `--cpu`
-  names `+a`.
+  `generic_rv32+m` lack the A extension, so every program with a cell is
+  refused for the default freestanding RISC-V processor (`OAK-R0402`) until
+  `--cpu` names `+a`. Whether those defaults should carry A is an open
+  decision (`69-riscv-memory-refinement.md` §3).
 - **Weak compare-exchange.** Only strong exists. On exclusive-pair targets a
   loop around a strong compare-exchange nests two loops; a weak form would
   let the compositions and the rings be one.
