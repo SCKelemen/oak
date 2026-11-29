@@ -37,6 +37,18 @@ leading_zeros: (x: u64) -> u64 = arm64.clz64(x)
 
 reversed_bits: (x: u32) -> u32 = arm64.rbit32(x)
 
+// The population count is four instructions through a vector register;
+// the two-operand rows are one instruction each.
+pub ones: (x: u64) -> u64 = arm64.cnt64(x)
+
+pub ones32: (x: u32) -> u32 = arm64.cnt32(x)
+
+pub turned: (x: u32, n: u32) -> u32 = arm64.rorv32(x, n)
+
+pub turned64: (x: u64, n: u64) -> u64 = arm64.rorv64(x, n)
+
+pub high_word: (a: u64, b: u64) -> u64 = arm64.umulh(a, b)
+
 main: (): i32 {
   first: u64 = ticks()
   second: u64 = fenced_ticks()
@@ -45,6 +57,11 @@ main: (): i32 {
   assert(swap_bytes(u32(0x11223344)) == u32(0x44332211))
   assert(leading_zeros(u64(1)) == u64(63))
   assert(reversed_bits(u32(1)) == u32(0x80000000))
+  assert(ones(u64(0xF0F0F0F0F0F0F0F1)) == u64(33))
+  assert(ones32(u32(0xF000000F)) == u32(8))
+  assert(turned(u32(0x80000001), u32(33)) == u32(0xC0000000))
+  assert(turned64(u64(1), u64(65)) == u64(0x8000000000000000))
+  assert(high_word(u64(18446744073709551600), u64(1311768467463790321)) == u64(1311768467463790319))
   42
 }
 `
@@ -67,7 +84,7 @@ func TestE2ENativeInstructionFunctions(t *testing.T) {
 			t.Errorf("%s was not lowered by the native backend; diagnostics:\n%s", fn, joined)
 		}
 	}
-	for _, fn := range []string{"swap_bytes", "leading_zeros", "reversed_bits"} {
+	for _, fn := range []string{"swap_bytes", "leading_zeros", "reversed_bits", "ones", "ones32", "turned", "turned64", "high_word"} {
 		if !strings.Contains(joined, "asm unit "+fn+": proven") {
 			t.Errorf("%s must be proven equal to its Oak body (the verifier's instruction terms); diagnostics:\n%s", fn, joined)
 		}

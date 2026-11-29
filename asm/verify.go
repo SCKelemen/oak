@@ -9485,6 +9485,31 @@ func instructionFunction(call *ast.InvocationExpression) (op string, width int, 
 	return "", 0, false
 }
 
+// binaryInstructionFunction recognizes a call to a two-operand scalar arm64
+// instruction function — the variable rotation and the high product — and
+// names the verifier's term, the one the ISA lowering gives `ror` with a
+// register count and `umulh` (asm/isa_semantics.go).
+func binaryInstructionFunction(call *ast.InvocationExpression) (op string, width int, ok bool) {
+	access, isDot := call.Function.(*ast.IndexExpression)
+	if !isDot || !access.Dot || len(call.Arguments) != 2 {
+		return "", 0, false
+	}
+	library, isLibrary := access.Left.(*ast.Identifier)
+	member, isMember := access.Index.(*ast.Identifier)
+	if !isLibrary || !isMember || library.Value != "arm64" {
+		return "", 0, false
+	}
+	switch member.Value {
+	case "rorv32":
+		return "ror", 32, true
+	case "rorv64":
+		return "ror", 64, true
+	case "umulh":
+		return "umulh", 64, true
+	}
+	return "", 0, false
+}
+
 // declareTables makes the program's constant tables readable as spans:
 // T[k] is the element term the asm side's load through `adrl`/`la` gives,
 // len(T) the constant element count.
@@ -9934,6 +9959,21 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 				return nil, reason, false
 			}
 			value := binaryTerm(member, truncate(operand, memberWidth), constTerm(0, memberWidth))
+			if memberWidth < width {
+				return zeroExtend(value, width), "", true
+			}
+			return truncate(value, width), "", true
+		}
+		if member, memberWidth, isInstruction := binaryInstructionFunction(e); isInstruction {
+			left, reason, ok := lo.lower(e.Arguments[0], memberWidth)
+			if !ok {
+				return nil, reason, false
+			}
+			right, reason, ok := lo.lower(e.Arguments[1], memberWidth)
+			if !ok {
+				return nil, reason, false
+			}
+			value := binaryTerm(member, truncate(left, memberWidth), truncate(right, memberWidth))
 			if memberWidth < width {
 				return zeroExtend(value, width), "", true
 			}
@@ -10550,6 +10590,9 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 			}
 		}
 		if _, w, isInstruction := instructionFunction(e); isInstruction {
+			return w, false, true
+		}
+		if _, w, isInstruction := binaryInstructionFunction(e); isInstruction {
 			return w, false, true
 		}
 		if len(e.Arguments) == 1 {

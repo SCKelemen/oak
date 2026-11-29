@@ -336,6 +336,7 @@ var arm64IntrinsicWidths = map[string]bool{
 	"rbit32": true, "rbit64": true,
 	"clz32": true, "clz64": true,
 	"cnt32": true, "cnt64": true,
+	"rorv32": true, "rorv64": true, "umulh": true,
 }
 
 // collectUsedIntrinsics scans the program for scalar arm64 instruction
@@ -625,6 +626,45 @@ var arm64HelperSources = map[string]string{
   x = (x & 0x3333333333333333u) + ((x >> 2) & 0x3333333333333333u);
   x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0Fu;
   return (x * 0x0101010101010101u) >> 56;
+#endif
+}
+`,
+	// RORV takes its count modulo the width; the portable form masks both
+	// shift counts so neither reaches the width.
+	"rorv32": `static inline u32 oak_arm64_rorv32( u32 x, u32 n ) {
+#if defined(__aarch64__) && !defined(OAK_PORTABLE_INTRINSICS)
+  u32 r;
+  __asm__("ror %w0, %w1, %w2" : "=r"(r) : "r"(x), "r"(n));
+  return r;
+#else
+  return (x >> (n & 31u)) | (x << ((32u - (n & 31u)) & 31u));
+#endif
+}
+`,
+	"rorv64": `static inline u64 oak_arm64_rorv64( u64 x, u64 n ) {
+#if defined(__aarch64__) && !defined(OAK_PORTABLE_INTRINSICS)
+  u64 r;
+  __asm__("ror %0, %1, %2" : "=r"(r) : "r"(x), "r"(n));
+  return r;
+#else
+  return (x >> (n & 63u)) | (x << ((64u - (n & 63u)) & 63u));
+#endif
+}
+`,
+	// UMULH: the high word of the 128-bit unsigned product. The portable
+	// form is the product by 32-bit halves, which needs no integer wider
+	// than the operands.
+	"umulh": `static inline u64 oak_arm64_umulh( u64 a, u64 b ) {
+#if defined(__aarch64__) && !defined(OAK_PORTABLE_INTRINSICS)
+  u64 r;
+  __asm__("umulh %0, %1, %2" : "=r"(r) : "r"(a), "r"(b));
+  return r;
+#else
+  u64 a_low = a & 0xFFFFFFFFu, a_high = a >> 32;
+  u64 b_low = b & 0xFFFFFFFFu, b_high = b >> 32;
+  u64 middle = a_high * b_low + ((a_low * b_low) >> 32);
+  u64 cross = (middle & 0xFFFFFFFFu) + a_low * b_high;
+  return a_high * b_high + (middle >> 32) + (cross >> 32);
 #endif
 }
 `,

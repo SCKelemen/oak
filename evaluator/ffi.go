@@ -96,6 +96,9 @@ func evalArm64Intrinsic(member string, args []ast.Expression, env *object.Enviro
 	if arm64VectorMembers[member] {
 		return evalArm64VectorIntrinsic(member, args, env)
 	}
+	if arm64BinaryMembers[member] {
+		return evalArm64BinaryIntrinsic(member, args, env)
+	}
 	if len(args) != 1 {
 		return newError("arm64.%s takes exactly one argument", member)
 	}
@@ -126,6 +129,39 @@ func evalArm64Intrinsic(member string, args []ast.Expression, env *object.Enviro
 		return &object.Integer{Value: int64(bits.OnesCount64(uint64(operand.Value)))}
 	}
 	return newError("the arm64 library has no instruction function arm64.%s", member)
+}
+
+// arm64BinaryMembers are the two-operand scalar instruction functions
+// (docs/spec/92-ffi.md section 3.2).
+var arm64BinaryMembers = map[string]bool{"rorv32": true, "rorv64": true, "umulh": true}
+
+// evalArm64BinaryIntrinsic is the interpreter's definition of RORV and
+// UMULH: the rotation count is taken modulo the width, and the high word
+// is that of the full 128-bit unsigned product.
+func evalArm64BinaryIntrinsic(member string, args []ast.Expression, env *object.Environment) object.Object {
+	if len(args) != 2 {
+		return newError("arm64.%s takes exactly two arguments", member)
+	}
+	var operands [2]uint64
+	for i, arg := range args {
+		value := Eval(arg, env)
+		if isError(value) {
+			return value
+		}
+		integer, ok := value.(*object.Integer)
+		if !ok {
+			return newError("arm64.%s requires integer operands, got %s", member, value.Type())
+		}
+		operands[i] = uint64(integer.Value)
+	}
+	switch member {
+	case "rorv32":
+		return &object.Integer{Value: int64(bits.RotateLeft32(uint32(operands[0]), -int(operands[1]%32)))}
+	case "rorv64":
+		return &object.Integer{Value: int64(bits.RotateLeft64(operands[0], -int(operands[1]%64)))}
+	}
+	high, _ := bits.Mul64(operands[0], operands[1])
+	return &object.Integer{Value: int64(high)}
 }
 
 var arm64VectorMembers = map[string]bool{

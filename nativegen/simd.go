@@ -897,9 +897,20 @@ func (g *generator) simdPopcount(member string, args []ast.Expression) (int, err
 	if err != nil {
 		return 0, err
 	}
+	if err := g.populationCount(r, typ); err != nil {
+		return 0, err
+	}
+	return r, nil
+}
+
+// populationCount replaces the value in r with its count of one bits.
+// Baseline Armv8-A has no scalar population count: the value moves to a
+// vector register, CNT counts each byte lane, ADDV sums the lanes, and the
+// sum moves back — the four instructions a C compiler selects for ctpop.
+func (g *generator) populationCount(r int, typ scalar) error {
 	v, err := g.alloc(vecShapes["U8x16"])
 	if err != nil {
-		return 0, err
+		return err
 	}
 	n := v - vecBase
 	if typ.wide() {
@@ -911,7 +922,7 @@ func (g *generator) simdPopcount(member string, args []ast.Expression) (int, err
 	g.emit("addv", breg(n), vreg(n, "8b"))
 	g.emit("umov", wr(r), laneB0(n))
 	g.release(v)
-	return r, nil
+	return nil
 }
 
 // VectorContractSuffix marks the native symbol of a function whose

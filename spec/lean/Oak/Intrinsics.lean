@@ -182,4 +182,72 @@ theorem popcount_eq_zero_iff (bits : List Bool) : popcount bits = 0 ↔ true ∉
     | true => simp [popcount]
     | false => simp [popcount, ih]
 
+/-! ## The two-operand rows (docs/spec/92-ffi.md §3.2)
+
+`arm64.umulh` is `UMULH`, the high word of the 128-bit unsigned product, and
+`arm64.rorv32` / `arm64.rorv64` are `RORV`, the rotation toward the low end by
+a count the instruction reduces modulo the width. Both are total. They are
+stated over the machine words themselves: a product is a fact about numbers,
+and a rotation is `BitVec.rotateRight`, which reduces its count the same way. -/
+
+/-- `UMULH`: `⌊a · b / 2^64⌋`. -/
+def umulh (a b : UInt64) : UInt64 := UInt64.ofNat (a.toNat * b.toNat / 2 ^ 64)
+
+/-- The high word fits: the quotient is below `2^64`, so the definition wraps
+nothing. -/
+theorem umulh_toNat (a b : UInt64) : (umulh a b).toNat = a.toNat * b.toNat / 2 ^ 64 := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have hlt : a.toNat * b.toNat / 2 ^ 64 < 2 ^ 64 := by
+    apply Nat.div_lt_of_lt_mul
+    exact Nat.mul_lt_mul'' ha hb
+  simp only [umulh, UInt64.toNat_ofNat']
+  exact Nat.mod_eq_of_lt hlt
+
+/-- **`UMULH` and `MUL` are the two words of the product**: `high · 2^64 +
+low = a · b` over the naturals. -/
+theorem umulh_mul (a b : UInt64) :
+    (umulh a b).toNat * 2 ^ 64 + (a * b).toNat = a.toNat * b.toNat := by
+  rw [umulh_toNat, UInt64.toNat_mul]
+  have := Nat.div_add_mod (a.toNat * b.toNat) (2 ^ 64)
+  rw [Nat.mul_comm] at this
+  exact this
+
+/-- The operands commute. -/
+theorem umulh_comm (a b : UInt64) : umulh a b = umulh b a := by
+  simp [umulh, Nat.mul_comm]
+
+/-- A product with zero or one has no high word. -/
+theorem umulh_zero (a : UInt64) : umulh a 0 = 0 := by
+  simp [umulh]
+
+theorem umulh_one (a : UInt64) : umulh a 1 = 0 := by
+  have ha := a.toNat_lt
+  apply UInt64.toNat_inj.mp
+  rw [umulh_toNat]
+  simp only [UInt64.toNat_one, Nat.mul_one, UInt64.toNat_zero]
+  exact Nat.div_eq_of_lt ha
+
+/-- `RORV` at 32 bits. -/
+def rorv32 (x n : UInt32) : UInt32 := UInt32.ofBitVec (x.toBitVec.rotateRight n.toNat)
+
+/-- `RORV` at 64 bits. -/
+def rorv64 (x n : UInt64) : UInt64 := UInt64.ofBitVec (x.toBitVec.rotateRight n.toNat)
+
+/-- **The count is taken modulo the width.** -/
+theorem rorv32_mod (x n : UInt32) :
+    rorv32 x n = UInt32.ofBitVec (x.toBitVec.rotateRight (n.toNat % 32)) := by
+  simp [rorv32, BitVec.rotateRight]
+
+theorem rorv64_mod (x n : UInt64) :
+    rorv64 x n = UInt64.ofBitVec (x.toBitVec.rotateRight (n.toNat % 64)) := by
+  simp [rorv64, BitVec.rotateRight]
+
+/-- A rotation by zero is the operand. -/
+theorem rorv32_zero (x : UInt32) : rorv32 x 0 = x := by
+  simp [rorv32, BitVec.rotateRight_def]
+
+theorem rorv64_zero (x : UInt64) : rorv64 x 0 = x := by
+  simp [rorv64, BitVec.rotateRight_def]
+
 end Oak.Intrinsics

@@ -319,6 +319,15 @@ main: (): i32 {
   assert(arm64.cnt64(^u64(0)) == u64(64))
   assert(arm64.cnt64(^w) == u64(64) - arm64.cnt64(w))
   assert(arm64.clz64(u64(255)) == u64(56))
+  assert(arm64.rorv32(u32(2147483649), u32(33)) == u32(3221225472))
+  assert(arm64.rorv32(v, u32(32)) == v)
+  assert(arm64.rorv32(arm64.rorv32(v, u32(7)), u32(0) - u32(7)) == v)
+  assert(arm64.rorv64(u64(1), u64(1)) == u64(9223372036854775808))
+  assert(arm64.rorv64(arm64.rorv64(w, u64(77)), u64(0) - u64(77)) == w)
+  assert(arm64.umulh(u64(4294967296), u64(4294967296)) == u64(1))
+  assert(arm64.umulh(^u64(0), ^u64(0)) == ^u64(0) - u64(1))
+  assert(arm64.umulh(u64(18446744073709551600), u64(1311768467463790321)) == u64(1311768467463790319))
+  assert(arm64.umulh(w, u64(1)) == u64(0))
   56
 }
 `

@@ -7487,6 +7487,25 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 			left, right = right, left
 		}
 	}
+	if zero, leftConst := g.constantOperand(left, typ); leftConst && zero == 0 && mnemonic == "sub" && !g.rvLane {
+		if _, rightConst := g.constantOperand(right, typ); !rightConst {
+			// `0 - x` is one `neg`, not a zero materialized and subtracted
+			// from (a left rotation's count, `ror` by the negation).
+			r, rfixed, err := g.operand(right, typ)
+			if err != nil {
+				return 0, err
+			}
+			out := r
+			if rfixed {
+				if out, err = g.alloc(typ); err != nil {
+					return 0, err
+				}
+			}
+			g.emit("neg", reg(out, typ), reg(r, typ))
+			g.normalize(out, typ)
+			return out, nil
+		}
+	}
 	l, lfixed, err := g.operand(left, typ)
 	if err != nil {
 		return 0, err
@@ -10266,6 +10285,20 @@ var scalarInstructions = map[string]struct {
 	"rev32": {"rev", "u32"}, "rev64": {"rev", "u64"},
 	"rbit32": {"rbit", "u32"}, "rbit64": {"rbit", "u64"},
 	"clz32": {"clz", "u32"}, "clz64": {"clz", "u64"},
+	// CNT is the vector instruction: the scalar function is the four-
+	// instruction sequence through a vector register (populationCount).
+	"cnt32": {"cnt", "u32"}, "cnt64": {"cnt", "u64"},
+}
+
+// binaryInstructions are the two-operand integer functions of the library:
+// `ror` with a register count is RORV, which takes the count modulo the
+// width, and `umulh` is the high word of the unsigned 64-bit product.
+var binaryInstructions = map[string]struct {
+	mnemonic string
+	typ      string
+}{
+	"rorv32": {"ror", "u32"}, "rorv64": {"ror", "u64"},
+	"umulh": {"umulh", "u64"},
 }
 
 // instructionFunctionType is the result type of an instruction function in
@@ -10278,6 +10311,9 @@ func instructionFunctionType(member string) (scalar, error) {
 		return scalars["u64"], nil
 	}
 	if op, isScalar := scalarInstructions[member]; isScalar {
+		return scalars[op.typ], nil
+	}
+	if op, isBinary := binaryInstructions[member]; isBinary {
 		return scalars[op.typ], nil
 	}
 	return scalar{}, unsupported("the instruction function arm64.%s in value position", member)
@@ -10308,8 +10344,41 @@ func (g *generator) instructionValue(member string, e *ast.InvocationExpression,
 		if err != nil {
 			return 0, err
 		}
+		if op.mnemonic == "cnt" {
+			if err := g.populationCount(r, operand); err != nil {
+				return 0, err
+			}
+			return r, nil
+		}
 		g.emit(op.mnemonic, reg(r, operand), reg(r, operand))
 		return r, nil
+	}
+	if op, isBinary := binaryInstructions[member]; isBinary {
+		if len(e.Arguments) != 2 {
+			return 0, unsupported("arm64.%s takes two arguments", member)
+		}
+		// Both operands are read where they lie; the result takes the left
+		// operand's scratch, or a fresh register when the left is a variable.
+		operand := scalars[op.typ]
+		l, lfixed, err := g.operand(e.Arguments[0], operand)
+		if err != nil {
+			return 0, err
+		}
+		r, rfixed, err := g.operand(e.Arguments[1], operand)
+		if err != nil {
+			return 0, err
+		}
+		out := l
+		if lfixed {
+			if out, err = g.alloc(operand); err != nil {
+				return 0, err
+			}
+		}
+		g.emit(op.mnemonic, reg(out, operand), reg(l, operand), reg(r, operand))
+		if !rfixed {
+			g.release(r)
+		}
+		return out, nil
 	}
 	return 0, unsupported("the instruction function arm64.%s", member)
 }

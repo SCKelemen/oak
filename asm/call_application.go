@@ -172,6 +172,9 @@ func (lo *oakLowering) finiteCallApplication(callee *ast.FunctionStatement, visi
 			if _, _, instruction := instructionFunction(node); instruction {
 				return
 			}
+			if _, _, instruction := binaryInstructionFunction(node); instruction {
+				return
+			}
 			ident, direct := node.Function.(*ast.Identifier)
 			if !direct {
 				safe = false

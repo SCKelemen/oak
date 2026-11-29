@@ -349,6 +349,12 @@ var arm64Intrinsics = map[string]*FunctionType{
 	"clz64":  {Parameters: []Type{&PrimitiveType{Name: "u64"}}, ReturnType: &PrimitiveType{Name: "u64"}},
 	"cnt32":  {Parameters: []Type{&PrimitiveType{Name: "u32"}}, ReturnType: &PrimitiveType{Name: "u32"}},
 	"cnt64":  {Parameters: []Type{&PrimitiveType{Name: "u64"}}, ReturnType: &PrimitiveType{Name: "u64"}},
+	// The two-operand rows: the variable rotation (the count is taken
+	// modulo the width, as RORV does) and the high word of the unsigned
+	// 64-bit product.
+	"rorv32": {Parameters: []Type{&PrimitiveType{Name: "u32"}, &PrimitiveType{Name: "u32"}}, ReturnType: &PrimitiveType{Name: "u32"}},
+	"rorv64": {Parameters: []Type{&PrimitiveType{Name: "u64"}, &PrimitiveType{Name: "u64"}}, ReturnType: &PrimitiveType{Name: "u64"}},
+	"umulh":  {Parameters: []Type{&PrimitiveType{Name: "u64"}, &PrimitiveType{Name: "u64"}}, ReturnType: &PrimitiveType{Name: "u64"}},
 
 	// Horizontal vector instructions (docs/spec/93-simd.md section 2).
 	"uaddlv_u8x16": {Parameters: []Type{&SimdType{Name: "U8x16"}}, ReturnType: &PrimitiveType{Name: "u32"}},
