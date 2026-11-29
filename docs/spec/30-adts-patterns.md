@@ -38,6 +38,20 @@ fixed-width `u32` tag holding the declaration index, then the payload union,
 with its layout asserted at C compile time — is specified in `92-ffi.md`
 §2.6, which is what lets a `pub` function hand a union to C directly.
 
+The interpreter — the evaluator behind the exhaustive rung of `oak prove`
+(`125-verification.md` §3) and behind the REPL — does not monomorphize. It
+holds each sum type's declaration and builds a value of an instantiation as
+a value of that declaration: `.Some(42)` checked against `Option[i32]`
+evaluates to `Option.Some(42)`, as the qualified form does. The checker has
+fixed the instantiation of every expression, so the declaration, the
+variant and the payload identify the value. The interpreter reads the same
+record as the backends: the checker's resolution of a constructor names an
+instantiation by its symbol, and the checker's record of that symbol names
+the template (`20-types.md` §11.2). The symbol is never read back as text.
+`Label[A, B]` and `Label_A[B]` share the spelling `Label_A_B`, and a program
+may declare a `Wrap_u8` of its own beside `Wrap[u8]`
+(`prove/generic_instances_test.go`).
+
 ## 2. Construction
 
 Canonical qualified form:
