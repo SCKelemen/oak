@@ -7,6 +7,7 @@ pub Family: type = Any | IPv4 | IPv6
 pub Transport: type = Tcp | Udp
 // Unscoped address bits. An IPv6 interface zone is part of a socket endpoint.
 pub(opaque) IP: type = struct { version: u32, a: u32, b: u32, c_word: u32, d: u32 }
+pub(opaque) Prefix: type = struct { address: IP, bits: u32 }
 pub HostPort: type = struct { host_size: u32, port_size: u32 }
 
 native_parse_ip: (p: c.Ptr, n: c.Size, out: c.Ptr, count: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_net_parse_ip")
@@ -15,13 +16,13 @@ native_split: (p: c.Ptr, n: c.Size, h: c.Ptr, hn: c.Size, s: c.Ptr, sn: c.Size, 
 native_lookup_ip: (p: c.Ptr, n: c.Size, family: c.UInt32, dst: c.Ptr, count: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block, Memory.Allocate } = c.extern("oak_net_lookup_ip")
 native_lookup_port: (udp: c.UInt32, p: c.Ptr, n: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block, Memory.Allocate } = c.extern("oak_net_lookup_port")
 
-pub parse_ip: (text: string): Result[IP, status.Code] {
-  src: []u8 = str_bytes(text)
+parse_ip_bytes: (src: []u8): Result[IP, status.Code] {
   value: [1]IP
   out: [*]IP = span(&value)
   result: i64 = i64(native_parse_ip(c.span_of(src), c.span_mut_of(out)))
   result < i64(0) ? { .Err(status.from_native(result)) } | { .Ok(out[0]) }
 }
+pub parse_ip: (text: string): Result[IP, status.Code] = parse_ip_bytes(str_bytes(text))
 pub is_ipv4: (ip: IP): Bool = ip.version == u32(4)
 pub is_ipv6: (ip: IP): Bool = ip.version == u32(6)
 
@@ -60,6 +61,89 @@ pub format_ip: (ip: IP, dst: [*]u8): Result[u32, status.Code] {
   src: []IP = view(&value)
   status.count(i64(native_format_ip(c.span_of(src), c.span_mut_of(dst))))
 }
+
+// A CIDR prefix retains the original address. Mask explicitly to obtain the
+// network address. Mapped IPv6 prefixes use a 128-bit address space.
+pub prefix_addr: (p: Prefix): IP = p.address
+pub prefix_bits: (p: Prefix): u32 = p.bits
+pub prefix_valid: (p: Prefix): Bool =
+  (is_ipv4(p.address) && p.bits <= u32(32)) || (is_ipv6(p.address) && p.bits <= u32(128))
+
+pub prefix_from: (ip: IP, bits: u32): Result[Prefix, status.Code] {
+  p: Prefix = Prefix { address: ip, bits: bits }
+  prefix_valid(p) ? { .Ok(p) } | { .Err(.InvalidArgument) }
+}
+
+prefix_length: (digits: []u8): Result[u32, status.Code] {
+  n: u32 = len(digits)
+  n == u32(0) || n > u32(3) || (n > u32(1) && digits[0] == u8(48)) ? { .Err(.InvalidArgument) } | {
+    i: u32 = u32(0)
+    value: u32 = u32(0)
+    while i < n && digits[i] >= u8(48) && digits[i] <= u8(57) {
+      value = value * u32(10) + u32(digits[i] - u8(48))
+      i = i + u32(1)
+    }
+    i == n ? { .Ok(value) } | { .Err(.InvalidArgument) }
+  }
+}
+
+pub parse_prefix: (text: string): Result[Prefix, status.Code] {
+  src: []u8 = str_bytes(text)
+  bytes.find(src, u8(47)) ? | .None => { .Err(.InvalidArgument) } | .Some(slash) => {
+    bits: u32 = try prefix_length(src[slash + u32(1):len(src)])
+    ip: IP = try parse_ip_bytes(src[u32(0):slash])
+    prefix_from(ip, bits)
+  }
+}
+
+// The two endpoints avoid shifts by the word size.
+prefix_word: (word: u32, bits: u32, offset: u32): u32 =
+  bits <= offset ? u32(0) | bits >= offset + u32(32) ? word |
+  word & (u32(0xffffffff) << (offset + u32(32) - bits))
+
+pub prefix_masked: (p: Prefix): Prefix {
+  ip: IP = p.address
+  width: u32 = is_ipv4(ip) ? u32(96) + p.bits | p.bits
+  masked: IP = IP { version: ip.version, a: prefix_word(ip.a, width, u32(0)),
+    b: prefix_word(ip.b, width, u32(32)), c_word: prefix_word(ip.c_word, width, u32(64)),
+    d: prefix_word(ip.d, width, u32(96)) }
+  Prefix { address: masked, bits: p.bits }
+}
+
+pub prefix_contains: (p: Prefix, ip: IP): Bool {
+  base: IP = p.address
+  base.version != ip.version ? false |
+  is_ipv4(ip) ? prefix_word(base.d ^ ip.d, p.bits, u32(0)) == u32(0) |
+  is_ipv6(ip) && prefix_word(base.a ^ ip.a, p.bits, u32(0)) == u32(0) &&
+    prefix_word(base.b ^ ip.b, p.bits, u32(32)) == u32(0) &&
+    prefix_word(base.c_word ^ ip.c_word, p.bits, u32(64)) == u32(0) &&
+    prefix_word(base.d ^ ip.d, p.bits, u32(96)) == u32(0)
+}
+
+pub prefix_overlaps: (a: Prefix, b: Prefix): Bool =
+  a.bits <= b.bits ? prefix_contains(a, b.address) | prefix_contains(b, a.address)
+
+// The longest formatted prefix occupies 43 bytes, including /128.
+pub format_prefix: (p: Prefix, dst: [*]u8): Result[u32, status.Code] {
+  address: [39]u8
+  n: u32 = try format_ip(p.address, span(&address))
+  digits: u32 = p.bits >= u32(100) ? u32(3) | p.bits >= u32(10) ? u32(2) | u32(1)
+  size: u32 = n + u32(1) + digits
+  size > len(dst) ? { .Err(.ResourceExhausted) } | {
+    src: []u8 = view(&address)
+    _ = bytes.copy_at(dst, u32(0), src[u32(0):n])
+    dst[n] = u8(47)
+    at: u32 = size
+    value: u32 = p.bits
+    while at > n + u32(1) {
+      at = at - u32(1)
+      dst[at] = u8_trunc_u32(u32(48) + value % u32(10))
+      value = value / u32(10)
+    }
+    .Ok(size)
+  }
+}
+
 pub split_host_port: (address: string, host: [*]u8, port: [*]u8): Result[HostPort, status.Code] {
   src: []u8 = str_bytes(address)
   sizes: [2]u32

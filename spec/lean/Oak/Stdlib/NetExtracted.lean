@@ -41,9 +41,20 @@ structure net__IP where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited net__IP := ⟨{ version := (0 : UInt32), a := (0 : UInt32), b := (0 : UInt32), c_word := (0 : UInt32), d := (0 : UInt32) }⟩
 
+structure net__Prefix where
+  address : net__IP
+  bits : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited net__Prefix := ⟨{ address := (default : net__IP), bits := (0 : UInt32) }⟩
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_net__Prefix_net_sstatus__Code where
+  | Ok (payload : net__Prefix)
+  | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
 
 inductive Result_u32_bytes__RangeError where
@@ -115,6 +126,61 @@ def net__is_uunspecified (ip : net__IP) (fuel : Nat) : Option (Bool) := do
   let r1 ← net__is_uipv4 ip fuel
   let r2 ← net__is_uipv6 ip fuel
   pure ((r1 || r2) && ((((ip.a ||| ip.b) ||| ip.c_word) ||| ip.d) == (0 : UInt32)))
+
+def net__prefix_uvalid (p : net__Prefix) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__is_uipv4 p.address fuel
+  let r2 ← net__is_uipv6 p.address fuel
+  pure ((r1 && (decide (p.bits <= (32 : UInt32)))) || (r2 && (decide (p.bits <= (128 : UInt32)))))
+
+def net__prefix_ufrom (ip : net__IP) (bits : UInt32) (fuel : Nat) : Option (Result_net__Prefix_net_sstatus__Code) := do
+  let p : net__Prefix := ({ address := ip, bits := bits } : net__Prefix)
+  let r1 ← net__prefix_uvalid p fuel
+  pure (if r1 then (Result_net__Prefix_net_sstatus__Code.Ok p) else (Result_net__Prefix_net_sstatus__Code.Err net_sstatus__Code.InvalidArgument))
+
+def net__prefix_uword (word : UInt32) (bits : UInt32) (offset : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (decide (bits <= offset)) then (0 : UInt32) else (if (decide (bits >= (offset + (32 : UInt32)))) then word else (word &&& ((4294967295 : UInt32) <<< ((offset + (32 : UInt32)) - bits)))))
+
+def net__prefix_umasked (p : net__Prefix) (fuel : Nat) : Option (net__Prefix) := do
+  let ip : net__IP := p.address
+  let r1 ← net__is_uipv4 ip fuel
+  let width : UInt32 := (if r1 then ((96 : UInt32) + p.bits) else p.bits)
+  let r2 ← net__prefix_uword ip.a width (0 : UInt32) fuel
+  let r3 ← net__prefix_uword ip.b width (32 : UInt32) fuel
+  let r4 ← net__prefix_uword ip.c_word width (64 : UInt32) fuel
+  let r5 ← net__prefix_uword ip.d width (96 : UInt32) fuel
+  let masked : net__IP := ({ version := ip.version, a := r2, b := r3, c_word := r4, d := r5 } : net__IP)
+  pure ({ address := masked, bits := p.bits } : net__Prefix)
+
+def net__prefix_ucontains (p : net__Prefix) (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let base : net__IP := p.address
+  let r1 ← (
+    if (base.version != ip.version) then (do
+      pure false)
+    else (do
+      let r2 ← net__is_uipv4 ip fuel
+      let r3 ← (
+        if r2 then (do
+          let r4 ← net__prefix_uword (base.d ^^^ ip.d) p.bits (0 : UInt32) fuel
+          pure (r4 == (0 : UInt32)))
+        else (do
+          let r5 ← net__is_uipv6 ip fuel
+          let r6 ← net__prefix_uword (base.a ^^^ ip.a) p.bits (0 : UInt32) fuel
+          let r7 ← net__prefix_uword (base.b ^^^ ip.b) p.bits (32 : UInt32) fuel
+          let r8 ← net__prefix_uword (base.c_word ^^^ ip.c_word) p.bits (64 : UInt32) fuel
+          let r9 ← net__prefix_uword (base.d ^^^ ip.d) p.bits (96 : UInt32) fuel
+          pure ((((r5 && (r6 == (0 : UInt32))) && (r7 == (0 : UInt32))) && (r8 == (0 : UInt32))) && (r9 == (0 : UInt32)))))
+      pure r3))
+  pure r1
+
+def net__prefix_uoverlaps (a : net__Prefix) (b : net__Prefix) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide (a.bits <= b.bits)) then (do
+      let r2 ← net__prefix_ucontains a b.address fuel
+      pure r2)
+    else (do
+      let r3 ← net__prefix_ucontains b a.address fuel
+      pure r3))
+  pure r1
 
 def bytes__range_ufits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
