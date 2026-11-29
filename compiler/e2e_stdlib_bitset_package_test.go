@@ -4,11 +4,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 )
 
 const bitsetPackageProgram = `package main
@@ -252,4 +255,17 @@ func TestE2EStdlibBitsetFindNext(t *testing.T) {
 	if code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); abnormal || code != 0 {
 		t.Fatalf("compiled search exited (%d, abnormal=%v)", code, abnormal)
 	}
+	t.Run("ARM64 translation proof", func(t *testing.T) {
+		name := modules.Mangle("bitset_algebra", "bitset_find_next")
+		t.Setenv("OAK_NATIVE_ONLY", name)
+		tgt := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+		native := New().WithPackageDir(root).WithTarget(tgt).WithNativeBodies().WithNativeAsm().WithVerifyFresh()
+		model, err := native.SemanticModel().Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := model.NativeVerdicts[name]; !ok || v.Kind != asm.VerdictProven {
+			t.Fatalf("expected a full translation proof for bitset_find_next, got %s: %s", v.Kind, v.Message)
+		}
+	})
 }
