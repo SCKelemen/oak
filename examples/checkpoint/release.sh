@@ -49,8 +49,13 @@ tar -xzf "$work/$native_tar" -C "$work/installed/native"
 tar -xzf "$work/$wasi_tar" -C "$work/installed/wasi"
 native="$work/installed/native/checkpoint"
 wasm="$work/installed/wasi/checkpoint.wasm"
+set --
+case "${CHECKPOINT_PREVIOUS:-}" in
+    ''|*.wasm) ;;
+    *) set -- --check-native-cpu ;;
+esac
 python3 "$app/qualify.py" "$native" "$work/native-probe" --previous "${CHECKPOINT_PREVIOUS:-$wasm}" \
-    --samples 100 --report "$work/native-results.json"
+    --samples 100 --report "$work/native-results.json" "$@"
 python3 "$app/qualify.py" "$wasm" "$work/wasi-probe.wasm" --previous "$native" \
     --samples 100 --report "$work/wasi-results.json"
 node --no-warnings "$app/qualify-reactor.mjs" "$work/installed/wasi" "$native" \

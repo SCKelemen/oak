@@ -113,3 +113,16 @@ func TestRadixLiteralOverflowProducesClearError(t *testing.T) {
 		t.Fatalf("expected out-of-range radix error, got %q", joined)
 	}
 }
+
+func TestInvalidArrayLengthDiagnostic(t *testing.T) {
+	for _, sample := range []struct{ literal, message string }{
+		{"0b2", "invalid digits for radix 2"},
+		{"18446744073709551616", "integer literal out of range"},
+	} {
+		p := New(scanner.New("values: [" + sample.literal + "]u32"))
+		p.ParseProgram()
+		if got := strings.Join(p.Errors(), "\n"); !strings.Contains(got, sample.message) {
+			t.Errorf("array length %s: want %q in diagnostics, got %q", sample.literal, sample.message, got)
+		}
+	}
+}

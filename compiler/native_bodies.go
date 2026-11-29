@@ -754,7 +754,7 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 	}
 	eligible := codegen.ConstantScalarGlobals(root)
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(tc.ArithmeticType)
+	env.SetCheckedTypes(tc)
 	folded := map[string]bool{}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)

@@ -112,10 +112,11 @@ const escalationTermNodes = 400
 // escalatedNodeBudget is the node budget a build opts into for small
 // equalities past the base budget: OAK_VERIFY_BUDGET=high is eight times
 // the base (sixteen million nodes, where the OS pilot's translate and
-// unmap_page close at eleven million), a number is that many nodes, and
-// unset or 0 is no retry — the default, so a corpus of evidence verdicts
-// does not pay the retry's time at every decision. The verdict cache keys
-// on the setting (compiler/verdict_cache.go).
+// unmap_page close at eleven million), a number is that many nodes (at
+// most maxNodeBudget), and unset or 0 is no retry — the default, so a
+// corpus of evidence verdicts does not pay the retry's time at every
+// decision. The verdict cache keys on the setting
+// (compiler/verdict_cache.go).
 func escalatedNodeBudget() int {
 	switch value := os.Getenv("OAK_VERIFY_BUDGET"); value {
 	case "", "0", "base":
@@ -127,7 +128,7 @@ func escalatedNodeBudget() int {
 		if err != nil || n <= blastNodeBudget {
 			return 0
 		}
-		return n
+		return min(n, maxNodeBudget)
 	}
 }
 

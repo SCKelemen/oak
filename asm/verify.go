@@ -27,6 +27,7 @@ import (
 	"math/bits"
 	"os"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -5607,8 +5608,9 @@ type oakLowering struct {
 	// arch is the lane an asm unit's Oak body is lowered against ("" for
 	// the theorem decider): the RV64 lane's quotients are its own
 	// operations (asm/floats_ops.go rv.udiv, rv.sdiv).
-	arch        string
-	quantifiers int // quantifier binders minted (lowerQuantifier)
+	arch           string
+	quantifiers    int   // quantifier binders minted (lowerQuantifier)
+	quantifierTrap *bool // points to the active body’s potential ordered trap
 	// resultChunk: for a record result of two register chunks, the chunk
 	// this lowering's resultTerm packs (Verify runs one chunk at a time).
 	resultChunk int
@@ -6211,6 +6213,12 @@ func (lo *oakLowering) addTrap(t *term) {
 	t = truncate(t, 1)
 	if lo.path != nil {
 		t = binaryTerm("and", lo.path, t)
+	}
+	if lo.quantifierTrap != nil && (t.kind != termConst || t.value != 0) {
+		// A later binder assignment may never run after an earlier answer.
+		// Its trap cannot refute the encompassing theorem.
+		*lo.quantifierTrap = true
+		return
 	}
 	if lo.concrete != nil {
 		// A witness run: the condition is decided on the input (its
@@ -8117,6 +8125,9 @@ func (lo *oakLowering) lowerBlock(block *ast.BlockStatement, width int) (*term, 
 // assignLocal executes `x = e`: a scalar local at its width, an aggregate
 // local by copy.
 func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
+	if lo.quantifierTrap != nil {
+		return "a quantifier body with sequential writes or iteration", false
+	}
 	if lo.localSpans[s.Name.Value] {
 		// A whole assignment to a large owned array declared as a span
 		// (`a = [65]u32{…}`): every element written in order.
@@ -8184,6 +8195,9 @@ func (lo *oakLowering) localSpanValue(name string) *oakValue {
 // assignIndexed executes `p.f = e` / `arr[k] = e` / `pool[k].f = e` over
 // aggregate locals.
 func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, bool) {
+	if lo.quantifierTrap != nil {
+		return "a quantifier body with sequential writes or iteration", false
+	}
 	if name, contract, isSpan := lo.spanAssignment(s); isSpan {
 		return lo.assignSpanElement(name, contract, s)
 	}
@@ -8232,6 +8246,9 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 // lowerWhile unrolls a counted loop: the condition must fold to a
 // constant before every iteration.
 func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
+	if lo.quantifierTrap != nil {
+		return "a quantifier body with sequential writes or iteration", false
+	}
 	form, has, reason := lo.breakForm(loop)
 	if reason != "" {
 		return reason, false
@@ -8942,6 +8959,9 @@ func (lo *oakLowering) inlineCall(callee *ast.FunctionStatement, call *ast.Invoc
 // their values do not reach the result, which the extern alone decides.
 // An extern outside the gate leaves the body trusted, as before.
 func (lo *oakLowering) lowerExternCall(callee *ast.FunctionStatement, call *ast.InvocationExpression, width int) (*term, string, bool) {
+	if lo.quantifierTrap != nil {
+		return nil, "an external call in a quantifier body", false
+	}
 	name := callee.Name.Value
 	if !callee.EffectsDeclared {
 		return nil, fmt.Sprintf("a call to the extern %s without a declared effect row", name), false
@@ -10115,12 +10135,12 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			if w == 0 {
 				w = width
 			}
-			right, reason, okR := lo.lower(e.Right, w)
-			if !okR {
-				return nil, reason, false
-			}
 			left, reason, okL := lo.lower(e.Left, w)
 			if !okL {
+				return nil, reason, false
+			}
+			right, reason, okR := lo.lower(e.Right, w)
+			if !okR {
 				return nil, reason, false
 			}
 			if !signed && right.kind == termConst && right.value != 0 && right.value&(right.value-1) == 0 {
@@ -10252,9 +10272,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 // lowered to its bit with the binders as locals, and the result is the
 // quantifier term over the innermost binder outward. A binder over a sum
 // type is left to the enumeration rung (the tag would need its domain
-// hypothesis inside the elimination). A trap the body may take under some
-// value of a binder is the quantifier's trap: the obligation is decided
-// over the binder as a free leaf.
+// hypothesis inside the elimination). The symbolic fold takes pure, total
+// bodies. Sequential writes and potentially reached traps require the
+// ordered, short-circuit enumeration used by the interpreter.
 func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, string, bool) {
 	defer lo.enterPrimitiveScope()()
 
@@ -10304,8 +10324,15 @@ func (lo *oakLowering) lowerQuantifier(expr *ast.QuantifierExpression) (*term, s
 		lo.locals[binder.Name.Value] = &oakLocal{value: param, width: width, signed: signed}
 		binders = append(binders, bound{name: binder.Name.Value, fresh: fresh, width: width, param: param, prev: prev, had: had})
 	}
+	outer := lo.quantifierTrap
+	var mayTrap bool
+	lo.quantifierTrap = &mayTrap
 	body, reason, ok := lo.lowerBlock(expr.Body.Block, 1)
+	lo.quantifierTrap = outer
 	restore()
+	if mayTrap {
+		return nil, "a quantifier body may trap before or after its deciding assignment", false
+	}
 	if !ok {
 		return nil, reason, false
 	}
@@ -12176,14 +12203,27 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// budget a build opts into (OAK_VERIFY_BUDGET), the orders racing as
 	// before. Only small terms claim the time: a large term past the
 	// budget stays evidence.
+	//
+	// At most GOMAXPROCS orders run at once. Orders past the processor
+	// count share processors without deciding sooner, and each holds a
+	// diagram of up to the escalated budget: six orders at sixteen million
+	// nodes held fifteen gigabytes and swapped a 7 GB host for an hour. An
+	// order waiting for a processor starts unless another has decided.
 	if budget := escalatedNodeBudget(); budget > 0 && termSize(asmTerm, map[*term]int{})+termSize(oakTerm, map[*term]int{}) <= escalationTermNodes {
 		var stopEscalated atomic.Bool
 		escalated := equalityBlasters(names, params, asmTerm, oakTerm)
 		escalatedResults := make(chan attempt, len(escalated))
+		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
-			bl.withBudget(budget)
-			bl.bdd.stop = &stopEscalated
 			go func(bl *blaster) {
+				processors <- struct{}{}
+				defer func() { <-processors }()
+				if stopEscalated.Load() {
+					escalatedResults <- attempt{exceeded: true}
+					return
+				}
+				bl.withBudget(budget)
+				bl.bdd.stop = &stopEscalated
 				verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
 				escalatedResults <- attempt{verdict, exceeded}
 			}(bl)

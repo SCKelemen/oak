@@ -714,9 +714,38 @@ func TestWasmFixedArrayExecution(t *testing.T) {
 read: (x: Record): u8 = x.data[1]
 pair: (x: u8): [2]u8 = [2]u8{x, u8(7)}
 from_call: (x: u8): u8 = pair(x)[0]
+indexed: (i: i64): i32 { a: [3]i32 = [12, 16, 42]
+  a[i] }
+sized: (a: [3]u16): u32 = len(a)
+field_length: (a: Record): u32 = len(a.data)
+row_length: (i: i32): u32 { a: [2][3]u8; len(a[i]) }
+checked_pair: (x: u8): [2]u8 { assert(x > u8(0)); pair(x) }
+call_length: (x: u8): u32 = len(checked_pair(x))
+row: (i: u8): [2]u8 { a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i] }
 update: (x: Record): Record {
   x.data[1] = x.data[0]
   x
+}
+write: (x: Record, i: i64, v: u8): Record {
+  x.data[i] = v
+  x
+}
+nested: (i: u8, j: u64): [2][2]u8 {
+  a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i][j] = u8(43)
+  a
+}
+replace_row: (i: u32): [2][2]u8 {
+  a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i] = a[u32(1) - i]
+  a
+}
+fill: (n: u32): [4]u32 {
+  a: [4]u32
+  i: u32 = 0
+  while i < n { a[i] = i + u32(11); i = i + u32(1) }
+  a
 }
 copy: (x: Record): u8 {
   changed: Record = update(x)
@@ -744,6 +773,33 @@ main: (): i32 {
 	runWasmCases(t, engine, module, []wasmCase{
 		{"main", []string{}, "42"},
 		{"from_call", []string{"250"}, "250"},
+		{"indexed", []string{"0"}, "12"},
+		{"indexed", []string{"1"}, "16"},
+		{"indexed", []string{"2"}, "42"},
+		{"indexed", []string{"3"}, "trap"},
+		{"indexed", []string{"-1"}, "trap"},
+		{"indexed", []string{"4294967296"}, "trap"},
+		{"write", []string{"2", "3", "17", "0", "251"}, "251,3,17"},
+		{"write", []string{"2", "3", "17", "1", "251"}, "2,251,17"},
+		{"write", []string{"2", "3", "17", "-1", "251"}, "trap"},
+		{"write", []string{"2", "3", "17", "4294967296", "251"}, "trap"},
+		{"nested", []string{"0", "1"}, "2,43,5,7"},
+		{"nested", []string{"1", "0"}, "2,3,43,7"},
+		{"nested", []string{"2", "0"}, "trap"},
+		{"nested", []string{"1", "4294967296"}, "trap"},
+		{"replace_row", []string{"0"}, "5,7,5,7"},
+		{"replace_row", []string{"1"}, "2,3,2,3"},
+		{"fill", []string{"0"}, "0,0,0,0"},
+		{"fill", []string{"3"}, "11,12,13,0"},
+		{"fill", []string{"5"}, "trap"},
+		{"sized", []string{"1", "2", "3"}, "3"},
+		{"field_length", []string{"2", "3", "4"}, "2"},
+		{"row_length", []string{"1"}, "3"},
+		{"row_length", []string{"2"}, "trap"},
+		{"call_length", []string{"1"}, "2"},
+		{"call_length", []string{"0"}, "trap"},
+		{"row", []string{"1"}, "5,7"},
+		{"row", []string{"2"}, "trap"},
 		{"pair", []string{"250"}, "250,7"},
 		{"read", []string{"1", "250", "6"}, "250"},
 		{"read", []string{"1", "256", "6"}, "trap"},

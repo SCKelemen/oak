@@ -1,136 +1,211 @@
 package prove
 
 import (
-	"bufio"
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
-	"regexp"
+	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-)
 
-// The `proved` rung (docs/spec/125-verification.md §5). The projection
-// states each theorem as `name_holds` after its definition; running Lean on
-// the file and reading its diagnostics back says which statements checked.
-// Nothing here trusts the compiler's own opinion: a theorem is `proved`
-// only when Lean reported no error inside its statement.
+	leangen "github.com/SCKelemen/oak/codegen/lean"
+)
 
 // Proved is the status of a theorem whose Lean statement checked.
 const Proved Status = "proved"
 
-// statementRanges maps each theorem to the line range of its `_holds`
-// statement in the projection: from the `theorem` line to the line before
-// the next top-level declaration or the namespace end.
-func statementRanges(projection string) map[string][2]int {
-	ranges := map[string][2]int{}
-	var current string
-	start := 0
-	line := 0
-	close := func() {
-		if current != "" {
-			ranges[current] = [2]int{start, line - 1}
-			current = ""
-		}
-	}
-	scanner := bufio.NewScanner(strings.NewReader(projection))
-	for scanner.Scan() {
-		line++
-		text := scanner.Text()
-		switch {
-		case strings.HasPrefix(text, "theorem ") && strings.Contains(text, "_holds "):
-			close()
-			name := strings.TrimPrefix(text, "theorem ")
-			name = name[:strings.Index(name, "_holds ")]
-			current, start = name, line
-		case strings.HasPrefix(text, "def ") || strings.HasPrefix(text, "end ") ||
-			strings.HasPrefix(text, "structure ") || strings.HasPrefix(text, "inductive "):
-			close()
-		}
-	}
-	close()
-	return ranges
+type leanStatement struct {
+	name      string // the declaration as written inside its namespace
+	qualified string
+	start     int
+	end       int
 }
 
-var leanDiagnostic = regexp.MustCompile(`^(.*?):(\d+):(\d+): (error|warning): (.*)$`)
-
-// leanErrors maps Lean's error lines to the theorems whose statements
-// contain them: theorem name -> first error message. An error outside any
-// statement (in a definition the theorems depend on) is recorded under "".
-func leanErrors(output string, ranges map[string][2]int) map[string]string {
-	errors := map[string]string{}
-	for _, text := range strings.Split(output, "\n") {
-		match := leanDiagnostic.FindStringSubmatch(text)
-		if match == nil || match[4] != "error" {
-			continue
-		}
-		line, _ := strconv.Atoi(match[2])
-		owner := ""
-		for name, r := range ranges {
-			if line >= r[0] && line <= r[1] {
-				owner = name
-				break
+// Read the top-level declarations in the compiler's generated projection.
+// The namespace qualifies the constant queried after the original file.
+func projectionStatements(projection string) []leanStatement {
+	var statements []leanStatement
+	var namespaces []string
+	current := -1
+	line := 0
+	for text := range strings.Lines(projection) {
+		line++
+		text = strings.TrimSuffix(strings.TrimSuffix(text, "\n"), "\r")
+		head, rest, _ := strings.Cut(text, " ")
+		switch head {
+		case "namespace", "end", "theorem", "def", "structure", "inductive", "axiom", "opaque", "abbrev":
+			if current >= 0 {
+				statements[current].end = line - 1
+				current = -1
 			}
 		}
-		if _, seen := errors[owner]; !seen {
-			errors[owner] = match[5]
+		switch head {
+		case "namespace":
+			namespaces = append(namespaces, rest)
+		case "end":
+			if len(namespaces) > 0 {
+				namespaces = namespaces[:len(namespaces)-1]
+			}
+		case "theorem":
+			name, _, _ := strings.Cut(rest, " ")
+			if strings.HasSuffix(name, "_holds") {
+				qualified := name
+				if len(namespaces) != 0 {
+					qualified = strings.Join(namespaces, ".") + "." + name
+				}
+				current = len(statements)
+				statements = append(statements, leanStatement{name: name, qualified: qualified, start: line})
+			}
 		}
 	}
-	return errors
+	if current >= 0 {
+		statements[current].end = line
+	}
+	return statements
 }
 
-// CheckWithLean runs `lean` on a written projection and upgrades the open
-// results whose statements checked to `proved`; a statement Lean rejected
-// keeps its open status with Lean's first error, and a projection that
-// fails outside every statement leaves all of them open with that error.
-// leanBinary is the executable to run (`lean` when empty); its stderr and
-// stdout are read for diagnostics, never interpreted as anything else.
+type leanMessage struct {
+	FileName string
+	Severity string
+	Data     string
+	Pos      struct{ Line int }
+}
+
+// Only the kernel's report for this specific declaration can certify it.
+// Both a direct sorry and a dependency on a failed declaration carry sorryAx.
+func leanProofEvidence(qualified, report string) (bool, string) {
+	subject := "'" + qualified + "'"
+	if report == subject+" does not depend on any axioms" {
+		return true, ""
+	}
+	axioms, ok := strings.CutPrefix(report, subject+" depends on axioms: [")
+	if !ok || !strings.HasSuffix(axioms, "]") {
+		return false, "the kernel gave no axiom report for " + qualified
+	}
+	for name := range strings.SplitSeq(strings.TrimSuffix(axioms, "]"), ",") {
+		name = strings.TrimSpace(name)
+		switch name {
+		case "propext", "Classical.choice", "Quot.sound":
+		default:
+			return false, "the proof depends on " + name
+		}
+	}
+	return true, ""
+}
+
+// CheckWithLean checks a snapshot of the written projection. A row can
+// advance only when Lean reports the axiom dependencies of its exact
+// declaration at the appended query. Ordinary local elaboration errors can
+// coexist with a successfully proved sibling statement.
 func CheckWithLean(leanBinary, path, projection string, results []Result) ([]Result, error) {
 	if leanBinary == "" {
 		leanBinary = "lean"
 	}
-	if _, err := exec.LookPath(leanBinary); err != nil {
-		return results, fmt.Errorf("lean: %w", err)
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return results, err
 	}
-	cmd := exec.Command(leanBinary, path)
-	var output bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &output, &output
-	runErr := cmd.Run()
-	ranges := statementRanges(projection)
-	errors := leanErrors(output.String(), ranges)
-	if runErr != nil && len(errors) == 0 {
-		// Lean failed without a diagnostic we can place: report as is.
-		return results, fmt.Errorf("lean: %v\n%s", runErr, strings.TrimSpace(output.String()))
+	file, err := os.ReadFile(path)
+	if err != nil {
+		return results, err
 	}
-	upgraded := make([]Result, len(results))
-	copy(upgraded, results)
-	for i, r := range upgraded {
-		if r.Status != Open {
+	if !bytes.Equal(file, []byte(projection)) {
+		return results, fmt.Errorf("lean: the written projection differs from the checked source")
+	}
+
+	statements := projectionStatements(projection)
+	// An Oak identifier that is a Lean keyword is escaped by the emitter.
+	// Multiple source rows claiming the same Lean declaration are ambiguous.
+	rows := make(map[string]int, len(results))
+	for i, row := range results {
+		name := leangen.TheoremDeclarationName(row.Name)
+		if _, exists := rows[name]; exists {
+			rows[name] = -1
+		} else {
+			rows[name] = i
+		}
+	}
+	seen := make(map[string]bool, len(statements))
+	for _, st := range statements {
+		if seen[st.name] {
+			rows[st.name] = -1
+		}
+		seen[st.name] = true
+	}
+	var queries strings.Builder
+	line := strings.Count(projection, "\n") + 1
+	queries.WriteByte('\n')
+	probes := make(map[int]leanStatement)
+	for _, st := range statements {
+		if row, ok := rows[st.name]; ok && row >= 0 && results[row].Status == Open {
+			line++
+			fmt.Fprintf(&queries, "#print axioms %s\n", st.qualified)
+			probes[line] = st
+		}
+	}
+
+	cmd := exec.Command(leanBinary, "--json", "--stdin", path)
+	cmd.Stdin = io.MultiReader(strings.NewReader(projection), strings.NewReader(queries.String()))
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	output, runErr := cmd.Output()
+	var global string
+	errors := map[string]string{}
+	evidence := map[string]bool{}
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	for {
+		var msg leanMessage
+		if err := decoder.Decode(&msg); err == io.EOF {
+			break
+		} else if err != nil {
+			return results, fmt.Errorf("lean: unreadable diagnostics: %w", err)
+		}
+		if probe, ok := probes[msg.Pos.Line]; ok && msg.FileName == path {
+			switch msg.Severity {
+			case "information":
+				accepted, reason := leanProofEvidence(probe.qualified, msg.Data)
+				if accepted {
+					evidence[probe.name] = true
+				} else if _, reported := errors[probe.name]; !reported {
+					errors[probe.name] = reason
+				}
+			case "error":
+				errors[probe.name] = msg.Data
+			}
 			continue
 		}
-		if _, stated := ranges[r.Name]; !stated {
-			continue
+		if msg.Severity == "error" {
+			i := sort.Search(len(statements), func(i int) bool { return statements[i].end >= msg.Pos.Line })
+			if msg.FileName == path && i < len(statements) && statements[i].start <= msg.Pos.Line {
+				if _, seen := errors[statements[i].name]; !seen {
+					errors[statements[i].name] = msg.Data
+				}
+			} else if global == "" {
+				global = msg.Data
+			}
 		}
-		if global, failed := errors[""]; failed {
-			upgraded[i].Detail = r.Detail + " (Lean: " + global + ")"
-			continue
+	}
+	if runErr != nil && len(errors) == 0 && global == "" {
+		return results, fmt.Errorf("lean: %w\n%s", runErr, strings.TrimSpace(stderr.String()))
+	}
+	upgraded := append([]Result(nil), results...)
+	for _, st := range probes {
+		i := rows[st.name]
+		reason := global
+		if reason == "" {
+			reason = errors[st.name]
 		}
-		if message, failed := errors[r.Name]; failed {
-			upgraded[i].Detail = r.Detail + " (Lean: " + message + ")"
-			continue
+		if reason == "" && !evidence[st.name] {
+			reason = "the kernel gave no axiom report for " + st.qualified
 		}
-		upgraded[i] = Result{Name: r.Name, Status: Proved, Detail: "by Lean, from the projection"}
+		if reason == "" {
+			upgraded[i] = Result{Name: results[i].Name, Status: Proved, Detail: "by Lean, from the projection"}
+		} else {
+			upgraded[i].Detail = results[i].Detail + " (Lean: " + reason + ")"
+		}
 	}
 	return upgraded, nil
-}
-
-// Names of theorems whose statements a projection carries, sorted.
-func statedTheorems(projection string) []string {
-	var names []string
-	for name := range statementRanges(projection) {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
 }
