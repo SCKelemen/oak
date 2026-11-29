@@ -372,6 +372,7 @@ import Oak.SATRecordCopy
 import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
 import Oak.SATReasonRemap
+import Oak.SATHeapDown
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists
