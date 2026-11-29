@@ -1,0 +1,256 @@
+// The dot store family of package crdt — add-wins and remove-wins
+// observed-remove sets, the multi-value register, the enable-wins and
+// disable-wins flags (docs/spec/106-crdt.md section 6) — held to the
+// ready-made lattice and convergence properties
+// (docs/spec/111-test-properties.md section 4.3).
+//
+// The wrapper. A dot store is three caller arrays (entries, version
+// vector, cloud) and two counts; `Dots` puts them in one record so that a
+// state is a value the laws can copy: 16 entries, 3 actors, 16 cloud
+// dots, 408 bytes. Only the live prefixes are compared. A delta is `Msg`:
+// the live entry and up to 8 dead ones, 152 bytes.
+//
+// The states. The join is a semilattice on states that replicas can
+// reach, not on arbitrary bytes: a dot names one event, so two states
+// invented independently may give one dot two meanings. Each case
+// therefore runs a small system — three replicas, each the only issuer of
+// its actor's dots, mutating, merging, and receiving one another's deltas
+// out of order — and takes the three replica states as the operands.
+//
+// Invariant ids, per family f (0 add-wins set, 1 remove-wins set,
+// 2 multi-value register, 3 enable-wins flag, 4 disable-wins flag), at
+// 7800 + 20 f: +1 every state is valid; +2 join semilattice; +3 the empty
+// state is the bottom; +4 the join is the least upper bound in the dot
+// store order; +5 that order is a partial order; +6 every mutator is an
+// inflation; +7 deltas delivered in any order, any number of times,
+// converge; +8 and to the join of the full states; +9 the joins are valid.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+import("crdt")
+
+ACTORS: u32 = 3
+
+Dots: type = struct { count: u32, cloud_count: u32, entries: [16]crdt.Dotted, vv: [3]u64, cloud: [16]u64 }
+
+Msg: type = struct { has_live: Bool, live: crdt.Dotted, dead_count: u32, dead: [8]crdt.Dotted }
+
+Mutated: type = struct { state: Dots, msg: Msg }
+
+dots_empty: (): Dots {
+  entries: [16]crdt.Dotted
+  cloud: [16]u64
+  Dots { count: u32(0), cloud_count: u32(0), entries: entries, vv: [u64(0), u64(0), u64(0)], cloud: cloud }
+}
+
+dots_eq: (a: Dots, b: Dots): Bool {
+  same: Bool = a.count == b.count && a.cloud_count == b.cloud_count
+  i: u32 = u32(0)
+  while same && i < a.count {
+    same = a.entries[i].key == b.entries[i].key && a.entries[i].dot == b.entries[i].dot
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while same && i < ACTORS {
+    same = a.vv[i] == b.vv[i]
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while same && i < a.cloud_count {
+    same = a.cloud[i] == b.cloud[i]
+    i = i + u32(1)
+  }
+  same
+}
+
+dots_valid: (s: Dots): Bool {
+  state: Dots = s
+  crdt.dots_valid(view(&state.entries)[u32(0):state.count], view(&state.vv), view(&state.cloud)[u32(0):state.cloud_count])
+}
+
+// The join, through the reference dots_merge. A capacity error would be a
+// fault of this test's sizing, so it traps.
+dots_join: (a: Dots, b: Dots): Dots {
+  entries: [16]crdt.Dotted
+  vv: [3]u64
+  cloud: [16]u64
+  left: Dots = a
+  right: Dots = b
+  size: crdt.DotSize = crdt.dots_merge(span(&entries), span(&vv), span(&cloud), view(&left.entries)[u32(0):left.count], view(&left.vv), view(&left.cloud)[u32(0):left.cloud_count], view(&right.entries)[u32(0):right.count], view(&right.vv), view(&right.cloud)[u32(0):right.cloud_count]) ?
+    | .Ok(joined) => joined
+    | .Err(e) => {
+      assert(false)
+      crdt.DotSize { count: u32(0), cloud: u32(0) }
+    }
+  Dots { count: size.count, cloud_count: size.cloud, entries: entries, vv: vv, cloud: cloud }
+}
+
+dots_holds: (s: Dots, key: u64, event: u64): Bool {
+  found: Bool = false
+  i: u32 = u32(0)
+  while i < s.count {
+    s.entries[i].key == key && s.entries[i].dot == event ? { found = true }
+    i = i + u32(1)
+  }
+  found
+}
+
+dots_seen: (s: Dots, event: u64): Bool {
+  state: Dots = s
+  crdt.ctx_contains(view(&state.vv), view(&state.cloud)[u32(0):state.cloud_count], event)
+}
+
+// The order of the dot store lattice, written from its definition and not
+// from the join: a is below b when b has seen every event a has seen, and
+// every entry b still holds whose event a has seen is still held by a (a
+// removal is never undone).
+dots_le: (a: Dots, b: Dots): Bool {
+  below: Bool = true
+  i: u32 = u32(0)
+  while i < ACTORS {
+    a.vv[i] > b.vv[i] ? { below = false }
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < a.cloud_count {
+    !dots_seen(b, a.cloud[i]) ? { below = false }
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < b.count {
+    dots_seen(a, b.entries[i].dot) && !dots_holds(a, b.entries[i].key, b.entries[i].dot) ? { below = false }
+    i = i + u32(1)
+  }
+  below
+}
+
+// One local mutation of family `family` at the replica of `actor`:
+// operation 0 or 1 on `key`, returning the new state and its delta.
+dots_mutate: (family: u32, s: Dots, actor: u32, operation: u32, key: u64): Mutated {
+  // The mutators take the arrays apart: one owner cannot lend two
+  // writable spans.
+  entries: [16]crdt.Dotted = s.entries
+  vv: [3]u64 = s.vv
+  count: u32 = s.count
+  dead: [8]crdt.Dotted
+  result: Result[crdt.Delta, crdt.Error] =
+    family == u32(0) ? {
+      operation == u32(0) ? crdt.awset_add_delta(span(&entries), count, span(&vv), actor, key, span(&dead)) | crdt.awset_remove_delta(span(&entries), count, key, span(&dead))
+    } |
+    family == u32(1) ? {
+      operation == u32(0) ? crdt.rwset_add_delta(span(&entries), count, span(&vv), actor, key, span(&dead)) | crdt.rwset_remove_delta(span(&entries), count, span(&vv), actor, key, span(&dead))
+    } |
+    family == u32(2) ? {
+      crdt.mvreg_write_delta(span(&entries), count, span(&vv), actor, key, span(&dead))
+    } | {
+      // Flags: operation 0 is the event that wins (enable for the
+      // enable-wins flag, disable for the disable-wins flag), operation 1
+      // cancels the events observed.
+      operation == u32(0) ? crdt.mvreg_write_delta(span(&entries), count, span(&vv), actor, u64(0), span(&dead)) | crdt.awset_remove_delta(span(&entries), count, u64(0), span(&dead))
+    }
+  delta: crdt.Delta = result ?
+    | .Ok(d) => d
+    | .Err(e) => {
+      assert(false)
+      crdt.Delta { count: u32(0), live: crdt.Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: u32(0) }
+    }
+  Mutated { state: Dots { count: delta.count, cloud_count: s.cloud_count, entries: entries, vv: vv, cloud: s.cloud }, msg: Msg { has_live: delta.has_live, live: delta.live, dead_count: delta.dead, dead: dead } }
+}
+
+// A command for the laws: kind is 2 * family + operation, target the
+// actor, value the key.
+dots_step: (s: [*]Dots, c: TestCommand): u64 {
+  s[0] = dots_mutate(c.kind / u32(2), s[0], c.target, c.kind % u32(2), u64(c.value)).state
+  u64(s[0].count)
+}
+
+// Deliver one delta.
+dots_apply: (s: [*]Dots, m: Msg): u64 {
+  entries: [16]crdt.Dotted = s[0].entries
+  vv: [3]u64 = s[0].vv
+  cloud: [16]u64 = s[0].cloud
+  message: Msg = m
+  size: crdt.DotSize = crdt.dots_apply_delta(span(&entries), crdt.DotSize { count: s[0].count, cloud: s[0].cloud_count }, span(&vv), span(&cloud), message.has_live, message.live, view(&message.dead)[u32(0):message.dead_count]) ?
+    | .Ok(applied) => applied
+    | .Err(e) => {
+      assert(false)
+      crdt.DotSize { count: u32(0), cloud: u32(0) }
+    }
+  s[0] = Dots { count: size.count, cloud_count: size.cloud, entries: entries, vv: vv, cloud: cloud }
+  u64(size.count)
+}
+
+dots_family_laws: (family: u32, data: []u8): () {
+  base: u32 = u32(7800) + u32(20) * family
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  replicas: [3]Dots
+  replicas[0] = dots_empty()
+  replicas[1] = dots_empty()
+  replicas[2] = dots_empty()
+  log: [8]Msg
+  logged: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(0), u32(12))
+  step: u32 = u32(0)
+  while step < steps {
+    at: u32 = test_range(choices, data, u32(0), u32(2))
+    action: u32 = test_range(choices, data, u32(0), u32(3))
+    action <= u32(1) && logged < u32(8) ? {
+      // A local mutation; its delta goes on the wire.
+      done: Mutated = dots_mutate(family, replicas[at], at, action, u64(test_range(choices, data, u32(0), u32(2))))
+      replicas[at] = done.state
+      log[logged] = done.msg
+      logged = logged + u32(1)
+    }
+    action == u32(2) ? {
+      // A full-state merge from another replica.
+      replicas[at] = dots_join(replicas[at], replicas[test_range(choices, data, u32(0), u32(2))])
+    }
+    action == u32(3) && logged > u32(0) ? {
+      // One earlier delta arrives, in no particular order.
+      cell: [1]Dots
+      cell[0] = replicas[at]
+      dots_apply(span(&cell), log[test_range(choices, data, u32(0), logged - u32(1))])
+      replicas[at] = cell[0]
+      replicas[at].cloud_count != u32(0) ? { testing_classify(u32(780)) }
+    }
+    step = step + u32(1)
+  }
+  a: Dots = replicas[0]
+  b: Dots = replicas[1]
+  c: Dots = replicas[2]
+  test_check(dots_valid(a) && dots_valid(b) && dots_valid(c), base + u32(1))
+  laws.law_join_semilattice(a, b, c, dots_join, dots_eq, base + u32(2))
+  laws.law_bounded_join(dots_empty(), a, dots_join, dots_eq, base + u32(3))
+  laws.law_join_order(a, b, c, dots_join, dots_le, dots_eq, base + u32(4))
+  laws.law_partial_order(a, b, c, dots_le, dots_eq, base + u32(5))
+  // Every mutator moves its replica upward.
+  mover: u32 = test_range(choices, data, u32(0), u32(2))
+  state: [1]Dots
+  state[0] = replicas[mover]
+  mutation: TestCommand = TestCommand { kind: family * u32(2) + test_range(choices, data, u32(0), u32(1)), target: mover, value: test_range(choices, data, u32(0), u32(2)) }
+  laws.law_inflationary(span(&state), mutation, dots_step, dots_join, dots_eq, base + u32(6))
+  // Two fresh replicas receive every delta, one in order and one in a
+  // tape-drawn order with redeliveries: they agree, and they hold exactly
+  // the join of the three full states.
+  fresh: [2]Dots
+  fresh[0] = dots_empty()
+  fresh[1] = dots_empty()
+  laws.law_converges(span(&fresh), view(&log)[u32(0):logged], choices, data, dots_apply, dots_eq, base + u32(7))
+  everything: Dots = dots_join(a, dots_join(b, c))
+  test_check(dots_eq(fresh[1], everything), base + u32(8))
+  test_check(dots_valid(everything) && dots_valid(fresh[1]) && dots_valid(dots_join(a, b)), base + u32(9))
+  logged > u32(4) ? { testing_classify(u32(781)) }
+}
+
+PropertyAddWinsSetLaws: (data: []u8): () { dots_family_laws(u32(0), data) }
+
+PropertyRemoveWinsSetLaws: (data: []u8): () { dots_family_laws(u32(1), data) }
+
+PropertyMultiValueRegisterLaws: (data: []u8): () { dots_family_laws(u32(2), data) }
+
+PropertyEnableWinsFlagLaws: (data: []u8): () { dots_family_laws(u32(3), data) }
+
+PropertyDisableWinsFlagLaws: (data: []u8): () { dots_family_laws(u32(4), data) }

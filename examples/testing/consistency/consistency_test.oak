@@ -7,7 +7,9 @@
 //     the verdict every checker must give on it and the witness it names;
 //   - a differential property: on random small histories every order
 //     checker must agree with a brute-force oracle that enumerates every
-//     order of every subset and applies the definition directly;
+//     order of every subset and applies the definition directly, and
+//     every observation checker, causal included, with its definition
+//     decided by an independent method;
 //   - implication properties: the documented hierarchy holds on random
 //     histories (linearizable implies sequential implies serializable;
 //     causal implies each session guarantee).
@@ -566,6 +568,111 @@ is_write: (h: [*]simulation.History, i: u32): Bool = h[0].ops[i].kind == consist
 earlier: (h: [*]simulation.History, a: u32, b: u32): Bool =
   h[0].ops[a].thread == h[0].ops[b].thread && h[0].ops[a].call < h[0].ops[b].call && h[0].ops[a].done != simulation.PENDING
 
+// Causal consistency of visibility, decided from its definition by a
+// method that shares nothing with the checker: the direct dependencies
+// are written into an eight by eight matrix (write x is a dependency of
+// write y when y's session completed x, or read x, before issuing y),
+// reachability is computed by relaxing the matrix until every chain of up
+// to eight steps is covered, and the two conditions are then read off as
+// plain quantifiers — no write reaches itself, and no read lacks a write
+// that its session's past contains or that reaches a write it must have.
+// The checker instead folds dependency bit masks to a fixpoint. Write ids
+// are below 8 here.
+causal_by_definition: (h: [*]simulation.History): Bool {
+  n: u32 = h[0].count
+  reach: [64]Bool
+  i: u32 = u32(0)
+  while i < u32(64) {
+    reach[i] = false
+    i = i + u32(1)
+  }
+  y: u32 = u32(0)
+  while y < n {
+    is_write(h, y) ? {
+      target: u32 = u32_trunc_u64(h[0].ops[y].arg)
+      a: u32 = u32(0)
+      while a < n {
+        earlier(h, a, y) ? {
+          is_write(h, a) ? { reach[u32_trunc_u64(h[0].ops[a].arg) * u32(8) + target] = true }
+          is_read(h, a) ? {
+            x: u32 = u32(0)
+            while x < u32(8) {
+              ((h[0].ops[a].ret >> u64(x)) & u64(1)) == u64(1) ? { reach[x * u32(8) + target] = true }
+              x = x + u32(1)
+            }
+          }
+        }
+        a = a + u32(1)
+      }
+    }
+    y = y + u32(1)
+  }
+  round: u32 = u32(0)
+  while round < u32(8) {
+    x: u32 = u32(0)
+    while x < u32(8) {
+      z: u32 = u32(0)
+      while z < u32(8) {
+        w: u32 = u32(0)
+        while w < u32(8) {
+          reach[x * u32(8) + z] && reach[z * u32(8) + w] ? { reach[x * u32(8) + w] = true }
+          w = w + u32(1)
+        }
+        z = z + u32(1)
+      }
+      x = x + u32(1)
+    }
+    round = round + u32(1)
+  }
+  causal: Bool = true
+  i = u32(0)
+  while i < u32(8) {
+    reach[i * u32(8) + i] ? { causal = false }
+    i = i + u32(1)
+  }
+  r: u32 = u32(0)
+  while r < n {
+    is_read(h, r) ? {
+      seen: u64 = h[0].ops[r].ret
+      // must[x]: write x is in the read's set or in its session's past.
+      must: [8]Bool
+      x: u32 = u32(0)
+      while x < u32(8) {
+        must[x] = ((seen >> u64(x)) & u64(1)) == u64(1)
+        x = x + u32(1)
+      }
+      a: u32 = u32(0)
+      while a < n {
+        earlier(h, a, r) ? {
+          is_write(h, a) ? { must[u32_trunc_u64(h[0].ops[a].arg)] = true }
+          is_read(h, a) ? {
+            x = u32(0)
+            while x < u32(8) {
+              ((h[0].ops[a].ret >> u64(x)) & u64(1)) == u64(1) ? { must[x] = true }
+              x = x + u32(1)
+            }
+          }
+        }
+        a = a + u32(1)
+      }
+      x = u32(0)
+      while x < u32(8) {
+        ((seen >> u64(x)) & u64(1)) == u64(0) ? {
+          must[x] ? { causal = false }
+          w: u32 = u32(0)
+          while w < u32(8) {
+            must[w] && reach[x * u32(8) + w] ? { causal = false }
+            w = w + u32(1)
+          }
+        }
+        x = x + u32(1)
+      }
+    }
+    r = r + u32(1)
+  }
+  causal
+}
+
 PropertyObservationCheckersAgreeWithDefinitions: (data: []u8): () {
   tape: [1]TestChoices
   choices: [*]TestChoices = span(&tape)
@@ -607,6 +714,7 @@ PropertyObservationCheckersAgreeWithDefinitions: (data: []u8): () {
   test_check_eq_bool(consistency.holds(consistency.consistent_prefix(h)), prefix, u32(8274))
   causal: consistency.Verdict = consistency.causal(h)
   test_check(causal.result != consistency.UNKNOWN, u32(8275))
+  test_check_eq_bool(consistency.holds(causal), causal_by_definition(h), u32(8277))
   // Causal implies all four session guarantees; a history that keeps
   // none of them out of trouble is not causal.
   consistency.holds(causal) ? { test_check(ryw && mr && mw && wfr, u32(8310)) }
