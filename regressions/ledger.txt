@@ -19,8 +19,6 @@
 # Apple clang 21.
 
 
-borrowing-ownership/f03-region-elision-through-function-value            frontend  borrowing-ownership F3
-
 c-backend/11-user-function-named-like-helper                             build     c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-helper                             sanitize  c-backend F11; compiler-pipeline F4
 c-backend/11-user-function-named-like-macro                              build     c-backend F11; compiler-pipeline F4

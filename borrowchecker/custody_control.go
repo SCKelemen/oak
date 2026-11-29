@@ -42,7 +42,7 @@ func joinConsumed(a, b map[string]ast.Node) map[string]ast.Node {
 
 func (bc *BorrowChecker) breakCustody() {
 	loop := bc.custodyLoop
-	if loop == nil {
+	if loop == nil || len(bc.bufferOwners) == 0 {
 		return
 	}
 	for name := range bc.consumedOwners {
@@ -108,13 +108,12 @@ func (bc *BorrowChecker) checkIfStatement(stmt *ast.IfStatement, env *typechecke
 }
 
 func (bc *BorrowChecker) checkWhileStatement(stmt *ast.WhileStatement, env *typechecker.TypeEnvironment) {
-	if len(bc.bufferOwners) == 0 {
-		bc.checkExpression(stmt.Condition, env)
-		bc.checkBlockStatement(stmt.Body, env)
-		return
-	}
 	outer := bc.custodyLoop
-	frame := custodyLoop{outerOwners: maps.Clone(bc.bufferOwners)}
+	var outerOwners map[string]bool
+	if len(bc.bufferOwners) > 0 {
+		outerOwners = maps.Clone(bc.bufferOwners)
+	}
+	frame := custodyLoop{outerOwners: outerOwners}
 	bc.custodyLoop = &frame
 	incoming := copyConsumed(bc.consumedOwners)
 	bc.checkExpression(stmt.Condition, env)

@@ -77,3 +77,53 @@ main: (): i32 = 0
 		}
 	}
 }
+
+func TestProveEngineF6MutableGlobalOrderIndependence(t *testing.T) {
+	// Exact prove-engine F6 shape plus write-only mutation and wide bit-level
+	// read: verdicts must not depend on theorem evaluation order, while
+	// immutable constants stay decided.
+	const src = `package main
+CONST_VAL: u32 = 1
+counter: u32 = 0
+written_only: u32 = 0
+
+bump: (): u32 {
+  counter = counter + u32(1)
+  counter
+}
+
+set_one: (): u32 {
+  written_only = u32(1)
+  u32(1)
+}
+
+first_call: theorem () { bump() == u32(1) }
+fresh: theorem (x: u8) { counter == u32(1) || x == x + u8(1) }
+write_first: theorem () { set_one() == u32(1) }
+read_after_write: theorem (x: u8) { written_only == u32(1) || x == x + u8(1) }
+wide_mutable: theorem (x: u32) { counter == u32(0) || x == x + u32(1) }
+const_only: theorem (x: u8) { CONST_VAL == u32(1) && x == x }
+
+main: (): i32 = 0
+`
+	rows, err := Theorems(check(t, src), DefaultCases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]Result{}
+	for _, r := range rows {
+		got[r.Name] = r
+	}
+	for _, name := range []string{"first_call", "fresh", "write_first", "read_after_write", "wide_mutable"} {
+		r, ok := got[name]
+		if !ok {
+			t.Fatalf("missing theorem %q", name)
+		}
+		if r.Status != Open {
+			t.Errorf("%s: got %s (%s), want open", name, r.Status, r.Detail)
+		}
+	}
+	if r := got["const_only"]; r.Status != Decided {
+		t.Errorf("const_only: got %s (%s), want decided", r.Status, r.Detail)
+	}
+}
