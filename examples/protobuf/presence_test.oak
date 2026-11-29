@@ -1,0 +1,91 @@
+package main
+
+import(testing)
+import("protobuf")
+
+present_is: (r: Result[Bool, protobuf.Error], want: Bool): Bool =
+  r ? | .Ok(v) => v == want | .Err(e) => false
+
+TestFieldPresence: (): () {
+  absent: []u8 = str_bytes("")
+  empty: []u8 = str_bytes("\x0a\x00")
+  zero: []u8 = str_bytes("\x08\x00")
+  test_check(present_is(protobuf.has_field(absent, u32(1), .Bytes), false), u32(7290))
+  test_check(present_is(protobuf.has_field(empty, u32(1), .Text), true), u32(7291))
+  test_check(present_is(protobuf.has_field(zero, u32(1), .Varint), true), u32(7292))
+  test_check(present_is(protobuf.has_field(empty, u32(1), .Varint), false), u32(7293))
+  test_check(present_is(protobuf.has_field(empty, u32(2), .Bytes), false), u32(7294))
+  // An invalid earlier string cannot be hidden by overwriting it with an empty one.
+  raw: []u8 = str_bytes("\x0a\x01\xff\x0a\x00")
+  text: Result[Bool, protobuf.Error] = protobuf.has_field(raw, u32(1), .Text)
+  test_check(text ? | .Err(.Malformed) => true | _ => false, u32(7295))
+  test_check(present_is(protobuf.has_field(raw, u32(1), .Bytes), true), u32(7296))
+  bad: Result[Bool, protobuf.Error] = protobuf.has_field(str_bytes("\x08\x00\x80"), u32(1), .Varint)
+  test_check(bad ? | .Err(.Malformed) => true | _ => false, u32(7297))
+  group: Result[Bool, protobuf.Error] = protobuf.has_field(str_bytes("\x08\x00\x13"), u32(1), .Varint)
+  test_check(group ? | .Err(.UnsupportedWireType) => true | _ => false, u32(7298))
+}
+
+PropertyPresenceMerge: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  number: u32 = test_range(choices, data, u32(1), u32(536870911))
+  wire: [80]u8
+  end: u32 = 0
+  present: Bool = false
+  want: u32 = 0
+  i: u32 = 0
+  while i < u32(8) {
+    choice: u32 = test_range(choices, data, u32(0), u32(3))
+    previous: u32 = end
+    choice == u32(0) ? {
+      // Same field number, different wire type.
+      end = protobuf.put_uint(span(&wire), end, number, u64(0)) ? | .Ok(n) => n | _ => u32(0)
+    } | choice >= u32(2) ? {
+      present = true
+      want = choice == u32(2) ? u32(0) | test_u32(choices, data)
+      end = protobuf.put_fixed32(span(&wire), end, number, want) ? | .Ok(n) => n | _ => u32(0)
+    }
+    test_check(choice == u32(1) || end > previous, u32(7300))
+    source: []u8 = view(&wire)[u32(0):end]
+    test_check(present_is(protobuf.has_field(source, number, .Fixed32), present), u32(7301))
+    actual: Result[u32, protobuf.Error] = protobuf.get_fixed32(source, number)
+    test_check(actual ? | .Ok(v) => v == want | _ => false, u32(7302))
+    i = i + u32(1)
+  }
+}
+
+// The last occurrence is empty. Every preceding payload must still be valid UTF-8.
+FuzzPresenceText: (data: []u8): () {
+  wire: [136]u8
+  n: u32 = len(data) < u32(128) ? len(data) | u32(128)
+  payload: []u8 = data[u32(0):n]
+  end: u32 = protobuf.put_bytes(span(&wire), u32(0), u32(16), payload) ? | .Ok(k) => k | _ => u32(0)
+  tail: u32 = protobuf.put_bytes(span(&wire), end, u32(16), str_bytes("")) ? | .Ok(k) => k | _ => u32(0)
+  test_check(end > n && tail > end, u32(7306))
+  src: []u8 = view(&wire)[u32(0):tail]
+  test_check(present_is(protobuf.has_field(src, u32(16), .Bytes), true), u32(7307))
+  text: Result[Bool, protobuf.Error] = protobuf.has_field(src, u32(16), .Text)
+  valid: Bool = is_valid_utf8(payload)
+  test_check(text ? | .Ok(v) => v && valid | .Err(.Malformed) => !valid | _ => false, u32(7308))
+}
+
+// Visit prefixes of a message with the wrong wire type, an explicit empty
+// string, and an unrelated field. Only complete field boundaries are valid.
+SimPresenceChunks: (tape: []u8): () {
+  wire: []u8 = str_bytes("\x08\x01\x0a\x00\x10\x01")
+  end: u32 = 0
+  step: u32 = 0
+  while true {
+    result: Result[Bool, protobuf.Error] = protobuf.has_field(wire[u32(0):end], u32(1), .Text)
+    end % u32(2) == u32(0) ? {
+      test_check(present_is(result, end >= u32(4)), u32(7304))
+    } | {
+      test_check(result ? | .Err(.Malformed) => true | _ => false, u32(7305))
+    }
+    end == len(wire) ? { return }
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(3) | u32(1)
+    end = chunk < len(wire) - end ? end + chunk | len(wire)
+    step = step + u32(1)
+  }
+}

@@ -77,6 +77,11 @@ def main():
             ("dst[u32(0):len(dst) - width]", "dst[u32(0):len(dst)]", "7262"),
             ("last(src, number, u32(5), false)", "last(src, number, u32(1), false)", "7267"),
         ])
+        check_oak_mutations(args.oak, scratch / "presence", "protobuf", "examples/protobuf/presence_test.oak",
+                            "TestFieldPresence", [
+            ("field.next != u32(0)", "field.size != u32(0)", "7291"),
+            ("last(src, number, wire, text_field)", "last(src, number, wire, false)", "7295"),
+        ])
         check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
                             "TestUrlIPLiteral", [
             ("valid = !compressed", "valid = true", "274"),

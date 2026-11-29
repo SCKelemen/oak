@@ -95,6 +95,22 @@ last: (src: []u8, number: u32, wire: u32, text_field: Bool): Result[Field, Error
   }
   ok ? { .Ok(found) } | { .Err(reason) }
 }
+
+// Text and Bytes share wire type 2. Text checks UTF-8 on every matching occurrence.
+pub FieldKind: type = Varint | Fixed64 | Bytes | Text | Fixed32
+pub has_field: (src: []u8, number: u32, kind: FieldKind): Result[Bool, Error] {
+  wire: u32 = kind ?
+    | .Varint => u32(0)
+    | .Fixed64 => u32(1)
+    | .Bytes => u32(2)
+    | .Text => u32(2)
+    | .Fixed32 => u32(5)
+  text_field: Bool = kind ? | .Text => true | _ => false
+  field: Field = try last(src, number, wire, text_field)
+  // Even a zero-length payload has consumed its tag and length prefix.
+  .Ok(field.next != u32(0))
+}
+
 pub Window: type = struct { start: u32, size: u32 }
 pub get_bytes: (src: []u8, number: u32): Result[Window, Error] {
   field: Field = try last(src, number, u32(2), false)

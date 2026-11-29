@@ -1,0 +1,60 @@
+package main
+
+svc := import("example.com/check/svc_numbersapi")
+import("protobuf")
+
+copy_scalar[T]: (src: []u8, dst: [*]u8, at: u32,
+  has: ([]u8) -> Result[Bool, protobuf.Error],
+  get: ([]u8) -> Result[T, protobuf.Error],
+  put: ([*]u8, u32, T) -> Result[u32, protobuf.Error]): Result[u32, protobuf.Error] {
+  present: Bool = try has(src)
+  present ? {
+    get(src) ? | .Ok(value) => put(dst, at, value) | .Err(e) => .Err(e)
+  } | { .Ok(at) }
+}
+
+copy_payload: (src: []u8, dst: [*]u8, at: u32): Result[u32, protobuf.Error] {
+  present: Bool = try svc.has_numbers_payload(src)
+  present ? {
+    w: protobuf.Window = try svc.get_numbers_payload(src)
+    svc.put_numbers_payload(dst, at, subslice(src, w.start, w.size))
+  } | { .Ok(at) }
+}
+
+// Re-encode known fields in schema order, preserving explicit defaults.
+normalize: (src: []u8, dst: [*]u8): Result[u32, protobuf.Error] {
+  plain32: u32 = try copy_scalar[i32](src, dst, u32(0),
+    svc.has_numbers_plain32, svc.get_numbers_plain32, svc.put_numbers_plain32)
+  plain64: u32 = try copy_scalar[i64](src, dst, plain32,
+    svc.has_numbers_plain64, svc.get_numbers_plain64, svc.put_numbers_plain64)
+  count32: u32 = try copy_scalar[u32](src, dst, plain64,
+    svc.has_numbers_count32, svc.get_numbers_count32, svc.put_numbers_count32)
+  count64: u32 = try copy_scalar[u64](src, dst, count32,
+    svc.has_numbers_count64, svc.get_numbers_count64, svc.put_numbers_count64)
+  delta32: u32 = try copy_scalar[i32](src, dst, count64,
+    svc.has_numbers_delta32, svc.get_numbers_delta32, svc.put_numbers_delta32)
+  delta64: u32 = try copy_scalar[i64](src, dst, delta32,
+    svc.has_numbers_delta64, svc.get_numbers_delta64, svc.put_numbers_delta64)
+  active: u32 = try copy_scalar[Bool](src, dst, delta64,
+    svc.has_numbers_active, svc.get_numbers_active, svc.put_numbers_active)
+  narrow: u32 = try copy_scalar[u32](src, dst, active,
+    svc.has_numbers_narrow, svc.get_numbers_narrow, svc.put_numbers_narrow)
+  wide: u32 = try copy_scalar[u64](src, dst, narrow,
+    svc.has_numbers_wide, svc.get_numbers_wide, svc.put_numbers_wide)
+  signed32: u32 = try copy_scalar[i32](src, dst, wide,
+    svc.has_numbers_signed32, svc.get_numbers_signed32, svc.put_numbers_signed32)
+  signed64: u32 = try copy_scalar[i64](src, dst, signed32,
+    svc.has_numbers_signed64, svc.get_numbers_signed64, svc.put_numbers_signed64)
+  single: u32 = try copy_scalar[f32](src, dst, signed64,
+    svc.has_numbers_single, svc.get_numbers_single, svc.put_numbers_single)
+  real: u32 = try copy_scalar[f64](src, dst, single,
+    svc.has_numbers_real, svc.get_numbers_real, svc.put_numbers_real)
+  payload: u32 = try copy_payload(src, dst, real)
+  present: Bool = try svc.has_numbers_label(src)
+  present ? {
+    w: protobuf.Window = try svc.get_numbers_label(src)
+    raw: []u8 = subslice(src, w.start, w.size)
+    label: string = str_from_utf8(raw)
+    svc.put_numbers_label(dst, payload, label)
+  } | { .Ok(payload) }
+}

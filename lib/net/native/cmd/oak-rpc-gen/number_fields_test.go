@@ -49,7 +49,7 @@ func TestGeneratedSignedFieldsMatchGo(t *testing.T) {
 		cases = append(cases, wire)
 	}
 
-	checkGeneratedNumberFields(t, "signed", cases)
+	checkGeneratedFields(t, "signed", cases, appendNumericValues)
 }
 
 func TestGeneratedFixedFieldsMatchGo(t *testing.T) {
@@ -89,10 +89,38 @@ func TestGeneratedFixedFieldsMatchGo(t *testing.T) {
 		}
 		cases = append(cases, wire)
 	}
-	checkGeneratedNumberFields(t, "fixed", cases)
+	checkGeneratedFields(t, "fixed", cases, appendNumericValues)
 }
 
-func checkGeneratedNumberFields(t *testing.T, fixtureName string, cases [][]byte) {
+// The numeric fixtures also report the decoded bits independently of their
+// serialized output. The presence fixture reports the normalized message.
+func appendNumericValues(t *testing.T, frame []byte, message protoreflect.Message) []byte {
+	t.Helper()
+	fields := message.Descriptor().Fields()
+	for index := range fields.Len() {
+		field := fields.Get(index)
+		value := message.Get(field)
+		switch field.Kind() {
+		case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
+			frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Int()))
+		case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
+			frame = binary.LittleEndian.AppendUint64(frame, uint64(value.Int()))
+		case protoreflect.Fixed32Kind:
+			frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Uint()))
+		case protoreflect.Fixed64Kind:
+			frame = binary.LittleEndian.AppendUint64(frame, value.Uint())
+		case protoreflect.FloatKind:
+			frame = binary.LittleEndian.AppendUint32(frame, math.Float32bits(float32(value.Float())))
+		case protoreflect.DoubleKind:
+			frame = binary.LittleEndian.AppendUint64(frame, math.Float64bits(value.Float()))
+		default:
+			t.Fatalf("unhandled fixture field %v", field.FullName())
+		}
+	}
+	return frame
+}
+
+func checkGeneratedFields(t *testing.T, fixtureName string, cases [][]byte, appendValues func(*testing.T, []byte, protoreflect.Message) []byte) {
 	t.Helper()
 	oak := os.Getenv("OAK")
 	if oak == "" {
@@ -145,26 +173,8 @@ func checkGeneratedNumberFields(t *testing.T, fixtureName string, cases [][]byte
 			t.Fatal(err)
 		}
 		frame := []byte{0}
-		fields := message.Descriptor().Fields()
-		for index := range fields.Len() {
-			field := fields.Get(index)
-			value := message.Get(field)
-			switch field.Kind() {
-			case protoreflect.Int32Kind, protoreflect.Sint32Kind, protoreflect.Sfixed32Kind:
-				frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Int()))
-			case protoreflect.Int64Kind, protoreflect.Sint64Kind, protoreflect.Sfixed64Kind:
-				frame = binary.LittleEndian.AppendUint64(frame, uint64(value.Int()))
-			case protoreflect.Fixed32Kind:
-				frame = binary.LittleEndian.AppendUint32(frame, uint32(value.Uint()))
-			case protoreflect.Fixed64Kind:
-				frame = binary.LittleEndian.AppendUint64(frame, value.Uint())
-			case protoreflect.FloatKind:
-				frame = binary.LittleEndian.AppendUint32(frame, math.Float32bits(float32(value.Float())))
-			case protoreflect.DoubleKind:
-				frame = binary.LittleEndian.AppendUint64(frame, math.Float64bits(value.Float()))
-			default:
-				t.Fatalf("unhandled fixture field %v", field.FullName())
-			}
+		if appendValues != nil {
+			frame = appendValues(t, frame, message)
 		}
 		frame = append(frame, b...)
 		frame[0] = byte(len(frame) - 1)
