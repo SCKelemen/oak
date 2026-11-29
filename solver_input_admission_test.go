@@ -86,7 +86,7 @@ main: (): i32 {
   }
   assert(problem_shape_valid(l, view(&bad)))
   assert(solve(l, span(&mem), view(&bad)) == STATUS_PROVEN)
-  // 1152 distinct IDs exercise the saturated-table radix fallback.
+  // Distinct input bits span the low bitmap and a remote interval.
   large: [1280]u32
   i: u32 = 0
   while i < u32(192) { large[i] = good[i]; i = i + u32(1) }
@@ -107,7 +107,7 @@ main: (): i32 {
    i = i + u32(1)
   }
   assert(problem_shape_valid(l, view(&large)))
-  // A duplicate beyond the first saturated scan must be found after split.
+  // A duplicate in the remote interval must be found on its own scan.
   saved: u32 = large[u32(1202)]
   large[u32(1202)] = large[u32(1100)]
   refuse(l, span(&mem), view(&large))
@@ -130,6 +130,27 @@ main: (): i32 {
   while i < u32(65536) { dense[u32(179) + i] = u32(1000) + i; i = i + u32(1) }
   assert(problem_shape_valid(l, view(&dense)))
   dense[u32(65714)] = dense[u32(65713)]
+  refuse(l, span(&mem), view(&dense))
+  // Force a saturated hash range [tag - 32769, tag). Its upper half has
+  // 16385 IDs, so a floor/floor split would miss the duplicate at tag - 1.
+  dense[u32(4)] = u32(17)
+  i = u32(0)
+  while i < u32(1087) {
+   dense[u32(179) + i] = CNF_VAR_KEY - u32(32769) + i
+   i = i + u32(1)
+  }
+  dense[u32(179) + u32(1087)] = CNF_VAR_KEY - u32(1)
+  assert(problem_shape_valid(l, view(&dense)))
+  dense[u32(179) + u32(1086)] = CNF_VAR_KEY - u32(1)
+  refuse(l, span(&mem), view(&dense))
+  // Move the minimum up one: the closed interval now fits one bitmap.
+  dense[u32(179)] = CNF_VAR_KEY - u32(16000)
+  refuse(l, span(&mem), view(&dense))
+  dense[u32(179) + u32(1086)] = CNF_VAR_KEY - u32(16001)
+  assert(problem_shape_valid(l, view(&dense)))
+  dense[u32(179) + u32(1086)] = u32(32768)
+  assert(problem_shape_valid(l, view(&dense)))
+  dense[u32(179) + u32(1087)] = u32(32768)
   refuse(l, span(&mem), view(&dense))
   stream_cancelled = true
   assert(!problem_shape_valid(l, view(&good)))
