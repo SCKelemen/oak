@@ -8440,6 +8440,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		args = append(args, a)
 	}
+	// Sibling calls use only scalar GPR arguments. When all actuals live
+	// in registers, evaluating them cannot change any of their homes.
+	registerArgs := tail && g.registerSiblingArgs(e.Arguments)
 	lastWrite := lastArgumentWrite(e.Arguments)
 	for i, arg := range e.Arguments {
 		p := callee.Parameters[i]
@@ -8448,14 +8451,14 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		if s, ok := scalarOf(p.Type); ok {
 			if !s.isFloat && !s.isVec {
-				// A constant, or a variable whose home is no argument
-				// register, is read at the move itself: no scratch held.
+				// Constants and homes that survive earlier outgoing moves
+				// can be read when their argument is placed.
 				if v, isConst := g.constantOperand(arg, s); isConst {
 					push(i, argument{types: []scalar{s}, isConst: true, constant: v})
 					continue
 				}
 				if ident, isIdent := arg.(*ast.Identifier); isIdent && i >= lastWrite {
-					if v, inReg := g.regs[ident.Value]; inReg && v > 7 && v < vecBase {
+					if v, inReg := g.regs[ident.Value]; inReg && v < vecBase && (v > 7 || registerArgs && v >= places[i].Reg) {
 						if t, known := g.types[ident.Value]; known && t == s {
 							push(i, argument{regs: []int{v}, types: []scalar{s}, fixed: true})
 							continue
@@ -8619,7 +8622,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			case typ.isFloat:
 				g.emit("fmov", reg(vecBase+place.Reg, typ), reg(r, typ))
 			case !place.OnStack:
-				g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				if !registerArgs || place.Reg+j != r {
+					g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				}
 			default:
 				g.emit(stackStoreOf(typ, len(arg.regs) == 1), reg(r, typ), mem(place.Offset+int64(8*j)))
 			}

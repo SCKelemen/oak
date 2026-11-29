@@ -93,6 +93,21 @@ func TestVerifiedScalarTailEntry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			for _, fn := range model.AsmFunctions {
+				if fn.Name != "right" {
+					continue
+				}
+				// Every argument is already in the peer's ABI register.
+				var instructions []string
+				for _, item := range fn.Items {
+					if ins, ok := item.(asm.Instruction); ok {
+						instructions = append(instructions, fn.Spell(ins))
+					}
+				}
+				if !slices.Equal(instructions, []string{"b left"}) {
+					t.Fatalf("expected a single forwarding jump, got %v", instructions)
+				}
+			}
 			for member, peer := range map[string]string{"main": "right", "right": "left", "left": "right"} {
 				v := model.NativeVerdicts[member]
 				if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, []string{peer}) {
