@@ -2454,7 +2454,10 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	if g.hasCalls {
 		g.lv = analyzeLiveness(fn)
 	}
-	parkSpans := g.hasCalls || returnsValue(fn)
+	// A leaf returning in v0 keeps its integer span registers intact on
+	// every return path. Integer and composite results can occupy x0/x1.
+	result, _ := scalarOf(fn.ReturnType)
+	parkSpans := g.hasCalls || (returnsValue(fn) && !result.isFloat && !result.isVec)
 	if hasVariables(fn) || parkSpans {
 		g.saveArea = 8 * (calleeHigh - calleeLow + 1)
 	}
