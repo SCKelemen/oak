@@ -130,14 +130,7 @@ main: (): i32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The two spellings put later tokens at different columns, and a
-	// declaration's `// @source:` comment is a position in this file even for
-	// a core prelude declaration, whose byte offset is read against this
-	// text (codegen formatSourceRange). The comparison is therefore of the
-	// emitted C with those provenance comments removed: before the prelude
-	// gained Ordering, no prelude declaration happened to map past the first
-	// differing column, and the comments agreed by accident.
-	if withoutSourceComments(emitted) != withoutSourceComments(directC) {
+	if emitted != directC {
 		t.Fatal("fluent codec emitted different C from direct calls")
 	}
 	// Two u32 fields only: the policy contributes no tag or payload.
@@ -195,16 +188,4 @@ main: (): i32 {
 	if err == nil || !strings.Contains(err.Error(), "JsonEncoder") {
 		t.Fatalf("expected nominal policy mismatch, got %v", err)
 	}
-}
-
-// withoutSourceComments drops the `// @source:` provenance lines of emitted C.
-func withoutSourceComments(emitted string) string {
-	lines := strings.Split(emitted, "\n")
-	kept := lines[:0]
-	for _, line := range lines {
-		if !strings.HasPrefix(line, "// @source: ") {
-			kept = append(kept, line)
-		}
-	}
-	return strings.Join(kept, "\n")
 }
