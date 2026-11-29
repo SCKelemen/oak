@@ -197,6 +197,30 @@ var tensorSource string
 //go:embed shape.oak
 var shapeSource string
 
+// strided is a library package only (import("strided")): the strided view
+// algebra, rank 1 through 4, as plain values (named strided because view
+// is a builtin);
+// lifted from the ml tensor compiler (ml RFC 0006 item 1).
+//
+//go:embed strided.oak
+var stridedSource string
+
+// canon is a library package only (import("canon")): the canonical
+// order's rules (lane counts, tiling, split-K) with their measured
+// constants, and canonical_sum over reduce.lanes; lifted from the ml
+// tensor compiler (ml RFC 0006 item 3).
+//
+//go:embed canon.oak
+var canonSource string
+
+// kernels is a library package only (import("kernels")): the canonical
+// matvec, the wide row sum and the layer norm as kernel declarations, the
+// specification faster kernels are checked against; lifted from the ml
+// tensor compiler (ml RFC 0006 item 2).
+//
+//go:embed kernels.oak
+var kernelsSource string
+
 // grapheme: UAX #29 extended grapheme cluster segmentation over UTF-8 views
 // (stdlib/README.md); a library package and part of the flat prelude.
 //
@@ -777,6 +801,9 @@ var Packages = map[string]string{
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
 	"shape":           shapeSource,
+	"strided":         stridedSource,
+	"canon":           canonSource,
+	"kernels":         kernelsSource,
 	"grapheme":        graphemeSource,
 	"normalize":       normalizeSource,
 	"float":           floatSource,

@@ -947,6 +947,43 @@ the compiler compiles, up to the extractor and the compiler being correct:
   hyphen) are read in the kernel over `Fin 256`, and writing every slot of a
   fixed-size destination in order is shown to yield a literal array
   (`overwrite36`, `overwrite16`) that the parser reads at literal positions.
+- `Oak/Stdlib/StridedLaws.lean` over `Oak/Views.lean`: the strided view
+  package (`stdlib/strided.oak`, lifted from the ml tensor compiler). The
+  value operations extract as straight-line `u32`/`u64` arithmetic with
+  no fueled loop, which is what makes the bridge universal: under the
+  invariant `Wf` (rank, normal-form padding, positive extents, a count
+  below `2^32`, the last position below the buffer length),
+  `address_spec` shows `address` is the hand model's `index` with no wrap
+  and in bounds, the constructors establish `Wf` (`contiguous_wf`,
+  `checked_wf`), `permute_wf`/`expand_wf`/`shrink_wf` show an accepted
+  call is the model's operation and keeps `Wf`, `reshape_wf` shows an
+  accepted reshape keeps `Wf` (through the last-position comparison
+  `settle` makes, without a proof of the regrouping walk), and
+  `is_contiguous_iff` shows the contiguity predicate is exactly row-major
+  addressing. The hand model carries the algebra: the nine theorems
+  ported from ml and the general permutation, shrink, composition and
+  contiguity laws added with the lift. The package has no state, so
+  ml's arena invariant has no counterpart.
+  Not proved: that the regrouping walk of `reshape` addresses the same
+  elements (pairwise in the model, three evaluated instances, and an
+  exact differential test).
+- `Oak/Stdlib/CanonLaws.lean`: the canonical order's rules
+  (`stdlib/canon.oak`, lifted from the ml tensor compiler), over two
+  extractions of one source: `CanonExtracted.lean` with Lean's `Float32`
+  and `CanonBitsExtracted.lean` under the bit-level float rendering of
+  section 3. The measured constants `TILE_GROUPS` and `SPLIT_THREADS` are
+  opaque, so each theorem covers every value a load may admit. Ported
+  from ml: the lane rules answer 1, 4, 8, 32 or 256
+  (`lanes_rule_cases` and its corollaries), a tiled shape gets one lane
+  (`matmul_lanes_tiled`), the split count is a power of two up to 64
+  (`matmul_splits_cases`), and `plus` is `Oak.FloatOps.add32`
+  (`plus_is_add32`). New: every lane count a rule returns passes the
+  assertion `reduce.lanes` makes (`lanes_rule_admissible`), the split
+  count divides the inner axis and a real split leaves chunks of at least
+  32 (`matmul_splits_divides`, `matmul_splits_chunk`), and
+  `sum_grouping_immaterial` restates `Oak.Reduce.lanes_eq_left` beside
+  the rules it licenses. Not proved: that the extracted `canonical_sum`
+  loops refine `Oak.Reduce.lanes` (the same gap `reduce` has).
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a

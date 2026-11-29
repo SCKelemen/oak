@@ -1,0 +1,227 @@
+// The canonical order's rules: how many lanes a reduction gets, when a
+// matmul runs tiled, and how many ways its inner axis is split. The order
+// itself, lane-strided partial accumulators combined through the xor
+// butterfly, is the language's (reduce.lanes, docs/spec/55-parallelism.md
+// section 4, "The lane rule as an order"); this package is the policy that
+// picks its parameters, as pure functions over a shape, plus the one
+// addition and the one sum every canonical reduction is of.
+//
+// These are the numbers a GPU reduction library needs, and they were
+// measured, not derived: each constant's comment names the ml design log
+// entry that measured it (docs/design-log.md in github.com/SCKelemen/ml).
+// They are policy under a name. A program is free to choose other lane
+// counts; what it gets by choosing these is the order the kernels package
+// (stdlib/kernels.oak) and its tests are held to, bit for bit, on the host
+// and on a device.
+//
+// Provenance: lifted from the `canon` package of the ml tensor compiler
+// (canon/canon.oak; ml RFC 0006 item 3, ml design logs 0018 to 0036 for
+// the order, 0073 for the extraction). It is a sibling of `reduce`, not a
+// section of it (RFC 0006 open question 1): `reduce` is mechanism, generic
+// in its element type and free of policy, and the two measured constants
+// below ask the host for a value at load, which a program that only wants
+// reduce.tree must not inherit. What changed in the lift:
+//
+//   - lane_of and butterfly are not lifted. reduce.lane_of is the same
+//     function, and the butterfly is the second half of reduce.lanes
+//     (Oak.Reduce.bfly); ml's separate butterfly over a span existed for
+//     its oracle.
+//   - Products of extents saturate at 2^32 - 1 instead of wrapping, and the
+//     rounded-up quotients are written so they cannot wrap. Every rule
+//     compares its products against small thresholds, so the results are
+//     ml's wherever ml's arithmetic did not wrap, and are the results of
+//     unbounded arithmetic everywhere else.
+//   - matmul_splits no longer divides by zero on a shape with no outputs;
+//     it answers one.
+//   - canonical_sum's lane-count parameter is `count`, the name
+//     reduce.lanes uses.
+//
+// Formal statements: spec/lean/Oak/Stdlib/CanonLaws.lean, over this file's
+// extraction, for every value of the measured constants a load may admit.
+package canon
+
+import("reduce")
+
+// Wide lanes (ml design log 0033): a reduction with at most 16 outputs over
+// 512 or more elements gets 256 lanes, a whole threadgroup per output, so a
+// layer norm's statistics or the argmax over a vocabulary do not run on one
+// simdgroup taking hundreds of dependent steps.
+pub WIDE_LANES: u32 = 256
+
+// Mid lanes (ml design logs 0036, 0067): fewer than 4096 outputs over 512
+// or more elements get 32 lanes, one simdgroup per output.
+pub MID_LANES: u32 = 32
+
+// The saturated value of a product of extents.
+EXTENT_LIMIT: u64 = 4294967295
+
+// product is a * b, saturated at 2^32 - 1.
+product: (a: u32, b: u32): u32 {
+  p: u64 = u64(a) * u64(b)
+  p > EXTENT_LIMIT ? u32(4294967295) | u32_trunc_u64(p)
+}
+
+// ceil_div is a / b rounded up, for b at least one; it cannot wrap.
+ceil_div: (a: u32, b: u32): u32 = a == u32(0) ? u32(0) | (a - u32(1)) / b + u32(1)
+
+// lanes_rule: the number of lane-strided partial accumulators for a
+// reduction over `extent` elements into `outputs` outputs whose loads are or
+// are not contiguous along the axis. Fewer lanes for short reductions keep
+// each lane busy; one accumulator when outputs are many and loads strided.
+// With `wide_rows`, a long contiguous reduction with many outputs (a row
+// sum of 4096 or more per row) gets a whole threadgroup per output too
+// (ml design log 0085): a lane's dependent adds, not its loads, bound the
+// 32-lane form at 472 GB/s where 256 lanes reach 559 on ml's harness.
+lanes_rule: (extent: u32, outputs: u32, axis_contiguous: Bool, wide_rows: Bool): u32 {
+  by_extent: u32 = extent >= u32(256) ? u32(32) | extent >= u32(64) ? u32(8) | extent >= u32(16) ? u32(4) | u32(1)
+  outputs <= u32(16) && extent >= u32(512) ? WIDE_LANES | wide_rows && axis_contiguous && outputs >= u32(4096) && extent >= u32(4096) ? WIDE_LANES | outputs < u32(4096) && extent >= u32(512) ? MID_LANES | !axis_contiguous && outputs >= u32(4096) ? u32(1) | by_extent
+}
+
+// reduce_lanes: the lane rule of a plain reduction, wide rows included.
+// The result is 1, 4, 8, 32 or 256 (Oak.Stdlib.Canon.reduce_lanes_cases),
+// so it is always a lane count reduce.lanes accepts.
+pub reduce_lanes: (extent: u32, outputs: u32, axis_contiguous: Bool): u32 = lanes_rule(extent, outputs, axis_contiguous, true)
+
+// matvec_lanes: the lane rule of a matmul's reduction when it is not
+// tiled: the row rule without wide rows, since a matmul with many outputs
+// over a long k-contiguous weight is the simdgroup-per-output matvec at its
+// bandwidth ceiling and gains nothing from more lanes.
+pub matvec_lanes: (extent: u32, outputs: u32, axis_contiguous: Bool): u32 = lanes_rule(extent, outputs, axis_contiguous, false)
+
+// The exact tiled matmul's geometry (ml design logs 0026, 0038): 64 x 64
+// output tiles, at least TILE_MIN_TILES threadgroups before the tiled
+// kernel is worth launching, and at least TILE_MIN_ROWS rows, below which
+// most of a tile's rows are padding and the per-output forms win (ml
+// design log 0077: one row over a 768 x 4096 weight ran tiled at 213 us
+// against 25 for the per-output form).
+pub TILE: u32 = 64
+pub TILE_MIN_TILES: u32 = 16
+pub TILE_MIN_ROWS: u32 = 16
+
+// tile_rows: the tiled kernel's tile height for `rows` rows (ml design log
+// 0079): the whole row block when it is 16 or 32 rows, so no tile row is
+// padding on the thin shapes (32 x 768 x 768 ran 152 us with 64-row tiles
+// against a 16 us ceiling), 64 otherwise. The register block is the tile
+// height over 16, so 16 rows give one accumulator row per thread.
+pub tile_rows: (rows: u32): u32 = rows <= u32(16) ? u32(16) | rows <= u32(32) ? u32(32) | TILE
+
+// matmul_tiles: the output tiles of a [rows, cols] output, tile_rows high
+// and TILE wide.
+pub matmul_tiles: (rows: u32, cols: u32): u32 = product(ceil_div(rows, tile_rows(rows)), ceil_div(cols, TILE))
+
+// tile_able: the shape a tiled kernel, split or not, may take: 4096
+// outputs, TILE_MIN_ROWS rows, an inner axis of at least a chunk.
+tile_able: (rows: u32, inner: u32, cols: u32): Bool = product(rows, cols) >= u32(4096) && rows >= TILE_MIN_ROWS && inner >= u32(16)
+
+// matmul_tiled: whether an unsplit matmul of [rows, inner] by [inner, cols]
+// runs as the tiled kernel: tile_able with enough tiles to fill the GPU.
+// The tiled kernel accumulates each output sequentially in k, so this is
+// also where the lane rule gives one lane; the two agree by construction
+// (Oak.Stdlib.Canon.matmul_lanes_tiled).
+pub matmul_tiled: (rows: u32, inner: u32, cols: u32): Bool = tile_able(rows, inner, cols) && matmul_tiles(rows, cols) >= TILE_MIN_TILES
+
+// matmul_tiled_split: whether the split form, `splits` partial products
+// over chunks of `chunk`, runs as the tiled kernel: a threadgroup per (tile,
+// split), enough of them together.
+pub matmul_tiled_split: (rows: u32, chunk: u32, cols: u32, splits: u32): Bool = tile_able(rows, chunk, cols) && product(matmul_tiles(rows, cols), splits) >= TILE_MIN_TILES
+
+// matmul_lanes: the lane count of a matmul's reduction (ml design log
+// 0076): one lane when the shape is tiled, whatever the operand layouts, so
+// a weight stored [N, K] (every linear layer) takes the tiled kernel at
+// training batch sizes instead of a simdgroup per output; otherwise the
+// lane rule of a plain reduction, which for one row over a k-contiguous
+// weight is the simdgroup-per-output form decode is measured at the
+// ceiling with.
+pub matmul_lanes: (rows: u32, inner: u32, cols: u32, axis_contiguous: Bool): u32 {
+  matmul_tiled(rows, inner, cols) ? u32(1) | matvec_lanes(inner, product(rows, cols), axis_contiguous)
+}
+
+// matmul_split_lanes: the lane count of one partial product of the split
+// form, `splits` chunks of `chunk`: one lane when the split form runs
+// tiled, else the plain lane rule over the chunk with outputs times splits
+// outputs.
+pub matmul_split_lanes: (rows: u32, chunk: u32, cols: u32, splits: u32, axis_contiguous: Bool): u32 {
+  matmul_tiled_split(rows, chunk, cols, splits) ? u32(1) | matvec_lanes(chunk, product(product(rows, cols), splits), axis_contiguous)
+}
+
+// The parallelism split-K aims for (ml design log 0077): TILE_GROUPS
+// threadgroups when the shape is tile_able, SPLIT_THREADS threads when each
+// output is one lane over a weight strided along k. (128 rather than 64
+// since ml design log 0079: the thin shapes' ceiling kernel ran 96
+// threadgroups, and 128 measured better or level on every shape.)
+//
+// Measured constants (docs/spec/60-effects-allocation.md section 10b; ml
+// design log 0098): the machine's numbers, supplied at load within the
+// declared range (OAK_MEASURED_TILE_GROUPS, OAK_MEASURED_SPLIT_THREADS, or
+// the host's oak_measured_value hook) and pinned otherwise. The pinned
+// values are ml's measurements on one Apple GPU; they are a starting point
+// on any other machine, which is why they are measured constants and not
+// literals. The extraction renders them opaque within the range, so the
+// theorems hold for every value a run can have. The ranges are ml's
+// harness's (design logs 0077, 0079): 16 to 1024 threadgroups, 4096 to a
+// million threads.
+pub TILE_GROUPS: u32 (measured: 16, 1024) = 128
+pub SPLIT_THREADS: u32 (measured: 4096, 1048576) = 65536
+
+// split_fits: `s` splits leave whole chunks of at least `floor` elements:
+// 64 for the tiled kernel, so a threadgroup runs at least four K steps
+// for its staging cost and the partial sum stays short (128 x 784 x 128
+// at 8 splits against 16 could not be told apart on ml's loaded machine),
+// 32 for the per-output form, where 48-element chunks measured best.
+split_fits: (inner: u32, s: u32, floor: u32): Bool = inner % s == u32(0) && inner / s >= floor
+
+// matmul_splits: how many ways a matmul's inner axis is split into
+// partial products summed afterwards (ml design logs 0032, 0042, 0077):
+// the smallest power of two, at most 64, that brings the tiled kernel's
+// threadgroups to TILE_GROUPS on a tile_able shape, or the per-output
+// threads to SPLIT_THREADS on a weight strided along k, as far as the
+// chunks stay whole and at least 32 elements (64 when tiled); none for a
+// weight read contiguously along k on a shape that is not tile_able, where
+// the lane rule supplies the parallelism, none for an inner axis under
+// 256, where the weight is small enough that a second launch costs more
+// than the parallelism buys, and none for a shape with no outputs. The
+// result is a power of two from 1 to 64 that divides `inner`
+// (Oak.Stdlib.Canon.matmul_splits_cases, matmul_splits_divides).
+pub matmul_splits: (rows: u32, inner: u32, cols: u32, b_k_contiguous: Bool): u32 {
+  outputs: u32 = product(rows, cols)
+  tiles: u32 = matmul_tiles(rows, cols)
+  tiled: Bool = tile_able(rows, inner, cols)
+  want: u32 = tiled ? ceil_div(TILE_GROUPS, tiles) | b_k_contiguous || inner < u32(256) || outputs == u32(0) ? u32(1) | ceil_div(SPLIT_THREADS, outputs)
+  floor: u32 = tiled ? u32(64) | u32(32)
+  want >= u32(64) && split_fits(inner, u32(64), floor) ? u32(64) | want >= u32(32) && split_fits(inner, u32(32), floor) ? u32(32) | want >= u32(16) && split_fits(inner, u32(16), floor) ? u32(16) | want >= u32(8) && split_fits(inner, u32(8), floor) ? u32(8) | want >= u32(4) && split_fits(inner, u32(4), floor) ? u32(4) | want >= u32(2) && split_fits(inner, u32(2), floor) ? u32(2) | u32(1)
+}
+
+// plus: the addition every canonical sum is of, with the claim an `order
+// bounded` block needs (docs/spec/10-syntax.md section 14a; ml design log
+// 0096): associative and commutative up to rounding, with 0.0 its
+// identity. The claim is what lets a block regroup a reduction over it;
+// without it the named grouping is the grouping computed. At the bit level
+// it is binary32 addition and nothing else
+// (Oak.Stdlib.CanonBits.plus_is_add32).
+pub plus: (a: f32, b: f32): f32 laws { associative, commutative, identity(0.0) } = a + b
+
+// The algebraic requirement, in the vocabulary of Futhark's reduce and
+// reduce_comm (Futhark language reference, array operations; Henriksen et
+// al., PLDI 2017): a reduction that may be evaluated in any grouping needs
+// an associative operator with a neutral element, and one that may also
+// reorder its elements needs a commutative one. The lane rule does both
+// (elements go to lanes by index, lanes start from the neutral element and
+// are combined pairwise), so canonical_sum requires all three laws of its
+// operator, and `plus` declares exactly those. Under them the lane count
+// and the run are immaterial (Oak.Stdlib.Canon.sum_grouping_immaterial,
+// which is Oak.Reduce.lanes_eq_left). Unlike Futhark, Oak never takes the
+// permission silently: the grouping named here is the grouping computed,
+// on every backend, bit for bit.
+//
+// canonical_sum: the sum of `values` in the canonical order: element i is
+// added into lane reduce.lane_of(i, run, count) in index order from 0.0,
+// then the lanes combine through the xor butterfly. It is reduce.lanes
+// over plus, by definition; the name is the one definition of "the sum"
+// that the kernels implement and their Launch tests check. `count` is a
+// power of two from 1 to 256 and `run` is at least one (reduce.lanes
+// asserts both); every count reduce_lanes, matvec_lanes, matmul_lanes and
+// matmul_split_lanes return qualifies (Oak.Stdlib.Canon.lanes_rule_admissible).
+pub canonical_sum: (values: []f32, count: u32, run: u32): f32 {
+  zero: f32 = 0.0
+  reduce.lanes(values, zero, plus, count, run)
+}

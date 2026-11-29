@@ -1,0 +1,109 @@
+// Launch tests for the standard library's kernels package
+// (stdlib/kernels.oak), run with `oak test examples/kernels`. A Launch
+// target runs each test_launch on the host (the C realization, on any
+// machine) and, where this machine has a GPU the runner can use, replays
+// it on the device and compares every span bit for bit
+// (docs/spec/110-testing.md, "Launch targets").
+//
+// Ported from the ml tensor compiler (github.com/SCKelemen/ml,
+// kernels/kernels_test.oak; ml RFC 0006 item 2): LaunchMatvec32,
+// LaunchRowsum256 and LaunchLayerNorm256, with the expected values taken
+// from canon.canonical_sum, which ml spelled locally. ml's
+// TestEmbeddedMetal checked accessors its own build generated for its
+// runtime and has no counterpart here.
+package main
+
+k := import("kernels")
+import("canon")
+import(testing)
+
+// LaunchMatvec32 holds each output to canonical_sum over the row's
+// products at 32 lanes and runs of 4, the order the kernel spells.
+LaunchMatvec32: (): () {
+  w: [512]f32
+  x: [256]f32
+  out: [2]f32 = [0.0, 0.0]
+  i: u32 = 0
+  while i < 512 {
+    w[i] = f32_round_u32(i % 7) * 0.25 - 0.5
+    i = i + 1
+  }
+  j: u32 = 0
+  while j < 256 {
+    x[j] = f32_round_u32(j % 5) * 0.125 + 0.01
+    j = j + 1
+  }
+  test_launch(k.matvec32, 2, view(&w), view(&x), span(&out), u32(256), u32(2))
+  row: u32 = 0
+  while row < 2 {
+    products: [256]f32
+    e: u32 = 0
+    while e < 256 {
+      products[e] = w[row * 256 + e] * x[e]
+      e = e + 1
+    }
+    test_check(u32_bits_f32(out[row]) == u32_bits_f32(canon.canonical_sum(view(&products), u32(32), u32(4))), u32(4001))
+    row = row + 1
+  }
+  // 32 lanes is the rule's answer for this shape's reduction.
+  test_check(canon.matvec_lanes(u32(256), u32(2), true) == u32(32), u32(4002))
+}
+
+// LaunchRowsum256 holds the row sum to canonical_sum at 256 lanes and runs
+// of 4.
+LaunchRowsum256: (): () {
+  x: [2048]f32
+  out: [4]f32 = [0.0, 0.0, 0.0, 0.0]
+  i: u32 = 0
+  while i < 2048 {
+    x[i] = f32_round_u32(i % 11) * 0.125 - 0.6
+    i = i + 1
+  }
+  test_launch(k.rowsum256, 4, view(&x), span(&out), u32(512))
+  row: u32 = 0
+  while row < 4 {
+    test_check(u32_bits_f32(out[row]) == u32_bits_f32(canon.canonical_sum(view(&x)[row * 512:row * 512 + 512], u32(256), u32(4))), u32(4101))
+    row = row + 1
+  }
+  // 256 lanes is the rule's answer: at most 16 outputs over 512 elements.
+  test_check(canon.reduce_lanes(u32(512), u32(4), true) == u32(256), u32(4102))
+}
+
+// LaunchLayerNorm256 holds every output element to the formula over the
+// canonical sums of the row and its squares at (256, 4).
+LaunchLayerNorm256: (): () {
+  x: [1024]f32
+  sq: [1024]f32
+  gamma: [512]f32
+  beta: [512]f32
+  out: [1024]f32
+  i: u32 = 0
+  while i < 1024 {
+    x[i] = f32_round_u32(i % 13) * 0.25 - 1.5
+    sq[i] = x[i] * x[i]
+    i = i + 1
+  }
+  j: u32 = 0
+  while j < 512 {
+    gamma[j] = 1.0 + f32_round_u32(j % 3) * 0.5
+    beta[j] = f32_round_u32(j % 5) * 0.125
+    j = j + 1
+  }
+  eps: f32 = 0.00001
+  test_launch(k.layer_norm256, 2, view(&x), view(&sq), view(&gamma), view(&beta), span(&out), u32(512), eps)
+  row: u32 = 0
+  while row < 2 {
+    total: f32 = canon.canonical_sum(view(&x)[row * 512:row * 512 + 512], u32(256), u32(4))
+    total_sq: f32 = canon.canonical_sum(view(&sq)[row * 512:row * 512 + 512], u32(256), u32(4))
+    n: f32 = 512.0
+    mean: f32 = total / n
+    variance: f32 = max(total_sq / n - mean * mean, 0.0)
+    rstd: f32 = 1.0 / sqrt(variance + eps)
+    e: u32 = 0
+    while e < 512 {
+      test_check(u32_bits_f32(out[row * 512 + e]) == u32_bits_f32((x[row * 512 + e] - mean) * rstd * gamma[e] + beta[e]), u32(4201))
+      e = e + 1
+    }
+    row = row + 1
+  }
+}

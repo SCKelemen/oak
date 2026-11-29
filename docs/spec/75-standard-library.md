@@ -180,6 +180,8 @@ boundaries and dependency direction are normative.
 | Storage and algorithms | `buffer`, array lists, rings, deques, heaps, bitsets, intrusive structures, slabs, arenas, `sort`, deterministic hashes | pure foundation and caller-provided storage |
 | Text and data | `strings`, `unicode`, normalization, graphemes, `encoding`, `json`, `url`, `path`, `uuid`, pure calendar/time values | pure foundation and storage algorithms |
 | Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, `sync` (locks and waits as step machines over atomics), portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
+
+| Parallel and machine-portable | `reduce`, `shape`, `tensor`, `strided` (strided views; the stride model `tensor` shares), `canon` (the lane, tile and split rules of the canonical order, with measured constants), `kernels` (the canonical matvec, row sum and layer norm as kernel declarations), concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
 | Service contracts | I/O, files, networking, clocks, entropy, processes, object storage | lower layers plus explicit capabilities/effects |
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
 | Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults; the `testing/*` family (`property`, `differential`, `simulation`, `emulation`, `hypothesis`, `fuzz`, `stress`; `110-testing.md`, "The testing packages") | public contracts; production packages never depend on test runners |

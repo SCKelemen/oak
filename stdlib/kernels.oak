@@ -1,0 +1,106 @@
+// Three GPU kernels as Oak kernel declarations (docs/spec/56-kernels.md):
+// the canonical matvec, the wide row sum, and the layer norm, each computing
+// its reductions in the canonical order (reduce.lanes; the lane counts are
+// the ones the canon package's rules give these shapes).
+//
+// What this library is for. These kernels are the specification the fast
+// text is checked against, not the fastest spelling of their forms. Each is
+// the shortest Oak that computes its form in the declared order, so the
+// host realization (plain C, run by `oak test` on any machine) and the
+// device realization (the emitted Metal) are the same bits, and a faster
+// hand-tuned or generated kernel for the same form has something exact to
+// be compared with. ml measured them behind its string emitter's text for
+// the same forms (ml design log 0114): the subset checks every load the
+// lane rule already proves in range, has no vector loads, and has no
+// mapped reduction, which is why layer_norm256 reads the squares from a
+// second buffer. Use them where bit-exact agreement with canonical_sum
+// matters more than the last factor of throughput.
+//
+// Provenance: lifted from the `kernels` package of the ml tensor compiler
+// (github.com/SCKelemen/ml, kernels/kernels.oak; ml RFC 0006 item 2, ml
+// design logs 0100, 0103, 0114; the forms are numbered as in ml's
+// docs/notes/kernel-forms.md). What changed in the lift: the addition the
+// row sum and the layer norm reduce with keeps its ml name here, add_f32,
+// because `plus` is a name in the emitted Metal's namespace (ml finding
+// F30), so these kernels cannot call canon.plus; it declares the same three
+// laws, and the tests hold the kernels to canon.canonical_sum bit for bit.
+//
+// Tests: examples/kernels (Launch targets: host always, device where one
+// exists) and compiler/e2e_stdlib_kernels_test.go.
+package kernels
+
+r := import("reduce")
+
+// matvec32: out[gid] is the inner product of row gid of w and x, for a
+// weight stored row major with rows of length k = 128 * steps. One
+// threadgroup of 32 lanes per output row (canon.matvec_lanes for a long
+// k-contiguous row with many outputs): lane l folds the products i with
+// (i / 4) % 32 == l in index order from zero, then the xor butterfly. That
+// is canon.canonical_sum over the row's products at 32 lanes and runs of 4.
+pub matvec32: (gid: u32, w: []f32, x: []f32, out: [*]f32, k: u32, steps: u32): () (kernel) = {
+  l: u32 = lane(32)
+  acc: f32 = 0.0
+  base: u32 = gid * k
+  s: u32 = 0
+  while s < steps {
+    i: u32 = l * 4 + s * 128
+    j: u32 = 0
+    while j < 4 {
+      acc = acc + w[base + i + j] * x[i + j]
+      j = j + 1
+    }
+    s = s + 1
+  }
+  acc = acc + simd_shuffle_xor(acc, 16)
+  acc = acc + simd_shuffle_xor(acc, 8)
+  acc = acc + simd_shuffle_xor(acc, 4)
+  acc = acc + simd_shuffle_xor(acc, 2)
+  acc = acc + simd_shuffle_xor(acc, 1)
+  // Every lane holds the sum after the butterfly; the store is lane 0's,
+  // as the emitter requires of a store whose value it cannot prove uniform
+  // (docs/spec/56-kernels.md section 2a).
+  lane(32) == 0 && gid < len(out) ? { out[gid] = acc }
+}
+
+// add_f32: the addition the row sum and the layer norm are of. It declares
+// the laws the lane rule needs of its operator: associative and
+// commutative up to rounding, with 0.0 its identity (canon.plus under a
+// name the emitted Metal does not already use).
+pub add_f32: (a: f32, b: f32): f32 laws { associative, commutative, identity(0.0) } = a + b
+
+// rowsum256: out[gid] is the sum of row gid of x, rows of length cols. A
+// threadgroup of 256 lanes per row (canon.reduce_lanes for a long
+// contiguous row), the lane rule with runs of 4, the butterfly through
+// threadgroup memory: the language's cooperative form is the whole body,
+// and on the host it is reduce.lanes over the row, which is
+// canon.canonical_sum at 256 lanes and runs of 4.
+pub rowsum256: (gid: u32, x: []f32, out: [*]f32, cols: u32): () (kernel) = {
+  zero: f32 = 0.0
+  total: f32 = r.group_lanes(256, x, gid * cols, cols, zero, add_f32, 4)
+  lane(256) == 0 && gid < len(out) ? { out[gid] = total }
+}
+
+// layer_norm256: row gid of out is row gid of x normalized: (x - mean) *
+// rstd * gamma + beta, with the row's mean and variance from its sum and
+// its sum of squares in the canonical order (256 lanes, runs of 4) and
+// rstd = 1 / sqrt(max(variance, 0) + eps). A threadgroup of 256 lanes per
+// row computes both sums, and every lane normalizes the elements it owns
+// through a lane-strided store. `sq` is x squared, read as a second input
+// because the kernel subset has no mapped reduction; cols is a multiple of
+// 256.
+pub layer_norm256: (gid: u32, x: []f32, sq: []f32, gamma: []f32, beta: []f32, out: [*]f32, cols: u32, eps: f32): () (kernel) = {
+  zero: f32 = 0.0
+  total: f32 = r.group_lanes(256, x, gid * cols, cols, zero, add_f32, 4)
+  total_sq: f32 = r.group_lanes(256, sq, gid * cols, cols, zero, add_f32, 4)
+  n: f32 = f32_round_u32(cols)
+  mean: f32 = total / n
+  variance: f32 = max(total_sq / n - mean * mean, 0.0)
+  rstd: f32 = 1.0 / sqrt(variance + eps)
+  l: u32 = lane(256)
+  s: u32 = 0
+  while s < cols / 256 {
+    i: u32 = s * 256 + l
+    out[gid * cols + i] = (x[gid * cols + i] - mean) * rstd * gamma[i] + beta[i]
+    s = s + 1
+  }
+}

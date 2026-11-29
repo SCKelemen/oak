@@ -703,3 +703,90 @@ parsing against `strconv`; `Clean`/`Match` against Go's `path`; parse and
 resolve against `net/url`; segmentation against `x/text`). Linux numbers
 from the CI artifact (`stdlib-benchmark-ubuntu-latest`) should be recorded
 here alongside the M4 Max once the workflow has run on `specification`.
+
+## Views, 2026-11-29
+
+Machine: Apple M4 Max (12 performance and 4 efficiency cores, 128-byte
+cache lines, performance-core L1d 128 KiB and L2 16 MiB), macOS 26.3.1
+arm64, Apple clang 21.0.0 `-O2`, Go 1.27.1; scale 1, medians. The
+`strided` package was lifted from the ml tensor compiler's `view` package
+on this date; these are its first numbers, measured here. They were taken
+while the package was still named `view`, so the tables and the result
+files say `view/...` where the harness now says `strided/...`; the
+workloads are the same.
+
+**Read these with the load in mind.** The machine was shared with other
+builds while these ran (a load average above 200 by the second run). The
+compute-bound `view/compose` medians moved between 3.5 and 16.7 ns per
+operation for Oak across repeated runs, with the Go and C twins moving
+with it; the memory-bound workloads were stable. The ratios between
+backends within one run, and the orders of magnitude between traversal
+orders, are what this section supports. The absolute numbers should be
+re-measured on a quiet machine before they are quoted.
+
+First run, seven samples (`view-2026-11-29-m4max.json`), which included an
+id-addressed arena form of the operations that has since been removed:
+
+| Workload | Oak ns/item | Go ns/item | Oak / Go time | C reference |
+| --- | ---: | ---: | ---: | ---: |
+| view/compose | 3.85 | 15.41 | 0.25× | c_struct 7.59 ns/item |
+| view/compose_arena (removed) | 7.17 | 17.26 | 0.42× | — |
+| view/index_view | 0.39 | 0.52 | 0.76× | c_loop 0.32 ns/item |
+| view/index_copy | 0.75 | 1.70 | 0.44× | c_loop 0.46 ns/item |
+
+Second run, nine samples, under heavier load, with the traversal-order
+workloads (`view-walk-2026-11-29-m4max.json`; an earlier seven-sample run
+of the same workloads is `view-walk-earlier-2026-11-29-m4max.json`):
+
+| Workload | Oak ns/item | Go ns/item | Oak / Go time | C reference |
+| --- | ---: | ---: | ---: | ---: |
+| view/compose | 16.13 | 42.06 | 0.38× | c_struct 18.0 ns/item |
+| view/index_view | 0.41 | 0.49 | 0.83× | c_loop 0.3 ns/item |
+| view/index_copy | 0.70 | 1.50 | 0.47× | c_loop 0.5 ns/item |
+| view/walk_view_order_64k | 0.42 | 0.54 | 0.77× | c_loop 0.3 ns/item |
+| view/walk_memory_order_64k | 0.41 | 0.55 | 0.74× | c_loop 0.1 ns/item |
+| view/walk_view_order_4m | 2.78 | 3.01 | 0.92× | c_loop 2.5 ns/item |
+| view/walk_memory_order_4m | 0.37 | 0.95 | 0.39× | c_loop 0.1 ns/item |
+| view/walk_view_order_64m | 5.36 | 9.30 | 0.58× | c_loop 5.4 ns/item |
+| view/walk_memory_order_64m | 0.45 | 0.54 | 0.84× | c_loop 0.1 ns/item |
+
+An item of `compose` is one movement operation (a chain is sixteen: four
+rounds of `permute`, `shrink`, `expand`, `shrink`, every parameter a
+function of the chain counter); an item of the other workloads is one
+element read.
+
+What the numbers say.
+
+- A movement operation on a `strided.Strided` value, with its checks and the
+  `Result` it returns, is a few nanoseconds, and Oak was the fastest of
+  the three backends in every run: the compiler keeps the ten scalar
+  fields in registers where the hand-written C struct with `s[4]`/`t[4]`
+  arrays spills them.
+- **Values, not ids.** The arena form cost 1.9 times the value form on the
+  same chain in the one run that measured both: every operation loaded
+  its source from a slot and stored its result to one. It was not faster,
+  and it was a second spelling of `array_list` over `Strided` values, so
+  it was removed.
+- **Reading through a view beats copying it**, 1.7 to 1.9 times in both
+  runs, as it must: both pay the same strided walk, and the copy pays a
+  second pass.
+- **Traversal order is the cost that remains.** In view order the inner
+  axis of the transpose strides `n` elements. At 64 KiB the two orders
+  cost the same (0.42 against 0.41 ns): everything is in the first-level
+  cache. At 4 MiB view order is 7.5 times memory order (2.78 against
+  0.37 ns; 3.6 times in the earlier run), and at 64 MiB twelve times
+  (5.36 against 0.45; 16.6 times in the earlier run). The bare C loop
+  shows the same cliff (2.5 and 5.4 ns in view order), so this is the
+  memory hierarchy, not the package. Guidance: iterate with the
+  smallest-stride axis innermost; when the consumer's order is fixed,
+  tile.
+- **The distance to the ceiling in memory order is the bounds check.** In
+  memory order the unchecked C loop vectorizes and reaches 0.1 ns per
+  element; Oak stays at about 0.4 because `data[strided.address(...)]`
+  checks every read, and the C compiler will not vectorize across the
+  check. A run-at-a-time read (one check per contiguous run, then an
+  unchecked vector loop) would close that gap. It is not in the package:
+  it was not built, so it was not measured.
+
+`reshape` is not in the chain: it is the one operation with a loop, and
+the C reference would need its own implementation of the regrouping walk.

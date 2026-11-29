@@ -1,0 +1,435 @@
+// Strided views: a shape, one stride per axis, and an offset over a flat
+// buffer, rank 1 through 4. A view maps a multi-index to a flat element
+// position, offset + i0 * t0 + i1 * t1 + i2 * t2 + i3 * t3, and the
+// movement operations (permute, expand, shrink, reshape) build new views
+// from old ones without moving a single element.
+//
+// Provenance: lifted from the `view` package of the ml tensor compiler; it
+// is named `strided` here because `view` is the builtin that borrows a
+// view of an array, and a package of that name would shadow it. Source:
+// github.com/SCKelemen/ml, view/view.oak (ml RFC 0006 item 1, ml design log
+// 0115), where it is the index algebra under the lazy graph and the kernel
+// emitters. What changed in the lift:
+//
+//   - Storage. ml keeps every view in a package-global static arena
+//     (`views: [16384]View`, `view_count`) addressed by u32 ids. Here a view
+//     is a plain value, `Strided`: ten u32 fields with no array inside, so
+//     it is passed and returned in registers and every operation except
+//     reshape is straight-line code. There is no package state and no
+//     arena in this package: a program that wants ids as edges keeps
+//     `Strided` values in an array_list over its own storage, which is
+//     what an arena of views is. An id-addressed form was built and
+//     measured during the lift (1.9 times the cost of the value form on
+//     the same chain, benchmarks/stdlib/RESULTS.md) and removed as a second
+//     spelling of array_list that was not faster.
+//   - Errors. ml asserts its preconditions. Here every fallible operation
+//     returns `Result[_, Error]` and a failed call changes nothing.
+//   - Overflow. ml multiplies extents in u32 and trusts the caller. Here a
+//     view built by this package satisfies an invariant the operations
+//     keep (Oak.Views.Valid, proved over the extraction in
+//     Oak.Stdlib.StridedLaws): every extent is at least one, the element count
+//     fits in u32, and the last addressed position is below the buffer
+//     length the view was checked against, so `address` never wraps for an
+//     index within the shape. Constructors and `expand` decide the overflow
+//     cases in u64 and report `Overflow`; nothing divides.
+//   - Axes beyond the rank are kept in one normal form, extent one and
+//     stride zero, which is what lets every operation treat a view as rank
+//     four without a loop over the rank.
+//   - `reshape_contiguous` and `row_major_stride` are not lifted:
+//     `reshape` accepts every contiguous source, and the row-major stride
+//     of axis d is `stride_at(contiguous_like(v), d)`.
+//
+// The cost model. Every movement operation is a few register operations
+// on the ten fields and touches no element: permute, expand, shrink and a
+// reshape that succeeds are free in the size of the data. A consumer must
+// materialize (copy through the view into a contiguous buffer) in exactly
+// two cases: reshape answered `Copy`, or the consumer needs contiguous
+// storage and is_contiguous is false. What a view does not make free is
+// the traversal: reading in the order of the view's shape visits memory in
+// stride order, and when the innermost axis has a large stride each read
+// is a new cache line the prefetcher does not follow. Iterate with the
+// smallest-stride axis innermost (memory order) where the consumer's
+// result allows it; the measurements are in benchmarks/stdlib/RESULTS.md.
+//
+// Which checks are dynamic. A `Strided` carries its rank and extents at
+// run time, so every precondition here is a run-time check that returns an
+// `Error`: the rank range, a permutation being one, an axis below the
+// rank, a shrink window, expand's agreement, reshape's equal count. Oak's
+// const parameters can carry extents in a type (`shape.Mat[R, N, K]`,
+// docs/spec/56-kernels.md section 8b): a caller holding a `Mat` gets rank
+// two and both extents from the type, and `shape.mat_view` hands it the
+// view with only non-emptiness left to check. The type system cannot today
+// carry strides or an offset, state a permutation, or equate products of
+// const parameters (N * K = P * Q for a typed reshape), so there is no
+// sized form of the movement operations; that is a language gap, not a
+// choice made here.
+//
+// Layout and sharing. `Strided` is 40 bytes, alignment 4, the fields at
+// offsets 0, 4, .. 36 in declaration order; three fit a 128-byte cache
+// line and one a 64-byte line with room to spare. A view is an immutable
+// value: every operation returns a new one and none writes through its
+// argument, so views are freely copied and shared between threads with no
+// synchronization.
+//
+// The formal model is spec/lean/Oak/Views.lean (the hand model ml proved
+// its theorems over, extended) and spec/lean/Oak/Stdlib/StridedLaws.lean (the
+// bridge from this file's extraction to the model); stdlib/VERIFICATION.md
+// lists what is proved and what is not.
+package strided
+
+// The largest rank a view has.
+pub MAX_RANK: u32 = 4
+
+// Why an operation refused:
+//   Rank      the rank is not 1 through 4
+//   Extent    an extent is zero, or expand changes an extent that is not one
+//   Axis      an axis is not below the rank, or the axes are not a permutation
+//   Range     shrink bounds are empty or exceed the extent
+//   Overflow  the element count does not fit in u32
+//   Count     reshape to a shape with a different element count
+//   Copy      reshape that no single view expresses: materialize first
+//   Bounds    the view addresses a position at or past the buffer length
+pub Error: type = Rank | Extent | Axis | Range | Overflow | Count | Copy | Bounds
+
+// A strided view. s0..s3 are the extents, t0..t3 the strides; axes at or
+// beyond `rank` have extent one and stride zero.
+pub Strided: type = struct {
+  rank: u32
+  s0: u32
+  s1: u32
+  s2: u32
+  s3: u32
+  t0: u32
+  t1: u32
+  t2: u32
+  t3: u32
+  offset: u32
+}
+
+// The largest element count, and the saturated value that stands for "more".
+COUNT_LIMIT: u64 = 4294967295
+COUNT_OVER: u64 = 4294967296
+
+// pick selects the k-th of four values; k of three or more selects the last.
+pick: (k: u32, a: u32, b: u32, c: u32, d: u32): u32 = k == u32(0) ? a | k == u32(1) ? b | k == u32(2) ? c | d
+
+// clamp saturates a count at COUNT_OVER.
+clamp: (n: u64): u64 = n > COUNT_LIMIT ? COUNT_OVER | n
+
+// count4 is the product of four extents, saturated at COUNT_OVER: three
+// u64 multiplications that cannot wrap, since each left operand is at most
+// 2^32.
+count4: (a: u32, b: u32, c: u32, d: u32): u64 = clamp(clamp(clamp(u64(a) * u64(b)) * u64(c)) * u64(d))
+
+// last4 is the largest position the view addresses, saturated at
+// COUNT_OVER; extents are at least one.
+last4: (v: Strided): u64 = clamp(clamp(clamp(clamp(u64(v.offset) + clamp(u64(v.s0 - u32(1)) * u64(v.t0))) + clamp(u64(v.s1 - u32(1)) * u64(v.t1))) + clamp(u64(v.s2 - u32(1)) * u64(v.t2))) + clamp(u64(v.s3 - u32(1)) * u64(v.t3)))
+
+// address is the flat position of element (i0, i1, i2, i3). For a view this
+// package built and an index within the shape it is below the length the
+// view was checked against and nothing wraps (Oak.Stdlib.Strided.address_spec).
+// It checks nothing: guard with in_shape where the index is not known good.
+pub address: (v: Strided, i0: u32, i1: u32, i2: u32, i3: u32): u32 = v.offset + i0 * v.t0 + i1 * v.t1 + i2 * v.t2 + i3 * v.t3
+
+// in_shape holds when the index is within the shape on every axis.
+pub in_shape: (v: Strided, i0: u32, i1: u32, i2: u32, i3: u32): Bool = i0 < v.s0 && i1 < v.s1 && i2 < v.s2 && i3 < v.s3
+
+// shape_at is the extent of axis d; one for an axis at or beyond the rank.
+pub shape_at: (v: Strided, d: u32): u32 = d < MAX_RANK ? pick(d, v.s0, v.s1, v.s2, v.s3) | u32(1)
+
+// stride_at is the stride of axis d; zero for an axis at or beyond the rank.
+pub stride_at: (v: Strided, d: u32): u32 = d < MAX_RANK ? pick(d, v.t0, v.t1, v.t2, v.t3) | u32(0)
+
+// numel is the number of elements the shape holds.
+pub numel: (v: Strided): u32 = v.s0 * v.s1 * v.s2 * v.s3
+
+// required_len is the smallest buffer length the view fits: one past the
+// last position it addresses.
+pub required_len: (v: Strided): u32 = v.offset + (v.s0 - u32(1)) * v.t0 + (v.s1 - u32(1)) * v.t1 + (v.s2 - u32(1)) * v.t2 + (v.s3 - u32(1)) * v.t3 + u32(1)
+
+// same_shape holds when the two views have the same rank and extents.
+pub same_shape: (a: Strided, b: Strided): Bool = a.rank == b.rank && a.s0 == b.s0 && a.s1 == b.s1 && a.s2 == b.s2 && a.s3 == b.s3
+
+// is_contiguous: offset zero and row-major strides, ignoring axes of extent
+// one, whose stride is never observed. It holds exactly when the view
+// addresses its elements in row-major order from position zero
+// (Oak.Stdlib.Strided.is_contiguous_iff).
+pub is_contiguous: (v: Strided): Bool = v.offset == u32(0) && (v.s0 == u32(1) || v.t0 == v.s1 * v.s2 * v.s3) && (v.s1 == u32(1) || v.t1 == v.s2 * v.s3) && (v.s2 == u32(1) || v.t2 == v.s3) && (v.s3 == u32(1) || v.t3 == u32(1))
+
+// row_major builds the contiguous view of a normalized shape whose count
+// is known to fit.
+row_major: (rank: u32, e0: u32, e1: u32, e2: u32, e3: u32): Strided = Strided {
+  rank: rank,
+  s0: e0,
+  s1: e1,
+  s2: e2,
+  s3: e3,
+  t0: e1 * e2 * e3,
+  t1: rank > u32(1) ? e2 * e3 | u32(0),
+  t2: rank > u32(2) ? e3 | u32(0),
+  t3: rank > u32(3) ? u32(1) | u32(0),
+  offset: u32(0)
+}
+
+// contiguous builds the row-major view of a shape. Extents beyond the rank
+// are ignored.
+pub contiguous: (rank: u32, d0: u32, d1: u32, d2: u32, d3: u32): Result[Strided, Error] {
+  rank < u32(1) || rank > MAX_RANK ? { .Err(.Rank) } | {
+    e1: u32 = rank > u32(1) ? d1 | u32(1)
+    e2: u32 = rank > u32(2) ? d2 | u32(1)
+    e3: u32 = rank > u32(3) ? d3 | u32(1)
+    d0 == u32(0) || e1 == u32(0) || e2 == u32(0) || e3 == u32(0) ? { .Err(.Extent) } | {
+      count4(d0, e1, e2, e3) > COUNT_LIMIT ? { .Err(.Overflow) } | { .Ok(row_major(rank, d0, e1, e2, e3)) }
+    }
+  }
+}
+
+// checked admits a view written by hand (the fields are public) or read
+// from elsewhere: it validates the rank, the extents, the element count,
+// and that the last addressed position is below `len`, the length of the
+// buffer the view will index, and returns the view with the axes beyond
+// its rank in normal form. Every other operation assumes a view that came
+// from this package.
+pub checked: (v: Strided, len: u32): Result[Strided, Error] {
+  v.rank < u32(1) || v.rank > MAX_RANK ? { .Err(.Rank) } | {
+    w: Strided = Strided {
+      rank: v.rank,
+      s0: v.s0,
+      s1: v.rank > u32(1) ? v.s1 | u32(1),
+      s2: v.rank > u32(2) ? v.s2 | u32(1),
+      s3: v.rank > u32(3) ? v.s3 | u32(1),
+      t0: v.t0,
+      t1: v.rank > u32(1) ? v.t1 | u32(0),
+      t2: v.rank > u32(2) ? v.t2 | u32(0),
+      t3: v.rank > u32(3) ? v.t3 | u32(0),
+      offset: v.offset
+    }
+    w.s0 == u32(0) || w.s1 == u32(0) || w.s2 == u32(0) || w.s3 == u32(0) ? { .Err(.Extent) } | {
+      count4(w.s0, w.s1, w.s2, w.s3) > COUNT_LIMIT ? { .Err(.Overflow) } | {
+        last4(w) >= u64(len) ? { .Err(.Bounds) } | { .Ok(w) }
+      }
+    }
+  }
+}
+
+// contiguous_like is the row-major view with the shape of v: the layout of
+// an output buffer of that shape.
+pub contiguous_like: (v: Strided): Strided = row_major(v.rank, v.s0, v.s1, v.s2, v.s3)
+
+// permute: axis d of the result is axis p_d of the source, for d below the
+// rank; (p0 .. p_{rank-1}) must be a permutation of 0 .. rank-1, and the
+// arguments beyond the rank are ignored. Shape and stride travel together,
+// so the result at the permuted index reads the source at the index
+// (Oak.Stdlib.Strided.permute_index).
+pub permute: (v: Strided, p0: u32, p1: u32, p2: u32, p3: u32): Result[Strided, Error] {
+  q1: u32 = v.rank > u32(1) ? p1 | u32(1)
+  q2: u32 = v.rank > u32(2) ? p2 | u32(2)
+  q3: u32 = v.rank > u32(3) ? p3 | u32(3)
+  p0 >= MAX_RANK || q1 >= MAX_RANK || q2 >= MAX_RANK || q3 >= MAX_RANK ? { .Err(.Axis) } | {
+    ((u32(1) << p0) | (u32(1) << q1) | (u32(1) << q2) | (u32(1) << q3)) != u32(15) ? { .Err(.Axis) } | {
+      .Ok(Strided {
+        rank: v.rank,
+        s0: pick(p0, v.s0, v.s1, v.s2, v.s3),
+        s1: pick(q1, v.s0, v.s1, v.s2, v.s3),
+        s2: pick(q2, v.s0, v.s1, v.s2, v.s3),
+        s3: pick(q3, v.s0, v.s1, v.s2, v.s3),
+        t0: pick(p0, v.t0, v.t1, v.t2, v.t3),
+        t1: pick(q1, v.t0, v.t1, v.t2, v.t3),
+        t2: pick(q2, v.t0, v.t1, v.t2, v.t3),
+        t3: pick(q3, v.t0, v.t1, v.t2, v.t3),
+        offset: v.offset
+      })
+    }
+  }
+}
+
+// expand: an axis of extent one may grow to any extent, with stride zero,
+// so every position along it reads the one source element; every other
+// axis must keep its extent. Extents beyond the rank are ignored.
+pub expand: (v: Strided, d0: u32, d1: u32, d2: u32, d3: u32): Result[Strided, Error] {
+  e1: u32 = v.rank > u32(1) ? d1 | u32(1)
+  e2: u32 = v.rank > u32(2) ? d2 | u32(1)
+  e3: u32 = v.rank > u32(3) ? d3 | u32(1)
+  d0 == u32(0) || e1 == u32(0) || e2 == u32(0) || e3 == u32(0) ? { .Err(.Extent) } | {
+    (d0 != v.s0 && v.s0 != u32(1)) || (e1 != v.s1 && v.s1 != u32(1)) || (e2 != v.s2 && v.s2 != u32(1)) || (e3 != v.s3 && v.s3 != u32(1)) ? { .Err(.Extent) } | {
+      count4(d0, e1, e2, e3) > COUNT_LIMIT ? { .Err(.Overflow) } | {
+        .Ok(Strided {
+          rank: v.rank,
+          s0: d0,
+          s1: e1,
+          s2: e2,
+          s3: e3,
+          t0: d0 == v.s0 ? v.t0 | u32(0),
+          t1: e1 == v.s1 ? v.t1 | u32(0),
+          t2: e2 == v.s2 ? v.t2 | u32(0),
+          t3: e3 == v.s3 ? v.t3 | u32(0),
+          offset: v.offset
+        })
+      }
+    }
+  }
+}
+
+// shrink keeps [lo, hi) along one axis. Only the offset and that extent
+// change, so the result addresses a sub-block of the same storage.
+pub shrink: (v: Strided, axis: u32, lo: u32, hi: u32): Result[Strided, Error] {
+  axis >= v.rank ? { .Err(.Axis) } | {
+    lo >= hi || hi > pick(axis, v.s0, v.s1, v.s2, v.s3) ? { .Err(.Range) } | {
+      n: u32 = hi - lo
+      .Ok(Strided {
+        rank: v.rank,
+        s0: axis == u32(0) ? n | v.s0,
+        s1: axis == u32(1) ? n | v.s1,
+        s2: axis == u32(2) ? n | v.s2,
+        s3: axis == u32(3) ? n | v.s3,
+        t0: v.t0,
+        t1: v.t1,
+        t2: v.t2,
+        t3: v.t3,
+        offset: v.offset + lo * pick(axis, v.t0, v.t1, v.t2, v.t3)
+      })
+    }
+  }
+}
+
+// reduce_shape is the contiguous shape of a reduction over one axis: the
+// shape of v with extent one at that axis.
+pub reduce_shape: (v: Strided, axis: u32): Result[Strided, Error] {
+  axis >= v.rank ? { .Err(.Axis) } | {
+    .Ok(row_major(v.rank, axis == u32(0) ? u32(1) | v.s0, axis == u32(1) ? u32(1) | v.s1, axis == u32(2) ? u32(1) | v.s2, axis == u32(3) ? u32(1) | v.s3))
+  }
+}
+
+// regroup is the single-view reshape once the rank, the extents and the
+// element count have been checked: the old and new shapes, with axes of
+// extent one dropped on both sides, are walked from the left and cut into
+// matching groups of equal product; a group whose old axes are contiguous
+// among themselves (each stride is the next stride times the next extent)
+// is re-cut along the new extents, and anything else needs a copy. This is
+// the single-view case of tinygrad's reshape, as ml wrote it; the walk
+// takes at most eight steps because each step consumes an axis.
+regroup: (v: Strided, rank: u32, e0: u32, e1: u32, e2: u32, e3: u32): Result[Strided, Error] {
+  src_shape: [4]u32 = [v.s0, v.s1, v.s2, v.s3]
+  src_stride: [4]u32 = [v.t0, v.t1, v.t2, v.t3]
+  dst_shape: [4]u32 = [e0, e1, e2, e3]
+  old_shape: [4]u32 = [u32(1), u32(1), u32(1), u32(1)]
+  old_stride: [4]u32 = [u32(0), u32(0), u32(0), u32(0)]
+  old_n: u32 = u32(0)
+  d: u32 = u32(0)
+  while d < u32(4) {
+    src_shape[d] > u32(1) ? {
+      old_shape[old_n] = src_shape[d]
+      old_stride[old_n] = src_stride[d]
+      old_n = old_n + u32(1)
+    }
+    d = d + u32(1)
+  }
+  new_shape: [4]u32 = [u32(1), u32(1), u32(1), u32(1)]
+  new_from: [4]u32 = [u32(0), u32(0), u32(0), u32(0)]
+  new_stride: [4]u32 = [u32(0), u32(0), u32(0), u32(0)]
+  new_n: u32 = u32(0)
+  k: u32 = u32(0)
+  while k < u32(4) {
+    dst_shape[k] > u32(1) ? {
+      new_shape[new_n] = dst_shape[k]
+      new_from[new_n] = k
+      new_n = new_n + u32(1)
+    }
+    k = k + u32(1)
+  }
+  ok: Bool = true
+  i: u32 = u32(0)
+  j: u32 = u32(0)
+  group_i: u32 = u32(0)
+  group_j: u32 = u32(0)
+  prod_old: u32 = old_n > u32(0) ? old_shape[0] | u32(1)
+  prod_new: u32 = new_n > u32(0) ? new_shape[0] | u32(1)
+  step: u32 = u32(0)
+  while step < u32(8) {
+    i < old_n && j < new_n && ok ? {
+      prod_old == prod_new ? {
+        t: u32 = group_i
+        while t < i {
+          ok = ok && old_stride[t] == old_stride[t + u32(1)] * old_shape[t + u32(1)]
+          t = t + u32(1)
+        }
+        running: u32 = old_stride[i]
+        span_new: u32 = j - group_j + u32(1)
+        back: u32 = u32(0)
+        while back < span_new {
+          at: u32 = j - back
+          new_stride[at] = running
+          running = running * new_shape[at]
+          back = back + u32(1)
+        }
+        i = i + u32(1)
+        j = j + u32(1)
+        group_i = i
+        group_j = j
+        prod_old = i < old_n ? old_shape[i] | u32(1)
+        prod_new = j < new_n ? new_shape[j] | u32(1)
+      } | {
+        prod_old < prod_new ? {
+          i = i + u32(1)
+          prod_old = i < old_n ? prod_old * old_shape[i] | prod_old
+        } | {
+          j = j + u32(1)
+          prod_new = j < new_n ? prod_new * new_shape[j] | prod_new
+        }
+      }
+    }
+    step = step + u32(1)
+  }
+  ok && i == old_n && j == new_n ? {
+    out: [4]u32 = [u32(0), u32(0), u32(0), u32(0)]
+    q: u32 = u32(0)
+    while q < new_n {
+      out[new_from[q]] = new_stride[q]
+      q = q + u32(1)
+    }
+    .Ok(Strided { rank: rank, s0: e0, s1: e1, s2: e2, s3: e3, t0: out[0], t1: out[1], t2: out[2], t3: out[3], offset: v.offset })
+  } | { .Err(.Copy) }
+}
+
+// settle is the last step of reshape: it takes only the strides from the
+// regrouping walk, keeps the axes beyond the rank in normal form, and
+// admits the result only if it addresses the same last position as the
+// source, which a reshape always does. The walk never fails this (the
+// tests hold it to a brute-force oracle); the comparison is what lets the
+// in-bounds invariant be proved of reshape without a proof of the walk
+// (Oak.Stdlib.Strided.reshape_wf).
+settle: (v: Strided, rank: u32, e0: u32, e1: u32, e2: u32, e3: u32, made: Result[Strided, Error]): Result[Strided, Error] = made ?
+  | .Ok(w) => {
+    out: Strided = Strided {
+      rank: rank,
+      s0: e0,
+      s1: e1,
+      s2: e2,
+      s3: e3,
+      t0: w.t0,
+      t1: rank > u32(1) ? w.t1 | u32(0),
+      t2: rank > u32(2) ? w.t2 | u32(0),
+      t3: rank > u32(3) ? w.t3 | u32(0),
+      offset: v.offset
+    }
+    last4(out) == last4(v) ? { .Ok(out) } | { .Err(.Copy) }
+  }
+  | .Err(reason) => .Err(reason)
+
+// reshape gives the same elements, in the same row-major order, a new
+// shape without moving data: axes of extent one may be inserted or dropped
+// anywhere, adjacent axes that are contiguous among themselves may merge,
+// and an axis may split. A source this cannot express as one view (a
+// permuted or expanded view reshaped across the permuted axes) is `Copy`:
+// materialize it, then reshape the contiguous copy, which always succeeds.
+// Extents beyond the rank are ignored.
+pub reshape: (v: Strided, rank: u32, d0: u32, d1: u32, d2: u32, d3: u32): Result[Strided, Error] {
+  rank < u32(1) || rank > MAX_RANK ? { .Err(.Rank) } | {
+    e1: u32 = rank > u32(1) ? d1 | u32(1)
+    e2: u32 = rank > u32(2) ? d2 | u32(1)
+    e3: u32 = rank > u32(3) ? d3 | u32(1)
+    d0 == u32(0) || e1 == u32(0) || e2 == u32(0) || e3 == u32(0) ? { .Err(.Extent) } | {
+      count4(d0, e1, e2, e3) != u64(numel(v)) ? { .Err(.Count) } | { settle(v, rank, d0, e1, e2, e3, regroup(v, rank, d0, e1, e2, e3)) }
+    }
+  }
+}

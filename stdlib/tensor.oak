@@ -18,6 +18,8 @@ package tensor
 // body computes per element: a kernel takes the tensor's data view, rows,
 // and strides as its buffers and scalars, since kernels take no records.
 
+import("strided")
+
 // A read-only rank-2 tensor over a view in region R.
 pub Tensor2[R]: type = struct {
   data: View[f32, R]
@@ -281,4 +283,26 @@ pub matvec_rows[R]: (w: RowMajor2[R], x: []f32, out: [*]f32): () = {
     out[i] = acc
     i = i + u32(1)
   }
+}
+
+// The strided view of the strided package (stdlib/strided.oak, rank 1 through 4)
+// and a Tensor2 are one stride model: a Tensor2 is a rank-2 strided.Strided
+// paired with its storage. tensor_view and tensor_of_view convert between
+// them, so a movement operation the tensor package does not spell (a
+// shrink, an expand, a reshape) is the strided package's on the description,
+// and the laws proved there (Oak.Stdlib.Strided) apply to the tensor read
+// back (Oak.Stdlib.Tensor.at_of_view).
+
+// tensor_view is the tensor's shape, strides and offset as a rank-2 view,
+// checked against the tensor's storage. A tensor with no rows or no
+// columns has no view (strided.Error.Extent): views have no empty extents.
+pub tensor_view[R]: (t: Tensor2[R]): Result[strided.Strided, strided.Error] =
+  strided.checked(strided.Strided { rank: u32(2), s0: t.rows, s1: t.cols, s2: u32(1), s3: u32(1), t0: t.row_stride, t1: t.col_stride, t2: u32(0), t3: u32(0), offset: t.offset }, len(t.data))
+
+// tensor_of_view pairs a rank-2 view with its storage: element (i, j) of
+// the tensor is data[strided.address(v, i, j, 0, 0)]. The view must be rank 2
+// and fit the storage.
+pub tensor_of_view[R]: (data: View[f32, R], v: strided.Strided): Tensor2[R] = {
+  assert(v.rank == u32(2) && strided.required_len(v) <= len(data))
+  Tensor2 { data: data, rows: v.s0, cols: v.s1, row_stride: v.t0, col_stride: v.t1, offset: v.offset }
 }
