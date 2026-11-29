@@ -224,7 +224,9 @@ therefore exercises the program that ships.
   (§7a).
 
 The list is the same for every compiler, so no driver starts a compiler to
-learn it: a build-cache hit starts none (`115-tooling.md` §3.1).
+learn it: `oak build` and `oak run` start none on a build-cache hit
+(`115-tooling.md` §3.1), and `oak test` only the one it asks for its
+version (`110-testing.md`, "Corpus and replay").
 
 **Loops.** An Oak loop is never assumed to terminate. A loop that does not
 terminate keeps running, whatever its body does or does not do and at every
