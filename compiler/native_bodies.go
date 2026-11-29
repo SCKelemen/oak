@@ -253,7 +253,6 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 		}
 		asmFn := selection.Candidate.Body.(*asm.Function)
-		asmFn.Signature = fn // a realized function's declaration is the one as written
 		chosen := selection.Candidate.Config.(nativegen.Lane)
 		if os.Getenv("OAK_NATIVE_DUMP") != "" {
 			// A debugging aid: the lowered assembly of every function, as the
