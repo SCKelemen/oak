@@ -65,3 +65,51 @@ func TestSourceReturnIdentifierReservations(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreachableReturnSourceReservations(t *testing.T) {
+	for _, tc := range []struct {
+		name, tail string
+		file, pkg  bool
+	}{
+		{"double underscore", "bad__after: i32 = 1", false, true},
+		{"ABI suffix", "bad_rvv_abi: i32 = 1", true, true},
+		{"member label", "unused.bad__label", false, false},
+	} {
+		source := "main: (): i32 { return 42; " + tc.tail + " }\n"
+		root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": "package main\n" + source})
+		for _, mode := range []struct {
+			name string
+			comp Compilation
+			want bool
+		}{
+			{"file", New().WithSource("main.oak", source), tc.file},
+			{"package", New().WithPackageDir(root), tc.pkg},
+		} {
+			t.Run(tc.name+"/"+mode.name, func(t *testing.T) {
+				if mode.name == "file" {
+					if _, err := mode.comp.Parse().Get(); err != nil {
+						t.Fatalf("syntax parse: %v", err)
+					}
+				}
+				_, err := mode.comp.SemanticModel().Get()
+				if !mode.want {
+					if err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				var diagnostics *DiagnosticError
+				if !errors.As(err, &diagnostics) {
+					t.Fatalf("missing reserved source name: %v", err)
+				}
+				name, _, _ := strings.Cut(tc.tail, ":")
+				for _, d := range diagnostics.Diagnostics {
+					if d.Code == CodeReservedIdentifier && strings.Contains(d.Message, name) {
+						return
+					}
+				}
+				t.Fatalf("missing original reserved-name diagnostic: %v", err)
+			})
+		}
+	}
+}

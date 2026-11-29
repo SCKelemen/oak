@@ -1229,6 +1229,13 @@ func (p *Parser) foldImportBinding(stmt ast.Statement) ast.Statement {
 }
 
 func (p *Parser) ParseProgram() *ast.Program {
+	return p.ParseProgramBeforeReturnLowering(nil)
+}
+
+// ParseProgramBeforeReturnLowering allows a read-only check of the source
+// tree immediately before return lowering renames or discards statements.
+// The observer runs only when the program has pending return bodies.
+func (p *Parser) ParseProgramBeforeReturnLowering(inspect func(*ast.Program)) *ast.Program {
 	p.parsingProgram = true
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
@@ -1288,6 +1295,9 @@ func (p *Parser) ParseProgram() *ast.Program {
 
 	p.parsingProgram = false
 	if len(p.pendingReturns) > 0 {
+		if inspect != nil {
+			inspect(program)
+		}
 		p.globalReturnValues = make(map[string]bool)
 		p.staticReturnFunctions = make(map[string]bool)
 		for _, stmt := range program.Statements {
