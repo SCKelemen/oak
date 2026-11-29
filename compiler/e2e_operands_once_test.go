@@ -6,12 +6,13 @@ import "testing"
 // one left-to-right evaluation (docs/spec/10-syntax.md section 3d). The C
 // emitter wrote an operand twice, so the check saw one value and the
 // access another (review: redteam-memory-safety MS-1 (b) and (c)):
-// - a slice of an owned array spelled each bound once for the check and
-//   again for the length, so `a[u32(0):next()]` checked 4 and took 4096
-//   elements of 4 (ASan: stack-buffer-overflow);
-// - a record element read through a view that is not a name spelled the
-//   view for the base and again for the length, so `pick(v)[i].x` checked
-//   one view and read another.
+//   - a slice of an owned array spelled each bound once for the check and
+//     again for the length, so `a[u32(0):next()]` checked 4 and took 4096
+//     elements of 4 (ASan: stack-buffer-overflow);
+//   - a record element read through a view that is not a name spelled the
+//     view for the base and again for the length, so `pick(v)[i].x` checked
+//     one view and read another.
+//
 // The slice sums to 14; the element access traps (index 1 of a one-element
 // view).
 func TestE2EOperandsEvaluatedOnce(t *testing.T) {
@@ -28,5 +29,24 @@ func TestE2EOperandsEvaluatedOnce(t *testing.T) {
 		"main: (): i32 {\n  recs: [8]Rec\n  recs[7].x = 5\n  i32_bits_u32(peek(view(&recs), u32(1)))\n}\n"
 	if code, abnormal := buildAndRun(t, "element_once", element); !abnormal {
 		t.Fatalf("element: exit = %d, want the bounds trap (index 1 of a one-element view)", code)
+	}
+}
+
+func TestE2ESliceSuffixUsesFirstReceiverLength(t *testing.T) {
+	const source = `
+CALLS: u32 = 0
+pick[R]: (v: View[u8,R]): View[u8,R] {
+  CALLS = CALLS + u32(1)
+  CALLS == u32(1) ? v | subslice(v, 0, 1)
+}
+main: (): i32 {
+  a: [3]u8 = [11,20,21]
+  v: []u8 = view(&a)
+  s: []u8 = pick(v)[1:]
+  i32_bits_u32(u32(s[0]) + u32(s[1]) + CALLS)
+}
+`
+	if code, abnormal := buildAndRun(t, "suffix_once", source); abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v), want 42", code, abnormal)
 	}
 }

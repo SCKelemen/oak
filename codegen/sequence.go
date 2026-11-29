@@ -82,12 +82,21 @@ const (
 )
 
 var totalReadCalls = map[string]bool{
-	"len": true, "core_len": true, "view": true, "span": true,
+	"len": true, "view": true, "span": true,
 	"size_of": true, "align_of": true, "offset_of": true, "static_assert": true, "address_of": true,
 	"str_bytes": true, "text_literal": true,
 }
 
 func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typechecker.TypeChecker) callBehavior {
+	if isCoreIndex(call) {
+		if tc != nil && tc.IndexProven(call.Token) {
+			return totalRead
+		}
+		return checkedRead
+	}
+	if isCoreSlice(call) {
+		return checkedRead
+	}
 	if _, isAccessor := call.Function.(*ast.FieldAccessorExpression); isAccessor {
 		return totalRead
 	}
@@ -111,12 +120,7 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 		return effectfulCall
 	}
 	switch name {
-	case "core_index":
-		if tc != nil && tc.IndexProven(call.Token) {
-			return totalRead
-		}
-		return checkedRead
-	case "core_slice", "subslice", "view_as", "span_as":
+	case "subslice", "view_as", "span_as":
 		return checkedRead
 	}
 	if totalReadCalls[name] || primitiveCasts[name] != "" || typechecker.FloatIntrinsicName(name) {
@@ -729,8 +733,7 @@ func indexedPlace(expr ast.Expression) bool {
 	case *ast.IndexExpression:
 		return !e.Dot || indexedPlace(e.Left)
 	case *ast.InvocationExpression:
-		id, ok := e.Function.(*ast.Identifier)
-		return ok && id.Value == "core_index" && len(e.Arguments) == 2
+		return isCoreIndex(e)
 	}
 	return false
 }
@@ -740,7 +743,7 @@ func indexedPlace(expr ast.Expression) bool {
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok && id.Value == "core_index" && len(e.Arguments) == 2 {
+		if isCoreIndex(e) {
 			return cg.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, tc)
 		}
 	case *ast.IndexExpression:

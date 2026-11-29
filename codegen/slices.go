@@ -7,6 +7,18 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
+// Only lowering marks these calls intrinsic. Source functions and callbacks
+// may use either name.
+func isCoreIndex(call *ast.InvocationExpression) bool {
+	id, ok := call.Function.(*ast.Identifier)
+	return ok && call.CheckedBinding == ast.CallIntrinsic && id.Value == "core_index" && len(call.Arguments) == 2
+}
+
+func isCoreSlice(call *ast.InvocationExpression) bool {
+	id, ok := call.Function.(*ast.Identifier)
+	return ok && call.CheckedBinding == ast.CallIntrinsic && id.Value == "core_slice" && (len(call.Arguments) == 2 || len(call.Arguments) == 3)
+}
+
 // emitBorrowedSlice handles view/span subslicing with one evaluation per operand.
 // Helper definitions are inserted after typedefs and before function prototypes.
 func (cg *CodeGenerator) emitBorrowedSlice(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
@@ -26,13 +38,20 @@ func (cg *CodeGenerator) emitBorrowedSlice(call *ast.InvocationExpression, tc *t
 	// span).
 	ctype := fmt.Sprintf("oak_%s_%s", kind, elementIdent(info.element))
 	name := fmt.Sprintf("oak_%s_slice_%s", kind, elementIdent(info.element))
-	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s value, u64 low, u64 high) {
-  if (low > high || high > (u64)value.len) { __builtin_trap(); }
+	signature := "u64 low, u64 high"
+	bindHigh := ""
+	if len(call.Arguments) == 2 {
+		name = fmt.Sprintf("oak_%s_suffix_%s", kind, elementIdent(info.element))
+		signature = "u64 low"
+		bindHigh = "  u64 high = value.len;\n"
+	}
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s value, %s) {
+%s  if (low > high || high > (u64)value.len) { __builtin_trap(); }
   %s result = { low == 0 ? value.base : value.base + low, (u32)(high - low) };
   return result;
 }
 
-`, ctype, name, ctype, ctype)
+`, ctype, name, ctype, signature, bindHigh, ctype)
 	cg.output.WriteString(name + "( ")
 	cg.emitExpressionFragment(call.Arguments[0], tc)
 	for _, bound := range call.Arguments[1:] {
@@ -50,9 +69,6 @@ func (cg *CodeGenerator) emitBorrowedSlice(call *ast.InvocationExpression, tc *t
 // The bounds are checked against the static length before the pointer is
 // formed; out of range traps, never a dangling or oversized view.
 func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, info localContainer, tc *typechecker.TypeChecker) bool {
-	if len(call.Arguments) != 3 {
-		return false
-	}
 	// The view typedef must already be placed (a slice flows into a []T
 	// position, which the type pre-pass emitted); a body is no place for a
 	// typedef, so an unplaced view type fails closed.
@@ -78,7 +94,11 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 	cg.output.WriteString(" ).v, (u64)( ")
 	cg.emitExpressionFragment(call.Arguments[1], tc)
 	cg.output.WriteString(" ), (u64)( ")
-	cg.emitExpressionFragment(call.Arguments[2], tc)
+	if len(call.Arguments) == 3 {
+		cg.emitExpressionFragment(call.Arguments[2], tc)
+	} else {
+		cg.output.WriteString(fmt.Sprint(info.length))
+	}
 	cg.output.WriteString(fmt.Sprintf(" ), %d )", info.length))
 	return true
 }

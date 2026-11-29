@@ -76,7 +76,7 @@ func (cg *CodeGenerator) matchBytePack(expr *ast.InfixExpression, tc *typechecke
 			}
 			container, index, token = access.Left, access.Index, access.Token
 		case *ast.InvocationExpression:
-			if !bytePackName(access.Function, "core_index") || len(access.Arguments) != 2 {
+			if !isCoreIndex(access) {
 				return bytePack{}, false
 			}
 			container, index, token = access.Arguments[0], access.Arguments[1], access.Token

@@ -654,9 +654,10 @@ func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker
 		Value: "core_index",
 	}
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreIndex,
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreIndex,
+		CheckedBinding: ast.CallIntrinsic,
 		Arguments: []ast.Expression{
 			lowerExpression(expr.Left, tc),
 			lowerExpression(expr.Index, tc),
@@ -685,34 +686,18 @@ func lowerSliceExpression(expr *ast.SliceExpression, tc *typechecker.TypeChecker
 		low = lowerExpression(low, tc)
 	}
 
-	high := expr.High
-	if high == nil {
-		// Default high bound is len(seq)
-		// We'll use a special intrinsic: core_len(seq)
-		coreLen := &ast.Identifier{
-			Token: expr.Token,
-			Value: "core_len",
-		}
-		high = &ast.InvocationExpression{
-			Token:    expr.Token,
-			Function: coreLen,
-			Arguments: []ast.Expression{
-				lowerExpression(expr.Seq, tc),
-			},
-		}
-	} else {
-		high = lowerExpression(high, tc)
+	// Omit the upper argument for a suffix. The backend takes the length
+	// from the already evaluated receiver, even when the receiver is a call.
+	args := []ast.Expression{lowerExpression(expr.Seq, tc), low}
+	if expr.High != nil {
+		args = append(args, lowerExpression(expr.High, tc))
 	}
-
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreSlice,
-		Arguments: []ast.Expression{
-			lowerExpression(expr.Seq, tc),
-			low,
-			high,
-		},
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreSlice,
+		Arguments:      args,
+		CheckedBinding: ast.CallIntrinsic,
 	}
 }
 
@@ -722,13 +707,10 @@ func lowerInvocationExpression(expr *ast.InvocationExpression, tc *typechecker.T
 	for _, arg := range expr.Arguments {
 		loweredArgs = append(loweredArgs, lowerExpression(arg, tc))
 	}
-	return &ast.InvocationExpression{
-		BaseNode:       expr.BaseNode,
-		Token:          expr.Token,
-		Function:       lowerExpression(expr.Function, tc),
-		Arguments:      loweredArgs,
-		ResolvedMethod: expr.ResolvedMethod, // the checker's Type::method resolution rides along
-	}
+	lowered := *expr
+	lowered.Function = lowerExpression(expr.Function, tc)
+	lowered.Arguments = loweredArgs
+	return &lowered
 }
 
 // NormalizeSliceBounds normalizes slice bounds for negative indices
