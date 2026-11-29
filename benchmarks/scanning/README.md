@@ -66,6 +66,24 @@ cp benchmarks/scanning/scan_oak.c benchmarks/scanning/timing.h "$tmp/"
 The runner checks every count and reports the best wall time per byte
 across five passes. Each streaming pass starts with an empty carry.
 
+On an Apple M5 Max, the single-load final window reduced the median CPU
+time to feed the first 256 KiB in 16-byte chunks as follows. Native results
+use `--native --opt 2`. Direct Wasm results use Node 22 with `--no-liftoff`.
+The baseline is commit `e4387670`. Each pair alternated baseline and new
+executables or modules, with 12 warm samples each. Linux ran in an ARM64 VM
+on the same machine.
+
+| 16-byte feeds | Baseline | Single-load final window |
+| --- | ---: | ---: |
+| macOS ARM64 native | 1.244 ms | 0.617 ms |
+| Linux ARM64 native | 1.287 ms | 0.708 ms |
+| macOS direct Wasm | 2.171 ms | 0.956 ms |
+| Linux direct Wasm | 2.240 ms | 1.065 ms |
+
+Every run returned 64 matches. In separate 64 MiB whole-buffer runs,
+the 16-, 64-, and 256-literal results on both hosts were within 5% of
+baseline and agreed on all three counts.
+
 ## What the numbers say
 
 - The winning structure is Hyperscan's Teddy: literals hashed into eight

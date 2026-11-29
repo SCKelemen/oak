@@ -188,6 +188,41 @@ scan_group: (bytes: []u8, patterns: []u8, starts: []u32, first: u32, last: u32, 
   found
 }
 
+// At the end of the bulk scan, a window of sixteen or seventeen bytes
+// contains fourteen complete three-byte prefixes in a single SIMD load.
+count_tail_block: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, tables: []u8, groups: u32): u32 {
+  v: simd.U8x16 = simd.load_u8x16(bytes, off)
+  // The last index reads zero. Two shifts discard lanes 14 and 15.
+  successor: [16]u8 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+  next: simd.U8x16 = simd.load_u8x16(view(&successor), u32(0))
+  nib: simd.U8x16 = simd.splat_u8x16(u8(15))
+  lo: simd.U8x16 = simd.and_u8x16(v, nib)
+  hi: simd.U8x16 = simd.shr_u8x16(v, u32(4))
+  hits: u32 = u32(0)
+  g: u32 = u32(0)
+  while g < groups {
+    first: u32 = g * u32(16)
+    last: u32 = total - first >= u32(16) ? first + u32(16) | total
+    base: u32 = g * u32(96)
+    lo0: simd.U8x16 = simd.load_u8x16(tables, base)
+    hi0: simd.U8x16 = simd.load_u8x16(tables, base + u32(16))
+    lo1: simd.U8x16 = simd.load_u8x16(tables, base + u32(32))
+    hi1: simd.U8x16 = simd.load_u8x16(tables, base + u32(48))
+    lo2: simd.U8x16 = simd.load_u8x16(tables, base + u32(64))
+    hi2: simd.U8x16 = simd.load_u8x16(tables, base + u32(80))
+    a: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo0, lo), simd.tbl_u8x16(hi0, hi))
+    b: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo1, lo), simd.tbl_u8x16(hi1, hi))
+    c: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo2, lo), simd.tbl_u8x16(hi2, hi))
+    bc: simd.U8x16 = simd.and_u8x16(b, simd.tbl_u8x16(c, next))
+    ca: simd.U8x16 = simd.and_u8x16(a, simd.tbl_u8x16(bc, next))
+    simd.any_u8x16(ca) ? {
+      hits = hits + verify_count(ca, bytes, off, patterns, starts, first, last)
+    } | { }
+    g = g + u32(1)
+  }
+  hits
+}
+
 // Count each group's matches with one set of tables for the bulk scan.
 // The groups partition the literals, so their counts add even when
 // several groups match at the same position. The scalar tail is shared.
@@ -207,8 +242,12 @@ pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8
     found = found + scan_group(bytes, patterns, starts, first, last, tables, table_base, nib)
     g = g + u32(1)
   }
-  off: u32 = bulk
-  while off < n {
+  off: u32 = groups == u32(0) ? n | bulk
+  n - off >= u32(16) ? {
+    found = found + count_tail_block(bytes, bulk, patterns, starts, total, tables, groups)
+    off = bulk + u32(14)
+  } | { }
+  while n >= u32(3) && off <= n - u32(3) {
     // Comparing a single literal costs less than probing its tables.
     j: u32 = total == u32(1) || tail_possible(bytes, off, tables, groups) ? u32(0) | total
     while j < total {

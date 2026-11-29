@@ -264,6 +264,23 @@ for(const total of [0,1,8,16,17,33,256]) {
       }
     }
   }
+  // Place a three-byte literal in each complete prefix of the final
+  // window. With 17 bytes its last valid start is handled by the scalar loop.
+  if(total===17) {
+    for(const [start,n] of [[0,16],[0,17],[16,32],[16,33]]) {
+      const at=bytes.length-n;
+      for(let pos=start;pos+3<=n;pos++) {
+        bytes.fill(0xcc,at);
+        bytes.set(pats[0],at+pos);
+        check(n,at);
+        bytes[at+pos+2]^=1;
+        check(n,at);
+      }
+      bytes.fill(0xcc,at);
+      bytes.set(pats[0].slice(0,2),bytes.length-2);
+      check(n,at);
+    }
+  }
 }
 `)
 }

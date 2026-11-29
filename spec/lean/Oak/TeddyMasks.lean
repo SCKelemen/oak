@@ -112,6 +112,27 @@ theorem sound_mask (s : LitSet L) (t : List UInt8) (p : Nat) (i : Fin L)
     (h : occursAt (s.lit i) t p) : bit (candMask s t p) (s.bkt i) = true :=
   (bit_candMask s t p (s.bkt i)).2 (sound s t p i h)
 
+/-- A table lookup at indices 1 through 16 shifts the mask one lane
+left. Index 16 reads zero under the portable byte-table semantics. -/
+def nextMask (m : Nat → UInt8) (lane : Nat) : UInt8 :=
+  if lane + 1 < 16 then m (lane + 1) else 0
+
+/-- All three lookup pairs use the nibbles of one 16-byte input window.
+Two shifts align the masks for the second and third prefix bytes. -/
+def windowMask (s : LitSet L) (t : List UInt8) (base lane : Nat) : UInt8 :=
+  let m := fun k j => lookupMask s k (byteAt t (base + j))
+  m 0 lane &&& nextMask (fun j => m 1 j &&& nextMask (m 2) j) lane
+
+theorem bit_windowMask (s : LitSet L) (t : List UInt8) (base lane : Nat) (b : Fin 8) :
+    bit (windowMask s t base lane) b = true ↔ lane < 14 ∧ cand s t (base + lane) b := by
+  by_cases two : lane + 2 < 16
+  · have one : lane + 1 < 16 := by omega
+    have valid : lane < 14 := by omega
+    simp [windowMask, nextMask, one, two, valid, bit_and, bit_lookupMask, cand, Nat.add_assoc]
+  · have invalid : ¬lane < 14 := by omega
+    by_cases one : lane + 1 < 16 <;>
+      simp [windowMask, nextMask, one, two, invalid, bit_zero]
+
 /-- An occurrence survives both scalar tail checks. Three input bytes
 remain and the group containing the literal has a nonzero candidate mask. -/
 theorem tail_possible_of_occurs (s : LitSet L) (t : List UInt8) (p : Nat) (i : Fin L)

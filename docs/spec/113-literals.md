@@ -85,12 +85,22 @@ tail count all occurrences, including overlaps between groups. The bulk
 ends at the largest multiple of 16 that leaves the two lookahead bytes,
 or zero for an input shorter than two bytes. `bulk_step_iff` proves that
 the SIMD loop guard selects exactly the aligned offsets below this cutoff.
-`bulk_tail_bounds` bounds the remaining scalar work in 32-bit arithmetic.
+`bulk_tail_bounds` proves that at most 17 bytes remain.
+
+When 16 or 17 bytes remain, one final SIMD load covers 14 possible starts.
+The scanner computes all three lookup masks from those same bytes and
+shifts the second and third masks into alignment. A table lookup one lane
+past the end returns zero, so the last two lanes cannot produce candidates.
+`bit_windowMask` and `window_eq_total` prove that verifying the resulting
+candidates counts exactly the occurrences at the first 14 positions.
+`window_remaining` proves that the advance leaves two or three bytes for
+every supported 32-bit input length. Only the three-byte remainder has a
+possible start. For shorter windows the scalar loop checks at most 13 starts.
 
 For `find_from`, the outer loop advances through the input so it can stop
 at the earliest match. Each 64-byte step tests four blocks. A single group reuses its masks directly. With
 multiple groups, each positive step verifies the candidates by group.
-The scalar tail covers at most 17 bytes for `count` and 65 for `find_from`.
+The scalar tail for `find_from` covers at most 65 bytes.
 A single literal is compared directly. For larger sets the scanner tests the same tables one position
 at a time. A group must admit all three prefix bytes in a common bucket
 before the scanner compares complete literals.

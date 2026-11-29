@@ -1,12 +1,12 @@
-import Oak.Teddy
+import Oak.TeddyMasks
 import Std.Tactic.BVDecide
 /-!
 # Teddy: the stepping and the tail
 
 `Oak.Teddy.exact` says verifying a literal only where its bucket is a
 candidate finds exactly its occurrences at one position. The kernel
-(`stdlib/literals.oak` `count`) sums that over sixteen-byte blocks and then
-over the remaining positions one by one.
+(`stdlib/literals.oak` `count`) sums that over sixteen-byte blocks and the
+remaining positions. A single final load can cover fourteen of those positions.
 This file proves the sum is the number of occurrences over every position:
 per block, the verified count is the occurrence count at each of its
 sixteen positions; the steps cover the first `16 k` positions and the tail
@@ -38,6 +38,13 @@ theorem bulk_tail_bounds (n : BitVec 32) :
   simp only [bulkEnd]
   bv_decide
 
+/-- Advancing past the fourteen lanes cannot wrap, even at the largest
+input length. Two or three bytes remain. -/
+theorem window_remaining (n : BitVec 32) (h : 16 ≤ n - bulkEnd n) :
+    bulkEnd n + 14 ≤ n ∧ (n - (bulkEnd n + 14) = 2 ∨ n - (bulkEnd n + 14) = 3) := by
+  simp only [bulkEnd] at *
+  bv_decide
+
 /-- The literals occurring at `p`. -/
 def occAt (s : LitSet L) (t : List UInt8) (p : Nat) : Nat :=
   ((List.finRange L).filter fun i => decide (occursAt (s.lit i) t p)).length
@@ -62,6 +69,23 @@ def total (s : LitSet L) (t : List UInt8) (base len : Nat) : Nat :=
 /-- One block of the kernel: sixteen verified positions. -/
 def block (s : LitSet L) (t : List UInt8) (base : Nat) : Nat :=
   ((List.range' base 16).map (verifiedAt s t)).sum
+
+/-- Verifying all sixteen mask lanes of a single load counts precisely
+the first fourteen positions, including matches that extend past the load. -/
+theorem window_eq_total (s : LitSet L) (t : List UInt8) (base : Nat) :
+    ((List.range 16).map fun j => ((List.finRange L).filter fun i =>
+      decide (Masks.bit (Masks.windowMask s t base j) (s.bkt i) = true ∧
+        occursAt (s.lit i) t (base + j))).length).sum = total s t base 14 := by
+  simp only [Masks.bit_windowMask, and_assoc, Oak.Teddy.exact]
+  rw [show 16 = (14 + 1) + 1 by decide, List.range_succ, List.range_succ]
+  simp only [List.map_append, List.sum_append, List.map_cons, List.map_nil,
+    List.sum_cons, List.sum_nil, Nat.add_zero]
+  have empty : (List.finRange L).filter (fun _ => false) = [] := List.filter_eq_nil_iff.mpr (by simp)
+  simp [total, List.range'_eq_map_range, List.map_map, Function.comp_def, occAt, empty]
+  apply congrArg List.sum
+  apply List.map_congr_left
+  intro j hj
+  simp [List.mem_range.mp hj]
 
 /-- The kernel's total: `k` steps, then the tail of `[16 k, n)` position by
 position. -/
