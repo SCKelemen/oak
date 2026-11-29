@@ -166,7 +166,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		// reaches here with the index form.
 		if idx, ok := node.Function.(*ast.IndexExpression); ok {
 			if ident, isIdent := idx.Left.(*ast.Identifier); isIdent && (ident.Value == "view_as" || ident.Value == "span_as") {
-				if result, recognized := evalBorrowInvocation(ident.Value, node.Arguments, env); recognized {
+				if result, recognized := evalBorrowInvocation(ident.Value, node, env); recognized {
 					return result
 				}
 			}
@@ -177,7 +177,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			}
 			// Borrow construction and derivation (docs/spec/50-borrowing.md):
 			// view(&owner), span(&owner), subslice(v, start, n).
-			if result, recognized := evalBorrowInvocation(ident.Value, node.Arguments, env); recognized {
+			if result, recognized := evalBorrowInvocation(ident.Value, node, env); recognized {
 				return result
 			}
 			// Sealed-boundary coercions (docs/spec/83-modules.md section

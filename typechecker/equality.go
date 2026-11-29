@@ -217,18 +217,22 @@ func (tc *TypeChecker) RecordFields(name string) ([]string, map[string]Type, boo
 	return record.Order, record.Fields, true
 }
 
-// ViewFieldOrder reports the layout of the records in a checked view,
-// including instances of a generic record.
-func (tc *TypeChecker) ViewFieldOrder(source ast.Expression) []string {
-	view, ok := tc.env.CheckedExpressionType(source).(*ArrayType)
+// ScalarViewLayout gives the interpreter the checked physical field order
+// and the u32 extent multiplier for this view_as call.
+func (tc *TypeChecker) ScalarViewLayout(call *ast.InvocationExpression) ([]string, int64) {
+	cast, ok := tc.ReinterpretationAt(call.Token)
+	if !ok || len(call.Arguments) != 1 {
+		return nil, 0
+	}
+	view, ok := tc.env.CheckedExpressionType(call.Arguments[0]).(*ArrayType)
 	if !ok || !view.IsSlice {
-		return nil
+		return nil, 0
 	}
 	record, ok := view.ElementType.(*RecordType)
 	if !ok {
-		return nil
+		return nil, 0
 	}
-	return record.Order
+	return record.Order, cast.Factor
 }
 
 // EqualityTypes lists the named aggregates whose equality functions the

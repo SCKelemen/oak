@@ -1,6 +1,8 @@
 package evaluator
 
 import (
+	"math"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
 )
@@ -10,7 +12,8 @@ import (
 // (docs/spec/50-borrowing.md). subslice admits start <= len and
 // n <= len - start — compared without adding, exactly the backend helper —
 // and derives a window of the same mutability class over the same storage.
-func evalBorrowInvocation(name string, args []ast.Expression, env *object.Environment) (object.Object, bool) {
+func evalBorrowInvocation(name string, call *ast.InvocationExpression, env *object.Environment) (object.Object, bool) {
+	args := call.Arguments
 	switch name {
 	case "view", "span":
 		if len(args) != 1 {
@@ -45,7 +48,25 @@ func evalBorrowInvocation(name string, args []ast.Expression, env *object.Enviro
 		if !isView {
 			return newError("view_as requires a view, got %s", source.Type()), true
 		}
-		declaredOrder := env.ViewFieldOrder(args[0])
+		declaredOrder, factor := env.ScalarViewLayout(call)
+		if view.Len > 0 && factor == 0 {
+			// In the unchecked interpreter, recover the row width from the
+			// first value. Checked casts use the type's fixed field extents.
+			row, ok := view.Array.Elements[view.Start].(*object.Record)
+			if !ok {
+				return newError("view_as requires a view of records"), true
+			}
+			for _, name := range row.Order {
+				if field, ok := row.Fields[name].(*object.Array); ok {
+					factor += int64(len(field.Elements))
+				} else {
+					factor++
+				}
+			}
+		}
+		if view.Len > 0 && factor > math.MaxUint32/int64(view.Len) {
+			return newError("view_as scalar length exceeds u32"), true
+		}
 		flat := &object.Array{}
 		for i := 0; i < view.Len; i++ {
 			record, isRecord := view.Array.Elements[view.Start+i].(*object.Record)
