@@ -42,12 +42,17 @@ main: (): i32 { g := apply; assert(direct_only(1) == 2); g(identity) }`
 					if err := os.WriteFile(input, []byte(generated), 0600); err != nil {
 						t.Fatal(err)
 					}
-					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-					defer cancel()
-					if log, err := exec.CommandContext(ctx, cc, "-std=c99", "-Werror", level, input, "-o", output).CombinedOutput(); err != nil {
+					// A loaded ARM64 host can spend several seconds starting each
+					// compiler or executable. Give each process its own deadline.
+					buildCtx, cancelBuild := context.WithTimeout(t.Context(), 2*time.Minute)
+					log, err := exec.CommandContext(buildCtx, cc, "-std=c99", "-Werror", level, input, "-o", output).CombinedOutput()
+					cancelBuild()
+					if err != nil {
 						t.Fatalf("%s %s: %v\n%s", compiler, level, err, log)
 					}
-					err := exec.CommandContext(ctx, output).Run()
+					runCtx, cancelRun := context.WithTimeout(t.Context(), 2*time.Minute)
+					err = exec.CommandContext(runCtx, output).Run()
+					cancelRun()
 					var status *exec.ExitError
 					if !errors.As(err, &status) || status.ExitCode() != 42 {
 						t.Fatalf("want exit 42, got %v", err)

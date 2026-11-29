@@ -44,18 +44,29 @@ pub set: (storage: [*]u8, bits: u32, index: u32, value: Bool): Result[Bool, Erro
   }
 }
 
+// Sum adjacent one-bit, two-bit, and four-bit groups within the byte.
+bitset_popcount_byte: (value: u8): u32 {
+  pairs: u8 = value - ((value >> u8(1)) & u8(85))
+  nibbles: u8 = (pairs & u8(51)) + ((pairs >> u8(2)) & u8(51))
+  u32((nibbles + (nibbles >> u8(4))) & u8(15))
+}
+
 // Counts only logical bits; ignores unused tail bits and spare backing bytes.
 pub count_ones: (storage: []u8, bits: u32): Result[u32, Error] {
   len(storage) < storage_bytes(bits) ? {
     .Err(.StorageTooSmall)
   } | {
+    whole: u32 = bits / u32(8)
+    tail: u32 = bits % u32(8)
     total: u32 = 0
     i: u32 = 0
-    while i < bits {
-      mask: u8 = u8(1) << u8_trunc_u32(i % u32(8))
-      present: Bool = (storage[i / u32(8)] & mask) != u8(0)
-      present ? { total = total + u32(1) }
+    while i < whole {
+      total = total + bitset_popcount_byte(storage[i])
       i = i + u32(1)
+    }
+    tail != u32(0) ? {
+      mask: u8 = u8(255) >> u8_trunc_u32(u32(8) - tail)
+      total = total + bitset_popcount_byte(storage[whole] & mask)
     }
     .Ok(total)
   }

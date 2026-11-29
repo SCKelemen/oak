@@ -152,6 +152,35 @@ func shellAgrees(t *testing.T) {
 // wide or aggregate parameters).
 var witnessedLawFiles = map[string]bool{"discharge.oak": true, "effects.oak": true, "floats.oak": true, "intrinsics.oak": true, "lattice.oak": true, "machines.oak": true, "patterns.oak": true, "protocols.oak": true, "quantifiers.oak": true, "shapes.oak": true, "witnesses.oak": true}
 
+func TestOakShellInvariantSuccessorData(t *testing.T) {
+	const source = `Counter: protocol = {
+  data { value: u32 }
+  init { value: u32(0) }
+  initial Idle
+  tick: Idle -> Done when data.value == u32(0) then { data.value = u32(1) }
+}
+bounded: theorem (s: CounterState, d: CounterData) { d.value <= u32(1) }
+unchanged: theorem (s: CounterState, d: CounterData) { d.value == u32(0) }
+`
+	file := filepath.Join(t.TempDir(), "counter.oak")
+	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, output := oak(t, "prove", "--solver", "self", "--cross", "go", file)
+	if code != 1 {
+		t.Fatalf("expected the false invariant to exit 1, got %d:\n%s", code, output)
+	}
+	for _, want := range []string{
+		"decided   bounded__step: at the bit level",
+		"refuted   unchanged: invariant fails at the reachable state Done with {value: 1}",
+		"the Go ladder agrees on 4 of 4 rows",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in protocol results:\n%s", want, output)
+		}
+	}
+}
+
 // TestOakLeanAgrees projects the law files whose theorems are left to Lean
 // (the ones the ladder reports open) with the prover written in Oak and
 // requires the Go extractor to agree byte for byte; the rows may be open.
@@ -220,6 +249,48 @@ above_limit: theorem (b: u8) { four(u8(244), u8(144), b, u8(128)) }`
 	for i, want := range []int{0, 0, 1} {
 		if got := verdicts[i]; !got.Lowered || got.Status != want {
 			t.Errorf("%s: got %+v, want source-lowered status %d", theorems[i].Name, got, want)
+		}
+	}
+}
+
+func TestOakSolverGuardedCallFrames(t *testing.T) {
+	file := filepath.Join("prove", "testdata", "guarded-call-frames.oak")
+	source, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{"guarded_local", 0}, {"wrong_local", 1},
+		{"skipped_trap", 0}, {"reached_trap", 4},
+		{"guarded_alias", 3}, {"nested_guard", 3}, {"owner_write", 0},
+	}
+	var theorems []oakTheorem
+	for _, tc := range cases {
+		theorems = append(theorems, oakTheorem{Name: tc.name})
+	}
+	verdicts, err := runOakSolver(theorems, [][]byte{source}, 0, 16000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tc := range cases {
+		if got := verdicts[i]; got.Status != tc.status || (tc.status != 3 && !got.Lowered) {
+			t.Errorf("%s: got %+v, want source-lowered status %d", tc.name, got, tc.status)
+		}
+	}
+	code, output := oak(t, "prove", "--solver", "go", "--cases", "1", file)
+	if code != 1 {
+		t.Fatalf("expected refuted rows to exit 1, got %d:\n%s", code, output)
+	}
+	for _, row := range []string{
+		"decided   guarded_local:", "refuted   wrong_local:",
+		"decided   skipped_trap:", "refuted   reached_trap: the body traps",
+		"refuted   guarded_alias:", "refuted   nested_guard:", "decided   owner_write:",
+	} {
+		if !strings.Contains(output, row) {
+			t.Errorf("missing %q in Go proof results:\n%s", row, output)
 		}
 	}
 }

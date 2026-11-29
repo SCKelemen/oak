@@ -314,14 +314,7 @@ type Environment struct {
 	// result type of an arithmetic or negation token, so the interpreter
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
-	variantResolution func(*ast.VariantExpression) (string, bool)
-	// adtInstantiationTemplate, when set, reports the generic declaration
-	// behind the symbol the checker gave an instantiation. The interpreter
-	// holds declarations and no instantiations, so this is how a
-	// constructor the checker resolved to `Option_u32` finds `Option`. It
-	// is set where the checker is installed and read through the enclosing
-	// scopes (ADTInstantiationTemplate).
-	adtInstantiationTemplate func(string) (string, bool)
+	variantResolution func(*ast.VariantExpression) (string, string, bool)
 }
 
 func NewEnvironment() *Environment {
@@ -726,24 +719,20 @@ func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool
 
 // SetCheckedTypes installs the source checker's arithmetic and constructor
 // decisions. Enclosed scopes carry these read-only queries into calls.
-//
-// The checker resolves a constructor of a generic sum type to an
-// instantiation, which it names by a symbol of its own
-// (docs/spec/30-adts-patterns.md section 1a). A checker that records
-// instantiations also says which declaration each symbol instantiates
-// (ADTInstantiationTemplate), and that record is installed with the rest;
-// a stand-in that resolves constructors to declared types has none to give.
 func (e *Environment) SetCheckedTypes(checker interface {
 	ArithmeticType(token.Token) (string, bool)
 	VariantResolution(*ast.VariantExpression) (string, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
-	e.variantResolution = checker.VariantResolution
-	e.adtInstantiationTemplate = nil
-	if instantiations, recorded := checker.(interface {
-		ADTInstantiationTemplate(string) (string, bool)
-	}); recorded {
-		e.adtInstantiationTemplate = instantiations.ADTInstantiationTemplate
+	if generics, ok := checker.(interface {
+		VariantNames(*ast.VariantExpression) (string, string, bool)
+	}); ok {
+		e.variantResolution = generics.VariantNames
+	} else {
+		e.variantResolution = func(expr *ast.VariantExpression) (string, string, bool) {
+			name, ok := checker.VariantResolution(expr)
+			return name, "", ok
+		}
 	}
 }
 
@@ -751,21 +740,13 @@ func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bo
 	if e.variantResolution == nil {
 		return "", false
 	}
-	return e.variantResolution(expr)
-}
-
-// ADTInstantiationTemplate reports the generic declaration that the
-// instantiation the checker named symbol instantiates, when a checker that
-// records instantiations is installed in this environment or an enclosing
-// one. The answer is the checker's record of the instantiation: the symbol
-// is not taken apart here.
-func (e *Environment) ADTInstantiationTemplate(symbol string) (string, bool) {
-	for env := e; env != nil; env = env.outer {
-		if env.adtInstantiationTemplate != nil {
-			return env.adtInstantiationTemplate(symbol)
+	symbol, declaration, ok := e.variantResolution(expr)
+	if ok && declaration != "" {
+		if _, concrete := e.GetADTType(symbol); !concrete {
+			return declaration, true
 		}
 	}
-	return "", false
+	return symbol, ok
 }
 
 // ArithmeticWidth reports the recorded fixed-width type of a token, if an

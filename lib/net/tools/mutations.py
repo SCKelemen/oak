@@ -66,6 +66,10 @@ def main():
                 ('return 0, status.Error(codes.InvalidArgument, "multiple unary requests")',
                  'return copy(into, msg), nil', "/second_message"),
             ]),
+            ("regex.go", "TestRegexCloseDuringLookup", [
+                ("patterns.remove(int64(id))", "_ = id", ""),
+                ("uint32(loc[1])", "uint32(loc[0])", ""),
+            ]),
             ("http_reply.go", "TestHTTPReplyContent", [
                 ("if r.method == http.MethodHead || len(body) == 0",
                  "if len(body) == 0", "/head"),

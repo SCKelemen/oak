@@ -50,18 +50,42 @@ CPU time for each operation with the previous executable.
 [Application measurements](../../benchmarks/checkpoint/README.md) ·
 [Archive qualification](../RELEASING.md)
 
-The default self-hosted solver passed agreement checks on both hosts. A solver built with nine functions selected for native ARM64 lowering also passed all 17 files in the shell agreement corpus on macOS and Debian. The checks cover the Go reference results, compiled witnesses and Lean projection. On this selection, computing the shared program fingerprint once reduced mean cold-build CPU time by 33.5% on macOS and 10.9% in the four-vCPU Linux VM. Each mean covers two builds per revision. [Compiler measurements](../../benchmarks/native/README.md#compiling-the-native-solver) and [solver runtime measurements](../../benchmarks/solver/README.md).
+Across 88 syntax fixtures, golden programs and examples at `fbd61336`, the hosted WASI lane
+produced 86 numeric results, one refusal and one timeout. The direct Core
+Wasm lane produced 48 numeric results, 39 refusals and one trap. Every
+comparable numeric result agreed with the C reference.
+[Lane runner](../../tools/lanes)
 
-The unrestricted native build remains the open solver gate. In cold runs on macOS ARM64 and Debian ARM64, the first law file was still compiling the solver when the 45-minute per-run limit expired. The macOS timeout stack was in native candidate validation. On Linux, validation of three assembly candidates each for `cnf_emit_binary` and `cnf_emit_mux` took 16.9 and 17.1 minutes respectively. All six received witness-checked verdicts. Those two functions accounted for about 34 of the 45 minutes. An earlier macOS test shard also expired after spending 53 minutes on the build.
+The default self-hosted solver passed agreement checks on both hosts. At `ce9d2a9a`, a solver built with nine functions selected for native ARM64 lowering also passed all 17 files in the shell agreement corpus on macOS and Debian. The checks cover the Go reference results, compiled witnesses and Lean projection. On this selection, computing the shared program fingerprint once reduced mean cold-build CPU time by 33.5% on macOS and 10.9% in the four-vCPU Linux VM. Each mean covers two builds per revision. [Compiler measurements](../../benchmarks/native/README.md#compiling-the-native-solver) and [solver runtime measurements](../../benchmarks/solver/README.md).
+
+The unrestricted native solver build remains open. At `cec84a40`, 31 of
+32 cold verifier shards passed on macOS ARM64. Shard 26 reached the local
+145-minute limit while checking `step_view_ops`. The same shard was killed
+by the Linux VM's memory controller after 103 minutes at a 4.30 GiB peak.
+Both hosts completed shard 31, which had previously timed out.
+
+At `562101fa`, the verifier groups adjacent symbolic stores with the same
+guard. On the shared macOS ARM64 host, the three `step_view_ops`
+candidates took 762, 777 and 784 seconds, compared with 1,530, 1,287 and
+1,395 seconds respectively before grouping. These runs
+completed zero concrete inputs. At `ce9d2a9a` an inconclusive loop or scalar
+comparison in that situation receives the trusted verdict. A fresh run of
+the first candidate returned trusted in 763 seconds. A successful induction can still prove a loop independently. Both installed compilers
+refused the unproved loop and its caller under `oak build --verified`, then
+linked and ran the matching, proven implementation. Sampling
+160 actual reads on each host and alternating which implementation ran first
+gave median paired time ratios of 0.92 on macOS and 0.95 on Linux. Total
+allocated bytes fell by 10.6% and 10.8% respectively. The grouping law is
+checked in [Lean](../../spec/lean/Oak/IndexBounds.lean).
 
 ## Work, in order
 
 | # | Workstream | First deliverable | Gates | State |
 | --- | --- | --- | --- | --- |
 | P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the nine-function native solver runs on push, and the unrestricted solver has a dedicated nightly and manual workflow | G1, G3 | All four host compiler test groups completed locally on both ARM64 targets. On darwin/arm64 the escalated-budget replica proof peaked at 14.6 GB and swapped the 7 GB runner past the two-hour package timeout until the BDD engine's memory was bounded (#827), and the tampered-image check falls back to `codesign` where the host does not enforce signatures (#825) |
-| P1 | Release engineering | Qualify both ARM64 archives on a tag, draft the notes and publish the first 0.x release | G4, G5 | Both archives and their checksums passed the [hosted release rehearsal](https://github.com/SCKelemen/oak/actions/runs/46201614182) at `9b5b5502`. Both extracted archives passed local qualification at `55efc954`, including the bundled WASI solver. The first tagged release is pending. |
+| P1 | Release engineering | Qualify both ARM64 archives on a tag, draft the notes and publish the first 0.x release | G4, G5 | Both archives and their checksums passed the [hosted release rehearsal](https://github.com/SCKelemen/oak/actions/runs/46201614182) at `9b5b5502`. Both extracted archives passed local qualification at `65de20dc`, including the bundled WASI solver and a native/WASI record exchange. The first tagged release is pending. |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
-| P3 | Linear memory in the direct emitter | Support arrays, spans and strings | G2 | Fixed arrays of 1–64 scalar leaves support dynamic reads and writes with full-width bounds checks. Spans, strings and general linear memory remain open. |
+| P3 | Linear memory in the direct emitter | Support arrays, spans and strings | G2 | Fixed arrays of 1–64 scalar leaves support dynamic reads and writes with full-width bounds checks. Immutable scalar tables can be indexed directly, with constant indices folded. Spans, strings and general linear memory remain open. |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: process inputs, byte streams and entropy follow one deterministic pattern — portable value, native edge, simulated realization, freestanding hook ([host capabilities](host-capabilities-2026-11.md)); clocks build on WASI; memory comes from `pagesnative` at the edge, with failure plans in arenas |
 | P5 | Standard library v1 | The package cut, option type naming and API documentation | G7 | The opt-in prelude accepts `Option[T]` and `Optional[T]` with the same representation and constructors. The v1 API freeze is open. |
 | P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | Open |
@@ -77,24 +101,36 @@ as linear memory lands.
 
 ## Application and solver qualification
 
-Checkpoint has a 4 KiB binary record format and independent native, Node and
-Wasmtime readers. A local deployment rehearsal checked all 36 writer/reader
-combinations across Darwin ARM64 and Linux ARM64. The archive check also builds
-the application with the extracted compiler and reads records in both directions.
-The full application job covers interruption, concurrent replacement, recovery
-and upgrade. Its native upgrade check compares 100 paired samples with a 1.40×
-CPU median limit. On both ARM64 hosts, a verified 4 KiB WASI reactor read used
-53,874 Wasmtime 51 fuel after the portable CRC-32C change, down from 81,906.
-The measured limit is 70,000. [Application benchmarks](../../benchmarks/checkpoint/README.md)
+At `65de20dc`, the macOS and Linux ARM64 release archives each built and
+installed Checkpoint. All 36 combinations of native, Node and Wasmtime writers
+and readers recovered the expected 4 KiB payload across the two hosts.
+The rehearsal exercised interrupted writes, concurrent replacement, recovery,
+upgrade and rollback. With 100 paired samples per operation, candidate/previous
+median CPU ratios for put and get were 1.02 and 1.02 on macOS and 0.82 and 0.78 on Linux,
+within the 1.40 limit. Native, Node and Wasmtime on each host passed 32
+concurrent operations with the workflow's 30-second deadline per child.
+A warm verified read consumed 53,874 Wasmtime 51 fuel on both hosts, down from
+81,906 before the portable CRC-32C change. The regression limit is 70,000.
+[Application benchmarks](../../benchmarks/checkpoint/README.md)
 
-The WASI solver runs the 17-file backend agreement corpus. Its deterministic
-performance checks exercise BDD and SAT inputs, independently validate SAT
-models and refutations, and impose per-input fuel and memory limits. The raw
-source frontend declines unsupported refinement declarations. The public CLI
-can use the checked Go frontend and the Oak decision engine for these programs.
-An unrestricted native solver build requires both ARM64 hosts to finish the
-cold verifier and then execute the agreement corpus with that binary.
+At `ce9d2a9a`, both ARM64 archives contained the same WASI solver. Each decided
+264 laws across 17 files with Go cross-checking. The repeated-symbolic-byte
+UTF-8 proof used 103.9 million Wasmtime fuel and 70.75 MiB of guest memory
+on both hosts, within its 115 million fuel and 80 MiB limits. The earlier
+solver exhausted this fuel budget. The other gates independently check SAT
+models and LRAT refutations. At `76d77b45`, both hosts also ran the full
+portable self-hosted proof shell against Go, including all 15 protocol rows
+and their matching Lean projection in `machines.oak`. Oak and Go also
+refuted a false invariant at the same reachable protocol state. At
+`d0141be6`, the public Go proof command resolved a generic constructor with
+a conflicting specialization name, decided both round-trip cases and printed
+the counterexample for the false property on both hosts.
 [Solver qualification](../spec/125-verification.md)
+
+The raw source frontend declines unsupported refinement declarations. The
+public CLI can use the checked Go frontend with the Oak decision engine for
+these programs. Unrestricted native qualification requires the cold verifier
+and a subsequent agreement run on the resulting executable on both hosts.
 
 ## CI policy
 
