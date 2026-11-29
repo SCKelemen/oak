@@ -380,6 +380,11 @@ static_assert(align_of[Line]() == u32(64))
   operation in it traps (a division by zero), or it reads the layout of a
   type the model cannot place. No claim is handed to the C compiler to
   decide.
+- A claim in a template is decided once for each instantiation, with that
+  instantiation's own layout numbers, as a layout builtin in a template
+  is answered for each: `size_of[T]()` is 1 in `f1[u8]` and 8 in
+  `f1[u64]` on every lane. A claim that is false at one instantiation is
+  one diagnostic, which names it: `static_assert in f1[u64] failed: …`.
 - **One arithmetic decides a claim, or none does.** An operator over
   untyped literals takes its type from where it stands
   (`25-type-inference.md` §3a). A claim is decided on such an operator
