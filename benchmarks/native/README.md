@@ -55,6 +55,59 @@ Both runs shared the machine with other workloads and used the Go CPU and
 heap profilers, `GOMAXPROCS=3`, `GOMEMLIMIT=4GiB`, `OAKCACHE=off`, and a
 fresh `TMPDIR`. The times measure compilation and candidate verification.
 
+## Bits: instruction realizations, 2026-11-29
+
+The `bits` workloads of `benchmarks/stdlib` (4,000,000 words of mixed bit
+lengths; `docs/spec/74-bits.md`) with the Oak side lowered natively. Before
+this change the lane emitted every `bits` body as its shift-and-mask
+sequence and every use as a call; it now emits the instruction each body
+is proved equal to, in the caller (`docs/spec/94-assembler.md` §9.as).
+Nanoseconds per word on an Apple M4 Max, median with the minimum in
+parentheses, 217 samples per cell (seven runs of 31) and the load average
+above 120 throughout, so the minimum is the steadier figure and a
+difference inside a few percent is not a result:
+
+| Workload | As written | Realized | C backend, `-O2` | C builtins | Go `math/bits` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bits/count_ones` | 1.53 (1.40) | 0.45 (0.41) | 0.15 (0.14) | 0.15 (0.14) | 0.46 (0.42) |
+| `bits/zeros` | 15.18 (9.82) | 1.15 (1.05) | 0.48 (0.43) | 0.48 (0.41) | 0.78 (0.71) |
+| `bits/reverse` | 7.61 (6.90) | 1.15 (1.05) | 1.15 (1.05) | 1.15 (1.05) | 1.15 (1.05) |
+| `bits/rotate` | 2.15 (1.96) | 1.15 (1.05) | 1.15 (1.05) | 1.15 (1.05) | 1.16 (1.05) |
+| `bits/mul_wide` | 12.78 (9.21) | 7.12 (6.36) | 3.96 (3.52) | 1.96 (1.75) | 1.97 (1.79) |
+| `bits/carry` | 20.94 (11.77) | 25.08 (11.79) | 1.98 (1.81) | 2.37 (2.12) | 1.60 (1.46) |
+
+"As written" is the same compiler with `OAK_NATIVE_REALIZE=0`; the lane at
+the parent revision `99c47f6e`, measured the same way an hour earlier,
+agrees with it within the spread (1.53, 13.30, 7.56, 2.16, 10.43, 13.81).
+The six checksums agree across the three Oak builds and with Go's.
+
+- `reverse` and `rotate` are at the C backend's speed: the loop is `rbit`
+  and `rev`, or `neg`, `ror`, `ror`, where it was two calls into bodies of
+  ten to twenty-eight instructions.
+- `count_ones` is 3.4 times faster and equals Go. The C backend is three
+  times faster again; its loop is clang's at `-O2` and was not
+  disassembled for this note. The native loop counts one word a step.
+- `zeros` is nine to thirteen times faster and still 2.4 times behind C:
+  the loop computes `clz` twice (the leading count and the bit length each
+  compute it) and keeps its sum in three steps where clang folds them.
+- `mul_wide` is 1.4 to 1.8 times faster. The product is now `umulh` and
+  `mul`, and what remains in the loop is the record the two words travel
+  through: two stores, a pair load, a pair store, two loads.
+- `carry` is unchanged, as its code is: `ADCS` has no instruction
+  function. Its medians moved with the load and its minimums did not.
+
+Every `bits` body and every benchmark loop is proven equal to its Oak body
+in both native builds; the script refuses to time otherwise. Statically
+the 45 `bits` bodies fall from 730 instructions to 446 and the six loops
+from 241 to 170, with none of the eight calls they made to a now-realized
+operation left. [All samples, checksums, and per-function instruction
+counts](results/bits-realizations-2026-11-29.json);
+[the parent revision](results/bits-before-realizations-2026-11-29.json).
+
+```sh
+python3 benchmarks/native/run_bits.py --samples 31 --rounds 7 --output bits.json
+```
+
 ## Byte search and equality on ARM64
 
 `bytes.find` stops at the first match and `bytes.equal` at the first
