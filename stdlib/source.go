@@ -634,6 +634,22 @@ var testingSimulationHistorySource string
 
 var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulationSchedSource + "\n" + testingSimulationHistorySource
 
+// testing/laws is a library package only (import("testing/laws")):
+// ready-made test properties — algebraic and lattice laws, case analysis,
+// recognizers against a reference, and the laws of state-changing
+// operations (docs/spec/111-test-properties.md).
+//
+//go:embed testing/laws.oak
+var testingLawsSource string
+
+// testing/consistency is a library package only
+// (import("testing/consistency")): consistency-model and isolation
+// checkers over the histories of testing/simulation
+// (docs/spec/111-test-properties.md sections 5 to 7).
+//
+//go:embed testing/consistency.oak
+var testingConsistencySource string
+
 // TestingSource is the opt-in import(testing) module. Its reporting boundary
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
@@ -716,6 +732,10 @@ var Packages = map[string]string{
 	"slab":               slabSource,
 	"rings":              ringsSource,
 	"objc":               objcSource,
+
+	// Ready-made test properties (docs/spec/111-test-properties.md).
+	"testing/laws":        testingLawsSource,
+	"testing/consistency": testingConsistencySource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real
