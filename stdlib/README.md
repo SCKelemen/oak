@@ -911,15 +911,26 @@ append_samples: (out: [*]u16, used: u32, samples: []u16): Result[u32, slices.Ran
 stage_samples: (scratch: [*]u16, pending: []u16): u32 = slices.copy_prefix(scratch, pending)
 ```
 
+Use `slices.fill(span, value)` to initialize or reset every element in a
+writable span. For a run described by an offset and a count,
+`slices.fill_at(span, offset, count, value)` returns `.Ok(count)` on success
+or `.Err(.OutOfBounds)` before writing. For example, the following run writes
+three complete `u32` values into a buffer owned by the caller.
+
+```oak
+mark_run: (pixels: [*]u32, at: u32): Result[u32, slices.RangeError] =
+  slices.fill_at(pixels, at, u32(3), u32(0xff804020))
+```
+
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), and [streaming through a fixed scratch buffer](../examples/slices/copy_test.oak).
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), [streaming copies](../examples/slices/copy_test.oak), and [expanding runs into a fixed buffer](../examples/slices/fill_test.oak).
 
 ```sh
-oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move|Copy)$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSlice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move|Copy|Fill)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)

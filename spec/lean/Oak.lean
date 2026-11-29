@@ -269,6 +269,7 @@ import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
 import Oak.Stdlib.SlicesLaws
 import Oak.Stdlib.SlicesCopyLaws
+import Oak.Stdlib.SlicesFillLaws
 import Oak.Stdlib.SlicesMoveLaws
 import Oak.Stdlib.SlicesSearchLaws
 import Oak.Stdlib.BufioLaws

@@ -29,6 +29,11 @@ and `copy_prefix` calls with equal-length source and destination windows.
 The C reference uses `memcpy` after a destination bounds check. Go uses
 `copy`. The checksum covers the returned counts and destination data.
 
+`slices/fill_u32` fills ranges of 1–128 words with a different 32-bit
+value on each call. Oak uses either a checked range or a writable span
+over that range. C and Go use indexed loops. The checksum observes one
+word after each fill and every word in the final 256-word buffer.
+
 ```sh
 python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```

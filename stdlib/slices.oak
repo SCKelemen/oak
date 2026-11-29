@@ -151,3 +151,21 @@ pub copy_at[T]: (dst: [*]T, offset: u32, src: []T): Result[u32, RangeError] {
 }
 
 pub copy_into[T]: (dst: [*]T, src: []T): Result[u32, RangeError] = copy_at(dst, u32(0), src)
+
+// Assign the typed value to each element of the writable span.
+pub fill[T]: (dst: [*]T, value: T): () {
+  i: u32 = 0
+  while i < len(dst) {
+    dst[i] = value
+    i = i + u32(1)
+  }
+}
+
+// Set count elements starting at offset. Return .Ok(count) on success
+// or .Err(.OutOfBounds) before writing if the interval exceeds dst.
+pub fill_at[T]: (dst: [*]T, offset: u32, count: u32, value: T): Result[u32, RangeError] {
+  !index_range_fits(len(dst), offset, count) ? { return .Err(.OutOfBounds) }
+  window: [*]T = subslice(dst, offset, count)
+  fill(window, value)
+  .Ok(count)
+}
