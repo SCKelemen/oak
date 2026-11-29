@@ -1,0 +1,64 @@
+// A crash-safe store of one pair of words on the simulated disk
+// (docs/spec/110-testing.md, "Simulated storage"), the system under test
+// for atomicity and durability. Five one-word blocks: blocks 0 and 1 are
+// slot 0 (the pair's a and b), blocks 2 and 3 are slot 1, and block 4
+// says which slot is current. A commit writes the new pair to the slot
+// that is not current, makes it durable, then flips the pointer and makes
+// that durable: a shadow update. Every device step asks the fuse first,
+// so a test can stop the commit at any step.
+package main
+
+import(testing)
+import("testing/laws")
+
+Pair: type = struct { a: u64, b: u64 }
+
+pair_eq: (x: Pair, y: Pair): Bool = x.a == y.a && x.b == y.b
+
+store_word: (disk: [*]SimDisk, durable: [*]u64, volatile: [*]u64, flags: [*]u32, block: u32, choices: [*]TestChoices, data: []u8): u64 {
+  cell: [1]u64
+  sim_disk_read(disk, durable, volatile, flags, block, span(&cell), choices, data, u32(0))
+  cell[0]
+}
+
+store_put: (disk: [*]SimDisk, durable: [*]u64, volatile: [*]u64, flags: [*]u32, block: u32, word: u64, choices: [*]TestChoices, data: []u8): () {
+  cell: [1]u64
+  cell[0] = word
+  // No faults are enabled, so the injected-fault result is always none.
+  fault: u32 = sim_disk_write(disk, durable, volatile, flags, block, span(&cell), choices, data, u32(0))
+  assert(fault == u32(0))
+}
+
+// store_read is what an observer sees: the pair in the current slot.
+store_read: (disk: [*]SimDisk, durable: [*]u64, volatile: [*]u64, flags: [*]u32, choices: [*]TestChoices, data: []u8): Pair {
+  current: u32 = u32_trunc_u64(store_word(disk, durable, volatile, flags, u32(4), choices, data) & u64(1))
+  Pair { a: store_word(disk, durable, volatile, flags, current * u32(2), choices, data), b: store_word(disk, durable, volatile, flags, current * u32(2) + u32(1), choices, data) }
+}
+
+// store_commit replaces the pair. It returns true — the acknowledgement —
+// only after its last step; false means the fuse stopped it part way.
+store_commit: (disk: [*]SimDisk, durable: [*]u64, volatile: [*]u64, flags: [*]u32, next: Pair, fuse: [*]laws.Fuse, choices: [*]TestChoices, data: []u8): Bool {
+  current: u32 = u32_trunc_u64(store_word(disk, durable, volatile, flags, u32(4), choices, data) & u64(1))
+  target: u32 = u32(1) - current
+  done: Bool = false
+  laws.fuse_step(fuse) ? {
+    store_put(disk, durable, volatile, flags, target * u32(2), next.a, choices, data)
+    laws.fuse_step(fuse) ? {
+      sim_disk_fsync(disk, durable, volatile, flags, choices, data, u32(0))
+      laws.fuse_step(fuse) ? {
+        store_put(disk, durable, volatile, flags, target * u32(2) + u32(1), next.b, choices, data)
+        laws.fuse_step(fuse) ? {
+          sim_disk_fsync(disk, durable, volatile, flags, choices, data, u32(0))
+          laws.fuse_step(fuse) ? {
+            store_put(disk, durable, volatile, flags, u32(4), u64(target), choices, data)
+            laws.fuse_step(fuse) ? {
+              sim_disk_fsync(disk, durable, volatile, flags, choices, data, u32(0))
+              done = true
+            }
+          }
+        }
+      }
+    }
+  }
+  done
+}
