@@ -359,6 +359,7 @@ import Oak.LRATBoundSoundness
 import Oak.LRATBindingModel
 
 import Oak.CNFLiteral
+import Oak.WatchSelection
 
 import Oak.CNFEmission
 import Oak.CNFGates
