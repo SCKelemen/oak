@@ -46,6 +46,14 @@ Module diagnostics arrive as a `*DiagnosticError` with phase `"modules"` and
 codes `OAK-M01xx`; `SyntaxTree.Modules` carries the elaborator's facts
 (public surface, opaque types, sealed-import obligations, compile order).
 
+Syntax errors arrive as a `*DiagnosticError` with phase `"syntax"` on every
+route (`WithSource`, `WithPackageDir`, `WithSessionSources`). Its diagnostics
+are the parser's own: each carries its code (`OAK-P1xxx` for the core
+conditions), its range and, in `File`, the source it was found in: the path
+given to `WithSource`, the file's absolute path under a package directory,
+or the name of a session source. When the loader also has a finding of its
+own, the rejection is the loader's (`"modules"`) and holds both.
+
 An in-memory root package (the REPL's session, `repl/session.go`) compiles
 through the same loader without touching disk:
 

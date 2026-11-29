@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/parser"
 )
 
 // DiagnosticError preserves first-class compiler diagnostics across the public
@@ -42,6 +43,24 @@ func diagnosticErrors(all []*diagnostic.Diagnostic) []*diagnostic.Diagnostic {
 		if d != nil && d.Severity == diagnostic.SeverityError {
 			errors = append(errors, d)
 		}
+	}
+	return errors
+}
+
+// syntaxPhase is the phase of a rejection that consists of syntax errors:
+// what Compilation.Parse returns for source the parser refused, whether the
+// source is one file or a package directory.
+const syntaxPhase = "syntax"
+
+// syntaxErrors returns the errors a parser recorded, each located in the
+// file it was found in. The parser owns the position and the stable code of
+// a syntax error (docs/spec/15-diagnostics.md sections 2 and 10). The
+// pipeline adds the one fact the parser does not have, the file, and never
+// reduces a diagnostic to its message.
+func syntaxErrors(p *parser.Parser, file string) []*diagnostic.Diagnostic {
+	errors := diagnosticErrors(p.Diagnostics())
+	for _, d := range errors {
+		d.File = file
 	}
 	return errors
 }

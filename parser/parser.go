@@ -40,6 +40,14 @@ type Parser struct {
 	// armDepth > 0 while parsing a bare-expression ?-match arm body, where
 	// bare | is the arm separator, not bitwise or (parens re-enable).
 	armDepth int
+	// replDirectives admits a REPL directive (`:help`, `:typeof(x)`) as a
+	// top-level item of the input. Only NewREPL sets it: a directive is
+	// REPL input, never source syntax (docs/spec/10-syntax.md section 1).
+	replDirectives bool
+	// endOfInput is the source's end-of-input token, once the parser has
+	// reached it: where anchor reports a diagnostic about a token that
+	// carries no position.
+	endOfInput token.Token
 }
 
 func New(source token.Source) *Parser {
@@ -108,6 +116,18 @@ func New(source token.Source) *Parser {
 	return p
 }
 
+// NewREPL returns a parser for one REPL input. It differs from New in one
+// rule: a top-level item of the input may be a REPL directive, `:name` with
+// optional arguments (`:help`, `:typeof(x)`, `:ptrsize(32)`), which the REPL
+// acts on and never compiles (docs/spec/83-modules.md section 10). Source
+// text has no such form: New reports the `:` where it stands as a token that
+// cannot begin a statement (OAK-P1003; docs/spec/10-syntax.md section 1).
+func NewREPL(source token.Source) *Parser {
+	p := New(source)
+	p.replDirectives = true
+	return p
+}
+
 // Errors returns errors as strings for backward compatibility
 func (p *Parser) Errors() []string {
 	errors := []string{}
@@ -129,7 +149,7 @@ func (p *Parser) AddDiagnostic(d *diagnostic.Diagnostic) {
 
 // addErrorAtToken creates and adds a diagnostic from a token
 func (p *Parser) addErrorAtToken(tok *token.Token, message string) {
-	d := diagnostic.NewDiagnosticFromToken(tok, "parser", message)
+	d := diagnostic.NewDiagnosticFromToken(p.anchor(tok), "parser", message)
 	p.diagnostics.AddDiagnostic(d)
 }
 
@@ -197,6 +217,10 @@ func (p *Parser) nextToken() {
 			p.peekToken = p.source.NextToken()
 		}
 	}
+
+	if p.currentToken.TokenKind == token.EOF && p.currentToken.Line > 0 {
+		p.endOfInput = p.currentToken
+	}
 }
 
 // parseOrderBlock parses `order <tree|left|bounded> { ... }`: a block
@@ -254,18 +278,6 @@ func (p *Parser) parseStatement() ast.Statement {
 	// Skip statement terminators (semicolons, etc.)
 	if p.currentTokenIs(token.SEMI) {
 		return nil
-	}
-
-	// Check for REPL directives: :exit, :quit, :help
-	// Only at statement level, not inside expressions
-	// We check this before IDENT to catch :exit, :quit, etc.
-	// But we need to be careful: if we have IDENT followed by COLON_ASSIGN (:=),
-	// that's a variable declaration, not a REPL command
-	if p.currentTokenIs(token.COLON) && p.peekTokenIs(token.IDENT) {
-		// This could be a REPL command like :exit
-		// But we need to check if it's actually := (which would be COLON_ASSIGN token)
-		// Since := is a single token, if we see COLON here, it's not :=
-		return p.parseREPLCommand()
 	}
 
 	// Each case guards against typed-nil pointers escaping into the
@@ -1210,13 +1222,32 @@ func (p *Parser) foldImportBinding(stmt ast.Statement) ast.Statement {
 	return &ast.ImportStatement{BaseNode: decl.BaseNode, Token: imp.Token, Path: imp.Path, Alias: decl.Name, Signature: decl.Type, Arguments: imp.Arguments}
 }
 
+// parseTopLevel parses one top-level item of the input: a statement, or,
+// for the REPL's parser alone (NewREPL), a directive such as `:exit` or
+// `:typeof(x)`. A directive is REPL input and not a statement, so it is
+// recognized here and nowhere else: no block and no source file holds one.
+// Everywhere else `:` begins nothing (docs/spec/10-syntax.md section 1), and
+// the statement fallback reports the token where it stands (OAK-P1003).
+// `:=` is one token (COLON_ASSIGN), so a COLON is never a short declaration.
+func (p *Parser) parseTopLevel() ast.Statement {
+	if p.replDirectives && p.currentTokenIs(token.COLON) && p.peekTokenIs(token.IDENT) {
+		// An untyped nil for a directive that did not parse, as
+		// parseStatement returns for a statement that did not.
+		if directive := p.parseREPLCommand(); directive != nil {
+			return directive
+		}
+		return nil
+	}
+	return p.parseStatement()
+}
+
 func (p *Parser) ParseProgram() *ast.Program {
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
 
 	for p.currentToken.TokenKind != token.EOF {
 		start := p.currentToken
-		stmt := p.parseStatement()
+		stmt := p.parseTopLevel()
 		if stmt != nil {
 			program.Statements = append(program.Statements, p.foldImportBinding(stmt))
 		}
@@ -1236,7 +1267,7 @@ func (p *Parser) ParseProgram() *ast.Program {
 			p.currentTokenIs(token.PUB) ||
 			p.currentTokenIs(token.WHILE) ||
 			p.currentTokenIs(token.UNSAFE) ||
-			p.currentTokenIs(token.COLON)) && // COLON for REPL commands like :exit
+			p.currentTokenIs(token.COLON)) && // COLON: a REPL directive (NewREPL), or a stray token to report
 			!p.currentTokenIs(token.TRIVIA) &&
 			!p.currentTokenIs(token.COMMENT)
 		// A token can only be the START of the next top-level statement if it

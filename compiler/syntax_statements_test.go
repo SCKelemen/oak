@@ -20,7 +20,6 @@ var syntaxStatementWitnesses = map[string]string{
 	"UNSAFE": "unsafe/block.check.oak",
 	"IDENT": "declarations/typed.exit42.oak",
 	"SEMI": "declarations/semicolon_block.exit42.oak",
-	"COLON": "repl/exit.parse.oak",
 }
 
 func TestEveryStatementEntryPointHasCorpusEvidence(t *testing.T) {
@@ -56,7 +55,6 @@ func TestEveryStatementEntryPointHasCorpusEvidence(t *testing.T) {
 		needle string
 	}{
 		{"SEMI", "p.currentTokenIs(token.SEMI)"},
-		{"COLON", "p.currentTokenIs(token.COLON) && p.peekTokenIs(token.IDENT)"},
 	} {
 		if strings.Contains(body, special.needle) {
 			seen[special.token] = true

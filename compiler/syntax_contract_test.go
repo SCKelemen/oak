@@ -79,7 +79,6 @@ var syntaxContracts = map[string]syntaxContract{
 	"types/generic_application.check.oak":            {Status: syntaxCanonical, Spec: "10-syntax.md §1", NoNativeReason: "generic application typing is the observation; executable generic instantiations have separate native cases"},
 	"types/lowercase_bool.parse.oak":                 {Status: syntaxCompatibility, Spec: "20-types.md primitive naming", NoNativeReason: "lowercase bool is a historical parser spelling", CompatibilityNote: "canonical Boolean type is Bool"},
 	"unsafe/block.check.oak":                         {Status: syntaxCanonical, Spec: "10-syntax.md §10", NoNativeReason: "unsafe is a static assumption boundary; this case observes acceptance without pretending the marker has runtime behavior"},
-	"repl/exit.parse.oak":                            {Status: syntaxCompatibility, Spec: "REPL command surface", NoNativeReason: "REPL directives are tooling syntax, not compiled program runtime", CompatibilityNote: "kept as an interactive parser route rather than canonical compilation-unit syntax"},
 }
 
 var syntaxFamilies = map[string][]string{
@@ -100,7 +99,6 @@ var syntaxFamilies = map[string][]string{
 	"interfaces":               {"interfaces/declaration.parse.oak", "interfaces/keyword_legacy.parse.oak"},
 	"primitive compatibility":  {"types/lowercase_bool.parse.oak"},
 	"unsafe boundary":          {"unsafe/block.check.oak"},
-	"REPL tooling":             {"repl/exit.parse.oak"},
 }
 
 func TestSyntaxContractClosesCorpus(t *testing.T) {

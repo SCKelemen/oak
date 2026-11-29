@@ -108,8 +108,7 @@ var statementSurfaceEvidence = map[string][]surfaceEvidence{
 		native("e2e_test.go", "TestE2EExitCodePassthrough", "main: (): i32 = 42"),
 		native("e2e_test.go", "TestE2EColonlessDefinitionForm", "add(l: i32, r: i32)"),
 	},
-	"SEMI":  {native("surface_contract_test.go", "TestE2ESurfaceSemicolonRoute", "; x: i32 = 40;")},
-	"COLON": {parseOnly("surface_contract_test.go", "TestSurfaceREPLRoute", ":exit", "REPL directives are tooling syntax, not compiled-program runtime")},
+	"SEMI": {native("surface_contract_test.go", "TestE2ESurfaceSemicolonRoute", "; x: i32 = 40;")},
 }
 
 var contextualStatementEvidence = map[string][]surfaceEvidence{
@@ -229,7 +228,6 @@ func TestEveryStatementEntryPointHasOwnedEvidence(t *testing.T) {
 		key, needle string
 	}{
 		{"SEMI", "p.currentTokenIs(token.SEMI)"},
-		{"COLON", "p.currentTokenIs(token.COLON) && p.peekTokenIs(token.IDENT)"},
 	} {
 		if strings.Contains(body, special.needle) {
 			seen[special.key] = true
@@ -278,8 +276,16 @@ func TestSurfaceStaticExpressionRoutes(t *testing.T) {
 	mustParseSurface(t, "type_kind", "h: { Key: type } = import(\"example.com/x\")\n")
 }
 
+// A REPL directive is not a statement: parseStatement has no route for it,
+// and a compilation unit that holds one is rejected at the colon in words
+// that do not name the REPL (docs/spec/10-syntax.md section 1). Only the
+// REPL's own parser reads directives (parser.NewREPL,
+// parser/repl_directive_test.go).
 func TestSurfaceREPLRoute(t *testing.T) {
-	mustParseSurface(t, "repl_exit", ":exit\n")
+	_, err := New().WithSource("repl_exit.oak", ":exit\n").Parse().Get()
+	if !rejectedAtSyntax(err) || strings.Contains(err.Error(), "REPL") {
+		t.Fatalf("want a syntax error that does not name the REPL, got %v", err)
+	}
 }
 
 func TestE2ESurfaceSemicolonRoute(t *testing.T) {

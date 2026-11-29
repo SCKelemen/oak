@@ -122,7 +122,8 @@ func TestArrayInitializerRejectsTrailingComma(t *testing.T) {
 			} {
 				t.Run(phase.name, func(t *testing.T) {
 					comp := New().WithSource(tc.name+".oak", tc.prefix+"main: (): i32 = {\n"+tc.declaration+"\n0\n}")
-					if err := phase.run(comp); err == nil || err.Error() != "parse failed: expected list item" {
+					err := phase.run(comp)
+					if messages := syntaxMessages(err); len(messages) != 1 || messages[0] != "expected list item" {
 						t.Errorf("must reject malformed initializer at parsing: %v", err)
 					}
 				})

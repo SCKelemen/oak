@@ -466,7 +466,7 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 			if len(loader.diagnostics) == 0 {
 				return nil, fmt.Errorf("modules failed")
 			}
-			return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+			return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 		}
 		return tree, nil
 	}
@@ -475,9 +475,22 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 		if len(loader.diagnostics) == 0 {
 			return nil, fmt.Errorf("modules failed")
 		}
-		return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+		return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 	}
 	return tree, nil
+}
+
+// failedPhase names the phase of a load the loader rejected: syntax errors
+// alone are the syntax phase, as they are for a single source
+// (Compilation.Parse), so a file and the directory that holds it report one
+// mistake the same way; anything else is the loader's own phase.
+func (l *moduleLoader) failedPhase() string {
+	for _, d := range l.diagnostics {
+		if d.Category != diagnostic.CategoryParser {
+			return "modules"
+		}
+	}
+	return syntaxPhase
 }
 
 func (l *moduleLoader) report(code string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
@@ -827,10 +840,8 @@ func (l *moduleLoader) parseFile(path, text string) (*packageFile, bool) {
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
 	root := p.ParseProgram()
-	if errors := p.Errors(); len(errors) != 0 {
-		for _, message := range errors {
-			l.report("OAK-P0000", nil, "%s: %s", path, message)
-		}
+	if errors := syntaxErrors(p, path); len(errors) != 0 {
+		l.diagnostics = append(l.diagnostics, errors...)
 		return nil, false
 	}
 	return &packageFile{Path: path, Text: text, Root: root, File: file}, true

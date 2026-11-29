@@ -37,7 +37,7 @@ func TestRequiredListAndRecordBoundaryRejectBeforeCompilation(t *testing.T) {
 			} {
 				t.Run(phase.name, func(t *testing.T) {
 					err := phase.run(New().WithSource(tc.name+".oak", src))
-					if err == nil || !strings.Contains(err.Error(), "parse failed") || !strings.Contains(err.Error(), tc.diagnostic) {
+					if !rejectedAtSyntax(err) || !strings.Contains(err.Error(), tc.diagnostic) {
 						t.Fatalf("must reject at parsing with %q: %v", tc.diagnostic, err)
 					}
 				})
@@ -102,7 +102,7 @@ func TestRecordBoundaryRetainsNestedRegionFields(t *testing.T) {
 	} {
 		t.Run("invalid_suffix/"+phase.name, func(t *testing.T) {
 			err := phase.run(New().WithSource("nested_suffix.oak", invalid))
-			if err == nil || !strings.Contains(err.Error(), "parse failed: expected ',' or '}' after record field value") {
+			if messages := syntaxMessages(err); len(messages) == 0 || !strings.HasPrefix(messages[0], "expected ',' or '}' after record field value") {
 				t.Fatalf("numeric suffix must be diagnosed before compilation: %v", err)
 			}
 		})

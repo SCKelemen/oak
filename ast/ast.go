@@ -1775,8 +1775,9 @@ func (ub *UnsafeBlock) String() string {
 	return out.String()
 }
 
-// REPLCommand represents a REPL directive like :exit, :quit, :help
-// These are part of the language syntax and are type-checked
+// REPLCommand represents a REPL directive like :exit, :quit, :help.
+// A directive is REPL input, not Oak source: only the REPL's parser
+// (parser.NewREPL) produces this node, and no compilation unit holds one.
 type REPLCommand struct {
 	BaseNode
 	Token token.Token  // ':' token

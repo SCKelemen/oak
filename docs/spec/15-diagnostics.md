@@ -100,6 +100,20 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 
+A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
+and the package loader return the parser's diagnostics, each with its code,
+its range and the file it was found in, as a `DiagnosticError` of phase
+`syntax`; no stage reduces one to its message. So every command that compiles
+source (`oak build`, `vet`, `run`, `test`, `prove`) prints
+`error[OAK-P1xxx]: <path>:<line>:<column>: <message>` for a single file and
+for a package directory. `<path>` is the path the source was given under for
+a single file and the file's absolute path in a package build, as for any
+other diagnostic of that build. `compiler/syntax_codes_test.go` asserts the
+codes, positions and files on each route and
+`syntax_diagnostics_cli_test.go` the output of each command; each core
+syntax code also has a public-pipeline case in
+`compiler/testdata/diagnostics`.
+
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`
@@ -421,6 +435,13 @@ inconsistency (§13), never the first report of a syntax mistake. Found
 when an unbalanced brace in a standard-library module surfaced only as
 that positionless message in the lowering stage
 (`parser/unbalanced_brace_test.go`).
+
+Every syntax error names a place in its source. A token the grammar
+requires beyond the end of the input is reported at the end of the input,
+whatever the token source answers with there: no diagnostic names a line 0
+(`parser/truncated_input_test.go`; `compiler/syntax_codes_test.go` cuts every
+accepted-syntax case at every character and checks each error of each
+prefix).
 
 ## 11. Determinism
 
