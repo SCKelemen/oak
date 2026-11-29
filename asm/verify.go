@@ -8006,7 +8006,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 		}
 		delete(lo.locals, name)
 		delete(lo.views, name)
-		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(typeText(s.Type.(*ast.IndexExpression).Left), "i")}
+		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(cellValueType(typeText(s.Type.(*ast.IndexExpression).Left)), "i")}
 		if lo.spanAlias == nil {
 			lo.spanAlias = map[string]string{}
 		}
@@ -10613,6 +10613,18 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 	return cmpTerm(code, left, right), "", true
 }
 
+// cellValueType is the value type a span element holds: T for an atomic
+// cell `Atomic[T]` (docs/spec/65-machine-memory.md section 7a), the type
+// itself otherwise. The element's signedness is T's: an `Atomic[i16]`
+// holding -16 loads as -16, and read as unsigned by its spelling it
+// compared as 65520, the zero-extended reading the native load had too.
+func cellValueType(elemType string) string {
+	if strings.HasPrefix(elemType, "Atomic[") && strings.HasSuffix(elemType, "]") {
+		return elemType[len("Atomic[") : len(elemType)-1]
+	}
+	return elemType
+}
+
 // signExtendBits sign-extends the low w bits of v to 64 bits.
 func signExtendBits(v uint64, w int) uint64 {
 	if w <= 0 || w >= 64 {
@@ -11911,7 +11923,7 @@ func newLowering(sig *ast.FunctionStatement) *oakLowering {
 				lowering.writableSpans[param.Name.Value] = true
 				lowering.rootContracts[param.Name.Value] = lowering.spans[param.Name.Value]
 			}
-			elemType := typeText(param.Type.(*ast.IndexExpression).Left)
+			elemType := cellValueType(typeText(param.Type.(*ast.IndexExpression).Left))
 			lowering.spans[param.Name.Value] = spanContract{elemWidth: int(elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 			continue
 		}
