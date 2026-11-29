@@ -11,6 +11,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/nativegen"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/typechecker"
@@ -31,15 +32,20 @@ type nativeDriver struct {
 	// It neither caches a verdict nor skips candidate admission.
 	compileSession nativegen.CompileSession
 	source         *ast.FunctionStatement
+	sourceText     string // cached source.String() for this driver
 	functions      map[string]*ast.FunctionStatement
 	externs        map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
 	records        map[string]*ast.RecordLiteral
 	adts           map[string]*ast.ADTType
 	constants      map[string]asm.Constant
 	tc             *typechecker.TypeChecker
-	symbols        map[string]bool
-	declarations   string
-	programKey     string // shared nativeMaterializationProgramKey for this lowering pass
+	// indexProofs is tc.IndexProofs(), taken once for the lowering pass so
+	// Check avoids cloning the program's proof map on every candidate.
+	indexProofs  map[string]typechecker.IndexProof
+	symbols      map[string]bool
+	declarations string
+	programKey   string                       // shared nativeMaterializationProgramKey for this lowering pass
+	shared       *nativeMaterializationShared // immutable per-pass key fragments and function spellings
 	// tcFingerprint is tc.NativeLoweringFingerprint(), taken once for the
 	// lowering pass: the checker's facts are fixed after checking, and the
 	// fingerprint hashes every position-keyed one in the program — taken
@@ -47,11 +53,54 @@ type nativeDriver struct {
 	tcFingerprint string
 	// cacheDir is the verdict cache, "" to verify afresh.
 	cacheDir string
+	// Per-driver caches owned exclusively by this function's search.
+	described      map[*asm.Function]string
+	baseReached    []string
+	baseReachedSet bool
 	// verdicts keeps the verifier's verdict by body for the compiler's
-	// report; verified and fromCache tally the cache's use.
-	verdicts  map[*asm.Function]asm.Verdict
-	verified  *int
-	fromCache *int
+	// report; verified/fromCache (and the value counters for parallel runs)
+	// tally the cache's use.
+	verdicts       map[*asm.Function]asm.Verdict
+	verified       *int
+	fromCache      *int
+	verifiedCount  int
+	fromCacheCount int
+}
+
+func (d *nativeDriver) sourceString() string {
+	if d.sourceText != "" || d.source == nil {
+		return d.sourceText
+	}
+	if d.shared != nil && d.source.Name != nil {
+		if text, ok := d.shared.fnStrings[d.source.Name.Value]; ok {
+			d.sourceText = text
+			return text
+		}
+	}
+	d.sourceText = d.source.String()
+	return d.sourceText
+}
+
+func (d *nativeDriver) describe(fn *asm.Function) string {
+	if d.described != nil {
+		if text, ok := d.described[fn]; ok {
+			return text
+		}
+	}
+	text := nativegen.Describe(fn)
+	if d.described == nil {
+		d.described = map[*asm.Function]string{}
+	}
+	d.described[fn] = text
+	return text
+}
+
+func (d *nativeDriver) baseReachedCallees() []string {
+	if !d.baseReachedSet {
+		d.baseReached = baseReachedCallees(d.source, d.functions)
+		d.baseReachedSet = true
+	}
+	return d.baseReached
 }
 
 // Materialize lowers the candidate's lane configuration.
@@ -69,7 +118,7 @@ func (d *nativeDriver) Materialize(c *opt.Candidate) error {
 	if os.Getenv("OAK_NATIVE_DUMP") == "candidates" {
 		// A debugging aid: every candidate body as lowered, before the
 		// checker and the cost model see it.
-		fmt.Fprintf(os.Stderr, "// candidate %s of %s\n%s", c.Name(), fn.Name, nativegen.Describe(fn))
+		fmt.Fprintf(os.Stderr, "// candidate %s of %s\n%s", c.Name(), fn.Name, d.describe(fn))
 	}
 	return nil
 }
@@ -79,7 +128,7 @@ func (d *nativeDriver) Materialize(c *opt.Candidate) error {
 func (d *nativeDriver) Key(c *opt.Candidate) string {
 	fn := c.Body.(*asm.Function)
 	sum := sha256.New()
-	sum.Write([]byte(nativegen.Describe(fn)))
+	sum.Write([]byte(d.describe(fn)))
 	if fn.Body != nil {
 		sum.Write([]byte{0})
 		sum.Write([]byte(fn.Body.String()))
@@ -94,8 +143,8 @@ func (d *nativeDriver) Measure(c *opt.Candidate) opt.Metrics {
 
 // Check runs the seam checker.
 func (d *nativeDriver) Check(c *opt.Candidate) []string {
-	var facts map[string]typechecker.IndexProof
-	if d.tc != nil {
+	facts := d.indexProofs
+	if facts == nil && d.tc != nil {
 		facts = d.tc.IndexProofs()
 	}
 	function := c.Body.(*asm.Function)
@@ -120,7 +169,13 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
 	key := ""
 	if d.cacheDir != "" {
-		key = verdictCacheKey(fn, d.source, d.functions, d.declarations)
+		if compilerDigest, err := buildcache.ExecutableDigest(); err == nil {
+			var fnStrings map[string]string
+			if d.shared != nil {
+				fnStrings = d.shared.fnStrings
+			}
+			key = verdictCacheKeyWith(compilerDigest, d.describe(fn), d.sourceString(), d.baseReachedCallees(), fnStrings, fn, d.source, d.functions, d.declarations)
+		}
 	}
 	verdict, cached := cachedVerdict(d.cacheDir, key, d.functions)
 	if !cached {
@@ -130,9 +185,15 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 		verdict = asm.Verify(fn, d.source, verifiedBody(fn, d.source))
 		storeVerdict(d.cacheDir, key, verdict)
 	} else {
-		*d.fromCache++
+		d.fromCacheCount++
+		if d.fromCache != nil {
+			*d.fromCache++
+		}
 	}
-	*d.verified++
+	d.verifiedCount++
+	if d.verified != nil {
+		*d.verified++
+	}
 	d.verdicts[fn] = verdict
 	if timing {
 		// A profiling aid: how long each body's verification took.
@@ -227,7 +288,7 @@ func nativeSearch(arch string, report *opt.Report) (*opt.Search, error) {
 		}
 		registry = opt.NewRegistry(kept...)
 	}
-	search := &opt.Search{Registry: registry, Costs: costs, Report: report}
+	search := &opt.Search{Registry: registry, Costs: costs, RequireProven: true, Report: report}
 	if beam, err := strconv.Atoi(os.Getenv("OAK_OPT_BEAM")); err == nil && beam > 0 {
 		search.Beam = beam
 	}

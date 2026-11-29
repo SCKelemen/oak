@@ -53,10 +53,11 @@ type candidateSelectionValue struct {
 }
 
 type candidateSelectionEntry struct {
-	nodes   candidateArtifactKeys
-	verdict ArtifactKey
-	rank    int
-	gated   bool
+	nodes    candidateArtifactKeys
+	verdict  ArtifactKey
+	rank     int
+	gated    bool
+	identity bool
 }
 
 // candidateArtifactPipeline owns the ephemeral artifact graph for one region
@@ -339,7 +340,7 @@ func (pipeline *candidateArtifactPipeline) validate(nodes candidateArtifactKeys)
 // candidate it can return contributes candidate, admission, cost, and verdict
 // dependencies. The search must validate an ungated fallback before calling
 // this method when a weak verdict cannot license the leading candidate.
-func (pipeline *candidateArtifactPipeline) choose(validated []Validated, order []*Candidate, artifacts map[*Candidate]candidateArtifactKeys, gated func(*Candidate) bool) (candidateSelectionValue, error) {
+func (pipeline *candidateArtifactPipeline) choose(validated []Validated, order []*Candidate, artifacts map[*Candidate]candidateArtifactKeys, gated func(*Candidate) bool, requireProven bool) (candidateSelectionValue, error) {
 	ranks := make(map[*Candidate]int, len(order))
 	for rank, candidate := range order {
 		ranks[candidate] = rank
@@ -364,7 +365,7 @@ func (pipeline *candidateArtifactPipeline) choose(validated []Validated, order [
 		if !exists {
 			return candidateSelectionValue{}, fmt.Errorf("opt: selection candidate %s is outside the ordered frontier", nodes.candidate)
 		}
-		entries = append(entries, candidateSelectionEntry{nodes: nodes, verdict: verdict, rank: rank, gated: gated(item.Candidate)})
+		entries = append(entries, candidateSelectionEntry{nodes: nodes, verdict: verdict, rank: rank, gated: gated(item.Candidate), identity: item.Candidate.IsIdentity()})
 		dependencies = append(dependencies, nodes.candidate, nodes.admission, nodes.cost, verdict)
 	}
 	if len(entries) == 0 {
@@ -374,7 +375,7 @@ func (pipeline *candidateArtifactPipeline) choose(validated []Validated, order [
 	key := ArtifactKey{
 		Kind:    ArtifactSelection,
 		Name:    "search.selection",
-		Version: DeriveArtifactVersion(candidateSelectionRevision(entries), dependencies...),
+		Version: DeriveArtifactVersion(candidateSelectionRevision(entries, requireProven), dependencies...),
 	}
 	task := ArtifactTask{
 		Key:          key,
@@ -411,7 +412,19 @@ func (pipeline *candidateArtifactPipeline) choose(validated []Validated, order [
 					best = index
 				}
 			}
-			if values[best].verdict.Outcome <= Trusted && entries[best].gated {
+			if requireProven && values[best].verdict.Outcome < Proven && !entries[best].identity {
+				replacement := -1
+				for index, entry := range entries {
+					if entry.identity {
+						replacement = index
+						break
+					}
+				}
+				if replacement < 0 {
+					return nil, fmt.Errorf("opt: unproved candidate %s has no admitted, costed, and validated identity fallback", entries[best].nodes.candidate)
+				}
+				best = replacement
+			} else if values[best].verdict.Outcome <= Trusted && entries[best].gated {
 				replacement := -1
 				for index, entry := range entries {
 					if entry.gated || replacement >= 0 && entries[replacement].rank <= entry.rank {
@@ -467,15 +480,17 @@ func candidateMaterializationVersion(function, recipe string, candidate *Candida
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func candidateSelectionRevision(entries []candidateSelectionEntry) string {
+func candidateSelectionRevision(entries []candidateSelectionEntry, requireProven bool) string {
 	digest := sha256.New()
-	// v2 breaks equal-outcome ties by the final frontier rank, not validation
-	// chronology: a post-verdict fallback may precede its parent in cost order.
-	writeArtifactDigestPart(digest, "oak.search.selection.v2")
+	// v3 records whether RequireProven restricts non-identity selection to
+	// Proven verdicts, plus each entry's identity flag.
+	writeArtifactDigestPart(digest, "oak.search.selection.v3")
+	writeArtifactDigestPart(digest, strconv.FormatBool(requireProven))
 	for _, entry := range entries {
 		writeArtifactDigestPart(digest, entry.nodes.candidate.String())
 		writeArtifactDigestPart(digest, strconv.Itoa(entry.rank))
 		writeArtifactDigestPart(digest, strconv.FormatBool(entry.gated))
+		writeArtifactDigestPart(digest, strconv.FormatBool(entry.identity))
 	}
 	return hex.EncodeToString(digest.Sum(nil))
 }

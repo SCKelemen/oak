@@ -1,0 +1,270 @@
+// The observed-remove map of package crdt (docs/spec/106-crdt.md section
+// 6, "Observed-remove map") — register-valued, set-valued and
+// counter-valued — held to the ready-made lattice and convergence
+// properties (docs/spec/111-test-properties.md section 4.3).
+//
+// The map is the dot store with a packed key: the map key in the high 32
+// bits of an entry's key, the embedded value in the low 32. Its join and
+// its delta application are dots_merge and dots_apply_delta, so the
+// wrapper (`Dots`, `Msg`), the join, the equality and the order are those
+// of crdt_dots_test.oak; what is the map's own, and exercised here, is its
+// mutators and queries: ormap_put, ormap_set_add, ormap_set_remove,
+// ormap_counter_inc, the key removal ormap_remove, ormap_contains,
+// ormap_range and ormap_counter_value.
+//
+// The states. As for the other dot stores, each case runs three replicas,
+// each the only issuer of its actor's dots, mutating, merging full states
+// and receiving one another's deltas out of order, and takes the three
+// replica states as the operands. Two map keys, three embedded values (two
+// for the set-valued map, so that the entries a key removal clears fit a
+// delta), at most eight mutations a case.
+//
+// One map holds one kind of value (chapter 106), so each family is its own
+// property and keeps to its own mutators.
+//
+// Invariant ids, per family f (0 register-valued, 1 set-valued,
+// 2 counter-valued), at 8000 + 20 f: +1 every state is valid; +2 join
+// semilattice; +3 the empty state is the bottom; +4 the join is the least
+// upper bound in the dot store order; +5 that order is a partial order;
+// +6 every mutator, the key removal included, is an inflation; +7 deltas
+// delivered in any order, any number of times, converge; +8 and to the
+// join of the full states; +9 the joins are valid; +10 a key is present
+// exactly when its range is not empty, and the ranges of the keys in use
+// partition the store; +11 a register-valued or counter-valued key holds
+// at most one entry per actor — in the join of the three replicas, and at
+// each replica for its own actor (see below); +12 the value of a
+// counter-valued key is the sum of the low words of its range, and zero
+// for an absent key.
+//
+// A finding. Chapter 106 states +11 without a qualification ("at most one
+// per actor", "one entry per actor", and the capacity bound of its section
+// 11), and for every replica state it is false: this target first checked
+// it at the three replicas and failed (register-valued at case 3728,
+// counter-valued at case 227, seed 1). The reduced history is three
+// mutations of one actor and two deliveries — the actor updates a key,
+// removes the key, updates it again, and another replica receives the two
+// updates but not yet the removal. A key removal consumes no dot, so the
+// second update does not cover the first entry; the removal's delta does.
+// Until it arrives the lagging replica holds two entries of that actor
+// under the key, and a counter-valued key reads the sum of both. Deltas
+// "may be delivered in any order" (chapter 106 section 7), so the state is
+// one the chapter admits. Convergence is not affected: +7 and +8 hold.
+// TestOrMapRemovalInFlight below is that history, written out. What +11
+// checks is the part of the claim that does hold.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+import("crdt")
+
+ORMAP_KEYS: u32 = 2
+
+// One local mutation of the map of family `family` at the replica of
+// `actor`. Operation 1 removes the key `k`. Operation 0 is the family's
+// update of `k`: a put of `low`, an add of the element `low`, an increment
+// by `low`. Operation 2 is the removal of the element `low` in the
+// set-valued map and the family's update in the others. Returns the new
+// state and the delta.
+ormap_mutate: (family: u32, s: Dots, actor: u32, operation: u32, k: u32, low: u32): Mutated {
+  // The mutators take the arrays apart: one owner cannot lend two
+  // writable spans.
+  entries: [16]crdt.Dotted = s.entries
+  vv: [3]u64 = s.vv
+  count: u32 = s.count
+  dead: [8]crdt.Dotted
+  result: Result[crdt.Delta, crdt.Error] =
+    operation == u32(1) ? {
+      crdt.ormap_remove_delta(span(&entries), count, k, span(&dead))
+    } |
+    family == u32(0) ? {
+      crdt.ormap_put_delta(span(&entries), count, span(&vv), actor, k, low, span(&dead))
+    } |
+    family == u32(1) ? {
+      operation == u32(0) ? crdt.ormap_set_add_delta(span(&entries), count, span(&vv), actor, k, low % u32(2), span(&dead)) | crdt.ormap_set_remove_delta(span(&entries), count, k, low % u32(2), span(&dead))
+    } | {
+      crdt.ormap_counter_inc_delta(span(&entries), count, span(&vv), actor, k, low, span(&dead))
+    }
+  // A capacity or overflow error would be a fault of this test's sizing,
+  // so it traps.
+  delta: crdt.Delta = result ?
+    | .Ok(d) => d
+    | .Err(e) => {
+      assert(false)
+      crdt.Delta { count: u32(0), live: crdt.Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: u32(0) }
+    }
+  Mutated { state: Dots { count: delta.count, cloud_count: s.cloud_count, entries: entries, vv: vv, cloud: s.cloud }, msg: Msg { has_live: delta.has_live, live: delta.live, dead_count: delta.dead, dead: dead } }
+}
+
+// A command for the laws: kind is 3 * family + operation, target the
+// actor, value 4 * k + low.
+ormap_step: (s: [*]Dots, c: TestCommand): u64 {
+  s[0] = ormap_mutate(c.kind / u32(3), s[0], c.target, c.kind % u32(3), c.value / u32(4), c.value % u32(4)).state
+  u64(s[0].count)
+}
+
+// The map's queries agree with the store: a key is present exactly when
+// its range is not empty, the ranges of the keys in use are adjacent and
+// cover the live entries, and every entry of a range carries its key.
+ormap_queries_agree: (s: Dots): Bool {
+  state: Dots = s
+  agree: Bool = true
+  next: u32 = u32(0)
+  k: u32 = u32(0)
+  while k < ORMAP_KEYS {
+    r: crdt.Range = crdt.ormap_range(view(&state.entries)[u32(0):state.count], k)
+    r.lo != next || r.hi < r.lo || r.hi > state.count ? { agree = false }
+    crdt.ormap_contains(view(&state.entries)[u32(0):state.count], k) != (r.hi > r.lo) ? { agree = false }
+    i: u32 = r.lo
+    while agree && i < r.hi {
+      (state.entries[i].key >> u64(32)) != u64(k) ? { agree = false }
+      i = i + u32(1)
+    }
+    agree ? { next = r.hi }
+    k = k + u32(1)
+  }
+  agree && next == state.count
+}
+
+// No two entries of one map key carry dots of one actor: of the actor
+// `only`, or of any actor when `only` is ACTORS.
+ormap_one_per_actor: (s: Dots, only: u32): Bool {
+  single: Bool = true
+  i: u32 = u32(0)
+  while i < s.count {
+    j: u32 = i + u32(1)
+    while j < s.count {
+      (s.entries[i].key >> u64(32)) == (s.entries[j].key >> u64(32)) && crdt.dot_actor(s.entries[i].dot) == crdt.dot_actor(s.entries[j].dot) && (only == ACTORS || crdt.dot_actor(s.entries[i].dot) == only) ? { single = false }
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  single
+}
+
+// The counter value of every key in use is the sum of the low words of
+// the entries carrying that key, counted here without the range.
+ormap_counter_sums: (s: Dots): Bool {
+  state: Dots = s
+  sums: Bool = true
+  k: u32 = u32(0)
+  while k < ORMAP_KEYS + u32(1) {
+    sum: u64 = u64(0)
+    i: u32 = u32(0)
+    while i < state.count {
+      (state.entries[i].key >> u64(32)) == u64(k) ? { sum = sum + (state.entries[i].key & u64(4294967295)) }
+      i = i + u32(1)
+    }
+    crdt.ormap_counter_value(view(&state.entries)[u32(0):state.count], k) != sum ? { sums = false }
+    k = k + u32(1)
+  }
+  sums
+}
+
+ormap_family_laws: (family: u32, data: []u8): () {
+  base: u32 = u32(8000) + u32(20) * family
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  replicas: [3]Dots
+  replicas[0] = dots_empty()
+  replicas[1] = dots_empty()
+  replicas[2] = dots_empty()
+  log: [8]Msg
+  logged: u32 = u32(0)
+  removals: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(0), u32(12))
+  step: u32 = u32(0)
+  while step < steps {
+    at: u32 = test_range(choices, data, u32(0), u32(2))
+    action: u32 = test_range(choices, data, u32(0), u32(3))
+    action <= u32(1) && logged < u32(8) ? {
+      // A local mutation; its delta goes on the wire.
+      operation: u32 = test_range(choices, data, u32(0), u32(2))
+      k: u32 = test_range(choices, data, u32(0), ORMAP_KEYS - u32(1))
+      done: Mutated = ormap_mutate(family, replicas[at], at, operation, k, test_range(choices, data, u32(0), u32(2)))
+      operation == u32(1) && done.msg.dead_count != u32(0) ? { removals = removals + u32(1) }
+      replicas[at] = done.state
+      log[logged] = done.msg
+      logged = logged + u32(1)
+    }
+    action == u32(2) ? {
+      // A full-state merge from another replica.
+      replicas[at] = dots_join(replicas[at], replicas[test_range(choices, data, u32(0), u32(2))])
+    }
+    action == u32(3) && logged > u32(0) ? {
+      // One earlier delta arrives, in no particular order.
+      cell: [1]Dots
+      cell[0] = replicas[at]
+      dots_apply(span(&cell), log[test_range(choices, data, u32(0), logged - u32(1))])
+      replicas[at] = cell[0]
+      replicas[at].cloud_count != u32(0) ? { testing_classify(u32(800)) }
+    }
+    step = step + u32(1)
+  }
+  a: Dots = replicas[0]
+  b: Dots = replicas[1]
+  c: Dots = replicas[2]
+  test_check(dots_valid(a) && dots_valid(b) && dots_valid(c), base + u32(1))
+  laws.law_join_semilattice(a, b, c, dots_join, dots_eq, base + u32(2))
+  laws.law_bounded_join(dots_empty(), a, dots_join, dots_eq, base + u32(3))
+  laws.law_join_order(a, b, c, dots_join, dots_le, dots_eq, base + u32(4))
+  laws.law_partial_order(a, b, c, dots_le, dots_eq, base + u32(5))
+  // Every mutator moves its replica upward, the key removal included.
+  mover: u32 = test_range(choices, data, u32(0), u32(2))
+  state: [1]Dots
+  state[0] = replicas[mover]
+  mutation: TestCommand = TestCommand { kind: family * u32(3) + test_range(choices, data, u32(0), u32(2)), target: mover, value: u32(4) * test_range(choices, data, u32(0), ORMAP_KEYS - u32(1)) + test_range(choices, data, u32(0), u32(2)) }
+  laws.law_inflationary(span(&state), mutation, ormap_step, dots_join, dots_eq, base + u32(6))
+  // Two fresh replicas receive every delta, one in order and one in a
+  // tape-drawn order with redeliveries: they agree, and they hold exactly
+  // the join of the three full states.
+  fresh: [2]Dots
+  fresh[0] = dots_empty()
+  fresh[1] = dots_empty()
+  laws.law_converges(span(&fresh), view(&log)[u32(0):logged], choices, data, dots_apply, dots_eq, base + u32(7))
+  everything: Dots = dots_join(a, dots_join(b, c))
+  test_check(dots_eq(fresh[1], everything), base + u32(8))
+  test_check(dots_valid(everything) && dots_valid(fresh[1]) && dots_valid(dots_join(a, b)), base + u32(9))
+  // The map's own reading of those states.
+  test_check(ormap_queries_agree(a) && ormap_queries_agree(b) && ormap_queries_agree(c) && ormap_queries_agree(everything) && ormap_queries_agree(state[0]), base + u32(10))
+  // One entry per actor and key, where it holds: an actor's own replica
+  // has observed every event of that actor, and so has the join of all
+  // three. At another replica it need not hold (the finding above).
+  family != u32(1) ? {
+    test_check(ormap_one_per_actor(everything, ACTORS) && ormap_one_per_actor(a, u32(0)) && ormap_one_per_actor(b, u32(1)) && ormap_one_per_actor(c, u32(2)), base + u32(11))
+  }
+  family == u32(2) ? {
+    test_check(ormap_counter_sums(a) && ormap_counter_sums(b) && ormap_counter_sums(c) && ormap_counter_sums(everything), base + u32(12))
+  }
+  logged > u32(4) ? { testing_classify(u32(801)) }
+  removals != u32(0) ? { testing_classify(u32(802)) }
+}
+
+PropertyOrMapRegisterLaws: (data: []u8): () { ormap_family_laws(u32(0), data) }
+
+PropertyOrMapSetLaws: (data: []u8): () { ormap_family_laws(u32(1), data) }
+
+PropertyOrMapCounterLaws: (data: []u8): () { ormap_family_laws(u32(2), data) }
+
+// The finding, written out (invariant ids 8061 to 8063). Actor 2 adds 5 to
+// the counter under key 1, removes the key, and adds 2. A replica that has
+// received the two increments and not the removal holds two entries of
+// actor 2 under the key — the bound "one entry per actor" of chapter 106
+// does not hold there — and reads 7. When the removal arrives it holds one
+// entry, reads 2, and equals the issuing replica. If 8061 fails, the bound
+// has been made true and +11 above can be asked of every replica again.
+TestOrMapRemovalInFlight: (): () {
+  first: Mutated = ormap_mutate(u32(2), dots_empty(), u32(2), u32(0), u32(1), u32(5))
+  removal: Mutated = ormap_mutate(u32(2), first.state, u32(2), u32(1), u32(1), u32(0))
+  second: Mutated = ormap_mutate(u32(2), removal.state, u32(2), u32(0), u32(1), u32(2))
+  lagging: [1]Dots
+  lagging[0] = dots_empty()
+  dots_apply(span(&lagging), first.msg)
+  dots_apply(span(&lagging), second.msg)
+  behind: Dots = lagging[0]
+  test_check(dots_valid(behind) && behind.count == u32(2) && !ormap_one_per_actor(behind, ACTORS) && crdt.ormap_counter_value(view(&behind.entries)[u32(0):behind.count], u32(1)) == u64(7), u32(8061))
+  dots_apply(span(&lagging), removal.msg)
+  caught: Dots = lagging[0]
+  test_check(caught.count == u32(1) && ormap_one_per_actor(caught, ACTORS) && crdt.ormap_counter_value(view(&caught.entries)[u32(0):caught.count], u32(1)) == u64(2), u32(8062))
+  test_check(dots_eq(caught, second.state) && dots_eq(dots_join(behind, second.state), second.state), u32(8063))
+}

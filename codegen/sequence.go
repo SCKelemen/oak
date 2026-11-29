@@ -443,6 +443,9 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 		if e.Operator == "&&" || e.Operator == "||" {
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
 		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return false
+		}
 	case *ast.MatchExpression:
 		if !cg.scalarMatch(e) || cg.captureMatchScrutinee(e) || cg.needsSequencing(e.Scrutinee, tc) {
 			return true
@@ -550,6 +553,9 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			rebuilt := *e
 			rebuilt.Left = left
 			return &rebuilt
+		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return e
 		}
 		members := cg.sequenceGroup([]ast.Expression{e.Left, e.Right}, tc)
 		if members[0] == e.Left && members[1] == e.Right {
@@ -947,8 +953,16 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 	// of that type takes the fallback below (docs/spec/90-backend.md
 	// section 15): the temporary has the C type of the member's own
 	// expression, the type the member has where it stays inline.
-	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive && primitive.Name == "int" {
-		checked = nil
+	//
+	// An alias has a C spelling, its carrier's: a `byte` member is held as
+	// `u8` and a `rune` member as `u32`, the types their constructors cast
+	// to (primitiveCasts).
+	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive {
+		if primitive.Name == "int" {
+			checked = nil
+		} else if carrier := primitiveCasts[primitive.Name]; carrier != "" && carrier != primitive.Name {
+			checked = &typechecker.PrimitiveType{Name: carrier}
+		}
 	}
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)

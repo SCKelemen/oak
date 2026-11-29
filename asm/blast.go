@@ -576,6 +576,216 @@ func (bl *blaster) consistency() int {
 	return cons
 }
 
+// collectBDDVars adds every BDD variable referenced in the subgraph rooted at
+// edge into vars, sharing visited across calls within one closure walk.
+func (bl *blaster) collectBDDVars(edge int, visited map[int]bool, vars map[int]bool) {
+	if edge <= bddTrue {
+		return
+	}
+	stack := []int{edge >> 1}
+	for len(stack) > 0 {
+		idx := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if idx == 0 || visited[idx] {
+			continue
+		}
+		visited[idx] = true
+		n := bl.bdd.nodes[idx]
+		if n.variable == bddTerminalVar {
+			continue
+		}
+		vars[int(n.variable)] = true
+		if lo := int(n.low) >> 1; lo != 0 && !visited[lo] {
+			stack = append(stack, lo)
+		}
+		if hi := int(n.high) >> 1; hi != 0 && !visited[hi] {
+			stack = append(stack, hi)
+		}
+	}
+}
+
+// relevantSelects returns the smallest closed subset of bl.selects whose
+// consistency constraints can affect satisfiability of target: any select
+// whose result bits appear in target, closed backwards through each relevant
+// select's index bits (and conservatively including narrower selects on a span
+// with wider relevant reads or constant-index parameters).
+func (bl *blaster) relevantSelects(target int) ([]bool, int) {
+	if target <= bddTrue || len(bl.selects) == 0 {
+		return nil, 0
+	}
+	visited := map[int]bool{}
+	liveVars := map[int]bool{}
+	bl.collectBDDVars(target, visited, liveVars)
+	if len(liveVars) == 0 {
+		return nil, 0
+	}
+	constParamMaxWidth := map[string]int{}
+	for _, name := range bl.params {
+		root := rootParam(name)
+		if len(name) <= len(root)+2 || name[len(root)] != '[' || name[len(name)-1] != ']' {
+			continue
+		}
+		if k, err := strconv.ParseInt(name[len(root)+1:len(name)-1], 10, 64); err == nil && k >= 0 {
+			if w := bl.widths[name]; w > constParamMaxWidth[root] {
+				constParamMaxWidth[root] = w
+			}
+		}
+	}
+	relevant := make([]bool, len(bl.selects))
+	relevantMaxWidth := map[string]int{}
+	count := 0
+	for changed := true; changed; {
+		changed = false
+		for k, sel := range bl.selects {
+			if relevant[k] {
+				continue
+			}
+			hit := false
+			for _, v := range sel.vars {
+				if liveVars[v] {
+					hit = true
+					break
+				}
+			}
+			if !hit {
+				if maxW := relevantMaxWidth[sel.span]; maxW > len(sel.vars) {
+					hit = true
+				} else if cw := constParamMaxWidth[sel.span]; cw > len(sel.vars) {
+					hit = true
+				}
+			}
+			if !hit {
+				continue
+			}
+			relevant[k] = true
+			count++
+			changed = true
+			if len(sel.vars) > relevantMaxWidth[sel.span] {
+				relevantMaxWidth[sel.span] = len(sel.vars)
+			}
+			for _, bit := range sel.idx {
+				bl.collectBDDVars(bit, visited, liveVars)
+			}
+		}
+	}
+	return relevant, count
+}
+
+// conjoinConsistency conjoins target with the functional-consistency clauses
+// that can bear on target (equisatisfiable with target & bl.consistency(),
+// preserving the exact projection on all parameters and relevant reads).
+// Irrelevant reads (such as call applications inside an unrelated premise
+// conjunct) add zero BDD nodes, and conjoining directly into target exits as
+// soon as target collapses to bddFalse.
+func (bl *blaster) conjoinConsistency(target int) int {
+	if target == bddFalse || len(bl.selects) == 0 {
+		return target
+	}
+	if bl.cnf != nil {
+		return bl.apply(opAnd, target, bl.consistency())
+	}
+	relevant, count := bl.relevantSelects(target)
+	if count == 0 {
+		return target
+	}
+	equalBits := func(a, b []int) int {
+		eq := bddTrue
+		n := len(a)
+		if len(b) < n {
+			n = len(b)
+		}
+		for i := len(a) - 1; i >= n; i-- {
+			eq = bl.apply(opAnd, eq, bl.not(a[i]))
+		}
+		for i := len(b) - 1; i >= n; i-- {
+			eq = bl.apply(opAnd, eq, bl.not(b[i]))
+		}
+		for i := n - 1; i >= 0; i-- {
+			eq = bl.apply(opAnd, eq, bl.not(bl.apply(opXor, a[i], b[i])))
+			if bl.bdd.exceeded {
+				return eq
+			}
+		}
+		return eq
+	}
+	constantBits := func(value uint64, width int) []int {
+		out := make([]int, width)
+		for i := range out {
+			out[i] = bddFalse
+			if (value>>uint(i))&1 == 1 {
+				out[i] = bddTrue
+			}
+		}
+		return out
+	}
+	implies := func(premise, conclusion int) {
+		if premise == bddFalse {
+			return
+		}
+		target = bl.apply(opAnd, target, bl.apply(opOr, bl.not(premise), conclusion))
+	}
+	forms := make([]*linearForm, len(bl.selects))
+	bounds := map[*term]indexBounds{}
+	for k := range bl.selects {
+		if relevant[k] && bl.selects[k].index != nil {
+			forms[k] = bl.selects[k].index.linearAt(32)
+		}
+	}
+	for k := range bl.selects {
+		if !relevant[k] {
+			continue
+		}
+		a := bl.selects[k]
+		formA := forms[k]
+		aVal := bl.varsBits(a.vars, len(a.vars))
+		for l := k + 1; l < len(bl.selects); l++ {
+			if !relevant[l] {
+				continue
+			}
+			b := bl.selects[l]
+			if b.span != a.span {
+				continue
+			}
+			if b.index != nil {
+				if known, equal := indexRelation(formA, b.index); known && !equal {
+					continue
+				}
+				if a.index != nil && boundedIndexSumsDisjoint(a.index, b.index, 32, bounds) {
+					continue
+				}
+			}
+			implies(equalBits(a.idx, b.idx), equalBits(aVal, bl.varsBits(b.vars, len(b.vars))))
+			if bl.bdd.exceeded || target == bddFalse {
+				return target
+			}
+		}
+		for _, name := range bl.params {
+			if rootParam(name) != a.span || len(name) <= len(a.span)+2 || name[len(a.span)] != '[' {
+				continue
+			}
+			idxConst, err := strconv.ParseInt(name[len(a.span)+1:len(name)-1], 10, 64)
+			if err != nil || idxConst < 0 {
+				continue
+			}
+			if known, equal := indexRelation(formA, constTerm(uint64(idxConst), 32)); known && !equal {
+				continue
+			}
+			if a.index != nil && boundedIndexSumsDisjoint(a.index, constTerm(uint64(idxConst), 32), 32, bounds) {
+				continue
+			}
+			elem := bl.blast(paramTerm(name, bl.widths[name]))
+			if elem == nil {
+				continue
+			}
+			implies(equalBits(a.idx, constantBits(uint64(idxConst), 32)), equalBits(aVal, elem))
+			if bl.bdd.exceeded || target == bddFalse {
+				return target
+			}
+		}
+	}
+	return target
+}
+
 func (bl *blaster) varsBits(vars []int, width int) []int {
 	out := make([]int, width)
 	for i := range out {
@@ -1149,9 +1359,12 @@ func (bl *blaster) counterexampleOf(node int) map[string]uint64 {
 	// uninterpreted operation's application, index nil, is not reported:
 	// the evaluation computes the operation itself, which is what tells a
 	// difference under the abstraction from a counterexample).
-	for _, sel := range bl.selects {
+	// Record selects relevant to node first so a constrained read sets its
+	// element before any unconstrained select that may share the same index.
+	relevant, _ := bl.relevantSelects(node)
+	recordSelect := func(sel selectAbstraction) {
 		if sel.index == nil {
-			continue
+			return
 		}
 		var k uint64
 		for i, bit := range sel.idx {
@@ -1161,7 +1374,7 @@ func (bl *blaster) counterexampleOf(node int) map[string]uint64 {
 		}
 		name := spanElemName(sel.span, int64(k))
 		if _, given := env[name]; given {
-			continue // a constant-index read of the same element: a parameter already reported
+			return // a constant-index read of the same element: a parameter already reported
 		}
 		var value uint64
 		for i, variable := range sel.vars {
@@ -1170,6 +1383,22 @@ func (bl *blaster) counterexampleOf(node int) map[string]uint64 {
 			}
 		}
 		env[name] = value
+	}
+	if len(relevant) == len(bl.selects) {
+		for idx, sel := range bl.selects {
+			if relevant[idx] {
+				recordSelect(sel)
+			}
+		}
+		for idx, sel := range bl.selects {
+			if !relevant[idx] {
+				recordSelect(sel)
+			}
+		}
+	} else {
+		for _, sel := range bl.selects {
+			recordSelect(sel)
+		}
 	}
 	return env
 }

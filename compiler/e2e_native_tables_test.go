@@ -95,6 +95,17 @@ func TestE2ENativeConstantTables(t *testing.T) {
 	}
 }
 
+// With inline units the C translation unit supplies both the machine
+// instructions and the tables. Optimize so a table used only by top-level
+// assembly would be discarded without an explicit reference.
+func TestE2ENativeConstantTablesInlineC(t *testing.T) {
+	requireArm64Host(t)
+	comp := New().WithSource("tables.oak", nativeTablesProgram).WithNativeBodies()
+	if _, exit, abnormal := buildAndRunFrom(t, "native_tables_inline", comp, "-O2"); abnormal || exit != 0 {
+		t.Fatalf("inline native tables: exit = (%d, abnormal=%v), want 0", exit, abnormal)
+	}
+}
+
 // The natively linked executable carries the tables in its read-only data
 // and runs to the same exit under QEMU.
 func TestE2ENativeConstantTablesExecutable(t *testing.T) {

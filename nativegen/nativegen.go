@@ -1664,6 +1664,10 @@ type Lane struct {
 	// floating point stays with the C backend there, as an F/D unit is
 	// refused (docs/spec/94-assembler.md §9).
 	SoftFloat bool
+	// NoSIMD marks a general-registers-only target (freestanding/arm64):
+	// auto-vectorization and vector-register passes are suppressed so a
+	// scalar body never introduces NEON instructions or v-register state.
+	NoSIMD bool
 	// ElideProven lowers element accesses the typechecker proved in range
 	// without their guards on the AArch64 lane; the checker admits or
 	// refuses the body, and the compiler falls back to guards on refusal.
@@ -5214,8 +5218,17 @@ func (g *generator) lowerRecordDeclarationInto(s *ast.VariableDeclaration, typeN
 			}
 		}
 		if rec.inReg {
-			for off := 8 * words; off < layout.size; off += 4 {
+			off := 8 * words
+			if off+4 <= layout.size {
 				g.emit("str", wr(zero), g.memOf(rec.loc().plus(off)))
+				off += 4
+			}
+			if off+2 <= layout.size {
+				g.emit("strh", wr(zero), g.memOf(rec.loc().plus(off)))
+				off += 2
+			}
+			if off+1 <= layout.size {
+				g.emit("strb", wr(zero), g.memOf(rec.loc().plus(off)))
 			}
 		}
 		g.release(zero)
@@ -8209,7 +8222,7 @@ func (g *generator) convertFloat(r int, source, target scalar, op string) (int, 
 		}
 		g.normalize(out, target)
 	case "trunc":
-		low, lowInclusive, high := floatIntegerBounds(target)
+		low, lowInclusive, high := floatIntegerBounds(source, target)
 		bound, err := g.alloc(source)
 		if err != nil {
 			return 0, err
@@ -8275,12 +8288,16 @@ func (g *generator) clampNarrow(r int, target scalar) error {
 	return nil
 }
 
-// floatIntegerBounds is the C backend's admitted open interval for a
-// float-to-integer trunc: (low, high), with low inclusive only for i64.
-func floatIntegerBounds(target scalar) (low float64, lowInclusive bool, high float64) {
+// floatIntegerBounds is the C backend's admitted interval for a
+// float-to-integer trunc: (low, high) or [low, high) when -2^(bits-1) - 1
+// cannot be represented distinctly from -2^(bits-1) at the source float
+// precision (i64 from any float, and i32 from f32 where ULP at -2^31 is 256).
+func floatIntegerBounds(source, target scalar) (low float64, lowInclusive bool, high float64) {
 	switch {
 	case target.signed && target.bits == 64:
 		return -9223372036854775808.0, true, 9223372036854775808.0
+	case target.signed && target.bits == 32 && source.bits == 32:
+		return -2147483648.0, true, 2147483648.0
 	case target.signed:
 		return float64(-(int64(1) << uint(target.bits-1))) - 1, false, float64(int64(1) << uint(target.bits-1))
 	case target.bits == 64:

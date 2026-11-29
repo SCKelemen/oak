@@ -1,11 +1,13 @@
 package compiler
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"hash"
+	"io"
+	"reflect"
 	"sort"
 	"strconv"
 
@@ -15,6 +17,87 @@ import (
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
 )
+
+// nativeMaterializationShared holds the immutable, per-pass spellings and
+// pre-encoded key fragments shared across every candidate of every function
+// in one lowerNativeBodies pass. All fields are read-only once constructed
+// so parallel function workers read them without synchronization.
+type nativeMaterializationShared struct {
+	programKey string
+	fnStrings  map[string]string
+	laneTail   []byte
+	declTail   []byte
+	globalsPtr uintptr
+	globalsLen int
+	aggPtr     uintptr
+	aggLen     int
+	tablesPtr  uintptr
+	tablesLen  int
+}
+
+func mapIdentity[K comparable, V any](m map[K]V) (uintptr, int) {
+	if m == nil {
+		return 0, 0
+	}
+	return reflect.ValueOf(m).Pointer(), len(m)
+}
+
+func newNativeMaterializationShared(
+	functions map[string]*ast.FunctionStatement,
+	records map[string]*ast.RecordLiteral,
+	adts map[string]*ast.ADTType,
+	constants map[string]asm.Constant,
+	globals map[string]asm.Global,
+	aggregates map[string]*ast.VariableDeclaration,
+	tables map[string]nativegen.GlobalArray,
+	declarations string,
+	tcFingerprint string,
+) *nativeMaterializationShared {
+	fnStrings := make(map[string]string, len(functions))
+	for name, fn := range functions {
+		if fn != nil {
+			fnStrings[name] = fn.String()
+		}
+	}
+	programKey := nativeMaterializationProgramKeyWith(functions, fnStrings, records, adts, constants)
+	var laneTail bytes.Buffer
+	writeNativeLaneEnv(&laneTail, globals, aggregates, tables)
+	var declTail bytes.Buffer
+	writeNativeMaterializationPart(&declTail, "program", programKey)
+	writeNativeMaterializationPart(&declTail, "declarations", declarations)
+	writeNativeMaterializationPart(&declTail, "typechecker", tcFingerprint)
+	gPtr, gLen := mapIdentity(globals)
+	aPtr, aLen := mapIdentity(aggregates)
+	tPtr, tLen := mapIdentity(tables)
+	return &nativeMaterializationShared{
+		programKey: programKey,
+		fnStrings:  fnStrings,
+		laneTail:   laneTail.Bytes(),
+		declTail:   declTail.Bytes(),
+		globalsPtr: gPtr,
+		globalsLen: gLen,
+		aggPtr:     aPtr,
+		aggLen:     aLen,
+		tablesPtr:  tPtr,
+		tablesLen:  tLen,
+	}
+}
+
+func (s *nativeMaterializationShared) matchesLaneEnv(lane nativegen.Lane) bool {
+	if s == nil {
+		return false
+	}
+	gPtr, gLen := mapIdentity(lane.Globals)
+	if gPtr != s.globalsPtr || gLen != s.globalsLen {
+		return false
+	}
+	aPtr, aLen := mapIdentity(lane.Aggregates)
+	if aPtr != s.aggPtr || aLen != s.aggLen {
+		return false
+	}
+	tPtr, tLen := mapIdentity(lane.Tables)
+	return tPtr == s.tablesPtr && tLen == s.tablesLen
+}
 
 // MaterializationKey identifies every input the native Driver's Materialize
 // method reads before a body exists. It is deliberately independent of the
@@ -26,24 +109,32 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 		return "", fmt.Errorf("compiler: native materialization has configuration %T, expected nativegen.Lane", candidate.Config)
 	}
 	digest := sha256.New()
-	writeNativeMaterializationPart(digest, "oak.native.materialization.v47")
-	writeNativeLane(digest, lane)
+	writeNativeMaterializationPart(digest, "oak.native.materialization.v49")
+	var laneTail []byte
+	if d.shared.matchesLaneEnv(lane) {
+		laneTail = d.shared.laneTail
+	}
+	writeNativeLaneWithTail(digest, lane, laneTail)
 	if d.source == nil {
 		writeNativeMaterializationPart(digest, "source:nil")
 	} else {
-		writeNativeMaterializationPart(digest, "source", d.source.String())
+		writeNativeMaterializationPart(digest, "source", d.sourceString())
 	}
-	programKey := d.programKey
-	if programKey == "" {
-		programKey = nativeMaterializationProgramKey(d.functions, d.records, d.adts, d.constants)
+	if d.shared != nil && d.programKey == d.shared.programKey {
+		_, _ = digest.Write(d.shared.declTail)
+	} else {
+		programKey := d.programKey
+		if programKey == "" {
+			programKey = nativeMaterializationProgramKey(d.functions, d.records, d.adts, d.constants)
+		}
+		writeNativeMaterializationPart(digest, "program", programKey)
+		writeNativeMaterializationPart(digest, "declarations", d.declarations)
+		fingerprint := d.tcFingerprint
+		if fingerprint == "" {
+			fingerprint = d.tc.NativeLoweringFingerprint()
+		}
+		writeNativeMaterializationPart(digest, "typechecker", fingerprint)
 	}
-	writeNativeMaterializationPart(digest, "program", programKey)
-	writeNativeMaterializationPart(digest, "declarations", d.declarations)
-	fingerprint := d.tcFingerprint
-	if fingerprint == "" {
-		fingerprint = d.tc.NativeLoweringFingerprint()
-	}
-	writeNativeMaterializationPart(digest, "typechecker", fingerprint)
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
@@ -51,15 +142,23 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 // one checked program. The native backing markers assigned during lowering
 // do not change them.
 func nativeMaterializationProgramKey(functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant) string {
+	return nativeMaterializationProgramKeyWith(functions, nil, records, adts, constants)
+}
+
+func nativeMaterializationProgramKeyWith(functions map[string]*ast.FunctionStatement, fnStrings map[string]string, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant) string {
 	digest := sha256.New()
-	writeNativeFunctions(digest, functions)
+	writeNativeFunctions(digest, functions, fnStrings)
 	writeNativeRecords(digest, records)
 	writeNativeADTs(digest, adts)
 	writeNativeConstants(digest, constants)
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
+func writeNativeLane(digest io.Writer, lane nativegen.Lane) {
+	writeNativeLaneWithTail(digest, lane, nil)
+}
+
+func writeNativeLaneWithTail(digest io.Writer, lane nativegen.Lane, laneTail []byte) {
 	writeNativeMaterializationPart(digest, "lane", lane.Arch)
 	for _, peer := range lane.RecursiveGroup {
 		writeNativeMaterializationPart(digest, "recursive-group", peer)
@@ -81,6 +180,7 @@ func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
 		{"no-reductions", lane.NoReductions},
 		{"hoist-invariants", lane.HoistInvariants},
 		{"soft-float", lane.SoftFloat},
+		{"no-simd", lane.NoSIMD},
 		{"elide-proven", lane.ElideProven},
 		{"reuse-flags", lane.ReuseFlags},
 		{"rotate-loops", lane.RotateLoops},
@@ -158,44 +258,56 @@ func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
 		writeNativeMaterializationPart(digest, strconv.Itoa(line), strconv.FormatBool(lane.GuardLines[line]))
 	}
 
-	globalNames := nativeMaterializationNames(lane.Globals)
+	if laneTail != nil {
+		_, _ = digest.Write(laneTail)
+		return
+	}
+	writeNativeLaneEnv(digest, lane.Globals, lane.Aggregates, lane.Tables)
+}
+
+func writeNativeLaneEnv(digest io.Writer, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tables map[string]nativegen.GlobalArray) {
+	globalNames := nativeMaterializationNames(globals)
 	writeNativeMaterializationPart(digest, "globals", strconv.Itoa(len(globalNames)))
 	for _, name := range globalNames {
-		global := lane.Globals[name]
+		global := globals[name]
 		writeNativeMaterializationPart(digest, name, global.Type, strconv.Itoa(global.Bits), strconv.FormatBool(global.Aggregate), strconv.FormatInt(global.Size, 10))
 	}
-	aggregateNames := nativeMaterializationNames(lane.Aggregates)
+	aggregateNames := nativeMaterializationNames(aggregates)
 	writeNativeMaterializationPart(digest, "aggregates", strconv.Itoa(len(aggregateNames)))
 	for _, name := range aggregateNames {
-		declaration := lane.Aggregates[name]
+		declaration := aggregates[name]
 		value := "<nil>"
 		if declaration != nil {
 			value = declaration.String()
 		}
 		writeNativeMaterializationPart(digest, name, value)
 	}
-	tableNames := nativeMaterializationNames(lane.Tables)
+	tableNames := nativeMaterializationNames(tables)
 	writeNativeMaterializationPart(digest, "tables", strconv.Itoa(len(tableNames)))
 	for _, name := range tableNames {
-		table := lane.Tables[name]
+		table := tables[name]
 		writeNativeMaterializationPart(digest, name, table.Symbol, table.Elem, strconv.FormatInt(table.Length, 10))
 	}
 }
 
-func writeNativeFunctions(digest hash.Hash, functions map[string]*ast.FunctionStatement) {
+func writeNativeFunctions(digest io.Writer, functions map[string]*ast.FunctionStatement, fnStrings map[string]string) {
 	names := nativeMaterializationNames(functions)
 	writeNativeMaterializationPart(digest, "functions", strconv.Itoa(len(names)))
 	for _, name := range names {
 		function := functions[name]
 		value := "<nil>"
 		if function != nil {
-			value = function.String()
+			if cached, ok := fnStrings[name]; ok {
+				value = cached
+			} else {
+				value = function.String()
+			}
 		}
 		writeNativeMaterializationPart(digest, name, value)
 	}
 }
 
-func writeNativeRecords(digest hash.Hash, records map[string]*ast.RecordLiteral) {
+func writeNativeRecords(digest io.Writer, records map[string]*ast.RecordLiteral) {
 	names := nativeMaterializationNames(records)
 	writeNativeMaterializationPart(digest, "records", strconv.Itoa(len(names)))
 	for _, name := range names {
@@ -208,7 +320,7 @@ func writeNativeRecords(digest hash.Hash, records map[string]*ast.RecordLiteral)
 	}
 }
 
-func writeNativeADTs(digest hash.Hash, adts map[string]*ast.ADTType) {
+func writeNativeADTs(digest io.Writer, adts map[string]*ast.ADTType) {
 	names := nativeMaterializationNames(adts)
 	writeNativeMaterializationPart(digest, "adts", strconv.Itoa(len(names)))
 	for _, name := range names {
@@ -221,7 +333,7 @@ func writeNativeADTs(digest hash.Hash, adts map[string]*ast.ADTType) {
 	}
 }
 
-func writeNativeConstants(digest hash.Hash, constants map[string]asm.Constant) {
+func writeNativeConstants(digest io.Writer, constants map[string]asm.Constant) {
 	names := nativeMaterializationNames(constants)
 	writeNativeMaterializationPart(digest, "constants", strconv.Itoa(len(names)))
 	for _, name := range names {
@@ -239,7 +351,7 @@ func nativeMaterializationNames[T any](values map[string]T) []string {
 	return names
 }
 
-func writeNativeMaterializationPart(digest hash.Hash, values ...string) {
+func writeNativeMaterializationPart(digest io.Writer, values ...string) {
 	for _, value := range values {
 		var length [8]byte
 		binary.BigEndian.PutUint64(length[:], uint64(len(value)))

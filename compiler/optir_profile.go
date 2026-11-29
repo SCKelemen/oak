@@ -19,6 +19,7 @@ import (
 // (docs/spec/91-wasm.md section 2). Every extended form lowers to the closed
 // OptIR vocabulary plus OpAssert, and anything else still refuses.
 type optIRProfile struct {
+	linearStorage bool
 	// constants are the folded values of top-level scalar bindings that no
 	// statement writes and whose initializer is a compile-time constant
 	// (docs/spec/90-backend.md section 8a). A read lowers to the constant.

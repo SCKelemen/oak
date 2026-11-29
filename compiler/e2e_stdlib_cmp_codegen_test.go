@@ -21,8 +21,8 @@ pub probe_compare_i64: (a: i64, b: i64): Ordering = cmp.compare(a, b)
 pub probe_sign_i64: (a: i64, b: i64): i32 = cmp.sign(cmp.compare(a, b))
 pub probe_less_u32: (a: u32, b: u32): Bool = cmp.is_less(cmp.compare(a, b))
 pub probe_less_or_equal_i64: (a: i64, b: i64): Bool = cmp.is_less_or_equal(cmp.compare(a, b))
-pub probe_minimum_u32: (a: u32, b: u32): u32 = cmp.minimum(a, b)
-pub probe_maximum_i64: (a: i64, b: i64): i64 = cmp.maximum(a, b)
+pub probe_min_u32: (a: u32, b: u32): u32 = cmp.min(a, b)
+pub probe_max_i64: (a: i64, b: i64): i64 = cmp.max(a, b)
 pub probe_clamp_i32: (x: i32, low: i32, high: i32): i32 = cmp.clamp(x, low, high)
 pub probe_reverse_u32: (a: u32, b: u32): Ordering = cmp.reverse(cmp.compare(a, b))
 pub probe_then_u32: (a: u32, b: u32, c: u32, d: u32): Ordering = cmp.then(cmp.compare(a, b), cmp.compare(c, d))
@@ -34,10 +34,10 @@ pub probe_match_u32: (a: u32, b: u32): u32 = cmp.compare(a, b) ?
   | .Greater => u32(30)
 
 main: (): i32 {
-  sum: u32 = probe_match_u32(u32(1), u32(2)) + probe_minimum_u32(u32(3), u32(4))
+  sum: u32 = probe_match_u32(u32(1), u32(2)) + probe_min_u32(u32(3), u32(4))
   assert(cmp.is_less(probe_compare_u32(u32(1), u32(2))) && cmp.is_greater(probe_compare_i64(i64(2), i64(-1))))
   assert(probe_sign_i64(i64(5), i64(2)) == 1 && probe_less_u32(u32(1), u32(2)) && probe_less_or_equal_i64(i64(2), i64(2)))
-  assert(probe_maximum_i64(i64(-1), i64(-2)) == i64(-1) && probe_clamp_i32(5, 0, 3) == 3)
+  assert(probe_max_i64(i64(-1), i64(-2)) == i64(-1) && probe_clamp_i32(5, 0, 3) == 3)
   assert(cmp.is_greater(probe_reverse_u32(u32(1), u32(2))) && cmp.is_less(probe_then_u32(u32(1), u32(1), u32(2), u32(3))))
   assert(cmp.is_equal(probe_total_f64(1.5, 1.5)) && probe_total_less_f32(1.0, 2.0))
   sum == u32(13) ? 42 | 1
@@ -86,7 +86,7 @@ func TestE2EStdlibCmpIsBranchFreeOnArm64(t *testing.T) {
 	selects := regexp.MustCompile(`^\s+(csel|csinc|csinv|csneg|cset|csetm|cinc|cinv|cneg|ccmp|fcsel)\s`)
 	for _, probe := range []string{
 		"probe_compare_u32", "probe_compare_i64", "probe_sign_i64", "probe_less_u32", "probe_less_or_equal_i64",
-		"probe_minimum_u32", "probe_maximum_i64", "probe_clamp_i32", "probe_reverse_u32", "probe_then_u32",
+		"probe_min_u32", "probe_max_i64", "probe_clamp_i32", "probe_reverse_u32", "probe_then_u32",
 		"probe_total_f64", "probe_total_less_f32", "probe_match_u32",
 	} {
 		body, found := cmpFunctionAssembly(string(assembly), "oak_"+probe)

@@ -227,7 +227,7 @@ func TestWasmValidationLimits(t *testing.T) {
 		"module":       make([]byte, MaxModuleBytes+1),
 		"depth":        scalarFixture(0, append(bytes.Repeat([]byte{2, 0x40}, maxControlDepth), bytes.Repeat([]byte{0x0b}, maxControlDepth+1)...)...),
 		"stack":        scalarFixture(0, append(bytes.Repeat([]byte{0x41, 0}, maxStack+1), 0x0b)...),
-		"instructions": scalarFixture(0, append(bytes.Repeat([]byte{0x01}, maxInstructions), 0x0b)...),
+		"instructions": scalarFixture(0, append(bytes.Repeat([]byte{0x01}, MaxInstructions), 0x0b)...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Validate(data); err == nil || (!strings.Contains(err.Error(), "limit") && !strings.Contains(err.Error(), "exceeds")) {
@@ -271,18 +271,21 @@ func FuzzWasmValidate(f *testing.F) {
 	for _, tt := range controlFixtures() {
 		f.Add(scalarFixture(tt.result, tt.code...))
 	}
+	f.Add(storageFixture(nil, []byte{1, 0x7f, 0, 0x41, 16, 0x0b}, []byte{1, 0, 0x41, 0, 0x0b, 0}))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := Validate(data)
-		if err != nil {
-			if r.SHA256 != "" {
-				t.Fatal("partial evidence on refusal")
+		for _, profile := range []string{Profile, TailCallProfile, MemoryProfile, StorageProfile} {
+			r, err := ValidateProfile(data, profile)
+			if err != nil {
+				if r.SHA256 != "" {
+					t.Fatal("partial evidence on refusal")
+				}
+				continue
 			}
-			return
-		}
-		hash := sha256.Sum256(data)
-		if r.SHA256 != hex.EncodeToString(hash[:]) {
-			t.Fatal("wrong byte identity")
+			hash := sha256.Sum256(data)
+			if r.SHA256 != hex.EncodeToString(hash[:]) {
+				t.Fatal("wrong byte identity")
+			}
 		}
 	})
 }

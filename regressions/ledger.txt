@@ -36,11 +36,7 @@ diagnostics/f02-inline-unit-helper-assignment                            sanitiz
 
 
 
-redteam-arith-types/09-static-assert-false-in-oak-arithmetic             frontend  redteam-arith-types F9; types-as-proofs F3
-redteam-arith-types/09-static-assert-true-in-oak-arithmetic              build     redteam-arith-types F9; types-as-proofs F3
-redteam-arith-types/09-static-assert-true-in-oak-arithmetic              sanitize  redteam-arith-types F9; types-as-proofs F3
 
 
 
 
-types-as-proofs/f03-static-assert-false                                  frontend  types-as-proofs F3; redteam-arith-types F9

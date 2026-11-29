@@ -12,17 +12,20 @@ import (
 	"github.com/SCKelemen/oak/target"
 )
 
-// inferredIntegerBindings are programs around a binding inferred from an
-// integer literal with no context, whose checked type is `int`
-// (docs/spec/25-type-inference.md section 3a).
-var inferredIntegerBindings = []struct {
+// inferredBindingCase is a program around an inferred binding.
+type inferredBindingCase struct {
 	name string
 	src  string
 	// want is the result of main on every lane.
 	want int
 	// refused is the Oak diagnostic a build reports instead of emitting C.
 	refused string
-}{
+}
+
+// inferredIntegerBindings are programs around a binding inferred from an
+// integer literal with no context, whose checked type is `int`
+// (docs/spec/25-type-inference.md section 3a).
+var inferredIntegerBindings = []inferredBindingCase{
 	{name: "match on a comparison", want: 0, src: `main: (): i32 {
   x := 5
   x > 3 ? 0 | 7
@@ -163,7 +166,105 @@ main: (): i32 {
 // New takes the host's data model itself (TestNewTakesTheHostDataModel), so
 // the conversion `i32(x)` is accepted with or without WithTarget.
 func TestInferredIntegerBindingsBuildOnEveryLane(t *testing.T) {
-	for _, tc := range inferredIntegerBindings {
+	runInferredBindings(t, inferredIntegerBindings)
+}
+
+// inferredAliasBindings are programs around a binding inferred from the
+// value of an alias constructor, `byte(65)` or `rune(65)`. wide is a type
+// wider than the alias's carrier, and big a value of the alias that a
+// signed type of the carrier's width does not hold.
+func inferredAliasBindings(alias, carrier, wide, big string) []inferredBindingCase {
+	spell := strings.NewReplacer("ALIAS", alias, "CARRIER", carrier, "WIDE", wide, "BIG", big)
+	cases := []inferredBindingCase{
+		{name: "bound", want: 42, src: `main: (): i32 {
+  x := ALIAS(65)
+  x == ALIAS(65) ? 42 | 1
+}`},
+		{name: "copied to an inferred binding", want: 42, src: `main: (): i32 {
+  x := ALIAS(65)
+  y := x
+  y == ALIAS(65) ? 42 | 1
+}`},
+		{name: "assigned again", want: 42, src: `main: (): i32 {
+  x := ALIAS(64)
+  x = ALIAS(65)
+  x == ALIAS(65) ? 42 | 1
+}`},
+		{name: "value of a conditional", want: 42, src: `main: (): i32 {
+  flag: Bool = true
+  x := flag ? ALIAS(65) | ALIAS(66)
+  x == ALIAS(65) ? 42 | 1
+}`},
+		// Lowering splits both matches into a value-less declaration and
+		// assignments in the arms.
+		{name: "value of a match with a block arm", want: 42, src: `main: (): i32 {
+  flag: Bool = true
+  x := flag ? { t := ALIAS(65); t } | ALIAS(66)
+  x == ALIAS(65) ? 42 | 1
+}`},
+		{name: "value of a match on a sum type", want: 42, src: `Opt: type = None | Some: u8
+
+main: (): i32 {
+  o: Opt = Opt.Some(u8(3))
+  x := o ? | .Some(n) => ALIAS(65) | .None => ALIAS(66)
+  x == ALIAS(65) ? 42 | 1
+}`},
+		{name: "argument of a carrier parameter", want: 42, src: `same: (v: CARRIER): Bool = v == CARRIER(65)
+
+main: (): i32 {
+  x := ALIAS(65)
+  same(x) ? 42 | 1
+}`},
+		{name: "inside a while body", want: 42, src: `main: (): i32 {
+  n: i32 = 0
+  hit: Bool = false
+  while n < 3 {
+    s := ALIAS(65)
+    hit = s == ALIAS(65)
+    n = n + 1
+  }
+  hit ? 42 | 1
+}`},
+		// The C backend evaluates the scrutinee into a temporary
+		// (docs/spec/90-backend.md section 15).
+		{name: "computed scrutinee of a scalar match", want: 42, src: `main: (): i32 {
+  flag: Bool = true
+  (flag ? ALIAS(65) | ALIAS(66)) ? | 65 => 42 | _ => 1
+}`},
+		// Declared `i32`, the C backend's default for a binding it cannot
+		// type, a rune above 2^31 is negative and widens to another value.
+		{name: "widened", want: 42, src: `main: (): i32 {
+  x := ALIAS(BIG)
+  WIDE(x) == WIDE(BIG) ? 42 | 1
+}`},
+		{name: "top level", want: 42, src: `g := ALIAS(65)
+
+main: (): i32 {
+  g == ALIAS(65) ? 42 | 1
+}`},
+	}
+	for i := range cases {
+		cases[i].name = alias + " " + cases[i].name
+		cases[i].src = spell.Replace(cases[i].src)
+	}
+	return cases
+}
+
+// The value of an alias constructor keeps the alias in its checked type:
+// `byte(65)` is a `byte` and `rune(65)` a `rune`. They are `u8` and `u32`
+// (docs/spec/90-backend.md section 3a), and that is how a binding inferred
+// from one is declared and how a temporary that holds one is typed. The C
+// backend has no spelling for the alias names, so `b := byte(65)` reached
+// the C compiler as `oak_byte b`.
+func TestInferredAliasBindingsTakeTheirCarrier(t *testing.T) {
+	runInferredBindings(t, inferredAliasBindings("byte", "u8", "u32", "200"))
+	runInferredBindings(t, inferredAliasBindings("rune", "u32", "u64", "4000000000"))
+}
+
+// runInferredBindings compiles each program as `oak build` does and holds
+// the C lane, the native lane and the interpreter to its result.
+func runInferredBindings(t *testing.T, cases []inferredBindingCase) {
+	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			comp := New().WithSource("inferred_int.oak", tc.src).WithTarget(target.Host())
 			native := comp.WithNativeBodies().WithNativeAsm()
@@ -212,7 +313,7 @@ func interpretCompilation(t *testing.T, comp Compilation) int64 {
 		t.Fatalf("check failed: %v", err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
 		t.Fatalf("interpreter error evaluating program: %s", e.Message)
 	}

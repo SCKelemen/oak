@@ -2,6 +2,7 @@ package prove
 
 import (
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/object"
 
 	"strings"
 	"testing"
@@ -70,5 +71,45 @@ main: (): i32 = 0
 	}
 	if len(rows) != 3 || rows[0].Status != Refuted || !rows[0].Invariant || rows[1].Status != Decided || rows[2].Status != Decided {
 		t.Fatalf("unrelated declarations affected the reachable claim: %+v", rows)
+	}
+}
+
+func TestEncodeCanonicalKeyOrderIndependenceAndInjectivity(t *testing.T) {
+	var namesBuf []string
+	enc := func(v object.Object) string {
+		return string(encodeCanonicalKey(nil, v, &namesBuf))
+	}
+	r1 := &object.Record{
+		Fields: map[string]object.Object{
+			"a": &object.Integer{Value: 1},
+			"b": &object.Boolean{Value: true},
+		},
+		Order: []string{"a", "b"},
+	}
+	r2 := &object.Record{
+		Fields: map[string]object.Object{
+			"b": &object.Boolean{Value: true},
+			"a": &object.Integer{Value: 1},
+		},
+		Order: []string{"b", "a"},
+	}
+	r3 := &object.Record{
+		Fields: map[string]object.Object{
+			"a": &object.Integer{Value: 1},
+			"b": &object.Boolean{Value: false},
+		},
+		Order: []string{"a", "b"},
+	}
+	if enc(r1) != enc(r2) {
+		t.Fatalf("equal records with different field order produced distinct keys")
+	}
+	if enc(r1) == enc(r3) {
+		t.Fatalf("distinct records collided on canonical key")
+	}
+	// Distinguish unit variant vs payload variant and distinct lengths.
+	vUnit := &object.ADTValue{TypeName: "S", Variant: "A"}
+	vPayload := &object.ADTValue{TypeName: "S", Variant: "A", Value: &object.Integer{Value: 0}}
+	if enc(vUnit) == enc(vPayload) {
+		t.Fatalf("unit variant collided with payload variant")
 	}
 }

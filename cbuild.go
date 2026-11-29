@@ -150,6 +150,13 @@ var cDebugInfo bool
 
 func applyDebugInfo(enabled bool) { cDebugInfo = enabled }
 
+// cSanitizers are the sanitizers of a --sanitize build
+// (docs/spec/115-tooling.md section 1a). Like cDebugInfo, the command sets
+// them with applySanitizers and clears them on return.
+var cSanitizers toolchain.Sanitizers
+
+func applySanitizers(set toolchain.Sanitizers) { cSanitizers = set }
+
 // ccArgs is the flag list for one compile: the fixed flags, the level, and
 // -g for a debug build.
 func ccArgs() []string {
@@ -185,6 +192,7 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 		return false, err
 	}
 	flags := append(append([]string{}, drv.Args...), ccArgs()...)
+	flags = append(flags, cSanitizers.CompileFlags(tgt)...)
 	if cDebugInfo {
 		// A WASI driver strips debug sections at link (package toolchain);
 		// a debug build keeps them.
@@ -195,6 +203,15 @@ func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Dr
 	}
 	if drv.Object {
 		flags = append(flags, "-c")
+		if tgt.OS != target.OSDarwin {
+			flags = append(flags, "-ffunction-sections", "-fdata-sections")
+		}
+	} else {
+		if tgt.OS == target.OSDarwin {
+			flags = append(flags, "-Wl,-dead_strip")
+		} else {
+			flags = append(flags, "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections")
+		}
 	}
 	enterCCompile()
 	key := ""

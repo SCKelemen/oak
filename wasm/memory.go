@@ -24,6 +24,17 @@ func (f *function) byteViewOperation(b *binary, op optir.Operation, functions ma
 		}
 		b.op(0xad) // i64.extend_i32_u
 	}
+	if len(op.Attributes) > 0 {
+		stride, err := linearSize(op)
+		if err != nil {
+			return err
+		}
+		if stride != 1 {
+			b.op(0x42)
+			b.s(int64(stride))
+			b.op(0x7e)
+		}
+	}
 	b.op(0x7c, 0x3f, 0, 0xad, 0x42, 16, 0x86, 0x56) // end > memory.size * 65536
 	b.op(0x04, 0x40, 0, 0x0b)
 	if !read {
