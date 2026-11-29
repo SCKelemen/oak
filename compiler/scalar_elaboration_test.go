@@ -302,7 +302,8 @@ func TestScalarFrontendElaboration(t *testing.T) {
 	checkedBodies := scalarFunctionBodies(t, model.Tree.Root)
 	var proof strings.Builder
 	proof.WriteString("import Oak.ScalarElaboration\nopen Oak.ScalarElaboration Oak.LoweringRefinement\n")
-	env := checkedInterpreter(model)
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
 	if problem, failed := evaluator.Eval(model.Tree.Root, env).(*object.Error); failed {
 		t.Fatal(problem.Message)
 	}

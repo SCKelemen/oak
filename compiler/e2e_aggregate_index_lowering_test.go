@@ -10,6 +10,7 @@ import (
 
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 )
@@ -126,7 +127,8 @@ func aggregateIndexInterpreterTraps(t *testing.T, source string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env := checkedInterpreter(model)
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 		t.Fatalf("defining the program failed: %s", result.Inspect())
 	}

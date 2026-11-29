@@ -3669,7 +3669,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				factor := reinterpretation.Factor
 				element := cg.parseTypeExpression(&ast.Identifier{Value: reinterpretation.Element})
 				if ident.Value == "view_as" {
-					cg.output.WriteString(fmt.Sprintf("(%s){ (const %s *)( ", cg.emitViewType(element), element))
+					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitViewType(element), readOnlyElementType(element)))
 				} else {
 					cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", cg.emitSpanType(element), element))
 				}
@@ -4168,6 +4168,15 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	return "void"
 }
 
+// A view makes its elements read-only. For a pointer-valued element, const
+// qualifies the pointer stored in the array, so indexing preserves its type.
+func readOnlyElementType(element string) string {
+	if strings.HasSuffix(element, "*") {
+		return element + " const"
+	}
+	return "const " + element
+}
+
 // emitViewType emits a view type struct and returns the type name
 func (cg *CodeGenerator) emitViewType(elementType string) string {
 	viewTypeName := fmt.Sprintf("oak_view_%s", elementIdent(elementType))
@@ -4181,7 +4190,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// Emit view struct (read-only slice)
 	cg.write(fmt.Sprintf("typedef struct %s {\n", viewTypeName))
 	cg.indentLevel++
-	cg.write(fmt.Sprintf("  const %s* base;\n", elementType))
+	cg.write(fmt.Sprintf("  %s* base;\n", readOnlyElementType(elementType)))
 	cg.write("  u32       len;\n")
 	cg.indentLevel--
 	cg.write(fmt.Sprintf("} %s;\n", viewTypeName))

@@ -19,7 +19,8 @@ func interpretChecked(t *testing.T, src string) int64 {
 	if err != nil {
 		t.Fatalf("check failed: %v", err)
 	}
-	env := checkedInterpreter(model)
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
 	result := evaluator.Eval(model.Tree.Root, env)
 	if e, isErr := result.(*object.Error); isErr {
 		t.Fatalf("interpreter error evaluating program: %s", e.Message)

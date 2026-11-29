@@ -95,7 +95,8 @@ func TestE2ETrappingArithmeticOverflowTraps(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: check failed: %v", name, err)
 		}
-		env := checkedInterpreter(model)
+		env := object.NewEnvironment()
+		env.SetCheckedTypes(model.TypeChecker)
 		if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 			t.Fatalf("%s: program definition failed: %s", name, result.(*object.Error).Message)
 		}

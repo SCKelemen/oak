@@ -521,7 +521,8 @@ main: (): i32 {
 					if err != nil {
 						t.Fatal(err)
 					}
-					env := checkedInterpreter(model)
+					env := object.NewEnvironment()
+					env.SetCheckedTypes(model.TypeChecker)
 					if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 						t.Fatalf("defining the program failed: %s", result.Inspect())
 					}
@@ -563,7 +564,8 @@ main: (): i32 {
 					if err != nil {
 						t.Fatal(err)
 					}
-					env := checkedInterpreter(model)
+					env := object.NewEnvironment()
+					env.SetCheckedTypes(model.TypeChecker)
 					if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 						t.Fatalf("defining the program failed: %s", result.Inspect())
 					}

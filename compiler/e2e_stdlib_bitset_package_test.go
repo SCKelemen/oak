@@ -84,7 +84,8 @@ func TestE2EStdlibBitsetPackage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("check failed: %v", err)
 	}
-	env := checkedInterpreter(model)
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if evalErr, isErr := result.(*object.Error); isErr {
 			t.Fatalf("interpreter error evaluating bitset package: %s", evalErr.Message)

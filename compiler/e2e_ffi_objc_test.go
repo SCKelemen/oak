@@ -273,7 +273,8 @@ main: (): i32 {
 	if err != nil {
 		t.Fatalf("check failed: %v", err)
 	}
-	env := checkedInterpreter(model)
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if e, isErr := result.(*object.Error); isErr {
 			t.Fatalf("interpreter error evaluating program: %s", e.Message)
