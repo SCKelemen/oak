@@ -341,3 +341,59 @@ func TestAtomicWidthTableCoversEveryCarrier(t *testing.T) {
 		}
 	}
 }
+
+// A ticket claim on a ring is a fetch-add on its position counter
+// (stdlib/rings.oak, mpsc_claim), and positions are u32 values that wrap:
+// three tickets claimed from position 2^32 - 1 are the positions 2^32 - 1,
+// 0 and 1. The interpreter's counter is a u32 cell, so it hands out the
+// positions the compiled ring hands out, and items published at them leave
+// the ring in claim order across the wrap. Without a carrier the second
+// ticket was 2^32, a position the ring never publishes at.
+const ringTicketWrapProgram = `package main
+
+import("rings")
+
+main: (): i32 {
+  state: [1]rings.MpscCursor
+  cells: [4]rings.SeqCell
+  data: [4]u32
+  cursor: [*]rings.MpscCursor = span(&state)
+  seqs: [*]rings.SeqCell = span(&cells)
+  storage: [*]u32 = span(&data)
+  rings.mpsc_init(cursor, seqs)
+  // Place the ring at position 2^32 - 1: every slot enqueue-ready for its
+  // position in [base, base + 4), the state that many pushes and pops leave.
+  base: u32 = 4294967295
+  k: u32 = 0
+  while k < u32(4) {
+    atomic_store_relaxed(seqs[(base + k) & u32(3)].seq, base + k)
+    k = k + u32(1)
+  }
+  atomic_store_relaxed(cursor[0].tail, base)
+  cursor[0].head = base
+  first: u32 = rings.mpsc_claim(cursor)
+  second: u32 = rings.mpsc_claim(cursor)
+  third: u32 = rings.mpsc_claim(cursor)
+  assert(first == base && second == u32(0) && third == u32(1))
+  assert(atomic_load_relaxed(cursor[0].tail) == u32(2))
+  assert(rings.mpsc_publish[u32](seqs, storage, third, u32(12)))
+  assert(rings.mpsc_publish[u32](seqs, storage, second, u32(20)))
+  assert(rings.mpsc_publish[u32](seqs, storage, first, u32(10)))
+  a: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  b: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  c: u32 = option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(0))
+  assert(a == u32(10) && b == u32(20) && c == u32(12))
+  assert(option_or[u32](rings.mpsc_pop[u32](cursor, seqs, storage), u32(7)) == u32(7))
+  i32_bits_u32(a + b + c)
+}
+`
+
+func TestDifferentialRingTicketClaimsWrap(t *testing.T) {
+	root := ringsModule(t, ringTicketWrapProgram)
+	if exit, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); abnormal || exit != 42 {
+		t.Errorf("compiled: exit %d abnormal %v, want 42", exit, abnormal)
+	}
+	if got := interpretModule(t, root); got != 42 {
+		t.Errorf("interpreter: %d, want 42", got)
+	}
+}
