@@ -173,20 +173,23 @@ pub utf8_count: (src: []u8): Result[u32, TextError] = utf8.count(src) ?
   | .Err(reason) => .Err(.InvalidEncoding)
 pub utf8_validate: (src: []u8): Bool = text_result_ok(utf8_count(src))
 
-pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] {
-  at: u32 = 0
-  total: u64 = 0
-  valid: Bool = true
-  while at < len(src) && valid {
-    decoded: Result[TextScalar, TextError] = utf8_decode(src, at)
-    valid = text_decode_ok(decoded)
-    valid ? { item: TextScalar = text_decoded(decoded)
-      at = item.next
-      total = total + u64(utf16_width(item.value))
+// Every scalar needs one UTF-16 unit, and a four-byte scalar needs a second.
+// Fewer than three excess UTF-8 bytes rule out a four-byte sequence.
+pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
+  | .Err(reason) => .Err(reason)
+  | .Ok(count) => {
+    total: u32 = count
+    len(src) - count >= u32(3) ? {
+      // A valid four-byte sequence starts at least four bytes before the end.
+      limit: u32 = len(src) - u32(3)
+      at: u32 = 0
+      while at < limit {
+        total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
+        at = at + u32(1)
+      }
     }
+    .Ok(total)
   }
-  !valid ? { .Err(.InvalidEncoding) } | total > u64(4294967295) ? { .Err(.SizeOverflow) } | { .Ok(u32_trunc_u64(total)) }
-}
 pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf16_size(src)
   !text_result_ok(measured) ? { measured } | {
