@@ -1034,6 +1034,18 @@ func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok
 	return trueBody, falseBody, true
 }
 
+// BindsPayload reports whether an arm introduces a payload with this name.
+func (match *MatchExpression) BindsPayload(name string) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*VariantPattern); ok {
+			if payload, ok := variant.Payload.(*BindingPattern); ok && payload.Name != nil && payload.Name.Value == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (me *MatchExpression) expressionNode()      {}
 func (me *MatchExpression) TokenLiteral() string { return me.Token.Literal }
 func (me *MatchExpression) String() string {

@@ -29,3 +29,7 @@ with TemporaryDirectory(prefix="oak-address-bench-") as work:
     benchmark(binary, "Oak mixed-family CIDR membership", 16_000_000)
     subprocess.run(["go", "build", "-o", binary, "."], cwd=package / "cidr/go", check=True)
     benchmark(binary, "Go mixed-family CIDR membership", 16_000_000)
+    subprocess.run([sys.argv[1], "build", "-o", binary, package / "udp"], check=True)
+    benchmark(binary, "Oak typed UDP loopback send and receive", 20_000)
+    subprocess.run(["go", "build", "-o", binary, "."], cwd=package / "udp/go", check=True)
+    benchmark(binary, "Go UDP loopback send and receive", 20_000)
