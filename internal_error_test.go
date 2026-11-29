@@ -281,8 +281,20 @@ func TestInternalErrorInEveryPhase(t *testing.T) {
 					t.Errorf("no %s* directory existed when the panic happened (%v): the test no longer checks its removal", prefix, atPanic)
 				}
 			}
-			if len(atPanic) != len(c.scratch) {
-				t.Errorf("the temporary directory held %v at the panic, want one entry for each of %v", atPanic, c.scratch)
+			// A command may hold more than one directory of a kind: a
+			// build keeps the C compiler's output in a staging directory
+			// (cbuild_staging.go) beside its work directory (cbuild.go),
+			// both named oak-build-*. Every entry is of a kind the case
+			// names, so a new kind of scratch still fails here until the
+			// case lists it and so checks its removal.
+			for _, name := range atPanic {
+				known := false
+				for _, prefix := range c.scratch {
+					known = known || strings.HasPrefix(name, prefix)
+				}
+				if !known {
+					t.Errorf("the temporary directory held %s at the panic, which is none of %v", name, c.scratch)
+				}
 			}
 			if left := f.left(t); len(left) != 0 {
 				t.Errorf("oak %s left %v in the temporary directory", strings.Join(args, " "), left)
