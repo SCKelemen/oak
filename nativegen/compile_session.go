@@ -34,8 +34,9 @@ func (session *CompileSession) reallocate(out *asm.Function, evictLeafCalleeSave
 	// Keep the fresh candidate's source, signature, maps, and pointer-keyed
 	// lowering metadata. Only this deterministic stage's payload is reused.
 	out.Items, out.Clobbers = re.Items, re.Clobbers
-	reallocated[out], promotedSlots[out] = summary.Sites, summary.Promoted
-	evictedLeafCalleeSaves[out] = summary.LeafEvicted
-	retainedCalleeSaveCarriers[out] = summary.LeafRetained
+	facts := editFacts(out)
+	facts.reallocated, facts.promotedSlots = summary.Sites, summary.Promoted
+	facts.evictedLeafCalleeSaves = summary.LeafEvicted
+	facts.retainedCalleeSaveCarriers = summary.LeafRetained
 	return nil
 }

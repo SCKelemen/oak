@@ -213,7 +213,7 @@ func compileRV64(fn *ast.FunctionStatement, functions map[string]*ast.FunctionSt
 			if stage.judged {
 				out.Body = stage.body
 			}
-			rewriteSitesOf[out] = stage.sites
+			editFacts(out).rewriteSites = stage.sites
 			return out, nil
 		} else if _, outside := err.(Unsupported); !outside {
 			return nil, err
@@ -629,10 +629,10 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 		}
 	}
 	if g.elided > 0 {
-		elidedGuards[out] = g.elided
+		editFacts(out).elidedGuards = g.elided
 	}
 	if g.reduced > 0 {
-		reducedOps[out] = g.reduced
+		editFacts(out).reducedOps = g.reduced
 	}
 	return out, nil
 }
