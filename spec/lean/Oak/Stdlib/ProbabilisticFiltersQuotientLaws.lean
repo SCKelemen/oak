@@ -80,13 +80,15 @@ and `qfAdequate storage cfg`, the negation of the extracted guard
 
 ## Not proved
 
-* No well-formedness invariant of the table (section 3.1 of the paper) is
-  defined, and its preservation by `quotient_add` and `quotient_remove` is
-  not proved.
-* Lookup soundness for arbitrary tables (no false negatives: every added,
-  not yet removed key is found) is not proved; neither is the canonical
-  layout claim, nor "removing everything restores the all-zero table",
-  beyond the fixed vectors of section 5 and the single-entry case of item 6.
+* The well-formedness invariant of the table (section 3.1 of the paper) is
+  not in this file: `ProbabilisticFiltersQuotientInvariant.lean` states it
+  (`Layout`, `QfRep`) and proves that a lookup is exact on every table
+  satisfying it (`quotient_contains_correct`). Its preservation by
+  `quotient_add` and `quotient_remove` is not proved.
+* So "every added, not yet removed key is found" is not proved for
+  arbitrary histories; neither is the canonical layout claim, nor "removing
+  everything restores the all-zero table", beyond the fixed vectors of
+  section 5 and the single-entry case of item 6.
 * The slow path of `quotient_add` (a non-empty canonical slot),
   `quotient_shift_in`, and the general case of `quotient_shift_out` and
   `quotient_remove` have no universal theorem here; in particular
