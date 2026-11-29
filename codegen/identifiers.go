@@ -369,10 +369,10 @@ func reservedSymbol(name string) bool {
 	if !split {
 		return false
 	}
+	if arithmeticStems[stem] {
+		return integerNames[rest] // oak_add_u8: the prelude's total arithmetic
+	}
 	switch stem {
-	case "add", "sub", "mul", "div", "rem", "neg", "shl", "shr", "pun":
-		// oak_add_u8: the prelude's total arithmetic (arithmeticStems).
-		return integerNames[rest]
 	case "view", "span", "arr":
 		// oak_view_u8, oak_span_index_oak_Point, oak_arr_u8_16.
 		word, _, _ := strings.Cut(rest, "_")
@@ -453,7 +453,7 @@ func cSymbolAt(packageName, name string, further int) string {
 // own names are not claims: binding one is what an extern is for, and a
 // freestanding program may export its own `memcpy`.
 func FFISymbolClaim(symbol string, extern bool) string {
-	if cKeywords[symbol] || cUnderscoreKeywords[symbol] {
+	if IsCKeyword(symbol) {
 		return "a C keyword"
 	}
 	if unitNames[symbol] && !(extern && symbol == "main") {
@@ -483,6 +483,14 @@ func FFISymbolClaim(symbol string, extern bool) string {
 		}
 	}
 	return "a helper of the generated C"
+}
+
+// IsCKeyword reports whether C reserves the spelling as a keyword, with or
+// without a leading underscore. The C stage reports such an export symbol
+// as invalid rather than as a conflict (docs/spec/92-ffi.md section 2.9.3,
+// OAK-F0109).
+func IsCKeyword(symbol string) bool {
+	return cKeywords[symbol] || cUnderscoreKeywords[symbol]
 }
 
 // cUnderscoreKeywords are the keywords C spells with a leading underscore.

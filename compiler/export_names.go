@@ -62,7 +62,7 @@ func checkExportInternalNames(root *ast.Program, packageName string) error {
 			symbol := fn.ExportSymbol
 			if claim := codegen.FFISymbolClaim(symbol, false); claim != "" {
 				code := typechecker.CodeExportSymbolConflict
-				if claim == "a C keyword" {
+				if codegen.IsCKeyword(symbol) {
 					code = typechecker.CodeExportInvalid
 				}
 				d := diagnostic.NewDiagnosticFromNodeWithCode(fn.Name, "compiler", code,

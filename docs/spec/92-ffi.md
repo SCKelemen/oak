@@ -117,11 +117,12 @@ Rules (diagnostics `OAK-F01xx`):
   (`register` has the identifier's grammar and is not one), a name the unit
   defines without a prefix (`u8`, `string`, `core_slice`), a spelling it
   keeps for itself under `oak_` (a helper such as `oak_add_u8`, an escaped
-  name `oak_id_…` or `oak_0_…`), or the C name of a top-level binding of
-  the program. The host boundary's shims (`oak_host_…`, `oak_test_host_…`,
-  `oak_time_native_…`) are the exception: they exist to be bound. The C
-  stage reports these; a function of the program may be bound under its own
-  C name, where the prototype only redeclares the definition.
+  name `oak_id_…` or `oak_0_…`), a name in its macro namespace (`OAK_…`),
+  or the C name of a top-level binding of the program. The host boundary's
+  shims (`oak_host_…`, `oak_test_host_…`, `oak_time_native_…`) are the
+  exception: they exist to be bound. The C stage reports these; a function
+  of the program may be bound under its own C name, where the prototype
+  only redeclares the definition.
 - **F0103** — `c.extern` is only a definition; it cannot appear as an
   expression anywhere else.
 - Extern bindings take no variadic parameter, no generic parameters, and no
@@ -922,11 +923,11 @@ The C header of a build (`oak build --header out.h`, §2.6) lists the root
 package's `pub` functions under their C names: `oak_<name>`, or
 `oak_0_<name>` when the generated C uses `oak_<name>` itself (`pub store`
 is `oak_0_store`, because `oak_store` is the bounds-checked store of the
-prelude; `90-backend.md`, "C identifier mangling"). That rule alone puts every C
-ABI entry point of a program into the root package: a numeric runtime whose
-kernels, checks, and benchmarks are all C-callable grows a root file of
-thousands of lines. An **export marker** lets a `pub` function of *any*
-package name its own C symbol:
+prelude; `90-backend.md`, "C identifier mangling"). That rule alone puts
+every C ABI entry point of a program into the root package: a numeric
+runtime whose kernels, checks, and benchmarks are all C-callable grows a
+root file of thousands of lines. An **export marker** lets a `pub` function
+of *any* package name its own C symbol:
 
 ```oak
 package ops
