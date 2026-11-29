@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/SCKelemen/clix/v2"
+
+	"github.com/SCKelemen/oak/toolchain"
 )
 
 // ProfileFlag registers --profile, the discipline profile
@@ -76,3 +78,56 @@ func OptFlag(fs *clix.FlagSet, value *string) {
 		Value: value,
 	})
 }
+
+// SanitizeUsage is --sanitize's help text, the same on every command.
+const SanitizeUsage = "instrument the program with sanitizers: bare for address,undefined, or --sanitize=list from address, undefined, thread, memory, leak, hwaddress (availability depends on the host), and elision, Oak's own, which keeps every check the compiler proved unnecessary (docs/spec/115-tooling.md section 1a)"
+
+// SanitizeFlag registers --sanitize, the sanitizers a build instruments the
+// emitted C with (docs/spec/115-tooling.md section 1a). It is a switch
+// that also takes a list: a bare --sanitize selects
+// toolchain.DefaultSanitizers, --sanitize=thread,undefined a list, and
+// --sanitize=false none. As a switch it never reads the next argument, so
+// `oak test --sanitize ./...` keeps its package pattern.
+func SanitizeFlag(fs *clix.FlagSet, set *toolchain.Sanitizers) {
+	fs.Var(clix.VarOptions{
+		FlagOptions: clix.FlagOptions{Name: "sanitize", Usage: SanitizeUsage},
+		Value:       sanitizeValue{set},
+	})
+}
+
+// sanitizeValue is --sanitize's value: a switch whose explicit value is a
+// sanitizer list.
+type sanitizeValue struct{ set *toolchain.Sanitizers }
+
+func (v sanitizeValue) Set(text string) error {
+	switch text {
+	case "true":
+		return v.SetBool(true)
+	case "false":
+		return v.SetBool(false)
+	}
+	parsed, err := toolchain.ParseSanitizers(text)
+	if err != nil {
+		return err
+	}
+	*v.set = parsed
+	return nil
+}
+
+func (v sanitizeValue) SetBool(on bool) error {
+	*v.set = nil
+	if on {
+		*v.set = append(toolchain.Sanitizers{}, toolchain.DefaultSanitizers...)
+	}
+	return nil
+}
+
+func (v sanitizeValue) String() string {
+	if v.set == nil {
+		return ""
+	}
+	return v.set.String()
+}
+
+// Reset clears the set before the next run of the same command (clix).
+func (v sanitizeValue) Reset() { *v.set = nil }

@@ -361,7 +361,7 @@ static inline u32 oak_cstr_len(const void *p) {
 
 static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_view_u8){ v.base + start, (u32)n };
+  return (oak_view_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 /* bounds-checked owned-array indexing: out-of-range traps, never UB */
@@ -485,7 +485,7 @@ static inline void oak_span_store_u8(oak_span_u8 v, u64 i, u8 value) {
 
 static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_u8){ v.base + start, (u32)n };
+  return (oak_span_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 static inline oak_view_u8 oak_arr_slice_u8(u8 *base, u64 low, u64 high, u64 len) {
@@ -497,7 +497,9 @@ static inline oak_view_u8 oak_arr_slice_u8(u8 *base, u64 low, u64 high, u64 len)
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 u32 oak_sum( oak_arr_u8_8 buf );
 
 // @source: unknown.oak:1:0-11:1

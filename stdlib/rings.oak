@@ -21,7 +21,22 @@ package rings
 // the read happens-before the overwrite (spsc_reuse_race_free). Each side
 // caches the other's index and refreshes it only when the cached value would
 // stop it, so an uncontended push or pop touches one cache line of the
-// cursor. The two indices and their caches live on separate 64-byte lines.
+// cursor. The two indices and their caches live on separate cache lines.
+//
+// Line size. `SpscCursor` keeps its two sides 128 bytes apart and is
+// aligned to 128 bytes, so the sides never share a line with each other or
+// with a neighbor. 128 is the largest line of any supported target (Apple's
+// arm64 cores; 64 bytes on the other AArch64, x86-64 and RISC-V targets),
+// and Oak has no target constant to choose by, so the larger is used
+// everywhere, as `sync` does. With 64-byte sides its two indices fell on
+// one 128-byte line whenever the record landed on a 128-byte boundary, and
+// the ring moved items about 1.5 times slower at the median on an Apple M4
+// Max (docs/spec/65-machine-memory.md section 1, "Line size"). The cost is
+// 128 bytes per ring. The other cursor records and `SeqCell` keep 64-byte
+// sides: the same measurement on the MPSC ring showed no difference (its
+// per-item cost is the sequence cell's handoff, not the cursor), the MPMC
+// and intrusive cursors were not measured, and `SeqCell` is per slot, where
+// the larger line would double a ring's sequence array.
 //
 // MPSC: the Vyukov bounded queue's producer side — producers claim a
 // position with a compare-exchange on `tail`, and the per-slot sequence cell
@@ -42,15 +57,15 @@ package rings
 // from empty by the difference of its two counters and admits one slot
 // (docs/spec/65-machine-memory.md section 1; spec/oak/stdlib_rings).
 
-pub SpscCursor: type = struct {
+pub SpscCursor: type = struct(align: 128) {
   // The producer's line: its own index, and its cache of the consumer's.
   tail: Atomic[u32]
   head_seen: u32
-  producer_pad: [56]u8
+  producer_pad: [120]u8
   // The consumer's line: its own index, and its cache of the producer's.
   head: Atomic[u32]
   tail_seen: u32
-  consumer_pad: [56]u8
+  consumer_pad: [120]u8
 }
 
 // spsc_check states the shape both operations rely on: one cursor, a
@@ -237,7 +252,9 @@ pub spsc_consume[T]: (cursor: [*]SpscCursor, storage: [*]T, n: u32): Bool {
 // SeqCell is one slot's sequence cell on its own 64-byte line: neighboring
 // slots are claimed and published by different threads, so packed cells
 // would make every publication a store into a line another core is
-// writing (false sharing). The MPSC and MPMC rings take `[N]SeqCell`.
+// writing (false sharing). The MPSC and MPMC rings take `[N]SeqCell`. On a
+// target with 128-byte lines two neighboring cells share a line; the note
+// on line size above says why this record is not widened.
 pub SeqCell: type = struct {
   seq: Atomic[u32]
   pad: [60]u8

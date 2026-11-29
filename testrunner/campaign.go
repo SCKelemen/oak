@@ -26,6 +26,7 @@ type campaignState struct {
 	Seed        uint64         `json:"seed"`
 	MaxBytes    int            `json:"max_bytes"`
 	Sanitize    bool           `json:"sanitize"`
+	Sanitizers  string         `json:"sanitizers,omitempty"`
 	NextAttempt int            `json:"next_attempt"`
 	Accepted    int            `json:"accepted"`
 	Cases       int            `json:"cases"`
@@ -65,7 +66,7 @@ func loadCampaign(path string, want campaignState) (*campaignState, error) {
 	if err := decoder.Decode(&state); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if state.Version != 1 || state.Engine != want.Engine || state.Build != want.Build || state.Test != want.Test || state.Kind != want.Kind || state.Seed != want.Seed || state.MaxBytes != want.MaxBytes || state.Sanitize != want.Sanitize {
+	if state.Version != 1 || state.Engine != want.Engine || state.Build != want.Build || state.Test != want.Test || state.Kind != want.Kind || state.Seed != want.Seed || state.MaxBytes != want.MaxBytes || state.Sanitize != want.Sanitize || state.Sanitizers != want.Sanitizers {
 		return nil, fmt.Errorf("campaign state %s belongs to a different build, test, seed or configuration; use a new campaign directory", path)
 	}
 	if state.NextAttempt < 0 || state.Accepted < 0 || state.Cases < 0 || state.Discards < 0 || state.Accepted > state.Cases || state.Cases+state.Discards > state.NextAttempt {

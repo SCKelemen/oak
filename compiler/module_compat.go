@@ -34,7 +34,7 @@ func (i Incompatibility) String() string {
 // demanded kind and type. An empty result means every sealed client of the
 // dependency compiles against that version's API.
 func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapshot) ([]Incompatibility, error) {
-	_, packages, err := ModulePackages(moduleDir)
+	manifest, packages, err := ModulePackages(moduleDir)
 	if err != nil {
 		return nil, err
 	}
@@ -44,6 +44,14 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 	}
 	sort.Strings(paths)
 	var problems []Incompatibility
+	sealedCount := 0
+	type unsealedRef struct {
+		importer string
+		alias    string
+		pkg      string
+		absent   bool
+	}
+	var unsealed []unsealedRef
 	for _, path := range paths {
 		tree, err := New().WithPackageDir(packages[path]).Parse().Get()
 		if err != nil {
@@ -56,6 +64,7 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 			if !modules.HasPathPrefix(sealed.Package, snapshot.Module) {
 				continue
 			}
+			sealedCount++
 			provided, present := snapshot.Packages[sealed.Package]
 			if !present {
 				problems = append(problems, Incompatibility{sealed.Importer, sealed.Alias, sealed.Package, "*", "package absent from the snapshot"})
@@ -82,6 +91,27 @@ func CheckSealedCompatibility(moduleDir string, snapshot packageapi.ModuleSnapsh
 					}
 				}
 			}
+		}
+		for _, q := range tree.Modules.Qualifiers[tree.Modules.RootPackage] {
+			if q.Sealed != nil || !modules.HasPathPrefix(q.Package, snapshot.Module) {
+				continue
+			}
+			_, present := snapshot.Packages[q.Package]
+			unsealed = append(unsealed, unsealedRef{importer: path, alias: q.Alias, pkg: q.Package, absent: !present})
+			if !present {
+				problems = append(problems, Incompatibility{path, q.Alias, q.Package, "*", "package absent from the snapshot"})
+			}
+		}
+	}
+	if sealedCount == 0 {
+		if len(unsealed) > 0 {
+			for _, ref := range unsealed {
+				if !ref.absent {
+					problems = append(problems, Incompatibility{ref.importer, ref.alias, ref.pkg, "*", "unsealed import cannot be verified from a snapshot alone; seal the import or use `oak mod try`"})
+				}
+			}
+		} else {
+			problems = append(problems, Incompatibility{manifest.Path, "*", snapshot.Module, "*", "module has no sealed imports of " + snapshot.Module})
 		}
 	}
 	return problems, nil

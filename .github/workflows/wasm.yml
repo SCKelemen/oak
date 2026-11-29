@@ -50,6 +50,12 @@ jobs:
         run: go test ./wasm/encoding -run '^$' -fuzz '^FuzzInstructionDecode$' -fuzztime=20s -parallel=2
       - name: Build the locally hosted browser compiler
         run: sh playground/build.sh
+      - name: Execute the browser compiler and guest in Chrome
+        timeout-minutes: 4
+        run: >-
+          npm exec --yes --package=deno@2.9.6 -- deno run
+          --allow-read --allow-write=/tmp --allow-net=127.0.0.1 --allow-run
+          playground/browser_test.ts "$(command -v google-chrome)"
 
   wasi-solver:
     name: Oak theorem, SAT and LRAT engines on WASI

@@ -133,13 +133,12 @@ func bitsMulWide() uint64 {
 
 // ---- varint ----------------------------------------------------------------
 
-var varintValues, varintDecoded []uint64
+var varintValues []uint64
 var varintBytes, varintReference []byte
 
 func varintSetup(scale float64) {
 	n := scaled(scale, 1000000)
 	varintValues = fillVarints(n, 2)
-	varintDecoded = make([]uint64, n)
 	varintBytes = make([]byte, n*10)
 	varintReference = make([]byte, 0, n*10)
 	for _, v := range varintValues {
@@ -162,18 +161,36 @@ func varintEncode() uint64 {
 
 func varintDecode() uint64 {
 	at := 0
-	for i := range varintDecoded {
+	acc := uint64(fnvOffset)
+	for range varintValues {
 		v, n := binary.Uvarint(varintReference[at:])
 		if n <= 0 {
 			return 0
 		}
-		varintDecoded[i] = v
+		acc = fnvStep(acc, v)
 		at += n
 	}
 	if at != len(varintReference) {
 		return 0
 	}
-	return fnvU64(varintDecoded)
+	return acc
+}
+
+func varintDecodeSigned() uint64 {
+	at := 0
+	acc := uint64(fnvOffset)
+	for range varintValues {
+		v, n := binary.Varint(varintReference[at:])
+		if n <= 0 {
+			return 0
+		}
+		acc = fnvStep(acc, uint64(v))
+		at += n
+	}
+	if at != len(varintReference) {
+		return 0
+	}
+	return acc
 }
 
 // ---- encoding --------------------------------------------------------------
@@ -705,8 +722,11 @@ func init() {
 	register("bits/rotate", "go", bitsSetup, bitsRotate)
 	register("bits/carry", "go", bitsSetup, bitsCarry)
 	register("bits/mul_wide", "go", bitsSetup, bitsMulWide)
+	register("protobuf/put_fixed64", "go", protobufSetup, putFixed64)
+	register("protobuf/next_bytes", "go", protobufSetup, nextBytes)
 	register("varint/encode", "go", varintSetup, varintEncode)
 	register("varint/decode", "go", varintSetup, varintDecode)
+	register("varint/decode_signed", "go", varintSetup, varintDecodeSigned)
 	register("encoding/base64_encode", "go", encodingSetup, base64Encode)
 	register("encoding/base64_decode", "go", encodingSetup, base64Decode)
 	register("encoding/hex_encode", "go", encodingSetup, hexEncode)

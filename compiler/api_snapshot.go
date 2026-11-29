@@ -488,13 +488,13 @@ func canonicalCheckedType(typ typechecker.Type) string {
 	case *typechecker.AnyType:
 		return "any"
 	case *typechecker.ADTType:
-		return value.Name
+		return modules.DemangleText(value.Name)
 	case *typechecker.NarrowedADTVariantType:
 		args := make([]string, 0, len(value.TypeArgs))
 		for _, arg := range value.TypeArgs {
 			args = append(args, canonicalCheckedType(arg))
 		}
-		application := value.ADTName
+		application := modules.DemangleText(value.ADTName)
 		if len(args) != 0 {
 			application += "[" + strings.Join(args, ",") + "]"
 		}
@@ -522,7 +522,7 @@ func canonicalCheckedType(typ typechecker.Type) string {
 		}
 		return "record{" + strings.Join(fields, ",") + row + "}"
 	case *typechecker.InterfaceType:
-		return value.Name
+		return modules.DemangleText(value.Name)
 	case *typechecker.UnionType:
 		return canonicalTypeSet("|", value.Types)
 	case *typechecker.IntersectionType:
@@ -551,7 +551,7 @@ func canonicalCheckedType(typ typechecker.Type) string {
 		for _, arg := range value.TypeArgs {
 			args = append(args, canonicalCheckedType(arg))
 		}
-		return value.Name + "[" + strings.Join(args, ",") + "]"
+		return modules.DemangleText(value.Name) + "[" + strings.Join(args, ",") + "]"
 	case *typechecker.TypeVar:
 		if value.Name != "" {
 			return value.Name
@@ -627,8 +627,9 @@ type resolvedRecordLayout struct {
 
 func resolvePublicStructLayouts(program *ast.Program, options Options) (map[string]resolvedRecordLayout, error) {
 	type pendingRecord struct {
-		name   string
-		record *ast.RecordLiteral
+		name     string
+		record   *ast.RecordLiteral
+		required bool
 	}
 	pending := make([]pendingRecord, 0)
 	for _, statement := range program.Statements {
@@ -638,7 +639,15 @@ func resolvePublicStructLayouts(program *ast.Program, options Options) (map[stri
 		}
 		record, ok := declaration.Variants[0].Literal.(*ast.RecordLiteral)
 		if ok && record.Token.TokenKind == token.STRUCT {
-			pending = append(pending, pendingRecord{name: declaration.Name.Value, record: record})
+			// Only exported, non-opaque structs expose a public ABI layout;
+			// private and pub(opaque) structs are resolved on a best-effort
+			// basis in case a public struct embeds one, without blocking the
+			// snapshot when they hold non-ABI field types.
+			pending = append(pending, pendingRecord{
+				name:     declaration.Name.Value,
+				record:   record,
+				required: declaration.Exported && !declaration.Opaque,
+			})
 		}
 	}
 	resolved := make(map[string]resolvedRecordLayout)
@@ -648,7 +657,10 @@ func resolvePublicStructLayouts(program *ast.Program, options Options) (map[stri
 		for _, declaration := range pending {
 			layout, spec, ok, err := resolveRecordLayout(declaration.record, resolved, options, program)
 			if err != nil {
-				return nil, fmt.Errorf("struct %q: %w", declaration.name, err)
+				if declaration.required {
+					return nil, fmt.Errorf("struct %q: %w", declaration.name, err)
+				}
+				continue
 			}
 			if !ok {
 				next = append(next, declaration)
@@ -658,12 +670,17 @@ func resolvePublicStructLayouts(program *ast.Program, options Options) (map[stri
 			progress = true
 		}
 		if !progress {
-			names := make([]string, 0, len(next))
+			var unresolved []string
 			for _, declaration := range next {
-				names = append(names, declaration.name)
+				if declaration.required {
+					unresolved = append(unresolved, declaration.name)
+				}
 			}
-			sort.Strings(names)
-			return nil, fmt.Errorf("cannot resolve layouts for %s", strings.Join(names, ", "))
+			if len(unresolved) > 0 {
+				sort.Strings(unresolved)
+				return nil, fmt.Errorf("cannot resolve layouts for %s", strings.Join(unresolved, ", "))
+			}
+			break
 		}
 		pending = next
 	}
@@ -740,9 +757,13 @@ func naturalTypeRepresentation(name string, expression ast.Expression, resolved 
 	}
 	fixed := map[string]semir.RecordFieldRepresentation{
 		"u8": {Size: 1, Alignment: 1}, "i8": {Size: 1, Alignment: 1}, "byte": {Size: 1, Alignment: 1},
+		"f8e4m3": {Size: 1, Alignment: 1}, "f8e5m2": {Size: 1, Alignment: 1},
 		"u16": {Size: 2, Alignment: 2}, "i16": {Size: 2, Alignment: 2},
+		"f16": {Size: 2, Alignment: 2}, "bf16": {Size: 2, Alignment: 2},
 		"u32": {Size: 4, Alignment: 4}, "i32": {Size: 4, Alignment: 4}, "rune": {Size: 4, Alignment: 4}, "Bool": {Size: 4, Alignment: 4},
+		"f32": {Size: 4, Alignment: 4},
 		"u64": {Size: 8, Alignment: 8}, "i64": {Size: 8, Alignment: 8},
+		"f64":  {Size: 8, Alignment: 8},
 		"u128": {Size: 16, Alignment: 16},
 	}
 	if options.IntSize == 32 {

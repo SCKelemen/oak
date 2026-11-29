@@ -231,6 +231,12 @@ var uuidsecureSource string
 //go:embed uuidsimd.oak
 var uuidsimdSource string
 
+// uuidshared is a library package only (import("uuidshared")): a monotonic
+// version 7 generator in one atomic word, shared by threads without a lock.
+//
+//go:embed uuidshared.oak
+var uuidsharedSource string
+
 // path: slash-separated paths and glob patterns with Go's path semantics
 // (stdlib/README.md); a library package and part of the flat prelude.
 //
@@ -568,7 +574,7 @@ var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource +
 // (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
 // cuckoo, quotient, xor and binary fuse filters over caller-owned storage
 // (stdlib/README.md). It is the designed successor of the flat `filters`
-// package and is composed from six files, as `time` is.
+// package and is composed from seven files, as `time` is.
 //
 //go:embed probabilistic/filters.oak
 var probabilisticFiltersBaseSource string
@@ -585,10 +591,13 @@ var probabilisticFiltersXorSource string
 //go:embed probabilistic/filters_fuse.oak
 var probabilisticFiltersFuseSource string
 
+//go:embed probabilistic/filters_concurrent.oak
+var probabilisticFiltersConcurrentSource string
+
 //go:embed probabilistic/filters_batch.oak
 var probabilisticFiltersBatchSource string
 
-var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource + "\n" + probabilisticFiltersConcurrentSource
 
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
@@ -665,7 +674,7 @@ func initFlatteners() {
 		// a `.` it is a field named like a package (the `Url` record's `path`), so
 		// the leading context is kept and only the qualifier is dropped.
 		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|find_last|fill|copy_at|move_within|order|compare)\b`)
 		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
@@ -692,6 +701,7 @@ func initFlatteners() {
 			"bytes.range_fits", "bytes_range_fits",
 			"bytes.copy_into", "bytes_copy_into",
 			"bytes.equal", "bytes_equal",
+			"bytes.find_last", "bytes_find_last",
 			"bytes.find", "bytes_find",
 			"bytes.fill", "bytes_fill",
 			"bytes.copy_at", "bytes_copy_at",
@@ -925,6 +935,9 @@ var simSchedSource string
 //go:embed testing/property.oak
 var testingPropertySource string
 
+//go:embed testing/iotest.oak
+var testingIOTestSource string
+
 //go:embed testing/differential.oak
 var testingDifferentialSource string
 
@@ -1035,6 +1048,7 @@ var Packages = map[string]string{
 	"uuid":            uuidSource,
 	"uuidsecure":      uuidsecureSource,
 	"uuidsimd":        uuidsimdSource,
+	"uuidshared":      uuidsharedSource,
 	"path":            pathSource,
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
@@ -1088,6 +1102,7 @@ var Packages = map[string]string{
 	"probabilistic/filters": probabilisticFiltersSource,
 
 	"testing/property":     testingPropertySource,
+	"testing/iotest":       testingIOTestSource,
 	"testing/differential": testingDifferentialSource,
 	"testing/simulation":   testingSimulationSource,
 	"testing/emulation":    testingEmulationSource,

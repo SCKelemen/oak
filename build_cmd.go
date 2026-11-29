@@ -25,6 +25,8 @@ type buildOptions struct {
 	profile, target, cpu, opt, asm, link, entry            string
 	emitC, metalCheck, lines, native, verifyFresh, debug   bool
 	optReport, verified                                    bool
+	// sanitize is --sanitize's set (docs/spec/115-tooling.md section 1a).
+	sanitize toolchain.Sanitizers
 	// cpuGiven and optGiven report --cpu and --opt on the command line, as
 	// opposed to OAKCPU and OAKOPT, which a core/wasm32 build ignores.
 	cpuGiven, optGiven bool
@@ -74,6 +76,7 @@ func newBuildCommand() *clix.Command {
 	})
 	boolean(&o.lines, "lines", "emit #line directives so C diagnostics point at Oak source")
 	boolean(&o.debug, "debug", "write DWARF debug information that maps the executable to Oak source lines, for lldb and gdb: absolute #line directives and the C compiler's -g; on macOS the debug map is the .dSYM beside the executable (implies --lines; docs/spec/90-backend.md section 10)")
+	cliapp.SanitizeFlag(fs, &o.sanitize)
 	boolean(&o.native, "native", "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)")
 	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
 	// OAK_OPT_REPORT is the compiler's own switch (any value turns the
@@ -135,6 +138,22 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 	if o.asm == "" {
 		o.asm = defaultAsmMode(tgt)
 	}
+	if len(o.sanitize) > 0 {
+		if code := checkSanitize("oak build", stderr, o.sanitize, tgt, o.native || o.link != "c" || o.verified, asmGiven, &o.asm); code != 0 {
+			return code
+		}
+	}
+	if len(o.sanitize.Runtime()) > 0 {
+		if o.emitC || strings.HasSuffix(o.output, ".c") {
+			fmt.Fprintln(stderr, "oak build: --sanitize builds an executable; --emit-c writes C, which a sanitizer instruments only when the C is compiled with its flags (docs/spec/115-tooling.md section 1a)")
+			return 2
+		}
+		// A report names Oak lines: a sanitized build is a debug build
+		// (line directives and -g). Trap mode prints no report.
+		if !o.sanitize.Trapping(tgt) {
+			o.debug = true
+		}
+	}
 	if tgt.CoreWasm() && (o.entry != "" || o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines || o.debug) {
 		fmt.Fprintln(stderr, "oak build: core/wasm32 scalar profile does not support --verified, native/C/link/CPU/optimization/extraction options")
 		return 2
@@ -155,6 +174,8 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 	// compile through the same driver in the same process (tests).
 	applyDebugInfo(o.debug)
 	defer applyDebugInfo(false)
+	applySanitizers(o.sanitize)
+	defer applySanitizers(nil)
 	if o.verified && o.link == "c" {
 		o.link = "oak"
 	}
@@ -210,7 +231,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	// The processor selects the asm lane's extensions. The Wasm profile
 	// above has none, so an OAKCPU in the environment never reaches it.
-	comp = comp.WithCPU(o.cpu)
+	comp = comp.WithCPU(o.cpu).WithLockedAtomicsAccepted(toolchain.AcceptsLockedAtomics(nil))
 	if o.lines {
 		comp = comp.WithLineDirectives()
 	}
@@ -227,6 +248,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	if o.optReport {
 		comp = comp.WithOptReport()
+	}
+	if o.sanitize.Has(toolchain.Elision) {
+		comp = comp.WithElisionAudit()
 	}
 	if o.verified {
 		comp = comp.WithVerifiedProfile()
@@ -452,4 +476,32 @@ func leanNamespace(dir string) string {
 		return "Package"
 	}
 	return out.String()
+}
+
+// checkSanitize validates --sanitize for a build of tgt
+// (docs/spec/115-tooling.md section 1a) and settles the asm mode, printing
+// the refusal and returning a nonzero exit status when the build cannot
+// carry the set. native reports natively lowered bodies, which are machine
+// code no sanitizer sees. A sanitizer that needs every body instrumented
+// (thread, memory) takes the asm units inline, where the C compiler at
+// least sees their operands, unless --asm native was asked for.
+func checkSanitize(command string, stderr io.Writer, set toolchain.Sanitizers, tgt target.Target, native, asmGiven bool, asm *string) int {
+	if err := set.Check(tgt); err != nil {
+		fmt.Fprintf(stderr, "%s: --sanitize: %v\n", command, err)
+		return 2
+	}
+	// The elision audit is the compiler's own and reaches native bodies
+	// too; only the runtime sanitizers need the C path.
+	if native && len(set.Runtime()) > 0 {
+		fmt.Fprintf(stderr, "%s: --sanitize instruments the emitted C, and natively lowered bodies are machine code no sanitizer sees; drop --native, --link oak and --verified\n", command)
+		return 2
+	}
+	if set.Instruments() && *asm == "native" {
+		if asmGiven {
+			fmt.Fprintf(stderr, "%s: --sanitize=%s needs every body instrumented, and --asm native assembles the asm units into an object it cannot see; use --asm c\n", command, set)
+			return 2
+		}
+		*asm = "c"
+	}
+	return 0
 }

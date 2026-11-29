@@ -55,7 +55,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `arr[i] = v` | `let arr := arr.setIfInBounds i.toNat v` |
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
-| `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. OR is bitwise and `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
+| `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
 | `arr[i]` | `arr.getD i.toNat zero` |
 | `arr[lo:hi]` | `arr.extract lo hi` |
 | `len(v)` | `v.size.toUInt32` |
@@ -231,9 +231,10 @@ the sign-bit copy; `round_even` starts from Lean's ties-away `round`, whose
 only error is on ties, detects a tie exactly (`x - round x` is exact) and
 moves it to even, and gives a zero result the sign of its argument. The one
 choice beyond IEEE: NaN payloads are not modeled — a NaN result of these
-three is the canonical quiet NaN, whereas the C runtime propagates an
-operand's payload, so a faithfulness comparison prints every NaN
-canonically. Intrinsics still without an exact carrier — `trunc`, `min`/`max`
+three is the canonical quiet NaN, which is one of the NaNs `20-types.md`
+§11.3.3 allows an operation to yield, whereas the C runtime usually
+propagates an operand's payload and may leave it signaling, so a
+faithfulness comparison prints every NaN canonically. Intrinsics still without an exact carrier — `trunc`, `min`/`max`
 (2019 `minimum`/`maximum`), `min_num`/`max_num`, `is_normal`, `total_order`
 — the `checked` rows into integers, and the storage formats
 `f16`/`bf16`/`f8` fail closed rather than approximate.
@@ -681,7 +682,10 @@ the compiler compiles, up to the extractor and the compiler being correct:
   continuation bit — and `nbytes_groups` identifies the length; the decoder's
   rejection of a zero final group after a continuation byte (`80 00` is
   over-long, `zero_padding_rejected`), added when the first version of this
-  proof found the gap, is what makes the last group nonzero.
+  proof found the gap, is what makes the last group nonzero. The two ZigZag
+  inverse laws extend the round trip and canonicity to every `Int64`.
+  `signed_round_trip` also identifies the exact size and cursor.
+  `signed_short_atomic` covers insufficient capacity at any offset.
 - `Oak/Stdlib/SortLaws.lean`: `sort_insertion_spec` — the extracted
   insertion sort returns a permutation (`Array.Perm`) of its input that is
   sorted (`SortedPrefix`), for every array below the `u32` index range and
@@ -986,6 +990,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sum_grouping_immaterial` restates `Oak.Reduce.lanes_eq_left` beside
   the rules it licenses. Not proved: that the extracted `canonical_sum`
   loops refine `Oak.Reduce.lanes` (the same gap `reduce` has).
+- `Oak/Stdlib/UuidSharedLaws.lean`: the pure part of `uuidshared` (the
+  entry point `uuidshared_v7` is an atomic compare-exchange loop and is
+  excluded from the extraction). For every word and clock reading:
+  `pack_millis`, `pack_counter`, `pack_unpack` (the packing round-trips);
+  `next_gt` (the successor is strictly greater unless `exhausted`, which
+  `exhausted_iff` shows is only the largest word); `next_millis_ge`,
+  `next_not_behind`, `next_fresh`, `next_stale` (the timestamp never
+  decreases and is never behind the clock; a stalled or reversed clock only
+  counts); `value_eq`, `value_stamped`, `value_millis` (the UUID of a word
+  is a version 7 value carrying the word's timestamp, read by the `uuid`
+  package's own functions); `value_compare`, `value_injective` (word order
+  is `uuid_compare` order and distinct words are distinct values, whatever
+  the random bits). Not proved: every concurrent property, which is
+  model-checked in `spec/tla/uuid` and stress-tested.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
@@ -1037,6 +1055,12 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
   faithfulness check for this extraction.
+  The concurrent forms (`bloom_add_shared` and its siblings) touch
+  `Atomic[u64]` cells and are excluded from the extraction; their probe
+  functions are extracted and `…ConcurrentLaws.lean` shows them equal to
+  `bloom_add`'s probe, and a hand model of the loop body equal to
+  `bloom_add`'s step. Their behavior between threads is model-checked
+  (`spec/tla/filters`), not proved.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.

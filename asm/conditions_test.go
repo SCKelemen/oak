@@ -46,3 +46,22 @@ func TestConjoinDisjoinFold(t *testing.T) {
 		t.Errorf("nil is true for conjoin, got %s", got)
 	}
 }
+
+// Equality reads Z. Carry from adding zero must keep its own flag semantics.
+func TestCMNConstantZeroFlag(t *testing.T) {
+	for _, width := range []int{32, 64} {
+		x := paramTerm("x", width)
+		for _, k := range []uint64{1, 17, 4096, 4095 << 12} {
+			for _, cond := range []string{"eq", "ne"} {
+				got := cmpTerm("add:"+cond, x, constTerm(k, width))
+				if got.kind != termCmp || got.op != cond || got.left != x || got.right.kind != termConst || got.right.value != -k&mask(width) {
+					t.Fatalf("CMN %d-bit %d, condition %s: %v", width, k, cond, got)
+				}
+			}
+		}
+		carry := cmpTerm("add:hs", x, constTerm(0, width))
+		if carry.kind != termCmp || carry.op != "add:hs" {
+			t.Fatalf("addition carry was rewritten as a zero test: %v", carry)
+		}
+	}
+}

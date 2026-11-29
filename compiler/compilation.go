@@ -78,6 +78,13 @@ type Options struct {
 	// needs V, and units compress under C (docs/spec/94-assembler.md §9).
 	// Empty means the target's default processor.
 	CPU string
+	// LockedAtomicsAccepted records that the C build defines
+	// OAK_ATOMIC_ACCEPT_LOCKED, the default profile's audited opt-out from
+	// lock-free admission (docs/spec/65-machine-memory.md §6): the located
+	// refusal of atomics on a RISC-V processor without the A extension
+	// (CodeAtomicExtension) is then lifted too. The strict profile has no
+	// opt-out and ignores it.
+	LockedAtomicsAccepted bool
 	// NativeBodies runs the native backend over ordinary Oak functions
 	// (nativegen): every function in its subset is lowered to a checked,
 	// verified asm function and realized like an asm unit; the rest keep
@@ -87,6 +94,10 @@ type Options struct {
 	// cache (compiler/verdict_cache.go): the full check, for a release or
 	// a doubt about the cache.
 	VerifyFresh bool
+	// ElisionAudit keeps every element check the checker proved
+	// unnecessary, in every backend (typechecker.SetElisionAudit;
+	// `--sanitize=elision`, docs/spec/115-tooling.md section 1a).
+	ElisionAudit bool
 	// InlineHelpers runs the source-level inlining of private leaf helpers
 	// on validated source before specialization (compiler/inline.go, docs/spec/90-backend.md
 	// section 9), so the caller's extent facts prove the helper's element
@@ -277,17 +288,21 @@ type LoweredProgram struct {
 	Root  *ast.Program
 }
 
-// New returns a compilation with deterministic 64-bit defaults.
+// New returns a compilation targeting the host platform's data model
+// (LP64: 32-bit int, 64-bit pointer on 64-bit hosts; ILP32 on 32-bit;
+// docs/spec/90-backend.md §2a).
 func New() Compilation {
+	host := target.Host()
+	intBits, ptrBits := host.DataModel()
 	return Compilation{
 		source: SourceText{
 			Path: "main.oak",
 		},
 		options: Options{
 			PackageName: "main",
-			IntSize:     64,
-			PtrSize:     64,
-			Target:      target.Host(),
+			IntSize:     intBits,
+			PtrSize:     ptrBits,
+			Target:      host,
 		},
 	}
 }
@@ -296,6 +311,21 @@ func New() Compilation {
 func (comp Compilation) WithCPU(cpu string) Compilation {
 	comp.options.CPU = cpu
 	return comp
+}
+
+// WithLockedAtomicsAccepted returns a compilation whose C build defines
+// OAK_ATOMIC_ACCEPT_LOCKED (Options.LockedAtomicsAccepted).
+func (comp Compilation) WithLockedAtomicsAccepted(accepted bool) Compilation {
+	comp.options.LockedAtomicsAccepted = accepted
+	return comp
+}
+
+// checkAtomicAdmission is the located form of the generated C's lock-free
+// assertion for the case Oak can decide: a RISC-V processor without the A
+// extension (atomic_extension.go).
+func (comp Compilation) checkAtomicAdmission(generator *codegen.CodeGenerator, sourcePath string) error {
+	accepted := comp.options.LockedAtomicsAccepted && comp.options.Profile != "strict"
+	return checkAtomicExtension(generator.AtomicCells(), sourcePath, comp.options.Target, comp.options.CPU, accepted)
 }
 
 // WithSource returns a compilation using path/text as its source.
@@ -325,6 +355,14 @@ func (comp Compilation) WithLineDirectives() Compilation {
 func (comp Compilation) WithDebugInfo() Compilation {
 	comp.options.LineDirectives = true
 	comp.options.DebugInfo = true
+	return comp
+}
+
+// WithElisionAudit returns a compilation that keeps every element check
+// the checker proved unnecessary (`--sanitize=elision`): a check that
+// fails where a plain build elided it shows an unsound proof.
+func (comp Compilation) WithElisionAudit() Compilation {
+	comp.options.ElisionAudit = true
 	return comp
 }
 
@@ -531,6 +569,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerLiterals(tree); err != nil {
 			return nil, err
 		}
+		// Concurrent tests (compiler/concurrent.go) become one function per
+		// setup, thread and check block.
+		lowerConcurrent(tree)
 		// Declared layout claims (compiler/layout_claims.go): a record that
 		// says struct(no_padding) is measured now, so the diagnostic names
 		// the padded field instead of the backend failing closed.
@@ -600,6 +641,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// A protocol's states and facts may index a type as phantom
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
+			tc.SetElisionAudit(comp.options.ElisionAudit)
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -911,7 +953,14 @@ func (comp Compilation) EmitC() Stage[string] {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
-		return generator.Generate(lowered.Root, lowered.Model.TypeChecker)
+		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
+		if err != nil {
+			return "", err
+		}
+		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
+			return "", err
+		}
+		return code, nil
 	})
 }
 
@@ -970,6 +1019,9 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetSourceText(lowered.Model.Tree.Source.Text)
 		code, err := generator.Generate(lowered.Root, lowered.Model.TypeChecker)
 		if err != nil {
+			return NativeOutput{}, err
+		}
+		if err := comp.checkAtomicAdmission(generator, lowered.Model.Tree.Source.Path); err != nil {
 			return NativeOutput{}, err
 		}
 		if len(lowered.Model.AsmFunctions) == 0 {

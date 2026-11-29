@@ -659,20 +659,79 @@ def normalize_run (dst : Array UInt8) (src : Array UInt8) (compat : Bool) (compo
   let run_classes := classes
   pure ((if (state.error == (1 : UInt32)) then (Result_u32_NormalizeError.Err NormalizeError.InvalidEncoding) else (if (state.error == (2 : UInt32)) then (Result_u32_NormalizeError.Err NormalizeError.DestinationTooSmall) else (if (state.error == (3 : UInt32)) then (Result_u32_NormalizeError.Err NormalizeError.RunTooLong) else (Result_u32_NormalizeError.Ok state.out)))), dst)
 
+def normalize_write.loop1 (src : Array UInt8) (n : UInt32) (ascii : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < n)) && ascii) then do
+      let (ascii, i) ← (if (decide ((src.getD i.toNat (0 : UInt8)) >= (128 : UInt8))) then (do
+          let ascii := false
+          pure (ascii, i))
+        else (do
+          let i := (i + (1 : UInt32))
+          pure (ascii, i)))
+      normalize_write.loop1 src n ascii i fuel
+    else pure (ascii, i)
+
+def normalize_write.loop2 (dst : Array UInt8) (src : Array UInt8) (n : UInt32) (j : UInt32) : Nat → Option (Array UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (j < n)) then do
+      let dst := dst.setIfInBounds j.toNat (src.getD j.toNat (0 : UInt8))
+      let j := (j + (1 : UInt32))
+      normalize_write.loop2 dst src n j fuel
+    else pure (dst, j)
+
+def normalize_write (dst : Array UInt8) (src : Array UInt8) (compat : Bool) (compose : Bool) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let ascii : Bool := true
+  let i : UInt32 := (0 : UInt32)
+  let (ascii, i) ← normalize_write.loop1 src n ascii i fuel
+  let (r1, dst) ← (
+    if ascii then (do
+      let (r2, dst) ← (
+        if (decide (n > (dst.size.toUInt32))) then (do
+          pure ((Result_u32_NormalizeError.Err NormalizeError.DestinationTooSmall), dst))
+        else (do
+          let j : UInt32 := (0 : UInt32)
+          let (dst, j) ← normalize_write.loop2 dst src n j fuel
+          pure ((Result_u32_NormalizeError.Ok n), dst)))
+      pure (r2, dst))
+    else (do
+      let unused : Array UInt8 := Array.replicate 1 (0 : UInt8)
+      let sink : Array UInt8 := unused
+      let (r3, sink) ← normalize_run sink src compat compose (0 : UInt32) fuel
+      let check : Result_u32_NormalizeError := r3
+      let unused := sink
+      let r4 ← normalize_ok check fuel
+      let (r5, dst) ← (
+        if (!r4) then (do
+          pure (check, dst))
+        else (do
+          let r6 ← normalize_written check fuel
+          let (r7, dst) ← (
+            if (decide (r6 > (dst.size.toUInt32))) then (do
+              pure ((Result_u32_NormalizeError.Err NormalizeError.DestinationTooSmall), dst))
+            else (do
+              let (r8, dst) ← normalize_run dst src compat compose (1 : UInt32) fuel
+              pure (r8, dst)))
+          pure (r7, dst)))
+      pure (r5, dst)))
+  pure (r1, dst)
+
 def normalize_nfd (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
-  let (r1, dst) ← normalize_run dst src false false (1 : UInt32) fuel
+  let (r1, dst) ← normalize_write dst src false false fuel
   pure (r1, dst)
 
 def normalize_nfkd (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
-  let (r1, dst) ← normalize_run dst src true false (1 : UInt32) fuel
+  let (r1, dst) ← normalize_write dst src true false fuel
   pure (r1, dst)
 
 def normalize_nfc (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
-  let (r1, dst) ← normalize_run dst src false true (1 : UInt32) fuel
+  let (r1, dst) ← normalize_write dst src false true fuel
   pure (r1, dst)
 
 def normalize_nfkc (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
-  let (r1, dst) ← normalize_run dst src true true (1 : UInt32) fuel
+  let (r1, dst) ← normalize_write dst src true true fuel
   pure (r1, dst)
 
 def normalize_nfd_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError) := do
@@ -704,7 +763,7 @@ def normalize_nfkc_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_No
   pure r1
 
 def normalize_form (dst : Array UInt8) (src : Array UInt8) (form : UInt32) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
-  let (r1, dst) ← normalize_run dst src ((form == NORMALIZE_NFKD) || (form == NORMALIZE_NFKC)) ((form == NORMALIZE_NFC) || (form == NORMALIZE_NFKC)) (1 : UInt32) fuel
+  let (r1, dst) ← normalize_write dst src ((form == NORMALIZE_NFKD) || (form == NORMALIZE_NFKC)) ((form == NORMALIZE_NFC) || (form == NORMALIZE_NFKC)) fuel
   pure (r1, dst)
 
 def normalize_quick.loop1 (src : Array UInt8) (no : UInt32) (maybe : UInt32) (verdict : UInt32) (last_cc : UInt32) (at_ : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32)

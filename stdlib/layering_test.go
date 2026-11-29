@@ -149,10 +149,11 @@ var packagePlacements = map[string]placement{
 	"path":     {layerText, freestanding},
 	"glob":     {layerText, freestanding},
 	"uuid":     {layerText, freestanding},
-	// uuidsecure draws from crypto/drbg and uuidsimd formats in vectors;
-	// both build on uuid.
+	// uuidsecure draws from crypto/drbg, uuidsimd formats in vectors, and
+	// uuidshared keeps a generator in one atomic word; all build on uuid.
 	"uuidsecure": {layerText, freestanding},
 	"uuidsimd":   {layerText, freestanding},
+	"uuidshared": {layerText, freestanding},
 	"time":       {layerText, freestanding},
 
 	// Parallel and machine-portable.
@@ -214,6 +215,7 @@ var packagePlacements = map[string]placement{
 	"streamsim":            {layerVerification, capability},
 	"syncsim":              {layerVerification, capability},
 	"testing/property":     {layerVerification, capability},
+	"testing/iotest":       {layerVerification, freestanding},
 	"testing/differential": {layerVerification, capability},
 	"testing/simulation":   {layerVerification, capability},
 	"testing/emulation":    {layerVerification, capability},

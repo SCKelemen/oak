@@ -1,0 +1,104 @@
+package compiler
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode/utf8"
+)
+
+func TestWasmDirectUTF8(t *testing.T) {
+	const src = `package main
+import("utf8")
+valid_bytes: (v: []u8): Bool = utf8.valid(v)
+valid_builtin: (v: []u8): Bool = is_valid_utf8(v)
+locate_byte: (v: []u8): u32 = utf8.locate(v)
+count_bytes: (v: []u8): u32 = utf8.count(v) ? | .Ok(n) => n | .Err(reason) => u32(4294967295)
+`
+	var script strings.Builder
+	script.WriteString(`
+const mem = new Uint8Array(e.memory.buffer);
+function check(encoded, firstError, scalarCount) {
+  const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  // Move every sequence through the 16-byte and 64-byte block boundaries.
+  // A nonempty suffix also exercises resumption after a bad block.
+  for (let prefix = 0; prefix < 80; prefix++) for (const suffix of [0, 1, 64]) {
+    const length = prefix + data.length + suffix;
+    const at = mem.length - length;
+    mem.fill(0x41, at);
+    mem.set(data, at + prefix);
+    const valid = firstError === data.length;
+    const wantCount = valid ? prefix + scalarCount + suffix : 0xffffffff;
+    const want = valid ? length : prefix + firstError;
+    if (e.valid_bytes(at, length) !== Number(valid) || e.valid_builtin(at, length) !== Number(valid) ||
+        e.locate_byte(at, length) !== want || (e.count_bytes(at, length) >>> 0) !== wantCount) {
+      throw Error("UTF-8 disagreement " + [encoded, prefix, suffix, want, wantCount]);
+    }
+  }
+}
+`)
+	for _, data := range utf8PackageCases {
+		fmt.Fprintf(&script, "check(%q,%d,%d);\n", base64.StdEncoding.EncodeToString(data), utf8OracleFirstError(data, 0), utf8.RuneCount(data))
+	}
+	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
+	runStorageCompilation(t, New().WithPackageDir(root), script.String())
+}
+
+func TestWasmUTF8BuiltinStandardLibraryBinding(t *testing.T) {
+	const body = `valid: (v: []u8): Bool = is_valid_utf8(v)`
+	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": "package main\n" + body})
+	runStorageCompilation(t, New().WithPackageDir(root), `
+const bytes = new Uint8Array(e.memory.buffer);
+bytes.set([0xc2,0x80,0xff],base);
+if (e.valid(base,2)!==1 || e.valid(base,3)!==0) throw Error("implicit validator");
+`)
+	// A bare source that happens to define a similar symbol has no stdlib binding.
+	_, err := New().WithSource("bare.oak", "utf8__valid: (v: []u8): Bool = true\n"+body).EmitWasm().Get()
+	if err == nil || !strings.Contains(err.Error(), "requires the standard library utf8 package") {
+		t.Fatalf("unbound validation builtin: %v", err)
+	}
+}
+
+func TestWasmPreviousBytes(t *testing.T) {
+	var src, script strings.Builder
+	src.WriteString(`previous: (s: []u8, dst: [*]u8, n: u32): () =
+  simd.store_u8x16(dst, u32(0), simd.prev_u8x16(simd.load_u8x16(s,u32(0)), simd.load_u8x16(s,u32(16)), n))
+`)
+	// Check both emitted paths against all lanes of the concatenated input.
+	script.WriteString(`
+const mem = new Uint8Array(e.memory.buffer);
+const end = mem.length, input = end - 32, dst = base + 7;
+for (let i=0; i<32; i++) mem[input+i] = (i*31+127)&255;
+function check(fn, n) {
+  mem.fill(0, dst, dst+16);
+  fn(input,32,dst,16,n);
+  for (let i=0; i<16; i++) if (mem[dst+i] !== mem[input+16-n+i]) throw Error("prev lane "+[n,i]);
+}
+`)
+	for n := 0; n <= 16; n++ {
+		fmt.Fprintf(&src, `prev%d: (s: []u8, dst: [*]u8): () =
+  simd.store_u8x16(dst, u32(0), simd.prev_u8x16(simd.load_u8x16(s,u32(0)), simd.load_u8x16(s,u32(16)), u32(%d)))
+`, n, n)
+		fmt.Fprintf(&script, "check(e.prev%d,%d); check(e.previous,%d);\n", n, n, n)
+	}
+	script.WriteString(`
+mem.fill(0xA5, dst, dst+16);
+for (const n of [17,255,256,0xffffffff]) trap(()=>e.previous(input,32,dst,16,n));
+trap(()=>e.prev16(input,31,dst,16));
+trap(()=>e.prev0(input,31,dst,16));
+if (!mem.slice(dst,dst+16).every(x=>x===0xA5)) throw Error("trapping operation wrote to the output");
+`)
+	module := runStorageModule(t, src.String(), script.String())
+	// The three hot windows in utf8.check_block should each be one shuffle.
+	for n := byte(1); n <= 3; n++ {
+		shuffle := []byte{0xfd, 13}
+		for lane := range byte(16) {
+			shuffle = append(shuffle, 16-n+lane)
+		}
+		if !bytes.Contains(module.Bytes, shuffle) {
+			t.Fatalf("missing immediate shuffle for prev(%d)", n)
+		}
+	}
+}

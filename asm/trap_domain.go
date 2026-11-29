@@ -153,11 +153,11 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			return true
 		}
 		machine, oak := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma))), trapOrFalse(oakTrap)
-		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) {
+		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) || termsEquivalent(machine, oak, 1) {
 			return true
 		}
 		covers := func(sourceTrap *term) bool {
-			return equalTerms(machine, sourceTrap) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
+			return equalTerms(machine, sourceTrap) || termsEquivalent(machine, sourceTrap, 1) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
 				decideAbstractingShared(premise, machine, sourceTrap, widthOf, true)
 		}
 		if len(source.projectedTraps) != 0 {
@@ -177,6 +177,12 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			}
 		}
 		if covers(oak) {
+			return true
+		}
+		// A conditional choice of memory versions can occur inside a second
+		// load's address. For each value of the selector, prove the source
+		// trap on every trapping machine path under the original premise.
+		if guard := loopMemoryReadGuard(machine); guard != nil && trapPathsUnderReadChoice(premise, machine, oak, guard) {
 			return true
 		}
 		bad := binaryTerm("and", machine, notTerm(oak))
@@ -244,6 +250,29 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		return "root trap-domain obligation around the loops is not proven", false
 	}
 	return "", true
+}
+
+func trapPathsUnderReadChoice(premise, machine, oak, guard *term) bool {
+	if _, large := dagNodes(loopReadChoiceNodeLimit, premise, machine, oak); large {
+		return false
+	}
+	for _, fact := range []*term{guard, notTerm(guard)} {
+		pruned := pruneUnderFacts(fact, []*term{premise, machine, oak})
+		path := canonical(conjoin(fact, pruned[0]))
+		known := newTrapFacts(conjunctsOf(path))
+		machine := respell(canonical(pruned[1]))
+		ends, ok := positiveTrapCases(respell(canonical(known.settle(machine))))
+		if !ok {
+			return false
+		}
+		source := sourceTrapProof{source: pruned[2]}
+		for _, row := range ends {
+			if !source.onPath(conjoin(path, conjoinAll(row)), 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // dropUnreachableTraps removes from a trap disjunction the comparisons
@@ -347,7 +376,13 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	for _, trap := range source.traps {
 		oakTrap = binaryTerm("or", oakTrap, truncate(trap, 1))
 	}
-	bad := binaryTerm("and", truncate(exec.trap, 1), notTerm(oakTrap))
+	machineTrap := dropUnreachableTraps(truncate(exec.trap, 1))
+	if (machineTrap.kind == termConst && machineTrap.value&1 == 0) ||
+		equalTerms(machineTrap, oakTrap) ||
+		termsEquivalent(machineTrap, oakTrap, 1) {
+		return result
+	}
+	bad := binaryTerm("and", machineTrap, notTerm(oakTrap))
 	// source.machineTrap is nil. Only well-typed input restrictions (union
 	// tags) and the decider's memory-read consistency restrict this proof.
 	//

@@ -2344,4 +2344,11 @@ def count_ones (storage : Array UInt64) (fuel : Nat) : Option (UInt64) := do
   let (total, i) ← count_ones.loop1 storage total i fuel
   pure total
 
+def shared_word (cfg : Bloom) (g : UInt64) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← reduce32 ((g >>> (32 : UInt64)).toUInt32) cfg.words fuel
+  pure r1
+
+def shared_bit (g : UInt64) (fuel : Nat) : Option (UInt64) := do
+  pure ((1 : UInt64) <<< (g &&& (63 : UInt64)))
+
 end Oak.Stdlib.ProbabilisticFilters

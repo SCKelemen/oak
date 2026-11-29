@@ -239,6 +239,7 @@ import Oak.Stdlib.FloatKernelsExtracted
 import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
+import Oak.Stdlib.UuidSharedExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
 
 import Oak.Stdlib.TestingPropertyExtracted
@@ -249,6 +250,7 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws
+import Oak.Stdlib.ProtobufLaws
 import Oak.Stdlib.PathExtracted
 import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
@@ -265,6 +267,7 @@ import Oak.Stdlib.BitsInstructions
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
+import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
@@ -287,12 +290,14 @@ import Oak.Stdlib.Base64StrictLaws
 import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
+import Oak.Stdlib.UuidSharedLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
+import Oak.Stdlib.ProbabilisticFiltersConcurrentLaws
 
 import Oak.Stdlib.TestingPropertyLaws
 import Oak.Stdlib.TestingDifferentialLaws
@@ -365,6 +370,20 @@ import Oak.LRATFormulaBinding
 import Oak.ClauseAgreement
 import Oak.SATModel
 import Oak.SATModelSoundness
+import Oak.SATEnqueue
+import Oak.SATRecordCopy
+import Oak.SATBacktrack
+import Oak.SATBacktrackLayout
+import Oak.SATReasonRemap
+import Oak.SATHeapDown
+import Oak.SATReduceLocks
+import Oak.SATCompaction
+import Oak.SATWatchSearch
+import Oak.SATWatchRelocation
+import Oak.SATWatchLists
+import Oak.SATWatchVisit
+import Oak.SATWatchSemantics
+import Oak.SATPropagationQueue
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
@@ -426,6 +445,7 @@ import Oak.WatchSelection
 import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
+import Oak.CNFTermBits
 import Oak.CNFNodes
 import Oak.CNFTable
 import Oak.CNFObligation

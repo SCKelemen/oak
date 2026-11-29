@@ -253,6 +253,12 @@ def addFlagsOf {w : Nat} (l r : BitVec w) : Flags :=
     c := decide (2 ^ w ≤ l.toNat + r.toNat)
     v := (l.msb == r.msb) && ((l + r).msb != l.msb) }
 
+/-- CMN with the negated constant produces the same zero flag as CMP.
+    Both EQ and NE therefore observe the same result at every register width. -/
+theorem cmn_neg_eq_cmp_zero {w : Nat} (x c : BitVec w) :
+    (addFlagsOf x (-c)).z = (flagsOf x c).z := by
+  simp only [addFlagsOf, flagsOf, BitVec.sub_eq_add_neg]
+
 /-- The carry of an addition is its unsigned overflow: `cs` after `adds`
     holds exactly when the wrapped sum is below the left operand — which is
     how Oak spells a saturating add (`a + b < a ? max | a + b`). -/

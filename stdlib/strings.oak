@@ -722,14 +722,7 @@ pub text_last_index: (src: []u8, needle: []u8): Option[u32] {
   len(needle) > len(src) ? { .None } |
   len(needle) == u32(0) ? { .Some(len(src)) } |
   len(needle) == u32(1) ? {
-    target: u8 = needle[0]
-    at: u32 = len(src)
-    found: Bool = false
-    while at > u32(0) && !found {
-      at = at - u32(1)
-      found = src[at] == target
-    }
-    found ? { .Some(at) } | { .None }
+    bytes.find_last(src, needle[0])
   } | {
     text_rfind_two_way(src, needle)
   }
@@ -737,6 +730,10 @@ pub text_last_index: (src: []u8, needle: []u8): Option[u32] {
 pub text_index_byte: (src: []u8, value: u8): Option[u32] {
   text_require(src)
   bytes.find(src, value)
+}
+pub text_last_index_byte: (src: []u8, value: u8): Option[u32] {
+  text_require(src)
+  bytes.find_last(src, value)
 }
 // Rune search returns a scalar index, never a byte index.
 pub text_index_rune: (src: []u8, value: u32): Option[u32] {

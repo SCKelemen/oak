@@ -1,0 +1,64 @@
+// Worker loops for the thread-scaling benchmark of the shared version 7
+// generator (benchmarks/stdlib/uuid_shared/README.md). Each returns the xor
+// of two bytes of every value so the work cannot be optimized away.
+package main
+
+import("random")
+import("uuid")
+import("uuidshared")
+
+// n values from the shared generator, with this thread's own random source.
+pub shared_draw: (cells: [*]Atomic[u64], now: u64, seed: u64, n: u32): u64 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  state: [*]random.Xoshiro = span(&states)
+  out: [16]u8
+  acc: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < n {
+    _ = uuidshared.uuidshared_v7(cells, u32(0), now, random.random_next(state), span(&out))
+    acc = acc ^ u64(out[7]) ^ (u64(out[15]) << u64(8))
+    i = i + u32(1)
+  }
+  acc
+}
+
+// n values from a generator this thread owns: no sharing at all.
+pub owned_draw: (now: u64, seed: u64, n: u32): u64 {
+  states: [1]random.Xoshiro
+  states[0] = random.random_seed(seed)
+  state: [*]random.Xoshiro = span(&states)
+  gens: [1]uuid.UuidV7State
+  gens[0] = uuid.uuid_v7_state()
+  gen: [*]uuid.UuidV7State = span(&gens)
+  out: [16]u8
+  acc: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < n {
+    _ = uuid.uuid_v7_monotonic(gen, now, state, span(&out))
+    acc = acc ^ u64(out[7]) ^ (u64(out[15]) << u64(8))
+    i = i + u32(1)
+  }
+  acc
+}
+
+// One value from a generator the harness guards with a mutex.
+pub locked_one: (gen: [*]uuid.UuidV7State, now: u64, state: [*]random.Xoshiro): u64 {
+  out: [16]u8
+  _ = uuid.uuid_v7_monotonic(gen, now, state, span(&out))
+  u64(out[7]) ^ (u64(out[15]) << u64(8))
+}
+
+pub locked_reset: (gen: [*]uuid.UuidV7State, state: [*]random.Xoshiro): () {
+  gen[0] = uuid.uuid_v7_state()
+  state[0] = random.random_seed(u64(1))
+}
+
+pub shared_reset: (cells: [*]Atomic[u64]): () {
+  atomic_store_relaxed(cells[0], u64(0))
+}
+
+// The generator word, so the harness can report where the generator ended.
+pub shared_word: (cells: [*]Atomic[u64]): u64 = atomic_load_relaxed(cells[0])
+
+main: (): i32 = 0

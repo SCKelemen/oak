@@ -1,0 +1,125 @@
+// Worker loops for the concurrent Bloom benchmark
+// (benchmarks/stdlib/concurrent_filters/README.md). The C harness owns the
+// storage and the threads; thread `id` works on its own keys.
+package main
+
+import("probabilistic/filters")
+
+SEED: u64 = 0x5eed
+
+key: (stream: u64, i: u32): u64 = filters.mix64(stream + u64(i) * u64(0x9E3779B97F4A7C15))
+
+pub shared_add: (cells: [*]Atomic[u64], words: u32, probes: u32, id: u32, n: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  done: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    filters.is_true(filters.bloom_add_shared(cells, cfg, key(u64(id), i))) ? { done = done + u32(1) }
+    i = i + u32(1)
+  }
+  done
+}
+
+// Insert only when the key is not already reported present: the form for
+// key streams with many repeats.
+pub shared_add_checked: (cells: [*]Atomic[u64], words: u32, probes: u32, id: u32, n: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  added: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    k: u64 = key(u64(id), i)
+    !filters.is_true(filters.bloom_contains_shared(cells, cfg, k)) ? {
+      filters.is_true(filters.bloom_add_shared(cells, cfg, k)) ? { added = added + u32(1) }
+    }
+    i = i + u32(1)
+  }
+  added
+}
+
+// The variant the package does not ship: a load before each fetch-or, and
+// no fetch-or when the bit is already set.
+pub shared_add_skipping: (cells: [*]Atomic[u64], words: u32, probes: u32, id: u32, n: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  i: u32 = u32(0)
+  while i < n {
+    g: u64 = filters.mix64(key(u64(id), i) ^ cfg.seed)
+    d: u64 = filters.probe_stride(g)
+    p: u32 = u32(0)
+    while p < probes {
+      word: u32 = filters.shared_word(cfg, g)
+      bit: u64 = filters.shared_bit(g)
+      (atomic_load_relaxed(cells[word]) & bit) == u64(0) ? {
+        prior: u64 = atomic_fetch_or_relaxed(cells[word], bit)
+      }
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    i = i + u32(1)
+  }
+  n
+}
+
+// One insert, then three queries: the key just inserted, an older key of
+// this thread, and a key nobody inserts. Returns the inserts and the
+// queries that answered present.
+pub shared_mixed: (cells: [*]Atomic[u64], words: u32, probes: u32, id: u32, n: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  found: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    filters.is_true(filters.bloom_add_shared(cells, cfg, key(u64(id), i))) ? { found = found + u32(1) }
+    filters.is_true(filters.bloom_contains_shared(cells, cfg, key(u64(id), i))) ? { found = found + u32(1) }
+    filters.is_true(filters.bloom_contains_shared(cells, cfg, key(u64(id), i / u32(2)))) ? { found = found + u32(1) }
+    filters.is_true(filters.bloom_contains_shared(cells, cfg, key(u64(id) + u64(1000), i))) ? { found = found + u32(1) }
+    i = i + u32(1)
+  }
+  found
+}
+
+pub blocked_shared_add: (cells: [*]Atomic[u64], blocks: u32, id: u32, n: u32): u32 {
+  cfg: filters.Blocked = filters.Blocked { blocks: blocks, seed: SEED }
+  done: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    filters.is_true(filters.blocked_add_shared(cells, cfg, key(u64(id), i))) ? { done = done + u32(1) }
+    i = i + u32(1)
+  }
+  done
+}
+
+// The plain filter, one key per call: the harness takes a mutex around it.
+pub plain_add_one: (storage: [*]u64, words: u32, probes: u32, id: u32, i: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  filters.is_true(filters.bloom_add(storage, cfg, key(u64(id), i))) ? u32(1) | u32(0)
+}
+
+// The plain filter on one thread with no lock, for the single-thread cost
+// of the atomic form.
+pub plain_add: (storage: [*]u64, words: u32, probes: u32, id: u32, n: u32): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: SEED }
+  done: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    filters.is_true(filters.bloom_add(storage, cfg, key(u64(id), i))) ? { done = done + u32(1) }
+    i = i + u32(1)
+  }
+  done
+}
+
+// The number of set bits, as a checksum the Go twin must reproduce.
+pub shared_ones: (cells: [*]Atomic[u64]): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(cells) {
+    x: u64 = atomic_load_relaxed(cells[i])
+    while x != u64(0) {
+      x = x & (x - u64(1))
+      total = total + u64(1)
+    }
+    i = i + u32(1)
+  }
+  total
+}
+
+main: (): i32 = 0

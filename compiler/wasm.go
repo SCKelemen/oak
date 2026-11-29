@@ -13,8 +13,8 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v15 inlines bounded register-only byte-vector expressions.
-const wasmEncodeRevision = "oak.wasm.encode.v15/" + wasm.StorageProfile
+// v20 emits i8x16.eq in the storage profile.
+const wasmEncodeRevision = "oak.wasm.encode.v20/" + wasm.StorageProfile
 
 const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 

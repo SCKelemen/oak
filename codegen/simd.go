@@ -380,7 +380,8 @@ func simdHelperSource(op, vec, elem string, lanes int) string {
 	case "load":
 		// The checked helper traps past the end; the `_proven` twin is emitted
 		// only where the checker proved `off + L <= len` (Oak.Extents
-		// vector_under_*), so it carries no check.
+		// vector_under_*), so it carries no check. Index from the block address
+		// so portable C can coalesce the loads without proving u32 additions cannot wrap.
 		for _, variant := range []string{"", "_proven"} {
 			fmt.Fprintf(&b, "static inline %s oak_simd_load_%s%s( oak_view_%s v, u32 off ) {\n", vec, vec, variant, elem)
 			if variant == "" {
@@ -388,7 +389,7 @@ func simdHelperSource(op, vec, elem string, lanes int) string {
 			}
 			fmt.Fprintf(&b, "  %s r;\n%s\n", vec, neonGuard)
 			fmt.Fprintf(&b, "  vst1q_%s(r.lanes, vld1q_%s(v.base + off));\n#else\n", neon, neon)
-			fmt.Fprintf(&b, "  for (int i = 0; i < %d; i++) { r.lanes[i] = v.base[off + (u32)i]; }\n#endif\n  return r;\n}\n", lanes)
+			fmt.Fprintf(&b, "  const %s *block = v.base + off;\n  for (int i = 0; i < %d; i++) { r.lanes[i] = block[i]; }\n#endif\n  return r;\n}\n", elem, lanes)
 		}
 
 	case "store":
@@ -614,7 +615,8 @@ func simdFloatHelperSource(op, vec, elem string, lanes int) string {
 	case "load":
 		// The checked helper traps past the end; the `_proven` twin is emitted
 		// only where the checker proved `off + L <= len` (Oak.Extents
-		// vector_under_*), so it carries no check.
+		// vector_under_*), so it carries no check. Index from the block address
+		// so portable C can coalesce the loads without proving u32 additions cannot wrap.
 		for _, variant := range []string{"", "_proven"} {
 			fmt.Fprintf(&b, "static inline %s oak_simd_load_%s%s( oak_view_%s v, u32 off ) {\n", vec, vec, variant, elem)
 			if variant == "" {
@@ -622,7 +624,7 @@ func simdFloatHelperSource(op, vec, elem string, lanes int) string {
 			}
 			fmt.Fprintf(&b, "  %s r;\n%s\n", vec, neonGuard)
 			fmt.Fprintf(&b, "  vst1q_%s(r.lanes, vld1q_%s(v.base + off));\n#else\n", neon, neon)
-			fmt.Fprintf(&b, "  for (int i = 0; i < %d; i++) { r.lanes[i] = v.base[off + (u32)i]; }\n#endif\n  return r;\n}\n", lanes)
+			fmt.Fprintf(&b, "  const %s *block = v.base + off;\n  for (int i = 0; i < %d; i++) { r.lanes[i] = block[i]; }\n#endif\n  return r;\n}\n", elem, lanes)
 		}
 	case "store":
 		for _, variant := range []string{"", "_proven"} {

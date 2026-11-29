@@ -90,11 +90,9 @@ func TestE2ENativeVectorLanes(t *testing.T) {
 		if unit == nil {
 			t.Fatalf("%s was not lowered natively:\n%s", shape.unit, joined)
 		}
-		// Verified: proven, or witnessed where the scalar accumulators'
-		// coupling is beyond the loop proof (the scalar form is witnessed
-		// too); never trusted.
-		if !strings.Contains(joined, "asm unit "+shape.unit+": proven equal to its Oak body") && !strings.Contains(joined, "asm unit "+shape.unit+": agrees with its Oak body") {
-			t.Errorf("%s must be verified; diagnostics:\n%s", shape.unit, joined)
+		// Both the packed loop and its scalar tail must pass induction.
+		if !strings.Contains(joined, "asm unit "+shape.unit+": proven equal to its Oak body") {
+			t.Errorf("%s must be proven; diagnostics:\n%s", shape.unit, joined)
 		}
 		if n := nativegen.VectorizedLanes(unit); n != 1 {
 			t.Errorf("%s must vectorize its accumulators once, got %d:\n%s\n%s", shape.unit, n, nativegen.Describe(unit), joined)

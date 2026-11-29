@@ -1098,3 +1098,348 @@ func TestFloatParseReferences(t *testing.T) {
 	}
 	t.Logf("%d results agree with strconv; of %d results for long spellings, strconv (%s) differs from the exact value on %d", agreed, long, runtime.Version(), misread)
 }
+
+func splitMix64Next(state *uint64) uint64 {
+	*state += 0x9E3779B97F4A7C15
+	z := *state
+	z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9
+	z = (z ^ (z >> 27)) * 0x94D049BB133111EB
+	return z ^ (z >> 31)
+}
+
+// TestE2EStdlibFloatFastPathStress verifies the Clinger, Eisel-Lemire, and
+// Schubfach fast paths against Go strconv across 5,000+ seeded random f64 bit
+// patterns, 5,000+ seeded random f32 bit patterns, every power-of-two boundary
+// and its +-1 ULP neighbors for both widths, and classic parse/format torture
+// cases (exact ties, subnormals, range ends, >800-digit inputs, specials, and
+// malformed spellings).
+func TestE2EStdlibFloatFastPathStress(t *testing.T) {
+	skipInShort(t)
+
+	// Part A: 5,000 seeded random f64 + 5,000 seeded random f32 + every
+	// power-of-two boundary (+-1 ULP) formatted byte-for-byte against Go
+	// strconv and round-tripped back through float_parse / float_parse_f32.
+	const randCount = 5000
+	var wantLines []string
+
+	// Mirror the exact Oak PRNG sequence to generate expected outputs.
+	state := uint64(0x20261129A5A5F0F0)
+	addF64 := func(bits uint64) {
+		v := math.Float64frombits(bits)
+		wantLines = append(wantLines, goShortest(v))
+	}
+	addF32 := func(bits uint32) {
+		v := math.Float32frombits(bits)
+		wantLines = append(wantLines, goShortest32(v))
+	}
+
+	// Specials and subnormal edges (f64).
+	for _, b := range []uint64{
+		0, 1 << 63, 1, 2, 3, 4, 5, (1 << 52) - 2, (1 << 52) - 1,
+		0x7FF0000000000000, 0xFFF0000000000000,
+	} {
+		addF64(b)
+	}
+	// All f64 normal power-of-two boundaries and +-1 ULP neighbors (exp 1..2046).
+	for exp := uint64(1); exp <= 2046; exp++ {
+		base := exp << 52
+		addF64(base - 1)
+		addF64(base)
+		addF64(base + 1)
+	}
+	// 5,000 structured random f64 bit patterns.
+	for i := uint64(0); i < randCount; i++ {
+		r := splitMix64Next(&state)
+		var b uint64
+		switch i % 5 {
+		case 0: // arbitrary bits (avoiding NaN)
+			b = r
+			if ((b >> 52) & 0x7FF) == 0x7FF {
+				b = (b & ^(uint64(0x7FF) << 52)) | (uint64(1023) << 52)
+			}
+		case 1: // subnormals
+			b = (r & ((1 << 52) - 1)) | (r & (1 << 63))
+		case 2: // moderate exponents
+			exp := uint64(960) + (r % 128)
+			b = (r & (1 << 63)) | (exp << 52) | (r & ((1 << 52) - 1))
+		case 3: // upper boundary near 2^53-1
+			exp := uint64(1) + (r % 2046)
+			b = (r & (1 << 63)) | (exp << 52) | (((1 << 52) - 1) - (r & 7))
+		default: // sparse mantissas across full exponent range
+			exp := uint64(1) + (r % 2046)
+			b = (r & (1 << 63)) | (exp << 52) | ((r & 0xFFFFF) << 32) | (r & 3)
+		}
+		addF64(b)
+	}
+
+	// Specials and subnormal edges (f32).
+	for _, b := range []uint32{
+		0, 1 << 31, 1, 2, 3, (1 << 23) - 2, (1 << 23) - 1,
+		0x7F800000, 0xFF800000,
+	} {
+		addF32(b)
+	}
+	// All f32 normal power-of-two boundaries and +-1 ULP neighbors (exp 1..254).
+	for exp := uint32(1); exp <= 254; exp++ {
+		base := exp << 23
+		addF32(base - 1)
+		addF32(base)
+		addF32(base + 1)
+	}
+	// 5,000 structured random f32 bit patterns.
+	for i := uint64(0); i < randCount; i++ {
+		r := splitMix64Next(&state)
+		r32 := uint32(r)
+		var b uint32
+		switch i % 4 {
+		case 0: // arbitrary bits (avoiding NaN)
+			b = r32
+			if ((b >> 23) & 0xFF) == 0xFF {
+				b = (b & ^(uint32(0xFF) << 23)) | (uint32(127) << 23)
+			}
+		case 1: // subnormals
+			b = (r32 & ((1 << 23) - 1)) | (r32 & (1 << 31))
+		case 2: // moderate exponents
+			exp := uint32(96) + (r32 % 64)
+			b = (r32 & (1 << 31)) | (exp << 23) | (r32 & ((1 << 23) - 1))
+		default: // upper boundary near 2^24-1
+			exp := uint32(1) + (r32 % 254)
+			b = (r32 & (1 << 31)) | (exp << 23) | (((1 << 23) - 1) - (r32 & 7))
+		}
+		addF32(b)
+	}
+
+	stressSrc := `import(std)
+putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+emit_line: (src: []u8): () {
+  i: u32 = u32(0)
+  while i < len(src) {
+    _ = putchar(c.Int(i32_bits_u32(u32(src[i]))))
+    i = i + u32(1)
+  }
+  _ = putchar(c.Int(10))
+}
+
+emit_rt_fail: (): () {
+  _ = putchar(c.Int(33))
+  _ = putchar(c.Int(82))
+  _ = putchar(c.Int(84))
+  _ = putchar(c.Int(10))
+}
+
+sm_step: (st: u64): u64 = st + u64(0x9E3779B97F4A7C15)
+
+sm_mix: (st: u64): u64 {
+  z: u64 = (st ^ (st >> u64(30))) * u64(0xBF58476D1CE4E5B9)
+  z = (z ^ (z >> u64(27))) * u64(0x94D049BB133111EB)
+  z ^ (z >> u64(31))
+}
+
+check_f64: (bits: u64): () {
+  out: [32]u8
+  n: u32 = u32(0)
+  ok: Bool = false
+  true ? {
+    dst: [*]u8 = span(&out)
+    r: Result[u32, FloatError] = float_format(dst, f64_bits_u64(bits))
+    ok = float_ok(r)
+    n = float_written(r)
+  }
+  whole: []u8 = view(&out)
+  txt: []u8 = whole[u32(0):n]
+  rt_ok: Bool = false
+  ok ? {
+    p: Result[f64, FloatError] = float_parse(txt)
+    rt_ok = p ? | .Ok(v) => u64_bits_f64(v) == bits | .Err(e) => false
+  }
+  rt_ok ? { emit_line(txt) } | { emit_rt_fail() }
+}
+
+check_f32: (bits: u32): () {
+  out: [32]u8
+  n: u32 = u32(0)
+  ok: Bool = false
+  true ? {
+    dst: [*]u8 = span(&out)
+    r: Result[u32, FloatError] = float_format_f32(dst, f32_bits_u32(bits))
+    ok = float_ok(r)
+    n = float_written(r)
+  }
+  whole: []u8 = view(&out)
+  txt: []u8 = whole[u32(0):n]
+  rt_ok: Bool = false
+  ok ? {
+    p: Result[f32, FloatError] = float_parse_f32(txt)
+    rt_ok = p ? | .Ok(v) => u32_bits_f32(v) == bits | .Err(e) => false
+  }
+  rt_ok ? { emit_line(txt) } | { emit_rt_fail() }
+}
+
+main: (): i32 {
+  st: u64 = u64(0x20261129A5A5F0F0)
+  check_f64(u64(0))
+  check_f64(u64(0x8000000000000000))
+  check_f64(u64(1))
+  check_f64(u64(2))
+  check_f64(u64(3))
+  check_f64(u64(4))
+  check_f64(u64(5))
+  check_f64(u64(4503599627370494))
+  check_f64(u64(4503599627370495))
+  check_f64(u64(0x7FF0000000000000))
+  check_f64(u64(0xFFF0000000000000))
+  exp: u64 = u64(1)
+  while exp <= u64(2046) {
+    base: u64 = exp << u64(52)
+    check_f64(base - u64(1))
+    check_f64(base)
+    check_f64(base + u64(1))
+    exp = exp + u64(1)
+  }
+  i: u64 = u64(0)
+  while i < u64(5000) {
+    st = sm_step(st)
+    r: u64 = sm_mix(st)
+    m: u64 = i % u64(5)
+    b: u64 = u64(0)
+    m == u64(0) ? {
+      b = r
+      ((b >> u64(52)) & u64(0x7FF)) == u64(0x7FF) ? {
+        b = (b & u64(0x800FFFFFFFFFFFFF)) | (u64(1023) << u64(52))
+      }
+    } | m == u64(1) ? {
+      b = (r & u64(0x000FFFFFFFFFFFFF)) | (r & u64(0x8000000000000000))
+    } | m == u64(2) ? {
+      e2: u64 = u64(960) + (r % u64(128))
+      b = (r & u64(0x8000000000000000)) | (e2 << u64(52)) | (r & u64(0x000FFFFFFFFFFFFF))
+    } | m == u64(3) ? {
+      e3: u64 = u64(1) + (r % u64(2046))
+      b = (r & u64(0x8000000000000000)) | (e3 << u64(52)) | (u64(0x000FFFFFFFFFFFFF) - (r & u64(7)))
+    } | {
+      e4: u64 = u64(1) + (r % u64(2046))
+      b = (r & u64(0x8000000000000000)) | (e4 << u64(52)) | ((r & u64(0xFFFFF)) << u64(32)) | (r & u64(3))
+    }
+    check_f64(b)
+    i = i + u64(1)
+  }
+  check_f32(u32(0))
+  check_f32(u32(0x80000000))
+  check_f32(u32(1))
+  check_f32(u32(2))
+  check_f32(u32(3))
+  check_f32(u32(8388606))
+  check_f32(u32(8388607))
+  check_f32(u32(0x7F800000))
+  check_f32(u32(0xFF800000))
+  exp32: u32 = u32(1)
+  while exp32 <= u32(254) {
+    base32: u32 = exp32 << u32(23)
+    check_f32(base32 - u32(1))
+    check_f32(base32)
+    check_f32(base32 + u32(1))
+    exp32 = exp32 + u32(1)
+  }
+  j: u64 = u64(0)
+  while j < u64(5000) {
+    st = sm_step(st)
+    r32: u32 = u32_trunc_u64(sm_mix(st))
+    m32: u64 = j % u64(4)
+    b32: u32 = u32(0)
+    m32 == u64(0) ? {
+      b32 = r32
+      ((b32 >> u32(23)) & u32(0xFF)) == u32(0xFF) ? {
+        b32 = (b32 & u32(0x807FFFFF)) | (u32(127) << u32(23))
+      }
+    } | m32 == u64(1) ? {
+      b32 = (r32 & u32(0x007FFFFF)) | (r32 & u32(0x80000000))
+    } | m32 == u64(2) ? {
+      e32: u32 = u32(96) + (r32 % u32(64))
+      b32 = (r32 & u32(0x80000000)) | (e32 << u32(23)) | (r32 & u32(0x007FFFFF))
+    } | {
+      e33: u32 = u32(1) + (r32 % u32(254))
+      b32 = (r32 & u32(0x80000000)) | (e33 << u32(23)) | (u32(0x007FFFFF) - (r32 & u32(7)))
+    }
+    check_f32(b32)
+    j = j + u64(1)
+  }
+  i32(0)
+}
+`
+	stdout, code, abnormal := buildAndRunOutput(t, "float_fast_stress_bits", stressSrc)
+	if abnormal || code != 0 {
+		t.Fatalf("float_fast_stress_bits exited (%d, abnormal=%v)", code, abnormal)
+	}
+	lines := strings.Split(strings.TrimRight(stdout, "\n"), "\n")
+	if len(lines) != len(wantLines) {
+		t.Fatalf("float_fast_stress_bits: %d lines printed, %d expected", len(lines), len(wantLines))
+	}
+	mismatches := 0
+	for i, want := range wantLines {
+		if lines[i] != want {
+			mismatches++
+			if mismatches <= 10 {
+				t.Errorf("float_fast_stress_bits line %d: got %q, want %q", i, lines[i], want)
+			}
+		}
+	}
+	if mismatches > 0 {
+		t.Fatalf("float_fast_stress_bits: %d of %d lines differed", mismatches, len(wantLines))
+	}
+
+	// Part B: Classic Eisel-Lemire / Clinger / Schubfach parse torture cases
+	// (ties to even/odd, exact 768-digit and 1075-digit subnormal/normal
+	// midpoints, truncated mantissas, Clinger edges, overflow midpoints,
+	// >800-digit integer parts, specials, and malformed spellings).
+	minNormMid := exactMidpoint(math.Float64frombits((1<<52)-1), math.Float64frombits(1<<52))
+	minSubMid := exactMidpoint(0, math.SmallestNonzeroFloat64)
+	maxF64Mid := "1.7976931348623158079372897140530230716608986575267996662364053632e308"
+	maxF64Above := "1.79769313486231580793728971405302307166089865752679966623640536321e308"
+	maxF32Mid := "3.40282356779733661637539395458142568448e38"
+	maxF32Above := "3.402823567797336616375393954581425684481e38"
+	tortureParses := []string{
+		// Exact ties to even & odd (f64 and f32) and truncated just above tie.
+		"9007199254740992.5", "9007199254740993.5",
+		"9007199254740992.50000000000000000001", "9007199254740992.49999999999999999999",
+		"16777216.5", "16777217.5", "16777216.50000000000000000001", "16777216.49999999999999999999",
+		// Clinger boundaries (2^53-1, 10^+-22; 2^24-1, 10^+-10).
+		"9007199254740991e22", "9007199254740991e-22", "9007199254740992e22",
+		"9007199254740991e23", "9007199254740991e-23", "9007199254740991e0",
+		"16777215e10", "16777215e-10", "16777216e10", "16777215e11", "16777215e-11",
+		// Famous Eisel-Lemire 128-bit halfway & second-word cases.
+		"73177701707893310e15", "144115188075855873e-1", "18014398509481985e-54",
+		"36028797018963969e-55", "72057594037927937e-56", "18014398509481984e-2",
+		"9223372036854775807", "9223372036854775808", "18446744073709551615",
+		"9999999999999999999", "9999999999999999999e-340", "9999999999999999999e289",
+		"9999999999999999999e290", "1000000000000000000e-342", "2470328229206232721e-342",
+		// Exact subnormal/normal/overflow midpoints and +1 ULP past them.
+		minNormMid, minNormMid + "1", minSubMid, minSubMid + "1",
+		maxF64Mid, maxF64Above, maxF32Mid, maxF32Above,
+		"2.2250738585072011e-308", "2.2250738585072012e-308", "2.2250738585072014e-308",
+		"1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308",
+		"1e-320", "5e-324", "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324",
+		"1.1754942106924411e-38", "1.1754942807573643e-38", "1.1754943508222875e-38",
+		"1.401298464324817e-45", "7.006492321624085e-46", "7.006492321624086e-46",
+		// 30+ digit mantissas and >800-digit integer parts.
+		"3.141592653589793238462643383279", "-3.1415926535897932384626433832795028841971",
+		"1" + strings.Repeat("0", 850) + "e-850",
+		"10000000000000001048576" + strings.Repeat("0", 785) + "e-785",
+		// Negative zero, specials, and invalid spellings.
+		"-0", "-0.0", "-0e999999", "+0.000", "0e-999999",
+		"inf", "+Inf", "-inf", "Infinity", "-INFINITY",
+		"", ".", "+", "-", "+.", "-.", "1e", "1e+", "1e-", "1e+-5", "1e-+5", "1e++5", "1e--5",
+		"1.2.3", "1e5e5", "1e999999", "-1e999999", "1e-999999", " 1", "1 ", "1_0", "0x1p0",
+		"infx", "+nan", "-nan", "nan0", "infinity1",
+	}
+	// Add powers of 10 across the full exponent range.
+	for _, e := range []int{-325, -324, -323, -320, -309, -308, -307, -46, -45, -44, -38, -23, -22, -10, -5, -4, 0, 5, 6, 10, 22, 23, 38, 39, 307, 308, 309} {
+		tortureParses = append(tortureParses, fmt.Sprintf("1e%d", e), fmt.Sprintf("-1e%d", e))
+	}
+
+	d := &floatDiff{}
+	for _, s := range tortureParses {
+		d.parse(s)
+	}
+	d.run(t, "float_fast_stress_parse")
+}
+

@@ -28,6 +28,7 @@ import (
 	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,6 +182,15 @@ func invariantEntryTests(items []Item, labels map[string]int, end, exitLabel, he
 	return start
 }
 
+// These integer tests update NZCV and leave every operand register intact.
+func integerFlagsOnly(mnemonic string) bool {
+	switch mnemonic {
+	case "cmp", "cmn", "tst", "ccmp", "ccmn":
+		return true
+	}
+	return false
+}
+
 // writesRegisterIn reports whether an instruction in items [from, to]
 // writes general register reg: a destination, a pair load's second, a
 // writeback base, or a call's caller-saved clobber.
@@ -199,7 +209,7 @@ func writesRegisterIn(items []Item, from, to, reg int) bool {
 		if mem, isMem := instr.Operands[len(instr.Operands)-1].(Memory); isMem && mem.Mode != MemOffset && mem.Base.Num == reg {
 			return true
 		}
-		if instr.Mnemonic == "cmp" || instr.Mnemonic == "cmn" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
+		if integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
 			continue
 		}
 		n := 1
@@ -1175,7 +1185,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for at := shape.header + 1; at < shape.bodyEnd; at++ {
 		instr, isInstr := x.items[at].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
 			continue
 		}
 		if instr.Mnemonic == "bl" || instr.Mnemonic == "call" {
@@ -1222,7 +1232,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for i := shape.bodyStart; i < shape.bodyEnd; i++ {
 		instr, isInstr := x.items[i].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
 			continue // no register written: compares, branches, stores
 		}
 		dest, isReg := instr.Operands[0].(Register)
@@ -1909,6 +1919,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 		}
 		merged, reason, ok := mergeLoopEvents(state.pathCondition(), ev, prior)
 		if !ok {
+			x.incompatibleLoopPaths = true
 			return nil, reason, false
 		}
 		x.loops[eventIndex-1] = merged
@@ -2608,7 +2619,7 @@ func (x *pathExecutor) callCarriedResults(shape loopShape, resultRegs []int) map
 		}
 		reads := instr.Operands
 		writes := false
-		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
+		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
 			reads = instr.Operands[1:]
 			writes = true
 		}
@@ -3368,13 +3379,19 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// The Oak path condition at the loop (an arm the loop sits in): a call
 	// summary's callee loops carry it as their reaching condition, with the
 	// machine's path at the call (summarizeCall).
-	ev := &loopEvent{index: lo.loopBase + len(lo.loops) + 1, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, oakPath: lo.path}
+	ev := &loopEvent{index: lo.loopBase + len(lo.loops) + 1, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, floats: map[string]bool{}, oakPath: lo.path}
 	if n := len(lo.loopStack); n > 0 {
 		ev.parent = lo.loopStack[n-1]
 	}
 	var carried []string
 	for name := range assigned {
 		if !declared[name] {
+			if view, ok := lo.views[name]; ok {
+				// A view may reach any leaf of its owner, even when
+				// the loop also writes the owner at a literal index.
+				name = view.owner
+				assignedPaths[name] = []string{name}
+			}
 			carried = append(carried, name)
 		}
 	}
@@ -3384,16 +3401,7 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// with the term each held at the header; they must hold it still after
 	// the body (checked below), else the event fails closed.
 	uncarried := map[string]*term{}
-	for _, name := range carried {
-		if view, isView := lo.views[name]; isView {
-			// A store through a view: its owner is the carried aggregate,
-			// whole (the view reaches any of its leaves).
-			if aggregates[view.owner] {
-				continue
-			}
-			name = view.owner
-			assignedPaths[name] = []string{name}
-		}
+	for _, name := range slices.Compact(carried) {
 		local, isLocal := lo.locals[name]
 		if !isLocal {
 			if _, isSpan := lo.spans[name]; isSpan {
@@ -3421,6 +3429,9 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 				leaf := leaves[path]
 				ev.vars = append(ev.vars, path)
 				ev.width[path] = leaf.typ.width
+				if leaf.typ.float {
+					ev.floats[path] = true
+				}
 				ev.header[path] = leaf.scalar
 				fresh := paramTerm(ev.freshName(path), leaf.typ.width)
 				lo.fresh[fresh.name] = leaf.typ.width
@@ -3433,9 +3444,6 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 		ev.width[name] = local.width
 		ev.header[name] = local.value
 		if _, isFloat := lo.floats[name]; isFloat {
-			if ev.floats == nil {
-				ev.floats = map[string]bool{}
-			}
 			ev.floats[name] = true
 		}
 		fresh := paramTerm(ev.freshName(name), local.width)
@@ -3888,8 +3896,8 @@ func assignedLocalsInArms(match *ast.MatchExpression, into map[string]bool) {
 
 // assignedFieldPaths collects, for each local a loop body assigns into, the
 // access paths of the assignments: the local itself for `r = …`, `r.f` for
-// `r.f = …` and for `r.f[i] = …` (the element index is dynamic: the whole
-// field), `r.f.g` through nested fields — the same scopes assignedLocals
+// `r.f = …` and for `r.f[i] = …` with a dynamic index, and the precise
+// leaf for literal indices and nested fields — the same scopes assignedLocals
 // walks (nested loops, the arms of statement conditionals).
 func assignedFieldPaths(body *ast.BlockStatement, into map[string][]string) {
 	if body == nil {
@@ -3926,8 +3934,8 @@ func assignedFieldPathsInArms(match *ast.MatchExpression, into map[string][]stri
 }
 
 // indexFieldPath is the root local of an assignment target and the static
-// field path from it: `r.f.g` for `r.f.g = …`, `r.f` for `r.f[i] = …` and
-// for `r.f[i].x = …` (past an element index the path is the array field).
+// path from it. A literal subscript selects one element. A dynamic
+// subscript stops the path at the array because any element may change.
 func indexFieldPath(e ast.Expression) (root string, path string) {
 	var chain []*ast.IndexExpression
 	for e != nil {
@@ -3947,11 +3955,14 @@ func indexFieldPath(e ast.Expression) (root string, path string) {
 	}
 	path = root
 	for k := len(chain) - 1; k >= 0; k-- {
-		field, isField := chain[k].Index.(*ast.Identifier)
-		if !chain[k].Dot || !isField {
-			break // an element index: the whole array field from here
+		index := chain[k]
+		if field, ok := index.Index.(*ast.Identifier); index.Dot && ok {
+			path += "." + field.Value
+		} else if literal, ok := index.Index.(*ast.IntegerLiteral); !index.Dot && ok && literal.Value >= 0 {
+			path += fmt.Sprintf("[%d]", literal.Value)
+		} else {
+			break
 		}
-		path += "." + field.Value
 	}
 	return root, path
 }
@@ -4342,8 +4353,15 @@ func laneSlots(events []*loopEvent, machine []*loopEvent) []loopSlot {
 	return slots
 }
 
-// verifyLoops is the loop-mode verdict: witnesses, then the coupling proof.
+// verifyLoops is the loop-mode verdict: structural loop checks and the
+// concrete witness pass run once, then the coupling proof (first under
+// abstracted reach conditions when any loop carries one, else directly
+// under the full premises).
 func verifyLoops(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, lowering *oakLowering, asmTerms, oakTerms []*term, width int) Verdict {
+	checked, early, done := runLoopWitnesses(fn, sig, oakBody, exec, lowering, asmTerms, width)
+	if done {
+		return early
+	}
 	// The coupling first under reach conditions abstracted: each loop's
 	// condition for being reached — on the Oak side the arm it sits in, on
 	// the machine side the path to the call it came through — is a fresh
@@ -4355,47 +4373,21 @@ func verifyLoops(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expressio
 	// the diagrams ran out on; the OS pilots' walkers need them, and keep
 	// them through the second run.
 	if hasReachConditions(exec.loops, lowering.loops) {
-		if verdict := verifyLoopsWith(fn, sig, oakBody, exec, lowering, asmTerms, oakTerms, width, true); verdict.Kind == VerdictProven {
+		if verdict := verifyLoopsWith(fn, sig, oakBody, exec, lowering, asmTerms, oakTerms, width, true, checked); verdict.Kind == VerdictProven {
 			return verdict
 		}
 	}
-	return verifyLoopsWith(fn, sig, oakBody, exec, lowering, asmTerms, oakTerms, width, false)
+	return verifyLoopsWith(fn, sig, oakBody, exec, lowering, asmTerms, oakTerms, width, false, checked)
 }
 
-// abstractAttemptShare is the fraction of the proof's allowances the
-// reach-abstracted first attempt of a loop proof may spend (verifyLoops).
-const abstractAttemptShare = 16
-
-// deepNestLoops is the loop-event count from which a loop proof's
-// reach-abstracted attempt spends the whole allowance (verifyLoops).
-const deepNestLoops = 13
-
-// hasReachConditions reports whether any loop event carries a reach
-// condition the coupling's premises would conjoin.
-func hasReachConditions(asmLoops, oakLoops []*loopEvent) bool {
-	for _, ev := range asmLoops {
-		if ev != nil && ev.reached != nil {
-			return true
-		}
-	}
-	for _, ev := range oakLoops {
-		if ev != nil && ev.oakPath != nil {
-			return true
-		}
-	}
-	return false
-}
-
-func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, lowering *oakLowering, asmTerms, oakTerms []*term, width int, abstractReach bool) Verdict {
-	// A scalar result is one term a side; a record result through memory
-	// is its words (verifyChunk): one coupling proves them all. asmTerm
-	// stands for "there is a result".
+// runLoopWitnesses checks loop structure/nesting and runs the bounded concrete
+// witness pass once per loop verification so reach-abstracted and full-premise
+// coupling attempts share the witness results without repeating concrete runs.
+func runLoopWitnesses(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, lowering *oakLowering, asmTerms []*term, width int) (checked int, early Verdict, done bool) {
 	var asmTerm *term
 	if len(asmTerms) > 0 {
 		asmTerm = asmTerms[0]
 	}
-	// wordOf is the record chunk that word k of the result is: the run's
-	// chunk for a one-term result (a register chunk verified on its own).
 	wordOf := func(k int) int {
 		if len(asmTerms) == 1 {
 			return exec.resultChunk
@@ -4408,14 +4400,14 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	asmLoops, oakLoops := exec.loops, lowering.loops
 	switch {
 	case len(asmLoops) == 0:
-		return trusted("the Oak body has a data-dependent loop but the asm body does not")
+		return 0, trusted("the Oak body has a data-dependent loop but the asm body does not"), true
 	case len(oakLoops) == 0:
 		if os.Getenv("OAK_VERIFY_TRACE") != "" {
 			for _, ev := range asmLoops {
 				fmt.Fprintf(os.Stderr, "verify %s: asm loop event %d (parent %d, oak-derived %v): vars %v, cond %s\n", fn.Name, ev.index, ev.parent, ev.oakDerived, ev.vars, ev.cond)
 			}
 		}
-		return trusted("the asm body has a data-dependent loop but the Oak body does not")
+		return 0, trusted("the asm body has a data-dependent loop but the Oak body does not"), true
 	case len(asmLoops) != len(oakLoops):
 		if os.Getenv("OAK_VERIFY_TRACE") != "" {
 			for _, ev := range asmLoops {
@@ -4425,14 +4417,14 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 				fmt.Fprintf(os.Stderr, "verify %s: oak loop event %d (parent %d): vars %v, cond %s\n", fn.Name, ev.index, ev.parent, ev.vars, ev.cond)
 			}
 		}
-		return trusted(fmt.Sprintf("the asm body has %d data-dependent loops, the Oak body %d", len(asmLoops), len(oakLoops)))
+		return 0, trusted(fmt.Sprintf("the asm body has %d data-dependent loops, the Oak body %d", len(asmLoops), len(oakLoops))), true
 	}
 	if len(asmLoops) > loopEventBudget {
 		// The events of several summarized calls add up past what one
 		// body may hold (loopEventBudget bounds each summary, not their
 		// sum): the coupling search over twenty-one events ran for an
 		// hour in `add_bits` and decided nothing.
-		return trusted(fmt.Sprintf("more data-dependent loops than the verifier's budget (%d, with the callees' summarized)", len(asmLoops)))
+		return 0, trusted(fmt.Sprintf("more data-dependent loops than the verifier's budget (%d, with the callees' summarized)", len(asmLoops))), true
 	}
 	for k := range asmLoops {
 		if asmLoops[k].parent != oakLoops[k].parent {
@@ -4444,20 +4436,13 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 					fmt.Fprintf(os.Stderr, "verify %s: oak loop event %d (parent %d): vars %v\n", fn.Name, ev.index, ev.parent, ev.vars)
 				}
 			}
-			return trusted("the data-dependent loops nest differently on the two sides")
+			return 0, trusted("the data-dependent loops nest differently on the two sides"), true
 		}
 	}
 	// Compare completed concrete runs, including the final memories of
 	// unit functions. The induction can still prove a loop independently.
-	checked := 0
 	work := 0
-	stageStarted := time.Now()
-	stage := func(name string) {
-		if os.Getenv("OAK_VERIFY_TRACE") != "" {
-			fmt.Fprintf(os.Stderr, "verify %s: %s took %s\n", fn.Name, name, time.Since(stageStarted).Round(time.Millisecond))
-		}
-		stageStarted = time.Now()
-	}
+	started := time.Now()
 	for _, env := range loopWitnessInputs(fn, sig) {
 		if !lowering.inDomain(env) {
 			continue // a union tag outside its variants: not a well-typed input
@@ -4499,7 +4484,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			// The machine traps on this input and the Oak body yields a
 			// value (its own traps are noted in a witness run): the
 			// trapping inputs are not the same on the two sides.
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): the machine traps where Oak yields a value", fn.Name, describeEnv(names, env))}, true
 		}
 		if !okA || !okO || asmValue == trapPath || concrete.witnessTrapped {
 			// Beyond the unrolling budget on this input, or an input on
@@ -4510,15 +4495,15 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		if asmTerm != nil {
 			asmValues := append([]*term{asmValue}, asmRun.moreResults...)
 			if len(asmValues) != len(asmTerms) || len(oakValues) != len(asmTerms) {
-				return trusted(fmt.Sprintf("a witness run delivered %d of the result's %d words", len(asmValues), len(asmTerms)))
+				return 0, trusted(fmt.Sprintf("a witness run delivered %d of the result's %d words", len(asmValues), len(asmTerms))), true
 			}
 			for k := range asmTerms {
 				got, want := truncate(maskResult(fn, sig, asmValues[k], wordOf(k)), width).eval(env), oakValues[k].eval(env)
 				if got != want {
 					if len(asmTerms) > 1 {
-						return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in word %d of the result: asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), k, got, want)}
+						return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in word %d of the result: asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), k, got, want)}, true
 					}
-					return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), got, want)}
+					return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents): asm yields %d, Oak yields %d", fn.Name, describeEnv(names, env), got, want)}, true
 				}
 			}
 		}
@@ -4527,12 +4512,61 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		// every index either side stored (elsewhere both hold the fixed
 		// memory) — a wrong store in a loop body is refuted here.
 		if span, index, got, want, differ := concreteMemoriesDiffer(asmRun.writes, concrete.writes, lowering, env); differ {
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in the span %s at index %d: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), span, index, got, want)}
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in the span %s at index %d: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), span, index, got, want)}, true
 		}
 		if cell, got, want, differ := concreteCellsDiffer(asmRun, concrete, env); differ {
-			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), cell, got, want)}
+			return 0, Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s (fixed element contents) in package global %s: asm leaves %d, Oak leaves %d", fn.Name, describeEnv(names, env), cell, got, want)}, true
 		}
 		checked++
+	}
+	if os.Getenv("OAK_VERIFY_TRACE") != "" {
+		fmt.Fprintf(os.Stderr, "verify %s: the witness pass (%d inputs, %d work) took %s\n", fn.Name, checked, work, time.Since(started).Round(time.Millisecond))
+	}
+	return checked, Verdict{}, false
+}
+
+// abstractAttemptShare is the fraction of the proof's allowances the
+// reach-abstracted first attempt of a loop proof may spend (verifyLoops).
+const abstractAttemptShare = 16
+
+// deepNestLoops is the loop-event count from which a loop proof's
+// reach-abstracted attempt spends the whole allowance (verifyLoops).
+const deepNestLoops = 13
+
+// hasReachConditions reports whether any loop event carries a reach
+// condition the coupling's premises would conjoin.
+func hasReachConditions(asmLoops, oakLoops []*loopEvent) bool {
+	for _, ev := range asmLoops {
+		if ev != nil && ev.reached != nil {
+			return true
+		}
+	}
+	for _, ev := range oakLoops {
+		if ev != nil && ev.oakPath != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression, exec *pathExecutor, lowering *oakLowering, asmTerms, oakTerms []*term, width int, abstractReach bool, checked int) Verdict {
+	// A scalar result is one term a side; a record result through memory
+	// is its words (verifyChunk): one coupling proves them all. asmTerm
+	// stands for "there is a result".
+	var asmTerm *term
+	if len(asmTerms) > 0 {
+		asmTerm = asmTerms[0]
+	}
+	trusted := func(reason string) Verdict {
+		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (%s) — trusted per docs/spec/94-assembler.md §5", fn.Name, reason)}
+	}
+	asmLoops, oakLoops := exec.loops, lowering.loops
+	stageStarted := time.Now()
+	stage := func(name string) {
+		if os.Getenv("OAK_VERIFY_TRACE") != "" {
+			fmt.Fprintf(os.Stderr, "verify %s: %s took %s\n", fn.Name, name, time.Since(stageStarted).Round(time.Millisecond))
+		}
+		stageStarted = time.Now()
 	}
 	// No concrete input deciding the loops within budget (a callee's loop
 	// over a count the memory holds) leaves the witnesses empty; the
@@ -4549,11 +4583,13 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		if strings.HasPrefix(name, "reach#") {
 			return 1
 		}
-		var k int
-		var reg string
-		if n, _ := fmt.Sscanf(name, "loop%d.%s", &k, &reg); n == 2 && k >= 1 && k <= len(asmLoops) {
-			if w, isReg := asmLoops[k-1].width[reg]; isReg {
-				return w
+		if strings.HasPrefix(name, "loop") {
+			if dot := strings.IndexByte(name, '.'); dot > 4 {
+				if k, err := strconv.Atoi(name[4:dot]); err == nil && k >= 1 && k <= len(asmLoops) {
+					if w, isReg := asmLoops[k-1].width[name[dot+1:]]; isReg {
+						return w
+					}
+				}
 			}
 		}
 		return lowering.declaredWidth(name)
@@ -4633,7 +4669,6 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// after the loop; an accumulator's spill slot, reloaded past the loop,
 	// rather than the register that held it inside the body, which the
 	// header values (both zero) cannot tell apart.
-	stage(fmt.Sprintf("the witness pass (%d inputs, %d work)", checked, work))
 	defer func() { stage("the coupling and the decisions") }()
 	exitReadAsm := exitReadSymbols(asmLoops, asmTerms...)
 	exitReadOak := exitReadSymbols(oakLoops, oakTerms...)
@@ -5208,6 +5243,10 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			return false, nil
 		}
 		if i == len(slots) {
+			// Check every loop's continue condition before any body
+			// preservation: conditions are small and refute wrong pairings
+			// immediately without spending diagram budget on large state
+			// preservation obligations of earlier loops.
 			for k := range oakLoops {
 				oakEv, asmEv := oakLoops[k], asmLoops[k]
 				if equal, decided := implies(bodyPremise(k, sigma, false), substitute(oakEv.cond, sigma), substitute(asmEv.cond, sigma)); !decided || !equal {
@@ -5244,6 +5283,9 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 					}
 					return false, conflictOf(asmEv.cond)
 				}
+			}
+			for k := range oakLoops {
+				oakEv, asmEv := oakLoops[k], asmLoops[k]
 				premise := bodyPremise(k, sigma, true)
 				for _, s := range slots {
 					if s.event != k {
@@ -6869,7 +6911,7 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			fmt.Fprintf(os.Stderr, "verify: pruned under the premise: a %d nodes, b %d nodes, same=%v\n", termSize(a, map[*term]int{}), termSize(b, map[*term]int{}), equalTerms(a, b))
 		}
 	}
-	if equalTermsAtDeclaredWidths(a, b, widthOf) {
+	if equalTermsAtDeclaredWidths(a, b, widthOf) || termsEquivalent(a, b, width) {
 		return true, true // the same term on both sides: no diagram needed
 	}
 	if equalReductions(a, b) {
@@ -6896,6 +6938,17 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			fmt.Fprintf(os.Stderr, "verify: refuted by a valuation at depth %d: a %d nodes, b %d nodes, premise %d nodes\n  a: %s\n  b: %s\n  premise: %s\n", depth, termSize(a, map[*term]int{}), termSize(b, map[*term]int{}), termSize(premise, map[*term]int{}), abbreviate(a.String(), 700), abbreviate(b.String(), 700), abbreviate(premise.String(), 1500))
 		}
 		return false, true
+	}
+	// A successful split proves the equality under both possible guard
+	// values. Unsettled cases leave the ordinary proof search available.
+	if depth == 0 && branching && budget.loop && !budget.optimistic {
+		if guard := loopMemoryReadGuard(a); guard != nil {
+			if holds, decided := budget.bounded(optimisticNodeBudget, func(attempt *nodeBudget) (bool, bool) {
+				return splitDecideOn(premise, a, b, guard, widthOf, attempt, depth)
+			}); holds && decided {
+				return true, true
+			}
+		}
 	}
 	if premise.kind != termConst && termSize(a, map[*term]int{})+termSize(b, map[*term]int{}) <= smallSides {
 		// Small sides may agree without any premise (`g < n` against
@@ -6959,6 +7012,9 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	}
 	if holds, decided := impliesEqualCongruent(premise, a, b, widthOf, budget, depth); decided {
 		return holds, true
+	}
+	if wordsEqual(a, b, width) {
+		return true, true
 	}
 	blasters := equalityBlasters(names, widths, a, b)
 	if cb := componentBlaster(names, widths, premise, a, b); cb != nil && !verifyOff("components") {
@@ -8151,6 +8207,23 @@ func laneTests(t *term) (lanes []*term, negated bool, ok bool) {
 	return lanes, negated, true
 }
 
+const loopReadChoiceNodeLimit = 512
+
+// A loop that reads values through a second memory read can carry both the
+// entry and loop memories under the same input test. Splitting this small
+// predicate avoids a separate alias decision for each possible combination
+// of nested reads. Limit the search to modest terms and a plain input test.
+func loopMemoryReadGuard(t *term) *term {
+	if _, large := dagNodes(loopReadChoiceNodeLimit, t); large {
+		return nil
+	}
+	guard := premiseSelectCondition(canonical(t))
+	if guard == nil || guard.kind != termCmp || guard.left.kind != termParam || guard.right.kind != termConst {
+		return nil
+	}
+	return guard
+}
+
 // splitCondition chooses the truth value of the smaller whole side for two
 // nonconstant Boolean predicates with a large branch. A guard equality is
 // then proved under the source guard and its negation, retaining the context
@@ -8730,13 +8803,21 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 	// Under the element reads' functional consistency (blaster.consistency)
 	// the premise and the reads' equalities together may imply the
 	// coupling where the independent reads did not.
-	premiseHolds := bl.apply(opAnd, pBits[0], bl.consistency())
-	implication = bl.apply(opOr, bl.not(premiseHolds), allEqual)
+	// pBits[0] & consistency -> allEqual iff (!implication) & consistency == false.
+	diff := bl.bdd.not(implication)
+	// Before building Ackermann consistency clauses over selects/applications,
+	// test one concrete satisfying path of diff under exact evaluation (which
+	// uses a consistent memory and deterministic function interpretation):
+	// a concrete disagreement refutes premise -> (a == b) soundly in O(|DAG|).
+	if env := bl.counterexampleOf(diff); premise.eval(env)&1 != 0 && (a.eval(env)&mask(width)) != (b.eval(env)&mask(width)) {
+		return false, true
+	}
+	diff = bl.conjoinConsistency(diff)
 	stage("the consistency")
 	if bl.bdd.exceeded {
 		return false, false
 	}
-	return implication == bddTrue, true
+	return diff == bddFalse, true
 }
 
 // refutedByValuation looks for a valuation of the symbols satisfying the
@@ -8783,11 +8864,24 @@ func refutedByValuationWithin(premise, a, b *term, names []string, widths map[st
 	// decided one way or the other by the symbol taking the constant and
 	// its neighbors, so each such pair is tried with the rest random.
 	var targets []comparisonTarget
-	collectTargets(premise, &targets, map[*term]bool{})
-	collectTargets(a, &targets, map[*term]bool{})
-	collectTargets(b, &targets, map[*term]bool{})
-	if len(targets) > couplingTargets {
-		targets = targets[:couplingTargets]
+	seenTargets := map[*term]bool{}
+	collectTargets(a, &targets, seenTargets)
+	collectTargets(b, &targets, seenTargets)
+	collectTargets(premise, &targets, seenTargets)
+	if len(targets) > 1 {
+		unique := targets[:0]
+		seenPair := make(map[comparisonTarget]bool, len(targets))
+		for _, target := range targets {
+			if seenPair[target] {
+				continue
+			}
+			seenPair[target] = true
+			unique = append(unique, target)
+			if len(unique) >= couplingTargets {
+				break
+			}
+		}
+		targets = unique
 	}
 	// The terms are numbered once and evaluated through slices
 	// (termEvaluator, as decideEqual's witness pass evaluates); the
@@ -8830,24 +8924,26 @@ func refutedByValuationWithin(premise, a, b *term, names []string, widths map[st
 			}
 		}
 	}
+	env := make(map[string]uint64, len(free))
 	for _, target := range targets {
 		for _, delta := range []uint64{0, 1, ^uint64(0)} {
-			env := map[string]uint64{}
+			clear(env)
 			for _, name := range free {
 				env[name] = random() & mask(widths[name])
 			}
 			env[target.name] = (target.value + delta) & mask(widths[target.name])
 			settle(env, target.name)
-			if evaluator.evaluate(premise, env) != 0 && evaluator.evaluate(a, env) != evaluator.evaluate(b, env) {
+			evaluator.begin()
+			if evaluator.eval(premise, env) != 0 && evaluator.eval(a, env) != evaluator.eval(b, env) {
 				if os.Getenv("OAK_VERIFY_REFUTATION_TRACE") != "" {
-					fmt.Fprintf(os.Stderr, "verify: refuting valuation (target %s): %v: a %d, b %d\n", target.name, env, evaluator.evaluate(a, env), evaluator.evaluate(b, env))
+					fmt.Fprintf(os.Stderr, "verify: refuting valuation (target %s): %v: a %d, b %d\n", target.name, env, evaluator.eval(a, env), evaluator.eval(b, env))
 				}
 				return true
 			}
 		}
 	}
 	for round := 0; round < rounds; round++ {
-		env := map[string]uint64{}
+		clear(env)
 		for _, name := range free {
 			value := random()
 			switch round % 5 {
@@ -8868,12 +8964,13 @@ func refutedByValuationWithin(premise, a, b *term, names []string, widths map[st
 		if round%2 == 1 {
 			settle(env, "")
 		}
-		if evaluator.evaluate(premise, env) == 0 {
+		evaluator.begin()
+		if evaluator.eval(premise, env) == 0 {
 			continue
 		}
-		if evaluator.evaluate(a, env) != evaluator.evaluate(b, env) {
+		if evaluator.eval(a, env) != evaluator.eval(b, env) {
 			if os.Getenv("OAK_VERIFY_REFUTATION_TRACE") != "" {
-				fmt.Fprintf(os.Stderr, "verify: refuting valuation (round %d): %v: a %d, b %d\n", round, env, evaluator.evaluate(a, env), evaluator.evaluate(b, env))
+				fmt.Fprintf(os.Stderr, "verify: refuting valuation (round %d): %v: a %d, b %d\n", round, env, evaluator.eval(a, env), evaluator.eval(b, env))
 			}
 			return true
 		}
@@ -8975,26 +9072,47 @@ type comparisonTarget struct {
 }
 
 // collectTargets gathers the (symbol, constant) pairs of the comparisons
-// in a term, looking through width changes of the symbol.
+// in a term, looking through width masks and constant additive offsets of
+// the symbol (so `(x + 1) <= 56` targets `x = 55` and its neighbors).
 func collectTargets(t *term, into *[]comparisonTarget, visited map[*term]bool) {
 	if t == nil || visited[t] {
 		return
 	}
 	visited[t] = true
 	if t.kind == termCmp {
-		symbol := func(side *term) (string, bool) {
-			for side != nil && side.kind == termBinary && side.op == "and" && side.right.kind == termConst && isLowMask(side.right.value) {
-				side = side.left
+		symbolOffset := func(side *term) (string, uint64, bool) {
+			var offset uint64
+			for side != nil && side.kind == termBinary {
+				if side.op == "and" && side.right.kind == termConst && isLowMask(side.right.value) {
+					side = side.left
+					continue
+				}
+				if side.op == "add" && side.right.kind == termConst {
+					offset += side.right.value
+					side = side.left
+					continue
+				}
+				if side.op == "add" && side.left.kind == termConst {
+					offset += side.left.value
+					side = side.right
+					continue
+				}
+				if side.op == "sub" && side.right.kind == termConst {
+					offset -= side.right.value
+					side = side.left
+					continue
+				}
+				break
 			}
 			if side != nil && side.kind == termParam {
-				return side.name, true
+				return side.name, offset, true
 			}
-			return "", false
+			return "", 0, false
 		}
-		if name, isSymbol := symbol(t.left); isSymbol && t.right.kind == termConst {
-			*into = append(*into, comparisonTarget{name: name, value: t.right.value})
-		} else if name, isSymbol := symbol(t.right); isSymbol && t.left.kind == termConst {
-			*into = append(*into, comparisonTarget{name: name, value: t.left.value})
+		if name, offset, isSymbol := symbolOffset(t.left); isSymbol && t.right.kind == termConst {
+			*into = append(*into, comparisonTarget{name: name, value: t.right.value - offset})
+		} else if name, offset, isSymbol := symbolOffset(t.right); isSymbol && t.left.kind == termConst {
+			*into = append(*into, comparisonTarget{name: name, value: t.left.value - offset})
 		}
 	}
 	collectTargets(t.cond, into, visited)
@@ -9044,6 +9162,9 @@ func headersEqual(hr, hx *term, widthOf func(string) int) bool {
 	}
 	cr, cx := canonical(hr), canonical(hx)
 	if equalTerms(cr, cx) {
+		return true
+	}
+	if cr.width == cx.width && (termsEquivalent(cr, cx, cr.width) || wordsEqual(cr, cx, cr.width)) {
 		return true
 	}
 	if termSize(cr, map[*term]int{})+termSize(cx, map[*term]int{}) > headerEqualityTermLimit {

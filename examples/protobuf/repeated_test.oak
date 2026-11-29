@@ -1,0 +1,139 @@
+package main
+
+import(testing)
+import("protobuf")
+
+window_is: (result: Result[Option[protobuf.Field], protobuf.Error], start: u32, size: u32): Bool =
+  result ? | .Err(_) => false | .Ok(item) => {
+    item ? | .None => false | .Some(f) => f.start == start && f.size == size && f.next == start + size
+  }
+
+exhausted: (result: Result[Option[protobuf.Field], protobuf.Error]): Bool =
+  result ? | .Err(_) => false | .Ok(item) => { item ? | .None => true | .Some(_) => false }
+
+// Read a sequence with an empty element, an intervening varint of the same
+// field number, an ordinary string, arbitrary bytes, and a malformed suffix.
+TestRepeatedWindows: (): () {
+  src: []u8 = str_bytes("\x0a\x00\x08\x03\x0a\x01x\x12\x01\xff\x80")
+  first: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(src, u32(0), u32(1))
+  test_check(window_is(first, u32(2), u32(0)), u32(7410))
+  second: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(src, u32(2), u32(1))
+  test_check(window_is(second, u32(6), u32(1)), u32(7411))
+  raw: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, u32(0), u32(2))
+  test_check(window_is(raw, u32(9), u32(1)), u32(7412))
+  bad_text: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(src, u32(7), u32(2))
+  test_check(bad_text ? | .Err(.Malformed) => true | _ => false, u32(7413))
+  tail: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(src, u32(7), u32(1))
+  test_check(tail ? | .Err(.Malformed) => true | _ => false, u32(7414))
+  missing: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src[u32(0):u32(10)], u32(0), u32(3))
+  eof: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, len(src), u32(1))
+  test_check(exhausted(missing), u32(7415))
+  test_check(exhausted(eof), u32(7416))
+  past: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, u32(4294967295), u32(1))
+  invalid: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, len(src), u32(536870912))
+  test_check(past ? | .Err(.Malformed) => true | _ => false, u32(7417))
+  test_check(invalid ? | .Err(.Malformed) => true | _ => false, u32(7418))
+  group: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(str_bytes("\x0b"), u32(0), u32(1))
+  test_check(group ? | .Err(.UnsupportedWireType) => true | _ => false, u32(7419))
+}
+
+// Round-trip two occurrences across tag and length-prefix widths. A short
+// second write must leave every byte in the destination untouched.
+PropertyRepeatedAppend: (tape: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  tags: [5]u32 = [u32(1), u32(16), u32(2048), u32(262144), u32(536870911)]
+  number: u32 = tags[test_range(choices, tape, u32(0), u32(4))]
+  sizes: [6]u32 = [u32(0), u32(1), u32(126), u32(127), u32(128), u32(255)]
+  width: u32 = sizes[test_range(choices, tape, u32(0), u32(5))]
+  payload: [255]u8
+  i: u32 = 0
+  while i < width {
+    payload[i] = u8_trunc_u32(i)
+    i = i + u32(1)
+  }
+  wire: [272]u8
+  first: u32 = protobuf.put_bytes(span(&wire), u32(0), number, str_bytes("")) ? | .Ok(n) => n | _ => u32(0)
+  second: u32 = protobuf.put_bytes(span(&wire), first, number, view(&payload)[u32(0):width]) ? | .Ok(n) => n | _ => u32(0)
+  test_check(second > first && first >= u32(2), u32(7431))
+  src: []u8 = view(&wire)[u32(0):second]
+  test_check(window_is(protobuf.next_bytes(src, u32(0), number), first, u32(0)), u32(7432))
+  test_check(window_is(protobuf.next_bytes(src, first, number), second - width, width), u32(7433))
+  test_check(exhausted(protobuf.next_bytes(src, second, number)), u32(7434))
+  // Give the writer exactly one byte too little in a separate sentinel-filled buffer.
+  short: [272]u8
+  i = u32(0)
+  while i < second { short[i] = u8(165); i = i + u32(1) }
+  failed: Result[u32, protobuf.Error] = protobuf.put_bytes(span(&short)[u32(0):second - u32(1)], first, number, view(&payload)[u32(0):width])
+  test_check(failed ? | .Err(.NoSpace) => true | _ => false, u32(7435))
+  i = u32(0)
+  while i < second { test_check(short[i] == u8(165), u32(7436)); i = i + u32(1) }
+}
+
+// Independent layout: each byte becomes an unrelated varint followed by a
+// length-delimited element of length zero or one. Check every borrowed range.
+FuzzRepeatedWindows: (data: []u8): () {
+  wire: [320]u8
+  used: u32 = 0
+  n: u32 = len(data) < u32(64) ? len(data) | u32(64)
+  i: u32 = 0
+  while i < n {
+    wire[used] = u8(16)
+    wire[used + u32(1)] = data[i] & u8(127)
+    wire[used + u32(2)] = u8(10)
+    width: u8 = data[i] & u8(1)
+    wire[used + u32(3)] = width
+    used = used + u32(4)
+    width != u8(0) ? { wire[used] = data[i]; used = used + u32(1) }
+    i = i + u32(1)
+  }
+  src: []u8 = view(&wire)[u32(0):used]
+  offset: u32 = 0
+  i = u32(0)
+  while i < n {
+    start: u32 = offset + u32(4)
+    width: u32 = u32(data[i] & u8(1))
+    next: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, offset, u32(1))
+    test_check(window_is(next, start, width), u32(7420))
+    text: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(src, offset, u32(1))
+    valid: Bool = width == u32(0) || data[i] < u8(128)
+    test_check(valid ? window_is(text, start, width) | { text ? | .Err(.Malformed) => true | _ => false }, u32(7421))
+    offset = start + width
+    i = i + u32(1)
+  }
+  done: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_bytes(src, offset, u32(1))
+  test_check(exhausted(done), u32(7422))
+}
+
+// Keep the last completed offset and retry the incomplete suffix as more
+// input arrives. Each element is delivered exactly once across all chunkings.
+SimRepeatedChunks: (tape: []u8): () {
+  wire: []u8 = str_bytes("\x0a\x00\x10\x01\x0a\x03oak\x0a\x00")
+  expected: [3]u32 = [u32(2), u32(9), u32(11)]
+  count: u32 = 0
+  cursor: u32 = 0
+  end: u32 = 0
+  step: u32 = 0
+  while end < len(wire) {
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(4) | u32(1)
+    end = chunk < len(wire) - end ? end + chunk | len(wire)
+    more: Bool = true
+    while more {
+      result: Result[Option[protobuf.Field], protobuf.Error] = protobuf.next_text(wire[u32(0):end], cursor, u32(1))
+      result ?
+        | .Ok(item) => {
+          item ?
+            | .Some(f) => {
+              test_check(count < u32(3) && f.next == expected[count], u32(7423))
+              cursor = f.next
+              count = count + u32(1)
+            }
+            | .None => { test_check(end == u32(2) || end == u32(4) || end == u32(9) || end == u32(11), u32(7424)); more = false }
+        }
+        | .Err(.Malformed) => { test_check(end != u32(2) && end != u32(4) && end != u32(9) && end != u32(11), u32(7425)); more = false }
+        | _ => { test_check(false, u32(7426)); more = false }
+    }
+    step = step + u32(1)
+  }
+  test_check(count == u32(3) && cursor == len(wire), u32(7427))
+}

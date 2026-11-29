@@ -16,9 +16,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -62,6 +64,10 @@ type nativeProgram struct {
 	// emulated processor has, so a realization is selected — and its claim
 	// checked — from a test on any host (docs/spec/93-simd.md section 6.2).
 	emulator []string
+	// env is the cases' environment: nil inherits the runner's; a
+	// sanitized build adds the runtime option defaults the user did not
+	// set (toolchain.Sanitizers.Environment).
+	env []string
 	// resident runs cases through resident harness workers (nativeServe);
 	// idle holds the workers not running a case, workers every one alive.
 	resident bool
@@ -72,6 +78,24 @@ type nativeProgram struct {
 	// (docs/spec/56-kernels.md section 5), nil when it declares none; the
 	// runner replays recorded launches on the device with it.
 	metal *metal.Result
+	// retries is how often a timed-out execution suspected of starvation is
+	// re-executed (--timeout-retries); retried counts the re-executions.
+	// alone serializes them: every execution holds it shared, a
+	// re-execution exclusively, so it runs with no other case of this
+	// runner beside it (docs/spec/110-testing.md, "Timeouts and starvation").
+	retries int
+	retried atomic.Int64
+	// used is the processor time at which a timed-out execution counts as
+	// having used its budget (usedBudget).
+	used  time.Duration
+	alone sync.RWMutex
+	// starve is a test hook: asked once per execution with the registry
+	// index, a true answer stops the execution's process before it can run
+	// the case, which simulates a machine that does not schedule it.
+	starve func(index int) bool
+	// observe is a test hook: called with the outcome of every execution
+	// that run starts, the first and each re-execution, in order.
+	observe func(out outcome)
 }
 type outcome struct {
 	status, signature, output string
@@ -87,6 +111,96 @@ type outcome struct {
 	// form. Empty for every other outcome.
 	got, want string
 	wantNot   bool
+	// timedOut marks an execution the watchdog ended. cpu is the processor
+	// time (user plus system) its process had consumed by then, meaningful
+	// when cpuKnown; retries is how many re-executions preceded this one.
+	timedOut bool
+	cpu      time.Duration
+	cpuKnown bool
+	retries  int
+}
+
+// starvedShare is the classification threshold of a timed-out execution in
+// a plain build
+// (docs/spec/110-testing.md, "Timeouts and starvation"): one that consumed
+// less than timeout/starvedShare of processor time is suspected of having
+// been starved. A case that was not scheduled, or that blocks, has used a
+// millisecond or less; a spinning case on a 16-core machine at a load
+// average of 110 to 170 still received 135 to 330 ms of a 2 s budget. A
+// sixty-fourth of the budget (31.25 ms of 2 s) lies between the two.
+const starvedShare = 64
+
+// sanitizedStartup is the least processor time that counts as a used
+// budget in a sanitized build. A sanitizer runtime costs processor time
+// before the case's first instruction — measured on darwin/arm64 for a
+// case that only blocks: 20 to 24 ms in a fork of an AddressSanitizer
+// worker and 50 to 70 ms in a process of its own, 80 to 245 ms in a fork
+// of a ThreadSanitizer worker — so a case that never ran would pass the
+// plain threshold. Half a second is twice the largest of those. A
+// spinning case under a short --timeout may receive less; it is then
+// executed again, which costs time and changes no verdict.
+const sanitizedStartup = 500 * time.Millisecond
+
+// usedBudget is the classification threshold of a timed-out execution
+// under timeout: a sixty-fourth of it, and in a sanitized build at least
+// sanitizedStartup.
+func usedBudget(timeout time.Duration, sanitized bool) time.Duration {
+	used := timeout / starvedShare
+	if sanitized {
+		used = max(used, sanitizedStartup)
+	}
+	return used
+}
+
+// suspectedStarved reports whether a timed-out execution may have been
+// denied the processor rather than have used its budget, which is `used`
+// of processor time (usedBudget). An unknown processor time is suspected
+// too: the worker that would have reported it was itself not scheduled in
+// time. The answer never decides the verdict alone; it only selects the
+// executions worth running again.
+func suspectedStarved(out outcome, used time.Duration) bool {
+	return out.timedOut && (!out.cpuKnown || out.cpu < used)
+}
+
+// run executes one case and applies the starvation rule to a timeout
+// (docs/spec/110-testing.md, "Timeouts and starvation"). An execution the
+// watchdog ended after it consumed its share of processor time is a
+// timeout at once. One that consumed almost none was either not scheduled
+// or is blocked by its own doing, and the processor time cannot tell the
+// two apart; the same input is therefore executed again, alone, under the
+// same budget, at most p.retries times. A re-execution that completes is
+// the case's outcome, whatever it is; if every one times out, so does the
+// case. A hang that depends only on the input times out every time, so it
+// is never reported as anything else.
+func (p *nativeProgram) run(index int, input []byte) outcome {
+	out := p.runOnce(index, input)
+	if p.observe != nil {
+		p.observe(out)
+	}
+	if p.retries <= 0 || !suspectedStarved(out, p.used) {
+		return out
+	}
+	p.alone.Lock()
+	defer p.alone.Unlock()
+	for retry := 1; retry <= p.retries; retry++ {
+		p.retried.Add(1)
+		out = p.execute(index, input)
+		out.retries = retry
+		if p.observe != nil {
+			p.observe(out)
+		}
+		if !suspectedStarved(out, p.used) {
+			break
+		}
+	}
+	return out
+}
+
+// runOnce executes one case once, beside whatever other cases are running.
+func (p *nativeProgram) runOnce(index int, input []byte) outcome {
+	p.alone.RLock()
+	defer p.alone.RUnlock()
+	return p.execute(index, input)
 }
 
 // failureValues spells the two 64-bit values a fail-values report carries in
@@ -129,6 +243,17 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	// parameterless main needs a result the wrapper returns
 	// (docs/spec/90-backend.md §3a).
 	compilation := packageCompilation(pkg, adapter).WithEntryWrapper()
+	if cfg.sanitizers().Has(toolchain.Elision) {
+		// Every check the checker proved unnecessary stays in the test
+		// build (docs/spec/115-tooling.md section 1a).
+		compilation = compilation.WithElisionAudit()
+	}
+	sanitized := len(cfg.sanitizers().Runtime()) > 0
+	if sanitized {
+		// A report names Oak lines: absolute line directives, read from the
+		// debug information the harness's -g writes.
+		compilation = compilation.WithDebugInfo()
+	}
 	var kernels *metal.Result
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
 		kernels = emitted
@@ -228,9 +353,7 @@ int main(int argc, char **argv) {
 			flags = append(flags, "-static")
 		}
 	}
-	if cfg.Sanitize {
-		flags = append(flags, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
-	}
+	flags = append(flags, cfg.sanitizers().CompileFlags(target.Host())...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
@@ -262,7 +385,11 @@ int main(int argc, char **argv) {
 	// section 3): an unchanged test binary is copied, not recompiled.
 	binary := filepath.Join(dir, "test")
 	cacheKey := ""
-	if identity, err := buildcache.CompilerIdentity(cc); err == nil {
+	// On macOS the debug map a sanitizer symbolizes from is the .dSYM
+	// bundle beside the executable, which the cache does not hold, so a
+	// sanitized build there compiles (as an `oak build --debug` does).
+	cacheable := !(sanitized && runtime.GOOS == "darwin")
+	if identity, err := buildcache.CompilerIdentity(cc); err == nil && cacheable {
 		cacheKey = buildcache.Key("oak-test-v1", hex.EncodeToString(hash[:]), identity)
 	}
 	cached := false
@@ -301,7 +428,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -437,15 +564,37 @@ void oak_test_host_dispatch_divergence(const char *function, const char *feature
 // process start-up and the sanitizer runtime's initialization are paid
 // once per worker instead of once per case. The child's output is drained
 // into the same bound the per-process path applies; the reply carries the
-// wait status, the output, and whether it was truncated. The parent uses
-// read and write, never stdio, so the child inherits no buffered bytes.
+// wait status, the output, whether it was truncated, and the processor
+// time the child consumed. The parent uses read and write, never stdio, so
+// the child inherits no buffered bytes.
+//
+// The case deadline (docs/spec/110-testing.md, "Timeouts and starvation")
+// reaches the worker as the end of its stdin: while a case runs the worker
+// waits on both the child's output and its own stdin, and when the runner
+// closes stdin it kills the child, reaps it, and still replies, so that the
+// runner learns how much processor time the killed case had used. The
+// worker kills only a child it has not reaped, so the pid is its own. The
+// harness is compiled as strict C99, under which the C library declares
+// kill only on request; the declaration below is the POSIX one.
 const nativeServe = `
 #include <string.h>
 #ifndef _WIN32
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <unistd.h>
+#include <sys/resource.h>
+#include <sys/time.h>
 #include <sys/wait.h>
+extern int kill(pid_t, int);
+/* Processor time, user plus system, of every child reaped so far. */
+static uint64_t oak_test_children_micros(void) {
+ struct rusage usage;
+ if (getrusage(RUSAGE_CHILDREN, &usage) != 0) return 0;
+ return ((uint64_t)usage.ru_utime.tv_sec + (uint64_t)usage.ru_stime.tv_sec) * 1000000u
+  + (uint64_t)usage.ru_utime.tv_usec + (uint64_t)usage.ru_stime.tv_usec;
+}
 static int oak_test_read_exact(int fd, void *buf, size_t n) {
  unsigned char *p = (unsigned char *)buf;
  while (n) {
@@ -494,8 +643,20 @@ static int oak_test_serve(void) {
   close(pipefd[1]);
   size_t got = 0;
   uint32_t flags = 0;
+  uint64_t before = oak_test_children_micros();
+  int expired = 0;
   for (;;) {
    unsigned char sink[4096];
+   if (!expired) {
+    /* Wait for output or for the deadline: the runner sends nothing
+       during a case, so stdin turns ready only when it is closed. */
+    struct pollfd ready[2];
+    ready[0].fd = 0; ready[0].events = POLLIN; ready[0].revents = 0;
+    ready[1].fd = pipefd[0]; ready[1].events = POLLIN; ready[1].revents = 0;
+    if (poll(ready, 2, -1) < 0) { if (errno == EINTR) continue; break; }
+    if (ready[0].revents) { expired = 1; kill(pid, SIGKILL); }
+    if (!ready[1].revents) continue;
+   }
    ssize_t r = read(pipefd[0], sink, sizeof sink);
    if (r < 0) { if (errno == EINTR) continue; break; }
    if (r == 0) break;
@@ -506,7 +667,8 @@ static int oak_test_serve(void) {
   close(pipefd[0]);
   int status = 0;
   while (waitpid(pid, &status, 0) < 0) { if (errno != EINTR) return 126; }
-  uint32_t reply[4];
+  uint64_t micros = oak_test_children_micros() - before;
+  uint32_t reply[6];
   reply[0] = WIFSIGNALED(status) ? 1u : 0u;
   reply[1] = WIFSIGNALED(status) ? (uint32_t)WTERMSIG(status) : (uint32_t)WEXITSTATUS(status);
   reply[2] = (uint32_t)got;
@@ -514,13 +676,15 @@ static int oak_test_serve(void) {
   if (WIFSIGNALED(status) && WCOREDUMP(status)) flags |= 2u;
 #endif
   reply[3] = flags;
+  reply[4] = (uint32_t)micros;
+  reply[5] = (uint32_t)(micros >> 32);
   if (!oak_test_write_all(1, reply, sizeof reply) || (got && !oak_test_write_all(1, out, got))) return 126;
  }
 }
 #endif
 `
 
-func (p *nativeProgram) run(index int, input []byte) (result outcome) {
+func (p *nativeProgram) execute(index int, input []byte) (result outcome) {
 	result = outcome{status: "fail", classes: map[uint32]bool{}}
 	if len(input) > p.maxBytes {
 		result.signature = "harness:input-too-large"
@@ -539,14 +703,24 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 	defer os.Remove(reportPath + ".launches")
 	var status exitStatus
 	var timedOut bool
+	starve := p.starve != nil && p.starve(index)
 	if p.resident {
-		status, result.output, timedOut = p.runResident(index, input, reportPath)
+		ran := p.runResident(index, input, reportPath, starve)
+		status, result.output, timedOut = ran.status, ran.output, ran.timedOut
+		result.cpu, result.cpuKnown = ran.cpu, ran.cpuKnown
 	} else {
 		ctx, cancel := context.WithTimeout(context.Background(), p.timeout)
 		defer cancel()
 		argv := append(append([]string{}, p.emulator...), p.bin, strconv.Itoa(index), reportPath)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = p.env
 		cmd.Stdin = bytes.NewReader(input)
+		if starve {
+			// The harness reads its input to the end before it runs the
+			// case, so stopping the process when the input is first asked
+			// for stops it before the case.
+			cmd.Stdin = &stoppingReader{cmd: cmd, input: cmd.Stdin}
+		}
 		var output limitedBuffer
 		cmd.Stdout, cmd.Stderr = &output, &output
 		// Bound pipe draining too: a descendant must not keep the runner waiting.
@@ -555,12 +729,17 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 		status = statusOf(cmd.Run())
 		result.output = output.text()
 		timedOut = ctx.Err() != nil
+		// The processor time of the process the runner started: the test
+		// binary, or the emulator that ran a foreign one.
+		if state := cmd.ProcessState; state != nil {
+			result.cpu, result.cpuKnown = state.UserTime()+state.SystemTime(), true
+		}
 	}
 	// Read the flushed prefix even when a watchdog killed the process. A
 	// partial final report line must not hide the original timeout outcome.
 	defer func() {
 		if timedOut {
-			result.status, result.signature = "fail", "timeout"
+			result.status, result.signature, result.timedOut = "fail", "timeout", true
 		}
 	}()
 	var report []byte
@@ -683,6 +862,20 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 	return result
 }
 
+// stoppingReader stops cmd's process the first time its input is read (the
+// starve test hook). os/exec copies a non-file Stdin from a goroutine it
+// starts after the process, so cmd.Process is set by then.
+type stoppingReader struct {
+	cmd   *exec.Cmd
+	input io.Reader
+	once  sync.Once
+}
+
+func (r *stoppingReader) Read(p []byte) (int, error) {
+	r.once.Do(func() { stopProcess(r.cmd) })
+	return r.input.Read(p)
+}
+
 // exitStatus is how a case's process ended, the same for a process the
 // runner started and for a fork a resident worker reported.
 type exitStatus struct {
@@ -743,4 +936,14 @@ func identifierLike(name string) bool {
 		}
 	}
 	return true
+}
+
+// sanitizerEnvironment is the environment of a sanitized test build's
+// cases, or nil (inherit) without sanitizers.
+func sanitizerEnvironment(cfg Config) []string {
+	set := cfg.sanitizers()
+	if len(set) == 0 {
+		return nil
+	}
+	return set.Environment(target.Host(), os.Environ())
 }

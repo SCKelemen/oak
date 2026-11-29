@@ -1151,6 +1151,13 @@ func unsignedZeroComparison(code string, left, right *term) (uint64, bool) {
 }
 
 func cmpTerm(code string, left, right *term) *term {
+	// For EQ and NE, adding a constant sets Z exactly when subtracting
+	// its modular negation does. Keep both spellings of a loop guard in
+	// the same form (Oak.AssemblerSemantics.cmn_neg_eq_cmp_zero).
+	if right.kind == termConst && (code == "add:eq" || code == "add:ne") {
+		code = code[len("add:"):]
+		right = constTerm(-right.value, left.width)
+	}
 	// Unsigned zero is the least value at every width. Fold these before
 	// either operand is traversed: a loop bound can be a large conditional
 	// memory expression, while `0 <= bound` is still unconditionally true.
@@ -2233,7 +2240,10 @@ func executeBodyChunk(fn *Function, sig *ast.FunctionStatement, concrete map[str
 	// budget the body runs again merging its paths at their joins
 	// (joinPoints), linear in the forks rather than exponential.
 	result, exec, reason, ok := executeBodyChunkJoining(fn, sig, concrete, half, chunk, false)
-	if !ok && strings.HasPrefix(reason, "more paths than the verifier's budget") {
+	if !ok && (strings.HasPrefix(reason, "more paths than the verifier's budget") || (exec != nil && exec.incompatibleLoopPaths)) {
+		// A fork can make a later loop constant on one arm and symbolic
+		// on the other. Joining the incoming values lets the shared site
+		// run once with its full input. All proof obligations are rebuilt.
 		return executeBodyChunkJoining(fn, sig, concrete, half, chunk, true)
 	}
 	if ok && exec != nil && !exec.loopsInLayoutOrder() {
@@ -2744,6 +2754,9 @@ type pathExecutor struct {
 	// the range of indices the site's events occupy. A site reached again
 	// on another path reuses them (asm/loops.go, loopSite).
 	sites map[string]loopSite
+	// The same loop or call site produced incompatible summaries on
+	// diverging paths during this execution.
+	incompatibleLoopPaths bool
 	// joins: each forward conditional branch's immediate post-dominator
 	// (joinPoints) — the item where its two paths meet again, at which
 	// the executor merges their states into one continuation instead of
@@ -5678,6 +5691,7 @@ type oakLowering struct {
 	// spanOffset and spanLen: for a span parameter standing for a derived
 	// span (`subslice(v, start, n)` of the caller's span), the 32-bit index
 	// offset into the root and the length term (asm/derived_spans.go).
+	// Large owned arrays bind their declared element count in spanLen.
 	spanOffset map[string]*term
 	spanLen    map[string]*term
 	// views: the span or view locals over aggregate locals (asm/agg_views.go).
@@ -6747,8 +6761,20 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 	for name := range leaves {
 		names = append(names, name)
 	}
-	sort.Strings(names)
 	arg, _, isRecord := lo.recordSpanAtRoot(span)
+	// Match the aggregate copy's layout order, including element 9 before
+	// element 10. The value was read in full before any leaf is written.
+	sort.Slice(names, func(i, j int) bool {
+		a, knownA := arg.leavesByName[names[i]]
+		b, knownB := arg.leavesByName[names[j]]
+		if knownA != knownB {
+			return knownA
+		}
+		if knownA {
+			return a < b
+		}
+		return names[i] < names[j]
+	})
 	for _, name := range names {
 		memory, at := span+name, idx
 		width := 0
@@ -7828,6 +7854,18 @@ func (lo *oakLowering) declareTypedLocal(s *ast.VariableDeclaration) (string, bo
 		delete(lo.locals, name)
 		delete(lo.views, name)
 		lo.spans[name] = spanContract{elemWidth: typ.elem.width, signed: typ.elem.signed}
+		// Bind the source extent in the same scope as derived spans. A
+		// whole-array borrow or a call forwards it just like a subview's
+		// length, independent of frame padding or names in another call.
+		if uint64(typ.length) > mask(32) {
+			return "an owned array with an extent outside u32", false
+		}
+		if lo.spanOffset == nil {
+			lo.spanOffset, lo.spanLen = map[string]*term{}, map[string]*term{}
+		}
+		delete(lo.spanAlias, name)
+		delete(lo.spanOffset, name)
+		lo.spanLen[name] = constTerm(uint64(typ.length), 32)
 		if lo.tableLens == nil {
 			lo.tableLens = map[string]int64{}
 		}
@@ -11193,12 +11231,10 @@ func machineTrapsWhereOakYields(fn *Function, sig *ast.FunctionStatement, oakBod
 	return nil, false
 }
 
-// witnessBound is the length a witness run checks a span index against:
-// a constant table's length, else the span's own length term (a derived
-// span's over its start and count; a parameter's `len(v)`, which the
-// witness environment binds).
+// witnessBound checks an index against the current span's extent. A root
+// table has its declared length and a caller-provided span has len(v).
 func (lo *oakLowering) witnessBound(name string) *term {
-	if length, isTable := lo.tableLens[name]; isTable {
+	if length, isTable := lo.tableLens[name]; isTable && lo.spanLen[name] == nil {
 		return constTerm(uint64(length), 32)
 	}
 	return lo.spanLenTerm(name, 32)
@@ -12555,7 +12591,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// of summarized stores is a large DAG, and the pass is thinned so that
 	// it visits a bounded number of nodes — the witnesses are the early
 	// refutation, the decision below is the proof.
-	evaluator := newTermEvaluator(asmTerm, oakTerm)
+	evaluator := newTermEvaluator(asmTerm, oakTerm, domain)
 	inputs := witnessInputs(names, params)
 	if abstractCalls {
 		// Application values are arbitrary interpretations, not executable
@@ -12572,12 +12608,16 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	}
 	checked := false
 	for _, env := range inputs {
-		if !lowering.inDomain(env) || (domain != nil && domain.eval(env)&1 == 0) {
+		if !lowering.inDomain(env) {
+			continue
+		}
+		evaluator.begin()
+		if domain != nil && evaluator.eval(domain, env)&1 == 0 {
 			continue
 		}
 		checked = true
-		got := evaluator.evaluate(asmTerm, env)
-		want := evaluator.evaluate(oakTerm, env)
+		got := evaluator.eval(asmTerm, env)
+		want := evaluator.eval(oakTerm, env)
 		if got != want {
 			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), got, want, asmTerm, oakTerm)}
 		}
@@ -12594,6 +12634,17 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			fmt.Fprintf(os.Stderr, "verify %s: the same term on both sides (%d nodes)\n", fn.Name, termSize(asmTerm, map[*term]int{}))
 		}
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+	if termsEquivalent(truncate(asmTerm, width), truncate(oakTerm, width), width) {
+		// The same term on both sides up to the width adapters' masks (a
+		// quotient times a divisor, a 64-bit product, say, whose diagram
+		// no budget affords): equal by structure before any diagram runs.
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+	if wordsEqual(asmTerm, oakTerm, width) {
+		// Ring and commutative identities modulo 2^w (products, reordered
+		// sums/bitwise expressions): equal at the word level with zero BDDs.
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (word-level normal form)%s", fn.Name, note)}
 	}
 
 	// The values read at shared symbolic addresses can be universally
@@ -12637,12 +12688,6 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			stop.Store(true)
 			return a.verdict
 		}
-	}
-	if termEquivalent(truncate(asmTerm, width), truncate(oakTerm, width), width, map[[3]any]bool{}) {
-		// The same term on both sides up to the width adapters' masks (a
-		// quotient times a divisor, say, whose diagram no budget affords):
-		// equal by structure (asm/loops.go termEquivalent).
-		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides, beyond the diagrams' budget)%s", fn.Name, note)}
 	}
 	// Past the budget under every order: a case split on the largest
 	// branch, each case decided with the branches it settles pruned
@@ -12791,18 +12836,25 @@ func blastEqual(bl *blaster, fn *Function, names []string, asmTerm, oakTerm, dom
 	// only under the reads' functional consistency (blaster.consistency),
 	// which one memory can realize. The constraint is built only once a
 	// bit differs: most bodies prove node for node without it.
-	cons, consBuilt := bddTrue, false
+	dom, domBuilt := bddTrue, false
 	for i := 0; i < width; i++ {
 		if asmBits[i] == oakBits[i] {
 			continue
 		}
-		if !consBuilt {
-			cons, consBuilt = bl.apply(opAnd, bl.consistency(), inDomain()), true
+		if !domBuilt {
+			dom, domBuilt = inDomain(), true
 			if bl.bdd.exceeded {
 				return Verdict{}, true // the budget: another order may still decide
 			}
 		}
-		differs := bl.apply(opAnd, cons, bl.apply(opXor, asmBits[i], oakBits[i]))
+		differs := bl.apply(opAnd, dom, bl.apply(opXor, asmBits[i], oakBits[i]))
+		if bl.bdd.exceeded {
+			return Verdict{}, true // the budget: another order may still decide
+		}
+		if differs == bddFalse {
+			continue // equal under the input domain
+		}
+		differs = bl.conjoinConsistency(differs)
 		if bl.bdd.exceeded {
 			return Verdict{}, true // the budget: another order may still decide
 		}

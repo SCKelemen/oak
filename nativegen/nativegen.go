@@ -106,7 +106,7 @@ type span struct {
 	// so the callee's clobber of x0–x17 never touches it.
 	argBase, argLen int
 	// frameLen: the constant length of a span bound over an owned frame
-	// array (`span(&buf)` / `view(&buf)`), 0 for any other span. Its base
+	// array or a fixed subrange, 0 for any other span. Its base
 	// is a frame address to the checker, whose frame idioms (a frame array
 	// access, the element region of a frame array of records) take a
 	// constant index guard `cmp wI, #N` — the length register would leave
@@ -118,7 +118,7 @@ type span struct {
 	// guard compares against this copy (nativegen/rv64.go).
 	norm int
 	// array: for a local view or span over an owned array of the frame
-	// (`whole: []u32 = view(&buf)`), the array itself. Its elements are
+	// (`whole: []u32 = view(&buf)`), the array or its fixed subrange. Its elements are
 	// reached through the array's own idiom — the frame address and the
 	// constant guard — since the pair's base register carries a frame
 	// address the checker forgets at the first call, not a span fact.
@@ -1369,11 +1369,9 @@ type generator struct {
 	spill        map[int]int64 // scratch register → its spill slot offset
 	free         []int         // free scratch registers
 	ipScratch    int           // x16/x17 taken as overflow scratch (overflowScratch)
-	// In a leaf (no call) the argument registers are homes: a scalar
-	// parameter stays where it arrived, and the argument registers no
-	// parameter occupies hold locals before any callee-saved register is
-	// taken (leafHomes, in order; argHomes names each parameter's). Nothing
-	// need be saved for them, and the prologue moves nothing.
+	// argHomes binds leaf parameters to the registers they arrived in.
+	// This includes SIMD parameters when VectorHomes is enabled. Unused
+	// integer argument registers are available for locals in leafHomes.
 	leafHomes []int
 	argHomes  map[string]int
 	homesUsed map[int]bool // every argument register handed out as a home
@@ -1529,10 +1527,9 @@ type generator struct {
 	callerHomesV []int
 	homesUsedV   map[int]bool
 	vecHomes     int
-	// leafHomesV (Lane.VectorHomes, leaves): the vector argument registers
-	// no parameter occupies, v1–v7, as homes for a leaf's vector locals
-	// before taking callee-saved or scratch homes; leafVecHomes
-	// counts them (reported).
+	// leafHomesV holds unused vector argument registers and, on demand,
+	// a spare vector scratch register. leafVecHomes counts leaf values
+	// kept in caller-saved registers by Lane.VectorHomes.
 	leafHomesV    []int
 	leafPoolBuilt bool
 	leafVecHomes  int
@@ -2387,8 +2384,8 @@ func RotatedLoops(fn *asm.Function) int { return factsOf(fn).rotatedLoops }
 // across calls under Lane.VectorHomes.
 func VectorHomes(fn *asm.Function) int { return factsOf(fn).vectorHomes }
 
-// LeafVectorHomes reports how many vector locals of a leaf a lowering
-// homed in the argument registers v1–v7 under Lane.VectorHomes.
+// LeafVectorHomes reports the leaf's vector parameters and locals
+// kept in caller-saved registers under Lane.VectorHomes.
 func LeafVectorHomes(fn *asm.Function) int { return factsOf(fn).leafVectorHomes }
 
 // Rotated reports how many shift-spelled rotations a lowering emitted as
@@ -2593,6 +2590,11 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 				g.stackParams[name] = place
 			} else {
 				g.vecArgs[name] = place.Reg
+				if pc.s.isVec && g.vectorHomes && !g.hasCalls && !tailLeaf {
+					// The parameter can stay where the ABI put it throughout
+					// a leaf with no outgoing argument moves.
+					g.argHomes[name] = vecBase + place.Reg
+				}
 			}
 		case 0:
 			if place.OnStack {
@@ -2882,7 +2884,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		if s.isFloat || s.isVec {
 			i := g.vecArgs[p.Name.Value]
 			out.Bindings = append(out.Bindings, asm.Binding{Register: vr(i, s), Param: p.Name.Value, Line: fn.Token.Line})
-			prologue = append(prologue, g.storeVar(p.Name.Value, vecBase+i))
+			if g.regs[p.Name.Value] != vecBase+i {
+				prologue = append(prologue, g.storeVar(p.Name.Value, vecBase+i))
+			}
 			continue
 		}
 		i := regIndex
@@ -2927,7 +2931,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if rotate {
 		body, g.bottomTested = rotateLoops(body)
 	}
-	out.Items = append(prologue, body...)
+	out.Items = pruneUnreachableItems(append(prologue, body...))
 	// Clobbers: the scratch registers, the argument registers a call
 	// writes beyond the bound parameters, and the link register.
 	for r := scratchLow; r <= scratchHigh; r++ {
@@ -3075,6 +3079,72 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		facts.loopResultHomes = g.resultHomesCount
 	}
 	return out, g.peakScratch, hoistWanted, nil
+}
+
+// pruneUnreachableItems drops basic-block items that no control path from
+// entry can reach (for example the dead `done:` label and epilogue after an
+// unconditional `while true` loop or unconditional tail jump). Every branch
+// target label inside items is preserved, and normal functions with no dead
+// blocks are returned unchanged.
+func pruneUnreachableItems(items []asm.Item) []asm.Item {
+	if len(items) == 0 {
+		return items
+	}
+	labelIndex := make(map[string]int)
+	for i, item := range items {
+		if lbl, ok := item.(asm.Label); ok {
+			labelIndex[lbl.Name] = i
+		}
+	}
+	reachable := make([]bool, len(items))
+	queue := []int{0}
+	reachable[0] = true
+	enqueue := func(idx int) {
+		if idx >= 0 && idx < len(items) && !reachable[idx] {
+			reachable[idx] = true
+			queue = append(queue, idx)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		switch it := items[i].(type) {
+		case asm.Label:
+			enqueue(i + 1)
+		case asm.Instruction:
+			for _, op := range it.Operands {
+				if sym, ok := op.(asm.Symbol); ok {
+					if target, isLabel := labelIndex[sym.Name]; isLabel {
+						enqueue(target)
+					}
+				}
+			}
+			switch it.Mnemonic {
+			case "b", "ret", "brk", "eret", "j", "ebreak":
+				// Unconditional terminators do not fall through.
+			default:
+				enqueue(i + 1)
+			}
+		default:
+			enqueue(i + 1)
+		}
+	}
+	allReachable := true
+	for _, r := range reachable {
+		if !r {
+			allReachable = false
+			break
+		}
+	}
+	if allReachable {
+		return items
+	}
+	pruned := make([]asm.Item, 0, len(items))
+	for i, item := range items {
+		if reachable[i] {
+			pruned = append(pruned, item)
+		}
+	}
+	return pruned
 }
 
 // copyIn copies a record from the memory a register addresses into a
@@ -3274,13 +3344,8 @@ func (g *generator) arrayLiteralValue(e *ast.ArrayLiteral, expected *recordLayou
 		g.usedFloat = true
 	}
 	arr := g.allocArray(elem, length)
-	for i, element := range e.Elements {
-		r, err := g.expr(element, &elem)
-		if err != nil {
-			return nil, err
-		}
-		g.emit(storeOf(elem), reg(r, elem), g.slotMem(arr.offset+int64(i)*int64(elem.bits/8)))
-		g.release(r)
+	if err := g.storeArrayLiteral(arr, e); err != nil {
+		return nil, err
 	}
 	rec, _ := g.arrayAsRecord(arr)
 	return rec, nil
@@ -4850,15 +4915,39 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	// The elements evaluate one at a time into storage reserved before the
 	// name is bound (an initializer never sees the array it fills).
 	arr := g.arrayDeclarationStorage(s.Name.Value, elem, length)
-	for i, element := range literal.Elements {
-		r, err := g.expr(element, &elem)
+	if err := g.storeArrayLiteral(arr, literal); err != nil {
+		return err
+	}
+	g.bindArray(s.Name.Value, arr)
+	return nil
+}
+
+// storeArrayLiteral writes a scalar array in source order. Only a full,
+// aligned group of eight literal bytes can share an ARM64 word store.
+func (g *generator) storeArrayLiteral(arr *arrayLocal, literal *ast.ArrayLiteral) error {
+	elem := arr.elem
+	for i := 0; i < len(literal.Elements); {
+		if !g.rvLane && elem.name == "u8" && i%8 == 0 {
+			if word, ok := literal.PackedByteWord(i); ok {
+				r, err := g.alloc(scalars["u64"])
+				if err != nil {
+					return err
+				}
+				g.constant(r, word, scalars["u64"])
+				g.emit("str", xr(r), g.memOf(arr.loc().plus(int64(i))))
+				g.release(r)
+				i += 8
+				continue
+			}
+		}
+		r, err := g.expr(literal.Elements[i], &elem)
 		if err != nil {
 			return err
 		}
 		g.emit(storeOf(elem), reg(r, elem), g.memOf(arr.loc().plus(int64(i)*int64(elem.bits/8))))
 		g.release(r)
+		i++
 	}
-	g.bindArray(s.Name.Value, arr)
 	return nil
 }
 
@@ -5137,6 +5226,12 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		if err != nil {
 			return span{}, false, err
 		}
+		if !srcOwned {
+			defer func() {
+				g.release(src.baseReg)
+				g.release(src.lenReg)
+			}()
+		}
 		if target != nil && (!sameElements(src, *target) || (target.writable && !src.writable)) {
 			return span{}, false, unsupported("subslice of %s does not fit the span type", call.Arguments[0].String())
 		}
@@ -5152,6 +5247,13 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 			if typ != u32 {
 				return span{}, false, unsupported("a subslice bound of type %s (the native subset takes u32)", typ.name)
 			}
+		}
+		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
+		if part := g.fixedFrameSubslice(src, call.Arguments[1], call.Arguments[2]); part != nil {
+			g.emit("add", xr(baseReg), sp(), imm(g.slotMem(part.offset).Offset))
+			g.constant(lenReg, uint64(part.length), u32)
+			out.array, out.frameLen = part, part.length
+			return out, false, nil
 		}
 		start, err := g.expr(call.Arguments[1], &u32)
 		if err != nil {
@@ -5177,14 +5279,44 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		g.release(rest)
 		g.release(count)
 		g.release(start)
-		if !srcOwned {
-			g.release(src.baseReg)
-			g.release(src.lenReg)
-		}
-		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
 		return out, false, nil
 	}
 	return span{}, false, unsupported("a span value %s", expr.String())
+}
+
+// A constant subrange of an owned frame array can use the same addressing
+// and index guards as its owner, based at the subrange's first element.
+func (g *generator) fixedFrameSubslice(src span, startExpr, countExpr ast.Expression) *arrayLocal {
+	if g.rvLane || src.array == nil || src.array.inReg || src.elemLayout != nil {
+		return nil
+	}
+	bound := func(expr ast.Expression) (int64, bool) {
+		if call, ok := expr.(*ast.InvocationExpression); ok {
+			id, named := call.Function.(*ast.Identifier)
+			if !named || id.Value != "u32" || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
+				return 0, false
+			}
+			expr = call.Arguments[0]
+		}
+		n, literal := expr.(*ast.IntegerLiteral)
+		if !literal || n.Magnitude() > 0xffffffff {
+			return 0, false
+		}
+		return n.Value, true
+	}
+	start, haveStart := bound(startExpr)
+	count, haveCount := bound(countExpr)
+	if !haveStart || !haveCount || count == 0 || start > src.array.length || count > src.array.length-start {
+		return nil
+	}
+	part := *src.array
+	part.offset += start * src.stride()
+	part.length = count
+	// Use a single unshifted ADD immediate for the SP-relative address.
+	if g.slotMem(part.offset).Offset > 4095 {
+		return nil
+	}
+	return &part
 }
 
 // lowerRecordDeclaration lowers `p: Point = Point { x: e, … }` (every field
@@ -5548,15 +5680,13 @@ func (g *generator) declare(name string, s scalar) int64 {
 	offset := int64(-1)
 	r := -1
 	if s.isVec {
-		// Prefer a leaf's unused argument registers under VectorHomes:
-		// no call can clobber them and no callee-save traffic is needed.
+		// Prefer a leaf's caller-saved registers under VectorHomes.
 		// Calling functions cannot keep full vectors in d8–d15 homes:
 		// a callee may clobber their upper halves.
 		g.usedFloat = true
 		switch {
 		case !g.hasCalls && g.leafVectorPool() > 0:
-			// The pool excludes every incoming float/vector argument and
-			// v0 (the result), and retains the existing release discipline.
+			// These fresh homes exclude the live inputs and v0.
 			r, g.leafHomesV = g.leafHomesV[0], g.leafHomesV[1:]
 			g.homesUsedV[r] = true
 			g.leafVecHomes++
@@ -5660,9 +5790,9 @@ func (g *generator) vectorHomePool() int {
 	return len(g.callerHomesV)
 }
 
-// leafVectorPool is the pool of a leaf's argument-register vector homes
-// (Lane.VectorHomes), built on first demand: v1–v7 past the vector and
-// float parameters, which arrive in v0 upward; its size.
+// leafVectorPool supplies unused argument registers first. A leaf can
+// also borrow one scratch register per declaration while enough remain
+// for expression evaluation. releaseVectorHome returns it to freeF.
 func (g *generator) leafVectorPool() int {
 	if !g.vectorHomes || g.rvLane || g.hasCalls {
 		return 0
@@ -5684,6 +5814,10 @@ func (g *generator) leafVectorPool() int {
 			g.leafHomesV = append(g.leafHomesV, vecBase+r)
 		}
 	}
+	if len(g.leafHomesV) == 0 && len(g.freeF) > vecTempReserve {
+		g.leafHomesV = append(g.leafHomesV, g.freeF[0])
+		g.freeF = g.freeF[1:]
+	}
 	return len(g.leafHomesV)
 }
 
@@ -5693,7 +5827,9 @@ func (g *generator) leafVectorPool() int {
 func (g *generator) releaseVectorHome(r int) {
 	switch {
 	case r >= vecBase && r <= vecBase+7 && !g.hasCalls:
-		g.leafHomesV = append(g.leafHomesV, r)
+		if g.homesUsedV[r] {
+			g.leafHomesV = append(g.leafHomesV, r)
+		}
 	case r >= vecBase+vecScratchLow && r <= vecBase+vecScratchHigh && g.hasCalls:
 		g.callerHomesV = append(g.callerHomesV, r)
 	case r >= vecBase+vecScratchLow && r <= vecBase+vecScratchHigh:
@@ -5819,10 +5955,15 @@ func (g *generator) takeCalleePair() (base, length int, ok bool) {
 	return 0, 0, false
 }
 
-// declareAt binds a scalar variable to a given register: a leaf's
-// parameter in the argument register it arrived in.
+// declareAt binds a variable to a specific register. An incoming vector
+// parameter already has a binding in the assembly contract.
 func (g *generator) declareAt(name string, s scalar, r int) {
-	g.homesUsed[r] = true
+	if s.isVec {
+		g.usedFloat = true
+		g.leafVecHomes++
+	} else {
+		g.homesUsed[r] = true
+	}
 	g.slots[name], g.types[name], g.regs[name] = -1, s, r
 	g.scopes[len(g.scopes)-1][name] = slotBinding{offset: -1, typ: s, reg: r}
 	g.noteLoopHomes(r)
@@ -7064,6 +7205,18 @@ func (g *generator) constant(r int, v uint64, s scalar) {
 		}
 	}
 	dst := reg(r, s)
+	// MOV #-1 aliases MOVN #0. A W write zero-extends the
+	// low-word mask even when the requested result occupies an X register.
+	if !g.rvLane {
+		switch v {
+		case 0xffffffff:
+			g.emit("mov", wr(r), imm(-1))
+			return
+		case ^uint64(0):
+			g.emit("mov", dst, imm(-1))
+			return
+		}
+	}
 	if v == 0 {
 		g.emit("mov", dst, reg(31, s))
 		return

@@ -20,6 +20,14 @@ the default `-O2`, `--sanitize` runs the Oak side under ASan/UBSan for
 correctness only, `--skip-go` times Oak alone, and `--inspect DIR` keeps
 the generated C.
 
+For the end-to-end stream copy workload, run
+`python3 benchmarks/stdlib/streamcopy/run.py --output /tmp/streamcopy.json`.
+It builds the Oak example and C and Go references, verifies each binary's
+output by SHA-256, then times a 64 MiB cached regular file copied to
+`/dev/null`. All three use 32 KiB scratch. The Go reference wraps its file
+descriptors as `io.Reader` and `io.Writer` to select the userspace path in
+`io.CopyBuffer`. Each timed trial includes process startup.
+
 ## What is measured
 
 Each workload is one operation over one deterministic corpus, generated
@@ -36,6 +44,10 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bytes/find_last_short`, `bytes/find_last_long` | Reverse byte search over a view | `bytes.LastIndexByte` | Scalar reverse loop | About 4 MiB of 17- or 1,025-byte records with a varying target. Equal numbers of last-byte hits, middle hits, first-byte hits and misses to within one record |
+| `path/is_local`, `path/valid_fs_name` | Check lexical containment and UTF-8 filesystem-name syntax | `filepath.IsLocal`, `fs.ValidPath` | `memchr` for locality | 65,536 paths. Each starts with a four-digit hexadecimal component and ends with one of eight suffixes covering nested names, parents, dot elements, empty elements and malformed UTF-8. |
+| `stream/limited_frames` | Read consecutive 257-byte frames into a 64-byte span with `stream.read_limited` | `io.LimitedReader` over `bytes.Reader` | bounded `memcpy` | 16,384 frames at full scale. Each read contributes its first and last byte to a checksum. Each frame ends with an EOF probe. |
+| `stream/write_17`, `stream/write_4096` | Append fixed-size blocks with `stream.write` into caller memory | builtin `copy` | bounded `memcpy` | About 4 MiB appended past a five-byte prefix. The last block is three bytes short. Each backend validates the entire destination before timing. Every call contributes its accepted count and last byte to the checksum. |
 | `bufio/short`, `bufio/long`, `bufio/mixed` | Split a byte buffer into lines and checksum the lengths | `bufio.ScanLines` | libc `memchr` | About 4 MiB of 32-byte, 4096-byte, or mixed 1–4097-byte records. The mixed widths vary alignment and cross the 32- and 64-byte scan boundaries. |
 | `bufio/reader_mixed` | `bufio.poll_line` and `bufio.supply` with an 8 KiB reader and `stream.read` | `bufio.Scanner` over `bytes.Reader` with an 8 KiB buffer | — | Same mixed records and checksum, including copying from the memory source, refills and compaction. |
 | `bits/count_ones`, `bits/zeros`, `bits/reverse`, `bits/rotate`, `bits/carry`, `bits/mul_wide` | `bits.count_ones_u64`; `leading_zeros`/`trailing_zeros`/`bit_len`; `reverse_bits`/`reverse_bytes`; `rotate_left_u64`/`rotate_right_u32`; `add_carry`/`sub_borrow`; `mul_wide_u64` (the last four as dependent chains) | `math/bits` | compiler builtins (`__builtin_popcountll`, `clzll`, `ctzll`, `bswap64`, overflow builtins, `unsigned __int128`) | 4,000,000 u64 of mixed bit lengths |
@@ -46,7 +58,9 @@ of Oak's median time to Go's.
 | `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
 | `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |
 | `cmp/clamp` | `cmp.clamp` over a span | `min(max(x, low), high)` loop | plain C loop | 4,000,000 u32 |
-| `varint/encode`, `varint/decode` | `varint_encode`/`varint_decode` (canonical LEB128) | `encoding/binary` `PutUvarint`/`Uvarint` | plain LEB128 loop | 1,000,000 u64, lengths 1..10 bytes uniform |
+| `protobuf/put_fixed64` | `protobuf.put_fixed64` | `encoding/binary` tag and little-endian payload | Bounded fixed64 writer | 262,144 values, cycling through all five tag widths, one reusable destination and final checksum |
+| `protobuf/next_bytes` | Iterate matching byte windows using `protobuf.next_bytes` | Checked wire scan using `encoding/binary.Uvarint` | — | 262,144 empty and three-byte elements interleaved with unrelated varints. Both readers checksum each ending offset and the first byte of each nonempty payload |
+| `varint/encode`, `varint/decode`, `varint/decode_signed` | Unsigned encode, unsigned and ZigZag decode | `encoding/binary` `PutUvarint`, `Uvarint`, `Varint` | Bounded LEB128 with canonical decoding | 1,000,000 values, widths 1..10. All decoders checksum each value inline. |
 | `encoding/base64_encode`, `encoding/base64_decode` | `base64_encode`/`base64_decode` (strict, padded) | `encoding/base64` `StdEncoding` | — | 16 MiB random bytes |
 | `encoding/hex_encode`, `encoding/hex_decode` | `hex_encode`/`hex_decode` | `encoding/hex` | — | 16 MiB random bytes |
 | `encoding/percent_encode` | `percent_encode` (unreserved set, uppercase escapes) | `url.QueryEscape` (allocates) | — | 4 MiB, 70% unreserved, no spaces |
@@ -110,6 +124,9 @@ generators must be added to both `runner.h` and `goref/corpus.go`.
 Planned once the packages land on `specification`: `float` (shortest
 formatting and correctly rounded parsing against `strconv`), `path`
 (clean and match against Go's `path`), URL reference resolution against `net/url`, `grapheme` (segmentation against `x/text`).
+
+`uuid_shared/` is a separate thread-scaling harness for the shared
+version 7 generator (its own README).
 
 See [RESULTS.md](RESULTS.md) for the recorded baselines.
 The per-package status table `stdlib/VERIFICATION.md` carries the latest

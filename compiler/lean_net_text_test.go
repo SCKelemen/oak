@@ -19,6 +19,7 @@ func TestLeanNetTextExtract(t *testing.T) {
 			"net__prefix_ufrom", "net__prefix_umasked", "net__prefix_ucontains", "net__prefix_uoverlaps",
 			"net__ip_ufrom_ubytes", "net__ip_uto_ubytes", "net__decimal_uport"}},
 		{"regex", "RegexRange", "Pattern", []string{"regex__checked_urange"}},
+		{"protobuf", "Protobuf", "Field", []string{"protobuf__read", "protobuf__put_uint32", "protobuf__next_ubytes"}},
 	} {
 		t.Run(tc.pkg, func(t *testing.T) {
 			root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": "package main\nimport(\"" + tc.pkg + "\")\nuse_type: (value: " + tc.pkg + "." + tc.member + "): i32 = i32(0)\nmain: (): i32 = i32(0)\n"})

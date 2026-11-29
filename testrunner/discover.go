@@ -22,6 +22,11 @@ type Test struct {
 	File      string `json:"file"`
 	Line      int    `json:"line"`
 	Kind      string `json:"kind"`
+	// Threads, Setup and Check describe a concurrent test (Kind
+	// "concurrent"): its thread count and whether it has those clauses.
+	Threads int  `json:"threads,omitempty"`
+	Setup   bool `json:"setup,omitempty"`
+	Check   bool `json:"check,omitempty"`
 }
 
 type Package struct {
@@ -258,6 +263,14 @@ func Discover(paths []string) ([]Package, error) {
 		for _, file := range pkg.tests {
 			path := filepath.Join(dir, file.name)
 			for _, stmt := range file.tree.Root.Statements {
+				// A concurrent test (docs/spec/110-testing.md, "Concurrent
+				// tests") runs on the checked interpreter, never in the
+				// native harness.
+				if decl, concurrent := stmt.(*ast.ConcurrentDeclaration); concurrent && decl.Name != nil {
+					pkg.Tests = append(pkg.Tests, Test{Name: decl.Name.Value, File: file.name, Line: decl.Token.Line, Kind: "concurrent",
+						Threads: len(decl.Threads), Setup: decl.Setup != nil, Check: decl.Check != nil})
+					continue
+				}
 				fn, ok := stmt.(*ast.FunctionStatement)
 				if !ok || fn.Name == nil {
 					continue
@@ -300,7 +313,11 @@ func Discover(paths []string) ([]Package, error) {
 		if len(generators) != 0 {
 			return nil, fmt.Errorf("command generator has no registered target in %s", dir)
 		}
-		pkg.Registry = append([]Test(nil), pkg.Tests...)
+		for _, test := range pkg.Tests {
+			if test.Kind != "concurrent" {
+				pkg.Registry = append(pkg.Registry, test)
+			}
+		}
 		for _, test := range pkg.Tests {
 			if test.Generator != "" {
 				pkg.Registry = append(pkg.Registry, Test{Name: test.Generator, Kind: "generator"})

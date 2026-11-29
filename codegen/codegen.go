@@ -31,6 +31,10 @@ type CodeGenerator struct {
 	// <stdatomic.h> was emitted, which the block's macros need.
 	atomicCarriers  map[string]bool
 	atomicsIncluded bool
+	// atomicCells are the Atomic[T] type expressions those carriers were
+	// read from, in emission order: the declarations a target that admits
+	// no atomic is reported against (AtomicCells).
+	atomicCells []ast.Expression
 	// strictAdmission drops the OAK_ATOMIC_ACCEPT_LOCKED opt-out from the
 	// lock-free admission block: a strict-profile build never accepts a
 	// locked atomic fallback (docs/spec/85-discipline.md §7).
@@ -2582,7 +2586,10 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 		}
 		if !emitted {
 			cg.write("/* forward declarations; OAK_INLINE marks private leaf helpers the C\n   compiler must inline at every optimization level (the external\n   definition is still emitted: C99 extern inline) */\n")
-			cg.write("#define OAK_INLINE extern inline __attribute__((always_inline))\n")
+			// A sanitized build defines OAK_INLINE without always_inline so
+			// each Oak function keeps its own frame and line in a report
+			// (toolchain.Sanitizers.CompileFlags).
+			cg.write("#ifndef OAK_INLINE\n#define OAK_INLINE extern inline __attribute__((always_inline))\n#endif\n")
 			emitted = true
 		}
 		// An extern binding declares the foreign symbol it asserts
@@ -4777,7 +4784,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// comparisons stay within u64 without adding).
 	cg.write(fmt.Sprintf("static inline %s oak_view_subslice_%s(%s v, u64 start, u64 n) {\n", viewTypeName, elementIdent(elementType), viewTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
-	cg.write(fmt.Sprintf("  return (%s){ v.base + start, (u32)n };\n", viewTypeName))
+	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", viewTypeName))
 	cg.write("}\n\n")
 
 	return viewTypeName
@@ -4817,7 +4824,7 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 
 	cg.write(fmt.Sprintf("static inline %s oak_span_subslice_%s(%s v, u64 start, u64 n) {\n", spanTypeName, elementIdent(elementType), spanTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
-	cg.write(fmt.Sprintf("  return (%s){ v.base + start, (u32)n };\n", spanTypeName))
+	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", spanTypeName))
 	cg.write("}\n\n")
 
 	return spanTypeName

@@ -361,7 +361,7 @@ static inline u32 oak_cstr_len(const void *p) {
 
 static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_view_u8){ v.base + start, (u32)n };
+  return (oak_view_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 /* bounds-checked owned-array indexing: out-of-range traps, never UB */
@@ -519,7 +519,8 @@ static inline u8x16 oak_simd_load_u8x16( oak_view_u8 v, u32 off ) {
 #elif defined(__riscv) && defined(__riscv_vector) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)
   __riscv_vse8_v_u8m1(r.lanes, __riscv_vle8_v_u8m1(v.base + off, 16), 16);
 #else
-  for (int i = 0; i < 16; i++) { r.lanes[i] = v.base[off + (u32)i]; }
+  const u8 *block = v.base + off;
+  for (int i = 0; i < 16; i++) { r.lanes[i] = block[i]; }
 #endif
   return r;
 }
@@ -530,7 +531,8 @@ static inline u8x16 oak_simd_load_u8x16_proven( oak_view_u8 v, u32 off ) {
 #elif defined(__riscv) && defined(__riscv_vector) && !defined(OAK_SCALAR_SIMD) && !defined(OAK_PORTABLE_INTRINSICS)
   __riscv_vse8_v_u8m1(r.lanes, __riscv_vle8_v_u8m1(v.base + off, 16), 16);
 #else
-  for (int i = 0; i < 16; i++) { r.lanes[i] = v.base[off + (u32)i]; }
+  const u8 *block = v.base + off;
+  for (int i = 0; i < 16; i++) { r.lanes[i] = block[i]; }
 #endif
   return r;
 }
@@ -564,7 +566,7 @@ static inline void oak_span_store_u8(oak_span_u8 v, u64 i, u8 value) {
 
 static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_u8){ v.base + start, (u32)n };
+  return (oak_span_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 static inline void oak_simd_store_u8x16( oak_span_u8 s, u32 off, u8x16 val ) {
@@ -602,7 +604,9 @@ typedef struct oak_arr_u8_16 { u8 v[ 16 ]; } oak_arr_u8_16;
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE Bool oak_contains16( oak_view_u8 v, u8 needle );
 i32 oak_main( void );
 

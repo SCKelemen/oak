@@ -18,7 +18,7 @@ static inline T oak_view_index_T(oak_view_T v, u64 i) {
 }
 static inline oak_view_T oak_view_subslice_T(oak_view_T v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_view_T){ v.base + start, (u32)n };
+  return (oak_view_T){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 static inline void oak_span_store_T(oak_span_T v, u64 i, T value) {
   if (i >= (u64)v.len) { __builtin_trap(); }
@@ -40,12 +40,12 @@ one subtraction `(u64)v.len - start` is evaluated only after `start >
 single abstract inequality. The emitted helper text is pinned to this
 transliteration by `codegen/view_refinement_test.go`.
 
-The correspondence is scoped: it covers the guard logic and the index
-arithmetic of the helpers. That `v.base[i]` reads the `i`th element after
-`base`, and that `v.base + start` is the address of the `start`th, are the
-C meanings of pointer indexing over a valid object, which the borrow
-checker's ownership story guarantees the base points into
-(`50-borrowing.md`), and which are assumed here, not proved. -/
+The correspondence covers the guard logic and index arithmetic. At zero
+offset the C helper returns the original base directly, including the null
+base of a zero-initialized empty view. For a positive offset it relies on
+C pointer arithmetic within the backing object (including the one-past
+address for an empty suffix). The model assumes that the borrower supplies
+that object as described in `50-borrowing.md`. -/
 
 namespace Oak.ViewRefinement
 
@@ -119,9 +119,13 @@ theorem subslice_guard_iff (v : View) (start n : Nat) :
     subsliceGuard v start n = true ↔ start + n ≤ v.len := by
   unfold subsliceGuard; simp <;> omega
 
-/-- `(oak_view_T){ v.base + start, (u32)n }`. The `(u32)n` narrowing is
+/-- The subslice starts at the parent offset plus `start`. The `(u32)n` narrowing is
     exact under the guard, since `n ≤ v.len` and `v.len` is a `u32`. -/
 def subslice (v : View) (start n : Nat) : View := { start := v.start + start, len := n }
+
+/-- At offset zero the C helper reuses the original base. -/
+theorem subslice_zero_start (v : View) (n : Nat) : (subslice v 0 n).start = v.start := by
+  simp [subslice]
 
 /-- An accepted subslice keeps the window inside the backing array. -/
 theorem subslice_wellFormed (v : View) (size start n : Nat) (hw : WellFormed v size)

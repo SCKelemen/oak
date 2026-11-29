@@ -77,6 +77,13 @@ func requireAArch64Clang(t *testing.T) string {
 
 func compileAArch64Assembly(t *testing.T, march string) string {
 	t.Helper()
+	return compileAArch64AssemblyFor(t, "-march="+march)
+}
+
+// compileAArch64AssemblyFor compiles the refinement source for the
+// processor a -march or -mcpu flag names.
+func compileAArch64AssemblyFor(t *testing.T, processor string) string {
+	t.Helper()
 	clang := requireAArch64Clang(t)
 	generated := generateSourceC(t, aarch64AtomicRefinementSource)
 
@@ -98,14 +105,14 @@ _Static_assert(__atomic_always_lock_free(sizeof(u64), 0), "u64 atomics must be l
 	}
 	args := []string{
 		"--target=aarch64-none-elf",
-		"-march=" + march,
+		processor,
 		"-std=c11", "-O2", "-ffreestanding",
 		"-Wall", "-Wextra", "-Werror", "-Wno-unused-function",
 		"-S", cPath, "-o", sPath,
 	}
 	cmd := exec.Command(clang, args...)
 	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("cross-compile Oak-generated atomics for %s: %v\n%s\n--- C ---\n%s", march, err, output, generated+admission)
+		t.Fatalf("cross-compile Oak-generated atomics for %s: %v\n%s\n--- C ---\n%s", processor, err, output, generated+admission)
 	}
 	assembly, err := os.ReadFile(sPath)
 	if err != nil {
@@ -198,6 +205,47 @@ func TestAArch64BaseAtomicLoadStoreAndFenceRefinement(t *testing.T) {
 		if !strings.Contains(body, "ish") {
 			t.Fatalf("%s must use inner-shareable DMB:\n%s", name, body)
 		}
+	}
+}
+
+// A processor with FEAT_LRCPC (Armv8.3-A; FEAT_LRCPC2 adds LDAPUR at
+// Armv8.4-A) lets a C compiler implement a C11 acquire load as LDAPR. That
+// is the default processor of a darwin/arm64 build (apple-m1) and every
+// current server core, so the baseline profile above — where the
+// instruction does not exist — cannot see it. Oak's acquire load must be
+// LDAR on these processors too
+// (docs/spec/69-aarch64-memory-refinement.md section 3a), and no function
+// of the unit may contain an RCpc load.
+func TestAArch64AcquireLoadIsLDAROnRCPCProcessors(t *testing.T) {
+	for _, processor := range []string{
+		"-mcpu=apple-m1",
+		"-mcpu=cortex-a76",
+		"-mcpu=neoverse-n1",
+		"-march=armv8.3-a+rcpc",
+		"-march=armv8.4-a",
+	} {
+		t.Run(processor, func(t *testing.T) {
+			assembly := compileAArch64AssemblyFor(t, processor)
+			forbidInstruction(t, assembly, "ldapr", "ldaprb", "ldaprh", "ldapur", "ldapurb", "ldapurh", "ldapursb", "ldapursh", "ldapursw")
+			for _, name := range []string{"load_acquire", "load_seq_cst"} {
+				requireInstruction(t, aarch64FunctionBody(t, assembly, name), "ldar")
+			}
+			relaxedLoad := aarch64FunctionBody(t, assembly, "load_relaxed")
+			requireInstruction(t, relaxedLoad, "ldr")
+			forbidInstruction(t, relaxedLoad, "ldar", "dmb")
+			for _, name := range []string{"store_release", "store_seq_cst"} {
+				requireInstruction(t, aarch64FunctionBody(t, assembly, name), "stlr")
+			}
+			// The acquire side of an acquire read-modify-write or
+			// compare-exchange is the LSE `A` form on these processors,
+			// which is RCsc (Oak.AArch64Memory.lse_rmw_satisfies_local_order).
+			for _, name := range []string{"fetch_add_acq_rel", "fetch_add_seq_cst"} {
+				requireInstruction(t, aarch64FunctionBody(t, assembly, name), "ldaddal")
+			}
+			for _, name := range []string{"cas_acq_rel", "cas_seq_cst"} {
+				requireInstruction(t, aarch64FunctionBody(t, assembly, name), "casal")
+			}
+		})
 	}
 }
 

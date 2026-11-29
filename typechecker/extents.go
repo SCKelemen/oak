@@ -106,9 +106,30 @@ type IndexProof struct {
 	Dependencies []string
 }
 
-// IndexProven reports whether the element access at tok was proven in range.
+// IndexProven reports whether the element access at tok was proven in
+// range, which lets a backend elide its check. Under the elision audit
+// (SetElisionAudit; `--sanitize=elision`, docs/spec/115-tooling.md section
+// 1a) it reports false for every access, so every backend keeps every
+// check: a check that fails where the plain build elided it is an unsound
+// proof, a compiler bug. The proofs themselves are unchanged (IndexProof).
 func (tc *TypeChecker) IndexProven(tok token.Token) bool {
-	return tc.provenIndices[positionKey(tok)]
+	return !tc.auditElision && tc.provenIndices[positionKey(tok)]
+}
+
+// SetElisionAudit keeps every check the checker proved unnecessary
+// (IndexProven).
+func (tc *TypeChecker) SetElisionAudit(on bool) { tc.auditElision = on }
+
+// ProvenIndexCount is the number of element accesses proven in range: the
+// checks a build elides, and an elision audit keeps.
+func (tc *TypeChecker) ProvenIndexCount() int {
+	count := 0
+	for _, proven := range tc.provenIndices {
+		if proven {
+			count++
+		}
+	}
+	return count
 }
 
 // IndexProof returns the checked proposition for the element access at tok.
@@ -428,7 +449,7 @@ func (tc *TypeChecker) isProgramCall(call *ast.InvocationExpression) bool {
 		return false
 	}
 	switch ident.Value {
-	case "len", "span", "view", "subslice", "assert", "cap":
+	case "len", "span", "view", "subslice", "assert":
 		return false
 	}
 	return true
@@ -892,12 +913,51 @@ func maskedIndex(expr ast.Expression) (mask int64, ok bool) {
 	return 0, false
 }
 
+// conditionInvalidation records which pre-existing facts a condition may
+// not read from tc.extentFacts:
+//   - prior names bindings mutated before the current conjunct runs (an
+//     earlier conjunct of &&, or global indices in a loop with calls); any
+//     pre-existing fact touching them is invalid, including a Bool binding's
+//     own name.
+//   - loop names bindings written anywhere in a while loop; any pre-existing
+//     length alias or upper/min bound touching them, and any Bool fact whose
+//     participants (container, other, via) touch them, cannot survive across
+//     iterations. A Bool binding updated only in the loop body still keeps
+//     its invariant participants once entry proved it true.
+type conditionInvalidation struct {
+	prior map[string]bool
+	loop  map[string]bool
+}
+
+func (inv conditionInvalidation) withPrior(names map[string]bool) conditionInvalidation {
+	if len(names) == 0 {
+		return inv
+	}
+	merged := make(map[string]bool, len(inv.prior)+len(names))
+	for k := range inv.prior {
+		merged[k] = true
+	}
+	for k := range names {
+		merged[k] = true
+	}
+	return conditionInvalidation{prior: merged, loop: inv.loop}
+}
+
+func (inv conditionInvalidation) invalidatesFact(fact extentFact) bool {
+	return (len(inv.prior) > 0 && fact.dependsOn(inv.prior)) ||
+		(len(inv.loop) > 0 && fact.dependsOn(inv.loop))
+}
+
 // factsFromCondition derives the facts a TRUE condition establishes:
 // len(v) >= K, len(v) > K, K <= len(v), K < len(v); i < len(v), len(v) > i;
 // len(a) == len(b); conjunctions of these.
 func (tc *TypeChecker) factsFromCondition(cond ast.Expression) []extentFact {
-	facts, pairs := tc.factsFromConditionWith(cond, nil)
-	return tc.resolveIndexPairs(facts, pairs)
+	return tc.factsFromConditionIn(cond, conditionInvalidation{})
+}
+
+func (tc *TypeChecker) factsFromConditionIn(cond ast.Expression, inv conditionInvalidation) []extentFact {
+	facts, pairs := tc.factsFromConditionWith(cond, nil, inv)
+	return tc.resolveIndexPairs(facts, pairs, inv)
 }
 
 // indexPair is a guard `i < n` between two local bindings, resolved against
@@ -906,11 +966,14 @@ type indexPair struct{ index, bound string }
 
 // resolveIndexPairs turns each `i < n` into `i < len(v)` for every live or
 // just-derived fact `n <= len(v)` (Oak.Extents.bound_through_upper).
-func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair) []extentFact {
+func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair, inv conditionInvalidation) []extentFact {
 	for _, pair := range pairs {
-		for _, source := range [][]extentFact{tc.extentFacts, facts} {
+		for sIdx, source := range [][]extentFact{tc.extentFacts, facts} {
 			for _, fact := range source {
 				if fact.dead || fact.other != pair.bound {
+					continue
+				}
+				if sIdx == 0 && inv.invalidatesFact(fact) {
 					continue
 				}
 				switch fact.kind {
@@ -936,16 +999,27 @@ func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair) 
 }
 
 // boolBindingFacts returns the facts a Bool binding remembers, marked as
-// recovered through the binding.
-func (tc *TypeChecker) boolBindingFacts(name string) []extentFact {
+// recovered through the binding. A binding does not re-evaluate its
+// remembered comparison on every iteration, so indexDirect is always false.
+func (tc *TypeChecker) boolBindingFacts(name string, inv conditionInvalidation) []extentFact {
+	if len(inv.prior) > 0 && inv.prior[name] {
+		return nil
+	}
 	var facts []extentFact
 	for _, fact := range tc.extentFacts {
 		if fact.dead || fact.kind != factConditional || fact.condition.Value != name {
 			continue
 		}
+		if len(inv.prior) > 0 && fact.dependsOn(inv.prior) {
+			continue
+		}
+		if len(inv.loop) > 0 && fact.participantsDependOn(inv.loop) {
+			continue
+		}
 		fact.kind = fact.conditionalKind
 		fact.condition = nil
 		fact.viaBinding = true
+		fact.indexDirect = false
 		facts = append(facts, fact)
 	}
 	return facts
@@ -953,43 +1027,70 @@ func (tc *TypeChecker) boolBindingFacts(name string) []extentFact {
 
 // minLengthKnown reports whether len(container) >= k is established by the
 // live fact stack or by facts already derived from earlier conjuncts.
-func (tc *TypeChecker) minLengthKnown(container string, k int64, earlier []extentFact) bool {
-	for _, facts := range [][]extentFact{tc.extentFacts, earlier} {
+func (tc *TypeChecker) minLengthKnown(container string, k int64, earlier []extentFact, inv conditionInvalidation) bool {
+	for sIdx, facts := range [][]extentFact{tc.extentFacts, earlier} {
 		for _, fact := range facts {
-			if !fact.dead && fact.kind == factMinLen && fact.container == container && fact.bound >= k {
-				return true
+			if fact.dead || fact.kind != factMinLen || fact.container != container || fact.bound < k {
+				continue
 			}
+			if sIdx == 0 && inv.invalidatesFact(fact) {
+				continue
+			}
+			return true
 		}
 	}
 	return false
 }
 
-func (tc *TypeChecker) factsFromConditionWith(cond ast.Expression, earlier []extentFact) ([]extentFact, []indexPair) {
-	facts, pairs, aliased := tc.factsFromConditionAs(cond, earlier, true)
+func (tc *TypeChecker) factsFromConditionWith(cond ast.Expression, earlier []extentFact, inv conditionInvalidation) ([]extentFact, []indexPair) {
+	facts, pairs, aliased := tc.factsFromConditionAs(cond, earlier, true, inv)
 	if !aliased {
 		return facts, pairs
 	}
 	// A binding read as the length it was declared as (factLenAlias) is
 	// still the binding: the facts the condition gives the binding itself
 	// (`lo < hi` for the midpoint rule) come too.
-	plain, plainPairs, _ := tc.factsFromConditionAs(cond, earlier, false)
+	plain, plainPairs, _ := tc.factsFromConditionAs(cond, earlier, false, inv)
 	return append(facts, plain...), append(pairs, plainPairs...)
 }
 
 // factsFromConditionAs is factsFromConditionWith with the length aliases
 // resolved or not; aliased reports whether one was.
-func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []extentFact, resolveAlias bool) (facts []extentFact, pairs []indexPair, aliased bool) {
+func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []extentFact, resolveAlias bool, inv conditionInvalidation) (facts []extentFact, pairs []indexPair, aliased bool) {
 	if ident, isIdent := cond.(*ast.Identifier); isIdent {
 		// A Bool binding stands for the condition assigned to it.
-		return tc.boolBindingFacts(ident.Value), nil, false
+		return tc.boolBindingFacts(ident.Value, inv), nil, false
 	}
 	infix, ok := cond.(*ast.InfixExpression)
 	if !ok {
 		return nil, nil, false
 	}
 	if infix.Operator == "&&" {
-		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier)
-		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, earlier...), left...))
+		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier, inv)
+		leftAssigned := map[string]bool{}
+		if !assignedNames(infix.Left, leftAssigned) {
+			return nil, nil, false
+		}
+		rightInv := inv.withPrior(leftAssigned)
+		rightEarlier := earlier
+		if len(leftAssigned) > 0 {
+			rightEarlier, _ = withoutFactsOn(rightEarlier, nil, leftAssigned)
+		}
+		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Left) {
+			rightInv = rightInv.withPrior(tc.globalIndexNames)
+			rightEarlier, _ = withoutFactsOn(rightEarlier, nil, tc.globalIndexNames)
+		}
+		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, rightEarlier...), left...), rightInv)
+		rightAssigned := map[string]bool{}
+		if !assignedNames(infix.Right, rightAssigned) {
+			return nil, nil, false
+		}
+		if len(rightAssigned) > 0 {
+			// The right conjunct runs after the left one was tested and may
+			// overwrite a binding the left conjunct bounded (e.g.
+			// `i < len(v) && (true ? { i = u32(6); true } | false)`).
+			left, leftPairs = withoutFactsOn(left, leftPairs, rightAssigned)
+		}
 		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Right) {
 			// The right conjunct runs after the left one was tested, and a
 			// program function it calls may write a global index: the left
@@ -1008,12 +1109,12 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 	// A binding declared as a length reads as that length (factLenAlias),
 	// not as an index.
 	if resolveAlias && !leftIsLen && leftIsIndex && leftOffset == 0 {
-		if container, isAlias := tc.lenAliasOf(leftIndex, earlier); isAlias {
+		if container, isAlias := tc.lenAliasOf(leftIndex, earlier, inv); isAlias {
 			leftLen, leftIsLen, leftIsIndex, aliased = container, true, false, true
 		}
 	}
 	if resolveAlias && !rightIsLen && rightIsIndex && rightOffset == 0 {
-		if container, isAlias := tc.lenAliasOf(rightIndex, earlier); isAlias {
+		if container, isAlias := tc.lenAliasOf(rightIndex, earlier, inv); isAlias {
 			rightLen, rightIsLen, rightIsIndex, aliased = container, true, false, true
 		}
 	}
@@ -1111,7 +1212,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		// i <= len(v) - K with len(v) >= K known: i + (K - 1) < len(v),
 		// and the subtraction cannot wrap (Oak.Extents.guard_without_wrap).
 		if leftIsIndex && !leftIsConst && leftOffset == 0 && rightIsLenMinus && minusK >= 1 &&
-			local(leftIndex) && container(minusLen) && tc.minLengthKnown(minusLen, minusK, earlier) {
+			local(leftIndex) && container(minusLen) && tc.minLengthKnown(minusLen, minusK, earlier, inv) {
 			return []extentFact{{kind: factIndexBound, container: minusLen, other: leftIndex, offset: minusK - 1}}, nil, aliased
 		}
 	case "<":
@@ -1137,7 +1238,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		// i < len(v) - K with len(v) >= K known: i + K < len(v)
 		// (Oak.Extents.guard_without_wrap).
 		if leftIsIndex && !leftIsConst && leftOffset == 0 && rightIsLenMinus &&
-			local(leftIndex) && container(minusLen) && tc.minLengthKnown(minusLen, minusK, earlier) {
+			local(leftIndex) && container(minusLen) && tc.minLengthKnown(minusLen, minusK, earlier, inv) {
 			return []extentFact{{kind: factIndexBound, container: minusLen, other: leftIndex, offset: minusK}}, nil, aliased
 		}
 	case "==":
@@ -1159,12 +1260,16 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 
 // lenAliasOf finds the container a binding was declared as the length of
 // (factLenAlias), live in the facts in force or the earlier conjuncts.
-func (tc *TypeChecker) lenAliasOf(name string, earlier []extentFact) (string, bool) {
-	for _, facts := range [][]extentFact{tc.extentFacts, earlier} {
+func (tc *TypeChecker) lenAliasOf(name string, earlier []extentFact, inv conditionInvalidation) (string, bool) {
+	for sIdx, facts := range [][]extentFact{tc.extentFacts, earlier} {
 		for _, fact := range facts {
-			if !fact.dead && fact.kind == factLenAlias && fact.other == name {
-				return fact.container, true
+			if fact.dead || fact.kind != factLenAlias || fact.other != name {
+				continue
 			}
+			if sIdx == 0 && inv.invalidatesFact(fact) {
+				continue
+			}
+			return fact.container, true
 		}
 	}
 	return "", false
@@ -1247,7 +1352,11 @@ func withoutFactsOn(facts []extentFact, pairs []indexPair, names map[string]bool
 // dependsOn reports whether a fact mentions any of the names.
 func (fact extentFact) dependsOn(names map[string]bool) bool {
 	return (fact.condition != nil && names[fact.condition.Value]) ||
-		(fact.container != "" && touchedBy(names, fact.container)) ||
+		fact.participantsDependOn(names)
+}
+
+func (fact extentFact) participantsDependOn(names map[string]bool) bool {
+	return (fact.container != "" && touchedBy(names, fact.container)) ||
 		(fact.other != "" && touchedBy(names, fact.other)) ||
 		(fact.via != "" && touchedBy(names, fact.via))
 }
@@ -1269,14 +1378,21 @@ func (tc *TypeChecker) rememberBoolFacts(name *ast.Identifier, facts []extentFac
 
 // loopConditionFacts derives the facts a while condition establishes for
 // its body, with bindings as they are on entry. A fact composed through a
-// binding the loop assigns, or recovered through a Bool binding when the
-// loop assigns any of its participants, is dropped: the re-evaluated
-// condition does not re-check it, while a direct comparison does.
+// binding or length alias the loop assigns, or recovered through a Bool
+// binding when the loop assigns any of its participants, is dropped: the
+// re-evaluated condition does not re-check it, while a direct comparison
+// does.
 func (tc *TypeChecker) loopConditionFacts(loop *ast.WhileStatement) []extentFact {
 	assigned := map[string]bool{}
-	assignedNames(loop, assigned)
+	if !assignedNames(loop, assigned) {
+		return nil
+	}
+	inv := conditionInvalidation{loop: assigned}
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(loop) {
+		inv = inv.withPrior(tc.globalIndexNames)
+	}
 	kept := make([]extentFact, 0)
-	for _, fact := range tc.factsFromCondition(loop.Condition) {
+	for _, fact := range tc.factsFromConditionIn(loop.Condition, inv) {
 		if fact.kind == factBelow {
 			// The guard compares the two bindings itself on every
 			// iteration; only a relation replayed from a Bool binding is
@@ -1430,16 +1546,36 @@ func anyAssignment(node ast.Node, bound []string, match func(string, ast.Express
 		return walk(n.Payload)
 	case *ast.TryExpression:
 		return walk(n.Operand)
+	case nil,
+		*ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral,
+		*ast.BreakStatement, *ast.FunctionLiteral, *ast.FunctionStatement,
+		*ast.FieldAccessorExpression, *ast.FunctionTypeExpression, *ast.InterfaceType,
+		*ast.ImportExpression, *ast.ADTType, *ast.PackageStatement, *ast.ModuleDeclaration,
+		*ast.ImportStatement, *ast.TagDeclaration, *ast.ProtocolDeclaration,
+		*ast.LiteralsDeclaration, *ast.REPLCommand:
+		return false
+	default:
+		// Fail closed on any unrecognized AST node kind.
+		return true
 	}
 	return false
 }
 
-// assignedNames collects every enclosing binding the node may write.
-func assignedNames(node ast.Node, into map[string]bool) {
-	anyAssignment(node, nil, func(path string, _ ast.Expression) bool {
+// assignedNames collects every enclosing binding the node may write, and
+// reports whether the traversal recognized every node kind it visited.
+func assignedNames(node ast.Node, into map[string]bool) bool {
+	return !anyAssignment(node, nil, func(path string, _ ast.Expression) bool {
 		into[path] = true
 		return false
 	})
+}
+
+// killAllFacts conservatively invalidates every live fact when an
+// unrecognized AST node could have performed an arbitrary write.
+func (tc *TypeChecker) killAllFacts() {
+	for i := range tc.extentFacts {
+		tc.extentFacts[i].dead = true
+	}
 }
 
 // killFacts marks every live fact that depends on one of the names dead,
@@ -1459,7 +1595,10 @@ func (tc *TypeChecker) killFacts(names map[string]bool) {
 // killFactsAssignedBy kills the facts a statement or loop invalidates.
 func (tc *TypeChecker) killFactsAssignedBy(node ast.Node) {
 	names := map[string]bool{}
-	assignedNames(node, names)
+	if !assignedNames(node, names) {
+		tc.killAllFacts()
+		return
+	}
 	tc.killFacts(names)
 }
 
@@ -1577,6 +1716,12 @@ func (tc *TypeChecker) boundedBelowByZero(path string) bool {
 		}
 	}
 	return false
+}
+
+// nonNegativeBound reports whether a binding or field path is unsigned or
+// proven non-negative by a live literal lower bound.
+func (tc *TypeChecker) nonNegativeBound(path string) bool {
+	return !tc.signedPath(path) || tc.boundedBelowByZero(path)
 }
 
 // provenBelow reports whether the live facts prove `index < bound` for a
@@ -1800,10 +1945,13 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	}
 	// The midpoint `m = a + (b - a) / K` (K a literal >= 2) under a live
 	// `a < b` is below b (Oak.Extents.midpoint_under_bound: the
-	// subtraction and the sum are the natural ones because a < b), so m
+	// subtraction and the sum are the natural ones because 0 <= a < b), so m
 	// inherits b's upper bounds: `m < len(c)` for `b <= len(c)`, `m < B - 1`
-	// for `b < B` — the binary-search probe.
-	if low, high, isMidpoint := midpointOf(decl.Value); isMidpoint && tc.localBinding(low) && tc.localBinding(high) && tc.belowLive(low, high) {
+	// for `b < B` — the binary-search probe. Signed endpoints must be known
+	// non-negative so `b - a` cannot overflow into a positive out-of-range
+	// midpoint.
+	if low, high, isMidpoint := midpointOf(decl.Value); isMidpoint && tc.localBinding(low) && tc.localBinding(high) &&
+		tc.belowLive(low, high) && tc.nonNegativeBound(low) && tc.nonNegativeBound(high) {
 		m := decl.Name.Value
 		facts := []extentFact{{kind: factBelow, other: m, via: high, indexDirect: true}}
 		for _, fact := range tc.extentFacts {
@@ -2490,7 +2638,8 @@ func (tc *TypeChecker) upperBoundsSurviving(loop *ast.WhileStatement, conditionF
 		return keep
 	}
 	low, high, isMidpoint := midpointOf(decl.Value)
-	if !isMidpoint || strings.Contains(high, ".") || strings.Contains(low, ".") {
+	if !isMidpoint || strings.Contains(high, ".") || strings.Contains(low, ".") ||
+		!tc.nonNegativeBound(low) || !tc.nonNegativeBound(high) {
 		return keep
 	}
 	below := false
@@ -2508,8 +2657,7 @@ func (tc *TypeChecker) upperBoundsSurviving(loop *ast.WhileStatement, conditionF
 		return keep
 	}
 	var writes []ast.Expression
-	collectAssignments(rest, high, &writes)
-	if len(writes) == 0 {
+	if !collectAssignments(rest, high, &writes) || len(writes) == 0 {
 		return keep
 	}
 	for _, write := range writes {
@@ -2522,9 +2670,10 @@ func (tc *TypeChecker) upperBoundsSurviving(loop *ast.WhileStatement, conditionF
 }
 
 // collectAssignments gathers the values written to a plain binding
-// anywhere in the node, declarations included.
-func collectAssignments(node ast.Node, name string, into *[]ast.Expression) {
-	anyAssignment(node, nil, func(path string, value ast.Expression) bool {
+// anywhere in the node, declarations included, reporting whether every
+// visited AST node kind was recognized.
+func collectAssignments(node ast.Node, name string, into *[]ast.Expression) bool {
+	return !anyAssignment(node, nil, func(path string, value ast.Expression) bool {
 		if path == name {
 			*into = append(*into, value)
 		}
@@ -2537,7 +2686,10 @@ func collectAssignments(node ast.Node, name string, into *[]ast.Expression) {
 // the upper bounds of the bindings upperBoundsSurviving names.
 func (tc *TypeChecker) killFactsAssignedByExcept(node ast.Node, keepLower, keepUpper map[string]bool) {
 	names := map[string]bool{}
-	assignedNames(node, names)
+	if !assignedNames(node, names) {
+		tc.killAllFacts()
+		return
+	}
 	if len(names) == 0 {
 		return
 	}

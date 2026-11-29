@@ -133,31 +133,162 @@ func (f *Fetcher) log(format string, args ...interface{}) {
 	}
 }
 
-// Download fetches every pinned requirement of a manifest that is not yet in
-// the cache. Requirements without a location are skipped: they are expected
-// from a replace directive or an already-populated cache.
-func (f *Fetcher) Download(ctx context.Context, manifest Manifest) error {
-	if f.Cache == "" {
-		return errors.New("no module cache directory (set $OAKMODCACHE)")
-	}
-	for _, requirement := range manifest.Requires {
-		if requirement.Location == "" {
+type moduleKey struct {
+	path    string
+	version packageapi.Version
+}
+
+type fetchState struct {
+	known  map[moduleKey]Requirement
+	done   map[moduleKey]bool
+	active map[moduleKey]bool
+}
+
+func (s *fetchState) register(requirements []Requirement) error {
+	for _, req := range requirements {
+		if req.Location == "" {
 			continue
 		}
-		target := CacheDir(f.Cache, requirement.Path, requirement.Version)
-		if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
-			f.log("%s v%s: cached", requirement.Path, requirement.Version)
+		key := moduleKey{path: req.Path, version: req.Version}
+		if prev, exists := s.known[key]; exists {
+			if prev.Digest != req.Digest {
+				return fmt.Errorf("%s v%s: conflicting pinned digests %s and %s", req.Path, req.Version, prev.Digest, req.Digest)
+			}
 			continue
 		}
-		if err := f.fetchOne(ctx, requirement, target); err != nil {
-			return fmt.Errorf("%s v%s: %w", requirement.Path, requirement.Version, err)
-		}
-		f.log("%s v%s: downloaded and verified", requirement.Path, requirement.Version)
+		s.known[key] = req
 	}
 	return nil
 }
 
-func (f *Fetcher) fetchOne(ctx context.Context, requirement Requirement, target string) error {
+// Download fetches every pinned requirement of a manifest — and transitively
+// every pinned requirement of each downloaded module — into the cache in
+// dependency-first order so a dependency is cached before its dependents'
+// Verify hooks run. Requirements without a location are skipped unless a
+// transitive pin supplies one: they are expected from a replace directive or
+// an already-populated cache.
+func (f *Fetcher) Download(ctx context.Context, manifest Manifest) error {
+	if f.Cache == "" {
+		return errors.New("no module cache directory (set $OAKMODCACHE)")
+	}
+	state := &fetchState{
+		known:  map[moduleKey]Requirement{},
+		done:   map[moduleKey]bool{},
+		active: map[moduleKey]bool{},
+	}
+	if err := state.register(manifest.Requires); err != nil {
+		return err
+	}
+	return f.downloadRequirements(ctx, manifest, state)
+}
+
+func (f *Fetcher) downloadRequirements(ctx context.Context, manifest Manifest, state *fetchState) error {
+	for _, requirement := range manifest.Requires {
+		key := moduleKey{path: requirement.Path, version: requirement.Version}
+		if requirement.Location == "" {
+			if pinned, ok := state.known[key]; ok {
+				requirement = pinned
+			}
+		}
+		if requirement.Location == "" {
+			// Skip unpinned requirements (local replace or pre-populated cache),
+			// but if the module is already in the cache, still traverse its
+			// transitive pinned requirements.
+			if manifest.Replaces != nil && manifest.Replaces[requirement.Path] != "" {
+				continue
+			}
+			target := CacheDir(f.Cache, requirement.Path, requirement.Version)
+			if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
+				if err := f.ensureCached(ctx, requirement, target, state); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := f.ensure(ctx, requirement, state); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Fetcher) ensureCached(ctx context.Context, requirement Requirement, target string, state *fetchState) error {
+	key := moduleKey{path: requirement.Path, version: requirement.Version}
+	if state.done[key] {
+		return nil
+	}
+	if state.active[key] {
+		return fmt.Errorf("%s v%s: dependency cycle", requirement.Path, requirement.Version)
+	}
+	state.active[key] = true
+	defer delete(state.active, key)
+
+	if requirement.Digest != "" {
+		if stateName, detail := VerifyCachedEntry(target, requirement.Digest); stateName != "ok" {
+			return fmt.Errorf("%s v%s: cached entry failed verification (%s: %s)", requirement.Path, requirement.Version, stateName, detail)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(target, ManifestFile))
+	if err != nil {
+		return fmt.Errorf("%s v%s: %v", requirement.Path, requirement.Version, err)
+	}
+	parsed, err := ParseManifest(string(raw))
+	if err != nil {
+		return fmt.Errorf("%s v%s: %v", requirement.Path, requirement.Version, err)
+	}
+	if err := state.register(parsed.Requires); err != nil {
+		return err
+	}
+	if err := f.downloadRequirements(ctx, parsed, state); err != nil {
+		return err
+	}
+	state.done[key] = true
+	return nil
+}
+
+func (f *Fetcher) ensure(ctx context.Context, requirement Requirement, state *fetchState) error {
+	key := moduleKey{path: requirement.Path, version: requirement.Version}
+	if state.done[key] {
+		return nil
+	}
+	if state.active[key] {
+		return fmt.Errorf("%s v%s: dependency cycle", requirement.Path, requirement.Version)
+	}
+	state.active[key] = true
+	defer delete(state.active, key)
+
+	target := CacheDir(f.Cache, requirement.Path, requirement.Version)
+	if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
+		if stateName, detail := VerifyCachedEntry(target, requirement.Digest); stateName != "ok" {
+			return fmt.Errorf("%s v%s: cached entry failed verification (%s: %s)", requirement.Path, requirement.Version, stateName, detail)
+		}
+		raw, err := os.ReadFile(filepath.Join(target, ManifestFile))
+		if err != nil {
+			return fmt.Errorf("%s v%s: %v", requirement.Path, requirement.Version, err)
+		}
+		parsed, err := ParseManifest(string(raw))
+		if err != nil {
+			return fmt.Errorf("%s v%s: %v", requirement.Path, requirement.Version, err)
+		}
+		if err := state.register(parsed.Requires); err != nil {
+			return err
+		}
+		if err := f.downloadRequirements(ctx, parsed, state); err != nil {
+			return err
+		}
+		f.log("%s v%s: cached", requirement.Path, requirement.Version)
+		state.done[key] = true
+		return nil
+	}
+	if err := f.fetchOne(ctx, requirement, target, state); err != nil {
+		return fmt.Errorf("%s v%s: %w", requirement.Path, requirement.Version, err)
+	}
+	f.log("%s v%s: downloaded and verified", requirement.Path, requirement.Version)
+	state.done[key] = true
+	return nil
+}
+
+func (f *Fetcher) fetchOne(ctx context.Context, requirement Requirement, target string, state *fetchState) error {
 	if err := ValidateLocation(requirement.Location); err != nil {
 		return err
 	}
@@ -206,6 +337,15 @@ func (f *Fetcher) fetchOne(ctx context.Context, requirement Requirement, target 
 	}
 	if parsed.Path != requirement.Path {
 		return fmt.Errorf("archive declares module %q, required as %q", parsed.Path, requirement.Path)
+	}
+	// Download and verify transitive pinned dependencies before running Verify
+	// on this archive so its own API verification can resolve them from cache
+	// regardless of require order in the root manifest.
+	if err := state.register(parsed.Requires); err != nil {
+		return err
+	}
+	if err := f.downloadRequirements(ctx, parsed, state); err != nil {
+		return err
 	}
 	if f.Verify != nil {
 		if err := f.Verify(staging, requirement.Version); err != nil {

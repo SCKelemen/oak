@@ -169,3 +169,23 @@ func TestWASIToolchain(t *testing.T) {
 		t.Fatalf("OAK_EMULATOR: %+v, %v", e, err)
 	}
 }
+
+// The lock-free admission opt-out is a define in OAK_CFLAGS, which reaches
+// a compiler only when OAK_CC names it (docs/spec/65-machine-memory.md §6).
+func TestResolveAcceptsLockedAtomics(t *testing.T) {
+	for _, c := range []struct {
+		env  map[string]string
+		want bool
+	}{
+		{nil, false},
+		{map[string]string{"OAK_CFLAGS": "-DOAK_ATOMIC_ACCEPT_LOCKED"}, false},
+		{map[string]string{"OAK_CC": "riscv64-elf-gcc"}, false},
+		{map[string]string{"OAK_CC": "riscv64-elf-gcc", "OAK_CFLAGS": "-O2 -DOAK_ATOMIC_ACCEPT_LOCKED"}, true},
+		{map[string]string{"OAK_CC": "riscv64-elf-gcc", "OAK_CFLAGS": "-DOAK_ATOMIC_ACCEPT_LOCKED=1"}, true},
+		{map[string]string{"OAK_CC": "riscv64-elf-gcc", "OAK_CFLAGS": "-DOAK_ATOMIC_ACCEPT_LOCKED_NOT"}, false},
+	} {
+		if got := AcceptsLockedAtomics(envOf(c.env)); got != c.want {
+			t.Errorf("%v: %v, want %v", c.env, got, c.want)
+		}
+	}
+}
