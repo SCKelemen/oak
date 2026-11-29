@@ -51,20 +51,20 @@ Rules, checked after specialization over the concrete call graph
   transitively, those of every function it calls by name. Each specialization
   inherits the generic declaration’s `effects` and `forbids` clauses. Builtins and width
   conversions carry none.
-- Every call is resolved or unknown, and what a callee is comes from the
-  type checker, never from how a binding is spelled. A callee that names a
-  top-level function is that function. A callee the checker types as a
-  function value is a call through a value, whatever introduced the value:
-  a parameter, a local with or without a type annotation (`f := g`), a
-  package-level binding, a pattern binder (`.Has(f) => f(x)`), the
-  parameter of a function literal, a function declared inside the body, or
-  any other expression. Such a call is known by the effect row of the
-  value's declared type (§2a) and is unknown without one; nothing is
-  inferred from the initializer, which an assignment may replace. A pattern
-  binder and a function declared inside a body have no row, and a pattern
-  binder hides a function or an enclosing binding of its name. Only a
-  callee the checker does not type as a value at all, a builtin or a
-  conversion, carries no effect.
+- Every call is resolved or unknown. A callee that names a top-level
+  function is that function. A callee that names a function value is a call
+  through the value, whatever binds it: a parameter, a local with or without
+  a type annotation (`f := g`), a package-level binding, a pattern binder
+  (`.Has(f) => f(x)`), the parameter of a function literal, or a function
+  declared inside the body. Whether a binding without a written type holds a
+  function is the type checker's recorded type. Such a call is known by the
+  effect row of the value's declared type (§2a) and is unknown without one;
+  nothing is inferred from the initializer, which an assignment may replace.
+  A pattern binder and a function declared inside a body have no row, and a
+  pattern binder hides a function or an enclosing binding of its name. A
+  callee that is not a name (an element of an array, the result of a call)
+  is unknown. A name that nothing above binds is a builtin or a conversion
+  and carries no effect.
 - `forbids { E }` rejects the program when `E` is reachable (`OAK-E0101`,
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).

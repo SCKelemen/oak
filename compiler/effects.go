@@ -9,9 +9,7 @@ package compiler
 // clause has unknown effects and violates any `forbids` that reaches it
 // (declare `effects { }` to assert none), and a call through a function
 // value cannot be followed and is treated the same way unless the value's
-// type carries an effect row. Whether a callee is a function value is the
-// type checker's verdict: a name nothing binds as one is a builtin only
-// when the checker did not type it as a value.
+// type carries an effect row.
 
 import (
 	"fmt"
@@ -267,9 +265,9 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 		if site := reachable.unknownSite; site != "" {
 			path := reachable.path(reachable.unknownFunction)
 			if isSteady {
-				report(CodeSteadyAllocation, fn.Name, "steady-state entry point %s (oak.mod: steady %s) reaches %s (%s), whose effects the compiler cannot know; %s", name, label, site, strings.Join(path, " -> "), unknownRemedy(site))
+				report(CodeSteadyAllocation, fn.Name, "steady-state entry point %s (oak.mod: steady %s) reaches %s (%s), whose effects the compiler cannot know; declare them with an effects clause", name, label, site, strings.Join(path, " -> "))
 			} else {
-				report(CodeEffectUnknown, fn.Name, "%s forbids effects, but the compiler cannot know the effects of %s (%s); %s", name, site, strings.Join(path, " -> "), unknownRemedy(site))
+				report(CodeEffectUnknown, fn.Name, "%s forbids effects, but the compiler cannot know the effects of %s (%s); declare them with an effects clause", name, site, strings.Join(path, " -> "))
 			}
 		}
 	}
@@ -277,19 +275,6 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 		diags = append(diags, checkEffectRows(program, functions, order, facts, globals, tc)...)
 	}
 	return diags
-}
-
-// unknownRemedy says what makes an unknown site known. A foreign
-// declaration states its effects in a clause; a function value is known by
-// the row of its type, never by a clause.
-func unknownRemedy(site string) string {
-	if strings.HasPrefix(site, "an extern ") || strings.HasPrefix(site, "an asm-backed declaration ") {
-		return "declare them with an effects clause"
-	}
-	if strings.HasPrefix(site, "a call through ") {
-		return "a call through a value is known only by an effect row on the value's type"
-	}
-	return "the analysis does not follow it"
 }
 
 // recordFieldSyntax maps each declared record (by its internal name) to
@@ -527,7 +512,7 @@ func valueEffects(value ast.Expression, own *effectFacts, facts map[string]*effe
 			return nil, fmt.Sprintf("the function literal takes the function value %s under an effect row, which is checked only where the literal is called directly", param), nil
 		}
 		lit := &effectFacts{carried: map[string]string{}, localRows: own.localRows}
-		collectBodyFacts(lit, v.Body, functions, rc.tc)
+		collectBodyFacts(lit, v.Body, functions)
 		return closureFrom("the function literal", lit, facts)
 	}
 	return nil, "the expression is not a function name, a rowed value, or a literal", nil
@@ -654,7 +639,7 @@ func collectEffectFacts(fn *ast.FunctionStatement, functions map[string]*ast.Fun
 		return f
 	}
 	f.localRows = localEffectRows(fn, globals, tc)
-	collectBodyFacts(f, fn.Body, functions, tc)
+	collectBodyFacts(f, fn.Body, functions)
 	// A dispatched function may run any of its realizations
 	// (docs/spec/93-simd.md section 6): each is a callee, so the effects
 	// reachable from the function are the union over the body and every
@@ -788,20 +773,7 @@ func scopedEffectRows(root reflect.Value, scope *effectBinding, tc *typechecker.
 }
 
 // collectBodyFacts walks one body for direct callees and calls through values.
-//
-// Every callee is resolved or fails closed
-// (docs/spec/60-effects-allocation.md section 2): a use of a function value
-// contributes its row or is unknown; a top-level function is a callee; and
-// any other name is a builtin or a conversion only when the type checker
-// did not type it as a function value.
-func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement, tc *typechecker.TypeChecker) {
-	// checked is the type the checker recorded for an expression, or nil.
-	checked := func(expr ast.Expression) typechecker.Type {
-		if tc == nil || expr == nil {
-			return nil
-		}
-		return tc.Env().CheckedExpressionType(expr)
-	}
+func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.FunctionStatement) {
 	seen := map[string]bool{}
 	walkNodes(body, func(n ast.Node) {
 		inv, ok := n.(*ast.InvocationExpression)
@@ -817,7 +789,9 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 		}
 		if inv.ResolvedMethod != "" {
 			// The checker resolved recv.name(...) to a method. This comes
-			// before the library names below: a receiver may be called c.
+			// before the library names below: a receiver may be called c,
+			// and its method was read as a member of the library, with no
+			// effect.
 			f.unknownSites = append(f.unknownSites, "a call to the method "+inv.ResolvedMethod)
 			return
 		}
@@ -835,27 +809,15 @@ func collectBodyFacts(f *effectFacts, body ast.Node, functions map[string]*ast.F
 				f.unknownSites = append(f.unknownSites, "a call through the function value "+callee.Value)
 				return
 			}
-			if _, known := functions[callee.Value]; known {
-				if !seen[callee.Value] {
-					seen[callee.Value] = true
-					f.callees = append(f.callees, callee.Value)
-				}
-				return
+			if _, known := functions[callee.Value]; known && !seen[callee.Value] {
+				seen[callee.Value] = true
+				f.callees = append(f.callees, callee.Value)
 			}
-			if isFunctionType(checked(callee)) {
-				// A function value no binding accounts for.
-				f.unknownSites = append(f.unknownSites, "a call through the function value "+callee.Value)
-				return
-			}
-			// Builtins and conversions (assert, span, u32, ...) carry no
-			// effect. The checker types their callee as no value at all.
+			// Builtins and conversions (assert, span, u32, ...) carry no effect.
 		case *ast.IndexExpression:
 			// c.UInt32(x) and friends are conversions; anything else spelled
-			// as a member call is a value the analysis cannot follow. A
-			// binding may be named like a library (docs/spec/92-ffi.md
-			// section 2): the checker types it as a value, and a library
-			// name as nothing.
-			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && typechecker.CompilerKnownLibrary(base.Value) && checked(base) == nil {
+			// as a member call is a value the analysis cannot follow.
+			if base, isIdent := callee.Left.(*ast.Identifier); isIdent && callee.Dot && (base.Value == "c" || base.Value == "simd" || base.Value == "arm64") {
 				return
 			}
 			f.unknownSites = append(f.unknownSites, "a call through a value at "+inv.Token.Literal)
