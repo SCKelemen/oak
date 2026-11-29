@@ -57,23 +57,24 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 		cg.output.WriteString("OAK_UNSUPPORTED_SLICE_VIEW_TYPE")
 		return true
 	}
-	name := "oak_arr_slice_low"
-	cg.sliceHelpers[name] = `static inline u64 oak_arr_slice_low(u64 low, u64 high, u64 len) {
+	// One call checks the bounds and forms the view, so each bound is
+	// evaluated once (docs/spec/10-syntax.md section 3d). Spelled twice,
+	// once for the check and once for the length, an effectful bound ran
+	// twice: `a[u32(0):next()]` checked 4 and took 4096 elements of 4.
+	name := fmt.Sprintf("oak_arr_slice_%s", elementIdent(info.element))
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s *base, u64 low, u64 high, u64 len) {
   if (low > high || high > len) { __builtin_trap(); }
-  return low;
+  %s result = { base + low, (u32)(high - low) };
+  return result;
 }
 
-`
-	cg.output.WriteString(fmt.Sprintf("(%s){ ( ", viewType))
+`, viewType, name, info.element, viewType)
+	cg.output.WriteString(name + "( ( ")
 	cg.emitExpressionFragment(call.Arguments[0], tc)
-	cg.output.WriteString(fmt.Sprintf(" ).v + %s( (u64)( ", name))
+	cg.output.WriteString(" ).v, (u64)( ")
 	cg.emitExpressionFragment(call.Arguments[1], tc)
 	cg.output.WriteString(" ), (u64)( ")
 	cg.emitExpressionFragment(call.Arguments[2], tc)
-	cg.output.WriteString(fmt.Sprintf(" ), %d ), (u32)( (u64)( ", info.length))
-	cg.emitExpressionFragment(call.Arguments[2], tc)
-	cg.output.WriteString(" ) - (u64)( ")
-	cg.emitExpressionFragment(call.Arguments[1], tc)
-	cg.output.WriteString(" ) ) }")
+	cg.output.WriteString(fmt.Sprintf(" ), %d )", info.length))
 	return true
 }

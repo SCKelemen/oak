@@ -491,9 +491,10 @@ static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) 
   return (oak_span_u8){ v.base + start, (u32)n };
 }
 
-static inline u64 oak_arr_slice_low(u64 low, u64 high, u64 len) {
+static inline oak_view_u8 oak_arr_slice_u8(u8 *base, u64 low, u64 high, u64 len) {
   if (low > high || high > len) { __builtin_trap(); }
-  return low;
+  oak_view_u8 result = { base + low, (u32)(high - low) };
+  return result;
 }
 
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
@@ -508,7 +509,7 @@ OAK_INLINE Bool oak_all_text( oak_arr_u8_16 buf );
 // @identifier: all_text
 // @signature: fn all_text(buf: /* type */) -> Bool
 OAK_INLINE Bool oak_all_text( oak_arr_u8_16 buf ) {
-    oak_view_u8 v   = (oak_view_u8){ ( buf ).v + oak_arr_slice_low( (u64)( 0 ), (u64)( 16 ), 16 ), (u32)( (u64)( 16 ) - (u64)( 0 ) ) }  ;
+    oak_view_u8 v   = oak_arr_slice_u8( ( buf ).v, (u64)( 0 ), (u64)( 16 ), 16 )  ;
     return oak_is_valid_utf8( v )  ;
 }
 

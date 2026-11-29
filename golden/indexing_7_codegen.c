@@ -491,9 +491,10 @@ static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) 
   return (oak_span_u8){ v.base + start, (u32)n };
 }
 
-static inline u64 oak_arr_slice_low(u64 low, u64 high, u64 len) {
+static inline oak_view_u8 oak_arr_slice_u8(u8 *base, u64 low, u64 high, u64 len) {
   if (low > high || high > len) { __builtin_trap(); }
-  return low;
+  oak_view_u8 result = { base + low, (u32)(high - low) };
+  return result;
 }
 
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
@@ -508,7 +509,7 @@ u32 oak_sum( oak_arr_u8_8 buf );
 // @identifier: sum
 // @signature: fn sum(buf: /* type */) -> u32
 u32 oak_sum( oak_arr_u8_8 buf ) {
-    oak_view_u8 v   = (oak_view_u8){ ( buf ).v + oak_arr_slice_low( (u64)( 0 ), (u64)( 8 ), 8 ), (u32)( (u64)( 8 ) - (u64)( 0 ) ) }  ;
+    oak_view_u8 v   = oak_arr_slice_u8( ( buf ).v, (u64)( 0 ), (u64)( 8 ), 8 )  ;
     u32 n   = ((u32)( v ).len)  ;
     u32 total   = 0  ;
     u32 i   = 0  ;

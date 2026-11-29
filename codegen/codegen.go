@@ -1938,6 +1938,18 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 		// never returned by value from a helper: a 400 KiB state record
 		// behind a span is one live instance, not a copy per read (the OS
 		// pilot's R1; docs/spec/50-borrowing.md section 8e).
+		if _, named := seq.(*ast.Identifier); !named {
+			// A view or span that is not a name (`pick(v)[i].x`) is
+			// evaluated once, into a checked element pointer. Spelled for
+			// the base and again for the length, the check and the read
+			// saw two different views (docs/spec/10-syntax.md section 3d).
+			cg.output.WriteString("(*" + cg.elementAtHelper(info) + "( ")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(", (u64)( ")
+			cg.emitExpressionFragment(index, tc)
+			cg.output.WriteString(" ) ))")
+			return
+		}
 		cg.output.WriteString("( ")
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(" ).base[ oak_lv_idx( (u64)( ")
@@ -4166,6 +4178,25 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// elementAtHelper names the checked element-pointer helper of a view or
+// span of records, defining it on first use: the container is read once,
+// and the element stays in place behind the pointer (a field read or
+// write goes through it, never a copy of the record).
+func (cg *CodeGenerator) elementAtHelper(info localContainer) string {
+	kind, qualifier := "view", "const "
+	if info.kind == containerSpan {
+		kind, qualifier = "span", ""
+	}
+	name := fmt.Sprintf("oak_%s_at_%s", kind, elementIdent(info.element))
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s%s *%s(oak_%s_%s value, u64 i) {
+  if (i >= (u64)value.len) { __builtin_trap(); }
+  return &value.base[i];
+}
+
+`, qualifier, info.element, name, kind, elementIdent(info.element))
+	return name
 }
 
 // emitViewType emits a view type struct and returns the type name
