@@ -285,6 +285,11 @@ import Oak.Stdlib.Blake3AbsorbLaws
 import Oak.Stdlib.Blake3UpdateLaws
 import Oak.Stdlib.Sha256Laws
 import Oak.Stdlib.KeyTree
+import Oak.Stdlib.IntrusiveExtracted
+import Oak.Stdlib.IntrusiveRing
+import Oak.Stdlib.IntrusiveListLaws
+import Oak.Stdlib.IntrusiveTreeLaws
+import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate
