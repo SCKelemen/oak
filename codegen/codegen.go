@@ -1430,19 +1430,8 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	if !resolved || cg.adtTypes[mangled] == nil {
 		return match
 	}
-	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
-		shadows := false
-		for _, arm := range match.Arms {
-			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
-				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
-					shadows = true
-					break
-				}
-			}
-		}
-		if !shadows {
-			return match
-		}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok && !match.BindsPayload(id.Value) {
+		return match
 	}
 	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
 	cg.scrutineeCounter++
