@@ -7,6 +7,7 @@ import (
 
 	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/target"
 )
 
 // An integer constructor takes an integer (docs/spec/20-types.md section
@@ -145,7 +146,7 @@ func TestIntegerConstructorFloatDiagnosticNamesAdmittedConversions(t *testing.T)
 	models := []struct {
 		name             string
 		intSize, ptrSize int
-	}{{"LP64", 64, 64}, {"ILP32", 32, 32}}
+	}{{"LP64", 32, 64}, {"ILP32", 32, 32}}
 	for _, model := range models {
 		for _, target := range integerConstructors {
 			for _, source := range floatOperandTypes {
@@ -169,8 +170,13 @@ func TestIntegerConstructorFloatDiagnosticNamesAdmittedConversions(t *testing.T)
 	}
 }
 
-// The spellings themselves, for one pair of each kind.
+// The spellings themselves, for one pair of each kind. A target-width type
+// is spelled at the width of the data model New takes, the host target's
+// (docs/spec/90-backend.md section 2a).
 func TestIntegerOfFloatSpellings(t *testing.T) {
+	intBits, ptrBits := target.Host().DataModel()
+	signedInt, unsignedInt := fmt.Sprintf("i%d", intBits), fmt.Sprintf("u%d", intBits)
+	unsignedPtr := fmt.Sprintf("u%d", ptrBits)
 	tests := []struct {
 		target, source             string
 		trunc, saturating, checked string
@@ -181,13 +187,13 @@ func TestIntegerOfFloatSpellings(t *testing.T) {
 		{"byte", "f32", "u8_trunc_f32(x)", "u8_saturating_f32(x)", "u8_checked_f32(x)"},
 		{"rune", "f64", "u32_trunc_f64(x)", "u32_saturating_f64(x)", "u32_checked_f64(x)"},
 		// A target-width type is constructed from the conversion at its width.
-		{"int", "f64", "int(i64_trunc_f64(x))", "int(i64_saturating_f64(x))", "i64_checked_f64(x)"},
-		{"uptr", "f32", "uptr(u64_trunc_f32(x))", "uptr(u64_saturating_f32(x))", "u64_checked_f32(x)"},
+		{"int", "f64", "int(" + signedInt + "_trunc_f64(x))", "int(" + signedInt + "_saturating_f64(x))", signedInt + "_checked_f64(x)"},
+		{"uptr", "f32", "uptr(" + unsignedPtr + "_trunc_f32(x))", "uptr(" + unsignedPtr + "_saturating_f32(x))", unsignedPtr + "_checked_f32(x)"},
 		// u128 is only a source of conversions: it widens from u64.
 		{"u128", "f64", "u128(u64_trunc_f64(x))", "u128(u64_saturating_f64(x))", "u64_checked_f64(x)"},
 		// A storage format widens to f32 first.
 		{"u16", "bf16", "u16_trunc_f32(f32(x))", "u16_saturating_f32(f32(x))", "u16_checked_f32(f32(x))"},
-		{"uint", "f8e4m3", "uint(u64_trunc_f32(f32(x)))", "uint(u64_saturating_f32(f32(x)))", "u64_checked_f32(f32(x))"},
+		{"uint", "f8e4m3", "uint(" + unsignedInt + "_trunc_f32(f32(x)))", "uint(" + unsignedInt + "_saturating_f32(f32(x)))", unsignedInt + "_checked_f32(f32(x))"},
 	}
 	tc := New(object.NewEnvironment())
 	for _, tt := range tests {
@@ -202,16 +208,19 @@ func TestIntegerOfFloatSpellings(t *testing.T) {
 // The constructor's rule for integer operands is the widening rule of
 // section 11.1, for every pair of integer types: the same signedness and no
 // narrower a target, or an unsigned source and a strictly wider signed
-// target.
+// target. The target-width types have the widths of the data model the
+// checker is made with, the host target's (docs/spec/90-backend.md section
+// 2a).
 func TestIntegerConstructorStillWidensIntegers(t *testing.T) {
 	type integer struct {
 		bits   int
 		signed bool
 	}
+	intBits, ptrBits := target.Host().DataModel()
 	integers := map[string]integer{
 		"u8": {8, false}, "u16": {16, false}, "u32": {32, false}, "u64": {64, false}, "u128": {128, false},
 		"i8": {8, true}, "i16": {16, true}, "i32": {32, true}, "i64": {64, true},
-		"int": {64, true}, "uint": {64, false}, "ptr": {64, true}, "uptr": {64, false},
+		"int": {intBits, true}, "uint": {intBits, false}, "ptr": {ptrBits, true}, "uptr": {ptrBits, false},
 		"byte": {8, false}, "rune": {32, false},
 	}
 	for _, target := range integerConstructors {
