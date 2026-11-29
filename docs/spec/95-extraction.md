@@ -1084,8 +1084,61 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the shape of the deltas the entry mutators return, for every input and
   fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
   `dots_assign` turns a state `dots_valid` accepts into one it refuses.
-  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
-  and `dots_apply_delta` to the model, and the bounded counter's invariant
+  `Oak/Stdlib/CrdtDotsAssignRefinement.lean` adds `dots_assign_spec` —
+  for a range `lo <= hi <= count` inside the storage, span lengths below
+  `2^32` and fuel above `count + 1`, every outcome of `dots_assign`: the
+  three errors with nothing written, or `Ok` with the delta, the live
+  entries `old[0, lo) ++ [entry] ++ old[hi, count)`, the storage past them
+  untouched, the vector word advanced and the removed entries recorded —
+  by induction over the recording loop, `dots_shift_up` and both paths of
+  `dots_shift_down`; and `dots_assign_refines` — on a state `dots_valid`
+  accepts, with the callers' sort guarantee, a range holding exactly the
+  entries a predicate drops and a cloud without a dot of the actor, the
+  state after satisfies `DotsChecked` and denotes `DotStore.assign`
+  (`assignState_checked`, `assignState_refines`, `nextDot_fresh`); the
+  fields of the new dot (`pack_next_fields`) are a `bv_decide` fact.
+  `dots_clear_spec` and `dots_clear_refines` are the same for
+  `dots_clear`: `Err(.Full)` with nothing written or `Ok` with the live
+  entries `old[0, lo) ++ old[hi, count)`, and on a state `dots_valid`
+  accepts with a range holding exactly the dropped entries the state
+  after satisfies `DotsChecked` and denotes `DotStore.clear`
+  (`clearState_checked`, `clearState_refines`).
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
+  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  lengths plus three, every outcome of `dots_apply_delta`:
+  `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
+  written, or `Ok` with a live state that is `Applied` (checked again,
+  the old entries not listed dead plus the fresh live entry, the context
+  enlarged by the delta's dots) — by induction over its checking loop and
+  its applying loop (`apply_loop1`, `apply_loop2`), with `dots_seek_spec`,
+  `dots_find_spec`, `ctx_contains_span_spec` and `ctx_add_room`
+  (`ctx_add_spec` with room required only for a dot that takes a cloud
+  word, which is what `dots_apply_delta` provides at its two calls);
+  `dots_apply_delta_refines` — for a delta whose dots name one event
+  each, that state denotes `DotStore.join` with the delta;
+  `dots_apply_delta_seq_zero` — a live dot the vector covers is not
+  inserted; and the kernel-checked instances
+  `dots_apply_delta_two_keys` and `dots_apply_delta_live_dead`, where
+  `dots_apply_delta` and `dots_merge` differ on deltas outside that
+  condition.
+  `dots_assign_eq_apply_delta` and `dots_clear_eq_apply_delta` are the
+  delta-mutator law over the extraction: on a state in which a dot is
+  attached to one key, `dots_apply_delta` given the state the mutator
+  started from and the delta it returned leaves the same entries, vector
+  and cloud as the mutator.
+  The wrappers that are one `dots_assign` or `dots_clear` after searches
+  that do not write (`key_range` for `dots_lower` and `dots_upper`):
+  `awset_add_delta_refines`, `awset_add_refines` (`DotStore.add`),
+  `awset_remove_delta_refines`, `awset_remove_refines`
+  (`DotStore.remove`), `mvreg_write_delta_refines`, `mvreg_write_refines`
+  (`DotStore.assign` dropping every sibling), and the equalities that
+  make the flags and the set-valued map instances of them
+  (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
+  `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
+  `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
+  Not over the extraction: the wrappers of the remove-wins set,
+  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
