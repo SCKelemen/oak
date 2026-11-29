@@ -1369,11 +1369,9 @@ type generator struct {
 	spill        map[int]int64 // scratch register → its spill slot offset
 	free         []int         // free scratch registers
 	ipScratch    int           // x16/x17 taken as overflow scratch (overflowScratch)
-	// In a leaf (no call) the argument registers are homes: a scalar
-	// parameter stays where it arrived, and the argument registers no
-	// parameter occupies hold locals before any callee-saved register is
-	// taken (leafHomes, in order; argHomes names each parameter's). Nothing
-	// need be saved for them, and the prologue moves nothing.
+	// argHomes binds leaf parameters to the registers they arrived in.
+	// This includes SIMD parameters when VectorHomes is enabled. Unused
+	// integer argument registers are available for locals in leafHomes.
 	leafHomes []int
 	argHomes  map[string]int
 	homesUsed map[int]bool // every argument register handed out as a home
@@ -1529,10 +1527,9 @@ type generator struct {
 	callerHomesV []int
 	homesUsedV   map[int]bool
 	vecHomes     int
-	// leafHomesV (Lane.VectorHomes, leaves): the vector argument registers
-	// no parameter occupies, v1–v7, as homes for a leaf's vector locals
-	// before taking callee-saved or scratch homes; leafVecHomes
-	// counts them (reported).
+	// leafHomesV holds unused vector argument registers and, on demand,
+	// a spare vector scratch register. leafVecHomes counts leaf values
+	// kept in caller-saved registers by Lane.VectorHomes.
 	leafHomesV    []int
 	leafPoolBuilt bool
 	leafVecHomes  int
@@ -2380,8 +2377,8 @@ func RotatedLoops(fn *asm.Function) int { return factsOf(fn).rotatedLoops }
 // across calls under Lane.VectorHomes.
 func VectorHomes(fn *asm.Function) int { return factsOf(fn).vectorHomes }
 
-// LeafVectorHomes reports how many vector locals of a leaf a lowering
-// homed in the argument registers v1–v7 under Lane.VectorHomes.
+// LeafVectorHomes reports the leaf's vector parameters and locals
+// kept in caller-saved registers under Lane.VectorHomes.
 func LeafVectorHomes(fn *asm.Function) int { return factsOf(fn).leafVectorHomes }
 
 // Rotated reports how many shift-spelled rotations a lowering emitted as
@@ -2586,6 +2583,11 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 				g.stackParams[name] = place
 			} else {
 				g.vecArgs[name] = place.Reg
+				if pc.s.isVec && g.vectorHomes && !g.hasCalls && !tailLeaf {
+					// The parameter can stay where the ABI put it throughout
+					// a leaf with no outgoing argument moves.
+					g.argHomes[name] = vecBase + place.Reg
+				}
 			}
 		case 0:
 			if place.OnStack {
@@ -2875,7 +2877,9 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		if s.isFloat || s.isVec {
 			i := g.vecArgs[p.Name.Value]
 			out.Bindings = append(out.Bindings, asm.Binding{Register: vr(i, s), Param: p.Name.Value, Line: fn.Token.Line})
-			prologue = append(prologue, g.storeVar(p.Name.Value, vecBase+i))
+			if g.regs[p.Name.Value] != vecBase+i {
+				prologue = append(prologue, g.storeVar(p.Name.Value, vecBase+i))
+			}
 			continue
 		}
 		i := regIndex
@@ -5538,15 +5542,13 @@ func (g *generator) declare(name string, s scalar) int64 {
 	offset := int64(-1)
 	r := -1
 	if s.isVec {
-		// Prefer a leaf's unused argument registers under VectorHomes:
-		// no call can clobber them and no callee-save traffic is needed.
+		// Prefer a leaf's caller-saved registers under VectorHomes.
 		// Calling functions cannot keep full vectors in d8–d15 homes:
 		// a callee may clobber their upper halves.
 		g.usedFloat = true
 		switch {
 		case !g.hasCalls && g.leafVectorPool() > 0:
-			// The pool excludes every incoming float/vector argument and
-			// v0 (the result), and retains the existing release discipline.
+			// These fresh homes exclude the live inputs and v0.
 			r, g.leafHomesV = g.leafHomesV[0], g.leafHomesV[1:]
 			g.homesUsedV[r] = true
 			g.leafVecHomes++
@@ -5650,9 +5652,9 @@ func (g *generator) vectorHomePool() int {
 	return len(g.callerHomesV)
 }
 
-// leafVectorPool is the pool of a leaf's argument-register vector homes
-// (Lane.VectorHomes), built on first demand: v1–v7 past the vector and
-// float parameters, which arrive in v0 upward; its size.
+// leafVectorPool supplies unused argument registers first. A leaf can
+// also borrow one scratch register per declaration while enough remain
+// for expression evaluation. releaseVectorHome returns it to freeF.
 func (g *generator) leafVectorPool() int {
 	if !g.vectorHomes || g.rvLane || g.hasCalls {
 		return 0
@@ -5674,6 +5676,10 @@ func (g *generator) leafVectorPool() int {
 			g.leafHomesV = append(g.leafHomesV, vecBase+r)
 		}
 	}
+	if len(g.leafHomesV) == 0 && len(g.freeF) > vecTempReserve {
+		g.leafHomesV = append(g.leafHomesV, g.freeF[0])
+		g.freeF = g.freeF[1:]
+	}
 	return len(g.leafHomesV)
 }
 
@@ -5683,7 +5689,9 @@ func (g *generator) leafVectorPool() int {
 func (g *generator) releaseVectorHome(r int) {
 	switch {
 	case r >= vecBase && r <= vecBase+7 && !g.hasCalls:
-		g.leafHomesV = append(g.leafHomesV, r)
+		if g.homesUsedV[r] {
+			g.leafHomesV = append(g.leafHomesV, r)
+		}
 	case r >= vecBase+vecScratchLow && r <= vecBase+vecScratchHigh && g.hasCalls:
 		g.callerHomesV = append(g.callerHomesV, r)
 	case r >= vecBase+vecScratchLow && r <= vecBase+vecScratchHigh:
@@ -5809,10 +5817,15 @@ func (g *generator) takeCalleePair() (base, length int, ok bool) {
 	return 0, 0, false
 }
 
-// declareAt binds a scalar variable to a given register: a leaf's
-// parameter in the argument register it arrived in.
+// declareAt binds a variable to a specific register. An incoming vector
+// parameter already has a binding in the assembly contract.
 func (g *generator) declareAt(name string, s scalar, r int) {
-	g.homesUsed[r] = true
+	if s.isVec {
+		g.usedFloat = true
+		g.leafVecHomes++
+	} else {
+		g.homesUsed[r] = true
+	}
 	g.slots[name], g.types[name], g.regs[name] = -1, s, r
 	g.scopes[len(g.scopes)-1][name] = slotBinding{offset: -1, typ: s, reg: r}
 	g.noteLoopHomes(r)

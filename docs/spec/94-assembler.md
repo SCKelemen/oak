@@ -10292,6 +10292,14 @@ callee-save trimming and empty-frame elision handle frames that become empty.
 Free-input vector-result/mixed-parameter proofs, exhausted-pool and nested-scope
 reuse tests cover the allocation priority in `nativegen/leaf_vector_homes_test.go`.
 
+An ARM64 leaf can also keep each register-passed SIMD parameter in its
+incoming register. Once unused argument registers run out, the allocator
+can give a local a caller-saved vector register from v16–v31 while leaving
+the expression scratch reserve available. This avoids saving and restoring
+d8–d15 just to hold the inputs and intermediate masks of the literal
+classifier. A function that sets up a sibling call still stages its
+incoming parameters for the outgoing moves.
+
 The validator's loop goes from forty q-register frame accesses to none,
 its whole body from forty-one to one, and both bodies still prove (the
 three data-dependent loops coupled inductively as before). The fixture
