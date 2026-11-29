@@ -138,6 +138,16 @@ func releases(order semir.MemoryOrder) bool {
 	return order == semir.MemoryOrderRelease || order == semir.MemoryOrderAcqRel || order == semir.MemoryOrderSeqCst
 }
 
+// signExtendCell restores the register convention after a byte or
+// halfword load of a signed cell: ldrh/ldarh/ldxrh zero-extend, and a
+// narrow signed value sits in its W register sign-extended (normalize), so
+// an `Atomic[i16]` holding -16 compared as 65520 against zero.
+func (g *generator) signExtendCell(r int, elem scalar) {
+	if elem.signed && elem.bits < 32 {
+		g.normalize(r, elem)
+	}
+}
+
 // widthSuffix is the b/h suffix of the one- and two-byte carriers.
 func widthSuffix(elem scalar) string {
 	switch elem.bits {
@@ -185,6 +195,7 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 			mnemonic = "ldar"
 		}
 		g.emit(mnemonic+sfx, reg(dst, elem), mem)
+		g.signExtendCell(dst, elem)
 		g.releaseTemps(temps)
 		return dst, nil
 	case semir.AtomicBuiltinStore:
@@ -240,6 +251,7 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		}
 		g.release(value)
 		g.releaseTemps(temps)
+		g.signExtendCell(prior, elem)
 		return prior, nil
 	case semir.AtomicBuiltinCompareExchange:
 		expected, err := g.expr(e.Arguments[1], &elem)
@@ -265,6 +277,13 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		if releases(spec.Order) {
 			store = "stlxr"
 		}
+		if elem.signed && elem.bits < 32 {
+			// The exclusive load zero-extends the cell; a signed expected
+			// value sits sign-extended in its register (normalize), so -16
+			// never compared equal to the cell holding it. Compare the low
+			// bits alone.
+			g.emit("and", wr(expected), wr(expected), imm(int64(1)<<uint(elem.bits)-1))
+		}
 		retry, done := g.newLabel("cas"), g.newLabel("cas_done")
 		g.label(retry)
 		g.emit(load+sfx, reg(observed, elem), mem)
@@ -277,6 +296,7 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		g.release(desired)
 		g.release(expected)
 		g.releaseTemps(temps)
+		g.signExtendCell(observed, elem)
 		return observed, nil
 	}
 	return -1, unsupported("the atomic %s", spec.Name)
