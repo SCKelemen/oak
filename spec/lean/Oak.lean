@@ -375,6 +375,7 @@ import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATReduceLocks
 import Oak.SATCompaction
+import Oak.SATDeleteTrace
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists
