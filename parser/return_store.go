@@ -80,8 +80,25 @@ func (lr *returnLowering) bindReturnChoice(value ast.Expression, normal func(ast
 	return normal(value)
 }
 
-func (lr *returnLowering) bindReturnOperand(tok token.Token, value ast.Expression, place bool) (ast.Statement, *ast.Identifier) {
+func (lr *returnLowering) bindReturnOperand(tok token.Token, value ast.Expression, place bool) (*ast.VariableDeclaration, *ast.Identifier) {
 	lr.nextValue++
 	name := fmt.Sprintf("return__operand_%d", lr.nextValue)
 	return &ast.VariableDeclaration{Token: tok, Name: lr.ident(name, tok), Value: value, ReturnPlace: place}, lr.ident(name, tok)
+}
+
+// A nested receiver designates the storage selected *now*. Snapshot its
+// dynamic indices before entering a later bound or value, just as for a
+// store path. A view or span also snapshots its current descriptor.
+func (lr *returnLowering) snapshotReturnPlace(tok token.Token, receiver ast.Expression, prefix *[]ast.Statement) ast.Expression {
+	if x, ok := receiver.(*ast.IndexExpression); ok && x.TypeForm == ast.IndexValue {
+		selectAt := *x
+		selectAt.Left = lr.snapshotReturnPlace(tok, x.Left, prefix)
+		if !x.Dot {
+			selectAt.Index = lr.snapshotReturnValue(tok, x.Index, prefix)
+		}
+		receiver = &selectAt
+	}
+	decl, id := lr.bindReturnOperand(tok, receiver, true)
+	*prefix = append(*prefix, decl)
+	return id
 }

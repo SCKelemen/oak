@@ -135,7 +135,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 		}
 		e.Index = lr.prepareReturnValue(e.Index)
 		if expressionReturns(e.Left, true) || expressionReturns(e.Index, true) {
-			return lr.sequenceReturnGroup([]ast.Expression{e.Left, e.Index}, 0, e.Token, true, func(values []ast.Expression) ast.Statement {
+			return lr.sequenceReturnGroup([]ast.Expression{e.Left, e.Index}, e.Token, true, nil, func(values []ast.Expression) ast.Statement {
 				result := *e
 				result.Left, result.Index = values[0], values[1]
 				return returnExprStmt(&result)
@@ -146,7 +146,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 		e.Low = lr.prepareReturnValue(e.Low)
 		e.High = lr.prepareReturnValue(e.High)
 		if expressionReturns(e.Seq, true) || expressionReturns(e.Low, true) || expressionReturns(e.High, true) {
-			return lr.sequenceReturnGroup([]ast.Expression{e.Seq, e.Low, e.High}, 0, e.Token, true, func(values []ast.Expression) ast.Statement {
+			return lr.sequenceReturnGroup([]ast.Expression{e.Seq, e.Low, e.High}, e.Token, true, nil, func(values []ast.Expression) ast.Statement {
 				result := *e
 				result.Seq, result.Low, result.High = values[0], values[1], values[2]
 				return returnExprStmt(&result)
@@ -159,11 +159,19 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			found = found || expressionReturns(e.Elements[i], true)
 		}
 		if found {
-			return lr.sequenceReturnValues(e.Elements, 0, e.Token, func(values []ast.Expression) ast.Statement {
+			normal := func(values []ast.Expression) ast.Statement {
 				result := *e
 				result.Elements = values
 				return returnExprStmt(&result)
-			})
+			}
+			var hint returnOperandHint
+			if shape, ok := e.Type.(*ast.IndexExpression); ok && shape.TypeForm == ast.IndexArrayType {
+				if joined := lr.joinScalarReturnOperands(e.Elements, shape.Left, e.Token, normal); joined != nil {
+					return joined
+				}
+				hint = func(_ int, decl *ast.VariableDeclaration) { decl.Type = shape.Left }
+			}
+			return lr.sequenceReturnGroup(e.Elements, e.Token, false, hint, normal)
 		}
 	case *ast.RecordLiteral:
 		// Parsing supplies authoritative FieldOrder. Preserve both views
@@ -181,7 +189,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			for i, field := range fields {
 				values[i] = field.Value
 			}
-			return lr.sequenceReturnValues(values, 0, e.Token, func(values []ast.Expression) ast.Statement {
+			return lr.sequenceReturnValues(values, e.Token, func(values []ast.Expression) ast.Statement {
 				result := *e
 				result.FieldOrder = slices.Clone(fields)
 				result.Fields = make(map[string]ast.Expression, len(fields))
@@ -243,7 +251,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 				return returnExprStmt(lr.conditional(left, []ast.Statement{returnExprStmt(yes)}, []ast.Statement{returnExprStmt(no)}, e.Token))
 			})
 		}
-		return lr.sequenceReturnValues([]ast.Expression{e.Left, e.Right}, 0, e.Token, func(values []ast.Expression) ast.Statement {
+		return lr.sequenceReturnValues([]ast.Expression{e.Left, e.Right}, e.Token, func(values []ast.Expression) ast.Statement {
 			result := *e
 			result.Left, result.Right = values[0], values[1]
 			return returnExprStmt(&result)
@@ -277,7 +285,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			if first != nil {
 				operands = append([]ast.Expression{first}, operands...)
 			}
-			return lr.sequenceReturnValues(operands, 0, e.Token, func(values []ast.Expression) ast.Statement {
+			return lr.sequenceReturnValues(operands, e.Token, func(values []ast.Expression) ast.Statement {
 				result := *e
 				if first != nil {
 					result.Function = values[0]
@@ -350,12 +358,23 @@ func (lr *returnLowering) withReturnValue(value ast.Expression, normal func(ast.
 // Earlier evaluated non-literals must retain their value across a later
 // operand's effects. The continuation constructs the original operator or
 // call only on a path that completes every operand.
-func (lr *returnLowering) sequenceReturnValues(values []ast.Expression, start int, tok token.Token, normal func([]ast.Expression) ast.Statement) ast.Expression {
-	return lr.sequenceReturnGroup(values, start, tok, false, normal)
+func (lr *returnLowering) sequenceReturnValues(values []ast.Expression, tok token.Token, normal func([]ast.Expression) ast.Statement) ast.Expression {
+	return lr.sequenceReturnGroup(values, tok, false, nil, normal)
 }
 
-func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, start int, tok token.Token, capturePlace bool, normal func([]ast.Expression) ast.Statement) ast.Expression {
+// A literal's declared element or field type is also the context of an
+// operand evaluated into a temporary before a later return.
+type returnOperandHint func(int, *ast.VariableDeclaration)
+
+func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, tok token.Token, capturePlace bool, hint returnOperandHint, normal func([]ast.Expression) ast.Statement) ast.Expression {
 	ready := slices.Clone(values)
+	// Factor independent guarded exits before distributing continuations.
+	// This also applies where the operand type is inferred or contains loans.
+	for i, value := range ready {
+		if expressionReturns(value, true) {
+			ready[i] = lr.shareReturnGuards(value)
+		}
+	}
 	var sequence func(int) ast.Expression
 	sequence = func(start int) ast.Expression {
 		index := start
@@ -380,9 +399,16 @@ func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, start int
 				index int
 				value ast.Expression
 			}{i, ready[i]})
-			decl, id := lr.bindReturnOperand(tok, ready[i], capturePlace && i == 0)
-			captured = append(captured, decl)
-			ready[i] = id
+			if capturePlace && i == 0 {
+				ready[i] = lr.snapshotReturnPlace(tok, ready[i], &captured)
+			} else if hint == nil {
+				ready[i] = lr.snapshotReturnValue(tok, ready[i], &captured)
+			} else {
+				decl, id := lr.bindReturnOperand(tok, ready[i], false)
+				hint(i, decl)
+				captured = append(captured, decl)
+				ready[i] = id
+			}
 		}
 		operand := ready[index]
 		choice := lr.withReturnValue(operand, func(value ast.Expression) ast.Statement {
@@ -395,7 +421,27 @@ func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, start int
 		}
 		return returnValueBlock(tok, append(captured, returnExprStmt(choice))...)
 	}
-	return sequence(start)
+	return sequence(0)
+}
+
+// An unqualified constructor or field accessor may require the type of
+// its final argument/field position. Its tag and label are static; only
+// the payload value is evaluated before entering a later operand.
+func (lr *returnLowering) snapshotReturnValue(tok token.Token, value ast.Expression, prefix *[]ast.Statement) ast.Expression {
+	switch x := value.(type) {
+	case nil, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
+		return value
+	case *ast.VariantExpression:
+		if x.Payload == nil {
+			return value
+		}
+		result := *x
+		result.Payload = lr.snapshotReturnValue(tok, x.Payload, prefix)
+		return &result
+	}
+	decl, id := lr.bindReturnOperand(tok, value, false)
+	*prefix = append(*prefix, decl)
+	return id
 }
 
 // A quantifier stops on false under forall and true under exists. A

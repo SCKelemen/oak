@@ -903,7 +903,10 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 		if !p.expectPeek(token.LBRACE) {
 			return nil
 		}
+		leaveReturnScope := p.enterReturnScope()
+		defer leaveReturnScope()
 		lit.Body = p.parseBlockStatement()
+		p.lowerReturns(lit.Body, nil, false, lit.Arguments, nil)
 		return lit
 	}
 

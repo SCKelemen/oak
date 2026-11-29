@@ -17,6 +17,8 @@ import (
 const returnPositionPrelude = returnTracePrelude + `
 Pair: type = struct { left: i32, right: i32 }
 Maybe: type = None | Some: i32
+OtherMaybe: type = None | Some: i32
+Basket: type = struct { first: Maybe, second: i32 }
 `
 
 func TestSourceReturnsFromAggregateStoreAndCondition(t *testing.T) {
@@ -46,6 +48,11 @@ func TestSourceReturnsFromAggregateStoreAndCondition(t *testing.T) {
 		{"array with two completing choices", `a := [3]i32{true ? {false ? { return mark(8) }; mark(1)} | mark(2), false ? {return mark(9)} | mark(3),mark(4)}; a[0]+a[1]+a[2]`, 8, 134},
 		{"array with other completing choice", `a := [3]i32{false ? {false ? { return mark(8) }; mark(1)} | mark(2), false ? {return mark(9)} | mark(3),mark(4)}; a[0]+a[1]+a[2]`, 9, 234},
 		{"nested while exit and defers", `defer _ = mark(4); while true { defer _ = mark(3); while (true ? {return mark(2)} | false) { _ = mark(9) }; _ = mark(8) }; 1`, 2, 234},
+		{"read receiver index snapshot", `a:=[2][2]i32{[2]i32{3,4},[2]i32{5,6}}; i:i32=0; a[i][true ? {i=1; false ? {return mark(9)}; 0} | 1]`, 3, 0},
+		{"contextual array addition", `a := [2]i32{1 + 2, false ? { return 3 } | 39}; a[0]+a[1]`, 42, 0},
+		{"contextual array variant", `a := [2]Maybe{.Some(mark(1)), false ? {return mark(9)} | .None}; a[0] ? .Some(x) => x | .None => 0`, 1, 1},
+		{"contextual record variant", `p := Basket { first: .Some(mark(2)), second: false ? {return mark(9)} | mark(3) }; p.first ? .Some(x) => x | .None => 0`, 2, 23},
+		{"multiple exits with cleanup", `defer _ = mark(4); a := [2]i32{false ? {return mark(8)} | mark(1),true ? {defer _ = mark(3); return mark(2)} | mark(9)}; a[0]`, 2, 1234},
 		{"while body break", `while (false ? {return mark(2)} | true) { defer _ = mark(3); break }; mark(4)`, 4, 34},
 	}
 	var defs, main strings.Builder
@@ -152,5 +159,18 @@ main: (): i32 = put(1, false)
 	trap := strings.Replace(source, "put(1, false)", "put(2, true)", 1)
 	if _, abnormal := buildAndRun(t, "intermediate_bounds", trap); !abnormal {
 		t.Fatal("expected the intermediate subscript to fail before the return")
+	}
+}
+
+// The interpreter admits function literals with inferred parameter and
+// result types. Their return must stop the inner call before mark(8), then
+// resume the enclosing function at mark(3).
+func TestInferredClosureReturnStaysInInnerCall(t *testing.T) {
+	const source = returnPositionPrelude + `
+run: (): i32 { inner := fn(){ true ? {return i32(2)}; mark(8) }; mark(inner()) + mark(3) }
+main: (): i32 { assert(run()==5 && trace==23); 42 }
+`
+	if got := interpretChecked(t, source); got != 42 {
+		t.Fatalf("interpreter result %d", got)
 	}
 }

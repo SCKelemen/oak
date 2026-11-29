@@ -67,6 +67,7 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
+	joinExit     func(*ast.ReturnStatement) []ast.Statement
 	dynamicNames map[string]bool
 	sourceDefers map[*ast.BlockStatement]bool
 	nextValue    int
@@ -326,10 +327,27 @@ func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferred
 // leaves (innermost first), `break`. A propagated return (an inner loop's)
 // has set both already.
 func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnDeferFrame) []ast.Statement {
+	out := lr.saveReturn(ret)
+
+	for k := len(deferred) - 1; k >= 0; k-- {
+		frame := deferred[k]
+		for i, d := range deferredOf(frame.block) {
+			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
+				continue
+			}
+			out = append(out, cloneStatement(d))
+		}
+	}
+	return append(out, &ast.BreakStatement{Token: ret.Token})
+}
+
+// saveReturn records the result and the fact that the function has exited.
+// A propagated exit from a nested operation already set both.
+func (lr *returnLowering) saveReturn(ret *ast.ReturnStatement) []ast.Statement {
 	var out []ast.Statement
 	if !ret.Propagated {
 		if !lr.checkValue(ret) {
-			return []ast.Statement{&ast.BreakStatement{Token: ret.Token}}
+			return nil
 		}
 		if ret.Value != nil {
 			if lr.returnType == nil {
@@ -341,16 +359,7 @@ func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnD
 		lr.usesFlag = true
 		out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnFlag, ret.Token), Value: &ast.Boolean{Token: token.Token{TokenKind: token.TRUE, Literal: "true", Line: ret.Token.Line, Column: ret.Token.Column}, Value: true}})
 	}
-	for k := len(deferred) - 1; k >= 0; k-- {
-		frame := deferred[k]
-		for i, d := range deferredOf(frame.block) {
-			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
-				continue
-			}
-			out = append(out, cloneStatement(d))
-		}
-	}
-	return append(out, &ast.BreakStatement{Token: ret.Token})
+	return out
 }
 
 // propagatedReturn is the statement after a loop that returned:
@@ -393,7 +402,9 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 		switch s := stmt.(type) {
 		case *ast.ReturnStatement:
 			kept := append([]ast.Statement{}, block.Statements[:i]...)
-			if lr.checkValue(s) && s.Value != nil {
+			if lr.joinExit != nil {
+				kept = append(kept, lr.joinExit(s)...)
+			} else if lr.checkValue(s) && s.Value != nil {
 				kept = append(kept, &ast.ExpressionStatement{Token: s.Token, Expression: s.Value})
 			}
 			relayout(kept)
