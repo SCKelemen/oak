@@ -52,6 +52,7 @@ of Oak's median time to Go's.
 | `uuid/v7_format` | `uuid_v7` + `uuid_format` | a Go implementation of the same layout in the harness | — | 1,000,000 UUIDs |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
+| `strconv/parse_u64`, `strconv/parse_i64`, `strconv/format_u64`, `strconv/format_i64` | `strconv.parse_u64`, `parse_i64`, `format_u64`, `format_i64` at an offset | `strconv.ParseUint`, `ParseInt`, `AppendUint`, `AppendInt` | — | the same 1,000,000 numbers; the signed workloads read the text as `i64` (above the maximum is out of range) and format the bit patterns as `i64` |
 | `time/format_rfc3339`, `time/parse_rfc3339` | `format_rfc3339` (9 fraction digits, `Z`), `parse_rfc3339` | `time.AppendFormat`, `time.Parse(RFC3339Nano)` | — | 1,000,000 instants in ±2^61 ns |
 
 The Oak side of each workload is a small `package main` under `oak/<pkg>/`

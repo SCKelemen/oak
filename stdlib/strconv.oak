@@ -1,0 +1,328 @@
+// Machine integers to and from ASCII text in caller-owned byte storage.
+// Width, signedness, and radix are part of every name; nothing allocates,
+// nothing has an effect beyond the named destination, and every failure
+// leaves the destination unchanged (docs/spec/74-strconv.md).
+package strconv
+
+pub FormatError: type = | BufferTooSmall
+
+// Empty: the input ended where the first digit was required. InvalidDigit:
+// the byte at this position is not a digit of the radix. OutOfRange: the
+// digits denote a value outside the named type.
+pub ParseError: type = Empty | InvalidDigit: u32 | OutOfRange
+
+// The exact largest output of each formatter, for static buffer sizing.
+pub MAX_DECIMAL_U8: u32 = 3
+pub MAX_DECIMAL_U16: u32 = 5
+pub MAX_DECIMAL_U32: u32 = 10
+pub MAX_DECIMAL_U64: u32 = 20
+pub MAX_DECIMAL_I8: u32 = 4
+pub MAX_DECIMAL_I16: u32 = 6
+pub MAX_DECIMAL_I32: u32 = 11
+pub MAX_DECIMAL_I64: u32 = 20
+pub MAX_HEX_U8: u32 = 2
+pub MAX_HEX_U16: u32 = 4
+pub MAX_HEX_U32: u32 = 8
+pub MAX_HEX_U64: u32 = 16
+pub MAX_BINARY_U8: u32 = 8
+pub MAX_BINARY_U16: u32 = 16
+pub MAX_BINARY_U32: u32 = 32
+pub MAX_BINARY_U64: u32 = 64
+
+// "00" through "99": entry 2*n is the tens digit of n and 2*n+1 its units.
+DIGIT_PAIRS: [200]u8 = [200]u8{
+  48, 48, 48, 49, 48, 50, 48, 51, 48, 52, 48, 53, 48, 54, 48, 55, 48, 56, 48, 57,
+  49, 48, 49, 49, 49, 50, 49, 51, 49, 52, 49, 53, 49, 54, 49, 55, 49, 56, 49, 57,
+  50, 48, 50, 49, 50, 50, 50, 51, 50, 52, 50, 53, 50, 54, 50, 55, 50, 56, 50, 57,
+  51, 48, 51, 49, 51, 50, 51, 51, 51, 52, 51, 53, 51, 54, 51, 55, 51, 56, 51, 57,
+  52, 48, 52, 49, 52, 50, 52, 51, 52, 52, 52, 53, 52, 54, 52, 55, 52, 56, 52, 57,
+  53, 48, 53, 49, 53, 50, 53, 51, 53, 52, 53, 53, 53, 54, 53, 55, 53, 56, 53, 57,
+  54, 48, 54, 49, 54, 50, 54, 51, 54, 52, 54, 53, 54, 54, 54, 55, 54, 56, 54, 57,
+  55, 48, 55, 49, 55, 50, 55, 51, 55, 52, 55, 53, 55, 54, 55, 55, 55, 56, 55, 57,
+  56, 48, 56, 49, 56, 50, 56, 51, 56, 52, 56, 53, 56, 54, 56, 55, 56, 56, 56, 57,
+  57, 48, 57, 49, 57, 50, 57, 51, 57, 52, 57, 53, 57, 54, 57, 55, 57, 56, 57, 57
+}
+
+DIGITS_LOWER: [16]u8 = [16]u8{ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102 }
+DIGITS_UPPER: [16]u8 = [16]u8{ 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 65, 66, 67, 68, 69, 70 }
+
+// ---- decimal formatting ----------------------------------------------------
+
+// The number of decimal digits of value, 1..20, by comparison only.
+pub decimal_len_u64: (value: u64): u32 {
+  value < u64(10000000000) ? {
+    value < u64(100000) ? {
+      value < u64(100) ? { value < u64(10) ? u32(1) | u32(2) } | { value < u64(1000) ? u32(3) | value < u64(10000) ? u32(4) | u32(5) }
+    } | {
+      value < u64(10000000) ? { value < u64(1000000) ? u32(6) | u32(7) } | { value < u64(100000000) ? u32(8) | value < u64(1000000000) ? u32(9) | u32(10) }
+    }
+  } | {
+    value < u64(1000000000000000) ? {
+      value < u64(1000000000000) ? { value < u64(100000000000) ? u32(11) | u32(12) } | { value < u64(10000000000000) ? u32(13) | value < u64(100000000000000) ? u32(14) | u32(15) }
+    } | {
+      value < u64(100000000000000000) ? { value < u64(10000000000000000) ? u32(16) | u32(17) } | { value < u64(1000000000000000000) ? u32(18) | value < u64(10000000000000000000) ? u32(19) | u32(20) }
+    }
+  }
+}
+
+// Writes the decimal digits of value so the last one lands at end - 1. The
+// caller has established that decimal_len_u64(value) bytes precede end.
+// Digits are produced two at a time from the least significant pair; a value
+// below 2^32 is finished in 32-bit arithmetic, so no 64-bit division is
+// executed for it on a 32-bit target.
+write_decimal: (dst: [*]u8, end: u32, value: u64): () {
+  at: u32 = end
+  wide: u64 = value
+  while wide > u64(4294967295) {
+    pair: u32 = u32_trunc_u64(wide % u64(100)) * u32(2)
+    at = at - u32(2)
+    dst[at] = DIGIT_PAIRS[pair]
+    dst[at + u32(1)] = DIGIT_PAIRS[pair + u32(1)]
+    wide = wide / u64(100)
+  }
+  rest: u32 = u32_trunc_u64(wide)
+  while rest >= u32(100) {
+    pair: u32 = (rest % u32(100)) * u32(2)
+    at = at - u32(2)
+    dst[at] = DIGIT_PAIRS[pair]
+    dst[at + u32(1)] = DIGIT_PAIRS[pair + u32(1)]
+    rest = rest / u32(100)
+  }
+  rest >= u32(10) ? {
+    dst[at - u32(2)] = DIGIT_PAIRS[rest * u32(2)]
+    dst[at - u32(1)] = DIGIT_PAIRS[rest * u32(2) + u32(1)]
+  } | {
+    dst[at - u32(1)] = u8(48) + u8_trunc_u32(rest)
+  }
+}
+
+// Writes value in decimal at offset and returns the digit count, or leaves
+// dst unchanged when the digits do not fit in dst[offset:].
+pub format_u64: (dst: [*]u8, offset: u32, value: u64): Result[u32, FormatError] {
+  count: u32 = decimal_len_u64(value)
+  offset <= len(dst) && count <= len(dst) - offset ? {
+    write_decimal(dst, offset + count, value)
+    .Ok(count)
+  } | { .Err(.BufferTooSmall) }
+}
+pub format_u32: (dst: [*]u8, offset: u32, value: u32): Result[u32, FormatError] = format_u64(dst, offset, u64(value))
+pub format_u16: (dst: [*]u8, offset: u32, value: u16): Result[u32, FormatError] = format_u64(dst, offset, u64(value))
+pub format_u8: (dst: [*]u8, offset: u32, value: u8): Result[u32, FormatError] = format_u64(dst, offset, u64(value))
+
+// A negative value is a '-' followed by the digits of its magnitude; the
+// magnitude of the minimum is formed in u64, where it is representable.
+pub format_i64: (dst: [*]u8, offset: u32, value: i64): Result[u32, FormatError] {
+  value < i64(0) ? {
+    magnitude: u64 = u64(0) - u64_bits_i64(value)
+    count: u32 = decimal_len_u64(magnitude)
+    offset <= len(dst) && count < len(dst) - offset ? {
+      dst[offset] = u8(45)
+      write_decimal(dst, offset + count + u32(1), magnitude)
+      .Ok(count + u32(1))
+    } | { .Err(.BufferTooSmall) }
+  } | { format_u64(dst, offset, u64_bits_i64(value)) }
+}
+pub format_i32: (dst: [*]u8, offset: u32, value: i32): Result[u32, FormatError] = format_i64(dst, offset, i64(value))
+pub format_i16: (dst: [*]u8, offset: u32, value: i16): Result[u32, FormatError] = format_i64(dst, offset, i64(value))
+pub format_i8: (dst: [*]u8, offset: u32, value: i8): Result[u32, FormatError] = format_i64(dst, offset, i64(value))
+
+// ---- hexadecimal and binary formatting -------------------------------------
+
+// The number of base-2^shift digits of value, at least one.
+radix_len: (value: u64, shift: u64): u32 {
+  count: u32 = u32(1)
+  rest: u64 = value >> shift
+  while rest != u64(0) {
+    count = count + u32(1)
+    rest = rest >> shift
+  }
+  count
+}
+
+// Writes the base-2^shift digits of value so the last one lands at end - 1.
+write_radix: (dst: [*]u8, end: u32, value: u64, shift: u64, mask: u64, symbols: []u8): () {
+  at: u32 = end
+  rest: u64 = value
+  more: Bool = true
+  while more {
+    at = at - u32(1)
+    dst[at] = symbols[u32_trunc_u64(rest & mask)]
+    rest = rest >> shift
+    more = rest != u64(0)
+  }
+}
+
+format_radix: (dst: [*]u8, offset: u32, value: u64, shift: u64, mask: u64, symbols: []u8): Result[u32, FormatError] {
+  count: u32 = radix_len(value, shift)
+  offset <= len(dst) && count <= len(dst) - offset ? {
+    write_radix(dst, offset + count, value, shift, mask, symbols)
+    .Ok(count)
+  } | { .Err(.BufferTooSmall) }
+}
+
+// Lowercase hexadecimal without prefix or leading zeros.
+pub format_hex_u64: (dst: [*]u8, offset: u32, value: u64): Result[u32, FormatError] = format_radix(dst, offset, value, u64(4), u64(15), view(&DIGITS_LOWER))
+pub format_hex_u32: (dst: [*]u8, offset: u32, value: u32): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_LOWER))
+pub format_hex_u16: (dst: [*]u8, offset: u32, value: u16): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_LOWER))
+pub format_hex_u8: (dst: [*]u8, offset: u32, value: u8): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_LOWER))
+// Uppercase hexadecimal without prefix or leading zeros.
+pub format_hex_upper_u64: (dst: [*]u8, offset: u32, value: u64): Result[u32, FormatError] = format_radix(dst, offset, value, u64(4), u64(15), view(&DIGITS_UPPER))
+pub format_hex_upper_u32: (dst: [*]u8, offset: u32, value: u32): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_UPPER))
+pub format_hex_upper_u16: (dst: [*]u8, offset: u32, value: u16): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_UPPER))
+pub format_hex_upper_u8: (dst: [*]u8, offset: u32, value: u8): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(4), u64(15), view(&DIGITS_UPPER))
+// Binary without prefix or leading zeros.
+pub format_binary_u64: (dst: [*]u8, offset: u32, value: u64): Result[u32, FormatError] = format_radix(dst, offset, value, u64(1), u64(1), view(&DIGITS_LOWER))
+pub format_binary_u32: (dst: [*]u8, offset: u32, value: u32): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(1), u64(1), view(&DIGITS_LOWER))
+pub format_binary_u16: (dst: [*]u8, offset: u32, value: u16): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(1), u64(1), view(&DIGITS_LOWER))
+pub format_binary_u8: (dst: [*]u8, offset: u32, value: u8): Result[u32, FormatError] = format_radix(dst, offset, u64(value), u64(1), u64(1), view(&DIGITS_LOWER))
+
+// ---- parsing ---------------------------------------------------------------
+
+// A scan is the low-level elevation: the longest run of digits at a
+// position, without requiring the input to end there. Digits: value is the
+// number and end the first byte after it. NoDigits: end is where a digit was
+// required. OutOfRange: value is the largest in-range prefix and end the
+// digit that left the range. The value is carried at 64 bits and is always
+// within the range of the type the scan names.
+pub ScanState: type = Digits | NoDigits | OutOfRange
+pub Scan: type = struct { value: u64, end: u32, state: ScanState }
+pub ScanSigned: type = struct { value: i64, end: u32, state: ScanState }
+
+// Decimal digits from start while the value stays at or below
+// cut * 10 + limit, with limit < 10: the bound is compared before the
+// multiplication, so no intermediate wraps.
+scan_decimal: (src: []u8, start: u32, cut: u64, limit: u64): Scan {
+  n: u32 = len(src)
+  at: u32 = start
+  value: u64 = u64(0)
+  state: ScanState = .NoDigits
+  more: Bool = at < n
+  while more {
+    digit: u8 = src[at] - u8(48)
+    digit < u8(10) ? {
+      value < cut || (value == cut && u64(digit) <= limit) ? {
+        value = value * u64(10) + u64(digit)
+        state = .Digits
+        at = at + u32(1)
+        more = at < n
+      } | {
+        state = .OutOfRange
+        more = false
+      }
+    } | { more = false }
+  }
+  Scan { value: value, end: at, state: state }
+}
+
+// 16 for a byte that is not a hexadecimal digit.
+hex_value: (unit: u8): u64 {
+  unit >= u8(48) && unit <= u8(57) ? u64(unit - u8(48)) |
+  unit >= u8(97) && unit <= u8(102) ? u64(unit - u8(87)) |
+  unit >= u8(65) && unit <= u8(70) ? u64(unit - u8(55)) | u64(16)
+}
+
+// Hexadecimal digits of either case from start while the value stays at or
+// below maximum, which is 2^k - 1: a value above maximum >> 4 cannot take
+// another digit.
+scan_hex: (src: []u8, start: u32, maximum: u64): Scan {
+  n: u32 = len(src)
+  at: u32 = start
+  value: u64 = u64(0)
+  state: ScanState = .NoDigits
+  more: Bool = at < n
+  while more {
+    digit: u64 = hex_value(src[at])
+    digit < u64(16) ? {
+      value <= (maximum >> u64(4)) ? {
+        value = (value << u64(4)) | digit
+        state = .Digits
+        at = at + u32(1)
+        more = at < n
+      } | {
+        state = .OutOfRange
+        more = false
+      }
+    } | { more = false }
+  }
+  Scan { value: value, end: at, state: state }
+}
+
+// An optional '-' and then decimal digits, bounded by the magnitude the sign
+// admits: cut * 10 + 7 without a sign and one more with it. The value is the
+// two's-complement bit pattern of the signed number.
+scan_signed: (src: []u8, start: u32, cut: u64): Scan {
+  negative: Bool = start < len(src) && src[start] == u8(45)
+  negative ? {
+    found: Scan = scan_decimal(src, start + u32(1), cut, u64(8))
+    Scan { value: u64(0) - found.value, end: found.end, state: found.state }
+  } | { scan_decimal(src, start, cut, u64(7)) }
+}
+
+// The high-level elevation completes a scan: the number must be the whole
+// input.
+finish: (found: Scan, length: u32): Result[u64, ParseError] = found.state ?
+ | .Digits => { found.end == length ? .Ok(found.value) | .Err(.InvalidDigit(found.end)) }
+ | .NoDigits => { found.end >= length ? .Err(.Empty) | .Err(.InvalidDigit(found.end)) }
+ | .OutOfRange => .Err(.OutOfRange)
+
+// Unsigned decimal: digits only; no sign, prefix, separator, or whitespace.
+pub scan_u64: (src: []u8, start: u32): Scan = scan_decimal(src, start, u64(1844674407370955161), u64(5))
+pub parse_u64: (src: []u8): Result[u64, ParseError] = finish(scan_decimal(src, u32(0), u64(1844674407370955161), u64(5)), len(src))
+pub scan_u32: (src: []u8, start: u32): Scan = scan_decimal(src, start, u64(429496729), u64(5))
+pub parse_u32: (src: []u8): Result[u32, ParseError] = finish(scan_decimal(src, u32(0), u64(429496729), u64(5)), len(src)) ?
+ | .Ok(value) => .Ok(u32_trunc_u64(value))
+ | .Err(reason) => .Err(reason)
+pub scan_u16: (src: []u8, start: u32): Scan = scan_decimal(src, start, u64(6553), u64(5))
+pub parse_u16: (src: []u8): Result[u16, ParseError] = finish(scan_decimal(src, u32(0), u64(6553), u64(5)), len(src)) ?
+ | .Ok(value) => .Ok(u16_trunc_u64(value))
+ | .Err(reason) => .Err(reason)
+pub scan_u8: (src: []u8, start: u32): Scan = scan_decimal(src, start, u64(25), u64(5))
+pub parse_u8: (src: []u8): Result[u8, ParseError] = finish(scan_decimal(src, u32(0), u64(25), u64(5)), len(src)) ?
+ | .Ok(value) => .Ok(u8_trunc_u64(value))
+ | .Err(reason) => .Err(reason)
+
+// Signed decimal: an optional '-' and then digits; '+' is not accepted.
+pub scan_i64: (src: []u8, start: u32): ScanSigned {
+  found: Scan = scan_signed(src, start, u64(922337203685477580))
+  ScanSigned { value: i64_bits_u64(found.value), end: found.end, state: found.state }
+}
+pub parse_i64: (src: []u8): Result[i64, ParseError] = finish(scan_signed(src, u32(0), u64(922337203685477580)), len(src)) ?
+ | .Ok(value) => .Ok(i64_bits_u64(value))
+ | .Err(reason) => .Err(reason)
+pub scan_i32: (src: []u8, start: u32): ScanSigned {
+  found: Scan = scan_signed(src, start, u64(214748364))
+  ScanSigned { value: i64_bits_u64(found.value), end: found.end, state: found.state }
+}
+pub parse_i32: (src: []u8): Result[i32, ParseError] = finish(scan_signed(src, u32(0), u64(214748364)), len(src)) ?
+ | .Ok(value) => .Ok(i32_trunc_i64(i64_bits_u64(value)))
+ | .Err(reason) => .Err(reason)
+pub scan_i16: (src: []u8, start: u32): ScanSigned {
+  found: Scan = scan_signed(src, start, u64(3276))
+  ScanSigned { value: i64_bits_u64(found.value), end: found.end, state: found.state }
+}
+pub parse_i16: (src: []u8): Result[i16, ParseError] = finish(scan_signed(src, u32(0), u64(3276)), len(src)) ?
+ | .Ok(value) => .Ok(i16_trunc_i64(i64_bits_u64(value)))
+ | .Err(reason) => .Err(reason)
+pub scan_i8: (src: []u8, start: u32): ScanSigned {
+  found: Scan = scan_signed(src, start, u64(12))
+  ScanSigned { value: i64_bits_u64(found.value), end: found.end, state: found.state }
+}
+pub parse_i8: (src: []u8): Result[i8, ParseError] = finish(scan_signed(src, u32(0), u64(12)), len(src)) ?
+ | .Ok(value) => .Ok(i8_trunc_i64(i64_bits_u64(value)))
+ | .Err(reason) => .Err(reason)
+
+// Unsigned hexadecimal: digits of either case; no prefix.
+pub scan_hex_u64: (src: []u8, start: u32): Scan = scan_hex(src, start, u64(18446744073709551615))
+pub parse_hex_u64: (src: []u8): Result[u64, ParseError] = finish(scan_hex(src, u32(0), u64(18446744073709551615)), len(src))
+pub scan_hex_u32: (src: []u8, start: u32): Scan = scan_hex(src, start, u64(4294967295))
+pub parse_hex_u32: (src: []u8): Result[u32, ParseError] = finish(scan_hex(src, u32(0), u64(4294967295)), len(src)) ?
+ | .Ok(value) => .Ok(u32_trunc_u64(value))
+ | .Err(reason) => .Err(reason)
+pub scan_hex_u16: (src: []u8, start: u32): Scan = scan_hex(src, start, u64(65535))
+pub parse_hex_u16: (src: []u8): Result[u16, ParseError] = finish(scan_hex(src, u32(0), u64(65535)), len(src)) ?
+ | .Ok(value) => .Ok(u16_trunc_u64(value))
+ | .Err(reason) => .Err(reason)
+pub scan_hex_u8: (src: []u8, start: u32): Scan = scan_hex(src, start, u64(255))
+pub parse_hex_u8: (src: []u8): Result[u8, ParseError] = finish(scan_hex(src, u32(0), u64(255)), len(src)) ?
+ | .Ok(value) => .Ok(u8_trunc_u64(value))
+ | .Err(reason) => .Err(reason)

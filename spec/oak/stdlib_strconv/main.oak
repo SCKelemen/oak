@@ -1,0 +1,87 @@
+// The strconv laws (spec/lean/Oak/Stdlib/Strconv*Laws.lean) as Oak theorems
+// over the library itself, decided exhaustively at 8 and 16 bits: every
+// value formats within its published maximum and parses back to itself in
+// every radix, a destination one byte short is refused and left untouched,
+// and the 8-bit parsers accept the text of a 16-bit value exactly when it
+// is in their range.
+package main
+import("strconv")
+
+written: (result: Result[u32, strconv.FormatError]): u32 = result ? | .Ok(count) => count | .Err(reason) => u32(4294967295)
+is_u8: (result: Result[u8, strconv.ParseError], want: u8): Bool = result ? | .Ok(got) => got == want | .Err(reason) => false
+is_i8: (result: Result[i8, strconv.ParseError], want: i8): Bool = result ? | .Ok(got) => got == want | .Err(reason) => false
+is_u16: (result: Result[u16, strconv.ParseError], want: u16): Bool = result ? | .Ok(got) => got == want | .Err(reason) => false
+is_i16: (result: Result[i16, strconv.ParseError], want: i16): Bool = result ? | .Ok(got) => got == want | .Err(reason) => false
+range_u8: (result: Result[u8, strconv.ParseError]): Bool = result ? | .Ok(got) => false | .Err(reason) => (reason ? | .Empty => false | .InvalidDigit(at) => false | .OutOfRange => true)
+range_i8: (result: Result[i8, strconv.ParseError]): Bool = result ? | .Ok(got) => false | .Err(reason) => (reason ? | .Empty => false | .InvalidDigit(at) => false | .OutOfRange => true)
+
+roundtrip_u8: theorem (x: u8) {
+  buf: [3]u8
+  n: u32 = written(strconv.format_u8(span(&buf), u32(0), x))
+  n <= strconv.MAX_DECIMAL_U8 && is_u8(strconv.parse_u8(view(&buf)[0:n]), x)
+}
+
+roundtrip_i8: theorem (x: i8) {
+  buf: [4]u8
+  n: u32 = written(strconv.format_i8(span(&buf), u32(0), x))
+  n <= strconv.MAX_DECIMAL_I8 && is_i8(strconv.parse_i8(view(&buf)[0:n]), x)
+}
+
+roundtrip_u16: theorem (x: u16) {
+  buf: [5]u8
+  n: u32 = written(strconv.format_u16(span(&buf), u32(0), x))
+  n <= strconv.MAX_DECIMAL_U16 && is_u16(strconv.parse_u16(view(&buf)[0:n]), x)
+}
+
+roundtrip_i16: theorem (x: i16) {
+  buf: [6]u8
+  n: u32 = written(strconv.format_i16(span(&buf), u32(0), x))
+  n <= strconv.MAX_DECIMAL_I16 && is_i16(strconv.parse_i16(view(&buf)[0:n]), x)
+}
+
+roundtrip_hex_u16: theorem (x: u16) {
+  lower: [4]u8
+  upper: [4]u8
+  n: u32 = written(strconv.format_hex_u16(span(&lower), u32(0), x))
+  m: u32 = written(strconv.format_hex_upper_u16(span(&upper), u32(0), x))
+  n <= strconv.MAX_HEX_U16 && m == n && is_u16(strconv.parse_hex_u16(view(&lower)[0:n]), x) && is_u16(strconv.parse_hex_u16(view(&upper)[0:n]), x)
+}
+
+// The binary length is the bit length, and one for zero.
+binary_len_u16: theorem (x: u16) {
+  buf: [16]u8
+  n: u32 = written(strconv.format_binary_u16(span(&buf), u32(0), x))
+  n >= u32(1) && n <= strconv.MAX_BINARY_U16 && buf[0] == (x == u16(0) ? u8(48) | u8(49)) && (n == u32(16) || x < (u16(1) << u16_trunc_u32(n)))
+}
+
+len_u16: theorem (x: u16) {
+  buf: [5]u8
+  written(strconv.format_u16(span(&buf), u32(0), x)) == (x < u16(10) ? u32(1) | x < u16(100) ? u32(2) | x < u16(1000) ? u32(3) | x < u16(10000) ? u32(4) | u32(5))
+}
+
+// One byte short at an offset: refused, and no byte of the buffer changes.
+short_i16: theorem (x: i16) {
+  buf: [8]u8
+  n: u32 = written(strconv.format_i16(span(&buf), u32(1), x))
+  again: [8]u8
+  refused: u32 = written(strconv.format_i16(span(&again)[0:n], u32(1), x))
+  refused == u32(4294967295) && again[0] == u8(0) && again[1] == u8(0) && again[2] == u8(0) && again[3] == u8(0) && again[4] == u8(0) && again[5] == u8(0) && again[6] == u8(0) && again[7] == u8(0) && buf[0] == u8(0) && buf[n + u32(1)] == u8(0)
+}
+
+// The 8-bit parsers on the text of every 16-bit value: accepted exactly in
+// range, with the value itself, and OutOfRange otherwise — never a wrap.
+range_u8_of_u16: theorem (x: u16) {
+  buf: [5]u8
+  n: u32 = written(strconv.format_u16(span(&buf), u32(0), x))
+  result: Result[u8, strconv.ParseError] = strconv.parse_u8(view(&buf)[0:n])
+  x <= u16(255) ? is_u8(result, u8_trunc_u16(x)) | range_u8(result)
+}
+
+range_i8_of_i16: theorem (x: i16) {
+  buf: [6]u8
+  n: u32 = written(strconv.format_i16(span(&buf), u32(0), x))
+  result: Result[i8, strconv.ParseError] = strconv.parse_i8(view(&buf)[0:n])
+  x >= i16(-128) && x <= i16(127) ? is_i8(result, i8_trunc_i16(x)) | range_i8(result)
+}
+
+main: (): i32 = 0

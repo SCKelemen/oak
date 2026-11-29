@@ -206,6 +206,49 @@ by `cmp.total_f64`; the C and Go references sort the same patterns by the
 same totalOrder key. `cmp/clamp` clamps 4,000,000 `u32` into a fixed window
 and matches the plain C loop to the reported precision; the Oak loop
 vectorizes to `umax.4s; umin.4s`.
+## Integer text, 2026-11-29: strconv
+
+Measured Oak revision: `b531e488fc9f2d67f01486d80db2762dbcc8e756`, with the
+`strconv` package (`docs/spec/74-strconv.md`) and `strings.append_u64` /
+`text_parse_u64` derived from it. Same machine and toolchain as the earlier
+sections (Apple M4 Max, Apple clang 21.0.0 `-O2`, Go 1.27.1), scale 1.0.
+
+The machine was heavily loaded by other test suites for the whole session
+(load average between 160 and 380 on 16 cores), so the medians the driver
+prints moved by a factor of two or more between runs and are not reported.
+The table gives the **minimum** ns per item over every sample of four runs
+(9, 9, 9, and 15 samples) for each side, before and after; the ratio is the
+figure to read and the absolute numbers are inflated. Raw data for the last
+run: [strconv-2026-11-29-m4max.json](strconv-2026-11-29-m4max.json). These
+numbers should be re-recorded on a quiet machine.
+
+| Workload | Oak ns/item (min) | Go ns/item (min) | Oak / Go time |
+| --- | ---: | ---: | ---: |
+| strings/append_u64, before | 42.18 | 38.53 | 1.09× |
+| strings/append_u64, after | 34.87–37.72 | 36.67–38.56 | 0.95–0.98× |
+| strings/parse_u64, before | 21.89 | 30.98 | 0.71× |
+| strings/parse_u64, after | 20.67–23.50 | 29.32–31.24 | 0.71–0.75× |
+| strconv/format_u64 | 35.01–35.07 | 37.35–38.70 | 0.91–0.94× |
+| strconv/format_i64 | 34.94–34.99 | 39.10–39.34 | 0.89× |
+| strconv/parse_u64 | 19.21–21.27 | 29.71–30.73 | 0.65–0.69× |
+| strconv/parse_i64 | 20.83–20.97 | 37.21–38.69 | 0.54–0.56× |
+
+The workload time includes the harness's byte-serial FNV-1a over the output
+(formatting) and the newline scan and fold (parsing), which dominate. Timing
+the Oak entry points alone on the same corpus (minimum of 60 repetitions, no
+checksum): `strings.append_u64` plus its newline 26.7 ns before and 21.1–22.1
+ns after; `strconv.format_u64` plus a newline store 17.9–19.3 ns; the parse
+loop 20.9–21.6 ns before, 20.3–21.0 ns after, and 19.8–21.0 ns through
+`strconv.parse_u64`.
+
+In the generated C at `-O2` on arm64, `strconv`'s decimal length is a
+branch-free chain of conditional selects behind one branch, each division by
+100 is a multiply-high and shift, the pair-table index needs no bounds check,
+and the two remaining checks per pair are the destination stores. The decimal
+scan loop is one digit test, the two range comparisons, and one multiply-add
+per byte, with no division. The native backend lowers the same bodies and
+proves them equal, but emits a hardware `udiv` for each constant division and
+repeats it for the quotient.
 
 ## Hot spots, in the order they are worth pursuing
 
@@ -219,7 +262,8 @@ vectorizes to `umax.4s; umin.4s`.
    with a sentinel `next == offset` for failure, or a scan API that yields
    values into a caller span in batches, would remove the tag; both are API
    additions rather than rewrites.
-3. **`strings/append_u64` 1.08–1.19×** and **`percent_encode` 1.03×**:
+3. **`strings/append_u64` 1.08–1.19×** (closed on 2026-11-29 by the
+   two-digit table in `strconv`; see the section above) and **`percent_encode` 1.03×**:
    digit-at-a-time loops with a checked store per byte; a two-digits-per-step
    table (as Go's `strconv` uses) and a proven-extent destination window
    would close the rest.

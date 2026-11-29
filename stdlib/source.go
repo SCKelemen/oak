@@ -47,6 +47,14 @@ var endianSource string
 //go:embed bits.oak
 var bitsSource string
 
+// strconv converts machine integers to and from ASCII text in caller-owned
+// byte storage (docs/spec/74-strconv.md). It depends on the core only, so the
+// text packages above it share one digit engine. The compatibility flat
+// import is derived below.
+//
+//go:embed strconv.oak
+var strconvSource string
+
 // buffer is the allocation-free contiguous byte queue and value-state builder.
 // The compatibility flat import is derived below.
 //
@@ -465,7 +473,7 @@ var Prelude = baseSource
 // cross-references de-qualified — in dependency order. Library sources are
 // written once as real packages (docs/spec/83-modules.md section 9); the
 // flat spelling is derived here so the two views cannot drift.
-var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
+var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
 	flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
 	flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
 	flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
@@ -476,7 +484,7 @@ var (
 	// A package qualifier is only a qualifier when nothing precedes it: after
 	// a `.` it is a field named like a package (the `Url` record's `path`), so
 	// the leading context is kept and only the qualifier is dropped.
-	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
+	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
 	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
 	bitsetFlatName    = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 	endianFlatName    = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
@@ -496,6 +504,11 @@ var (
 		}
 		return regexp.MustCompile(`\b(` + strings.Join(names, "|") + `)\b`)
 	}()
+	// Every top-level declaration of strconv, public or private: a function,
+	// a constant, a table, or a type, optionally generic.
+	strconvDeclaration = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[A-Za-z, ]*\])?: `)
+	strconvQualified   = regexp.MustCompile(`\bstrconv\.([A-Za-z_][A-Za-z0-9_]*)`)
+	strconvFlatName    = strconvFlatNames(strconvSource)
 )
 
 // utf8FlatName is the flat spelling of one utf8 member. The natural
@@ -538,6 +551,9 @@ func flattenUtf8() string {
 func flattenLegacy(text string) string {
 	// Qualified foundation packages deliberately use short Go-shaped names.
 	// Preserve the older collision-resistant spellings only in import(std).
+	text = strconvQualified.ReplaceAllStringFunc(text, func(name string) string {
+		return strconvFlat(strings.TrimPrefix(name, "strconv."))
+	})
 	text = strings.NewReplacer(
 		"bytes.RangeError", "ByteRangeError",
 		"bytes.range_fits", "bytes_range_fits",
@@ -621,6 +637,44 @@ func flattenEndian(text string) string {
 			return "EndianError"
 		}
 		return "bytes_" + name
+	})
+}
+
+// strconvFlat is the import(std) spelling of one strconv declaration. The
+// package's names are short because its qualifier carries the context; the
+// flat prelude is one namespace, so each takes the package name as a prefix
+// in the casing of its kind: strconv_format_u64, StrconvParseError,
+// STRCONV_MAX_DECIMAL_U64.
+func strconvFlat(name string) string {
+	switch {
+	case name == strings.ToUpper(name):
+		return "STRCONV_" + name
+	case name[0] >= 'A' && name[0] <= 'Z':
+		return "Strconv" + name
+	default:
+		return "strconv_" + name
+	}
+}
+
+// strconvFlatNames matches every name strconv declares, so the derived flat
+// spelling covers the package's private helpers and tables as well and the
+// list cannot drift from the source.
+func strconvFlatNames(text string) *regexp.Regexp {
+	var names []string
+	for _, match := range strconvDeclaration.FindAllStringSubmatch(text, -1) {
+		names = append(names, regexp.QuoteMeta(match[1]))
+	}
+	return regexp.MustCompile(`(^|[^.\w])(` + strings.Join(names, "|") + `)\b`)
+}
+
+// flattenStrconv derives the prefixed flat declarations without reserving
+// format_u64, parse_u64, Scan, or any other short package name in
+// import(std).
+func flattenStrconv(text string) string {
+	text = flatten(text)
+	return strconvFlatName.ReplaceAllStringFunc(text, func(match string) string {
+		lead := strconvFlatName.FindStringSubmatch(match)[1]
+		return lead + strconvFlat(strings.TrimPrefix(match, lead))
 	})
 }
 
@@ -711,6 +765,7 @@ var Packages = map[string]string{
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
 	"bits":            bitsSource,
+	"strconv":         strconvSource,
 	"buffer":          bufferSource,
 	"array_list":      arrayListSource,
 	"iosim":           iosimSource,

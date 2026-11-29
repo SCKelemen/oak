@@ -63,6 +63,7 @@ Use these terms precisely:
 - `70-strings.md` — encoded text, validation, borrowing and representation
 - `72-utf8.md` — the UTF-8 leaf: scalar values, widths, counting, and the first ill-formed byte over byte views
 - `74-bits.md` — total bit counting, rotation, reversal, powers of two, and carry/borrow/double-width arithmetic on fixed-width unsigned integers; the import-free leaf of the standard library
+- `74-strconv.md` — machine integers to and from decimal, hexadecimal, and binary ASCII text in caller-owned storage, with exact failure causes and scan positions
 - `75-standard-library.md` — standard-library architecture, package layers, API contracts, proof-directed performance, and the v1 bootstrap boundary
 - `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, lexicographic `Ordering`, and search over caller-owned views and spans
 - `77-bitset.md` — bounded allocation-free logical bitsets over caller-owned byte storage

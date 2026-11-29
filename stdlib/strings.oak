@@ -2,6 +2,7 @@
 package strings
 
 import("bytes")
+import("strconv")
 import("unicode")
 import("utf8")
 
@@ -805,28 +806,14 @@ pub append_rune: (builder: TextBuilder, dst: [*]u8, value: u32): TextBuilder {
     }
   }
 }
+// The digits are strconv's: append_u64 is format_u64 at the builder's
+// length, with the builder's sticky status around it.
 pub append_u64: (builder: TextBuilder, dst: [*]u8, value: u64): TextBuilder {
   assert(builder.length <= len(dst))
   builder.status != u32(0) ? { builder } | {
-    digits: [20]u8
-    count: u32 = 0
-    remaining: u64 = value
-    more: Bool = true
-    while more {
-      digits[count] = u8(48) + u8_trunc_u64(remaining % u64(10))
-      count = count + u32(1)
-      remaining = remaining / u64(10)
-      more = remaining != u64(0)
-    }
-    count > len(dst) - builder.length ? { text_builder_error(builder, .DestinationTooSmall) } | {
-      next: TextBuilder = builder
-      i: u32 = 0
-      while i < count { dst[builder.length + i] = digits[count - i - u32(1)]
-        i = i + u32(1)
-      }
-      next.length = next.length + count
-      next
-    }
+    strconv.format_u64(dst, builder.length, value) ?
+     | .Ok(count) => TextBuilder { length: builder.length + count, status: builder.status }
+     | .Err(reason) => text_builder_error(builder, .DestinationTooSmall)
   }
 }
 pub finish_text: (builder: TextBuilder): Result[u32, TextError] = builder.status != u32(0) ? .Err(text_error_from_code(builder.status)) | .Ok(builder.length)
@@ -921,7 +908,17 @@ pub text_fields_next: (cursor: [*]TextSplitCursor, src: []u8): Result[TextRange,
 }
 
 pub TextParseError: type = InvalidRadix | InvalidDigit | NumberOverflow | EmptyNumber
+text_parse_error: (reason: strconv.ParseError): TextParseError = reason ?
+ | .Empty => .EmptyNumber
+ | .InvalidDigit(at) => .InvalidDigit
+ | .OutOfRange => .NumberOverflow
+text_parse_result: (result: Result[u64, strconv.ParseError]): Result[u64, TextParseError] = result ?
+ | .Ok(value) => .Ok(value)
+ | .Err(reason) => .Err(text_parse_error(reason))
+// Radix 10 and 16 are strconv's parsers, whose first failure in input order
+// is the one the general loop below reports; the other radices keep the loop.
 pub text_parse_u64: (src: []u8, radix: u32): Result[u64, TextParseError] {
+  radix == u32(10) ? { text_parse_result(strconv.parse_u64(src)) } | radix == u32(16) ? { text_parse_result(strconv.parse_hex_u64(src)) } |
   radix < u32(2) || radix > u32(36) ? { .Err(.InvalidRadix) } | len(src) == u32(0) ? { .Err(.EmptyNumber) } | {
     maximum: u64 = ((u64(1) << u64(63)) | ((u64(1) << u64(63)) - u64(1)))
     value: u64 = 0
