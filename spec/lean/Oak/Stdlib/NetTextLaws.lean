@@ -180,7 +180,7 @@ namespace Oak.Stdlib.Path
 theorem split_adjacent (src : Array UInt8) (fuel : Nat) (parts : PathSplit)
     (ok : path_split src fuel = some parts) :
     parts.dir.start = 0 ∧ parts.dir.end_ = parts.file.start ∧ parts.file.end_ = src.size.toUInt32 := by
-  cases hs : path_last_slash src src.size.toUInt32 fuel with
+  cases hs : path_file_start src fuel with
   | none => simp [path_split, hs, bind, Option.bind] at ok
   | some last =>
     simp [path_split, path_range, hs, bind, Option.bind, pure, Pure.pure] at ok

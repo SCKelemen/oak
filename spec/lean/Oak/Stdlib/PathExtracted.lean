@@ -2,6 +2,8 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+import Oak.Simd
+
 import Oak.Utf8Exec
 
 set_option autoImplicit false
@@ -59,6 +61,11 @@ instance : Inhabited PathScalar := ⟨{ value := (0 : UInt32), next := (0 : UInt
 
 inductive Option_PathRange where
   | Some (payload : PathRange)
+  | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Option_u32 where
+  | Some (payload : UInt32)
   | None
   deriving Repr, Inhabited, BEq, DecidableEq
 
@@ -269,32 +276,54 @@ def path_join (dst : Array UInt8) (a : Array UInt8) (b : Array UInt8) (fuel : Na
       pure (r2, dst)))
   pure (r1, dst)
 
-def path_last_slash.loop1 (src : Array UInt8) (i : UInt32) (found : UInt32) : Nat → Option (UInt32 × UInt32)
+def find_last.loop1 (src : Array UInt8) (end_ : UInt32) (target : (Vector UInt8 16)) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if ((decide (i > (0 : UInt32))) && (found == (4294967295 : UInt32))) then do
-      let i := (i - (1 : UInt32))
-      let found ← (if ((src.getD i.toNat (0 : UInt8)) == (47 : UInt8)) then (do
-          let found := i
-          pure found)
-        else (do
-          pure found))
-      path_last_slash.loop1 src i found fuel
-    else pure (i, found)
+    if ((decide (end_ >= (16 : UInt32))) && (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (end_ - (16 : UInt32))) target)))) then do
+      let end_ := (end_ - (16 : UInt32))
+      find_last.loop1 src end_ target fuel
+    else pure end_
 
-def path_last_slash (src : Array UInt8) (end_ : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let i : UInt32 := end_
-  let found : UInt32 := (4294967295 : UInt32)
-  let (i, found) ← path_last_slash.loop1 src i found fuel
-  pure found
+def find_last.loop2 (src : Array UInt8) (needle : UInt8) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ > (0 : UInt32))) && ((src.getD (end_ - (1 : UInt32)).toNat (0 : UInt8)) != needle)) then do
+      let end_ := (end_ - (1 : UInt32))
+      find_last.loop2 src needle end_ fuel
+    else pure end_
+
+def find_last (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let end_ : UInt32 := (src.size.toUInt32)
+  let target : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat needle)
+  let end_ ← find_last.loop1 src end_ target fuel
+  let end_ ← find_last.loop2 src needle end_ fuel
+  pure (if (end_ == (0 : UInt32)) then Option_u32.None else (Option_u32.Some (end_ - (1 : UInt32))))
+
+def path_file_start.loop1 (src : Array UInt8) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ > (0 : UInt32))) && ((src.getD (end_ - (1 : UInt32)).toNat (0 : UInt8)) != (47 : UInt8))) then do
+      let end_ := (end_ - (1 : UInt32))
+      path_file_start.loop1 src end_ fuel
+    else pure end_
+
+def path_file_start (src : Array UInt8) (fuel : Nat) : Option (UInt32) := do
+  let end_ : UInt32 := (src.size.toUInt32)
+  let (r1, end_) ← (
+    if (decide (end_ < (32 : UInt32))) then (do
+      let end_ ← path_file_start.loop1 src end_ fuel
+      pure (end_, end_))
+    else (do
+      let r2 ← find_last src (47 : UInt8) fuel
+      pure ((match r2 with | (.Some i) => (i + (1 : UInt32)) | .None => (0 : UInt32)), end_)))
+  pure r1
 
 def path_is_abs (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
   pure ((decide ((src.size.toUInt32) > (0 : UInt32))) && ((src.getD 0 (0 : UInt8)) == (47 : UInt8)))
 
 def path_split (src : Array UInt8) (fuel : Nat) : Option (PathSplit) := do
-  let r1 ← path_last_slash src (src.size.toUInt32) fuel
-  let last : UInt32 := r1
-  let cut : UInt32 := (if (last == (4294967295 : UInt32)) then (0 : UInt32) else (last + (1 : UInt32)))
+  let r1 ← path_file_start src fuel
+  let cut : UInt32 := r1
   let r2 ← path_range (0 : UInt32) cut fuel
   let r3 ← path_range cut (src.size.toUInt32) fuel
   pure ({ dir := r2, file := r3 } : PathSplit)
@@ -321,15 +350,8 @@ def path_base (src : Array UInt8) (fuel : Nat) : Option (PathRange) := do
           pure r4))
       pure r2)
     else (do
-      let r5 ← path_last_slash src end_ fuel
-      let last : UInt32 := r5
-      let r6 ← (
-        if (last == (4294967295 : UInt32)) then (do
-          let r7 ← path_range (0 : UInt32) end_ fuel
-          pure r7)
-        else (do
-          let r8 ← path_range (last + (1 : UInt32)) end_ fuel
-          pure r8))
+      let r5 ← path_file_start (src.extract (0 : UInt32).toNat end_.toNat) fuel
+      let r6 ← path_range r5 end_ fuel
       pure r6))
   pure r1
 

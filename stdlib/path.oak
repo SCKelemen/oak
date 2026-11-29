@@ -19,6 +19,7 @@
 // empty path, which cleans to `.`).
 package path
 
+import("bytes")
 import("strings")
 
 pub PathError: type = BadPattern | DestinationTooSmall
@@ -125,16 +126,16 @@ pub path_join: (dst: [*]u8, a: []u8, b: []u8): Result[u32, PathError] {
 
 // ---- selecting parts ------------------------------------------------------
 
-// path_last_slash: the index of the last slash before `end`, or 4294967295
-// when there is none.
-path_last_slash: (src: []u8, end: u32): u32 {
-  i: u32 = end
-  found: u32 = u32(4294967295)
-  while i > u32(0) && found == u32(4294967295) {
-    i = i - u32(1)
-    src[i] == u8(47) ? { found = i }
+// The file starts just after the final slash, or at zero for a bare name.
+path_file_start: (src: []u8): u32 {
+  end: u32 = len(src)
+  // Scan short names directly. Longer paths can skip whole SIMD blocks.
+  end < u32(32) ? {
+    while end > u32(0) && src[end - u32(1)] != u8(47) { end = end - u32(1) }
+    end
+  } | {
+    bytes.find_last(src, u8(47)) ? | .Some(i) => i + u32(1) | .None => u32(0)
   }
-  found
 }
 
 // path_is_abs: the path begins with a slash.
@@ -142,8 +143,7 @@ pub path_is_abs: (src: []u8): Bool = len(src) > u32(0) && src[0] == u8(47)
 
 // path_split: Go's Split: everything through the final slash, and the rest.
 pub path_split: (src: []u8): PathSplit {
-  last: u32 = path_last_slash(src, len(src))
-  cut: u32 = last == u32(4294967295) ? u32(0) | last + u32(1)
+  cut: u32 = path_file_start(src)
   PathSplit { dir: path_range(u32(0), cut), file: path_range(cut, len(src)) }
 }
 
@@ -155,8 +155,7 @@ pub path_base: (src: []u8): PathRange {
   end: u32 = len(src)
   while end > u32(0) && src[end - u32(1)] == u8(47) { end = end - u32(1) }
   end == u32(0) ? { len(src) > u32(0) ? path_range(u32(0), u32(1)) | path_range(u32(0), u32(0)) } | {
-    last: u32 = path_last_slash(src, end)
-    last == u32(4294967295) ? { path_range(u32(0), end) } | { path_range(last + u32(1), end) }
+    path_range(path_file_start(src[u32(0):end]), end)
   }
 }
 

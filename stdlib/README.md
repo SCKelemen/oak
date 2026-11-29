@@ -2006,6 +2006,11 @@ ordinary bytes under these lexical rules. Filesystem access, symlink
 resolution, and host filename rules are separate operations.
 [Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
 
+For `a/b//`, `path_split` returns directory `a/b//` and an empty file,
+while `path_base` selects `b`. Both return offsets into the supplied bytes
+and allocate no storage. Lean proves both ranges for every input length
+that fits an Oak view. [Split and base proofs](../spec/lean/Oak/Stdlib/PathGlobLaws.lean)
+
 To replay generated path walks, run
 `oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
 For arbitrary byte inputs, run
