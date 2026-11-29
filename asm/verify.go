@@ -6623,7 +6623,7 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 // the index they live at, and the element's type. A path that names a
 // scalar leaf is not this case and is left to the ordinary field reader
 // and writer.
-func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, path string, index *term, typ *oakType, reason string, handled, ok bool) {
+func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression, storeValue ast.Expression) (span, path string, index *term, typ *oakType, reason string, handled, ok bool) {
 	if len(lo.recordSpans) == 0 {
 		return "", "", nil, nil, "", false, false
 	}
@@ -6679,6 +6679,18 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 	if result.kind == oakScalar {
 		return "", "", nil, nil, "", false, false
 	}
+	if storeValue != nil && !e.Dot {
+		// Trap domains do not distinguish an RHS assertion or effect from a
+		// premature final bounds check on the same input. Such stores are
+		// outside this model of record-span writes.
+		length := int64(-1)
+		if arrayIndex != nil {
+			length = typ.length
+		}
+		if ast.AggregateStoreNeedsOrderedCheck(storeValue, e.Index, length) {
+			return "", "", nil, nil, "a record-valued store with an observable RHS before its final bounds check", true, false
+		}
+	}
 	idx, reason, okIdx := lo.elementIndex(at.Index)
 	if !okIdx {
 		return "", "", nil, nil, reason, true, false
@@ -6716,7 +6728,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 // holds that field across every element, so the value agrees leaf for
 // leaf with what the field accesses would have read.
 func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oakValue, reason string, handled, ok bool) {
-	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(e)
+	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(e, nil)
 	if !handled || !okPlace {
 		return nil, reason, handled, false
 	}
@@ -6743,7 +6755,7 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 // scalar leaves written to that leaf's own memory at the element's index
 // — the writer's counterpart of recordSpanElementValue, leaf for leaf.
 func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) (handled bool, reason string, ok bool) {
-	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(s.Target)
+	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(s.Target, s.Value)
 	if !handled {
 		return false, "", false
 	}

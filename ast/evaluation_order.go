@@ -23,6 +23,43 @@ func ExpressionMayWrite(expr Expression, readOnlyCall func(*InvocationExpression
 	return !(argumentOperations{readOnlyCall, overloaded}).onlyReads(expr)
 }
 
+// AggregateStoreNeedsOrderedCheck reports whether evaluating an aggregate
+// RHS after the final check could change observable behavior. A literal
+// within a fixed extent is already in bounds. A negative extent denotes a
+// dynamic bound, as on a span parameter.
+func AggregateStoreNeedsOrderedCheck(value, index Expression, length int64) bool {
+	if literal, ok := index.(*IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < length {
+		return false
+	}
+	return !totalAggregateStoreValue(value)
+}
+
+func totalAggregateStoreValue(expr Expression) bool {
+	switch e := expr.(type) {
+	case *Identifier, *IntegerLiteral, *FloatLiteral, *StringLiteral, *Boolean:
+		return true
+	case *IndexExpression:
+		return e.Dot && totalAggregateStoreValue(e.Left)
+	case *RecordLiteral:
+		for _, field := range e.Fields {
+			if !totalAggregateStoreValue(field) {
+				return false
+			}
+		}
+		return true
+	case *ArrayLiteral:
+		for _, element := range e.Elements {
+			if !totalAggregateStoreValue(element) {
+				return false
+			}
+		}
+		return true
+	case *VariantExpression:
+		return e.Payload == nil || totalAggregateStoreValue(e.Payload)
+	}
+	return false
+}
+
 type argumentOperations struct {
 	readOnlyCall func(*InvocationExpression) bool
 	overloaded   map[string]bool

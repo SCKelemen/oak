@@ -235,3 +235,36 @@ main: (): i32 {
 		}
 	})
 }
+
+// A conditional record value has effects even without calling a program
+// function. An invalid final slot still observes the RHS's assertion.
+func TestNativeRecordStoreRunsAssertingValueBeforeFinalBound(t *testing.T) {
+	requireArm64Host(t)
+	const source = `
+Pair: type = struct { a: u32, b: u32 }
+Row: type = struct { pairs: [2]Pair }
+pub update: (rows: [*]Row, row: u32, slot: u32, n: u32): () {
+  rows[row].pairs[slot] = n > 0 ? { assert(false); Pair { a: n, b: n } } | Pair { a: 0, b: 0 }
+}
+main: (): i32 {
+  rows: [1]Row
+  update(span(&rows), 0, 7, 1)
+  42
+}
+`
+	// Leave main hosted so the run observes the fallback for update itself.
+	t.Setenv("OAK_NATIVE_ONLY", "update")
+	comp := New().WithSource("effectful_store.oak", source).WithNativeBodies().WithNativeAsm()
+	comp.options.InlineHelpers = true
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(model.NativeFallbacks["update"], "record-valued store") {
+		t.Fatalf("expected ordered aggregate fallback, got %q", model.NativeFallbacks["update"])
+	}
+	out, err := exec.Command(buildE2EBinary(t, "effectful_store", comp)).CombinedOutput()
+	if _, trapped := err.(*exec.ExitError); !trapped || !strings.Contains(string(out), "assertion failed") {
+		t.Fatalf("expected RHS assertion before final bounds check, got %v %q", err, out)
+	}
+}

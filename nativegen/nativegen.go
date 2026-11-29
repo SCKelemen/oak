@@ -10197,9 +10197,13 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		// spilled across its call. A checked receiver or an effectful index
 		// must run first. Leave those aggregate copies to the C backend.
 		var early *recordLocal
-		if g.callsProgramFunction(s.Value) {
+		_, _, length, fixed := g.staticArrayOf(s.Target.Left)
+		if !fixed {
+			length = -1
+		}
+		if g.callsProgramFunction(s.Value) || ast.AggregateStoreNeedsOrderedCheck(s.Value, s.Target.Index, length) {
 			if _, plain := fieldPath(s.Target.Left); !plain || !g.refreshableArray(s.Target, s.Value) {
-				return unsupported("a record-valued store with a checked receiver or unstable index before a calling RHS")
+				return unsupported("a record-valued store whose receiver or final index must precede an observable RHS")
 			}
 			src, err := g.recordValueAs(s.Value, layout)
 			if err != nil {
