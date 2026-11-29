@@ -688,6 +688,7 @@ type TypeChecker struct {
 	externFunctions        map[string]bool
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
+	instantiationDepth     int
 	extentFacts            []extentFact
 	provenIndices          map[tokenKey]bool
 	// indexProofs retains the checked proposition behind a proven index.
@@ -979,6 +980,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 			tc.checkStatement(stmt)
 		}
 	}
+	tc.checkRecursiveValueTypes(program)
 	// Fresh abstract types of sealed imports take their identity from the
 	// declarations just resolved (typechecker/modules.go).
 	tc.registerAbstractTypes()
