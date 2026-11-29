@@ -60,3 +60,26 @@ main: (): i32 = 0
 		}
 	}
 }
+
+func TestSharedRefinementUsesItsProofEnvironment(t *testing.T) {
+	for _, cut := range []string{"2", "3", "2"} {
+		src := "Small: type = u8 where value < u8(" + cut + ")\n" + `
+identity: theorem (x: Small) = x == x
+below_two: theorem (x: Small) = x < u8(2)
+`
+		results, err := Theorems(check(t, src), 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 2 || results[0].Status != Decided || results[0].Detail != "all "+cut+" cases" {
+			t.Fatalf("threshold %s: %v", cut, results)
+		}
+		want := Decided
+		if cut == "3" {
+			want = Refuted
+		}
+		if results[1].Status != want {
+			t.Fatalf("threshold %s: %v", cut, results[1])
+		}
+	}
+}
