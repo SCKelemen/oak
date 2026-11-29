@@ -1,0 +1,60 @@
+// Two small functions with planted bugs (plant.oak) whose minimal
+// counterexamples are known, for the shrinking tests in
+// testrunner/testing_packages_test.go: the failure reports the generated
+// value, so the test reads what the runner minimized it to.
+package main
+
+import(std)
+import(testing)
+import("testing/property")
+
+// bucket: x / 10, at most 100.
+bucket: (x: u32): u32 =
+  PLANT == u32(10) && x > u32(1000) ? u32(101) | (x / u32(10) > u32(100) ? u32(100) | x / u32(10))
+
+// 8060 a bucket is at most 100. The minimal counterexample of PLANT 10 is
+// 1001; the failure reports the value against the threshold.
+PropertyBucketBounded: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  x: u32 = property.range(choices, data, u32(0), u32(100000))
+  bucket(x) > u32(100) ? { testing_fail_values(u32(8060), u64(x), u64(1000), u32(0)) }
+}
+
+// runs: the number of maximal runs of equal neighbors.
+runs: (xs: []u32): u32 {
+  count: u32 = len(xs) > u32(0) ? u32(1) | u32(0)
+  repeated: Bool = false
+  i: u32 = u32(1)
+  while i < len(xs) {
+    xs[i] != xs[i - u32(1)] ? { count = count + u32(1) } | { repeated = true }
+    i = i + u32(1)
+  }
+  PLANT == u32(11) && repeated ? count + u32(1) | count
+}
+
+count_runs: (whole: []u32, n: u32): u32 {
+  xs: []u32 = subslice(whole, u32(0), n)
+  runs(xs)
+}
+
+// 8061 runs agrees with counting the positions where a run starts. The
+// minimal counterexample of PLANT 11 is the two-element list [0, 0]; the
+// failure reports the length and the trace carries the first two elements.
+PropertyRunsCounted: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  n: u32 = property.range(choices, data, u32(0), u32(12))
+  xs: [12]u32
+  property.fill_range(choices, data, span(&xs), u32(0), u32(1000))
+  starts: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n {
+    i == u32(0) || xs[i] != xs[i - u32(1)] ? { starts = starts + u32(1) }
+    i = i + u32(1)
+  }
+  count_runs(view(&xs), n) != starts ? {
+    testing_trace(u32(8061), u64(xs[0]), u64(xs[1]))
+    testing_fail_values(u32(8061), u64(n), u64(2), u32(0))
+  }
+}

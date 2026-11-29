@@ -62,7 +62,7 @@ class CompilerShardsTests(unittest.TestCase):
         for key in ("e2e-a-j", "e2e-k-r", "--check"):
             with self.subTest(key=key), patch.object(compiler.sys, "argv", ["compiler_shards.py", key]), patch.object(compiler.subprocess, "run", return_value=inventory) as run, contextlib.redirect_stdout(io.StringIO()):
                 compiler.main()
-                self.assertEqual(run.call_args_list[0].args[0], ["go", "test", "-race", "./compiler", "-list", "^Test"])
+                self.assertEqual(run.call_args_list[0].args[0], ["go", "test", "-race", "./compiler", "-list", "^(Test|Example|Fuzz)"])
                 self.assertTrue(run.call_args_list[0].kwargs["check"])
                 if key == "--check":
                     self.assertEqual(run.call_count, 1)
