@@ -145,6 +145,16 @@ link slots on the same 128-byte cache line. These figures describe slot
 addresses. Every timed process reproduced the reference output and LRAT
 certificate. [Twelve source variants, paired CPU samples and traversal counts](watch-loop-alternatives-arm64-2026-11-29.json).
 
+Grouping each watch node by its watched literal raised same-cache-line link
+traversals from about 27% to 44% on both subtype proofs. On all five proofs
+it increased mixed ARM64 process CPU by 2.86–6.78% in a 23-round confirmation.
+Keeping both watches of each clause together also increased CPU by 2.84–5.01%.
+A separate hosted ARM64 diagnostic replayed 14,129,822 recorded visits.
+On the same five proofs, supplying both the successor and blocker saved
+4.72–8.44% against a control that streamed the same words and performed the
+original arena reads. Recording ran outside the timer and each replay required
+its own precomputed trace. [Source patches, paired samples, physical counters and hashes](watch-layout-replay-arm64-2026-11-29.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.
