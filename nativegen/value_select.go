@@ -114,7 +114,7 @@ func (g *generator) recognizeValueSelect(e *ast.MatchExpression, typ scalar) (va
 		return valueSelect{}, false
 	}
 	compare, isInfix := e.Scrutinee.(*ast.InfixExpression)
-	if !isInfix {
+	if !isInfix || operandsMayWrite(compare) {
 		return valueSelect{}, false
 	}
 	if _, isComparison := conditionCodes[compare.Operator]; !isComparison {

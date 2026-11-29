@@ -10116,12 +10116,12 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			if w == 0 {
 				w = width
 			}
-			right, reason, okR := lo.lower(e.Right, w)
-			if !okR {
-				return nil, reason, false
-			}
 			left, reason, okL := lo.lower(e.Left, w)
 			if !okL {
+				return nil, reason, false
+			}
+			right, reason, okR := lo.lower(e.Right, w)
+			if !okR {
 				return nil, reason, false
 			}
 			if !signed && right.kind == termConst && right.value != 0 && right.value&(right.value-1) == 0 {

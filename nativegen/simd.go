@@ -172,10 +172,10 @@ func wholeV(n int) asm.Register {
 // was an orr copy into a scratch and every result an orr copy back, so
 // `or(or(a, b), or(c, d))` cost eight instructions where the machine
 // needs three (the UTF-8 validator's loop, benchmarks/native/README.md).
-func (g *generator) vecOperand(arg ast.Expression, shape scalar) (int, bool, error) {
+func (g *generator) vecOperand(arg ast.Expression, shape scalar, following ...ast.Expression) (int, bool, error) {
 	if ident, isIdent := arg.(*ast.Identifier); isIdent {
 		if v, inReg := g.regs[ident.Value]; inReg && v >= vecBase {
-			if t, ok := g.types[ident.Value]; ok && t == shape {
+			if t, ok := g.types[ident.Value]; ok && t == shape && !operandsMayWrite(following...) {
 				return v, true, nil
 			}
 		}
@@ -307,8 +307,11 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		if sp.elem.name != shape.laneName() {
 			return 0, unsupported("simd.%s over a view of %s", member, sp.elem.name)
 		}
-		idx, err := g.vecGuardedIndex(sp, args[0], args[1], shape)
+		idx, err := g.indexValue(args[1])
 		if err != nil {
+			return 0, err
+		}
+		if err := g.vecCheckIndex(sp, args[0], args[1], shape, idx); err != nil {
 			return 0, err
 		}
 		v, err := g.alloc(shape)
@@ -343,12 +346,17 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		if sp.elem.name != shape.laneName() {
 			return 0, unsupported("simd.%s over a span of %s", member, sp.elem.name)
 		}
+		// The value expression can mutate the index's local or trap.
+		// Capture the index first, then check the store after all inputs.
+		idx, err := g.indexValue(args[1])
+		if err != nil {
+			return 0, err
+		}
 		v, vfixed, err := g.vecOperand(args[2], shape)
 		if err != nil {
 			return 0, err
 		}
-		idx, err := g.vecGuardedIndex(sp, args[0], args[1], shape)
-		if err != nil {
+		if err := g.vecCheckIndex(sp, args[0], args[1], shape, idx); err != nil {
 			return 0, err
 		}
 		addr, addrReg, err := g.vecAddress(sp, idx, shape)
@@ -370,11 +378,11 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		if (op == "min" || op == "max") && shape.laneBits == 64 && !shape.laneFloat {
 			return 0, unsupported("simd.%s (NEON has no 64-bit lane form)", member)
 		}
-		a, afixed, err := g.vecOperand(args[0], shape)
+		a, afixed, err := g.vecOperand(args[0], shape, args[1:]...)
 		if err != nil {
 			return 0, err
 		}
-		b, bfixed, err := g.vecOperand(args[1], shape)
+		b, bfixed, err := g.vecOperand(args[1], shape, args[2:]...)
 		if err != nil {
 			return 0, err
 		}
@@ -392,11 +400,11 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 	case "fma":
 		// fma(a, b, c) = a*b + c in one rounding: fmla accumulates into
 		// its destination, so c's register receives the result.
-		a, afixed, err := g.vecOperand(args[0], shape)
+		a, afixed, err := g.vecOperand(args[0], shape, args[1:]...)
 		if err != nil {
 			return 0, err
 		}
-		b, bfixed, err := g.vecOperand(args[1], shape)
+		b, bfixed, err := g.vecOperand(args[1], shape, args[2:]...)
 		if err != nil {
 			return 0, err
 		}
@@ -562,11 +570,11 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		g.release(t)
 		return r, nil
 	case "tbl":
-		t, tfixed, err := g.vecOperand(args[0], shape)
+		t, tfixed, err := g.vecOperand(args[0], shape, args[1:]...)
 		if err != nil {
 			return 0, err
 		}
-		i, ifixed, err := g.vecOperand(args[1], shape)
+		i, ifixed, err := g.vecOperand(args[1], shape, args[2:]...)
 		if err != nil {
 			return 0, err
 		}
@@ -585,11 +593,11 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		if n < 0 || n > 16 {
 			return 0, unsupported("simd.%s by %d (above sixteen traps)", member, n)
 		}
-		prev, prevfixed, err := g.vecOperand(args[0], shape)
+		prev, prevfixed, err := g.vecOperand(args[0], shape, args[1:]...)
 		if err != nil {
 			return 0, err
 		}
-		cur, curfixed, err := g.vecOperand(args[1], shape)
+		cur, curfixed, err := g.vecOperand(args[1], shape, args[2:]...)
 		if err != nil {
 			return 0, err
 		}
@@ -761,22 +769,18 @@ func (g *generator) provenLanes(spanName string, index ast.Expression) int64 {
 	return 0
 }
 
-// vecGuardedIndex evaluates the element index of a vector access and emits
+// vecCheckIndex checks the captured element index of a vector access. It emits
 // the check that the L lanes lie within the length: `len >= L` and
 // `index <= len - L`, each a compare and a branch to the trap — unless an
 // enclosing loop condition already proves it (provenLanes), in which case
 // the checker reads the proof off the condition's own compares.
-func (g *generator) vecGuardedIndex(sp span, operand, index ast.Expression, shape scalar) (int, error) {
-	r, err := g.indexValue(index)
-	if err != nil {
-		return 0, err
-	}
+func (g *generator) vecCheckIndex(sp span, operand, index ast.Expression, shape scalar, r int) error {
 	if ident, isIdent := operand.(*ast.Identifier); isIdent && g.provenLanes(ident.Value, index) >= int64(shape.lanes) {
-		return r, nil
+		return nil
 	}
 	limit, err := g.alloc(scalars["u32"])
 	if err != nil {
-		return 0, err
+		return err
 	}
 	g.usedTrap = true
 	g.emit("cmp", wr(sp.lenReg), imm(int64(shape.lanes)))
@@ -785,7 +789,7 @@ func (g *generator) vecGuardedIndex(sp span, operand, index ast.Expression, shap
 	g.emit("cmp", wr(r), wr(limit))
 	g.branch("hi", g.trap)
 	g.release(limit)
-	return r, nil
+	return nil
 }
 
 // vecAddress is the address of the sixteen bytes at element index wIdx.

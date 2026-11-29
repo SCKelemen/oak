@@ -375,11 +375,29 @@ func (in *inliner) alternative(alt ast.Statement) {
 	}
 }
 
+func readOnlyArgumentCall(call *ast.InvocationExpression) bool {
+	id, named := call.Function.(*ast.Identifier)
+	if named {
+		return isConversion(id.Value) || id.Value == "len" || spanExpression(call)
+	}
+	if member, isSIMD := simdCallee(call.Function); isSIMD {
+		op, shape, known := simdOpParts(member)
+		return known && shape.admitsOp(op) && op != "store"
+	}
+	return false
+}
+
 func lastArgumentWrite(args []ast.Expression) int {
-	return ast.LastPotentialArgumentWrite(args, func(call *ast.InvocationExpression) bool {
-		id, named := call.Function.(*ast.Identifier)
-		return named && (isConversion(id.Value) || id.Value == "len" || spanExpression(call))
-	}, nil) // the checked compiler tree has resolved overloaded operators to calls
+	return ast.LastPotentialArgumentWrite(args, readOnlyArgumentCall, nil)
+}
+
+func operandsMayWrite(exprs ...ast.Expression) bool {
+	for _, expr := range exprs {
+		if expr != nil && ast.ExpressionMayWrite(expr, readOnlyArgumentCall, nil) {
+			return true
+		}
+	}
+	return false
 }
 
 // bindArguments binds actuals in source order. A delayed read must have a

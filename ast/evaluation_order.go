@@ -16,6 +16,13 @@ func LastPotentialArgumentWrite(arguments []Expression, readOnlyCall func(*Invoc
 	return -1
 }
 
+// ExpressionMayWrite reports whether evaluating an expression can change
+// storage observed by another expression. A possible trap ends evaluation
+// without changing an already captured value on a returning execution.
+func ExpressionMayWrite(expr Expression, readOnlyCall func(*InvocationExpression) bool, overloaded map[string]bool) bool {
+	return !(argumentOperations{readOnlyCall, overloaded}).onlyReads(expr)
+}
+
 type argumentOperations struct {
 	readOnlyCall func(*InvocationExpression) bool
 	overloaded   map[string]bool

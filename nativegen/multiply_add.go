@@ -99,7 +99,11 @@ func (g *generator) multiplyAddForm(e *ast.InfixExpression, typ scalar) (int, bo
 			return 0, false, err
 		}
 	}
-	if b, bfixed, err = g.operand(form.left, typ); err != nil {
+	var laterAddend ast.Expression
+	if form.productFirst {
+		laterAddend = form.addend
+	}
+	if b, bfixed, err = g.operand(form.left, typ, form.right, laterAddend); err != nil {
 		return 0, false, err
 	}
 	if c, err = g.expr(form.right, &typ); err != nil {

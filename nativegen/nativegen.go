@@ -6581,6 +6581,9 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 		if codes, isComparison := conditionCodes[infix.Operator]; isComparison {
 			if operand, err := g.operandType(infix); err == nil && !operand.isFloat {
 				left, leftOK := g.simpleOperand(infix.Left, operand, false)
+				if leftOK && operandsMayWrite(infix.Right) {
+					leftOK = false // capture the left value before the right is evaluated
+				}
 				computedLeft := -1
 				if !leftOK && !g.rvLane {
 					// A computed left operand (a record field, `next.filled
@@ -7102,7 +7105,7 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		// The operands where they are: a variable in its own register, a
 		// constant as the immediate `cmp` takes; the result in the left
 		// operand's scratch, or a fresh one when the left is a variable.
-		l, lfixed, err := g.operand(e.Left, operand)
+		l, lfixed, err := g.operand(e.Left, operand, e.Right)
 		if err != nil {
 			return 0, err
 		}
@@ -7185,7 +7188,7 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		// integer one is (operand); the result then needs its own
 		// register, which assignVar may rename to the home (retargetLast)
 		// — `total = total + x` becomes one fadd into the home.
-		l, lfixed, err := g.operand(e.Left, typ)
+		l, lfixed, err := g.operand(e.Left, typ, e.Right)
 		if err != nil {
 			return 0, err
 		}
@@ -7450,7 +7453,7 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 			left, right = right, left
 		}
 	}
-	l, lfixed, err := g.operand(left, typ)
+	l, lfixed, err := g.operand(left, typ, right)
 	if err != nil {
 		return 0, err
 	}
@@ -7481,8 +7484,8 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 // releases it); anything else evaluates into a fresh scratch register.
 // sameOperand reports a binary operation whose two operands are the same
 // pure expression (`a[i] * a[i]`: the square): evaluated once, the one
-// register serves both sides. Pure means no call to a program function
-// (a call could observe or change what the second evaluation reads).
+// register serves both sides. Repeating a read is equivalent only when
+// evaluating the operand cannot itself write to storage.
 func (g *generator) sameOperand(e *ast.InfixExpression) bool {
 	if e.Left == nil || e.Right == nil {
 		return false
@@ -7490,7 +7493,7 @@ func (g *generator) sameOperand(e *ast.InfixExpression) bool {
 	if _, isLiteral := e.Left.(*ast.IntegerLiteral); isLiteral {
 		return false
 	}
-	return e.Left.String() == e.Right.String() && !g.callsProgramFunction(e.Left)
+	return e.Left.String() == e.Right.String() && !operandsMayWrite(e.Left)
 }
 
 // rotate recognizes a rotation spelled with shifts — `(x >> k) | (x << (W -
@@ -7520,7 +7523,7 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 		return nil, 0, false
 	}
 	x := left.Left
-	if _, isLiteral := x.(*ast.IntegerLiteral); isLiteral || x.String() != right.Left.String() || g.callsProgramFunction(x) {
+	if _, isLiteral := x.(*ast.IntegerLiteral); isLiteral || x.String() != right.Left.String() || operandsMayWrite(x) {
 		return nil, 0, false
 	}
 	for _, shift := range []*ast.InfixExpression{left, right} {
@@ -7531,7 +7534,13 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 	return x, rightCount, true
 }
 
-func (g *generator) operand(expr ast.Expression, typ scalar) (int, bool, error) {
+func (g *generator) operand(expr ast.Expression, typ scalar, following ...ast.Expression) (int, bool, error) {
+	// A register home is read by the eventual instruction. Snapshot its
+	// value at the source evaluation point if a later operand can write.
+	if operandsMayWrite(following...) {
+		r, err := g.expr(expr, &typ)
+		return r, false, err
+	}
 	if ident, isIdent := expr.(*ast.Identifier); isIdent && !typ.isVec {
 		if v, inReg := g.regs[ident.Value]; inReg && v >= 0 {
 			if t, ok := g.types[ident.Value]; ok && t == typ {
