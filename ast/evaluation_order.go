@@ -3,35 +3,46 @@ package ast
 // LastPotentialArgumentWrite returns the index of the last argument that
 // might change an earlier argument's value, or -1. The first argument has
 // no predecessor. readOnlyCall classifies the operation itself; its operands
-// are checked separately. A successful bounds check leaves storage untouched.
-func LastPotentialArgumentWrite(arguments []Expression, readOnlyCall func(*InvocationExpression) bool) int {
+// are checked separately. Before operator resolution, overloaded names the
+// symbols that might invoke user code. A successful bounds check leaves
+// storage untouched.
+func LastPotentialArgumentWrite(arguments []Expression, readOnlyCall func(*InvocationExpression) bool, overloaded map[string]bool) int {
+	ops := argumentOperations{readOnlyCall, overloaded}
 	for i := len(arguments) - 1; i > 0; i-- {
-		if !argumentOnlyReads(arguments[i], readOnlyCall) {
+		if !ops.onlyReads(arguments[i]) {
 			return i
 		}
 	}
 	return -1
 }
 
-func argumentOnlyReads(expr Expression, readOnlyCall func(*InvocationExpression) bool) bool {
+type argumentOperations struct {
+	readOnlyCall func(*InvocationExpression) bool
+	overloaded   map[string]bool
+}
+
+func (ops argumentOperations) onlyReads(expr Expression) bool {
 	switch e := expr.(type) {
 	case *Identifier, *IntegerLiteral, *FloatLiteral, *StringLiteral, *Boolean:
 		return true
 	case *PrefixExpression:
 		switch e.Operator {
 		case "&", "-", "+", "!", "^":
-			return argumentOnlyReads(e.Right, readOnlyCall)
+			return ops.onlyReads(e.Right)
 		}
 	case *InfixExpression:
+		if ops.overloaded[e.Operator] {
+			return false
+		}
 		switch e.Operator {
 		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", "<=", ">", ">=", "&&", "||":
-			return argumentOnlyReads(e.Left, readOnlyCall) && argumentOnlyReads(e.Right, readOnlyCall)
+			return ops.onlyReads(e.Left) && ops.onlyReads(e.Right)
 		}
 	case *IndexExpression:
-		return argumentOnlyReads(e.Left, readOnlyCall) && (e.Dot || argumentOnlyReads(e.Index, readOnlyCall))
+		return ops.onlyReads(e.Left) && (e.Dot || ops.onlyReads(e.Index))
 	case *ArrayLiteral:
 		for _, elem := range e.Elements {
-			if !argumentOnlyReads(elem, readOnlyCall) {
+			if !ops.onlyReads(elem) {
 				return false
 			}
 		}
@@ -41,17 +52,17 @@ func argumentOnlyReads(expr Expression, readOnlyCall func(*InvocationExpression)
 			return false
 		}
 		for _, field := range e.FieldOrder {
-			if e.Fields[field.Name] != field.Value || !argumentOnlyReads(field.Value, readOnlyCall) {
+			if e.Fields[field.Name] != field.Value || !ops.onlyReads(field.Value) {
 				return false
 			}
 		}
 		return true
 	case *InvocationExpression:
-		if !readOnlyCall(e) {
+		if !ops.readOnlyCall(e) {
 			return false
 		}
 		for _, arg := range e.Arguments {
-			if !argumentOnlyReads(arg, readOnlyCall) {
+			if !ops.onlyReads(arg) {
 				return false
 			}
 		}

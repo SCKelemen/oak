@@ -379,7 +379,7 @@ func lastArgumentWrite(args []ast.Expression) int {
 	return ast.LastPotentialArgumentWrite(args, func(call *ast.InvocationExpression) bool {
 		id, named := call.Function.(*ast.Identifier)
 		return named && (isConversion(id.Value) || id.Value == "len" || spanExpression(call))
-	})
+	}, nil) // the checked compiler tree has resolved overloaded operators to calls
 }
 
 // bindArguments binds actuals in source order. A delayed read must have a

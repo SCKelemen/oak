@@ -472,10 +472,15 @@ about `v[t + 3]` since the sum may have wrapped; the hash package's
 argument of any other shape is copied into a typed temporary, and the helper's tail
 expression takes the call's place — directly when the call is a
 statement's whole value, through a typed result temporary when it is an
-operand. The pass refuses rather than reorders: nothing moves across a
-short-circuit operator, a match arm in value position, a loop condition,
-or a function literal; a call is not hoisted above a user-function call
-this pass does not inline; a helper that declares `effects` or `forbids`
+operand. While visiting the operands of one expression in order, the
+pass tracks what will still execute at the original statement. A call
+that may write caller-visible state stays after an earlier read.
+An earlier operation that might write or trap keeps subsequent calls
+in place. This includes residual calls, bounds checks, conditional
+expressions and unresolved overloaded operators. A loop condition keeps
+its per-iteration evaluation. The commutation for total stable reads and
+a potentially trapping computation is modeled by
+`Oak.SpanForward.forward_after_stable_reads`. A helper that declares `effects` or `forbids`
 or takes a function value is never inlined, so the effect analysis
 (`compiler/effects.go`) keeps the call graph and the value flows it reads;
 a helper that writes through a span parameter
