@@ -27,10 +27,14 @@ import (
 //     points at the empty device: a ~/.config/oak left by another program
 //     can neither change nor break a build.
 //   - The root rejects unknown flags, like every other command.
+//   - The handler of every command in root runs behind the internal-error
+//     boundary (docs/spec/15-diagnostics.md §13.1): a panic is reported as
+//     one OAK-I0001 line and the command exits with InternalError.
 //
 // Precedence is clix's: the command line, then the named environment
 // variable, then the flag's default.
 func New(root *clix.Command, opts ...clix.AppOption) *clix.App {
+	guard(root)
 	app := clix.NewApp(root.Name, append([]clix.AppOption{clix.WithAppRoot(root)}, opts...)...)
 	off := false
 	app.AutoEnv = &off
