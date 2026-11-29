@@ -25,6 +25,10 @@ import (
 // payload-free sum types (declared, or a protocol's state type); a theorem
 // with any other parameter is left to the interpreter's verdict.
 
+// WitnessBatchSize is the number of one-based failure indices an ordinary
+// program exit status can transmit. Zero means every row in the batch passed.
+const WitnessBatchSize = 255
+
 // WitnessPlan is what the rewrite covered, in the order the driver checks.
 type WitnessPlan struct {
 	Covered []string
@@ -59,6 +63,7 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 		}
 	}
 	return func(tree *compiler.SyntaxTree) error {
+		plan.Covered = nil
 		plan.Skipped = map[string]string{}
 		enums := enumDomains(tree)
 		var driver strings.Builder
@@ -80,6 +85,9 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 					plan.Skipped[fn.Name.Value] = reason
 				}
 				continue
+			}
+			if index == WitnessBatchSize {
+				return fmt.Errorf("prove: more than %d enumerable theorems in one compiled witness batch", WitnessBatchSize)
 			}
 			index++
 			plan.Covered = append(plan.Covered, fn.Name.Value)
@@ -186,10 +194,10 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 			}
 			binding = fmt.Sprintf("%s: %s = %s", name, typeName.Value, chain.String())
 		}
-		total *= count
-		if total > cases {
+		if count == 0 || total > cases/count {
 			return "", fmt.Sprintf("the domain exceeds %d cases", cases)
 		}
+		total *= count
 		fmt.Fprintf(&out, "%s%s: u32 = 0\n%swhile %s < u32(%d) {\n", indent, counter, indent, counter, count)
 		indent += "  "
 		fmt.Fprintf(&out, "%s%s\n", indent, binding)
@@ -212,21 +220,21 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 // driver's status (the 1-based index of the first failing theorem, zero
 // when all hold).
 func ApplyWitness(results []Result, plan WitnessPlan, exit int) []Result {
-	covered := map[string]bool{}
-	for _, name := range plan.Covered {
-		covered[name] = true
+	if exit < 0 || exit > len(plan.Covered) || len(plan.Covered) > WitnessBatchSize {
+		return results
 	}
-	failing := ""
-	if exit > 0 && exit <= len(plan.Covered) {
-		failing = plan.Covered[exit-1]
+	ranks := make(map[string]int, len(plan.Covered))
+	for i, name := range plan.Covered {
+		ranks[name] = i + 1
 	}
 	for i, r := range results {
+		rank := ranks[r.Name]
 		switch {
-		case r.Name == failing:
-			results[i] = Result{Name: r.Name, Status: Refuted,
-				Detail: "the compiled program disagrees with the interpreter (" + r.Detail + ")"}
-		case covered[r.Name] && exit >= 0:
+		case rank == 0:
+		case exit == 0 || rank < exit:
 			results[i].Detail += "; witnessed in the compiled program"
+		case rank == exit:
+			results[i] = Result{Name: r.Name, Status: Refuted, Detail: "the compiled program disagrees with the interpreter (" + r.Detail + ")"}
 		}
 	}
 	return results

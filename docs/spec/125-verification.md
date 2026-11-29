@@ -962,10 +962,12 @@ well, whichever decider settled it: `main` is replaced by a generated
 driver that loops over the parameter domains (u8, u16, i8, i16, `Bool`,
 payload-free sum types and a protocol's state type, their product within
 `--cases`) through the width-conversion rows, calls each theorem, and exits
-with the index of the first theorem that fails; the row gains `witnessed
-in the compiled program`, and a disagreement between the decider and the
-backend is reported as `refuted` — the differential witness of
-`85-discipline.md`, stated per theorem. A theorem whose parameters the
+with the one-based index of the first failing theorem or zero when all pass.
+Each driver covers at most 255 theorems so every index fits a process exit
+status. A successful prefix gains `witnessed in the compiled program`. The
+first failing row becomes `refuted`, and a fresh driver checks the remaining
+rows. A signal or an out-of-range exit code fails the witness run. This
+records the differential witness of `85-discipline.md` per theorem. A theorem whose parameters the
 driver cannot enumerate, or whose domain exceeds the bound, is left to the
 decider's verdict and named in the summary.
 
