@@ -1,0 +1,70 @@
+package main
+
+import(testing)
+import("stream")
+
+// Exercise the public writer on an unaligned subspan. The tape chooses the
+// size of each offered block, including zero. When it ends, offer the rest.
+check_write_window: (src: []u8, tape: []u8, capacity: u32, start: u32): () {
+  store: [263]u8
+  cursor: [1]u32 = [start]
+  i: u32 = 0
+  while i < len(store) { store[i] = u8_trunc_u32(i + u32(93)); i = i + u32(1) }
+  off: u32 = 0
+  step: u32 = 0
+  while true {
+    rest: u32 = len(src) - off
+    width: u32 = step < len(tape) ? u32(tape[step]) | rest
+    offer: u32 = width < rest ? width | rest
+    free: u32 = capacity - start
+    used: u32 = off < free ? off | free
+    left: u32 = free - used
+    want: u32 = offer < left ? offer | left
+    t: stream.Transfer = stream.write(span(&cursor), span(&store)[u32(3):u32(3) + capacity], src[off:off + offer])
+    ok: Bool = t.status ? | .Ready => want == offer | .End => want < offer | _ => false
+    test_check(ok && t.count == want && t.cause == i32(0) && cursor[0] == start + used + want, u32(530))
+    off = off + offer
+    step >= len(tape) ? { break }
+    step = step + u32(1)
+  }
+  free: u32 = capacity - start
+  accepted: u32 = len(src) < free ? len(src) | free
+  first: u32 = u32(3) + start
+  i = u32(0)
+  while i < len(store) {
+    want: u8 = i >= first && i < first + accepted ? src[i - first] | u8_trunc_u32(i + u32(93))
+    test_check(store[i] == want, u32(531))
+    i = i + u32(1)
+  }
+}
+
+TestStreamWriteBoundaries: (): () {
+  data: [258]u8
+  i: u32 = 0
+  while i < len(data) { data[i] = u8_trunc_u32(i * u32(17)); i = i + u32(1) }
+  edges: [11]u32 = [0, 1, 7, 8, 9, 63, 64, 65, 255, 256, 257]
+  i = u32(0)
+  while i < len(edges) {
+    n: u32 = edges[i]
+    check_write_window(view(&data)[u32(0):n], str_bytes(""), n + u32(1), u32(1))
+    check_write_window(view(&data)[u32(0):n + u32(1)], str_bytes(""), n + u32(1), u32(1))
+    check_write_window(view(&data)[u32(0):n], str_bytes(""), u32(260), u32(2))
+    i = i + u32(1)
+  }
+}
+
+PropertyStreamWriteWindow: (data: []u8): () {
+  check_write_window(data, str_bytes(""), u32(129), u32(1))
+}
+
+SimStreamWriteChunks: (tape: []u8): () {
+  check_write_window(str_bytes("split\x00writes across a full destination"), tape, u32(29), u32(3))
+}
+
+FuzzStreamWriteWindow: (data: []u8): () {
+  len(data) < u32(3) ? { return }
+  capacity: u32 = u32(data[0])
+  start: u32 = u32(data[1]) % (capacity + u32(1))
+  split: u32 = u32(3) + u32(data[2]) % (len(data) - u32(2))
+  check_write_window(data[split:len(data)], data[u32(3):split], capacity, start)
+}

@@ -333,6 +333,19 @@ func TestE2EStdlibStreamPackageCompiled(t *testing.T) {
 			t.Fatalf("qualified stream package emitted forbidden %q", forbidden)
 		}
 	}
+	// Both endpoints use the same bounds-proven byte loop even in unoptimized C.
+	kernel := "oak_stream__copy_uprefix"
+	for _, entry := range []string{"oak_stream__read", "oak_stream__write"} {
+		if !strings.Contains(cFunctionBody(t, output, entry), kernel+"(") {
+			t.Errorf("%s does not use the checked-window copy", entry)
+		}
+	}
+	body := cFunctionBody(t, output, kernel)
+	for _, check := range []string{"oak_span_store_", "oak_view_index_", "oak_span_index_"} {
+		if strings.Contains(body, check) {
+			t.Errorf("byte loop contains a checked access %s", check)
+		}
+	}
 	code, abnormal := buildPackageAndRun(t, comp)
 	if abnormal || code != 42 {
 		t.Fatalf("compiled stream package exited (%d, abnormal=%v)", code, abnormal)
