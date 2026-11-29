@@ -25,11 +25,12 @@ example : Seed (arena 10) (dirty (arena 10)) (seed (arena 10)) frame := by
 example : (loaded (arena 10)).1 = true ∧ Queue.word (arena 10) (loaded (arena 10)).2 ST_TRAIL_LEN = 1 ∧
     (loaded (arena 10)).2.getD ((arena 10).assign_at.toNat+1) 0 = 1 ∧
     (loaded (arena 10)).2.getD ((arena 10).reason_at.toNat+1) 0 = 0 := by decide +kernel
-example : ∃ first c, Seed (arena 10) (dirty (arena 10)) first frame ∧
+example : ∃ first c, Seed (arena 10) (dirty (arena 10)) first frame ∧ WatchLoad.LoaderState (arena 10) first ∧
     sat_load_formula_pass.loop8 (arena 10) first frame true 1 LRAT_HEADER_WORDS 10 0 fuel =
       some ((loaded (arena 10)).2,true,10,c) := by
-  exact (accepted physical (words := frame) (budget := 84) (quiet := false) (fuel := fuel)
-    (out := (loaded (arena 10)).2) (by decide +kernel)).2
+  exact (accepted_state (vars := 3) (clauses := 3) (store := 8) (record := 10) (allocationFuel := 0)
+    (l := arena 10) (initial := dirty (arena 10)) (words := frame) (budget := 84) (quiet := false) (fuel := fuel)
+    (out := (loaded (arena 10)).2) (by decide +kernel) (by decide +kernel) (by simp [dirty]) (by decide +kernel)).2
 
 -- Both ends of an enabled copy and its flags are visible before loading rows.
 example : Queue.word (arena 10) (seed (arena 10)) ST_RECORD_ON = 1 ∧
@@ -52,7 +53,8 @@ example : sat_load_formula_pass (arena 10) (dirty (arena 10)) frame 84 true 1 = 
 open Lean Elab Command
 run_cmd do
   for name in [``LoadInitialization.allocated, ``LoadInitialization.split,
-      ``LoadInitialization.prepare_seed, ``LoadInitialization.accepted] do
+      ``LoadInitialization.prepare_seed, ``LoadInitialization.accepted, ``LoadInitialization.Seed.loaderState,
+      ``LoadInitialization.accepted_state] do
     for axiomName in ← collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
