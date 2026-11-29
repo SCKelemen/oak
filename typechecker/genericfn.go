@@ -82,7 +82,15 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		}
 		facts := functionStatementCaptureFacts(stmt, factsEnv)
 		facts.Barriers |= scheme.GeneralizationBarriers
-		if !facts.Safe() && len(scheme.TypeVars) > 0 {
+		// Callers still see every barrier (facts, recorded below); what
+		// fixes a package-level template's own parameters is narrower
+		// (resolveTemplateBarriers). A template the forward pass did not
+		// analyze keeps every barrier.
+		blocking := facts
+		if barriers, analyzed := tc.templateBarriers[stmt.Name.Value]; analyzed && tc.globalEnv != nil && tc.env == tc.globalEnv {
+			blocking = GeneralizationFacts{Barriers: barriers}
+		}
+		if !blocking.Safe() && len(scheme.TypeVars) > 0 {
 			scheme = makeMonomorphicScheme(scheme.Type, scheme.Constraints)
 		}
 		scheme.GeneralizationBarriers = facts.Barriers
@@ -424,12 +432,10 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
 	short := inst.MangledName()
+	// A source declaration that owns the short spelling (law_idem_u64 beside
+	// law_idem[T] at u64) leaves this instantiation the generated spelling,
+	// as a type specialization takes it (chooseName).
 	_, reserved := tc.specializationReserved[short]
-	if reserved {
-		if _, generated := tc.specializationNames[short]; !generated {
-			return "", false
-		}
-	}
 	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
 	if mangled == "" {
 		return "", false

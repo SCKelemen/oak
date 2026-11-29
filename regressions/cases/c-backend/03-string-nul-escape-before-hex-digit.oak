@@ -1,0 +1,14 @@
+// A NUL escape followed by hex digits compiles: `\x00abc` is four bytes. The
+// review found the literal spelled as a C hex escape that the C compiler
+// rejected as out of range.
+// finding: c-backend F3; stdlib-text F1
+// roadmap: A4
+// probe: verify-backends/cb/f3c.oak
+// frontend: accept
+// build: exit 97
+// sanitize: clean
+main: (): i32 {
+  s: string = "\x00abc"
+  v: []u8 = str_bytes(s)
+  i32(v[1])
+}

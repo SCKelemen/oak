@@ -2,46 +2,41 @@ package asm
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 )
 
-// A scalar tail step either returns a value or enters one named peer with
-// new arguments. Equality of this choice and its payload at every entry is
-// compositional, including for cycles that never return. The verified profile
-// must close the resulting verdict over the peer's own implementation.
+// A scalar tail step returns a value or enters another function. Proving the
+// destination and its payload at every entry composes even for infinite cycles.
 func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Expression) (Verdict, bool) {
-	if fn.Arch == ArchRV64 || fn.Frame != 0 || len(fn.Callees) == 0 || sig == nil {
+	if fn.Arch == ArchRV64 || len(fn.Callees) == 0 || sig == nil {
 		return Verdict{}, false
 	}
-	if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil && len(block.Block.Statements) == 1 {
-		body = block.Result()
-	}
-	transfer, value := body, ast.Expression(nil)
-	var guard ast.Expression
-	whenTrue := true
-	if match, ok := body.(*ast.MatchExpression); ok {
-		yes, no, ok := boolConditional(match)
-		if !ok {
-			return Verdict{}, false
-		}
-		guard = match.Scrutinee
-		transfer, value = yes, no
-		if _, ok := tailStepCallee(fn, yes); !ok {
-			transfer, value, whenTrue = no, yes, false
-		}
-	}
-	peer, ok := tailStepCallee(fn, transfer)
-	if !ok || !tailStepSignature(sig) || !tailStepSignature(peer) || typeText(sig.ReturnType) != typeText(peer.ReturnType) {
+	body = tailStepExpression(body)
+	switch body.(type) {
+	case *ast.MatchExpression, *ast.InvocationExpression:
+	default:
 		return Verdict{}, false
 	}
-	name := peer.Name.Value
-	labels, ok := tailStepLabels(fn, name)
+	if !tailStepSignature(sig) {
+		return Verdict{}, false
+	}
+	peers := map[string]*ast.FunctionStatement{}
+	helpers := map[string]*ast.FunctionStatement{}
+	labels, ok := tailStepLabels(fn, peers, helpers)
 	if !ok {
 		return Verdict{}, false
 	}
-
 	lo := newLowering(sig)
+	lo.functions = helpers
+	expected := map[string]tailStepOutcome{}
+	if !collectTailStepOutcomes(lo, sig, peers, body, constTerm(1, 1), expected) {
+		return Verdict{}, false
+	}
+
 	state := &symbolicState{arch: ArchArm64, regs: map[int]*term{}, notes: &pathNotes{}}
 	for i, p := range sig.Parameters {
 		key := p.Name.Value
@@ -52,48 +47,18 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 		}
 		state.regs[i] = v
 	}
-	taken := constTerm(1, 1)
-	if guard != nil {
-		if !tailStepPure(guard, lo.params) {
-			return Verdict{}, false
-		}
-		taken, _, ok = lo.lowerCondition(guard)
-		if !ok {
-			return Verdict{}, false
-		}
-		if !whenTrue {
-			taken = notTerm(taken)
-		}
-	}
-	var returned *term
-	if value != nil {
-		returned, ok = tailStepWord(lo, sig.ReturnType, value)
-		if !ok {
-			return Verdict{}, false
-		}
-	}
-	call := transfer.(*ast.InvocationExpression)
-	args := make([]*term, len(call.Arguments))
-	for i, a := range call.Arguments {
-		args[i], ok = tailStepWord(lo, peer.Parameters[i].Type, a)
-		if !ok {
-			return Verdict{}, false
-		}
-	}
-
-	// Park each jump at the executor's existing join stop. An ordinary
-	// return still delivers its ABI result into ends. No paths merge or
-	// unroll: all local branches have already been checked to go forward.
-	n := len(fn.Items)
-	stop := n + 1
-	// Falling off the original body must never count as a transfer.
-	items := append(fn.Items[:n:n], Instruction{Mnemonic: "brk"}, Label{Name: name})
-	labels[name] = stop
 	resultClass, _ := contractClass(sig.ReturnType)
-	exec := pathExecutor{arch: ArchArm64, fn: fn, items: items, labels: labels, stops: []int{stop},
+	exec := pathExecutor{arch: ArchArm64, fn: fn, items: fn.Items, labels: labels, tailJumps: []tailJump{},
+		declared: map[string]int{}, checkTailFrame: fn.Frame != 0,
 		hasResult: true, resultClass: resultClass, resultReg: Register{Class: resultClass}}
-	if _, _, _, ok := exec.run(0, state); !ok || len(exec.joined) == 0 {
+	if _, _, _, ok := exec.run(0, state); !ok || len(exec.tailJumps) == 0 {
 		return Verdict{}, false
+	}
+	maps.Copy(lo.fresh, exec.freshSyms)
+	if exec.checkTailFrame {
+		for r := 19; r <= 30; r++ {
+			lo.fresh[fmt.Sprintf("entry.x%d", r)] = 64
+		}
 	}
 	equalOn := func(path, a, b *term) bool {
 		w := b.width
@@ -109,37 +74,94 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 	}
 	for _, end := range exec.ends {
 		path := end.path.condition()
-		if end.result == trapPath || !equalOn(path, taken, constTerm(0, 1)) || returned == nil || !equalOn(path, end.result, returned) {
+		want, ok := expected[""]
+		if end.result == trapPath || !ok || !equalOn(path, want.condition, constTerm(1, 1)) || !equalOn(path, end.result, want.words[0]) {
 			return Verdict{}, false
 		}
 	}
-	for _, entry := range exec.joined {
+	for _, jump := range exec.tailJumps {
+		entry := jump.state
 		path := entry.pathCondition()
-		if !equalOn(path, taken, constTerm(1, 1)) {
+		want, ok := expected[jump.target]
+		if !ok || (exec.checkTailFrame && !tailFrameRestored(entry)) || !equalOn(path, want.condition, constTerm(1, 1)) {
 			return Verdict{}, false
 		}
-		for i, want := range args {
+		for i, word := range want.words {
 			got, ok := entry.regs[i]
-			if !ok || !equalOn(path, got, want) {
+			if !ok || !equalOn(path, got, word) {
 				return Verdict{}, false
 			}
 		}
 	}
-	return Verdict{Kind: VerdictProven, Callees: []string{name},
-		Message: fmt.Sprintf("asm unit %s: proven equal at every scalar return or tail transfer to %s (relative to %s)", fn.Name, name, name)}, true
+	names := slices.Sorted(maps.Keys(peers))
+	v := verdictWithCallees(Verdict{Kind: VerdictProven}, names, exec.summarized)
+	v.Message = fmt.Sprintf("asm unit %s: proven equal at every scalar return or tail transfer to %s (relative to %s)", fn.Name, strings.Join(names, ", "), strings.Join(v.Callees, ", "))
+	return v, true
 }
 
-func tailStepCallee(fn *Function, expr ast.Expression) (*ast.FunctionStatement, bool) {
-	call, ok := expr.(*ast.InvocationExpression)
-	if !ok || call.ResolvedMethod != "" {
-		return nil, false
+func tailStepExpression(expr ast.Expression) ast.Expression {
+	if block, ok := expr.(*ast.BlockExpression); ok && block.Block != nil && len(block.Block.Statements) == 1 {
+		return block.Result()
 	}
-	id, ok := call.Function.(*ast.Identifier)
-	if !ok || id.Value == fn.Name {
-		return nil, false
+	return expr
+}
+
+type tailJump struct {
+	target string
+	state  *symbolicState
+}
+
+// Each outcome has one destination (the empty name denotes a return). Multiple
+// leaves reaching it select their ABI words under disjoint source conditions.
+type tailStepOutcome struct {
+	condition *term
+	words     []*term
+}
+
+func collectTailStepOutcomes(lo *oakLowering, sig *ast.FunctionStatement, peers map[string]*ast.FunctionStatement, expr ast.Expression, path *term, outcomes map[string]tailStepOutcome) bool {
+	expr = tailStepExpression(expr)
+	if match, ok := expr.(*ast.MatchExpression); ok {
+		yes, no, ok := boolConditional(match)
+		if !ok || !tailStepPure(match.Scrutinee, lo.params, lo.functions) {
+			return false
+		}
+		cond, _, ok := lo.lowerCondition(match.Scrutinee)
+		return ok && collectTailStepOutcomes(lo, sig, peers, yes, conjoin(path, cond), outcomes) &&
+			collectTailStepOutcomes(lo, sig, peers, no, conjoin(path, notTerm(cond)), outcomes)
 	}
-	peer, ok := ResolveNativeCallee(ArchArm64, id.Value, fn.Callees)
-	return peer, ok && len(peer.Parameters) == len(call.Arguments)
+	name := ""
+	var words []*term
+	if call, ok := expr.(*ast.InvocationExpression); ok && call.ResolvedMethod == "" {
+		if id, ok := call.Function.(*ast.Identifier); ok && peers[id.Value] != nil {
+			name = id.Value
+			peer := peers[name]
+			if typeText(sig.ReturnType) != typeText(peer.ReturnType) || len(call.Arguments) != len(peer.Parameters) {
+				return false
+			}
+			for i, arg := range call.Arguments {
+				word, ok := tailStepWord(lo, peer.Parameters[i].Type, arg)
+				if !ok {
+					return false
+				}
+				words = append(words, word)
+			}
+		}
+	}
+	if name == "" {
+		word, ok := tailStepWord(lo, sig.ReturnType, expr)
+		if !ok {
+			return false
+		}
+		words = []*term{word}
+	}
+	if prev, ok := outcomes[name]; ok {
+		for i, word := range words {
+			words[i] = iteTerm(path, word, prev.words[i])
+		}
+		path = disjoin(prev.condition, path)
+	}
+	outcomes[name] = tailStepOutcome{condition: path, words: words}
+	return true
 }
 
 func tailStepSignature(sig *ast.FunctionStatement) bool {
@@ -162,9 +184,9 @@ func tailStepType(t ast.Expression) bool {
 	return false
 }
 
-// Exclude traps, effects and nested calls. Every accepted expression is
-// total on its typed inputs, so computing all exit terms eagerly is sound.
-func tailStepPure(expr ast.Expression, params map[string]int) bool {
+// Only total expressions can be evaluated eagerly on both sides of a branch.
+// Each allowed helper was itself checked with an empty helper set.
+func tailStepPure(expr ast.Expression, params map[string]int, helpers map[string]*ast.FunctionStatement) bool {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral, *ast.Boolean:
 		return true
@@ -173,13 +195,27 @@ func tailStepPure(expr ast.Expression, params map[string]int) bool {
 	case *ast.InfixExpression:
 		switch e.Operator {
 		case "+", "-", "*", "&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "&&", "||":
-			return tailStepPure(e.Left, params) && tailStepPure(e.Right, params)
+			return tailStepPure(e.Left, params, helpers) && tailStepPure(e.Right, params, helpers)
 		}
 	case *ast.PrefixExpression:
-		return e.Operator == "!" && tailStepPure(e.Right, params)
+		return e.Operator == "!" && tailStepPure(e.Right, params, helpers)
 	case *ast.InvocationExpression:
 		id, ok := e.Function.(*ast.Identifier)
-		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || !tailStepType(id) || id.Value == "Bool" {
+		if !ok || e.ResolvedMethod != "" {
+			return false
+		}
+		if helper := helpers[id.Value]; helper != nil {
+			if len(helper.Parameters) != len(e.Arguments) {
+				return false
+			}
+			for _, arg := range e.Arguments {
+				if !tailStepPure(arg, params, helpers) {
+					return false
+				}
+			}
+			return true
+		}
+		if len(e.Arguments) != 1 || !tailStepType(id) || id.Value == "Bool" {
 			return false
 		}
 		_, literal := e.Arguments[0].(*ast.IntegerLiteral)
@@ -189,7 +225,7 @@ func tailStepPure(expr ast.Expression, params map[string]int) bool {
 }
 
 func tailStepWord(lo *oakLowering, typ, expr ast.Expression) (*term, bool) {
-	if !tailStepPure(expr, lo.params) {
+	if !tailStepPure(expr, lo.params, lo.functions) {
 		return nil, false
 	}
 	bits, _, _ := contractBits(typ)
@@ -200,17 +236,29 @@ func tailStepWord(lo *oakLowering, typ, expr ast.Expression) (*term, bool) {
 	return zeroExtend(truncate(v, bits), max(bits, 32)), true
 }
 
-func tailStepLabels(fn *Function, peer string) (map[string]int, bool) {
+func tailStepLabels(fn *Function, peers, helpers map[string]*ast.FunctionStatement) (map[string]int, bool) {
 	labels := map[string]int{}
+	mayTransfer := false
 	for pc, item := range fn.Items {
-		if l, ok := item.(Label); ok {
-			if _, duplicate := labels[l.Name]; duplicate || l.Name == peer {
+		switch it := item.(type) {
+		case Label:
+			if _, duplicate := labels[it.Name]; duplicate {
 				return nil, false
 			}
-			labels[l.Name] = pc
+			labels[it.Name] = pc
+		case Instruction:
+			if !mayTransfer && it.Mnemonic == "b" && len(it.Operands) == 1 {
+				target, ok := it.Operands[0].(Symbol)
+				mayTransfer = ok && fn.Callees[target.Name] != nil
+			}
 		}
 	}
-	hasTransfer := false
+	if !mayTransfer {
+		return nil, false
+	}
+	if fn.Frame != 0 && (fn.Frame < 0 || fn.Frame > 4080 || fn.Frame%16 != 0 || len(fn.Items) == 0 || !tailFrameAdjust(fn.Items[0], "sub", fn.Frame)) {
+		return nil, false
+	}
 	for pc, item := range fn.Items {
 		if _, ok := item.(Label); ok {
 			continue
@@ -219,7 +267,42 @@ func tailStepLabels(fn *Function, peer string) (map[string]int, bool) {
 		if !ok {
 			return nil, false
 		}
+		if fn.Frame != 0 {
+			switch {
+			case pc == 0:
+				continue // the sole allocation, already checked above
+			case tailFrameAdjust(ins, "add", fn.Frame):
+				// No intervening label: no path can fall through a release
+				// to a call or a memory access outside the allocated frame.
+				if pc+1 >= len(fn.Items) || !tailFrameExit(fn.Items[pc+1], labels) {
+					return nil, false
+				}
+				continue
+			}
+		}
 		switch ins.Mnemonic {
+		case "bl":
+			if fn.Frame == 0 || len(ins.Operands) != 1 {
+				return nil, false
+			}
+			target, ok := ins.Operands[0].(Symbol)
+			if !ok || target.Name == fn.Name {
+				return nil, false
+			}
+			if _, local := labels[target.Name]; local {
+				return nil, false
+			}
+			if helpers[target.Name] == nil {
+				helper, ok := ResolveNativeCallee(ArchArm64, target.Name, fn.Callees)
+				if !ok || !tailStepHelper(helper) {
+					return nil, false
+				}
+				helpers[target.Name] = helper
+			}
+		case "ldr", "str", "ldp", "stp":
+			if !tailFrameMemory(ins, fn.Frame) {
+				return nil, false
+			}
 		case "b", "b.", "cbz", "cbnz", "tbz", "tbnz":
 			if len(ins.Operands) == 0 {
 				return nil, false
@@ -228,10 +311,16 @@ func tailStepLabels(fn *Function, peer string) (map[string]int, bool) {
 			if !ok {
 				return nil, false
 			}
-			if target.Name == peer && ins.Mnemonic == "b" {
-				hasTransfer = true
-			} else if to, ok := labels[target.Name]; !ok || to <= pc {
-				return nil, false
+			if to, local := labels[target.Name]; local {
+				if to <= pc {
+					return nil, false
+				}
+			} else {
+				peer, ok := ResolveNativeCallee(ArchArm64, target.Name, fn.Callees)
+				if ins.Mnemonic != "b" || target.Name == fn.Name || !ok || !tailStepSignature(peer) {
+					return nil, false
+				}
+				peers[target.Name] = peer
 			}
 		case "ret":
 			if len(ins.Operands) != 0 {
@@ -243,10 +332,93 @@ func tailStepLabels(fn *Function, peer string) (map[string]int, bool) {
 			}
 		}
 		for _, op := range ins.Operands {
-			if r, reg := operandRegister(op); reg && ((r.Class != ClassX && r.Class != ClassW) || (r.Num > 17 && !r.ZeroRegister())) {
+			r, reg := operandRegister(op)
+			if !reg {
+				continue
+			}
+			if (r.Class != ClassX && r.Class != ClassW) || r.Num == 18 || (fn.Frame == 0 && r.Num > 17 && !r.ZeroRegister()) {
 				return nil, false
 			}
 		}
 	}
-	return labels, hasTransfer
+	return labels, len(peers) != 0
+}
+
+// BL summaries truncate arguments to their declared width. Use integer words
+// here, for which every possible register payload is a valid argument.
+func tailStepHelper(helper *ast.FunctionStatement) bool {
+	if !tailStepSignature(helper) || typeText(helper.ReturnType) == "Bool" {
+		return false
+	}
+	for _, p := range helper.Parameters {
+		if typeText(p.Type) == "Bool" {
+			return false
+		}
+	}
+	return tailStepPure(tailStepExpression(helper.Body), newLowering(helper).params, nil)
+}
+
+func tailFrameAdjust(item Item, mnemonic string, size int64) bool {
+	ins, ok := item.(Instruction)
+	if !ok || ins.Mnemonic != mnemonic || len(ins.Operands) != 3 {
+		return false
+	}
+	dst, d := ins.Operands[0].(Register)
+	src, s := ins.Operands[1].(Register)
+	imm, i := ins.Operands[2].(Immediate)
+	return d && s && i && dst.Class == ClassSP && src.Class == ClassSP && imm == (Immediate{Value: size})
+}
+
+func tailFrameExit(item Item, labels map[string]int) bool {
+	ins, ok := item.(Instruction)
+	if !ok {
+		return false
+	}
+	if ins.Mnemonic == "b" && len(ins.Operands) == 1 {
+		target, ok := ins.Operands[0].(Symbol)
+		_, local := labels[target.Name]
+		return ok && !local
+	}
+	return ins.Mnemonic == "ret" && len(ins.Operands) == 0
+}
+
+func tailFrameMemory(ins Instruction, size int64) bool {
+	count := 1
+	if ins.Mnemonic == "ldp" || ins.Mnemonic == "stp" {
+		count = 2
+	}
+	if len(ins.Operands) != count+1 {
+		return false
+	}
+	mem, ok := ins.Operands[count].(Memory)
+	if !ok || mem.Base.Class != ClassSP || mem.Mode != MemOffset || mem.Index != nil || mem.MulVL {
+		return false
+	}
+	first, ok := ins.Operands[0].(Register)
+	if !ok || (first.Class != ClassX && first.Class != ClassW) {
+		return false
+	}
+	if count == 2 {
+		second, ok := ins.Operands[1].(Register)
+		if !ok || second.Class != first.Class || (ins.Mnemonic == "ldp" && first.Num == second.Num) {
+			return false
+		}
+	}
+	bytes := memorySize(ins.Mnemonic, first.Class)
+	return mem.Offset >= 0 && mem.Offset <= size-bytes && mem.Offset%(bytes/int64(count)) == 0
+}
+
+// A tail transfer inherits the caller's return address and preserved GPRs
+// exactly as a return would. Check all 64 bits on each reachable exit.
+func tailFrameRestored(state *symbolicState) bool {
+	if state.disp != 0 {
+		return false
+	}
+	for r := 19; r <= 30; r++ {
+		value, ok := state.read(Register{Class: ClassX, Num: r})
+		if !ok || !equalTerms(value, paramTerm(fmt.Sprintf("entry.x%d", r), 64)) {
+			return false
+		}
+	}
+	return true
 }

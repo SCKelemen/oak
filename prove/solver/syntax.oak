@@ -1139,8 +1139,10 @@ is_constructor_name: (nm: Name16): Bool {
 // (f32(x), f64(x), and the trunc, round, and saturating rows with a float
 // source or target; asm/floats_lowering.go floatConversion), whether the
 // name is an integer constructor (over a float operand, an operation
-// term too), and whether the name is a conversion of the subset at all.
-Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, constructor: u32, ok: Bool }
+// term too), whether it truncates a float to an integer (the trunc row,
+// which traps out of range), and whether the name is a conversion of the
+// subset at all.
+Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, constructor: u32, trunc_trap: u32, ok: Bool }
 
 // conversion_target reads a call name: a primitive constructor, or
 // `target_op_source` with op trunc or bits, or round or saturating with
@@ -1149,10 +1151,10 @@ Conv: type = struct { width: u32, signed: u32, is_float: u32, float_conv: u32, c
 conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
   whole: Name16 = rs_name(rx, raw, name)
   n: u32 = rs_len(rx, raw, name)
-  out: Conv = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), ok: false }
+  out: Conv = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: false }
   target: Name16 = whole
-  is_constructor_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(1), ok: true } } | {
-  is_float_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), ok: true } } | {
+  is_constructor_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(1), trunc_trap: u32(0), ok: true } } | {
+  is_float_name(whole) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: u32(0), ok: true } } | {
     last: u32 = NONE
     k: u32 = n
     while k > u32(0) && last == NONE {
@@ -1175,16 +1177,17 @@ conversion_target: (rx: []u32, raw: Raw, name: u32): Conv {
           bits_row: Bool = is_name(op, u64(0x73746962), u64(0), u32(4))
           trunc_row: Bool = is_name(op, u64(0x636E757274), u64(0), u32(5))
           rounding: Bool = is_name(op, u64(0x646E756F72), u64(0), u32(5)) || is_name(op, u64(0x6974617275746173), u64(0x676E), u32(10))
-          bits_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), ok: true } } | {
-          (through_float && (trunc_row || rounding)) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), ok: true } } | {
-          trunc_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), ok: true } } | { } } }
+          bits_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: true } } | {
+          trap: u32 = (trunc_row && is_float_name(source) && !is_float_name(target)) ? { u32(1) } | { u32(0) }
+          (through_float && (trunc_row || rounding)) ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(1), constructor: u32(0), trunc_trap: trap, ok: true } } | {
+          trunc_row ? { out = Conv { width: u32(0), signed: u32(0), is_float: u32(0), float_conv: u32(0), constructor: u32(0), trunc_trap: u32(0), ok: true } } | { } } }
         } | { }
       }
     }
   } }
   out.ok ? {
     ct: Contract = scalar_name_contract(target)
-    out = Conv { width: ct.ok ? { ct.width } | { u32(0) }, signed: ct.signed ? { u32(1) } | { u32(0) }, is_float: is_float_name(target) ? { u32(1) } | { u32(0) }, float_conv: out.float_conv, constructor: out.constructor, ok: true }
+    out = Conv { width: ct.ok ? { ct.width } | { u32(0) }, signed: ct.signed ? { u32(1) } | { u32(0) }, is_float: is_float_name(target) ? { u32(1) } | { u32(0) }, float_conv: out.float_conv, constructor: out.constructor, trunc_trap: out.trunc_trap, ok: true }
   } | { }
   out
 }
@@ -1366,6 +1369,7 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
                   w[at + u32(7)] = cv.is_float
                   w[at + u32(9)] = cv.float_conv
                   w[at + u32(10)] = cv.constructor
+                  w[at + u32(12)] = cv.trunc_trap
                   w[at + u32(2)] = CP_CONV
                   sr_push(s, w, X_EXPR, rl_item(rx, raw, args, u32(0)), f)
                 }
@@ -1454,7 +1458,10 @@ step_call_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32, node: u32, f: u32
     // Through a float operation: by the name, or an integer constructor
     // over a float operand (the conversion toward zero).
     through_float: Bool = w[at + u32(9)] != u32(0) || (w[at + u32(10)] != u32(0) && sn_is_float(s, w, op))
-    through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op, w[at + u32(7)], u32(0), u32(0), typ)) } | {
+    // d: 1 for a float target, 2 for the trapping trunc of a float to an
+    // integer (lower.oak step_float_conv), as asm/syntax.go writes it.
+    d: u32 = w[at + u32(12)] != u32(0) ? { u32(2) } | { w[at + u32(7)] }
+    through_float ? { sr_deliver(s, w, sr_emit(s, w, SYN_FLOATCONV, width, signed, op, d, u32(0), u32(0), typ)) } | {
       sr_deliver(s, w, sr_emit(s, w, SYN_CONV, width, signed, op, u32(0), u32(0), u32(0), typ))
     }
   } | { sr_fail(s, w, u32(118)) } } } } } } }

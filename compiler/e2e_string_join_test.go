@@ -30,8 +30,8 @@ main: (): i32 = {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(emitted, `"float acc[0]"`) {
-		t.Fatalf("the joined literal reaches the C as one literal:\n%s", emitted)
+	if !strings.Contains(emitted, "[13] = { 102, 108, 111, 97, 116, 32, 97, 99, 99, 91, 48, 93, 0 };") {
+		t.Fatalf("the joined literal reaches the C as one array:\n%s", emitted)
 	}
 	tree, err := New().WithPackageDir(root).Parse().Get()
 	if err != nil {

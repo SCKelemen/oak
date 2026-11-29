@@ -433,7 +433,7 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 		case v.Bits == 8 || v.Bits == 16:
 			cg.output.WriteString(fmt.Sprintf("((%s)0x%Xu)", v.Format, evaluator.StorageBits(v)))
 		case typeName == "f32" || (v.Bits == 32 && !typed):
-			cg.output.WriteString(cFloatConstant("f32", float64(float32(v.Value))))
+			cg.output.WriteString(cFloatConstant("f32", v.Value))
 		default:
 			cg.output.WriteString(cFloatConstant("f64", v.Value))
 		}
@@ -488,7 +488,11 @@ func (cg *CodeGenerator) foldLiteralOnly(expr *ast.InfixExpression, tc *typechec
 
 // cFloatConstant spells a float as an exact C constant expression: a
 // hexadecimal literal, or the builtin infinity and NaN, which clang and gcc
-// accept in static initializers.
+// accept in static initializers. An f32 arrives as the interpreter holds it
+// (object.Float32FromBits). A NaN keeps its whole pattern: the builtin that
+// matches its quiet bit, its payload as the builtin's argument, and its
+// sign by negation, so a folded f32_bits_u32 of a signaling NaN is the
+// constant the program would compute (docs/spec/20-types.md section 11.3.3).
 func cFloatConstant(name string, value float64) string {
 	suffix := ""
 	bits := 64
@@ -498,11 +502,26 @@ func cFloatConstant(name string, value float64) string {
 	}
 	switch {
 	case math.IsNaN(value):
-		return fmt.Sprintf("((%s)__builtin_nan%s(\"\"))", name, suffix)
+		pattern, fraction := math.Float64bits(value), uint(52)
+		if bits == 32 {
+			pattern, fraction = uint64(object.Float32Bits(value)), 23
+		}
+		builtin, quiet := "__builtin_nans", uint64(1)<<(fraction-1)
+		if pattern&quiet != 0 {
+			builtin = "__builtin_nan"
+		}
+		sign := ""
+		if pattern>>(uint(bits)-1) != 0 {
+			sign = "-"
+		}
+		return fmt.Sprintf("((%s)%s%s%s(\"0x%x\"))", name, sign, builtin, suffix, pattern&(quiet-1))
 	case math.IsInf(value, 1):
 		return fmt.Sprintf("((%s)__builtin_inf%s())", name, suffix)
 	case math.IsInf(value, -1):
 		return fmt.Sprintf("((%s)-__builtin_inf%s())", name, suffix)
+	}
+	if bits == 32 {
+		value = float64(float32(value))
 	}
 	return fmt.Sprintf("((%s)%s%s)", name, strconv.FormatFloat(value, 'x', -1, bits), suffix)
 }

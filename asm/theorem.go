@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -286,6 +287,15 @@ func decideLowered(lowered *loweredTheorem) Decision {
 	if refuted, isRefuted := lowered.witnessRefutation(); isRefuted {
 		return refuted
 	}
+	if holdsWordLevel(t) {
+		// The claim's sides reduce to one normal form (asm/wordlevel.go):
+		// it holds for every input, and the diagrams are left only the
+		// trap obligations, if any.
+		if len(traps) == 0 {
+			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
+		}
+		t = constTerm(1, 1)
+	}
 	// The variable orders run together over the same terms, and the first
 	// to decide within the node budget stops the others: a proof does not
 	// depend on the order, and a theorem that is small under some order is
@@ -297,12 +307,18 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		exceeded bool
 	}
 	results := make(chan attempt, len(blasters))
+	// A racer that panics answers as an order that did not decide, and its
+	// panic continues on this goroutine when the function returns, where a
+	// command reports it (internal/ice).
+	var crash ice.Relay
+	defer crash.Rethrow()
 	// Number the shared term DAG once before the variable-order attempts run.
 	// Each attempt gets private value/stamp storage without writing term ids.
 	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
+			defer crash.Catch(func() { results <- attempt{exceeded: true} })
 			decision, exceeded := decideBlasted(bl, traps, t, names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
@@ -316,18 +332,79 @@ func decideLowered(lowered *loweredTheorem) Decision {
 	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
 }
 
+// witnessEvaluationBudget bounds the quantifier body evaluations of the
+// witness pass over all its inputs.
+const witnessEvaluationBudget = uint64(1) << 20
+
+// quantifierEvaluations estimates the quantifier body evaluations one
+// evaluation of the terms costs: a quantifier is its binder's domain times
+// its body's cost, anything else the sum of its operands', at least one,
+// saturating far below overflow. Shared subterms are counted once.
+func quantifierEvaluations(terms []*term, memo map[*term]uint64) uint64 {
+	const ceiling = uint64(1) << 40
+	var cost func(t *term) uint64
+	cost = func(t *term) uint64 {
+		if t == nil {
+			return 0
+		}
+		if c, seen := memo[t]; seen {
+			return 0 * c // counted where first met
+		}
+		memo[t] = 0
+		var c uint64
+		if t.kind == termQuant {
+			body := max(cost(t.left), 1)
+			domain := uint64(1) << min(t.value, 40)
+			if body > ceiling/domain {
+				c = ceiling
+			} else {
+				c = domain * body
+			}
+		} else {
+			for _, operand := range append([]*term{t.left, t.right, t.cond}, t.args...) {
+				c += cost(operand)
+				if c > ceiling {
+					c = ceiling
+				}
+			}
+		}
+		memo[t] = c
+		return c
+	}
+	total := uint64(0)
+	for _, t := range terms {
+		total += cost(t)
+		if total > ceiling {
+			total = ceiling
+		}
+	}
+	return max(total, 1)
+}
+
 // witnessRefutation evaluates the lowered theorem on the fixed witness
 // inputs first: a trapping or false case is a counterexample regardless
 // of what the canonical form would say.
 func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 	t, traps, names, widths := lowered.claim, lowered.traps, lowered.names, lowered.widths
+	inputs := witnessInputs(names, widths)
+	// A bounded quantifier is enumerated on every input: two nested u8
+	// binders are 65,536 body evaluations per input and 18 million over the
+	// fixed inputs, 13 s before the first diagram, and three binders did not
+	// finish (review: prover-performance finding 3). The pass is a filter
+	// that only refutes, and the diagrams decide alike without it, so it
+	// keeps the leading inputs (the boundary values first) that fit the
+	// budget.
+	cost := quantifierEvaluations(append([]*term{t}, traps...), map[*term]uint64{})
+	if allowed := witnessEvaluationBudget / cost; allowed < uint64(len(inputs)) {
+		inputs = inputs[:allowed]
+	}
 	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
 	claimHasApplication := theoremHasGeneralApplication(t, nil)
 	trapHasApplication := make([]bool, len(traps))
 	for i, trap := range traps {
 		trapHasApplication[i] = theoremHasGeneralApplication(trap, nil)
 	}
-	for _, env := range witnessInputs(names, widths) {
+	for _, env := range inputs {
 		for i, trap := range traps {
 			// A finite-call application has no executable interpretation in
 			// the theorem term: applicationValue is evidence-only, while the
