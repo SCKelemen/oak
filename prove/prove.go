@@ -295,20 +295,28 @@ func prepare(env *object.Environment, tc *typechecker.TypeChecker, functions map
 			return p
 		}
 		size, reason := space.size(typ)
-		if reason != "" {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
-			return p
-		}
-		if size == 0 {
+		// An empty factor makes the Cartesian product empty even when a
+		// preceding parameter is too wide to enumerate.
+		if reason == "" && size == 0 {
+			p.open = nil
 			p.settled = &Result{Name: name, Status: Decided, Detail: "all 0 cases"}
 			return p
 		}
-		if size > int64(cases/p.total) {
-			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
-			return p
+		if p.open != nil {
+			continue
 		}
-		p.total *= int(size)
-		types = append(types, typ)
+		switch {
+		case reason != "":
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("parameter %s: %s; stated for Lean", param.Name.Value, reason)}
+		case size > int64(cases/p.total):
+			p.open = &Result{Name: name, Status: Open, Detail: fmt.Sprintf("the domain exceeds %d cases; stated for Lean", cases)}
+		default:
+			p.total *= int(size)
+			types = append(types, typ)
+		}
+	}
+	if p.open != nil {
+		return p
 	}
 	for i, typ := range types {
 		values, reason := space.values(typ)

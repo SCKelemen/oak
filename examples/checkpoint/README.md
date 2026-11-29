@@ -48,7 +48,7 @@ try {
 }
 ```
 
-A Python worker can use the extracted binding on its module search path with `wasmtime==51.0.0` installed.
+A Python worker can use the extracted binding on its module search path with `wasmtime==51.0.0` installed. Reopening the same module bytes reuses the compiled code. Each handle has its own Wasmtime store, memory, and preopened directory.
 
 ```python
 import os
