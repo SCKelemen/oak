@@ -1,7 +1,7 @@
 # Note: language requests from the library packages: assessment and dispositions
 
-**Status: recorded 2026-11-29, updated the same day. Twelve defects are
-listed; ten have a fix in review or in progress and two are open. No request
+**Status: recorded 2026-11-29, updated the same day. Thirteen defects
+are listed; eleven have a fix in review or in progress and two are open. No request
 has landed.** Source: the agents writing the `intrusive`, `sync`, `uuid`,
 `crdt`, filter and view packages on unmerged branches, who listed what the
 language made them work around. The `intrusive` list came with one minimal
@@ -44,6 +44,7 @@ the disposition names the row. The road map's row L11 points here.
 | D10 | The zero value of a record that holds a cell gives its other fields the integer 0 whatever their type. For `Rec: type = struct { hits: Atomic[u8], ready: Bool }` and `r: Rec`, `oak prove` refutes `!r.ready`, which is true in the compiled program, and reports `r.ready` as `open` ("evaluated to 0, not a Bool"). | **Confirmed** at `297d02fd`. | Being added to #863. |
 | D11 | A record with a zero-length array field is accepted and fails in the C compiler (`'oak_record_oak_Rec_has_no_supported_C_layout' declared as an array with a negative size`). `[2][0]T` is reported to fail the same way. | **Confirmed** at `297d02fd` for the record. | Open. Road map A13: reject it in the front end or give it a layout. |
 | D12 | `[4611686018427387904]Atomic[u8]` passes the checker and panics the interpreter when the storage is made. | Reported by the agent that fixed D1; not re-run here. | Open. Road map A14 (bounded work, no panics). |
+| D13 | Six law files of the repository lost decided theorems to #845: `spec/oak/adts.oak`, `effects.oak`, `lattice.oak`, `mono.oak`, `patterns.oak` and `shapes.oak` had 82 `decided` theorems and now have 61, with 21 `open`. Each of the 21 was decided at the bit level by the Oak and the Go lowering in agreement; the bit-level rung now declines them (a body with sequential writes or iteration under a quantifier; a parameter record with an array field) and enumeration cannot take over. `TestSelfHostedLaws` is red for the six files. | **Confirmed**: compilers built from `7302ac35` and `297d02fd`, the same law files. Whether the earlier verdicts were sound is not yet known. | Investigation and fix on `sam/law-suite-regression`. Road map A19, C1. |
 
 ## Reported by the other packages, not re-run
 
