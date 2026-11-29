@@ -765,11 +765,6 @@ Limits of this version, each a decision someone may want to revisit:
   "Deterministic event simulation"), so histories of code that synchronizes
   with atomics come from real threads through `history_add`, not from the
   simulator.
-- **Generic laws spell out their failure** instead of sharing a helper, and
-  no law calls another, because the bootstrap compiler cannot specialize a
-  library package's generic function at two types once its body refers to
-  another member of the package. The codes are literals with a comment
-  naming them.
 
 ## References
 

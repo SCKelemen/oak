@@ -112,13 +112,25 @@ pub CLAUSE_UNREACHED: u64 = 28
 // _all form failed (payload a is its index): TRACE + 1.
 pub TRACE_INPUT: u32 = 1279350612
 
-// Every law spells its failure out — one trace event with the literal
-// codes, then testing_fail — instead of calling a shared helper or naming
-// the constants above: the bootstrap compiler refuses to specialize a
-// generic function of a library package at two types once its body
-// refers to another member of the package (OAK-T0000 "cannot reuse
-// authority"), and a law that works at one type per program is no law
-// helper. The comment before each check names the codes.
+// hold fails the running test with `id` unless `condition`, after
+// recording which law and which clause of it did not hold.
+hold: (condition: Bool, law: u64, clause: u64, id: u32): () {
+  !condition ? {
+    testing_trace(TRACE, law, clause)
+    testing_fail(id)
+  }
+}
+
+// note_input records which element of an enumerated domain an _all form
+// is about to fail on.
+note_input: (index: u32): () {
+  testing_trace(TRACE_INPUT, u64(index), u64(0))
+}
+
+// The clause word of a case-analysis failure: the clause in the low byte,
+// the first case index in bits 8..31 and the second in bits 32..55.
+case_clause: (clause: u64, first: u32, second: u32): u64 =
+  clause | (u64(first) << u64(8)) | (u64(second) << u64(32))
 
 // ---------------------------------------------------------------------
 // Algebraic laws of a function or operation.
@@ -127,149 +139,115 @@ pub TRACE_INPUT: u32 = 1279350612
 // f(f(x)) = f(x).
 pub law_idempotent_by[T]: (x: T, f: (T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
   once: T = f(x)
-  // IDEMPOTENT, CLAUSE_LAW
-  !(eq(f(once), once)) ? { testing_trace(u32(1279350611), u64(1), u64(0)); testing_fail(id) }
+  hold(eq(f(once), once), IDEMPOTENT, CLAUSE_LAW, id)
 }
 
 // f(f(x)) = x.
 pub law_involution[T]: (x: T, f: (T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // INVOLUTION, CLAUSE_LAW
-  !(eq(f(f(x)), x)) ? { testing_trace(u32(1279350611), u64(2), u64(0)); testing_fail(id) }
+  hold(eq(f(f(x)), x), INVOLUTION, CLAUSE_LAW, id)
 }
 
 // decode(encode(x)) = x.
 pub law_round_trip_by[A, B]: (x: A, encode: (A) -> B effects { }, decode: (B) -> A effects { }, eq: (A, A) -> Bool effects { }, id: u32): () {
-  // ROUND_TRIP, CLAUSE_LAW
-  !(eq(decode(encode(x)), x)) ? { testing_trace(u32(1279350611), u64(3), u64(0)); testing_fail(id) }
+  hold(eq(decode(encode(x)), x), ROUND_TRIP, CLAUSE_LAW, id)
 }
 
 // op(a, b) = op(b, a).
 pub law_commutative_by[T, R]: (a: T, b: T, op: (T, T) -> R effects { }, eq: (R, R) -> Bool effects { }, id: u32): () {
-  // COMMUTATIVE, CLAUSE_LAW
-  !(eq(op(a, b), op(b, a))) ? { testing_trace(u32(1279350611), u64(4), u64(0)); testing_fail(id) }
+  hold(eq(op(a, b), op(b, a)), COMMUTATIVE, CLAUSE_LAW, id)
 }
 
 // op(op(a, b), c) = op(a, op(b, c)).
 pub law_associative_by[T]: (a: T, b: T, c: T, op: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // ASSOCIATIVE, CLAUSE_LAW
-  !(eq(op(op(a, b), c), op(a, op(b, c)))) ? { testing_trace(u32(1279350611), u64(5), u64(0)); testing_fail(id) }
+  hold(eq(op(op(a, b), c), op(a, op(b, c))), ASSOCIATIVE, CLAUSE_LAW, id)
 }
 
 // op(e, x) = x and op(x, e) = x.
 pub law_identity[T]: (e: T, x: T, op: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // IDENTITY, CLAUSE_LEFT
-  !(eq(op(e, x), x)) ? { testing_trace(u32(1279350611), u64(6), u64(1)); testing_fail(id) }
-  // IDENTITY, CLAUSE_RIGHT
-  !(eq(op(x, e), x)) ? { testing_trace(u32(1279350611), u64(6), u64(2)); testing_fail(id) }
+  hold(eq(op(e, x), x), IDENTITY, CLAUSE_LEFT, id)
+  hold(eq(op(x, e), x), IDENTITY, CLAUSE_RIGHT, id)
 }
 
 // op(z, x) = z and op(x, z) = z.
 pub law_absorbing[T]: (z: T, x: T, op: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // ABSORBING, CLAUSE_LEFT
-  !(eq(op(z, x), z)) ? { testing_trace(u32(1279350611), u64(7), u64(1)); testing_fail(id) }
-  // ABSORBING, CLAUSE_RIGHT
-  !(eq(op(x, z), z)) ? { testing_trace(u32(1279350611), u64(7), u64(2)); testing_fail(id) }
+  hold(eq(op(z, x), z), ABSORBING, CLAUSE_LEFT, id)
+  hold(eq(op(x, z), z), ABSORBING, CLAUSE_RIGHT, id)
 }
 
 // mul(a, add(b, c)) = add(mul(a, b), mul(a, c)), and on the right.
 pub law_distributive[T]: (a: T, b: T, c: T, mul: (T, T) -> T effects { }, add: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // DISTRIBUTIVE, CLAUSE_LEFT
-  !(eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c)))) ? { testing_trace(u32(1279350611), u64(14), u64(1)); testing_fail(id) }
-  // DISTRIBUTIVE, CLAUSE_RIGHT
-  !(eq(mul(add(b, c), a), add(mul(b, a), mul(c, a)))) ? { testing_trace(u32(1279350611), u64(14), u64(2)); testing_fail(id) }
+  hold(eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c))), DISTRIBUTIVE, CLAUSE_LEFT, id)
+  hold(eq(mul(add(b, c), a), add(mul(b, a), mul(c, a))), DISTRIBUTIVE, CLAUSE_RIGHT, id)
 }
 
 // a <= b implies f(a) <= f(b). Any pair may be passed: an unordered pair
 // holds vacuously, and the pair is tried in both directions.
 pub law_monotone_by[A, B]: (a: A, b: A, f: (A) -> B effects { }, le_a: (A, A) -> Bool effects { }, le_b: (B, B) -> Bool effects { }, id: u32): () {
-  // MONOTONE, CLAUSE_LAW
-  le_a(a, b) && !le_b(f(a), f(b)) ? { testing_trace(u32(1279350611), u64(8), u64(0)); testing_fail(id) }
-  le_a(b, a) && !le_b(f(b), f(a)) ? { testing_trace(u32(1279350611), u64(8), u64(0)); testing_fail(id) }
+  le_a(a, b) ? { hold(le_b(f(a), f(b)), MONOTONE, CLAUSE_LAW, id) }
+  le_a(b, a) ? { hold(le_b(f(b), f(a)), MONOTONE, CLAUSE_LAW, id) }
 }
 
 // Two evaluations of f at x agree: f reads no hidden state.
 pub law_deterministic[A, B]: (x: A, f: (A) -> B, eq: (B, B) -> Bool effects { }, id: u32): () {
   first: B = f(x)
-  // DETERMINISTIC, CLAUSE_LAW
-  !(eq(f(x), first)) ? { testing_trace(u32(1279350611), u64(9), u64(0)); testing_fail(id) }
+  hold(eq(f(x), first), DETERMINISTIC, CLAUSE_LAW, id)
 }
 
 // rel is reflexive, symmetric and transitive on a, b, c.
 pub law_equivalence[T]: (a: T, b: T, c: T, rel: (T, T) -> Bool effects { }, id: u32): () {
-  // EQUIVALENCE, CLAUSE_REFLEXIVE
-  !(rel(a, a)) ? { testing_trace(u32(1279350611), u64(10), u64(3)); testing_fail(id) }
-  // EQUIVALENCE, CLAUSE_SYMMETRIC
-  !(rel(a, b) == rel(b, a)) ? { testing_trace(u32(1279350611), u64(10), u64(4)); testing_fail(id) }
-  // EQUIVALENCE, CLAUSE_TRANSITIVE
-  !(!(rel(a, b) && rel(b, c)) || rel(a, c)) ? { testing_trace(u32(1279350611), u64(10), u64(6)); testing_fail(id) }
+  hold(rel(a, a), EQUIVALENCE, CLAUSE_REFLEXIVE, id)
+  hold(rel(a, b) == rel(b, a), EQUIVALENCE, CLAUSE_SYMMETRIC, id)
+  hold(!(rel(a, b) && rel(b, c)) || rel(a, c), EQUIVALENCE, CLAUSE_TRANSITIVE, id)
 }
 
 // le is reflexive, antisymmetric (up to eq) and transitive on a, b, c.
 pub law_partial_order[T]: (a: T, b: T, c: T, le: (T, T) -> Bool effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // PARTIAL_ORDER, CLAUSE_REFLEXIVE
-  !(le(a, a)) ? { testing_trace(u32(1279350611), u64(11), u64(3)); testing_fail(id) }
-  // PARTIAL_ORDER, CLAUSE_ANTISYMMETRIC
-  !(!(le(a, b) && le(b, a)) || eq(a, b)) ? { testing_trace(u32(1279350611), u64(11), u64(5)); testing_fail(id) }
-  // PARTIAL_ORDER, CLAUSE_TRANSITIVE
-  !(!(le(a, b) && le(b, c)) || le(a, c)) ? { testing_trace(u32(1279350611), u64(11), u64(6)); testing_fail(id) }
+  hold(le(a, a), PARTIAL_ORDER, CLAUSE_REFLEXIVE, id)
+  hold(!(le(a, b) && le(b, a)) || eq(a, b), PARTIAL_ORDER, CLAUSE_ANTISYMMETRIC, id)
+  hold(!(le(a, b) && le(b, c)) || le(a, c), PARTIAL_ORDER, CLAUSE_TRANSITIVE, id)
 }
 
 // A partial order in which any two elements are comparable.
 pub law_total_order[T]: (a: T, b: T, c: T, le: (T, T) -> Bool effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // TOTAL_ORDER, CLAUSE_TOTAL
-  !(le(a, b) || le(b, a)) ? { testing_trace(u32(1279350611), u64(12), u64(7)); testing_fail(id) }
-  // TOTAL_ORDER, CLAUSE_ANTISYMMETRIC
-  !(!(le(a, b) && le(b, a)) || eq(a, b)) ? { testing_trace(u32(1279350611), u64(12), u64(5)); testing_fail(id) }
-  // TOTAL_ORDER, CLAUSE_TRANSITIVE
-  !(!(le(a, b) && le(b, c)) || le(a, c)) ? { testing_trace(u32(1279350611), u64(12), u64(6)); testing_fail(id) }
+  hold(le(a, b) || le(b, a), TOTAL_ORDER, CLAUSE_TOTAL, id)
+  hold(!(le(a, b) && le(b, a)) || eq(a, b), TOTAL_ORDER, CLAUSE_ANTISYMMETRIC, id)
+  hold(!(le(a, b) && le(b, c)) || le(a, c), TOTAL_ORDER, CLAUSE_TRANSITIVE, id)
 }
 
 // connex (a "complete" or total relation): any two elements are related
 // one way or the other. total_order is partial_order plus this.
 pub law_connex[T]: (a: T, b: T, rel: (T, T) -> Bool effects { }, id: u32): () {
-  // CONNEX, CLAUSE_TOTAL
-  !(rel(a, b) || rel(b, a)) ? { testing_trace(u32(1279350611), u64(15), u64(7)); testing_fail(id) }
+  hold(rel(a, b) || rel(b, a), CONNEX, CLAUSE_TOTAL, id)
 }
 
 // ---------------------------------------------------------------------
 // Semilattices and lattices.
 // ---------------------------------------------------------------------
 
-// For the same reason no law calls another: the three semilattice clauses
-// are written out in each law that includes them.
+// The three semilattice clauses, reported under the law the caller names.
+semilattice_clauses[T]: (a: T, b: T, c: T, op: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, law: u64, id: u32): () {
+  hold(eq(op(op(a, b), c), op(a, op(b, c))), law, CLAUSE_ASSOCIATIVE, id)
+  hold(eq(op(a, b), op(b, a)), law, CLAUSE_COMMUTATIVE, id)
+  hold(eq(op(a, a), a), law, CLAUSE_IDEMPOTENT, id)
+}
 
 // op is associative, commutative and idempotent. join_semilattice and
 // meet_semilattice are the same three laws under the name the caller
 // means; they differ in the order each induces (join_order, meet_order).
 pub law_semilattice[T]: (a: T, b: T, c: T, op: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(op(op(a, b), c), op(a, op(b, c)))) ? { testing_trace(u32(1279350611), u64(13), u64(8)); testing_fail(id) }
-  // SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(op(a, b), op(b, a))) ? { testing_trace(u32(1279350611), u64(13), u64(9)); testing_fail(id) }
-  // SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(op(a, a), a)) ? { testing_trace(u32(1279350611), u64(13), u64(10)); testing_fail(id) }
+  semilattice_clauses(a, b, c, op, eq, SEMILATTICE, id)
 }
 
 // join (least upper bound, a ⊔ b) is associative, commutative, idempotent.
 // The induced order is a <= b iff join(a, b) = b.
 pub law_join_semilattice[T]: (a: T, b: T, c: T, join: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // JOIN_SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(join(join(a, b), c), join(a, join(b, c)))) ? { testing_trace(u32(1279350611), u64(16), u64(8)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(join(a, b), join(b, a))) ? { testing_trace(u32(1279350611), u64(16), u64(9)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(join(a, a), a)) ? { testing_trace(u32(1279350611), u64(16), u64(10)); testing_fail(id) }
+  semilattice_clauses(a, b, c, join, eq, JOIN_SEMILATTICE, id)
 }
 
 // meet (greatest lower bound, a ⊓ b) is associative, commutative,
 // idempotent. The induced order is a <= b iff meet(a, b) = a.
 pub law_meet_semilattice[T]: (a: T, b: T, c: T, meet: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // MEET_SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(meet(meet(a, b), c), meet(a, meet(b, c)))) ? { testing_trace(u32(1279350611), u64(17), u64(8)); testing_fail(id) }
-  // MEET_SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(meet(a, b), meet(b, a))) ? { testing_trace(u32(1279350611), u64(17), u64(9)); testing_fail(id) }
-  // MEET_SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(meet(a, a), a)) ? { testing_trace(u32(1279350611), u64(17), u64(10)); testing_fail(id) }
+  semilattice_clauses(a, b, c, meet, eq, MEET_SEMILATTICE, id)
 }
 
 // join agrees with a given order: le is the induced order (a <= b iff
@@ -277,86 +255,57 @@ pub law_meet_semilattice[T]: (a: T, b: T, c: T, meet: (T, T) -> T effects { }, e
 // one (a <= c and b <= c imply join(a, b) <= c), and join is monotone
 // (a <= b implies join(a, c) <= join(b, c)).
 pub law_join_order[T]: (a: T, b: T, c: T, join: (T, T) -> T effects { }, le: (T, T) -> Bool effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // JOIN_ORDER, CLAUSE_INDUCED
-  !(le(a, b) == eq(join(a, b), b)) ? { testing_trace(u32(1279350611), u64(18), u64(15)); testing_fail(id) }
-  // JOIN_ORDER, CLAUSE_BOUND
-  !(le(a, join(a, b)) && le(b, join(a, b))) ? { testing_trace(u32(1279350611), u64(18), u64(16)); testing_fail(id) }
-  // JOIN_ORDER, CLAUSE_EXTREMAL
-  !(!(le(a, c) && le(b, c)) || le(join(a, b), c)) ? { testing_trace(u32(1279350611), u64(18), u64(17)); testing_fail(id) }
-  // JOIN_ORDER, CLAUSE_MONOTONE
-  !(!le(a, b) || le(join(a, c), join(b, c))) ? { testing_trace(u32(1279350611), u64(18), u64(18)); testing_fail(id) }
+  hold(le(a, b) == eq(join(a, b), b), JOIN_ORDER, CLAUSE_INDUCED, id)
+  hold(le(a, join(a, b)) && le(b, join(a, b)), JOIN_ORDER, CLAUSE_BOUND, id)
+  hold(!(le(a, c) && le(b, c)) || le(join(a, b), c), JOIN_ORDER, CLAUSE_EXTREMAL, id)
+  hold(!le(a, b) || le(join(a, c), join(b, c)), JOIN_ORDER, CLAUSE_MONOTONE, id)
 }
 
 // meet agrees with a given order: le is the induced order (a <= b iff
 // meet(a, b) = a), meet(a, b) is a lower bound of a and b, the greatest
 // one (c <= a and c <= b imply c <= meet(a, b)), and meet is monotone.
 pub law_meet_order[T]: (a: T, b: T, c: T, meet: (T, T) -> T effects { }, le: (T, T) -> Bool effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // MEET_ORDER, CLAUSE_INDUCED
-  !(le(a, b) == eq(meet(a, b), a)) ? { testing_trace(u32(1279350611), u64(19), u64(15)); testing_fail(id) }
-  // MEET_ORDER, CLAUSE_BOUND
-  !(le(meet(a, b), a) && le(meet(a, b), b)) ? { testing_trace(u32(1279350611), u64(19), u64(16)); testing_fail(id) }
-  // MEET_ORDER, CLAUSE_EXTREMAL
-  !(!(le(c, a) && le(c, b)) || le(c, meet(a, b))) ? { testing_trace(u32(1279350611), u64(19), u64(17)); testing_fail(id) }
-  // MEET_ORDER, CLAUSE_MONOTONE
-  !(!le(a, b) || le(meet(a, c), meet(b, c))) ? { testing_trace(u32(1279350611), u64(19), u64(18)); testing_fail(id) }
+  hold(le(a, b) == eq(meet(a, b), a), MEET_ORDER, CLAUSE_INDUCED, id)
+  hold(le(meet(a, b), a) && le(meet(a, b), b), MEET_ORDER, CLAUSE_BOUND, id)
+  hold(!(le(c, a) && le(c, b)) || le(c, meet(a, b)), MEET_ORDER, CLAUSE_EXTREMAL, id)
+  hold(!le(a, b) || le(meet(a, c), meet(b, c)), MEET_ORDER, CLAUSE_MONOTONE, id)
 }
 
 // bottom is the identity of join: join(bottom, x) = x on both sides.
 pub law_bounded_join[T]: (bottom: T, x: T, join: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // BOUNDED, CLAUSE_BOTTOM_IDENTITY
-  !(eq(join(bottom, x), x) && eq(join(x, bottom), x)) ? { testing_trace(u32(1279350611), u64(30), u64(19)); testing_fail(id) }
+  hold(eq(join(bottom, x), x) && eq(join(x, bottom), x), BOUNDED, CLAUSE_BOTTOM_IDENTITY, id)
 }
 
 // top is the identity of meet: meet(top, x) = x on both sides.
 pub law_bounded_meet[T]: (top: T, x: T, meet: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // BOUNDED, CLAUSE_TOP_IDENTITY
-  !(eq(meet(top, x), x) && eq(meet(x, top), x)) ? { testing_trace(u32(1279350611), u64(30), u64(21)); testing_fail(id) }
+  hold(eq(meet(top, x), x) && eq(meet(x, top), x), BOUNDED, CLAUSE_TOP_IDENTITY, id)
 }
 
 // A lattice bounded on both sides: bottom is the identity of join and
 // absorbing for meet; top is the identity of meet and absorbing for join.
 pub law_bounded_lattice[T]: (bottom: T, top: T, x: T, join: (T, T) -> T effects { }, meet: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // BOUNDED, CLAUSE_BOTTOM_IDENTITY
-  !(eq(join(bottom, x), x) && eq(join(x, bottom), x)) ? { testing_trace(u32(1279350611), u64(30), u64(19)); testing_fail(id) }
-  // BOUNDED, CLAUSE_BOTTOM_ABSORBING
-  !(eq(meet(bottom, x), bottom) && eq(meet(x, bottom), bottom)) ? { testing_trace(u32(1279350611), u64(30), u64(20)); testing_fail(id) }
-  // BOUNDED, CLAUSE_TOP_IDENTITY
-  !(eq(meet(top, x), x) && eq(meet(x, top), x)) ? { testing_trace(u32(1279350611), u64(30), u64(21)); testing_fail(id) }
-  // BOUNDED, CLAUSE_TOP_ABSORBING
-  !(eq(join(top, x), top) && eq(join(x, top), top)) ? { testing_trace(u32(1279350611), u64(30), u64(22)); testing_fail(id) }
+  hold(eq(join(bottom, x), x) && eq(join(x, bottom), x), BOUNDED, CLAUSE_BOTTOM_IDENTITY, id)
+  hold(eq(meet(bottom, x), bottom) && eq(meet(x, bottom), bottom), BOUNDED, CLAUSE_BOTTOM_ABSORBING, id)
+  hold(eq(meet(top, x), x) && eq(meet(x, top), x), BOUNDED, CLAUSE_TOP_IDENTITY, id)
+  hold(eq(join(top, x), top) && eq(join(x, top), top), BOUNDED, CLAUSE_TOP_ABSORBING, id)
 }
 
 // A lattice: join and meet are semilattices, tied by the absorption laws
 // a ⊔ (a ⊓ b) = a and a ⊓ (a ⊔ b) = a, and their induced orders are the
 // same order (join(a, b) = b iff meet(a, b) = a).
 pub law_lattice[T]: (a: T, b: T, c: T, join: (T, T) -> T effects { }, meet: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // JOIN_SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(join(join(a, b), c), join(a, join(b, c)))) ? { testing_trace(u32(1279350611), u64(16), u64(8)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(join(a, b), join(b, a))) ? { testing_trace(u32(1279350611), u64(16), u64(9)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(join(a, a), a)) ? { testing_trace(u32(1279350611), u64(16), u64(10)); testing_fail(id) }
-  // MEET_SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(meet(meet(a, b), c), meet(a, meet(b, c)))) ? { testing_trace(u32(1279350611), u64(17), u64(8)); testing_fail(id) }
-  // MEET_SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(meet(a, b), meet(b, a))) ? { testing_trace(u32(1279350611), u64(17), u64(9)); testing_fail(id) }
-  // MEET_SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(meet(a, a), a)) ? { testing_trace(u32(1279350611), u64(17), u64(10)); testing_fail(id) }
-  // LATTICE, CLAUSE_ABSORB_JOIN
-  !(eq(join(a, meet(a, b)), a)) ? { testing_trace(u32(1279350611), u64(31), u64(23)); testing_fail(id) }
-  // LATTICE, CLAUSE_ABSORB_MEET
-  !(eq(meet(a, join(a, b)), a)) ? { testing_trace(u32(1279350611), u64(31), u64(24)); testing_fail(id) }
-  // LATTICE, CLAUSE_INDUCED
-  !(eq(join(a, b), b) == eq(meet(a, b), a)) ? { testing_trace(u32(1279350611), u64(31), u64(15)); testing_fail(id) }
+  law_join_semilattice(a, b, c, join, eq, id)
+  law_meet_semilattice(a, b, c, meet, eq, id)
+  hold(eq(join(a, meet(a, b)), a), LATTICE, CLAUSE_ABSORB_JOIN, id)
+  hold(eq(meet(a, join(a, b)), a), LATTICE, CLAUSE_ABSORB_MEET, id)
+  hold(eq(join(a, b), b) == eq(meet(a, b), a), LATTICE, CLAUSE_INDUCED, id)
 }
 
 // A distributive lattice: each operation distributes over the other.
 // (In a lattice either law implies the other; both are checked.)
 pub law_distributive_lattice[T]: (a: T, b: T, c: T, join: (T, T) -> T effects { }, meet: (T, T) -> T effects { }, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // DISTRIBUTIVE_LATTICE, CLAUSE_LEFT
-  !(eq(meet(a, join(b, c)), join(meet(a, b), meet(a, c)))) ? { testing_trace(u32(1279350611), u64(32), u64(1)); testing_fail(id) }
-  // DISTRIBUTIVE_LATTICE, CLAUSE_RIGHT
-  !(eq(join(a, meet(b, c)), meet(join(a, b), join(a, c)))) ? { testing_trace(u32(1279350611), u64(32), u64(2)); testing_fail(id) }
+  hold(eq(meet(a, join(b, c)), join(meet(a, b), meet(a, c))), DISTRIBUTIVE_LATTICE, CLAUSE_LEFT, id)
+  hold(eq(join(a, meet(b, c)), meet(join(a, b), join(a, c))), DISTRIBUTIVE_LATTICE, CLAUSE_RIGHT, id)
 }
 
 // ---------------------------------------------------------------------
@@ -377,8 +326,7 @@ pub law_exhaustive[T]: (x: T, holds: (u32, T) -> Bool effects { }, cases: u32, i
     holds(k, x) ? { any = true }
     k = k + u32(1)
   }
-  // EXHAUSTIVE, CLAUSE_NONE
-  !(any) ? { testing_trace(u32(1279350611), u64(40), u64(25)); testing_fail(id) }
+  hold(any, EXHAUSTIVE, CLAUSE_NONE, id)
 }
 
 // At most one case holds for x. The trace names the two that overlap.
@@ -392,26 +340,14 @@ pub law_exclusive[T]: (x: T, holds: (u32, T) -> Bool effects { }, cases: u32, id
     }
     k = k + u32(1)
   }
-  // EXCLUSIVE, CLAUSE_OVERLAP
-  !(second == cases) ? { testing_trace(u32(1279350611), u64(41), u64(26) | (u64(first) << u64(8)) | (u64(second) << u64(32))); testing_fail(id) }
+  hold(second == cases, EXCLUSIVE, case_clause(CLAUSE_OVERLAP, first, second), id)
 }
 
 // Exactly one case holds for x (mutually exclusive, collectively
 // exhaustive). Two ids: none matched, and two matched.
 pub law_partition[T]: (x: T, holds: (u32, T) -> Bool effects { }, cases: u32, none_id: u32, overlap_id: u32): () {
-  first: u32 = cases
-  second: u32 = cases
-  k: u32 = u32(0)
-  while k < cases {
-    holds(k, x) ? {
-      first == cases ? { first = k } | { second == cases ? { second = k } }
-    }
-    k = k + u32(1)
-  }
-  // EXHAUSTIVE, CLAUSE_NONE
-  !(first < cases) ? { testing_trace(u32(1279350611), u64(40), u64(25)); testing_fail(none_id) }
-  // EXCLUSIVE, CLAUSE_OVERLAP
-  !(second == cases) ? { testing_trace(u32(1279350611), u64(41), u64(26) | (u64(first) << u64(8)) | (u64(second) << u64(32))); testing_fail(overlap_id) }
+  law_exhaustive(x, holds, cases, none_id)
+  law_exclusive(x, holds, cases, overlap_id)
 }
 
 // The whole-domain forms. A failure records a second trace event
@@ -426,9 +362,8 @@ pub law_exhaustive_all[T]: (at: (u32) -> T effects { }, domain: u32, holds: (u32
       holds(k, x) ? { any = true }
       k = k + u32(1)
     }
-    !any ? { testing_trace(u32(1279350612), u64(i), u64(0)) }
-    // EXHAUSTIVE, CLAUSE_NONE
-    !(any) ? { testing_trace(u32(1279350611), u64(40), u64(25)); testing_fail(id) }
+    !any ? { note_input(i) }
+    hold(any, EXHAUSTIVE, CLAUSE_NONE, id)
     i = i + u32(1)
   }
 }
@@ -446,9 +381,8 @@ pub law_exclusive_all[T]: (at: (u32) -> T effects { }, domain: u32, holds: (u32,
       }
       k = k + u32(1)
     }
-    second != cases ? { testing_trace(u32(1279350612), u64(i), u64(0)) }
-    // EXCLUSIVE, CLAUSE_OVERLAP
-    !(second == cases) ? { testing_trace(u32(1279350611), u64(41), u64(26) | (u64(first) << u64(8)) | (u64(second) << u64(32))); testing_fail(id) }
+    second != cases ? { note_input(i) }
+    hold(second == cases, EXCLUSIVE, case_clause(CLAUSE_OVERLAP, first, second), id)
     i = i + u32(1)
   }
 }
@@ -466,11 +400,9 @@ pub law_partition_all[T]: (at: (u32) -> T effects { }, domain: u32, holds: (u32,
       }
       k = k + u32(1)
     }
-    first == cases || second != cases ? { testing_trace(u32(1279350612), u64(i), u64(0)) }
-    // EXHAUSTIVE, CLAUSE_NONE
-    !(first < cases) ? { testing_trace(u32(1279350611), u64(40), u64(25)); testing_fail(none_id) }
-    // EXCLUSIVE, CLAUSE_OVERLAP
-    !(second == cases) ? { testing_trace(u32(1279350611), u64(41), u64(26) | (u64(first) << u64(8)) | (u64(second) << u64(32))); testing_fail(overlap_id) }
+    first == cases || second != cases ? { note_input(i) }
+    hold(first < cases, EXHAUSTIVE, CLAUSE_NONE, none_id)
+    hold(second == cases, EXCLUSIVE, case_clause(CLAUSE_OVERLAP, first, second), overlap_id)
     i = i + u32(1)
   }
 }
@@ -481,8 +413,7 @@ pub law_partition_all[T]: (at: (u32) -> T effects { }, domain: u32, holds: (u32,
 // that generated inputs reach class k.
 pub law_classifies[T]: (x: T, classify: (T) -> u32 effects { }, classes: u32, cover_base: u32, id: u32): () {
   k: u32 = classify(x)
-  // CLASSIFIES, CLAUSE_RANGE
-  !(k < classes) ? { testing_trace(u32(1279350611), u64(42), u64(27) | (u64(k) << u64(8)) | (u64(u32(0)) << u64(32))); testing_fail(id) }
+  hold(k < classes, CLASSIFIES, case_clause(CLAUSE_RANGE, k, u32(0)), id)
   k < classes ? { testing_classify(cover_base + k) }
 }
 
@@ -495,16 +426,14 @@ pub law_classifies_all[T]: (at: (u32) -> T effects { }, domain: u32, classify: (
   i: u32 = u32(0)
   while i < domain {
     k: u32 = classify(at(i))
-    k >= classes ? { testing_trace(u32(1279350612), u64(i), u64(0)) }
-    // CLASSIFIES, CLAUSE_RANGE
-    !(k < classes) ? { testing_trace(u32(1279350611), u64(42), u64(27) | (u64(k) << u64(8)) | (u64(u32(0)) << u64(32))); testing_fail(range_id) }
+    k >= classes ? { note_input(i) }
+    hold(k < classes, CLASSIFIES, case_clause(CLAUSE_RANGE, k, u32(0)), range_id)
     k < classes ? { reached = reached | (u64(1) << u64(k)) }
     i = i + u32(1)
   }
   k: u32 = u32(0)
   while k < classes {
-    // CLASSIFIES, CLAUSE_UNREACHED
-    !(((reached >> u64(k)) & u64(1)) == u64(1)) ? { testing_trace(u32(1279350611), u64(42), u64(28) | (u64(k) << u64(8)) | (u64(u32(0)) << u64(32))); testing_fail(reach_id) }
+    hold(((reached >> u64(k)) & u64(1)) == u64(1), CLASSIFIES, case_clause(CLAUSE_UNREACHED, k, u32(0)), reach_id)
     k = k + u32(1)
   }
 }
@@ -521,8 +450,7 @@ pub law_machine_total[S, E]: (state: S, event: E, enabled: (S, E, u32) -> Bool e
     enabled(state, event, t) ? { count = count + u32(1) }
     t = t + u32(1)
   }
-  // MACHINE_TOTAL, CLAUSE_NONE
-  !(count > u32(0)) ? { testing_trace(u32(1279350611), u64(43), u64(25)); testing_fail(id) }
+  hold(count > u32(0), MACHINE_TOTAL, CLAUSE_NONE, id)
 }
 
 pub law_machine_deterministic[S, E]: (state: S, event: E, enabled: (S, E, u32) -> Bool effects { }, transitions: u32, id: u32): () {
@@ -535,8 +463,7 @@ pub law_machine_deterministic[S, E]: (state: S, event: E, enabled: (S, E, u32) -
     }
     t = t + u32(1)
   }
-  // MACHINE_DETERMINISTIC, CLAUSE_OVERLAP
-  !(second == transitions) ? { testing_trace(u32(1279350611), u64(44), u64(26) | (u64(first) << u64(8)) | (u64(second) << u64(32))); testing_fail(id) }
+  hold(second == transitions, MACHINE_DETERMINISTIC, case_clause(CLAUSE_OVERLAP, first, second), id)
 }
 
 // ---------------------------------------------------------------------
@@ -547,22 +474,18 @@ pub law_machine_deterministic[S, E]: (state: S, event: E, enabled: (S, E, u32) -
 // ---------------------------------------------------------------------
 
 pub law_sound[T]: (x: T, accepts: (T) -> Bool effects { }, valid: (T) -> Bool effects { }, id: u32): () {
-  // SOUND, CLAUSE_LAW
-  !(!accepts(x) || valid(x)) ? { testing_trace(u32(1279350611), u64(45), u64(0)); testing_fail(id) }
+  hold(!accepts(x) || valid(x), SOUND, CLAUSE_LAW, id)
 }
 
 pub law_complete[T]: (x: T, accepts: (T) -> Bool effects { }, valid: (T) -> Bool effects { }, id: u32): () {
-  // COMPLETE, CLAUSE_LAW
-  !(!valid(x) || accepts(x)) ? { testing_trace(u32(1279350611), u64(46), u64(0)); testing_fail(id) }
+  hold(!valid(x) || accepts(x), COMPLETE, CLAUSE_LAW, id)
 }
 
 // accepts decides valid: sound and complete, with one id for each
 // direction so a failure says which.
 pub law_decides[T]: (x: T, accepts: (T) -> Bool effects { }, valid: (T) -> Bool effects { }, sound_id: u32, complete_id: u32): () {
-  // SOUND, CLAUSE_LAW
-  !(!accepts(x) || valid(x)) ? { testing_trace(u32(1279350611), u64(45), u64(0)); testing_fail(sound_id) }
-  // COMPLETE, CLAUSE_LAW
-  !(!valid(x) || accepts(x)) ? { testing_trace(u32(1279350611), u64(46), u64(0)); testing_fail(complete_id) }
+  law_sound(x, accepts, valid, sound_id)
+  law_complete(x, accepts, valid, complete_id)
 }
 
 // ---------------------------------------------------------------------
@@ -578,10 +501,8 @@ pub law_op_idempotent[S, C]: (state: [*]S, command: C, step: ([*]S, C) -> u64, e
   first: u64 = step(state, command)
   once: S = state[0]
   second: u64 = step(state, command)
-  // OP_IDEMPOTENT, CLAUSE_STATE
-  !(eq(state[0], once)) ? { testing_trace(u32(1279350611), u64(20), u64(11)); testing_fail(id) }
-  // OP_IDEMPOTENT, CLAUSE_RESULT
-  !(second == first) ? { testing_trace(u32(1279350611), u64(20), u64(12)); testing_fail(id) }
+  hold(eq(state[0], once), OP_IDEMPOTENT, CLAUSE_STATE, id)
+  hold(second == first, OP_IDEMPOTENT, CLAUSE_RESULT, id)
 }
 
 // a then b and b then a, from the same state, give equal states and each
@@ -595,36 +516,30 @@ pub law_op_commute[S, C]: (state: [*]S, a: C, b: C, step: ([*]S, C) -> u64, eq: 
   state[0] = start
   b_first: u64 = step(state, b)
   a_second: u64 = step(state, a)
-  // OP_COMMUTE, CLAUSE_STATE
-  !(eq(state[0], ab)) ? { testing_trace(u32(1279350611), u64(21), u64(11)); testing_fail(id) }
-  // OP_COMMUTE, CLAUSE_RESULT
-  !(a_first == a_second && b_first == b_second) ? { testing_trace(u32(1279350611), u64(21), u64(12)); testing_fail(id) }
+  hold(eq(state[0], ab), OP_COMMUTE, CLAUSE_STATE, id)
+  hold(a_first == a_second && b_first == b_second, OP_COMMUTE, CLAUSE_RESULT, id)
 }
 
 // Invariant preservation (the C of ACID): the application invariant holds
 // before `command` and still holds after it.
 pub law_preserves[S, C]: (state: [*]S, command: C, step: ([*]S, C) -> u64, invariant: (S) -> Bool effects { }, id: u32): u64 {
   assert(len(state) == u32(1))
-  // PRESERVES, CLAUSE_BEFORE
-  !(invariant(state[0])) ? { testing_trace(u32(1279350611), u64(24), u64(13)); testing_fail(id) }
+  hold(invariant(state[0]), PRESERVES, CLAUSE_BEFORE, id)
   result: u64 = step(state, command)
-  // PRESERVES, CLAUSE_AFTER
-  !(invariant(state[0])) ? { testing_trace(u32(1279350611), u64(24), u64(14)); testing_fail(id) }
+  hold(invariant(state[0]), PRESERVES, CLAUSE_AFTER, id)
   result
 }
 
 // Atomicity (the A of ACID): what is observed after a failed or crashed
 // operation is the state before it or the state after it, nothing else.
 pub law_atomic[T]: (before: T, after: T, observed: T, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // ATOMIC, CLAUSE_LAW
-  !(eq(observed, before) || eq(observed, after)) ? { testing_trace(u32(1279350611), u64(22), u64(0)); testing_fail(id) }
+  hold(eq(observed, before) || eq(observed, after), ATOMIC, CLAUSE_LAW, id)
 }
 
 // Durability (the D of ACID): what is observed after a crash and recovery
 // is the state the system acknowledged.
 pub law_durable[T]: (acknowledged: T, observed: T, eq: (T, T) -> Bool effects { }, id: u32): () {
-  // DURABLE, CLAUSE_LAW
-  !(eq(observed, acknowledged)) ? { testing_trace(u32(1279350611), u64(23), u64(0)); testing_fail(id) }
+  hold(eq(observed, acknowledged), DURABLE, CLAUSE_LAW, id)
 }
 
 // A crash point for an operation made of several device steps. The
@@ -661,6 +576,57 @@ pub fuse_step: (fuse: [*]Fuse): Bool {
   }
 }
 
+// deliver applies `commands` to replicas[0] in order and to replicas[1]
+// in an order drawn from the tape, with tape-drawn redeliveries when
+// `duplicates`. The exhausted tape delivers in order, once.
+deliver[S, C]: (replicas: [*]S, commands: []C, choices: [*]TestChoices, data: []u8, step: ([*]S, C) -> u64, duplicates: Bool): () {
+  count: u32 = len(commands)
+  assert(count <= u32(64))
+  // One cell of scratch: the step sees a span of exactly one state.
+  cell: [1]S
+  cell[0] = replicas[0]
+  i: u32 = u32(0)
+  while i < count {
+    step(span(&cell), commands[i])
+    i = i + u32(1)
+  }
+  replicas[0] = cell[0]
+  cell[0] = replicas[1]
+  delivered: u64 = u64(0)
+  done: u32 = u32(0)
+  while done < count {
+    duplicates && done > u32(0) && test_bool(choices, data) ? {
+      // Redeliver one already delivered command.
+      again: u32 = test_range(choices, data, u32(0), done - u32(1))
+      seen: u32 = u32(0)
+      k: u32 = u32(0)
+      while k < count {
+        ((delivered >> u64(k)) & u64(1)) == u64(1) ? {
+          seen == again ? { step(span(&cell), commands[k]) }
+          seen = seen + u32(1)
+        }
+        k = k + u32(1)
+      }
+    }
+    pick: u32 = test_range(choices, data, u32(0), count - done - u32(1))
+    seen: u32 = u32(0)
+    k: u32 = u32(0)
+    while k < count {
+      ((delivered >> u64(k)) & u64(1)) == u64(0) ? {
+        seen == pick ? {
+          step(span(&cell), commands[k])
+          delivered = delivered | (u64(1) << u64(k))
+          pick = u32(4294967295)
+        }
+        seen = seen + u32(1)
+      }
+      k = k + u32(1)
+    }
+    done = done + u32(1)
+  }
+  replicas[1] = cell[0]
+}
+
 // Convergence (strong eventual consistency): the commands are applied to
 // replicas[0] in order and to replicas[1] in an order drawn from the
 // tape, with tape-drawn redeliveries; the exhausted tape delivers in
@@ -671,56 +637,9 @@ pub fuse_step: (fuse: [*]Fuse): Bool {
 // operation-based type that needs causal delivery is entitled to it.
 pub law_converges[S, C]: (replicas: [*]S, commands: []C, choices: [*]TestChoices, data: []u8, step: ([*]S, C) -> u64, eq: (S, S) -> Bool effects { }, id: u32): () {
   assert(len(replicas) == u32(2))
-  // CONVERGES, CLAUSE_BEFORE
-  !(eq(replicas[0], replicas[1])) ? { testing_trace(u32(1279350611), u64(25), u64(13)); testing_fail(id) }
-  duplicates: Bool = true
-  count: u32 = len(commands)
-  assert(count <= u32(64))
-  // One cell of scratch: the step sees a span of exactly one state.
-  cell: [1]S
-  cell[0] = replicas[0]
-  i: u32 = u32(0)
-  while i < count {
-    step(span(&cell), commands[i])
-    i = i + u32(1)
-  }
-  replicas[0] = cell[0]
-  cell[0] = replicas[1]
-  delivered: u64 = u64(0)
-  done: u32 = u32(0)
-  while done < count {
-    duplicates && done > u32(0) && test_bool(choices, data) ? {
-      // Redeliver one already delivered command.
-      again: u32 = test_range(choices, data, u32(0), done - u32(1))
-      seen: u32 = u32(0)
-      k: u32 = u32(0)
-      while k < count {
-        ((delivered >> u64(k)) & u64(1)) == u64(1) ? {
-          seen == again ? { step(span(&cell), commands[k]) }
-          seen = seen + u32(1)
-        }
-        k = k + u32(1)
-      }
-    }
-    pick: u32 = test_range(choices, data, u32(0), count - done - u32(1))
-    seen: u32 = u32(0)
-    k: u32 = u32(0)
-    while k < count {
-      ((delivered >> u64(k)) & u64(1)) == u64(0) ? {
-        seen == pick ? {
-          step(span(&cell), commands[k])
-          delivered = delivered | (u64(1) << u64(k))
-          pick = u32(4294967295)
-        }
-        seen = seen + u32(1)
-      }
-      k = k + u32(1)
-    }
-    done = done + u32(1)
-  }
-  replicas[1] = cell[0]
-  // CONVERGES, CLAUSE_AFTER
-  !(eq(replicas[0], replicas[1])) ? { testing_trace(u32(1279350611), u64(25), u64(14)); testing_fail(id) }
+  hold(eq(replicas[0], replicas[1]), CONVERGES, CLAUSE_BEFORE, id)
+  deliver(replicas, commands, choices, data, step, true)
+  hold(eq(replicas[0], replicas[1]), CONVERGES, CLAUSE_AFTER, id)
 }
 
 // Convergence under reordering alone: every command is delivered exactly
@@ -728,56 +647,9 @@ pub law_converges[S, C]: (replicas: [*]S, commands: []C, choices: [*]TestChoices
 // deduplicates (a counter's increment is not idempotent).
 pub law_converges_exactly_once[S, C]: (replicas: [*]S, commands: []C, choices: [*]TestChoices, data: []u8, step: ([*]S, C) -> u64, eq: (S, S) -> Bool effects { }, id: u32): () {
   assert(len(replicas) == u32(2))
-  // CONVERGES, CLAUSE_BEFORE
-  !(eq(replicas[0], replicas[1])) ? { testing_trace(u32(1279350611), u64(25), u64(13)); testing_fail(id) }
-  duplicates: Bool = false
-  count: u32 = len(commands)
-  assert(count <= u32(64))
-  // One cell of scratch: the step sees a span of exactly one state.
-  cell: [1]S
-  cell[0] = replicas[0]
-  i: u32 = u32(0)
-  while i < count {
-    step(span(&cell), commands[i])
-    i = i + u32(1)
-  }
-  replicas[0] = cell[0]
-  cell[0] = replicas[1]
-  delivered: u64 = u64(0)
-  done: u32 = u32(0)
-  while done < count {
-    duplicates && done > u32(0) && test_bool(choices, data) ? {
-      // Redeliver one already delivered command.
-      again: u32 = test_range(choices, data, u32(0), done - u32(1))
-      seen: u32 = u32(0)
-      k: u32 = u32(0)
-      while k < count {
-        ((delivered >> u64(k)) & u64(1)) == u64(1) ? {
-          seen == again ? { step(span(&cell), commands[k]) }
-          seen = seen + u32(1)
-        }
-        k = k + u32(1)
-      }
-    }
-    pick: u32 = test_range(choices, data, u32(0), count - done - u32(1))
-    seen: u32 = u32(0)
-    k: u32 = u32(0)
-    while k < count {
-      ((delivered >> u64(k)) & u64(1)) == u64(0) ? {
-        seen == pick ? {
-          step(span(&cell), commands[k])
-          delivered = delivered | (u64(1) << u64(k))
-          pick = u32(4294967295)
-        }
-        seen = seen + u32(1)
-      }
-      k = k + u32(1)
-    }
-    done = done + u32(1)
-  }
-  replicas[1] = cell[0]
-  // CONVERGES, CLAUSE_AFTER
-  !(eq(replicas[0], replicas[1])) ? { testing_trace(u32(1279350611), u64(25), u64(14)); testing_fail(id) }
+  hold(eq(replicas[0], replicas[1]), CONVERGES, CLAUSE_BEFORE, id)
+  deliver(replicas, commands, choices, data, step, false)
+  hold(eq(replicas[0], replicas[1]), CONVERGES, CLAUSE_AFTER, id)
 }
 
 // A state-based replicated type's update is inflationary: the state after
@@ -789,8 +661,7 @@ pub law_inflationary[S, C]: (state: [*]S, command: C, step: ([*]S, C) -> u64, me
   assert(len(state) == u32(1))
   before: S = state[0]
   step(state, command)
-  // INFLATIONARY, CLAUSE_LAW
-  !(eq(merge(before, state[0]), state[0])) ? { testing_trace(u32(1279350611), u64(26), u64(0)); testing_fail(id) }
+  hold(eq(merge(before, state[0]), state[0]), INFLATIONARY, CLAUSE_LAW, id)
 }
 
 // Convergence of a state-based replicated type, stated as its two
@@ -798,16 +669,8 @@ pub law_inflationary[S, C]: (state: [*]S, command: C, step: ([*]S, C) -> u64, me
 // semilattice on (state, b, c) and `command` is an inflation of state.
 pub law_state_convergent[S, C]: (state: [*]S, b: S, c: S, command: C, step: ([*]S, C) -> u64, merge: (S, S) -> S effects { }, eq: (S, S) -> Bool effects { }, id: u32): () {
   assert(len(state) == u32(1))
-  a: S = state[0]
-  // JOIN_SEMILATTICE, CLAUSE_ASSOCIATIVE
-  !(eq(merge(merge(a, b), c), merge(a, merge(b, c)))) ? { testing_trace(u32(1279350611), u64(16), u64(8)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_COMMUTATIVE
-  !(eq(merge(a, b), merge(b, a))) ? { testing_trace(u32(1279350611), u64(16), u64(9)); testing_fail(id) }
-  // JOIN_SEMILATTICE, CLAUSE_IDEMPOTENT
-  !(eq(merge(a, a), a)) ? { testing_trace(u32(1279350611), u64(16), u64(10)); testing_fail(id) }
-  step(state, command)
-  // INFLATIONARY, CLAUSE_LAW
-  !(eq(merge(a, state[0]), state[0])) ? { testing_trace(u32(1279350611), u64(26), u64(0)); testing_fail(id) }
+  law_join_semilattice(state[0], b, c, merge, eq, id)
+  law_inflationary(state, command, step, merge, eq, id)
 }
 
 // Eventual consistency at quiescence: every replica equals the first.
@@ -820,6 +683,6 @@ pub law_eventually_agree[S]: (replicas: []S, eq: (S, S) -> Bool effects { }, id:
     !eq(replicas[0], replicas[i]) ? { agree = false }
     i = i + u32(1)
   }
-  !agree ? { testing_trace(u32(1279350611), u64(27), u64(0)) }
+  !agree ? { testing_trace(TRACE, EVENTUALLY_AGREE, CLAUSE_LAW) }
   test_liveness(agree, id)
 }
