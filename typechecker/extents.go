@@ -140,14 +140,67 @@ func (tc *TypeChecker) IndexProofs() map[string]IndexProof {
 	return out
 }
 
+// indexStanding is what the checker knows about the element accesses it has
+// checked at one source position.
+//
+// A position can hold more than one access. The parser copies a deferred
+// statement to every exit of its block and leaves the original at the
+// block's end, and it copies the rest of a block into every arm that does
+// not return (parser/defer.go, parser/return.go; docs/spec/10-syntax.md
+// sections 2e and 4b). The copies are distinct nodes that keep the
+// original's tokens, each is checked under the facts that dominate it, and
+// the backends ask for a proof by position (IndexProven). A proof therefore
+// stands only while every access checked at the position has one: the copy
+// of `defer s[i] = 9` before a `break` under `i < len(s)` is in range, the
+// copy at the end of the loop body is not, and both keep the check
+// (docs/spec/50-borrowing.md, "One position, several copies").
+type indexStanding uint8
+
+const (
+	// indexPending: the access being checked has no proof yet.
+	indexPending indexStanding = iota + 1
+	// indexAllProven: every access checked at the position so far has one.
+	indexAllProven
+	// indexRefused: an access at the position ended without a proof. No
+	// later proof at the position is recorded.
+	indexRefused
+)
+
+// beginIndexAccess opens the check of one element access at tok. It runs
+// once per access, before any law is tried. An earlier access at the same
+// position that ended without a proof refuses the position; an earlier
+// proof is withdrawn until this access has its own.
+func (tc *TypeChecker) beginIndexAccess(tok token.Token) {
+	key := positionKey(tok)
+	if tc.indexStandings == nil {
+		tc.indexStandings = make(map[tokenKey]indexStanding)
+	}
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexRefused
+		return
+	}
+	tc.indexStandings[key] = indexPending
+	delete(tc.provenIndices, key)
+	delete(tc.indexProofs, key)
+}
+
 func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string, arr *ArrayType, proposition, witness string, dependencies ...string) {
+	key := positionKey(tok)
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexAllProven
+	}
 	if tc.provenIndices == nil {
 		tc.provenIndices = make(map[tokenKey]bool)
 	}
 	if tc.indexProofs == nil {
 		tc.indexProofs = make(map[tokenKey]IndexProof)
 	}
-	key := positionKey(tok)
 	extent := int64(-1)
 	if arr != nil && arr.Length >= 0 && !arr.IsSlice && !arr.IsSpan {
 		extent = arr.Length
@@ -164,6 +217,24 @@ func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string
 	proof.ID = checkedIndexProofID(key, proof)
 	tc.provenIndices[key] = true
 	tc.indexProofs[key] = proof
+}
+
+// recordRefinementDischarge notes whether the construction `Name(e)` just
+// checked at tok had its predicate proven. Constructions share a position
+// the way element accesses do (indexStanding), and the backend drops the
+// guard by position (RefinementDischarged), so the guard goes only while
+// every construction checked there was discharged: an entry that is false
+// stays false. `defer note(Slot(i))` copied before a `break` under
+// `i < 4` and to the end of the loop body keeps the guard in both copies.
+func (tc *TypeChecker) recordRefinementDischarge(tok token.Token, discharged bool) {
+	key := positionKey(tok)
+	if tc.refinementDischarged == nil {
+		tc.refinementDischarged = map[tokenKey]bool{}
+	}
+	if earlier, checked := tc.refinementDischarged[key]; checked && !earlier {
+		return
+	}
+	tc.refinementDischarged[key] = discharged
 }
 
 func fmtScope(key tokenKey) string {
@@ -1390,8 +1461,11 @@ func unionDead(a, b []bool) []bool {
 }
 
 // recordIndexProof marks v[index] proven when a fact or a static extent
-// bounds it; the backend then elides the check.
+// bounds it; the backend then elides the check. Every element access comes
+// here once, before its index is typed, so this is where its check opens
+// (beginIndexAccess).
 func (tc *TypeChecker) recordIndexProof(expr *ast.IndexExpression, arr *ArrayType) {
+	tc.beginIndexAccess(expr.Token)
 	name, isPath := extentContainerPath(expr.Left)
 	if !isPath || arr == nil {
 		return
@@ -2320,6 +2394,7 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	if op != "load" && op != "store" {
 		return
 	}
+	tc.beginIndexAccess(call.Token)
 	var lanes int64
 	for _, shape := range SimdShapes {
 		if shape.Suffix == suffix {

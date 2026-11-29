@@ -1341,6 +1341,28 @@ loop's trailing increment), a non-literal bound, or a condition of any
 other shape. The true arm of the `?` sugar is the fall-through under the
 check; the false arm receives nothing.
 
+**One position, several copies.** Two lowerings copy a statement. A
+deferred statement runs before every exit of its block and at the block's
+end (`10-syntax.md` §4b), and the statements after a conditional whose arm
+returns move into every arm that does not (`10-syntax.md` §2e). The copies
+share one source position, and each is checked under the facts that
+dominate it. The check of an access is removed only when every copy is
+proven; when one copy is not, every copy keeps the check. So in
+
+```oak
+while n < u32(1) {
+  defer s[i] = 9
+  i < len(s) ? { break }      // this copy of the store is in range
+  n = n + u32(1)
+}                             // this copy is not: both keep the check
+```
+
+the store at the end of the body traps when `i` is out of range. The guard
+of a refinement construction (`20-types.md` §12) follows the same rule, as
+does a vector access (`typechecker/extents.go` indexStanding,
+recordRefinementDischarge; `typechecker/extents_copies_test.go`,
+`compiler/e2e_copied_access_test.go`).
+
 A cursor that is a global (2026-09-21) — a top-level unsigned scalar
 variable such as a builder's `struct_len` — may stand in a fact's *index*
 position: `ok: Bool = struct_len <= struct_cap - u32(4)` proves

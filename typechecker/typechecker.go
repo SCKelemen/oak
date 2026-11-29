@@ -676,6 +676,10 @@ type TypeChecker struct {
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
 	indexProofs map[tokenKey]IndexProof
+	// indexStandings tracks, per position, whether every element access
+	// checked there was proven: one position can hold several accesses
+	// (typechecker/extents.go indexStanding).
+	indexStandings map[tokenKey]indexStanding
 	// scalarGlobalDeclarations and scalarGlobalWrites retain the checked
 	// declaration-region and direct-write authority consumed by the first
 	// MemorySSA native-lowering slice (scalar_global_writes.go).
