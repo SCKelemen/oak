@@ -57,6 +57,27 @@ function check(encoded, errors, scalarCount) {
 		}
 		fmt.Fprintf(&script, "check(%q,[%s],%d);\n", base64.StdEncoding.EncodeToString(data), strings.Join(errors, ","), utf8.RuneCount(data))
 	}
+	// Put the last byte at the physical end of memory. Exercise every lead
+	// entry with an exact four-byte window and each truncated prefix.
+	var offsets []byte
+	for lead := range 256 {
+		window := [4]byte{byte(lead), 0x90, 0x80, 0x80}
+		for length := 1; length <= len(window); length++ {
+			offsets = append(offsets, byte(utf8OracleFirstError(window[:length], 0)))
+		}
+	}
+	fmt.Fprintf(&script, `
+const offsets = Uint8Array.from(atob(%q), c => c.charCodeAt(0));
+for (let lead = 0; lead < 256; lead++) {
+  const window = Uint8Array.of(lead, 0x90, 0x80, 0x80);
+  for (let n = 1; n <= window.length; n++) {
+    const at = mem.length - n;
+    mem.set(window.subarray(0, n), at);
+    const got = e.locate_at(at, n, 0), want = offsets[4 * lead + n - 1];
+    if (got !== want) throw Error("UTF-8 end-of-memory window " + [lead, n, got, want]);
+  }
+}
+`, base64.StdEncoding.EncodeToString(offsets))
 	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
 	runStorageCompilation(t, New().WithPackageDir(root), script.String())
 }

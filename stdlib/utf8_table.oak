@@ -33,10 +33,13 @@ UTF8_SECOND_HI: [8]u8 = [8]u8{ 191, 191, 159, 191, 143, 191, 191, 191 }
 // none. A one-byte sequence is ASCII.
 utf8_sequence_width: (first: u32, second: u32, third: u32, fourth: u32): u32 {
   info: u32 = u32(UTF8_LEAD[first & u32(255)])
+  info <= u32(1) ? info | utf8_multibyte_width(info, second, third, fourth)
+}
+
+// Table entries above one encode a multibyte lead and its second-byte range.
+utf8_multibyte_width: (info: u32, second: u32, third: u32, fourth: u32): u32 {
   width: u32 = info & u32(7)
   kind: u32 = (info >> u32(4)) & u32(7)
-  info == u32(0) ? u32(0) |
-  info == u32(1) ? u32(1) |
   second < u32(UTF8_SECOND_LO[kind]) || second > u32(UTF8_SECOND_HI[kind]) ? u32(0) |
   width == u32(2) ? u32(2) |
   (third & u32(192)) != u32(128) ? u32(0) |

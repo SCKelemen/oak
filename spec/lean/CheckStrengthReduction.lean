@@ -33,8 +33,13 @@ example : 4294967295#32 / (1#32 <<< 31#32) = 1#32 := by decide
 example : 4294967295#32 / (1#32 <<< 32#32) = 0#32 := by decide
 example : 4294967295#32 / 0#32 = 0#32 := by decide
 
+-- A three-word row stride and the highest encodable 64-bit shift.
+example (x : BitVec 32) : x * 3#32 = x + (x <<< 1) := mul_one_add_twoPow x 1
+example (x : BitVec 64) : x * 0x8000000000000001#64 = x + (x <<< 63) := mul_one_add_twoPow x 63
+
 run_cmd do
-  for name in [``Oak.StrengthReduction.udiv_pow_two_32, ``Oak.StrengthReduction.umod_pow_two_32] do
+  for name in [``Oak.StrengthReduction.udiv_pow_two_32, ``Oak.StrengthReduction.umod_pow_two_32,
+      ``Oak.StrengthReduction.mul_one_add_twoPow] do
     let axioms ← collectAxioms name
     for axiomName in axioms do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do

@@ -187,6 +187,7 @@ import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
 import Oak.Stdlib.CrdtDotsMutatorRefinement
+import Oak.Stdlib.CrdtDotsAssignRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -267,6 +268,10 @@ import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
 import Oak.Stdlib.SlicesLaws
+import Oak.Stdlib.SlicesOrderLaws
+import Oak.Stdlib.SlicesCopyLaws
+import Oak.Stdlib.SlicesFillLaws
+import Oak.Stdlib.SlicesMoveLaws
 import Oak.Stdlib.SlicesSearchLaws
 import Oak.Stdlib.BufioLaws
 import Oak.Stdlib.CmpLaws
@@ -321,6 +326,9 @@ import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveTreeLaws
+import Oak.Stdlib.IntrusiveTreeRefinement
+import Oak.Stdlib.IntrusiveTreeColoring
+import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
@@ -387,6 +395,7 @@ import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
+import Oak.SATHeapRebuild
 import Oak.SATReduceLocks
 import Oak.SATCompaction
 import Oak.SATDeleteTrace
@@ -397,6 +406,11 @@ import Oak.SATWatchVisit
 import Oak.SATWatchSemantics
 import Oak.SATPropagationQueue
 import Oak.SATBlockedWatchList
+import Oak.SATFirstWatchMiss
+import Oak.SATWatchReplacement
+import Oak.SATActivePropagation
+import Oak.SATPropagationTrail
+import Oak.SATWatchCache
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF

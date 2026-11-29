@@ -8,18 +8,229 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.SlicesU32
 
+inductive Ordering where
+  | Less
+  | Equal
+  | Greater
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive RangeError where
+  | OutOfBounds
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
   deriving Repr, Inhabited, BEq, DecidableEq
 
-def equal_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+inductive Result_u32_RangeError where
+  | Ok (payload : UInt32)
+  | Err (payload : RangeError)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+def mismatch_position (matched : UInt32) (left_len : UInt32) (right_len : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  pure (if ((matched == left_len) && (matched == right_len)) then Option_u32.None else (Option_u32.Some matched))
+
+def length_order (left : UInt32) (right : UInt32) (fuel : Nat) : Option (Ordering) := do
+  pure (if (decide (left < right)) then Ordering.Less else (if (left == right) then Ordering.Equal else Ordering.Greater))
+
+def matching_prefix_len_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if (((decide (i < (left.size.toUInt32))) && (decide (i < n))) && ((left.getD i.toNat (0 : UInt32)) == (right.getD i.toNat (0 : UInt32)))) then do
       let i := (i + (1 : UInt32))
-      equal_u32.loop1 left right n i fuel
+      matching_prefix_len_u32.loop1 left right n i fuel
     else pure i
+
+def matching_prefix_len_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (UInt32) := do
+  let n : UInt32 := (right.size.toUInt32)
+  let i : UInt32 := (0 : UInt32)
+  let i ← matching_prefix_len_u32.loop1 left right n i fuel
+  pure i
+
+def order_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let zero : UInt32 := (0 : UInt32)
+  let r1 ← matching_prefix_len_u32 left right fuel
+  let i : UInt32 := r1
+  let r2 ← (
+    if ((decide (i < (left.size.toUInt32))) && (decide (i < (right.size.toUInt32)))) then (do
+      pure (if (decide ((left.getD i.toNat (0 : UInt32)) < (right.getD i.toNat (0 : UInt32)))) then Ordering.Less else Ordering.Greater))
+    else (do
+      let r3 ← length_order (left.size.toUInt32) (right.size.toUInt32) fuel
+      pure r3))
+  pure r2
+
+def slices_order (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← order_u32 a b fuel
+  pure r1
+
+def oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 (left : Array UInt32) (right : Array UInt32) (i : UInt32) (result : Ordering) : Nat → Option (UInt32 × Ordering)
+  | 0 => none
+  | fuel + 1 => do
+    if (((result == Ordering.Equal) && (decide (i < (left.size.toUInt32)))) && (decide (i < (right.size.toUInt32)))) then do
+      let r1 ← length_order (left.getD i.toNat (0 : UInt32)) (right.getD i.toNat (0 : UInt32)) fuel
+      let result := r1
+      let i := (i + (1 : UInt32))
+      oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+    else pure (i, result)
+
+def oak_apply__order_uby_uu32_uu32__compare__length_uorder (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let i : UInt32 := (0 : UInt32)
+  let result : Ordering := Ordering.Equal
+  let (i, result) ← oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+  let r2 ← (
+    if (result == Ordering.Equal) then (do
+      let r3 ← length_order (left.size.toUInt32) (right.size.toUInt32) fuel
+      pure r3)
+    else (do
+      pure result))
+  pure r2
+
+def slices_order_by_word (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← oak_apply__order_uby_uu32_uu32__compare__length_uorder a b fuel
+  pure r1
+
+def first_mismatch_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← matching_prefix_len_u32 left right fuel
+  let r2 ← mismatch_position r1 (left.size.toUInt32) (right.size.toUInt32) fuel
+  pure r2
+
+def slices_first_mismatch (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← first_mismatch_u32 a b fuel
+  pure r1
+
+def fill_u32.loop1 (dst : Array UInt32) (value : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (dst.size.toUInt32))) then do
+      let dst := dst.setIfInBounds i.toNat value
+      let i := (i + (1 : UInt32))
+      fill_u32.loop1 dst value i fuel
+    else pure (dst, i)
+
+def fill_u32 (dst : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let (dst, i) ← fill_u32.loop1 dst value i fuel
+  pure ((), dst)
+
+def slices_fill (dst : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let (r1, dst) ← fill_u32 dst value fuel
+  pure ((), dst)
+
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def fill_at_u32 (dst : Array UInt32) (offset : UInt32) (count : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let r1 ← index_range_fits (dst.size.toUInt32) offset count fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), dst))
+    else (do
+      let window : Array UInt32 := (dst.extract offset.toNat (offset.toNat + count.toNat))
+      let window_lo : Nat := offset.toNat
+      let (r3, window) ← fill_u32 window value fuel
+      let dst := ((dst.extract 0 window_lo) ++ window ++ (dst.extract (window_lo + window.size) dst.size))
+      pure ((Result_u32_RangeError.Ok count), dst)))
+  pure (r2, dst)
+
+def slices_fill_at (dst : Array UInt32) (off : UInt32) (count : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← fill_at_u32 dst off count value fuel
+  pure (r1, dst)
+
+def copy_available_u32.loop1 (dst : Array UInt32) (src : Array UInt32) (read : UInt32) (write : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (read < (src.size.toUInt32))) && (decide (write < (dst.size.toUInt32)))) then do
+      let dst := dst.setIfInBounds write.toNat (src.getD read.toNat (0 : UInt32))
+      let read := (read + (1 : UInt32))
+      let write := (write + (1 : UInt32))
+      copy_available_u32.loop1 dst src read write fuel
+    else pure (dst, read, write)
+
+def copy_available_u32 (dst : Array UInt32) (offset : UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let read : UInt32 := (0 : UInt32)
+  let write : UInt32 := offset
+  let (dst, read, write) ← copy_available_u32.loop1 dst src read write fuel
+  pure (read, dst)
+
+def copy_prefix_u32 (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, dst) ← copy_available_u32 dst (0 : UInt32) src fuel
+  pure (r1, dst)
+
+def slices_copy_prefix (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, dst) ← copy_prefix_u32 dst src fuel
+  pure (r1, dst)
+
+def copy_at_u32 (dst : Array UInt32) (offset : UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (src.size.toUInt32) fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), dst))
+    else (do
+      let (r3, dst) ← copy_available_u32 dst offset src fuel
+      pure ((Result_u32_RangeError.Ok r3), dst)))
+  pure (r2, dst)
+
+def slices_copy_at (dst : Array UInt32) (off : UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_at_u32 dst off src fuel
+  pure (r1, dst)
+
+def copy_into_u32 (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_at_u32 dst (0 : UInt32) src fuel
+  pure (r1, dst)
+
+def slices_copy_into (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_into_u32 dst src fuel
+  pure (r1, dst)
+
+def move_elements_u32.loop1 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < count)) then do
+      let storage := storage.setIfInBounds (dst + i).toNat (storage.getD (src + i).toNat (0 : UInt32))
+      let i := (i + (1 : UInt32))
+      move_elements_u32.loop1 storage dst src count i fuel
+    else pure (storage, i)
+
+def move_elements_u32.loop2 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i > (0 : UInt32))) then do
+      let i := (i - (1 : UInt32))
+      let storage := storage.setIfInBounds (dst + i).toNat (storage.getD (src + i).toNat (0 : UInt32))
+      move_elements_u32.loop2 storage dst src i fuel
+    else pure (storage, i)
+
+def move_elements_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let storage ← (if (decide (dst < src)) then (do
+      let i : UInt32 := (0 : UInt32)
+      let (storage, i) ← move_elements_u32.loop1 storage dst src count i fuel
+      pure storage)
+    else (do
+      let i : UInt32 := count
+      let (storage, i) ← move_elements_u32.loop2 storage dst src i fuel
+      pure storage))
+  pure ((), storage)
+
+def move_within_u32 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let r1 ← index_range_fits (storage.size.toUInt32) dst count fuel
+  let r2 ← index_range_fits (storage.size.toUInt32) src count fuel
+  let (r3, storage) ← (
+    if ((!r1) || (!r2)) then (do
+      pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), storage))
+    else (do
+      let (r4, storage) ← (
+        if ((dst == src) || (count == (0 : UInt32))) then (do
+          pure ((Result_u32_RangeError.Ok count), storage))
+        else (do
+          let (r5, storage) ← move_elements_u32 storage dst src count fuel
+          pure ((Result_u32_RangeError.Ok count), storage)))
+      pure (r4, storage)))
+  pure (r3, storage)
+
+def slices_move (s : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, s) ← move_within_u32 s dst src count fuel
+  pure (r1, s)
 
 def equal_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (right.size.toUInt32)
@@ -27,9 +238,8 @@ def equal_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option
     if ((left.size.toUInt32) != n) then (do
       pure false)
     else (do
-      let i : UInt32 := (0 : UInt32)
-      let i ← equal_u32.loop1 left right n i fuel
-      pure (i == n)))
+      let r2 ← matching_prefix_len_u32 left right fuel
+      pure (r2 == n)))
   pure r1
 
 def slices_equal (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Bool) := do
@@ -82,9 +292,6 @@ def contains_u32 (src : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bo
 def slices_contains (s : Array UInt32) (value : UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← contains_u32 s value fuel
   pure r1
-
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def match_at_u32 (src : Array UInt32) (needle : Array UInt32) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (needle.size.toUInt32)

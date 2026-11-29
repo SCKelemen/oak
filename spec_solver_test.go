@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -47,11 +48,7 @@ func TestOakSolverAgrees(t *testing.T) {
 // problem and the Go decider's replay must build the same diagram. Both
 // blasters spell a comparison's eq bit by bit from the most significant
 // bit down (asm/blast.go condition, prove/solver/bdd.oak bit_equality);
-// when the twins drifted, every row here was a disagreement. The word
-// level now settles cursor_in_range by the remainder's bound before any
-// diagram, so cursor_small, a bit of the same remainder that bound does
-// not reach, is the second problem the Oak solver decides; replace it the
-// same way if the word level ever takes it.
+// when the twins drifted, every row here was a disagreement.
 const theoremConstantsLaws = `
 GAP: u32 = 4
 CATALOG: u32 = 5
@@ -64,7 +61,7 @@ inset_fits: theorem (side: u32) { inset_len(side, GAP) <= side }
 
 cursor_in_range: theorem (c: u32) { step(c, CATALOG) < CATALOG }
 
-cursor_small: theorem (c: u32) { (step(c, CATALOG) & u32(8)) == u32(0) }
+cursor_last: theorem (c: u32) { (step(c, CATALOG) == CATALOG - u32(1)) == (step(c, CATALOG) >= CATALOG - u32(1)) }
 
 main: (): i32 = 0
 `
@@ -75,8 +72,19 @@ func TestOakSolverAgreesOnSerializedProblems(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out := oak(t, "prove", "--solver", "oak", "--cross", "go", file)
-	if code != 0 || strings.Contains(out, "disagrees") || strings.Count(out, "the Oak solver); the Go decider agrees") != 2 {
+	if code != 0 || strings.Contains(out, "disagrees") || !strings.Contains(out, "decided   cursor_in_range:") {
 		t.Fatalf("exit %d:\n%s", code, out)
+	}
+	// The simple remainder bound can finish at the word-level rung. The
+	// last-index equality still exercises the serialized comparator replay.
+	rows := strings.Split(out, "\n")
+	for _, name := range []string{"inset_fits", "cursor_last"} {
+		if !slices.ContainsFunc(rows, func(row string) bool {
+			return strings.HasPrefix(row, "decided   "+name+": at the bit level") &&
+				strings.Contains(row, "the Oak solver); the Go decider agrees")
+		}) {
+			t.Fatalf("missing serialized solver agreement for %s:\n%s", name, out)
+		}
 	}
 }
 
