@@ -235,7 +235,15 @@ to it in every module build. Measured at 13.1 GB/s beside simdutf's 13.3
 `utf8.locate(bytes: []u8): u32` is its positioned form: the offset of the
 first ill-formed byte, or `len(bytes)` when well-formed — reject fast per
 step, then the scalar decoder from a sequence boundary (`70-strings.md`
-§4a). It agrees with `strings.utf8_first_error` on every input.
+§4a). It agrees with `utf8.first_error` on every input.
+
+The package is a leaf: it imports nothing, and `strings` builds on it
+(`docs/spec/72-utf8.md`). Its scalar operations are `utf8.is_scalar(value)`,
+`utf8.scalar_width(value)`, `utf8.count(src): Result[u32, utf8.Error]`,
+`utf8.first_error(src)`, and `utf8.first_error_at(src, start)`; the
+`strings` names `unicode_is_scalar`, `utf8_width`, `utf8_count`,
+`utf8_validate`, `utf8_first_error`, and `utf8_first_error_at` are derived
+from them.
 
 | Function | Semantics |
 | --- | --- |
@@ -275,7 +283,7 @@ tokens, the hand-written C ceiling, ahead of Vectorscan (0.18) and RE2
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
-| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end |
+| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |
 | `bytes.move_within(storage, dst, src, count)` | Overlap-safe move within one exclusive span or atomic failure |

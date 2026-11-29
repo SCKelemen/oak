@@ -379,8 +379,8 @@ transliteration of `Oak.Utf8Validity`.
 
 `utf8.locate` is the positioned form (`70-strings.md` §4a): the same
 steps, classified one at a time, and the first step whose error lanes — or
-carried `incomplete` mask — are nonzero hands over to
-`strings.utf8_first_error_at` from a sequence boundary found by stepping
+carried `incomplete` mask — are nonzero hands over to the package's own
+scalar `first_error_at` (`72-utf8.md`) from a sequence boundary found by stepping
 three bytes back and advancing over continuation bytes; everything before
 the step passed the vector classification, so the failing lead is within
 those three bytes. Reject fast, locate slow, as simdutf's `_with_errors`
