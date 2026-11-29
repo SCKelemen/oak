@@ -11,7 +11,7 @@ import (
 // dependency, no installed archive at analysis time, and no gRPC package.
 func TestE2EOakLibrariesNetworkImports(t *testing.T) {
 	for _, tc := range []struct{ pkg, member string }{
-		{"net", "net.IP"}, {"net/http", "http.Protocol"}, {"net/http/httptest", "httptest.Exchange"},
+		{"regex", "regex.Pattern"}, {"net", "net.IP"}, {"net/http", "http.Protocol"}, {"net/http/httptest", "httptest.Exchange"},
 		{"net/tls", "tls.Version"}, {"net/status", "status.Code"}, {"net/grpc/grpctest", "grpctest.Exchange"},
 	} {
 		pkg := tc.pkg

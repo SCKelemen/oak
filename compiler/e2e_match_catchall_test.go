@@ -1,10 +1,6 @@
 package compiler
 
-import (
-	"errors"
-	"strings"
-	"testing"
-)
+import "testing"
 
 // TestE2EMatchCatchAllBinding checks a catch-all arm that names its
 // scrutinee (`| other => other + 1`, docs/spec/30-adts-patterns.md) in
@@ -41,19 +37,14 @@ func TestE2EMatchCatchAllBinding(t *testing.T) {
 	}
 }
 
-// TestMatchCatchAllBindingThatCannotInline checks the one form the C
-// backend cannot lower exactly: inside a larger expression, a binding whose
-// scrutinee reads a global that a call in the arm writes. Reading the
-// scrutinee again would see the write, so the build stops with an error
-// that names the fix instead of emitting wrong C.
-func TestMatchCatchAllBindingThatCannotInline(t *testing.T) {
+// TestMatchCatchAllBindingCapturesTheScrutinee checks a binding whose
+// scrutinee reads a global that a call in the arm writes: the binding is
+// the scrutinee's value when the arm is chosen (docs/spec/30-adts-patterns.md),
+// so `bump() + k` adds 41 and 40. The backend once refused this shape;
+// the match now moves to statement form and captures the value.
+func TestMatchCatchAllBindingCapturesTheScrutinee(t *testing.T) {
 	src := "COUNTER: i32 = 40\n\nbump: (): i32 {\n  COUNTER = COUNTER + 1\n  COUNTER\n}\n\nmain: (): i32 {\n  x: i32 = (COUNTER ? 0 => 1 | k => bump() + k) * 2\n  x\n}\n"
-	_, err := New().WithSource("global.oak", src).EmitC().Get()
-	if err == nil || !strings.Contains(err.Error(), "bind the match to a local on its own line first") {
-		t.Fatalf("EmitC = %v, want the catch-all refusal", err)
-	}
-	var diagnostics *DiagnosticError
-	if errors.As(err, &diagnostics) {
-		t.Fatalf("the refusal is the backend's, not a checker diagnostic: %v", err)
+	if code, abnormal := buildAndRun(t, "global", src); abnormal || code != 162 {
+		t.Fatalf("exit = (%d, abnormal=%v), want 162", code, abnormal)
 	}
 }

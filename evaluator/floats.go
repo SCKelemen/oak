@@ -249,7 +249,7 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 	values := make([]float64, 0, len(call.Arguments))
 	for _, arg := range call.Arguments {
 		evaluated := Eval(arg, env)
-		if isError(evaluated) {
+		if isAbrupt(evaluated) {
 			return evaluated, true
 		}
 		f, isFloat := evaluated.(*object.Float)

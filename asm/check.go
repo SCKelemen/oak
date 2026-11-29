@@ -1290,6 +1290,8 @@ func (c *checker) bindContract() {
 	default:
 		if comp, isComposite := c.fn.Composites[ret]; isComposite {
 			switch {
+			case comp.OverAligned:
+				c.errorf(c.fn.Line, "return type %s is an over-aligned record requiring the platform aggregate ABI", ret)
 			case comp.HFA:
 				c.errorf(c.fn.Line, "return type %s is a homogeneous floating-point aggregate (v registers); v1 leaves it to the C backend", ret)
 			case comp.Size > 16:

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/diagnostic"
 )
 
@@ -149,5 +150,54 @@ func TestE2ENativeFloats(t *testing.T) {
 	_, _, cAbnormal := buildAndRunFrom(t, "native_float_trap_c", New().WithSource("trap.oak", nativeFloatTrapProgram))
 	if !nativeAbnormal || !cAbnormal {
 		t.Fatalf("an out-of-range trunc must trap in both realizations (native abnormal=%v, C abnormal=%v)", nativeAbnormal, cAbnormal)
+	}
+}
+
+// A sequential FMA reduction carries its rounded accumulator straight from
+// one iteration to the next. An extra move on either side lengthens this
+// dependence chain on real ARM64 cores. Ordinary multiplication/addition
+// retains its separate roundings in TestE2ENativeMultiplyAdd.
+func TestNativeFMAWritesItsAccumulator(t *testing.T) {
+	source := `
+reduce: (v: []FLOAT, k: FLOAT): FLOAT {
+  x: FLOAT = 0.0
+  i: u32 = 0
+  while i < len(v) {
+    x = fma(v[i], k, x)
+    i = i + 1
+  }
+  x
+}
+main: (): i32 = 0
+`
+	for _, width := range []string{"f32", "f64"} {
+		t.Run(width, func(t *testing.T) {
+			model, err := nativeShapeCompilation("reduce.oak", strings.ReplaceAll(source, "FLOAT", width)).Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, fn := range model.AsmFunctions {
+				if fn.Name != "reduce" {
+					continue
+				}
+				if got := model.NativeVerdicts[fn.Name]; got.Kind != asm.VerdictProven {
+					t.Fatal(got.Message)
+				}
+				found := false
+				for _, ins := range loopBody(fn) {
+					if ins.Mnemonic == "fmadd" {
+						found = true
+						if ins.Operands[0] != ins.Operands[3] {
+							t.Errorf("FMADD uses separate result and accumulator registers: %v", ins)
+						}
+					}
+				}
+				if !found {
+					t.Fatal("missing FMADD in sequential reduction")
+				}
+				return
+			}
+			t.Fatal("reduction missing from native program")
+		})
 	}
 }

@@ -84,13 +84,21 @@ needs no code. A binding whose initializer is not a compile-time constant
 (`OAK-T0501`, which the C backend also rejects) or that is placed in a linker
 section refuses the whole module, even when no function reads it.
 
-A read lowers to a constant exactly for a typed scalar binding that no statement
+A scalar read lowers to a constant for a typed scalar binding that no statement
 assigns, index-assigns, borrows or addresses, whose constant initializer folds
 at its checked width ([constant globals](90-backend.md#8a-constant-globals)), or
-which is declared without an initializer (zero, or `false`). Every other read
-refuses at that read with its reason: a written global (no mutable static
+which is declared without an initializer (zero, or `false`). Other scalar reads
+refuse with the corresponding reason: a written global (no mutable static
 storage), a measured constant (its value is the load's, and there is no hook), a
 target constant (a foreign header's), or storage of a type that needs memory.
+
+An initialized, immutable fixed array of 1–64 scalar integers or booleans
+can also be read as a lookup table. Its initializer may use earlier immutable
+scalar constants. The compiler evaluates each element at its declared width,
+emits the values as SSA constants and applies the ordinary full-width bounds
+check to dynamic indexes. Copying the table into a local produces an owned
+array. Taking the address of the global, borrowing it or writing an element
+requires storage outside this profile.
 
 ### 2.2 Statements, break and assert
 
@@ -443,8 +451,8 @@ adjacent edges fall through. Conditional edges keep lazy `if/else` transfers;
 all incoming phi values are captured before any destination local is written.
 Calls, dead-result traps, signed division overflow behavior, and all entry Bool
 guards remain. A 127-block cap reserves the byte validator's 128 control frames
-for forward labels, the function, and an internal `if`. Larger accepted CFGs and
-unmatched loops keep dispatch. Existing direct/loop/diamond fixtures are unchanged.
+for forward labels, the function, and an internal `if`. The emitter admits up to 256 CFG blocks per function. Larger
+forward graphs within this limit and unmatched loops use dispatch. Existing direct/loop/diamond fixtures are unchanged.
 
 This is generic bounded lowering, not a new optimization candidate or DAG node
 per block. The raw compatibility API consumes checked CFGs; production
@@ -461,8 +469,8 @@ formal translation verification.
 Tests execute retained pre-change bytes and current output against reference
 results. Another 64 generated graphs exercise 2,304 input pairs with shared
 joins, edge arguments, early returns, inverted polarity and shuffled blocks.
-Depth-boundary tests execute both the 127-block forward path and 128-block
-fallback, including unused trapping signed division at maximum nesting.
+Boundary tests execute the 127-block forward path and the 128- and
+256-block dispatcher paths, including unused trapping signed division at maximum nesting.
 Nested Unit calls also exposed a shared projection bug: structured DFS collected
 memory metadata in a different order from CFG scanning. The projector now sorts
 metadata by exact operation site before the unchanged authority comparison; it

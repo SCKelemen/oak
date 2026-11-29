@@ -50,7 +50,7 @@ var matchValueShapes = []matchValueShape{
 	{"unit variants and catch-all", "(c ? | .Red => u32(1) | _ => u32(7))", 0},
 	{"block arm", "(n ? | .Ok(v) => {\n    t: u32 = v + u32(1)\n    t - u32(1)\n  } | .Err(e) => e)", 0},
 	{"nested match arm", "(n ? | .Ok(v) => (m ? | .Ok(w) => v + w - w | .Err(w) => w) | .Err(e) => e)", 0},
-	{"record payload", "(pr ? | .Ok(p) => p.a + p.b | .Err(e) => e)", 0},
+	{"record payload", "(pr ? | .Got(p) => p.a + p.b | .Bad(e) => e)", 0},
 	// Only the selected arm runs, once.
 	{"effectful arms", "(n ? | .Ok(v) => tick(v) | .Err(e) => tick(e) + tick(e))", 1},
 	// The same statement form serves a Bool or scalar match whose arm is a
@@ -111,7 +111,7 @@ const matchValueDeclarations = `
 R: type = | Ok: u32 | Err: u32
 C: type = Red | Green | Blue
 P: type = struct { a: u32, b: u32 }
-PR: type = | Ok: P | Err: u32
+PR: type = | Got: P | Bad: u32
 
 calls: u32 = 0
 
@@ -147,7 +147,7 @@ slow2: (a: u32, b: u32): u32 {
 const matchValuePrelude = `  n: R = .Ok(u32(7))
   m: R = .Ok(u32(5))
   c: C = .Blue
-  pr: PR = .Ok(P { a: u32(3), b: u32(4) })
+  pr: PR = .Got(P { a: u32(3), b: u32(4) })
   flag: Bool = true
   s: u32 = u32(3)
   k: u32 = u32(3)

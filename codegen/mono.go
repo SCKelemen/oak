@@ -109,6 +109,9 @@ func argumentExpression(atom string) ast.Expression {
 // [4]Option[i32] flattens to Option with two arguments, matches no
 // two-parameter template, and stays an array.
 func (cg *CodeGenerator) genericAnnotationName(typeExpr ast.Expression) (string, bool) {
+	if cg.typeChecker != nil {
+		return cg.typeChecker.ADTApplicationName(typeExpr)
+	}
 	name, args, ok := flattenAnnotationApplication(typeExpr)
 	if !ok || len(args) == 0 {
 		return "", false
@@ -255,13 +258,64 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 		cg.emitUnsupportedRecordLayout(cg.cTypeName(unit.name))
 	}
 
-	// Tagged unions after every record they might carry.
+	// Tagged unions after every record they might carry, each after the
+	// unions its payloads name: `Opt[Res[i32, i32]]` holds a
+	// `Res_i32_i32` by value, and the alphabetical order emitted it
+	// second, so the C compiler met the payload's type before its
+	// declaration (review: adt-patterns-records F5).
+	byName := make(map[string]typeEmissionUnit, len(unions))
 	for _, unit := range unions {
-		if !emittedUnions[unit.name] {
-			cg.emitTypeUnit(unit, tc)
+		byName[unit.name] = unit
+	}
+	visiting := map[string]bool{}
+	var emitUnion func(unit typeEmissionUnit)
+	emitUnion = func(unit typeEmissionUnit) {
+		if emittedUnions[unit.name] || visiting[unit.name] {
+			return
 		}
+		visiting[unit.name] = true
+		for _, dependency := range cg.unionPayloadNames(unit) {
+			if dep, isUnion := byName[dependency]; isUnion {
+				emitUnion(dep)
+			}
+		}
+		cg.emitTypeUnit(unit, tc)
+		emittedUnions[unit.name] = true
+	}
+	for _, unit := range unions {
+		emitUnion(unit)
 	}
 	cg.emitAbstractAliases()
+}
+
+// unionPayloadNames lists the type names a union's variant payloads name:
+// a generic application by its mangled specialization, a plain type by
+// its name.
+func (cg *CodeGenerator) unionPayloadNames(unit typeEmissionUnit) []string {
+	adt := unit.declared
+	if adt == nil {
+		template, declared := cg.adtTypes[unit.instantiation.ADT]
+		if !declared {
+			return nil
+		}
+		specialized, ok := cg.specializeADT(template, *unit.instantiation)
+		if !ok {
+			return nil
+		}
+		adt = specialized
+	}
+	var names []string
+	for _, variant := range adt.Variants {
+		if variant.Payload == nil {
+			continue
+		}
+		if name, generic := cg.genericAnnotationName(variant.Payload); generic {
+			names = append(names, name)
+		} else if ident, isIdent := variant.Payload.(*ast.Identifier); isIdent {
+			names = append(names, ident.Value)
+		}
+	}
+	return names
 }
 
 // emitRecordUnions emits, ahead of a stuck record, the tagged unions its

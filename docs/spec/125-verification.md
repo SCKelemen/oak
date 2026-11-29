@@ -56,7 +56,11 @@ separate proposition language: the outer `∀` is the parameter list, a
 quantifier inside the body is an ordinary `Bool` expression the program
 can evaluate, and an existential over a wider type is stated by the
 function that produces the witness. In the exhaustive rung a quantifier
-is the interpreter's enumeration; at the bit level each binder is a fresh
+uses the interpreter's ordered enumeration. The symbolic rung requires the
+body and its reachable calls to be free of observable writes and possible
+traps before eliminating the binder. If the symbolic rule cannot apply,
+ordered execution can still settle a finite claim within budget. At the
+bit level each admitted binder is a fresh
 leaf of the blast and the quantifier is eliminated from the body's
 diagram bit by bit — `forall` the conjunction and `exists` the disjunction
 of the two cofactors at each of the binder's variables (Shannon's
@@ -611,7 +615,22 @@ rung runs in the solver too: the theorem is lowered to terms, the domain
 sized from the parameters' types, and every assignment evaluated in the
 interpreter's order (parameters in declaration order, values ascending,
 the last parameter fastest), the row reading `all N cases; enumerated in
-Oak` with the Go interpreter's enumeration as the cross-check; a theorem
+Oak` with the Go interpreter's enumeration as the cross-check. The finite
+rung admits a refined value when its predicate evaluates to true. A predicate
+evaluation error leaves membership undecided. A universal theorem over an
+empty domain holds in zero cases. An empty parameter or record field makes
+the whole product empty, including when an earlier factor exceeds the case
+budget. The standalone source parser currently declines a type declaration
+with a `where` predicate (reason 378). The checked frontend retains the
+predicate for enumeration and bit-level lowering. The Oak solver bounds every aggregate
+cardinality by its unsigned 32-bit case budget and decodes record fields in
+mixed radix. `Oak.SolverDomain` proves the sum and product checks extracted
+from the solver and the arithmetic used to split a record rank. Package state
+is an additional input to a theorem that accesses it (95-extraction.md §3).
+The finite interpreter enumerates explicit parameters and can read fixed
+globals. Access to mutable package storage or a host measurement leaves
+that evaluation open. The Lean statement takes the incoming package state
+as parameters and checks the Boolean result of a state update. A theorem
 outside the lowering's subset keeps the interpreter. Direction
 (§6): the extent facts (`50-borrowing.md`) decide a linear fragment inside
 the checker and are the next `decided` rung.
@@ -631,11 +650,12 @@ the Lean projection of the theorems and of every function they call is
 written to the named file (§5); a theorem the extractor cannot state (a
 recursive callee, a construct outside its subset) stays open with the
 extractor's reason and the projection carries the rest. With `--check`,
-Lean is run on the projection — the named executable, `lean` by default,
-invoked directly with the file as its one argument — and its diagnostics
-are read back by line: an open theorem whose statement drew no error is
-`proved`; one whose statement drew an error stays open with Lean's first
-message; an error outside every statement leaves them all open with it.
+the named Lean executable (`lean` by default) reads the written projection
+and an appended `#print axioms` query for each open theorem over standard
+input. A row becomes `proved` only when Lean reports its declaration's
+permitted axiom dependencies (§5). A missing report, an extra assumption,
+or an error in the statement leaves that row open. An error outside the
+statements and queries leaves every open row open.
 `--cases` bounds the exhaustive decider.
 
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
@@ -950,6 +970,13 @@ failing theorem refuted, the skips named), so the compiler is the only
 Go on that path. The guard-exclusivity theorems of `112-protocols.md` §1
 are generated and folded into their advisory rows the same way. Every
 row the Go command prints, the shell prints.
+The Go checker records which declarations the generator emitted. The Oak
+shell records the byte ranges of the generated obligations and guard pairs.
+A source theorem with a similar name retains its own claim and exit status.
+A collision with an actual generated name is a compilation error.
+The compiled witness and certificate rungs check the base and step
+obligations of a protocol invariant. Its predicate can legitimately fail on
+an unreachable state.
 `TestOakSolverAgrees` runs the default over the whole law corpus.
 
 `--witness` evaluates every decided theorem in the compiled program as
@@ -957,10 +984,12 @@ well, whichever decider settled it: `main` is replaced by a generated
 driver that loops over the parameter domains (u8, u16, i8, i16, `Bool`,
 payload-free sum types and a protocol's state type, their product within
 `--cases`) through the width-conversion rows, calls each theorem, and exits
-with the index of the first theorem that fails; the row gains `witnessed
-in the compiled program`, and a disagreement between the decider and the
-backend is reported as `refuted` — the differential witness of
-`85-discipline.md`, stated per theorem. A theorem whose parameters the
+with the one-based index of the first failing theorem or zero when all pass.
+Each driver covers at most 255 theorems so every index fits a process exit
+status. A successful prefix gains `witnessed in the compiled program`. The
+first failing row becomes `refuted`, and a fresh driver checks the remaining
+rows. A signal or an out-of-range exit code fails the witness run. This
+records the differential witness of `85-discipline.md` per theorem. A theorem whose parameters the
 driver cannot enumerate, or whose domain exceeds the bound, is left to the
 decider's verdict and named in the summary.
 
@@ -1033,7 +1062,10 @@ of them settles fails to check, and its proof is written by hand in a
 module that imports the projection; the projection is regenerated, never
 edited. The axioms of a checked statement are the standard three at most
 (`propext`, `Classical.choice`, `Quot.sound`), as for every theorem in
-`spec/lean`.
+`spec/lean`. The `--check` driver feeds Lean the exact saved projection
+and asks for each open statement's axiom dependencies in the same process.
+Promotion requires Lean's report for that declaration. A direct or transitive
+`sorryAx` or another assumption leaves that row open.
 
 What the projection does not say: the extractor's and the compiler's
 fidelity to the binary, which the extraction lane's tests and the

@@ -19,10 +19,14 @@ func (tc *TypeChecker) checkQuantifierExpression(expr *ast.QuantifierExpression)
 		return &BoolType{}
 	}
 	oldEnv := tc.env
-	tc.env = NewEnclosedTypeEnvironment(oldEnv)
-	defer func() { tc.env = oldEnv }()
+	// Binder type annotations all resolve outside the binder list.
+	bodyEnv := NewEnclosedTypeEnvironment(oldEnv)
 	for _, binder := range expr.Binders {
 		if binder == nil || binder.Name == nil {
+			continue
+		}
+		if _, duplicate := bodyEnv.store[binder.Name.Value]; duplicate {
+			tc.addCodedError(binder.Name, CodeRedeclared, "duplicate quantifier binder %s", binder.Name.Value)
 			continue
 		}
 		typ := tc.ParseTypeExpression(binder.Type)
@@ -33,10 +37,20 @@ func (tc *TypeChecker) checkQuantifierExpression(expr *ast.QuantifierExpression)
 		if reason := tc.QuantifierDomainReason(typ); reason != "" {
 			tc.addError(binder.Name, "quantifier binder %s ranges over %s, which is not a finite domain: %s", binder.Name.Value, typ, reason)
 		}
-		tc.env.SetType(binder.Name.Value, typ)
+		bodyEnv.SetType(binder.Name.Value, typ)
 	}
 	if expr.Body == nil || expr.Body.Block == nil {
 		return &BoolType{}
+	}
+	tc.env = bodyEnv
+	defer func() { tc.env = oldEnv }()
+	shadowed := tc.hideBinderFacts(bodyEnv.store)
+	defer tc.restoreBinderFacts(shadowed)
+	// A write at the end of one valuation can precede the first
+	// statement at the next. Keep only loop-invariant outer facts.
+	if len(tc.extentFacts) > 0 {
+		tc.killFactsAssignedBy(expr)
+		tc.killGlobalIndexFacts(expr.Body)
 	}
 	bodyType := tc.checkBlockExpression(expr.Body.Block, &BoolType{})
 	switch bodyType.(type) {
@@ -66,15 +80,18 @@ func (tc *TypeChecker) QuantifierDomainReason(typ Type) string {
 			return fmt.Sprintf("%s has more than 65536 values", t.Name)
 		}
 	case *ADTType:
-		variants, ok := tc.ADTVariants(t.Name)
-		if !ok {
+		adt := tc.adtTypes[t.Name]
+		if adt == nil || len(adt.TypeParams) != 0 {
 			return fmt.Sprintf("%s is generic or undeclared", t.Name)
 		}
-		for _, variant := range variants {
-			if variant.Payload == nil {
+		if len(adt.Variants) > 1<<16 {
+			return fmt.Sprintf("%s has more than 65536 values", t.Name)
+		}
+		for _, variant := range adt.Variants {
+			if variant.Payload == "" {
 				continue
 			}
-			if _, isUnit := variant.Payload.(*UnitType); isUnit {
+			if _, isUnit := tc.variantPayloadType(t, variant).(*UnitType); isUnit {
 				continue
 			}
 			return fmt.Sprintf("variant %s.%s carries a payload", t.Name, variant.Name)

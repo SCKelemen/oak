@@ -10,11 +10,14 @@ package typechecker
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -23,16 +26,80 @@ import (
 type Instantiation struct {
 	ADT  string
 	Args []string
+	// symbol is filled for an instantiation registered for emission.
+	symbol string
 }
 
 // MangledName is the instantiation's flat Oak-level name (the backend adds
 // its usual oak_ prefix). Built only from parser-validated identifiers and
 // the primitive table.
 func (inst Instantiation) MangledName() string {
+	if inst.symbol != "" {
+		return inst.symbol
+	}
 	if len(inst.Args) == 0 {
 		return inst.ADT
 	}
 	return inst.ADT + "_" + strings.Join(inst.Args, "_")
+}
+
+// ChooseName keeps the customary spelling whenever it identifies this tuple.
+// If another tuple already owns it, separators between escaped components
+// preserve every boundary, including underscores inside declaration names.
+// See Oak.Monomorphization.encodeArgs_injective.
+func (inst Instantiation) ChooseName(known map[string]Instantiation, reserved bool) (name string, cached bool) {
+	return inst.chooseName(inst.MangledName(), known, reserved)
+}
+
+func (inst Instantiation) chooseName(short string, known map[string]Instantiation, reserved bool) (name string, cached bool) {
+	name = short
+	previous, found := known[name]
+	if (!found && !reserved) || (found && previous.ADT == inst.ADT && slices.Equal(previous.Args, inst.Args)) {
+		return name, found
+	}
+
+	var out strings.Builder
+	out.WriteString("__oak_spec__")
+	writeComponent := func(component string) {
+		out.WriteString(modules.Escape(component))
+		out.WriteString(modules.Separator)
+	}
+	writeComponent(inst.ADT)
+	for _, atom := range inst.Args {
+		writeComponent(atom)
+	}
+	name = out.String()
+	previous, found = known[name]
+	if found && (previous.ADT != inst.ADT || !slices.Equal(previous.Args, inst.Args)) {
+		return "", false
+	}
+	return name, found
+}
+
+// specializationName resolves one tuple across the shared namespace of
+// emitted types and functions. A source declaration may also own its short
+// spelling. Validation checkers adopt the same allocation choices.
+func (tc *TypeChecker) specializationName(inst Instantiation) (string, bool) {
+	short := inst.MangledName()
+	_, reserved := tc.specializationReserved[short]
+	return inst.chooseName(short, tc.specializationNames, reserved)
+}
+
+func (tc *TypeChecker) registerSpecialization(name string, inst Instantiation) {
+	if tc.specializationNames == nil {
+		tc.specializationNames = make(map[string]Instantiation)
+	}
+	if strings.HasPrefix(name, "__oak_spec__") {
+		inst.symbol = name
+	}
+	tc.specializationNames[name] = inst
+}
+
+// AdoptSpecializationNames copies only the assignment of symbols to
+// tuples. The optimizer's validator independently checks their declarations
+// and bodies, even when rewritten syntax visits applications in a new order.
+func (tc *TypeChecker) AdoptSpecializationNames(from *TypeChecker) {
+	tc.specializationNames = maps.Clone(from.specializationNames)
 }
 
 // ConstIntType is a compile-time integer used as a type argument — a const
@@ -150,6 +217,19 @@ func foldConstLength(operator string, left, right int64) (int64, bool) {
 // ArgumentSpelling renders a concrete type argument back to type-expression
 // syntax, for substitution into templates.
 func ArgumentSpelling(arg Type) (ast.Expression, bool) {
+	// Specialization still needs the type's structure. Flattening a nested
+	// application to its linker name loses its arguments on the next check.
+	if application, ok := arg.(*GenericType); ok {
+		var expr ast.Expression = &ast.Identifier{Value: application.Name}
+		for _, inner := range application.TypeArgs {
+			spelling, ok := ArgumentSpelling(inner)
+			if !ok {
+				return nil, false
+			}
+			expr = &ast.IndexExpression{TypeForm: ast.IndexGenericType, Left: expr, Index: spelling}
+		}
+		return expr, true
+	}
 	if constInt, isConst := arg.(*ConstIntType); isConst {
 		digits := strconv.FormatInt(constInt.Value, 10)
 		return &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: constInt.Value}, true
@@ -168,6 +248,9 @@ func ArgumentSpelling(arg Type) (ast.Expression, bool) {
 func typeAtom(argType Type) (string, bool) {
 	switch t := argType.(type) {
 	case *PrimitiveType:
+		if t.Refinement != "" {
+			return t.Refinement, true
+		}
 		return normalizePrimitiveName(t.Name), true
 	case *BoolType:
 		return "Bool", true
@@ -199,24 +282,85 @@ func typeAtom(argType Type) (string, bool) {
 // mangled name. Unknown ADTs, empty argument lists, and unmangleable
 // arguments record nothing.
 func (tc *TypeChecker) recordADTInstantiation(name string, args []Type) (string, bool) {
+	return tc.adtInstantiationName(name, args, true)
+}
+
+// ADTInstantiationName resolves a checked generic type without registering
+// new instances. Backends consume the same symbol chosen during checking.
+func (tc *TypeChecker) ADTInstantiationName(name string, args []Type) (string, bool) {
+	return tc.adtInstantiationName(name, args, false)
+}
+
+func (tc *TypeChecker) argumentAtom(arg Type, register bool) (string, bool) {
+	if generic, ok := arg.(*GenericType); ok && len(generic.TypeArgs) != 0 {
+		return tc.adtInstantiationName(generic.Name, generic.TypeArgs, register)
+	}
+	return typeAtom(arg)
+}
+
+func (tc *TypeChecker) adtInstantiationName(name string, args []Type, register bool) (string, bool) {
 	if len(args) == 0 {
 		return "", false
 	}
 	atoms := make([]string, 0, len(args))
 	for _, arg := range args {
-		atom, ok := typeAtom(arg)
+		atom, ok := tc.argumentAtom(arg, register)
 		if !ok {
 			return "", false
 		}
 		atoms = append(atoms, atom)
 	}
 	inst := Instantiation{ADT: name, Args: atoms}
-	mangled := inst.MangledName()
-	if tc.adtInstantiations == nil {
-		tc.adtInstantiations = make(map[string]Instantiation)
+	symbol, cached := tc.specializationName(inst)
+	if symbol == "" {
+		return "", false
 	}
-	tc.adtInstantiations[mangled] = inst
-	return mangled, true
+	if tc.adtInstantiations[symbol] {
+		return symbol, true
+	}
+	if !register {
+		return "", false
+	}
+	if !cached {
+		tc.registerSpecialization(symbol, inst)
+	}
+	if tc.adtInstantiations == nil {
+		tc.adtInstantiations = make(map[string]bool)
+	}
+	tc.adtInstantiations[symbol] = true
+	return symbol, true
+}
+
+// ADTApplicationName resolves parsed annotation syntax to the checked
+// specialization, recursively retaining nested applications and aliases.
+func (tc *TypeChecker) ADTApplicationName(expr ast.Expression) (string, bool) {
+	name, args, ok := lenientFlattenApplication(expr)
+	if !ok || len(args) == 0 {
+		return "", false
+	}
+	atoms := make([]string, 0, len(args))
+	for _, arg := range args {
+		var atom string
+		switch node := arg.(type) {
+		case *ast.Identifier:
+			atom = normalizePrimitiveName(node.Value)
+		case *ast.IntegerLiteral:
+			atom = strconv.FormatInt(node.Value, 10)
+		case *ast.IndexExpression:
+			atom, ok = tc.RefinementApplicationName(node)
+			if !ok {
+				atom, ok = tc.ADTApplicationName(node)
+			}
+			if !ok {
+				return "", false
+			}
+		default:
+			return "", false
+		}
+		atoms = append(atoms, atom)
+	}
+	symbol, cached := tc.specializationName(Instantiation{ADT: name, Args: atoms})
+	return symbol, cached && tc.adtInstantiations[symbol]
 }
 
 // recordVariantResolution notes which instantiation a variant expression
@@ -532,7 +676,7 @@ func (tc *TypeChecker) ADTInstantiations() []Instantiation {
 	sort.Strings(names)
 	instantiations := make([]Instantiation, 0, len(names))
 	for _, name := range names {
-		instantiations = append(instantiations, tc.adtInstantiations[name])
+		instantiations = append(instantiations, tc.specializationNames[name])
 	}
 	return instantiations
 }

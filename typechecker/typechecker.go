@@ -580,7 +580,7 @@ type TypeChecker struct {
 	// Monomorphization records (typechecker/mono.go): the concrete
 	// generic-ADT instantiations the program uses and the instantiation
 	// each variant expression / match scrutinee was checked against.
-	adtInstantiations map[string]Instantiation
+	adtInstantiations map[string]bool
 	// loopDepth counts the while bodies enclosing the statement being
 	// checked; a function body starts a fresh count.
 	loopDepth          int
@@ -598,9 +598,6 @@ type TypeChecker struct {
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
-	// boolFacts remembers, per Bool binding, the extent facts of the
-	// condition assigned to it (typechecker/extents.go).
-	boolFacts map[string][]extentFact
 	// globalIndexNames are the top-level scalar variables admitted as
 	// index participants of extent facts (typechecker/extents.go
 	// globalIndexBinding); a call to a program function kills their facts.
@@ -687,10 +684,9 @@ type TypeChecker struct {
 	asmBackedFunctions       map[string]bool
 	functionTemplates        map[string]*ast.FunctionStatement
 	functionInstantiations   map[string]*ast.FunctionStatement
-	// instantiationTemplates maps each specialization's mangled name back
-	// to its template, so resource contracts declared for a template apply
-	// to every specialization (docs/spec/50-borrowing.md section 9).
-	instantiationTemplates     map[string]string
+	// All emitted type and function specializations share the symbol table.
+	specializationNames        map[string]Instantiation
+	specializationReserved     map[string]bool
 	functionInstantiationOrder []string
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary
@@ -918,6 +914,9 @@ func constParameterKind(param *ast.TypeParameter) string {
 }
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
+	if !tc.checkPackageCallableNames(program) {
+		return
+	}
 	// Bounds facts may use an exact global only when no statement anywhere in
 	// the program writes or addresses it. Collect that negative fact before
 	// declaration order starts checking function bodies (globals.go).
@@ -1063,7 +1062,7 @@ func (tc *TypeChecker) recordGlobalOwners(program *ast.Program) {
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case *ast.FunctionStatement:
-			if s.Name != nil {
+			if s.Name != nil && s.Receiver == nil {
 				tc.globalOwners[s.Name.Value] = tc.packageOf(s.Name.Token)
 			}
 		case *ast.VariableDeclaration:
@@ -1532,7 +1531,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		if !ok || fn == nil || fn.Name == nil || fn.Receiver == nil {
 			continue
 		}
-		if key := methodBarrierKey(fn); key != "" {
+		if key := CallableBindingName(fn); key != "" {
 			if _, exists := tc.env.Get(key); !exists {
 				if scheme := tc.predeclaredMethodBarrierScheme(fn); scheme != nil {
 					tc.env.Set(key, scheme)
@@ -1547,10 +1546,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 			if !ok || fn == nil || fn.Name == nil {
 				continue
 			}
-			key := fn.Name.Value
-			if fn.Receiver != nil {
-				key = methodBarrierKey(fn)
-			}
+			key := CallableBindingName(fn)
 			if key == "" {
 				continue
 			}
@@ -1661,15 +1657,63 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 	}
 }
 
-func methodBarrierKey(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil || fn.Receiver == nil {
+// CallableBindingName names the slot shared by signature predeclaration,
+// authority analysis, and finalization. Imported receiver type names have
+// already been qualified by the package loader.
+func CallableBindingName(fn *ast.FunctionStatement) string {
+	if fn == nil || fn.Name == nil {
 		return ""
 	}
-	receiver, ok := fn.Receiver.Type.(*ast.Identifier)
-	if !ok || receiver.Value == "" {
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
 		return ""
 	}
-	return receiver.Value + "::" + fn.Name.Value
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
+
+// Diagnose ambiguous callables before templates, signatures, or flow facts
+// can retain either declaration as the meaning of the same source name.
+func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
+	seen := make(map[string]bool, len(program.Statements))
+	valid := true
+	hasTemplate := false
+	for _, stmt := range program.Statements {
+		var id *ast.Identifier
+		var name string
+		callable := false
+		switch decl := stmt.(type) {
+		case *ast.FunctionStatement:
+			id, name, callable = decl.Name, CallableBindingName(decl), true
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
+		case *ast.VariableDeclaration:
+			id = decl.Name
+		case *ast.ADTType:
+			id = decl.Name
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
+		case *ast.InterfaceType:
+			id = decl.Name
+		default:
+			continue
+		}
+		if id == nil {
+			continue
+		}
+		if !callable {
+			name = id.Value
+		}
+		if firstCallable, exists := seen[name]; exists && (callable || firstCallable) {
+			tc.addCodedError(id, CodeRedeclared, "%s already declared in this package", name)
+			valid = false
+			continue
+		}
+		seen[name] = callable
+	}
+	if hasTemplate {
+		tc.specializationReserved = seen
+	}
+	return valid
 }
 
 // CheckExpression type checks a single expression and returns its type
@@ -2579,12 +2623,14 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	// Type check function body (BlockStatement - check last expression)
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
+	outerFacts := tc.enterCallableFacts(fn.Parameters, paramTypes)
 	var returnType Type
 	if typed {
 		returnType = tc.checkBlockExpression(fn.Body, declaredReturn)
 	} else {
 		returnType = tc.checkBlockExpression(fn.Body)
 	}
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if returnType == nil {
 		returnType = &UnitType{}
@@ -4029,6 +4075,11 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			continue
 		}
 
+		tc.restoreDead(armsBefore)
+		// Capture the pattern's own binders before installing a narrowed
+		// type for the original scrutinee.
+		shadowed := tc.hideBinderFacts(armEnv.store)
+
 		// Type narrowing: use lattice narrowing
 		narrowedType := NarrowType(scrutineeType, arm.Pattern)
 
@@ -4049,7 +4100,6 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		var armType Type
 		// Arms are alternatives: each starts from the facts live before the
 		// match, and the union of their kills applies afterwards.
-		tc.restoreDead(armsBefore)
 		armMark := tc.enterArmFacts(expr, arm)
 		if statementPosition {
 			armType = tc.checkExpressionContext(arm.Body, true)
@@ -4059,6 +4109,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			armType = tc.checkExpression(arm.Body)
 		}
 		tc.popExtentFacts(armMark)
+		tc.restoreBinderFacts(shadowed)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		if armType == nil {
 			// Unreachable or error - use never type
@@ -4168,6 +4219,14 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 		if !litType.Equals(expectedType) {
 			tc.addError(p.Value, "pattern literal type %s does not match expected type %s", litType, expectedType)
 			return nil
+		}
+		if str, isString := p.Value.(*ast.StringLiteral); isString {
+			// A string pattern compares contents: the backend tests it with
+			// the string equality, which it emits when one is recorded.
+			if tc.equalityTypes == nil {
+				tc.equalityTypes = map[tokenKey]string{}
+			}
+			tc.equalityTypes[positionKey(str.Token)] = "string"
 		}
 		return expectedType
 	case *ast.VariantPattern:
@@ -4366,7 +4425,9 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 
 	fields := make(map[string]Type)
 	holdsBuffer := false
-	for name, fieldExpr := range expr.Fields {
+	// A field can contain a block that changes the facts available to
+	// later fields. Check values in the same order they execute.
+	for name, fieldExpr := range expr.FieldValues {
 		// Check if this looks like a type definition context
 		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
 		// In value contexts, field expressions are values
@@ -4468,6 +4529,10 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	if expr.TypeForm == ast.IndexGenericType {
+		tc.addError(expr, "type application %s cannot be used as a value", expr)
+		return nil
+	}
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
 	// We check this BEFORE checking leftType because type names aren't in the value environment
@@ -5221,18 +5286,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// return type.
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
-	// Parameters of a refined type carry the refinement's predicate into
-	// the body as extent facts (typechecker/refinements.go); the facts are
-	// read in the body's scope, where the parameters are local bindings.
-	var refinementFacts []extentFact
-	for i, param := range stmt.Parameters {
-		if i < len(paramTypes) {
-			refinementFacts = append(refinementFacts, tc.refinementFacts(param.Name.Value, paramTypes[i])...)
-		}
-	}
-	refinementMark := tc.pushExtentFacts(refinementFacts)
+	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
-	tc.popExtentFacts(refinementMark)
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if bodyType == nil {
 		bodyType = &UnitType{}
@@ -5262,7 +5318,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Preserve any persistent state committed by callers that appeared before
 	// this declaration; finalization must not reopen a barred generic.
-	predeclared, _ := tc.env.Get(stmt.Name.Value)
+	key := CallableBindingName(stmt)
+	predeclared, _ := tc.env.Get(key)
 
 	// Store function type in environment
 	funcType := &FunctionType{
@@ -5298,19 +5355,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		predeclared.GeneralizationBarriers |= funcScheme.GeneralizationBarriers
 		funcScheme = predeclared
 	}
-	tc.env.Set(stmt.Name.Value, funcScheme)
-
-	// If this is a method, also store it with TypeName::methodName key
-	if stmt.Receiver != nil {
-		receiverType := tc.parseTypeExpressionInEnv(stmt.Receiver.Type, funcEnv)
-		if receiverType != nil {
-			// For ADT types, use the type name
-			if adtType, ok := receiverType.(*ADTType); ok {
-				methodKey := fmt.Sprintf("%s::%s", adtType.Name, stmt.Name.Value)
-				tc.env.Set(methodKey, funcScheme)
-			}
-		}
-	}
+	tc.env.Set(key, funcScheme)
 }
 
 func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
