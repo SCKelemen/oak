@@ -74,6 +74,10 @@ const (
 
 func TestStarvationClassification(t *testing.T) {
 	timeout := 2 * time.Second
+	used := usedBudget(timeout, false)
+	if used != 31250*time.Microsecond || usedBudget(timeout, true) != sanitizedStartup || usedBudget(64*time.Second, true) != time.Second || usedBudget(64*time.Second, false) != time.Second {
+		t.Fatalf("usedBudget: %s plain, %s sanitized at 2s; %s sanitized at 64s", used, usedBudget(timeout, true), usedBudget(64*time.Second, true))
+	}
 	for _, c := range []struct {
 		name string
 		out  outcome
@@ -88,7 +92,7 @@ func TestStarvationClassification(t *testing.T) {
 		{"the whole budget", outcome{timedOut: true, cpuKnown: true, cpu: timeout}, false},
 		{"unmeasured", outcome{timedOut: true}, true},
 	} {
-		if got := suspectedStarved(c.out, timeout); got != c.want {
+		if got := suspectedStarved(c.out, used); got != c.want {
 			t.Errorf("%s: suspectedStarved = %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -130,10 +134,10 @@ func TestSpinningTimeoutIsNotRetried(t *testing.T) {
 				if !out.timedOut {
 					t.Fatalf("execution %d of a spinning case ended by itself: %+v", i, out)
 				}
-				if !last && !suspectedStarved(out, cfg.Timeout) {
+				if !last && !suspectedStarved(out, usedBudget(cfg.Timeout, false)) {
 					t.Fatalf("execution %d used %s of processor time and was executed again", i, out.cpu)
 				}
-				if last && suspectedStarved(out, cfg.Timeout) && r.TimeoutRetries != cfg.TimeoutRetries {
+				if last && suspectedStarved(out, usedBudget(cfg.Timeout, false)) && r.TimeoutRetries != cfg.TimeoutRetries {
 					t.Fatalf("execution %d was suspected of starvation and not executed again: %+v", i, out)
 				}
 			}
@@ -201,7 +205,7 @@ func TestBlockedTimeoutIsReportedAfterRetries(t *testing.T) {
 			if r.TimeoutRetries != cfg.TimeoutRetries {
 				t.Fatalf("a blocked case is re-executed %d times, got %d: %+v", cfg.TimeoutRetries, r.TimeoutRetries, r)
 			}
-			if r.TimeoutCPUNanos == nil || time.Duration(*r.TimeoutCPUNanos) >= cfg.Timeout/starvedShare {
+			if r.TimeoutCPUNanos == nil || time.Duration(*r.TimeoutCPUNanos) >= usedBudget(cfg.Timeout, false) {
 				t.Fatalf("a blocked case uses next to no processor time: %+v", r)
 			}
 			artifact := r.Artifact

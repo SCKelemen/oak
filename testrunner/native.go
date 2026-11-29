@@ -85,7 +85,10 @@ type nativeProgram struct {
 	// runner beside it (docs/spec/110-testing.md, "Timeouts and starvation").
 	retries int
 	retried atomic.Int64
-	alone   sync.RWMutex
+	// used is the processor time at which a timed-out execution counts as
+	// having used its budget (usedBudget).
+	used  time.Duration
+	alone sync.RWMutex
 	// starve is a test hook: asked once per execution with the registry
 	// index, a true answer stops the execution's process before it can run
 	// the case, which simulates a machine that does not schedule it.
@@ -117,7 +120,8 @@ type outcome struct {
 	retries  int
 }
 
-// starvedShare is the classification threshold of a timed-out execution
+// starvedShare is the classification threshold of a timed-out execution in
+// a plain build
 // (docs/spec/110-testing.md, "Timeouts and starvation"): one that consumed
 // less than timeout/starvedShare of processor time is suspected of having
 // been starved. A case that was not scheduled, or that blocks, has used a
@@ -126,13 +130,36 @@ type outcome struct {
 // sixty-fourth of the budget (31.25 ms of 2 s) lies between the two.
 const starvedShare = 64
 
+// sanitizedStartup is the least processor time that counts as a used
+// budget in a sanitized build. A sanitizer runtime costs processor time
+// before the case's first instruction — measured on darwin/arm64 for a
+// case that only blocks: 20 to 24 ms in a fork of an AddressSanitizer
+// worker and 50 to 70 ms in a process of its own, 80 to 245 ms in a fork
+// of a ThreadSanitizer worker — so a case that never ran would pass the
+// plain threshold. Half a second is twice the largest of those. A
+// spinning case under a short --timeout may receive less; it is then
+// executed again, which costs time and changes no verdict.
+const sanitizedStartup = 500 * time.Millisecond
+
+// usedBudget is the classification threshold of a timed-out execution
+// under timeout: a sixty-fourth of it, and in a sanitized build at least
+// sanitizedStartup.
+func usedBudget(timeout time.Duration, sanitized bool) time.Duration {
+	used := timeout / starvedShare
+	if sanitized {
+		used = max(used, sanitizedStartup)
+	}
+	return used
+}
+
 // suspectedStarved reports whether a timed-out execution may have been
-// denied the processor rather than have used its budget. An unknown
-// processor time is suspected too: the worker that would have reported it
-// was itself not scheduled in time. The answer never decides the verdict
-// alone; it only selects the executions worth running again.
-func suspectedStarved(out outcome, timeout time.Duration) bool {
-	return out.timedOut && (!out.cpuKnown || out.cpu < timeout/starvedShare)
+// denied the processor rather than have used its budget, which is `used`
+// of processor time (usedBudget). An unknown processor time is suspected
+// too: the worker that would have reported it was itself not scheduled in
+// time. The answer never decides the verdict alone; it only selects the
+// executions worth running again.
+func suspectedStarved(out outcome, used time.Duration) bool {
+	return out.timedOut && (!out.cpuKnown || out.cpu < used)
 }
 
 // run executes one case and applies the starvation rule to a timeout
@@ -150,7 +177,7 @@ func (p *nativeProgram) run(index int, input []byte) outcome {
 	if p.observe != nil {
 		p.observe(out)
 	}
-	if p.retries <= 0 || !suspectedStarved(out, p.timeout) {
+	if p.retries <= 0 || !suspectedStarved(out, p.used) {
 		return out
 	}
 	p.alone.Lock()
@@ -162,7 +189,7 @@ func (p *nativeProgram) run(index int, input []byte) outcome {
 		if p.observe != nil {
 			p.observe(out)
 		}
-		if !suspectedStarved(out, p.timeout) {
+		if !suspectedStarved(out, p.used) {
 			break
 		}
 	}
@@ -396,7 +423,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, used: usedBudget(cfg.Timeout, sanitized), starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments

@@ -230,9 +230,11 @@ test, and the runner separates it from one as follows.
    the child's time as the worker reports it (above). Descendants the case
    started and did not reap are not included. `c` is *unknown* when a
    resident worker did not reply within its grace period.
-3. *Classification.* If `c ≥ --timeout / 64`, the case was running and
+3. *Classification.* Let the threshold `u` be `--timeout / 64`, and in a
+   sanitized build (`--sanitize`) at least 500 ms. If `c ≥ u`, the case was
+   running and
    used up its budget: the outcome is `timeout`, at once. Otherwise — `c`
-   below a sixty-fourth of the limit (31.25 ms of the default 2 s), or
+   below the threshold (31.25 ms of the default 2 s), or
    unknown — the execution is *suspected of starvation*. The threshold
    sits between the two populations it separates: a case that was not
    scheduled or that blocks has used a millisecond or less (process
@@ -250,7 +252,7 @@ test, and the runner separates it from one as follows.
    it ends before the limit, its outcome — pass, discard, or failure — is
    the case's outcome, with the same consequences as if the first
    execution had produced it (a failure is confirmed, minimized and saved
-   as usual). If it times out with `c ≥ --timeout / 64`, the outcome is
+   as usual). If it times out with `c ≥ u`, the outcome is
    `timeout`. If it is suspected again, it is re-executed again, at most
    `--timeout-retries` times in all (default 2; 0..16); after the last one
    the outcome is `timeout`.
@@ -306,7 +308,45 @@ different in verdict. Under an emulator (below) the process the runner
 started is the emulator, so `c` is the emulator's processor time,
 translation included: a spinning guest keeps the emulator spinning and a
 blocked or unscheduled one leaves it idle, so the classification holds,
-with the emulator's start-up cost counted against the same sixty-fourth.
+with the emulator's start-up cost counted against the same threshold.
+
+*Sanitized builds* (`--sanitize`, `115-tooling.md` §1a). The rule is the
+same; three things differ in the process it watches.
+
+- A sanitizer runtime uses processor time before the case's first
+  instruction, and a resident worker's fork inherits the runtime's state.
+  Measured on darwin/arm64 for a case that only blocks: 20 to 24 ms in a
+  fork of an AddressSanitizer worker and 50 to 70 ms in a process of its
+  own; 80 to 245 ms in a fork of a ThreadSanitizer worker and under 5 ms
+  in a process of its own; under 8 ms with UndefinedBehaviorSanitizer
+  alone; on Linux arm64 (gcc 14) at most 15 ms under each of address,
+  undefined, thread, leak and hwaddress. That can exceed a sixty-fourth even of the default sanitized
+  timeout (20 s: 312.5 ms), so a sanitized case that never ran would be
+  classified as having used its budget; hence the floor of 500 ms, twice
+  the largest start-up measured, which is the threshold for every
+  sanitized timeout up to 32 s. A spinning sanitized case that received
+  less than 500 ms — possible under a short explicit `--timeout` — is
+  executed again before it is reported: slower, the same verdict.
+- A sanitizer's report is the process's own output and exit status
+  (`exit:…`, class crash, the report in `output`), written before the
+  process ends by itself. Such an execution is not timed out and the rule
+  does not touch it; when its first execution was starved, the
+  re-execution produces the same report and the same signature.
+- Symbolizing a report starts symbolizer processes (`atos` on macOS) whose
+  processor time is not the case's, and takes seconds on a loaded machine;
+  that is why a sanitized case's default timeout is at least 20 s. A case
+  that reaches a shorter explicit limit while its report is being written
+  has used little processor time of its own, is executed again, and is
+  reported as `timeout` if the report does not finish then either
+  (observed: an AddressSanitizer report under `--timeout 5s` at a load
+  average above 300, five executions). The part of the report written by
+  then is kept in `output` when the worker or the process's pipe delivered
+  it. The remedy is a larger `--timeout`; the finding is not reported as
+  anything it is not.
+
+A resident worker's reply on the deadline carries the output the killed
+case had written, so a timed-out case reports its output in both isolation
+modes.
 Source-specific assertion diffs, subtests, cleanup callbacks, expected-trap
 annotations, and compile-fail registration are not yet part of this API.
 

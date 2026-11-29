@@ -778,6 +778,7 @@ targets that times out has been starved by the machine, not delayed by the
 checker; there is nothing in the target to cut. The runner recognizes the
 situation (`110-testing.md`, "Timeouts and starvation"): an execution that
 reaches the limit having used less than a sixty-fourth of it in processor time
+(at least 500 ms in a sanitized build)
 is executed again, alone, and the case is a `timeout` only if that times out
 too; a run that needed it says so (`timeout_retries` in the result, `N
 timeout retries` in the summary line). A larger `--timeout` remains the
