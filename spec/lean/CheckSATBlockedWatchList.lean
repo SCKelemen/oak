@@ -1,4 +1,4 @@
-import Oak.SATBlockedWatchList
+import Oak.SATFirstWatchMiss
 import Lean
 
 open Oak Oak.SATPropagation Oak.SATPropagation.BlockedWatchList
@@ -103,10 +103,104 @@ example : Queue.watchList layout true (Queue.initial layout input) 3 = none := b
 example : Queue.watchList layout true (Queue.initial layout input) 4 =
     some (input, SAT_NONE, 1, 0, 4, SAT_NONE) := by decide +kernel
 
+-- Add two unwatched slots to the third clause, preserving the order of the
+-- physical regions. Its circular cursor begins at slot three, so exhaustion
+-- must visit slots three and two while leaving the two preceding hits intact.
+private def wideLayout : SatLayout :=
+  { layout with
+    store_cap := 9, watch_head_at := 35, watch_next_at := 45, watch_block_at := 51, remap_at := 57, state_at := 60 }
+
+private def wide (x2 : UInt32) : Array UInt32 :=
+  #[2,2,x2,1,0,                                -- assignments
+    0,0,0,0,0, 0,0,0,0,0,                     -- levels and reasons
+    3,1,6,4,0,                                 -- x2 is on the trail only in the conflict case
+    0,2,5, 2,3,4,                              -- starts and widths
+    0,3, 0,3,7, 0,5,2,7,                       -- widening the last clause shifts the watch tables
+    0,SAT_NONE,SAT_NONE,1,SAT_NONE,5,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
+    2,3,4,SAT_NONE,SAT_NONE,SAT_NONE,
+    3,0,3,0,5,0, 2,2,3,                        -- cursor 3 in the last clause
+    0,0,0,(if x2 = 0 then 3 else 4),1,0,0,0,0,0,
+    0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,
+    0,0,0,0,0,0,4294967294,4294967293,1,0]
+
+private def missed (x2 : UInt32) : Watch := ⟨2,0,SAT_NONE,5,x2,5,4,3⟩
+private def q (x2 : UInt32) := Queue.initial wideLayout (wide x2)
+
+private theorem fourSlots {i : UInt32} (bound : i < 4) : i = 0 ∨ i = 1 ∨ i = 2 ∨ i = 3 := by
+  have h : i.toNat < 4 := UInt32.lt_iff_toNat_lt.mp bound
+  have v : i.toNat = 0 ∨ i.toNat = 1 ∨ i.toNat = 2 ∨ i.toNat = 3 := by omega
+  exact v.imp UInt32.toNat_inj.mp (Or.imp UInt32.toNat_inj.mp (Or.imp UInt32.toNat_inj.mp UInt32.toNat_inj.mp))
+
+private theorem atMiss (x2 : UInt32) (value : x2 = 0 ∨ x2 = 1) :
+    FirstWatchMiss.Reached wideLayout (q x2) true [0,2] 4 (missed x2) := by
+  refine ⟨rfl, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, Or.inr (by change (2 : UInt32) ≤ 3 ∧ (3 : UInt32) < 4; decide), ?_⟩
+  · rcases value with rfl | rfl <;> decide +kernel
+  · rcases value with rfl | rfl <;> constructor <;> decide +kernel
+  · rcases value with rfl | rfl <;> decide +kernel
+  · refine ⟨[], ?_⟩
+    change Represents wideLayout _ _ [0,2,4]
+    rcases value with rfl | rfl <;> simp only [Represents, Chain, Pointer.valid, Pointer.read, Pointer.addr] <;> decide +kernel
+  · intro i hi
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hi
+    rcases hi with rfl | rfl <;> rcases value with rfl | rfl <;> unfold Hit <;> decide +kernel
+  · rcases value with rfl | rfl <;> refine ⟨by decide, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    all_goals first | (unfold Fits; decide +kernel) | (intro; unfold Fits; decide +kernel)
+  · rcases value with rfl | rfl <;> rfl
+  · rcases value with rfl | rfl <;> refine ⟨by decide +kernel, by decide +kernel, by decide +kernel, ?_⟩
+    all_goals intro i hi; rcases fourSlots hi with rfl | rfl | rfl | rfl <;> decide +kernel
+  · rcases value with rfl | rfl <;> decide
+
+private theorem scanned (x2 : UInt32) (value : x2 = 0 ∨ x2 = 1) :
+    FirstWatchMiss.NoMove wideLayout (wide x2) 0 2 4 (missed x2) 3 := by
+  refine ⟨wide x2, 0, 3, ?_⟩
+  rcases value with rfl | rfl <;> decide +kernel
+
+-- A binary clause has an empty suffix, and the one stopping iteration suffices.
+example : Exhausted layout miss (readWatch layout miss true 4) := by
+  exact (FirstWatchMiss.scan_exhausted (Or.inl (by decide +kernel))
+    (show FirstWatchMiss.NoMove layout miss 0 2 4 (readWatch layout miss true 4) 1 from
+      ⟨miss, 0, 2, by decide +kernel⟩)).1
+
+-- The public result is an actual conflict at clause two, with x3 and x2
+-- still queued. The other branch appends x2 and records the same clause.
+example : sat_propagate wideLayout (wide 1) 7 =
+    some (2, (((wide 1).setIfInBounds 64 2).setIfInBounds 96 1).setIfInBounds 97 4294967295) :=
+  (FirstWatchMiss.propagate_conflict (atMiss 1 (.inr rfl)) (by decide +kernel)
+    (scanned 1 (.inr rfl)) (by decide)).2
+
+example (a : RupCheck.Assignment) (ext : Extends wideLayout (wide 1) a) :
+    ¬ RupCheck.SatisfiesClause a (clauseAt wideLayout (wide 1) 2) :=
+  (FirstWatchMiss.conflict (atMiss 1 (.inr rfl)) (scanned 1 (.inr rfl)) (by decide)).1 a ext
+
+example : ∃ out, SATEnqueue.Enqueued wideLayout (wide 0) out 5 2 ∧
+    (∀ a, Extends wideLayout out a ↔ Extends wideLayout (wide 0) a ∧
+      RupCheck.SatisfiesClause a (clauseAt wideLayout (wide 0) 2)) ∧
+    Queue.watchList wideLayout true (q 0) 6 = some (out, SAT_NONE, 1, 4294967295, 4, SAT_NONE) := by
+  obtain ⟨_, out, enqueued, forced, _, next⟩ := FirstWatchMiss.unit (atMiss 0 (.inl rfl)) (scanned 0 (.inl rfl))
+    (by rfl) (by constructor <;> decide +kernel)
+  have count : (q 0).visits + 2 + 1 = 1 := by decide +kernel
+  have hits : (q 0).hits + 2 = 4294967295 := by decide +kernel
+  exact ⟨out, enqueued, forced, by simpa [sat_propagate.loop2, missed, count, hits] using next⟩
+
+-- A run with two units of fuel cannot certify exhaustion of two suffix slots.
+-- Freeing x3 instead gives the real scan an available replacement at slot three.
+example : ¬ FirstWatchMiss.NoMove wideLayout (wide 0) 0 2 4 (missed 0) 2 := by
+  intro seen
+  have enough := (FirstWatchMiss.scan_exhausted (w := missed 0) (Or.inr (by decide)) seen).2
+  exact (by decide : ¬ (4 - 2 < 2)) enough
+
+example : ¬ FirstWatchMiss.NoMove wideLayout ((wide 0).setIfInBounds 3 0) 0 2 4 (missed 0) 3 := by
+  intro seen
+  have falseSlot := (FirstWatchMiss.scan_exhausted (w := missed 0) (Or.inr (by decide)) seen).1.unavailable
+    3 (by decide) (by decide)
+  exact (by decide +kernel : ¬ (WatchSearch.available wideLayout ((wide 0).setIfInBounds 3 0) 5 3 = false)) falseSlot
+
 end Checks
 
 run_cmd do
-  for name in [``blocker_satisfies, ``skip_prefix, ``queue_list, ``Covered.satisfied, ``propagate] do
+  for name in [``blocker_satisfies, ``skip_prefix, ``queue_list, ``Covered.satisfied, ``propagate,
+      ``WatchSearch.unmoved, ``FirstWatchMiss.scan_exhausted, ``FirstWatchMiss.unit,
+      ``FirstWatchMiss.conflict, ``FirstWatchMiss.propagate_conflict] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

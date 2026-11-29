@@ -397,6 +397,7 @@ import Oak.SATWatchVisit
 import Oak.SATWatchSemantics
 import Oak.SATPropagationQueue
 import Oak.SATBlockedWatchList
+import Oak.SATFirstWatchMiss
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF

@@ -108,7 +108,7 @@ def Chain (l : SatLayout) (m : Array UInt32) (stop : UInt32) : List UInt32 → P
 private theorem head_append (xs ys : List UInt32) (stop : UInt32) :
     (xs ++ ys).headD stop = xs.headD (ys.headD stop) := by cases xs <;> rfl
 
-private theorem chain_append (l : SatLayout) (m : Array UInt32) (stop : UInt32) (xs ys : List UInt32) :
+theorem chain_append (l : SatLayout) (m : Array UInt32) (stop : UInt32) (xs ys : List UInt32) :
     Chain l m stop (xs ++ ys) ↔ Chain l m (ys.headD stop) xs ∧ Chain l m stop ys := by
   induction xs with
   | nil => simp [Chain]

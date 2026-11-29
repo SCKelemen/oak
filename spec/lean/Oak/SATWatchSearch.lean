@@ -97,6 +97,39 @@ theorem first_available (l : SatLayout) (mem : Array UInt32) (f prev node next k
         obtain ⟨z, rfl⟩ : ∃ z, fuel = z + 1 := by cases fuel <;> simp_all
         simp [pick, visits, stopped, word]
 
+/-- An observed nonmoving return cannot come from a truncated scan. It has
+examined all remaining slots, rejected every candidate, and performed no
+arena writes. The output arena, count and cursor are unconstrained on entry
+to this implication. -/
+theorem unmoved {l m f prev node next k start n r j fuel out left cursor}
+    (ran : sat_propagate.loop3 l m f prev node next false k start n r j fuel =
+      some (out, false, left, cursor)) :
+    r.toNat < fuel ∧ out = m ∧ left = 0 ∧ cursor = finish n j r.toNat ∧
+      (visits n j r.toNat).find? (fun e => available l m start e.1) = none := by
+  have enough : r.toNat < fuel := by
+    induction fuel generalizing r j with
+    | zero => simp [sat_propagate.loop3] at ran
+    | succ fuel ih =>
+      by_cases zero : r = 0
+      · simp [zero]
+      · have positive : 0 < r := UInt32.lt_iff_toNat_lt.mpr (by
+          have : r.toNat ≠ 0 := fun eq => zero (UInt32.toNat_inj.mp eq)
+          change 0 < r.toNat; omega)
+        rw [step _ _ _ _ _ _ _ _ _ _ _ _ positive] at ran
+        split at ran
+        · cases fuel with
+          | zero => simp [sat_propagate.loop3] at ran
+          | succ fuel => simp [stopped] at ran
+        · have smaller := ih ran
+          have one : (1 : UInt32) ≤ r := UInt32.le_iff_toNat_le.mpr (UInt32.lt_iff_toNat_lt.mp positive)
+          rw [UInt32.toNat_sub_of_le _ _ one] at smaller
+          change r.toNat - 1 < fuel at smaller
+          omega
+  rw [first_available _ _ _ _ _ _ _ _ _ _ _ _ enough] at ran
+  cases pick : (visits n j r.toNat).find? (fun e => available l m start e.1) with
+  | none => simp_all
+  | some pair => obtain ⟨i,t⟩ := pair; simp [pick] at ran
+
 private def distance (n j slot : UInt32) : Nat :=
   if j ≤ slot then slot.toNat - j.toNat else n.toNat - j.toNat + (slot.toNat - 2)
 
