@@ -19,8 +19,6 @@
 # Apple clang 21.
 
 
-borrowing-ownership/f03-region-elision-through-function-value            frontend  borrowing-ownership F3
-
 
 
 diagnostics/f02-inline-unit-helper-assignment                            build     diagnostics F2

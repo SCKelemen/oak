@@ -11,6 +11,9 @@
 //     (lost wakeup)
 //   5 Treiber stack: nodes are reused without a version tag (ABA)
 //   6 double-checked initialization: the flag is published before the value
+//  14 store: put-if-absent tests and stores in two steps, so two puts of
+//     one key both succeed
+//  15 store: a put-if-absent that fails stores its value anyway
 package main
 
 PLANT: u32 = 0

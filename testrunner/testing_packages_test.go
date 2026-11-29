@@ -93,6 +93,16 @@ func traceIs(index int, a, b uint64) func(*testing.T, Result) {
 	}
 }
 
+// keyIs checks the key a per-key linearizability failure names.
+func keyIs(key uint64) func(*testing.T, Result) {
+	return func(t *testing.T, r Result) {
+		t.Helper()
+		if len(r.Trace) == 0 || r.Trace[0].A&0xffffffff != 1 || r.Trace[0].B != key {
+			t.Errorf("trace %+v, want a violation on key %d", r.Trace, key)
+		}
+	}
+}
+
 var plantedBugs = []plantedBug{
 	{"property", 10, "bucket overflows above 1000", "PropertyBucketBounded", 200, "invariant:8060", func(t *testing.T, r Result) {
 		// The minimal counterexample exactly: range is monotone in its word
@@ -146,6 +156,12 @@ var plantedBugs = []plantedBug{
 	{"simulation", 6, "double-checked init publishes early", "PropertyInitSchedules", 400, "invariant:8300", nil},
 	{"simulation", 6, "double-checked init publishes early (PCT)", "PropertyInitPct", 400, "invariant:8300", nil},
 	{"simulation", 6, "double-checked init publishes early (exhaustive)", "TestInitAllSchedules", 1, "invariant:8300", nil},
+	// Keyed histories with failed operations: the violation is on key 0
+	// (the trace's second payload).
+	{"simulation", 14, "two puts of one absent key both succeed", "PropertyKvSchedules", 400, "invariant:8460", keyIs(0)},
+	{"simulation", 14, "two puts of one absent key both succeed (exhaustive)", "TestKvAllSchedules", 1, "invariant:8460", keyIs(0)},
+	{"simulation", 15, "a failed put is observed by a later get", "PropertyKvSchedules", 400, "invariant:8460", keyIs(0)},
+	{"simulation", 15, "a failed put is observed by a later get (exhaustive)", "TestKvAllSchedules", 1, "invariant:8460", keyIs(0)},
 }
 
 func runPlanted(t *testing.T, dir string, bug plantedBug, seed int) (int, []Result, string) {

@@ -157,6 +157,21 @@ operands have identical bit patterns. Consequently `total_f64(-0.0, 0.0)` is
 equality, not with IEEE `==`. It refines `<`: whenever `a < b`, the total
 order is `Less`.
 
+The package promises the order of patterns, not which pattern a
+computation produces. A NaN that was copied — bound, passed, stored,
+loaded, or made by a `bits` conversion — has the pattern it was given, and
+sorts there on every target. A NaN that an operation produced (`0.0 / 0.0`,
+`x * 1.0` over a NaN `x`, a widening, a library function) is *some* NaN
+(`20-types.md` section 11.3.3): its sign, quiet bit, and payload are the
+implementation's, so it sorts below every number or above every number,
+which of the two and where among the NaNs there unspecified, and possibly
+differently in the interpreter, at another optimization level, or on
+another target. Two results that are both NaN need not be `Equal`. A caller
+that sorts, deduplicates, or keys on computed floats and wants one place
+for NaN substitutes the pattern it means first:
+`is_nan(x) ? f64_bits_u64(u64(0x7FF8000000000000)) | x`. `partial_*` never
+observes the difference: it answers `None` for every NaN.
+
 The order is computed by a key. `total_key_bits_u32` and `total_key_bits_u64`
 map a pattern to a signed integer by complementing the magnitude bits of
 negative patterns; the map is a bijection, and the signed integer order of
@@ -194,7 +209,7 @@ its `sign`. `bytes` does not import `cmp`; both depend on the core type only.
 | Storage | None. Arguments and results are scalars or the `Ordering` tag, passed by value; nothing is borrowed, retained, or initialized |
 | Effects | None, transitively: no allocation, I/O, global state, or callback |
 | Cost | O(1) work and O(1) storage per call: one or two machine comparisons, and for `total_*` one conditional complement per operand. No loop, no allocation, no copy |
-| Determinism | Fully determined by the arguments on every target. The total order is defined over bit patterns and canonicalizes nothing, so it observes exactly the pattern it is given. The interpreter currently quiets a signaling NaN when it carries an `f32` (section 9), so `total_f32` sees the quieted pattern there; `total_bits_u32` and every `f64` operation are unaffected |
+| Determinism | Fully determined by the arguments on every target. The total order is defined over bit patterns and canonicalizes nothing, so it observes exactly the pattern it is given, and every lane gives it the same pattern for a copied value, a signaling NaN in an `f32` included (section 9). The pattern of a NaN an operation produced is not determined (section 4.1), so neither is its place in the order |
 | Concurrency | Pure; any number of concurrent callers, no synchronization |
 | Security | No input limits and no authority. No constant-time claim: comparison of secrets uses a separately specified operation (`75-standard-library.md` section 15) |
 | Evidence | Section 9 |

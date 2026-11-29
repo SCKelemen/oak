@@ -1,4 +1,5 @@
 import Oak.Stdlib.EndianExtracted
+import Std.Tactic.BVDecide
 
 /-!
 # Oak.Stdlib.EndianLaws — laws of the extracted `endian` package
@@ -81,6 +82,30 @@ theorem write_u64_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
     write_u64_be dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u64_be, h]
+
+/-- Every 32-bit little-endian payload round-trips in place at any fitting offset. -/
+theorem write_read_u32_le (dst : Array UInt8) (offset : UInt32) (v : UInt32) (fuel : Nat)
+    (hsmall : dst.size < 2 ^ 32) (hfit : offset.toNat + 4 ≤ dst.size) :
+    ∃ out, write_u32_le dst offset v fuel = some (.Ok 4, out) ∧
+      read_u32_le out offset fuel = some (.Ok v) := by
+  have hlen : dst.size.toUInt32.toNat = dst.size := Nat.mod_eq_of_lt hsmall
+  have guard := (index_range_fits_success_iff dst.size.toUInt32 offset 4 fuel).mpr
+    (by simpa [hlen] using hfit)
+  simp [write_u32_le, read_u32_le, guard, Array.size_setIfInBounds]
+  simp (disch := omega) [Nat.mod_eq_of_lt, Array.size_setIfInBounds, if_pos]
+  bv_decide
+
+/-- Every 64-bit little-endian payload round-trips in place at any fitting offset. -/
+theorem write_read_u64_le (dst : Array UInt8) (offset : UInt32) (v : UInt64) (fuel : Nat)
+    (hsmall : dst.size < 2 ^ 32) (hfit : offset.toNat + 8 ≤ dst.size) :
+    ∃ out, write_u64_le dst offset v fuel = some (.Ok 8, out) ∧
+      read_u64_le out offset fuel = some (.Ok v) := by
+  have hlen : dst.size.toUInt32.toNat = dst.size := Nat.mod_eq_of_lt hsmall
+  have guard := (index_range_fits_success_iff dst.size.toUInt32 offset 8 fuel).mpr
+    (by simpa [hlen] using hfit)
+  simp [write_u64_le, read_u64_le, guard, Array.size_setIfInBounds]
+  simp (disch := omega) [Nat.mod_eq_of_lt, Array.size_setIfInBounds, if_pos]
+  bv_decide
 
 /-- The little-endian definition fixes the least-significant byte first. -/
 theorem read_u16_le_example :

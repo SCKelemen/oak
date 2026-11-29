@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+message Numbers {
+  fixed32 narrow = 1;
+  fixed64 wide = 2;
+  sfixed32 signed32 = 16;
+  sfixed64 signed64 = 17;
+  float single = 2048;
+  double real = 536870911;
+}
+service NumbersAPI { rpc Check(Numbers) returns (Numbers); }

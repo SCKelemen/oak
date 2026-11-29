@@ -106,7 +106,7 @@ type span struct {
 	// so the callee's clobber of x0–x17 never touches it.
 	argBase, argLen int
 	// frameLen: the constant length of a span bound over an owned frame
-	// array (`span(&buf)` / `view(&buf)`), 0 for any other span. Its base
+	// array or a fixed subrange, 0 for any other span. Its base
 	// is a frame address to the checker, whose frame idioms (a frame array
 	// access, the element region of a frame array of records) take a
 	// constant index guard `cmp wI, #N` — the length register would leave
@@ -118,7 +118,7 @@ type span struct {
 	// guard compares against this copy (nativegen/rv64.go).
 	norm int
 	// array: for a local view or span over an owned array of the frame
-	// (`whole: []u32 = view(&buf)`), the array itself. Its elements are
+	// (`whole: []u32 = view(&buf)`), the array or its fixed subrange. Its elements are
 	// reached through the array's own idiom — the frame address and the
 	// constant guard — since the pair's base register carries a frame
 	// address the checker forgets at the first call, not a span fact.
@@ -2924,7 +2924,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if rotate {
 		body, g.bottomTested = rotateLoops(body)
 	}
-	out.Items = append(prologue, body...)
+	out.Items = pruneUnreachableItems(append(prologue, body...))
 	// Clobbers: the scratch registers, the argument registers a call
 	// writes beyond the bound parameters, and the link register.
 	for r := scratchLow; r <= scratchHigh; r++ {
@@ -3069,6 +3069,72 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		facts.loopResultHomes = g.resultHomesCount
 	}
 	return out, g.peakScratch, hoistWanted, nil
+}
+
+// pruneUnreachableItems drops basic-block items that no control path from
+// entry can reach (for example the dead `done:` label and epilogue after an
+// unconditional `while true` loop or unconditional tail jump). Every branch
+// target label inside items is preserved, and normal functions with no dead
+// blocks are returned unchanged.
+func pruneUnreachableItems(items []asm.Item) []asm.Item {
+	if len(items) == 0 {
+		return items
+	}
+	labelIndex := make(map[string]int)
+	for i, item := range items {
+		if lbl, ok := item.(asm.Label); ok {
+			labelIndex[lbl.Name] = i
+		}
+	}
+	reachable := make([]bool, len(items))
+	queue := []int{0}
+	reachable[0] = true
+	enqueue := func(idx int) {
+		if idx >= 0 && idx < len(items) && !reachable[idx] {
+			reachable[idx] = true
+			queue = append(queue, idx)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		switch it := items[i].(type) {
+		case asm.Label:
+			enqueue(i + 1)
+		case asm.Instruction:
+			for _, op := range it.Operands {
+				if sym, ok := op.(asm.Symbol); ok {
+					if target, isLabel := labelIndex[sym.Name]; isLabel {
+						enqueue(target)
+					}
+				}
+			}
+			switch it.Mnemonic {
+			case "b", "ret", "brk", "eret", "j", "ebreak":
+				// Unconditional terminators do not fall through.
+			default:
+				enqueue(i + 1)
+			}
+		default:
+			enqueue(i + 1)
+		}
+	}
+	allReachable := true
+	for _, r := range reachable {
+		if !r {
+			allReachable = false
+			break
+		}
+	}
+	if allReachable {
+		return items
+	}
+	pruned := make([]asm.Item, 0, len(items))
+	for i, item := range items {
+		if reachable[i] {
+			pruned = append(pruned, item)
+		}
+	}
+	return pruned
 }
 
 // copyIn copies a record from the memory a register addresses into a
@@ -4844,13 +4910,27 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	// The elements evaluate one at a time into storage reserved before the
 	// name is bound (an initializer never sees the array it fills).
 	arr := g.arrayDeclarationStorage(s.Name.Value, elem, length)
-	for i, element := range literal.Elements {
-		r, err := g.expr(element, &elem)
+	for i := 0; i < len(literal.Elements); {
+		if !g.rvLane && elem.name == "u8" && i%8 == 0 {
+			if word, ok := literal.PackedByteWord(i); ok {
+				r, err := g.alloc(scalars["u64"])
+				if err != nil {
+					return err
+				}
+				g.constant(r, word, scalars["u64"])
+				g.emit("str", xr(r), g.memOf(arr.loc().plus(int64(i))))
+				g.release(r)
+				i += 8
+				continue
+			}
+		}
+		r, err := g.expr(literal.Elements[i], &elem)
 		if err != nil {
 			return err
 		}
 		g.emit(storeOf(elem), reg(r, elem), g.memOf(arr.loc().plus(int64(i)*int64(elem.bits/8))))
 		g.release(r)
+		i++
 	}
 	g.bindArray(s.Name.Value, arr)
 	return nil
@@ -5131,6 +5211,12 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		if err != nil {
 			return span{}, false, err
 		}
+		if !srcOwned {
+			defer func() {
+				g.release(src.baseReg)
+				g.release(src.lenReg)
+			}()
+		}
 		if target != nil && (!sameElements(src, *target) || (target.writable && !src.writable)) {
 			return span{}, false, unsupported("subslice of %s does not fit the span type", call.Arguments[0].String())
 		}
@@ -5146,6 +5232,13 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 			if typ != u32 {
 				return span{}, false, unsupported("a subslice bound of type %s (the native subset takes u32)", typ.name)
 			}
+		}
+		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
+		if part := g.fixedFrameSubslice(src, call.Arguments[1], call.Arguments[2]); part != nil {
+			g.emit("add", xr(baseReg), sp(), imm(g.slotMem(part.offset).Offset))
+			g.constant(lenReg, uint64(part.length), u32)
+			out.array, out.frameLen = part, part.length
+			return out, false, nil
 		}
 		start, err := g.expr(call.Arguments[1], &u32)
 		if err != nil {
@@ -5171,14 +5264,44 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		g.release(rest)
 		g.release(count)
 		g.release(start)
-		if !srcOwned {
-			g.release(src.baseReg)
-			g.release(src.lenReg)
-		}
-		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
 		return out, false, nil
 	}
 	return span{}, false, unsupported("a span value %s", expr.String())
+}
+
+// A constant subrange of an owned frame array can use the same addressing
+// and index guards as its owner, based at the subrange's first element.
+func (g *generator) fixedFrameSubslice(src span, startExpr, countExpr ast.Expression) *arrayLocal {
+	if g.rvLane || src.array == nil || src.array.inReg || src.elemLayout != nil {
+		return nil
+	}
+	bound := func(expr ast.Expression) (int64, bool) {
+		if call, ok := expr.(*ast.InvocationExpression); ok {
+			id, named := call.Function.(*ast.Identifier)
+			if !named || id.Value != "u32" || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
+				return 0, false
+			}
+			expr = call.Arguments[0]
+		}
+		n, literal := expr.(*ast.IntegerLiteral)
+		if !literal || n.Magnitude() > 0xffffffff {
+			return 0, false
+		}
+		return n.Value, true
+	}
+	start, haveStart := bound(startExpr)
+	count, haveCount := bound(countExpr)
+	if !haveStart || !haveCount || count == 0 || start > src.array.length || count > src.array.length-start {
+		return nil
+	}
+	part := *src.array
+	part.offset += start * src.stride()
+	part.length = count
+	// Use a single unshifted ADD immediate for the SP-relative address.
+	if g.slotMem(part.offset).Offset > 4095 {
+		return nil
+	}
+	return &part
 }
 
 // lowerRecordDeclaration lowers `p: Point = Point { x: e, … }` (every field

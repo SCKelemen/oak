@@ -674,7 +674,7 @@ the interpreter:
   states the order in which it combines its elements, and that order is its
   contract (`55-parallelism.md` §4); `simd.reduce_add` in §11.3.7 is the
   first such statement. Commutativity may be relied on for values;
-  `a + b` and `b + a` differ at most in the payload of a NaN result, which
+  `a + b` and `b + a` differ at most in which NaN a NaN result is, which
   is unspecified anyway.
 - **Comparison.** `<`, `<=`, `>`, `>=` are false when either operand is NaN.
   `==` is false and `!=` is true when either operand is NaN, so `x == x` is
@@ -689,31 +689,76 @@ the interpreter:
   a rounded value. They never trap. Oak has no floating-point exception
   flags; a program that needs to detect these conditions tests the result
   (`is_finite`, `is_nan`).
-- **NaN payloads.** A NaN produced by an operation is a quiet NaN; the
-  payload and sign of an operation's NaN result are unspecified. Programs
-  observing the NaN result of an operation through `u32_bits_f32` see
-  *some* quiet NaN. Everything else about the bit pattern of every non-NaN
-  result is determined.
+- **Copies and operations.** Every use of a floating-point value is one
+  of two things, and the bits of a NaN are specified for one of them only.
+  A **copy** moves or reinterprets a value without computing: binding,
+  assignment, passing and returning, storing to and loading from a field,
+  an element, or a vector lane, the `bits` conversions of §11.3.4 in both
+  directions, the constructor at a value's own width, and the sign-bit
+  operations `-x`, `abs`, and `copysign`. An **operation** computes:
+  arithmetic (`+ - * /`, `fma`, `sqrt`), the integer roundings (`floor`,
+  `ceil`, `trunc`, `round`, `round_even`), `min`/`max` and
+  `min_num`/`max_num`, every conversion between formats (the widening
+  constructors and the `round` and `saturating` rows of §11.3.4), and the
+  library functions of §11.3.6. An expression that is written as an
+  operation is an operation whatever its operands are: `x * 1.0`,
+  `x + -0.0`, and `f32_round_f64(f64(x))` are operations even though they
+  return every non-NaN `x` unchanged.
+- **The NaN result of an operation is some NaN.** Whether an operation's
+  result is a NaN is specified, by IEEE 754 and the rows of §11.3.5. Which
+  NaN it is — its sign, its quiet bit, and its payload — is unspecified,
+  within one bound: the result is a signaling NaN only if an operand is a
+  signaling NaN, so a program that never makes a signaling NaN (only a
+  `bits` conversion, a storage format's bytes, or foreign data can) never
+  sees one. Beyond that bound the pattern may or may not be an operand's,
+  and may differ between the interpreter, the compiled lanes, and the
+  native lane, between optimization levels, between targets, between a
+  constant the compiler folds and the same expression evaluated at run
+  time, and between two evaluations of the same expression in one program.
+  A program observing the NaN result of an operation through
+  `u32_bits_f32` sees *some* NaN and may rely on nothing else about it.
+  Everything about the bit pattern of every non-NaN result is determined.
+  This is the NaN rule of LLVM's default floating-point environment (a
+  NaN result is the preferred NaN, a quieted operand, an unchanged
+  operand, or a target-specific NaN). WebAssembly leaves the sign and the
+  payload open in the same way but guarantees the quiet bit, which Oak
+  does not. The rule is what licenses the one family of rewrites this
+  section admits: an implementation may replace an operation by a copy of
+  an operand exactly when the two differ at most in which NaN a NaN result
+  is (`x * 1.0` by `x`, `x + -0.0` by `x`, a widening immediately narrowed
+  again by its operand). No other value-changing rewrite is admitted;
+  `x + 0.0` is still not `x`. Two rows say more than this rule. The
+  storage formats `f8e4m3` and `f8e5m2` define the NaN their conversions
+  yield (§11.3.1), in every lane. And `min_num`/`max_num` decide between a
+  number and a NaN by the quiet bit (§11.3.5): a signaling NaN beside a
+  number yields the number or some NaN, the one place where an
+  implementation's choice of NaN can change whether a later result is one.
 - **Copies keep the pattern.** What does not compute does not change a
-  value's bits. Binding, assignment, passing and returning, storing to and
-  loading from a field or an element, the `bits` conversions of §11.3.4 in
-  both directions, and the sign-bit operations `-x`, `abs`, and `copysign`
-  keep the whole pattern of a NaN: its sign (as the sign-bit operation
-  sets it), its quiet bit, and its payload. A signaling NaN stays
-  signaling through all of them, so `u32_bits_f32(f32_bits_u32(p)) == p`
-  for every `p`, likewise for every `bits` pair of every format, and a
-  constant initializer folds to the same pattern the running program
-  would compute. A conversion between formats — the widening
-  constructors and the `round` row — is an operation, not a copy: its NaN
-  result falls under the rule above. An implementation that carries a
-  narrow float in a wider one (an interpreter holding `f32` in binary64)
-  must not let its carrier's conversions stand in for a copy, because
-  they quiet a signaling NaN.
+  value's bits. Every copy keeps the whole pattern of a NaN: its sign (as
+  the sign-bit operation sets it), its quiet bit, and its payload. A
+  signaling NaN stays signaling through all of them, so
+  `u32_bits_f32(f32_bits_u32(p)) == p` for every `p`, likewise for every
+  `bits` pair of every format, and a constant initializer that only copies
+  folds to the same pattern the running program would compute. No
+  rewrite may change a copy, and none may turn a copy into an operation.
+  An implementation that carries a narrow float in a wider one (an
+  interpreter holding `f32` in binary64) must not let its carrier's
+  conversions stand in for a copy, because they quiet a signaling NaN.
+- **A program that needs one NaN writes it.** A program that stores,
+  hashes, orders, or compares NaNs by their bits, and so needs a particular
+  pattern, tests the result with `is_nan` and substitutes the constant it
+  means — `is_nan(x) ? f32_bits_u32(u32(0x7FC00000)) | x` — which is a
+  copy from there on. `total_order` and an ordering keyed on the bits
+  (`cmp.total_f32`, `84-cmp.md` §4.1) order every pattern, and so place an
+  operation's NaN result wherever the pattern the implementation chose
+  falls: at one of the two ends, which end and where within it unspecified.
 
 Consequently, two Oak programs computing the same sequence of operations of
-§11.3.5 produce bit-identical results on every conforming implementation.
-Only the transcendental library of §11.3.6 is allowed to differ, and it says
-by how much.
+§11.3.5 produce, on every conforming implementation, bit-identical non-NaN
+results and a NaN in exactly the same places, the result of
+`min_num`/`max_num` beside a signaling NaN excepted. Two things are allowed
+to differ: which NaN an operation's NaN result is, by the rule above, and
+the transcendental library of §11.3.6, which says by how much.
 
 **Reproducibility is tested, not assumed.** The witness for the rules above
 is a differential fuzz (`compiler/differential_float_test.go`): random `f32`
@@ -724,14 +769,19 @@ the 2^53 boundary, non-representable decimals), must agree bit for bit
 between an independent reference, the compiled C program, and the
 interpreter — on every host the continuous integration runs, which spans
 two architectures and two C compilers. A NaN result compares as a class,
-since its payload is unspecified. The copy rule has its own witness
-(`compiler/differential_float_nan_test.go`): quiet and signaling NaNs of
-both signs over several payloads, in `f32`, `f64`, and the storage
-formats, through every copy, reinterpretation, and sign-bit operation
-above, as a constant and as a run-time value, and through `total_order`
-and an ordering keyed on the bits, must come out bit for bit the same in
-a reference over the patterns, the compiled C program, the native lane,
-and the interpreter. Any proposed backend, optimization, or host must
+since which NaN it is is unspecified. The copy and operation rules have
+their own witness (`compiler/differential_float_nan_test.go`): quiet and
+signaling NaNs of both signs over several payloads, in `f32`, `f64`, and
+the storage formats, as a constant and as a run-time value. Through every
+copy, reinterpretation, and sign-bit operation above, and through
+`total_order` and an ordering keyed on the bits, they must come out bit
+for bit the same in a reference over the patterns, the compiled C program
+at optimization levels 0 and 1, the native lane, and the interpreter.
+Through every operation — the identities a C compiler removes among them —
+every lane must return a NaN exactly where the reference does and the same
+bits everywhere else; the test fails when one lane returns a number where
+another returns a NaN, and reports, without failing, how many NaN results
+each lane left signaling. Any proposed backend, optimization, or host must
 pass these witnesses before it is called conforming.
 
 #### 11.3.4 Conversions
@@ -776,8 +826,8 @@ The intrinsics below are **correctly rounded**: the result is the exact
 mathematical result rounded once by §11.3.3. Only correctly rounded
 operations can satisfy Oak's three-witness rule (`92-ffi.md` §3.1) — the
 interpreter, the target lowering, and the portable lowering must agree
-bit for bit — so this set is exactly the set that admits three equal
-witnesses.
+bit for bit, a NaN result as a NaN (§11.3.3) — so this set is exactly the
+set that admits three equal witnesses.
 
 | Operation | Spelling | Notes |
 | --- | --- | --- |
@@ -787,7 +837,7 @@ witnesses.
 | square root | `sqrt(x)` | `sqrt(-0.0)` is `-0.0`; negative input yields NaN |
 | absolute value, copy sign | `abs(x)`, `copysign(x, y)` | bit operations; total on NaN |
 | integer rounding | `floor(x)`, `ceil(x)`, `trunc(x)`, `round(x)` | `round` is ties away from zero (C `roundf`), `round_even(x)` is ties to even; results are floats |
-| minimum, maximum | `min(x, y)`, `max(x, y)` | IEEE 754-2019 `minimum`/`maximum`: a NaN operand yields NaN, and `-0.0` is less than `+0.0`. The 2008 `minNum`/`maxNum` behavior (NaN loses) is spelled `min_num`/`max_num` |
+| minimum, maximum | `min(x, y)`, `max(x, y)` | IEEE 754-2019 `minimum`/`maximum`: a NaN operand yields NaN, and `-0.0` is less than `+0.0`. The number-preferring form is spelled `min_num`/`max_num`: a quiet NaN beside a number loses to the number, two NaNs yield NaN, and a signaling NaN beside a number yields the number or some NaN, unspecified (IEEE 754-2008 `minNum` yields a NaN there, 754-2019 `minimumNumber` the number, and the targets' instructions differ the same way) |
 | classification | `is_nan(x)`, `is_finite(x)`, `is_infinite(x)`, `is_normal(x)` | return `Bool`; total |
 | total order | `total_order(x, y)` | IEEE 754-2019 `totalOrder` as a `Bool`; the ordering `derive.compare` would otherwise need |
 

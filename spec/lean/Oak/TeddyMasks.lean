@@ -1,4 +1,5 @@
 import Oak.Teddy
+import Oak.Simd
 /-!
 # Teddy: the byte-level masks
 
@@ -112,10 +113,26 @@ theorem sound_mask (s : LitSet L) (t : List UInt8) (p : Nat) (i : Fin L)
     (h : occursAt (s.lit i) t p) : bit (candMask s t p) (s.bkt i) = true :=
   (bit_candMask s t p (s.bkt i)).2 (sound s t p i h)
 
-/-- A table lookup at indices 1 through 16 shifts the mask one lane
-left. Index 16 reads zero under the portable byte-table semantics. -/
+/-- Shift the mask one lane left and insert a zero at lane 15. -/
 def nextMask (m : Nat → UInt8) (lane : Nat) : UInt8 :=
   if lane + 1 < 16 then m (lane + 1) else 0
+
+/-- The scanner implements this shift with `prev_u8x16(mask, zero, 15)`. -/
+theorem nextMask_prev (m : Nat → UInt8) (i : Nat) (hi : i < 16) :
+    let p := List.ofFn (fun j : Fin 16 => (m j.val).toNat)
+    let z := Oak.Simd.splat 16 0
+    (Oak.Simd.prev 15 p z)[i]'(by
+      rw [Oak.Simd.prev_length 15 p z (by simp [p]) (by simp [z, Oak.Simd.splat]) (by decide)]
+      exact hi) =
+      (nextMask m i).toNat := by
+  dsimp only
+  by_cases h : i < 15
+  · rw [Oak.Simd.prev_lane_from_prev 15 _ _ (by simp) (by simp [Oak.Simd.splat]) (by decide) i h]
+    simp only [List.getElem_ofFn, nextMask, if_pos (show i + 1 < 16 by omega)]
+    congr 2 <;> omega
+  · rw [Oak.Simd.prev_lane_from_cur 15 _ _ (by simp) (by simp [Oak.Simd.splat]) (by decide) i (by omega) hi]
+    simp only [Oak.Simd.splat, List.getElem_replicate, nextMask, if_neg (show ¬i + 1 < 16 by omega)]
+    rfl
 
 /-- All three lookup pairs use the nibbles of one 16-byte input window.
 Two shifts align the masks for the second and third prefix bytes. -/

@@ -232,8 +232,18 @@ race-free under the release/acquire pairs (`spsc_payload_race_free`,
 `intrusive_payload_race_free`).
 Each SPSC side caches the other's index and refreshes it only when the cache
 says stop, so an uncontended push or pop touches one cache line of the
-cursor; the two indices live on separate 64-byte lines, and each MPSC/MPMC
-sequence cell on its own (`SeqCell`). Costs are measured in
+cursor. `SpscCursor` is 256 bytes aligned to 128, its two sides 128 bytes
+apart, so they share no cache line with each other or a neighbor on any
+supported target — 128 because Apple's arm64 cores have 128-byte lines and
+Oak has no target constant for the line size, the same choice `sync` makes;
+with 64-byte sides the SPSC ring ran about 1.5 times slower at the median on
+an Apple M4 Max whenever the cursor began in the first half of a 128-byte
+line
+(`docs/spec/65-machine-memory.md` §1, "Line size"). The other cursor
+records keep 64-byte sides (the MPSC ring measured no difference; the MPMC
+and intrusive cursors were not measured), and each MPSC/MPMC sequence cell
+is on its own 64-byte line (`SeqCell`), which on a 128-byte-line target it
+shares with one neighbor. Costs are measured in
 [`benchmarks/rings/`](../benchmarks/rings/RESULTS.md): about 10 ns per item
 through the SPSC ring, 60 through the intrusive queue with four producers,
 150–220 through the compare-exchange rings at four producers (claim
@@ -1697,19 +1707,29 @@ sorted (heapsort was 1.2×, 21×, and 22×).
 
 ## Variable-length integers
 
-`varint_encode(dst, offset, value)` writes unsigned LEB128 (one to ten bytes,
-`varint_size(value)`), `varint_decode(src, offset)` reads it back as a
-`VarintValue { value, next }` and rejects truncated forms, over-long forms,
-and zero-padded spellings (`80 00` is not `0`), so every value has exactly
-one accepted encoding, the one `varint_encode` writes — proved on the Lean
-extraction (`Oak/Stdlib/VarintLaws.lean`, `round_trip` and `canonical`);
-`zigzag_encode`/`zigzag_decode` map
-signed to unsigned so small magnitudes stay short, and
-`varint_encode_signed`/`varint_decode_signed` compose the two. Errors are the
-closed `VarintError`; a failed write leaves the destination unchanged.
-`varint_ok`/`varint_value` and `varint_signed_ok`/`varint_signed_value` unwrap
-decode results (zero on error) and `varint_written` unwraps an encode result,
-for callers that have already checked the input.
+`varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned
+storage and returns the byte count. Use `varint_size(value)` to reserve the
+exact space. The signed counterparts are `varint_size_signed(value)`,
+`varint_encode_signed`, and `varint_decode_signed`. They use ZigZag, so
+values from −64 through 63 take one byte. Both encodings take at most ten
+bytes. For direct conversion between `i64` and its unsigned wire value, use
+`zigzag_encode` and `zigzag_decode`. The corresponding 32-bit conversions
+are `zigzag_encode_i32` and `zigzag_decode_i32`. A short destination produces
+`DestinationTooSmall` before any write.
+
+On success, each decoder returns the value and the absolute offset `next`.
+For a stream, retain the current offset on `Truncated` and retry when more
+bytes arrive. `Overlong` is final. It covers redundant final zero groups
+and a tenth byte above one, including a tenth continuation at end of input.
+`varint_ok` and `varint_signed_ok` check decode results.
+`varint_value`, `varint_signed_value`, and `varint_written` extract the
+result or return zero-valued output on error.
+
+Run `oak test --sim SignedVarint --seed 42 examples/varint` for a reader
+that consumes adjacent signed values arriving in chunks. The same package
+has capacity properties and a wire fuzzer. The Lean extraction proves exact
+signed sizing, round trips, and byte-for-byte canonical encodings at offset
+zero, plus failure atomicity at every offset.
 
 ## Deterministic random numbers
 
@@ -3467,8 +3487,10 @@ Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
 `net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
 `sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
 `explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
-`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
-`linearizable`, `check_linearizable`, `witness_valid`.
+`history_init`, `invoke`, `invoke_key`, `respond`, `respond_failed`,
+`history_add`, `settled`, `completed`; `Linearizer`, `linearizable`,
+`check_linearizable`, `linearizable_per_key`, `check_linearizable_per_key`,
+`witness_valid`.
 
 `testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
 `replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
@@ -3511,6 +3533,8 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
 | Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
 | double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
+| a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
@@ -3525,7 +3549,9 @@ depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
   draws keep their value.
 - Atomics cannot be intercepted, so schedule exploration runs step-machine
   transcriptions; the real code runs under `stress`.
-- A history holds 64 operations and a model state is one `u64`.
+- A history holds 64 operations, keyed or not, and a model state is one
+  `u64`. `linearizable_per_key` makes a keyed history cheap to decide; it
+  does not make the record larger.
 - The network's next-event scan is linear in the slots in use.
 - `law_*` and `check_agree` take pure functions over scalars and named
   types; laws over storage compute both sides and call `check_equal`.

@@ -109,7 +109,7 @@ func (d *nativeDriver) MaterializationKey(candidate *opt.Candidate) (string, err
 		return "", fmt.Errorf("compiler: native materialization has configuration %T, expected nativegen.Lane", candidate.Config)
 	}
 	digest := sha256.New()
-	writeNativeMaterializationPart(digest, "oak.native.materialization.v50")
+	writeNativeMaterializationPart(digest, "oak.native.materialization.v52")
 	var laneTail []byte
 	if d.shared.matchesLaneEnv(lane) {
 		laneTail = d.shared.laneTail

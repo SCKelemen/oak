@@ -115,8 +115,20 @@ index exceeds 15. A vector load or store checks all 16 bytes before accessing
 memory. Shifts by 8 or more trap. The direct emitter can inline small
 register-only SIMD helpers when their arguments have already been evaluated.
 A shift qualifies only if its count is a constant below eight. The size
-budget limits expansion across the module. Each module passes the independent
-`oak.wasm.check.storage.v1` byte validator. The full stdlib literal scanner
+budget limits expansion across the module.
+
+The storage profile also supports byte-wise XOR, unsigned saturating subtraction
+and `simd.prev_u8x16(prev, cur, n)`. A count in 0..16 selects the 16 bytes
+of `prev ++ cur` starting at lane `16 - n`. A larger count traps. Literal
+in-range counts lower to one immediate shuffle. Runtime counts use two
+swizzles after the bounds check. The lane equations for both sequences are
+proved in `Oak.Simd`.
+
+A package can import `utf8` and call `utf8.valid` or `utf8.locate` on a byte
+view. The `is_valid_utf8` builtin in a package build resolves to the same
+standard-library validator. `TestWasmDirectUTF8` checks verdicts and first
+error offsets against Go at vector boundaries and at the end of memory.
+Each module passes the independent `oak.wasm.check.storage.v2` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
 

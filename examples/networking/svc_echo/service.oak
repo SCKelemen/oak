@@ -11,6 +11,15 @@ pub put_message_text: (dst: [*]u8, offset: u32, value: string): Result[u32, prot
   protobuf.put_bytes(dst, offset, u32(1), str_bytes(value))
 pub get_message_text: (src: []u8): Result[protobuf.Window, protobuf.Error] = protobuf.get_text(src, u32(1))
 
+// oak.echo.v1.Message.sequence, field 2.
+pub put_message_sequence: (dst: [*]u8, offset: u32, value: u32): Result[u32, protobuf.Error] =
+  protobuf.put_uint(dst, offset, u32(2), u64(value))
+pub get_message_sequence: (src: []u8): Result[u32, protobuf.Error] = {
+  bits: u64 = try protobuf.get_uint(src, u32(2))
+  .Ok(u32_trunc_u64(bits))
+}
+pub has_message_sequence: (src: []u8): Result[Bool, protobuf.Error] = protobuf.has_field(src, u32(2), .Varint)
+
 // oak.echo.v1.Message -> oak.echo.v1.Message
 pub is_unary: (req: http.Request): Bool = grpc.matches(req, "/oak.echo.v1.Echo/Unary")
 pub call_unary: (channel: grpc.Channel, body: []u8, dst: [*]u8, timeout_ms: u32): Result[u32, status.Code] =

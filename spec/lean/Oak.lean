@@ -249,6 +249,7 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws
+import Oak.Stdlib.ProtobufLaws
 import Oak.Stdlib.PathExtracted
 import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
@@ -366,8 +367,13 @@ import Oak.ClauseAgreement
 import Oak.SATModel
 import Oak.SATModelSoundness
 import Oak.SATEnqueue
+import Oak.SATRecordCopy
 import Oak.SATWatchSearch
+import Oak.SATWatchRelocation
+import Oak.SATWatchLists
 import Oak.SATWatchVisit
+import Oak.SATWatchSemantics
+import Oak.SATPropagationQueue
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF

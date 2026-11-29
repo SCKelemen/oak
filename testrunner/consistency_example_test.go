@@ -269,7 +269,7 @@ TableHistories: (row: []u8): () {
   i: u32 = u32(0)
   while i < n {
     at: u32 = u32(20) + i * u32(40)
-    h[0].ops[i] = simulation.Op { thread: test_row_u32(row, at), kind: test_row_u32(row, at + u32(4)), arg: test_row_u64(row, at + u32(8)), ret: test_row_u64(row, at + u32(16)), call: test_row_u64(row, at + u32(24)), done: test_row_u64(row, at + u32(32)) }
+    h[0].ops[i] = simulation.Op { thread: test_row_u32(row, at), kind: test_row_u32(row, at + u32(4)), arg: test_row_u64(row, at + u32(8)), ret: test_row_u64(row, at + u32(16)), call: test_row_u64(row, at + u32(24)), done: test_row_u64(row, at + u32(32)), key: u64(0), outcome: simulation.OK }
     i = i + u32(1)
   }
   h[0].count = n
@@ -302,7 +302,7 @@ TableCost: (row: []u8): () {
     at = at + u32(4)
     i: u32 = u32(0)
     while i < n {
-      hs[k].ops[i] = simulation.Op { thread: test_row_u32(row, at), kind: test_row_u32(row, at + u32(4)), arg: test_row_u64(row, at + u32(8)), ret: test_row_u64(row, at + u32(16)), call: test_row_u64(row, at + u32(24)), done: test_row_u64(row, at + u32(32)) }
+      hs[k].ops[i] = simulation.Op { thread: test_row_u32(row, at), kind: test_row_u32(row, at + u32(4)), arg: test_row_u64(row, at + u32(8)), ret: test_row_u64(row, at + u32(16)), call: test_row_u64(row, at + u32(24)), done: test_row_u64(row, at + u32(32)), key: u64(0), outcome: simulation.OK }
       at = at + u32(40)
       i = i + u32(1)
     }
