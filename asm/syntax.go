@@ -65,7 +65,9 @@ const (
 	synAssert      = 27 // a = the condition (a statement): reaching it false is a trap
 	// A conversion through a floating-point operation term
 	// (asm/floats_lowering.go floatConversion): a = target width, b =
-	// target signedness, c = operand, d = 1 when the target is a float.
+	// target signedness, c = operand, d = 1 when the target is a float and
+	// 2 for a float truncated to an integer (`trunc`, which traps out of
+	// range).
 	synFloatConv = 28
 	// synQuant is a bounded quantifier over one binder (docs/spec/10-syntax.md
 	// section 3e; a quantifier with several binders nests, the first
@@ -803,6 +805,7 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 		// (floatConversion); a bits row stays a bit move either way.
 		target := ""
 		floatConv := false
+		truncTrap := false // a float truncated to an integer: it traps out of range
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 			target = ident.Value
@@ -819,6 +822,7 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 				case (floatSource || floatTarget) && (op == "trunc" || op == "round" || op == "saturating"):
 					target = t
 					floatConv = true
+					truncTrap = op == "trunc" && floatSource && !floatTarget
 				case op == "trunc":
 					target = t
 				}
@@ -848,6 +852,9 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 			floatTargetWord = 1
 		}
 		if floatConv {
+			if truncTrap {
+				floatTargetWord = 2 // d = 2: the trapping trunc row (lower.oak step_float_conv)
+			}
 			return w.node(synFloatConv, uint32(width), signedWord, operand, floatTargetWord, 0, 0, resultType), "", true
 		}
 		return w.node(synConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true

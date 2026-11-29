@@ -10046,9 +10046,13 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 					target = t // a bit move, below
 				case (floatSource || floatTarget) && (op == "trunc" || op == "round" || op == "saturating") && len(e.Arguments) == 1:
 					// A float converted toward zero (trunc: the backend traps
-					// out of range, so the value on the non-trapping paths is
-					// the conversion's; saturating: it saturates, as fcvtz*
-					// does), or a float rounded to another width (round).
+					// out of range, an obligation here, and the value on the
+					// other paths is the conversion's; saturating: it
+					// saturates, as fcvtz* does), or a float rounded to
+					// another width (round).
+					if op == "trunc" && floatSource && !floatTarget {
+						return lo.truncConversion(t, e.Arguments[0], width)
+					}
 					return lo.floatConversion(t, e.Arguments[0], width)
 				case op == "trunc" || op == "bits":
 					target = t

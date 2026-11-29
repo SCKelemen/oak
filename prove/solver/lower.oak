@@ -1762,7 +1762,8 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   target: u32 = node_a(sx, node)
   target_signed: Bool = node_b(sx, node) != u32(0)
   src_node: u32 = node_c(sx, node)
-  target_float: Bool = node_d(sx, node) != u32(0)
+  target_float: Bool = node_d(sx, node) == u32(1)
+  trunc_trap: Bool = node_d(sx, node) == u32(2)
   phase == u32(0) ? {
     shape: u32 = float_shape(sx, src_node)
     w[f + u32(3)] = u32(1)
@@ -1796,6 +1797,11 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
   } | {
     mode: u32 = w[f + u32(4)]
     mode == FC_LITERAL ? { set_state(lw, w, LS_RET, t_adapt(lw, w, b, ret, width)) } | {
+      // A float truncated to an integer traps on NaN and outside the
+      // target's open interval (asm/floats_lowering.go truncRangeTrap).
+      (trunc_trap && (mode == FC_FCVTZS || mode == FC_FCVTZU)) ? {
+        add_trap(lw, w, b, trunc_range_trap(lw, w, b, ret, w[f + u32(5)], target, target_signed))
+      } | { }
       converted: u32 = mode == FC_FCVT ? { w[f + u32(5)] == target ? { ret } | { t_float(lw, w, b, FOP_FCVT, target, ret, NONE, NONE) } } | {
         fop: u32 = mode == FC_SCVTF ? { FOP_SCVTF } | { mode == FC_UCVTF ? { FOP_UCVTF } | { mode == FC_FCVTZS ? { FOP_FCVTZS } | { FOP_FCVTZU } } }
         t_float(lw, w, b, fop, target, ret, NONE, NONE)
@@ -1804,6 +1810,32 @@ step_float_conv: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32,
     }
     pop_frame_l(lw, w)
   }
+}
+
+// float_pow2_bits is the pattern of 2^k in a fw-bit float (k below the
+// format's exponent range), negated when neg; with plus_one, 2^k + 1,
+// exact only while k is within the significand.
+float_pow2_bits: (k: u32, fw: u32, neg: Bool, plus_one: Bool): u64 {
+  fraction: u32 = fw == u32(32) ? { u32(23) } | { u32(52) }
+  bias: u64 = fw == u32(32) ? { u64(127) } | { u64(1023) }
+  sign: u64 = neg ? { u64(1) << u64(fw - u32(1)) } | { u64(0) }
+  low: u64 = plus_one ? { u64(1) << u64(fraction - k) } | { u64(0) }
+  sign | ((u64(k) + bias) << u64(fraction)) | low
+}
+
+// trunc_range_trap is the 1-bit trap condition of a fw-bit float x
+// truncated to a bits-wide integer, the twin of truncRangeTrap: NaN, or
+// outside (-2^(bits-1) - 1, 2^(bits-1)) signed and (-1, 2^bits) unsigned;
+// where the format cannot hold the lower bound (bits beyond its
+// significand), the inclusive -2^(bits-1) is the same set of floats.
+trunc_range_trap: (lw: Lower, w: [*]u32, b: [*]u32, x: u32, fw: u32, bits: u32, signed: Bool): u32 {
+  significand: u32 = fw == u32(32) ? { u32(24) } | { u32(53) }
+  high: u64 = signed ? { float_pow2_bits(bits - u32(1), fw, false, false) } | { float_pow2_bits(bits, fw, false, false) }
+  inclusive: Bool = signed && bits > significand
+  low: u64 = signed ? { float_pow2_bits(bits - u32(1), fw, true, !inclusive) } | { float_pow2_bits(u32(0), fw, true, false) }
+  above: u32 = float_compare(lw, w, b, inclusive ? { IOP_GE } | { IOP_GT }, x, t_const64(lw, w, b, low, fw), fw)
+  below: u32 = float_compare(lw, w, b, IOP_LT, x, t_const64(lw, w, b, high, fw), fw)
+  t_not1(lw, w, b, t_andbit(lw, w, b, above, below))
 }
 
 // step_float_call advances a float intrinsic: the arguments at the float
