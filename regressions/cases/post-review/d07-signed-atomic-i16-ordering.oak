@@ -1,0 +1,20 @@
+// A signed atomic load keeps its sign on the native lane: the cell holds
+// -16, so the load is below zero and the program exits 42. Found after the
+// review: `oak build --native` read the i16 as unsigned, the program exited
+// 7, and the validator reported the body proven.
+// finding: library-language-requests-2026-11 D7
+// roadmap: A15, B4
+// probe: language-asks/atomic-findings/native_signed_atomic_i16_ordering.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+// native: exit 42
+below: (cells: [*]Atomic[i16]): Bool {
+  atomic_load_relaxed(cells[0]) < 0
+}
+
+main: (): i32 {
+  cells: [1]Atomic[i16]
+  atomic_store_relaxed(cells[0], -16)
+  below(span(&cells)) ? 42 | 7
+}

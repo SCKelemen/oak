@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	leangen "github.com/SCKelemen/oak/codegen/lean"
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // Proved is the status of a theorem whose Lean statement checked.
@@ -151,7 +152,7 @@ func CheckWithLean(leanBinary, path, projection string, results []Result) ([]Res
 	cmd.Stdin = io.MultiReader(strings.NewReader(projection), strings.NewReader(queries.String()))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	output, runErr := cmd.Output()
+	output, runErr := childproc.Output(cmd)
 	var global string
 	errors := map[string]string{}
 	evidence := map[string]bool{}

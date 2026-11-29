@@ -65,7 +65,9 @@ const (
 	synAssert      = 27 // a = the condition (a statement): reaching it false is a trap
 	// A conversion through a floating-point operation term
 	// (asm/floats_lowering.go floatConversion): a = target width, b =
-	// target signedness, c = operand, d = 1 when the target is a float.
+	// target signedness, c = operand, d = 1 when the target is a float and
+	// 2 for a float truncated to an integer (`trunc`, which traps out of
+	// range).
 	synFloatConv = 28
 	// synQuant is a bounded quantifier over one binder (docs/spec/10-syntax.md
 	// section 3e; a quantifier with several binders nests, the first
@@ -186,6 +188,7 @@ func ExportSyntax(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	lo := newLowering(sig)
 	lo.functions = functions
 	lo.records, lo.adts = decls.Records, decls.ADTs
+	lo.checkedTypes = decls.CheckedTypes
 	w := &syntaxWriter{lo: lo, functions: functions, byName: map[string]*synFunction{}, typeIndex: map[string]int{}}
 	theorem, reason, ok := w.function(sig, true)
 	if !ok {
@@ -490,6 +493,22 @@ func (w *syntaxWriter) list(ids []uint32) uint32 {
 // node carries its static type when the subset determines one (a bare
 // literal takes the context's).
 func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, bool) {
+	id, reason, ok := w.exprNode(f, e)
+	if ok && w.lo != nil && w.lo.checkedTypes != nil {
+		// A checked block or match has its result type even when its first
+		// arm is a context-typed literal or binds a different local.
+		switch e.(type) {
+		case *ast.BlockExpression, *ast.MatchExpression:
+			if typ, known := w.lo.checkedScalar(e); known {
+				t, _, _ := w.typeID(&typ)
+				w.nodes[id*8+7] = uint32(t)
+			}
+		}
+	}
+	return id, reason, ok
+}
+
+func (w *syntaxWriter) exprNode(f *synFunction, e ast.Expression) (uint32, string, bool) {
 	switch e := e.(type) {
 	case *ast.IntegerLiteral:
 		v := uint64(e.Value)
@@ -546,9 +565,10 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 		if !ok {
 			return 0, reason, false
 		}
-		typ := w.nodeType(left)
-		if typ < 0 {
-			typ = w.nodeType(right)
+		typ, rt := w.nodeType(left), w.nodeType(right)
+		if typ < 0 || (rt >= 0 && code != 6 && code != 7 && w.types[typ].kind == synKindScalar &&
+			w.types[rt].kind == synKindScalar && w.types[rt].width > w.types[typ].width) {
+			typ = rt
 		}
 		if (w.isFloatNode(left) || w.isFloatNode(right)) && code < 10 && code != 0 && code != 1 && code != 2 && code != 8 {
 			// Float arithmetic (+ - * /) is an operation term; the rest of
@@ -803,6 +823,7 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 		// (floatConversion); a bits row stays a bit move either way.
 		target := ""
 		floatConv := false
+		truncTrap := false // a float truncated to an integer: it traps out of range
 		switch ident.Value {
 		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
 			target = ident.Value
@@ -819,6 +840,7 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 				case (floatSource || floatTarget) && (op == "trunc" || op == "round" || op == "saturating"):
 					target = t
 					floatConv = true
+					truncTrap = op == "trunc" && floatSource && !floatTarget
 				case op == "trunc":
 					target = t
 				}
@@ -848,6 +870,9 @@ func (w *syntaxWriter) expr(f *synFunction, e ast.Expression) (uint32, string, b
 			floatTargetWord = 1
 		}
 		if floatConv {
+			if truncTrap {
+				floatTargetWord = 2 // d = 2: the trapping trunc row (lower.oak step_float_conv)
+			}
 			return w.node(synFloatConv, uint32(width), signedWord, operand, floatTargetWord, 0, 0, resultType), "", true
 		}
 		return w.node(synConv, uint32(width), signedWord, operand, 0, 0, 0, resultType), "", true

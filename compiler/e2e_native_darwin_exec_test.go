@@ -80,7 +80,7 @@ var darwinExecSyntax = []string{
 	"adts/pipeless.exit42.oak", "adts/qualified_dot.exit42.oak",
 	"arrays/contextual_literal.exit42.oak", "blocks/bare.exit42.oak",
 	"control/break.exit42.oak", "control/defer.exit42.oak", "control/return.exit42.oak",
-	"declarations/inferred.exit42.oak", "declarations/measured.exit40.oak",
+	"declarations/inferred.exit42.oak",
 	"declarations/semicolon_block.exit42.oak", "declarations/tag.exit42.oak", "declarations/typed.exit42.oak",
 	"expressions/address_of.exit42.oak", "expressions/field_accessor_pipeline.exit42.oak",
 	"expressions/operators.exit42.oak", "expressions/pipeline.exit42.oak",
@@ -155,6 +155,47 @@ func TestE2ENativeDarwinExecutable(t *testing.T) {
 	}
 }
 
+// Measured constants need the load-time hook. Exercise both link profiles
+// on the syntax corpus fixture, changing the environment after the build.
+func TestE2ENativeDarwinExecutableMeasuredConstants(t *testing.T) {
+	const name = "measured.exit40.oak"
+	source, err := os.ReadFile(filepath.Join("testdata", "syntax", "declarations", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OAK_MEASURED_TILE", "")
+	t.Setenv("OAK_MEASURED_DEPTH", "")
+	comp := New().WithSource(name, string(source)).WithTarget(darwinArm64)
+	t.Run("Oak linker", func(t *testing.T) {
+		if _, err := comp.EmitExecutable().Get(); err == nil || !strings.Contains(err.Error(), "the global TILE needs the C backend") {
+			t.Fatalf("expected the measured global TILE to require C startup, got %v", err)
+		}
+	})
+	t.Run("system linker", func(t *testing.T) {
+		requireDarwinArm64Host(t)
+		skipInShort(t)
+		binary := buildE2EBinary(t, "measured", comp.WithNativeBodies().WithNativeAsm())
+		for _, tc := range []struct {
+			name, tile, depth string
+			exit              int
+			abnormal          bool
+		}{
+			{"pinned", "", "", 40, false},
+			{"override", "2", "3", 84, false},
+			{"outside range", "9", "3", -1, true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Setenv("OAK_MEASURED_TILE", tc.tile)
+				t.Setenv("OAK_MEASURED_DEPTH", tc.depth)
+				_, exit, abnormal := runE2EBinary(t, binary)
+				if exit != tc.exit || abnormal != tc.abnormal {
+					t.Fatalf("exit (%d, abnormal=%v), want (%d, abnormal=%v)", exit, abnormal, tc.exit, tc.abnormal)
+				}
+			})
+		}
+	})
+}
+
 // The verified profile adds refusals, never bytes: a proven program links
 // to the same image as the plain native link, and runs.
 func TestE2EVerifiedProfileDarwinExecutable(t *testing.T) {
@@ -191,7 +232,7 @@ func TestE2ENativeDarwinExecutableRefusals(t *testing.T) {
 		{"global", "counter: i32 = 0\n\nbump: () -> i32 {\n  counter = counter + 1\n  counter\n}\n\nmain: (): i32 {\n  bump() - 1\n}\n", false, darwinArm64,
 			[]string{"link: the global counter needs the C backend"}},
 		{"no main", "helper: (x: i32): i32 = x + 1\n", false, darwinArm64,
-			[]string{"link: the program declares no main"}},
+			[]string{"error[OAK-C0201]: refused.oak:1:1: ", "refused.oak declares none"}},
 		{"verified: trusted body", verifiedProfileHeldProgram, true, darwinArm64,
 			[]string{"verified profile: 1 bodies are not proven", "trusted: every path traps (1): held"}},
 		{"verified: C body", "main: (): i32 {\n  text: string = \"oak\"\n  assert(len(text) == u32(3))\n  42\n}\n", true, darwinArm64,

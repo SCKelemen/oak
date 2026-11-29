@@ -13,7 +13,11 @@ func TestLeanNetTextExtract(t *testing.T) {
 		pkg, module, member string
 		roots               []string
 	}{
-		{"net", "Net", "IP", []string{"net__join_uhost_uport", "net__join_uport"}},
+		{"net", "Net", "IP", []string{"net__join_uhost_uport", "net__join_uport",
+			"net__is_uloopback", "net__is_uprivate", "net__is_ulink_ulocal_uunicast",
+			"net__is_ulink_ulocal_umulticast", "net__is_uinterface_ulocal_umulticast", "net__is_uunspecified",
+			"net__prefix_ufrom", "net__prefix_umasked", "net__prefix_ucontains", "net__prefix_uoverlaps",
+			"net__ip_ufrom_ubytes", "net__ip_uto_ubytes", "net__decimal_uport"}},
 		{"regex", "RegexRange", "Pattern", []string{"regex__checked_urange"}},
 	} {
 		t.Run(tc.pkg, func(t *testing.T) {

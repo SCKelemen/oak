@@ -146,7 +146,7 @@ theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) 
 static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }
 #define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
 static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }
-#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)
+#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 ```
 
 An owned array's length is its static `N`. The read macro now uses the
@@ -154,9 +154,14 @@ lvalue helper: it traps on `i >= len` and returns the unchanged index
 otherwise. `owned_store_guard_iff` identifies that admission with `i < len`,
 so reads, lvalues and stores still use the view guard at `start = 0`.
 
-Each read-macro operand occurs once. That syntactic property is pinned by
-the emitted-text tests and exercised by an effectful-index regression (and
-its old-macro mutant). The model below covers the checked numeric result;
+Each read-macro operand occurs once, and so does the store macro's index,
+through the same lvalue helper: the store evaluated `i` twice, so an index
+that was a call was checked at one position and written at another. An
+index the stored value's call could change is evaluated before that call by
+the backend's sequencing pass, as left-to-right evaluation requires
+(`10-syntax.md` §3d). That syntactic property is pinned
+by the emitted-text tests and exercised by effectful-index regressions
+(`compiler/e2e_store_order_test.go`). The model below covers the checked numeric result;
 it does not formalize C expression evaluation or pointer semantics. -/
 
 /-- `(u64)(i) < (u64)(len)`: the read proceeds. -/

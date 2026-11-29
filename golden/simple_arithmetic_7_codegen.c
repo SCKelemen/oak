@@ -53,9 +53,9 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "five";
-static const u8 str_lit_1[] = "eight";
-static const u8 str_lit_2[] = "other";
+static const u8 str_lit_0[5] = { 102, 105, 118, 101, 0 };
+static const u8 str_lit_1[6] = { 101, 105, 103, 104, 116, 0 };
+static const u8 str_lit_2[6] = { 111, 116, 104, 101, 114, 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,
@@ -418,7 +418,8 @@ static inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }
 static inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }
 static inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }
 #endif
-#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)
+/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */
+#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 
 /* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */
 static Bool oak_is_valid_utf8(oak_view_u8 v) {
@@ -521,7 +522,7 @@ static inline oak_Status oak_Status_Unauthorized(  ) {
 }
 
 /* static globals: constant-initialized, zero otherwise */
-static const i32 x = ( 5 + 3 );
+static const i32 x = ((i32)(8));
 
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external

@@ -1,0 +1,19 @@
+// A generic function can be instantiated at an instance of a generic type: f1
+// at Box[u8] gives the size of one byte. The review found the call rejected
+// with "expected Box_u8, got Box_u8".
+// finding: compiler-pipeline F3
+// roadmap: A12
+// probe: compiler-pipeline/mono/c2.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+Box[A]: type = struct { a: A }
+
+f1[T]: (x: T): u32 = size_of[T]()
+
+main: (): i32 {
+  p: Box[u8]
+  p.a = u8(1)
+  r: u32 = f1(p)
+  r == u32(1) ? i32(0) | i32(1)
+}

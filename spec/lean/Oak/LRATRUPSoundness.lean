@@ -277,8 +277,9 @@ theorem hints_preserve_model (fuel : Nat) (words : Array UInt32)
   induction fuel generalizing assign trail status settled used h assign' trail' status' settled' used' h' with
   | zero => simp [lrat_rup.loop2] at run
   | succ fuel ih =>
-    by_cases enter : h < hints_n ∧ status = LRAT_ACCEPTED ∧ settled = false
-    · obtain ⟨hh, hs, hq⟩ := enter
+    by_cases enter : h < hints_n ∧ status = LRAT_ACCEPTED
+    · obtain ⟨hh, hs⟩ := enter
+      have hq := (initial hs).1
       have hm := (initial hs).2
       subst status
       subst settled
@@ -288,7 +289,7 @@ theorem hints_preserve_model (fuel : Nat) (words : Array UInt32)
             (alive.getD id.toNat 0 != 0)) = true := by simpa [and_assoc] using live
         obtain ⟨k, hk, hkv, hkt⟩ := models id live.1 live.2.1 live.2.2
         have hkb : (store.getD (starts.getD id.toNat 0 + k).toNat 0 / 2).toNat < assign.size := by omega
-        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.not_false,
+        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.false_eq_true, ite_false,
           Bool.and_self, ite_true, hid, hlive] at run
         cases scanRun : lrat_rup.loop3 store assign LRAT_ACCEPTED (starts.getD id.toNat 0)
             (lengths.getD id.toNat 0) 0 0 0 fuel with
@@ -323,13 +324,13 @@ theorem hints_preserve_model (fuel : Nat) (words : Array UInt32)
               (by intro impossible; exact False.elim (accepted impossible)) _ _ _ _ _ _ run
       · have hlive : ((decide (id ≤ max_id) && decide (id > 0)) &&
             (alive.getD id.toNat 0 != 0)) = false := by simpa [and_assoc] using live
-        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.not_false,
+        simp only [lrat_rup.loop2, hh, decide_true, beq_self_eq_true, Bool.false_eq_true, ite_false,
           Bool.and_self, ite_true, hid, hlive, Bool.false_eq_true, ite_false,
           bind, Option.bind, Option.pure_def] at run
         exact ih assign trail LRAT_NOT_LIVE false used (h + 1) capacity
           (by intro impossible; contradiction) _ _ _ _ _ _ run
-    · have guard : ((decide (h < hints_n) && (status == LRAT_ACCEPTED)) && !settled) = false := by
-        cases settled <;> simp_all
+    · have guard : (decide (h < hints_n) && (status == LRAT_ACCEPTED)) = false := by
+        simpa using enter
       simp only [lrat_rup.loop2, guard, Bool.false_eq_true, ite_false,
         Option.pure_def, Option.some.injEq, Prod.mk.injEq] at run
       rcases run with ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩

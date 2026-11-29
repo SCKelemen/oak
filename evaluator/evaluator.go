@@ -121,6 +121,9 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if unsigned := evalUnsignedInfix(node.Operator, left, right, node.Token, env); unsigned != nil {
 			return unsigned
 		}
+		if trap := shiftCountTrap(node.Operator, right, node.Token, env); trap != nil {
+			return trap
+		}
 		return wrapToWidth(evalInfixExpression(node.Operator, left, right), node.Token, env)
 
 	case *ast.IndexAssignmentStatement:
@@ -792,6 +795,35 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 	}
 }
 
+// shiftCountTrap traps a shift whose count reaches the operand width the
+// checker recorded for the operator, as the compiled helpers do
+// (`oak_shl_u8` traps on a count of 8; docs/spec/10-syntax.md section 3b).
+// The untyped evaluator otherwise trapped only at 64, so a u8 shift by 8
+// that traps when compiled evaluated to a value here, and the prover's
+// exhaustive rung, which runs this evaluator, decided a theorem the program
+// refutes by trapping.
+func shiftCountTrap(operator string, right object.Object, tok token.Token, env *object.Environment) object.Object {
+	if operator != "<<" && operator != ">>" {
+		return nil
+	}
+	count, isInt := right.(*object.Integer)
+	if !isInt {
+		return nil
+	}
+	width, known := env.ArithmeticWidth(tok)
+	if !known {
+		return nil
+	}
+	bits, ok := primitiveWidthBits(width)
+	if !ok {
+		return nil
+	}
+	if count.Value < 0 || uint64(count.Value) >= uint64(bits) {
+		return newError("shift count out of range: %d (operand width %d)", count.Value, bits)
+	}
+	return nil
+}
+
 // wrapToWidth folds an integer result into the fixed width the checker
 // recorded for this operator token (docs/spec/20-types.md section 11.1):
 // unsigned by masking, signed by masking and sign extension. Without a
@@ -970,6 +1002,9 @@ func valuesEqual(left, right object.Object) bool {
 	case *object.U128:
 		r, ok := right.(*object.U128)
 		return ok && l.Equal(r)
+	case *object.Float:
+		r, ok := right.(*object.Float)
+		return ok && l.Value == r.Value
 	case *object.String:
 		r, ok := right.(*object.String)
 		return ok && l.Value == r.Value
@@ -1267,6 +1302,14 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 		Name:     adt.Name.Value,
 		Variants: []*object.ADTVariantDef{},
 	}
+	// A generic sum keeps its parameter names, so the zero value of an
+	// instantiation can bind a payload that is a parameter
+	// (evaluator/zero.go).
+	for _, param := range adt.TypeParams {
+		if param != nil && param.Name != nil {
+			adtType.TypeParams = append(adtType.TypeParams, param.Name.Value)
+		}
+	}
 
 	for _, variant := range adt.Variants {
 		variantDef := &object.ADTVariantDef{
@@ -1287,10 +1330,9 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 				// Don't evaluate the field expressions as values - they're type annotations
 				// Just store a marker that this is a record type
 				variantDef.Literal = &object.Record{Fields: make(map[string]object.Object)}
-				// Retain the field structure for zero-value construction of
-				// storage-identity records (evaluator/memory.go); generic
-				// records keep their parameter names for instantiation
-				// (evaluator/zero.go).
+				// Retain the field structure for zero-value construction;
+				// generic records keep their parameter names for
+				// instantiation (evaluator/zero.go).
 				env.SetRecordDecl(adt.Name.Value, recordLit)
 				if len(adt.TypeParams) > 0 {
 					params := make([]string, 0, len(adt.TypeParams))
@@ -1448,20 +1490,15 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		if vd.Value != nil {
 			return newError("Atomic[T] cells are zero-initialized in v1; initialize with atomic_store_*")
 		}
-		cell := &object.AtomicCell{}
+		cell := newAtomicCell(vd.Type)
 		env.Set(vd.Name.Value, cell)
 		return cell
 	}
-	// Atomic-bearing storage declarations (records with cell fields, arrays
-	// of cells) construct their zero value with shared cell objects, so
-	// storage paths resolve to identities.
+	// Value-less typed declarations are zero-initialized storage, as in
+	// the backend (evaluator/zero.go). Atomic-bearing storage (records with
+	// cell fields, arrays of cells) is built by the same routine, one cell
+	// object per cell, so storage paths resolve to identities.
 	if vd.Value == nil && vd.Type != nil {
-		if zero, isStorage := zeroAtomicStorage(vd.Type, env); isStorage {
-			env.Set(vd.Name.Value, zero)
-			return zero
-		}
-		// Value-less typed declarations are zero-initialized storage, as in
-		// the backend (evaluator/zero.go).
 		if zero, known := zeroValue(vd.Type, env); known {
 			env.Set(vd.Name.Value, zero)
 			return zero

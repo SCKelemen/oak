@@ -1,0 +1,21 @@
+// A unit helper whose body is an assignment can be called from another
+// one-line helper: the program builds and exits 0. The review found `oak
+// build` panicking in the source inliner on a file `oak vet` accepted.
+// finding: diagnostics F2
+// roadmap: A3, A14
+// probe: diagnostics/probes2/ice_valid_unit2.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+total: i32 = 0
+
+bump: (n: i32): () = {
+  total = total + n
+}
+
+caller: (n: i32): () = bump(n)
+
+main: (): i32 = {
+  caller(3)
+  total - 3
+}

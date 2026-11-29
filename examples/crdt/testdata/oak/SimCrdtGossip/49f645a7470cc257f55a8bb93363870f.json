@@ -1,0 +1,15 @@
+{
+  "trace_version": 1,
+  "timeout_nanos": 2000000000,
+  "version": 1,
+  "engine": "oak-test-v1-splitmix64-choice-bytes",
+  "test": "SimCrdtGossip",
+  "kind": "simulation",
+  "build": "a620070759afbcd6fc406d3988a39df203373d1b7a9ed7bd08462458025b8e32",
+  "seed": 1,
+  "attempt": 5,
+  "max_bytes": 256,
+  "sanitize": false,
+  "signature": "invariant:9352",
+  "input": "AQ=="
+}

@@ -46,8 +46,16 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			return lo.floatWidthOf(e.Right)
 		}
 	case *ast.BlockExpression:
-		return lo.blockFloatWidth(e)
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.float
+		}
+		if result := e.Result(); result != nil {
+			return lo.blockTypeScope(e).floatWidthOf(result)
+		}
 	case *ast.MatchExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.float
+		}
 		if yes, no, isBool := boolConditional(e); isBool {
 			w, floating := lo.floatWidthOf(yes)
 			if w != 0 {
@@ -139,15 +147,9 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 	return 0, false
 }
 
-// blockFloatWidth reads the lexical types visible at the trailing
-// expression. Looking up a shadowed name in the enclosing float map can
-// mistake integer arithmetic for floating-point arithmetic or vice versa.
-// This inspection does not execute the preceding statements.
-func (lo *oakLowering) blockFloatWidth(block *ast.BlockExpression) (int, bool) {
-	result := block.Result()
-	if result == nil {
-		return 0, false
-	}
+// blockTypeScope reads the declared types visible at the trailing
+// expression without executing the preceding statements.
+func (lo *oakLowering) blockTypeScope(block *ast.BlockExpression) *oakLowering {
 	scope := lo
 	for _, stmt := range block.Block.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
@@ -168,14 +170,17 @@ func (lo *oakLowering) blockFloatWidth(block *ast.BlockExpression) (int, bool) {
 		delete(scope.locals, name)
 		delete(scope.spans, name)
 		if typ, ok := scope.oakTypeOf(decl.Type); ok {
-			if typ.float {
-				scope.floats[name] = typ.width
-			} else if typ.kind != oakScalar {
+			if typ.kind == oakScalar {
+				scope.locals[name] = &oakLocal{width: typ.width, signed: typ.signed}
+				if typ.float {
+					scope.floats[name] = typ.width
+				}
+			} else {
 				scope.locals[name] = &oakLocal{agg: &oakValue{typ: typ}}
 			}
 		}
 	}
-	return scope.floatWidthOf(result)
+	return scope
 }
 
 func floatMasks(w int) (sign, magnitude, exponent, mantissa uint64) {
@@ -382,6 +387,46 @@ func floatCanonicalNaN(t *term, w int) *term {
 // `fcvtzs`/`fcvtzu` (toward zero, saturating, NaN to zero — the backends'
 // rule) at the integer's width.
 func (lo *oakLowering) floatConversion(target string, operand ast.Expression, width int) (*term, string, bool) {
+	return lo.floatConversionTrapping(target, operand, width, false)
+}
+
+// truncConversion lowers `{target}_trunc_{source}` from a float: the
+// conversion toward zero, and its trap. The C helper traps on NaN and on a
+// value outside the target's open interval (codegen/floats.go
+// floatIntegerBounds), as the native lowering does. The value on the other
+// paths is fcvtz*'s.
+func (lo *oakLowering) truncConversion(target string, operand ast.Expression, width int) (*term, string, bool) {
+	return lo.floatConversionTrapping(target, operand, width, true)
+}
+
+// truncRangeTrap is the 1-bit trap condition of a w-bit float x truncated
+// to a bits-wide integer: NaN, or outside the open interval
+// (-2^(bits-1) - 1, 2^(bits-1)) for a signed target and (-1, 2^bits) for an
+// unsigned one. Where the format cannot hold the lower bound exactly (-2^31
+// - 1 in f32, -2^63 - 1 in either), the inclusive bound -2^(bits-1) is the
+// same set of floats. Every constant is exact in the format.
+func truncRangeTrap(x *term, w, bits int, signed bool) *term {
+	significand := 53
+	if w == 32 {
+		significand = 24
+	}
+	high := math.Ldexp(1, bits)
+	low, lowOp := -1.0, ">"
+	if signed {
+		high = math.Ldexp(1, bits-1)
+		low = -math.Ldexp(1, bits-1) - 1
+		if bits > significand {
+			low, lowOp = -math.Ldexp(1, bits-1), ">="
+		}
+	}
+	lowConst, _ := floatLiteralBits(low, w)
+	highConst, _ := floatLiteralBits(high, w)
+	above, _ := floatCompare(lowOp, x, lowConst, w)
+	below, _ := floatCompare("<", x, highConst, w)
+	return notBit(andBit(above, below))
+}
+
+func (lo *oakLowering) floatConversionTrapping(target string, operand ast.Expression, width int, trunc bool) (*term, string, bool) {
 	targetBits, targetSigned, ok := contractBits(&ast.Identifier{Value: target})
 	if !ok {
 		return nil, fmt.Sprintf("conversion to %s", target), false
@@ -435,6 +480,20 @@ func (lo *oakLowering) floatConversion(target string, operand ast.Expression, wi
 		op := "fcvtzu"
 		if targetSigned {
 			op = "fcvtzs"
+		}
+		if trunc {
+			// Oak traps out of range; the obligation, the witness's trap,
+			// or the trap domain, as a zero divisor is recorded.
+			trap := truncRangeTrap(value, srcFloatWidth, targetBits, targetSigned)
+			if lo.trapsTracked || lo.trapDomainTracked {
+				lo.addTrap(trap)
+			}
+			if lo.concrete != nil {
+				lo.addTrap(trap)
+				if lo.witnessTrapped {
+					return nil, "a float out of the target's range on this input", false
+				}
+			}
 		}
 		converted = floatTerm(op, targetBits, value)
 	default:
