@@ -1575,46 +1575,19 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 			}
 		}
 	}
-	for {
-		changed := false
-		for _, statement := range program.Statements {
-			fn, ok := statement.(*ast.FunctionStatement)
-			if !ok || fn == nil || fn.Name == nil {
-				continue
-			}
-			key := CallableBindingName(fn)
-			if key == "" {
-				continue
-			}
-			scheme, ok := tc.env.Get(key)
-			if !ok || scheme == nil {
-				continue
-			}
-			factsEnv := NewEnclosedTypeEnvironment(tc.env)
-			if signature, ok := scheme.Type.(*FunctionType); ok &&
-				len(signature.Parameters) == len(fn.Parameters) {
-				for i, parameter := range fn.Parameters {
-					if parameter != nil && parameter.Name != nil {
-						factsEnv.SetType(parameter.Name.Value, signature.Parameters[i])
-					}
-				}
-			}
-			if fn.Receiver != nil && fn.Receiver.Name != nil {
-				if receiverName, ok := fn.Receiver.Type.(*ast.Identifier); ok {
-					factsEnv.SetType(fn.Receiver.Name.Value, &ADTType{Name: receiverName.Value})
-				}
-			}
-			facts := functionStatementCaptureFacts(fn, factsEnv)
-			joined := scheme.GeneralizationBarriers | facts.Barriers
-			if joined != scheme.GeneralizationBarriers {
-				scheme.GeneralizationBarriers = joined
-				changed = true
-			}
+	var functions []functionCaptureSummary
+	for _, statement := range program.Statements {
+		fn, ok := statement.(*ast.FunctionStatement)
+		if !ok || fn == nil || fn.Name == nil {
+			continue
 		}
-		if !changed {
-			break
+		if key := CallableBindingName(fn); key != "" {
+			if scheme, ok := tc.env.Get(key); ok && scheme != nil {
+				functions = append(functions, functionCaptureSummary{fn, scheme})
+			}
 		}
 	}
+	resolveCaptureSummaries(functions, tc.env, nil)
 
 	tc.resolveTemplateBarriers(program)
 

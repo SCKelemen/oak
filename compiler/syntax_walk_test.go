@@ -203,3 +203,47 @@ func TestTransformSyntaxVisitsReplacementChildrenInMapOrder(t *testing.T) {
 		t.Fatalf("incorrect member rewrite: %s", selector)
 	}
 }
+
+func TestTransformSyntaxRestoresCallbackResult(t *testing.T) {
+	t.Run("visitor rebinds slot", func(t *testing.T) {
+		child := &ast.Identifier{Value: "child"}
+		original := &ast.PrefixExpression{Operator: "-", Right: child}
+		var slot ast.Expression = original
+		var sawChild bool
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(e ast.Expression) (ast.Expression, error) {
+			if e == original {
+				slot = &ast.Identifier{Value: "intermediate"}
+			}
+			sawChild = sawChild || e == child
+			return e, nil
+		})
+		if err != nil || slot != original || !sawChild {
+			t.Fatalf("slot=%v, saw original child=%t, err=%v", slot, sawChild, err)
+		}
+	})
+
+	t.Run("typed nil changes type", func(t *testing.T) {
+		var slot ast.Expression = (*ast.Identifier)(nil)
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(ast.Expression) (ast.Expression, error) {
+			return (*ast.Boolean)(nil), nil
+		})
+		if value, ok := slot.(*ast.Boolean); err != nil || !ok || value != nil {
+			t.Fatalf("slot type=%T, err=%v", slot, err)
+		}
+	})
+
+	t.Run("noncomparable value", func(t *testing.T) {
+		type withLabels struct {
+			*ast.Identifier
+			labels []string
+		}
+		id := &ast.Identifier{Value: "labelled"}
+		var slot ast.Expression = withLabels{id, []string{"first"}}
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(ast.Expression) (ast.Expression, error) {
+			return withLabels{id, []string{"changed"}}, nil
+		})
+		if value := slot.(withLabels); err != nil || !reflect.DeepEqual(value.labels, []string{"changed"}) {
+			t.Fatalf("labels=%v, err=%v", value.labels, err)
+		}
+	})
+}

@@ -31,6 +31,23 @@ the absolute figures are upper bounds.
 
 All six report 16,451 matches (16,447 planted, four accidental).
 
+## Direct Core Wasm
+
+With Node 22, the same 16-pattern scanner can run directly from the checked
+Oak source. From the repository root, run the following commands. The generator
+writes `input.bin` in its working directory.
+
+```sh
+tmp=$(mktemp -d)
+cc -O2 benchmarks/scanning/gen_input.c -o "$tmp/gen_input"
+(cd "$tmp" && ./gen_input)
+go run . build --target core/wasm32 -o "$tmp/scanner.wasm" benchmarks/scanning/literals.oak
+node benchmarks/scanning/scan_wasm.mjs "$tmp/scanner.wasm" "$tmp/input.bin"
+```
+
+The runner checks the module's self-test and the count on every scan. It times
+only the exported `http_count` call and reports the median of five warm scans.
+
 ## What the numbers say
 
 - The winning structure is Hyperscan's Teddy: literals hashed into eight
