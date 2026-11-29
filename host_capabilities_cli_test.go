@@ -507,6 +507,7 @@ import("crypto/drbg")
 import("entropysim")
 import("process")
 import("processsim")
+import("stream")
 import("streamsim")
 import(testing)
 
@@ -590,6 +591,74 @@ PropertyStreamSimLosesNothing: (data: []u8): () {
     i = i + u32(1)
   }
   test_check(ok, u32(8302))
+}
+
+// 8310 read_full and write_all over the simulated transfers keep the exact
+// prefix through every fault (docs/spec/122-stream.md section 5): an error
+// is resumed from the count it reported, an early end stops the read, a
+// full capture stops the write, and the bytes are the script's, in order.
+stream_code: (s: stream.Status): u32 = s ? | .Ready => u32(0) | .End => u32(1) | .Blocked => u32(2) | .Canceled => u32(3) | .Failed => u32(4) | .Stalled => u32(5)
+
+PropertyStreamTransfersKeepPrefix: (data: []u8): () {
+  script: [40]u8
+  i: u32 = u32(0)
+  while i < u32(40) {
+    script[i] = u8_trunc_u32((i * u32(13) + u32(5)) & u32(255))
+    i = i + u32(1)
+  }
+  t: [1]TestChoices
+  choices: [*]TestChoices = span(&t)
+  choices[0] = TestChoices { offset: u32(0) }
+  si: [1]streamsim.StreamSim
+  so: [1]streamsim.StreamSim
+  sim_in: [*]streamsim.StreamSim = span(&si)
+  sim_out: [*]streamsim.StreamSim = span(&so)
+  sim_in[0] = streamsim.streamsim_new()
+  sim_out[0] = streamsim.streamsim_new()
+  got: [40]u8
+  capture: [32]u8
+  ok: Bool = true
+  total: u32 = u32(0)
+  ended: Bool = false
+  rounds: u32 = u32(0)
+  while ok && !ended && total < u32(40) && rounds < u32(1000) {
+    rounds = rounds + u32(1)
+    want: u32 = u32(40) - total < u32(16) ? u32(40) - total | u32(16)
+    p: stream.Progress = stream.begin(want)
+    while stream.pending(p) {
+      p = stream.advance(p, streamsim.streamsim_read(sim_in, view(&script), span(&got)[total + p.done:total + want], u32(7), choices, data))
+    }
+    status: u32 = stream_code(p.status)
+    ok = streamsim.streamsim_captured(sim_in) == total + p.done && (status == u32(0) && stream.complete(p) || status == u32(1) || status == u32(4) && p.cause == i32(0) - i32(5))
+    ended = status == u32(1)
+    total = total + p.done
+  }
+  ok = ok && rounds < u32(1000) && (total == u32(40) || sim_in[0].early_ends == u32(1))
+  i = u32(0)
+  while ok && i < u32(40) {
+    ok = got[i] == (i < total ? script[i] | u8(0))
+    i = i + u32(1)
+  }
+  sent: u32 = u32(0)
+  full: Bool = false
+  while ok && !full && sent < total && rounds < u32(2000) {
+    rounds = rounds + u32(1)
+    q: stream.Progress = stream.begin(total - sent)
+    while stream.pending(q) {
+      q = stream.advance(q, streamsim.streamsim_write(sim_out, span(&capture), view(&got)[sent + q.done:total], u32(7), choices, data))
+    }
+    status: u32 = stream_code(q.status)
+    ok = streamsim.streamsim_captured(sim_out) == sent + q.done && (status == u32(0) && stream.complete(q) || status == u32(1) || status == u32(4) && q.cause == i32(0) - i32(5))
+    full = status == u32(1)
+    sent = sent + q.done
+  }
+  ok = ok && rounds < u32(2000) && sent == (total < u32(32) ? total | u32(32)) && (!full || sent == u32(32))
+  i = u32(0)
+  while ok && i < sent {
+    ok = capture[i] == script[i]
+    i = i + u32(1)
+  }
+  test_check(ok, u32(8310))
 }
 
 seeded_token: (data: []u8, out: [*]u8): Bool {
@@ -706,7 +775,7 @@ func TestSimulatedHostCapabilities(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("oak test exited %d\n%s", code, out)
 	}
-	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
+	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyStreamTransfersKeepPrefix", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
 		if !strings.Contains(out, "PASS") || !strings.Contains(out, name) {
 			t.Fatalf("%s did not pass\n%s", name, out)
 		}
