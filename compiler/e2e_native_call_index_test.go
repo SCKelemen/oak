@@ -190,3 +190,48 @@ main: (): i32 {
 		})
 	}
 }
+
+// The hosted aggregate copy preserves both calls in source order. The
+// native subset must decline this shape before it can spill the address
+// or move the effectful record-returning call ahead of the receiver.
+func TestNativeRecordStoreCallingReceiverFallback(t *testing.T) {
+	const source = `
+Pair: type = struct { a: u32, b: u32 }
+Row: type = struct { pairs: [2]Pair }
+phase: u32 = 0
+pub pick: (row: u32): u32 { phase = phase * u32(10) + u32(1); row }
+pub make_pair: (n: u32): Pair {
+  i: u32 = 0
+  while i < n { phase = phase * u32(10) + u32(2); i = i + u32(1) }
+  Pair { a: phase, b: n }
+}
+pub update: (rows: [*]Row, row: u32, n: u32): () {
+  rows[pick(row)].pairs[0] = make_pair(n)
+}
+main: (): i32 {
+  rows: [1]Row
+  update(span(&rows), 0, 1)
+  assert(phase == 12 && rows[0].pairs[0].a == 12 && rows[0].pairs[0].b == 1)
+  42
+}
+`
+	shape := nativeShapeCompilation("record_store.oak", source)
+	shape.options.InlineHelpers = true
+	model, err := shape.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reason := model.NativeFallbacks["update"]; !strings.Contains(reason, "record-valued store") {
+		t.Fatalf("expected the aggregate store fallback, got %q", reason)
+	}
+	if got := interpretChecked(t, source); got != 42 {
+		t.Fatalf("interpreter returned %d", got)
+	}
+	t.Run("ARM64", func(t *testing.T) {
+		requireArm64Host(t)
+		host := New().WithSource("record_store.oak", source).WithNativeBodies().WithNativeAsm()
+		if _, code, abnormal := buildAndRunFrom(t, "record_store", host); abnormal || code != 42 {
+			t.Fatalf("mixed native exit %d, abnormal %t", code, abnormal)
+		}
+	})
+}

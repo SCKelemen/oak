@@ -10192,14 +10192,15 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		return nil
 	}
 	if layout := g.recordArrayElementLayout(s.Target.Left); layout != nil {
-		// `pool[i] = r`: a record element replaced. A value that calls is
-		// evaluated before the place: a `bl` clobbers the scratch
-		// registers and, to the checker, the element address's provenance
-		// (a reload from the spill slot is no element region), so the
-		// address is formed after the call — `out[0] =
-		// time.time_source_native()` in the dbs pilot's time source.
+		// A plain receiver and a stable, total index can commute with the
+		// RHS. Form the final address afterwards so no derived pointer is
+		// spilled across its call. A checked receiver or an effectful index
+		// must run first. Leave those aggregate copies to the C backend.
 		var early *recordLocal
-		if g.callsProgramFunction(s.Value) && !g.callsProgramFunction(s.Target.Index) {
+		if g.callsProgramFunction(s.Value) {
+			if _, plain := fieldPath(s.Target.Left); !plain || !g.refreshableArray(s.Target, s.Value) {
+				return unsupported("a record-valued store with a checked receiver or unstable index before a calling RHS")
+			}
 			src, err := g.recordValueAs(s.Value, layout)
 			if err != nil {
 				return err
