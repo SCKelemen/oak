@@ -2490,8 +2490,10 @@ to its NaN payload* (`floatCanonicalNaN`, applied to both sides of an
 payload is the platform's (docs/spec/20-types.md §11.3.5, no law may
 rely on it), so a unit that yields one operand's NaN where the body's
 `min` yields the sum's NaN agrees; the NaN a `min`/`max` yields carries
-its exponent and quiet bits forced (`floatSomeNaN`) so the decider knows
-it is a NaN whatever the payload, and the witness value is unchanged.
+its exponent bits forced and a nonzero fraction (`floatSomeNaN`) so the
+decider knows it is a NaN and nothing else about it — not its sign, its
+quiet bit, or its payload, which `20-types.md` §11.3.3 leaves open — and
+the witness value is unchanged.
 *An operation over operands whose every bit is known folds to its IEEE
 value when the term is built* (`floatTerm`, by a known-bits analysis over
 the term DAG — constants; and, or, xor; shifts by a constant; the width
