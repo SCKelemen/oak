@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/SCKelemen/oak/ast"
 )
@@ -64,9 +65,11 @@ func (p *Parser) desugarDefers(block *ast.BlockStatement) {
 	}
 	out := make([]ast.Statement, 0, len(block.Statements))
 	var pending []ast.Statement
+	var registrations []int
 	for _, stmt := range block.Statements {
 		if deferred, isDefer := stmt.(*ast.DeferStatement); isDefer {
 			pending = append(pending, deferred.Body)
+			registrations = append(registrations, len(out))
 			continue
 		}
 		if len(pending) > 0 {
@@ -77,6 +80,8 @@ func (p *Parser) desugarDefers(block *ast.BlockStatement) {
 	// The deferred statements follow the original tail; the typechecker,
 	// which knows whether the tail is a value, binds it before them.
 	block.DeferredFrom = len(out)
+	slices.Reverse(registrations)
+	block.DeferredAt = registrations
 	out = append(out, reverseStatements(pending)...)
 	block.Statements = out
 }

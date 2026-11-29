@@ -528,6 +528,10 @@ type BlockStatement struct {
 	// the tail's type, binds a valued tail to a temporary before them and
 	// resets this to zero.
 	DeferredFrom int
+	// DeferredAt aligns with the deferred suffix. Each entry is the
+	// number of ordinary statements preceding its source registration.
+	// The return lowering uses it to unwind just the reached defers.
+	DeferredAt []int
 }
 
 func (bs *BlockStatement) statementNode()       {}

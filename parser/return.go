@@ -77,7 +77,7 @@ func (p *Parser) lowerReturns(body *ast.BlockStatement, returnType ast.Expressio
 	if !annotated {
 		lr.returnType = nil
 	}
-	body.Statements = lr.loops(body.Statements, nil)
+	lr.loops(body)
 	lr.nest(body, nil)
 	lr.declare(body)
 }
@@ -143,57 +143,58 @@ func expressionReturns(expr ast.Expression, intoLoops bool) bool {
 
 // loops rewrites, in a statement list, every loop whose body returns
 // (inner loops first) and places the propagating return after it.
-// deferredOuter are the deferred statements of the enclosing blocks that a
-// break from a loop here would leave — none at the function level.
-func (lr *returnLowering) loops(statements []ast.Statement, deferredOuter [][]ast.Statement) []ast.Statement {
-	out := make([]ast.Statement, 0, len(statements))
-	for _, stmt := range statements {
-		lr.loopsInStatement(stmt, deferredOuter)
+func (lr *returnLowering) loops(block *ast.BlockStatement) {
+	if block == nil {
+		return
+	}
+	out := make([]ast.Statement, 0, len(block.Statements))
+	for _, stmt := range block.Statements {
+		lr.loopsInStatement(stmt)
 		out = append(out, stmt)
 		if loop, isLoop := stmt.(*ast.WhileStatement); isLoop && blockReturns(loop.Body, true) {
 			lr.rewriteLoop(loop)
+			// A source defer after the loop is reached only after its
+			// synthesized exit test. Keep source registration boundaries
+			// aligned when inserting that test before the remaining suffix.
+			at := len(out)
+			if block.DeferredFrom >= at {
+				block.DeferredFrom++
+			}
+			for i, pos := range block.DeferredAt {
+				if pos >= at {
+					block.DeferredAt[i]++
+				}
+			}
 			out = append(out, lr.propagatedReturn(loop.Token))
 		}
 	}
-	return out
+	block.Statements = out
 }
 
-// loopsInStatement descends into the blocks a statement holds, rewriting
-// the loops inside them.
-func (lr *returnLowering) loopsInStatement(stmt ast.Statement, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) loopsInStatement(stmt ast.Statement) {
 	switch s := stmt.(type) {
 	case *ast.WhileStatement:
-		// The loop's own body: a break placed inside leaves the body block
-		// and the blocks nested in it, not the blocks outside the loop.
-		s.Body.Statements = lr.loops(s.Body.Statements, [][]ast.Statement{deferredOf(s.Body)})
+		lr.loops(s.Body)
 	case *ast.BlockStatement:
-		s.Statements = lr.loops(s.Statements, append(deferredOuter, deferredOf(s)))
+		lr.loops(s)
 	case *ast.UnsafeBlock:
-		if s.Body != nil {
-			s.Body.Statements = lr.loops(s.Body.Statements, append(deferredOuter, deferredOf(s.Body)))
-		}
+		lr.loops(s.Body)
 	case *ast.IfStatement:
-		if s.Consequence != nil {
-			s.Consequence.Statements = lr.loops(s.Consequence.Statements, append(deferredOuter, deferredOf(s.Consequence)))
-		}
-		if s.Alternative != nil {
-			lr.loopsInStatement(s.Alternative, deferredOuter)
-		}
+		lr.loops(s.Consequence)
+		lr.loopsInStatement(s.Alternative)
 	case *ast.ExpressionStatement:
-		lr.loopsInExpression(s.Expression, deferredOuter)
+		lr.loopsInExpression(s.Expression)
 	}
 }
 
-func (lr *returnLowering) loopsInExpression(expr ast.Expression, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) loopsInExpression(expr ast.Expression) {
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
-		if e.Block != nil {
-			e.Block.Statements = lr.loops(e.Block.Statements, append(deferredOuter, deferredOf(e.Block)))
-		}
+		lr.loops(e.Block)
 	case *ast.MatchExpression:
 		for _, arm := range e.Arms {
 			if arm != nil {
-				lr.loopsInExpression(arm.Body, deferredOuter)
+				lr.loopsInExpression(arm.Body)
 			}
 		}
 	}
@@ -220,23 +221,29 @@ func (lr *returnLowering) rewriteLoop(loop *ast.WhileStatement) {
 // inside the loop have the deferred statements deferredOuter (innermost
 // last). A return's block ends at the break: the statements after it are
 // unreachable.
-func (lr *returnLowering) breakReturns(block *ast.BlockStatement, deferredOuter [][]ast.Statement) {
+type returnDeferFrame struct {
+	block     *ast.BlockStatement
+	statement int
+}
+
+func (lr *returnLowering) breakReturns(block *ast.BlockStatement, deferredOuter []returnDeferFrame) {
 	if block == nil {
 		return
 	}
-	own := deferredOf(block)
-	inner := append(append([][]ast.Statement{}, deferredOuter...), own)
+	inner := append(deferredOuter, returnDeferFrame{block: block})
 	for i, stmt := range block.Statements {
+		inner[len(inner)-1].statement = i
 		if ret, isReturn := stmt.(*ast.ReturnStatement); isReturn {
 			block.Statements = append(block.Statements[:i:i], lr.breakFrom(ret, inner)...)
 			block.DeferredFrom = 0
+			block.DeferredAt = nil
 			return
 		}
 		lr.breakReturnsIn(stmt, inner)
 	}
 }
 
-func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter []returnDeferFrame) {
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
 		lr.breakReturns(s, deferredOuter)
@@ -252,7 +259,7 @@ func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter [][]a
 	}
 }
 
-func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferredOuter []returnDeferFrame) {
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		lr.breakReturns(e.Block, deferredOuter)
@@ -269,7 +276,7 @@ func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferred
 // `return__done = true`, the deferred statements of the blocks the break
 // leaves (innermost first), `break`. A propagated return (an inner loop's)
 // has set both already.
-func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred [][]ast.Statement) []ast.Statement {
+func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnDeferFrame) []ast.Statement {
 	var out []ast.Statement
 	if !ret.Propagated {
 		if !lr.checkValue(ret) {
@@ -286,7 +293,11 @@ func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred [][]ast.S
 		out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnFlag, ret.Token), Value: &ast.Boolean{Token: token.Token{TokenKind: token.TRUE, Literal: "true", Line: ret.Token.Line, Column: ret.Token.Column}, Value: true}})
 	}
 	for k := len(deferred) - 1; k >= 0; k-- {
-		for _, d := range reverseStatements(deferred[k]) {
+		frame := deferred[k]
+		for i, d := range deferredOf(frame.block) {
+			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
+				continue
+			}
 			out = append(out, cloneStatement(d))
 		}
 	}
@@ -463,6 +474,9 @@ func (lr *returnLowering) declare(body *ast.BlockStatement) {
 	}
 	body.Statements = append(decls, body.Statements...)
 	if body.DeferredFrom > 0 {
+		for i := range body.DeferredAt {
+			body.DeferredAt[i] += len(decls)
+		}
 		body.DeferredFrom += len(decls)
 	}
 }
