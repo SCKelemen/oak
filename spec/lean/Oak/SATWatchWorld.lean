@@ -12,6 +12,27 @@ structure World (l : SatLayout) (m : Array UInt32) : Prop where
   trail : PropagationTrail.Coherent l m
   installed : Installed l m
 
+/-- Select either watched slot of any live clause. Following its literal's
+physical head and links reaches its encoded node exactly once. The entire
+chain consists precisely of the live slots watching the same literal. -/
+theorem World.reachable {l m} (h : World l m) {c k : UInt32}
+    (live : c.toNat < ActiveDB.count l m) (wide : 2 ≤ ActiveDB.width l m c) (slot : k ≤ 1) :
+    let f := word l m c k.toNat
+    ∃ xs, Represents l m f xs ∧ xs.Nodup ∧ 2*c+k ∈ xs ∧
+      ∀ q, q ∈ xs ↔ WatchCache.Watched l m q ∧ WatchInstallLists.watched l m q = f := by
+  let n := 2*c+k
+  obtain ⟨_,owner,side,_,_⟩ := WatchInstallLists.encoded h.layout h.installed.db live slot
+  have watched : WatchCache.Watched l m n := by
+    unfold WatchCache.Watched n; rw [owner]; exact ⟨live,wide⟩
+  have literal : WatchInstallLists.watched l m n = word l m c k.toNat := by
+    dsimp only [n]
+    rw [WatchInstallLists.watched_at,owner,side]
+  obtain ⟨lists,forest⟩ := h.installed.forest
+  have valid := forest.bounded n watched
+  rw [literal] at valid
+  exact ⟨_,forest.physical _ valid,forest.nodup _ valid,
+    (forest.membership _ valid n).2 ⟨watched,literal⟩,forest.membership _ valid⟩
+
 private theorem watched_iff {l m out} (hdr : ActiveDB.Headers l m out) (n : UInt32) :
     WatchCache.Watched l m n ↔ WatchCache.Watched l out n := by
   unfold WatchCache.Watched
