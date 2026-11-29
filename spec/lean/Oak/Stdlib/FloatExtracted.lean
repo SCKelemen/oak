@@ -1245,6 +1245,8 @@ def float_parse_bits (src : Array UInt8) (mantbits : UInt32) (expbits : UInt32) 
                   pure ((if (((m.getD 4 (0 : UInt32)) != (0 : UInt32)) && (!saturate)) then (Result_u64_FloatError.Err FloatError.OutOfRange) else (Result_u64_FloatError.Ok bits)), digits, meta_, d, m))
                 else (do
                   pure ((Result_u64_FloatError.Err FloatError.InvalidSyntax), digits, meta_, d, m)))
+              let digits := d
+              let meta_ := m
               pure r7))
           pure r4))
       pure r3))
