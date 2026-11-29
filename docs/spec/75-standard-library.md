@@ -187,9 +187,6 @@ boundaries and dependency direction are normative.
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
 | Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults | public contracts; production packages never depend on test runners |
 
-The `bits` leaf of the pure foundation is specified by `74-bits.md`; it
-imports nothing, so every other package may depend on it.
-
 Dependencies point downward. A package may import its own layer or a lower
 one, and the import graph is acyclic. A cycle indicates a missing lower-level
 concept or an overly broad package. In particular:
@@ -201,8 +198,15 @@ concept or an overly broad package. In particular:
 - ordinary hashing is separate from cryptographic and constant-time claims;
 - portable algorithms do not expose a target ABI in their public signatures.
 
-The foundation packages `bytes`, `endian`, and `utf8` are leaves: each imports
-no package and builds on the core prelude alone. The one predicate they share,
+The foundation packages `bytes`, `endian`, `utf8`, `bits`, `cmp`, `strconv`,
+and `atomic` are leaves: each imports no package and builds on the core
+prelude alone, so every other package may depend on any of them. `bits` is
+specified by `74-bits.md`, `strconv` by `73-strconv.md`, `cmp` and the core
+`Ordering` it operates on by `84-cmp.md`, and `atomic` by `89-atomic.md`.
+`strings` imports `utf8` and `strconv` and restates both under its
+established names. The service contract `stream` (`122-stream.md`) is a leaf
+in its own layer: it imports nothing, and its realizations `streamnative`
+and `streamsim` import it. The one predicate `bytes`, `endian`, and `utf8` share,
 the non-wrapping range check of section 8, is the core prelude's
 `index_range_fits(length, offset, width)`; `bytes.range_fits` is its package
 spelling (`76-bytes.md` §5). UTF-8 well-formedness belongs to `utf8`
@@ -216,7 +220,7 @@ layer from the table above and its environment from section 3. The test
 parses each package's import clauses with the Oak parser and fails when a
 package is unplaced, when an import does not resolve to a placed package,
 when an import points upward, when the graph has a cycle, when a foundation
-leaf imports anything, or when a package's environment disagrees with its
+leaf or a contract leaf imports anything, or when a package's environment disagrees with its
 source (a package that binds an extern symbol is a target package; a
 freestanding package declares no operating-system, host, or allocation
 effect). It asserts the first law of section 18 directly: a freestanding

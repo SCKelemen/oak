@@ -1,0 +1,279 @@
+# Standard-library foundation integration, 2026-11-29
+
+Status: record of an integration experiment. Branch
+`sam/stdlib-foundation-integration`, not pushed.
+
+Six branches each added or restructured one standard-library package on
+`specification` at `da15f551`. This note records what it took to combine them
+on the current `specification`, what was verified on the combined tree, and
+what each branch needs to land alone.
+
+**Result: the six compose.** No branch contradicts another. Every conflict was
+in a shared inventory or a pinned digest, the layer guard found no real
+violation, the whole Lean library builds, and the one cross-branch test
+written here passes. The failures that remain on the combined tree all
+reproduce on plain `origin/specification` at `28922ab9` and come from the four
+upstream commits `22df3437..28922ab9`; section 7 lists them.
+
+## 1. Inputs
+
+| Branch | Tip | Adds |
+| --- | --- | --- |
+| `sam/stdlib-layering` | `a233d955` | `utf8` and `endian` as zero-import leaves, `index_range_fits` in the core prelude, `stdlib/layering_test.go` |
+| `sam/stdlib-cmp` | `bea33a7c` | core `Ordering`, `cmp`, `bytes.order` |
+| `sam/stdlib-bits` | `99c47f6e` | `bits` |
+| `sam/stdlib-strconv` | `921bddf0` | `strconv`; `strings` derives its decimal and hexadecimal integer text from it |
+| `sam/stdlib-atomic` | `ce4f79dc` | `atomic` namespace, 20 fetch builtins, fetch-max/fetch-min |
+| `sam/stdlib-io-contract` | `476543fa` | `stream` and its use by `streamnative` and `streamsim` |
+
+All six fork from `da15f551`. The branches were not modified.
+
+`origin/specification` moved twice. The integration started from `b0137e6d`
+(15 commits past `da15f551`). During the work it advanced four more commits to
+`28922ab9`, and that tip was merged in as well (`6b3f7f97`). The second merge
+is where every remaining test failure comes from.
+
+## 2. Merge order
+
+Plain `git merge --no-ff`, in the order of the table: layering, cmp, bits,
+strconv, atomic, io-contract, then `origin/specification` again. The order was
+kept because layering introduces `stdlib.FlatText` and the guard that the
+others must satisfy, and cmp and layering are the two that edit `std.oak` and
+`bytes.oak`.
+
+The six merge commits are not individually green: pinned digests and the
+STATUS hash were left at the value of the side already merged and re-pinned
+once afterwards (section 4). Bisecting through them will hit those pins.
+
+## 3. Conflicts
+
+No conflict was in program logic. `stdlib/std.oak`, `stdlib/bytes.oak`,
+`stdlib/strings.oak`, `spec/lean/Oak/Stdlib/BytesLaws.lean` and
+`BytesExtracted.lean` merged textually and the results were checked
+(sections 5 and 6).
+
+| Merge | File | Resolution |
+| --- | --- | --- |
+| layering | none | clean against `b0137e6d` |
+| cmp | `compiler/stateful_copy_contract_test.go`, `tools/stateful_copy_proof/check.py`, `docs/notes/stateful-copy-contract-2026-10.md` | both sides re-pinned the same digests; neither is right for the combined text. Kept the standing values and cmp's rationale paragraph, re-pinned in `d3cb4741` |
+| cmp, bits, strconv, atomic, io-contract | `compiler/status_inventory_test.go` | every branch says 192 rows with its own hash; kept the standing value, regenerated in `c389b592` |
+| bits | `benchmarks/stdlib/run.py` | union of `PACKAGES` |
+| bits | `compiler/lean_stdlib_extract_test.go` | `endian` without `deps` (layering made it a leaf) plus the new `bits` entry |
+| bits | `docs/spec/75-standard-library.md` | layering's expanded "dependencies point downward" paragraph and the bits leaf paragraph |
+| bits | `docs/spec/README.md`, `docs/spec/STATUS.md`, `stdlib/VERIFICATION.md` | both rows; the `bytes` row is the combined (layering, cmp) one |
+| strconv | `benchmarks/stdlib/RESULTS.md`, `run.py` | both sections; union of `PACKAGES` |
+| strconv | `compiler/lean_stdlib_extract_test.go` | `strconv` entry added; `strings`, `path`, `grapheme`, `normalize` take `deps` `bytes, strconv, unicode, utf8` (strconv's and layering's lists joined) |
+| strconv | `docs/spec/75-standard-library.md`, `83-modules.md`, `README.md` | lists joined; `83-modules.md` now says `bytes`, `endian`, `utf8` and `strconv` import nothing and `strings` imports `bytes`, `strconv`, `unicode`, `utf8` |
+| strconv | `spec/lean/Oak.lean` | both imports |
+| strconv | `spec/lean/Oak/Stdlib/StringsExtracted.lean` | not merged by hand; regenerated (section 4) |
+| strconv | `stdlib/VERIFICATION.md` | cmp's row and strconv's updated `strings` row |
+| strconv | `stdlib/source.go` | both embeds; flat order `... flattenEndian, flattenUtf8, flattenStrconv, flattenBuffer ...`; `qualification` gains `strconv`; `bytesFlatName` keeps cmp's `order`; both sets of flat-name helpers; both `Packages` entries |
+| atomic | `compiler/lean_stdlib_extract_test.go` | `atomic` entry added after `strconv`; `endian` stays without `deps` |
+| atomic | `compiler/source_surface_contract_test.go` | both evidence entries |
+| atomic | `docs/spec/75-standard-library.md`, `README.md`, `spec/lean/Oak.lean` | lists joined |
+| io-contract | only the STATUS hash | the widened `excludeRoots` loop merged cleanly with layering's `FlatText` change and with atomic's `rootsFile` entry |
+| `origin/specification` at `28922ab9` | none | clean |
+
+## 4. Reconciliation after the merges
+
+| Commit | What | How |
+| --- | --- | --- |
+| `743a458d` | Layer guard placements | `bits`, `cmp`, `strconv`, `atomic` placed in the pure foundation, freestanding, and added to `foundationLeaves`. `stream` placed as a freestanding service contract with a new `contractLeaves` assertion: it imports nothing and `streamnative` and `streamsim` import it. Three packages that upstream added or made importable since the guard was written were also unplaced: `glob` (text and data, freestanding, imports `path`), `regex` and `net` (realizations, target: both bind extern symbols). No `knownExceptions` entry was added. `strings -> utf8` and `strings -> strconv` are downward edges (text to foundation). |
+| `c389b592` | STATUS inventory | 191 upstream rows plus six, one per branch, no state change in any existing row (checked by diffing the feature and state columns against upstream). Count set to 197; the hash `0x5eb78275148c146a` is the value `TestStatusFeatureInventoryIsClosed` computes (FNV-64a over the feature name and six state columns of every row) and was taken from the test's own output. |
+| `f501b708` | Chapter number | `74-strconv.md` renamed `73-strconv.md`; `bits` keeps 74. Updated in `docs/spec/README.md` (index order 72, 73, 74), `STATUS.md`, `STABILITY.md`, `stdlib/README.md`, `stdlib/STRINGS.md`, `benchmarks/stdlib/RESULTS.md`, `stdlib/source.go`, `stdlib/strconv.oak` and `compiler/e2e_stdlib_strconv_package_test.go`. |
+| `2bc1fd68` | Lean extractions | `OAK_LEAN_EXTRACT_UPDATE=1 go test ./compiler -run 'TestLeanStdlibExtract$' -count=1`. Only `StringsExtracted.lean` changed: it is the one extraction two branches regenerated differently. `Bytes`, `Endian`, `Varint`, `Normalize` and the new extractions were already byte-identical to the generator's output after the textual merge. The drift test passes without the flag. No Laws file needed changes: the merged `BytesLaws.lean` (cmp's and layering's edits) builds. |
+| `d3cb4741` | Stateful-copy custody | Digests of `stdlib/std.oak`, `stdlib/bytes.oak`, `BytesExtracted.lean` and the contract test re-pinned for the combined texts in the contract test, `check.py` and the 2026-10 note, with the rationale for both changes. `copy_into`, `CopyError` and `Result[T, E]` are textually identical to `da15f551`; in the extraction `copy_into`, `copy_into.loop1`, `CopyError` and `Result_u32_CopyError` are identical, and the only differences are the added `Ordering`, `index_range_fits`, `order`, `order.loop1` and the two forwards `compare` and `range_fits`. |
+| `667668f5` | Cross-branch test | `compiler/e2e_stdlib_foundation_compose_test.go` (section 5). |
+| (this commit) | Chapter 75 section 6 | The leaves paragraph names all seven foundation leaves and the `stream` contract leaf. |
+
+Inventories that needed no further work after the merges, each checked:
+`sourceSurfaceEvidence` (six entries, `SourceSurface` tests pass),
+`leanStdlibPackages`, `stdlib.Packages` and `BuiltinNamespaces`,
+`spec/lean/Oak.lean` (every new module is imported directly or through
+`StrconvEntryLaws`, which reaches the other nine strconv law modules),
+`benchmarks/stdlib/run.py` `PACKAGES` and `goref/workloads.go` (bits, cmp,
+strconv workloads all registered; `go vet ./benchmarks/...` clean; the
+benchmarks were not rerun), `.github/workflows/stdlib.yml` (steps for bits,
+strconv and cmp; there is no dedicated step for the layer guard or the `utf8`,
+`atomic` and `stream` package tests, which run only in the general Go lanes).
+
+## 5. Semantic interactions
+
+Checked by running, unless marked otherwise.
+
+- **`bytes.order` and the `range_fits` forward.** Both edits sit in
+  `bytes.oak` without touching each other. `bytes.order` returns the prelude
+  `Ordering` that `cmp` consumes, `bytes.compare` is its integer, and
+  `bytes.range_fits` and `index_range_fits` agree. Covered by the new test.
+- **`strings.oak`.** Layering's forwards to `utf8` and strconv's derivation of
+  `append_u64` and `text_parse_u64` merged textually and agree: `strings`
+  imports `bytes`, `strconv`, `unicode`, `utf8`, and its results match the two
+  leaves. Covered by the new test and the existing text tests.
+- **Prelude names.** The union of new prelude names is `Ordering`, `Less`,
+  `Equal`, `Greater` and `index_range_fits`. No Oak source added by another
+  branch or by upstream since `da15f551` declares or uses any of them
+  (searched the added lines of every diff).
+- **Flat names.** With `import(std)`, `strconv_format_u64`, `bytes_order`,
+  `bytes_compare`, `utf8_pkg_first_error`, `utf8_first_error` and
+  `bytes_range_fits` each name the same operation as the qualified form. A
+  program that imports the packages can declare its own `count`, `valid`,
+  `compare`, `order`, `minimum`, `read`, `write`, `format_u64`, `ready` and
+  `reverse`.
+- **Unqualified capture: one case, inside the cmp branch.** A library
+  package's exports are callable unqualified. With `bytes` imported alone,
+  `compare(view, view)` reaches `bytes.compare`. With `cmp` also imported, the
+  same call fails to check: `cannot instantiate cmp.compare: type arguments
+  must be mangleable concrete types`. `cmp.compare` captures the name. It is a
+  refusal, not a wrong answer, and it does not need a second branch to occur.
+  `count` does not resolve unqualified with `utf8` imported, and unqualified
+  `order` reaches `bytes.order`. Export names shared between a new package and
+  an existing one: `compare` (`cmp`, `bytes`); `read` and `close` (`stream`
+  and several `net` packages, `protobuf`, `regex`); `Transfer` (`stream`,
+  `net/http`); `count` (`utf8`, `literals`, `net/status`). The unqualified
+  behavior is the defect; these names are where it will show.
+- **Atomic catalogue.** `Oak.MemoryOrderRefinement.catalogue_size` and
+  `semir/memory_refinement_test.go` both say 49, the test passes, and upstream
+  did not touch either file.
+- **Atomic and upstream, a real break.** After `28922ab9` the native backend
+  refuses `atomic.fetch_max_*` and `fetch_min_*` in their `acq_rel` and
+  `seq_cst` forms. The cause is upstream: a compare-exchange whose desired
+  operand is a call (`umax32(seen, value)`) no longer lowers. It reproduces on
+  plain `origin/specification` with the builtins and no `atomic` package:
+
+  ```
+  umax32: (a: u32, b: u32): u32 = a < b ? b | a
+  fetch_max: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
+    seen: u32 = atomic_load_relaxed(cells[index])
+    done: Bool = false
+    while !done {
+      prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax32(seen, value))
+      done = prior == seen
+      seen = prior
+    }
+    seen
+  }
+  ```
+
+  `EmitNative` reports `memory operands go through the declared sp frame or a
+  bound span base; x10 is neither`, `read of w12 before any write or binding`
+  and `stlxr through x10`. The checker fails closed, so nothing is
+  miscompiled. The same program lowers at `b0137e6d`. Not fixed here.
+- **Two more upstream defects found on the way**, neither caused by the
+  branches: a parenthesized match whose scrutinee is a call, used as the left
+  operand of `&&`, emits an empty C expression (`( /* match expression */ )`);
+  and the interpreter regression of section 7.
+
+## 6. Lean
+
+Whole-library build, `lake build Oak` in `spec/lean`, cache seeded from an
+older checkout.
+
+| Run | Tree | Result | Wall time |
+| --- | --- | --- | --- |
+| 1 | six branches on `b0137e6d` | 455 jobs, success, no failed module | 584 s (274 modules rebuilt, including every new extraction and Laws module; `BitsLaws` 397 s, `StringsExtracted` 263 s, `Utf8Laws` 162 s) |
+| 2 | after merging `28922ab9` | 466 jobs, success | 14 s (17 modules rebuilt) |
+
+The wall time is short because the seeded cache covered the unchanged
+modules; it is not the cost of a cold build.
+
+Trust base of what the branches add: no `sorry`; no `native_decide` (78
+occurrences before and after, none in an added line); no `axiom` declaration.
+`BitsLaws` (60 uses) and `CmpLaws` (29 uses) use `bv_decide`, whose
+certificates rest on a native-evaluation axiom; 59 upstream modules already
+use it. `74-bits.md` states this; `84-cmp.md` does not. `#print axioms` on
+fourteen sampled theorems: `Cmp.reverse_involutive`, `Cmp.then_associative`
+and `Stream.is_ready_eq` depend on no axiom; the `Strconv`, `Atomic`,
+`Stream`, `Utf8`, `Bytes` and `Endian` samples on a subset of `propext`,
+`Classical.choice`, `Quot.sound`; the two `Bits` samples additionally on
+their `bv_decide` axiom.
+
+The stateful-copy gate ran with `OAK_REQUIRE_STATEFUL_COPY_LEAN=1`, so the
+fresh kernel proof could not be skipped: `TestLeanStatefulCopyProof` passes
+(5 local modules, 33 theorems, 5 frozen bindings), as do the four
+`tools/stateful_copy_proof` unit tests.
+
+## 7. Verification
+
+Run on the combined tree after the merge of `28922ab9`.
+
+| Command | Result |
+| --- | --- |
+| `go build ./...` | ok |
+| `go vet` on `stdlib`, `compiler`, `semir`, `evaluator`, `typechecker`, `codegen`, `modules`, `benchmarks` | ok |
+| `gofmt -l` on every Go file that differs from upstream | only `compiler/status_inventory_test.go`, unformatted upstream and left alone |
+| `go test ./stdlib/... ./modules/... ./semir/ ./evaluator/ ./typechecker/ ./codegen/lean -count=1` | ok |
+| `go test ./compiler -run 'TestE2EStdlib\|TestLeanStdlibExtract\|...' -count=1 -timeout 240m` (the targeted set) | 16 tests fail, 3,935 s; see below |
+| `go test ./compiler -run TestE2EStdlibFoundationPackagesCompose` | ok |
+| `go test ./serialize -run TestGoldenCorpusMatches -count=1` | ok |
+| `go test . -run 'Docs\|Spec\|Table\|TestSelfHostedLaws'` | `TestSelfHostedLaws` fails in five subtests; the rest pass; see below |
+| `go test ./cmd/oak-architecture ./testrunner -count=1` | ok |
+| `python3 .github/scripts/package_shards.py --check`, `.github/scripts` unit tests (36) | ok |
+
+Every failure was checked against two other trees: plain `origin/specification`
+at `28922ab9`, and the integration one commit before that tip was merged
+(`d3cb4741`).
+
+**Interpreter: `cannot infer unique type for variant`.** Twelve tests:
+`TestE2EJsonScanAndAtomicWrite`, `TestE2ERingsSequential`,
+`TestE2EStdlibArrayListPackage`, `TestE2EStdlibBitsetPackage`,
+`TestE2EStdlibBufferPackage`, `TestE2EStdlibBytesPackage`,
+`TestE2EStdlibFloatHardCases`, `TestE2EStdlibTimeISOCalendar`,
+`TestE2EStdlibTimeRfc3339`, `TestE2EStdlibTimeDuration`,
+`TestE2EStdlibBytesCopyFrames`, `TestStatefulCopyCallerMemoryFixtures`. All
+twelve fail the same way on plain upstream. The thirteenth,
+`TestE2EStdlibStrconvPackageParse/interpreter`, is new with the strconv
+branch, fails with the same message, and passes at `d3cb4741`.
+
+**C emission.** `TestE2EDerivedJsonReaderDecodesScalarsInline` (`emitted C
+lacks "oak_byte_pack_le_u64_proven( src, at )"`) fails identically on plain
+upstream and passes at `d3cb4741`.
+
+**Native compare-exchange.** `TestE2EStdlibAtomicPackageEveryOperationAndOrder`
+and `TestE2EStdlibAtomicNamespaceEmitsTheBuiltins`: the upstream lowering
+regression of section 5. Both pass on `sam/stdlib-atomic` alone and at
+`d3cb4741`; the reduced program fails on plain upstream.
+
+**`TestSelfHostedLaws`.** `stdlib_encoding`, `stdlib_sort` and `stdlib_varint`
+fail on plain upstream with `evaluation failed ...: unknown ADT type:
+Result_u32_encoding__EncodingError` and the like. `stdlib_bits` (2 of 61 open)
+and `stdlib_strconv` fail with the same message on the combined tree; they
+are new with their branches, so they cannot be run on plain upstream. The
+whole of `TestSelfHostedLaws`, these two included, passes at `d3cb4741`.
+
+None of the failures carries the `oak_int` error of the inferred-literal
+regression that also came with `22df3437`.
+
+So: with upstream at `b0137e6d` the targeted tests named above pass; with
+upstream at `28922ab9` the same tests fail on upstream alone. The set must be
+rerun once those upstream regressions are fixed. The whole Go suite
+(`go test ./...`) results are in section 9.
+
+## 8. Landing each branch alone
+
+Every branch, alone on current `specification`:
+
+- merges textually clean with upstream; the conflicts are only between the
+  branches. Whichever lands second and later meets the conflicts of section 3;
+- must recompute `statusFeatureCount` and `statusFeatureStateFNV64` for the
+  rows present when it lands (192 and its own hash only if it lands first);
+- inherits the upstream failures of section 7 until they are fixed.
+
+| Branch | Additionally |
+| --- | --- |
+| layering | Place `glob`, `regex` and `net` in `packagePlacements`: the guard fails on current upstream without them. Once `cmp`, `bits`, `strconv`, `atomic` or `stream` exist, each must be placed too, so this branch and each of those need the other's line: land layering first and have every later branch add its placement and its leaf entry. If cmp has landed, re-pin the stateful-copy digests for the combined `std.oak`, `bytes.oak` and `BytesExtracted.lean` and keep `order` in `bytesFlatName`. If strconv has landed, join the `deps` lists and regenerate `StringsExtracted.lean`. |
+| cmp | If layering has landed, re-pin the stateful-copy digests for the combined texts (the values in `d3cb4741` are the ones for layering plus cmp) and extend the note's rationale; place `cmp` in the guard and in `foundationLeaves`. Consider stating the `bv_decide` trust base in `84-cmp.md` as `74-bits.md` does. The `compare` capture of section 5 is this branch's own. |
+| bits | If layering has landed, place `bits` in the guard and in `foundationLeaves`, and drop `deps: bytes` from the `endian` extraction entry when resolving. Chapter 74 is its number. |
+| strconv | Renumber its chapter to 73 (`f501b708` lists the nine files). If layering has landed: join `deps` to `bytes, strconv, unicode, utf8`, order the flat prelude `flattenUtf8` then `flattenStrconv`, regenerate `StringsExtracted.lean` with the generator, and place `strconv` in the guard and in `foundationLeaves`. |
+| atomic | If layering has landed, place `atomic` in the guard and in `foundationLeaves`. Its two native tests fail on current upstream until the compare-exchange lowering regression is fixed, or until `atomic.oak` binds `umax32(seen, value)` to a local before the compare-exchange; the first is the right fix. |
+| io-contract | If layering has landed, place `stream` as a freestanding service contract (and take the `contractLeaves` assertion). Its widened `excludeRoots` loop is compatible with layering's `FlatText` and atomic's `rootsFile` entry. |
+
+A workable order for separate pull requests is the merge order used here:
+layering, cmp, bits, strconv, atomic, io-contract. The reconciliation commits
+of section 4 then fold into the branch that makes each one necessary.
+
+## 9. Not done
+
+- The benchmarks were not rerun on the combined tree.
+- The whole Go suite: see the report that accompanies this branch; it was
+  started after this note was written.
+- The upstream regressions of sections 5 and 7 were not fixed.
