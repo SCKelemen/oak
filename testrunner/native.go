@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,6 +138,12 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 		// Every check the checker proved unnecessary stays in the test
 		// build (docs/spec/115-tooling.md section 1a).
 		compilation = compilation.WithElisionAudit()
+	}
+	sanitized := len(cfg.sanitizers().Runtime()) > 0
+	if sanitized {
+		// A report names Oak lines: absolute line directives, read from the
+		// debug information the harness's -g writes.
+		compilation = compilation.WithDebugInfo()
 	}
 	var kernels *metal.Result
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
@@ -269,7 +276,11 @@ int main(int argc, char **argv) {
 	// section 3): an unchanged test binary is copied, not recompiled.
 	binary := filepath.Join(dir, "test")
 	cacheKey := ""
-	if identity, err := buildcache.CompilerIdentity(cc); err == nil {
+	// On macOS the debug map a sanitizer symbolizes from is the .dSYM
+	// bundle beside the executable, which the cache does not hold, so a
+	// sanitized build there compiles (as an `oak build --debug` does).
+	cacheable := !(sanitized && runtime.GOOS == "darwin")
+	if identity, err := buildcache.CompilerIdentity(cc); err == nil && cacheable {
 		cacheKey = buildcache.Key("oak-test-v1", hex.EncodeToString(hash[:]), identity)
 	}
 	cached := false
