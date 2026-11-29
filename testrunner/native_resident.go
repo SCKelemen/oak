@@ -47,6 +47,7 @@ func (p *nativeProgram) acquireWorker() (*residentWorker, error) {
 	}
 	p.mu.Unlock()
 	cmd := exec.Command(p.bin, "serve")
+	cmd.Env = p.env
 	cmd.SysProcAttr = processGroupAttr()
 	cmd.Stderr = io.Discard
 	stdin, err := cmd.StdinPipe()
