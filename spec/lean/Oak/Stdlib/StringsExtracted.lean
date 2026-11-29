@@ -85,6 +85,12 @@ structure TextFault where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited TextFault := ⟨{ error := (default : TextError), at_ := (0 : UInt32) }⟩
 
+structure TextTwoWaySplit where
+  split : UInt32
+  period : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited TextTwoWaySplit := ⟨{ split := (0 : UInt32), period := (0 : UInt32) }⟩
+
 structure TextFoldCursor where
   next : UInt32
   index : UInt32
@@ -1113,71 +1119,380 @@ def text_has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Op
       pure r4))
   pure r3
 
-def text_find_from.loop1 (src : Array UInt8) (needle : Array UInt8) (found : Bool) (at_ : UInt32) : Nat → Option (Bool × UInt32)
+def text_equal_slices.loop1 (src : Array UInt8) (a : UInt32) (b : UInt32) (count : UInt32) (same : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r1 ← (
-      if (!found) then (do
-        let r2 ← range_fits (src.size.toUInt32) at_ (needle.size.toUInt32) fuel
-        pure r2)
-      else (do
-        pure false))
-    if r1 then do
-      let r3 ← text_match_at src needle at_ fuel
-      let found := r3
-      let at_ ← (if (!found) then (do
-          let at_ := (at_ + (1 : UInt32))
-          pure at_)
-        else (do
-          pure at_))
-      text_find_from.loop1 src needle found at_ fuel
-    else pure (found, at_)
+    if ((decide (i < count)) && same) then do
+      let same := ((src.getD (a + i).toNat (0 : UInt8)) == (src.getD (b + i).toNat (0 : UInt8)))
+      let i := (i + (1 : UInt32))
+      text_equal_slices.loop1 src a b count same i fuel
+    else pure (same, i)
 
-def text_find_from (src : Array UInt8) (needle : Array UInt8) (start : UInt32) (fuel : Nat) : Option (Option_u32) := do
-  let found : Bool := false
-  let at_ : UInt32 := start
-  let (found, at_) ← text_find_from.loop1 src needle found at_ fuel
-  pure (if found then (Option_u32.Some at_) else Option_u32.None)
-
-def text_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
-  let r1 ← text_require src fuel
-  let r2 ← text_require needle fuel
-  let r3 ← text_find_from src needle (0 : UInt32) fuel
-  pure r3
-
-def text_contains (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Bool) := do
-  let r1 ← text_index src needle fuel
-  let found : Option_u32 := r1
-  pure (match found with | (.Some at_) => true | .None => false)
-
-def text_last_index.loop1 (src : Array UInt8) (needle : Array UInt8) (at_ : UInt32) (searching : Bool) (found : Bool) : Nat → Option (UInt32 × Bool × Bool)
-  | 0 => none
-  | fuel + 1 => do
-    if searching then do
-      let r4 ← text_match_at src needle at_ fuel
-      let found := r4
-      let searching := ((!found) && (decide (at_ > (0 : UInt32))))
-      let at_ ← (if searching then (do
-          let at_ := (at_ - (1 : UInt32))
-          pure at_)
-        else (do
-          pure at_))
-      text_last_index.loop1 src needle at_ searching found fuel
-    else pure (at_, searching, found)
-
-def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
-  let r1 ← text_require src fuel
-  let r2 ← text_require needle fuel
-  let r3 ← (
-    if (decide ((needle.size.toUInt32) > (src.size.toUInt32))) then (do
-      pure Option_u32.None)
+def text_equal_slices (src : Array UInt8) (a : UInt32) (b : UInt32) (count : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← range_fits (src.size.toUInt32) a count fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← range_fits (src.size.toUInt32) b count fuel
+      pure r3)
     else (do
-      let at_ : UInt32 := ((src.size.toUInt32) - (needle.size.toUInt32))
-      let searching : Bool := true
+      pure false))
+  let same : Bool := r2
+  let i : UInt32 := (0 : UInt32)
+  let (same, i) ← text_equal_slices.loop1 src a b count same i fuel
+  pure same
+
+def text_max_suffix.loop1 (needle : Array UInt8) (reversed : Bool) (m : UInt32) (ms : UInt32) (j : UInt32) (k : UInt32) (p : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (k < (m - j))) then do
+      let a : UInt8 := (needle.getD (j + k).toNat (0 : UInt8))
+      let b : UInt8 := (needle.getD (ms + (k - (1 : UInt32))).toNat (0 : UInt8))
+      let less : Bool := (if reversed then (decide (a > b)) else (decide (a < b)))
+      let (ms, j, k, p) ← (if less then (do
+          let j := (j + k)
+          let k := (1 : UInt32)
+          let p := ((j - ms) + (1 : UInt32))
+          pure (ms, j, k, p))
+        else (do
+          let (ms, j, k, p) ← (if (a == b) then (do
+              let (j, k) ← (if (k != p) then (do
+                  let k := (k + (1 : UInt32))
+                  pure (j, k))
+                else (do
+                  let j := (j + p)
+                  let k := (1 : UInt32)
+                  pure (j, k)))
+              pure (ms, j, k, p))
+            else (do
+              let ms := (j + (1 : UInt32))
+              let j := ms
+              let k := (1 : UInt32)
+              let p := (1 : UInt32)
+              pure (ms, j, k, p)))
+          pure (ms, j, k, p)))
+      text_max_suffix.loop1 needle reversed m ms j k p fuel
+    else pure (ms, j, k, p)
+
+def text_max_suffix (needle : Array UInt8) (reversed : Bool) (fuel : Nat) : Option (TextTwoWaySplit) := do
+  let m : UInt32 := (needle.size.toUInt32)
+  let ms : UInt32 := (0 : UInt32)
+  let j : UInt32 := (0 : UInt32)
+  let k : UInt32 := (1 : UInt32)
+  let p : UInt32 := (1 : UInt32)
+  let (ms, j, k, p) ← text_max_suffix.loop1 needle reversed m ms j k p fuel
+  pure ({ split := ms, period := p } : TextTwoWaySplit)
+
+def text_find_two_way.loop2 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (pos : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < m)) && ((needle.getD i.toNat (0 : UInt8)) == (hay.getD (pos + i).toNat (0 : UInt8)))) then do
+      let i := (i + (1 : UInt32))
+      text_find_two_way.loop2 hay needle m pos i fuel
+    else pure i
+
+def text_find_two_way.loop3 (hay : Array UInt8) (needle : Array UInt8) (pos : UInt32) (memory : UInt32) (j : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (j > memory)) && ((needle.getD (j - (1 : UInt32)).toNat (0 : UInt8)) == (hay.getD (pos + (j - (1 : UInt32))).toNat (0 : UInt8)))) then do
+      let j := (j - (1 : UInt32))
+      text_find_two_way.loop3 hay needle pos memory j fuel
+    else pure j
+
+def text_find_two_way.loop1 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (ell : UInt32) (period : UInt32) (limit : UInt32) (pos : UInt32) (memory : UInt32) (found : Bool) (done : Bool) : Nat → Option (UInt32 × UInt32 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((!found) && (!done)) then do
+      let i : UInt32 := (if (decide (ell > memory)) then ell else memory)
+      let i ← text_find_two_way.loop2 hay needle m pos i fuel
+      let (pos, memory, found, done) ← (if (decide (i < m)) then (do
+          let step : UInt32 := (i - ell)
+          let (pos, memory, done) ← (if (decide (step < (limit - pos))) then (do
+              let pos := ((pos + step) + (1 : UInt32))
+              let memory := (0 : UInt32)
+              pure (pos, memory, done))
+            else (do
+              let done := true
+              pure (pos, memory, done)))
+          pure (pos, memory, found, done))
+        else (do
+          let j : UInt32 := ell
+          let j ← text_find_two_way.loop3 hay needle pos memory j fuel
+          let (pos, memory, found, done) ← (if (decide (j <= memory)) then (do
+              let found := true
+              pure (pos, memory, found, done))
+            else (do
+              let (pos, memory, done) ← (if (decide (period <= (limit - pos))) then (do
+                  let pos := (pos + period)
+                  let memory := (m - period)
+                  pure (pos, memory, done))
+                else (do
+                  let done := true
+                  pure (pos, memory, done)))
+              pure (pos, memory, found, done)))
+          pure (pos, memory, found, done)))
+      text_find_two_way.loop1 hay needle m ell period limit pos memory found done fuel
+    else pure (pos, memory, found, done)
+
+def text_find_two_way.loop5 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (pos : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < m)) && ((needle.getD i.toNat (0 : UInt8)) == (hay.getD (pos + i).toNat (0 : UInt8)))) then do
+      let i := (i + (1 : UInt32))
+      text_find_two_way.loop5 hay needle m pos i fuel
+    else pure i
+
+def text_find_two_way.loop6 (hay : Array UInt8) (needle : Array UInt8) (pos : UInt32) (j : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (j > (0 : UInt32))) && ((needle.getD (j - (1 : UInt32)).toNat (0 : UInt8)) == (hay.getD (pos + (j - (1 : UInt32))).toNat (0 : UInt8)))) then do
+      let j := (j - (1 : UInt32))
+      text_find_two_way.loop6 hay needle pos j fuel
+    else pure j
+
+def text_find_two_way.loop4 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (ell : UInt32) (limit : UInt32) (q : UInt32) (pos : UInt32) (found : Bool) (done : Bool) : Nat → Option (UInt32 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((!found) && (!done)) then do
+      let i : UInt32 := ell
+      let i ← text_find_two_way.loop5 hay needle m pos i fuel
+      let (pos, found, done) ← (if (decide (i < m)) then (do
+          let step : UInt32 := (i - ell)
+          let (pos, done) ← (if (decide (step < (limit - pos))) then (do
+              let pos := ((pos + step) + (1 : UInt32))
+              pure (pos, done))
+            else (do
+              let done := true
+              pure (pos, done)))
+          pure (pos, found, done))
+        else (do
+          let j : UInt32 := ell
+          let j ← text_find_two_way.loop6 hay needle pos j fuel
+          let (pos, found, done) ← (if (j == (0 : UInt32)) then (do
+              let found := true
+              pure (pos, found, done))
+            else (do
+              let (pos, done) ← (if (decide (q < (limit - pos))) then (do
+                  let pos := ((pos + q) + (1 : UInt32))
+                  pure (pos, done))
+                else (do
+                  let done := true
+                  pure (pos, done)))
+              pure (pos, found, done)))
+          pure (pos, found, done)))
+      text_find_two_way.loop4 hay needle m ell limit q pos found done fuel
+    else pure (pos, found, done)
+
+def text_find_two_way (hay : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let n : UInt32 := (hay.size.toUInt32)
+  let m : UInt32 := (needle.size.toUInt32)
+  let r1 ← text_max_suffix needle false fuel
+  let s1 : TextTwoWaySplit := r1
+  let r2 ← text_max_suffix needle true fuel
+  let s2 : TextTwoWaySplit := r2
+  let ell : UInt32 := (if (decide (s1.split >= s2.split)) then s1.split else s2.split)
+  let period : UInt32 := (if (decide (s1.split >= s2.split)) then s1.period else s2.period)
+  let limit : UInt32 := (n - m)
+  let r3 ← (
+    if (decide (ell <= (m / (2 : UInt32)))) then (do
+      let r4 ← text_equal_slices needle (0 : UInt32) period ell fuel
+      pure r4)
+    else (do
+      pure false))
+  let periodic : Bool := r3
+  let r5 ← (
+    if periodic then (do
+      let pos : UInt32 := (0 : UInt32)
+      let memory : UInt32 := (0 : UInt32)
       let found : Bool := false
-      let (at_, searching, found) ← text_last_index.loop1 src needle at_ searching found fuel
-      pure (if found then (Option_u32.Some at_) else Option_u32.None)))
-  pure r3
+      let done : Bool := false
+      let (pos, memory, found, done) ← text_find_two_way.loop1 hay needle m ell period limit pos memory found done fuel
+      pure (if found then (Option_u32.Some pos) else Option_u32.None))
+    else (do
+      let q : UInt32 := (if (decide (ell > (m - ell))) then ell else (m - ell))
+      let pos : UInt32 := (0 : UInt32)
+      let found : Bool := false
+      let done : Bool := false
+      let (pos, found, done) ← text_find_two_way.loop4 hay needle m ell limit q pos found done fuel
+      pure (if found then (Option_u32.Some pos) else Option_u32.None)))
+  pure r5
+
+def text_max_suffix_rev.loop1 (needle : Array UInt8) (reversed : Bool) (m : UInt32) (last : UInt32) (ms : UInt32) (j : UInt32) (k : UInt32) (p : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (k < (m - j))) then do
+      let a : UInt8 := (needle.getD (last - (j + k)).toNat (0 : UInt8))
+      let b : UInt8 := (needle.getD (last - (ms + (k - (1 : UInt32)))).toNat (0 : UInt8))
+      let less : Bool := (if reversed then (decide (a > b)) else (decide (a < b)))
+      let (ms, j, k, p) ← (if less then (do
+          let j := (j + k)
+          let k := (1 : UInt32)
+          let p := ((j - ms) + (1 : UInt32))
+          pure (ms, j, k, p))
+        else (do
+          let (ms, j, k, p) ← (if (a == b) then (do
+              let (j, k) ← (if (k != p) then (do
+                  let k := (k + (1 : UInt32))
+                  pure (j, k))
+                else (do
+                  let j := (j + p)
+                  let k := (1 : UInt32)
+                  pure (j, k)))
+              pure (ms, j, k, p))
+            else (do
+              let ms := (j + (1 : UInt32))
+              let j := ms
+              let k := (1 : UInt32)
+              let p := (1 : UInt32)
+              pure (ms, j, k, p)))
+          pure (ms, j, k, p)))
+      text_max_suffix_rev.loop1 needle reversed m last ms j k p fuel
+    else pure (ms, j, k, p)
+
+def text_max_suffix_rev (needle : Array UInt8) (reversed : Bool) (fuel : Nat) : Option (TextTwoWaySplit) := do
+  let m : UInt32 := (needle.size.toUInt32)
+  let last : UInt32 := (m - (1 : UInt32))
+  let ms : UInt32 := (0 : UInt32)
+  let j : UInt32 := (0 : UInt32)
+  let k : UInt32 := (1 : UInt32)
+  let p : UInt32 := (1 : UInt32)
+  let (ms, j, k, p) ← text_max_suffix_rev.loop1 needle reversed m last ms j k p fuel
+  pure ({ split := ms, period := p } : TextTwoWaySplit)
+
+def text_rfind_two_way.loop2 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (nlast : UInt32) (mlast : UInt32) (rpos : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < m)) && ((needle.getD (mlast - i).toNat (0 : UInt8)) == (hay.getD (nlast - (rpos + i)).toNat (0 : UInt8)))) then do
+      let i := (i + (1 : UInt32))
+      text_rfind_two_way.loop2 hay needle m nlast mlast rpos i fuel
+    else pure i
+
+def text_rfind_two_way.loop3 (hay : Array UInt8) (needle : Array UInt8) (nlast : UInt32) (mlast : UInt32) (rpos : UInt32) (memory : UInt32) (j : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (j > memory)) && ((needle.getD (mlast - (j - (1 : UInt32))).toNat (0 : UInt8)) == (hay.getD (nlast - (rpos + (j - (1 : UInt32)))).toNat (0 : UInt8)))) then do
+      let j := (j - (1 : UInt32))
+      text_rfind_two_way.loop3 hay needle nlast mlast rpos memory j fuel
+    else pure j
+
+def text_rfind_two_way.loop1 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (nlast : UInt32) (mlast : UInt32) (ell : UInt32) (period : UInt32) (limit : UInt32) (rpos : UInt32) (memory : UInt32) (found : Bool) (done : Bool) : Nat → Option (UInt32 × UInt32 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((!found) && (!done)) then do
+      let i : UInt32 := (if (decide (ell > memory)) then ell else memory)
+      let i ← text_rfind_two_way.loop2 hay needle m nlast mlast rpos i fuel
+      let (rpos, memory, found, done) ← (if (decide (i < m)) then (do
+          let step : UInt32 := (i - ell)
+          let (rpos, memory, done) ← (if (decide (step < (limit - rpos))) then (do
+              let rpos := ((rpos + step) + (1 : UInt32))
+              let memory := (0 : UInt32)
+              pure (rpos, memory, done))
+            else (do
+              let done := true
+              pure (rpos, memory, done)))
+          pure (rpos, memory, found, done))
+        else (do
+          let j : UInt32 := ell
+          let j ← text_rfind_two_way.loop3 hay needle nlast mlast rpos memory j fuel
+          let (rpos, memory, found, done) ← (if (decide (j <= memory)) then (do
+              let found := true
+              pure (rpos, memory, found, done))
+            else (do
+              let (rpos, memory, done) ← (if (decide (period <= (limit - rpos))) then (do
+                  let rpos := (rpos + period)
+                  let memory := (m - period)
+                  pure (rpos, memory, done))
+                else (do
+                  let done := true
+                  pure (rpos, memory, done)))
+              pure (rpos, memory, found, done)))
+          pure (rpos, memory, found, done)))
+      text_rfind_two_way.loop1 hay needle m nlast mlast ell period limit rpos memory found done fuel
+    else pure (rpos, memory, found, done)
+
+def text_rfind_two_way.loop5 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (nlast : UInt32) (mlast : UInt32) (rpos : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < m)) && ((needle.getD (mlast - i).toNat (0 : UInt8)) == (hay.getD (nlast - (rpos + i)).toNat (0 : UInt8)))) then do
+      let i := (i + (1 : UInt32))
+      text_rfind_two_way.loop5 hay needle m nlast mlast rpos i fuel
+    else pure i
+
+def text_rfind_two_way.loop6 (hay : Array UInt8) (needle : Array UInt8) (nlast : UInt32) (mlast : UInt32) (rpos : UInt32) (j : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (j > (0 : UInt32))) && ((needle.getD (mlast - (j - (1 : UInt32))).toNat (0 : UInt8)) == (hay.getD (nlast - (rpos + (j - (1 : UInt32)))).toNat (0 : UInt8)))) then do
+      let j := (j - (1 : UInt32))
+      text_rfind_two_way.loop6 hay needle nlast mlast rpos j fuel
+    else pure j
+
+def text_rfind_two_way.loop4 (hay : Array UInt8) (needle : Array UInt8) (m : UInt32) (nlast : UInt32) (mlast : UInt32) (ell : UInt32) (limit : UInt32) (q : UInt32) (rpos : UInt32) (found : Bool) (done : Bool) : Nat → Option (UInt32 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((!found) && (!done)) then do
+      let i : UInt32 := ell
+      let i ← text_rfind_two_way.loop5 hay needle m nlast mlast rpos i fuel
+      let (rpos, found, done) ← (if (decide (i < m)) then (do
+          let step : UInt32 := (i - ell)
+          let (rpos, done) ← (if (decide (step < (limit - rpos))) then (do
+              let rpos := ((rpos + step) + (1 : UInt32))
+              pure (rpos, done))
+            else (do
+              let done := true
+              pure (rpos, done)))
+          pure (rpos, found, done))
+        else (do
+          let j : UInt32 := ell
+          let j ← text_rfind_two_way.loop6 hay needle nlast mlast rpos j fuel
+          let (rpos, found, done) ← (if (j == (0 : UInt32)) then (do
+              let found := true
+              pure (rpos, found, done))
+            else (do
+              let (rpos, done) ← (if (decide (q < (limit - rpos))) then (do
+                  let rpos := ((rpos + q) + (1 : UInt32))
+                  pure (rpos, done))
+                else (do
+                  let done := true
+                  pure (rpos, done)))
+              pure (rpos, found, done)))
+          pure (rpos, found, done)))
+      text_rfind_two_way.loop4 hay needle m nlast mlast ell limit q rpos found done fuel
+    else pure (rpos, found, done)
+
+def text_rfind_two_way (hay : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let n : UInt32 := (hay.size.toUInt32)
+  let m : UInt32 := (needle.size.toUInt32)
+  let nlast : UInt32 := (n - (1 : UInt32))
+  let mlast : UInt32 := (m - (1 : UInt32))
+  let r1 ← text_max_suffix_rev needle false fuel
+  let s1 : TextTwoWaySplit := r1
+  let r2 ← text_max_suffix_rev needle true fuel
+  let s2 : TextTwoWaySplit := r2
+  let ell : UInt32 := (if (decide (s1.split >= s2.split)) then s1.split else s2.split)
+  let period : UInt32 := (if (decide (s1.split >= s2.split)) then s1.period else s2.period)
+  let limit : UInt32 := (n - m)
+  let r3 ← (
+    if (decide (ell <= (m / (2 : UInt32)))) then (do
+      let r4 ← text_equal_slices needle (m - ell) ((m - period) - ell) ell fuel
+      pure r4)
+    else (do
+      pure false))
+  let periodic : Bool := r3
+  let r5 ← (
+    if periodic then (do
+      let rpos : UInt32 := (0 : UInt32)
+      let memory : UInt32 := (0 : UInt32)
+      let found : Bool := false
+      let done : Bool := false
+      let (rpos, memory, found, done) ← text_rfind_two_way.loop1 hay needle m nlast mlast ell period limit rpos memory found done fuel
+      pure (if found then (Option_u32.Some (limit - rpos)) else Option_u32.None))
+    else (do
+      let q : UInt32 := (if (decide (ell > (m - ell))) then ell else (m - ell))
+      let rpos : UInt32 := (0 : UInt32)
+      let found : Bool := false
+      let done : Bool := false
+      let (rpos, found, done) ← text_rfind_two_way.loop4 hay needle m nlast mlast ell limit q rpos found done fuel
+      pure (if found then (Option_u32.Some (limit - rpos)) else Option_u32.None)))
+  pure r5
 
 def find.loop1 (src : Array UInt8) (needle : UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
@@ -1192,6 +1507,72 @@ def find (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32)
   let i : UInt32 := (0 : UInt32)
   let i ← find.loop1 src needle n i fuel
   pure (if (i == n) then Option_u32.None else (Option_u32.Some i))
+
+def text_find_from (src : Array UInt8) (needle : Array UInt8) (start : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← range_fits (src.size.toUInt32) start (needle.size.toUInt32) fuel
+  let r2 ← (
+    if (!r1) then (do
+      pure Option_u32.None)
+    else (do
+      let r3 ← (
+        if ((needle.size.toUInt32) == (0 : UInt32)) then (do
+          pure (Option_u32.Some start))
+        else (do
+          let r4 ← (
+            if ((needle.size.toUInt32) == (1 : UInt32)) then (do
+              let r5 ← find (src.extract start.toNat (src.size.toUInt32).toNat) (needle.getD 0 (0 : UInt8)) fuel
+              pure (match r5 with | (.Some rel) => (Option_u32.Some (start + rel)) | .None => Option_u32.None))
+            else (do
+              let r6 ← text_find_two_way (src.extract start.toNat (src.size.toUInt32).toNat) needle fuel
+              pure (match r6 with | (.Some rel) => (Option_u32.Some (start + rel)) | .None => Option_u32.None)))
+          pure r4))
+      pure r3))
+  pure r2
+
+def text_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← text_require src fuel
+  let r2 ← text_require needle fuel
+  let r3 ← text_find_from src needle (0 : UInt32) fuel
+  pure r3
+
+def text_contains (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← text_index src needle fuel
+  let found : Option_u32 := r1
+  pure (match found with | (.Some at_) => true | .None => false)
+
+def text_last_index.loop1 (src : Array UInt8) (target : UInt8) (at_ : UInt32) (found : Bool) : Nat → Option (UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (at_ > (0 : UInt32))) && (!found)) then do
+      let at_ := (at_ - (1 : UInt32))
+      let found := ((src.getD at_.toNat (0 : UInt8)) == target)
+      text_last_index.loop1 src target at_ found fuel
+    else pure (at_, found)
+
+def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← text_require src fuel
+  let r2 ← text_require needle fuel
+  let r3 ← (
+    if (decide ((needle.size.toUInt32) > (src.size.toUInt32))) then (do
+      pure Option_u32.None)
+    else (do
+      let r4 ← (
+        if ((needle.size.toUInt32) == (0 : UInt32)) then (do
+          pure (Option_u32.Some (src.size.toUInt32)))
+        else (do
+          let r5 ← (
+            if ((needle.size.toUInt32) == (1 : UInt32)) then (do
+              let target : UInt8 := (needle.getD 0 (0 : UInt8))
+              let at_ : UInt32 := (src.size.toUInt32)
+              let found : Bool := false
+              let (at_, found) ← text_last_index.loop1 src target at_ found fuel
+              pure (if found then (Option_u32.Some at_) else Option_u32.None))
+            else (do
+              let r6 ← text_rfind_two_way src needle fuel
+              pure r6))
+          pure r5))
+      pure r4))
+  pure r3
 
 def text_index_byte (src : Array UInt8) (value : UInt8) (fuel : Nat) : Option (Option_u32) := do
   let r1 ← text_require src fuel
@@ -1329,8 +1710,9 @@ def option_or_u32 (item : Option_u32) (fallback : UInt32) (fuel : Nat) : Option 
 
 def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separator : Array UInt8) (fuel : Nat) : Option (Result_TextRange_TextError × Array TextSplitCursor) := do
   let () ← (if ((cursor.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let first_call : Bool := (((cursor.getD 0 (default : TextSplitCursor)).next == (0 : UInt32)) && (!(cursor.getD 0 (default : TextSplitCursor)).done))
   let (r1, cursor) ← (
-    if ((!(Oak.Utf8Exec.valid src)) || (!(Oak.Utf8Exec.valid separator))) then (do
+    if ((first_call && (!(Oak.Utf8Exec.valid src))) || (!(Oak.Utf8Exec.valid separator))) then (do
       pure ((Result_TextRange_TextError.Err TextError.InvalidEncoding), cursor))
     else (do
       let (r2, cursor) ← (
@@ -1356,13 +1738,18 @@ def text_split_next (cursor : Array TextSplitCursor) (src : Array UInt8) (separa
                   let found : Option_u32 := r7
                   let r8 ← option_or_u32 found (src.size.toUInt32) fuel
                   let end_ : UInt32 := r8
-                  let cursor ← (if (end_ == (src.size.toUInt32)) then (do
-                      let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with done := true }
-                      pure cursor)
+                  let (r9, cursor) ← (
+                    if ((!first_call) && (!(Oak.Utf8Exec.valid (src.extract start.toNat end_.toNat)))) then (do
+                      pure ((Result_TextRange_TextError.Err TextError.InvalidEncoding), cursor))
                     else (do
-                      let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with next := (end_ + (separator.size.toUInt32)) }
-                      pure cursor))
-                  pure ((Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)), cursor)))
+                      let cursor ← (if (end_ == (src.size.toUInt32)) then (do
+                          let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with done := true }
+                          pure cursor)
+                        else (do
+                          let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with next := (end_ + (separator.size.toUInt32)) }
+                          pure cursor))
+                      pure ((Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)), cursor)))
+                  pure (r9, cursor)))
               pure (r6, cursor)))
           pure (r5, cursor)))
       pure (r2, cursor)))
@@ -1875,42 +2262,54 @@ def text_replace.loop1 (src : Array UInt8) (old : Array UInt8) (replacement : Ar
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r3 ← text_match_at src old at_ fuel
-      let (total, at_) ← (if r3 then (do
+      let r3 ← text_find_from src old at_ fuel
+      let r4 ← option_or_u32 r3 (src.size.toUInt32) fuel
+      let found : UInt32 := r4
+      let total := (total + ((found - at_).toUInt64))
+      let (total, at_) ← (if (decide (found < (src.size.toUInt32))) then (do
           let total := (total + ((replacement.size.toUInt32).toUInt64))
-          let at_ := (at_ + (old.size.toUInt32))
+          let at_ := (found + (old.size.toUInt32))
           pure (total, at_))
         else (do
-          let total := (total + (1 : UInt64))
-          let at_ := (at_ + (1 : UInt32))
+          let at_ := (src.size.toUInt32)
           pure (total, at_)))
       text_replace.loop1 src old replacement total at_ fuel
     else pure (total, at_)
 
-def text_replace.loop3 (dst : Array UInt8) (replacement : Array UInt8) (out : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+def text_replace.loop3 (dst : Array UInt8) (src : Array UInt8) (at_ : UInt32) (out : UInt32) (found : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (at_ < found)) then do
+      let dst := dst.setIfInBounds out.toNat (src.getD at_.toNat (0 : UInt8))
+      let at_ := (at_ + (1 : UInt32))
+      let out := (out + (1 : UInt32))
+      text_replace.loop3 dst src at_ out found fuel
+    else pure (dst, at_, out)
+
+def text_replace.loop4 (dst : Array UInt8) (replacement : Array UInt8) (out : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (i < (replacement.size.toUInt32))) then do
       let dst := dst.setIfInBounds out.toNat (replacement.getD i.toNat (0 : UInt8))
       let out := (out + (1 : UInt32))
       let i := (i + (1 : UInt32))
-      text_replace.loop3 dst replacement out i fuel
+      text_replace.loop4 dst replacement out i fuel
     else pure (dst, out, i)
 
 def text_replace.loop2 (dst : Array UInt8) (src : Array UInt8) (old : Array UInt8) (replacement : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r6 ← text_match_at src old at_ fuel
-      let (dst, at_, out) ← (if r6 then (do
+      let r7 ← text_find_from src old at_ fuel
+      let r8 ← option_or_u32 r7 (src.size.toUInt32) fuel
+      let found : UInt32 := r8
+      let (dst, at_, out) ← text_replace.loop3 dst src at_ out found fuel
+      let (dst, at_, out) ← (if (decide (found < (src.size.toUInt32))) then (do
           let i : UInt32 := (0 : UInt32)
-          let (dst, out, i) ← text_replace.loop3 dst replacement out i fuel
-          let at_ := (at_ + (old.size.toUInt32))
+          let (dst, out, i) ← text_replace.loop4 dst replacement out i fuel
+          let at_ := (found + (old.size.toUInt32))
           pure (dst, at_, out))
         else (do
-          let dst := dst.setIfInBounds out.toNat (src.getD at_.toNat (0 : UInt8))
-          let at_ := (at_ + (1 : UInt32))
-          let out := (out + (1 : UInt32))
           pure (dst, at_, out)))
       text_replace.loop2 dst src old replacement at_ out fuel
     else pure (dst, at_, out)
@@ -1927,11 +2326,11 @@ def text_replace (dst : Array UInt8) (src : Array UInt8) (old : Array UInt8) (re
           let total : UInt64 := (0 : UInt64)
           let at_ : UInt32 := (0 : UInt32)
           let (total, at_) ← text_replace.loop1 src old replacement total at_ fuel
-          let (r4, dst, at_) ← (
+          let (r5, dst, at_) ← (
             if (decide (total > (4294967295 : UInt64))) then (do
               pure ((Result_u32_TextError.Err TextError.SizeOverflow), dst, at_))
             else (do
-              let (r5, dst, at_) ← (
+              let (r6, dst, at_) ← (
                 if (decide (total > ((dst.size.toUInt32).toUInt64))) then (do
                   pure ((Result_u32_TextError.Err TextError.DestinationTooSmall), dst, at_))
                 else (do
@@ -1939,8 +2338,8 @@ def text_replace (dst : Array UInt8) (src : Array UInt8) (old : Array UInt8) (re
                   let at_ := (0 : UInt32)
                   let (dst, at_, out) ← text_replace.loop2 dst src old replacement at_ out fuel
                   pure ((Result_u32_TextError.Ok out), dst, at_)))
-              pure (r5, dst, at_)))
-          pure (r4, dst)))
+              pure (r6, dst, at_)))
+          pure (r5, dst)))
       pure (r2, dst)))
   pure (r1, dst)
 
@@ -2219,37 +2618,45 @@ def text_split (dst : Array TextRange) (src : Array UInt8) (separator : Array UI
       pure (r2, dst)))
   pure (r1, dst)
 
-def text_fields_next.loop1 (src : Array UInt8) (at_ : UInt32) (start : UInt32) (end_ : UInt32) (searching : Bool) : Nat → Option (UInt32 × UInt32 × UInt32 × Bool)
+def text_fields_next.loop1 (src : Array UInt8) (at_ : UInt32) (start : UInt32) (end_ : UInt32) (valid : Bool) (searching : Bool) : Nat → Option (UInt32 × UInt32 × UInt32 × Bool × Bool)
   | 0 => none
   | fuel + 1 => do
-    if ((decide (at_ < (src.size.toUInt32))) && searching) then do
+    if (((decide (at_ < (src.size.toUInt32))) && searching) && valid) then do
       let r5 ← utf8_decode src at_ fuel
-      let r6 ← text_decoded r5 fuel
-      let item : TextScalar := r6
-      let r7 ← unicode_is_space item.value fuel
-      let (start, end_, searching) ← (if r7 then (do
-          let (end_, searching) ← (if (start != (src.size.toUInt32)) then (do
-              let end_ := at_
-              let searching := false
-              pure (end_, searching))
+      let decoded : Result_TextScalar_TextError := r5
+      let r6 ← text_decode_ok decoded fuel
+      let valid := r6
+      let (at_, start, end_, searching) ← (if valid then (do
+          let r7 ← text_decoded decoded fuel
+          let item : TextScalar := r7
+          let r8 ← unicode_is_space item.value fuel
+          let (start, end_, searching) ← (if r8 then (do
+              let (end_, searching) ← (if (start != (src.size.toUInt32)) then (do
+                  let end_ := at_
+                  let searching := false
+                  pure (end_, searching))
+                else (do
+                  pure (end_, searching)))
+              pure (start, end_, searching))
             else (do
-              pure (end_, searching)))
-          pure (start, end_, searching))
+              let start ← (if (start == (src.size.toUInt32)) then (do
+                  let start := at_
+                  pure start)
+                else (do
+                  pure start))
+              pure (start, end_, searching)))
+          let at_ := item.next
+          pure (at_, start, end_, searching))
         else (do
-          let start ← (if (start == (src.size.toUInt32)) then (do
-              let start := at_
-              pure start)
-            else (do
-              pure start))
-          pure (start, end_, searching)))
-      let at_ := item.next
-      text_fields_next.loop1 src at_ start end_ searching fuel
-    else pure (at_, start, end_, searching)
+          pure (at_, start, end_, searching)))
+      text_fields_next.loop1 src at_ start end_ valid searching fuel
+    else pure (at_, start, end_, valid, searching)
 
 def text_fields_next (cursor : Array TextSplitCursor) (src : Array UInt8) (fuel : Nat) : Option (Result_TextRange_TextError × Array TextSplitCursor) := do
   let () ← (if ((cursor.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let first_call : Bool := (((cursor.getD 0 (default : TextSplitCursor)).next == (0 : UInt32)) && (!(cursor.getD 0 (default : TextSplitCursor)).done))
   let (r1, cursor) ← (
-    if (!(Oak.Utf8Exec.valid src)) then (do
+    if (first_call && (!(Oak.Utf8Exec.valid src))) then (do
       pure ((Result_TextRange_TextError.Err TextError.InvalidEncoding), cursor))
     else (do
       let r2 ← text_is_boundary src (cursor.getD 0 (default : TextSplitCursor)).next fuel
@@ -2264,16 +2671,22 @@ def text_fields_next (cursor : Array TextSplitCursor) (src : Array UInt8) (fuel 
               let at_ : UInt32 := (cursor.getD 0 (default : TextSplitCursor)).next
               let start : UInt32 := (src.size.toUInt32)
               let end_ : UInt32 := (src.size.toUInt32)
+              let valid : Bool := true
               let searching : Bool := true
-              let (at_, start, end_, searching) ← text_fields_next.loop1 src at_ start end_ searching fuel
-              let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with next := at_ }
-              let (r8, cursor) ← (
-                if (start == (src.size.toUInt32)) then (do
-                  let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with done := true }
-                  pure ((Result_TextRange_TextError.Err TextError.Empty), cursor))
+              let (at_, start, end_, valid, searching) ← text_fields_next.loop1 src at_ start end_ valid searching fuel
+              let (r9, cursor) ← (
+                if (!valid) then (do
+                  pure ((Result_TextRange_TextError.Err TextError.InvalidEncoding), cursor))
                 else (do
-                  pure ((Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)), cursor)))
-              pure (r8, cursor)))
+                  let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with next := at_ }
+                  let (r10, cursor) ← (
+                    if (start == (src.size.toUInt32)) then (do
+                      let cursor := cursor.setIfInBounds 0 { (cursor.getD 0 (default : TextSplitCursor)) with done := true }
+                      pure ((Result_TextRange_TextError.Err TextError.Empty), cursor))
+                    else (do
+                      pure ((Result_TextRange_TextError.Ok ({ start := start, end_ := end_ } : TextRange)), cursor)))
+                  pure (r10, cursor)))
+              pure (r9, cursor)))
           pure (r4, cursor)))
       pure (r3, cursor)))
   pure (r1, cursor)

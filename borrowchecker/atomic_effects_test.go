@@ -348,6 +348,10 @@ func TestAtomicCellAccessClassification(t *testing.T) {
 		{"store to an element", call("atomic_store_release", element, value), "cells", true, true},
 		{"fetch-add on a field", call("atomic_fetch_add_acq_rel", field, value), "cells", true, true},
 		{"exchange on a field", call("atomic_exchange_relaxed", field, value), "cells", true, true},
+		{"fetch-sub on an element", call("atomic_fetch_sub_relaxed", element, value), "cells", true, true},
+		{"fetch-and on a field", call("atomic_fetch_and_acquire", field, value), "cells", true, true},
+		{"fetch-or on a named cell", call("atomic_fetch_or_release", name("counter"), value), "counter", true, true},
+		{"fetch-xor on a field", call("atomic_fetch_xor_seq_cst", field, value), "cells", true, true},
 		{"compare-exchange on an element", call("atomic_compare_exchange_seq_cst_relaxed", element, value, value), "cells", true, true},
 		{"fence", call("atomic_fence_acquire"), "", false, true},
 		{"missing operand", call("atomic_store_relaxed", element), "", false, false},
@@ -379,7 +383,7 @@ func atomicBuiltinCalls(t *testing.T, cell string) map[string]string {
 	orders := []string{"relaxed", "acquire", "release", "acq_rel", "seq_cst"}
 	var candidates []string
 	for _, order := range orders {
-		for _, operation := range []string{"load", "store", "fetch_add", "exchange", "fence"} {
+		for _, operation := range []string{"load", "store", "fetch_add", "exchange", "fence", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor"} {
 			candidates = append(candidates, "atomic_"+operation+"_"+order)
 		}
 		for _, failure := range orders {
@@ -397,7 +401,8 @@ func atomicBuiltinCalls(t *testing.T, cell string) map[string]string {
 		switch spec.Kind {
 		case semir.AtomicBuiltinLoad:
 			calls[name] = fmt.Sprintf("%s(%s)", name, cell)
-		case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+		case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+			semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 			calls[name] = fmt.Sprintf("%s(%s, u32(1))", name, cell)
 		case semir.AtomicBuiltinCompareExchange:
 			calls[name] = fmt.Sprintf("%s(%s, u32(0), u32(1))", name, cell)
@@ -408,7 +413,8 @@ func atomicBuiltinCalls(t *testing.T, cell string) map[string]string {
 		}
 	}
 	// The legal operation and order pairs of docs/spec/65-machine-memory.md
-	// sections 2 and 3.
+	// sections 2 and 3 and of the fetch family (docs/spec/89-atomic.md
+	// section 3).
 	want := map[semir.AtomicBuiltinKind]int{
 		semir.AtomicBuiltinLoad:            3,
 		semir.AtomicBuiltinStore:           3,
@@ -416,6 +422,10 @@ func atomicBuiltinCalls(t *testing.T, cell string) map[string]string {
 		semir.AtomicBuiltinExchange:        5,
 		semir.AtomicBuiltinCompareExchange: 9,
 		semir.AtomicBuiltinFence:           4,
+		semir.AtomicBuiltinFetchSub:        5,
+		semir.AtomicBuiltinFetchAnd:        5,
+		semir.AtomicBuiltinFetchOr:         5,
+		semir.AtomicBuiltinFetchXor:        5,
 	}
 	if !maps.Equal(kinds, want) {
 		t.Fatalf("atomic builtins by kind: got %v, want %v", kinds, want)

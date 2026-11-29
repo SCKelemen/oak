@@ -22,6 +22,14 @@ import (
 const lratAllocationShim = `
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
+uint64_t lrat_test_read(int fd, void *dest, size_t n) {
+  // Deliberately split word boundaries even when stdin can supply everything.
+  static unsigned index;
+  static const size_t limits[] = {1, 2, 3, 257};
+  size_t limit = limits[index++ % 4];
+  return (uint64_t)read(fd, dest, n < limit ? n : limit);
+}
 static uint32_t calls, live, fail_at, fail_mask, bad;
 static void *blocks[32];
 static uint64_t release_order;
@@ -211,7 +219,7 @@ func TestOakLRATRawStreamEntry(t *testing.T) {
 		lratSourceRegion(t, oakDriverHelpersSource, "copy_chunk:", "solve_one:") +
 		oakLRATEntrySource + `
 CHUNK: u32 = 16384
-c_read: (fd: c.Int, buf: c.Ptr, n: c.Size): c.UInt64 = c.extern("read")
+c_read: (fd: c.Int, buf: c.Ptr, n: c.Size): c.UInt64 = c.extern("lrat_test_read")
 putchar: (ch: c.Int): c.Int = c.extern("putchar")
 write_byte: (ch: u8): () { ignored: c.Int = putchar(c.Int(i32(ch))) }
 write_u32: (value: u32): () {
@@ -261,7 +269,24 @@ main: (): i32 {
 		})
 	}
 	check("valid", 0, data, 0, 1)
-	for fail := byte(1); fail <= 9; fail++ {
+	check("no ninth allocation", 9, data, 0, 1)
+	// A long clause followed by an empty clause. Its length crosses the 1,024-word
+	// decode block and the overall body spans multiple blocks. Short reads split
+	// the byte representation of both counts and literals.
+	const literals = 2501
+	multi := []uint32{prove.LRATMagic, 257, 2, 2 + literals, 0, 2, literals, 0, literals}
+	for i := 0; i < literals; i++ {
+		multi = append(multi, uint32(i%514))
+	}
+	multi = append(multi, 0)
+	body := encode(multi)
+	check("fragmented multiblock", 0, body, 0, 0)
+	for _, n := range []int{32 + 4096 - 1, 32 + 4096, len(body) - 1} {
+		check(fmt.Sprintf("fragmented multiblock truncated %d", n), 0, body[:n], 1, 0)
+	}
+	check("fragmented multiblock trailing byte", 0, append(body, 0), 1, 0)
+	// The stream scratch and decoded words precede the six checker allocations.
+	for fail := byte(1); fail <= 8; fail++ {
 		check(fmt.Sprintf("allocation failure %d", fail), fail, data, 7, 0)
 	}
 	for n := 0; n < len(data); n++ {

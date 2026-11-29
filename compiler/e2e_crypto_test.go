@@ -8,6 +8,10 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -187,4 +191,173 @@ while i < u32(32) {
 }
 42
 }`)
+}
+
+func TestE2ECryptoVolatileZero(t *testing.T) {
+	// (a) Runtime correctness across interpreter and C backend at --opt 0..3.
+	program := `import("crypto/drbg")
+import("crypto/subtle")
+
+pub scoped: (seed: []u8, out: [*]u8): Bool {
+  st: [1]drbg.Drbg
+  none: [1]u8
+  noneview: []u8 = view(&none)
+  empty: []u8 = subslice(noneview, u32(0), u32(0))
+  ok: Bool = drbg.drbg_instantiate(span(&st), seed) && drbg.drbg_generate(span(&st), out, empty)
+  drbg.drbg_uninstantiate(span(&st))
+  ok
+}
+
+main: (): i32 {
+  buf: [32]u8
+  i: u32 = 0
+  while i < u32(32) {
+    buf[i] = u8_trunc_u32(i + u32(1))
+    i = i + u32(1)
+  }
+  subtle.zero(span(&buf)[u32(0):u32(0)])
+  assert(buf[0] == u8(1))
+  subtle.zero(span(&buf))
+  i = u32(0)
+  while i < u32(32) {
+    assert(buf[i] == u8(0))
+    i = i + u32(1)
+  }
+  seed: [48]u8
+  i = u32(0)
+  while i < u32(48) {
+    seed[i] = u8_trunc_u32(i + u32(7))
+    i = i + u32(1)
+  }
+  out1: [32]u8
+  out2: [32]u8
+  assert(scoped(view(&seed), span(&out1)))
+  st: [1]drbg.Drbg
+  none: [1]u8
+  noneview: []u8 = view(&none)
+  empty: []u8 = subslice(noneview, u32(0), u32(0))
+  assert(drbg.drbg_instantiate(span(&st), view(&seed)))
+  assert(drbg.drbg_generate(span(&st), span(&out2), empty))
+  assert(subtle.equal(view(&out1), view(&out2)))
+  drbg.drbg_uninstantiate(span(&st))
+  assert(!st[0].instantiated && st[0].reseed_counter == u64(0))
+  i = u32(0)
+  while i < u32(32) {
+    assert(st[0].k[i] == u8(0) && st[0].v[i] == u8(0))
+    i = i + u32(1)
+  }
+  assert(!drbg.drbg_generate(span(&st), span(&out2), empty))
+  assert(!drbg.drbg_reseed(span(&st), view(&seed)))
+  42
+}
+`
+	runHashProgram(t, "crypto_volatile_zero", program)
+
+	// (b) Emitted C + disassembly check at --opt 0, 1, 2, 3: Clang must retain
+	// volatile zeroization in `scoped` even at -O2 and -O3.
+	root := writeModule(t, map[string]string{
+		"oak.mod":  "module example.com/zeroize\noak 0.1.0\n",
+		"main.oak": "package main\n" + program,
+	})
+	emitted, err := New().WithPackageDir(root).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"volatile u8 *p", "oak_volatile_zero_bytes", "oak_volatile_zero_"} {
+		if !strings.Contains(emitted, want) {
+			t.Fatalf("emitted C missing %q", want)
+		}
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler on PATH")
+	}
+	dir := t.TempDir()
+	cPath := filepath.Join(dir, "zeroize.c")
+	if err := os.WriteFile(cPath, []byte(emitted), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, opt := range []string{"-O0", "-O1", "-O2", "-O3"} {
+		binPath := filepath.Join(dir, "zeroize_"+opt[1:])
+		cmd := exec.Command(cc, "-std=c99", opt, "-ffp-contract=off", "-o", binPath, cPath, "-lm")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cc %s failed: %v\n%s", opt, err, out)
+		}
+		_, code, abnormal := runE2EBinary(t, binPath)
+		if abnormal || code != 42 {
+			t.Fatalf("zeroize %s exited (%d, abnormal=%v), want 42", opt, code, abnormal)
+		}
+		if opt == "-O2" || opt == "-O3" {
+			var disasm []byte
+			if runtime.GOOS == "darwin" {
+				disasm, err = exec.Command("otool", "-tV", binPath).CombinedOutput()
+			} else if _, lookErr := exec.LookPath("objdump"); lookErr == nil {
+				disasm, err = exec.Command("objdump", "-d", binPath).CombinedOutput()
+			} else {
+				continue
+			}
+			if err != nil {
+				t.Fatalf("disassemble %s: %v\n%s", opt, err, disasm)
+			}
+			body := extractDisasmSymbol(string(disasm), "oak_scoped")
+			if body == "" {
+				t.Fatalf("oak_scoped symbol not found in %s disassembly", opt)
+			}
+			// After calling drbg_generate, scoped must still perform zeroing
+			// stores (strb/mov/stp/bl to volatile_zero/uninstantiate) rather
+			// than eliding the wipe as a dead store.
+			genIdx := strings.Index(body, "drbg_ugenerate")
+			if genIdx < 0 {
+				t.Fatalf("drbg_ugenerate call not found in oak_scoped (%s):\n%s", opt, body)
+			}
+			tail := body[genIdx:]
+			hasZero := strings.Contains(tail, "strb") ||
+				strings.Contains(tail, "volatile_zero") ||
+				strings.Contains(tail, "drbg_uuninstantiate") ||
+				strings.Contains(tail, "movb\t$0x0") ||
+				strings.Contains(tail, "mov\tbyte ptr")
+			if !hasZero {
+				t.Fatalf("dead-store elimination removed drbg_uninstantiate wipe in oak_scoped at %s:\n%s", opt, tail)
+			}
+		}
+	}
+
+	// (c) Negative type checks: volatile_zero rejects read-only views and
+	// refined element types.
+	for _, bad := range []struct {
+		name string
+		src  string
+	}{
+		{"view", "main: (): i32 { a: [4]u8; volatile_zero(view(&a)); 0 }"},
+		{"arity", "main: (): i32 { volatile_zero(); 0 }"},
+		{"refined", "Pos: type = u8 where value > u8(0)\nmain: (): i32 { a: [2]Pos = [2]Pos{ Pos(u8(1)), Pos(u8(2)) }; volatile_zero(span(&a)); 0 }"},
+	} {
+		if _, err := New().WithSource("bad_"+bad.name+".oak", bad.src).EmitC().Get(); err == nil {
+			t.Fatalf("volatile_zero case %s should have been rejected", bad.name)
+		}
+	}
+}
+
+func extractDisasmSymbol(disasm, symbol string) string {
+	lines := strings.Split(disasm, "\n")
+	var out []string
+	capturing := false
+	for _, line := range lines {
+		if !capturing {
+			if strings.HasPrefix(line, "_"+symbol+":") || strings.HasPrefix(line, symbol+":") || strings.Contains(line, "<"+symbol+">:") {
+				capturing = true
+				out = append(out, line)
+			}
+			continue
+		}
+		// Next symbol header ends the function.
+		if strings.HasSuffix(line, ":") && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		if strings.Contains(line, ">:") && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			break
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
 }

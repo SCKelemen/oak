@@ -343,19 +343,105 @@ static_assert(offset_of[Ring](tail) == u32(4))
 static_assert(align_of[Line]() == u32(64))
 ```
 
-- `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32` and
-  lower to `sizeof`/`_Alignof`/`offsetof` over the **emitted** type — the C
-  compiler is the authority on the numbers, not a second model of them.
+- `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32`.
   `T` is a declared record (or instantiation), a declared tagged union
   (whose fields are `tag` and `payload`, `92-ffi.md` §2.6), or a primitive;
   `field` is a declared field name.
+- **The numbers are Oak's.** The layout model of §6 and §6a answers every
+  query once the program is checked (`compiler/layout_queries.go`): the
+  primitive table `semir.FieldRepresentations`, the placement of
+  `semir.RecordLayoutWithSpec` under the record's layout spec, and
+  `semir.TaggedUnionLayout` for a tagged union. A machine-sized primitive
+  (`int`, `uint`, `ptr`, `uptr`) has the width the target's data model
+  gives it (`20-types.md` §11). A type the model cannot place (§6: a
+  record holding a `string`) has no answer. The answer is what a
+  `static_assert` is decided with on every lane, what the C backend holds
+  the C compiler to (below), and what the interpreter evaluates the
+  builtin to, so `oak prove` and the REPL load a package that asks a
+  layout question and a theorem may read a size. The native and
+  WebAssembly lanes do not lower a builtin that runs: a function that
+  calls one stays with the C backend (`94-assembler.md` §9), and the
+  WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). It lowers to a C99
-  compile-time assertion, so a false claim fails the build. Legal at top
-  level and inside functions.
-- In the interpreter the builtins are unavailable (no struct layout exists
-  there); they are compiled-backend facts by construction.
+  runtime condition is an error: use `assert`). Legal at top level and
+  inside functions.
+- **Oak decides the claim**, in the Check stage, after type checking and
+  before any backend runs (`compiler/static_assert.go`). The claim is
+  evaluated as the program would evaluate it: each operator wraps at its
+  checked width (`20-types.md` §11.1), and a layout builtin is the layout
+  model's number. So `static_assert(u8(255) + u8(1) == u8(0))` holds, and
+  `static_assert(u8(200) + u8(100) > u8(250))` does not: the sum is 44.
+  A false claim fails the build with `OAK-R0302` at the claim, which says
+  what each side of the comparison is. `oak vet`, every build lane (the C
+  backend, `--native`, `--link oak`, `--verified`, WebAssembly),
+  `oak test` and `oak prove` report that one diagnostic.
+- A claim Oak cannot evaluate is the same error, and says why: an
+  operation in it traps (a division by zero), or it reads the layout of a
+  type the model cannot place. No claim is handed to the C compiler to
+  decide.
+- A claim in a template is decided once for each instantiation, with that
+  instantiation's own layout numbers, as a layout builtin in a template
+  is answered for each: `size_of[T]()` is 1 in `f1[u8]` and 8 in
+  `f1[u64]` on every lane. A claim that is false at one instantiation is
+  one diagnostic, which names it: `static_assert in f1[u64] failed: …`.
+- **One arithmetic decides a claim, or none does.** Untyped literals take
+  their type from where they stand (`25-type-inference.md` §3a), and an
+  operator between them is computed at that type on every lane: the C
+  backend folds it with the interpreter. So
+  `static_assert(u32(16) == 4 * 4)` holds, and so does
+  `static_assert(i64(2147483647 + 1) == i64(2147483648))`; `255 + 1`
+  beside a `u8` is 0. A negated literal in a constructor,
+  `i64(-5000000000)`, is one constant of the constructor's type. Three
+  operations on literals alone do not have one value: the C backend emits
+  them as they are written, and the C compiler computes them in C's
+  types. A claim decided with one value could be contradicted by a
+  program that computes the other, so the claim cannot be decided, and
+  the diagnostic says which operation it is and what to write, a type on
+  one literal:
+  - A negation whose result does not fit its type. `-4294967295 < 0`,
+    where nothing gives the literal a type: it is an `int`, 32 bits in a
+    build, and wraps to 1, and the emitted C computes -4294967295.
+    `-(-128)` and `-(127 + 1)` beside an `i8`: -128 in Oak, 128 in the
+    emitted C. A negation of anything but zero at an unsigned type, as
+    the checker already rejects `u8(-1)`: `-(1 - 127)` beside a `u8` is
+    126 in Oak and -130 in the emitted C.
+  - A complement at `u32` in a claim that writes a literal above
+    2147483647, outside a constructor and outside arithmetic. The literal
+    makes the emitted C compute in a `long`, where the complement is a
+    negative number: `u32(0) == ^4294967295` is 0 == 0 in Oak and
+    0 == -4294967296 in the emitted C. `u32(4294967295) == ^0` is decided.
+  - Arithmetic, a shift, a sign or a complement on literals alone at
+    `u128`, which the interpreter computes in 64 bits.
+
+  Each is a difference between lanes rather than a rule about claims:
+  the same expression in a function has one value in the interpreter and
+  another in the program the C backend emits.
+- A claim that holds is not part of the program. Its statement is removed
+  once it is decided, so no lane has to know the form: the native lanes
+  lower a function that states a claim, and the WebAssembly profile
+  admits a module that states one (`91-wasm.md` §2.1). One position keeps
+  the statement. A claim that ends a block yields that block's unit
+  value, so it is removed only where the block plainly stays unit without
+  it: after an assignment or a loop, or as a function's whole body.
+  Elsewhere at the end of a block, and in an expression position, the
+  claim stays with the literal `true` as its argument, and a lane that
+  never lowered the form leaves that function to the C backend, or
+  refuses it, as before.
+- **The C compiler agrees, or the C build stops.** On the C lane a layout
+  builtin still lowers to `sizeof`/`_Alignof`/`offsetof` over the emitted
+  type. The emitted C asserts that each equals the number the layout
+  model gave, once per distinct query, whether a claim or other code
+  asked it (`codegen/layout_agreement.go`):
+
+  ```c
+  typedef char oak_layout_models_disagree_size_of_Ring[ (((u32)sizeof(oak_Ring)) == 16u) ? 1 : -1 ];
+  ```
+
+  A negative array size there is never a false claim, since the claim was
+  decided against Oak's number. It says that the layout model and the C
+  compiler disagree about the type on this target, and the name of the
+  typedef, which is what a C compiler prints, says which number.
 
 ## 7. Explicit representation variants
 

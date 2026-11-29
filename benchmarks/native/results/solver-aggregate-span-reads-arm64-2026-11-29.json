@@ -1,0 +1,229 @@
+{
+  "compiler_base": "6d2c86d5af78a368ab9301bc1504db58ff3252e0",
+  "compiler_candidate": "378dd8c941c79cdb4723a7504a82da1cebfc9573",
+  "solver_source": "6d2c86d5af78a368ab9301bc1504db58ff3252e0",
+  "host": "Apple M5 Max, macOS 26.6 25G72, darwin/arm64, shared machine",
+  "native_selection": [
+    "sat_watch",
+    "sat_propagate",
+    "sat_mark_clause",
+    "sat_analyze_from"
+  ],
+  "executable_sha256": {
+    "baseline": "88e8b39f47e96ddb507b59176c8e24bb738dc37e187160680b664dbbb144392b",
+    "candidate": "ea43affcc6e376a5b4851dcb5c178ea55c07e97187571678910e7f70c0c85c95",
+    "hosted_c": "83ec1f156a9c55f05852289e2f24962042a7d66a53f6ec217810c01ad6d9e665"
+  },
+  "measure": "Nanoseconds of user plus system CPU of a fresh child process. Each run includes reading the production frame, lowering, SAT search, Oak LRAT checking, certificate record output and exit. Both timed batches used the exact final executable bytes. Each batch has one untimed warmup for every workload and binary. Subsequent pairs alternate which binary goes first and shuffle the order of the five proofs. The repeat swaps the initial binary order and uses a different shuffle. Paired percent is 100 * median(candidate_cpu / baseline_cpu - 1).",
+  "checks": "The Go BenchmarkOakClauseEngine independently checked the returned LRAT record for each proof and compared its counts with the Oak checker. Every timed run verified that the newly written record and stdout matched the reference bytes. The frame, stdout and record hashes match benchmarks/solver/clause-engine-arm64-2026-11-29.json.",
+  "native_verdicts": {
+    "sat_watch": "proven",
+    "sat_propagate": "92 concrete inputs",
+    "sat_mark_clause": "120 concrete inputs",
+    "sat_analyze_from": "75 concrete inputs"
+  },
+  "machine_code": {
+    "sat_watch": {
+      "base_instructions": 57,
+      "candidate_instructions": 57,
+      "base_frame_bytes": 0,
+      "candidate_frame_bytes": 0
+    },
+    "sat_propagate": {
+      "base_instructions": 520,
+      "candidate_instructions": 362,
+      "base_frame_bytes": 1072,
+      "candidate_frame_bytes": 352
+    },
+    "sat_mark_clause": {
+      "base_instructions": 180,
+      "candidate_instructions": 140,
+      "base_frame_bytes": 544,
+      "candidate_frame_bytes": 256
+    },
+    "sat_analyze_from": {
+      "base_instructions": 1060,
+      "candidate_instructions": 880,
+      "base_frame_bytes": 1632,
+      "candidate_frame_bytes": 912
+    }
+  },
+  "reproduce": [
+    "Use two compiler worktrees at compiler_base and compiler_candidate above. Both runs compile the same solver source. In a shell with src set to an empty temporary directory and checkout set to the solver_source worktree, copy the Oak hosted package with the following commands.",
+    "cp \"$checkout\"/prove/solver/*.oak \"$checkout\"/prove/solver/*.oakasm \"$src\"/",
+    "cp \"$checkout\"/prove/solver/hosted/main.oak \"$src/main.oak\"",
+    "printf 'module oak.prove.solver\\noak 0.1.0\\n' > \"$src/oak.mod\"",
+    "In each compiler worktree, set out to a different temporary output directory and run the following commands.",
+    "GOMAXPROCS=2 GOTOOLCHAIN=go1.27.1 go build -p 1 -o \"$out/oak\" .",
+    "OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from \"$out/oak\" build --native -o \"$out/solver\" \"$src\"",
+    "OAK_SAT_BENCH_BINARY=\"$out/solver\" GOMAXPROCS=2 GOTOOLCHAIN=go1.27.1 go test -p 1 . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=1x -count=5",
+    "Read solver-cpu-ns/op. To reproduce the hosted C control, omit --native from the build command. To inspect the selected functions, run otool -tvV on each solver."
+  ],
+  "measurements": {
+    "first": {
+      "align_up_minimal_8": {
+        "base_cpu_ns": [8207000, 9177000, 9266000, 8736000, 8725000, 8063000, 8478000, 8322000, 8489000, 8293000, 8917000, 9479000, 8171000, 7768000, 8702000, 8478000, 7899000, 8085000, 7879000, 8636000, 7802000, 7555000, 7755000, 7825000, 9267000, 8834000, 8340000, 8197000],
+        "comparison_cpu_ns": [8562000, 9149000, 8601000, 7619000, 7978000, 8760000, 8685000, 8432000, 7802000, 8052000, 7830000, 8738000, 8242000, 7946000, 7733000, 8635000, 7918000, 8886000, 7942000, 7346000, 7954000, 7951000, 7982000, 8013000, 8468000, 7961000, 8446000, 7974000],
+        "base_median_ms": 8.331,
+        "comparison_median_ms": 7.997,
+        "paired_change_percent": 0.52,
+        "comparison_wins": 13
+      },
+      "is_subtype_complete": {
+        "base_cpu_ns": [43320000, 44247000, 46101000, 51279000, 46583000, 44556000, 43202000, 45688000, 44776000, 44769000, 44341000, 45566000, 47106000, 43670000, 46067000, 43861000, 45575000, 43991000, 42935000, 42506000, 42108000, 42629000, 42184000, 42648000, 43785000, 44631000, 42613000, 43853000],
+        "comparison_cpu_ns": [47181000, 42303000, 45348000, 44083000, 45941000, 42638000, 41850000, 42854000, 44517000, 43092000, 41374000, 44795000, 41788000, 42032000, 44294000, 42569000, 41601000, 43176000, 42642000, 41484000, 41033000, 42776000, 38641000, 41211000, 40495000, 40354000, 40458000, 42727000],
+        "base_median_ms": 44.119,
+        "comparison_median_ms": 42.603,
+        "paired_change_percent": -3.56,
+        "comparison_wins": 26
+      },
+      "is_subtype_sound": {
+        "base_cpu_ns": [55672000, 58246000, 53888000, 51764000, 56499000, 50391000, 50296000, 52473000, 54312000, 52393000, 54412000, 53108000, 52333000, 53506000, 51346000, 51193000, 50779000, 51878000, 52580000, 53567000, 49204000, 50778000, 49656000, 49114000, 52908000, 51359000, 53288000, 50185000],
+        "comparison_cpu_ns": [56104000, 54866000, 53934000, 54107000, 53318000, 49300000, 50320000, 50320000, 47307000, 52483000, 51242000, 48168000, 49814000, 48592000, 48499000, 50492000, 49959000, 49429000, 48264000, 50474000, 50456000, 46527000, 49629000, 48193000, 50558000, 50066000, 50342000, 47538000],
+        "base_median_ms": 52.363,
+        "comparison_median_ms": 50.193,
+        "paired_change_percent": -4.58,
+        "comparison_wins": 22
+      },
+      "subtraction_under_bounds": {
+        "base_cpu_ns": [183870000, 180781000, 179807000, 172778000, 170675000, 165757000, 165172000, 169294000, 160014000, 171905000, 167937000, 165110000, 165217000, 168953000, 166767000, 168047000, 166986000, 166445000, 159990000, 167263000, 160629000, 155208000, 165279000, 164098000, 167187000, 166487000, 174209000, 165932000],
+        "comparison_cpu_ns": [176125000, 174818000, 166123000, 163956000, 161283000, 160155000, 164134000, 162052000, 159086000, 163665000, 159997000, 162812000, 162695000, 159983000, 161883000, 158307000, 160009000, 164563000, 156069000, 157583000, 158203000, 162112000, 160786000, 164223000, 154543000, 160658000, 165921000, 156498000],
+        "base_median_ms": 166.876,
+        "comparison_median_ms": 161.583,
+        "paired_change_percent": -3.84,
+        "comparison_wins": 26
+      },
+      "offset_under_bound": {
+        "base_cpu_ns": [160714000, 151130000, 153558000, 148341000, 152080000, 150637000, 146252000, 144125000, 138419000, 142546000, 143333000, 148008000, 146968000, 154467000, 149194000, 150104000, 146474000, 141425000, 133780000, 142493000, 142196000, 145338000, 142470000, 138532000, 144436000, 141234000, 139711000, 140370000],
+        "comparison_cpu_ns": [154233000, 145063000, 142484000, 140640000, 148379000, 134831000, 140807000, 134247000, 137400000, 134677000, 141221000, 141380000, 138131000, 137398000, 143175000, 142509000, 141333000, 136878000, 137433000, 137249000, 140377000, 139119000, 133313000, 138921000, 140427000, 134229000, 137759000, 136746000],
+        "base_median_ms": 144.887,
+        "comparison_median_ms": 139.02,
+        "paired_change_percent": -4.02,
+        "comparison_wins": 26
+      }
+    },
+    "repeat": {
+      "align_up_minimal_8": {
+        "base_cpu_ns": [6946000, 6978000, 6892000, 6723000, 7448000, 6798000, 6980000, 6796000, 6614000, 7189000, 6981000, 6884000, 6712000, 6406000, 6946000, 7102000, 6982000, 6872000, 7049000, 6847000, 6082000, 7312000, 6613000, 6648000],
+        "comparison_cpu_ns": [6333000, 6848000, 7178000, 7861000, 6737000, 6534000, 7072000, 6774000, 6908000, 6734000, 7406000, 6820000, 6863000, 6464000, 6862000, 6461000, 7022000, 6616000, 6795000, 6871000, 6366000, 6537000, 5982000, 6423000],
+        "base_median_ms": 6.888,
+        "comparison_median_ms": 6.785,
+        "paired_change_percent": -1.07,
+        "comparison_wins": 14
+      },
+      "is_subtype_complete": {
+        "base_cpu_ns": [37316000, 37937000, 38016000, 37474000, 38770000, 37598000, 38017000, 37628000, 38861000, 37673000, 36472000, 37393000, 37011000, 35783000, 36776000, 37150000, 36067000, 37339000, 36984000, 37009000, 36261000, 36198000, 37912000, 36447000],
+        "comparison_cpu_ns": [36461000, 36579000, 36061000, 37713000, 37542000, 36464000, 36087000, 35538000, 35559000, 35657000, 34665000, 36644000, 35324000, 35370000, 35934000, 35998000, 35473000, 37151000, 35469000, 36053000, 34472000, 35407000, 36175000, 34768000],
+        "base_median_ms": 37.328,
+        "comparison_median_ms": 35.966,
+        "paired_change_percent": -3.37,
+        "comparison_wins": 23
+      },
+      "is_subtype_sound": {
+        "base_cpu_ns": [43675000, 43524000, 43767000, 44997000, 44895000, 44078000, 44691000, 44963000, 45127000, 42626000, 43309000, 42653000, 43741000, 43204000, 43989000, 42416000, 42098000, 43451000, 44491000, 43711000, 42541000, 42788000, 41473000, 41719000],
+        "comparison_cpu_ns": [42010000, 42080000, 41993000, 41505000, 43012000, 43602000, 43476000, 44236000, 42419000, 41516000, 40135000, 39745000, 42592000, 41504000, 41223000, 41047000, 40398000, 41821000, 42115000, 41400000, 40507000, 42301000, 39588000, 40289000],
+        "base_median_ms": 43.599,
+        "comparison_median_ms": 41.669,
+        "paired_change_percent": -3.99,
+        "comparison_wins": 24
+      },
+      "subtraction_under_bounds": {
+        "base_cpu_ns": [142595000, 142066000, 142493000, 143081000, 142509000, 141721000, 142731000, 145240000, 147158000, 142206000, 137328000, 139778000, 136343000, 138455000, 140515000, 138369000, 138475000, 140973000, 144116000, 137831000, 138197000, 138620000, 140593000, 140614000],
+        "comparison_cpu_ns": [134729000, 139200000, 136980000, 138119000, 137886000, 136982000, 136563000, 136974000, 140446000, 136988000, 131634000, 132948000, 131614000, 132906000, 133051000, 136346000, 132522000, 136701000, 136698000, 131727000, 132459000, 133274000, 133848000, 133710000],
+        "base_median_ms": 140.793,
+        "comparison_median_ms": 135.537,
+        "paired_change_percent": -4.15,
+        "comparison_wins": 24
+      },
+      "offset_under_bound": {
+        "base_cpu_ns": [122721000, 124763000, 124352000, 122412000, 124400000, 122499000, 124285000, 122460000, 126576000, 123310000, 120073000, 117495000, 119363000, 119098000, 120829000, 122529000, 123429000, 123979000, 122911000, 121179000, 120020000, 119103000, 120823000, 119628000],
+        "comparison_cpu_ns": [116742000, 117871000, 118240000, 118397000, 121602000, 119353000, 118756000, 120313000, 119779000, 116528000, 115798000, 112250000, 114312000, 115724000, 115742000, 117102000, 114786000, 116528000, 118793000, 116566000, 115102000, 113503000, 116814000, 114370000],
+        "base_median_ms": 122.48,
+        "comparison_median_ms": 116.654,
+        "paired_change_percent": -4.31,
+        "comparison_wins": 24
+      }
+    },
+    "hosted_c_control": {
+      "align_up_minimal_8": {
+        "base_cpu_ns": [7411000, 7096000, 7070000, 6919000, 6883000, 7209000, 8551000, 8276000, 8214000, 9230000, 8899000, 8097000],
+        "comparison_cpu_ns": [6397000, 6337000, 6260000, 6532000, 6233000, 7372000, 8217000, 8379000, 7555000, 9263000, 8507000, 7835000],
+        "base_median_ms": 7.754,
+        "comparison_median_ms": 7.463,
+        "paired_change_percent": -5.0,
+        "comparison_wins": 9
+      },
+      "is_subtype_complete": {
+        "base_cpu_ns": [38312000, 37736000, 37829000, 35732000, 36719000, 43204000, 48292000, 47228000, 45627000, 49558000, 48689000, 43076000],
+        "comparison_cpu_ns": [32606000, 31089000, 30740000, 30625000, 31411000, 35143000, 38350000, 39591000, 37245000, 40825000, 41422000, 36294000],
+        "base_median_ms": 43.14,
+        "comparison_median_ms": 35.718,
+        "paired_change_percent": -16.89,
+        "comparison_wins": 12
+      },
+      "is_subtype_sound": {
+        "base_cpu_ns": [47618000, 45425000, 44892000, 42638000, 46588000, 58734000, 56257000, 57256000, 51430000, 59628000, 52037000, 49220000],
+        "comparison_cpu_ns": [36850000, 35345000, 35433000, 33154000, 37927000, 42155000, 41829000, 46393000, 40923000, 47329000, 44015000, 41561000],
+        "base_median_ms": 50.325,
+        "comparison_median_ms": 41.242,
+        "paired_change_percent": -20.85,
+        "comparison_wins": 12
+      },
+      "subtraction_under_bounds": {
+        "base_cpu_ns": [146785000, 146075000, 142373000, 143501000, 140008000, 148724000, 164794000, 191592000, 170067000, 192404000, 187652000, 165055000],
+        "comparison_cpu_ns": [108376000, 111887000, 108248000, 107321000, 108112000, 116363000, 136261000, 143929000, 129141000, 146968000, 148264000, 128555000],
+        "base_median_ms": 156.759,
+        "comparison_median_ms": 122.459,
+        "paired_change_percent": -23.51,
+        "comparison_wins": 12
+      },
+      "offset_under_bound": {
+        "base_cpu_ns": [129944000, 127003000, 128907000, 122587000, 122623000, 138805000, 163469000, 159908000, 146722000, 163847000, 154790000, 155656000],
+        "comparison_cpu_ns": [100683000, 97819000, 93459000, 92629000, 92435000, 106157000, 117420000, 117466000, 109242000, 113720000, 116922000, 111847000],
+        "base_median_ms": 142.763,
+        "comparison_median_ms": 107.7,
+        "paired_change_percent": -25.08,
+        "comparison_wins": 12
+      }
+    }
+  },
+  "standalone_sat_controls": {
+    "method": "Eight pairs per workload using OAK_SOLVER_MODE=sat, after one excluded warmup per binary. BenchmarkOakSAT checked the SAT model against every clause or checked the LRAT UNSAT certificate. All timed calls matched the checked stdout bytes. Generate those inputs with the OAK_SAT_BENCH_FIXTURES environment variable and BenchmarkOakSAT. The production proof samples above also include lowering and Oak LRAT checking.",
+    "unit-chain": {
+      "base_cpu_ns": [2369000, 2318000, 2144000, 2257000, 2213000, 2501000, 2004000, 2193000],
+      "candidate_cpu_ns": [2566000, 2128000, 2123000, 1902000, 2270000, 2289000, 2180000, 2484000],
+      "paired_change_percent": 0.8,
+      "candidate_wins": 4
+    },
+    "pigeonhole-7-into-6": {
+      "base_cpu_ns": [5144000, 5144000, 5191000, 5329000, 5085000, 5156000, 5113000, 5343000],
+      "candidate_cpu_ns": [5136000, 5017000, 5210000, 5764000, 4990000, 5118000, 5340000, 5435000],
+      "paired_change_percent": 0.11,
+      "candidate_wins": 4
+    },
+    "pigeonhole-8-into-7-fixed-roots": {
+      "base_cpu_ns": [72516000, 69297000, 69206000, 67851000, 68714000, 69948000, 70625000, 69463000],
+      "candidate_cpu_ns": [70616000, 69087000, 68653000, 66184000, 68928000, 68035000, 69792000, 68218000],
+      "paired_change_percent": -1.49,
+      "candidate_wins": 7
+    },
+    "pigeonhole-8-into-7": {
+      "base_cpu_ns": [46254000, 43317000, 44200000, 44725000, 43964000, 42570000, 44486000, 43577000],
+      "candidate_cpu_ns": [45427000, 41744000, 43756000, 41393000, 43865000, 41877000, 43474000, 42948000],
+      "paired_change_percent": -1.71,
+      "candidate_wins": 8
+    },
+    "pigeonhole-9-into-8": {
+      "base_cpu_ns": [733926000, 725130000, 736203000, 739165000, 740894000, 709313000, 725818000, 758116000],
+      "candidate_cpu_ns": [739339000, 723724000, 726244000, 726412000, 721037000, 711016000, 722828000, 748373000],
+      "paired_change_percent": -0.85,
+      "candidate_wins": 6
+    },
+    "planted-3sat": {
+      "base_cpu_ns": [2315000, 2437000, 2968000, 2748000, 2806000, 2408000, 2687000, 3142000],
+      "candidate_cpu_ns": [1987000, 2622000, 2395000, 2669000, 2533000, 2572000, 2307000, 3489000],
+      "paired_change_percent": -6.3,
+      "candidate_wins": 5
+    }
+  }
+}

@@ -131,7 +131,6 @@ var packagePlacements = map[string]placement{
 
 	// Text and data: encoded text, Unicode, codecs and data formats, pure
 	// time values.
-	"bufio":     {layerText, freestanding},
 	"unicode":   {layerText, freestanding},
 	"strings":   {layerText, freestanding},
 	"grapheme":  {layerText, freestanding},
@@ -171,6 +170,7 @@ var packagePlacements = map[string]placement{
 	// are contracts too, but they are port paths without a package
 	// (portPaths below).
 	"process": {layerService, freestanding},
+	"bufio":   {layerService, freestanding},
 	"stream":  {layerService, freestanding},
 	// sync is the pure step machine of the blocking primitives, over the
 	// atomic builtins; syncnative and syncsim park and wake for it.
