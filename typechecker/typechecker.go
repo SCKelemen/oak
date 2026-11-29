@@ -3329,7 +3329,18 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 
 	// Check if argument is a primitive type
 	argPrim, ok := argType.(*PrimitiveType)
-	if !ok {
+	// An integer constructor takes an integer. A floating-point operand
+	// moves to an integer type through the named conversions only
+	// (docs/spec/20-types.md section 11.3.4). The call keeps the
+	// constructor's type, so the one mistake is reported once.
+	if ok && (IsFloatName(argPrim.Name) || IsStorageFloatName(argPrim.Name)) {
+		tc.rejectFloatOperandOfIntegerConstructor(typeName, argPrim.Name, args[0])
+		return &PrimitiveType{Name: typeName}
+	}
+	// The widening rule below ranges over the machine integers (section
+	// 11.1); a primitive it does not know would read there as an unsigned
+	// integer of no width, which widens into every type.
+	if !ok || tc.FixedWidthName(argPrim.Name) == "" {
 		tc.addError(args[0], "primitive constructor %s requires a primitive integer argument, got %s", typeName, argType)
 		return nil
 	}

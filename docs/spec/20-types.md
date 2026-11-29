@@ -722,6 +722,16 @@ the rounding (`f32_round_i32`). `f64_round_i32` and `f64_round_u32` happen
 to be exact for every input and are still spelled `round`, so the reader
 never has to know which pairs are lossless.
 
+The reverse form `u8(x: f64)` is **not** provided either. An integer
+constructor takes an integer (§11.1), and a float outside the target's
+range has no value a constructor could give it, so the program spells what
+happens there: `u8_trunc_f64` traps, `u8_saturating_f64` clamps,
+`u8_checked_f64` returns `Result`. This holds for every integer
+constructor, the target-width types and the aliases included, for every
+floating-point type, and for a literal operand: `u64(1.5)` is an error at
+the literal (§11.3.2). The diagnostic (`OAK-T1101`) is at the operand and
+names the three conversions for the pair.
+
 `f32 ↔ c.Float` and `f64 ↔ c.Double` are the bit-preserving constructor
 rows already in `92-ffi.md` §2.2 and become implementable with this section.
 The storage formats have no `c` counterpart; `f16` and `bf16` cross the
