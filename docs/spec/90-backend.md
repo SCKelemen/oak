@@ -454,12 +454,18 @@ designated initializers, `offsetof` operands. A spelling is taken when it is
 
 A **top-level binding** is a file-scope C variable, so it also meets every
 function those headers declare: `printf: u32 = 40` beside `<stdio.h>`. A
-binding spelled like one (`printf`, `remove`, `exp`, `malloc`, `time`) is
-emitted as `oak_id_<name>`, and only the binding: a local or a field named
-`time` is ordinary C and keeps its name. A use is told from a local of
-another package by Oak's own rule (`83-modules.md` §7, "Scope is per
-package"): no function of the root package binds a name the root package
-declares, and no function of another package can see it.
+binding of the root package spelled like one (`printf`, `remove`, `exp`,
+`malloc`, `time`) is emitted as `oak_id_<name>`, and with it every other
+variable of that name in the translation unit: a local, a parameter, a
+receiver, a match or quantifier binder. Those variables matter because
+they may hide the binding. A match binder, a quantifier binder and a
+parameter of a function literal may be spelled like a top-level binding of
+their package, and a function of another package, which cannot see the
+binding, may give any variable its name. With one spelling for all of
+them, the C scope of such a variable hides the global exactly where its
+Oak scope does, which is how every other name is resolved. In a unit
+without such a binding a variable named `time` is ordinary C and keeps its
+name, and a field keeps its name in every unit.
 
 **Symbol names** are functions, types, and the specializations of both. A
 symbol is `oak_<name>` (`oak_<package>_<name>` outside the main package)
@@ -487,7 +493,8 @@ them. The spellings the emitter may define are
 - the container types and their helpers, `view_`, `span_` or `arr_`
   followed by an element type's spelling: a scalar, a C type of the FFI, an
   atomic carrier, or a type the emitter named, which begins with `oak_`
-  (`view_u8`, `span_index_oak_Point`, `arr_void_ptr_3`);
+  (`view_u8`, `span_index_oak_Point`, `arr_void_ptr_3`), and the same
+  behind zeros (`view_0oak_slab_SlabSlot`, see "Container names" below);
 - the families named after a declaration or a C type name: `eq_oak_`,
   `refine_oak_`, `field_oak_`, `record_oak_`, `layout_size_`,
   `layout_align_`, `layout_dense_`, `layout_off_`, `union_layout_`,
@@ -517,6 +524,42 @@ name and every name derived from it are free. Types are placed in
 declaration order, declared types before instantiations, so the names are
 a function of the program, and the header (`92-ffi.md` §2.9) is written
 with the same placement.
+
+**Container names.** A view, a span and an owned array are named after
+their element, and so are their helpers: `oak_view_<e>`, `oak_span_<e>`,
+`oak_arr_<e>_<n>`, `oak_view_index_<e>`, `oak_span_store_<e>` (§10). `<e>`
+is the element's C spelling made a fragment of an identifier: `*` becomes
+`ptr`, every other character outside the letters and digits becomes an
+underscore, and runs of underscores are collapsed and trimmed. `void *`
+is `void_ptr`, `_Atomic(u32)` is `Atomic_u32`, and the record
+`oak_sync__Once` of package `sync` is `oak_sync_Once`.
+
+That mangling is not injective. `oak_slab__SlabSlot`, the record
+`SlabSlot` of package `slab`, and `oak_slab_SlabSlot`, a record
+`slab_SlabSlot` of the root package, are one fragment; so are `oak_Cell_`
+and `oak_Cell`, and `_Bool` (`c.Bool`) and `Bool`. Two elements with one
+fragment would share a typedef, and a read through the second would use
+the layout of the first. The fragment is therefore assigned per
+translation unit (`codegen/arrays.go`, `elementIdent`):
+
+- the first element to need a container keeps the mangled spelling, so a
+  unit without such a pair is named as it always was;
+- a later element whose mangled spelling is in use takes it behind a `0`,
+  then `00`, and so on: `oak_view_0oak_slab_SlabSlot`, `oak_arr_0oak_Cell_2`.
+  No element mangles to a fragment that begins with a digit, and a
+  function or a type of the program named `view_0…` is escaped like the
+  other container names;
+- an element that is not a fragment already never takes the name of a type
+  the unit defines without a prefix: `c.Bool` is `0Bool` in every unit, so
+  `oak_view_u8` and `oak_arr_Bool_2` hold `u8` and `Bool` wherever they
+  are written.
+
+The elements that can share a fragment are declared types, and `c.Bool`,
+which the last rule settles. The containers of a declared type are first
+named as types are emitted, in dependency order, and then as the type
+positions of the program are walked in source order, for the header as
+for the C file. The names are a function of the program, and the two
+agree.
 
 **Names that are not Oak identifiers** pass through both mappings
 unchanged. The elaborator's package-qualified names, the encoded names of
@@ -553,8 +596,7 @@ translation unit:
   name;
 - names the emitter composes from two declarations (a trampoline
   `oak_tramp_<a>_<b>`, a layout assertion `oak_layout_off_<T>_<field>`,
-  the constructor of a variant `tag_V` beside the tag of a variant `V`)
-  and the view, span and array wrapper names, which collapse underscores:
+  the constructor of a variant `tag_V` beside the tag of a variant `V`):
   the compositions are not injective;
 - the statics of the `oak test` harness (`oak_test_report`, …), which
   share the unit in a test build;

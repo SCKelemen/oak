@@ -1,11 +1,13 @@
 package codegen
 
 import (
+	"math/rand"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 
-	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 )
@@ -95,8 +97,9 @@ func TestSymbolNamesAreInjectiveAndUnreserved(t *testing.T) {
 	for _, name := range sampleNames() {
 		values[cIdent(name)] = name
 		if cLibraryFunctions[name] {
-			// A global spelled like a C library declaration is escaped as
-			// a reserved value is (cGlobal).
+			// A variable spelled like a C library declaration is escaped
+			// as a reserved value is, in a unit with such a top-level
+			// binding (cVariable).
 			values[valueEscape+name] = name
 		}
 	}
@@ -322,52 +325,136 @@ puts: (s: c.String): c.Int = c.extern("puts")
 	}
 }
 
-// boundNames sees every binding position of a function: parameters,
-// declarations in nested blocks, match binders and quantifier binders.
-func TestBoundNamesCoversEveryBinder(t *testing.T) {
+// A variable is spelled by its name and by the unit: in a unit with a
+// top-level binding spelled like a function of the C library, the binding
+// and every other variable of that name are escaped, so that a binder
+// which hides the binding in Oak hides it in C. Fields are not variables.
+func TestVariablesShareTheBindingsSpelling(t *testing.T) {
 	source := `
-Slot: type = Some: u32 | None
-
-probe: (first: u32, slot: Slot): u32 {
-  outer: u32 = first
-  first > u32(0) ? {
-    nested: u32 = outer
-    assert(nested == outer)
-  }
-  while outer > u32(9) {
-    looped: u32 = outer
-    outer = looped - u32(1)
-  }
-  picked: u32 = slot ?
-    | .Some(payload) => payload
-    | .None => u32(0)
-  assert(forall (flag: Bool) { flag || !flag })
-  picked + outer
-}
+time: u32 = 40
+count: u32 = 1
+main: (): i32 = 42
 `
 	p := parser.New(scanner.New(source))
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		t.Fatalf("parser errors: %v", p.Errors())
 	}
-	var fn *ast.FunctionStatement
-	for _, statement := range program.Statements {
-		if candidate, ok := statement.(*ast.FunctionStatement); ok && candidate.Name.Value == "probe" {
-			fn = candidate
+	cg := New("main", nil)
+	cg.prepareNames(program, nil)
+	for name, want := range map[string]string{
+		"time":   "oak_id_time", // the binding, and a binder that hides it
+		"count":  "count",
+		"printf": "printf", // no binding of that name in this unit
+		"int":    "oak_id_int",
+	} {
+		if got := cg.cVariable(name); got != want {
+			t.Errorf("cVariable(%q) = %q, want %q", name, got, want)
 		}
 	}
-	if fn == nil {
-		t.Fatal("probe was not parsed as a function")
+	if got := cIdent("time"); got != "time" {
+		t.Errorf("a field named time is %q, want time", got)
 	}
-	bound := boundNames(fn)
-	for _, name := range []string{"first", "slot", "outer", "nested", "looped", "picked", "payload", "flag"} {
-		if !bound[name] {
-			t.Errorf("boundNames misses %q (found %v)", name, bound)
+	if got := New("main", nil).cVariable("time"); got != "time" {
+		t.Errorf("cVariable(time) = %q in a unit without the binding, want time", got)
+	}
+}
+
+// Two element types of one unit never share a fragment in the names of
+// their containers, whatever their spellings and whichever is asked for
+// first (codegen/arrays.go, elementIdent). The first to ask keeps the
+// mangled spelling, so a unit without such a pair is named as it always
+// was; TestArrayWrapperNameMangling holds those names.
+func TestElementFragmentsAreInjective(t *testing.T) {
+	// Each group mangles to one fragment. The first two are the pairs the
+	// review of the slice helpers reported: a record of package slab
+	// beside a root record slab_SlabSlot, and a name that ends in an
+	// underscore beside the one that does not.
+	groups := [][]string{
+		{"oak_slab__SlabSlot", "oak_slab_SlabSlot", "oak_slab_SlabSlot_", "oak_slab___SlabSlot"},
+		{"oak_Cell", "oak_Cell_"},
+		{"Bool", "_Bool"},
+		{"u8", "_u8", "u8_", "(u8)"},
+		{"void *", "void_ptr", "void  *", "void*"},
+		{"_Atomic(u32)", "_Atomic u32", "Atomic_u32"},
+		{"const char *", "const_char_ptr"},
+	}
+	wellFormed := regexp.MustCompile(`^[A-Za-z0-9]+(_[A-Za-z0-9]+)*$`)
+	for _, reversed := range []bool{false, true} {
+		cg := New("main", nil)
+		owner := map[string]string{}
+		for _, group := range groups {
+			group = slices.Clone(group)
+			if reversed {
+				slices.Reverse(group)
+			}
+			for i, element := range group {
+				got := cg.elementIdent(element)
+				mangled := mangledElement(element)
+				if !wellFormed.MatchString(got) {
+					t.Errorf("elementIdent(%q) = %q is not an identifier fragment", element, got)
+				}
+				if other, taken := owner[got]; taken {
+					t.Errorf("%q and %q share the fragment %q", other, element, got)
+				}
+				owner[got] = element
+				if again := cg.elementIdent(element); again != got {
+					t.Errorf("elementIdent(%q) = %q, then %q", element, got, again)
+				}
+				if strings.TrimLeft(got, "0") != mangled {
+					t.Errorf("elementIdent(%q) = %q is not the mangled spelling %q behind zeros", element, got, mangled)
+				}
+				// The first to ask keeps the mangled spelling, unless that
+				// is the name of a type the unit defines for another.
+				gaveWay := mangled != element && unitNames[mangled]
+				if i == 0 && !gaveWay && got != mangled {
+					t.Errorf("elementIdent(%q) = %q, the first of its group, want %q", element, got, mangled)
+				}
+				// No function or type of a program is emitted under the
+				// name of a container or of one of its helpers.
+				for _, name := range []string{"view_" + got, "span_" + got, "arr_" + got + "_3", "view_index_" + got, "span_store_" + got, "span_subslice_" + got, "view_slice_" + got} {
+					if !reservedSymbol(name) {
+						t.Errorf("a function %s would be emitted as oak_%s, which names a container of %q", name, name, element)
+					}
+				}
+			}
+		}
+		// The unit's own type names stay with their types in either order.
+		for element, want := range map[string]string{"Bool": "Bool", "_Bool": "0Bool", "u8": "u8"} {
+			if got := cg.elementIdent(element); got != want {
+				t.Errorf("elementIdent(%q) = %q, want %q (reversed=%v)", element, got, want, reversed)
+			}
 		}
 	}
-	for _, name := range []string{"probe", "assert", "Slot", "Some"} {
-		if bound[name] {
-			t.Errorf("boundNames reports %q, which the function does not bind", name)
+
+	cg := New("main", nil)
+	for element, want := range map[string]string{"oak_slab__SlabSlot": "oak_slab_SlabSlot"} {
+		if got := cg.elementIdent(element); got != want {
+			t.Errorf("elementIdent(%q) = %q alone, want %q", element, got, want)
 		}
+	}
+	if got, want := cg.arrayWrapperName("oak_slab_SlabSlot", 3), "oak_arr_0oak_slab_SlabSlot_3"; got != want {
+		t.Errorf("the array of the second element is %q, want %q", got, want)
+	}
+	if got, want := cg.arrayWrapperName("oak_slab_SlabSlot_", 3), "oak_arr_00oak_slab_SlabSlot_3"; got != want {
+		t.Errorf("the array of the third element is %q, want %q", got, want)
+	}
+
+	// Any spellings at all: distinct in, distinct out.
+	random := rand.New(rand.NewSource(1))
+	alphabet := []byte("ab_ *(0")
+	cg = New("main", nil)
+	owner := map[string]string{}
+	for n := 0; n < 20000; n++ {
+		spelling := make([]byte, 1+random.Intn(6))
+		for i := range spelling {
+			spelling[i] = alphabet[random.Intn(len(alphabet))]
+		}
+		element := string(spelling)
+		got := cg.elementIdent(element)
+		if other, taken := owner[got]; taken && other != element {
+			t.Fatalf("%q and %q share the fragment %q", other, element, got)
+		}
+		owner[got] = element
 	}
 }

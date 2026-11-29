@@ -19,22 +19,25 @@ import (
 // layouts are unchanged; every element access spells .v before the index
 // and keeps its bounds check.
 
-// arrayWrapperName mangles an element's C spelling and a length into the
-// wrapper typedef name. Element spellings are not always identifier
-// fragments (_Atomic u32, void *, const char *, a nested oak_arr_u8_16), so
-// the mangling maps * to ptr and every other non-identifier character to an
-// underscore, collapsing and trimming runs.
-func arrayWrapperName(element string, length int64) string {
-	return fmt.Sprintf("oak_arr_%s_%d", elementIdent(element), length)
+// arrayWrapperName names the wrapper typedef of [length]element. The
+// length follows the last underscore, so u8 x 16 and u8_16 x 1 stay apart.
+func (cg *CodeGenerator) arrayWrapperName(element string, length int64) string {
+	return fmt.Sprintf("oak_arr_%s_%d", cg.elementIdent(element), length)
 }
 
-// elementIdent mangles an element's C spelling into an identifier fragment
-// for the container typedefs and helpers derived from it (oak_view_*,
-// oak_span_*, oak_arr_*): * becomes ptr and every other non-identifier
-// character an underscore, with runs collapsed and trimmed, so `void *`
-// (a span of c.Ptr slots) names oak_span_void_ptr rather than an invalid
-// identifier.
-func elementIdent(element string) string {
+// mangledElement makes an element's C spelling an identifier fragment:
+// * becomes ptr and every other character outside the letters and digits
+// an underscore, with runs collapsed and trimmed. Element spellings are not
+// always fragments (_Atomic(u32), void *, const char *, a record of a
+// package oak_sync__Once), and the result is what the typedefs and helpers
+// of a container have always been named with: oak_span_void_ptr,
+// oak_arr_Atomic_u32_4, oak_span_oak_sync_Once.
+//
+// The mangling is not injective. It reads oak_slab__SlabSlot, the record
+// SlabSlot of package slab, and oak_slab_SlabSlot, a record slab_SlabSlot
+// of the root package, as one fragment, and likewise oak_Cell_ and
+// oak_Cell, _Bool and Bool. Only elementIdent may call it.
+func mangledElement(element string) string {
 	var mangled strings.Builder
 	pendingUnderscore := false
 	for _, r := range element {
@@ -59,6 +62,45 @@ func elementIdent(element string) string {
 	return mangled.String()
 }
 
+// elementIdent names an element type inside the typedefs and helpers of
+// its containers: oak_view_<e>, oak_span_<e>, oak_arr_<e>_<n>,
+// oak_view_index_<e> and the rest (docs/spec/90-backend.md, "C identifier
+// mangling"). Two element types of one unit never share a fragment, or a
+// read through one container would use the other's layout.
+//
+// The fragment is the mangled spelling, which leaves every name as it was
+// while no other element of the unit mangles to it. The unit records which
+// spelling owns each fragment; an element whose mangled spelling another
+// element owns takes it behind a 0, the digit oak_0_<name> uses: no
+// spelling mangles to a fragment that starts with one, and the table is
+// asked again in any case. An element that is not a fragment already never
+// takes the name of a type the unit itself defines (_Bool beside Bool), so
+// oak_view_u8 is the view of u8 wherever the emitter writes it out.
+//
+// The first container to need a fragment decides its owner. Types are
+// emitted in dependency order and type positions are walked in program
+// order, for the header as for the C file, so the result is a function of
+// the program.
+func (cg *CodeGenerator) elementIdent(element string) string {
+	if fragment, named := cg.elementFragments[element]; named {
+		return fragment
+	}
+	fragment := mangledElement(element)
+	if fragment != element && unitNames[fragment] {
+		fragment = "0" + fragment
+	}
+	for cg.fragmentOwners[fragment] {
+		fragment = "0" + fragment
+	}
+	if cg.elementFragments == nil {
+		cg.elementFragments = make(map[string]string)
+		cg.fragmentOwners = make(map[string]bool)
+	}
+	cg.elementFragments[element] = fragment
+	cg.fragmentOwners[fragment] = true
+	return fragment
+}
+
 // arrayTypeName returns the wrapper typedef name for [length]element,
 // emitting the typedef at the current output position the first time it is
 // requested. Type positions are pre-walked (preEmitContainerTypes) and record
@@ -67,7 +109,7 @@ func elementIdent(element string) string {
 // land inside a function body fails closed with a marker instead of
 // emitting a typedef where C forbids one.
 func (cg *CodeGenerator) arrayTypeName(element string, length int64) string {
-	name := arrayWrapperName(element, length)
+	name := cg.arrayWrapperName(element, length)
 	if cg.types[name] {
 		return name
 	}
@@ -84,7 +126,7 @@ func (cg *CodeGenerator) arrayTypeName(element string, length int64) string {
 // (typechecker/equality.go admits integer and Bool elements only, so `!=`
 // is exact), and returns its name.
 func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string {
-	name := arrayWrapperName(element, length)
+	name := cg.arrayWrapperName(element, length)
 	key := "eq:" + name
 	if !cg.types[key] {
 		cg.types[key] = true

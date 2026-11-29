@@ -24,8 +24,8 @@ func (cg *CodeGenerator) emitBorrowedSlice(call *ast.InvocationExpression, tc *t
 	// which differs from the element's own C name for a record of a library
 	// package (`oak_sync__Once` is the record, `oak_span_oak_sync_Once` its
 	// span).
-	ctype := fmt.Sprintf("oak_%s_%s", kind, elementIdent(info.element))
-	name := fmt.Sprintf("oak_%s_slice_%s", kind, elementIdent(info.element))
+	ctype := fmt.Sprintf("oak_%s_%s", kind, cg.elementIdent(info.element))
+	name := fmt.Sprintf("oak_%s_slice_%s", kind, cg.elementIdent(info.element))
 	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s value, u64 low, u64 high) {
   if (low > high || high > (u64)value.len) { __builtin_trap(); }
   %s result = { low == 0 ? value.base : value.base + low, (u32)(high - low) };
@@ -56,7 +56,7 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 	// The view typedef must already be placed (a slice flows into a []T
 	// position, which the type pre-pass emitted); a body is no place for a
 	// typedef, so an unplaced view type fails closed.
-	viewType := fmt.Sprintf("oak_view_%s", elementIdent(info.element))
+	viewType := fmt.Sprintf("oak_view_%s", cg.elementIdent(info.element))
 	if !cg.types[viewType] {
 		cg.output.WriteString("OAK_UNSUPPORTED_SLICE_VIEW_TYPE")
 		return true

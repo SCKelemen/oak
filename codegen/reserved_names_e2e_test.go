@@ -184,8 +184,9 @@ main: (): i32 {
 // helperPrograms make the backend emit the helpers the feature program
 // above leaves out, because they need a header that is not ISO C or a
 // target the test host may not be: the vector and arm64 libraries, the
-// atomic cells, and the host boundary's shims. They are only emitted, not
-// built: TestEmitterNamesAreReserved reads the helper names off the C text.
+// atomic cells, and the host boundary's shims; and the container names of
+// an element that gave way to another. They are only emitted, not built:
+// TestEmitterNamesAreReserved reads the helper names off the C text.
 var helperPrograms = map[string]string{
 	"simd": `
 zq_contains16: (zq_v: []u8, zq_needle: u8): Bool {
@@ -244,6 +245,26 @@ main: (): i32 {
   41 + i32(zq_args())
 }
 `,
+	// Two elements with one mangled spelling: the containers of c.Bool are
+	// named behind a 0 (oak_arr_0Bool_2, oak_view_index_0Bool).
+	"containers": `
+main: (): i32 {
+  zq_flags: [2]Bool
+  zq_raw: [2]c.Bool
+  zq_flags[1] = true
+  zq_seen: u32 = 0
+  {
+    zq_a: []Bool = view(&zq_flags)
+    zq_seen = zq_a[1] ? u32(1) | u32(0)
+  }
+  zq_got: u32 = 0
+  {
+    zq_b: []c.Bool = view(&zq_raw)
+    zq_got = len(zq_b)
+  }
+  i32_bits_u32(zq_got * u32(20) + zq_seen + u32(1))
+}
+`,
 }
 
 // c99Keywords and c11Keywords are the keywords of ISO C99 6.4.1 and the
@@ -265,6 +286,7 @@ var c11Keywords = strings.Fields(`
 var reviewNames = map[string][]string{
 	"local":     {"int", "register", "double", "errno", "stdout", "NULL", "EOF", "INT8_MIN", "auto", "short", "u8", "string", "size_t"},
 	"global":    {"printf", "remove", "stdout", "stderr", "NULL", "EOF", "INT8_MIN", "int", "size_t", "uint8_t", "FILE", "u8", "i32", "f32", "u128", "string", "Bool", "Comparison", "errno", "exp", "typeof", "asm", "OAK_INLINE", "str_lit_0", "core_slice"},
+	"shadowed":  {"printf", "remove", "exp", "time", "int", "stdout", "errno"},
 	"binder":    {"int", "register", "errno", "stdout", "u8", "size_t"},
 	"parameter": {"int", "register", "double", "errno", "stdout", "NULL", "default", "signed", "volatile", "u32", "Bool"},
 	"function":  {"add_u8", "add_u32", "neg_u8", "div_i32", "shl_u8", "assert_eq_u32", "lv_idx", "cstr_len", "eq_string", "pun_i32", "view_index_u8", "index", "store", "report", "view_u8", "Bool_True", "int", "register"},
@@ -291,10 +313,11 @@ var instanceArguments = []string{"u8", "u16", "u32", "u64", "i8", "i16", "i32", 
 // F4 (docs/notes/v1-review-2026-11/compiler-pipeline.md): a program that
 // declares every C keyword, every identifier the emitted C defines or uses,
 // and every runtime helper name builds and runs, with the names declared
-// as locals, top-level bindings, binders, parameters, functions, record
-// fields, types, variants and generic functions, and as generic functions
-// whose instances are spelled like a helper. One program is built per
-// position, since Oak has one namespace and no shadowing.
+// as locals, top-level bindings, binders (alone and hiding a top-level
+// binding of the same name), parameters, functions, record fields, types,
+// variants and generic functions, and as generic functions whose instances
+// are spelled like a helper. One program is built per position, since Oak
+// has one namespace and a local or a parameter may not hide a declaration.
 //
 // The names are read from the C the backend writes for the feature program
 // above, so a helper added to the emitter joins the test by being emitted.
@@ -599,6 +622,29 @@ var namePositions = []namePosition{
 			}
 		},
 		value: func(n int) int { return n + 1 },
+	},
+	{
+		// A match binder and a quantifier binder may be spelled like a
+		// top-level binding of their package and hide it: the binding is
+		// read before them, inside them the binder is, and after them the
+		// binding again.
+		name: "shadowed",
+		declare: func(name string, n int, _ map[string]bool) []string {
+			return []string{
+				fmt.Sprintf("%s: u32 = %d", name, n),
+				fmt.Sprintf("zq_h%d: (zq_s: ZqSlot): u32 {", n),
+				fmt.Sprintf("  zq_base: u32 = %s", name),
+				fmt.Sprintf("  assert(forall (%s: Bool) { %s || !%s })", name, name, name),
+				"  zq_s ?",
+				fmt.Sprintf("    | .ZqFull(%s) => %s + zq_base", name, name),
+				"    | .ZqEmpty => zq_base",
+				"}",
+			}
+		},
+		use: func(name string, n int, _ map[string]bool) []string {
+			return []string{fmt.Sprintf("  zq_total = zq_total + zq_h%d(.ZqFull(1)) + %s", n, name)}
+		},
+		value: func(n int) int { return 2*n + 1 },
 	},
 	{
 		// The binder of a match arm and of a quantifier.

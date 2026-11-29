@@ -12,6 +12,13 @@ package codegen
 //     cSymbol emits it as oak_<name>, or as oak_0_<name> when oak_<name> is
 //     a name the emitter itself may define.
 //
+// Three spellings also depend on the translation unit and are settled per
+// unit: a variable that shares its name with a top-level binding spelled
+// like a C library function (cVariable), the name of a type, which owns
+// the names of its constructors and tags with it (prepareNames), and the
+// fragment an element type has in the names of its containers
+// (elementIdent, codegen/arrays.go).
+//
 // Both mappings are injective, their images are disjoint, and neither image
 // contains a C keyword, a name the generated C defines, or a name of the C
 // library the unit includes. The tables below say what "already means
@@ -29,11 +36,9 @@ package codegen
 // lets the C stage refuse one the generated C already uses.
 
 import (
-	"reflect"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -164,8 +169,8 @@ var cLibraryNames = names(
 // or a field of that name is ordinary C: a block scope hides the function,
 // and the emitter never names it inside a function body. A top-level
 // binding of that name is a second file-scope declaration of the
-// identifier, so a binding spelled like one of these is escaped (cGlobal)
-// and nothing else is.
+// identifier, so a binding spelled like one of these is escaped, and the
+// variables of its unit that share the name with it (cVariable).
 var cLibraryFunctions = names(
 	// <stdio.h>
 	`remove rename tmpfile tmpnam fclose fflush fopen freopen setbuf setvbuf
@@ -251,7 +256,7 @@ var scalarNames = names(`f32 f64 f16 bf16 f8e4m3 f8e5m2 Bool string`)
 // with in the name of a container type or of one of its helpers:
 // oak_view_u8, oak_span_oak_Point, oak_arr_void_ptr_3, oak_view_Atomic_u32,
 // oak_span_index_u8, oak_arr_slice_low. An element is a scalar, a C type of
-// the FFI (elementIdent turns `const char *` into const_char_ptr), an
+// the FFI (mangledElement turns `const char *` into const_char_ptr), an
 // atomic carrier, or a type the emitter named, which starts with oak_; the
 // four helper words come before the element. init adds scalarNames and the
 // vector types. `view_sum` and `span_fill` begin with none of them.
@@ -374,9 +379,11 @@ func reservedSymbol(name string) bool {
 	}
 	switch stem {
 	case "view", "span", "arr":
-		// oak_view_u8, oak_span_index_oak_Point, oak_arr_u8_16.
+		// oak_view_u8, oak_span_index_oak_Point, oak_arr_u8_16, and
+		// oak_view_0oak_slab_SlabSlot, where the element gave way to
+		// another with the same fragment (elementIdent).
 		word, _, _ := strings.Cut(rest, "_")
-		return elementWords[word]
+		return elementWords[strings.TrimLeft(word, "0")]
 	case "assert":
 		// oak_assert_eq_u32, oak_assert_ne_Bool.
 		if operand, isEqual := strings.CutPrefix(rest, "eq_"); isEqual {
@@ -551,97 +558,27 @@ func libraryGlobals(program *ast.Program) map[string]bool {
 	return found
 }
 
-// cGlobal is the C spelling of a top-level binding where it is declared:
-// cIdent's, except that a binding spelled like a file-scope declaration of
-// the C library is escaped too.
-func (cg *CodeGenerator) cGlobal(name string) string {
+// cVariable is the C spelling of a variable: a top-level binding, a local,
+// a parameter, a receiver, a match or quantifier binder, where it is
+// declared and where an expression names it. It is cIdent's, except that
+// in a unit with a top-level binding spelled like a file-scope declaration
+// of the C library (libraryGlobals) every variable of that name is
+// escaped, the binding and the others alike.
+//
+// The others matter because they may hide the binding. A match binder, a
+// quantifier binder and a parameter of a function literal may be spelled
+// like a top-level binding of their package, and a function of another
+// package may name any variable so. With one spelling for the name, the C
+// scope of such a variable hides the global exactly where its Oak scope
+// does, which is how every other name is resolved; telling a use of the
+// global from a use of a local here would repeat the checker's scoping.
+// Fields and payload members are not variables and keep cIdent's
+// spelling.
+func (cg *CodeGenerator) cVariable(name string) string {
 	if cg.libraryGlobals[name] {
 		return valueEscape + name
 	}
 	return cIdent(name)
-}
-
-// cVariable is the C spelling of a variable where an expression names it.
-// A name in libraryGlobals is the escaped global unless the function being
-// emitted binds it: Oak has no shadowing inside a package
-// (docs/spec/83-modules.md section 7, "Scope is per package"), so the root
-// package's own functions never do, and a function of another package that
-// binds the name cannot see the root's global.
-func (cg *CodeGenerator) cVariable(name string) string {
-	if cg.libraryGlobals[name] && !cg.functionBinds(name) {
-		return valueEscape + name
-	}
-	return cIdent(name)
-}
-
-// functionBinds reports whether the function being emitted binds name as
-// a parameter, a receiver, a local, or a match or quantifier binder.
-func (cg *CodeGenerator) functionBinds(name string) bool {
-	fn := cg.emittingFunction
-	if fn == nil {
-		return false // a file-scope initializer
-	}
-	binders, known := cg.functionBinders[fn]
-	if !known {
-		binders = boundNames(fn)
-		if cg.functionBinders == nil {
-			cg.functionBinders = make(map[*ast.FunctionStatement]map[string]bool)
-		}
-		cg.functionBinders[fn] = binders
-	}
-	return binders[name]
-}
-
-// boundNames collects every name a function binds. The three binder nodes
-// of the syntax tree are a parameter (of the function, of a nested
-// literal, of a quantifier; the receiver is one too), a declaration, and
-// a binding pattern; walking by node type keeps a new binding position
-// from being missed.
-func boundNames(fn *ast.FunctionStatement) map[string]bool {
-	bound := make(map[string]bool)
-	add := func(name *ast.Identifier) {
-		if name != nil {
-			bound[name.Value] = true
-		}
-	}
-	tokenType := reflect.TypeOf(token.Token{})
-	var walk func(reflect.Value)
-	walk = func(value reflect.Value) {
-		switch value.Kind() {
-		case reflect.Pointer, reflect.Interface:
-			if value.IsNil() {
-				return
-			}
-			switch node := value.Interface().(type) {
-			case *ast.FunctionParameter:
-				add(node.Name)
-			case *ast.VariableDeclaration:
-				add(node.Name)
-			case *ast.BindingPattern:
-				add(node.Name)
-			}
-			walk(value.Elem())
-		case reflect.Struct:
-			if value.Type() == tokenType {
-				return
-			}
-			for i := 0; i < value.NumField(); i++ {
-				if value.Type().Field(i).IsExported() {
-					walk(value.Field(i))
-				}
-			}
-		case reflect.Slice, reflect.Array:
-			for i := 0; i < value.Len(); i++ {
-				walk(value.Index(i))
-			}
-		case reflect.Map:
-			for _, key := range value.MapKeys() {
-				walk(value.MapIndex(key))
-			}
-		}
-	}
-	walk(reflect.ValueOf(fn))
-	return bound
 }
 
 // prepareNames settles, before anything is emitted, the two spellings that
@@ -659,8 +596,8 @@ func boundNames(fn *ast.FunctionStatement) map[string]bool {
 // before instantiations, so the result is a function of the program.
 func (cg *CodeGenerator) prepareNames(program *ast.Program, tc *typechecker.TypeChecker) {
 	cg.libraryGlobals = libraryGlobals(program)
-	cg.functionBinders = nil
 	cg.typeNames = nil
+	cg.elementFragments, cg.fragmentOwners = nil, nil
 
 	taken := map[string]bool{}
 	declared := map[string]*ast.ADTType{}

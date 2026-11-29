@@ -3,6 +3,8 @@ package compiler
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -209,5 +211,451 @@ int32_t probe_names(void) {
 	_, code, abnormal := buildAndRunFrom(t, "names", comp, "-I"+dir, consumerPath)
 	if abnormal || code != 42 {
 		t.Fatalf("exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
+// containerElementPrograms are modules in which two element types have C
+// spellings that mangle to one fragment, so the typedefs and helpers of
+// their views, spans and arrays had one name (codegen/arrays.go,
+// elementIdent). The typedef was declared once, for the element that came
+// first, and the other element was read through it.
+var containerElementPrograms = []struct {
+	name  string
+	files map[string]string
+	// want is the result of main on every lane.
+	want int
+	// foreign marks a program that holds values of the C boundary, which
+	// the interpreter does not model.
+	foreign bool
+	// emitted are lines the generated C must contain.
+	emitted []string
+}{
+	// The program reported with the slice helpers (pull request 883):
+	// slab.SlabSlot is oak_slab__SlabSlot and the root's slab_SlabSlot is
+	// oak_slab_SlabSlot. It built with a warning and returned 1.
+	{name: "library record beside a root record", want: 71, files: map[string]string{"main.oak": `package main
+
+import("slab")
+
+slab_SlabSlot: type = struct { generation: u64, pad: [120]u8 }
+
+main: (): i32 {
+  mine: [1]slab_SlabSlot
+  theirs: [3]slab.SlabSlot
+  theirs[2].generation = u32(7)
+  seen: u32 = 0
+  {
+    a: []slab_SlabSlot = view(&mine)
+    seen = len(a)
+  }
+  got: u32 = 0
+  {
+    b: []slab.SlabSlot = view(&theirs)
+    got = b[2].generation
+  }
+  i32_bits_u32(got * u32(10) + seen)
+}
+`}},
+	// A package imported by path, whose record is
+	// oak_example_dcom_selements_sgrid__Cell, beside the root record that
+	// is spelled like the fragment. Both are held in arrays of one length,
+	// viewed, spanned, sliced and stored through.
+	{name: "package record beside a root record", want: 65, files: map[string]string{
+		"grid/grid.oak": `package grid
+
+pub Cell: type = struct { row: u32, col: u32 }
+
+pub sum_rows: (cells: []Cell): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < len(cells) {
+    total = total + cells[i].row
+    i = i + u32(1)
+  }
+  total
+}
+`,
+		"main.oak": `package main
+
+import("example.com/elements/grid")
+
+example_dcom_selements_sgrid_Cell: type = struct { weight: u64, pad: [5]u64, mark: u8 }
+
+weigh: (cells: []example_dcom_selements_sgrid_Cell): u64 {
+  total: u64 = 0
+  i: u32 = 0
+  while i < len(cells) {
+    total = total + cells[i].weight
+    i = i + u32(1)
+  }
+  total
+}
+
+main: (): i32 {
+  theirs: [3]grid.Cell
+  mine: [3]example_dcom_selements_sgrid_Cell
+  i: u32 = 0
+  while i < u32(3) {
+    theirs[i] = grid.Cell { row: i + u32(1), col: u32(9) }
+    mine[i].weight = u64(i) + u64(4)
+    mine[i].mark = u8(1)
+    i = i + u32(1)
+  }
+  // rows 1, 2, 3 and weights 4, 5, 6
+  rows: u32 = 0
+  {
+    their_view: []grid.Cell = view(&theirs)
+    rows = grid.sum_rows(their_view[u32(1):u32(3)])
+  }
+  weights: u64 = 0
+  {
+    my_view: []example_dcom_selements_sgrid_Cell = view(&mine)
+    weights = weigh(my_view[u32(0):u32(2)])
+  }
+  {
+    their_span: [*]grid.Cell = span(&theirs)
+    their_span[2].row = u32(20)
+    their_cut: [*]grid.Cell = their_span[u32(2):u32(3)]
+    their_cut[0].col = u32(1)
+  }
+  {
+    my_span: [*]example_dcom_selements_sgrid_Cell = span(&mine)
+    my_tail: [*]example_dcom_selements_sgrid_Cell = my_span[u32(1):u32(3)]
+    my_tail[1].weight = u64(30)
+  }
+  // 5 + 9 + 20 + 1 + 30
+  i32_bits_u32(rows + u32_trunc_u64(weights) + theirs[2].row + theirs[2].col + u32_trunc_u64(mine[2].weight))
+}
+`}},
+	// Two records of the root package: the mangling drops the underscore
+	// that ends a name.
+	{name: "name that ends in an underscore", want: 57, files: map[string]string{"main.oak": `package main
+
+Cell: type = struct { tag: u8, value: u64 }
+Cell_: type = struct { value: u64, tag: u8, more: [3]u64 }
+
+main: (): i32 {
+  plain: [2]Cell
+  wide: [2]Cell_
+  plain[1].value = u64(3)
+  wide[1].value = u64(7)
+  wide[1].more[2] = u64(20)
+  seen: u64 = 0
+  {
+    a: []Cell = view(&plain)
+    seen = a[1].value
+  }
+  got: u64 = 0
+  {
+    b: []Cell_ = view(&wide)
+    got = b[1].value + b[1].more[2]
+  }
+  // (7 + 20) * 2 + 3
+  i32_bits_u32(u32_trunc_u64(got * u64(2) + seen))
+}
+`}},
+	// c.Bool is C's _Bool, one byte; Bool is an enumeration. The array of
+	// one was declared with the other's elements.
+	{name: "C boolean beside Bool", want: 21, foreign: true, files: map[string]string{"main.oak": `package main
+
+main: (): i32 {
+  flags: [2]Bool
+  raw: [2]c.Bool
+  flags[1] = true
+  seen: u32 = 0
+  {
+    a: []Bool = view(&flags)
+    seen = a[1] ? u32(1) | u32(0)
+  }
+  got: u32 = 0
+  {
+    b: []c.Bool = view(&raw)
+    got = len(b)
+  }
+  i32_bits_u32(got * u32(10) + seen)
+}
+`}, emitted: []string{
+		"typedef struct oak_arr_Bool_2 { Bool v[ 2 ]; } oak_arr_Bool_2;",
+		"typedef struct oak_arr_0Bool_2 { _Bool v[ 2 ]; } oak_arr_0Bool_2;",
+	}},
+}
+
+var (
+	// arrayTypedef and borrowTypedef read the name and the element of a
+	// container typedef off generated C (codegen/arrays.go arrayTypeName,
+	// codegen/codegen.go emitViewType and emitSpanType).
+	arrayTypedef  = regexp.MustCompile(`typedef struct (oak_arr_\w+) \{ (.+?) v\[ \d+ \]; \}`)
+	borrowTypedef = regexp.MustCompile(`typedef struct (oak_(?:view|span)_\w+) \{\n\s*(.+?)\s*\* *(?:const)? *base;`)
+	// escapedContainer matches the name of a container whose element gave
+	// way to another with the same fragment: oak_view_0oak_slab_SlabSlot.
+	escapedContainer = regexp.MustCompile(`^(oak_(?:arr|view|span)_)0+`)
+)
+
+// containerElements maps each container typedef of generated C to the
+// spelling of its element.
+func containerElements(t *testing.T, generated string) map[string]string {
+	t.Helper()
+	elements := map[string]string{}
+	for _, pattern := range []*regexp.Regexp{arrayTypedef, borrowTypedef} {
+		for _, match := range pattern.FindAllStringSubmatch(generated, -1) {
+			name, element := match[1], strings.TrimPrefix(match[2], "const ")
+			if other, declared := elements[name]; declared && other != element {
+				t.Errorf("%s is declared for %s and for %s", name, other, element)
+			}
+			elements[name] = element
+		}
+	}
+	return elements
+}
+
+// Two element types whose spellings mangle to one fragment have their own
+// container typedefs and helpers (docs/spec/90-backend.md, "C identifier
+// mangling"): the C lane, the C lane under AddressSanitizer and
+// UndefinedBehaviorSanitizer, the native lane as oak build --native
+// configures it and the interpreter agree on each program, no container
+// name is declared for two elements, and the header names each container
+// as the C file does.
+func TestE2EContainerElementNames(t *testing.T) {
+	for _, tt := range containerElementPrograms {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{"oak.mod": "module example.com/elements\noak 0.1.0\n"}
+			for name, text := range tt.files {
+				files[name] = text
+			}
+			root := writeModule(t, files)
+			comp := New().WithPackageDir(root)
+
+			generated, err := comp.EmitC().Get()
+			if err != nil {
+				t.Fatalf("compilation failed: %v", err)
+			}
+			for _, want := range tt.emitted {
+				if !strings.Contains(generated, want) {
+					t.Errorf("the generated C lacks %q", want)
+				}
+			}
+			inC := containerElements(t, generated)
+			pairs := 0
+			for name, element := range inC {
+				first := escapedContainer.ReplaceAllString(name, "${1}")
+				if first == name {
+					continue
+				}
+				// An array of the other element may have another length.
+				other, declared := inC[first]
+				if !declared && strings.HasPrefix(name, "oak_arr_") {
+					continue
+				}
+				pairs++
+				if !declared || other == element {
+					t.Errorf("%s holds %s; %s holds %q", name, element, first, other)
+				}
+			}
+			if pairs == 0 {
+				t.Errorf("no element of the program gave way: the program does not test the fragment table")
+			}
+			header, err := comp.EmitHeader().Get()
+			if err != nil {
+				t.Fatalf("header failed: %v", err)
+			}
+			inHeader := containerElements(t, header)
+			if len(inHeader) == 0 {
+				t.Errorf("no container typedef was read from the header")
+			}
+			for name, element := range inHeader {
+				if inC[name] != element {
+					t.Errorf("the header declares %s for %s, the C file for %q", name, element, inC[name])
+				}
+			}
+
+			agreeOnLanes(t, root, tt.want, true, !tt.foreign)
+		})
+	}
+}
+
+// agreeOnLanes holds a module to one result on the C lane, on the C lane
+// under AddressSanitizer and UndefinedBehaviorSanitizer, on the native lane
+// as oak build --native configures it (where the host has one and native
+// is set) and in the interpreter (where interpreted is set).
+func agreeOnLanes(t *testing.T, root string, want int, native, interpreted bool) {
+	t.Helper()
+	comp := New().WithPackageDir(root)
+	agree := func(lane string, exit int, abnormal bool) {
+		t.Helper()
+		if abnormal || exit != want {
+			t.Errorf("%s lane: exit = (%d, abnormal=%v), want %d", lane, exit, abnormal, want)
+		}
+	}
+	_, exit, abnormal := buildAndRunFrom(t, "names_c", comp)
+	agree("C", exit, abnormal)
+	_, exit, abnormal = buildAndRunFrom(t, "names_sanitized", comp, "-O0", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all")
+	agree("sanitized C", exit, abnormal)
+	if native && runtime.GOARCH == "arm64" {
+		_, exit, abnormal = buildAndRunFrom(t, "names_native", comp.WithNativeBodies().WithNativeAsm().WithEntryReachable())
+		agree("native", exit, abnormal)
+	}
+	if interpreted {
+		if got := interpretModule(t, root); got != int64(want) {
+			t.Errorf("interpreter: main() = %d, want %d", got, want)
+		}
+	}
+}
+
+// libraryNamedVariablePrograms have top-level bindings spelled like
+// functions of the C library, which are escaped (codegen/identifiers.go,
+// cVariable), beside other variables of the same names.
+var libraryNamedVariablePrograms = []struct {
+	name  string
+	files map[string]string
+	// native is unset for a program the native lane refuses for a reason
+	// of its own, with any names: its model of the source keeps a match
+	// binder in scope after the match, and reads a binder of another
+	// package's function as the root's top-level binding of that name. A
+	// body that reads a binding some function assigns then disagrees with
+	// that model, and the lane refuses the program.
+	native bool
+}{
+	// A match binder, a quantifier binder and a parameter of a function
+	// literal may be spelled like a top-level binding of their package, and
+	// hide it. time is declared by a header this unit does not include:
+	// the program built before the bindings were escaped.
+	{name: "binders that hide the binding", native: true, files: map[string]string{"main.oak": `package main
+
+printf: u32 = 40
+time: u32 = 2
+
+Slot: type = Full: u32 | Empty
+
+pick: (s: Slot): u32 {
+  base: u32 = printf
+  s ?
+    | .Full(printf) => printf + base
+    | .Empty => base
+}
+
+apply: (f: (u32) -> u32, x: u32): u32 = f(x)
+
+main: (): i32 {
+  assert(forall (time: Bool) { time || !time })
+  assert(exists (printf: Bool) { printf })
+  assert(pick(.Full(u32(2))) == u32(42))
+  assert(pick(.Empty) == u32(40))
+  assert(apply(fn(printf: u32): u32 = printf + u32(1), u32(4)) == u32(5))
+  time = time + u32(1)
+  i32_bits_u32(printf + time - u32(1))
+}
+`}},
+	// The binding is read again after the match whose binder hid it.
+	{name: "binding read after its binder", files: map[string]string{"main.oak": `package main
+
+time: u32 = 2
+
+Slot: type = Full: u32 | Empty
+
+later: (s: Slot): u32 {
+  seen: u32 = s ?
+    | .Full(time) => time
+    | .Empty => u32(0)
+  seen + time
+}
+
+main: (): i32 {
+  time = time + u32(1)
+  i32_bits_u32(later(.Full(u32(36))) + time)
+}
+`}},
+	// The functions of another package cannot see the root's bindings and
+	// name their own variables as they like: parameters, a variadic
+	// parameter, locals, an owned array, a receiver, binders, and the
+	// parameters of a tail call and of a pair of mutual tail calls. Each
+	// result differs from what the root's binding would give.
+	{name: "variables of another package", files: map[string]string{
+		"lib/lib.oak": `package lib
+
+pub Slot: type = Full: u32 | Empty
+
+pub Box: type = Held: u32 | Bare
+
+pub add: (printf: u32, time: u32): u32 = printf + time
+
+pub twice: (x: u32): u32 {
+  time: u32 = x + x
+  time
+}
+
+pub tally: (printf: u32, time: ...u32): u32 {
+  printf + len(time)
+}
+
+pub countdown: (time: u32, printf: u32): u32 {
+  time == u32(0) ? { printf } | { countdown(time - u32(1), printf + u32(2)) }
+}
+
+pub ping: (time: u32): u32 {
+  time > u32(100) ? { time } | { pong(time * u32(2)) }
+}
+
+pong: (time: u32): u32 {
+  time > u32(100) ? { time } | { ping(time + u32(1)) }
+}
+
+pub held: (s: Slot): u32 {
+  s ?
+    | .Full(time) => time
+    | .Empty => u32(0)
+}
+
+fn (printf: Box) weight(): u32 {
+  printf ?
+    | .Held(time) => time
+    | .Bare => u32(0)
+}
+
+pub weigh: (b: Box): u32 = b.weight()
+
+pub row: (): u32 {
+  time: [2]u32
+  time[1] = u32(6)
+  time[0] + time[1]
+}
+
+pub all: (): Bool = forall (printf: Bool) { printf || !printf }
+`,
+		"main.oak": `package main
+
+import("example.com/elements/lib")
+
+printf: u32 = 40
+time: u32 = 2
+
+main: (): i32 {
+  assert(lib.add(u32(3), u32(4)) == u32(7))
+  assert(lib.twice(u32(5)) == u32(10))
+  assert(lib.tally(u32(1), u32(9), u32(9)) == u32(3))
+  assert(lib.countdown(u32(3), u32(1)) == u32(7))
+  assert(lib.ping(u32(30)) == u32(122))
+  assert(lib.held(.Full(u32(8))) == u32(8))
+  assert(lib.weigh(.Held(u32(9))) == u32(9))
+  assert(lib.row() == u32(6))
+  assert(lib.all())
+  time = time + u32(1)
+  i32_bits_u32(printf + time - u32(1))
+}
+`}},
+}
+
+// A top-level binding spelled like a function of the C library is emitted
+// as oak_id_<name>, and so is every other variable of that name in the
+// unit, so that a variable hides the binding in C where it does in Oak
+// (docs/spec/90-backend.md, "C identifier mangling").
+func TestE2EVariablesSpelledLikeLibraryFunctions(t *testing.T) {
+	for _, tt := range libraryNamedVariablePrograms {
+		t.Run(tt.name, func(t *testing.T) {
+			files := map[string]string{"oak.mod": "module example.com/elements\noak 0.1.0\n"}
+			for name, text := range tt.files {
+				files[name] = text
+			}
+			agreeOnLanes(t, writeModule(t, files), 42, tt.native, true)
+		})
 	}
 }
