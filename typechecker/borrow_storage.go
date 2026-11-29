@@ -85,7 +85,11 @@ func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaratio
 		if primitive.Name == "int" {
 			return nil
 		}
-		if carrier := normalizePrimitiveName(primitive.Name); carrier != primitive.Name {
+		// A refinement constructor can share a primitive spelling. In an
+		// annotation that spelling selects the primitive, so carry the checked
+		// representation through lowering without reinterpreting the name.
+		if carrier := normalizePrimitiveName(primitive.Name); carrier != primitive.Name ||
+			primitive.Refinement != "" && conversionPrimitives[normalizePrimitiveName(primitive.Refinement)] != 0 {
 			return &ast.Identifier{Token: stmt.Token, Value: carrier}
 		}
 	}

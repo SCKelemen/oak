@@ -327,6 +327,8 @@ import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveTreeLaws
 import Oak.Stdlib.IntrusiveTreeRefinement
+import Oak.Stdlib.IntrusiveTreeColoring
+import Oak.Stdlib.IntrusiveTreeUnique
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
@@ -407,6 +409,8 @@ import Oak.SATBlockedWatchList
 import Oak.SATFirstWatchMiss
 import Oak.SATWatchReplacement
 import Oak.SATActivePropagation
+import Oak.SATPropagationTrail
+import Oak.SATWatchCache
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF

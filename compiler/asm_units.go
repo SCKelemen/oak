@@ -158,6 +158,11 @@ func (comp Compilation) stitchAsmUnits(root *ast.Program) ([]*asm.Function, map[
 				continue
 			}
 			if len(findings) == 0 && fn.Fallback {
+				if reason := asm.RecordStoreFallback(fn, decl); reason != "" {
+					decl.AsmBacked, decl.AsmArch = false, ""
+					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "asm", fmt.Sprintf("asm unit %s: using its Oak body for %s", fn.Name, reason)))
+					continue
+				}
 				if name := asm.NativePrimitiveRefinement(decl, fallbacks, adts); name != "" {
 					decl.AsmBacked, decl.AsmArch = false, ""
 					diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "asm", fmt.Sprintf("asm unit %s: using its Oak body because the refinement %s shadows a native primitive", fn.Name, name)))

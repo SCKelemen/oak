@@ -1,6 +1,7 @@
 package nativegen
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
@@ -107,5 +108,25 @@ func TestConstantGuardUsesShiftedAArch64Immediate(t *testing.T) {
 	want := asm.Immediate{Value: 12, Shift: 12}
 	if !ok || compare.Mnemonic != "cmp" || len(compare.Operands) != 2 || compare.Operands[1] != want {
 		t.Fatalf("constant guard compare = %#v, want shifted immediate", g.items[0])
+	}
+}
+
+func TestShiftedAddProductLanes(t *testing.T) {
+	fn, functions, _, tc := checkedFillFunction(t, "times5: (x: u32): u32 = x * u32(5)", "times5")
+	for _, arch := range []string{asm.ArchArm64, asm.ArchRV64} {
+		for _, enabled := range []bool{false, true} {
+			body, err := CompileFor(Lane{Arch: arch, Strength: enabled}, fn, functions, nil, nil, nil, tc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := Describe(body)
+			shifted := arch == asm.ArchArm64 && enabled
+			if strings.Contains(text, ", lsl #2") != shifted || (Reduced(body) > 0) != shifted {
+				t.Errorf("arch=%s strength=%v: unexpected product\n%s", arch, enabled, text)
+			}
+			if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
+				t.Errorf("arch=%s strength=%v: %s", arch, enabled, v.Message)
+			}
+		}
 	}
 }

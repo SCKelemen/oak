@@ -1,4 +1,4 @@
-import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.BytesOrderLaws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.Utf8ScanLaws
 
@@ -162,15 +162,31 @@ as the byte-view comparison, at the same loop fuel. -/
 theorem typed_order_agrees (a b : Array UInt8) (fuel : Nat) :
     strings_order a b fuel = (Bytes.order a b fuel).map (fun o => match o with
       | .Less => Ordering.Less | .Equal => Ordering.Equal | .Greater => Ordering.Greater) := by
-  simp only [strings_order, order, Bytes.order, prefix_bridge]
-  generalize (if decide (a.size.toUInt32 < b.size.toUInt32) then a.size.toUInt32 else b.size.toUInt32) = n
-  cases Bytes.prefix_len a b n fuel with
-  | none => rfl
-  | some i =>
-    by_cases inPrefix : i < n
-    · by_cases byteLt : a[i.toNat]?.getD 0 < b[i.toNat]?.getD 0 <;> simp [inPrefix, byteLt]
-    · by_cases shorter : a.size.toUInt32 < b.size.toUInt32 <;>
-        by_cases same : a.size.toUInt32 = b.size.toUInt32 <;> simp [inPrefix, shorter, same]
+  let w (s : Array UInt8) (i : UInt32) := (Bytes.order_word s i fuel).getD 0
+  have read (s : Array UInt8) (i : UInt32) : order_word s i fuel = some (w s i) := rfl
+  have leaf (s : Array UInt8) (i : UInt32) : Bytes.order_word s i fuel = some (w s i) := rfl
+  simp only [strings_order, order, Bytes.order, prefix_bridge, read, leaf,
+    Bool.and_eq_true, decide_eq_true_eq]
+  generalize (if a.size.toUInt32 < b.size.toUInt32 then a.size.toUInt32 else b.size.toUInt32) = n
+  by_cases short : 8 ≤ n ∧ n ≤ 16
+  · simp only [if_pos short, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
+    split <;> simp only [Option.bind_some]
+    all_goals repeat' first | rfl | split
+  · simp only [short, ↓reduceIte]
+    cases Bytes.prefix_len a b n fuel with
+    | none => rfl
+    | some i =>
+      by_cases inPrefix : i < n
+      · by_cases byteLt : a[i.toNat]?.getD 0 < b[i.toNat]?.getD 0 <;> simp [inPrefix, byteLt]
+      · by_cases shorter : a.size.toUInt32 < b.size.toUInt32 <;>
+          by_cases same : a.size.toUInt32 = b.size.toUInt32 <;> simp [inPrefix, shorter, same]
+
+/-- The typed string comparator realizes the total lexicographic order of its UTF-8 bytes. -/
+theorem typed_order_spec (a b : Array UInt8) (fuel : Nat)
+    (ha : a.size < 2^32) (hb : b.size < 2^32) (hf : min a.size b.size < fuel) :
+    strings_order a b fuel = some (if a < b then .Less else if a = b then .Equal else .Greater) := by
+  rw [typed_order_agrees, Bytes.order_spec a b fuel ha hb hf]
+  repeat' first | rfl | split
 
 /-- The checked byte-view API returns the sign of the typed string ordering. -/
 theorem typed_order_checked (a b : Array UInt8) (fuel : Nat)

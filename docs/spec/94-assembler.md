@@ -5262,12 +5262,13 @@ declared layout without emitting code, so the same read repeated, inside
 a comparison, or in nested `?` arms costs one element address per read
 and no scratch register between reads (the OS pilot's N4). Through a
 view the field is readable and a store into it is refused.
-When the index or the stored value calls a program function, the call is
-evaluated before the place: a `bl` clobbers the scratch registers and,
-to the checker, every fact about them, so an element address computed
-first would return from its spill slot without provenance (the OS
-pilot's N8, `s[dom].pages[cell(i, j)]`); the guard and the region
-bounds are unchanged.
+For a scalar store into an array field, the generator evaluates and
+checks the enclosing record selection before a later index or value can
+call a function. When it needs that address after the call, it rebuilds
+it from the stable receiver and index. An effectful row index is evaluated
+once and retained as a scalar across the call. This keeps the checked
+span base available to the machine verifier. The final array bounds check
+and store follow evaluation of the value (`10-syntax.md` §3d).
 
 **Spans of records, verified.** A parameter `[*]T` or `[]T` with `T` a
 record binds in the verifier as a span of `T`'s size whose element
@@ -9862,6 +9863,11 @@ round-toward-zero bias is a later idiom. A variable divisor keeps its
 `cbz` to the trap and its division; a constant zero divisor keeps the
 test, which traps as the language says.
 
+A scalar integer product with a constant of the form `1 + 2^k` on either
+side can use `add dst, x, x, lsl #k`. Both reads use the same evaluated
+operand. Narrow results retain their usual normalization. The modular
+identity holds for every word width (`Oak.StrengthReduction.mul_one_add_twoPow`).
+
 The verifier is the gate. The Oak-side model already lowers an unsigned
 division or remainder by a constant power of two to `shr` and `and`
 (§8, `Oak.IntegerDivision`), a multiplication by a constant to a linear
@@ -10347,8 +10353,8 @@ before it. Three rewrites today:
   rewrite serves both lanes: the RV64 lowering of the same body carries
   shifts and a mask where it lowered divides
   (`compiler/e2e_native_rv64_rewrites_test.go`), and the AArch64 emitter's
-  own reduction (§9.ac) keeps only what a body rewrite cannot express, the
-  zero test dropped for a nonzero constant divisor.
+  own reduction (§9.ac) selects a shifted add for products by `1 + 2^k`
+  and drops the zero test for a nonzero constant divisor.
 
 The strength reduction is proposed by the candidate search's
 `strength-reduce` transform on both lanes (`nativegen/opt.go`): the

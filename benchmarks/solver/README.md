@@ -155,6 +155,15 @@ On the same five proofs, supplying both the successor and blocker saved
 original arena reads. Recording ran outside the timer and each replay required
 its own precomputed trace. [Source patches, paired samples, physical counters and hashes](watch-layout-replay-arm64-2026-11-29.json).
 
+An experiment cached the last watch blocker observed true during each
+propagation call. The cached literal matched on 1,121,716 of 14,129,822
+visits (7.94%). An instrumented solver checked the live assignment on every
+match. Across 32 held-out pairs per proof, caching increased the median
+five-request CPU sum by 2.56% on hosted ARM64 and 2.93% with nine native
+workers. All 960 timed runs reproduced the reference responses and LRAT
+certificates. The experiment was excluded from the solver.
+[Candidate patch, counters and paired CPU samples](true-blocker-cache-arm64-2026-11-30.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.

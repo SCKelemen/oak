@@ -147,7 +147,16 @@ reassociation; these functions are the executable check of such a claim.
 | `law_equivalence(a, b, c, rel, id)` | reflexive, symmetric, transitive |
 | `law_partial_order(a, b, c, le, eq, id)` | reflexive, antisymmetric up to `eq`, transitive |
 | `law_total_order(a, b, c, le, eq, id)` | total (connex), antisymmetric, transitive |
+| `law_total_order_views(a, b, c, le, eq, id)` | the same three clauses on borrowed views of the same element type |
 | `law_connex(a, b, rel, id)` | `rel(a, b)` or `rel(b, a)` |
+
+For `law_total_order_views[T]`, both callbacks receive two complete
+`[]T` views. Empty views, proper prefixes, and overlapping windows are
+valid inputs. `TestViewOrder` in `examples/testing/laws/algebra_test.oak`
+uses three prefixes of one word array. `FuzzStringOrder` in
+`examples/text/string_order_test.oak` tests views into an arbitrary byte
+tape. Failures report the same total-order law and clause IDs as the
+value form.
 
 ### 3.3 Semilattices and lattices
 
@@ -679,10 +688,10 @@ of `simulation.linearizable`).
 - *Implications*: linearizable implies sequential implies serializable, and
   causal implies each session guarantee, on every generated history (ids
   8300, 8301, 8310); the Go reference is held to the same.
-- *Laws, known-good*: `examples/testing/laws` (25 targets) — integers under
-  max and min, bit sets under union and intersection, wrapping arithmetic,
-  a partition of the bytes, a door state machine, a recognizer and its
-  reference, a ledger, a crash-safe store, and fifteen targets over the
+- *Laws, known-good*: `examples/testing/laws` (30 targets) — integers under
+  max and min, lexicographic word views, bit sets under union and intersection,
+  wrapping arithmetic, a partition of the bytes, a door state machine, a
+  recognizer and its reference, a ledger, a crash-safe store, and the
   standard library's replicated types (section 4.3).
 - *Replicated types, adapters broken*
   (`TestLawsCatchReplicatedTypeMutations`, 5 mutants): the package cannot be
@@ -691,9 +700,10 @@ of `simulation.linearizable`).
   backward, a counter join that keeps one side, sequence deltas delivered
   without retry — and each must fail one of its stated invariants.
 - *Laws, known-bad, and mutation of a system under test*
-  (`TestLawsCatchMutations`, 24 mutants): each changes one line — subtraction
-  for addition, xor for union, a last-writer-wins merge without a total
-  tiebreak, a gap and an overlap at a boundary, an unreachable class, a
+  (`TestLawsCatchMutations`, 27 mutants): each changes one line — subtraction
+  for addition, xor for union, a view comparator that omits pairs, equates
+  distinct prefixes or cycles on three lengths, a last-writer-wins merge
+  without a total tiebreak, a gap and an overlap at a boundary, an unreachable class, a
   missing and an overlapping transition, an unsound and an incomplete
   recognizer, a ledger without deduplication or without its funds check, a
   store that updates in place or acknowledges before its last sync — and must

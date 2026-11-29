@@ -214,6 +214,14 @@ pub law_total_order[T]: (a: T, b: T, c: T, le: (T, T) -> Bool effects { }, eq: (
   hold(!(le(a, b) && le(b, c)) || le(a, c), TOTAL_ORDER, CLAUSE_TRANSITIVE, id)
 }
 
+// The total-order law for borrowed views. T is the element type and each
+// callback compares two complete views, including their lengths.
+pub law_total_order_views[T]: (a: []T, b: []T, c: []T, le: ([]T, []T) -> Bool effects { }, eq: ([]T, []T) -> Bool effects { }, id: u32): () {
+  hold(le(a, b) || le(b, a), TOTAL_ORDER, CLAUSE_TOTAL, id)
+  hold(!(le(a, b) && le(b, a)) || eq(a, b), TOTAL_ORDER, CLAUSE_ANTISYMMETRIC, id)
+  hold(!(le(a, b) && le(b, c)) || le(a, c), TOTAL_ORDER, CLAUSE_TRANSITIVE, id)
+}
+
 // connex (a "complete" or total relation): any two elements are related
 // one way or the other. total_order is partial_order plus this.
 pub law_connex[T]: (a: T, b: T, rel: (T, T) -> Bool effects { }, id: u32): () {

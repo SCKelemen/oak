@@ -63,15 +63,17 @@ or `t.height + 1 < fuel` for an insert.
 
 ## What is not proved
 
-That `rb_insert_fixup` restores the red-black coloring invariant (no red
-hook has a red child; every path from the root to a missing child passes
-the same number of black hooks). The fix-up theorems assume only a black
-header and a black root and conclude nothing about the other colors, so
-the height bound `rb_height_bound` of the hand model is not transferred to
-the extracted insert. Also not proved: `tree_link_unique` and
-`rb_insert_unique`, the hint check of `rb_insert_after`, all of erase
-(`tree_unlink`, `rb_erase_fixup`, `rb_erase`), the frame of the fix-up
-outside the tree, the bulk operations, and that `tree_validate` and
+The fix-up theorems of this file assume only a black header and a black
+root and conclude nothing about the other colors. That `rb_insert_fixup`
+restores the red-black coloring invariant (no red hook has a red child;
+every path from the root to a missing child passes the same number of
+black hooks), and with it the height bound `rb_height_bound` of the hand
+model for the extracted insert, is proved in `IntrusiveTreeColoring.lean`,
+which also restates the theorems of this file with fuel in the number of
+elements. `tree_link_unique`, `rb_insert_unique` and the hinted
+`rb_insert_after` are in `IntrusiveTreeUnique.lean`. Not proved: all of
+erase (`tree_unlink`, `rb_erase_fixup`, `rb_erase`), the frame of the
+fix-up outside the tree, the bulk operations, and that `tree_validate` and
 `rb_validate` decide `Tree`, `Sorted` and `Counted`.
 
 The count invariant here is stronger than the one `tree_validate` checks:
@@ -2803,7 +2805,9 @@ theorem attach_hole_spec {ns : Array TreeNode} {h : UInt32} {c : List Frame} {p 
 element, between `pre` and `post` in order; `kept` and `other` are the
 frame, the root is the old root or `i`, the height grows by at most one,
 and the cached leftmost element and the count invariant carry over (the
-latter when the new total weight fits in 32 bits). -/
+latter when the new total weight fits in 32 bits); `leaf` says `i` is a
+leaf at a position that was a missing child, and the rest of the shape is
+unchanged. -/
 structure Inserted (ns ns' : Array TreeNode) (h : UInt32) (t t' : T) (i m : UInt32)
     (pre post : List UInt32) : Prop where
   tree : Tree ns' h t'
@@ -2817,6 +2821,7 @@ structure Inserted (ns ns' : Array TreeNode) (h : UInt32) (t t' : T) (i m : UInt
   first : FirstCached ns h t → FirstCached ns' h t'
   counted : Counted ns t → (rd ns h).count = 0 →
     wsum ns t + (rd ns i).weight.toNat < 4294967296 → Counted ns' t'
+  leaf : ∃ c, t = plug c .nil ∧ t' = plug c (.node .nil i .nil)
 
 theorem height_plug_le : ∀ (c : List Frame) (s s' : T), s'.height ≤ s.height + 1 →
     (plug c s').height ≤ (plug c s).height + 1 := by
@@ -2856,7 +2861,7 @@ theorem inserted_of_hole {ns ns' : Array TreeNode} {h : UInt32} {t : T} {c : Lis
   have hhs : h ∉ spine c := fun hm => (hmc h (spine_sub c h hm)).1 rfl
   obtain ⟨h1, h2, h3, h4, h5, h6⟩ := link_tree ht hole hlm hi hih hit his hhs hsz hpt
   refine ⟨h1, hin, by simp [inorder_plug, T.inorder], h2, h3, ?_, ?_,
-    height_plug_le c _ _ (by simp [T.height]), h5, h6 rfl rfl⟩
+    height_plug_le c _ _ (by simp [T.height]), h5, h6 rfl rfl, ⟨c, rfl, rfl⟩⟩
   · intro j hj hji hjh
     rw [hin] at hj
     exact h4 j (fun hm => hj (spine_sub c j hm)) hji
@@ -3622,7 +3627,9 @@ theorem tree_link_equal_spec {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tr
         · exact hso.2.2 a ha b hb
 
 
-/-! ## The insert fix-up: everything but the coloring invariant -/
+/-! ## The insert fix-up: everything but the coloring invariant
+
+The coloring invariant is in `IntrusiveTreeColoring.lean`. -/
 
 /-- One recoloring store. -/
 def paint (ns : Array TreeNode) (i m : UInt32) : Array TreeNode :=
@@ -3975,8 +3982,9 @@ theorem fixup_loop (h : UInt32) : ∀ (fuel : Nat) (ns : Array TreeNode) (t : T)
 is black and whose root is black unless it is `i`: it ends, and the tree
 is well-formed with the same in-order sequence, keys, weights and cached
 leftmost element, a black header and a black root; the count invariant is
-kept. The red-black coloring invariant of the result is *not* part of
-this statement. Fuel: more than the height. -/
+kept. The red-black coloring invariant of the result is not part of
+this statement; it is `rb_insert_fixup_colored` in
+`IntrusiveTreeColoring.lean`. Fuel: more than the height. -/
 theorem rb_insert_fixup_spec {ns : Array TreeNode} {h : UInt32} {t : T} (ht : Tree ns h t)
     {i : UInt32} (hi : i ∈ t.inorder) (hm0 : (rd ns h).meta_ = 0)
     (hroot : (rd ns (rd ns h).left).meta_ = 0 ∨ (rd ns h).left = i)

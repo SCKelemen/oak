@@ -1229,11 +1229,36 @@ most; the kernel-decided facts use no axioms.
   invariant kept); and, for the whole insert, `rb_insert_fixup_spec`,
   `rb_link_after_spec`, `rb_link_before_spec`, `rb_insert_equal_spec`:
   well-formedness, search order and the count invariant are kept, exactly
-  one element is added, the header and the root end black. Not proved:
-  that the fix-up restores the red-black coloring invariant (so the
-  height bound of the hand model is not transferred to the extracted
-  insert), `rb_insert_unique`, the hinted `rb_insert_after`, and all of
-  erase; for those the decided theorems above are the evidence.
+  one element is added, the header and the root end black.
+- `Oak/Stdlib/IntrusiveTreeColoring.lean`: the red-black coloring of the
+  extracted insert, for every hook array. `RedBlack ns h t` reads colors
+  from `meta_`: a black header and a black root, every hook black or red
+  with two black children, and equal black heights of the two subtrees of
+  every hook. The loop of `rb_insert_fixup` is proved by induction with
+  the invariant that the hook `x` is red over a colored subtree and its
+  context is colored for a black-rooted hole (`fixup_loop_colored`); the
+  result tree of each case is the explicit shape of `rotL_tree` and
+  `rotR_tree`. Proved: `rb_insert_fixup_colored`,
+  `fixup_after_insert_colored`, and `rb_link_after_balanced`,
+  `rb_link_before_balanced` (and `_nil` forms), `rb_insert_equal_balanced`
+  (a `RedBlack` tree in, a `RedBlack` tree out, with everything the
+  `_spec` forms state); `tree_init_spec`; `RedBlack.height_le` (height at
+  most `2 * log2 (n + 1)`, by `rb_height_bound` of the hand model through
+  `toModel`); and the query, link and weight theorems restated with fuel
+  above `2 * log2 (n + 1)` (`tree_*_balanced`).
+- `Oak/Stdlib/IntrusiveTreeUnique.lean`: the unique and the hinted
+  insert, for every hook array spelling a search tree.
+  `tree_link_unique_spec` and `rb_insert_unique_spec`: either no element
+  has the key and the hook is linked between the smaller and the greater
+  keys and returned (a search tree; `Fixed` and `RedBlack` after the
+  fix-up), or an element with the key is returned and the hook array is
+  unchanged (`tree_count_path` undoes the counts the descent raised).
+  `tree_link_after_spec` and `rb_insert_after_spec` (and `_nil` forms):
+  the hint is used exactly when the key fits directly after the finger,
+  and in either case the hook ends after every element whose key is not
+  greater and before every element whose key is greater, in a search tree
+  with the red-black coloring. Not proved: all of erase; for it the
+  decided theorems above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

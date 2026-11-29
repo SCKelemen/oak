@@ -2714,6 +2714,14 @@ What the rows say:
   cannot produce (a negative sum of squares); reproduced there, gone at
   30ca36eb — a false alarm an upstream verifier fix closed.
 
+## Multiplication by a record stride or hash constant
+
+On Apple M5 Max, using a shifted add for multiplication by three reduced
+median paired CPU time by 10.93% in a checked walk through three-word records.
+Multiplication by 33 reduced it by 19.81% in a rolling hash. Each kernel
+ran in 96 before/after pairs and both native loops passed the inductive
+verifier. [Workloads and measurements](results/shifted-products-arm64-2026-11-30.json).
+
 ## Values stored at computed indices
 
 The scalar-index workload performs 6,291,456 stores and checks every affected
@@ -2747,3 +2755,15 @@ macOS and 0.62% in the Linux ARM64 VM. The comparison includes process startup.
 Build with `oak build --verified --entry bench -o ./guarded-utf8 ./benchmarks/native/guarded_utf8`.
 The measurements include both compiler revisions, build commands and executable
 hashes. [Workload](guarded_utf8/main.oak) · [Paired CPU samples](results/guarded-utf8-arm64-2026-11-29.json)
+
+The scalar decoder now looks up the lead byte before reading continuation
+bytes. Its table entry gives the answer for both ASCII and invalid leads.
+On the same million-call workload, median paired CPU time fell 16.08% on
+macOS ARM64 and 13.99% in the Linux ARM64 VM over 64 pairs per host.
+
+For the direct Wasm locator in Wasmtime, a 96 KiB input of repeating
+`aaλ` used 33.01% less fuel. Text made entirely of four-byte scalars used
+3.69% less fuel, and the ASCII-only input used the same fuel as before.
+The report includes the byte patterns, compiler revisions, executable
+hashes, and paired CPU samples for each host.
+[UTF-8 lead classification measurements](results/utf8-lead-classification-arm64-2026-11-30.json)

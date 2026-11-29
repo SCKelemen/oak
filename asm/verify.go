@@ -6609,49 +6609,45 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 	return nil, fmt.Sprintf("%T as a place", expr), false
 }
 
-// recordSpanElementValue reads a whole element of a record span, or of
-// an array field of records inside one, as a value: `s[d]` and
-// `s[d].surfaces[i]`, the shape a body takes when it binds one to a
-// local. The leaves come from the element type's own shape, each read
-// from the memory that holds that field across every element, so the
-// value agrees leaf for leaf with what a field access would have read.
-// A path that names a scalar leaf is not this case and is left to the
-// ordinary reader.
-// recordSpanElementPlace resolves an access that names a whole element of
-// a record span, or of an array field of records inside one — `s[d]` and
-// `s[d].surfaces[i]` — to the span, the leaf-path prefix its leaves carry,
-// the index they live at, and the element's type. A path that names a
-// scalar leaf is not this case and is left to the ordinary field reader
-// and writer.
-func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, path string, index *term, typ *oakType, reason string, handled, ok bool) {
+// recordSpanElementShape describes a whole record element, either s[i] or
+// s[i].field[j], without evaluating either index. Probing a scalar field
+// must leave its operands for the scalar-place lowering.
+type recordSpanElementShape struct {
+	root, path             string
+	outerIndex, innerIndex ast.Expression
+	length                 int64 // dynamic for a span, fixed for a nested array
+	typ                    *oakType
+}
+
+func (lo *oakLowering) recordElementShape(e *ast.IndexExpression) *recordSpanElementShape {
 	if len(lo.recordSpans) == 0 {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
 	root, path, arrayIndex, at, okPath := recordSpanPathOf(e)
 	if !okPath {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
 	arg, isRecord := lo.recordSpans[root.Value]
 	if !isRecord {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
 	if _, isLocal := lo.locals[root.Value]; isLocal {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
 	if _, isLeaf := arg.leafNamed(path); isLeaf {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
 	elemType, okType := lo.namedType(arg.elem)
 	if !okType {
-		return "", "", nil, nil, "", false, false
+		return nil
 	}
-	typ = elemType
+	typ := elemType
 	for _, field := range strings.Split(strings.TrimPrefix(path, "."), ".") {
 		if field == "" {
 			continue
 		}
 		if typ.kind != oakRecord {
-			return "", "", nil, nil, "", false, false
+			return nil
 		}
 		next, found := (*oakType)(nil), false
 		for _, f := range typ.fields {
@@ -6661,48 +6657,115 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 			}
 		}
 		if !found {
-			return "", "", nil, nil, "", false, false
+			return nil
 		}
 		typ = next
 	}
-	idx, reason, okIdx := lo.elementIndex(at.Index)
+	// A failed shape probe must not evaluate a source operand. Scalar
+	// indices and their effects belong to the scalar-place lowering.
+	result := typ
+	if arrayIndex != nil {
+		if typ.kind != oakArray || typ.elem == nil {
+			return nil
+		}
+		result = typ.elem
+	} else if typ.kind == oakArray {
+		return nil
+	}
+	if result.kind == oakScalar {
+		return nil
+	}
+	length := int64(-1)
+	if arrayIndex != nil {
+		length = typ.length
+	}
+	return &recordSpanElementShape{root.Value, path, at.Index, arrayIndex, length, result}
+}
+
+const orderedRecordStoreReason = "a record-valued store with an observable RHS before its final bounds check"
+
+func (lo *oakLowering) sourceIntegerOp(expr ast.Expression) bool {
+	_, ok := lo.inferredLocalType(expr)
+	return ok
+}
+
+func (s *recordSpanElementShape) needsOrderedCheck(e *ast.IndexExpression, rhs ast.Expression, integerOp func(ast.Expression) bool) bool {
+	return s != nil && !e.Dot && ast.AggregateStoreNeedsOrderedCheck(rhs, e.Index, s.length, integerOp)
+}
+
+// RecordStoreFallback reports an explicit unit whose record-span store needs
+// an observable RHS before its final guard. The verifier models the inputs
+// that trap but cannot distinguish a premature guard from that RHS's trap.
+// An explicit unit with this shape uses its Oak implementation.
+func RecordStoreFallback(fn *Function, sig *ast.FunctionStatement) string {
+	if len(fn.Composites) == 0 {
+		return ""
+	}
+	lo := &oakLowering{records: fn.Records, adts: fn.ADTs, functions: fn.Callees, globals: fn.Globals, constants: fn.Constants, primitiveScope: sourcePrimitiveScope(sig)}
+	lo.bindRecordSpans(fn, sig)
+	if len(lo.recordSpans) == 0 {
+		return ""
+	}
+	// At the first top-level store the signature is the lexical scope. A
+	// nested or later store may have local bindings; the preflight has
+	// not executed its surrounding statements and cannot assume those types.
+	var first ast.Statement
+	if block, ok := sig.Body.(*ast.BlockExpression); ok && len(block.Block.Statements) != 0 {
+		first = block.Block.Statements[0]
+	}
+	reason := ""
+	walkASTNodes(sig.Body, func(node ast.Node) {
+		if s, ok := node.(*ast.IndexAssignmentStatement); ok && reason == "" {
+			var integerOp func(ast.Expression) bool
+			if s == first {
+				integerOp = lo.sourceIntegerOp
+			}
+			if lo.recordElementShape(s.Target).needsOrderedCheck(s.Target, s.Value, integerOp) {
+				reason = orderedRecordStoreReason
+			}
+		}
+	})
+	return reason
+}
+
+// recordSpanElementPlace lowers the indices of a whole record element.
+func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression, storeValue ast.Expression) (span, path string, index *term, typ *oakType, reason string, handled, ok bool) {
+	shape := lo.recordElementShape(e)
+	if shape == nil {
+		return "", "", nil, nil, "", false, false
+	}
+	if storeValue != nil && shape.needsOrderedCheck(e, storeValue, lo.sourceIntegerOp) {
+		return "", "", nil, nil, orderedRecordStoreReason, true, false
+	}
+	idx, reason, okIdx := lo.elementIndex(shape.outerIndex)
 	if !okIdx {
 		return "", "", nil, nil, reason, true, false
 	}
-	span = lo.spanRoot(root.Value)
+	span = lo.spanRoot(shape.root)
 	checkTrap := lo.concrete != nil || lo.trapDomainTracked || lo.trapsTracked
 	if checkTrap {
-		lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root.Value, 32)))
+		lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(shape.root, 32)))
 		if lo.witnessTrapped {
-			return "", "", nil, nil, fmt.Sprintf("an index past len(%s) on this input", root.Value), true, false
+			return "", "", nil, nil, fmt.Sprintf("an index past len(%s) on this input", shape.root), true, false
 		}
 	}
-	if arrayIndex != nil {
-		if typ.kind != oakArray || typ.elem == nil {
-			return "", "", nil, nil, "", false, false
-		}
-		j, reason, okJ := lo.elementIndex(arrayIndex)
+	if shape.innerIndex != nil {
+		j, reason, okJ := lo.elementIndex(shape.innerIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
 		}
 		if checkTrap {
-			lo.addTrap(cmpTerm("hs", j, constTerm(uint64(typ.length), 32)))
+			lo.addTrap(cmpTerm("hs", j, constTerm(uint64(shape.length), 32)))
 			if lo.witnessTrapped {
-				return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s on this input", typ.length, path), true, false
+				return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s on this input", shape.length, shape.path), true, false
 			}
 		}
-		if j.kind == termConst && int64(j.value) >= typ.length {
-			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", typ.length, path), true, false
+		if j.kind == termConst && int64(j.value) >= shape.length {
+			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", shape.length, shape.path), true, false
 		}
-		idx = binaryTerm("add", binaryTerm("mul", idx, constTerm(uint64(typ.length), 32)), j)
-		typ = typ.elem
-	} else if typ.kind == oakArray {
-		return "", "", nil, nil, "", false, false // the array itself
+		idx = binaryTerm("add", binaryTerm("mul", idx, constTerm(uint64(shape.length), 32)), j)
 	}
-	if typ.kind == oakScalar {
-		return "", "", nil, nil, "", false, false
-	}
-	return span, path, idx, typ, "", true, true
+	return span, shape.path, idx, shape.typ, "", true, true
 }
 
 // recordSpanElementValue reads a whole element of a record span as a
@@ -6711,7 +6774,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 // holds that field across every element, so the value agrees leaf for
 // leaf with what the field accesses would have read.
 func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oakValue, reason string, handled, ok bool) {
-	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(e)
+	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(e, nil)
 	if !handled || !okPlace {
 		return nil, reason, handled, false
 	}
@@ -6738,7 +6801,7 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 // scalar leaves written to that leaf's own memory at the element's index
 // — the writer's counterpart of recordSpanElementValue, leaf for leaf.
 func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) (handled bool, reason string, ok bool) {
-	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(s.Target)
+	span, path, idx, typ, reason, handled, okPlace := lo.recordSpanElementPlace(s.Target, s.Value)
 	if !handled {
 		return false, "", false
 	}

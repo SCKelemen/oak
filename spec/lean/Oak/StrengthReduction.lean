@@ -52,6 +52,11 @@ theorem umod_pow_two_32 (x k : BitVec 32) : x % (1#32 <<< k) = x &&& ((1#32 <<< 
     simp only [BitVec.umod_zero]
     exact (BitVec.and_allOnes (x := x)).symm
 
+/-- A product by one plus a power of two is a shifted add at any word width. -/
+theorem mul_one_add_twoPow (x : BitVec w) (k : Nat) :
+    x * (1#w + BitVec.twoPow w k) = x + (x <<< k) := by
+  rw [BitVec.mul_add, BitVec.mul_one, BitVec.mul_twoPow_eq_shiftLeft]
+
 /-- A nonzero constant divisor never meets the zero-divisor trap: the
     lowering's `cbz` on the divisor can go. -/
 theorem nonzero_divisor_no_trap {w : Nat} (b : BitVec w) (h : b ≠ 0) : ¬ (b == 0) = true := by

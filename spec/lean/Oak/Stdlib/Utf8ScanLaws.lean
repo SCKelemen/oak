@@ -36,8 +36,8 @@ private theorem offset_add (i : UInt32) (k : Nat) (fits : i.toNat + k < 2 ^ 32) 
 
 private theorem tail_byte (src : Array UInt8) (i : UInt32) (k : Nat)
     (sizeFits : src.size < 2 ^ 32) (within : i.toNat < src.size) (small : k < 2 ^ 32) :
-    (if k.toUInt32 < src.size.toUInt32 - i then (src.getD (i + k.toUInt32).toNat 0).toUInt32 else 0) =
-      (src.getD (i.toNat + k) 0).toUInt32 := by
+    (if k.toUInt32 < src.size.toUInt32 - i then src.getD (i + k.toUInt32).toNat 0 else 0) =
+      src.getD (i.toNat + k) 0 := by
   have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
   have kr : k.toUInt32.toNat = k := Nat.mod_eq_of_lt small
   have le : i ≤ src.size.toUInt32 := by rw [UInt32.le_iff_toNat_le, hs]; omega
@@ -50,7 +50,7 @@ private theorem tail_byte (src : Array UInt8) (i : UInt32) (k : Nat)
 
 private theorem step_width (src : Array UInt8) (i : UInt32) (fuel w : Nat)
     (sizeFits : src.size < 2 ^ 32) (within : i.toNat < src.size) (four : w ≤ 4)
-    (kernel : utf8_sequence_width (src.getD i.toNat 0).toUInt32 (src.getD (i.toNat + 1) 0).toUInt32
+    (kernel : utf8_sequence_width (src.getD i.toNat 0).toUInt32 (src.getD (i.toNat + 1) 0)
       (src.getD (i.toNat + 2) 0).toUInt32 (src.getD (i.toNat + 3) 0).toUInt32 fuel = some w.toUInt32) :
     utf8_pkg_step src i fuel = some (if i.toNat + w ≤ src.size then i + w.toUInt32 else i) := by
   have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
@@ -60,37 +60,47 @@ private theorem step_width (src : Array UInt8) (i : UInt32) (fuel w : Nat)
   have one : Nat.toUInt32 1 = 1 := rfl
   have two : Nat.toUInt32 2 = 2 := rfl
   have three : Nat.toUInt32 3 = 3 := rfl
-  have tail_ : utf8_pkg_step_tail src i fuel =
+  simp only [utf8_sequence_width, lead_index_mask, UInt8.toNat_toUInt32, decide_eq_true_eq] at kernel
+  simp only [utf8_pkg_step, UInt8.toNat_toUInt32, decide_eq_true_eq, Bool.and_eq_true]
+  generalize (UTF8_LEAD.getD (src.getD i.toNat 0).toNat 0).toUInt32 = info at kernel ⊢
+  by_cases single : info ≤ 1
+  · rw [if_pos single] at kernel ⊢
+    have eq := Option.some.inj kernel
+    have small : w ≤ 1 := by rw [eq, UInt32.le_iff_toNat_le, wr] at single; exact single
+    simp [eq, show i.toNat + w ≤ src.size by omega]
+  rw [if_neg single] at kernel ⊢
+  change utf8_multibyte_width info _ _ _ fuel = some w.toUInt32 at kernel
+  have tail_ : utf8_pkg_step_tail src i info fuel =
       some (if i.toNat + w ≤ src.size then i + w.toUInt32 else i) := by
     simp only [utf8_pkg_step_tail, decide_eq_true_eq, gt_iff_lt]
     have b1 := tail_byte src i 1 sizeFits within (by decide)
-    have b2 := tail_byte src i 2 sizeFits within (by decide)
-    have b3 := tail_byte src i 3 sizeFits within (by decide)
+    have b2 := congrArg UInt8.toUInt32 (tail_byte src i 2 sizeFits within (by decide))
+    have b3 := congrArg UInt8.toUInt32 (tail_byte src i 3 sizeFits within (by decide))
     simp only [one] at b1
-    simp only [two] at b2
-    simp only [three] at b3
+    simp only [two, apply_ite, show (0 : UInt8).toUInt32 = 0 by decide] at b2
+    simp only [three, apply_ite, show (0 : UInt8).toUInt32 = 0 by decide] at b3
     rw [b1, b2, b3, kernel]
     change some (if src.size.toUInt32 - i < w.toUInt32 then i else i + w.toUInt32) = _
     simp only [UInt32.lt_iff_toNat_lt, remaining, hs, wr]
     by_cases full : i.toNat + w ≤ src.size
     · simp [full, show ¬src.size - i.toNat < w by omega]
     · simp [full, show src.size - i.toNat < w by omega]
-  by_cases big : (4 : UInt32) ≤ src.size.toUInt32
-  · by_cases before : i < src.size.toUInt32 - 4
-    · have bound := before
-      rw [UInt32.lt_iff_toNat_lt, UInt32.toNat_sub_of_le _ _ big, hs] at bound
-      change i.toNat < src.size - 4 at bound
-      have off1 := offset_add i 1 (by omega)
-      have off2 := offset_add i 2 (by omega)
-      have off3 := offset_add i 3 (by omega)
-      simp only [one] at off1
-      simp only [two] at off2
-      simp only [three] at off3
-      simp only [utf8_pkg_step, decide_eq_true_eq, if_pos big, if_pos before, off1, off2, off3, kernel,
-        pure, if_pos (show i.toNat + w ≤ src.size by omega)]
-      rfl
-    · simp [utf8_pkg_step, big, before, tail_]
-  · simp [utf8_pkg_step, big, tail_]
+  by_cases full : (4 : UInt32) ≤ src.size.toUInt32 ∧ i ≤ src.size.toUInt32 - 4
+  · have bound := full.2
+    rw [UInt32.le_iff_toNat_le, UInt32.toNat_sub_of_le _ _ full.1, hs] at bound
+    have big := full.1
+    rw [UInt32.le_iff_toNat_le, hs] at big
+    change 4 ≤ src.size at big
+    change i.toNat ≤ src.size - 4 at bound
+    have off1 := offset_add i 1 (by omega)
+    have off2 := offset_add i 2 (by omega)
+    have off3 := offset_add i 3 (by omega)
+    simp only [one] at off1
+    simp only [two] at off2
+    simp only [three] at off3
+    simp only [if_pos full, off1, off2, off3, kernel, if_pos (show i.toNat + w ≤ src.size by omega)]
+    rfl
+  · simp [full, tail_]
 
 /-- For every in-bounds offset, the extracted scalar step returns the same
 offset on failure, or advances by the length of the unique well-formed

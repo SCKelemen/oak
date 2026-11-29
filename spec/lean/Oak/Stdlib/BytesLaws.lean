@@ -1,4 +1,4 @@
-import Oak.Stdlib.BytesExtracted
+import Oak.Stdlib.BytesOrderWords
 
 /-!
 # Oak.Stdlib.BytesLaws — laws of the extracted `bytes` package
@@ -92,16 +92,18 @@ private theorem equal_blocks (a b : Array UInt8) (n k : UInt32) (hk : k ≤ n)
   | zero => omega
   | succ f ih =>
     rw [prefix_len.loop1]
-    by_cases room16 : (16 : UInt32) ≤ n - i
-    · simp only [room16, decide_true, ↓reduceIte, block_equal,
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    by_cases room16 : (16 : UInt32) ≤ n ∧ i ≤ n - 16
+    · simp only [if_pos room16, block_equal,
         pure_bind, Bool.not_eq_true']
       split
       · rename_i clear
         have ik := UInt32.le_iff_toNat_le.mp hi
         have kn := UInt32.le_iff_toNat_le.mp hk
-        have room := UInt32.le_iff_toNat_le.mp room16
-        rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))] at room
-        change 16 ≤ n.toNat - i.toNat at room
+        have room := UInt32.le_iff_toNat_le.mp room16.2
+        rw [UInt32.toNat_sub_of_le _ _ room16.1] at room
+        change i.toNat ≤ n.toNat - 16 at room
+        have atLeast : 16 ≤ n.toNat := UInt32.le_iff_toNat_le.mp room16.1
         have next : (i + 16).toNat = i.toNat + 16 := by
           rw [UInt32.toNat_add, show (16 : UInt32).toNat = 16 by decide]
           have := n.toNat_lt
@@ -230,9 +232,59 @@ theorem order_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
       else .Greater) := by
   let n := if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
     else right.size.toUInt32
-  have run := prefix_len_at_stop left right n k fuel hk hprefix stop hf
-  dsimp [n] at run
-  simp [order, run]
+  change k ≤ n at hk
+  change k = n ∨ _ at stop
+  simp only [order, decide_eq_true_eq]
+  have common : (if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
+    else right.size.toUInt32) = n := rfl
+  simp only [common, Bool.and_eq_true, decide_eq_true_eq]
+  by_cases short : 8 ≤ n ∧ n ≤ 16
+  · have eight : (8 : UInt32).toNat = 8 := by decide
+    have n8 : 8 ≤ n.toNat := UInt32.le_iff_toNat_le.mp short.1
+    have n16 : n.toNat ≤ 16 := UInt32.le_iff_toNat_le.mp short.2
+    have tail : (n-8).toNat = n.toNat - 8 := by
+      rw [UInt32.toNat_sub_of_le _ _ short.1, eight]
+    have bound (s : Array UInt8) (h : n ≤ s.size.toUInt32) : n.toNat ≤ s.size :=
+      Nat.le_trans (UInt32.le_iff_toNat_le.mp h) (Nat.mod_le _ _)
+    have la := bound left (by
+      dsimp [n]
+      split <;> first | exact UInt32.le_refl _ | exact UInt32.not_lt.mp (by assumption))
+    have rb := bound right (by
+      dsimp [n]
+      split <;> first | exact UInt32.le_refl _ | exact UInt32.le_of_lt (by assumption))
+    have read (s : Array UInt8) (h : n.toNat ≤ s.size) (i : UInt32) (hi : i.toNat+8 ≤ n.toNat) :=
+      OrderWords.word_read s i fuel (by omega)
+    have headRoom : (0 : UInt32).toNat+8 ≤ n.toNat := n8
+    have tailRoom : (n-8).toNat+8 ≤ n.toNat := by omega
+    simp only [short,
+      read left la 0 headRoom, read right rb 0 headRoom, read left la _ tailRoom,
+      read right rb _ tailRoom, tail, UInt32.reduceToNat, Option.pure_def, Option.bind_eq_bind,
+      Option.bind_some]
+    have eq : ∀ j < k.toNat, left.getD j 0 = right.getD j 0 := by
+      intro j hj
+      have jw : j.toUInt32.toNat = j := Nat.mod_eq_of_lt (by have := k.toNat_lt; omega)
+      simpa [jw] using hprefix j.toUInt32 (UInt32.lt_iff_toNat_lt.mpr (by omega))
+    by_cases done : k = n
+    · subst k
+      obtain ⟨first, last⟩ := OrderWords.equal_windows left right _ n8 eq
+      simp [first, last]
+    · have inside := UInt32.lt_of_le_of_ne hk done
+      have diff := stop.resolve_left done
+      have kn := UInt32.lt_iff_toNat_lt.mp inside
+      by_cases lt : left.getD k.toNat 0 < right.getD k.toNat 0
+      · rcases OrderWords.less_windows left right _ _ n16 kn eq lt with first | ⟨first, last⟩
+        · simp [-Array.getD_eq_getD_getElem?, inside, lt, first, UInt64.ne_of_lt first]
+        · simp [-Array.getD_eq_getD_getElem?, inside, lt, first, last, UInt64.ne_of_lt last]
+      · have gt : right.getD k.toNat 0 < left.getD k.toNat 0 :=
+          UInt8.lt_of_le_of_ne (UInt8.not_lt.mp lt) (Ne.symm diff)
+        rcases OrderWords.less_windows right left _ _ n16 kn (fun j hj => (eq j hj).symm) gt with
+          first | ⟨first, last⟩
+        · simp [-Array.getD_eq_getD_getElem?, inside, lt, Ne.symm (UInt64.ne_of_lt first),
+            UInt64.not_lt.mpr (UInt64.le_of_lt first)]
+        · simp [-Array.getD_eq_getD_getElem?, inside, lt, first.symm, Ne.symm (UInt64.ne_of_lt last),
+            UInt64.not_lt.mpr (UInt64.le_of_lt last)]
+  · have run := prefix_len_at_stop left right n k fuel hk hprefix stop hf
+    simp [short, run]
 
 /-- A sequence is `Equal` to itself. -/
 theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
