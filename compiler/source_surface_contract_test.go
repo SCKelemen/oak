@@ -139,6 +139,10 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"`view_as[U]` / `span_as[U]` scalar views of record views": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_scalar_view_test.go"},
 	},
+	"Standard test properties (`testing/laws`, `testing/consistency`)": {
+		Lane: sourceSurfaceTooling, Files: []string{"testrunner/laws_example_test.go", "testrunner/consistency_example_test.go", "compiler/e2e_stdlib_testing_laws_package_test.go"},
+		Reason: "the property packages report through the oak test host: they execute through the interpreter and the runner rather than an ordinary hosted Oak binary",
+	},
 	"`Launch` test targets and `test_launch`": {
 		Lane: sourceSurfaceTooling, Files: []string{"testrunner/launches_test.go"},
 		Reason: "Launch is a test-runner target surface; the strongest observation is runner launch expansion/execution rather than an ordinary compiled program",

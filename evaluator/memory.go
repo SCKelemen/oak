@@ -6,44 +6,45 @@ import (
 	"github.com/SCKelemen/oak/semir"
 )
 
-func isAtomicTypeExpression(expr ast.Expression) bool {
+// atomicCarrier resolves the type expression `Atomic[T]` to its carrier: T's
+// width in bits and whether T is signed. The carriers are the fixed-width
+// integers of docs/spec/65-machine-memory.md section 1, spelled as the C
+// backend reads them (codegen/memory.go, atomicTypeCarrier).
+func atomicCarrier(expr ast.Expression) (bits uint, signed bool, ok bool) {
 	index, ok := expr.(*ast.IndexExpression)
 	if !ok || index == nil {
-		return false
+		return 0, false, false
 	}
 	base, ok := index.Left.(*ast.Identifier)
 	if !ok || base.Value != "Atomic" {
-		return false
+		return 0, false, false
 	}
 	carrier, ok := index.Index.(*ast.Identifier)
-	return ok && semir.AtomicCarrierAllowed(carrier.Value)
+	if !ok || !semir.AtomicCarrierAllowed(carrier.Value) {
+		return 0, false, false
+	}
+	bits, ok = primitiveWidthBits(carrier.Value)
+	return bits, carrier.Value[0] == 'i', ok
 }
 
-// newAtomicCell is the zero cell of an `Atomic[T]` type expression, carrying
-// the carrier's width and signedness so read-modify-writes wrap as the
-// fixed-width cell does.
+func isAtomicTypeExpression(expr ast.Expression) bool {
+	_, _, ok := atomicCarrier(expr)
+	return ok
+}
+
+// newAtomicCell creates the zero-initialized cell that a declaration of type
+// `Atomic[T]` names (isAtomicTypeExpression holds of typeExpr). The cell's
+// carrier is its static type at creation: the T of the declaration's own
+// type expression — a named cell's annotation, an array's element type, a
+// record field's declared type — which is where the C backend takes
+// `_Atomic(T)` from. A cell is storage identity, never copied or converted
+// (docs/spec/65-machine-memory.md section 1), so the carrier it is created
+// with is the carrier of every operation that later reaches it by storage
+// path, and the cell itself folds every value it is given into that carrier
+// (object.AtomicCell).
 func newAtomicCell(typeExpr ast.Expression) *object.AtomicCell {
-	cell := &object.AtomicCell{}
-	index, ok := typeExpr.(*ast.IndexExpression)
-	if !ok || index == nil {
-		return cell
-	}
-	carrier, ok := index.Index.(*ast.Identifier)
-	if !ok {
-		return cell
-	}
-	switch carrier.Value {
-	case "u8", "i8":
-		cell.Bits = 8
-	case "u16", "i16":
-		cell.Bits = 16
-	case "u32", "i32":
-		cell.Bits = 32
-	case "u64", "i64":
-		cell.Bits = 64
-	}
-	cell.Signed = len(carrier.Value) > 0 && carrier.Value[0] == 'i'
-	return cell
+	bits, signed, _ := atomicCarrier(typeExpr)
+	return object.NewAtomicCell(bits, signed)
 }
 
 func evalAtomicInteger(name string, expr ast.Expression, env *object.Environment) (*object.Integer, object.Object) {
@@ -62,6 +63,11 @@ func evalAtomicInteger(name string, expr ast.Expression, env *object.Environment
 // implementation is stronger than several Oak order variants, so this is a
 // reference for storage identity and sequential return values, not the
 // weak-memory oracle. Native generated-code tests validate C11 order lowering.
+//
+// The values are the carrier's: the cell folds what it is given into its
+// carrier (object.AtomicCell), so a fetch-add wraps at the carrier width and
+// every loaded or returned value is a carrier value, as in the compiled
+// program (docs/spec/65-machine-memory.md sections 4 and 8).
 func evalAtomicInvocation(name string, args []ast.Expression, env *object.Environment) (object.Object, bool) {
 	spec, recognized := semir.LookupAtomicBuiltin(name)
 	if !recognized {
@@ -97,7 +103,7 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 
 	switch spec.Kind {
 	case semir.AtomicBuiltinLoad:
-		return &object.Integer{Value: cell.Value.Load()}, true
+		return &object.Integer{Value: cell.Load()}, true
 
 	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
 		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
@@ -105,34 +111,27 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		if errObj != nil {
 			return errObj, true
 		}
-		if operator, fetch := spec.Kind.FetchOperator(); fetch {
-			// The fetch family: the prior value, and the cell replaced by
-			// `prior op value` wrapped to the carrier's width.
-			for {
-				prior := cell.Value.Load()
-				next := prior
-				switch operator {
-				case "add":
-					next = prior + integer.Value
-				case "sub":
-					next = prior - integer.Value
-				case "and":
-					next = prior & integer.Value
-				case "or":
-					next = prior | integer.Value
-				case "xor":
-					next = prior ^ integer.Value
-				}
-				if cell.Value.CompareAndSwap(prior, cell.Wrap(next)) {
-					return &object.Integer{Value: prior}, true
-				}
-			}
-		}
 		if spec.Kind == semir.AtomicBuiltinStore {
-			cell.Value.Store(integer.Value)
+			cell.Store(integer.Value)
 			return NULL, true
 		}
-		return &object.Integer{Value: cell.Value.Swap(integer.Value)}, true
+		if spec.Kind == semir.AtomicBuiltinExchange {
+			return &object.Integer{Value: cell.Exchange(integer.Value)}, true
+		}
+		// The fetch family: the prior value, and the cell replaced by
+		// `prior op value` in the carrier's width.
+		operand := integer.Value
+		switch spec.Kind {
+		case semir.AtomicBuiltinFetchSub:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior - operand })}, true
+		case semir.AtomicBuiltinFetchAnd:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior & operand })}, true
+		case semir.AtomicBuiltinFetchOr:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior | operand })}, true
+		case semir.AtomicBuiltinFetchXor:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior ^ operand })}, true
+		}
+		return &object.Integer{Value: cell.FetchAdd(operand)}, true
 
 	case semir.AtomicBuiltinCompareExchange:
 		expected, errObj := evalAtomicInteger(name+" expected", args[1], env)
@@ -144,80 +143,14 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 			return errObj, true
 		}
 
-		// Strong CAS: success is observed == expected. On failure the Oak
-		// result is the observed cell value, mirroring C11's updated expected.
+		// Strong CAS: success is observed == expected, compared as carrier
+		// values. On failure the Oak result is the observed cell value,
+		// mirroring C11's updated expected.
 		// The evaluator is exercised sequentially; concurrent weak-memory
 		// behavior belongs to generated C/ISA tests rather than Go's model.
-		observed := cell.Value.Load()
-		if observed != expected.Value {
-			return &object.Integer{Value: observed}, true
-		}
-		if cell.Value.CompareAndSwap(expected.Value, desired.Value) {
-			return &object.Integer{Value: expected.Value}, true
-		}
-		return &object.Integer{Value: cell.Value.Load()}, true
+		return &object.Integer{Value: cell.CompareExchange(expected.Value, desired.Value)}, true
 
 	default:
 		return newError("unsupported atomic builtin: %s", name), true
 	}
-}
-
-// zeroAtomicStorage constructs the zero value for atomic-bearing storage
-// declarations: records whose fields include cells, and owned arrays of
-// cells. Non-atomic declarations report false and take the ordinary path.
-func zeroAtomicStorage(typeExpr ast.Expression, env *object.Environment) (object.Object, bool) {
-	switch t := typeExpr.(type) {
-	case *ast.IndexExpression:
-		length, isFixed := t.Index.(*ast.IntegerLiteral)
-		if !isFixed {
-			return nil, false
-		}
-		if !isAtomicTypeExpression(t.Left) {
-			// Arrays of atomic-bearing records also qualify.
-			if elem, isStorage := zeroAtomicStorage(t.Left, env); isStorage {
-				elements := make([]object.Object, length.Value)
-				elements[0] = elem
-				for i := int64(1); i < length.Value; i++ {
-					fresh, _ := zeroAtomicStorage(t.Left, env)
-					elements[i] = fresh
-				}
-				return &object.Array{Elements: elements}, true
-			}
-			return nil, false
-		}
-		elements := make([]object.Object, length.Value)
-		for i := range elements {
-			elements[i] = newAtomicCell(t.Left)
-		}
-		return &object.Array{Elements: elements}, true
-	case *ast.Identifier:
-		recordDecl, isRecord := env.GetRecordDecl(t.Value)
-		if !isRecord {
-			return nil, false
-		}
-		hasAtomic := false
-		fields := make(map[string]object.Object, len(recordDecl.FieldOrder))
-		for _, field := range recordDecl.FieldOrder {
-			if isAtomicTypeExpression(field.Value) {
-				fields[field.Name] = newAtomicCell(field.Value)
-				hasAtomic = true
-				continue
-			}
-			if nested, isStorage := zeroAtomicStorage(field.Value, env); isStorage {
-				fields[field.Name] = nested
-				hasAtomic = true
-				continue
-			}
-			fields[field.Name] = &object.Integer{Value: 0}
-		}
-		if !hasAtomic {
-			return nil, false
-		}
-		order := make([]string, 0, len(recordDecl.FieldOrder))
-		for _, field := range recordDecl.FieldOrder {
-			order = append(order, field.Name)
-		}
-		return &object.Record{Fields: fields, Order: order}, true
-	}
-	return nil, false
 }

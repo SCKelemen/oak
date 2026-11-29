@@ -1272,3 +1272,47 @@ Go twins exist for the list, red-black, hash and heap rows of
 `intrusive/`; the 1k/100k hash rows and all `intrusive_layout/` rows are
 Oak (and C) only. The AVL, treap and `hash_find_batch` figures quoted
 above come from the removed-variants table.
+
+### Order-statistic tree, 2026-11-30
+
+`TreeNode` grew from 24 to 32 bytes to carry a subtree `count` and a
+`weight`, maintained on every link, unlink and rotation. Paired runs of
+the `intrusive/rb_*` workloads on the same machine, the 24-byte tree
+without counts (specification at ac89732a) against this change, two
+alternating rounds of five samples each, minimum ns per item, Oak backend;
+the C column is the pointer tree's minimum in the two sets of runs (it did
+not change, so its spread is the noise). Load average was 45 to 130 for
+the whole run.
+
+| Workload | 24 B, no count | 32 B, count | ratio | C control (base / change runs) |
+| --- | ---: | ---: | ---: | --- |
+| rb_find_1k | 17.75 | 14.95 | 0.84 | 9.55 / 9.31 |
+| rb_sorted_find_1k | 18.45 | 14.51 | 0.79 | 9.98 / 9.16 |
+| rb_scan_1k | 6.42 | 4.95 | 0.77 | 3.11 / 3.12 |
+| rb_insert_1k | 29.02 | 25.48 | 0.88 | 14.02 / 13.50 |
+| rb_sorted_insert_1k | 65.69 | 55.83 | 0.85 | 36.70 / 33.25 |
+| rb_insert_erase_1k | 37.61 | 36.18 | 0.96 | 21.40 / 19.67 |
+| rb_find_100k | 134.02 | 122.09 | 0.91 | 88.40 / 97.52 |
+| rb_insert_100k | 180.07 | 164.69 | 0.91 | 121.14 / 117.04 |
+| rb_insert_erase_100k | 215.85 | 261.92 | 1.21 | 146.17 / 160.59 |
+| rb_find_1m | 310.41 | 265.34 | 0.85 | 273.75 / 217.96 |
+| rb_insert_1m | 363.43 | 309.83 | 0.85 | 206.82 / 212.76 |
+| rb_insert_erase_1m | 407.19 | 656.31 | 1.61 | 257.50 / 347.83 |
+| rb_scan_1m | 88.64 | 95.89 | 1.08 | 78.16 / 76.35 |
+| rb_sorted_find_1m | 425.78 | 720.56 | 1.69 | 378.51 / 422.47 |
+| rb_sorted_insert_1m | 263.85 | 404.74 | 1.53 | 251.87 / 306.85 |
+
+In L1 (the 1k rows, which repeat within a few percent) every key-ordered
+workload is faster or level with the counts than without: the 32-byte hook
+turns the link scale into a shift, which pays for the count updates
+(insert adds one store per level on the way down; erase walks to the root
+once). The 100k and 1M rows are not trustworthy under this load: the C
+control, whose code did not change, moved by up to 35% between the two
+sets of runs, and the rows that look worse (insert+erase and the sorted
+rows at 1M) are the ones where the control was also slower. What is
+certain there is the memory: 32 MB of hooks per million elements instead
+of 24. A first version that added the new hook's weight with a second
+walk from the leaf to the root was slower than the 24-byte tree on insert
+(1k: 31.8 against 28.4 ns, insert+erase 45.8 against 37.9 ns); counting on
+the way down removed that. The rest of this section's tree rows predate
+the change.

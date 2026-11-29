@@ -1,0 +1,17 @@
+// A user function may be named `store`: the name is not reserved in Oak. The
+// review found its call read as the emitter's function-like macro `oak_store`
+// and rejected by the C compiler.
+// finding: c-backend F11; compiler-pipeline F4
+// roadmap: A13
+// probe: verify-backends/cb/p28/f_store.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+store: (a: u32, b: u32): u32 = a + b + u32(1)
+
+main: (): i32 {
+  buf: [2]u8
+  buf[0] = u8(1)
+  x: u32 = store(u32(20), u32(20)) + u32(buf[0])
+  i32_bits_u32(x)
+}

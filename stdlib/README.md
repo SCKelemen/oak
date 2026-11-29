@@ -26,7 +26,7 @@ declaration of the same ordering type.
 
 ## Networking
 
-Use `import("net")` for IP values, CIDR prefixes, host/port formatting, and name resolution,
+Use `import("net")` for IP values, typed socket endpoints, CIDR prefixes, and name resolution,
 `import("net/http")` for HTTP clients and servers, and
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
@@ -1092,7 +1092,7 @@ or safe mode will look at the hook again.
 | Counted list | the same `Link` | `Counted { sentinel, size }` | `counted_init`, `counted_size`, `counted_push_front/back`, `counted_insert_before/after`, `counted_erase`, `counted_pop_front/back`, `counted_splice` |
 | Singly linked list | one `u32` | a sentinel hook | `forward_links_init`, `forward_init`, `forward_push_front`, `forward_insert_after`, `forward_erase_after`, `forward_pop_front`, `forward_erase`, `forward_previous`, `forward_reverse`, `forward_splice_after`, `forward_front`, `forward_next`, `forward_size`, `forward_validate`, `forward_try_*` |
 | FIFO queue | one `u32` | `Queue { head, tail }` | `queue_init`, `queue_push_back`, `queue_push_front`, `queue_pop_front`, `queue_append`, `queue_front/back`, `queue_size`, `queue_validate`, `queue_try_*` |
-| Red-black tree | `TreeNode { key, parent, left, right, meta }`, 24 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
+| Red-black tree (order-statistic) | `TreeNode { key, parent, left, right, meta, count, weight }`, 32 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`, `rb_link_before`, `tree_select`, `tree_rank`, `tree_weight`, `tree_set_weight`, `tree_total_weight`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
 | Hash set / multiset | `HashNode { hash, next, prev }`, 16 bytes | a `[*]u32` bucket array | `hash_buckets_init`, `hash_node_init`, `hash_mix`, `hash_insert`, `hash_insert_unique`, `hash_erase`, `hash_find`, `hash_find_next`, `hash_count`, `hash_rehash_step`, `hash_rehash_all`, `hash_split_find/insert/insert_unique/erase`, `hash_validate`, `hash_try_*` |
 | Timer wheel | the same `Link`, plus `deadlines: [*]u64` | `Wheel { now, base }` and 257 sentinel hooks | `wheel_init`, `wheel_add`, `wheel_cancel`, `wheel_tick`, `wheel_now` |
 | Addressable min-heap | one `u32` position | `[*]HeapSlot { key, node }`, slot 0 the header | `heap_init`, `heap_push`, `heap_pop`, `heap_top`, `heap_key`, `heap_erase`, `heap_update`, `heap_decrease_key`, `heap_build`, `heap_contains`, `heap_size`, `heap_validate`, `heap_try_*` |
@@ -1116,6 +1116,22 @@ missing child, so the color of a missing child reads as black with no test.
 Erase is by index with no search and never moves another element, so
 handles stay valid. In-order iteration uses the parent links: no recursion,
 no stack. Height is at most `2 * log2(n + 1)`.
+
+The tree is an order-statistic tree. Every hook has a weight (1 unless
+set) and the tree keeps the total weight of each subtree in the hook,
+updated on every link, unlink and rotation and checked by `tree_validate`.
+`tree_select(nodes, h, rank)` is the element covering a position and
+`tree_rank(nodes, h, i)` the total weight before an element, both
+O(log n); with unit weights these are index-to-element and
+element-to-index in the in-order sequence. `tree_set_weight` changes one
+hook's weight and fixes its ancestors, so a client that needs positions
+over a subset (the visible elements of an edit sequence) gives the others
+weight 0; one field and one sum serve both, where a "visible" flag would
+need a second count. A tree can also be ordered by position alone: give
+every hook the same key and insert with `rb_link_after(nodes, h, finger,
+i)` (`NIL`: at the front) or `rb_link_before(nodes, h, pos, i)` (`NIL`: at
+the back), which compare no keys. That is a sequence with O(log n) insert,
+erase, select and rank and stable element handles.
 
 The hash set stores the 64-bit hash in the hook and compares hashes only.
 For `u64` keys that makes it an exact map with no comparison step:
@@ -1185,10 +1201,11 @@ ns for a pointer `list_head` in C; erase by handle 19.3 ns against 57.4
 map at 1M (30.7 ns) while insert plus erase is 12 times faster than the
 map; a timer wheel event 16.5 ns against 37.5 ns through the heap. The
 red-black tree is the exception: a pointer-linked C tree of the same
-algorithm is 1.9 times faster in L1 (find 9.8 against 18.9 ns) and 1.3 to
-1.5 times at 1M, from the multiply by the 24-byte hook size on each link
-and one bounds check per level (`benchmarks/stdlib/RESULTS.md`, "Intrusive
-containers", has every row and the experiments).
+algorithm (with no subtree counts) is 1.6 times faster in L1 (find 9.3
+against 15.0 ns, insert 13.5 against 25.5 ns) and about 1.2 to 1.5 times
+at 1M, from one bounds check per level and the count maintenance
+(`benchmarks/stdlib/RESULTS.md`, "Intrusive containers" and "Order-statistic
+tree", has every row and the experiments).
 
 `ring_push`/`ring_pop` (and `rings` between threads) remain the tool for a
 bounded FIFO of small copyable values: they store the values themselves and
@@ -1224,18 +1241,24 @@ Both examples are compiled, interpreted and run by
 | --- | --- | --- | --- | --- |
 | `Link` | 8 | 4 | next 0, prev 4 | 16 |
 | forward list / queue hook, heap position | 4 | 4 | — | 32 |
-| `TreeNode` | 24 | 8 | key 0, parent 8, left 12, right 16, meta 20 | 5.3 |
+| `TreeNode` | 32 | 8 | key 0, parent 8, left 12, right 16, meta 20, count 24, weight 28 | 4 |
 | `HashNode` | 16 | 8 | hash 0, next 8, prev 12 | 8 |
 | `HeapSlot` | 16 | 8 | key 0, node 8 | 8 |
 
 `TestE2EStdlibIntrusiveLayout` pins these with `static_assert` over
 `size_of`, `align_of` and `offset_of`. Overhead per element against the
 pointer designs on a 64-bit target: list 8 bytes (Linux `list_head` and
-Boost `list_member_hook` 16), singly linked 4 (8), tree links and color 16
-(Linux `rb_node` 24, Boost `set_member_hook` 24 or 32), hash chain 8 plus
+Boost `list_member_hook` 16), singly linked 4 (8), tree links, color, subtree count and weight 24
+(Linux `rb_node` 24 and Boost `set_member_hook` 24 or 32, neither with a
+count), hash chain 8 plus
 the cached 8-byte hash (`hlist_node` 16), heap handle 4. The tree hook
 keeps the color in its own word: the `u64` key aligns the hook to 8 bytes,
-so packing the color into a link bit would not shrink it. A tree descent
+so packing the color into a link bit would not shrink it. At 32 bytes a
+link is scaled by a shift instead of a multiply, which is why the hook
+grew from 24 bytes to carry the count and the weight: in L1 the
+order-statistic tree is faster than the 24-byte tree without counts was
+(find 15.0 against 17.8 ns, insert 25.5 against 29.0 ns), and it uses a
+third more memory. A tree descent
 reads one hook per level and nothing else; with the key beside the links a
 level is one cache line at most. Keep payload that is not needed during
 traversal in the element array, and split rarely used payload fields into
@@ -2434,6 +2457,53 @@ crashes and restarts driving the source from `SimClock`, and as typed
 command histories. `testrunner/timesim_example_test.go` runs it under the
 Go suite; `.github/workflows/testing.yml` runs it with `oak test`.
 
+
+## `testing/laws`: ready-made test properties (`import("testing/laws")`)
+
+`stdlib/testing/laws.oak` (`docs/spec/111-test-properties.md` sections 3 and
+4). One generic `law_*` function per property, operands first, then the
+functions, then the invariant id; equality and order are arguments, so the
+laws apply to records as well as scalars. Functions and operations:
+`law_idempotent_by`, `law_involution`, `law_round_trip_by`,
+`law_commutative_by`, `law_associative_by`, `law_identity`, `law_absorbing`,
+`law_distributive`, `law_monotone_by`, `law_deterministic`. Relations:
+`law_equivalence`, `law_partial_order`, `law_total_order`, `law_connex`.
+Lattices: `law_semilattice`, `law_join_semilattice`, `law_meet_semilattice`,
+`law_join_order`, `law_meet_order` (the induced order, the bound, the least or
+greatest bound, monotonicity), `law_bounded_join`, `law_bounded_meet`,
+`law_bounded_lattice`, `law_lattice` (with absorption),
+`law_distributive_lattice`. Case analysis: `law_exhaustive`, `law_exclusive`,
+`law_partition`, `law_classifies`, `law_machine_total`,
+`law_machine_deterministic`, and the whole-domain forms `law_exhaustive_all`,
+`law_exclusive_all`, `law_partition_all`, `law_classifies_all`. Recognizers:
+`law_sound`, `law_complete`, `law_decides`. Operations on a system under test
+(`step: ([*]S, C) -> u64`): `law_op_idempotent`, `law_op_commute`,
+`law_preserves`, `law_atomic`, `law_durable` with the crash point `Fuse`
+(`fuse_none`, `fuse_after`, `fuse_draw`, `fuse_step`), `law_converges`,
+`law_converges_exactly_once`, `law_inflationary`, `law_state_convergent`,
+`law_eventually_agree` (a liveness failure). A failure keeps the caller's id
+and records the trace event `laws.TRACE` with the law and clause codes.
+`examples/testing/laws` is the worked example, including `causal_frontier`
+and the `crdt` counters and registers held to the lattice and convergence
+laws; `testrunner/laws_example_test.go` breaks each instance in one place.
+
+## `testing/consistency`: consistency and isolation checkers (`import("testing/consistency")`)
+
+`stdlib/testing/consistency.oak` (`docs/spec/111-test-properties.md` sections
+5 to 8), over the `History` of `testing/simulation`. Order checkers against a
+sequential model `(u64, simulation.Op) -> Option[u64]`: `linearizable`,
+`sequential`, `serializable`, `strict_serializable`, and the general
+`check_order` — one memoized depth-first search whose precedence table is the
+only difference between them, with a caller-owned `[*]u64` memo and a step
+budget. Observation checkers over the set-observation workload (writes of
+kind `ADD` with unique ids, reads of kind `READ` returning the set observed):
+`reads_justified`, `read_your_writes`, `monotonic_reads`, `monotonic_writes`,
+`writes_follow_reads`, `consistent_prefix`, `causal`. Each returns a
+`Verdict { result, reason, op, other, steps }` whose result is `HOLDS`,
+`VIOLATION` or `UNKNOWN`; `check(v, id)` fails the test on anything but
+`HOLDS`, so an undecided history is never a pass. `examples/testing/consistency`
+has the classic anomalies and the differential properties.
+
 ## `timenative`: the operating system's clocks (`import("timenative")`)
 
 `stdlib/timenative.oak` is the native realization of a `TimeSource`, and the
@@ -2486,14 +2556,18 @@ uint8_t *buf, size_t len)`, as a pointer and a length for that call
 (`92-ffi.md` §2.5), and returns how many bytes the host took;
 `host_write_all` retries short writes and reports whether every byte went;
 `host_stdout()`/`host_stderr()` are the two descriptors a host is expected
-to tell apart. Hosted builds define the hook over the C library (weak, so a
-harness may still supply its own), a freestanding build takes the kernel's
-or firmware's definition, and a build with neither writes nothing and
-reports zero — the binding goes through a null-checked shim, never the
-weak address itself. Text formatting stays in caller storage (`float`,
-`strings`); this package is the one place a program admits it writes to
-the host. `compiler/e2e_host_test.go` runs it hosted and cross-compiles it
-for a Cortex-M4 with no libc symbol.
+to tell apart. Hosted builds define the hook as `write(2)` on the descriptor
+the caller names (weak, so a harness may still supply its own): nothing is
+buffered, the count is what the host took, and a write the host refuses is
+a negative count, so `host_write_all` is false when a byte did not go. A
+freestanding build takes the kernel's or firmware's definition, and a build
+with neither writes nothing and reports zero — the binding goes through a
+null-checked shim, never the weak address itself. Text formatting stays in
+caller storage (`float`, `strings`); this package is the one place a
+program admits it writes to the host. `compiler/e2e_host_test.go` runs it
+hosted and cross-compiles it for a Cortex-M4 with no libc symbol;
+`host_capabilities_cli_test.go` (`TestHostWriteReportsFailure`) closes and
+fills standard output and writes to descriptor 4.
 
 ## Host capabilities: process inputs, streams and entropy
 
@@ -2572,8 +2646,9 @@ host error, 0 without reading when the tail is full — compact first) and
 drains its live bytes to one (`streamnative_drain`, possibly short;
 `streamnative_drain_all` retries), declaring `Host.Read` and `Host.Write`.
 Reads use the generated `oak_host_read` shim, read(2) with EINTR retried
-behind a weak hook; writes use the host boundary's write hook. A
-freestanding build reads through the firmware's hook or sees end of input.
+behind a weak hook; writes use the host boundary's write hook, write(2) on
+the same terms, so a failed drain is a negative count. A freestanding
+build reads through the firmware's hook or sees end of input.
 The code between parses and formats bytes in the buffers, sans-I/O.
 `streamnative_read(fd, dst)` and `streamnative_write(fd, src)` are the same
 two hooks reported as a `stream.Transfer`: `End` at the end of the input,
@@ -2627,7 +2702,15 @@ a test hands the same code a fixed array and an arena with a failure plan.
 The shims the code generator defines map anonymous pages on macOS and Linux
 (zero and committed lazily), take 64 KiB-aligned zeroed memory from
 wasi-libc's allocator in a WASI module, and call a kernel's weak hooks on a
-freestanding target, failing without them.
+freestanding target, failing without them. A request the host cannot map
+fails and does nothing else. The WASI shim does not leave that to its
+allocator, whose arithmetic near the top of the address space wraps or
+aborts (`docs/spec/90-backend.md` §2a): it asks for no more than
+`PTRDIFF_MAX` less three pages, so a WASI region is smaller than
+2 GiB - 192 KiB, and it frees without writing to it a block that does not
+lie inside the module's memory. `host_capabilities_cli_test.go`
+(`TestPagesMappedAtTheEdge`) asks the host and a WASI module for
+4 GiB - 1 bytes, and a module over an allocator that wraps.
 
 ### `entropysim`: entropy from the tape (`import("entropysim")`)
 

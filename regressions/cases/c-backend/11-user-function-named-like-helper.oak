@@ -1,0 +1,15 @@
+// A user function may be named `add_u32`: the name is not reserved in Oak. The
+// review found it emitted as `oak_add_u32`, the name of the emitter's
+// arithmetic helper, and the file rejected by the C compiler.
+// finding: c-backend F11; compiler-pipeline F4
+// roadmap: A13
+// probe: verify-backends/cb/p28/f_add_u32.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+add_u32: (a: u32, b: u32): u32 = a + b + u32(1)
+
+main: (): i32 {
+  x: u32 = add_u32(u32(20), u32(21))
+  i32_bits_u32(x)
+}

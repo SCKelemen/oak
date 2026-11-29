@@ -1,0 +1,18 @@
+// A match over a sum type can be an operand of an expression. The review found
+// `( /* match expression */ )` emitted in that position.
+// finding: c-backend F12; adt-patterns-records F6
+// roadmap: A2
+// probe: verify-backends/cb/f12b.oak
+// frontend: accept
+// build: exit 11
+// sanitize: clean
+Color: type = Red | Green | Blue
+
+wild_inline: (c: Color): u32 = u32(10) + (c ?
+  | .Red => u32(1)
+  | _ => u32(2))
+
+main: (): i32 {
+  c: Color = .Red
+  i32_bits_u32(wild_inline(c))
+}

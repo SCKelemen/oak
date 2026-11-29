@@ -1,0 +1,21 @@
+// A literal match that is a function's result evaluates its scrutinee once:
+// `next` returns 1 the first time, so the second arm gives 20. The review
+// found the call made once per arm.
+// finding: redteam-memory-safety MS-2; c-backend F6
+// roadmap: A1, A2
+// probe: redteam-memory-safety/p/y01.oak
+// frontend: accept
+// build: exit 20
+// sanitize: clean
+COUNTER: u32 = 0
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+next: (): u32 {
+  COUNTER = COUNTER + u32(1) + spin(u32(2))
+  COUNTER == u32(1) ? u32(1) | u32(0)
+}
+
+main: (): i32 {
+  next() ? | 0 => 10 | 1 => 20 | _ => 30
+}

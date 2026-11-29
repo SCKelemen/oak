@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -116,6 +117,24 @@ func TestWASISolver(t *testing.T) {
 	if err != nil || !model.Satisfiable || !satisfies(chain, model.Model) {
 		t.Fatalf("invalid model for implication chain: %v", err)
 	}
+	// A verdict that standard output did not take is exit status 1: the
+	// command's write hook (tools/solver-wasi/main.c) records the write the
+	// host refused, here on a descriptor opened for reading only.
+	t.Run("undelivered verdict", func(t *testing.T) {
+		readOnly, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer readOnly.Close()
+		cmd := exec.CommandContext(t.Context(), "node", "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, "sat")
+		cmd.Stdin = bytes.NewReader(sat)
+		cmd.Stdout = readOnly
+		cmd.Stderr = os.Stderr
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Fatalf("standard output opened for reading only: %v, want exit status 1", err)
+		}
+	})
 
 	variables, clauses := pigeonhole(6)
 	cnf := cnfOf(variables, clauses)

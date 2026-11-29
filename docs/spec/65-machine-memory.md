@@ -20,6 +20,13 @@ Native-width integers, pointers, booleans, records, sums, and aggregates are not
 v1 carriers. Their width, provenance, layout, or lock-freedom contracts must be
 specified before they can become atomic carriers.
 
+A refinement of a carrier (`20-types.md` §12) is not a carrier either:
+`Atomic[Slot]` is refused (`OAK-T0604`). A cell is zero-initialized and
+`atomic_fetch_add_*` adds in place, so a cell of a refinement would hold,
+and its loads would return, values that no construction `Slot(v)` checked.
+A cell holds a base value: declare `Atomic[u16]`, store a `Slot` into it
+freely, and construct `Slot(v)` from a loaded value where one is needed.
+
 A source cell is declared directly:
 
 ```text
@@ -233,19 +240,23 @@ atomic_exchange_acq_rel(cell, value) -> T
 atomic_exchange_seq_cst(cell, value) -> T
 ```
 
-Fetch-sub, fetch-and, fetch-or, and fetch-xor complete C11's fetch family
-(`89-atomic.md` §3): each exists for all five orders, returns the prior
-value, writes `prior op value` at the carrier's width, and lowers to
-`atomic_fetch_{sub,and,or,xor}_explicit`. With `import("atomic")` every
-builtin of this chapter is also spelled `atomic.<operation>_<order>`; the
-two spellings are one operation.
-
 Fetch-add returns the pre-add value and exists for all five orders. Fences exist
 for acquire, release, acq-rel, and seq-cst. Atomic exchange is a normative
 source builtin: it is legal at every RMW order (the `rmw` row of
 `Oak.MemoryOrder.legal`), carries the `Memory.AtomicRMW` effect, lowers to
 `atomic_exchange_explicit`, and is exercised end to end by the zero-copy
 receive path (`compiler/e2e_zero_copy_test.go`, `compiler/e2e_atomic_fields_test.go`).
+
+A cell holds only values of its carrier, and a read-modify-write computes in
+the carrier's width: `atomic_fetch_add` leaves `old + value` reduced mod `2^N`
+in an `N`-bit cell, in two's complement for a signed carrier. It never traps,
+has no undefined result and never widens the cell. This is the wrap `+` has on
+the carrier itself (`20-types.md` §11.1) and the one C11 gives
+`atomic_fetch_add_explicit` on `_Atomic(T)` (C11 7.17.7.5): a `u32` cell
+holding 16 that is given `2^32 - 8` holds 8. Every realization computes it so;
+`compiler/differential_atomic_width_test.go` holds the interpreter and the
+compiled C to the same values for every carrier and operation, at and across
+each wrap point.
 
 ## 5. Effects and shared semantic authority
 
@@ -335,7 +346,6 @@ is one instruction on that base, or the exclusive loop:
 | `atomic_store_relaxed` / `_release` / `_seq_cst` | `str` / `stlr` / `stlr` |
 | `atomic_fence_acquire` / `_release` / `_acq_rel` / `_seq_cst` | `dmb ishld` / `dmb ish` / `dmb ish` / `dmb ish` |
 | `atomic_fetch_add_*`, `atomic_exchange_*` | `ldxr`\|`ldaxr` (acquire when the order acquires) … `stxr`\|`stlxr` (release when it releases), `cbnz` on the status |
-| `atomic_fetch_sub_*`, `atomic_fetch_and_*`, `atomic_fetch_or_*`, `atomic_fetch_xor_*` | the same loop with `sub`, `and`, `orr`, `eor` between the exclusive load and store |
 | `atomic_compare_exchange_<s>_<f>` | the same loop around `cmp`/`b.ne`; the load takes the acquire form when either order acquires, the store the release form when the success order releases |
 
 Every order maps to a form at least as strong as it asks (the CAS load is
@@ -371,9 +381,32 @@ loop is.
 
 ## 8. Reference evaluator
 
-The Go evaluator keeps one persistent `sync/atomic.Int64` cell per Oak atomic
-cell. It executes load/store/fetch-add and sequential strong-CAS value semantics.
-Read-modify-writes wrap at the carrier's width, as every backend's cell does.
+The Go evaluator keeps one persistent cell per Oak atomic cell
+(`object.AtomicCell`, over a `sync/atomic.Int64`). It executes
+load/store/exchange, the fetch family (add, subtract, and, or, xor) and
+sequential strong-CAS value semantics.
+
+The cell records its carrier: the `T` of the `Atomic[T]` in the declaration
+that creates it — a named cell's annotation, an array's element type, a record
+field's declared type — which is where the C lowering takes `_Atomic(T)` from.
+A cell is never copied or converted (§1), so that is the carrier of every
+operation that reaches it. Every value that enters the cell is reduced to the
+carrier first (the low `N` bits, sign-extended for a signed carrier): the value
+of a store or an exchange, both operands of a compare-exchange, and the sum of
+a fetch-add. A loaded or returned value is therefore always a carrier value,
+and a fetch-add wraps where the compiled cell wraps (§4). The evaluator's
+integers are otherwise 64 bits wide, so a cell without a carrier would hold
+`2^32 + 8` where a `u32` cell holds 8.
+
+Storage that holds cells is zero-initialized by the evaluator's one
+zero-value routine (`evaluator/zero.go`), the routine that builds every other
+declaration without an initializer. A record that holds a cell therefore
+starts its other fields at the zero of their own types (`10-syntax.md` §2):
+`false` for a `Bool`, the first variant with a zero payload for a sum
+(`30-adts-patterns.md` §2), and every element of an owned array at its own
+zero. An array of such records and a global of such a record type are built
+the same way, and every cell is its own object.
+
 Go atomics over-strengthen several Oak order variants, so the evaluator is not
 a weak-memory oracle. Exact order behavior belongs to generated-C/ISA tests and
 the formal memory model.
@@ -426,6 +459,9 @@ Acceptance spans the whole executable stack:
   zero-allocation;
 - evaluator tests execute both success and mismatch paths, including returned
   observed values and unchanged-on-failure storage;
+- the evaluator and the compiled C are compared on every carrier and every
+  atomic operation at and across the carrier's wrap point, for both signs, on
+  every kind of atomic storage (`compiler/differential_atomic_width_test.go`);
 - generated C is checked for strong C11 CAS, exact order constants, no heap
   calls, and no runtime order dispatch;
 - native C execution validates CAS success/failure semantics;
@@ -456,7 +492,7 @@ Acceptance spans the whole executable stack:
 | global seq-cst order/read visibility | specified + implemented + Lean-modeled in chapter 68 |
 | language-level memory relation set | explicit through seq-cst |
 | C refinement of the total arithmetic macros | proved: `Oak.ArithmeticRefinement` transliterates `OAK_ARITH_U`/`OAK_ARITH_I` and proves each body equal to the fixed-width operator; `codegen/arithmetic_refinement_test.go` pins the emitted text |
-| order tables and builtin catalogue | correspondence: `Oak.MemoryOrderRefinement` decides the `legal`/`casLegal` tables and the 49-builtin catalogue, `semir/memory_refinement_test.go` pins the same against the Go decision procedures |
+| order tables and builtin catalogue | correspondence: `Oak.MemoryOrderRefinement` decides the `legal`/`casLegal` tables and the 29-builtin catalogue, `semir/memory_refinement_test.go` pins the same against the Go decision procedures |
 | strong compare-exchange helper | refinement: `Oak.CompareExchangeRefinement` proves the `__oak_cas_*` body meets §3's value contract over C11's primitive; `codegen/compare_exchange_refinement_test.go` pins the text |
 | checked, saturating, trapping arithmetic and checked shifts | refinement: `Oak.CheckedArithmeticRefinement` proves the helper decisions against 20-types §11.1a over the overflow builtins' contract; `codegen/checked_arithmetic_refinement_test.go` pins the text |
 | explicit integer conversions | refinement: `Oak.ConversionRefinement` proves the `oak_conv_*` bodies to 20-types §11.1 for every admitted pair; pinned by `codegen/conversion_refinement_test.go` and `compiler/e2e_conversion_refinement_test.go` |

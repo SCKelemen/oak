@@ -217,6 +217,8 @@ var packagePlacements = map[string]placement{
 	"testing/hypothesis":   {layerVerification, capability},
 	"testing/fuzz":         {layerVerification, capability},
 	"testing/stress":       {layerVerification, capability},
+	"testing/laws":         {layerVerification, capability},
+	"testing/consistency":  {layerVerification, capability},
 	"entropysim":           {layerVerification, capability},
 	"net/internal/nettest": {layerVerification, target},
 	"net/http/httptest":    {layerVerification, target},
