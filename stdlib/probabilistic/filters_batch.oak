@@ -1,0 +1,88 @@
+// Batch query and fill count. Composed into package probabilistic/filters
+// by source.go.
+//
+// cuckoo_contains_batch answers many keys against one cuckoo filter. It
+// validates the configuration once and works through the keys in chunks of
+// BATCH_CHUNK in two passes: the first mixes each hash and reads the key's
+// two bucket words into chunk-local arrays, the second compares. Nothing in
+// the first pass waits on the loaded words except the copy, so a chunk's
+// cache misses are in flight together (the structure of RocksDB's
+// MultiGet). Oak has no prefetch primitive; the early read is an ordinary
+// load whose value the second pass uses. out[i] is 1 when hashes[i] may be
+// present and 0 when it is certainly absent, exactly the answer of
+// cuckoo_contains, and the result is the number of ones. `out` must be at
+// least as long as `hashes` (`.StorageTooSmall` otherwise, nothing
+// written); bytes of `out` past len(hashes) are untouched.
+//
+// The same two-pass form was built and measured for the Bloom, blocked
+// Bloom and xor queries and for blocked insertion; none was faster than the
+// single-key loop (benchmarks/stdlib/RESULTS.md), so they are not here.
+
+pub BATCH_CHUNK: u32 = 32
+
+pub cuckoo_contains_batch: (storage: []u64, cfg: Cuckoo, hashes: []u64, out: [*]u8): Result[u32, Error] {
+  !cuckoo_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cuckoo_words(cfg) || len(out) < len(hashes) ? { .Err(.StorageTooSmall) } | {
+    fps: [32]u64
+    homes: [32]u32
+    others: [32]u32
+    firsts: [32]u64
+    seconds: [32]u64
+    stash: u64 = storage[cfg.buckets]
+    stash_fp: u64 = stash & u64(65535)
+    stash_at: u32 = u32_trunc_u64(stash >> u64(16))
+    n: u32 = len(hashes)
+    hits: u32 = u32(0)
+    start: u32 = u32(0)
+    while start < n {
+      m: u32 = n - start < BATCH_CHUNK ? n - start | BATCH_CHUNK
+      i: u32 = u32(0)
+      while i < m {
+        h: u64 = mix64(hashes[start + i] ^ cfg.seed)
+        fp: u64 = cuckoo_fingerprint(h)
+        home: u32 = cuckoo_home(cfg, h)
+        other: u32 = cuckoo_alt(cfg, home, fp)
+        fps[i] = fp
+        homes[i] = home
+        others[i] = other
+        firsts[i] = storage[home]
+        seconds[i] = storage[other]
+        i = i + u32(1)
+      }
+      i = u32(0)
+      while i < m {
+        fp: u64 = fps[i]
+        in_bucket: u64 = cuckoo_match(firsts[i], fp) | cuckoo_match(seconds[i], fp)
+        present: u8 = in_bucket != u64(0) || (stash_fp == fp && (stash_at == homes[i] || stash_at == others[i])) ? u8(1) | u8(0)
+        out[start + i] = present
+        hits = hits + u32(present)
+        i = i + u32(1)
+      }
+      start = start + m
+    }
+    .Ok(hits)
+  }
+}
+
+// popcount64: the number of set bits, by the SWAR reduction (Warren,
+// "Hacker's Delight", section 5-1); scalar so that it extracts.
+popcount64: (x: u64): u64 {
+  a: u64 = x - ((x >> u64(1)) & u64(0x5555555555555555))
+  b: u64 = (a & u64(0x3333333333333333)) + ((a >> u64(2)) & u64(0x3333333333333333))
+  c: u64 = (b + (b >> u64(4))) & u64(0x0F0F0F0F0F0F0F0F)
+  (c * u64(0x0101010101010101)) >> u64(56)
+}
+
+// count_ones: the number of set bits in a view of words. For a Bloom or
+// blocked Bloom filter's storage this is the fill; with m bits and k probes
+// the expected false-positive rate is (ones / m)^k, and the number of
+// distinct keys added is about -(m / k) ln(1 - ones / m) (Swamidass and
+// Baldi 2007).
+pub count_ones: (storage: []u64): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(storage) {
+    total = total + popcount64(storage[i])
+    i = i + u32(1)
+  }
+  total
+}
