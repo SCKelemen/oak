@@ -5,10 +5,12 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
 	"github.com/SCKelemen/oak/stdlib"
+	"github.com/SCKelemen/oak/token"
 )
 
 // The uncached traversal is an independent compatibility oracle for the field
@@ -130,4 +132,40 @@ func TestWalkSyntaxConcurrentPlans(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) {
+	call := &ast.InvocationExpression{Function: &ast.Identifier{Value: "pick"}, Arguments: []ast.Expression{}}
+	record := &ast.RecordLiteral{Fields: map[string]ast.Expression{"value": call},
+		FieldOrder: []ast.RecordField{{Name: "value", Value: call}}}
+	program := &ast.Program{Statements: []ast.Statement{&ast.ExpressionStatement{Expression: record}},
+		LeadingTriviaTokens: []token.Token{{Literal: "// source"}}}
+
+	for _, graph := range []bool{false, true} {
+		var copies map[any]reflect.Value
+		if graph {
+			copies = make(map[any]reflect.Value)
+		}
+		cloned := cloneSyntaxGraph(reflect.ValueOf(program), copies).Interface().(*ast.Program)
+		if !reflect.DeepEqual(cloned, program) {
+			t.Fatalf("graph=%t: original and clone differ before mutation", graph)
+		}
+		r := cloned.Statements[0].(*ast.ExpressionStatement).Expression.(*ast.RecordLiteral)
+		first := r.Fields["value"].(*ast.InvocationExpression)
+		ordered := r.FieldOrder[0].Value.(*ast.InvocationExpression)
+		if first == call || first.Function == call.Function || (first == ordered) != graph {
+			t.Fatalf("graph=%t: incorrect identity for a shared call", graph)
+		}
+		if graph && copies[call].Interface() != first {
+			t.Fatal("source call does not map to the checker-visible clone")
+		}
+		first.Function.(*ast.Identifier).Value = "changed"
+		delete(r.Fields, "value")
+		r.FieldOrder[0].Name = "changed"
+		cloned.LeadingTriviaTokens[0].Literal = "// changed"
+		if record.Fields["value"] != call || record.FieldOrder[0].Name != "value" ||
+			call.Function.(*ast.Identifier).Value != "pick" || program.LeadingTriviaTokens[0].Literal != "// source" {
+			t.Fatalf("graph=%t: clone changed source syntax", graph)
+		}
+	}
 }
