@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"fmt"
 	"github.com/SCKelemen/oak/token"
+	"maps"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -174,21 +176,22 @@ type Record struct {
 
 func (r *Record) Type() ObjectType { return RECORD_OBJ }
 func (r *Record) Kind() ObjectKind { return RECORD }
+
+// Inspect prints the fields in name order. Fields is a Go map, whose
+// iteration order changes from one call to the next, and this text is what
+// a counterexample row of `oak prove` and the REPL show: the same record
+// prints the same way on every run, and equal records print alike.
 func (r *Record) Inspect() string {
 	var out bytes.Buffer
 	out.WriteRune('{')
-
-	first := true
-	for field, value := range r.Fields {
-		if !first {
+	for i, field := range slices.Sorted(maps.Keys(r.Fields)) {
+		if i > 0 {
 			out.WriteString(", ")
 		}
 		out.WriteString(field)
 		out.WriteString(": ")
-		out.WriteString(value.Inspect())
-		first = false
+		out.WriteString(r.Fields[field].Inspect())
 	}
-
 	out.WriteRune('}')
 	return out.String()
 }
@@ -722,6 +725,11 @@ func (kind ObjectKind) String() string {
 // TypeChecker.ArithmeticType) so evaluation wraps fixed-width arithmetic
 // like the compiled backend. Without one the interpreter computes on
 // untyped 64-bit integers.
+//
+// A caller that has the checker installs all of it with SetCheckedTypes.
+// The widths alone leave the interpreter without the sum type the checker
+// resolved a shorthand constructor to, and it then refuses a variant name
+// that two sum types have (docs/spec/30-adts-patterns.md section 2).
 func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool)) {
 	e.arithmeticWidths = oracle
 }
