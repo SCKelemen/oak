@@ -1,0 +1,18 @@
+// Copy stdin to stdout without interpreting the bytes.
+package main
+
+import("stream")
+import("streamnative")
+
+read_stdin: (dst: [*]u8): stream.Transfer effects { Host.Read } =
+  streamnative.streamnative_read(streamnative.streamnative_stdin(), dst)
+
+write_stdout: (src: []u8): stream.Transfer effects { Host.Write } =
+  streamnative.streamnative_write(streamnative.streamnative_stdout(), src)
+
+main: (): i32 {
+  scratch: [1]stream.CopyBuffer[32768]
+  result: stream.Copy = stream.copy(read_stdin, write_stdout, span(&scratch))
+  eof: Bool = result.source ? | .End => true | _ => false
+  eof && stream.is_ready(result.sink) && result.taken == result.given ? i32(0) | i32(1)
+}

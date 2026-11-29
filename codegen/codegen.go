@@ -2613,7 +2613,10 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 		}
 		if !emitted {
 			cg.write("/* forward declarations; OAK_INLINE marks private leaf helpers the C\n   compiler must inline at every optimization level (the external\n   definition is still emitted: C99 extern inline) */\n")
-			cg.write("#define OAK_INLINE extern inline __attribute__((always_inline))\n")
+			// A sanitized build defines OAK_INLINE without always_inline so
+			// each Oak function keeps its own frame and line in a report
+			// (toolchain.Sanitizers.CompileFlags).
+			cg.write("#ifndef OAK_INLINE\n#define OAK_INLINE extern inline __attribute__((always_inline))\n#endif\n")
 			emitted = true
 		}
 		// An extern binding declares the foreign symbol it asserts

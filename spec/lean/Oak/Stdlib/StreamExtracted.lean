@@ -219,6 +219,27 @@ def copy_gave (c : Copy) (t : Transfer) (fuel : Nat) : Option (Copy) := do
   let cause : Int32 := (if over then (0 : Int32) else t.cause)
   pure ({ limit := c.limit, taken := c.taken, given := (c.given + (n.toUInt64)), lo := (c.lo + n), hi := c.hi, source := c.source, source_cause := c.source_cause, sink := status, sink_cause := cause } : Copy)
 
+def copy_resume_source (c : Copy) (fuel : Nat) : Option (Copy) := do
+  let next : Copy := c
+  let next := { next with source := Status.Ready }
+  let next := { next with source_cause := (0 : Int32) }
+  pure next
+
+def copy_resume_sink (c : Copy) (fuel : Nat) : Option (Copy) := do
+  let next : Copy := c
+  let next := { next with sink := Status.Ready }
+  let next := { next with sink_cause := (0 : Int32) }
+  pure next
+
+def copy_checked (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
+  let r1 ← (
+    if (decide (t.count > offered)) then (do
+      let r2 ← failed (0 : UInt32) (0 : Int32) fuel
+      pure r2)
+    else (do
+      pure t))
+  pure r1
+
 def drive_stalls (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt8) := do
   let r1 ← ready (0 : UInt32) fuel
   pure (r1, dst)

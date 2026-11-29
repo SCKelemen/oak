@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"context"
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -40,11 +42,37 @@ func buildAndRunFrom(t *testing.T, name string, comp Compilation, ccFlags ...str
 	return runE2EBinary(t, buildE2EBinary(t, name, comp, ccFlags...))
 }
 
+// e2eSanitizers is OAK_E2E_SANITIZE: the end-to-end programs built under
+// these sanitizers (docs/spec/115-tooling.md section 1a), elision included,
+// so one run checks every program's emitted C for undefined behavior and
+// memory errors and every elided check the checker proved. Empty: none.
+func e2eSanitizers(t *testing.T) toolchain.Sanitizers {
+	text := os.Getenv("OAK_E2E_SANITIZE")
+	if text == "" {
+		return nil
+	}
+	set, err := toolchain.ParseSanitizers(text)
+	if err != nil {
+		t.Fatalf("OAK_E2E_SANITIZE: %v", err)
+	}
+	if err := set.Check(target.Host()); err != nil {
+		t.Fatalf("OAK_E2E_SANITIZE: %v", err)
+	}
+	return set
+}
+
 func buildE2EBinary(t *testing.T, name string, comp Compilation, ccFlags ...string) string {
 	t.Helper()
 	cc, err := exec.LookPath("cc")
 	if err != nil {
 		t.Skip("no C compiler on PATH")
+	}
+	sanitizers := e2eSanitizers(t)
+	if sanitizers.Has(toolchain.Elision) {
+		comp = comp.WithElisionAudit()
+	}
+	if len(sanitizers.Runtime()) > 0 {
+		ccFlags = append(append([]string{"-g"}, sanitizers.CompileFlags(target.Host())...), ccFlags...)
 	}
 
 	dir := t.TempDir()
@@ -97,12 +125,21 @@ func runE2EBinary(t *testing.T, binPath string) (stdout string, exitCode int, ab
 	ctx, cancel := context.WithTimeout(context.Background(), runDeadline)
 	defer cancel()
 	run := exec.CommandContext(ctx, binPath)
+	sanitizers := e2eSanitizers(t)
+	if len(sanitizers.Runtime()) > 0 {
+		run.Env = sanitizers.Environment(target.Host(), os.Environ())
+	}
 	var captured, capturedStderr strings.Builder
 	run.Stdout = &captured
 	run.Stderr = &capturedStderr
 	err := run.Run()
 	if err != nil && capturedStderr.Len() != 0 {
 		t.Logf("compiled program %s stderr:\n%s", name, capturedStderr.String())
+	}
+	for _, line := range strings.Split(capturedStderr.String(), "\n") {
+		if runtime, reported := toolchain.ReportedBy(line); reported && len(sanitizers.Runtime()) > 0 {
+			t.Fatalf("compiled program %s: %s reported an error (OAK_E2E_SANITIZE=%s):\n%s", name, runtime, sanitizers, capturedStderr.String())
+		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		t.Fatalf("compiled program %s did not finish within %s (killed)", name, runDeadline)

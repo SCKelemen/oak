@@ -20,6 +20,14 @@ the default `-O2`, `--sanitize` runs the Oak side under ASan/UBSan for
 correctness only, `--skip-go` times Oak alone, and `--inspect DIR` keeps
 the generated C.
 
+For the end-to-end stream copy workload, run
+`python3 benchmarks/stdlib/streamcopy/run.py --output /tmp/streamcopy.json`.
+It builds the Oak example and C and Go references, verifies each binary's
+output by SHA-256, then times a 64 MiB cached regular file copied to
+`/dev/null`. All three use 32 KiB scratch. The Go reference wraps its file
+descriptors as `io.Reader` and `io.Writer` to select the userspace path in
+`io.CopyBuffer`. Each timed trial includes process startup.
+
 ## What is measured
 
 Each workload is one operation over one deterministic corpus, generated

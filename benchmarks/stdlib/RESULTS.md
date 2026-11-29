@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Binary stream copy, 2026-11-29
+
+Oak, C and Go each copied the same cached 64 MiB regular file through a
+32 KiB userspace buffer. All three reproduced the input SHA-256 in a
+regular output file before timing. Timed runs wrote to `/dev/null` and
+included process startup. The table gives the median of 15 trials per
+executable in rotating order on an Apple M5 Max running macOS 26.6, with
+Apple clang 21 at `-O2` and Go 1.27.3. The host was busy (one-minute
+load average above 260) and the sample ranges overlap.
+[Raw samples, checksum and revision](streamcopy-2026-11-29-m5max.json)
+
+| Implementation | Median elapsed |
+| --- | ---: |
+| Oak `stream.copy` | 22.42 ms |
+| C `read` and `write` | 20.87 ms |
+| Go `io.CopyBuffer` | 25.70 ms |
+
+Reproduce with `python3 benchmarks/stdlib/streamcopy/run.py --samples 15 --mib 64 --output /tmp/streamcopy.json`.
+
 ## Buffered stdout, 2026-11-29
 
 The `readlines` example normalized 262,144 copies of `oak\r\n` from a regular

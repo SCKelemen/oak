@@ -93,6 +93,48 @@ func verdictCacheKey(asmFn *asm.Function, fn *ast.FunctionStatement, functions m
 // verdictCacheKeyFor is verdictCacheKey for the compiler whose executable
 // has the given content digest.
 func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, declarations string) string {
+	return verdictCacheKeyWith(compiler, nativegen.Describe(asmFn), fn.String(), nil, nil, asmFn, fn, functions, declarations)
+}
+
+// baseReachedCallees collects the sorted transitive callee names reachable
+// from fn.Body so a driver validating multiple candidates of one function
+// avoids repeating the reflection walk over fn and its callees.
+func baseReachedCallees(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []string {
+	reached := map[string]bool{}
+	var reach func(f *ast.FunctionStatement)
+	var reachName func(name string)
+	reachName = func(name string) {
+		callee, isFunction := functions[name]
+		if !isFunction || reached[name] {
+			return
+		}
+		reached[name] = true
+		reach(callee)
+	}
+	reach = func(f *ast.FunctionStatement) {
+		identifiersUnder(f.Body, reachName)
+	}
+	reach(fn)
+	names := make([]string, 0, len(reached))
+	for name := range reached {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// verdictCacheKeyWith computes the exact same SHA-256 verdict key as
+// verdictCacheKeyFor while reusing precomputed assembly text, source text,
+// base reachable callees, and program function spellings when provided.
+func verdictCacheKeyWith(
+	compiler, description, sourceText string,
+	baseReached []string,
+	fnStrings map[string]string,
+	asmFn *asm.Function,
+	fn *ast.FunctionStatement,
+	functions map[string]*ast.FunctionStatement,
+	declarations string,
+) string {
 	h := sha256.New()
 	write := func(parts ...string) {
 		for _, part := range parts {
@@ -101,7 +143,7 @@ func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionSt
 		}
 	}
 	write("compiler-sha256", compiler)
-	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), nativegen.Describe(asmFn), fn.String(), declarations)
+	write(verdictCacheNamespace, asmFn.Arch, strconv.FormatBool(asmFn.PackedStackArgs), description, sourceText, declarations)
 	// The decider's budget setting: a verdict under the escalated budget
 	// (OAK_VERIFY_BUDGET) is not a verdict under the base one.
 	write("verify-budget", os.Getenv("OAK_VERIFY_BUDGET"))
@@ -123,7 +165,8 @@ func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionSt
 	// The functions the body can reach through calls, transitively: every
 	// identifier under the body that names a program function (an
 	// over-approximation of the calls, the safe direction for a key).
-	reached := map[string]bool{}
+	reached := make(map[string]bool, len(baseReached))
+	addedBeyondBase := false
 	var reach func(f *ast.FunctionStatement)
 	var reachName func(name string)
 	reachName = func(name string) {
@@ -132,12 +175,19 @@ func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionSt
 			return
 		}
 		reached[name] = true
+		addedBeyondBase = true
 		reach(callee)
 	}
 	reach = func(f *ast.FunctionStatement) {
 		identifiersUnder(f.Body, reachName)
 	}
-	reach(fn)
+	if baseReached != nil {
+		for _, name := range baseReached {
+			reached[name] = true
+		}
+	} else {
+		reach(fn)
+	}
 	if asmFn.Body != nil {
 		// A theorem-licensed rewrite is the verifier's reference body. Its
 		// call graph may differ from the original body even though both texts
@@ -166,15 +216,23 @@ func verdictCacheKeyFor(compiler string, asmFn *asm.Function, fn *ast.FunctionSt
 			continue
 		}
 		reached[name] = true
+		addedBeyondBase = true
 		reach(callee)
 	}
-	names := make([]string, 0, len(reached))
-	for name := range reached {
-		names = append(names, name)
+	names := baseReached
+	if baseReached == nil || addedBeyondBase {
+		names = make([]string, 0, len(reached))
+		for name := range reached {
+			names = append(names, name)
+		}
+		sort.Strings(names)
 	}
-	sort.Strings(names)
 	for _, name := range names {
-		write(name, functions[name].String())
+		if text, ok := fnStrings[name]; ok {
+			write(name, text)
+		} else {
+			write(name, functions[name].String())
+		}
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

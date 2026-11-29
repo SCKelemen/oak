@@ -2737,8 +2737,32 @@ and `write_all(into, src)`: it never waits, keeps the exact prefix on every
 stop, cannot overflow, and names a zero-progress answer `Stalled` so no
 loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `copy_request`, `copy_took`, `copy_gave`) is the same for a copy of at most
-`limit` bytes through scratch the consumer owns. A function literal that
-captures its realization is specialized into a direct call.
+`limit` bytes through scratch the consumer owns. With `read_full` and
+`write_all`, a function literal can capture local state and specialize to
+a direct call.
+
+For a binary stream, pass two named functions and a reusable scratch buffer.
+`read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
+has signature `([]u8) -> stream.Transfer`.
+
+```oak
+scratch: [1]stream.CopyBuffer[32768]
+c: stream.Copy = stream.copy(read_stdin, write_stdout, span(&scratch))
+```
+
+`c.given` counts bytes delivered. Inspect both endpoints for EOF or errors.
+To copy at most `n` bytes, use `stream.copy_run(read_stdin, write_stdout,
+span(&scratch), stream.copy_begin(n))`. After waiting for a blocked sink,
+continue with `stream.copy_run(read_stdin, write_stdout, span(&scratch),
+stream.copy_resume_sink(c))`. Keep the scratch with its state while bytes
+are pending. The same API works with named in-memory or simulated endpoints.
+[Binary copy example](../examples/io/streamcopy/main.oak) · [Deterministic sources and sinks](../examples/io/streamcopy/tests/copy_test.oak)
+
+```sh
+oak run examples/io/streamcopy < input.bin > copied.bin
+oak test --sim '^SimStreamCopyStops$' --seed 42 --runs 1000 examples/io/streamcopy/tests
+oak test --fuzz '^FuzzStreamCopy$' --seed 42 --runs 2000 examples/io/streamcopy/tests
+```
 
 ### `streamnative`: the byte-stream edge (`import("streamnative")`)
 

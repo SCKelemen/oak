@@ -631,7 +631,9 @@ static inline u32 oak_conv_u32_bits_f32( f32 x ) { union { f32 from; u32 to; } p
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE f32 oak_norm( f32 x, f32 y );
 i32 oak_main( void );
 
