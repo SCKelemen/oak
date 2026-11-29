@@ -13,8 +13,8 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v18 packs checked byte constructors in inline array stores.
-const wasmEncodeRevision = "oak.wasm.encode.v18/" + wasm.StorageProfile
+// v19 emits bounded vector copies for medium constant byte arrays.
+const wasmEncodeRevision = "oak.wasm.encode.v19/" + wasm.StorageProfile
 
 const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 

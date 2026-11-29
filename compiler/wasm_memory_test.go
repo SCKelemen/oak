@@ -357,7 +357,7 @@ trap(()=>e.make(base,0,0));
 
 func TestWasmByteArrayTemplates(t *testing.T) {
 	// Mix contextual literals and explicit byte constructors in two locals.
-	data := make([]byte, 193)
+	data := make([]byte, 97)
 	elements := make([]string, len(data))
 	for i := range elements {
 		data[i] = byte(91*i + 37)
@@ -366,8 +366,8 @@ func TestWasmByteArrayTemplates(t *testing.T) {
 			elements[i] = "u8(" + elements[i] + ")"
 		}
 	}
-	const decl = "a: [193]u8 = [%s]"
-	source := fmt.Sprintf(`make: (i: u32, value: u8): [193]u8 {
+	const decl = "a: [97]u8 = [%s]"
+	source := fmt.Sprintf(`make: (i: u32, value: u8): [97]u8 {
 		`+decl+`
 		a[i] = value
 		a
@@ -386,18 +386,18 @@ func TestWasmByteArrayTemplates(t *testing.T) {
 	module := runStorageModule(t, source, `
 const mem = new Uint8Array(e.memory.buffer);
 const expected = i => (91*i + 37) & 255;
-for(const k of [0, 192, 96]) {
+for(const k of [0, 96, 48]) {
   const at = e.make(k, 255);
-  for(let i = 0; i < 193; i++)
+  for(let i = 0; i < 97; i++)
     if(mem[at+i] !== (i === k ? 255 : expected(i))) throw Error("owned result at "+i);
-  mem.fill(0, at, at+193);
-  for(let i = 0; i < 193; i++)
+  mem.fill(0, at, at+97);
+  for(let i = 0; i < 97; i++)
     if(e.original(i) !== expected(i)) throw Error("modified template at "+i);
   const zero = e.zeroes();
   if(!mem.subarray(zero, zero+41).every(x => x === 0)) throw Error("stale zero array");
   mem.fill(255, zero, zero+41);
 }
-trap(() => e.make(193, 1));
+trap(() => e.make(97, 1));
 if(e.swap() !== 17) throw Error("assignment overwrote its own initializer");
 `)
 	if count := bytes.Count(module.Bytes, data); count != 1 {

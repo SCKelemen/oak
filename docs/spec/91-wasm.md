@@ -105,7 +105,9 @@ and trailing padding. The supported elements are fixed-width integers up to
 64 bits, fixed arrays, and nested structs of these types. Local objects occupy
 fixed per-function slots. Declarations initialize their storage on each
 execution. Large constant byte-array declarations copy from a shared template
-or fill an all-zero array in place. Each declaration owns its writable bytes.
+or fill an all-zero array in place. For medium templates, the emitter can use
+16-byte moves within the known source and destination bounds. Each declaration
+owns its writable bytes.
 The emitter rejects call cycles that would reenter a function
 with live slots. Each object is limited to 1 MiB and total reserved storage
 to 16 MiB. Explicit layout attributes and storage-backed variant payloads

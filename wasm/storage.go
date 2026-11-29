@@ -13,6 +13,11 @@ import (
 
 const maxStorage = 16 << 20
 
+type storageSlot struct {
+	at, size int
+	constant bool
+}
+
 type storagePlan struct {
 	data   []byte
 	end    int
@@ -27,7 +32,7 @@ func planStorage(functions []*function) (storagePlan, error) {
 	owned := map[string]bool{}
 	for _, f := range functions {
 		names = append(names, f.cfg.Name)
-		f.slots = map[optir.ValueID]int{}
+		f.slots = map[optir.ValueID]storageSlot{}
 		for _, block := range f.cfg.Blocks {
 			for _, op := range block.Operations {
 				if op.Code == optir.OpCall && len(op.Attributes) == 1 {
@@ -54,7 +59,7 @@ func planStorage(functions []*function) (storagePlan, error) {
 					layout.data = append(layout.data, data...)
 					constants[key] = at
 				}
-				f.slots[op.Results[0].ID] = at
+				f.slots[op.Results[0].ID] = storageSlot{at: at, size: len(key) / 2, constant: true}
 			}
 		}
 	}
@@ -69,7 +74,7 @@ func planStorage(functions []*function) (storagePlan, error) {
 				if err != nil {
 					return layout, err
 				}
-				f.slots[op.Results[0].ID] = layout.end
+				f.slots[op.Results[0].ID] = storageSlot{at: layout.end, size: n}
 				owned[f.cfg.Name] = true
 				layout.end = (layout.end + n + 15) &^ 15
 				if layout.end > maxStorage {
@@ -163,6 +168,31 @@ func (f *function) indexAddr(b *binary, op optir.Operation, stride, access int) 
 	return nil
 }
 
+// A template and an owned slot occupy disjoint, always-present ranges.
+// Only this planned case can expand an atomic memory.copy into vector moves.
+func (f *function) inlineTemplateCopy(b *binary, dstID, srcID optir.ValueID, n int) bool {
+	if n <= 32 || n > 128 || f.inlineBudget == nil {
+		return false
+	}
+	dst, haveDst := f.slots[dstID]
+	src, haveSrc := f.slots[srcID]
+	cost := 4 * ((n + 15) / 16)
+	if !haveDst || dst.constant || !haveSrc || !src.constant || n > dst.size || n > src.size || cost > *f.inlineBudget {
+		return false
+	}
+	for offset := 0; offset < n; offset += 16 {
+		// An unaligned tail repeats bytes from the preceding chunk. The
+		// template cannot alias the destination, so both writes agree.
+		at := min(offset, n-16)
+		b.i32(int32(dst.at + at))
+		b.i32(int32(src.at + at))
+		b.op(0xfd, 0, 0, 0)  // v128.load
+		b.op(0xfd, 11, 0, 0) // v128.store
+	}
+	*f.inlineBudget -= cost
+	return true
+}
+
 func (f *function) storageOp(b *binary, op optir.Operation, functions map[string]*function) error {
 	bad := func() error { return fmt.Errorf("malformed %s", op.Code) }
 	if len(op.Attributes) != 1 || op.Attributes[0].Name != optir.AttributeValue {
@@ -176,11 +206,11 @@ func (f *function) storageOp(b *binary, op optir.Operation, functions map[string
 		return f.simdOp(b, op, functions)
 	}
 	if op.Code == optir.OpLinearData || op.Code == optir.OpLinearSlot {
-		at, ok := f.slots[op.Results[0].ID]
+		slot, ok := f.slots[op.Results[0].ID]
 		if !ok || !f.signature(op, "u32") {
 			return bad()
 		}
-		b.i32(int32(at))
+		b.i32(int32(slot.at))
 		return nil
 	}
 	n, err := linearSize(op)
@@ -197,9 +227,11 @@ func (f *function) storageOp(b *binary, op optir.Operation, functions map[string
 		if !f.signature(op, "()", "u32", "u32") {
 			return bad()
 		}
-		f.rawArgs(b, op)
-		b.i32(int32(n))
-		b.op(0xfc, 10, 0, 0)
+		if !f.inlineTemplateCopy(b, op.Operands[0], op.Operands[1], n) {
+			f.rawArgs(b, op)
+			b.i32(int32(n))
+			b.op(0xfc, 10, 0, 0)
+		}
 	case optir.OpLinearZero:
 		if !f.signature(op, "()", "u32") {
 			return bad()
