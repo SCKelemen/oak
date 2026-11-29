@@ -888,6 +888,13 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 	if infix.Operator == "&&" {
 		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier)
 		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, earlier...), left...))
+		if len(tc.globalIndexNames) > 0 && containsProgramCall(infix.Right) {
+			// The right conjunct runs after the left one was tested, and a
+			// program function it calls may write a global index: the left
+			// conjunct's facts over globals do not reach the arm
+			// (`IDX < len(t) && smash()`).
+			left, leftPairs = withoutFactsOn(left, leftPairs, tc.globalIndexNames)
+		}
 		return append(left, right...), append(leftPairs, rightPairs...), false
 	}
 	leftLen, leftIsLen := lenOf(infix.Left)
@@ -1107,6 +1114,24 @@ func factNames(facts []extentFact) map[string]bool {
 		}
 	}
 	return names
+}
+
+// withoutFactsOn drops the facts and index pairs that mention one of the
+// names.
+func withoutFactsOn(facts []extentFact, pairs []indexPair, names map[string]bool) ([]extentFact, []indexPair) {
+	var keptFacts []extentFact
+	for _, fact := range facts {
+		if !fact.dependsOn(names) {
+			keptFacts = append(keptFacts, fact)
+		}
+	}
+	var keptPairs []indexPair
+	for _, pair := range pairs {
+		if !touchedBy(names, pair.index) && !touchedBy(names, pair.bound) {
+			keptPairs = append(keptPairs, pair)
+		}
+	}
+	return keptFacts, keptPairs
 }
 
 // dependsOn reports whether a fact mentions any of the names.
