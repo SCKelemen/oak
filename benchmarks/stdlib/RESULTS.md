@@ -1,5 +1,42 @@
 # Standard library benchmark results
 
+## Short stream copies on ARM64, 2026-11-29
+
+The original limited-write result used one C reference, a call to the system
+`memcpy` for every record. On this Apple M5 Max, Apple Clang 21 at `-O2`
+emitted a call in the loop. On this macOS build, that symbol resolved to
+`_platform_memmove` in `libsystem_platform.dylib`. For disjoint copies
+shorter than 64 bytes, its ARM64 instructions loop over eight-byte chunks
+and then the individual trailing bytes.
+
+The Go 1.27.3 binary calls `runtime.memmove`. For a 27-byte record it
+loads and stores the first 16 and last 16 bytes. The five bytes in the
+middle are copied twice, and the entire copy fits in a straight-line
+sequence after the size check. The system routine handles those same
+27 bytes with three eight-byte transfers and three single-byte transfers.
+[Go ARM64 memory-copy source](https://go.dev/src/runtime/memmove_arm64.s)
+
+| Implementation | Median ns per frame |
+| --- | ---: |
+| C calling the system `memcpy` | 12.08 |
+| C copying fixed-width blocks at the two ends | 6.23 |
+| Go `copy` | 6.32 |
+| Oak `stream.write_limited` with a memory sink | 7.22 |
+| Oak with its portable byte loop, separate run | 12.41 |
+
+The two C implementations ran in the same binary on the same records.
+Switching only the copy strategy accounted for the measured C–Go gap
+on this corpus. Oak also checks the frame quota and the destination window.
+Each row is the median of 31 runs on a shared host over 65,536 records,
+with 2,069,310 accepted bytes. The portable run compiled the same generated
+C with `-DOAK_PORTABLE_INTRINSICS`. Both runs verified the complete
+destination and produced identical checksums. [Release samples](stream-short-copy-release-2026-11-29-m5max.json) · [Portable samples](stream-short-copy-portable-2026-11-29-m5max.json)
+
+```sh
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/short-copy.json
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --cflags='-O2 -DOAK_PORTABLE_INTRINSICS' --output /tmp/portable-copy.json
+```
+
 ## Length-limited writes, 2026-11-29
 
 Each of 65,536 resident 64-byte records carries a quota from 0 to 64 bytes.
