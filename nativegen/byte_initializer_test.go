@@ -1,6 +1,8 @@
 package nativegen
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/asm"
@@ -30,5 +32,34 @@ func TestPackedLocalByteInitializer(t *testing.T) {
 	}
 	if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
 		t.Fatalf("packed array read: %s", v.Message)
+	}
+}
+
+func TestLargeLocalBorrowBounds(t *testing.T) {
+	for _, borrow := range []struct{ name, typ string }{{"view", "[]u8"}, {"span", "[*]u8"}} {
+		t.Run(borrow.name, func(t *testing.T) {
+			// 65 bytes occupy 72 frame bytes. A wrong bound changes only
+			// the trap domain because all readable elements are zero.
+			src := fmt.Sprintf(`get: (i: u32): u8 {
+  bytes: [65]u8
+  first: %s = %s(&bytes)
+  second: %s = first
+  second[i]
+}`, borrow.typ, borrow.name, borrow.typ)
+			fn, funcs, records, tc := checkedFillFunction(t, src, "get")
+			body, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, funcs, records, nil, nil, tc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
+				t.Fatalf("declared extent: %s", v.Message)
+			}
+			for _, n := range []string{"66", "72"} {
+				other, _, _, _ := checkedFillFunction(t, strings.Replace(src, "[65]", "["+n+"]", 1), "get")
+				if v := asm.Verify(body, other, other.Body); v.Kind == asm.VerdictProven {
+					t.Fatalf("certified a 65-byte machine guard for a %s-byte source array", n)
+				}
+			}
+		})
 	}
 }

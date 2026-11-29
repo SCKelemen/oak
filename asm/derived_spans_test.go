@@ -2,6 +2,16 @@ package asm
 
 import "testing"
 
+func TestWitnessBoundUsesCurrentSpanLength(t *testing.T) {
+	// An inlined span parameter can reuse its caller's local array name.
+	// The caller's length must not replace the argument's shorter extent.
+	n := paramTerm("count", 32)
+	lo := oakLowering{tableLens: map[string]int64{"bytes": 65}, spanLen: map[string]*term{"bytes": n}}
+	if got := lo.witnessBound("bytes"); got != n {
+		t.Fatal("witness bound did not use the parameter's extent")
+	}
+}
+
 // spanAddressOf flattens a derived span's base (docs/spec/94-assembler.md
 // §8, derived spans): the root's base plus scaled index terms and whole-
 // element constants, nested as a re-slice nests them; a constant that is
