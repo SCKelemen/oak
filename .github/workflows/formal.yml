@@ -40,9 +40,11 @@ jobs:
 
       # Run independently of the full specification: an unrelated proof
       # failure must not hide the production checker and its theorem contract.
-      - name: Build production SAT-model and enqueue proofs
+      - name: Check the production SAT model, enqueue and watch search
         working-directory: spec/lean
-        run: lake build Oak.SATModelSoundness Oak.SATEnqueue
+        run: |
+          lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch
+          lake env lean CheckSATWatchSearch.lean
 
       - name: Set up Go
         uses: actions/setup-go@v5
