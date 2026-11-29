@@ -164,7 +164,7 @@ func returnGuardStatement(stmt ast.Statement) (ast.Expression, []ast.Statement, 
 // Saving a returned value and running source defers can wrap the terminal
 // return in an expression block. Its normal successor is still unreachable.
 func endsInReturn(block *ast.BlockStatement) bool {
-	for block != nil && len(block.Statements) > 0 {
+	for block != nil && len(block.Statements) > 0 && block.DeferredFrom == 0 {
 		switch last := block.Statements[len(block.Statements)-1].(type) {
 		case *ast.ReturnStatement:
 			return true

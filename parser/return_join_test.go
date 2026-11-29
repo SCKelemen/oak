@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/scanner"
 )
@@ -46,5 +47,40 @@ func TestReturnAggregateSharesFinalConsumer(t *testing.T) {
 				t.Fatalf("%s/%d builds the same consumer %d times", shape, n, count)
 			}
 		}
+	}
+}
+
+// Two normal successors of a source conditional still need distinct
+// declaration and initializer nodes for the checker. A single successor
+// may take ownership of its continuation without copying it again.
+func TestReturnForkProducesIndependentBindings(t *testing.T) {
+	body, errs := parseFunctionBody(t, `f: (b:Bool,c:Bool): i32 {
+       b ? { c ? { return i32(8) }; i32(1) } | i32(2)
+       marker:=i32(7)
+       marker
+    }`)
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	var bindings []*ast.VariableDeclaration
+	var walk func(*ast.BlockStatement)
+	walk = func(block *ast.BlockStatement) {
+		for _, stmt := range block.Statements {
+			switch s := stmt.(type) {
+			case *ast.VariableDeclaration:
+				if s.Name.Value == "marker" {
+					bindings = append(bindings, s)
+				}
+			case *ast.ExpressionStatement:
+				visitReturnBlocks(s.Expression, walk)
+			}
+		}
+	}
+	walk(body)
+	if len(bindings) != 2 {
+		t.Fatalf("got %d bindings in %s", len(bindings), body)
+	}
+	if bindings[0] == bindings[1] || bindings[0].Name == bindings[1].Name || bindings[0].Value == bindings[1].Value {
+		t.Fatal("normal branches share mutable syntax")
 	}
 }
