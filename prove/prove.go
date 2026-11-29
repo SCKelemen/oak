@@ -400,6 +400,11 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 		for i := 0; i < v.Len(); i++ {
 			walkValue(v.Index(i), visit)
 		}
+	case reflect.Map:
+		entries := v.MapRange()
+		for entries.Next() {
+			walkValue(entries.Value(), visit)
+		}
 	}
 }
 

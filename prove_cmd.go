@@ -274,7 +274,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *check {
-			checked, err := prove.CheckWithLean(*leanBinary, *leanOut, text, results)
+			checked, err := prove.CheckProgramWithLean(model, *leanBinary, *leanOut, text, results)
 			if err != nil {
 				fmt.Fprintf(stderr, "oak prove: %v\n", err)
 				return 2

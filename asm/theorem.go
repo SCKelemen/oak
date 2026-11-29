@@ -120,6 +120,28 @@ func TotalPredicate(sig *ast.FunctionStatement, functions map[string]*ast.Functi
 	return true
 }
 
+// CheckTheoremTotality discharges a standalone theorem's trap roots even
+// when its value must be proved in another logic. The cheaper domain-
+// membership gate above remains structural.
+func CheckTheoremTotality(sig *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, guards map[string]Guard, decls Declarations) bool {
+	lowered, refusal := lowerTheorem(sig, functions, guards, decls)
+	if refusal != nil {
+		return false
+	}
+	for _, trap := range lowered.traps {
+		value, known := knownBits(trap)
+		if known&1 != 0 && value&1 == 0 {
+			continue
+		}
+		// A path condition can make a trap unreachable without making
+		// its term a literal. Decide just the trap roots independently
+		// of the theorem's value, which Lean checks separately.
+		lowered.claim = constTerm(1, 1)
+		return decideLowered(lowered).Kind == DecisionProven
+	}
+	return true
+}
+
 // DecideTheorem decides a theorem declaration: every parameter a
 // fixed-width scalar or Bool, the body in the verifier's subset (wrapping
 // arithmetic, bitwise operators, comparisons, conditionals, typed locals,
