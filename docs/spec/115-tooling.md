@@ -51,9 +51,10 @@ compiler, Lean) are invoked with fixed argument lists and never through a
 shell. A command writes to the paths it names, the module cache, and the
 cache root and proof-cache directory (section 3); the runner for Metal
 kernels is kept under the user cache directory (`56-kernels.md` §9).
-Anything else is scratch: a file or directory created under a fresh name
-in the system temporary directory and removed before the command exits (a
-file that a debugging variable asks to keep stays).
+Anything else is scratch: a file or directory created under a fresh name,
+in the system temporary directory unless this chapter places it elsewhere,
+and removed before the command exits (a file that a debugging variable
+asks to keep stays).
 
 | Command | Go counterpart | What it does |
 |---|---|---|
