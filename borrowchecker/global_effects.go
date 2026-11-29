@@ -41,11 +41,12 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		bc.globalAccesses[name] = accesses
 		calls[name] = callees
 		var walk func(ast.Node)
+		var masked map[string]int
 		mark := func(expr ast.Expression) {
 			for {
 				switch value := expr.(type) {
 				case *ast.Identifier:
-					if bc.globalOwners[value.Value] {
+					if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 						accesses[value.Value] = true
 					}
 					return
@@ -61,7 +62,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		walk = func(node ast.Node) {
 			switch value := node.(type) {
 			case *ast.Identifier:
-				if bc.globalOwners[value.Value] {
+				if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 					if _, recorded := accesses[value.Value]; !recorded {
 						accesses[value.Value] = false
 					}
@@ -124,6 +125,17 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				}
 			case *ast.VariantExpression:
 				walk(value.Payload)
+			case *ast.QuantifierExpression:
+				if masked == nil {
+					masked = make(map[string]int)
+				}
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]++
+				}
+				walk(value.Body)
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]--
+				}
 			case *ast.MatchExpression:
 				walk(value.Scrutinee)
 				for _, arm := range value.Arms {

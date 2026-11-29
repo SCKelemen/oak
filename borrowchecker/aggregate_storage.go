@@ -130,7 +130,7 @@ func (bc *BorrowChecker) collectFieldInits(steps *[]fieldInit, path string, typ 
 // A Buffer binding used as a record field transfers custody. Its source
 // must be free to move at that point in the initializer.
 func (bc *BorrowChecker) checkRecordField(value ast.Expression, env *typechecker.TypeEnvironment) {
-	if ident, ok := value.(*ast.Identifier); ok && bc.bufferOwners[ident.Value] {
+	if ident, ok := value.(*ast.Identifier); ok && bc.bufferOwners[ident.Value] && bc.quantifierScalars[ident.Value] == 0 {
 		bc.consumeBuffer(ident.Value, value, "move into a record")
 		return
 	}

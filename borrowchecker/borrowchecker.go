@@ -118,6 +118,8 @@ type BorrowChecker struct {
 	// A break transfers custody to its nearest loop's exit.
 	custodyLoop    *custodyLoop
 	custodyStopped bool
+	// Quantifier binders are fresh scalar names in the body.
+	quantifierScalars map[string]int
 }
 
 // New creates a new borrow checker
@@ -156,6 +158,7 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.currentBlockDepth = 0
 	bc.custodyLoop = nil
 	bc.custodyStopped = false
+	bc.quantifierScalars = nil
 	bc.unsafeDepth = 0
 	bc.consumedOwners = nil
 	bc.staticStringFunctions = make(map[string]bool)
@@ -483,6 +486,10 @@ func (bc *BorrowChecker) parseTypeFromAST(typeExpr ast.Expression, env *typechec
 
 // checkAssignmentStatement handles assignments
 func (bc *BorrowChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement, env *typechecker.TypeEnvironment) {
+	if bc.quantifierScalars[stmt.Name.Value] > 0 {
+		bc.checkExpression(stmt.Value, env)
+		return
+	}
 	bc.checkAggregateStorage(stmt.Value, env, false)
 	if isDirectBorrowType(env.CheckedExpressionType(stmt.Value)) {
 		bc.reportBorrow(stmt.Name, CodeBorrowReassign, "borrowed values require a new binding and cannot be assigned into an existing binding")
@@ -765,6 +772,9 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 
 	switch e := expr.(type) {
 	case *ast.Identifier:
+		if bc.quantifierScalars[e.Value] > 0 {
+			return
+		}
 		// Check if this is using an owner while it's borrowed
 		// This is a read operation (not an assignment target)
 		bc.checkIdentifierUse(e, e.Value, env, false)
@@ -803,6 +813,8 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 		bc.checkExpression(e.Right, env)
 	case *ast.InvocationExpression:
 		bc.checkInvocationExpression(e, env, targetVar)
+	case *ast.QuantifierExpression:
+		bc.checkQuantifier(e, env)
 	case *ast.MatchExpression:
 		bc.checkExpression(e.Scrutinee, env)
 		scrutinee, _ := fieldPath(e.Scrutinee)

@@ -47,7 +47,7 @@ func evalScalableOp(member string, args []ast.Expression, env *object.Environmen
 	evaluated := make([]object.Object, len(args))
 	for i, arg := range args {
 		evaluated[i] = Eval(arg, env)
-		if isError(evaluated[i]) {
+		if isAbrupt(evaluated[i]) {
 			return evaluated[i]
 		}
 	}

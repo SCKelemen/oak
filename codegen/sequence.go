@@ -281,6 +281,8 @@ func (cg *CodeGenerator) collectEffects(expr ast.Expression, tc *typechecker.Typ
 				e.mayTrap = true
 			}
 		}
+	case *ast.QuantifierExpression:
+		cg.collectEffects(x.Body, tc, e)
 	case *ast.BlockExpression:
 		if x.Block != nil && len(x.Block.Statements) == 1 && x.Result() != nil {
 			cg.collectEffects(x.Result(), tc, e)
@@ -888,6 +890,10 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 		}
 	case *ast.BlockExpression:
 		if e.Block != nil && len(e.Block.Statements) > 0 {
+			if len(e.Block.Statements) == 1 && e.Result() != nil {
+				cg.assignTo(name, e.Result(), tc)
+				return
+			}
 			outer := cg.localTypes
 			cg.localTypes = make(map[string]localContainer, len(outer))
 			for n, info := range outer {

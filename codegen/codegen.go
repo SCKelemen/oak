@@ -100,6 +100,8 @@ type CodeGenerator struct {
 	seqTypeofFallbacks int
 	noSequence         bool
 	quantifierCounter  int
+	breakTarget        *sourceLoopBreak
+	breakBarrier       int
 	// globalTypes classifies top-level bindings (static globals) the same
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
@@ -3830,6 +3832,8 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 	cg.write(";\n")
 	cg.write("\n")
 	cg.write("  switch ( scrutinee.tag ) {\n")
+	cg.breakBarrier++
+	defer func() { cg.breakBarrier-- }()
 	cg.indentLevel++
 
 	for _, arm := range expr.Arms {
@@ -4438,9 +4442,15 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 	case *ast.AssignmentStatement:
 		cg.emitAssignmentStatement(s, tc)
 	case *ast.BreakStatement:
-		// Statement-position conditionals lower to if/else and loops to
-		// while, so C's break leaves exactly the Oak loop.
-		cg.write("  break;\n")
+		if target := cg.breakTarget; target != nil && cg.breakBarrier > target.barrier {
+			if target.label == "" {
+				target.label = fmt.Sprintf("oak__break_%d", cg.seqCounter)
+				cg.seqCounter++
+			}
+			cg.write(fmt.Sprintf("  goto %s;\n", target.label))
+		} else {
+			cg.write("  break;\n")
+		}
 	case *ast.ExpressionStatement:
 		if call, isCall := s.Expression.(*ast.InvocationExpression); isCall {
 			if callee, isIdent := call.Function.(*ast.Identifier); isIdent && callee.Value == "test_launch" {
@@ -4779,19 +4789,40 @@ func (cg *CodeGenerator) emitAssignmentStatement(stmt *ast.AssignmentStatement, 
 	cg.write(";\n")
 }
 
+// A generated loop or switch can intercept a C break belonging to an
+// enclosing Oak while. Such breaks jump to the end of their source loop.
+type sourceLoopBreak struct {
+	barrier int
+	label   string
+}
+
 // emitWhileStatement emits a while loop
 func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typechecker.TypeChecker) {
+	target := sourceLoopBreak{barrier: cg.breakBarrier}
+	emitBody := func() {
+		outer := cg.breakTarget
+		cg.breakTarget = &target
+		cg.emitBlockStatement(stmt.Body, tc, false)
+		cg.breakTarget = outer
+	}
+	defer func() {
+		if target.label != "" {
+			cg.write(fmt.Sprintf("%s: ;\n", target.label))
+		}
+	}()
 	if cg.needsSequencing(stmt.Condition, tc) {
 		// The condition's operands are sequenced on every iteration: the
 		// temporaries live inside the loop, ahead of the exit test
 		// (codegen/sequence.go).
 		cg.write("  for ( ;; ) {\n")
 		cg.indentLevel++
+		cg.breakBarrier++
 		condition := cg.sequence(stmt.Condition, tc)
 		cg.write("  if ( !( ")
 		cg.emitExpressionFragment(condition, tc)
+		cg.breakBarrier--
 		cg.output.WriteString(" ) ) { break; }\n")
-		cg.emitBlockStatement(stmt.Body, tc, false)
+		emitBody()
 		cg.indentLevel--
 		cg.write("  }\n")
 		return
@@ -4801,8 +4832,7 @@ func (cg *CodeGenerator) emitWhileStatement(stmt *ast.WhileStatement, tc *typech
 	cg.write(" ) {\n")
 	cg.indentLevel++
 
-	// Emit body (while body is always a BlockStatement)
-	cg.emitBlockStatement(stmt.Body, tc, false)
+	emitBody()
 
 	cg.indentLevel--
 	cg.write("  }\n")

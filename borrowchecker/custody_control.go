@@ -122,21 +122,65 @@ func (bc *BorrowChecker) checkWhileStatement(stmt *ast.WhileStatement, env *type
 	exit := copyConsumed(bc.consumedOwners)
 	bc.checkBlockStatement(stmt.Body, env)
 	if !bc.custodyStopped {
-		var repeated []string
-		for name := range bc.consumedOwners {
-			if frame.outerOwners[name] && incoming[name] == nil {
-				repeated = append(repeated, name)
-				if exit == nil {
-					exit = make(map[string]ast.Node)
-				}
-				exit[name] = bc.consumedOwners[name]
-			}
-		}
-		slices.Sort(repeated)
-		for _, name := range repeated {
-			bc.reportConsumed(stmt, name, fmt.Sprintf("buffer %q may already be moved when the loop repeats", name))
-		}
+		bc.rejectRepeatedMoves(stmt, incoming, "the loop repeats")
+		exit = joinConsumed(exit, bc.consumedOwners)
 	}
 	bc.consumedOwners = joinConsumed(exit, frame.breakConsumed)
 	bc.custodyLoop, bc.custodyStopped = outer, false
+}
+
+func (bc *BorrowChecker) rejectRepeatedMoves(site ast.Node, incoming map[string]ast.Node, when string) {
+	var repeated []string
+	for name := range bc.consumedOwners {
+		if bc.bufferOwners[name] && incoming[name] == nil {
+			repeated = append(repeated, name)
+		}
+	}
+	slices.Sort(repeated)
+	for _, name := range repeated {
+		bc.reportConsumed(site, name, fmt.Sprintf("buffer %q may already be moved when %s", name, when))
+	}
+}
+
+func (bc *BorrowChecker) checkQuantifier(q *ast.QuantifierExpression, env *typechecker.TypeEnvironment) {
+	if q.Body == nil || q.Body.Block == nil {
+		return
+	}
+	repeats := false
+	for _, binder := range q.Binders {
+		if id, ok := binder.Type.(*ast.Identifier); ok {
+			n, known := env.EnumDomainSize(id.Value)
+			if known && n == 0 {
+				return
+			}
+			repeats = repeats || !known || n > 1
+		}
+	}
+	if literal, ok := q.Body.Result().(*ast.Boolean); ok && literal.Value != q.Universal {
+		repeats = false
+	}
+	if bc.quantifierScalars == nil {
+		bc.quantifierScalars = make(map[string]int)
+	}
+	for _, binder := range q.Binders {
+		bc.quantifierScalars[binder.Name.Value]++
+	}
+	defer func() {
+		for _, binder := range q.Binders {
+			name := binder.Name.Value
+			bc.quantifierScalars[name]--
+			if bc.quantifierScalars[name] == 0 {
+				delete(bc.quantifierScalars, name)
+			}
+		}
+	}()
+	var incoming map[string]ast.Node
+	track := repeats && len(bc.bufferOwners) > 0
+	if track {
+		incoming = copyConsumed(bc.consumedOwners)
+	}
+	bc.checkBlockStatement(q.Body.Block, env)
+	if track && !bc.custodyStopped {
+		bc.rejectRepeatedMoves(q, incoming, "the quantifier visits another assignment")
+	}
 }
