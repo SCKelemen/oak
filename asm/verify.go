@@ -11787,8 +11787,14 @@ func compareSmallConditional(code string, value, constant *term) (*term, bool) {
 // truncation is the same node every time and its canonical form is found
 // in done rather than recomputed through the term's shared subgraph.
 type canonicalTable struct {
-	done map[*term]*term
-	bit  map[*term]*term
+	done  map[*term]*term
+	bit   map[*term]*term
+	masks map[canonicalMask]map[*term]*term
+}
+
+type canonicalMask struct {
+	value                              uint64
+	inputWidth, maskWidth, resultWidth int
 }
 
 func newCanonicalTable() *canonicalTable {
@@ -11803,6 +11809,47 @@ func (m *canonicalTable) bitOf(t *term) *term {
 	b := truncate(t, 1)
 	m.bit[t] = b
 	return b
+}
+
+// maskConditional distributes a low mask over shared conditional arms. A
+// single table serves the whole normalization, including separately allocated
+// masks with the same value and widths. Applying that mask twice is idempotent.
+func (m *canonicalTable) maskConditional(value, maskTerm *term, resultWidth int) *term {
+	key := canonicalMask{value: maskTerm.value, inputWidth: value.width, maskWidth: maskTerm.width, resultWidth: resultWidth}
+	if m.masks == nil {
+		m.masks = make(map[canonicalMask]map[*term]*term)
+	}
+	arms := m.masks[key]
+	if arms == nil {
+		arms = make(map[*term]*term)
+		m.masks[key] = arms
+	}
+	var visit func(*term) *term
+	visit = func(x *term) *term {
+		if masked, ok := arms[x]; ok {
+			return masked
+		}
+		var masked *term
+		switch {
+		case x.kind == termIte:
+			left, right := visit(x.left), visit(x.right)
+			if x.width == resultWidth && left == x.left && right == x.right {
+				masked = x
+			} else {
+				masked = iteTerm(x.cond, left, right)
+			}
+		case maskTerm.value == mask(value.width) && value.width < resultWidth:
+			masked = zeroExtend(adaptWidth(x, value.width), resultWidth)
+		case maskTerm.value == mask(resultWidth):
+			masked = adaptWidth(x, resultWidth)
+		default:
+			masked = adaptWidth(binaryTerm("and", adaptWidth(x, resultWidth), maskTerm), resultWidth)
+		}
+		arms[x] = masked
+		arms[masked] = masked
+		return masked
+	}
+	return visit(value)
 }
 
 func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term {
@@ -11841,38 +11888,7 @@ func canonicalMemo(t *term, memo *canonicalTable, boolean map[*term]bool) *term 
 			if out == nil && t.op == "and" && right.kind == termConst && isLowMask(right.value) {
 				switch {
 				case left.kind == termIte:
-					// A mask over a conditional is a conditional of masked
-					// arms (pushMask's rule): the two sides' arms then meet
-					// arm for arm where one side masks the whole.
-					// The arms are canonical already (children first); the
-					// mask is applied to each without re-entering the
-					// canonicalizer, a nested conditional arm by arm.
-					// Memoized over the arms: the conditional is a DAG whose
-					// arms share subterms (a merge of many paths), and the
-					// walk must visit each once.
-					arms := map[*term]*term{}
-					var arm func(x *term) *term
-					arm = func(x *term) *term {
-						if done, seen := arms[x]; seen {
-							return done
-						}
-						var masked *term
-						if x.kind == termIte {
-							masked = iteTerm(x.cond, arm(x.left), arm(x.right))
-						} else {
-							switch {
-							case right.value == mask(left.width) && left.width < t.width:
-								masked = zeroExtend(adaptWidth(x, left.width), t.width)
-							case right.value == mask(t.width):
-								masked = adaptWidth(x, t.width)
-							default:
-								masked = adaptWidth(binaryTerm("and", adaptWidth(x, t.width), right), t.width)
-							}
-						}
-						arms[x] = masked
-						return masked
-					}
-					out = iteTerm(left.cond, arm(left.left), arm(left.right))
+					out = memo.maskConditional(left, right, t.width)
 				case right.value == mask(t.width) && left.width > t.width:
 					// A full mask at the term's width over a wider operand is
 					// its truncation, which folds a zero-extension away; a
