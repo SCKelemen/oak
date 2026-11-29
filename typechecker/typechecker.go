@@ -4521,6 +4521,10 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	if expr.TypeForm == ast.IndexGenericType {
+		tc.addError(expr, "type application %s cannot be used as a value", expr)
+		return nil
+	}
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
 	// We check this BEFORE checking leftType because type names aren't in the value environment

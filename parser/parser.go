@@ -1076,10 +1076,10 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 	}
 
 	// Comma-separated explicit type arguments normalize to the existing
-	// nested application AST. In expression position they must be called;
+	// nested application AST. The list is a type application in a call or a nested argument;
 	// ordinary subscripts and slices keep their existing grammar.
 	if p.peekTokenIs(token.COMMA) {
-		var application ast.Expression = &ast.IndexExpression{Token: tok, Left: left, Index: first}
+		var application ast.Expression = &ast.IndexExpression{Token: tok, TypeForm: ast.IndexGenericType, Left: left, Index: first}
 		for p.peekTokenIs(token.COMMA) {
 			p.nextToken()
 			p.nextToken()
@@ -1091,12 +1091,12 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 			if arg == nil {
 				return nil
 			}
-			application = &ast.IndexExpression{Token: tok, Left: application, Index: arg}
+			application = &ast.IndexExpression{Token: tok, TypeForm: ast.IndexGenericType, Left: application, Index: arg}
 		}
 		if !p.expectPeek(token.RBRACK) {
 			return nil
 		}
-		if !p.peekTokenIs(token.LPAREN) {
+		if !p.peekTokenIs(token.LPAREN) && !p.peekTokenIs(token.RBRACK) && !p.peekTokenIs(token.COMMA) {
 			p.peekError(token.LPAREN)
 			return nil
 		}
