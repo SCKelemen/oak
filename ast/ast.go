@@ -2031,6 +2031,45 @@ type ProtocolFact struct {
 	Markers []*Identifier
 }
 
+// ConcurrentDeclaration is a concurrent test, `Name: concurrent { setup {
+// ... } thread { ... } thread { ... } check { ... } }`
+// (docs/spec/110-testing.md, "Concurrent tests"): thread bodies that
+// `oak test` runs under every schedule within a preemption bound
+// (package modelcheck). The compiler turns each block into a function of
+// its own before checking (compiler/concurrent.go), so every thread body
+// is checked, borrows included, as the function it runs as.
+type ConcurrentDeclaration struct {
+	BaseNode
+	Token    token.Token // the declaration name token
+	EndToken token.Token // closing brace
+	Name     *Identifier
+	Setup    *BlockStatement   // runs once before the threads; nil for none
+	Threads  []*BlockStatement // at least two
+	Check    *BlockStatement   // a Bool, true once every thread finished; nil for none
+}
+
+func (d *ConcurrentDeclaration) statementNode()       {}
+func (d *ConcurrentDeclaration) TokenLiteral() string { return d.Token.Literal }
+func (d *ConcurrentDeclaration) String() string {
+	var out bytes.Buffer
+	out.WriteString(d.Name.Value)
+	out.WriteString(": concurrent {")
+	if d.Setup != nil {
+		out.WriteString(" setup ")
+		out.WriteString(d.Setup.String())
+	}
+	for _, thread := range d.Threads {
+		out.WriteString(" thread ")
+		out.WriteString(thread.String())
+	}
+	if d.Check != nil {
+		out.WriteString(" check ")
+		out.WriteString(d.Check.String())
+	}
+	out.WriteString(" }")
+	return out.String()
+}
+
 // LiteralsDeclaration is `Name: literals = { "GET ", "POST " }`
 // (docs/spec/113-literals.md): a set of byte-string literals the compiler
 // projects into a scanner — the nibble tables of the Teddy prefilter
