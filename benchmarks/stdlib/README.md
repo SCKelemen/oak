@@ -59,6 +59,23 @@ the default `-O2`, `--sanitize` runs the Oak side under ASan/UBSan for
 correctness only, `--skip-go` times Oak alone, and `--inspect DIR` keeps
 the generated C.
 
+For direct Wasm, build the same UTF-16 entry point with the two Oak compiler
+binaries under comparison. The Python runner requires the `wasmtime` package.
+
+```sh
+oak_before build --target core/wasm32 --wasm-exports bench_utf16 -o /tmp/before.wasm benchmarks/stdlib/oak/strings
+oak_after build --target core/wasm32 --wasm-exports bench_utf16 -o /tmp/after.wasm benchmarks/stdlib/oak/strings
+python3 benchmarks/stdlib/wasm_utf16.py /tmp/before.wasm /tmp/after.wasm > /tmp/utf16-wasm.json
+```
+
+The runner checks every UTF-16 unit, the returned length and the neighboring
+destination bytes on four 128 KiB corpora. It measures fuel for a single
+conversion in a metered instance, then measures process CPU time in separate
+unmetered instances. Each workload warms up both modules and alternates the
+order of 17 pairs of 15-call batches. CPU time includes Python-to-Wasm calls.
+The JSON includes the paired samples,
+module hashes and Wasmtime version.
+
 For the end-to-end stream copy workload, run
 `python3 benchmarks/stdlib/streamcopy/run.py --output /tmp/streamcopy.json`.
 It builds the Oak example and C and Go references, verifies each binary's

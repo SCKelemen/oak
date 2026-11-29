@@ -157,6 +157,15 @@ mixed phrase (4.5%). The ASCII control used 47 additional fuel units per
 128 KiB conversion. All-supplementary fuel was identical. The module
 exporting the three converters grew by 186 bytes to 7,218 bytes.
 
+The single-export `bench_utf16` module was also timed in Wasmtime 51.0.0
+with fuel metering disabled. On the same M5 Max, the median CPU-time
+reduction for `aaλ` was 12.9% on macOS (11.9–14.1% across three trials)
+and 9.6% on Linux (4.5–11.2%). For the mixed phrase the medians were 0.1%
+and 1.7% respectively. Each trial alternated 17 pairs of 15 calls and
+included the Python-to-Wasm call overhead. The Linux process was pinned
+to one virtual CPU. Build and run commands are in the
+[benchmark README](README.md).
+
 ```sh
 python3 benchmarks/stdlib/run.py --only strings/utf16_short_ascii_runs --samples 66 --output /tmp/oak-short-ascii.json
 ```
