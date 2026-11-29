@@ -746,3 +746,267 @@ binary finds SVE and SVE2, so a dispatched function's realization is
 selected — and its claim checked (`93-simd.md` §6.2) — from a test on a
 host that lacks the feature. `testrunner/emulator_test.go` runs a
 `linux/riscv64` package under `qemu-riscv64` where one is installed.
+
+## The testing packages
+
+`import(testing)` stays the root: checks, the choice tape and its primitive
+draws, typed commands, the event queue, the simulated disk, crashes, and the
+fair scheduler, exactly as the sections above specify. A family of library
+packages builds on it. Each is imported by its quoted path beside the
+bootstrap import — `import(testing)` and `import("testing/property")`
+coexist, the bare form naming the bootstrap module and the quoted paths
+naming entries of the standard library's package table — and its members are
+qualified by the last path element (`property.range`). None allocates;
+storage is the caller's; nothing existing changes.
+
+| Package | Reach for it when | What it is |
+| --- | --- | --- |
+| `testing` | always | checks, the tape, commands, event queue, disk, crashes |
+| `testing/property` | a test needs generated values or states an algebraic law | generators over the tape, law checks |
+| `testing/differential` | two implementations must agree | first-divergence comparison helpers |
+| `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | simulated network, schedule exploration, linearizability checker |
+| `testing/emulation` | code depends on a service | toolkit for faithful in-memory realizations of a port, and one emulator |
+| `testing/hypothesis` | a stateful API has a model | the two loops of a rule-based state machine over typed commands |
+| `testing/fuzz` | a `Fuzz` target assembles structured input | two helpers; fuzzer bytes are already a tape |
+| `testing/stress` | the interleavings must be the machine's | start barrier, per-thread history logs, jitter, for a C or Go thread harness |
+
+Three of these are thin on purpose. `testing/fuzz` is two functions, because
+a fuzz target's `data` under a `TestChoices` cursor *is* a choice tape: the
+generators of `testing/property` decode fuzzer bytes as they stand and one
+harness body serves a `Property` and a `Fuzz` target. `testing/hypothesis`
+is two functions, because the runner already generates command histories,
+shrinks them with preconditions intact, enforces the discard budget, replays
+corpus examples first, and reproduces a saved failure. `testing/stress` is
+the Oak half of a harness whose threads another language starts. What the
+runner does not provide, the packages do not pretend to: there is no
+targeted search (no feedback channel from a case to the next case's
+generator), no required coverage percentage beyond `--cover id:count`, and
+`oak test` runs one backend — the C backend — per invocation.
+
+### Generators
+
+The runner minimizes the tape, never the value ("Choice tapes and property
+testing": chunks are deleted, bytes lowered, and a candidate is kept only if
+it is shorter or lexicographically smaller and fails the same way). The
+generators of `testing/property` are therefore written to one rule: **a
+smaller tape is a simpler value**.
+
+- Draws read their bytes most significant first (`word`, four bytes;
+  `wide`, eight), so the lexicographic order of one draw's bytes is the
+  numeric order of the word, and a range scales the word — `scale(w, n)` is
+  `floor(w * n / 2^32)`, monotone and onto — instead of reducing it modulo
+  the width.
+- A draw is all or nothing: with fewer bytes left than it reads, it yields
+  zero and exhausts the tape. A tape cut short inside a draw therefore
+  stands for the simplest value, not for a coarser one, and deleting the low
+  bytes of a failing draw is not a smaller failure. This is what lets byte
+  lowering reach the exact boundary: a property that fails above 1000 over
+  `range(0, 100000)` minimizes to 1001.
+- An exhausted tape is every generator's simplest value: the low end of a
+  range, zero, `false`, `+0.0`, the identity permutation, the empty subset,
+  the sorted sequence, undamaged text.
+- A biased generator's selector byte orders its classes from simple to wild.
+  `biased(bits)` and the `any_*` integers draw a small value (below 256) 3
+  times in 8, a boundary 2 in 8 — `2^k - 2 .. 2^k + 1` for `k` in `0 ..
+  bits`, wrapped: 0, 1, 2, every power of two and its neighbors, the maximum
+  and the value below — and uniform bits 3 in 8; the signed forms are the
+  ZigZag reading. `any_f64`/`any_f32` draw a small whole number, one of
+  sixteen specials (both zeros, ±1, the subnormal and normal range ends, the
+  neighbors of one, the infinities, quiet, signaling and negative NaNs with
+  payloads), or raw bits, at the same rates.
+
+Minimality is in tape order, so it is the tape that is minimal: a sort that
+drops duplicates is reported on `[1, 0, 0]` (a length draw and one element;
+the zeros are the exhausted tape) rather than on `[1, 1]`, whose tape is
+longer. Two equal nonzero draws cannot be lowered together by a reducer that
+lowers one byte at a time; a failure that needs them keeps their value.
+
+The primitive `test_u32`/`test_range` remain little-endian and modulo for the
+scenarios that replay against them; new generators use the ordered draws.
+Sequences are filled into caller storage (`fill_bytes`, `fill_range`,
+`ascii`, `utf8`, `utf8_damaged`, `permutation`, `ascending`,
+`nearly_ascending`, `shuffle[T]`, `subset[T]`) with the length drawn first
+by `range`; `budget(choices, data, unit, max)` sizes a collection by what
+the unread tape can pay for, so sizes grow with the runner's tape length and
+shrink with it. Records are composed by drawing their fields. Laws are one
+check each over pure functions: `law_round_trip`, `law_idempotent`,
+`law_commutative`, `law_associative`, `law_monotone`.
+
+### Differential checks
+
+`testing/differential` reports the first divergence between two
+implementations: `check_equal[T](got, want, id)` for results in storage,
+`check_agree` for a function against a reference, `check_batch_map` for a
+batch (SIMD, bulk) result against the scalar function mapped over the
+input, `check_bulk_fold` for a bulk result against the fold of the
+single-element step, `check_ulps_f64`/`check_ulps_f32` for float results
+within a tolerance in units in the last place, and `unordered_equal[T]` for
+results equal as multisets. A failing check first records a trace event
+with the check's id whose `a` is the index of the first difference and
+whose `b` packs the two lengths, so the report, the artifact, and strict
+replay name it. Float results are compared with the ulp checks or by bits,
+not by the generic `==` helpers (NaN is not equal to itself). Comparing
+backends is outside a test: `oak test` compiles through C only, and the
+interpreter is compared by pinning one constant on both sides, as
+`compiler/e2e_testing_simulation_test.go` does. A foreign reference is an
+extern under the rules of "Native code in tests".
+
+### Simulated network
+
+`simulation.Net[N, CAP, W]` is one value the test owns: `N` nodes addressed
+by index, at most `CAP` messages and timers in flight, `W` bytes per
+message. `net_send` applies the link's faults and queues the message;
+`net_timer` wakes a node later; `net_step` advances by one event and
+returns it: `DELIVER` (the body copied to the caller's buffer), `TIMER`,
+`CRASH`, `RESTART`, `PARTITION`, `HEAL`, or `IDLE`. The test's loop runs
+the receiving node's handler and resets a crashed node's volatile state;
+the scenario owns its node state, its model, and its step budget, as with
+the event queue.
+
+Faults are explicit and drawn from the tape; an exhausted tape draws none.
+`net_init(net, kinds)` enables kinds from a mask — draw it with
+`test_swarm_mask(choices, data, NET_KINDS)`:
+
+| bit | kind | effect |
+| --- | --- | --- |
+| 1 | loss | every link drops one message in eight (`net_set_loss` gives a link its own rate in 256ths) |
+| 2 | duplicate | one send in eight is queued twice — never more than twice |
+| 4 | reorder | each copy is delayed one tick plus a geometric tail of up to 32, so order of arrival is not order of sending |
+| 8 | partition | one step in sixteen the nemesis may cut a random two-sided partition, cut one direction of one link, or heal every link |
+| 16 | crash | the nemesis may crash a node (while fewer than half, and at least one, are down) or restart one |
+
+Messages due at the same time are ordered by the tape. A message is
+dropped when its link is cut at the send or at the delivery, or when the
+receiver is down at the delivery; a timer is never lost or delayed and dies
+with its node's crash. `net_cut`, `net_heal`, `net_crash` and `net_restart`
+are the same actions for a test that pins a schedule. The ledger (`sent`,
+`delivered`, `lost`, `severed`, `duplicated`, `overflowed`, `crashes`)
+balances: `sent + duplicated = delivered + lost + severed + overflowed +
+in_flight` for messages.
+
+`net_quiesce` ends the fault phase: no kind stays enabled and every link
+is whole and lossless; later steps restart the nodes that are down, then
+deliver what is in flight, then report `IDLE`. That is the declared
+fairness assumption of a liveness check: `test_liveness(converged, id)`
+after quiescence claims the protocol converges once faults stop.
+
+Storage is laid out for the scan: delivery times are one dense array (a
+free slot holds the maximum), so finding the next event reads timestamps
+only; headers and bodies are touched for the chosen slot; free slots are
+linked by index. A `Net[N, CAP, W]` occupies `32 * CAP + CAP * W + N * (2 *
+N + 5) + 64` bytes, rounded to eight. The scan is linear in the high-water
+mark of slots in use.
+
+A run is a function of the tape, and the compiled and interpreted
+realizations produce the same digest of the same run
+(`compiler/e2e_testing_simulation_test.go`).
+
+### Schedule exploration
+
+Code under test is written as step machines: each logical thread's program
+counter lives in the test's state, one step is one atomic action, and the
+loop asks which thread steps next, passing the set of enabled threads as a
+bit mask (a thread waiting on a condition is not enabled). No enabled
+thread while some have not finished is a deadlock or a lost wakeup, which
+the test reports.
+
+- **Bounded preemption** (`sched_init(sched, threads, preemptions)`,
+  `sched_pick`): the running thread continues until it blocks or finishes,
+  except that the tape preempts it one step in four while the budget lasts.
+  A zero tape preempts nowhere, so a failing schedule shrinks toward fewer
+  preemptions (iterative context bounding, Musuvathi and Qadeer, PLDI 2007).
+- **PCT** (`sched_init_pct(sched, choices, data, threads, depth, steps)`):
+  random priorities and `depth - 1` priority change points in `steps`
+  steps; the highest-priority enabled thread runs. One run finds a bug of
+  depth `d` among `n` threads with probability at least `1 / (n *
+  k^(d-1))` for runs of `k` steps (Burckhardt et al., ASPLOS 2010,
+  Theorem 1).
+- **Exhaustive** (`Explore`, `sched_pick_all`, `explore_next`): every
+  schedule within the preemption budget, depth first. `explore_choose(ex,
+  n)` enumerates any other bounded choice the same way; a run of more than
+  256 choices sets `truncated`, which a test checks rather than pass an
+  incomplete enumeration.
+
+Interleavings are sequentially consistent; weak-memory reorderings are the
+memory model's (`66-memory-model.md`). **Atomics are not intercepted**: a
+package with `Sim` targets rejects `Atomic` storage and operations
+("Deterministic event simulation"), and no build mode routes an
+`atomic_*` builtin through a scheduler. Real lock-free Oak code is
+therefore schedule-tested as a step-machine transcription of it, and run
+itself only on real threads (below).
+
+### Linearizability
+
+`History` holds up to 64 operations (`thread`, `kind`, `arg`, `ret`, and
+the invocation and response times). Under the scheduler a test records
+with `invoke` and `respond`, which stamp a logical clock; from real
+threads the per-thread logs of `testing/stress` are merged with
+`history_add`. `linearizable(history, linearizer, init, model, budget)`
+decides whether some order of the operations keeps every pair in which one
+responded strictly before the other was invoked and is a run of the
+sequential `model` — a pure function from a `u64` state and an operation
+to the next state, or `None` when the recorded result is not allowed there
+— by the Wing and Gong search with Lowe's memoization of (linearized set,
+state) configurations. It returns `LINEARIZABLE` only with a witness order
+that `witness_valid`, a direct check of the definition, accepts;
+`VIOLATION` only when the search space is exhausted; `UNKNOWN` when the
+step budget ran out. `check_linearizable` fails on anything but
+`LINEARIZABLE`. An operation that never responded may take effect or not.
+Operations whose times touch are concurrent, so a coarse clock can hide a
+violation but not invent one. On `VIOLATION`, `stuck` is the longest
+partial linearization reached — where to look, not a minimal window.
+
+### Real threads
+
+Oak starts no threads. A stress test is a C or Go harness that owns the
+storage, starts the threads, and calls exported Oak loops
+(`compiler/e2e_rings_test.go`). `testing/stress` is the Oak side every
+such harness needs: `Gate` (workers `gate_arrive` and spin; the harness
+`gate_release`s them together), `ThreadLog` (sixteen operations per
+thread, aligned to 128 bytes so recording writes no line another thread
+touches — a shared log or logical clock would order the threads and hide
+the race under test), `begin`/`end` with timestamps from the harness's
+monotonic clock, `jitter` (a pause from a per-thread seed), and `collect`
+into a `History`. Compile the harness with `-fsanitize=thread -g -O1` as
+well: ThreadSanitizer reports data races no history shows.
+
+### Emulation
+
+A mock scripts expected calls and canned answers; it has no semantics, so
+it cannot find anything. An emulator is a faithful in-memory realization
+of a dependency's port (`120-io.md` §1): real semantics, nondeterminism
+from the tape, the faults the real thing produces, and a record of what it
+was asked. `testing/emulation` is the toolkit:
+
+- `Log[CAP]` records calls (`record`), answers assertions after the fact
+  (`count_of`), and replays (`replay` returns the recorded result when the
+  next call is the recorded one, `None` when the program diverged from the
+  recording).
+- `Faults` is a fault plan consulted by `fault` at each point the
+  dependency could fail: `faults_at(k, code)` fails the k-th such call —
+  looping k until a run injects nothing visits every single-fault
+  execution — and `faults_random(rate, code)` fails at a tape-drawn rate.
+- `check_conforms(got, want, id)` is the conformance relation: two
+  realizations driven by one script answered the same calls with the same
+  results, call for call. An adapter records only what the port specifies
+  and normalizes what it leaves open. This is what keeps an emulator from
+  drifting from the realization it stands in for.
+
+The package ships one emulator built this way, an at-least-once message
+queue (`Queue[CAP, W]`: `queue_send`, `queue_receive` with a visibility
+timeout, `queue_ack`; early redelivery from the tape).
+
+### Validation of the packages
+
+A testing library is tested by finding bugs. Each directory under
+`examples/testing/<package>` holds correct implementations and, behind the
+`PLANT` constant of its `plant.oak`, deliberately buggy twins;
+`testrunner/testing_packages_test.go` requires the correct twins to pass,
+every planted bug to be found within its budget by the stated check and
+shrunk to the stated counterexample where one is known, and every failure
+to reproduce exactly from its saved artifact. The linearizability checker
+agrees with a brute-force checker written from the definition on all
+16,860 register histories of up to four operations and on random histories
+of up to six (`examples/testing/simulation/linearizable_test.oak`).
+`stdlib/README.md` records the table and the budgets;
+`stdlib/VERIFICATION.md` records what is proved and what is not.

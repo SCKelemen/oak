@@ -1,0 +1,360 @@
+// Property tests for the standard library's strided package (stdlib/strided.oak),
+// run with `oak test examples/strided`. Library packages resolve through the
+// module loader, so this directory is a module root (oak.mod).
+//
+// The first three properties and TestReduceShape are the tests of the ml
+// tensor compiler's view package (github.com/SCKelemen/ml,
+// view/view_test.oak; ml RFC 0006 item 1), ported from its global arena of
+// ids to views as values. The rest state what the lift added: in-bounds
+// addressing, the composition laws, contiguity as row-major addressing,
+// and reshape keeping the element order. Each is the executable twin of a theorem in
+// spec/lean/Oak/Views.lean or spec/lean/Oak/Stdlib/StridedLaws.lean.
+package main
+
+sv := import("strided")
+import(testing)
+
+NONE: sv.Strided = sv.Strided { rank: u32(0), s0: u32(0), s1: u32(0), s2: u32(0), s3: u32(0), t0: u32(0), t1: u32(0), t2: u32(0), t3: u32(0), offset: u32(0) }
+
+is_ok: (r: Result[sv.Strided, sv.Error]): Bool = r ?
+  | .Ok(v) => true
+  | .Err(reason) => false
+
+get: (r: Result[sv.Strided, sv.Error], other: sv.Strided): sv.Strided = r ?
+  | .Ok(v) => v
+  | .Err(reason) => other
+
+same: (a: sv.Strided, b: sv.Strided): Bool =
+  a.rank == b.rank && a.s0 == b.s0 && a.s1 == b.s1 && a.s2 == b.s2 && a.s3 == b.s3 && a.t0 == b.t0 && a.t1 == b.t1 && a.t2 == b.t2 && a.t3 == b.t3 && a.offset == b.offset
+
+// pick_base draws a contiguous view of rank 1 through 4 with extents 1
+// through 4: at most 256 elements.
+pick_base: (choices: [*]TestChoices, data: []u8): sv.Strided {
+  rank: u32 = test_range(choices, data, u32(1), u32(4))
+  d0: u32 = test_range(choices, data, u32(1), u32(4))
+  d1: u32 = test_range(choices, data, u32(1), u32(4))
+  d2: u32 = test_range(choices, data, u32(1), u32(4))
+  d3: u32 = test_range(choices, data, u32(1), u32(4))
+  get(sv.contiguous(rank, d0, d1, d2, d3), NONE)
+}
+
+// pick_step draws one movement operation and applies it; a rejected draw
+// leaves the view as it was, so every draw is a view of the same buffer.
+pick_step: (choices: [*]TestChoices, data: []u8, v: sv.Strided): sv.Strided {
+  op: u32 = test_range(choices, data, u32(0), u32(3))
+  a: u32 = test_range(choices, data, u32(0), u32(4))
+  b: u32 = test_range(choices, data, u32(0), u32(4))
+  c: u32 = test_range(choices, data, u32(0), u32(4))
+  d: u32 = test_range(choices, data, u32(0), u32(4))
+  op == u32(0) ? { get(sv.permute(v, a, b, c, d), v) } | {
+    op == u32(1) ? { get(sv.expand(v, a, b, c, d), v) } | {
+      op == u32(2) ? { get(sv.shrink(v, a, b, c), v) } | { get(sv.reshape(v, u32(1) + a % u32(4), b, c, d, sv.numel(v) / (b * c * d == u32(0) ? u32(1) | b * c * d)), v) }
+    }
+  }
+}
+
+// pick_view draws a base and up to six steps.
+pick_view: (choices: [*]TestChoices, data: []u8): sv.Strided {
+  v: sv.Strided = pick_base(choices, data)
+  steps: u32 = test_range(choices, data, u32(0), u32(6))
+  i: u32 = u32(0)
+  while i < steps {
+    v = pick_step(choices, data, v)
+    i = i + u32(1)
+  }
+  v
+}
+
+// pick_perm draws a permutation of the first `rank` axes; the axes beyond
+// the rank stay in place, as permute keeps them.
+pick_perm: (choices: [*]TestChoices, data: []u8, rank: u32, out: [*]u32): () {
+  i: u32 = u32(0)
+  while i < u32(4) {
+    out[i] = i
+    i = i + u32(1)
+  }
+  k: u32 = u32(0)
+  while k + u32(1) < rank {
+    j: u32 = test_range(choices, data, k, rank - u32(1))
+    held: u32 = out[k]
+    out[k] = out[j]
+    out[j] = held
+    k = k + u32(1)
+  }
+}
+
+// walk writes the address of every element in row-major order of the
+// shape and returns how many it wrote.
+walk: (v: sv.Strided, out: [*]u32): u32 {
+  k: u32 = u32(0)
+  i0: u32 = u32(0)
+  while i0 < v.s0 {
+    i1: u32 = u32(0)
+    while i1 < v.s1 {
+      i2: u32 = u32(0)
+      while i2 < v.s2 {
+        i3: u32 = u32(0)
+        while i3 < v.s3 {
+          k < len(out) ? { out[k] = sv.address(v, i0, i1, i2, i3) }
+          k = k + u32(1)
+          i3 = i3 + u32(1)
+        }
+        i2 = i2 + u32(1)
+      }
+      i1 = i1 + u32(1)
+    }
+    i0 = i0 + u32(1)
+  }
+  k
+}
+
+// Property (ml): permute then the inverse permute restores shape, strides
+// and contiguity, and a permutation keeps the element count.
+PropertyPermuteRoundTrip: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  d0: u32 = test_range(choices, data, u32(1), u32(6))
+  d1: u32 = test_range(choices, data, u32(1), u32(6))
+  d2: u32 = test_range(choices, data, u32(1), u32(6))
+  base: sv.Strided = get(sv.contiguous(u32(3), d0, d1, d2, u32(1)), NONE)
+  rotated: sv.Strided = get(sv.permute(base, u32(1), u32(2), u32(0), u32(3)), NONE)
+  restored: sv.Strided = get(sv.permute(rotated, u32(2), u32(0), u32(1), u32(3)), NONE)
+  test_check(sv.same_shape(base, restored), u32(1001))
+  test_check(sv.is_contiguous(restored), u32(1002))
+  test_check(sv.numel(rotated) == sv.numel(base), u32(1003))
+  test_check(same(base, restored), u32(1004))
+}
+
+// Property (ml): expand multiplies the element count by the broadcast
+// extent and gives stride zero exactly on the broadcast axis.
+PropertyExpandStrides: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  rows: u32 = test_range(choices, data, u32(1), u32(8))
+  cols: u32 = test_range(choices, data, u32(1), u32(8))
+  base: sv.Strided = get(sv.contiguous(u32(2), rows, u32(1), u32(1), u32(1)), NONE)
+  wide: sv.Strided = get(sv.expand(base, rows, cols, u32(1), u32(1)), NONE)
+  test_check(sv.shape_at(wide, u32(1)) == cols, u32(1101))
+  test_check(cols == u32(1) || sv.stride_at(wide, u32(1)) == u32(0), u32(1102))
+  test_check(sv.stride_at(wide, u32(0)) == sv.stride_at(base, u32(0)), u32(1103))
+  test_check(sv.numel(wide) == rows * cols, u32(1104))
+  // Every position along the broadcast axis reads the one source element.
+  i: u32 = test_range(choices, data, u32(0), rows - u32(1))
+  j: u32 = test_range(choices, data, u32(0), cols - u32(1))
+  test_check(sv.address(wide, i, j, u32(0), u32(0)) == sv.address(base, i, u32(0), u32(0), u32(0)), u32(1105))
+}
+
+// Property (ml): a contiguous view addresses element i at position i.
+PropertyContiguousIsIdentity: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  d0: u32 = test_range(choices, data, u32(1), u32(5))
+  d1: u32 = test_range(choices, data, u32(1), u32(5))
+  base: sv.Strided = get(sv.contiguous(u32(2), d0, d1, u32(1), u32(1)), NONE)
+  test_check(sv.is_contiguous(base), u32(1201))
+  test_check(sv.stride_at(base, u32(1)) == u32(1), u32(1202))
+  test_check(sv.stride_at(base, u32(0)) == d1, u32(1203))
+  test_check(sv.stride_at(sv.contiguous_like(base), u32(0)) == d1, u32(1204))
+  i: u32 = test_range(choices, data, u32(0), d0 - u32(1))
+  j: u32 = test_range(choices, data, u32(0), d1 - u32(1))
+  test_check(sv.address(base, i, j, u32(0), u32(0)) == i * d1 + j, u32(1205))
+}
+
+// (ml) reduce_shape is the contiguous shape with extent one at the axis.
+TestReduceShape: (): () {
+  base: sv.Strided = get(sv.contiguous(u32(3), u32(4), u32(5), u32(6), u32(1)), NONE)
+  reduced: sv.Strided = get(sv.reduce_shape(base, u32(1)), NONE)
+  test_check(sv.shape_at(reduced, u32(0)) == u32(4), u32(1301))
+  test_check(sv.shape_at(reduced, u32(1)) == u32(1), u32(1302))
+  test_check(sv.shape_at(reduced, u32(2)) == u32(6), u32(1303))
+  test_check(sv.is_contiguous(reduced), u32(1304))
+  test_check(sv.numel(reduced) == u32(24), u32(1305))
+}
+
+// Property (Oak.Stdlib.Strided.address_spec with the *_wf theorems): after
+// any chain of movement operations over a base of n elements, every index
+// within the shape addresses a position below required_len, and
+// required_len is at most n. 1401 the shape fits the walk, 1402 an
+// address at or past required_len, 1403 required_len past the base, 1404
+// the last index does not address required_len - 1.
+PropertyAddressInBounds: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  base: sv.Strided = pick_base(choices, data)
+  v: sv.Strided = base
+  steps: u32 = test_range(choices, data, u32(0), u32(6))
+  i: u32 = u32(0)
+  while i < steps {
+    v = pick_step(choices, data, v)
+    i = i + u32(1)
+  }
+  seen: [256]u32
+  n: u32 = u32(0)
+  true ? {
+    out: [*]u32 = span(&seen)
+    n = walk(v, out)
+  }
+  test_check(n == sv.numel(v) && n <= u32(256), u32(1401))
+  need: u32 = sv.required_len(v)
+  k: u32 = u32(0)
+  while k < n {
+    test_check(seen[k] < need, u32(1402))
+    k = k + u32(1)
+  }
+  test_check(need <= sv.numel(base), u32(1403))
+  test_check(sv.address(v, v.s0 - u32(1), v.s1 - u32(1), v.s2 - u32(1), v.s3 - u32(1)) + u32(1) == need, u32(1404))
+  sv.is_contiguous(v) ? { testing_classify(u32(1)) } | { testing_classify(u32(2)) }
+}
+
+// Property (Oak.Views.View.permute_permute, permute_id): two permutes are
+// one permute by the composed axes, and the identity changes nothing.
+PropertyPermuteComposes: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  v: sv.Strided = pick_view(choices, data)
+  p: [4]u32
+  q: [4]u32
+  true ? {
+    pp: [*]u32 = span(&p)
+    pick_perm(choices, data, v.rank, pp)
+  }
+  true ? {
+    qq: [*]u32 = span(&q)
+    pick_perm(choices, data, v.rank, qq)
+  }
+  first: Result[sv.Strided, sv.Error] = sv.permute(v, p[0], p[1], p[2], p[3])
+  test_check(is_ok(first), u32(1500))
+  mid: sv.Strided = get(first, NONE)
+  second: Result[sv.Strided, sv.Error] = sv.permute(mid, q[0], q[1], q[2], q[3])
+  test_check(is_ok(second), u32(1500))
+  once: Result[sv.Strided, sv.Error] = sv.permute(v, p[q[0]], p[q[1]], p[q[2]], p[q[3]])
+  test_check(is_ok(once), u32(1501))
+  test_check(same(get(once, NONE), get(second, NONE)), u32(1502))
+  test_check(same(get(sv.permute(v, u32(0), u32(1), u32(2), u32(3)), NONE), v), u32(1503))
+}
+
+// Property (Oak.Views.View.expand_permute): expanding a permuted view is
+// permuting the expanded view, with the extents permuted the same way.
+PropertyExpandAfterPermute: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  v: sv.Strided = pick_view(choices, data)
+  p: [4]u32
+  true ? {
+    pp: [*]u32 = span(&p)
+    pick_perm(choices, data, v.rank, pp)
+  }
+  e: [4]u32
+  i: u32 = u32(0)
+  while i < u32(4) {
+    // The extent the source axis i grows to: its own, or a draw if one.
+    own: u32 = sv.shape_at(v, i)
+    grown: u32 = test_range(choices, data, u32(1), u32(3))
+    e[i] = own == u32(1) ? grown | own
+    i = i + u32(1)
+  }
+  turned: Result[sv.Strided, sv.Error] = sv.permute(v, p[0], p[1], p[2], p[3])
+  test_check(is_ok(turned), u32(1600))
+  left: Result[sv.Strided, sv.Error] = sv.expand(get(turned, NONE), e[p[0]], e[p[1]], e[p[2]], e[p[3]])
+  grown_first: Result[sv.Strided, sv.Error] = sv.expand(v, e[0], e[1], e[2], e[3])
+  test_check(is_ok(left) == is_ok(grown_first), u32(1601))
+  test_assume(is_ok(left) && is_ok(grown_first))
+  right: Result[sv.Strided, sv.Error] = sv.permute(get(grown_first, NONE), p[0], p[1], p[2], p[3])
+  test_check(is_ok(right), u32(1602))
+  test_check(same(get(left, NONE), get(right, NONE)), u32(1603))
+}
+
+// Property (Oak.Views.View.shrink_shrink, shrink_comm): two shrinks along
+// one axis are one shrink by the composed window, and shrinks along
+// different axes commute.
+PropertyShrinkOfShrink: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  v: sv.Strided = pick_view(choices, data)
+  axis: u32 = test_range(choices, data, u32(0), v.rank - u32(1))
+  extent: u32 = sv.shape_at(v, axis)
+  lo: u32 = test_range(choices, data, u32(0), extent - u32(1))
+  hi: u32 = test_range(choices, data, lo + u32(1), extent)
+  inner_lo: u32 = test_range(choices, data, u32(0), hi - lo - u32(1))
+  inner_hi: u32 = test_range(choices, data, inner_lo + u32(1), hi - lo)
+  outer: sv.Strided = get(sv.shrink(v, axis, lo, hi), NONE)
+  twice: Result[sv.Strided, sv.Error] = sv.shrink(outer, axis, inner_lo, inner_hi)
+  once: Result[sv.Strided, sv.Error] = sv.shrink(v, axis, lo + inner_lo, lo + inner_hi)
+  test_check(is_ok(twice) && is_ok(once), u32(1701))
+  test_check(same(get(twice, NONE), get(once, NONE)), u32(1702))
+  test_assume(v.rank > u32(1))
+  other: u32 = (axis + test_range(choices, data, u32(1), v.rank - u32(1))) % v.rank
+  other_hi: u32 = test_range(choices, data, u32(1), sv.shape_at(v, other))
+  ab: sv.Strided = get(sv.shrink(outer, other, u32(0), other_hi), NONE)
+  ba: sv.Strided = get(sv.shrink(get(sv.shrink(v, other, u32(0), other_hi), NONE), axis, lo, hi), NONE)
+  test_check(same(ab, ba), u32(1703))
+}
+
+// Property (Oak.Stdlib.Strided.is_contiguous_iff): is_contiguous holds
+// exactly when every element is addressed at its row-major position.
+PropertyContiguousIffRowMajor: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  v: sv.Strided = pick_view(choices, data)
+  seen: [256]u32
+  n: u32 = u32(0)
+  true ? {
+    out: [*]u32 = span(&seen)
+    n = walk(v, out)
+  }
+  row_major: Bool = true
+  k: u32 = u32(0)
+  while k < n {
+    row_major = row_major && seen[k] == k
+    k = k + u32(1)
+  }
+  test_check(sv.is_contiguous(v) == row_major, u32(1801))
+  row_major ? { testing_classify(u32(1)) } | { testing_classify(u32(2)) }
+}
+
+// Property: an accepted reshape addresses the same elements in the same
+// row-major order as its source (the law proved only pairwise in
+// Oak.Views: reshape_merge_correct, reshape_split_correct), and a
+// contiguous source is never refused for needing a copy.
+PropertyReshapeKeepsOrder: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  v: sv.Strided = pick_view(choices, data)
+  count: u32 = sv.numel(v)
+  rank: u32 = test_range(choices, data, u32(1), u32(4))
+  // Draw a factorization of the count: each axis takes a divisor of what
+  // is left, the last axis the rest.
+  dims: [4]u32 = [u32(1), u32(1), u32(1), u32(1)]
+  rest: u32 = count
+  d: u32 = u32(0)
+  while d < rank {
+    want: u32 = test_range(choices, data, u32(1), u32(8))
+    take: u32 = d + u32(1) == rank ? rest | (rest % want == u32(0) ? want | u32(1))
+    dims[d] = take
+    rest = rest / take
+    d = d + u32(1)
+  }
+  made: Result[sv.Strided, sv.Error] = sv.reshape(v, rank, dims[0], dims[1], dims[2], dims[3])
+  test_check(is_ok(made) || !sv.is_contiguous(v), u32(1901))
+  test_assume(is_ok(made))
+  w: sv.Strided = get(made, NONE)
+  before: [256]u32
+  after: [256]u32
+  n: u32 = u32(0)
+  m: u32 = u32(0)
+  true ? {
+    out: [*]u32 = span(&before)
+    n = walk(v, out)
+  }
+  true ? {
+    out: [*]u32 = span(&after)
+    m = walk(w, out)
+  }
+  test_check(n == m && n == count, u32(1902))
+  k: u32 = u32(0)
+  while k < n {
+    test_check(before[k] == after[k], u32(1903))
+    k = k + u32(1)
+  }
+  test_check(sv.required_len(w) == sv.required_len(v), u32(1904))
+}

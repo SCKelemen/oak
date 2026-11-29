@@ -139,6 +139,9 @@ import Oak.RecordLayoutRefinement
 import Oak.LayoutSpec
 import Oak.Propagation
 import Oak.ChoiceTape
+import Oak.Linearizability
+import Oak.SimNetwork
+import Oak.Emulation
 import Oak.FieldTags
 import Oak.Assembler
 import Oak.ArgumentLayout
@@ -230,6 +233,8 @@ import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
+
+import Oak.Stdlib.TestingPropertyExtracted
 import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
 import Oak.Stdlib.StringsExtracted
@@ -246,6 +251,12 @@ import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
+import Oak.Views
+import Oak.Stdlib.StridedExtracted
+import Oak.Stdlib.StridedLaws
+import Oak.Stdlib.CanonExtracted
+import Oak.Stdlib.CanonBitsExtracted
+import Oak.Stdlib.CanonLaws
 import Oak.Stdlib.PdqsortLaws
 import Oak.Stdlib.PdqsortWindows
 import Oak.Stdlib.PdqsortHelpers
@@ -265,6 +276,9 @@ import Oak.Stdlib.ProbabilisticFiltersBatchLaws
 import Oak.Stdlib.ProbabilisticFiltersCuckooLaws
 import Oak.Stdlib.ProbabilisticFiltersXorLaws
 import Oak.Stdlib.ProbabilisticFiltersLaws
+
+import Oak.Stdlib.TestingPropertyLaws
+import Oak.Stdlib.TestingDifferentialLaws
 import Oak.Stdlib.HashLaws
 import Oak.Stdlib.Blake3AbsorbLaws
 import Oak.Stdlib.Blake3UpdateLaws
