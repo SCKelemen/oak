@@ -98,6 +98,36 @@ python3 benchmarks/stdlib/run.py --only strings/utf16_supplementary --samples 11
 python3 benchmarks/stdlib/run.py --only strings/utf32_supplementary --samples 11 --output /tmp/oak-wide-utf32.json
 ```
 
+## Mixed UTF-8 to UTF-16 sizing on ARM64 and Wasm, 2026-11-29
+
+On mixed text the UTF-16 converter validates the source and counts its
+scalars, then scans for four-byte leads to size the destination. The second
+scan now checks 16 bytes at a time. Subtracting 112 from each unsigned byte
+with saturation leaves its high bit set exactly for values of 240 or above.
+Counting those bits adds one extra UTF-16 unit per supplementary scalar.
+
+The standard runner's 128 KiB `hello λ世🙂!` workload measured the following
+reductions in end-to-end time. Before and after used the same benchmark
+bridge and `-O2` flags. Each of three trials alternated 11 pairs of
+standalone executable invocations, taking the median of 61 conversions
+after five warm-up calls per invocation. Linux ran in an ARM64 container
+on the same Apple M5 Max as macOS, pinned to one virtual CPU.
+
+| Mixed UTF-16 units | Median time reduction | Range of three trials |
+| --- | ---: | ---: |
+| macOS, Apple Clang 21 | 2.2% | 0.0–4.4% |
+| Linux, GCC 12 | 12.7% | 11.9–13.7% |
+
+For the same input, direct Wasmtime fuel dropped from 30,679,321 to
+26,911,472 for UTF-16 units (12.3%) and from 35,078,527 to 31,310,678
+for big-endian UTF-16 bytes (10.7%). ASCII and all-supplementary fuel
+stayed identical. The module exporting the three converters grew by
+97 bytes to 7,032 bytes.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_mixed --samples 66 --output /tmp/oak-mixed-utf16.json
+```
+
 ## Short stream copies on ARM64, 2026-11-29
 
 The original limited-write result used one C reference, a call to the system
