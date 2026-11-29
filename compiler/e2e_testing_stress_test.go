@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -63,13 +64,46 @@ pub worker: (gate: [*]stress.Gate, logs: [*]stress.ThreadLog, cell: [*]Shared, t
 counter: (state: u64, op: simulation.Op): Option[u64] =
   op.ret == state + u64(1) ? { .Some(state + u64(1)) } | { .None }
 
-// The verdict of one round: the checker's result (0 linearizable, 1
-// violation, 2 undecided).
+// Sixty-four completed increments from zero have distinct return values
+// 1..64 in every sequential execution, independent of the worker schedule.
+// A duplicate is a second, directly checkable witness when a long history
+// exhausts the generic search budget.
+duplicate_increment: (h: []simulation.History): Bool {
+  seen: u64 = 0
+  i: u32 = 0
+  while i < h[0].count {
+    op: simulation.Op = h[0].ops[i]
+    op.done != simulation.PENDING && op.ret > u64(0) && op.ret <= u64(64) ? {
+      bit: u64 = u64(1) << (op.ret - u64(1))
+      (seen & bit) != u64(0) ? { return true }
+      seen = seen | bit
+    }
+    i = i + u32(1)
+  }
+  false
+}
+
+// Exercise the independent witness even on runs where every generic
+// search finishes within its budget.
+pub duplicate_control: (): Bool {
+  h: [1]simulation.History
+  h[0].count = 2
+  h[0].ops[0].ret = 64
+  h[0].ops[1].ret = 1
+  distinct: Bool = !duplicate_increment(view(&h))
+  h[0].ops[1].ret = 64
+  duplicate: Bool = duplicate_increment(view(&h))
+  h[0].ops[1].done = simulation.PENDING
+  distinct && duplicate && !duplicate_increment(view(&h))
+}
+
+// 0 linearizable, 1 searched violation, 2 undecided, 3 duplicate witness.
 pub verdict: (logs: [*]stress.ThreadLog): u32 {
   history: [1]simulation.History
   linearizer: [1]simulation.Linearizer
   stress.collect(logs, u32(4), span(&history))
-  simulation.linearizable(span(&history), span(&linearizer), u64(0), counter, u32(2000000))
+  result: u32 = simulation.linearizable(span(&history), span(&linearizer), u64(0), counter, u32(2000000))
+  result == simulation.UNKNOWN && duplicate_increment(view(&history)) ? u32(3) | result
 }
 `
 
@@ -107,7 +141,8 @@ static oak_Shared cell[1];
 #define CELL (oak_span_oak_Shared){ cell, 1 }
 static void *run_worker(void *a) { oak_worker(GATE, LOGS, CELL, (u32)(long)a, RACY); return NULL; }
 int main(void) {
-  int violations = 0, undecided = 0;
+  int violations = 0, undecided = 0, searched = 0;
+  if (!oak_duplicate_control()) return 22;
   if (sizeof(logs[0]) % 128 != 0 || _Alignof(oak_testing_sstress__ThreadLog) != 128) return 21;
   for (int round = 0; round < ROUNDS; round++) {
     pthread_t threads[4];
@@ -116,10 +151,11 @@ int main(void) {
     oak_release(GATE);
     for (int t = 0; t < 4; t++) pthread_join(threads[t], NULL);
     u32 v = oak_verdict(LOGS);
-    if (v == 1) violations++;
+    if (v == 1) searched++;
+    if (v == 1 || v == 3) violations++;
     if (v == 2) undecided++;
   }
-  printf("rounds=%d violations=%d undecided=%d\n", ROUNDS, violations, undecided);
+  printf("rounds=%d violations=%d undecided=%d searched=%d\n", ROUNDS, violations, undecided, searched);
   return 0;
 }
 `
@@ -181,8 +217,10 @@ func TestE2ETestingStressCorrectCounter(t *testing.T) {
 func TestE2ETestingStressFindsLostUpdate(t *testing.T) {
 	out := runStressHarness(t, "stress_racy", "-DRACY=1")
 	t.Log(strings.TrimSpace(out))
-	if strings.Contains(out, "violations=0 ") || !strings.Contains(out, "undecided=0") {
-		t.Fatalf("the lost update was not caught:\n%s", out)
+	var rounds, violations, undecided, searched int
+	_, err := fmt.Sscanf(out, "rounds=%d violations=%d undecided=%d searched=%d", &rounds, &violations, &undecided, &searched)
+	if err != nil || rounds != 300 || searched < 1 || violations < searched || violations > rounds || undecided != 0 {
+		t.Fatalf("expected a searched counterexample and a verdict for every round:\n%s", out)
 	}
 }
 
