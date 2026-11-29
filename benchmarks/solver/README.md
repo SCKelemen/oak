@@ -384,6 +384,12 @@ in 70 and 62 of 110 pairs respectively. Alignment, offset and subtraction used
 request. All 1,100 outputs and LRAT records matched the baseline oracle.
 
 The native validator checked the new copy loop on 120 inputs and the enclosing
-writer on 138. Machine-code equivalence for those loops remains open. The
-record-prefix law is proved at the list level, and the arena regression covers
-partial writes on overflow. [Configuration, binary hashes and paired CPU samples](native-record-writer-arm64-2026-11-29.json).
+writer on 138. Machine-code equivalence for those loops remains open. Lean also proves equality of the
+extracted bulk and scalar writers across the entire arena under the layout
+and fuel bounds, including partial writes on overflow. [Configuration, binary hashes and paired CPU samples](native-record-writer-arm64-2026-11-29.json).
+
+With compact root replay enabled as well, subtype completeness used 2.39% less
+CPU and soundness used 2.28% less than the pre-writer baseline. They were
+faster in 80 and 78 of 110 pairs. Subtraction and offset used 2.06% and 1.64%
+less CPU. Alignment changed by 0.16%, with 58 faster pairs.
+[Combined samples and executable hashes](native-record-writer-arm64-2026-11-29.json).
