@@ -484,7 +484,20 @@ pub intrusive_consume: (cursor: [*]rings.IntrusiveCursor, nodes: [*]rings.Intrus
 
 const ringsHarness = `
 #include <pthread.h>
+#include <stddef.h>
 #include <stdio.h>
+/* The layouts stdlib/rings.oak documents, pinned. The SPSC cursor's two
+   sides are 128 bytes apart in a record aligned to 128 bytes, so they share
+   no cache line with each other or a neighbor on any supported target
+   (docs/spec/65-machine-memory.md section 1, "Line size"). The other
+   cursors keep 64-byte sides, and a sequence cell is 64 bytes. */
+_Static_assert(sizeof(oak_rings__SpscCursor) == 256 && _Alignof(oak_rings__SpscCursor) == 128, "SpscCursor layout");
+_Static_assert(offsetof(oak_rings__SpscCursor, tail) == 0 && offsetof(oak_rings__SpscCursor, head_seen) == 4, "SpscCursor producer side");
+_Static_assert(offsetof(oak_rings__SpscCursor, head) == 128 && offsetof(oak_rings__SpscCursor, tail_seen) == 132, "SpscCursor consumer side");
+_Static_assert(sizeof(oak_rings__MpscCursor) == 128 && offsetof(oak_rings__MpscCursor, tail) == 0 && offsetof(oak_rings__MpscCursor, head) == 64, "MpscCursor layout");
+_Static_assert(sizeof(oak_rings__MpmcCursor) == 128 && offsetof(oak_rings__MpmcCursor, tail) == 0 && offsetof(oak_rings__MpmcCursor, head) == 64, "MpmcCursor layout");
+_Static_assert(sizeof(oak_rings__IntrusiveCursor) == 128 && offsetof(oak_rings__IntrusiveCursor, head) == 0 && offsetof(oak_rings__IntrusiveCursor, tail) == 64, "IntrusiveCursor layout");
+_Static_assert(sizeof(oak_rings__SeqCell) == 64, "SeqCell layout");
 #ifndef N
 #define N 200000u
 #endif

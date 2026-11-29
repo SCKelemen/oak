@@ -353,8 +353,19 @@ of a multi-field record element.
 - **A spin hint.** There is no `pause`/`yield` operation; a busy-wait cannot
   tell the processor it is one.
 - **Cache-line padding.** There is no padded cell type or line-size
-  constant. `rings.SpscCursor` pads to 64 bytes by hand; Apple silicon's
-  line is 128 bytes, so its two cursors can still share a line there.
+  constant: `align:` takes an integer literal and a field's array length a
+  literal or the record's own parameter, so a record cannot name a target's
+  line size. The
+  standard library therefore pads to 128 bytes, the largest line of any
+  supported target, by hand, where a measurement or the record's use calls
+  for it: `sync.RwMutex`, `sync.Counter`, and `rings.SpscCursor`, whose
+  64-byte sides shared a line on Apple silicon and measurably slowed the
+  ring (`65-machine-memory.md` §1, "Line size"). The other `rings` cursors
+  and `rings.SeqCell` are still 64 bytes: the MPSC cursor measured no
+  difference, the others are unmeasured, and `SeqCell` is per slot, so the
+  larger line would double a ring's sequence array on every target. A named
+  target constant, usable in `align:` and in a field's array length, is the
+  language ask that would let each of these be the target's own size.
 - **Native lowering.** Named and local cells, LSE instructions, and the
   RV64 lane are outside the native backend's atomics.
 - **`rings` has not been respelled** with the qualified names. The respelling
