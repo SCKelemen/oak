@@ -280,6 +280,22 @@ theorem binary_clause (l : SatLayout) (a : Array UInt32) (f p node next k start 
       some (a, false, 0, j) := by
   simp [sat_propagate.loop3]
 
+/-- For a valid three-literal clause the circular cursor is necessarily the
+only suffix slot. One eligibility test determines the heap and the next cursor. -/
+theorem ternary_clause (l : SatLayout) (a : Array UInt32)
+    (f p node next k start j : UInt32) (fuel : Nat) (lo : 2 ≤ j) (hi : j < 3) :
+    sat_propagate.loop3 l a f p node next false k start 3 1 j (fuel + 2) =
+      some (if available l a start 2 then (relocate l a f p node next k start 2, true, 0, 2)
+            else (a, false, 0, 2)) := by
+  have hj : j = 2 := UInt32.toNat_inj.mp (by
+    rw [UInt32.le_iff_toNat_le] at lo
+    rw [UInt32.lt_iff_toNat_lt] at hi
+    simp at lo hi ⊢
+    omega)
+  subst j
+  rw [first_available _ _ _ _ _ _ _ _ _ _ _ _ (by simp)]
+  cases h : available l a start 2 <;> simp [visits, finish, advance, h]
+
 /-- The two clause positions, opposite blocker, incoming link and the two links
 at the destination literal are the only words affected by a successful move. -/
 def writeSlots (l : SatLayout) (mem : Array UInt32) (falsified prev node k start j : UInt32) : List Nat :=
