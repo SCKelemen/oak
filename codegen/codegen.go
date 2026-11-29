@@ -3378,8 +3378,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			}
 		}
 		// Oak's unary ^ (bitwise complement, Go-style) is C's ~; C's
-		// unary ^ does not exist.
+		// unary ^ does not exist. C promotes a u8 or u16 operand to int
+		// before complementing, so `~x` is negative and widens to
+		// 2^64 - 1: the result is narrowed back to the operand's type,
+		// where Oak's complement is total (the checker recorded it).
 		if operator == "^" {
+			width, known := "", false
+			if tc != nil {
+				width, known = tc.ArithmeticType(e.Token)
+			}
+			if known && (width == "u8" || width == "u16") {
+				cg.output.WriteString(fmt.Sprintf("((%s)~( ", width))
+				cg.emitExpressionFragment(e.Right, tc)
+				cg.output.WriteString(" ))")
+				return
+			}
 			operator = "~"
 		}
 		cg.output.WriteString(operator)

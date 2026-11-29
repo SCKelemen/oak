@@ -6758,6 +6758,48 @@ func (g *generator) simpleOperand(expr ast.Expression, typ scalar, allowImm bool
 // expr evaluates an expression into a fresh scratch register, normalized at
 // its own type; hint types literals.
 func (g *generator) expr(expr ast.Expression, hint *scalar) (int, error) {
+	r, err := g.ownExpr(expr, hint)
+	if err != nil || hint == nil {
+		return r, err
+	}
+	if typ, err := g.typeOf(expr, hint); err == nil && implicitlyWidens(typ, *hint) {
+		g.widen(r, typ, *hint)
+	}
+	return r, nil
+}
+
+// implicitlyWidens reports the integer widening the checker admits
+// without a conversion (docs/spec/20-types.md section 11.1): to a
+// strictly wider type of the same signedness, or from unsigned to a
+// strictly wider signed type.
+func implicitlyWidens(from, to scalar) bool {
+	if from.isFloat || to.isFloat || from.isVec || to.isVec || from.isBool || to.isBool || from.bits == 0 || to.bits <= from.bits {
+		return false
+	}
+	return from.signed == to.signed || !from.signed
+}
+
+// widen extends a value of type from in r to the wider type to, as the
+// widening constructor does (convert). A narrow value sits in its W
+// register already extended by its own signedness (normalize), so a
+// widening within 32 bits is that value; into 64 bits a signed value
+// sign-extends and an unsigned one has its upper half cleared. Computing
+// at the operand's width left the upper half as it was: an i32 -1 summed
+// into an i64 added 4294967295.
+func (g *generator) widen(r int, from, to scalar) {
+	if from.wide() || !to.wide() {
+		return
+	}
+	if from.signed {
+		g.emit("sxtw", xr(r), wr(r))
+	} else if !g.lastWroteW(r) {
+		g.emit("mov", wr(r), wr(r))
+	}
+}
+
+// ownExpr lowers an expression at its own type: expr widens the result
+// into the context's.
+func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 	typ, err := g.typeOf(expr, hint)
 	if err != nil {
 		return 0, err
@@ -7850,13 +7892,22 @@ func isArrangement(vec string) bool {
 	return false
 }
 
-// operandType is the common type of a comparison's operands.
+// operandType is the common type of a comparison's operands: one
+// signedness with widths promoting to the wider (docs/spec/20-types.md
+// section 11.1), so `a < b` over i32 and i64 compares 64-bit values. The
+// left operand's type alone compared at 32 bits.
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
-	if s, err := g.typeOf(e.Left, nil); err == nil && !isLiteral(e.Left) {
-		return s, nil
-	}
-	if s, err := g.typeOf(e.Right, nil); err == nil && !isLiteral(e.Right) {
-		return s, nil
+	left, errL := g.typeOf(e.Left, nil)
+	right, errR := g.typeOf(e.Right, nil)
+	leftTyped := errL == nil && !isLiteral(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right)
+	switch {
+	case leftTyped && rightTyped && implicitlyWidens(left, right):
+		return right, nil
+	case leftTyped:
+		return left, nil
+	case rightTyped:
+		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
 }

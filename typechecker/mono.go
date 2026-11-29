@@ -327,6 +327,8 @@ func (tc *TypeChecker) recordArithmetic(expr *ast.InfixExpression, result Type) 
 
 // recordNegation notes the fixed-width type of one unary minus, so the
 // backend emits the total negation helper for that width.
+// recordNegation records the fixed-width type a prefix `-` or `^` wraps
+// in: the operand's own (docs/spec/20-types.md section 11.1).
 func (tc *TypeChecker) recordNegation(expr *ast.PrefixExpression, prim *PrimitiveType) Type {
 	if name := tc.FixedWidthName(prim.Name); name != "" {
 		if tc.arithmeticTypes == nil {

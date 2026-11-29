@@ -1965,9 +1965,14 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		}
 		return &BoolType{}
 	case "^":
-		// Bitwise complement (Go-style unary ^), unsigned-only.
+		// Bitwise complement (Go-style unary ^), unsigned-only, total in
+		// the operand's own width like negation (docs/spec/10-syntax.md
+		// section 3b: same-width operands): `^x` with x: u8 = 0 is 255,
+		// also where it widens into a u64. The recorded width is what the
+		// interpreter wraps to and the C backend narrows C's promoted `~`
+		// to; unrecorded, both produced 2^64 - 1.
 		if prim, ok := rightType.(*PrimitiveType); ok && prim.Name[0] == 'u' {
-			return rightType
+			return tc.recordNegation(expr, prim)
 		}
 		tc.addError(expr, "operator ^ (complement) requires an unsigned fixed-width operand, got %s", rightType)
 		return nil
