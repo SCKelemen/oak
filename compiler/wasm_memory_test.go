@@ -57,9 +57,14 @@ if (sum(65536,1)!==77) throw Error("wrong limit after growth");
 	}
 }
 
-func runStorageModule(t *testing.T, source, script string) {
+func runStorageModule(t *testing.T, source, script string) wasm.Module {
 	t.Helper()
-	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	return runStorageCompilation(t, New().WithSource("scanner.oak", source), script)
+}
+
+func runStorageCompilation(t *testing.T, comp Compilation, script string) wasm.Module {
+	t.Helper()
+	module, err := comp.EmitWasm().Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +89,7 @@ function trap(f) {
 	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	return module
 }
 
 // Run the same full standard-library fixture as the native backend, then
@@ -136,7 +142,7 @@ Hits: literals = { "aaa", "aaaa", "aaab", "aba", "bab", "abc", "abcd", "abx", "a
 	runStorageModule(t, source, `
 const pats=["aaa","aaaa","aaab","aba","bab","abc","abcd","abx","aaaba"];
 const heap=new Uint8Array(e.memory.buffer), data=new TextEncoder();
-for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
+for(const n of [0,1,2,3,15,16,17,18,19,31,32,33,34,47,48,49,50,63,64,65,66,67,127,128,129,130]) {
   for(const pos of [0,14,15,16,30,31,32,46,47,48,62,63,64]) {
     const txt=("z".repeat(pos)+"aaaaababcabcdaba".repeat(9)+"abc").slice(0,n);
     const at=heap.length-txt.length;
@@ -207,7 +213,9 @@ for(const total of [0,1,8,16,17,33,256]) {
   const pats=[];
   let end=0;
   for(let j=0;j<total;j++) {
-    const p=[(j*71)&255, 255-(j&15), (j^128)&255];
+    // The first literal of group two extends the first literal of group one.
+    // A single candidate position must contribute to both group counts.
+    const p=j===16 ? [...pats[0],0] : [(j*71)&255, 255-(j&15), (j^128)&255];
     if(j%2) p.push(0);
     pats.push(p);
     view.setUint32(starts+j*4,end,true);
@@ -243,7 +251,7 @@ for(const total of [0,1,8,16,17,33,256]) {
       if(e.literals_teddy_find_from(at,n,start,...args)!==first) throw Error("binary tail find "+[total,n,start]);
     }
   }
-  for(const n of [0,1,2,3,4,15,16,17,63,64,65,66,67,128,129,130]) {
+  for(const n of [0,1,2,3,4,15,16,17,18,19,31,32,33,34,49,50,63,64,65,66,67,128,129,130]) {
     const at=bytes.length-n;
     bytes.fill(0xcc,at);
     check(n,at);
@@ -254,11 +262,29 @@ for(const total of [0,1,8,16,17,33,256]) {
       bytes.fill(0xcc,at);
       bytes.set(p,at+n-p.length);
       if(n>=p.length+7) bytes.set(p,at+4);
+      if(j===16 && n>=68) bytes.set(p,at+63);
       check(n,at);
       if(p.length===4) {
         bytes[at+n-1]^=255;
         check(n,at);
       }
+    }
+  }
+  // Place a three-byte literal in each complete prefix of the final
+  // window. With 17 bytes its last valid start is handled by the scalar loop.
+  if(total===17) {
+    for(const [start,n] of [[0,16],[0,17],[16,32],[16,33]]) {
+      const at=bytes.length-n;
+      for(let pos=start;pos+3<=n;pos++) {
+        bytes.fill(0xcc,at);
+        bytes.set(pats[0],at+pos);
+        check(n,at);
+        bytes[at+pos+2]^=1;
+        check(n,at);
+      }
+      bytes.fill(0xcc,at);
+      bytes.set(pats[0].slice(0,2),bytes.length-2);
+      check(n,at);
     }
   }
 }
@@ -297,6 +323,31 @@ for (const f of [()=>e.wide(base,1,1n<<32n),()=>e.part(end-4,2,0,0),
 if (a[end-1]!==0) throw Error("trapping store modified memory");
 e.fill16(end-16,16,0,4);
 if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
+`)
+}
+
+func TestWasmLocalByteArrayInitializer(t *testing.T) {
+	const source = `
+take: (s: [*]u8): u8 {
+  value: u8 = s[0]
+  s[0] = value + u8(1)
+  value
+}
+make: (s: [*]u8): [19]u8 {
+  a: [19]u8 = [take(s), 0, 1, 32, 63, 127, 128, 254, 255, 255, 254, 253, 252, 3, 2, 1, 128, take(s), 61]
+  a
+}
+`
+	runStorageModule(t, source, `
+const mem=new Uint8Array(e.memory.buffer);
+mem[base]=19;
+for(const n of [19,21]) {
+  const addr=e.make(base,1);
+  const want=[n,0,1,32,63,127,128,254,255,255,254,253,252,3,2,1,128,n+1,61];
+  if(!want.every((v,i)=>mem[addr+i]===v) || mem[base]!==n+2) throw Error("byte initializer");
+  mem.fill(0,addr,addr+want.length);
+}
+trap(()=>e.make(base,0));
 `)
 }
 

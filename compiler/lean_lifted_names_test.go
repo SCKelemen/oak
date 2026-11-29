@@ -68,7 +68,7 @@ func TestLeanLiftedLiteralNames(t *testing.T) {
 	}
 	for _, want := range []string{
 		"def oak_name__0clos_ulit_u0 (v : UInt32) (k : UInt32)",
-		"def oak_name__0clos_u0_uapply (x : UInt32) (k : UInt32)",
+		"def oak_name__0clos_u0_uapply (x : UInt32) (__oak_capture_k : UInt32)",
 		"oak_apply__apply__f__bump",
 	} {
 		if !strings.Contains(text, want) {

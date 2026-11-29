@@ -65,6 +65,7 @@ type function struct {
 	structured   *optir.Function
 	entry        optir.Block
 	slots        map[optir.ValueID]int
+	simdCounts   map[optir.ValueID]byte // literal shift/window counts in [0,16]
 	vectorLeaf   []vectorInstruction
 	inlineBudget *int
 	index        uint32

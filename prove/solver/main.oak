@@ -105,6 +105,7 @@ main_body: (): i32 {
   failures = sat_arena_self_check() ? { failures } | { failures + u32(16384) }
   failures = sat_watch_self_check() ? { failures } | { failures + u32(32768) }
   failures = sat_replay_self_check() ? { failures } | { failures + u32(65536) }
+  failures = sat_preprocess_counts_self_check() ? { failures } | { failures + u32(131072) }
   failures == u32(0) ? { i32(0) } | {
     write_u32(failures)
     write_byte(u8(10))
@@ -295,6 +296,31 @@ sat_arena_self_check: (): Bool {
     mem[l.store_at + l.store_cap - u32(1)] == u32(2) &&
     mem[l.occ_list_at + l.store_cap - u32(1)] == u32(2) &&
     mem[l.elim_at + l.store_cap - u32(1)] == u32(2)
+}
+
+// Three root assignments keep elimination out of the way. Subsumption
+// removes (a | b | c) because (a | b) is an unlocked input clause.
+sat_preprocess_counts_self_check: (): Bool {
+  l: SatLayout = sat_layout(u32(3), u32(8), u32(16), u32(0))
+  mem: [512]u32
+  input: [21]u32 = [21]u32{LRAT_MAGIC, 3, 5, 13, 0, 0, 0, 0, 1, 1, 1, 3, 1, 5, 2, 1, 3, 3, 1, 3, 5}
+  ok: Bool = sat_init(l, span(&mem), view(&input), u32(100), true) &&
+    sat_state(l, span(&mem), ST_SUBSUMED) == u32(1) &&
+    sat_state(l, span(&mem), ST_CLAUSES) == u32(4) &&
+    sat_state(l, span(&mem), ST_INITIAL) == u32(4) &&
+    sat_state(l, span(&mem), ST_LEARNED) == u32(0)
+  // The first two learned clauses tie. Reduction must see both and drop
+  // the older one while retaining all four preprocessing clauses.
+  mem[l.learnt_at] = u32(1)
+  mem[l.learnt_at + u32(1)] = u32(3)
+  mem[l.learnt_at + u32(2)] = u32(4)
+  ok = ok && sat_add_learnt(l, span(&mem), u32(3), u32(6)) == u32(4)
+  mem[l.learnt_at + u32(2)] = u32(5)
+  ok = ok && sat_add_learnt(l, span(&mem), u32(3), u32(7)) == u32(5)
+  sat_set(l, span(&mem), ST_LEARNED, u32(2))
+  sat_reduce(l, span(&mem))
+  ok && sat_state(l, span(&mem), ST_CLAUSES) == u32(5) &&
+    sat_state(l, span(&mem), ST_LEARNED) == u32(1) && mem[l.ids_at + u32(4)] == u32(7)
 }
 
 // Compare heap decisions with the former scan through activity changes,

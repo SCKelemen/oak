@@ -1,4 +1,5 @@
 import Oak.Stdlib.VarintExtracted
+import Std.Tactic.BVDecide
 
 /-!
 # Oak.Stdlib.VarintLaws — laws of the extracted `varint` package
@@ -63,7 +64,11 @@ theorem overlong_tenth_byte_rejected :
     varint_decode #[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x02] 0 16
       = some (.Err .Overlong) := by decide
 
-/-- A continuation bit with nothing after it is truncated input. -/
+/-- Even with no trailing bytes, a tenth continuation is already overlong. -/
+theorem tenth_continuation_rejected :
+    varint_decode (Array.replicate 10 0x80) 0 16 = some (.Err .Overlong) := by decide
+
+/-- An incomplete one-byte prefix can still be completed. -/
 theorem truncated_rejected :
     varint_decode #[0x80] 0 16 = some (.Err .Truncated) := by decide
 
@@ -394,17 +399,11 @@ theorem decode_loop (v : UInt64) (src : Array UInt8) (hsz : nbytes v.toNat ≤ s
         show (UInt32.ofNat _).toNat = _
         rw [UInt32.toNat_ofNat']; exact Nat.mod_eq_of_lt hsmall
       omega
-    have hsh : decide (shift ≥ (70 : UInt32)) = false := by
-      apply decide_eq_false
-      intro h
-      have := UInt32.le_iff_toNat_le.mp h
-      rw [hshift, show (70 : UInt32).toNat = 70 by decide] at this
-      omega
     have hlead : ((src.getD at_.toNat 0).toUInt32).toNat = byteOf v.toNat k := by
       rw [hat, hb k hk, byte_toUInt8_toUInt32_toNat]
     have hgroup : (((src.getD at_.toNat 0).toUInt32) &&& 127).toNat = v.toNat / 128 ^ k % 128 := by
       rw [UInt32.toNat_and, hlead, show (127 : UInt32).toNat = 127 by decide, byteOf_and127]
-    have hguard : ((shift == (63 : UInt32)) && decide ((((src.getD at_.toNat 0).toUInt32) &&& 127) > 1)) = false := by
+    have hguard : ((shift == (63 : UInt32)) && decide ((src.getD at_.toNat 0).toUInt32 > 1)) = false := by
       cases h63 : (shift == (63 : UInt32)) with
       | false => rfl
       | true =>
@@ -416,7 +415,8 @@ theorem decode_loop (v : UInt64) (src : Array UInt8) (hsz : nbytes v.toNat ≤ s
         apply decide_eq_false
         intro h
         have := UInt32.lt_iff_toNat_lt.mp h
-        rw [hgroup, show (1 : UInt32).toNat = 1 by decide, hk9, pow128_9] at this
+        rw [hlead, show (1 : UInt32).toNat = 1 by decide, byteOf, hk9,
+          if_neg (by omega : ¬ 9 + 1 < nbytes v.toNat), pow128_9] at this
         rw [two_pow_64] at hv64
         omega
     have hdone : ((((src.getD at_.toNat 0).toUInt32) &&& 128) == (0 : UInt32)) = decide (¬ (k + 1 < nbytes v.toNat)) := by
@@ -456,7 +456,7 @@ theorem decode_loop (v : UInt64) (src : Array UInt8) (hsz : nbytes v.toNat ≤ s
       rw [UInt32.toNat_add, hshift, show (7 : UInt32).toNat = 7 by decide]
       rw [Nat.mod_eq_of_lt (by omega)]; omega
     unfold varint_decode.loop1
-    simp only [Bool.not_false, Bool.and_self, ↓reduceIte, hge, hsh, hguard, Bool.false_eq_true,
+    simp only [Bool.not_false, Bool.and_self, ↓reduceIte, hge, hguard, Bool.false_eq_true,
       hdone]
     by_cases hc : k + 1 < nbytes v.toNat
     · rw [decide_eq_false (by simp [hc])]
@@ -645,7 +645,7 @@ reports `groups src n` at `n` bytes with the continuation bits exactly on
 the first `n - 1`. -/
 theorem decode_loop_any (src : Array UInt8) (hsmall : src.size < 2 ^ 32) (fuel : Nat) :
     ∀ (k : Nat) (value : UInt64) (shift at_ : UInt32),
-      k ≤ 10 → value.toNat = groups src k → shift.toNat = 7 * k → at_.toNat = k →
+      k < 10 → value.toNat = groups src k → shift.toNat = 7 * k → at_.toNat = k →
       (∀ j, j < k → 128 ≤ (src.getD j 0).toNat) → 11 - k < fuel →
       ∀ value' shift' at' done' failed' overlong',
         varint_decode.loop1 src value shift at_ false false false fuel
@@ -679,126 +679,105 @@ theorem decode_loop_any (src : Array UInt8) (hsmall : src.size < 2 ^ 32) (fuel :
         apply decide_eq_false; show ¬ (src.size.toUInt32 ≤ at_)
         rw [UInt32.le_iff_toNat_le, hsz, hat]; exact hge
       simp only [hc, Bool.false_eq_true, ↓reduceIte] at hrun
-      -- an eleventh byte
-      by_cases hk10 : k = 10
-      · have hc2 : decide (shift ≥ (70 : UInt32)) = true := by
-          apply decide_eq_true; show (70 : UInt32) ≤ shift
-          rw [UInt32.le_iff_toNat_le, hshift, hk10]; decide
-        simp only [hc2, ↓reduceIte, Option.pure_def] at hrun
+      have hlead : ((src.getD at_.toNat 0).toUInt32).toNat = (src.getD k 0).toNat := by
+        rw [hat, UInt8.toNat_toUInt32]
+      have hlt256 := UInt8.toNat_lt (src.getD k 0)
+      have hgroup : (((src.getD at_.toNat 0).toUInt32) &&& 127).toNat = (src.getD k 0).toNat % 128 := by
+        rw [UInt32.toNat_and, hlead, show (127 : UInt32).toNat = 2 ^ 7 - 1 by decide,
+          Nat.and_two_pow_sub_one_eq_mod]
+      -- a tenth byte above one
+      by_cases hbig : k = 9 ∧ 1 < (src.getD k 0).toNat
+      · have hc3 : ((shift == (63 : UInt32)) && decide ((src.getD at_.toNat 0).toUInt32 > 1)) = true := by
+          rw [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
+          refine ⟨?_, ?_⟩
+          · apply UInt32.toNat.inj; rw [hshift, hbig.1]; decide
+          · show (1 : UInt32) < _
+            rw [UInt32.lt_iff_toNat_lt, hlead, show (1 : UInt32).toNat = 1 by decide]; exact hbig.2
+        simp only [hc3, ↓reduceIte, Option.pure_def] at hrun
         have hrun' : varint_decode.loop1 src value shift at_ false true true (fuel' + 1)
             = some (value', shift', at', done', failed', overlong') := hrun
         rw [decode_loop_failed] at hrun'
         simp only [Option.some.injEq, Prod.mk.injEq] at hrun'
         obtain ⟨_, _, _, _, hf', _⟩ := hrun'
         rw [← hf'] at hfail; exact absurd hfail (by decide)
-      · have hc2 : decide (shift ≥ (70 : UInt32)) = false := by
-          apply decide_eq_false; intro h
-          have := UInt32.le_iff_toNat_le.mp (show (70 : UInt32) ≤ shift from h)
-          rw [hshift, show (70 : UInt32).toNat = 70 by decide] at this; omega
-        simp only [hc2, Bool.false_eq_true, ↓reduceIte] at hrun
-        have hlead : ((src.getD at_.toNat 0).toUInt32).toNat = (src.getD k 0).toNat := by
-          rw [hat, UInt8.toNat_toUInt32]
-        have hlt256 := UInt8.toNat_lt (src.getD k 0)
-        have hgroup : (((src.getD at_.toNat 0).toUInt32) &&& 127).toNat = (src.getD k 0).toNat % 128 := by
-          rw [UInt32.toNat_and, hlead, show (127 : UInt32).toNat = 2 ^ 7 - 1 by decide,
-            Nat.and_two_pow_sub_one_eq_mod]
-        -- a tenth byte above one
-        by_cases hbig : k = 9 ∧ 1 < (src.getD k 0).toNat % 128
-        · have hc3 : ((shift == (63 : UInt32)) && decide ((((src.getD at_.toNat 0).toUInt32) &&& 127) > 1)) = true := by
-            rw [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq]
-            refine ⟨?_, ?_⟩
-            · apply UInt32.toNat.inj; rw [hshift, hbig.1]; decide
-            · show (1 : UInt32) < _
-              rw [UInt32.lt_iff_toNat_lt, hgroup, show (1 : UInt32).toNat = 1 by decide]; exact hbig.2
-          simp only [hc3, ↓reduceIte, Option.pure_def] at hrun
-          have hrun' : varint_decode.loop1 src value shift at_ false true true (fuel' + 1)
+      · have hc3 : ((shift == (63 : UInt32)) && decide ((src.getD at_.toNat 0).toUInt32 > 1)) = false := by
+          cases h63 : (shift == (63 : UInt32)) with
+          | false => rfl
+          | true =>
+            rw [Bool.true_and]
+            apply decide_eq_false
+            intro h
+            have hk9' : k = 9 := by
+              have := beq_iff_eq.mp h63
+              rw [this, show (63 : UInt32).toNat = 63 by decide] at hshift; omega
+            have := UInt32.lt_iff_toNat_lt.mp (show (1 : UInt32) < _ from h)
+            rw [hlead, show (1 : UInt32).toNat = 1 by decide] at this
+            exact hbig ⟨hk9', this⟩
+        simp only [hc3, Bool.false_eq_true, ↓reduceIte] at hrun
+        -- the new state
+        have hsmallgroup : 128 ^ k * ((src.getD k 0).toNat % 128) < 2 ^ 64 := by
+          have hm := Nat.mod_lt (src.getD k 0).toNat (by decide : 0 < 128)
+          by_cases h9 : k = 9
+          · subst h9
+            have hle1 : (src.getD 9 0).toNat ≤ 1 := by omega
+            rw [pow128_9, two_pow_64]; omega
+          · have hpow : 128 ^ k ≤ 128 ^ 8 := Nat.pow_le_pow_right (by decide) (by omega)
+            have h8 : (128 : Nat) ^ 8 = 72057594037927936 := by decide
+            rw [h8] at hpow
+            have hmul : 128 ^ k * ((src.getD k 0).toNat % 128) ≤ 72057594037927936 * 127 :=
+              Nat.mul_le_mul hpow (by omega)
+            rw [two_pow_64]; omega
+        have hshl : ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64).toNat
+            = 128 ^ k * ((src.getD k 0).toNat % 128) := by
+          rw [UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64, hgroup, hshift,
+            Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega : 7 * k < 64), ← pow128_eq, Nat.mul_comm]
+          exact Nat.mod_eq_of_lt hsmallgroup
+        have hval' : (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64)).toNat
+            = groups src (k + 1) := by
+          rw [UInt64.toNat_or, hshl, hval, Nat.or_comm, groups_succ, Nat.add_comm, pow128_eq k]
+          exact (Nat.two_pow_add_eq_or_of_lt (by rw [← pow128_eq]; exact groups_lt src k) _).symm
+        have hat' : (at_ + 1).toNat = k + 1 := by
+          rw [UInt32.toNat_add, hat, show (1 : UInt32).toNat = 1 by decide]; exact Nat.mod_eq_of_lt (by omega)
+        have hshift' : (shift + 7).toNat = 7 * (k + 1) := by
+          rw [UInt32.toNat_add, hshift, show (7 : UInt32).toNat = 7 by decide, Nat.mod_eq_of_lt (by omega)]; omega
+        have hand128 : (((src.getD at_.toNat 0).toUInt32) &&& 128).toNat = (src.getD k 0).toNat &&& 128 := by
+          rw [UInt32.toNat_and, hlead, show (128 : UInt32).toNat = 128 by decide]
+        by_cases hstop : (src.getD k 0).toNat < 128
+        · -- the last byte
+          have hdone : ((((src.getD at_.toNat 0).toUInt32) &&& 128) == (0 : UInt32)) = true := by
+            apply beq_iff_eq.mpr; apply UInt32.toNat.inj
+            rw [hand128, show (0 : UInt32).toNat = 0 by decide]
+            exact (and128_byte ⟨_, hlt256⟩).mpr hstop
+          simp only [hdone, ↓reduceIte, Option.pure_def] at hrun
+          have hrun' : varint_decode.loop1 src
+              (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64))
+              (shift + 7) (at_ + 1) true false false (fuel' + 1)
               = some (value', shift', at', done', failed', overlong') := hrun
-          rw [decode_loop_failed] at hrun'
+          rw [decode_loop_done] at hrun'
           simp only [Option.some.injEq, Prod.mk.injEq] at hrun'
-          obtain ⟨_, _, _, _, hf', _⟩ := hrun'
-          rw [← hf'] at hfail; exact absurd hfail (by decide)
-        · have hc3 : ((shift == (63 : UInt32)) && decide ((((src.getD at_.toNat 0).toUInt32) &&& 127) > 1)) = false := by
-            cases h63 : (shift == (63 : UInt32)) with
-            | false => rfl
-            | true =>
-              rw [Bool.true_and]
-              apply decide_eq_false
-              intro h
-              have hk9' : k = 9 := by
-                have := beq_iff_eq.mp h63
-                rw [this, show (63 : UInt32).toNat = 63 by decide] at hshift; omega
-              have := UInt32.lt_iff_toNat_lt.mp (show (1 : UInt32) < _ from h)
-              rw [hgroup, show (1 : UInt32).toNat = 1 by decide] at this
-              exact hbig ⟨hk9', this⟩
-          simp only [hc3, Bool.false_eq_true, ↓reduceIte] at hrun
-          -- the new state
-          have hsmallgroup : 128 ^ k * ((src.getD k 0).toNat % 128) < 2 ^ 64 := by
-            have hm := Nat.mod_lt (src.getD k 0).toNat (by decide : 0 < 128)
-            by_cases h9 : k = 9
-            · subst h9
-              have hle1 : (src.getD 9 0).toNat % 128 ≤ 1 := by
-                have := Nat.lt_or_ge ((src.getD 9 0).toNat % 128) 2
-                rcases this with hlt | hge2
-                · omega
-                · exact absurd ⟨rfl, by omega⟩ hbig
-              rw [pow128_9, two_pow_64]; omega
-            · have hpow : 128 ^ k ≤ 128 ^ 8 := Nat.pow_le_pow_right (by decide) (by omega)
-              have h8 : (128 : Nat) ^ 8 = 72057594037927936 := by decide
-              rw [h8] at hpow
-              have hmul : 128 ^ k * ((src.getD k 0).toNat % 128) ≤ 72057594037927936 * 127 :=
-                Nat.mul_le_mul hpow (by omega)
-              rw [two_pow_64]; omega
-          have hshl : ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64).toNat
-              = 128 ^ k * ((src.getD k 0).toNat % 128) := by
-            rw [UInt64.toNat_shiftLeft, UInt32.toNat_toUInt64, UInt32.toNat_toUInt64, hgroup, hshift,
-              Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega : 7 * k < 64), ← pow128_eq, Nat.mul_comm]
-            exact Nat.mod_eq_of_lt hsmallgroup
-          have hval' : (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64)).toNat
-              = groups src (k + 1) := by
-            rw [UInt64.toNat_or, hshl, hval, Nat.or_comm, groups_succ, Nat.add_comm, pow128_eq k]
-            exact (Nat.two_pow_add_eq_or_of_lt (by rw [← pow128_eq]; exact groups_lt src k) _).symm
-          have hat' : (at_ + 1).toNat = k + 1 := by
-            rw [UInt32.toNat_add, hat, show (1 : UInt32).toNat = 1 by decide]; exact Nat.mod_eq_of_lt (by omega)
-          have hshift' : (shift + 7).toNat = 7 * (k + 1) := by
-            rw [UInt32.toNat_add, hshift, show (7 : UInt32).toNat = 7 by decide, Nat.mod_eq_of_lt (by omega)]; omega
-          have hand128 : (((src.getD at_.toNat 0).toUInt32) &&& 128).toNat = (src.getD k 0).toNat &&& 128 := by
-            rw [UInt32.toNat_and, hlead, show (128 : UInt32).toNat = 128 by decide]
-          by_cases hstop : (src.getD k 0).toNat < 128
-          · -- the last byte
-            have hdone : ((((src.getD at_.toNat 0).toUInt32) &&& 128) == (0 : UInt32)) = true := by
-              apply beq_iff_eq.mpr; apply UInt32.toNat.inj
-              rw [hand128, show (0 : UInt32).toNat = 0 by decide]
-              exact (and128_byte ⟨_, hlt256⟩).mpr hstop
-            simp only [hdone, ↓reduceIte, Option.pure_def] at hrun
-            have hrun' : varint_decode.loop1 src
-                (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64))
-                (shift + 7) (at_ + 1) true false false (fuel' + 1)
-                = some (value', shift', at', done', failed', overlong') := hrun
-            rw [decode_loop_done] at hrun'
-            simp only [Option.some.injEq, Prod.mk.injEq] at hrun'
-            obtain ⟨hv', _, ha', _, _, _⟩ := hrun'
-            refine ⟨k + 1, by omega, by omega, by omega, by rw [← ha', hat'], by rw [← hv', hval'], ?_, ?_⟩
-            · intro j hj; exact hcont j (by omega)
-            · simpa using hstop
-          · have hdone : ((((src.getD at_.toNat 0).toUInt32) &&& 128) == (0 : UInt32)) = false := by
-              apply beq_eq_false_iff_ne.mpr
-              intro hz
-              have := congrArg UInt32.toNat hz
-              rw [hand128, show (0 : UInt32).toNat = 0 by decide] at this
-              exact hstop ((and128_byte ⟨_, hlt256⟩).mp this)
-            simp only [hdone, Bool.false_eq_true, ↓reduceIte, Option.pure_def] at hrun
-            have hcont' : ∀ j, j < k + 1 → 128 ≤ (src.getD j 0).toNat := by
-              intro j hj
-              by_cases hjk : j = k
-              · subst hjk; omega
-              · exact hcont j (by omega)
-            have hrun' : varint_decode.loop1 src
-                (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64))
-                (shift + 7) (at_ + 1) false false false (fuel' + 1)
-                = some (value', shift', at', done', failed', overlong') := hrun
-            obtain ⟨n, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩ :=
-              ih (k + 1) _ _ _ (by omega) hval' hshift' hat' hcont' (by omega) value' shift' at' done' failed' overlong' hrun' hfail
-            exact ⟨n, by omega, hn2, hn3, hn4, hn5, hn6, hn7⟩
+          obtain ⟨hv', _, ha', _, _, _⟩ := hrun'
+          refine ⟨k + 1, by omega, by omega, by omega, by rw [← ha', hat'], by rw [← hv', hval'], ?_, ?_⟩
+          · intro j hj; exact hcont j (by omega)
+          · simpa using hstop
+        · have hdone : ((((src.getD at_.toNat 0).toUInt32) &&& 128) == (0 : UInt32)) = false := by
+            apply beq_eq_false_iff_ne.mpr
+            intro hz
+            have := congrArg UInt32.toNat hz
+            rw [hand128, show (0 : UInt32).toNat = 0 by decide] at this
+            exact hstop ((and128_byte ⟨_, hlt256⟩).mp this)
+          simp only [hdone, Bool.false_eq_true, ↓reduceIte, Option.pure_def] at hrun
+          have hcont' : ∀ j, j < k + 1 → 128 ≤ (src.getD j 0).toNat := by
+            intro j hj
+            by_cases hjk : j = k
+            · subst hjk; omega
+            · exact hcont j (by omega)
+          have hrun' : varint_decode.loop1 src
+              (value ||| ((((src.getD at_.toNat 0).toUInt32) &&& 127).toUInt64 <<< shift.toUInt64))
+              (shift + 7) (at_ + 1) false false false (fuel' + 1)
+              = some (value', shift', at', done', failed', overlong') := hrun
+          obtain ⟨n, hn1, hn2, hn3, hn4, hn5, hn6, hn7⟩ :=
+            ih (k + 1) _ _ _ (by omega) hval' hshift' hat' hcont' (by omega) value' shift' at' done' failed' overlong' hrun' hfail
+          exact ⟨n, by omega, hn2, hn3, hn4, hn5, hn6, hn7⟩
 
 /-- `nbytes` of a value spelled by `n` groups whose last group is nonzero
 (or `n = 1`) is `n`. -/
@@ -904,5 +883,91 @@ theorem canonical (src dst : Array UInt8) (hsmall : src.size < 2 ^ 32) (h10 : 10
         intro j hj
         rw [hn4] at hj
         rw [hget j, if_pos (by rw [hnb]; exact hj), hbyte j hj]
+
+/-- ZigZag is a bijection on the complete 64-bit domains, including Int64.minValue. -/
+theorem zigzag_left_inverse (v : Int64) (fuel : Nat) :
+    (zigzag_encode v fuel >>= fun u => zigzag_decode u fuel) = some v := by
+  simp [zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
+theorem zigzag_right_inverse (u : UInt64) (fuel : Nat) :
+    (zigzag_decode u fuel >>= fun v => zigzag_encode v fuel) = some u := by
+  simp [zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
+/-- Encoding a sign-extended Int32 produces the same wire word, with all
+upper bits clear. Narrowing to UInt32 in the Oak encoder loses no data. -/
+theorem zigzag_i32_wire (v : Int32) (fuel : Nat) :
+    (zigzag_encode_i32 v fuel).map UInt32.toUInt64 = zigzag_encode v.toInt64 fuel := by
+  simp [zigzag_encode_i32, zigzag_encode]
+  split <;> bv_decide
+
+theorem zigzag_i32_left_inverse (v : Int32) (fuel : Nat) :
+    (zigzag_encode_i32 v fuel >>= fun u => zigzag_decode_i32 u fuel) = some v := by
+  simp [zigzag_encode_i32, zigzag_decode_i32, zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
+theorem zigzag_i32_right_inverse (u : UInt32) (fuel : Nat) :
+    (zigzag_decode_i32 u fuel >>= fun v => zigzag_encode_i32 v fuel) = some u := by
+  simp [zigzag_encode_i32, zigzag_decode_i32, zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
+/-- Signed sizing gives the actual byte count and the exact decode cursor. -/
+theorem signed_round_trip (v : Int64) (dst : Array UInt8) (h10 : 10 ≤ dst.size)
+    (hsmall : dst.size < 2 ^ 32) (fuel : Nat) (hf : 10 < fuel) :
+    ∃ n dst', varint_size_signed v fuel = some n ∧
+      varint_encode_signed dst 0 v fuel = some (.Ok n, dst') ∧
+      varint_decode_signed dst' 0 fuel = some (.Ok ⟨v, n⟩) := by
+  obtain ⟨u, hu⟩ : ∃ u, zigzag_encode v fuel = some u := ⟨_, rfl⟩
+  have hback := zigzag_left_inverse v fuel
+  simp [hu] at hback
+  obtain ⟨dst', he, hd⟩ := round_trip u dst h10 hsmall fuel hf
+  have hs := varint_size_spec u fuel (by have := nbytes_le_ten _ (UInt64.toNat_lt u); omega)
+  exact ⟨(nbytes u.toNat).toUInt32, dst', by simp [varint_size_signed, hu, hs],
+    by simp [varint_encode_signed, hu, he], by simp [varint_decode_signed, hd, hback]⟩
+
+/-- An undersized destination at any offset is returned byte-for-byte intact. -/
+theorem signed_short_atomic (dst : Array UInt8) (offset n : UInt32) (v : Int64) (fuel : Nat)
+    (hsmall : dst.size < 2 ^ 32) (hs : varint_size_signed v fuel = some n)
+    (hshort : dst.size < offset.toNat + n.toNat) :
+    varint_encode_signed dst offset v fuel = some (.Err .DestinationTooSmall, dst) := by
+  obtain ⟨u, hu⟩ : ∃ u, zigzag_encode v fuel = some u := ⟨_, rfl⟩
+  simp [varint_size_signed, hu] at hs
+  have hlen : dst.size.toUInt32.toNat = dst.size := by
+    exact Nat.mod_eq_of_lt hsmall
+  have hfits : index_range_fits dst.size.toUInt32 offset n fuel = some false := by
+    by_cases past : dst.size.toUInt32 < offset
+    · simp [index_range_fits, past]
+    · have hle : offset ≤ dst.size.toUInt32 := by
+        rw [UInt32.lt_iff_toNat_lt] at past
+        rw [UInt32.le_iff_toNat_le]
+        omega
+      have hremaining : ¬ n ≤ dst.size.toUInt32 - offset := by
+        rw [UInt32.le_iff_toNat_le, UInt32.toNat_sub_of_le _ _ hle, hlen]
+        have := UInt32.le_iff_toNat_le.mp hle
+        omega
+      simp [index_range_fits, past, hremaining]
+  simp [varint_encode_signed, hu, varint_encode, hs, range_fits, hfits]
+
+/-- Accepted signed bytes re-encode to the same prefix, even with trailing input. -/
+theorem signed_canonical (src dst : Array UInt8) (hsmall : src.size < 2 ^ 32)
+    (h10 : 10 ≤ dst.size) (hdsmall : dst.size < 2 ^ 32) (fuel : Nat) (hf : 11 < fuel)
+    (v : Int64) (next : UInt32) (h : varint_decode_signed src 0 fuel = some (.Ok ⟨v, next⟩)) :
+    ∃ dst', varint_encode_signed dst 0 v fuel = some (.Ok next, dst') ∧
+      ∀ j, j < next.toNat → dst'.getD j 0 = src.getD j 0 := by
+  cases hd : varint_decode src 0 fuel with
+  | none => simp [varint_decode_signed, hd] at h
+  | some result =>
+    cases result with
+    | Err reason => simp [varint_decode_signed, hd] at h
+    | Ok item =>
+      obtain ⟨u, n⟩ := item
+      obtain ⟨val, hz⟩ : ∃ val, zigzag_decode u fuel = some val := ⟨_, rfl⟩
+      simp [varint_decode_signed, hd, hz] at h
+      obtain ⟨rfl, rfl⟩ := h
+      have hback := zigzag_right_inverse u fuel
+      simp [hz] at hback
+      obtain ⟨dst', he, hbytes⟩ := canonical src dst hsmall h10 hdsmall fuel hf u n hd
+      exact ⟨dst', by simp [varint_encode_signed, hback, he], hbytes⟩
 
 end Oak.Stdlib.Varint

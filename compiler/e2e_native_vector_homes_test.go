@@ -159,13 +159,20 @@ func TestE2ENativeVectorHomes(t *testing.T) {
 			n := 0
 			for _, item := range fn.Items {
 				ins, ok := item.(asm.Instruction)
-				if !ok || (ins.Mnemonic != "ldr" && ins.Mnemonic != "str") || len(ins.Operands) != 2 {
+				if !ok {
 					continue
 				}
-				reg, isReg := ins.Operands[0].(asm.Register)
-				m, isMem := ins.Operands[1].(asm.Memory)
-				if isReg && isMem && reg.Class == asm.ClassV && m.Base.Class == asm.ClassSP {
-					n++
+				switch ins.Mnemonic {
+				case "ldr", "str", "ldp", "stp":
+					last := len(ins.Operands) - 1
+					if m, ok := ins.Operands[last].(asm.Memory); ok && m.Base.Class == asm.ClassSP {
+						for _, op := range ins.Operands[:last] {
+							// Vector slots are 16 bytes. ABI saves of d8–d15 are 8 bytes.
+							if reg, ok := op.(asm.Register); ok && reg.Class == asm.ClassV && reg.Vec == "q" {
+								n++
+							}
+						}
+					}
 				}
 			}
 			return n

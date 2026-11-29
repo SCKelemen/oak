@@ -361,7 +361,7 @@ static inline u32 oak_cstr_len(const void *p) {
 
 static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_view_u8){ v.base + start, (u32)n };
+  return (oak_view_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 /* bounds-checked owned-array indexing: out-of-range traps, never UB */
@@ -483,7 +483,7 @@ static inline void oak_span_store_u8(oak_span_u8 v, u64 i, u8 value) {
 
 static inline oak_span_u8 oak_span_subslice_u8(oak_span_u8 v, u64 start, u64 n) {
   if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }
-  return (oak_span_u8){ v.base + start, (u32)n };
+  return (oak_span_u8){ start == 0 ? v.base : v.base + start, (u32)n };
 }
 
 typedef struct oak_arr_u8_4 { u8 v[ 4 ]; } oak_arr_u8_4;

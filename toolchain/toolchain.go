@@ -145,6 +145,26 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 	return Driver{}, fmt.Errorf("no C compiler on this host can target %s: install zig (one compiler for every target), a clang with OAK_SYSROOT pointing at a %s sysroot, or a GNU cross compiler (%s); or set OAK_CC to one that already targets it", t, t, strings.Join(prefixedNames(t), ", "))
 }
 
+// AcceptsLockedAtomics reports whether the C build will define
+// OAK_ATOMIC_ACCEPT_LOCKED, the audited opt-out from lock-free admission
+// (docs/spec/65-machine-memory.md §6): the define is in OAK_CFLAGS, which
+// reaches the compiler only when OAK_CC names it. A nil getenv reads the
+// process environment.
+func AcceptsLockedAtomics(getenv func(string) string) bool {
+	if getenv == nil {
+		getenv = os.Getenv
+	}
+	if getenv("OAK_CC") == "" {
+		return false
+	}
+	for _, flag := range strings.Fields(getenv("OAK_CFLAGS")) {
+		if flag == "-DOAK_ATOMIC_ACCEPT_LOCKED" || strings.HasPrefix(flag, "-DOAK_ATOMIC_ACCEPT_LOCKED=") {
+			return true
+		}
+	}
+	return false
+}
+
 // cpuFlag spells the processor for the driver: -mcpu=<name> for zig and
 // clang (LLVM processor names, `cortex_m4`, `generic_rv64`); GNU gcc spells
 // Arm processors with a hyphen (`cortex-m4`) and RISC-V ones as -march

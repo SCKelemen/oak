@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -84,6 +85,12 @@ type oakProcess struct {
 	lines  chan string // its standard output, and its children's
 	stderr bytes.Buffer
 	exited chan struct{} // closed when it has ended
+	// printed is every line of standard output so far, for a failure that
+	// has to say what the command did instead of what the test waited for;
+	// drained is closed when standard output has ended.
+	mu      sync.Mutex
+	printed []string
+	drained chan struct{}
 	// tmp is its temporary directory, which nothing else uses; before is
 	// what the directory held when the command started.
 	tmp    string
@@ -100,7 +107,7 @@ func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProces
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &oakProcess{t: t, tmp: tmp, before: map[string]bool{}, seen: map[int]string{}, lines: make(chan string, 256), exited: make(chan struct{})}
+	p := &oakProcess{t: t, tmp: tmp, before: map[string]bool{}, seen: map[int]string{}, lines: make(chan string, 256), exited: make(chan struct{}), drained: make(chan struct{})}
 	for _, name := range p.entries() {
 		p.before[name] = true
 	}
@@ -127,9 +134,13 @@ func startOak(t *testing.T, tmp string, env []string, args ...string) *oakProces
 	go func() {
 		scanner := bufio.NewScanner(stdoutRead)
 		for scanner.Scan() {
+			p.mu.Lock()
+			p.printed = append(p.printed, scanner.Text())
+			p.mu.Unlock()
 			p.lines <- scanner.Text()
 		}
 		close(p.lines)
+		close(p.drained)
 		_ = stdoutRead.Close()
 	}()
 	go func() {
@@ -173,6 +184,22 @@ func (p *oakProcess) leftBehind() []string {
 		}
 	}
 	return left
+}
+
+// outcome describes how the command ended, with everything it printed. A
+// test that waited for the command to get somewhere, and saw it end
+// instead, says with this which way the command went: the rows of `oak
+// prove` name the rung that decided each theorem.
+func (p *oakProcess) outcome() string {
+	<-p.exited
+	select {
+	case <-p.drained:
+	case <-time.After(5 * time.Second):
+	}
+	p.mu.Lock()
+	printed := strings.Join(p.printed, "\n")
+	p.mu.Unlock()
+	return fmt.Sprintf("it ended with exit status %d\nstandard output:\n%s\nstandard error:\n%s", p.cmd.ProcessState.ExitCode(), printed, p.stderr.String())
 }
 
 // descendants finds every process below the command, with its command
@@ -219,7 +246,7 @@ func (p *oakProcess) awaitLine(line string) {
 		select {
 		case text, open := <-p.lines:
 			if !open {
-				p.t.Fatalf("the command ended before printing %q; standard error:\n%s", line, p.stderr.String())
+				p.t.Fatalf("the command ended before printing %q: %s", line, p.outcome())
 			}
 			if text == line {
 				return
@@ -243,7 +270,7 @@ func (p *oakProcess) awaitChild(what string, match func(command string) bool) in
 		}
 		select {
 		case <-p.exited:
-			p.t.Fatalf("the command ended before it started %s; standard error:\n%s", what, p.stderr.String())
+			p.t.Fatalf("the command ended before it started %s: %s", what, p.outcome())
 		case <-time.After(100 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {
@@ -503,7 +530,7 @@ func TestProveTimeout(t *testing.T) {
 		}
 	}
 	if status := command.status(); status != proveTimeoutStatus {
-		t.Errorf("exit status %d, want %d", status, proveTimeoutStatus)
+		t.Errorf("the command did not run into the limit (want exit status %d): %s", proveTimeoutStatus, command.outcome())
 	}
 	if text := command.stderr.String(); strings.Count(text, "oak prove: no verdict within 3s (--timeout)\n") != 1 {
 		t.Errorf("standard error does not say once that the limit expired:\n%s", text)
@@ -590,4 +617,155 @@ func TestRunReportsTheSignalThatEndedTheProgram(t *testing.T) {
 	if strings.Count(log, "oak run:") != 1 || !strings.Contains(log, line) {
 		t.Errorf("oak run: want the one line %q, got:\n%s", line, log)
 	}
+}
+
+// awaitScratch waits until what the command has added to its temporary
+// directory satisfies ready.
+func (p *oakProcess) awaitScratch(what string, ready func(added []string) bool) {
+	p.t.Helper()
+	deadline := time.Now().Add(startLimit)
+	for !ready(p.leftBehind()) {
+		select {
+		case <-p.exited:
+			p.t.Fatalf("the command ended before %s: %s", what, p.outcome())
+		case <-time.After(10 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			p.t.Fatalf("the command did not get to where %s within %s", what, startLimit)
+		}
+	}
+}
+
+// quickCompiler writes a C compiler that finishes at once: it writes a few
+// bytes where -o says, which is all that a staged build asks of the
+// compiler before it delivers the output (docs/spec/115-tooling.md §3.1).
+func quickCompiler(t *testing.T) string {
+	t.Helper()
+	compiler := filepath.Join(t.TempDir(), "cc")
+	script := "#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = \"-o\" ]; then out=$2; fi\n  shift\ndone\nprintf 'compiled' > \"$out\"\n"
+	if err := os.WriteFile(compiler, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return compiler
+}
+
+// A signal can find a build in its own code while the staging directory
+// of the C compiler's output exists: after the compile, while the output
+// is delivered. Here the output is a FIFO that nobody reads, which holds
+// the command at that point for as long as the test likes. No function of
+// the command returns from there to remove the directory; it goes all the
+// same, and the command exits with the signal's status.
+func TestBuildRemovesItsStagingDirectoryOnASignal(t *testing.T) {
+	app := writeApp(t, "wait", waitingProgram)
+	compiler := quickCompiler(t)
+	for _, c := range interruptions {
+		t.Run(c.sig.String(), func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "out")
+			if err := syscall.Mkfifo(output, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command := startOak(t, t.TempDir(), []string{"OAK_CC=" + compiler, "OAKCACHE=off"}, "build", "-o", output, app)
+			// The compile is over when its own work directory is gone and
+			// the staging directory, alone, holds what the compiler wrote.
+			command.awaitScratch("the output was staged", func(added []string) bool {
+				if len(added) != 1 || !strings.HasPrefix(added[0], "oak-build-") {
+					return false
+				}
+				staged, err := os.Stat(filepath.Join(command.tmp, added[0], "out"))
+				return err == nil && staged.Size() > 0
+			})
+			command.signal(c.sig)
+			if status := command.status(); status != c.status {
+				t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+			}
+			command.nothingLeft()
+		})
+	}
+}
+
+// isPrivateSolver reports whether the command has made the directory in
+// which it builds a solver for this run alone.
+func isPrivateSolver(added []string) bool {
+	for _, name := range added {
+		if strings.HasPrefix(name, "oak-solver-") {
+			return true
+		}
+	}
+	return false
+}
+
+// solverLaw is any law file. Which rung could decide its theorem does not
+// matter to the tests that use it.
+const solverLaw = "add_commutes: theorem (x: u32, y: u32) { x + y == y + x }\n"
+
+// startPrivateSolverBuild runs `oak prove --solver self`, with args before
+// the law file, where the command has to build a solver for this run alone
+// and cannot finish building it. --solver self hands the file to the
+// prover written in Oak, which is the solver executable, so the command
+// asks for the solver whatever its own rungs could have decided; the
+// proof caches are off, so it builds one in a directory of its own; and
+// the C compiler is one that does not finish. The command makes its
+// oak-solver-* directory, spends seconds compiling the solver's Oak
+// sources in its own code, and then waits for the C compiler until
+// something ends it.
+func startPrivateSolverBuild(t *testing.T, args ...string) *oakProcess {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "law.oak")
+	if err := os.WriteFile(file, []byte(solverLaw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"OAKPROOFCACHE=off", "OAK_CC=" + slowCompiler(t)}
+	return startOak(t, t.TempDir(), env, append(append([]string{"prove", "--solver", "self"}, args...), file)...)
+}
+
+// A signal that finds `oak prove` compiling a solver of its own, in its
+// own code, removes the directory the solver is built in. The signal is
+// sent as soon as the directory exists.
+func TestProveRemovesItsPrivateSolverOnASignal(t *testing.T) {
+	for _, c := range interruptions {
+		t.Run(c.sig.String(), func(t *testing.T) {
+			command := startPrivateSolverBuild(t)
+			command.awaitScratch("it began to build a solver of its own", isPrivateSolver)
+			command.signal(c.sig)
+			if status := command.status(); status != c.status {
+				t.Errorf("exit status %d, want %d; standard error:\n%s", status, c.status, command.stderr.String())
+			}
+			command.nothingLeft()
+		})
+	}
+}
+
+// The same when --timeout ends the command instead of a signal. The limit
+// has to expire while the directory exists, and tells the most while the
+// command is still compiling in its own code, which lasts seconds from
+// the moment the directory is made. So the limit starts short; one that
+// expired before the command had made the directory, as it can on a slow
+// machine, is tried again doubled.
+func TestProveRemovesItsPrivateSolverAtTheTimeLimit(t *testing.T) {
+	limits := []time.Duration{3 * time.Second, 6 * time.Second, 12 * time.Second, 24 * time.Second}
+	for _, limit := range limits {
+		command := startPrivateSolverBuild(t, "--timeout", limit.String())
+		built, started := false, time.Now()
+		for running := true; running; {
+			built = built || isPrivateSolver(command.leftBehind())
+			command.descendants()
+			select {
+			case <-command.exited:
+				running = false
+			case <-time.After(100 * time.Millisecond):
+			}
+			if time.Since(started) > startLimit {
+				t.Fatalf("the command still runs %s after it started with a limit of %s", startLimit, limit)
+			}
+		}
+		if status := command.status(); status != proveTimeoutStatus {
+			t.Fatalf("with --timeout %s the command did not run into the limit (want exit status %d): %s", limit, proveTimeoutStatus, command.outcome())
+		}
+		command.nothingLeft()
+		if built {
+			return
+		}
+		t.Logf("--timeout %s expired before the command had made its solver's directory; trying a longer limit", limit)
+	}
+	t.Fatalf("the command did not get as far as building its solver within a limit of %s", limits[len(limits)-1])
 }

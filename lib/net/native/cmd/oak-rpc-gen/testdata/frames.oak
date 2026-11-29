@@ -1,0 +1,25 @@
+package main
+
+import("host")
+import("stream")
+import("streamnative")
+
+read_input: (dst: [*]u8): stream.Transfer effects { Host.Read } =
+  streamnative.streamnative_read(streamnative.streamnative_stdin(), dst)
+
+main: (): i32 {
+  header: [1]u8
+  input: [255]u8
+  output: [128]u8
+  while true {
+    size: stream.Progress = stream.read_full(read_input, span(&header))
+    !stream.complete(size) ? { return size.status ? | .End => i32(0) | _ => i32(1) }
+    n: u32 = u32(header[0])
+    !stream.complete(stream.read_full(read_input, span(&input)[u32(0):n])) ? { return i32(2) }
+    count: u32 = normalize(view(&input)[u32(0):n], span(&output)) ? | .Ok(end) => end | .Err(e) => u32(255)
+    header[0] = u8_trunc_u32(count)
+    !host.host_write_all(host.host_stdout(), view(&header)) ? { return i32(3) }
+    count < u32(255) && !host.host_write_all(host.host_stdout(), view(&output)[u32(0):count]) ? { return i32(4) }
+  }
+  0
+}

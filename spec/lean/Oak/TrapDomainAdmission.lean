@@ -186,6 +186,21 @@ theorem guard_coverage {Atom : Type} (machine source : Guard Atom)
   obtain ⟨row, hr, hv⟩ := (guard_cases_exact machine v).mp hmachine
   exact (guard_cases_exact source v).mpr (covered row hr hentry hv)
 
+/-- A memory selector may choose between two versions of a nested lookup.
+After specializing a guard, each trapping machine row must imply the whole
+source trap for that choice. The hypotheses expose the required direction
+of each specialization and retain the original entry premise. -/
+theorem guard_coverage_by_choice {Atom : Type} (v : Atom → Prop) (entry : Prop)
+    (choice : Bool) (machine source : Guard Atom) (rowsOf : Bool → Guard Atom)
+    (specializes : ∀ b, choice = b → machine.holds v → (rowsOf b).holds v)
+    (covered : ∀ b, choice = b → ∀ row ∈ (rowsOf b).casesOf,
+      entry → (∀ a ∈ row, v a) → source.holds v) :
+    entry → machine.holds v → source.holds v := by
+  intro hentry hmachine
+  have h := specializes choice rfl hmachine
+  obtain ⟨row, hr, hv⟩ := (guard_cases_exact (rowsOf choice) v).mp h
+  exact covered choice rfl row hr hentry hv
+
 /-- An implication proved only after excluding the machine trap is
 vacuous: it cannot justify that exclusion. -/
 theorem circular_premise_is_vacuous {Input : Type}

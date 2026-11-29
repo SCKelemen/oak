@@ -817,6 +817,7 @@ storage is the caller's; nothing existing changes.
 | Package | Reach for it when | What it is |
 | --- | --- | --- |
 | `testing` | always | checks, the tape, commands, event queue, disk, crashes |
+| `testing/iotest` | a byte-stream test needs an exact sequence of short transfers and stops | scripted in-memory reader and writer |
 | `testing/property` | a test needs generated values or states an algebraic law | generators over the tape, law checks |
 | `testing/differential` | two implementations must agree | first-divergence comparison helpers |
 | `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | simulated network, schedule exploration, linearizability checker |
@@ -837,6 +838,45 @@ runner does not provide, the packages do not pretend to: there is no
 targeted search (no feedback channel from a case to the next case's
 generator), no required coverage percentage beyond `--cover id:count`, and
 `oak test` runs one backend — the C backend — per invocation.
+
+### Scripted byte streams
+
+Import `"testing/iotest"` for `iotest.read(state, plan, input, dst)` and
+`iotest.write(state, plan, capture, src)`. Each endpoint starts with a
+zero-initialized `[1]iotest.Script`. Its `position` counts bytes moved,
+`step` counts instructions consumed, and `ended` records EOF. Keep the same
+state, plan, and input or capture buffer across calls. Each test can use its
+own local storage. There are no host calls or allocations.
+
+A nonempty request consumes one instruction while the endpoint is live and
+the plan has entries. The instruction's count caps this call. Unused count
+expires at the end of the call. The endpoint moves the smallest of that
+count, the request length, and the remaining backing storage. It preserves
+the instruction's status and cause. If a `Ready` instruction needs more
+bytes than storage permits, the endpoint reports `End` with the count that
+fit. An explicit `Ready(0)` on a nonempty request lets tests exercise the
+stream helpers' stalled-read or stalled-write handling.
+
+Once the plan runs out, the endpoint services the full request up to the
+remaining space. An exact fit is `Ready`. EOF is sticky. Every empty
+request returns `Ready(0)` and preserves the entire state, including EOF.
+Retrying a `Blocked`, `Canceled`, `Failed`, or `Stalled` call begins at the
+next instruction and the first untransferred byte.
+
+```oak
+state: [1]iotest.Script
+plan: [2]stream.Transfer = [stream.blocked(u32(2)), stream.ended(u32(1))]
+out: [4]u8
+first: stream.Transfer = iotest.read(span(&state), view(&plan), str_bytes("abcd"), span(&out))
+last: stream.Transfer = iotest.read(span(&state), view(&plan), str_bytes("abcd"), span(&out)[first.count:u32(4)])
+```
+
+Here `out` begins with `abc`. The first call blocks after `ab`, the second
+ends after `c`, and `d` stays unread. To exercise a consumer's usual read
+or write loop, pass it a callback capturing the script and plan.
+Lean proves the exact bytes transferred and the contents preserved outside
+the transferred interval for both operations in the extracted array model.
+[Runnable retry, property, simulation and fuzz tests](../../examples/testing/iotest/script_test.oak) · [Proofs](../../spec/lean/Oak/Stdlib/IOTestLaws.lean)
 
 ### Generators
 
@@ -992,8 +1032,8 @@ itself only on real threads (below).
 
 ### Linearizability
 
-`History` holds up to 64 operations (`thread`, `kind`, `arg`, `ret`, and
-the invocation and response times). Under the scheduler a test records
+`History` holds up to 64 operations (`thread`, `kind`, `arg`, `ret`, the
+invocation and response times, and a `key` and an `outcome`, below). Under the scheduler a test records
 with `invoke` and `respond`, which stamp a logical clock; from real
 threads the per-thread logs of `testing/stress` are merged with
 `history_add`. `linearizable(history, linearizer, init, model, budget)`
@@ -1010,6 +1050,44 @@ step budget ran out. `check_linearizable` fails on anything but
 Operations whose times touch are concurrent, so a coarse clock can hide a
 violation but not invent one. On `VIOLATION`, `stuck` is the longest
 partial linearization reached — where to look, not a minimal window.
+
+**Outcomes.** An operation carries how it ended (`Op.outcome`).
+`simulation.OK` (the default of `invoke`): it took effect and `ret` is its
+result. `simulation.FAILED` (`respond_failed`): it is known not to have
+taken effect — a refused request, an aborted transaction. It stays in the
+history as a record; no checker places it, shows it to a model, waits for
+it, or orders anything after it, and a witness that contains it is
+refused. `simulation.INDETERMINATE`: the caller gave up without learning
+— the operation may have taken effect at any time after its invocation,
+including after the caller stopped waiting, or never. It is treated as an
+operation that never responded, whatever time it carries, and reaches the
+model as a pending one. A failure is a claim the recorder must be able to
+make: an error whose effect is not known (a timeout, a broken connection)
+is indeterminate, not failed, and recording it as failed can hide a
+violation.
+
+**Keys.** `Op.key` names the object an operation acts on (`invoke_key`;
+`invoke` uses key 0). `linearizable_per_key` checks each key's operations,
+in history order, against the model of one object from `init`, with
+`budget` steps a key. Linearizability is local (Herlihy and Wing 1990,
+Theorem 1): the history is linearizable exactly when every object's
+sub-history is — provided the objects are independent, which is the
+caller's declaration about the model. A model with an operation that
+reads or writes more than one key must be checked whole. The result is
+`VIOLATION` if some key's operations are not linearizable (`key` in the
+`Linearizer` names it), else `UNKNOWN` if some key's search ran out of
+budget, else `LINEARIZABLE`; no single witness order is produced. The
+search is exponential in the operations open at once on one object, so a
+keyed history the whole-history search cannot finish is decided key by
+key: sixty operations on six registers with fifty-four writes open at once
+are decided in about twelve thousand steps key by key, and are undecided
+after two million steps as one history (`benchmarks/testing`, `keyed/*`).
+
+**Bounds.** A `History` holds 64 operations in all, keyed or not, and a
+search places at most 64: the placed set is one `u64`, which is also half
+of a memo entry. The bound was not lifted. Per-key checking removes the
+cost that made 64 operations too many to search, not the capacity of the
+record; a test that needs more operations records several histories.
 
 ### Real threads
 

@@ -1,0 +1,121 @@
+package main
+
+import(testing)
+import("bytes")
+import("varint")
+
+TestSignedVarintBoundary: (): () {
+  raw: [11]u8
+  bytes.fill(span(&raw), u8(128))
+  raw[0] = u8(42)
+  // A caller can retry a nine-byte prefix. At ten bytes the high bit is fatal.
+  short: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(view(&raw)[u32(0):u32(10)], u32(1))
+  test_check(short ? | .Err(.Truncated) => true | _ => false, u32(7140))
+  i: u32 = 0
+  while i < u32(256) {
+    raw[10] = u8_trunc_u32(i)
+    result: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(view(&raw), u32(1))
+    i == u32(1) ? {
+      test_check(result ? | .Ok(item) => item.next == u32(11) && item.value == i64(4611686018427387904) | _ => false, u32(7141))
+    } | {
+      test_check(result ? | .Err(.Overlong) => true | _ => false, u32(7142))
+    }
+    i = i + u32(1)
+  }
+  past: u32 = u32(4294967295)
+  rejected: Result[u32, varint.VarintError] = varint.varint_encode_signed(span(&raw), past, i64(-1))
+  test_check(rejected ? | .Err(.DestinationTooSmall) => true | _ => false, u32(7143))
+  missing: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(view(&raw), past)
+  test_check(missing ? | .Err(.Truncated) => true | _ => false, u32(7144))
+}
+
+PropertySignedVarintCapacity: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  bits: u64 = (u64(test_u32(choices, data)) << u64(32)) | u64(test_u32(choices, data))
+  shift: u64 = u64(test_range(choices, data, u32(0), u32(63)))
+  value: i64 = varint.zigzag_decode(bits >> shift)
+  offset: u32 = test_range(choices, data, u32(0), u32(7))
+  size: u32 = varint.varint_size_signed(value)
+  test_check(size >= u32(1) && size <= u32(10), u32(7145))
+  storage: [18]u8
+  bytes.fill(span(&storage), u8(173))
+  end: u32 = offset + size
+  short: Result[u32, varint.VarintError] = varint.varint_encode_signed(span(&storage)[u32(0):end - u32(1)], offset, value)
+  test_check(short ? | .Err(.DestinationTooSmall) => true | _ => false, u32(7146))
+  i: u32 = 0
+  while i < len(view(&storage)) {
+    test_check(storage[i] == u8(173), u32(7147))
+    i = i + u32(1)
+  }
+  n: u32 = varint.varint_written(varint.varint_encode_signed(span(&storage)[u32(0):end], offset, value))
+  test_check(n == size, u32(7148))
+  decoded: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(view(&storage), offset)
+  test_check(decoded ? | .Ok(item) => item.value == value && item.next == end | _ => false, u32(7149))
+  i = u32(0)
+  while i < len(view(&storage)) {
+    i < offset || i >= end ? { test_check(storage[i] == u8(173), u32(7150)) }
+    i = i + u32(1)
+  }
+  testing_classify(size)
+}
+
+// A stream reader retains its cursor on a partial value and can drain several
+// complete values after one read. The tape controls when each chunk arrives.
+SimSignedVarintStream: (tape: []u8): () {
+  values: [5]i64 = [i64(-1), i64(64), i64_bits_u64(u64(9223372036854775808)), i64(0), i64(9223372036854775807)]
+  wire: [50]u8
+  end: u32 = 0
+  i: u32 = 0
+  while i < len(view(&values)) {
+    end = end + varint.varint_written(varint.varint_encode_signed(span(&wire), end, values[i]))
+    i = i + u32(1)
+  }
+  available: u32 = 0
+  cursor: u32 = 0
+  seen: u32 = 0
+  step: u32 = 0
+  while available < end {
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(12) | u32(1)
+    available = chunk < end - available ? available + chunk | end
+    step = step + u32(1)
+    while cursor < available {
+      item: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(view(&wire)[u32(0):available], cursor)
+      item ?
+        | .Ok(v) => {
+          test_check(seen < len(view(&values)) && v.value == values[seen], u32(7151))
+          test_check(v.next == cursor + varint.varint_size_signed(v.value) && v.next <= available, u32(7152))
+          cursor = v.next
+          seen = seen + u32(1)
+        }
+        | .Err(reason) => {
+          test_check(reason ? | .Truncated => true | _ => false, u32(7153))
+          test_check(seen < len(view(&values)) && available - cursor < varint.varint_size_signed(values[seen]), u32(7154))
+          break
+        }
+    }
+  }
+  test_check(cursor == end && seen == len(view(&values)), u32(7155))
+}
+
+FuzzSignedVarintWire: (data: []u8): () {
+  result: Result[varint.VarintSigned, varint.VarintError] = varint.varint_decode_signed(data, u32(0))
+  // Count leading continuation bytes independently of the decoder.
+  count: u32 = 0
+  while count < len(data) && count < u32(10) && data[count] >= u8(128) { count = count + u32(1) }
+  result ?
+    | .Ok(item) => {
+      wire: [10]u8
+      size: u32 = varint.varint_size_signed(item.value)
+      n: u32 = varint.varint_written(varint.varint_encode_signed(span(&wire), u32(0), item.value))
+      test_check(item.next == count + u32(1) && item.next == size && n == size && n <= len(data), u32(7156))
+      test_check(bytes.equal(view(&wire)[u32(0):n], data[u32(0):n]), u32(7157))
+    }
+    | .Err(.Truncated) => { test_check(count == len(data) && count < u32(10), u32(7158)) }
+    | .Err(.Overlong) => {
+      padded: Bool = count > u32(0) && count < len(data) && data[count] == u8(0)
+      overflow: Bool = count >= u32(10) || (count == u32(9) && count < len(data) && data[count] > u8(1))
+      test_check(padded || overflow, u32(7159))
+    }
+    | _ => { test_check(false, u32(7160)) }
+}

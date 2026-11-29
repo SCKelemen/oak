@@ -95,6 +95,12 @@ static const workload workloads[] = {
   {"linearizable/8_ops", "histories", oak_bench_linearizable_8, 200000, 1},
   {"linearizable/32_ops", "histories", oak_bench_linearizable_32, 50000, 1},
   {"linearizable/64_ops", "histories", oak_bench_linearizable_64, 20000, 1},
+  /* 60 operations on 6 keys, 54 writes open at once; the checksum is the
+     mean steps of one check, with the verdict above bit 40. */
+  {"keyed/60_ops_holds_per_key", "histories", oak_bench_keyed_holds_per_key, 200, 1},
+  {"keyed/60_ops_holds_whole", "histories", oak_bench_keyed_holds_whole, 2, 1},
+  {"keyed/60_ops_violation_per_key", "histories", oak_bench_keyed_violation_per_key, 200, 1},
+  {"keyed/60_ops_violation_whole", "histories", oak_bench_keyed_violation_whole, 2, 1},
 };
 
 int main(int argc, char **argv) {

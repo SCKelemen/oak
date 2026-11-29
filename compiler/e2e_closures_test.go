@@ -362,3 +362,28 @@ main: (): i32 = ping(plus, twice, 2, 19) + 1
 		t.Fatalf("C returned %d", got)
 	}
 }
+
+// A capture may share a name with a forwarding parameter, a callee local,
+// or the other callback's parameter. Each keeps its own lexical binding.
+func TestE2EClosureCaptureNamesAcrossCalls(t *testing.T) {
+	dir := closureModule(t, `package main
+pair: (first: (u32) -> u32, second: (u32) -> u32, input: u32): u32 {
+  offered: u32 = input + u32(1)
+  first(offered) + second(input)
+}
+forward: (first: (u32) -> u32, second: (u32) -> u32, offered: u32): u32 =
+  pair(first, second, offered)
+main: (): i32 {
+  input: u32 = 20
+  offered: u32 = 11
+  answer: u32 = forward(fn(input: u32): u32 = input + offered,
+    fn(offered: u32): u32 = offered + input, u32(5))
+  i32_bits_u32(answer)
+}`)
+	if got := interpretModule(t, dir); got != 42 {
+		t.Fatalf("interpreted result %d, want 42", got)
+	}
+	if got, abnormal := buildPackageAndRun(t, New().WithPackageDir(dir)); abnormal || got != 42 {
+		t.Fatalf("compiled result %d, abnormal %v, want 42", got, abnormal)
+	}
+}

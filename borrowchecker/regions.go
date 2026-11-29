@@ -70,9 +70,61 @@ func functionType(name string, env *typechecker.TypeEnvironment) *typechecker.Fu
 	return fn
 }
 
-// regionSignatureFor is a function's effective region signature: the
-// declared one when it has region parameters, else the elided one.
-func regionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typechecker.FunctionType, typechecker.RegionSignature, bool) {
+func (bc *BorrowChecker) pushLocalBinding(name string) {
+	if name == "" {
+		return
+	}
+	if bc.localBindings == nil {
+		bc.localBindings = make(map[string]int)
+	}
+	bc.localBindings[name]++
+}
+
+func (bc *BorrowChecker) popLocalBinding(name string) {
+	if name == "" || bc.localBindings == nil {
+		return
+	}
+	bc.localBindings[name]--
+	if bc.localBindings[name] <= 0 {
+		delete(bc.localBindings, name)
+	}
+}
+
+func (bc *BorrowChecker) isLocalBinding(name string) bool {
+	return bc.localBindings[name] > 0 || bc.quantifierScalars[name] > 0
+}
+
+// isDirectDeclaredCall reports whether call directly invokes a declared Oak
+// function rather than an indirect callable value (function-typed parameter,
+// local or global variable, match payload, or foreign function pointer).
+func (bc *BorrowChecker) isDirectDeclaredCall(call *ast.InvocationExpression) (string, bool) {
+	if call == nil || call.ResolvedMethod != "" {
+		return "", false
+	}
+	ident, isIdent := call.Function.(*ast.Identifier)
+	if !isIdent {
+		return "", false
+	}
+	name := ident.Value
+	if !bc.declaredFunctions[name] || bc.isLocalBinding(name) || bc.returnBindings[ident] != nil {
+		return "", false
+	}
+	if call.CheckedBinding == ast.CallValue && name != bc.currentFunction {
+		return "", false
+	}
+	return name, true
+}
+
+func (bc *BorrowChecker) isDirectDeclaredCallName(call *ast.InvocationExpression) string {
+	name, _ := bc.isDirectDeclaredCall(call)
+	return name
+}
+
+// declaredRegionSignatureFor is a declared function's effective region
+// signature: the declared one when it has region parameters, else the
+// elided one. Only statically declared functions carry region contracts;
+// indirect calls through function values must use callRegionSignature.
+func declaredRegionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typechecker.FunctionType, typechecker.RegionSignature, bool) {
 	fn := functionType(name, env)
 	if fn == nil {
 		return nil, typechecker.RegionSignature{}, false
@@ -87,6 +139,45 @@ func regionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typeche
 	sig := typechecker.RegionSignature{Regions: []string{elidedRegion}, Params: make([]string, len(fn.Parameters)), Return: elidedRegion}
 	sig.Params[idx] = elidedRegion
 	return fn, sig, true
+}
+
+// callRegionSignature returns the effective region signature of a direct call
+// to a declared Oak function. Indirect calls through function-typed values
+// erase regions (docs/spec/50-borrowing.md section 8c) and have no region
+// contract here, so borrow-returning indirect calls fail closed.
+func (bc *BorrowChecker) callRegionSignature(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) (string, *typechecker.FunctionType, typechecker.RegionSignature, bool) {
+	name, ok := bc.isDirectDeclaredCall(call)
+	if !ok {
+		return "", nil, typechecker.RegionSignature{}, false
+	}
+	fn, sig, has := declaredRegionSignatureFor(name, env)
+	if !has {
+		return "", fn, typechecker.RegionSignature{}, false
+	}
+	return name, fn, sig, true
+}
+
+// checkRegionFunctionValue rejects using an explicitly region-polymorphic
+// function as a first-class callable value: function types erase region
+// parameters (docs/spec/50-borrowing.md section 8c).
+func (bc *BorrowChecker) checkRegionFunctionValue(ident *ast.Identifier, env *typechecker.TypeEnvironment) {
+	if ident == nil || bc.isLocalBinding(ident.Value) || !bc.declaredFunctions[ident.Value] {
+		return
+	}
+	if _, declared := env.RegionSignature(ident.Value); !declared {
+		return
+	}
+	if typ := env.CheckedExpressionType(ident); typ != nil {
+		if _, isFn := typ.(*typechecker.FunctionType); !isFn {
+			return
+		}
+	} else if functionType(ident.Value, env) == nil {
+		return
+	}
+	d := bc.reportBorrow(ident, CodeReturnedBorrowRegion,
+		fmt.Sprintf("region-polymorphic function %q cannot be used as a function value", ident.Value))
+	d.AddNote("function types erase region parameters, so indirect calls cannot preserve the function's region contract")
+	d.AddHelp("call the function directly instead of passing or storing it as a function value")
 }
 
 // withPrefix names a borrow field under a binding.
@@ -127,7 +218,7 @@ func paramRegions(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment)
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	_, sig, ok := regionSignatureFor(typechecker.CallableBindingName(stmt), env)
+	_, sig, ok := declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if !ok {
 		return nil
 	}
@@ -143,7 +234,7 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	fn, sig, ok := regionSignatureFor(typechecker.CallableBindingName(stmt), env)
+	fn, sig, ok := declaredRegionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if ok && sig.FieldSensitive {
 		return bc.multipleRegionContract(stmt, fn, sig, env)
 	}
@@ -509,6 +600,7 @@ func collectReturnBindings(body ast.Expression) map[*ast.Identifier]*returnBindi
 		case *ast.PrefixExpression:
 			expression(x.Right)
 		case *ast.InvocationExpression:
+			expression(x.Function)
 			for _, arg := range x.Arguments {
 				expression(arg)
 			}
@@ -791,7 +883,7 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 			}
 			return nil, false
 		}
-		if _, sig, ok := regionSignatureFor(callee.Value, env); ok && sig.Return != "" {
+		if _, _, sig, ok := bc.callRegionSignature(e, env); ok && sig.Return != "" {
 			if sig.FieldSensitive {
 				for _, path := range sortedRegionPaths(sig.ReturnPaths) {
 					sub, traced := bc.fieldProvenance(e, path, env, 0)
@@ -815,27 +907,23 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 
 // regionCallResult reports whether a call yields a region-indexed borrow
 // and, if so, its callee and the region argument.
-func regionCallResult(expr ast.Expression, env *typechecker.TypeEnvironment) (callee string, regionArg ast.Expression, fn *typechecker.FunctionType, ok bool) {
+func (bc *BorrowChecker) regionCallResult(expr ast.Expression, env *typechecker.TypeEnvironment) (callee string, regionArg ast.Expression, fn *typechecker.FunctionType, ok bool) {
 	call, isCall := expr.(*ast.InvocationExpression)
 	if !isCall {
 		return "", nil, nil, false
 	}
-	ident, isIdent := call.Function.(*ast.Identifier)
-	if !isIdent {
-		return "", nil, nil, false
-	}
-	fn, sig, has := regionSignatureFor(ident.Value, env)
+	name, fn, sig, has := bc.callRegionSignature(call, env)
 	if !has || sig.Return == "" {
 		return "", nil, nil, false
 	}
 	if sig.FieldSensitive {
 		// This function also serves as the region-call predicate. Actual
 		// multi-region provenance is resolved field by field, never via this value.
-		return ident.Value, call, fn, true
+		return name, call, fn, true
 	}
 	for i, region := range sig.Params {
 		if region == sig.Return && i < len(call.Arguments) {
-			return ident.Value, call.Arguments[i], fn, true
+			return name, call.Arguments[i], fn, true
 		}
 	}
 	return "", nil, nil, false
@@ -843,8 +931,8 @@ func regionCallResult(expr ast.Expression, env *typechecker.TypeEnvironment) (ca
 
 // regionParameterAccepts reports whether the callee's parameter at index i
 // carries a region, so a borrow-carrying record may be passed to it.
-func regionParameterAccepts(callee string, i int, env *typechecker.TypeEnvironment) bool {
-	_, sig, ok := regionSignatureFor(callee, env)
+func (bc *BorrowChecker) regionParameterAccepts(call *ast.InvocationExpression, i int, env *typechecker.TypeEnvironment) bool {
+	_, _, sig, ok := bc.callRegionSignature(call, env)
 	return ok && i < len(sig.Params) && sig.Params[i] != ""
 }
 
@@ -933,7 +1021,7 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 			}
 			return bc.sourceBorrows(e.Arguments[0], env)
 		}
-		if _, sig, has := regionSignatureFor(callee.Value, env); has && sig.FieldSensitive {
+		if _, _, sig, has := bc.callRegionSignature(e, env); has && sig.FieldSensitive {
 			var sources []borrowSource
 			for _, path := range sortedRegionPaths(sig.ReturnPaths) {
 				sub, ok := bc.fieldSources(e, path, env, 0)
@@ -944,7 +1032,7 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 			}
 			return sources, len(sources) > 0
 		}
-		if _, regionArg, _, ok := regionCallResult(e, env); ok {
+		if _, regionArg, _, ok := bc.regionCallResult(e, env); ok {
 			return bc.sourceBorrows(regionArg, env)
 		}
 		return nil, false
@@ -1054,12 +1142,10 @@ func (bc *BorrowChecker) retainBacking(name string, backing []string) {
 // borrow per source of the result's kind, or per borrow field of a
 // returned record. Reports whether the call was region-indexed.
 func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVar string, env *typechecker.TypeEnvironment) bool {
-	if id, ok := call.Function.(*ast.Identifier); ok {
-		if _, sig, has := regionSignatureFor(id.Value, env); has && sig.FieldSensitive {
-			return bc.bindMultipleRegionCall(call, targetVar, sig, env)
-		}
+	if _, _, sig, has := bc.callRegionSignature(call, env); has && sig.FieldSensitive {
+		return bc.bindMultipleRegionCall(call, targetVar, sig, env)
 	}
-	callee, regionArg, fn, ok := regionCallResult(call, env)
+	callee, regionArg, fn, ok := bc.regionCallResult(call, env)
 	if !ok {
 		return false
 	}

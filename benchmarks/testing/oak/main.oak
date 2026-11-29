@@ -552,3 +552,74 @@ check_history: (iters: u32, ops: u32): u64 {
 pub bench_linearizable_8: (iters: u32): u64 = check_history(iters, u32(8))
 pub bench_linearizable_32: (iters: u32): u64 = check_history(iters, u32(32))
 pub bench_linearizable_64: (iters: u32): u64 = check_history(iters, u32(64))
+
+// Keyed histories: `keys` registers, each with `writers` concurrent writes
+// of the values 1 .. writers and then one read. Every write of every key
+// is invoked before any responds, so the whole history has keys * writers
+// operations open at once and each key has `writers`. `seen` is what the
+// reads return: 1 (the first write must be placed last, so the search
+// backtracks) or writers + 1 (never written: a violation, so the search
+// must exhaust).
+keyed_history: (h: [*]simulation.History, keys: u32, writers: u32, seen: u64): () {
+  simulation.history_init(h)
+  k: u32 = u32(0)
+  while k < keys {
+    w: u32 = u32(0)
+    while w < writers {
+      op: u32 = simulation.invoke_key(h, w, u32(0), u64(k), u64(w) + u64(1))
+      w = w + u32(1)
+    }
+    k = k + u32(1)
+  }
+  i: u32 = u32(0)
+  while i < keys * writers {
+    simulation.respond(h, i, u64(0))
+    i = i + u32(1)
+  }
+  k = u32(0)
+  while k < keys {
+    read: u32 = simulation.invoke_key(h, u32(0), u32(1), u64(k), u64(0))
+    simulation.respond(h, read, seen)
+    k = k + u32(1)
+  }
+}
+
+// One register; and `keys` registers in one state word, a byte each.
+register_model: (state: u64, op: simulation.Op): Option[u64] {
+  allowed: Bool = op.kind == u32(0) || op.ret == state
+  next: u64 = op.kind == u32(0) ? op.arg | state
+  allowed ? { .Some(next) } | { .None }
+}
+
+registers_model: (state: u64, op: simulation.Op): Option[u64] {
+  shift: u64 = op.key * u64(8)
+  cleared: u64 = state & (u64(18446744073709551615) ^ (u64(255) << shift))
+  allowed: Bool = op.kind == u32(0) || op.ret == ((state >> shift) & u64(255))
+  next: u64 = op.kind == u32(0) ? (cleared | (op.arg << shift)) | state
+  allowed ? { .Some(next) } | { .None }
+}
+
+// Returns the search steps in the low 40 bits and the verdict above them
+// (0 linearizable, 1 violation, 2 undecided at a budget of two million
+// steps a search).
+keyed_check: (iters: u32, keys: u32, writers: u32, seen: u64, per_key: Bool): u64 {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  keyed_history(h, keys, writers, seen)
+  steps: u64 = u64(0)
+  result: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < iters {
+    result = per_key ? simulation.linearizable_per_key(h, lin, u64(0), register_model, u32(2000000)) | simulation.linearizable(h, lin, u64(0), registers_model, u32(2000000))
+    steps = steps + u64(lin[0].steps)
+    i = i + u32(1)
+  }
+  (steps / u64(iters)) | (u64(result) << u64(40))
+}
+
+pub bench_keyed_holds_per_key: (iters: u32): u64 = keyed_check(iters, u32(6), u32(9), u64(1), true)
+pub bench_keyed_holds_whole: (iters: u32): u64 = keyed_check(iters, u32(6), u32(9), u64(1), false)
+pub bench_keyed_violation_per_key: (iters: u32): u64 = keyed_check(iters, u32(6), u32(9), u64(10), true)
+pub bench_keyed_violation_whole: (iters: u32): u64 = keyed_check(iters, u32(6), u32(9), u64(10), false)

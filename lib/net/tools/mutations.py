@@ -63,6 +63,25 @@ def main():
              "length.bits > u64(len(src))", "102"),
             ("octet <= u8(1)", "octet <= u8(2)", "108"),
         ])
+        check_oak_mutations(args.oak, scratch / "signed", "protobuf", "examples/protobuf/signed_test.oak",
+                            "TestSignedScalars", [
+            ("put_int64(dst, offset, number, i64(value))",
+             "put_uint(dst, offset, number, u64(u32_bits_i32(value)))", "7180"),
+            ("u64(varint.zigzag_encode_i32(value))", "u64(u32_bits_i32(value))", "7182"),
+            ("varint.zigzag_decode_i32(u32_trunc_u64(bits))",
+             "i32_trunc_i64(varint.zigzag_decode(bits))", "7184"),
+        ])
+        check_oak_mutations(args.oak, scratch / "fixed", "protobuf", "examples/protobuf/fixed_test.oak",
+                            "TestFixedScalarWire", [
+            ("endian.write_u32_le(dst, at, value)", "endian.write_u32_be(dst, at, value)", "7261"),
+            ("dst[u32(0):len(dst) - width]", "dst[u32(0):len(dst)]", "7262"),
+            ("last(src, number, u32(5), false)", "last(src, number, u32(1), false)", "7267"),
+        ])
+        check_oak_mutations(args.oak, scratch / "presence", "protobuf", "examples/protobuf/presence_test.oak",
+                            "TestFieldPresence", [
+            ("field.next != u32(0)", "field.size != u32(0)", "7291"),
+            ("last(src, number, wire, text_field)", "last(src, number, wire, false)", "7295"),
+        ])
         check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
                             "TestUrlIPLiteral", [
             ("valid = !compressed", "valid = true", "274"),

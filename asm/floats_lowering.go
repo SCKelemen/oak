@@ -317,9 +317,9 @@ func (lo *oakLowering) lowerFloatIntrinsic(name string, call *ast.InvocationExpr
 // floatMinMax is IEEE 754-2019 minimum/maximum over w-bit patterns
 // (docs/spec/20-types.md §11.3.5, the semantics of fmin/fmax on AArch64):
 // equal operands pick by sign (-0.0 below +0.0), the rest by order, and a
-// NaN operand yields a NaN whose payload the platform chooses — the
+// NaN operand yields some NaN, the implementation's choice — the
 // uninterpreted `fnan` of the two operands, one function on both sides,
-// since no law may rely on the payload.
+// since no law may rely on its sign, quiet bit, or payload.
 func floatMinMax(name string, a, b *term, w int) *term {
 	nan := orBit(floatIsNaN(a, w), floatIsNaN(b, w))
 	eq, _ := floatCompare("==", a, b, w)
@@ -335,14 +335,21 @@ func floatMinMax(name string, a, b *term, w int) *term {
 }
 
 // floatSomeNaN is the NaN a min or max yields on a NaN operand: the
-// operation term `fnan` (the platform's choice of payload) with the
-// exponent and quiet bits forced, so the decider knows the value is a
-// quiet NaN whatever the payload — and floatCanonicalNaN identifies it
-// with every other NaN. The witness value is unchanged: `fnan` evaluates
-// to a quiet NaN already.
+// operation term `fnan` (the implementation's choice of NaN) with the
+// exponent bits forced and the fraction made nonzero, so the decider knows
+// the value is a NaN and nothing else about it — floatCanonicalNaN
+// identifies it with every other NaN. Its sign, quiet bit, and payload stay
+// the operation's: docs/spec/20-types.md section 11.3.3 leaves all three to
+// the implementation (the compiled min of a signaling NaN and -0.0 is that
+// signaling NaN), so no law about them may be decided. The quiet bit is set
+// only where the operation's fraction is zero, which keeps every NaN
+// pattern reachable. The witness value is unchanged: `fnan` evaluates to a
+// NaN already.
 func floatSomeNaN(a, b *term, w int) *term {
 	_, _, exponent, mantissa := floatMasks(w)
-	return binaryTerm("or", floatTerm("fnan", w, a, b), constTerm(exponent|(mantissa+1)>>1, w))
+	nan := binaryTerm("or", floatTerm("fnan", w, a, b), constTerm(exponent, w))
+	empty := isBits(binaryTerm("and", nan, constTerm(mantissa, w)), constTerm(0, w))
+	return iteTerm(empty, binaryTerm("or", nan, constTerm((mantissa+1)>>1, w)), nan)
 }
 
 // floatMinMaxNum is IEEE 754-2008 minNum/maxNum over w-bit patterns

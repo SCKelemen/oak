@@ -141,6 +141,35 @@ func TestLeafVectorHomesProvenABI(t *testing.T) {
 	}
 }
 
+func TestLeafVectorHomesWithStackArguments(t *testing.T) {
+	// Eight incoming registers are occupied. The other two inputs arrive
+	// on the stack. Reassign v0 while its old value is still needed in x.
+	const source = `leaf: (a: simd.U8x16, b: simd.U8x16, c: simd.U8x16, d: simd.U8x16, e: simd.U8x16, f: simd.U8x16, g: simd.U8x16, h: simd.U8x16, i: simd.U8x16, j: simd.U8x16): simd.U8x16 {
+  x: simd.U8x16 = simd.xor_u8x16(a, i)
+  a = simd.or_u8x16(h, j)
+  simd.and_u8x16(a, x)
+}`
+	fn, functions, _, tc := checkedFillFunction(t, source, "leaf")
+	body, err := CompileFor(Lane{Arch: asm.ArchArm64, VectorHomes: true}, fn, functions, nil, nil, nil, tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := LeafVectorHomes(body); got < 10 {
+		t.Fatalf("only %d vector homes in caller-saved registers:\n%s", got, Describe(body))
+	}
+	for _, c := range body.Clobbers {
+		if c.Class == asm.ClassV && c.Num >= 8 && c.Num <= 15 {
+			t.Fatalf("unexpected callee-saved vector register %s:\n%s", c.Text, Describe(body))
+		}
+	}
+	if findings := asm.Check(body, fn, nil); len(findings) != 0 {
+		t.Fatalf("ABI: %v\n%s", findings, Describe(body))
+	}
+	if verdict := asm.Verify(body, fn, fn.Body); verdict.Kind != asm.VerdictProven {
+		t.Fatalf("%s: %s\n%s", verdict.Kind, verdict.Message, Describe(body))
+	}
+}
+
 func TestLeafVectorHomesReductionElidesFrame(t *testing.T) {
 	fn, functions, _, tc := checkedFillFunction(t, `sum: (v: []u32): u32 {
   acc: u32 = 0
