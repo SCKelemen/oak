@@ -68,8 +68,11 @@ This is not a universal `NULL` default or definite-assignment analysis:
 - Function values have no zero value. Callable storage, including owned
   record fields, nonempty owned arrays, and sum payload alternatives,
   requires an explicit initializer (`OAK-T0801`; `20-types.md` §12).
-- Refined scalars, fixed arrays, and named record fields must admit zero;
-  otherwise the checker requires an initializer (`OAK-T0602`; `20-types.md` §12).
+- A refined scalar must admit zero wherever the declaration constructs
+  one: as the binding itself, in a record field, in an element of a
+  nonempty fixed array, and in the payload of a sum's first variant, which
+  is the variant its zero value holds. Otherwise the checker requires an
+  initializer (`OAK-T0602`; `20-types.md` §12).
 - A `Buffer[T]` binding and records holding buffers must use their permitted
   construction forms (`92-ffi.md` §2.8); sealed resource handles must use
   their designated constructor and transitions (`112-protocols.md`).

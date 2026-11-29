@@ -3247,6 +3247,9 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(targetSyntax, "%s: the target is a fixed-width integer or floating-point type, got %s", name, targetSyntax.String())
 		return nil
 	}
+	if tc.refinedReinterpretTarget(name, targetSyntax, prim) {
+		return nil
+	}
 	srcType := tc.checkExpression(expr.Arguments[0])
 	if srcType == nil {
 		return nil
@@ -3273,11 +3276,17 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		switch ft := record.Fields[field].(type) {
 		case *PrimitiveType:
 			if ft.Name == prim.Name {
+				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, ft) {
+					return nil
+				}
 				count++
 				continue
 			}
 		case *ArrayType:
 			if element, ok := ft.ElementType.(*PrimitiveType); ok && ft.Length > 0 && !ft.IsSlice && !ft.IsSpan && element.Name == prim.Name {
+				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, element) {
+					return nil
+				}
 				count += ft.Length
 				continue
 			}
@@ -3287,6 +3296,10 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 	}
 	if count == 0 {
 		tc.addError(expr.Arguments[0], "%s[%s]: %s has no fields", name, prim.Name, record.Name)
+		return nil
+	}
+	if size, padding := tc.scalarViewPadding(record, prim.Name, count); padding != 0 {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s is %d bytes under its declared layout, %d more than its %s scalars; a scalar view is the record's storage as contiguous %ss, so the record must be its scalars and nothing else", name, prim.Name, record.Name, size, padding, prim.Name, prim.Name)
 		return nil
 	}
 	if tc.reinterpretFactors == nil {
@@ -4821,9 +4834,8 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			// A zero-initialized binding whose type holds a refinement is
 			// admitted only when zero satisfies the predicate: nothing else
 			// may produce a refined value (typechecker/refinements.go).
-			if path, refinement, outside := tc.zeroOutsideRefinement(varType, "", map[string]bool{}); outside {
-				tc.addTypeDiagnostic(stmt.Name, CodeRefinementShape,
-					fmt.Sprintf("variable %s: the zero value of %s%s is outside the refinement %s; initialize it", stmt.Name.Value, varType.String(), path, refinement))
+			if found := tc.zeroOutsideRefinement(varType); found != nil {
+				tc.reportZeroOutsideRefinement(stmt, varType, found)
 				return
 			}
 		}

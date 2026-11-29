@@ -680,9 +680,24 @@ the interpreter:
   (`is_finite`, `is_nan`).
 - **NaN payloads.** A NaN produced by an operation is a quiet NaN; the
   payload and sign of an operation's NaN result are unspecified. Programs
-  observing NaN payloads through `f32_bits_u32` see *some* quiet NaN.
-  Everything else about the bit pattern of every non-NaN result is
-  determined.
+  observing the NaN result of an operation through `u32_bits_f32` see
+  *some* quiet NaN. Everything else about the bit pattern of every non-NaN
+  result is determined.
+- **Copies keep the pattern.** What does not compute does not change a
+  value's bits. Binding, assignment, passing and returning, storing to and
+  loading from a field or an element, the `bits` conversions of §11.3.4 in
+  both directions, and the sign-bit operations `-x`, `abs`, and `copysign`
+  keep the whole pattern of a NaN: its sign (as the sign-bit operation
+  sets it), its quiet bit, and its payload. A signaling NaN stays
+  signaling through all of them, so `u32_bits_f32(f32_bits_u32(p)) == p`
+  for every `p`, likewise for every `bits` pair of every format, and a
+  constant initializer folds to the same pattern the running program
+  would compute. A conversion between formats — the widening
+  constructors and the `round` row — is an operation, not a copy: its NaN
+  result falls under the rule above. An implementation that carries a
+  narrow float in a wider one (an interpreter holding `f32` in binary64)
+  must not let its carrier's conversions stand in for a copy, because
+  they quiet a signaling NaN.
 
 Consequently, two Oak programs computing the same sequence of operations of
 §11.3.5 produce bit-identical results on every conforming implementation.
@@ -698,8 +713,15 @@ the 2^53 boundary, non-representable decimals), must agree bit for bit
 between an independent reference, the compiled C program, and the
 interpreter — on every host the continuous integration runs, which spans
 two architectures and two C compilers. A NaN result compares as a class,
-since its payload is unspecified. Any proposed backend, optimization, or
-host must pass this witness before it is called conforming.
+since its payload is unspecified. The copy rule has its own witness
+(`compiler/differential_float_nan_test.go`): quiet and signaling NaNs of
+both signs over several payloads, in `f32`, `f64`, and the storage
+formats, through every copy, reinterpretation, and sign-bit operation
+above, as a constant and as a run-time value, and through `total_order`
+and an ordering keyed on the bits, must come out bit for bit the same in
+a reference over the patterns, the compiled C program, the native lane,
+and the interpreter. Any proposed backend, optimization, or host must
+pass these witnesses before it is called conforming.
 
 #### 11.3.4 Conversions
 
@@ -711,7 +733,7 @@ every operation is total:
 | Op | Pairs | Semantics |
 | --- | --- | --- |
 | `round` | `f32_round_f64`, `f16_round_f32`, `bf16_round_f32`, `f8e4m3_round_f32`, `f8e5m2_round_f32`; `fN_round_iM` for every integer type `iM`/`uM` | round to nearest even; integers not exactly representable round like any other value (`f32_round_i32(16777217)` is `16777216.0`); the 8-bit formats overflow by their own rule (§11.3.1) |
-| `bits` | `f32_bits_u32`, `u32_bits_f32`, `f64_bits_u64`, `u64_bits_f64`, `f16_bits_u16`, `u16_bits_f16`, `bf16_bits_u16`, `u16_bits_bf16`, `f8e4m3_bits_u8`, `u8_bits_f8e4m3`, `f8e5m2_bits_u8`, `u8_bits_f8e5m2` | bit-pattern reinterpretation, total in both directions; every bit pattern is a valid float |
+| `bits` | `f32_bits_u32`, `u32_bits_f32`, `f64_bits_u64`, `u64_bits_f64`, `f16_bits_u16`, `u16_bits_f16`, `bf16_bits_u16`, `u16_bits_bf16`, `f8e4m3_bits_u8`, `u8_bits_f8e4m3`, `f8e5m2_bits_u8`, `u8_bits_f8e5m2` | bit-pattern reinterpretation, total in both directions; every bit pattern is a valid float, and a NaN keeps its quiet bit and payload (§11.3.3, copies keep the pattern) |
 | `trunc` | `iM_trunc_fN`, `uM_trunc_fN` | toward zero; **traps** when the truncated value is outside the target range or the source is NaN |
 | `saturating` | `iM_saturating_fN`, `uM_saturating_fN`; `f8e4m3_saturating_f32`, `f8e5m2_saturating_f32` | toward zero, clamped to the target range; NaN yields `0`. Into the 8-bit formats: nearest even, finite overflow clamped to the largest finite magnitude, NaN kept |
 | `checked` | `iM_checked_fN`, `uM_checked_fN` | `Result[target, Overflow]`; `Err(Overflow)` for out of range and for NaN |
@@ -926,6 +948,21 @@ A negated literal (`-5` where a refinement of `i16` is expected) is one
 literal, and an argument is an assignment to its parameter: `at(p, 13)`
 with a `Slot` parameter is the same error.
 
+Storage keeps the sentence true as expressions do. Two forms fill storage
+at a base type whatever type the storage was declared with, and each
+refuses a refinement there (`OAK-T0604`). A scalar view of a record view
+(`50-borrowing.md` §8d) never has a refinement as its target, and
+`span_as`, its writable form, is not taken over a refined field:
+`span_as[u16]` over `Rec: type = struct { p: Slot, q: Slot }` would store
+any `u16` into a `Slot`, and `view_as[Slot]` over `u16` fields would read
+a `Slot` that no construction checked. `view_as[u16]` over `Slot` fields
+only reads, each field at its base, and is admitted. An atomic cell holds
+a base value (`65-machine-memory.md` §1): a cell starts at zero and
+`atomic_fetch_add_*` adds in place, so `Atomic[Slot]` is not a type. Both
+are declared at the base, and a value read from them returns to the
+refinement through `Slot(v)`. The third way storage comes to hold a value
+with no construction, zero initialization, is decided below.
+
 That fact is the point (`50-borrowing.md`, extent facts): a parameter or a
 binding of a refined type contributes `pred` with `value` read as the
 binding to the extent facts, so `TABLE[i]` with `i: Slot` and an
@@ -1002,9 +1039,22 @@ initializer: the checker does not implement definite-assignment analysis.
 
 A binding declared without an initializer (`state: Sha256State`) is
 zero-initialized, so it is admitted only when zero satisfies every
-refinement its type holds, field by field (`OAK-T0602` otherwise: `the
-zero value of Rec.p is outside the refinement Pos; initialize it`) —
-nothing else produces a refined value. A record field of a refinement
+refinement its zero value holds, field by field (`OAK-T0602` otherwise:
+`the zero value of Rec.p is outside the refinement Pos; initialize it`) —
+nothing else produces a refined value. The walk is over the storage the
+declaration constructs, at any depth and through record templates and
+generic sums at their instantiation: every field of a record, the
+elements of a nonempty owned array, and the payload of a sum's **first**
+variant, which is the variant zero-initialized storage holds
+(`30-adts-patterns.md` §2). With `V: type = A: Pos | B: u32`, `v: V` is
+`A` with payload 0 and is refused (`the zero value of V::A is outside the
+refinement Pos`), as is `o: Optional[Pos]`, whose zero is `Some(0)`. The
+other variants are not constructed, so `B: u32 | A: Pos` and
+`None | Some: T` at `Pos` are admitted; an empty owned array, a view and
+a span construct no element. A predicate the checker does not decide at
+zero refuses the declaration too.
+
+A record field of a refinement
 type has its base's representation, and a store through a refined index
 is proven like a read — the shape of a hash state whose fill field is a
 `value < 64` refinement: every byte stored into the block is proven, and
