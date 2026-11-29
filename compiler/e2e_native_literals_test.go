@@ -109,7 +109,7 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	// Count scans the bulk once per group. Find keeps the earliest
 	// position across all groups before advancing to another step.
 	for _, tc := range []struct{ fn, loops string }{
-		{"count", "18"}, {"find_from", "32"}, {"step_first_neon_abi", "13"},
+		{"count", "9"}, {"find_from", "32"}, {"step_first_neon_abi", "13"},
 	} {
 		if !strings.Contains(joined, "asm unit "+tc.fn+": proven equal to its Oak body at the bit level — "+tc.loops+" nested data-dependent loops coupled inductively") {
 			t.Errorf("%s must be proven by coupling its %s loops; diagnostics:\n%s", tc.fn, tc.loops, joined)

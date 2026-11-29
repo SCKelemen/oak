@@ -124,7 +124,7 @@ kernel reports is the number of occurrences. `Oak/TeddyMasks.lean` takes
 this to the bytes: the stored entries are OR-folds of bucket bits whose
 bit `b` is the predicate, the AND of masks is bitwise, so the kernel's
 `(cand & bucket_bit(j)) != 0` is exactly `cand` (`bit_candMask`), and
-`Oak/TeddyCount.lean` that the sixty-four-byte steps plus the tail count
+`Oak/TeddyCount.lean` that the sixteen-byte count steps plus the tail count
 the occurrences over every position (`kernel_eq_total`);
 `Oak/TeddyStream.lean` that adjacent feeds count what their union counts
 and that a carry of `longest - 1` bytes suffices. The differential
