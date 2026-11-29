@@ -210,6 +210,7 @@ import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
+import Oak.Stdlib.NetTextLaws
 import Oak.Stdlib.PathExtracted
 import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted

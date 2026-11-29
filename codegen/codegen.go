@@ -634,8 +634,8 @@ func (cg *CodeGenerator) escapeCString(s string) string {
 			result.WriteString("\\\"")
 		default:
 			if b < 32 || b > 126 {
-				// Non-printable or non-ASCII byte – preserve exact UTF-8 byte value
-				result.WriteString(fmt.Sprintf("\\x%02x", b))
+				// Three octal digits end the escape even when a digit follows.
+				result.WriteString(fmt.Sprintf("\\%03o", b))
 			} else {
 				result.WriteByte(b)
 			}

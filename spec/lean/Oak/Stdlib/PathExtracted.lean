@@ -778,6 +778,27 @@ def path_is_double_star (pattern : Array UInt8) (at_ : UInt32) (fuel : Nat) : Op
   let r1 ← path_component_end pattern at_ fuel
   pure (((r1 == (at_ + (2 : UInt32))) && ((pattern.getD at_.toNat (0 : UInt8)) == (42 : UInt8))) && ((pattern.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)) == (42 : UInt8)))
 
+def path_match_glob_code.loop2 (pattern : Array UInt8) (name : Array UInt8) (pn : UInt32) (p : UInt32) (result : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (p < pn)) && (result == (0 : UInt32))) then do
+      let r9 ← path_component_end pattern p fuel
+      let end_ : UInt32 := r9
+      let r10 ← path_validate_rest (pattern.extract p.toNat end_.toNat) (0 : UInt32) name fuel
+      let result ← (if r10 then (do
+          let result := (2 : UInt32)
+          pure result)
+        else (do
+          pure result))
+      let p := end_
+      let p ← (if (decide (p < pn)) then (do
+          let p := (p + (1 : UInt32))
+          pure p)
+        else (do
+          pure p))
+      path_match_glob_code.loop2 pattern name pn p result fuel
+    else pure (p, result)
+
 def path_match_glob_code.loop1 (pattern : Array UInt8) (name : Array UInt8) (pn : UInt32) (nn : UInt32) (p : UInt32) (s : UInt32) (star_p : UInt32) (star_s : UInt32) (has_star : Bool) (result : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32 × UInt32 × Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -836,6 +857,7 @@ def path_match_glob_code.loop1 (pattern : Array UInt8) (name : Array UInt8) (pn 
               pure (p, s, star_s, result))
             else (do
               let result := (0 : UInt32)
+              let (p, result) ← path_match_glob_code.loop2 pattern name pn p result fuel
               pure (p, s, star_s, result)))
           pure (p, s, star_s, result))
         else (do

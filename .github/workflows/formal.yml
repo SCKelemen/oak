@@ -215,6 +215,9 @@ jobs:
         with:
           go-version: '1.27.1'
 
+      - name: Check standard library network and text contracts
+        run: make -C lib/net formal
+
       - name: Require floating-point and extracted Lean execution
         run: python3 .github/scripts/required_backend_tests.py lean-compiler
 
