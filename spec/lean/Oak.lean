@@ -325,6 +325,7 @@ import Oak.Stdlib.IntrusiveExtracted
 import Oak.Stdlib.IntrusiveRing
 import Oak.Stdlib.IntrusiveListLaws
 import Oak.Stdlib.IntrusiveTreeLaws
+import Oak.Stdlib.IntrusiveTreeRefinement
 import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17

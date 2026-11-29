@@ -1204,8 +1204,36 @@ most; the kernel-decided facts use no axioms.
   walk. The order-statistic augmentation has a hand model (`CTree`):
   rotations and leaf insertion preserve the count invariant, select by
   counts is select on the in-order weights, and select and rank are
-  inverse on a weight sequence. There is no refinement from the extracted
-  insert and erase to the hand model.
+  inverse on a weight sequence.
+- `Oak/Stdlib/IntrusiveTreeRefinement.lean`: universal statements about
+  the extracted tree, by induction. `Tree ns h t` abstracts a hook array
+  and header to a binary tree `t` of hook indices (the shape reachable
+  from the header's root link through the left and right links; every
+  index in range and distinct from the header, parent links consistent,
+  no hook twice, array size below `2 ^ 32`); `Sorted` is the search order
+  of the in-order keys and `Counted` the count invariant without overflow
+  (every stored count is the total weight of its subtree). Descents are
+  proved by induction on `t`, walks to the root by induction on a context
+  (a tree with a hole, `plug`), with fuel above the height of `t`.
+  Proved: `tree_first_spec`, `tree_last_spec`, `tree_next_spec`,
+  `tree_prev_spec` (the first, last, next and previous hook in order);
+  `tree_find_spec`, `tree_lower_bound_spec`, `tree_upper_bound_spec` (on
+  a `Sorted` tree); `tree_select_spec` and `tree_rank_spec` (positions in
+  the in-order weight sequence, through the hand model's `selectList` and
+  `rankList`, for arbitrary weights); `tree_rotate_left_spec` and
+  `tree_rotate_right_spec` (well-formedness, in-order sequence and count
+  invariant kept, every changed field named); the link steps
+  `tree_attach_after_spec`, `tree_attach_before_spec` and their `_nil`
+  forms, `tree_link_equal_spec`, and `tree_set_weight_spec` (one element
+  added at the stated position, or one weight changed, with the count
+  invariant kept); and, for the whole insert, `rb_insert_fixup_spec`,
+  `rb_link_after_spec`, `rb_link_before_spec`, `rb_insert_equal_spec`:
+  well-formedness, search order and the count invariant are kept, exactly
+  one element is added, the header and the root end black. Not proved:
+  that the fix-up restores the red-black coloring invariant (so the
+  height bound of the hand model is not transferred to the extracted
+  insert), `rb_insert_unique`, the hinted `rb_insert_after`, and all of
+  erase; for those the decided theorems above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
