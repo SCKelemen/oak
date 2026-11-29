@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // Vector-helper inlining for the native lane (docs/spec/94-assembler.md
@@ -54,7 +55,7 @@ func mentionsInlinableCall(body ast.Node, functions map[string]*ast.FunctionStat
 	walk(body, func(n ast.Node) {
 		if call, ok := n.(*ast.InvocationExpression); ok {
 			if ident, isIdent := call.Function.(*ast.Identifier); isIdent {
-				if callee, declared := functions[ident.Value]; declared && (VectorContract(callee) || aggregateHelper(callee)) {
+				if callee, declared := functions[ident.Value]; declared && (VectorContract(callee) || aggregateHelper(callee) || instructionHelper(callee, functions)) {
 					found = true
 				}
 			}
@@ -121,6 +122,90 @@ func aggregateHelper(fn *ast.FunctionStatement) bool {
 		}
 	})
 	return !loops
+}
+
+// instructionHelper reports a scalar function whose body is one expression
+// over its parameters — literals, operators, conversions, the scalar arm64
+// instruction functions, and calls to other instruction helpers — that
+// reaches at least one instruction function: `lz: (x: u32): u32 =
+// arm64.clz32(x)`, or `bit_len: (x: u32): u32 = u32(32) - lz(x)`. Such a
+// body is a handful of instructions, fewer than the call it replaces, so
+// the native lane expands it at every call (docs/spec/94-assembler.md §9
+// "Instruction realizations"); the source-level inliner leaves a `pub`
+// helper alone. The verifier compares against the caller's body as
+// written, the callee taken at its body.
+func instructionHelper(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	return instructionHelperWithin(fn, functions, 0)
+}
+
+// unsignedNames are the types an instruction helper computes over.
+var unsignedNames = map[string]bool{"u8": true, "u16": true, "u32": true, "u64": true}
+
+// unsignedSyntax reports a type spelling a fixed-width unsigned integer.
+func unsignedSyntax(typ ast.Expression) bool { return typ != nil && unsignedNames[typ.String()] }
+
+// instructionHelperDepth bounds the chain of helpers one helper may call.
+const instructionHelperDepth = 4
+
+func instructionHelperWithin(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, depth int) bool {
+	if fn == nil || fn.Body == nil || fn.Name == nil || fn.Name.Value == "main" || fn.Receiver != nil || len(fn.TypeParams) > 0 || fn.ExternSymbol != "" || fn.AsmBacked || len(fn.Dispatch) > 0 || len(fn.Effects) > 0 || fn.EffectsDeclared || len(fn.Forbids) > 0 || fn.Kernel || fn.Theorem {
+		return false
+	}
+	if depth > instructionHelperDepth || !unsignedSyntax(fn.ReturnType) {
+		return false
+	}
+	params := map[string]bool{}
+	for _, p := range fn.Parameters {
+		if p == nil || p.Variadic || p.Name == nil || !unsignedSyntax(p.Type) {
+			return false
+		}
+		params[p.Name.Value] = true
+	}
+	instructions := 0
+	var pure func(e ast.Expression) bool
+	pure = func(e ast.Expression) bool {
+		switch x := e.(type) {
+		case *ast.IntegerLiteral:
+			return true
+		case *ast.Identifier:
+			return params[x.Value]
+		case *ast.InfixExpression:
+			switch x.Operator {
+			case "+", "-", "*", "&", "|", "^", "<<", ">>":
+				return pure(x.Left) && pure(x.Right)
+			}
+			return false
+		case *ast.PrefixExpression:
+			return x.Operator == "^" && pure(x.Right)
+		case *ast.InvocationExpression:
+			for _, arg := range x.Arguments {
+				if !pure(arg) {
+					return false
+				}
+			}
+			if member, isLibrary := libraryMember(x); isLibrary {
+				_, unary := scalarInstructions[member]
+				_, binary := binaryInstructions[member]
+				instructions++
+				return unary || binary
+			}
+			ident, isIdent := x.Function.(*ast.Identifier)
+			if !isIdent {
+				return false
+			}
+			if callee, declared := functions[ident.Value]; declared {
+				instructions++
+				return callee != fn && len(callee.Parameters) == len(x.Arguments) && instructionHelperWithin(callee, functions, depth+1)
+			}
+			if unsignedNames[ident.Value] && len(x.Arguments) == 1 {
+				return true // a widening or same-width conversion
+			}
+			_, op, _, isConversion := typechecker.ConversionParts(ident.Value)
+			return isConversion && op == "trunc" && len(x.Arguments) == 1
+		}
+		return false
+	}
+	return pure(fn.Body) && instructions > 0
 }
 
 // aggregateInlineStatements bounds the body of an aggregate helper the
@@ -214,7 +299,7 @@ func (in *inliner) inlinable(name string) (*ast.FunctionStatement, bool) {
 	if !declared || callee.Body == nil || callee.Receiver != nil || len(callee.TypeParams) > 0 || callee.ExternSymbol != "" || callee.AsmBacked {
 		return nil, false
 	}
-	if (!VectorContract(callee) && !aggregateHelper(callee)) || name == in.root || len(in.stack) >= inlineDepth {
+	if (!VectorContract(callee) && !aggregateHelper(callee) && !instructionHelper(callee, in.functions)) || name == in.root || len(in.stack) >= inlineDepth {
 		return nil, false
 	}
 	for _, active := range in.stack {

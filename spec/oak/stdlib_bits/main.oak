@@ -31,6 +31,58 @@ reverse_bits_u8_is_rbit: theorem (x: u8) { u32(bits.reverse_bits_u8(x)) == arm64
 reverse_bits_u16_is_rbit: theorem (x: u16) { u32(bits.reverse_bits_u16(x)) == arm64.rbit32(u32(x)) >> 16 }
 reverse_bytes_u16_is_rev: theorem (x: u16) { u32(bits.reverse_bytes_u16(x)) == arm64.rev32(u32(x)) >> 16 }
 
+trailing_zeros_u8_is_clz_rbit: theorem (x: u8) { bits.trailing_zeros_u8(x) == arm64.clz32(arm64.rbit32(u32(x) | u32(256))) }
+trailing_zeros_u16_is_clz_rbit: theorem (x: u16) { bits.trailing_zeros_u16(x) == arm64.clz32(arm64.rbit32(u32(x) | u32(65536))) }
+
+// A rotation is RORV, which takes its count modulo the width: right by the
+// count, left by its negation. A narrow rotation is the 32-bit one on the
+// operand repeated across the word.
+rotate_right_u32_is_rorv: theorem (x: u32, count: u32) { bits.rotate_right_u32(x, count) == arm64.rorv32(x, count) }
+rotate_left_u32_is_rorv: theorem (x: u32, count: u32) { bits.rotate_left_u32(x, count) == arm64.rorv32(x, u32(0) - count) }
+rotate_right_u64_is_rorv: theorem (x: u64, count: u32) { bits.rotate_right_u64(x, count) == arm64.rorv64(x, u64(count)) }
+rotate_left_u64_is_rorv: theorem (x: u64, count: u32) { bits.rotate_left_u64(x, count) == arm64.rorv64(x, u64(u32(0) - count)) }
+rotate_right_u16_is_rorv: theorem (x: u16, count: u32) { bits.rotate_right_u16(x, count) == u16_trunc_u32(arm64.rorv32(u32(x) | (u32(x) << 16), count)) }
+rotate_left_u16_is_rorv: theorem (x: u16, count: u32) { bits.rotate_left_u16(x, count) == u16_trunc_u32(arm64.rorv32(u32(x) | (u32(x) << 16), u32(0) - count)) }
+rotate_right_u8_is_rorv: theorem (x: u8, count: u32) { bits.rotate_right_u8(x, count) == u8_trunc_u32(arm64.rorv32(u32(x) | (u32(x) << 8) | (u32(x) << 16) | (u32(x) << 24), count)) }
+rotate_left_u8_is_rorv: theorem (x: u8, count: u32) { bits.rotate_left_u8(x, count) == u8_trunc_u32(arm64.rorv32(u32(x) | (u32(x) << 8) | (u32(x) << 16) | (u32(x) << 24), u32(0) - count)) }
+
+// The 64-bit product is UMULH and MUL: `mul_wide_u64(a, b).high ==
+// arm64.umulh(a, b)` for every pair of words. A 64-bit multiplier is beyond
+// this decider (the by-parts identity already exceeds its node budget at 16
+// bits), so that statement is not decided here. It is proved in Lean over
+// the naturals (Oak.Stdlib.Bits.mul_wide_u64_high_is_umulh), and the native
+// verifier holds the emitted `umulh` to the body through the spelling that
+// theorem licenses (asm/high_product.go). What is decided here is the
+// agreement of the body with the interpreter's UMULH on the boundary
+// operands and on every pair of bytes spread across the two words.
+mul_wide_u64_is_umulh_at_boundaries: theorem () {
+  bits.mul_wide_u64(u64(0), u64(18446744073709551615)).high == arm64.umulh(u64(0), u64(18446744073709551615)) &&
+    bits.mul_wide_u64(u64(18446744073709551615), u64(18446744073709551615)).high == arm64.umulh(u64(18446744073709551615), u64(18446744073709551615)) &&
+    arm64.umulh(u64(18446744073709551615), u64(18446744073709551615)) == u64(18446744073709551614) &&
+    bits.mul_wide_u64(u64(4294967296), u64(4294967296)).high == u64(1) &&
+    arm64.umulh(u64(4294967296), u64(4294967296)) == u64(1) &&
+    bits.mul_wide_u64(u64(4294967295), u64(4294967297)).high == arm64.umulh(u64(4294967295), u64(4294967297)) &&
+    bits.mul_wide_u64(u64(9223372036854775808), u64(2)).high == arm64.umulh(u64(9223372036854775808), u64(2)) &&
+    arm64.umulh(u64(9223372036854775808), u64(2)) == u64(1)
+}
+mul_wide_u64_is_umulh_on_bytes: theorem (a: u8, b: u8) {
+  x: u64 = u64(a) * u64(72340172838076673)
+  y: u64 = (u64(b) * u64(9241421688590303745)) ^ u64(6148914691236517205)
+  p: bits.ProductU64 = bits.mul_wide_u64(x, y)
+  p.high == arm64.umulh(x, y) && p.low == x * y && arm64.umulh(y, x) == p.high
+}
+
+// RORV itself: the count is taken modulo the width, a rotation by the
+// negated count is the inverse, and the instruction is the masked shift
+// pair.
+rorv32_zero: theorem (x: u32) { arm64.rorv32(x, u32(0)) == x }
+rorv32_modulo_width: theorem (x: u32, n: u32) { arm64.rorv32(x, n + u32(32)) == arm64.rorv32(x, n) }
+rorv64_modulo_width: theorem (x: u64, n: u64) { arm64.rorv64(x, n + u64(64)) == arm64.rorv64(x, n) }
+rorv32_inverse: theorem (x: u32, n: u32) { arm64.rorv32(arm64.rorv32(x, n), u32(0) - n) == x }
+rorv64_inverse: theorem (x: u64, n: u64) { arm64.rorv64(arm64.rorv64(x, n), u64(0) - n) == x }
+rorv32_is_shift_pair: theorem (x: u32, n: u32) { arm64.rorv32(x, n) == (x >> (n & u32(31))) | (x << ((u32(32) - (n & u32(31))) & u32(31))) }
+rorv64_is_shift_pair: theorem (x: u64, n: u64) { arm64.rorv64(x, n) == (x >> (n & u64(63))) | (x << ((u64(64) - (n & u64(63))) & u64(63))) }
+
 // ---- Zero, the width, and the bounds ----------------------------------------
 
 zeros_of_zero: theorem () {

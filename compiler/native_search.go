@@ -31,15 +31,19 @@ type nativeDriver struct {
 	// It neither caches a verdict nor skips candidate admission.
 	compileSession nativegen.CompileSession
 	source         *ast.FunctionStatement
-	functions      map[string]*ast.FunctionStatement
-	externs        map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
-	records        map[string]*ast.RecordLiteral
-	adts           map[string]*ast.ADTType
-	constants      map[string]asm.Constant
-	tc             *typechecker.TypeChecker
-	symbols        map[string]bool
-	declarations   string
-	programKey     string // shared nativeMaterializationProgramKey for this lowering pass
+	// reference is the function as written, whose body the verifier holds
+	// the lowering to. It is source itself except for a realized function
+	// (compiler/native_realize.go), which lowers from its realization.
+	reference    *ast.FunctionStatement
+	functions    map[string]*ast.FunctionStatement
+	externs      map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
+	records      map[string]*ast.RecordLiteral
+	adts         map[string]*ast.ADTType
+	constants    map[string]asm.Constant
+	tc           *typechecker.TypeChecker
+	symbols      map[string]bool
+	declarations string
+	programKey   string // shared nativeMaterializationProgramKey for this lowering pass
 	// tcFingerprint is tc.NativeLoweringFingerprint(), taken once for the
 	// lowering pass: the checker's facts are fixed after checking, and the
 	// fingerprint hashes every position-keyed one in the program — taken
@@ -120,14 +124,14 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 	timing := os.Getenv("OAK_NATIVE_TIMING") != ""
 	key := ""
 	if d.cacheDir != "" {
-		key = verdictCacheKey(fn, d.source, d.functions, d.declarations)
+		key = verdictCacheKey(fn, d.written(), d.functions, d.declarations)
 	}
 	verdict, cached := cachedVerdict(d.cacheDir, key, d.functions)
 	if !cached {
 		if timing {
 			fmt.Fprintf(os.Stderr, "verifying: %s (%s)\n", d.source.Name.Value, c.Name())
 		}
-		verdict = asm.Verify(fn, d.source, verifiedBody(fn, d.source))
+		verdict = d.verify(fn)
 		storeVerdict(d.cacheDir, key, verdict)
 	} else {
 		*d.fromCache++
@@ -143,6 +147,30 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 		fmt.Fprintf(os.Stderr, "timing: %s (%s): %.2fs (%s%s)\n", d.source.Name.Value, c.Name(), time.Since(start).Seconds(), verdict.Kind, note)
 	}
 	return opt.Verdict{Outcome: outcomeOf(verdict.Kind), Message: verdict.Message, Cached: cached}
+}
+
+// verify holds a lowered body to the function as written. A realized
+// function's lowering comes from its realization, so a rewritten reference
+// body (asm.Function.Body, a law-backed stage of the realization) would
+// compare it with the realization and not with the definition: such a
+// lowering is not judged at all.
+func (d *nativeDriver) verify(fn *asm.Function) asm.Verdict {
+	if d.written() == d.source {
+		return asm.Verify(fn, d.source, verifiedBody(fn, d.source))
+	}
+	if fn.Body != nil {
+		return asm.Verdict{Kind: asm.VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified — trusted (its realization was lowered through a rewrite, which leaves no comparison with the Oak body as written)", fn.Name)}
+	}
+	return asm.Verify(fn, d.reference, d.reference.Body)
+}
+
+// written is the function as written: the reference, or the source when
+// none was given.
+func (d *nativeDriver) written() *ast.FunctionStatement {
+	if d.reference != nil {
+		return d.reference
+	}
+	return d.source
 }
 
 // ValidationFallback retains the downstream work of a blocked-fill candidate

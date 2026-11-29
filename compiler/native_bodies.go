@@ -105,7 +105,6 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	}
 	var lowered []*asm.Function
 	tcFingerprint := tc.NativeLoweringFingerprint() // once for the pass (nativeDriver.tcFingerprint)
-	programKey := nativeMaterializationProgramKey(functions, records, adts, constants)
 	// The program's call graph (nativegen/callgraph.go), read at the end
 	// for the report: which bodies no entry point reaches. Every body is
 	// lowered all the same — a package compiled for its exports has no
@@ -118,6 +117,19 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	if comp.options.EntryReachable {
 		live = graph.EntryReachable()
 	}
+	baseLane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+	baseLane.Globals = globals
+	baseLane.Aggregates = aggregates
+	// Instruction realizations (compiler/native_realize.go): a function the
+	// verifier proves equal to an instruction expression stands as that
+	// expression for the rest of the pass — in its own lowering, which is
+	// still judged against the Oak body as written, and as a callee.
+	realizer := &realizationSearch{functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, symbols: symbols, declarations: declarations, cacheDir: cacheDir, lane: baseLane, verified: &verified, fromCache: &fromCache}
+	realizations, written := realizer.realize(func(fn *ast.FunctionStatement) bool {
+		return fn.Body != nil && !fn.AsmBacked && len(fn.Dispatch) == 0 && (live == nil || live[fn.Name.Value]) && (selected == nil || selected(fn.Name.Value))
+	})
+	functions = written
+	programKey := nativeMaterializationProgramKey(functions, records, adts, constants)
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil || fn.Body == nil || fn.AsmBacked || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 {
@@ -163,7 +175,14 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// its folded value (constants); the C emitter keeps the body and
 		// its `static const`.
 		source := fn
-		lane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+		// A realized function lowers from its realization and is verified
+		// against the body as written (nativeDriver.reference).
+		realization := realizations[fn.Name.Value]
+		if realization != nil {
+			source = realization.function
+			diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", describeRealization(fn.Name.Value, realization)))
+		}
+		lane := baseLane
 		lane.UnrollFillsEligible = nativegen.CanUnrollFills(source, tc, constants)
 		lane.LoopRewrites = nativegen.AnalyzeLoopRewriteEligibility(source, functions, tc)
 		// The processor decides the rv64 lane's vector lowering: the fixed
@@ -173,9 +192,9 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// reuse, loop-invariant motion, loop rotation, reduction unrolling —
 		// are the candidate search's to turn on (nativegen.Transforms,
 		// below), not the lane's.
-		lane.Globals = globals
-		lane.Aggregates = aggregates
-		if arch := comp.options.Target.AsmArch(); arch == asm.ArchArm64 || arch == asm.ArchRV64 {
+		// The OptIR candidate is built from the checked source; a realization
+		// is an expression the checker never saw, so it lowers directly.
+		if arch := comp.options.Target.AsmArch(); realization == nil && (arch == asm.ArchArm64 || arch == asm.ArchRV64) {
 			applyNativeOptIRCandidate(&lane, nativeOptIRCandidate(source, optIRPlanner, tc, globals))
 		}
 		// The candidate search (compiler/native_search.go, package opt;
@@ -186,7 +205,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// the seam checker and the verifier judge each, and the cheapest
 		// proven body is kept, else the strongest verdict, the plain lowering
 		// last. A refused or weaker form is reported as set aside.
-		driver := &nativeDriver{source: source, functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: programKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
+		driver := &nativeDriver{source: source, reference: fn, functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: programKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
 		facts := nativegen.FunctionFacts(source, tc)
 		selection, err := search.Run(fn.Name.Value, opt.Identity(nativegen.PlainLane(lane)), facts, driver)
 		if stats := driver.compileSession.ReallocationStats(); os.Getenv("OAK_NATIVE_TIMING") != "" && stats.Requests > 0 {
@@ -203,6 +222,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			continue
 		}
 		asmFn := selection.Candidate.Body.(*asm.Function)
+		asmFn.Signature = fn // a realized function's declaration is the one as written
 		chosen := selection.Candidate.Config.(nativegen.Lane)
 		if os.Getenv("OAK_NATIVE_DUMP") != "" {
 			// A debugging aid: the lowered assembly of every function, as the
@@ -261,6 +281,10 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		result.Verdicts[fn.Name.Value] = verdict
 		fn.NativeBacked = true
 		fn.AsmArch = asmFn.Arch // the C emitter guards the Oak body by the lane's negation
+		if realization != nil {
+			// The callee map holds the realization's copy of the declaration.
+			realization.function.NativeBacked, realization.function.AsmArch = true, asmFn.Arch
+		}
 		for name := range asmFn.Globals {
 			// The C emitter gives the global external linkage under the
 			// label the native code names (codegen/globals.go).
