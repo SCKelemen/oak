@@ -5,6 +5,7 @@ on:
     - cron: '6 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [main, specification]
   pull_request:
     branches: [main, specification]

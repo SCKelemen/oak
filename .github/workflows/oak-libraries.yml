@@ -4,6 +4,7 @@ on:
     - cron: '39 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [specification, codex/oak-library-ports]
   pull_request:
     branches: [specification]

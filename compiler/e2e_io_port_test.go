@@ -94,6 +94,12 @@ find_tag: (completions: [*]io.IoCompletion, count: u32, tag: u64): u32 {
   found
 }
 
+expect_one: (ring: [*]io.IoRing, requests: [*]io.IoRequest, completions: [*]io.IoCompletion, region: [*]u8, request: io.IoRequest, result: u32, err: u32): () {
+  assert(io.io_submit(ring, requests, request))
+  assert(io.io_wait(ring, requests, completions, region, u32(1)) == u32(1))
+  assert(completions[0].error == err && completions[0].result == result)
+}
+
 main: (): i32 {
   ring_store: [1]io.IoRing
   req_store: [8]io.IoRequest
@@ -446,6 +452,27 @@ main: (): i32 {
   assert(completions[find_tag(completions, u32(2), u64(67))].error == u32(0))
   assert(completions[find_tag(completions, u32(2), u64(68))].error == u32(0))
   assert(ring[0].pending == u32(0))
+  // An absent read leaves the name available for exclusive creation.
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_open_read(), u32(0), u64(0), u32(640), u32(2), u64(69), false), u32(0), io.io_err_not_found())
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_create(), u32(0), u64(0), u32(640), u32(2), u64(70), false), u32(0), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_pwrite(), u32(0), u64(0), u32(640), u32(1), u64(71), false), u32(1), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_close(), u32(0), u64(0), u32(0), u32(0), u64(72), false), u32(0), u32(0))
+  // The same file can now be read through a read-only slot.
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_open_read(), u32(0), u64(0), u32(640), u32(2), u64(73), false), u32(0), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_pread(), u32(0), u64(0), u32(752), u32(1), u64(74), false), u32(1), u32(0))
+  assert(region[752] == u8(102))
+  region[752] = u8(120)
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_pwrite(), u32(0), u64(0), u32(752), u32(1), u64(75), false), u32(0), io.io_err_access())
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_truncate(), u32(0), u64(0), u32(0), u32(0), u64(76), false), u32(0), io.io_err_access())
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_close(), u32(0), u64(0), u32(0), u32(0), u64(77), false), u32(0), u32(0))
+  // Reusing the slot for a writable open restores write access.
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_open(), u32(0), u64(0), u32(640), u32(2), u64(78), false), u32(0), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_pread(), u32(0), u64(0), u32(753), u32(1), u64(79), false), u32(1), u32(0))
+  assert(region[753] == u8(102))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_pwrite(), u32(0), u64(0), u32(752), u32(1), u64(80), false), u32(1), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_close(), u32(0), u64(0), u32(0), u32(0), u64(81), false), u32(0), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_unlink(), u32(0), u64(0), u32(640), u32(2), u64(82), false), u32(0), u32(0))
+  expect_one(ring, requests, completions, region, io.io_request(io.io_op_open_read(), u32(0), u64(0), u32(192), u32(2), u64(83), false), u32(0), io.io_err_invalid())
   42
 }
 `

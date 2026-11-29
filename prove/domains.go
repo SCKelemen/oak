@@ -104,18 +104,26 @@ func (d *finiteDomains) size(typ typechecker.Type) (size int64, reason string) {
 			return 0, fmt.Sprintf("%s is not a declared record", t.Name)
 		}
 		total := int64(1)
+		var incomplete string
 		for _, field := range order {
-			n, reason := d.size(fields[field])
-			if reason != "" {
-				return 0, fmt.Sprintf("field %s: %s", field, reason)
-			}
-			if n == 0 {
+			n, detail := d.size(fields[field])
+			if detail == "" && n == 0 {
 				return 0, ""
 			}
-			if total > math.MaxInt64/n {
-				return 0, "the domain exceeds the representable case count"
+			if incomplete != "" {
+				continue
 			}
-			total *= n
+			switch {
+			case detail != "":
+				incomplete = fmt.Sprintf("field %s: %s", field, detail)
+			case total > math.MaxInt64/n:
+				incomplete = "the domain exceeds the representable case count"
+			default:
+				total *= n
+			}
+		}
+		if incomplete != "" {
+			return 0, incomplete
 		}
 		return total, ""
 	}

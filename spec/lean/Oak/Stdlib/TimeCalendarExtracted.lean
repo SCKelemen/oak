@@ -155,8 +155,13 @@ def days_in_month (year : Int32) (month : UInt8) (fuel : Nat) : Option (UInt8) :
   pure r1
 
 def date_valid (d : Date) (fuel : Nat) : Option (Bool) := do
-  let r1 ← days_in_month d.year d.month fuel
-  pure ((((((decide (d.year >= (0 : Int32))) && (decide (d.year <= (9999 : Int32)))) && (decide (d.month >= (1 : UInt8)))) && (decide (d.month <= (12 : UInt8)))) && (decide (d.day >= (1 : UInt8)))) && (decide (d.day <= r1)))
+  let r1 ← (
+    if (((((decide (d.year >= (0 : Int32))) && (decide (d.year <= (9999 : Int32)))) && (decide (d.month >= (1 : UInt8)))) && (decide (d.month <= (12 : UInt8)))) && (decide (d.day >= (1 : UInt8)))) then (do
+      let r2 ← days_in_month d.year d.month fuel
+      pure (decide (d.day <= r2)))
+    else (do
+      pure false))
+  pure r1
 
 def time_valid (t : Time) (fuel : Nat) : Option (Bool) := do
   pure ((((decide (t.hour < (24 : UInt8))) && (decide (t.minute < (60 : UInt8)))) && (decide (t.second < (60 : UInt8)))) && (decide (t.nanos < (1000000000 : UInt32))))
