@@ -260,4 +260,39 @@ theorem State.install {l m out installed lists c k fuel} (prior : State l m inst
       · have inside := old.mpr ⟨was,word⟩
         unfold push; split <;> simp [inside]
 
+/-- The production calls for slots zero and then one. Both heads are the
+original row literals, even when they coincide. The new lists reflect the
+actual last-in-first-out order with no distinct-literal assumption. -/
+theorem State.installPair {l m mid out installed lists c fuel₀ fuel₁} (prior : State l m installed lists)
+    (layout : ActiveDB.Layout l m) (db : ActiveDB.RepresentedDB l m) (live : c.toNat < ActiveDB.count l m)
+    (wide : 2 ≤ ActiveDB.width l m c)
+    (head₀ : (Pointer.head (watched l m (2*c))).valid l)
+    (head₁ : (Pointer.head (watched l m (2*c+1))).valid l)
+    (fresh₀ : ¬installed (2*c)) (fresh₁ : ¬installed (2*c+1))
+    (first : sat_watch l m c 0 fuel₀ = some ((),mid)) (second : sat_watch l mid c 1 fuel₁ = some ((),out)) :
+    State l out (fun q => q = 2*c+1 ∨ q = 2*c ∨ installed q)
+      (push (push lists (watched l m (2*c)) (2*c)) (watched l m (2*c+1)) (2*c+1)) := by
+  have z : (0:UInt32) ≤ 1 := by decide
+  have o : (1:UInt32) ≤ 1 := by decide
+  have hz : (Pointer.head (watched l m (2*c+0))).valid l := by simpa using head₀
+  have fz : ¬installed (2*c+0) := by simpa using fresh₀
+  have one :=  prior.install layout db live wide z hz fz first
+  simp only [UInt32.add_zero] at one
+  have bound : (literal l m (m.getD (l.starts_at+c).toNat 0) 0).toNat < 2*(l.vars.toNat+1) := by
+    rw [← watched_encoded layout db live wide z]; exact hz
+  have stores := WatchCache.install layout db live wide z bound first
+  have sameSize := (pointers layout db live wide z hz first).1
+  have hx := encoded layout db live o
+  have active : Watched l m (2*c+1) := by unfold Watched; rw [hx.2.1]; exact ⟨live,wide⟩
+  have high := watched_frame stores active
+  have live' : c.toNat < ActiveDB.count l mid := by rwa [stores.headers.count_eq]
+  have wide' : 2 ≤ ActiveDB.width l mid c := by rwa [stores.headers.widths _ live]
+  have diff : 2*c+1 ≠ 2*c := by
+    have a := (encoded layout db live z).1
+    simp only [UInt32.add_zero,UInt32.toNat_zero,Nat.add_zero] at a
+    intro eq; rw [eq,a] at hx; have h := hx.1; change _ = _+1 at h; omega
+  have fresh : ¬ (2*c+1 = 2*c ∨ installed (2*c+1)) := fun h => h.elim diff fresh₁
+  simpa only [high] using one.install (layout.of_size sameSize) (stores.headers.transport db)
+    live' wide' o (by rw [high]; exact head₁) fresh second
+
 end Oak.SATPropagation.WatchInstallLists
