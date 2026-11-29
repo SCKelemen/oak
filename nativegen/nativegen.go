@@ -9714,25 +9714,6 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		g.releaseTemps(sc.temps)
 		return r, nil
 	}
-	if _, _, _, isArray := g.staticArrayOf(e.Left); isArray && g.callsProgramFunction(e.Index) {
-		// The index calls: evaluate it before the place, so the call's
-		// clobber of the scratch registers precedes the element address
-		// and the facts the checker holds about it (the OS pilot's N8).
-		if _, isConst := constantValue(e.Index); !isConst {
-			r, err := g.indexValue(e.Index)
-			if err != nil {
-				return 0, err
-			}
-			arr, err := g.arrayOperand(e.Left)
-			if err != nil {
-				return 0, err
-			}
-			if arr == nil {
-				return 0, unsupported("an index into %s (not an array)", e.Left.String())
-			}
-			return g.arrayElementReg(arr, e.Index, r, &e.Token)
-		}
-	}
 	if hidden, elem, isScalar := g.scalarElement(e); isScalar {
 		// An element of a scalar-replaced array: its hidden local.
 		r, err := g.alloc(elem)
@@ -9747,6 +9728,23 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		return 0, err
 	}
 	if arr != nil {
+		if arr.inReg && g.callsProgramFunction(e.Index) {
+			// Check the receiver before a calling subscript. Restore its
+			// address provenance from stable inputs after the call.
+			if !g.refreshableArray(e.Left, e.Index) {
+				return 0, unsupported("a computed array receiver that cannot be restored after its index call")
+			}
+			g.releaseTemps(arr.temps)
+			r, err := g.indexValueAtBound(e.Index, arr.length)
+			if err != nil {
+				return 0, err
+			}
+			arr, err = g.arrayOperand(e.Left)
+			if err != nil {
+				return 0, err
+			}
+			return g.arrayElementReg(arr, e.Index, r, &e.Token)
+		}
 		return g.arrayElement(arr, e.Index, &e.Token)
 	}
 	sp, err := g.spanOperand(e.Left)
@@ -9899,24 +9897,25 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 // when the scratch register goes through a call spill. Rebuild the address
 // from those bindings after the call. Its first bounds check stays before
 // both operands. Local assignments in either operand could rebind the names.
-func (g *generator) refreshStoreArray(s *ast.IndexAssignmentStatement) bool {
-	field, ok := s.Target.Left.(*ast.IndexExpression)
-	if !ok || !field.Dot {
-		return false
+func (g *generator) refreshableArray(receiver ast.Expression, operands ...ast.Expression) bool {
+	// Every native record field and array element is embedded in its
+	// owner. Its location depends on the root binding and the indices,
+	// so a call may change the data without changing the location.
+	for {
+		path, ok := receiver.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !path.Dot && !g.speculable(path.Index) {
+			return false
+		}
+		receiver = path.Left
 	}
-	element, ok := field.Left.(*ast.IndexExpression)
-	if !ok || element.Dot {
-		return false
-	}
-	base, ok := element.Left.(*ast.Identifier)
-	if !ok || g.spans[base.Value].elemLayout == nil || !g.speculable(element.Index) {
-		return false
-	}
-	if !g.callsProgramFunction(s.Target.Index) && !g.callsProgramFunction(s.Value) {
+	if _, named := receiver.(*ast.Identifier); !named {
 		return false
 	}
 	stable := true
-	for _, operand := range []ast.Expression{s.Target.Index, s.Value} {
+	for _, operand := range operands {
 		walk(operand, func(n ast.Node) {
 			switch n.(type) {
 			case *ast.AssignmentStatement, *ast.VariableDeclaration:
@@ -10001,7 +10000,7 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if arr.readOnly {
 			return unsupported("a store into %s through a view", s.Target.Left.String())
 		}
-		refresh := arr.inReg && g.refreshStoreArray(s)
+		refresh := arr.inReg && (g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) && g.refreshableArray(s.Target.Left, s.Target.Index, s.Value)
 		if refresh {
 			g.releaseTemps(arr.temps)
 		}
