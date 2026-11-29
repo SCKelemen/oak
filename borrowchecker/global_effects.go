@@ -29,7 +29,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				bc.ownerStates[node.Name.Value] = Free
 			}
 		case *ast.FunctionStatement:
-			functions[node.Name.Value] = node
+			functions[typechecker.CallableBindingName(node)] = node
 		}
 	}
 	if len(bc.globalOwners) == 0 {
@@ -90,13 +90,17 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				walk(value.Target)
 				walk(value.Value)
 			case *ast.InvocationExpression:
-				if id, ok := value.Function.(*ast.Identifier); ok {
+				if value.ResolvedMethod != "" {
+					callees[value.ResolvedMethod] = true
+					walk(value.Function)
+				} else if id, ok := value.Function.(*ast.Identifier); ok {
 					callees[id.Value] = true
 					if id.Value == "span" && len(value.Arguments) == 1 {
 						mark(value.Arguments[0])
 					}
 				} else if env.CheckedSIMDOperation(value) == "" {
 					callees["$indirect"] = true
+					walk(value.Function)
 				}
 				for _, arg := range value.Arguments {
 					walk(arg)
@@ -251,10 +255,14 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 		return
 	}
 	effects := bc.globalOwners
-	if name, ok := call.Function.(*ast.Identifier); ok {
-		if known, exists := bc.globalAccesses[name.Value]; exists {
+	callee := call.ResolvedMethod
+	if id, direct := call.Function.(*ast.Identifier); direct {
+		callee = id.Value
+	}
+	if callee != "" {
+		if known, exists := bc.globalAccesses[callee]; exists {
 			effects = known
-		} else if pureBorrowBuiltin(name.Value) {
+		} else if pureBorrowBuiltin(callee) {
 			return
 		}
 	}

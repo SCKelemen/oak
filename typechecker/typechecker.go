@@ -1532,7 +1532,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		if !ok || fn == nil || fn.Name == nil || fn.Receiver == nil {
 			continue
 		}
-		if key := callableBindingName(fn); key != "" {
+		if key := CallableBindingName(fn); key != "" {
 			if _, exists := tc.env.Get(key); !exists {
 				if scheme := tc.predeclaredMethodBarrierScheme(fn); scheme != nil {
 					tc.env.Set(key, scheme)
@@ -1547,7 +1547,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 			if !ok || fn == nil || fn.Name == nil {
 				continue
 			}
-			key := callableBindingName(fn)
+			key := CallableBindingName(fn)
 			if key == "" {
 				continue
 			}
@@ -1658,10 +1658,10 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 	}
 }
 
-// callableBindingName names the slot shared by signature predeclaration,
+// CallableBindingName names the slot shared by signature predeclaration,
 // authority analysis, and finalization. Imported receiver type names have
 // already been qualified by the package loader.
-func callableBindingName(fn *ast.FunctionStatement) string {
+func CallableBindingName(fn *ast.FunctionStatement) string {
 	if fn == nil || fn.Name == nil {
 		return ""
 	}
@@ -1685,7 +1685,7 @@ func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
 		callable := false
 		switch decl := stmt.(type) {
 		case *ast.FunctionStatement:
-			id, name, callable = decl.Name, callableBindingName(decl), true
+			id, name, callable = decl.Name, CallableBindingName(decl), true
 		case *ast.VariableDeclaration:
 			id = decl.Name
 		case *ast.ADTType:
@@ -5301,7 +5301,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Preserve any persistent state committed by callers that appeared before
 	// this declaration; finalization must not reopen a barred generic.
-	key := callableBindingName(stmt)
+	key := CallableBindingName(stmt)
 	predeclared, _ := tc.env.Get(key)
 
 	// Store function type in environment

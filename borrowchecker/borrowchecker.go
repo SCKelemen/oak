@@ -165,7 +165,7 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.collectGlobalAccesses(program, env)
 	for _, statement := range program.Statements {
 		if fn, ok := statement.(*ast.FunctionStatement); ok && fn.Name != nil && literalStringResult(fn.Body) {
-			bc.staticStringFunctions[fn.Name.Value] = true
+			bc.staticStringFunctions[typechecker.CallableBindingName(fn)] = true
 		}
 	}
 
@@ -333,7 +333,7 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	regions := paramRegions(stmt, env)
 	for index, param := range stmt.Parameters {
 		paramType := bc.parseTypeFromAST(param.Type, funcEnv)
-		if scheme, ok := env.Get(stmt.Name.Value); ok && scheme != nil {
+		if scheme, ok := env.Get(typechecker.CallableBindingName(stmt)); ok && scheme != nil {
 			if fn, ok := scheme.Type.(*typechecker.FunctionType); ok && index < len(fn.Parameters) {
 				paramType = fn.Parameters[index]
 			}
@@ -403,7 +403,7 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 // the sound headroom future region-indexed signatures can claim.
 func (bc *BorrowChecker) checkBorrowEscape(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment) {
 	resultType := env.CheckedExpressionType(stmt.Body)
-	scheme, ok := env.Get(stmt.Name.Value)
+	scheme, ok := env.Get(typechecker.CallableBindingName(stmt))
 	if ok && scheme != nil {
 		if fnType, ok := scheme.Type.(*typechecker.FunctionType); ok {
 			resultType = fnType.ReturnType

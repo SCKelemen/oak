@@ -154,7 +154,7 @@ func paramRegions(stmt *ast.FunctionStatement, env *typechecker.TypeEnvironment)
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	_, sig, ok := regionSignatureFor(stmt.Name.Value, env)
+	_, sig, ok := regionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if !ok {
 		return nil
 	}
@@ -170,7 +170,7 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 	if stmt == nil || stmt.Name == nil {
 		return nil
 	}
-	fn, sig, ok := regionSignatureFor(stmt.Name.Value, env)
+	fn, sig, ok := regionSignatureFor(typechecker.CallableBindingName(stmt), env)
 	if ok && sig.FieldSensitive {
 		return bc.multipleRegionContract(stmt, fn, sig, env)
 	}
