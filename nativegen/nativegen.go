@@ -435,48 +435,47 @@ type recordParam struct {
 // float type, at most four): AAPCS64 passes it in v registers, which v1
 // leaves to the C backend.
 func (l *recordLayout) isHFA() bool {
-	if len(l.order) == 0 {
-		return false
-	}
-	first, _ := hfaMember(l.fields[l.order[0]])
-	if !first.isFloat {
-		return false
-	}
-	// An array field's elements are members in their own right (AAPCS64
-	// §5.9.5.3 counts the fundamental data types of the composite), so
-	// `[4]f32` is an HFA and `[8]f32` a 32-byte composite by reference.
-	members := int64(0)
+	_, members := l.hfaMembers()
+	return members != 0
+}
+
+// AAPCS64 counts the fundamental float members of the entire composite.
+// Nested structs and the C vector wrapper's lane array are transparent.
+func (l *recordLayout) hfaMembers() (scalar, int64) {
+	var fundamental scalar
+	var members int64
 	for _, name := range l.order {
 		field := l.fields[name]
 		member, count := hfaMember(field)
-		if field.kind == fieldRecord || member != first {
-			return false
+		if !member.isFloat || count == 0 || count > 4-members || (members != 0 && member != fundamental) {
+			return scalar{}, 0
 		}
+		fundamental = member
 		members += count
 	}
-	return members <= 4
+	return fundamental, members
 }
 
-// hfaMember is a field's fundamental data type and member count for the
-// HFA rule: a float vector field is its lanes — the C backend's lane array
-// `struct { f32 lanes[4]; }` flattens into four float members (a lone
-// `simd.F32x4` field makes an HFA; two are eight members, a 32-byte
-// composite by reference); an array is its elements.
 func hfaMember(field recordField) (scalar, int64) {
-	if field.typ.isVec {
-		if !field.typ.laneFloat {
-			return field.typ, 1
-		}
+	if field.kind == fieldRecord {
+		return field.layout.hfaMembers()
+	}
+	count := int64(1)
+	if field.kind == fieldArray {
+		count = field.length
+	}
+	if field.typ.isVec && field.typ.laneFloat {
 		lane := scalars["f32"]
 		if field.typ.laneBits == 64 {
 			lane = scalars["f64"]
 		}
-		return lane, int64(field.typ.lanes)
+		lanes := int64(field.typ.lanes)
+		if count > 4/lanes {
+			return scalar{}, 0
+		}
+		return lane, count * lanes
 	}
-	if field.kind == fieldArray {
-		return field.typ, field.length
-	}
-	return field.typ, 1
+	return field.typ, count
 }
 
 // arrayLayout is an owned array of scalars `[N]T` seen as a value: the
