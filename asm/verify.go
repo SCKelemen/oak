@@ -8126,7 +8126,11 @@ func (lo *oakLowering) lowerBlock(block *ast.BlockStatement, width int) (*term, 
 // assignLocal executes `x = e`: a scalar local at its width, an aggregate
 // local by copy.
 func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
-	if lo.quantifierTrap != nil || lo.conditionalOperand {
+	local, isLocal := lo.locals[s.Name.Value]
+	// Scalar locals are joined with their skipped values by lowerCondition.
+	// Span-backed storage and aggregates require a separate memory join.
+	joinedScalar := isLocal && local.agg == nil && !lo.localSpans[s.Name.Value]
+	if lo.quantifierTrap != nil || (lo.conditionalOperand && !joinedScalar) {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	if lo.localSpans[s.Name.Value] {
@@ -8140,7 +8144,6 @@ func (lo *oakLowering) assignLocal(s *ast.AssignmentStatement) (string, bool) {
 		}
 		return lo.writeLocalSpanWhole(s.Name.Value, typ, value)
 	}
-	local, isLocal := lo.locals[s.Name.Value]
 	if isLocal && local.agg != nil && local.agg.hasSpan() {
 		// The result record with span-backed fields: the value's elements
 		// through the fields' logs, its other leaves under the path.
