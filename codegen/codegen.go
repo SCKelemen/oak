@@ -2897,6 +2897,30 @@ func (cg *CodeGenerator) emitNativeClocks() {
 // build calls the kernel's weak hooks, and fails without them. Each map
 // returns NULL on failure, which oak_host_pages_ok reports to Oak, which
 // cannot compare foreign pointers.
+//
+// The WASI shim refuses what it cannot map rather than leave the answer to
+// its allocator, because the allocators zig ships do not answer a length
+// near the top of the address space cleanly. The one in zig 0.16's libc
+// adds the alignment to the length without a check: from 4 GiB - 64 KiB up
+// the sum wraps and posix_memalign reports success for two pages. emmalloc,
+// in zig 0.15's wasi-libc, compares a pointer sum that wraps and reports
+// success for whatever free region it tried, and where it grows the heap
+// instead it passes sbrk an increment that is negative once it reaches
+// 2 GiB, on which wasi-libc's sbrk aborts. Zeroing the length that was
+// asked for then runs off linear memory, or the module traps inside libc.
+//
+// So the shim asks for no more than PTRDIFF_MAX less three pages: what an
+// allocator takes from the host for a block is the length, the alignment
+// and its own bookkeeping, rounded up to whole pages, and that has to stay
+// an increment sbrk can express. And it writes to a block only when the
+// block is 64 KiB-aligned and ends inside linear memory; one that does not
+// goes back to the allocator, which in both cases above keeps consistent
+// books for the small block it really made. Both checks compare before
+// they add, in size_t, so no sum is formed that could wrap and none is
+// left for the C compiler to reason away: len against a constant; and the
+// block's pages, len / 65536 rounded up, against the pages linear memory
+// holds from the block's first, a difference the comparison before it
+// keeps from wrapping.
 func (cg *CodeGenerator) emitPages() {
 	if !cg.usesPages {
 		return
@@ -2908,7 +2932,10 @@ func (cg *CodeGenerator) emitPages() {
 	cg.write("void *oak_host_pages_map(size_t len) __attribute__((weak));\n")
 	cg.write("void *oak_host_pages_map(size_t len) {\n")
 	cg.write("  void *p = 0;\n")
-	cg.write("  if (len == 0 || posix_memalign(&p, 65536, len) != 0) { return 0; }\n")
+	cg.write("  if (len == 0 || len > (size_t)PTRDIFF_MAX - 3 * 65536) { return 0; }\n")
+	cg.write("  if (posix_memalign(&p, 65536, len) != 0 || p == 0) { return 0; }\n")
+	cg.write("  size_t at = (size_t)(uintptr_t)p, pages = __builtin_wasm_memory_size(0);\n")
+	cg.write("  if (at % 65536 != 0 || at / 65536 > pages || len / 65536 + (len % 65536 != 0) > pages - at / 65536) { free(p); return 0; }\n")
 	cg.write("  memset(p, 0, len);\n")
 	cg.write("  return p;\n")
 	cg.write("}\n")

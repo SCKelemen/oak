@@ -422,7 +422,12 @@ func TestEntropySeedsAGeneratorAtTheEdge(t *testing.T) {
 
 // pagesApp maps a megabyte at the edge, owns it as a Buffer, and hands a
 // core that forbids Memory.Allocate an arena over it; the memory arrives
-// zeroed and goes back to the host.
+// zeroed and goes back to the host. Then it asks for the two regions of
+// docs/notes/v1-review-2026-11/stdlib-hosted.md, F5: 4 GiB - 1 bytes, the
+// most a Buffer holds, and 4 GiB - 128 KiB. It exits 0 when the host
+// refuses both, 3 when a region it was granted held that many zeroed bytes
+// from the first to the last and went back, 1 when the megabyte went wrong,
+// and 2 when a granted region was not whole.
 const pagesApp = `import("arena")
 import("pagesnative")
 
@@ -454,6 +459,33 @@ expected: (n: u32): u64 {
 
 ends_zero: (bytes: []u8): Bool = bytes[0] == u8(0) && bytes[len(bytes) - u32(1)] == u8(0)
 
+// ends_hold writes the first and the last byte of a region and reads them
+// back.
+ends_hold: (bytes: [*]u8): Bool {
+  last: u32 = len(bytes) - u32(1)
+  bytes[0] = u8(1)
+  bytes[last] = u8(2)
+  bytes[0] == u8(1) && bytes[last] == u8(2)
+}
+
+// edge asks for a region and returns 0 when the host refuses, 1 when it
+// hands over that many zeroed bytes, the program's from the first to the
+// last, and takes them back, and 2 for any other answer.
+edge: (size: u32): i32 {
+  okb: [1]Bool
+  p: c.Ptr = pagesnative.pagesnative_map(size, span(&okb))
+  answer: i32 = i32(0)
+  okb[0] ? {
+    unsafe {
+      heap: Buffer[u8] = c.own[u8](p, size)
+      whole: Bool = len(heap) == size && ends_zero(view(&heap)) && ends_hold(span(&heap))
+      freed: Bool = pagesnative.pagesnative_unmap(c.disown(heap), size)
+      answer = whole && freed ? i32(1) | i32(2)
+    }
+  }
+  answer
+}
+
 main: (): i32 {
   okb: [1]Bool
   size: u32 = u32(1048576)
@@ -472,27 +504,98 @@ main: (): i32 {
   }
   refused: [1]Bool
   _ = pagesnative.pagesnative_map(u32(0), span(&refused))
-  okb[0] && zeroed && freed && !refused[0] && got == expected(u32(65536)) ? i32(0) | i32(1)
+  largest: i32 = edge(u32(4294967295))
+  near: i32 = edge(u32(4294836224))
+  status: i32 = i32(0)
+  largest != i32(0) || near != i32(0) ? { status = i32(3) }
+  largest == i32(2) || near == i32(2) ? { status = i32(2) }
+  !(okb[0] && zeroed && freed && !refused[0] && got == expected(u32(65536))) ? { status = i32(1) }
+  status
 }
 `
 
+// unmappableApp asks a WASI module for three lengths it cannot map and
+// exits 0 when each is refused: 4 GiB - 1, 2 GiB, and 2 GiB - 256 KiB, the
+// one of them that the shim passes on to its allocator.
+const unmappableApp = `import("pagesnative")
+
+refused: (size: u32): Bool {
+  ok: [1]Bool
+  _ = pagesnative.pagesnative_map(size, span(&ok))
+  !ok[0]
+}
+
+main: (): i32 {
+  refused(u32(4294967295)) && refused(u32(2147483648)) && refused(u32(2147221504)) ? i32(0) | i32(1)
+}
+`
+
+// wrappingAllocator stands in for the allocators zig ships for WASI, which
+// do not answer a length near the top of the address space cleanly
+// (docs/spec/90-backend.md §2a). Included ahead of the generated C, it takes
+// posix_memalign's place there. Where the length and the alignment, rounded
+// up to a page, are no increment sbrk can express, it traps, as emmalloc
+// does through wasi-libc's sbrk. Above a megabyte it reports success for a
+// block of 64 KiB, as emmalloc and zig 0.16's allocator do for a block that
+// is too small once their size arithmetic has wrapped.
+const wrappingAllocator = `#define _DEFAULT_SOURCE 1
+#include <stdint.h>
+#include <stdlib.h>
+static int oak_test_memalign(void **out, size_t alignment, size_t n) {
+  if (n > (size_t)PTRDIFF_MAX - alignment - 65535) { __builtin_trap(); }
+  return posix_memalign(out, alignment, n > 1048576 ? 65536 : n);
+}
+#define posix_memalign oak_test_memalign
+`
+
+// Every target answers the largest requests cleanly: it refuses, or it
+// hands over the whole region, and it never traps or grants a length it
+// wrapped (docs/spec/90-backend.md §2a).
 func TestPagesMappedAtTheEdge(t *testing.T) {
 	app := writeApp(t, "pages", pagesApp)
 	binary := filepath.Join(t.TempDir(), "pages")
 	if code, out := oak(t, "build", "-o", binary, app); code != 0 {
 		t.Fatalf("build exited %d\n%s", code, out)
 	}
-	if out, code := runWith(t, "", []string{}, binary); code != 0 {
-		t.Fatalf("pages: exit %d\n%s", code, out)
+	// A 64-bit host has the address space for both regions, so it may grant
+	// them (3) or refuse them (0).
+	if out, code := runWith(t, "", []string{}, binary); code != 0 && code != 3 {
+		t.Fatalf("pages: exit %d, want 0 or 3\n%s", code, out)
 	}
-	wasmtime := wasmtimeOrSkip(t)
+	requireWASIZig(t)
 	module := filepath.Join(t.TempDir(), "pages.wasm")
 	if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, app); code != 0 {
 		t.Fatalf("WASI build exited %d\n%s", code, log)
 	}
-	if out, code := runWith(t, "", os.Environ(), wasmtime, "run", module); code != 0 {
-		t.Fatalf("WASI pages: exit %d\n%s", code, out)
+	// A wasm32 module's 4 GiB hold the module as well, so there a grant of
+	// either region is a wrapped length and the refusal is the only clean
+	// answer. The program asks nothing of its host but proc_exit, so without
+	// Wasmtime it runs under the JavaScript engine's minimal host.
+	if status := runWASIModule(t, module); status != 0 {
+		t.Fatalf("WASI pages: exit status %d, want 0", status)
 	}
+	// Whichever allocator the toolchain ships, the shim neither asks it for
+	// a length it cannot take from the host nor believes a block that does
+	// not hold the length.
+	t.Run("wrapping allocator", func(t *testing.T) {
+		header := filepath.Join(t.TempDir(), "wrapping.h")
+		if err := os.WriteFile(header, []byte(wrappingAllocator), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(header, " \t\n") {
+			t.Skipf("OAK_CFLAGS is split at white space, which %q contains", header)
+		}
+		t.Setenv("OAK_CC", "zig")
+		t.Setenv("OAK_CFLAGS", "cc --target=wasm32-wasi -Wl,--strip-debug -include "+header)
+		t.Setenv("OAKCACHE", "off") // the build cache's key does not cover the header's bytes
+		module := filepath.Join(t.TempDir(), "unmappable.wasm")
+		if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, writeApp(t, "unmappable", unmappableApp)); code != 0 {
+			t.Fatalf("WASI build exited %d\n%s", code, log)
+		}
+		if status := runWASIModule(t, module); status != 0 {
+			t.Fatalf("WASI unmappable: exit status %d, want 0", status)
+		}
+	})
 }
 
 // The simulated realizations under `oak test`: the same tape draws the same

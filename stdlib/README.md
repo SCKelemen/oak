@@ -1646,7 +1646,15 @@ a test hands the same code a fixed array and an arena with a failure plan.
 The shims the code generator defines map anonymous pages on macOS and Linux
 (zero and committed lazily), take 64 KiB-aligned zeroed memory from
 wasi-libc's allocator in a WASI module, and call a kernel's weak hooks on a
-freestanding target, failing without them.
+freestanding target, failing without them. A request the host cannot map
+fails and does nothing else. The WASI shim does not leave that to its
+allocator, whose arithmetic near the top of the address space wraps or
+aborts (`docs/spec/90-backend.md` §2a): it asks for no more than
+`PTRDIFF_MAX` less three pages, so a WASI region is smaller than
+2 GiB - 192 KiB, and it frees without writing to it a block that does not
+lie inside the module's memory. `host_capabilities_cli_test.go`
+(`TestPagesMappedAtTheEdge`) asks the host and a WASI module for
+4 GiB - 1 bytes, and a module over an allocator that wraps.
 
 ### `entropysim`: entropy from the tape (`import("entropysim")`)
 

@@ -13,7 +13,11 @@
 // macOS and Linux, zeroed and committed lazily; 64 KiB-aligned, zeroed
 // memory from wasi-libc's allocator in a WASI module; and on a freestanding
 // target the kernel's weak oak_host_pages_map/unmap hooks, without which a
-// map fails. The region is at most 4 GiB - 1 bytes, as a Buffer's length is.
+// map fails. The region is at most 4 GiB - 1 bytes, as a Buffer's length is,
+// and a host that cannot map it says no and does nothing else: a WASI module
+// asks its allocator for less than 2 GiB - 192 KiB, since an allocator's
+// arithmetic near the top of a 4 GiB address space wraps or aborts, and
+// writes to no block that does not lie inside its own memory.
 //
 //   void *oak_host_pages_map(size_t len);
 //   int32_t oak_host_pages_unmap(void *p, size_t len);

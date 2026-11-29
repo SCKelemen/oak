@@ -161,6 +161,28 @@ symbols the kernel or firmware defines, and nothing else
 | `int64_t oak_time_host_realtime_nanos(void)`, `int64_t oak_time_host_monotonic_nanos(void)` | the host | `import("timehost")`, the freestanding realization of the time port: `timehost_source`/`timehost_refresh` are `timenative`'s twins over the hooks instead of `clock_gettime` and `c.const`, so they compile on every member of the closed set, ILP32 included; the monotonic reading never moves backwards whatever the hook does (`hostRefresh_mono_le`). |
 | `oak_io_host_open/close/pread/pwrite/fsync/fsyncdir/last_errno` | the host | `replace io => ionative`: the io port's native realization already crosses this boundary; `stdlib/native/oak_io_host.c` is its POSIX definition, and a kernel or firmware supplies its own (`120-io.md` §5). |
 
+A map the host cannot satisfy is a NULL `oak_host_pages_map`, never a trap
+and never a region shorter than `len`. The `mmap` definitions leave the
+answer to the kernel. The WASI definition takes its memory from an allocator
+and does not leave the answer there, because the allocators zig ships do not
+answer cleanly near the top of the address space. The one in zig 0.16's libc
+adds the alignment to the length without a check, and from 4 GiB - 64 KiB up
+reports success for two pages. emmalloc, in zig 0.15's wasi-libc, compares a
+pointer sum that wraps and reports success for a free region that is too
+small, and from just under 2 GiB up it grows the heap by an increment that
+`sbrk` takes as negative and aborts on. So the definition refuses a `len`
+above `PTRDIFF_MAX - 3 * 65536` before the allocator sees it: what an
+allocator takes from the host for a block is the length, the alignment and
+its own bookkeeping, rounded up to whole pages, and that must stay an
+increment `sbrk` can express. And it frees, without writing to it, a block
+that is not 64 KiB-aligned or does not end inside linear memory
+(`memory.size`). Both checks compare before they add, in `size_t`, so no sum
+is formed that could wrap and the C compiler has nothing to reason away. A
+WASI region is therefore smaller than 2 GiB - 192 KiB.
+`host_capabilities_cli_test.go` (`TestPagesMappedAtTheEdge`) asks the host
+target and a WASI module for 4 GiB - 1 bytes, and asks a module over an
+allocator that wraps for lengths on both sides of the limit.
+
 Beyond the hooks the object references only the compiler's runtime
 library — `__aeabi_*`, `__udivdi3`, `memset`, the builtins every C
 compiler emits — which the final link supplies (compiler-rt from zig,
