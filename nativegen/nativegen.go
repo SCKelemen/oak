@@ -3334,13 +3334,8 @@ func (g *generator) arrayLiteralValue(e *ast.ArrayLiteral, expected *recordLayou
 		g.usedFloat = true
 	}
 	arr := g.allocArray(elem, length)
-	for i, element := range e.Elements {
-		r, err := g.expr(element, &elem)
-		if err != nil {
-			return nil, err
-		}
-		g.emit(storeOf(elem), reg(r, elem), g.slotMem(arr.offset+int64(i)*int64(elem.bits/8)))
-		g.release(r)
+	if err := g.storeArrayLiteral(arr, e); err != nil {
+		return nil, err
 	}
 	rec, _ := g.arrayAsRecord(arr)
 	return rec, nil
@@ -4910,6 +4905,17 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	// The elements evaluate one at a time into storage reserved before the
 	// name is bound (an initializer never sees the array it fills).
 	arr := g.arrayDeclarationStorage(s.Name.Value, elem, length)
+	if err := g.storeArrayLiteral(arr, literal); err != nil {
+		return err
+	}
+	g.bindArray(s.Name.Value, arr)
+	return nil
+}
+
+// storeArrayLiteral writes a scalar array in source order. Only a full,
+// aligned group of eight literal bytes can share an ARM64 word store.
+func (g *generator) storeArrayLiteral(arr *arrayLocal, literal *ast.ArrayLiteral) error {
+	elem := arr.elem
 	for i := 0; i < len(literal.Elements); {
 		if !g.rvLane && elem.name == "u8" && i%8 == 0 {
 			if word, ok := literal.PackedByteWord(i); ok {
@@ -4932,7 +4938,6 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 		g.release(r)
 		i++
 	}
-	g.bindArray(s.Name.Value, arr)
 	return nil
 }
 

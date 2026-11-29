@@ -226,22 +226,6 @@ func (l *optIRLowerer) linearPlace(idx *ast.IndexExpression, r *optir.Region) (o
 	return addr, elem, nil
 }
 
-// Only literal bytes and checked u8 literal constructors are free of effects.
-func literalByte(e ast.Expression) (byte, bool) {
-	if call, ok := e.(*ast.InvocationExpression); ok {
-		id, named := call.Function.(*ast.Identifier)
-		if !named || id.Value != "u8" || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
-			return 0, false
-		}
-		e = call.Arguments[0]
-	}
-	b, ok := e.(*ast.IntegerLiteral)
-	if !ok || b.Magnitude() > 255 {
-		return 0, false
-	}
-	return byte(b.Magnitude()), true
-}
-
 // Long byte initializers can replace their per-word stores with a bulk fill.
 // For a declaration, a shared template can also replace the temporary array
 // that would otherwise be copied to the local. An expression still needs its
@@ -252,7 +236,7 @@ func (l *optIRLowerer) initConstantBytes(r *optir.Region, dst optir.Value, n *as
 	}
 	var data []byte
 	for i, e := range n.Elements {
-		b, ok := literalByte(e)
+		b, ok := ast.LiteralByte(e)
 		if !ok {
 			return false
 		}
