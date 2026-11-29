@@ -40,9 +40,9 @@ main: (): i32 {
   words[1] = u32(4)
   words[2] = u32(2)
   words[3] = u32(1)
-  sat_heap_up(l, span(&words), u32(0))
-  sat_heap_up(l, span(&words), u32(3))
-  sat_heap_up(l, span(&words), u32(1))
+  sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(0))
+  sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(3))
+  sat_heap_up(span(&words), l.heap_at, l.heap_pos_at, l.activity_at, u32(1))
   words[0] == u32(1) && words[1] == u32(5) && words[2] == u32(2) && words[3] == u32(4) &&
     words[9] == u32(1) && words[13] == u32(2) && words[12] == u32(4) ? 42 | 1
 }

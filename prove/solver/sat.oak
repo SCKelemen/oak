@@ -638,15 +638,28 @@ sat_heap_swap: (l: SatLayout, mem: [*]u32, a: u32, b: u32): () {
   mem[l.heap_pos_at + y] = a + u32(1)
 }
 
-sat_heap_up: (l: SatLayout, mem: [*]u32, at: u32): () {
-  i: u32 = at
-  done: Bool = false
-  while i > u32(0) && !done {
-    p: u32 = (i - u32(1)) / u32(2)
-    sat_heap_before(l, mem, mem[l.heap_at + i], mem[l.heap_at + p]) ? {
-      sat_heap_swap(l, mem, i, p)
-      i = p
-    } | { done = true }
+// The sift needs only these three arena offsets. Shift parents down, then
+// write the moving variable and its inverse position at the end of the path.
+sat_heap_up: (mem: [*]u32, heap_at: u32, pos_at: u32, activity_at: u32, at: u32): () {
+  at > u32(0) ? {
+    moving: u32 = mem[heap_at + at]
+    i: u32 = at
+    done: Bool = false
+    while i > u32(0) && !done {
+      p: u32 = (i - u32(1)) / u32(2)
+      parent: u32 = mem[heap_at + p]
+      moving_activity: u32 = mem[activity_at + moving]
+      parent_activity: u32 = mem[activity_at + parent]
+      moving_activity > parent_activity || (moving_activity == parent_activity && moving < parent) ? {
+        mem[heap_at + i] = parent
+        mem[pos_at + parent] = i + u32(1)
+        i = p
+      } | { done = true }
+    }
+    i != at ? {
+      mem[heap_at + i] = moving
+      mem[pos_at + moving] = i + u32(1)
+    }
   }
 }
 
@@ -670,7 +683,7 @@ sat_heap_insert: (l: SatLayout, mem: [*]u32, v: u32): () {
     mem[l.heap_at + n] = v
     mem[l.heap_pos_at + v] = n + u32(1)
     sat_set(l, mem, ST_HEAP_LEN, n + u32(1))
-    sat_heap_up(l, mem, n)
+    sat_heap_up(mem, l.heap_at, l.heap_pos_at, l.activity_at, n)
   } | { }
 }
 
@@ -706,7 +719,7 @@ sat_bump: (l: SatLayout, mem: [*]u32, v: u32): () {
     }
   } | {
     pos: u32 = mem[l.heap_pos_at + v]
-    pos > u32(0) ? { sat_heap_up(l, mem, pos - u32(1)) } | { }
+    pos > u32(0) ? { sat_heap_up(mem, l.heap_at, l.heap_pos_at, l.activity_at, pos - u32(1)) } | { }
   }
 }
 
