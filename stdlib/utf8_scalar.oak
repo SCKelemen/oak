@@ -36,20 +36,33 @@ step_tail: (src: []u8, at: u32): u32 {
 step: (src: []u8, at: u32): u32 {
   len(src) >= u32(4) ? {
     at < len(src) - u32(4) ? {
-      at + utf8_sequence_width(u32(src[at]), u32(src[at + u32(1)]), u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+      lead: u32 = u32(src[at])
+      second: u32 = u32(src[at + u32(1)])
+      third: u32 = u32(src[at + u32(2)])
+      fourth: u32 = u32(src[at + u32(3)])
+      width: u32 = utf8_sequence_width(lead, second, third, fourth)
+      at + width
     } | { step_tail(src, at) }
   } | { step_tail(src, at) }
 }
 
-// ascii_word: the eight bytes at `at` are all ASCII; false when fewer
-// than nine bytes remain, so the loads are proven in bounds by the guard.
-ascii_word: (src: []u8, at: u32): Bool {
-  len(src) >= u32(8) ? {
-    at < len(src) - u32(8) ? {
-      word: u64 = u64(src[at]) | (u64(src[at + u32(1)]) << u64(8)) | (u64(src[at + u32(2)]) << u64(16)) | (u64(src[at + u32(3)]) << u64(24)) | (u64(src[at + u32(4)]) << u64(32)) | (u64(src[at + u32(5)]) << u64(40)) | (u64(src[at + u32(6)]) << u64(48)) | (u64(src[at + u32(7)]) << u64(56))
-      (word & u64(9259542123273814144)) == u64(0)
-    } | { false }
+// Test only full blocks so the vector load stays within the source view.
+ascii_block: (src: []u8, at: u32): Bool {
+  len(src) >= u32(16) && at <= len(src) - u32(16) ? {
+    high: simd.U8x16 = simd.splat_u8x16(u8(128))
+    !simd.any_u8x16(simd.and_u8x16(simd.load_u8x16(src, at), high))
   } | { false }
+}
+
+// End of the ASCII run beginning at start. Test the high bits of a full
+// block together, then walk the short prefix before the first non-ASCII byte.
+ascii_end: (src: []u8, start: u32): u32 {
+  at: u32 = start
+  while ascii_block(src, at) {
+    at = at + u32(16)
+  }
+  while at < len(src) && src[at] < u8(128) { at = at + u32(1) }
+  at
 }
 
 // first_error_at: the offset of the first ill-formed byte at or after
@@ -78,15 +91,18 @@ pub first_error_at: (src: []u8, start: u32): u32 {
 pub first_error: (src: []u8): u32 = first_error_at(src, u32(0))
 
 // count: the number of scalar values in well-formed UTF-8, or
-// InvalidEncoding. Eight ASCII bytes are consumed per step where they occur.
+// InvalidEncoding. Each byte of an ASCII run contributes one scalar.
 pub count: (src: []u8): Result[u32, Error] {
   at: u32 = 0
   total: u32 = 0
   well_formed: Bool = true
   while at < len(src) && well_formed {
-    ascii_word(src, at) ? {
-      at = at + u32(8)
-      total = total + u32(8)
+    src[at] < u8(128) ? {
+      // An isolated ASCII byte needs no vector probe.
+      next: u32 = at + u32(1)
+      end: u32 = next < len(src) && src[next] < u8(128) ? ascii_end(src, at) | next
+      total = total + (end - at)
+      at = end
     } | {
       next: u32 = step(src, at)
       next == at ? { well_formed = false } | {

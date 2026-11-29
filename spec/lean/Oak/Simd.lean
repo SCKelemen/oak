@@ -63,6 +63,8 @@ def splat (x : UInt8) : Bytes16 := Vector.replicate 16 x
 def eqMask (a b : Bytes16) : Bytes16 :=
   Vector.zipWith (fun x y => if x = y then 255 else 0) a b
 
+def andMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· &&& ·) a b
+
 def orMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· ||| ·) a b
 
 def any (v : Bytes16) : Bool := Vector.any v (· != 0)

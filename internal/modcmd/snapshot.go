@@ -181,6 +181,10 @@ func pack(stdout, stderr io.Writer, dir, output, previousPath, location string) 
 		fmt.Fprintf(stderr, "oak mod pack: %s declares no `version`; a packed module must name the version it publishes\n", modules.ManifestFile)
 		return 1
 	}
+	if len(manifest.Replaces) > 0 {
+		fmt.Fprintf(stderr, "oak mod pack: %s contains local `replace` directive(s); drop them before packing so the archive is installable\n", modules.ManifestFile)
+		return 1
+	}
 	if location != "<url>" {
 		if err := modules.ValidateLocation(location); err != nil {
 			fmt.Fprintf(stderr, "oak mod pack: %v\n", err)
