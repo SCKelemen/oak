@@ -13,17 +13,20 @@ consumes: the package has no loop and no recursion).
 The reference semantics is Lean's own `BitVec` vocabulary — `cpop`, `clz`,
 `ctz`, `reverse`, `rotateLeft`, `rotateRight` — and, for the multiword
 arithmetic, the natural numbers. The bit-level goals are discharged by
-`bv_decide`, whose LRAT certificate the kernel checks. The carry, borrow,
-and product theorems are arithmetic over `Nat` (`omega` over the wrapped
-words, and for the 64-bit product the four partial products as opaque
-terms): a SAT encoding of a 64-bit multiplier is not a reasonable proof.
+`bv_decide`: a SAT solver's LRAT certificate replayed by Lean's verified
+checker, which runs as compiled code, so each such theorem rests on that
+proof's `bv_decide` native-evaluation axiom beside the standard three
+(`#print axioms` lists it). The carry, borrow, and product theorems use no
+SAT step and no such axiom: they are arithmetic over `Nat` (`omega` over the
+wrapped words, and for the 64-bit product the four partial products as
+opaque terms), where a 64-bit multiplier is not a reasonable SAT problem.
 
 Sections:
 
 1. population count: `count_ones` is `cpop`; complement, extremes;
 2. zero counts and bit length: `clz`/`ctz`, the width at zero, the bounds;
 3. rotation: `rotateLeft`/`rotateRight` at `count mod width`, so every count
-   is admitted; inverses, composition, multiples of the width;
+   is accepted; inverses, composition, multiples of the width;
 4. reversal: `reverse`, byte order, involutions, and the count exchanges;
 5. powers of two: exactly one bit; the least power at or above an operand
    and the exact overflow boundary;
@@ -50,11 +53,14 @@ local macro "bits_unfold" : tactic => `(tactic| simp only [
   bne, bind, pure, Option.bind, Option.some.injEq])
 
 /-- Unfold, then decide the remaining bit-vector goal. -/
-local macro "bits_decide" : tactic => `(tactic| (bits_unfold <;> bv_decide))
+local macro "bits_decide" : tactic =>
+  `(tactic| (bits_unfold <;> bv_decide (config := { timeout := 120 })))
 
-/-- The same, for the few goals whose SAT search outlasts the default limit. -/
+/-- The same, for the few 64-bit goals whose SAT search takes tens of
+seconds. The limits are wall-clock, so both are far above the solve time on
+an idle machine. -/
 local macro "bits_decide_slow" : tactic =>
-  `(tactic| (bits_unfold <;> bv_decide (config := { timeout := 300 })))
+  `(tactic| (bits_unfold <;> bv_decide (config := { timeout := 900 })))
 
 /-! ## 1. Population count -/
 
@@ -403,7 +409,7 @@ theorem bit_len_u64_bounds (x : UInt64) (n : UInt32) (fuel : Nat)
 /-! ## 3. Rotation -/
 
 /-- `rotate_left_u8` is `BitVec.rotateLeft` by the count: every `u32` count is
-admitted and only `count mod 8` matters. -/
+accepted and only `count mod 8` matters. -/
 theorem rotate_left_u8_spec (x : UInt8) (count : UInt32) (fuel : Nat) :
     rotate_left_u8 x count fuel =
       some (UInt8.ofBitVec (x.toBitVec.rotateLeft count.toNat)) := by
@@ -421,7 +427,7 @@ theorem rotate_left_u8_spec (x : UInt8) (count : UInt32) (fuel : Nat) :
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
 
 /-- `rotate_right_u8` is `BitVec.rotateRight` by the count: every `u32` count is
-admitted and only `count mod 8` matters. -/
+accepted and only `count mod 8` matters. -/
 theorem rotate_right_u8_spec (x : UInt8) (count : UInt32) (fuel : Nat) :
     rotate_right_u8 x count fuel =
       some (UInt8.ofBitVec (x.toBitVec.rotateRight count.toNat)) := by
@@ -483,7 +489,7 @@ theorem rotate_left_u8_count_ones (x : UInt8) (count : UInt32) (fuel : Nat) :
   bits_decide
 
 /-- `rotate_left_u16` is `BitVec.rotateLeft` by the count: every `u32` count is
-admitted and only `count mod 16` matters. -/
+accepted and only `count mod 16` matters. -/
 theorem rotate_left_u16_spec (x : UInt16) (count : UInt32) (fuel : Nat) :
     rotate_left_u16 x count fuel =
       some (UInt16.ofBitVec (x.toBitVec.rotateLeft count.toNat)) := by
@@ -501,7 +507,7 @@ theorem rotate_left_u16_spec (x : UInt16) (count : UInt32) (fuel : Nat) :
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
 
 /-- `rotate_right_u16` is `BitVec.rotateRight` by the count: every `u32` count is
-admitted and only `count mod 16` matters. -/
+accepted and only `count mod 16` matters. -/
 theorem rotate_right_u16_spec (x : UInt16) (count : UInt32) (fuel : Nat) :
     rotate_right_u16 x count fuel =
       some (UInt16.ofBitVec (x.toBitVec.rotateRight count.toNat)) := by
@@ -563,7 +569,7 @@ theorem rotate_left_u16_count_ones (x : UInt16) (count : UInt32) (fuel : Nat) :
   bits_decide
 
 /-- `rotate_left_u32` is `BitVec.rotateLeft` by the count: every `u32` count is
-admitted and only `count mod 32` matters. -/
+accepted and only `count mod 32` matters. -/
 theorem rotate_left_u32_spec (x : UInt32) (count : UInt32) (fuel : Nat) :
     rotate_left_u32 x count fuel =
       some (UInt32.ofBitVec (x.toBitVec.rotateLeft count.toNat)) := by
@@ -581,7 +587,7 @@ theorem rotate_left_u32_spec (x : UInt32) (count : UInt32) (fuel : Nat) :
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
 
 /-- `rotate_right_u32` is `BitVec.rotateRight` by the count: every `u32` count is
-admitted and only `count mod 32` matters. -/
+accepted and only `count mod 32` matters. -/
 theorem rotate_right_u32_spec (x : UInt32) (count : UInt32) (fuel : Nat) :
     rotate_right_u32 x count fuel =
       some (UInt32.ofBitVec (x.toBitVec.rotateRight count.toNat)) := by
@@ -636,7 +642,7 @@ theorem rotate_right_u32_eq_left_neg (x : UInt32) (count : UInt32) (fuel : Nat) 
   bits_decide
 
 /-- `rotate_left_u64` is `BitVec.rotateLeft` by the count: every `u32` count is
-admitted and only `count mod 64` matters. -/
+accepted and only `count mod 64` matters. -/
 theorem rotate_left_u64_spec (x : UInt64) (count : UInt32) (fuel : Nat) :
     rotate_left_u64 x count fuel =
       some (UInt64.ofBitVec (x.toBitVec.rotateLeft count.toNat)) := by
@@ -654,7 +660,7 @@ theorem rotate_left_u64_spec (x : UInt64) (count : UInt32) (fuel : Nat) :
   rcases hcases with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp <;> bv_decide
 
 /-- `rotate_right_u64` is `BitVec.rotateRight` by the count: every `u32` count is
-admitted and only `count mod 64` matters. -/
+accepted and only `count mod 64` matters. -/
 theorem rotate_right_u64_spec (x : UInt64) (count : UInt32) (fuel : Nat) :
     rotate_right_u64 x count fuel =
       some (UInt64.ofBitVec (x.toBitVec.rotateRight count.toNat)) := by
