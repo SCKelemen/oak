@@ -99,7 +99,7 @@ def utf8_pkg_ascii_end (src : Array UInt8) (start : UInt32) (fuel : Nat) : Optio
   let at_ ← utf8_pkg_ascii_end.loop2 src at_ fuel
   pure at_
 
-def utf8_pkg_first_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UInt32) (stop : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
+def utf8_pkg_scalar_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UInt32) (stop : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
   | 0 => none
   | fuel + 1 => do
     if (!stop) then do
@@ -113,15 +113,20 @@ def utf8_pkg_first_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UI
           let at_ := next
           let stop := (decide (at_ >= (src.size.toUInt32)))
           pure (at_, found, stop)))
-      utf8_pkg_first_error_at.loop1 src at_ found stop fuel
+      utf8_pkg_scalar_error_at.loop1 src at_ found stop fuel
     else pure (at_, found, stop)
 
-def utf8_pkg_first_error_at (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
+def utf8_pkg_scalar_error_at (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
   let at_ : UInt32 := start
   let found : UInt32 := (src.size.toUInt32)
   let stop : Bool := (decide (at_ >= (src.size.toUInt32)))
-  let (at_, found, stop) ← utf8_pkg_first_error_at.loop1 src at_ found stop fuel
+  let (at_, found, stop) ← utf8_pkg_scalar_error_at.loop1 src at_ found stop fuel
   pure found
+
+def utf8_pkg_first_error_at (src : Array UInt8) (start : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← utf8_pkg_ascii_end src start fuel
+  let r2 ← utf8_pkg_scalar_error_at src r1 fuel
+  pure r2
 
 def utf8_pkg_first_error (src : Array UInt8) (fuel : Nat) : Option (UInt32) := do
   let r1 ← utf8_pkg_first_error_at src (0 : UInt32) fuel
