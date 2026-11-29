@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
@@ -470,6 +471,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		return nil, false
 	}
 	literals := map[int]*ast.FunctionLiteral{}
+	literalNames := map[int][]string{}
 	captureSet := map[string]bool{}
 	for i, arg := range call.Arguments {
 		lit, isLiteral := arg.(*ast.FunctionLiteral)
@@ -487,6 +489,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			return nil, false
 		}
 		literals[i] = lit
+		literalNames[i] = names
 		for _, name := range names {
 			captureSet[name] = true
 		}
@@ -514,8 +517,8 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		clones:     map[string]string{},
 	}
 
-	// Each literal, lifted, with the captures as trailing parameters: its
-	// body already names the ones it uses and ignores the rest.
+	// Each lifted literal takes the same ordered capture list. Only the
+	// names it uses belong in its scope.
 	mapping := map[int]string{}
 	for n, position := range positions {
 		literal := literals[position]
@@ -528,7 +531,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			Token:      literal.Token,
 			EndToken:   literal.Token,
 			Name:       spec.ident(litName),
-			Parameters: append(append([]*ast.FunctionParameter{}, literal.Parameters...), spec.captureParams()...),
+			Parameters: append(append([]*ast.FunctionParameter{}, literal.Parameters...), spec.captureParams(literalNames[position])...),
 			ReturnType: literal.ReturnType,
 			Body:       &ast.BlockExpression{Token: literal.Token, Block: literal.Body},
 		})
@@ -579,10 +582,18 @@ func (s *specialization) ident(name string) *ast.Identifier {
 	return &ast.Identifier{Token: t, Value: name}
 }
 
-func (s *specialization) captureParams() []*ast.FunctionParameter {
+// Forwarded parameters live in the reserved compiler namespace. Only the
+// captures a lifted literal actually references keep their lexical names.
+func forwardedCapture(name string) string { return "__oak_capture_" + name }
+
+func (s *specialization) captureParams(used []string) []*ast.FunctionParameter {
 	params := make([]*ast.FunctionParameter, 0, len(s.captures))
 	for _, name := range s.captures {
-		params = append(params, &ast.FunctionParameter{Token: s.tok, Name: s.ident(name), Type: cloneExpression(s.candidates[name])})
+		param := forwardedCapture(name)
+		if slices.Contains(used, name) {
+			param = name
+		}
+		params = append(params, &ast.FunctionParameter{Token: s.tok, Name: s.ident(param), Type: cloneExpression(s.candidates[name])})
 	}
 	return params
 }
@@ -630,7 +641,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			params = append(params, p)
 		}
 	}
-	clone.Parameters = append(params, s.captureParams()...)
+	clone.Parameters = append(params, s.captureParams(nil)...)
 	_ = transformSyntax(reflect.ValueOf(&clone.Body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 		inner, isCall := e.(*ast.InvocationExpression)
 		if !isCall {
@@ -643,7 +654,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		if litName, direct := byName[head.Value]; direct {
 			inner.Function = s.ident(litName)
 			for _, name := range s.captures {
-				inner.Arguments = append(inner.Arguments, s.ident(name))
+				inner.Arguments = append(inner.Arguments, s.ident(forwardedCapture(name)))
 			}
 			return inner, nil
 		}
@@ -673,7 +684,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			}
 		}
 		for _, name := range s.captures {
-			args = append(args, s.ident(name))
+			args = append(args, s.ident(forwardedCapture(name)))
 		}
 		inner.Arguments = args
 		return inner, nil
