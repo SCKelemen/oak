@@ -411,6 +411,8 @@ import Oak.SATWatchReplacement
 import Oak.SATActivePropagation
 import Oak.SATPropagationTrail
 import Oak.SATWatchCache
+import Oak.SATReductionHandoff
+import Oak.SATLoadedPropagation
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
