@@ -182,7 +182,7 @@ boundaries and dependency direction are normative.
 | Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, `sync` (locks and waits as step machines over atomics), portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
 | Service contracts | I/O, files, networking, clocks, entropy, processes, object storage | lower layers plus explicit capabilities/effects |
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
-| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults | public contracts; production packages never depend on test runners |
+| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults; the `testing/*` family (`property`, `differential`, `simulation`, `emulation`, `hypothesis`, `fuzz`, `stress`; `110-testing.md`, "The testing packages") | public contracts; production packages never depend on test runners |
 
 Dependencies point downward. A cycle indicates a missing lower-level concept or
 an overly broad package. In particular:

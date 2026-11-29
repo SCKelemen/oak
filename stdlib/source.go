@@ -678,6 +678,53 @@ var simStorageSource string
 //go:embed sim_sched.oak
 var simSchedSource string
 
+// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
+// packages"): library packages over the choice tape, imported by quoted
+// path beside the bootstrap import(testing).
+//
+//go:embed testing/property.oak
+var testingPropertySource string
+
+//go:embed testing/differential.oak
+var testingDifferentialSource string
+
+// testing/simulation is one package in three files: the simulated network,
+// schedule exploration, and histories with the linearizability checker.
+//
+//go:embed testing/simulation.oak
+var testingSimulationNetSource string
+
+//go:embed testing/simulation_sched.oak
+var testingSimulationSchedSource string
+
+//go:embed testing/simulation_history.oak
+var testingSimulationHistorySource string
+
+//go:embed testing/emulation.oak
+var testingEmulationToolkitSource string
+
+//go:embed testing/emulation_queue.oak
+var testingEmulationQueueSource string
+
+// testing/emulation is the emulator toolkit and the message queue built
+// with it.
+var testingEmulationSource = testingEmulationToolkitSource + "\n" + testingEmulationQueueSource
+
+//go:embed testing/hypothesis.oak
+var testingHypothesisSource string
+
+//go:embed testing/fuzz.oak
+var testingFuzzSource string
+
+// testing/stress is the Oak side of a real-thread stress harness: a start
+// barrier, per-thread history logs on their own cache lines, and jitter.
+// It uses atomics, so simulation packages cannot import it.
+//
+//go:embed testing/stress.oak
+var testingStressSource string
+
+var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulationSchedSource + "\n" + testingSimulationHistorySource
+
 // TestingSource is the opt-in import(testing) module. Its reporting boundary
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
@@ -766,6 +813,14 @@ var Packages = map[string]string{
 	"crdt":            crdtSource,
 
 	"probabilistic/filters": probabilisticFiltersSource,
+
+	"testing/property":     testingPropertySource,
+	"testing/differential": testingDifferentialSource,
+	"testing/simulation":   testingSimulationSource,
+	"testing/emulation":    testingEmulationSource,
+	"testing/hypothesis":   testingHypothesisSource,
+	"testing/fuzz":         testingFuzzSource,
+	"testing/stress":       testingStressSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real

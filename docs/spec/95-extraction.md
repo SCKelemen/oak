@@ -921,6 +921,32 @@ the compiler compiles, up to the extractor and the compiler being correct:
   not extracted. The `bv_decide` steps
   depend on that tactic's certificate-checking axioms (`#print axioms` lists
   them), as they did before this round.
+
+- `Oak/Stdlib/TestingPropertyLaws.lean` (over `TestingPropertyExtracted.lean`,
+  the generators of `testing/property`; `110-testing.md`, "Generators"): for
+  every one-cell cursor and every tape below `2^32` bytes, `word_total` — a
+  draw succeeds, consumes four bytes or exhausts the tape, and is zero when
+  fewer than four remain; `range_total` — `range` succeeds and its value is
+  inside `[low, high]`; `range_exhausted` — an exhausted tape draws `low`;
+  `range_mono` with `scale_mono` — a smaller word gives a value no larger,
+  the shrinking rule; `scale_eq`/`scale_lt` — the scaling is
+  `floor(w * n / 2^32)` and below `n`. The other generators extract and are
+  not yet proved.
+- `Oak/Stdlib/UuidLaws.lean`: for every one-cell generator state and every
+  sixteen-byte destination, `uuid_v4_spec` — `uuid_v4` succeeds and the
+  value reports version 4 (`uuid_version`) and the RFC variant
+  (`uuid_variant`); `uuid_v7_spec` — for every timestamp below `2^48`,
+  `uuid_v7` succeeds, reports version 7 and the RFC variant, and
+  `uuid_v7_millis` recovers the timestamp; `uuid_format_parse` — for every
+  sixteen-byte value, `uuid_format` writes exactly `textOf upper x` (two
+  digits per byte in the requested case, hyphens at 8, 13, 18, 23) and
+  `uuid_parse` reads it back to the value, in either case. Every loop in the
+  package runs a fixed number of times, so the proofs unroll the extracted
+  loops by simplification; the byte identities are `bv_decide` facts, the
+  two table facts (a symbol decodes to its nibble, a symbol is never a
+  hyphen) are read in the kernel over `Fin 256`, and writing every slot of a
+  fixed-size destination in order is shown to yield a literal array
+  (`overwrite36`, `overwrite16`) that the parser reads at literal positions.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a

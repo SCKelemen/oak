@@ -86,6 +86,8 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibSync|TestStdlibSync' -count=1 && go test ./testrunner -run 'TestSyncExample' -count=1
       - name: Test path
         run: go test ./compiler -run 'TestE2EStdlibPath' -count=1
+      - name: Test the testing packages (planted bugs, replay, determinism, real threads)
+        run: go test ./compiler -run 'TestE2ETesting(Simulation|Stress)' -count=1 && go test ./testrunner -run 'TestTesting' -count=1
       - name: Check formatting
         if: always()
         run: |
