@@ -6964,7 +6964,7 @@ func (g *generator) widen(r int, from, to scalar) {
 	}
 	if from.signed {
 		g.emit("sxtw", xr(r), wr(r))
-	} else if !g.lastWroteW(r) {
+	} else if !lastWroteW(g.items, r) {
 		g.emit("mov", wr(r), wr(r))
 	}
 }
@@ -8005,15 +8005,15 @@ func (g *generator) assignVar(name string, r int) {
 	g.release(r)
 }
 
-// lastWroteW reports that the last emitted instruction wrote scratch
-// register r as a w register (its upper half is zero).
-func (g *generator) lastWroteW(r int) bool {
-	n := len(g.items)
+// lastWroteW reports whether the immediately preceding item is an unconditional
+// write to Wr. A label may admit another incoming value of Xr.
+func lastWroteW(items []asm.Item, r int) bool {
+	n := len(items)
 	if n == 0 {
 		return false
 	}
-	ins, isIns := g.items[n-1].(asm.Instruction)
-	if !isIns || !retargetable[ins.Mnemonic] || len(ins.Operands) == 0 {
+	ins, isIns := items[n-1].(asm.Instruction)
+	if !isIns || ins.Cond != "" || !retargetable[ins.Mnemonic] || len(ins.Operands) == 0 {
 		return false
 	}
 	dst, isReg := ins.Operands[0].(asm.Register)
@@ -8314,7 +8314,7 @@ func (g *generator) convert(operand ast.Expression, target scalar, op string) (i
 	case !source.wide() && target.wide():
 		if source.signed {
 			g.emit("sxtw", xr(r), wr(r))
-		} else if !g.lastWroteW(r) {
+		} else if !lastWroteW(g.items, r) {
 			// A w write clears the upper half: a value just computed by one
 			// needs nothing, a value that arrived otherwise (an argument
 			// register, whose upper half the caller leaves unspecified) is

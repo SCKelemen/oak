@@ -37,8 +37,8 @@ func cleanupText(t *testing.T, body string) (string, int) {
 // value is read again stays.
 func TestCleanupCopies(t *testing.T) {
 	// Rule 1: the copy feeds one compare-and-branch.
-	out, n := cleanupText(t, "  mov w10, w1\n  cbz w10, zero\n  mov w0, w0\n  ret\nzero:\n  movz w0, #7\n  ret")
-	if n != 2 || !strings.Contains(out, "cbz w1, zero") || strings.Contains(out, "mov w10, w1") || strings.Contains(out, "mov w0, w0") {
+	out, n := cleanupText(t, "  mov w10, w1\n  cbz w10, zero\n  mov x0, x0\n  ret\nzero:\n  movz w0, #7\n  ret")
+	if n != 2 || !strings.Contains(out, "cbz w1, zero") || strings.Contains(out, "mov w10, w1") || strings.Contains(out, "mov x0, x0") {
 		t.Fatalf("the copy must be forwarded into cbz and the self-move dropped (%d removed):\n%s", n, out)
 	}
 	// Rule 1 does not fire when the copy is read again.
@@ -219,5 +219,26 @@ func TestCleanupLabelRunsBitTestsAndZeroStores(t *testing.T) {
 	out, n = postScheduleCleanupText(t, "  mov x9, xzr\n  str x9, [x14]\n  add x0, x9, #1\n  ret")
 	if strings.Contains(out, "str xzr") {
 		t.Fatalf("a zero read after the store keeps its register:\n%s", out)
+	}
+}
+
+func TestCleanupSelfMovesRespectRegisterWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, move string
+		keep             bool
+	}{
+		{"unknown upper half", "  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", true},
+		{"known zero upper half", "  add w0, w0, #1\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", false},
+		{"full width identity", "  mov x0, x0\n  add x0, x0, #1", "mov x0, x0", false},
+		{"incoming branch skips word write", "  cbz w1, join\n  add w0, w0, #1\njoin:\n  mov w0, w0\n  add x0, x0, #1", "mov w0, w0", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, cleanup := range []func(*testing.T, string) (string, int){cleanupText, postScheduleCleanupText} {
+				text, _ := cleanup(t, tc.body+"\n  ret")
+				if strings.Contains(text, tc.move) != tc.keep {
+					t.Fatalf("want %q retained=%t:\n%s", tc.move, tc.keep, text)
+				}
+			}
+		})
 	}
 }

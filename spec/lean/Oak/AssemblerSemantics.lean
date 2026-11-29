@@ -47,6 +47,34 @@ theorem readX_writeX_other (r : Regs) (n m : Fin 32) (v : BitVec 64)
     (hne : m ≠ n) (hz : m ≠ 31) : readX (writeX r n v) m = readX r m := by
   simp [writeX, readX, hne, hz]
 
+/-- A 64-bit self-move leaves the entire general register file unchanged. -/
+theorem movX_self (r : Regs) (n : Fin 32) (h : n ≠ 31) :
+    writeX r n (readX r n) = r := by
+  funext m
+  by_cases same : m = n
+  · subst m
+    simp [writeX, readX, h]
+  · simp [writeX, same]
+
+/-- A 32-bit self-move is an identity on the full register file exactly
+    when the destination's upper half was already zero. -/
+theorem movW_self_eq_iff (r : Regs) (n : Fin 32) (h : n ≠ 31) :
+    writeW r n (readW r n) = r ↔ (r n).extractLsb' 32 32 = 0 := by
+  have upper (x : BitVec 64) :
+      (x.truncate 32).zeroExtend 64 = x ↔ x.extractLsb' 32 32 = 0 := by
+    have bound := x.isLt
+    simp only [← BitVec.toNat_inj, BitVec.toNat_setWidth, BitVec.extractLsb'_toNat,
+      Nat.shiftRight_eq_div_pow]
+    change x.toNat % 2^32 % 2^64 = x.toNat ↔ x.toNat / 2^32 % 2^32 = 0
+    omega
+  constructor
+  · intro same
+    apply (upper (r n)).mp
+    simpa [writeW, writeX, readW, readX, h] using congrFun same n
+  · intro clear
+    rw [writeW, readW, readX, if_neg h, (upper (r n)).mpr clear]
+    simpa [readX, h] using movX_self r n h
+
 /-- Data-processing operations, total and wrapping at the width. -/
 inductive Op where
   | add | sub | and | orr | eor | lsl | lsr | asr | mul
