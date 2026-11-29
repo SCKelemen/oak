@@ -1,0 +1,14 @@
+// A non-ASCII character followed by a hex digit compiles: `é1` is the three
+// bytes C3 A9 31. The review found the UTF-8 bytes spelled as C hex escapes,
+// the digit joined to the second one, and the file rejected by the C compiler.
+// finding: c-backend F3; stdlib-text F1
+// roadmap: A4
+// probe: verify-backends/cb/f3d.oak
+// frontend: accept
+// build: exit 49
+// sanitize: clean
+main: (): i32 {
+  s: string = "é1"
+  v: []u8 = str_bytes(s)
+  i32(v[2])
+}

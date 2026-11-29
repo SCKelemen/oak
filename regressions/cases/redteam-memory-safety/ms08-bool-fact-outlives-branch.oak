@@ -1,0 +1,24 @@
+// The facts remembered for a Bool binding hold only where it was assigned.
+// `ok` is assigned `i < len(v)` in a branch that does not run here, so `ok ?
+// v[i]` with ok = true and i = 6 traps. The review found the facts kept after
+// the branch and the access unchecked.
+// finding: redteam-memory-safety MS-8
+// roadmap: A5
+// probe: redteam-memory-safety/p/n02.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: u32 = 6
+
+FLAG: u32 = 0
+
+peek: (v: []u8, i: u32, flag: Bool): u8 {
+  ok: Bool = true
+  flag ? { ok = i < len(v) }
+  ok ? v[i] | u8(0)
+}
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  i32(peek(view(&a), IDX, FLAG == u32(1)))
+}

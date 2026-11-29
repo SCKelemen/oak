@@ -1,0 +1,15 @@
+// `static_assert` is evaluated with Oak's arithmetic: these three claims are
+// true because narrow operands wrap before the comparison. The review found
+// them evaluated only as C constant expressions, where they are false, so the
+// build failed in the C compiler.
+// finding: redteam-arith-types F9; types-as-proofs F3
+// roadmap: B6
+// probe: redteam-arith-types/h9/sa_wrap.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+static_assert(u8(255) + u8(1) == u8(0))
+static_assert(u8(0) - u8(1) > u8(200))
+static_assert((u16(65535) * u16(65535)) == u16(1))
+
+main: (): i32 = 7

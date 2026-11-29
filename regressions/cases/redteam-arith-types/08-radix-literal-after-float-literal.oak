@@ -1,0 +1,14 @@
+// A hexadecimal integer literal after a floating-point literal parses. The
+// review found the scanner keeping a float flag across tokens and reporting
+// `floating-point literal out of range: "16rFF"`.
+// finding: redteam-arith-types F8
+// roadmap: A14
+// probe: redteam-arith-types/repro/r07_scan.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+half: f64 = 0.5
+
+mask: u64 = 0xFF
+
+main: (): i32 = mask == u64(255) ? 0 | 1

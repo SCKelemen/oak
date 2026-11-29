@@ -1,0 +1,20 @@
+// A lower bound on a loop counter does not survive an increment that wraps,
+// here with an ordinary step: i goes 16, 26, ... 246, then 246 + 10 is 0 in
+// u8, and w[0 - 16] is w[240] of 234 bytes, which traps. The review found the
+// access emitted unchecked.
+// finding: redteam-memory-safety MS-6
+// roadmap: A5
+// probe: redteam-memory-safety/p/k03.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+main: (): i32 {
+  w: [234]u8
+  t: u32 = 0
+  i: u8 = 16
+  while i < u8(250) {
+    t = t + u32(w[i - u8(16)])
+    i = i + u8(10)
+  }
+  i32_bits_u32(t)
+}

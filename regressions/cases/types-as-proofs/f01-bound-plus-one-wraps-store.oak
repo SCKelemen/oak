@@ -1,0 +1,23 @@
+// The same guard before a store: with n = 6 the write to table[6] traps. The
+// review found the wrapped bound removing the check and the write landing in
+// `secret`.
+// finding: types-as-proofs F1
+// roadmap: A5
+// probe: types-as-proofs/p11/ovf_write.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+I64_MAX: u64 = 9223372036854775807
+
+Pair: type = struct { table: [4]u32, secret: [4]u32 }
+
+poke: (p: [*]Pair, n: u64, v: u32): () = {
+  assert(n <= I64_MAX)
+  p[0].table[n] = v
+}
+
+main: (): i32 = {
+  box: [1]Pair = [1]Pair{ Pair { table: [4]u32{ 1, 2, 3, 4 }, secret: [4]u32{ 11, 22, 33, 44 } } }
+  poke(span(&box), u64(6), u32(99))
+  i32_bits_u32(box[0].secret[2])
+}

@@ -1,0 +1,17 @@
+// Arithmetic on a refined value drops the refinement (docs/spec/20-types.md
+// section 12): `s + s` is a u16, and binding it to a Slot without the checked
+// construction is rejected. The review found it accepted.
+// finding: type-system F2
+// roadmap: A6
+// probe: type-system/refine/rf_arith.oak
+// frontend: reject
+Slot: type = u16 where value < u16(8)
+
+P: type = struct { table: [8]u8, secret: [8]u8 }
+
+main: (): i32 = {
+  p: P = P { table: [0, 0, 0, 0, 0, 0, 0, 0], secret: [61, 62, 63, 64, 65, 66, 67, 68] }
+  s: Slot = Slot(7)
+  t: Slot = s + s
+  i32(p.table[t])
+}

@@ -1,0 +1,14 @@
+// A scalar match arm that binds the scrutinee to a name compiles and uses the
+// value: classify(4) is 5 and classify(0) is 10. The review found the binder
+// undeclared in the emitted C.
+// finding: c-backend F12; adt-patterns-records F6
+// roadmap: A2
+// probe: verify-backends/cb/f12a.oak
+// frontend: accept
+// build: exit 15
+// sanitize: clean
+classify: (n: i32): i32 = n ? 0 => 10 | other => other + 1
+
+main: (): i32 {
+  classify(i32(4)) + classify(i32(0))
+}

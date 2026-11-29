@@ -1,0 +1,15 @@
+// `^x` on a u8 widened to u64 is at most 255, so `big` is false for every x.
+// The review found the complement untruncated on the C lane and in the
+// interpreter, which made the claim true for every x there.
+// finding: redteam-arith-types F2
+// roadmap: A4, B4
+// probe: redteam-arith-types/repro/w1.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: refuted|open big
+cplx: (x: u8): u64 = u64(^x)
+
+big: theorem (x: u8) { cplx(x) > u64(1000) }
+
+main: (): i32 = big(u8(0)) ? 1 | 0

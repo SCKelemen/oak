@@ -1,0 +1,24 @@
+// A buffer handed back with `c.disown` inside a loop is handed back again
+// on the next iteration, which is rejected (OAK-B0111). The review found
+// consumption checked in one pass, the program accepted, and a double free
+// at run time.
+// finding: borrowing-ownership F6
+// roadmap: A7
+// probe: borrowing-ownership/p/p15.oak
+// frontend: reject OAK-B0111
+malloc: (n: c.Size): c.Ptr = c.extern("malloc")
+
+free: (p: c.Ptr): () = c.extern("free")
+
+main: (): i32 {
+  p: c.Ptr = malloc(c.Size(u32(64)))
+  i: u32 = 0
+  unsafe {
+    b: Buffer[u8] = c.own[u8](p, u32(64))
+    while i < u32(2) {
+      free(c.disown(b))
+      i = i + u32(1)
+    }
+  }
+  0
+}
