@@ -352,4 +352,96 @@ theorem copy_into_spec (dst src : Array UInt8) (fuel : Nat)
   · simp [copy_into, hnotshort, copy_into_loop_eq, heq]
   · simpa using hget
 
+
+-- A clear vector cannot contain a match in any of its sixteen lanes.
+private theorem no_lane (src : Array UInt8) (needle : UInt8) (base : UInt32)
+    (h : Simd.Bytes16.any (Simd.Bytes16.eqMask (Simd.Bytes16.load src base)
+      (Simd.Bytes16.splat needle)) = false) (i : Nat) (hi : i < 16) :
+    src.getD (base.toNat + i) 0 ≠ needle := by
+  simp [Simd.Bytes16.any, Vector.any_eq_false] at h
+  simpa [Simd.Bytes16.eqMask, Simd.Bytes16.load, Simd.Bytes16.splat,
+    Array.getD_eq_getD_getElem?] using h i hi
+
+-- k is one past the rightmost match, or zero when it is absent. Skipping
+-- a clear vector leaves the candidate prefix at least k bytes long.
+private theorem skip_last_blocks (src : Array UInt8) (needle : UInt8) (k : Nat)
+    (hit : k = 0 ∨ src.getD (k-1) 0 = needle)
+    (fuel : Nat) (e : UInt32) (lo : k ≤ e.toNat) (enough : e.toNat < fuel) :
+    ∃ p, find_last.loop1 src e (Simd.Bytes16.splat needle) fuel = some p ∧
+      k ≤ p.toNat ∧ p.toNat ≤ e.toNat := by
+  induction fuel generalizing e with
+  | zero => omega
+  | succ f ih =>
+    rw [find_last.loop1]
+    split
+    · rename_i guard
+      simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at guard
+      have room : 16 ≤ e.toNat := UInt32.le_iff_toNat_le.mp guard.1
+      have sub : (e-16).toNat = e.toNat - 16 := UInt32.toNat_sub_of_le _ _ guard.1
+      have keep : k ≤ (e-16).toNat := by
+        by_cases keep : k ≤ (e-16).toNat
+        · exact keep
+        exfalso
+        rcases hit with zero | matchByte
+        · omega
+        · have offset : k - 1 - (e-16).toNat < 16 := by omega
+          have ne := no_lane _ _ _ guard.2 _ offset
+          have idx : (e-16).toNat + (k-1-(e-16).toNat) = k-1 := by omega
+          rw [idx] at ne
+          exact ne matchByte
+      obtain ⟨p, run, lower, upper⟩ := ih (e-16) keep (by omega)
+      exact ⟨p, run, lower, by omega⟩
+    · exact ⟨e, rfl, lo, Nat.le_refl _⟩
+
+private theorem finish_last (src : Array UInt8) (needle : UInt8) (k : Nat)
+    (hit : k = 0 ∨ src.getD (k-1) 0 = needle)
+    (suffix : ∀ j, k ≤ j → j < src.size → src.getD j 0 ≠ needle)
+    (fuel : Nat) (e : UInt32) (lo : k ≤ e.toNat) (hi : e.toNat ≤ src.size)
+    (enough : e.toNat < fuel) :
+    find_last.loop2 src needle e fuel = some k.toUInt32 := by
+  induction fuel generalizing e with
+  | zero => omega
+  | succ f ih =>
+    rw [find_last.loop2]
+    by_cases eq : k = e.toNat
+    · subst k
+      rcases hit with zero | matchByte
+      · have he : e = 0 := UInt32.toNat_inj.mp zero
+        simp [he]
+      · by_cases h : e = 0
+        · simp [h]
+        · have pos : 0 < e.toNat := Nat.pos_of_ne_zero (fun hz => h (UInt32.toNat_inj.mp hz))
+          have one : (1 : UInt32) ≤ e := UInt32.le_iff_toNat_le.mpr pos
+          have sub : (e-1).toNat = e.toNat-1 := UInt32.toNat_sub_of_le _ _ one
+          simp [Array.getD_eq_getD_getElem?] at matchByte
+          simp [sub, matchByte]
+    · have pos : 0 < e.toNat := by omega
+      have one : (1 : UInt32) ≤ e := UInt32.le_iff_toNat_le.mpr pos
+      have sub : (e-1).toNat = e.toNat-1 := UInt32.toNat_sub_of_le _ _ one
+      have miss := suffix (e.toNat-1) (by omega) (by omega)
+      have hp : (0 : UInt32) < e := UInt32.lt_iff_toNat_lt.mpr pos
+      simp only [Array.getD_eq_getD_getElem?] at miss
+      simp [hp, sub, miss]
+      exact ih (e-1) (by omega) (by omega) (by omega)
+
+/-- For every Oak-sized input, the vector and scalar loops return the
+rightmost matching byte. A match-free input returns ordinary absence. -/
+theorem find_last_at_stop (src : Array UInt8) (needle : UInt8) (k fuel : Nat)
+    (fits : src.size < 2^32) (bound : k ≤ src.size)
+    (hit : k = 0 ∨ src.getD (k-1) 0 = needle)
+    (suffix : ∀ j, k ≤ j → j < src.size → src.getD j 0 ≠ needle)
+    (enough : src.size < fuel) :
+    find_last src needle fuel = some (if k = 0 then .None else .Some (k-1).toUInt32) := by
+  have size := toUInt32_toNat_of_lt _ fits
+  obtain ⟨p, run, lo, hi⟩ := skip_last_blocks src needle k hit fuel src.size.toUInt32
+    (by omega) (by omega)
+  have stop := finish_last src needle k hit suffix fuel p lo (by omega) (by omega)
+  have small := toUInt32_toNat_of_lt k (by omega)
+  cases k with
+  | zero => simp [find_last, run, stop]
+  | succ n =>
+    have ne : (n+1).toUInt32 ≠ 0 := by intro h; simp [h] at small
+    simp [find_last, run, stop]
+    simpa using ne
+
 end Oak.Stdlib.Bytes

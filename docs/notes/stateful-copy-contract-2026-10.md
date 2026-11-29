@@ -74,18 +74,22 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b` |
+| `stdlib/bytes.oak` | `3f76ad502c6bdc01b535fdc0734b7cac881d986d51828aa93636d473459bac8a` |
 | `stdlib/std.oak` | `145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d` |
-| `BytesExtracted.lean` | `d9d953313564b538658e26b672314bfb069fe52303b418baf44184d40aef0aa1` |
+| `BytesExtracted.lean` | `d65f5403a2e9b87754e9e73de6c88d580513df3f64e56ca9f92c195be9db8ac2` |
 
-The `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
+Adding `bytes.find_last` on 2026-11-29 refreshed the bytes source and
+extraction digests. The extraction now imports `Oak.Simd` for reverse search.
+The copy caller still resolves to the same extracted copy loop and layout.
+
+The earlier `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
 were re-frozen on 2026-11-29 for two changes that landed together. The core
 prelude gained `Ordering` and `bytes` gained `order`, with `compare` derived
 from it (`docs/spec/84-cmp.md`). The core prelude also gained
 `index_range_fits`, and `bytes.range_fits` became its package spelling, so
 that `endian` and `utf8` import nothing (`docs/spec/75-standard-library.md`
 section 6, `docs/spec/72-utf8.md`). Each change alone has its own identities;
-the three above are those of the combined texts. `copy_into`, `CopyError`,
+the check recorded the combined texts at that revision. `copy_into`, `CopyError`,
 and the `Result[T, E]` template are textually unchanged, the extracted
 `copy_into`, `copy_into.loop1`, `CopyError` and `Result_u32_CopyError` are
 unchanged, and the closure test below still compares the resolved callee body
@@ -342,8 +346,13 @@ or ABI value preservation. The source lane must establish that join explicitly.
 
 ## 5. Current refusals and target boundaries
 
-Since `9946a805`, the Core Wasm scalar v2 profile accepts the fixture's type
-declarations. The first refusal in the spliced package is now the
+The current public Wasm emitter builds the frozen caller under the linear
+storage profile. The regression test checks byte validation, the scalar
+checker’s refusal of these bytes, and the two scalar OptIR refusals. The
+storage profile reports `TranslationVerified = false`.
+
+At the earlier scalar-profile baseline `9946a805`, the Core Wasm scalar v2 profile accepts the fixture's type
+declarations. The first refusal in the spliced package was the
 `[*]RingCursor` parameter to `ring_check`. The copy still requires linear
 memory for its source and destination spans.
 

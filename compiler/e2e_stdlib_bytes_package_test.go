@@ -63,6 +63,11 @@ main: (): i32 {
   tail: []u8 = view(&repeats)[u32(1):u32(4)]
   hit: u32 = bytes.find(tail, u8(255)) ? | .Some(i) => i | .None => u32(99)
   assert(hit == u32(0))
+  wide: [49]u8
+  wide[0] = u8(255)
+  wide[16] = u8(255)
+  assert(option_or[u32](bytes.find_last(view(&wide), u8(255)), u32(99)) == u32(16))
+  assert(option_or[u32](bytes.find_last(view(&wide), u8(127)), u32(99)) == u32(99))
 
   assert(bytes.range_fits(u32(3), u32(3), u32(0)))
   assert(!bytes.range_fits(u32(3), u32(4), u32(0)))
@@ -175,6 +180,7 @@ import("bytes")
 
 equal: (): Bool = true
 find: (): u32 = u32(7)
+find_last: (): u32 = u32(17)
 copy_into: (): u32 = u32(9)
 RangeError: type = | LocalRange
 range_fits: (): Bool = true
@@ -191,6 +197,9 @@ main: (): i32 {
   assert(bytes.equal(src, src) == bytes_equal(src, src))
   package_index: Option[u32] = bytes.find(src, u8(2))
   flat_index: Option[u32] = bytes_find(src, u8(2))
+  assert(option_or[u32](bytes.find_last(src, u8(2)), u32(99)) == u32(1))
+  assert(option_or[u32](bytes_find_last(src, u8(2)), u32(99)) == u32(1))
+  assert(find_last() == u32(17))
   p: u32 = package_index ? | .Some(i) => i | .None => u32(99)
   f: u32 = flat_index ? | .Some(i) => i | .None => u32(99)
   ranges_agree: Bool = bytes.range_fits(u32(2), u32(1), u32(1)) == bytes_range_fits(u32(2), u32(1), u32(1))

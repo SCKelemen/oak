@@ -113,7 +113,7 @@ with live slots. Each object is limited to 1 MiB and total reserved storage
 to 16 MiB. Explicit layout attributes and storage-backed variant payloads
 are outside this profile.
 
-The byte scanner uses `simd.U8x16` load, store, splat, bitwise AND/OR, table
+The byte scanner uses `simd.U8x16` load, store, splat, lane equality, bitwise AND/OR, table
 lookup, logical right shift, and any-nonzero. Wasm swizzle zeroes lanes whose
 index exceeds 15. A vector load or store checks all 16 bytes before accessing
 memory. Shifts by 8 or more trap. The direct emitter can inline small
@@ -132,7 +132,7 @@ A package can import `utf8` and call `utf8.valid` or `utf8.locate` on a byte
 view. The `is_valid_utf8` builtin in a package build resolves to the same
 standard-library validator. `TestWasmDirectUTF8` checks verdicts and first
 error offsets against Go at vector boundaries and at the end of memory.
-Each module passes the independent `oak.wasm.check.storage.v2` byte validator. The full stdlib literal scanner
+Each module passes the independent `oak.wasm.check.storage.v3` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
 
