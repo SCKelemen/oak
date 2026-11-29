@@ -447,6 +447,19 @@ All human-facing source locations should be able to project to:
 A renderer must not estimate a range from byte length when exact source spans are
 available.
 
+The parser never drops source text. A statement or an expression it cannot
+finish is a syntax error at the token where it stopped, never an absent
+node: `return ,` is `OAK-P1002` at the comma, not a block that lacks the
+`return` and builds as a different program. A source the parser accepts
+without a diagnostic is therefore whole in its tree: every statement is
+there, and no node lacks a child its grammar requires. Each production
+reports its own failure; a statement that parses to nothing without an
+error is reported by the statement list that holds it (`OAK-P1001`), and
+`;`, the empty statement, is the one statement without a node. A tree built
+beside a diagnostic is partial, but a tool can still walk and print it: a
+node whose required child did not parse is left out, not kept without the
+child (`parser/dropped_input_test.go`, and `FuzzParse` on arbitrary input).
+
 The parser owns the position of every syntax error. A token that cannot
 begin a statement — an extra `}` after a function body, a stray `)` — is
 reported at that token by the parser (`unexpected '}': no block is open
