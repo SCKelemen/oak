@@ -397,8 +397,9 @@ the evidence for semantics.
 
 Where Lean already proves a law (`Oak.CausalFrontier`: join idempotent,
 commutative, associative, bottom identity, upper bound, least, monotone,
-covers preserved), the property is the executable counterpart on the
-compiled Oak function, not a second claim.
+covers preserved, and `le_iff_join_eq`, that the order is the one the join
+induces), the property is the executable counterpart on the compiled Oak
+function, not a second claim.
 
 ## 5. Histories
 
@@ -733,6 +734,15 @@ low bits of a product and degenerated on exactly these histories — placed
 sets differ in their high bits — costing five times the steps at 8 threads
 and exhausting the budget at 16; the cost test now asserts every history
 is decided.
+
+**Per-case cost of the example targets.** The two differential properties
+of `examples/testing/consistency` cost 0.27 ms and 0.15 ms of processor time
+a case (the difference in user time between 3,000 cases and one, 2026-11-29),
+four orders of magnitude under the runner's default two-second case limit,
+and in 20,000 cases each no input reproducibly took 5 ms. A case of these
+targets that times out has been starved by the machine, not delayed by the
+checker; there is nothing in the target to cut. Under load, run them with a
+larger `--timeout`, as the Go tests do.
 
 Limits of this version, each a decision someone may want to revisit:
 
