@@ -1,6 +1,7 @@
 package net
 
 import("bytes")
+import("endian")
 import("net/status")
 
 pub Family: type = Any | IPv4 | IPv6
@@ -25,6 +26,38 @@ parse_ip_bytes: (src: []u8): Result[IP, status.Code] {
 pub parse_ip: (text: string): Result[IP, status.Code] = parse_ip_bytes(str_bytes(text))
 pub is_ipv4: (ip: IP): Bool = ip.version == u32(4)
 pub is_ipv6: (ip: IP): Bool = ip.version == u32(6)
+
+ip_word: (src: []u8, offset: u32): Result[u32, status.Code] =
+  endian.read_u32_be(src, offset) ? | .Ok(w) => .Ok(w) | .Err(e) => .Err(.InvalidArgument)
+
+// Length selects the family. A 16-byte IPv4-mapped value stays IPv6.
+pub ip_from_bytes: (src: []u8): Result[IP, status.Code] {
+  n: u32 = len(src)
+  n == u32(4) ? {
+    d: u32 = try ip_word(src, u32(0))
+    .Ok(IP { version: u32(4), a: u32(0), b: u32(0), c_word: u32(0), d: d })
+  } | n == u32(16) ? {
+    a: u32 = try ip_word(src, u32(0))
+    b: u32 = try ip_word(src, u32(4))
+    c_word: u32 = try ip_word(src, u32(8))
+    d: u32 = try ip_word(src, u32(12))
+    .Ok(IP { version: u32(6), a: a, b: b, c_word: c_word, d: d })
+  } | { .Err(.InvalidArgument) }
+}
+
+// Write network byte order. Check the complete destination before any store.
+pub ip_to_bytes: (ip: IP, dst: [*]u8): Result[u32, status.Code] {
+  n: u32 = is_ipv4(ip) ? u32(4) | is_ipv6(ip) ? u32(16) | u32(0)
+  n == u32(0) ? { .Err(.InvalidArgument) } | n > len(dst) ? { .Err(.ResourceExhausted) } | {
+    n == u32(16) ? {
+      _ = endian.write_u32_be(dst, u32(0), ip.a)
+      _ = endian.write_u32_be(dst, u32(4), ip.b)
+      _ = endian.write_u32_be(dst, u32(8), ip.c_word)
+    }
+    _ = endian.write_u32_be(dst, n - u32(4), ip.d)
+    .Ok(n)
+  }
+}
 
 // The range tests follow net/netip on mapped IPv4 addresses. IP.version
 // still records the family in which the literal was written.
