@@ -264,14 +264,25 @@ func (l *optIRLowerer) linearAggregate(e ast.Expression, s *optIRShape, r *optir
 			return bad(refuseOptIR(tok, "linear array initializer has wrong length"))
 		}
 		addr = l.slot(r, tok, s.object.size)
-		for i, e := range n.Elements {
-			v, err := l.lowerValue(e, r)
+		for i := 0; i < len(n.Elements); {
+			if s.object.elem.scalar == "u8" {
+				if word, ok := n.PackedByteWord(i); ok {
+					v := l.emitPlain(r, optir.OpConstInt, "u64", "bytes", tok, nil, nil,
+						[]optir.Attribute{{Name: optir.AttributeValue, Value: strconv.FormatUint(word, 10)}})
+					at := l.offset(r, tok, addr, i)
+					l.linearOp(r, optir.OpLinearStore, "()", tok, []optir.ValueID{at.ID, v.ID}, 8)
+					i += 8
+					continue
+				}
+			}
+			v, err := l.lowerValue(n.Elements[i], r)
 			if err != nil {
 				return bad(err)
 			}
 			if err := l.copyTo(r, tok, l.offset(r, tok, addr, i*s.object.elem.size), v, s.object.elem); err != nil {
 				return bad(err)
 			}
+			i++
 		}
 	case *ast.RecordLiteral:
 		if s.object == nil {

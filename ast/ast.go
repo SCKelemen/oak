@@ -528,6 +528,23 @@ type ArrayLiteral struct {
 	Type     Expression // Optional: array type for typed literals like [4]u8{ ... }
 }
 
+// PackedByteWord reads eight consecutive byte literals in little-endian order.
+// Callers must establish that the array's checked element type is u8.
+func (al *ArrayLiteral) PackedByteWord(i int) (uint64, bool) {
+	if i < 0 || len(al.Elements)-i < 8 {
+		return 0, false
+	}
+	var word uint64
+	for lane, e := range al.Elements[i : i+8] {
+		b, ok := e.(*IntegerLiteral)
+		if !ok || b.Magnitude() > 255 {
+			return 0, false
+		}
+		word |= b.Magnitude() << (8 * lane)
+	}
+	return word, true
+}
+
 func (al *ArrayLiteral) expressionNode()      {}
 func (al *ArrayLiteral) TokenLiteral() string { return al.Token.Literal }
 func (al *ArrayLiteral) String() string {

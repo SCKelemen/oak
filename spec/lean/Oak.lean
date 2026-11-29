@@ -264,6 +264,7 @@ import Oak.Stdlib.BitsRealization
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
+import Oak.Stdlib.IOTestLaws
 import Oak.Stdlib.StreamLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
@@ -364,6 +365,11 @@ import Oak.LRATFormulaBinding
 import Oak.ClauseAgreement
 import Oak.SATModel
 import Oak.SATModelSoundness
+import Oak.SATEnqueue
+import Oak.SATWatchSearch
+import Oak.SATWatchRelocation
+import Oak.SATWatchVisit
+import Oak.SATPropagationQueue
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
@@ -425,6 +431,7 @@ import Oak.WatchSelection
 import Oak.CNFEmission
 import Oak.CNFGates
 import Oak.CNFFolds
+import Oak.CNFTermBits
 import Oak.CNFNodes
 import Oak.CNFTable
 import Oak.CNFObligation

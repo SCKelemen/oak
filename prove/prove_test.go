@@ -589,6 +589,9 @@ func TestFloatBitLevel(t *testing.T) {
 min_nan_commutes: theorem (x: f32, y: f32) { u32_bits_f32(min(x, y)) == u32_bits_f32(min(y, x)) }
 add_commutes: theorem (x: f32, y: f32) { x + y == y + x }
 abs_nonnegative: theorem (x: f32) { is_nan(x) || abs(x) >= f32_bits_u32(u32(0)) }
+min_nan_is_nan: theorem (x: f32, y: f32) { !(is_nan(x) || is_nan(y)) || is_nan(min(x, y)) }
+min_nan_is_quiet: theorem (x: f32, y: f32) { !(is_nan(x) || is_nan(y)) || (u32_bits_f32(min(x, y)) & u32(4194304)) != u32(0) }
+min_nan_is_positive: theorem (x: f32, y: f32) { !(is_nan(x) || is_nan(y)) || (u32_bits_f32(min(x, y)) & u32(2147483648)) == u32(0) }
 main: (): i32 = 0
 `
 	results, err := Theorems(check(t, src), 0)
@@ -607,6 +610,18 @@ main: (): i32 = 0
 	}
 	if r := got["abs_nonnegative"]; r.Status != Decided {
 		t.Errorf("abs_nonnegative: %+v", r)
+	}
+	// The NaN a min yields is some NaN (docs/spec/20-types.md section
+	// 11.3.3): that it is a NaN is decided, and nothing about its quiet bit
+	// or its sign may be — the compiled min of a signaling NaN and -0.0 is
+	// that signaling NaN.
+	if r := got["min_nan_is_nan"]; r.Status != Decided {
+		t.Errorf("min_nan_is_nan: %+v", r)
+	}
+	for _, name := range []string{"min_nan_is_quiet", "min_nan_is_positive"} {
+		if r := got[name]; r.Status == Decided {
+			t.Errorf("%s is decided, and the NaN of a min has no such bit: %+v", name, r)
+		}
 	}
 }
 

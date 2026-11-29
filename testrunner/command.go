@@ -88,7 +88,7 @@ func NewCommand() *clix.Command {
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories or ./... patterns", Value: &paths})
 	cmd.Run = func(ctx *clix.Context) error {
 		cfg.Sanitize = len(cfg.Sanitizers) > 0
-		if cfg.Sanitize && !fs.Changed("timeout") {
+		if len(cfg.Sanitizers.Runtime()) > 0 && !fs.Changed("timeout") {
 			cfg.Timeout = sanitizedTimeout(cfg.Timeout)
 		}
 		return cliapp.Status(Run(cfg, paths, ctx.App.Out, ctx.App.Err))

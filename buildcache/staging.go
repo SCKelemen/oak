@@ -8,6 +8,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // A build never compiles into the path it was asked to write
@@ -120,6 +122,11 @@ func Deliver(source, destination string, perm os.FileMode) error {
 			return fmt.Errorf("%s: %w", destination, cause(err))
 		}
 	}
+	// Recorded as scratch for the length of the copy: a command that a
+	// signal ends meanwhile does not return from here, and would leave the
+	// new name beside the output (internal/childproc). Once renamed the
+	// name is gone, and the deferred removal finds nothing.
+	defer childproc.Scratch(out.Name())()
 	err = writeAll(out, in)
 	if err == nil {
 		err = os.Rename(out.Name(), destination)

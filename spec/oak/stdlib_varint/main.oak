@@ -1,7 +1,6 @@
 // The varint laws (spec/lean/Oak/Stdlib/VarintLaws.lean) as Oak theorems
-// over the library itself, decided exhaustively: every u16 encodes and
-// decodes to itself in exactly varint_size bytes, and zigzag is a bijection
-// on the i16 range.
+// over the library itself. Enumeration checks the u16 codec and small signed
+// magnitudes. The bit-level decider checks both ZigZag inverses at full width.
 package main
 import("varint")
 
@@ -14,7 +13,9 @@ roundtrip_u16: theorem (x: u16) {
 
 size_u16: theorem (x: u16) { varint.varint_size(u64(x)) == (x < u16(128) ? u32(1) | x < u16(16384) ? u32(2) | u32(3)) }
 
-zigzag_roundtrip_i16: theorem (v: i16) { varint.zigzag_decode(varint.zigzag_encode(i64(v))) == i64(v) }
+zigzag_roundtrip_i64: theorem (v: i64) { varint.zigzag_decode(varint.zigzag_encode(v)) == v }
+
+zigzag_roundtrip_u64: theorem (v: u64) { varint.zigzag_encode(varint.zigzag_decode(v)) == v }
 
 zigzag_small: theorem (v: i16) { !(v >= i16(-64) && v < i16(64)) || varint.zigzag_encode(i64(v)) < u64(128) }
 

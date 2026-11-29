@@ -50,7 +50,7 @@ func defaultAsmMode(tgt target.Target) string {
 // emitFor emits the C and, in native mode, the asm units' companion
 // object in the target's object format.
 func emitFor(comp compiler.Compilation, asmMode string, tgt target.Target, cpu string) (string, []byte, error) {
-	comp = comp.WithTarget(tgt).WithCPU(cpu)
+	comp = comp.WithTarget(tgt).WithCPU(cpu).WithLockedAtomicsAccepted(toolchain.AcceptsLockedAtomics(nil))
 	if asmMode == "native" {
 		native, err := comp.EmitNative(compiler.ObjectFormat(tgt)).Get()
 		if err != nil {

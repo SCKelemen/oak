@@ -549,6 +549,36 @@ def cnf_obligation (l : Layout) (mem : Array UInt32) (p : Array UInt32) (fuel : 
   let (r5, mem) ← cnf_obligation_finish l mem at_ used n always fits fuel
   pure (r5, mem)
 
+def cnf_store_literal.loop1 (mem : Array UInt32) (stored : Array UInt32) (stored_lo : Nat) (i : UInt32) (value : UInt64) : Nat → Option (Array UInt32 × Array UInt32 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < (stored.size.toUInt32))) && (value != (0 : UInt64))) then do
+      let stored := stored.setIfInBounds i.toNat ((value &&& (1 : UInt64)).toUInt32)
+      let value := (value >>> (1 : UInt64))
+      let i := (i + (1 : UInt32))
+      cnf_store_literal.loop1 mem stored stored_lo i value fuel
+    else pure (mem, stored, i, value)
+
+def cnf_store_literal.loop2 (mem : Array UInt32) (stored : Array UInt32) (stored_lo : Nat) (i : UInt32) : Nat → Option (Array UInt32 × Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (stored.size.toUInt32))) then do
+      let stored := stored.setIfInBounds i.toNat BDD_FALSE
+      let i := (i + (1 : UInt32))
+      cnf_store_literal.loop2 mem stored stored_lo i fuel
+    else pure (mem, stored, i)
+
+def cnf_store_literal (l : Layout) (mem : Array UInt32) (t : UInt32) (w : UInt32) (lo : UInt32) (hi : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let stored : Array UInt32 := (mem.extract (l.bits_at + (t * (64 : UInt32))).toNat ((l.bits_at + (t * (64 : UInt32))).toNat + w.toNat))
+  let stored_lo : Nat := (l.bits_at + (t * (64 : UInt32))).toNat
+  let i : UInt32 := (0 : UInt32)
+  let value : UInt64 := (((hi.toUInt64) <<< (32 : UInt64)) ||| (lo.toUInt64))
+  let (mem, stored, i, value) ← cnf_store_literal.loop1 mem stored stored_lo i value fuel
+  let mem := ((mem.extract 0 stored_lo) ++ stored ++ (mem.extract (stored_lo + stored.size) mem.size))
+  let (mem, stored, i) ← cnf_store_literal.loop2 mem stored stored_lo i fuel
+  let mem := ((mem.extract 0 stored_lo) ++ stored ++ (mem.extract (stored_lo + stored.size) mem.size))
+  pure ((), mem)
+
 def sat_allocation_words (vars : UInt32) (clauses : UInt32) (store : UInt32) (record : UInt32) (fuel : Nat) : Option (UInt64) := do
   pure ((((((23 : UInt64) * ((vars.toUInt64) + (1 : UInt64))) + ((10 : UInt64) * (clauses.toUInt64))) + ((3 : UInt64) * (store.toUInt64))) + (record.toUInt64)) + (50 : UInt64))
 

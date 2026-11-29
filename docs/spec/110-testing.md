@@ -975,6 +975,7 @@ storage is the caller's; nothing existing changes.
 | Package | Reach for it when | What it is |
 | --- | --- | --- |
 | `testing` | always | checks, the tape, commands, event queue, disk, crashes |
+| `testing/iotest` | a byte-stream test needs an exact sequence of short transfers and stops | scripted in-memory reader and writer |
 | `testing/property` | a test needs generated values or states an algebraic law | generators over the tape, law checks |
 | `testing/differential` | two implementations must agree | first-divergence comparison helpers |
 | `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | simulated network, schedule exploration, linearizability checker |
@@ -995,6 +996,45 @@ runner does not provide, the packages do not pretend to: there is no
 targeted search (no feedback channel from a case to the next case's
 generator), no required coverage percentage beyond `--cover id:count`, and
 `oak test` runs one backend — the C backend — per invocation.
+
+### Scripted byte streams
+
+Import `"testing/iotest"` for `iotest.read(state, plan, input, dst)` and
+`iotest.write(state, plan, capture, src)`. Each endpoint starts with a
+zero-initialized `[1]iotest.Script`. Its `position` counts bytes moved,
+`step` counts instructions consumed, and `ended` records EOF. Keep the same
+state, plan, and input or capture buffer across calls. Each test can use its
+own local storage. There are no host calls or allocations.
+
+A nonempty request consumes one instruction while the endpoint is live and
+the plan has entries. The instruction's count caps this call. Unused count
+expires at the end of the call. The endpoint moves the smallest of that
+count, the request length, and the remaining backing storage. It preserves
+the instruction's status and cause. If a `Ready` instruction needs more
+bytes than storage permits, the endpoint reports `End` with the count that
+fit. An explicit `Ready(0)` on a nonempty request lets tests exercise the
+stream helpers' stalled-read or stalled-write handling.
+
+Once the plan runs out, the endpoint services the full request up to the
+remaining space. An exact fit is `Ready`. EOF is sticky. Every empty
+request returns `Ready(0)` and preserves the entire state, including EOF.
+Retrying a `Blocked`, `Canceled`, `Failed`, or `Stalled` call begins at the
+next instruction and the first untransferred byte.
+
+```oak
+state: [1]iotest.Script
+plan: [2]stream.Transfer = [stream.blocked(u32(2)), stream.ended(u32(1))]
+out: [4]u8
+first: stream.Transfer = iotest.read(span(&state), view(&plan), str_bytes("abcd"), span(&out))
+last: stream.Transfer = iotest.read(span(&state), view(&plan), str_bytes("abcd"), span(&out)[first.count:u32(4)])
+```
+
+Here `out` begins with `abc`. The first call blocks after `ab`, the second
+ends after `c`, and `d` stays unread. To exercise a consumer's usual read
+or write loop, pass it a callback capturing the script and plan.
+Lean proves the exact bytes transferred and the contents preserved outside
+the transferred interval for both operations in the extracted array model.
+[Runnable retry, property, simulation and fuzz tests](../../examples/testing/iotest/script_test.oak) · [Proofs](../../spec/lean/Oak/Stdlib/IOTestLaws.lean)
 
 ### Generators
 

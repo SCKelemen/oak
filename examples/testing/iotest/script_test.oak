@@ -1,0 +1,151 @@
+package main
+
+import(testing)
+import("testing/iotest")
+import("stream")
+import("bytes")
+
+// The application's normal read loop gets an ordinary stream callback.
+// Both captures belong to this test and may be reused after the call.
+fill: (state: [*]iotest.Script, plan: []stream.Transfer, input: []u8, dst: [*]u8): stream.Progress =
+  stream.read_full(fn(part: [*]u8): stream.Transfer = iotest.read(state, plan, input, part), dst)
+
+send: (state: [*]iotest.Script, plan: []stream.Transfer, capture: [*]u8, src: []u8): stream.Progress =
+  stream.write_all(fn(part: []u8): stream.Transfer = iotest.write(state, plan, capture, part), src)
+
+TestScriptedRetry: (): () {
+  state: [1]iotest.Script
+  plan: [3]stream.Transfer = [stream.ready(u32(1)), stream.blocked(u32(2)), stream.failed(u32(1), i32(-7))]
+  src: []u8 = str_bytes("ab\x00cdef")
+  dst: [7]u8
+  r: stream.Progress = fill(span(&state), view(&plan), src, span(&dst))
+  blocked: Bool = r.status ? | .Blocked => true | _ => false
+  test_check(blocked && r.done == u32(3) && state[0].step == u32(2), u32(8701))
+  r = fill(span(&state), view(&plan), src, span(&dst)[u32(3):u32(7)])
+  failed: Bool = r.status ? | .Failed => true | _ => false
+  test_check(failed && r.done == u32(1) && r.cause == i32(-7), u32(8702))
+  r = fill(span(&state), view(&plan), src, span(&dst)[u32(4):u32(7)])
+  test_check(stream.complete(r) && bytes.equal(view(&dst), src), u32(8703))
+
+  sink: [1]iotest.Script
+  writes: [2]stream.Transfer = [stream.canceled(u32(2)), stream.ended(u32(1))]
+  got: [8]u8
+  r = send(span(&sink), view(&writes), span(&got), src)
+  canceled: Bool = r.status ? | .Canceled => true | _ => false
+  test_check(canceled && r.done == u32(2), u32(8704))
+  r = send(span(&sink), view(&writes), span(&got), src[r.done:len(src)])
+  end: Bool = r.status ? | .End => true | _ => false
+  test_check(end && r.done == u32(1) && sink[0].ended, u32(8705))
+  r = send(span(&sink), view(&writes), span(&got), src)
+  test_check(r.done == u32(0) && sink[0].step == u32(2) && sink[0].position == u32(3), u32(8706))
+  test_check(bytes.equal(view(&got)[u32(0):u32(3)], src[u32(0):u32(3)]) && got[3] == u8(0), u32(8707))
+}
+
+// Compare each callback to a separate model. The destination guards and the
+// full capture buffer are checked on every step, including retries and EOF.
+instruction: (tag: u8, count: u32): stream.Transfer {
+  k: u32 = u32(tag) % u32(6)
+  k == u32(0) ? stream.ready(count) | k == u32(1) ? stream.blocked(count) |
+    k == u32(2) ? stream.canceled(count) | k == u32(3) ? stream.failed(count, i32(-23)) |
+    k == u32(4) ? stream.ended(count) | stream.stalled()
+}
+
+status_id: (s: stream.Status): u32 = s ?
+  | .Ready => u32(0) | .Blocked => u32(1) | .Canceled => u32(2) | .Failed => u32(3) |
+    .End => u32(4) | .Stalled => u32(5)
+
+exercise: (payload: []u8, tape: []u8): () {
+  input: [81]u8
+  output: [64]u8
+  capacity: u32 = len(payload) < u32(64) ? len(payload) | u32(64)
+  i: u32 = 0
+  while i < capacity { input[i] = payload[i]; i = i + u32(1) }
+  i = u32(0)
+  while i < len(output) { output[i] = u8(169); i = i + u32(1) }
+  entries: [16]stream.Transfer
+  pairs: u32 = len(tape) / u32(3)
+  steps: u32 = pairs < len(entries) ? pairs | len(entries)
+  i = u32(0)
+  while i < steps {
+    n: u8 = tape[i * u32(3) + u32(1)]
+    cap: u32 = n == u8(255) ? u32(4294967295) | u32(n) % u32(21)
+    entries[i] = instruction(tape[i * u32(3)], cap)
+    i = i + u32(1)
+  }
+  plan: []stream.Transfer = view(&entries)[u32(0):steps]
+  reads: [1]iotest.Script
+  writes: [1]iotest.Script
+  pos: u32 = 0
+  pc: u32 = 0
+  eof: Bool = false
+  i = u32(0)
+  while i < steps + u32(24) {
+    ask: u32 = i < steps ? u32(tape[i * u32(3) + u32(2)]) % u32(18) | u32(17)
+    part: [19]u8
+    j: u32 = 0
+    while j < len(part) { part[j] = u8(213); j = j + u32(1) }
+    got: stream.Transfer = iotest.read(span(&reads), plan, view(&input)[u32(0):capacity], span(&part)[u32(1):u32(1) + ask])
+    sent: stream.Transfer = iotest.write(span(&writes), plan, span(&output)[u32(0):capacity], view(&input)[pos:pos + ask])
+    amount: u32 = 0
+    status: u32 = 0
+    cause: i32 = 0
+    ask > u32(0) ? {
+      eof ? { status = u32(4) } | {
+        amount = ask
+        pc < steps ? {
+          op: stream.Transfer = plan[pc]
+          amount > op.count ? { amount = op.count }
+          status = status_id(op.status)
+          cause = op.cause
+          pc = pc + u32(1)
+        }
+        amount > capacity - pos ? {
+          amount = capacity - pos
+          status == u32(0) ? { status = u32(4) }
+        }
+        eof = status == u32(4)
+      }
+    }
+    test_check(got.count == amount && status_id(got.status) == status && got.cause == cause, u32(8710))
+    test_check(sent.count == amount && status_id(sent.status) == status && sent.cause == cause, u32(8711))
+    j = u32(0)
+    while j < len(part) {
+      v: u8 = j > u32(0) && j <= amount ? input[pos + j - u32(1)] | u8(213)
+      test_check(part[j] == v, u32(8712))
+      j = j + u32(1)
+    }
+    pos = pos + amount
+    test_check(reads[0].position == pos && reads[0].step == pc && reads[0].ended == eof, u32(8713))
+    test_check(writes[0].position == pos && writes[0].step == pc && writes[0].ended == eof, u32(8714))
+    j = u32(0)
+    while j < len(output) {
+      test_check(output[j] == (j < pos ? input[j] | u8(169)), u32(8715))
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+}
+
+PropertyScriptedStreams: (payload: []u8): () = exercise(payload, str_bytes(""))
+SimScriptedStreams: (tape: []u8): () = exercise(str_bytes("first\x00second\r\nlast"), tape)
+FuzzScriptedStreams: (data: []u8): () {
+  split: u32 = len(data) / u32(2)
+  exercise(data[split:len(data)], data[u32(0):split])
+}
+
+TestScriptedBoundaries: (): () {
+  s: [1]iotest.Script
+  plan: [3]stream.Transfer = [stream.ready(u32(0)), stream.failed(u32(4294967295), i32(-9)), stream.ready(u32(9))]
+  input: []u8 = str_bytes("abc")
+  buf: [4]u8 = [73, 73, 73, 73]
+  t: stream.Transfer = iotest.read(span(&s), view(&plan), input, span(&buf)[u32(0):u32(0)])
+  test_check(stream.is_ready(t.status) && s[0].step == u32(0), u32(8720))
+  r: stream.Progress = fill(span(&s), view(&plan), input, span(&buf))
+  test_check(status_id(r.status) == u32(5) && r.done == u32(0) && s[0].step == u32(1), u32(8721))
+  t = iotest.read(span(&s), view(&plan), input, span(&buf)[u32(0):u32(1)])
+  test_check(t.count == u32(1) && t.cause == i32(-9) && status_id(t.status) == u32(3), u32(8722))
+  t = iotest.read(span(&s), view(&plan), input, span(&buf)[u32(1):u32(4)])
+  test_check(t.count == u32(2) && s[0].ended && bytes.equal(view(&buf), str_bytes("abcI")), u32(8723))
+  t = iotest.read(span(&s), view(&plan), input, span(&buf)[u32(1):u32(1)])
+  test_check(t.count == u32(0) && stream.is_ready(t.status) && s[0].ended && s[0].step == u32(3), u32(8724))
+}

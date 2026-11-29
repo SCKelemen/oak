@@ -118,6 +118,34 @@ func (t Target) CPUFeatures(cpu string) map[string]bool {
 	return features
 }
 
+// LacksAtomicExtension reports whether the processor a RISC-V build is for
+// is known not to have the A extension — LR/SC and the AMOs, the only
+// instructions RISC-V atomics lower to
+// (docs/spec/69-riscv-memory-refinement.md §3) — and names that processor.
+// cpu is the build's processor (`--cpu`, OAKCPU); "" is the target's
+// default. The answer is "known" only for a name that spells its
+// extensions: a `generic…` processor with feature suffixes
+// (`generic_rv64+m`) or an ISA string (`rv64imc`). Any other named
+// processor (`sifive_u74`) is not decided here; the C build's lock-free
+// assertion decides it (docs/spec/65-machine-memory.md §6).
+func (t Target) LacksAtomicExtension(cpu string) (processor string, lacks bool) {
+	if t.Arch != ArchRiscv64 && t.Arch != ArchRiscv32 {
+		return "", false
+	}
+	name := strings.ToLower(strings.TrimSpace(cpu))
+	if name == "" {
+		if !t.Freestanding() {
+			return "", false // the hosted toolchain's baseline, rv64gc
+		}
+		name = t.DefaultCPU()
+	}
+	base, _, _ := strings.Cut(name, "+")
+	if !strings.HasPrefix(base, "generic") && !strings.HasPrefix(base, "rv64") && !strings.HasPrefix(base, "rv32") {
+		return name, false
+	}
+	return name, !t.CPUFeatures(name)["a"]
+}
+
 func (t Target) DefaultCPU() string {
 	if !t.Freestanding() {
 		return ""

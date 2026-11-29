@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/SCKelemen/oak/ast"
@@ -18,8 +19,8 @@ import (
 // justified. This pass justifies the one shape whose storage is already
 // there: the literal is passed to a top-level Oak function whose parameter
 // only ever flows into calls, and every capture is a value the caller
-// holds — a scalar, a string, a view or span of a scalar, or a plain-data
-// record or sum type. Then the callee is specialized for the call site —
+// holds — a scalar, a string, a plain-data record or sum type, or a view
+// or span of a scalar or named plain type. Then the callee is specialized for the call site —
 // cloned with the function parameter removed and the captures appended as
 // by-value parameters, each call through the parameter replaced by a
 // direct call to the lifted literal — and the call site passes the
@@ -111,7 +112,7 @@ type captureTypes struct {
 
 // spelling reports whether a declared type may be captured by value and
 // returns its canonical spelling for comparing declarations: the scalars,
-// `string`, views `[]T` and spans `[*]T` of a scalar — the parser spells
+// `string`, views `[]T` and spans `[*]T` of a scalar or named plain type — the parser spells
 // `[]T` as an IndexExpression with the element on the left and an empty
 // identifier index, `[*]T` with `*` — and plain-data record and sum types
 // (plain).
@@ -131,13 +132,9 @@ func (ct captureTypes) spellingWith(typeExpr ast.Expression, visiting map[string
 	case *ast.IndexExpression:
 		element, isIdent := t.Left.(*ast.Identifier)
 		marker, isMarker := t.Index.(*ast.Identifier)
-		if !t.Dot && isIdent && isMarker && closureScalarTypes[element.Value] {
-			switch marker.Value {
-			case "":
-				return "[]" + element.Value, true
-			case "*":
-				return "[*]" + element.Value, true
-			}
+		if !t.Dot && isIdent && isMarker && (marker.Value == "" || marker.Value == "*") &&
+			(closureScalarTypes[element.Value] || ct.plain(element.Value, visiting)) {
+			return "[" + marker.Value + "]" + element.Value, true
 		}
 		// A generic instantiation (`Option[u32]`, `Result[u32, Overflow]`,
 		// `Ring[u8, 4]`) parses as a chain of index expressions with the
@@ -218,7 +215,8 @@ func (ct captureTypes) plainGeneric(name string, arity int, visiting map[string]
 
 // plain reports whether the named top-level type is plain data: a
 // non-generic struct, sum type or alias whose fields and payloads are
-// recursively scalars, strings, views or spans of scalars, or plain types.
+// recursively scalars, strings, plain types, or views or spans of those
+// permitted elements.
 // A Buffer field, a generic instantiation, a packed layout, an indexed
 // result, or anything the parser spelled otherwise makes the type opaque
 // to capture. A cycle through the type itself is plain (a sum type may
@@ -470,6 +468,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		return nil, false
 	}
 	literals := map[int]*ast.FunctionLiteral{}
+	literalNames := map[int][]string{}
 	captureSet := map[string]bool{}
 	for i, arg := range call.Arguments {
 		lit, isLiteral := arg.(*ast.FunctionLiteral)
@@ -487,6 +486,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			return nil, false
 		}
 		literals[i] = lit
+		literalNames[i] = names
 		for _, name := range names {
 			captureSet[name] = true
 		}
@@ -514,8 +514,8 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 		clones:     map[string]string{},
 	}
 
-	// Each literal, lifted, with the captures as trailing parameters: its
-	// body already names the ones it uses and ignores the rest.
+	// Each lifted literal takes the same ordered capture list. Only the
+	// names it uses belong in its scope.
 	mapping := map[int]string{}
 	for n, position := range positions {
 		literal := literals[position]
@@ -528,7 +528,7 @@ func specializeCall(call *ast.InvocationExpression, functions map[string]*ast.Fu
 			Token:      literal.Token,
 			EndToken:   literal.Token,
 			Name:       spec.ident(litName),
-			Parameters: append(append([]*ast.FunctionParameter{}, literal.Parameters...), spec.captureParams()...),
+			Parameters: append(append([]*ast.FunctionParameter{}, literal.Parameters...), spec.captureParams(literalNames[position])...),
 			ReturnType: literal.ReturnType,
 			Body:       &ast.BlockExpression{Token: literal.Token, Block: literal.Body},
 		})
@@ -579,10 +579,18 @@ func (s *specialization) ident(name string) *ast.Identifier {
 	return &ast.Identifier{Token: t, Value: name}
 }
 
-func (s *specialization) captureParams() []*ast.FunctionParameter {
+// Forwarded parameters live in the reserved compiler namespace. Only the
+// captures a lifted literal actually references keep their lexical names.
+func forwardedCapture(name string) string { return "__oak_capture_" + name }
+
+func (s *specialization) captureParams(used []string) []*ast.FunctionParameter {
 	params := make([]*ast.FunctionParameter, 0, len(s.captures))
 	for _, name := range s.captures {
-		params = append(params, &ast.FunctionParameter{Token: s.tok, Name: s.ident(name), Type: cloneExpression(s.candidates[name])})
+		param := forwardedCapture(name)
+		if slices.Contains(used, name) {
+			param = name
+		}
+		params = append(params, &ast.FunctionParameter{Token: s.tok, Name: s.ident(param), Type: cloneExpression(s.candidates[name])})
 	}
 	return params
 }
@@ -630,7 +638,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			params = append(params, p)
 		}
 	}
-	clone.Parameters = append(params, s.captureParams()...)
+	clone.Parameters = append(params, s.captureParams(nil)...)
 	_ = transformSyntax(reflect.ValueOf(&clone.Body).Elem(), func(e ast.Expression) (ast.Expression, error) {
 		inner, isCall := e.(*ast.InvocationExpression)
 		if !isCall {
@@ -643,7 +651,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 		if litName, direct := byName[head.Value]; direct {
 			inner.Function = s.ident(litName)
 			for _, name := range s.captures {
-				inner.Arguments = append(inner.Arguments, s.ident(name))
+				inner.Arguments = append(inner.Arguments, s.ident(forwardedCapture(name)))
 			}
 			return inner, nil
 		}
@@ -673,7 +681,7 @@ func (s *specialization) cloneOf(callee *ast.FunctionStatement, mapping map[int]
 			}
 		}
 		for _, name := range s.captures {
-			args = append(args, s.ident(name))
+			args = append(args, s.ident(forwardedCapture(name)))
 		}
 		inner.Arguments = args
 		return inner, nil

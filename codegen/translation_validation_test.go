@@ -593,8 +593,10 @@ func TestTranslationValidationArm64(t *testing.T) {
 }
 
 // The Apple M-series lane: what the Apple cores' compilers emit (LSE
-// atomics, `ldapr` for an acquire load, the same guards); `-mcpu=apple-m1`
-// is what a darwin/arm64 build of Oak's C compiles with.
+// atomics, the same guards); `-mcpu=apple-m1` is what a darwin/arm64 build
+// of Oak's C compiles with. An Oak acquire load is `ldar` here as on every
+// AArch64 processor (docs/spec/69-aarch64-memory-refinement.md section 3a):
+// the processor has `ldapr`, and the emitted C does not ask for it.
 func TestTranslationValidationArm64Apple(t *testing.T) {
 	clang, err := exec.LookPath("clang")
 	if err != nil {

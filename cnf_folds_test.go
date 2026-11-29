@@ -268,7 +268,7 @@ example : reduction 2 1 4 = some (OP_OR, 2, 4) := by decide +kernel
 		}
 	}
 
-	names := []string{"value_false", "value_true", "value_flip", "value_regular", "terminal_sound", "apply_folded", "regular_of_valid", "valid_flip", "terminal_valid", "terminal_residual", "simple_execution", "simple_sound", "reduction_execution", "reduction_sound", "simple_valid", "reduction_regular", "mux_residual", "sorted_value"}
+	names := []string{"value_false", "value_true", "value_flip", "value_regular", "terminal_sound", "apply_folded", "and_constant_lane", "regular_of_valid", "valid_flip", "terminal_valid", "terminal_residual", "simple_execution", "simple_sound", "reduction_execution", "reduction_sound", "simple_valid", "reduction_regular", "mux_residual", "sorted_value"}
 	for _, name := range names {
 		fmt.Fprintf(&contract, "#print axioms Oak.CNFFolds.%s\n", name)
 	}

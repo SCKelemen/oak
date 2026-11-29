@@ -3,6 +3,11 @@ package asm
 import (
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
 )
 
 // A record span's layout is indexed once even when an array field has the
@@ -178,5 +183,49 @@ func TestVerifyGuardedWritesDecideByMemory(t *testing.T) {
 	}
 	if v.Kind != VerdictProven {
 		t.Fatalf("stores under complementary guards must be proven by the memories, got %s: %s", v.Kind, v.Message)
+	}
+}
+
+// A whole-record assignment snapshots all bytes and writes the array in
+// layout order. Reversing the two machine words changes the destination.
+func TestVerifyRecordSpanArrayCopy(t *testing.T) {
+	const decl = "copy_array: (dst: [*]Bytes, src: Bytes) -> ()"
+	p := parser.New(layout.New(scanner.New("Bytes: type = struct { data: [16]u8 }\n" + decl + " { dst[u32(0)] = src }\n")))
+	program := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	record := program.Statements[0].(*ast.ADTType).Variants[0].Literal.(*ast.RecordLiteral)
+	spec := program.Statements[1].(*ast.FunctionStatement)
+	for _, tc := range []struct {
+		store string
+		want  VerdictKind
+	}{{"stp x2, x3, [x0]", VerdictProven}, {"stp x3, x2, [x0]", VerdictMismatch}} {
+		unit, errs := ParseUnit("copy.oakasm", decl+" = {\n  bind x0, w1 = dst\n  bind x2, x3 = src\n  cmp w1, #1\n  b.lo trap\n  "+tc.store+"\n  ret\ntrap:\n  brk #1\n}\n")
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		fn := unit.Functions[0]
+		fn.Records = map[string]*ast.RecordLiteral{"Bytes": record}
+		fn.Composites = map[string]Composite{"Bytes": {Size: 16, Fields: []CompositeField{{Name: "data", Size: 16, Elem: "u8", Length: 16}}}}
+		if findings := Check(fn, spec, nil); len(findings) != 0 {
+			t.Fatalf("checker: %v", findings)
+		}
+		lo := prepareLowering(fn, spec, nil)
+		if reason, ok := lo.lowerUnitBody(spec.Body); !ok {
+			t.Fatal(reason)
+		}
+		writes := lo.writes["dst.data"]
+		if len(writes) != 16 {
+			t.Fatalf("got %d byte writes", len(writes))
+		}
+		for i, w := range writes {
+			if w.index.kind != termConst || w.index.value != uint64(i) {
+				t.Fatalf("write %d has index %s", i, w.index)
+			}
+		}
+		if got := Verify(fn, spec, spec.Body); got.Kind != tc.want {
+			t.Fatalf("%s: got %s, want %s: %s", tc.store, got.Kind, tc.want, got.Message)
+		}
 	}
 }

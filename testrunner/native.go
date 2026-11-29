@@ -243,7 +243,12 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	// parameterless main needs a result the wrapper returns
 	// (docs/spec/90-backend.md §3a).
 	compilation := packageCompilation(pkg, adapter).WithEntryWrapper()
-	sanitized := len(cfg.sanitizers()) > 0
+	if cfg.sanitizers().Has(toolchain.Elision) {
+		// Every check the checker proved unnecessary stays in the test
+		// build (docs/spec/115-tooling.md section 1a).
+		compilation = compilation.WithElisionAudit()
+	}
+	sanitized := len(cfg.sanitizers().Runtime()) > 0
 	if sanitized {
 		// A report names Oak lines: absolute line directives, read from the
 		// debug information the harness's -g writes.

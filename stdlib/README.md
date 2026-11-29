@@ -232,8 +232,18 @@ race-free under the release/acquire pairs (`spsc_payload_race_free`,
 `intrusive_payload_race_free`).
 Each SPSC side caches the other's index and refreshes it only when the cache
 says stop, so an uncontended push or pop touches one cache line of the
-cursor; the two indices live on separate 64-byte lines, and each MPSC/MPMC
-sequence cell on its own (`SeqCell`). Costs are measured in
+cursor. `SpscCursor` is 256 bytes aligned to 128, its two sides 128 bytes
+apart, so they share no cache line with each other or a neighbor on any
+supported target — 128 because Apple's arm64 cores have 128-byte lines and
+Oak has no target constant for the line size, the same choice `sync` makes;
+with 64-byte sides the SPSC ring ran about 1.5 times slower at the median on
+an Apple M4 Max whenever the cursor began in the first half of a 128-byte
+line
+(`docs/spec/65-machine-memory.md` §1, "Line size"). The other cursor
+records keep 64-byte sides (the MPSC ring measured no difference; the MPMC
+and intrusive cursors were not measured), and each MPSC/MPMC sequence cell
+is on its own 64-byte line (`SeqCell`), which on a 128-byte-line target it
+shares with one neighbor. Costs are measured in
 [`benchmarks/rings/`](../benchmarks/rings/RESULTS.md): about 10 ns per item
 through the SPSC ring, 60 through the intrusive queue with four producers,
 150–220 through the compare-exchange rings at four producers (claim
@@ -1697,19 +1707,28 @@ sorted (heapsort was 1.2×, 21×, and 22×).
 
 ## Variable-length integers
 
-`varint_encode(dst, offset, value)` writes unsigned LEB128 (one to ten bytes,
-`varint_size(value)`), `varint_decode(src, offset)` reads it back as a
-`VarintValue { value, next }` and rejects truncated forms, over-long forms,
-and zero-padded spellings (`80 00` is not `0`), so every value has exactly
-one accepted encoding, the one `varint_encode` writes — proved on the Lean
-extraction (`Oak/Stdlib/VarintLaws.lean`, `round_trip` and `canonical`);
-`zigzag_encode`/`zigzag_decode` map
-signed to unsigned so small magnitudes stay short, and
-`varint_encode_signed`/`varint_decode_signed` compose the two. Errors are the
-closed `VarintError`; a failed write leaves the destination unchanged.
-`varint_ok`/`varint_value` and `varint_signed_ok`/`varint_signed_value` unwrap
-decode results (zero on error) and `varint_written` unwraps an encode result,
-for callers that have already checked the input.
+`varint_encode(dst, offset, value)` writes unsigned LEB128 into caller-owned
+storage and returns the byte count. Use `varint_size(value)` to reserve the
+exact space. The signed counterparts are `varint_size_signed(value)`,
+`varint_encode_signed`, and `varint_decode_signed`. They use ZigZag, so
+values from −64 through 63 take one byte. Both encodings take at most ten
+bytes. For direct conversion between `i64` and its unsigned wire value, use
+`zigzag_encode` and `zigzag_decode`. A short destination produces
+`DestinationTooSmall` before any write.
+
+On success, each decoder returns the value and the absolute offset `next`.
+For a stream, retain the current offset on `Truncated` and retry when more
+bytes arrive. `Overlong` is final. It covers redundant final zero groups
+and a tenth byte above one, including a tenth continuation at end of input.
+`varint_ok` and `varint_signed_ok` check decode results.
+`varint_value`, `varint_signed_value`, and `varint_written` extract the
+result or return zero-valued output on error.
+
+Run `oak test --sim SignedVarint --seed 42 examples/varint` for a reader
+that consumes adjacent signed values arriving in chunks. The same package
+has capacity properties and a wire fuzzer. The Lean extraction proves exact
+signed sizing, round trips, and byte-for-byte canonical encodings at offset
+zero, plus failure atomicity at every offset.
 
 ## Deterministic random numbers
 
@@ -1934,6 +1953,31 @@ the first store. `path_base`, `path_ext`, `path_split` and the iterator
 callers slice themselves (a function may not return a view); the base of an
 empty path is the empty range where Go spells `.`. `path_is_abs` tests the
 leading slash.
+
+`path_is_local(src)` checks a nonempty relative slash path. It tracks
+directory depth through ordinary names and parent components. A parent
+step above the starting directory returns false, even if later components
+descend again. `path_valid_fs_name(src)` accepts `.` or a UTF-8 sequence
+of nonempty slash-separated names, each different from `.` and `..`.
+Both predicates use constant working storage and read the input directly.
+
+| Input | `path_is_local` | `path_valid_fs_name` |
+| --- | --- | --- |
+| `.` or `assets/icons` | true | true |
+| `assets/../icons` or `assets//icons` | true | false |
+| `assets/../../icons` or `/icons` | false | false |
+| One byte `0xff` | true | false |
+
+Only slash separates elements on every host. Backslash, colon and NUL are
+ordinary bytes under these lexical rules. Filesystem access, symlink
+resolution, and host filename rules are separate operations.
+[Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
+
+To replay generated path walks, run
+`oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
+For arbitrary byte inputs, run
+`oak test --sanitize --fuzz '^FuzzPathNames$' --seed 42 --runs 1000 examples/text`.
+[Runnable examples](../examples/text/path_names_test.oak)
 
 `path_match(pattern, name)` is Go's `path.Match`: `*` any run of non-slash
 characters, `?` one non-slash character (a whole UTF-8 scalar, as Go matches
@@ -2737,8 +2781,53 @@ and `write_all(into, src)`: it never waits, keeps the exact prefix on every
 stop, cannot overflow, and names a zero-progress answer `Stalled` so no
 loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `copy_request`, `copy_took`, `copy_gave`) is the same for a copy of at most
-`limit` bytes through scratch the consumer owns. A function literal that
-captures its realization is specialized into a direct call.
+`limit` bytes through scratch the consumer owns. With `read_full` and
+`write_all`, a function literal can capture local state and specialize to
+a direct call.
+
+Use `stream.read_limited` to read one length-prefixed message from a
+connection. Set `remaining[0]` to its length and reuse the counter with each
+read. The source sees at most that many bytes across all calls. A nonempty
+read at the limit returns EOF without consuming the next header. A source
+that reaches EOF early leaves the missing byte count in `remaining[0]`.
+
+```oak
+remaining: [1]u64 = [1024]
+chunk: [4096]u8
+t: stream.Transfer = stream.read_limited(span(&remaining), read_stdin, span(&chunk))
+```
+
+The `framecrc` example reads successive four-byte big-endian lengths,
+checksums each payload in bounded chunks, and prints one CRC-32C per
+complete frame. The following prints `e3069283`.
+
+```sh
+printf '\000\000\000\011123456789' | oak run examples/io/framecrc
+oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
+```
+
+For a binary stream, pass two named functions and a reusable scratch buffer.
+`read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
+has signature `([]u8) -> stream.Transfer`.
+
+```oak
+scratch: [1]stream.CopyBuffer[32768]
+c: stream.Copy = stream.copy(read_stdin, write_stdout, span(&scratch))
+```
+
+`c.given` counts bytes delivered. Inspect both endpoints for EOF or errors.
+To copy at most `n` bytes, use `stream.copy_run(read_stdin, write_stdout,
+span(&scratch), stream.copy_begin(n))`. After waiting for a blocked sink,
+continue with `stream.copy_run(read_stdin, write_stdout, span(&scratch),
+stream.copy_resume_sink(c))`. Keep the scratch with its state while bytes
+are pending. The same API works with named in-memory or simulated endpoints.
+[Binary copy example](../examples/io/streamcopy/main.oak) · [Deterministic sources and sinks](../examples/io/streamcopy/tests/copy_test.oak)
+
+```sh
+oak run examples/io/streamcopy < input.bin > copied.bin
+oak test --sim '^SimStreamCopyStops$' --seed 42 --runs 1000 examples/io/streamcopy/tests
+oak test --fuzz '^FuzzStreamCopy$' --seed 42 --runs 2000 examples/io/streamcopy/tests
+```
 
 ### `streamnative`: the byte-stream edge (`import("streamnative")`)
 
@@ -2767,6 +2856,21 @@ one roll in eight among the kinds the mask enables, counted in the
 `streamsim_read` and `streamsim_write` are the same simulation reported as
 a `stream.Transfer`, with the same draws and ledger; a full capture is
 `End` with the bytes that still fit.
+
+### Scripted stream tests (`import("testing/iotest")`)
+
+Give `iotest.read` or `iotest.write` a local `Script` and an array of
+`stream.Transfer` instructions. For example, `[stream.ready(u32(1)),
+stream.blocked(u32(2))]` makes a `read_full` of five available bytes
+stop after three. Retrying with the remaining destination delivers the
+last two. The state records byte position, instruction index and EOF.
+
+```sh
+oak test --run '^TestScriptedRetry$' examples/testing/iotest
+oak test --sim '^SimScriptedStreams$' --seed 42 --runs 500 examples/testing/iotest
+```
+
+[API and edge cases](../docs/spec/110-testing.md#scripted-byte-streams) · [Complete Oak test with local callbacks](../examples/testing/iotest/script_test.oak)
 
 ### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
 
@@ -3291,11 +3395,12 @@ not proved.
 
 `import(testing)` is the root: checks, the choice tape, typed commands, the
 event queue, the simulated disk, crashes and the fair scheduler
-(`docs/spec/110-testing.md`). Seven library packages build on it, each
-imported by quoted path beside it. Nothing existing moved or changed.
+(`docs/spec/110-testing.md`). Import the testing packages by quoted path. The scripted I/O endpoints
+can also run in an ordinary program.
 
 | Package | Reach for it when | Size |
 | --- | --- | --- |
+| `testing/iotest` | a reader or writer must stop at a specific call | two scripted endpoints with caller-owned state |
 | `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
 | `testing/differential` | two implementations must agree | eight comparison helpers |
 | `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |

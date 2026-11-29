@@ -96,26 +96,20 @@ def varint_decode.loop1 (src : Array UInt8) (value : UInt64) (shift : UInt32) (a
           let failed := true
           pure (value, shift, at_, done, failed, overlong))
         else (do
-          let (value, shift, at_, done, failed, overlong) ← (if (decide (shift >= (70 : UInt32))) then (do
+          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+          let (value, shift, at_, done, failed, overlong) ← (if ((shift == (63 : UInt32)) && (decide (lead > (1 : UInt32)))) then (do
               let failed := true
               let overlong := true
               pure (value, shift, at_, done, failed, overlong))
             else (do
-              let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
-              let (value, shift, at_, done, failed, overlong) ← (if ((shift == (63 : UInt32)) && (decide ((lead &&& (127 : UInt32)) > (1 : UInt32)))) then (do
-                  let failed := true
-                  let overlong := true
-                  pure (value, shift, at_, done, failed, overlong))
+              let value := (value ||| (((lead &&& (127 : UInt32)).toUInt64) <<< (shift.toUInt64)))
+              let at_ := (at_ + (1 : UInt32))
+              let shift := (shift + (7 : UInt32))
+              let done ← (if ((lead &&& (128 : UInt32)) == (0 : UInt32)) then (do
+                  let done := true
+                  pure done)
                 else (do
-                  let value := (value ||| (((lead &&& (127 : UInt32)).toUInt64) <<< (shift.toUInt64)))
-                  let at_ := (at_ + (1 : UInt32))
-                  let shift := (shift + (7 : UInt32))
-                  let done ← (if ((lead &&& (128 : UInt32)) == (0 : UInt32)) then (do
-                      let done := true
-                      pure done)
-                    else (do
-                      pure done))
-                  pure (value, shift, at_, done, failed, overlong)))
+                  pure done))
               pure (value, shift, at_, done, failed, overlong)))
           pure (value, shift, at_, done, failed, overlong)))
       varint_decode.loop1 src value shift at_ done failed overlong fuel
@@ -143,6 +137,11 @@ def zigzag_encode (value : Int64) (fuel : Nat) : Option (UInt64) := do
 
 def zigzag_decode (value : UInt64) (fuel : Nat) : Option (Int64) := do
   pure (((value >>> (1 : UInt64)) ^^^ ((0 : UInt64) - (value &&& (1 : UInt64)))).toInt64)
+
+def varint_size_signed (value : Int64) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← zigzag_encode value fuel
+  let r2 ← varint_size r1 fuel
+  pure r2
 
 def varint_encode_signed (dst : Array UInt8) (offset : UInt32) (value : Int64) (fuel : Nat) : Option (Result_u32_VarintError × Array UInt8) := do
   let r1 ← zigzag_encode value fuel
