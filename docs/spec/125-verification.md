@@ -1064,6 +1064,8 @@ the toolchain.
 | `clz_le_width`, `clz_zero`, `clz_leading_one`, `clz_lt_of_mem_true` | `clz32_le_width`, `clz32_zero`, `clz64_zero`, `clz32_leading_one`, `clz32_lt_of_set` | decided |
 | `ctz_zero`, `ctz_lt_of_mem_true` | `ctz32_zero`, `ctz32_odd` (through `rbit`) | decided |
 | `popcount_le_width`, `popcount_zero`, `popcount_ones`, `popcount_not`, `popcount_eq_zero_iff` | `popcount32/64_*` | decided, bit level |
+| `rorv32_mod`, `rorv64_mod`, `rorv32_zero`, `rorv64_zero` | `rorv32_zero`, `rorv32/64_modulo_width`, `rorv32/64_inverse`, `rorv32/64_is_shift_pair` (`spec/oak/stdlib_bits`) | decided, bit level |
+| `umulh_toNat`, `umulh_mul`, `umulh_comm`, `umulh_zero`, `umulh_one` | `mul_wide_u64_is_umulh_at_boundaries`, `mul_wide_u64_is_umulh_on_bytes` (`spec/oak/stdlib_bits`) | Lean for every operand; the decider has no 64-bit multiplier and enumerates the boundary operands and the 65536 byte pairs |
 
 | Witness (`spec/oak/witnesses.oak`) | Statement | Rung |
 | --- | --- | --- |

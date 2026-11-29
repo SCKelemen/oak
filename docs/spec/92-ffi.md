@@ -1314,6 +1314,9 @@ unit form is a design direction, not part of v1.
 | `arm64.clz64` | `(u64) -> u64` | `CLZ` | leading zeros; `clz64(0) = 64` |
 | `arm64.cnt32` | `(u32) -> u32` | `CNT` + `ADDV` | population count; `cnt32(0) = 0` |
 | `arm64.cnt64` | `(u64) -> u64` | `CNT` + `ADDV` | population count; `cnt64(0) = 0` |
+| `arm64.rorv32` | `(u32, u32) -> u32` | `RORV` | rotate toward the low end by the count modulo 32 |
+| `arm64.rorv64` | `(u64, u64) -> u64` | `RORV` | rotate toward the low end by the count modulo 64 |
+| `arm64.umulh` | `(u64, u64) -> u64` | `UMULH` | the high word of the 128-bit unsigned product |
 
 Laws proven in `Oak.Intrinsics`: `rev` and `rbit` are involutions that
 preserve width; `clz` is bounded by the width, hits the width exactly at
@@ -1321,6 +1324,17 @@ zero, and is zero exactly when the top bit is set; `popcount` is bounded
 by the width, zero on the zero word, the width on the all-ones word, and
 complementary under bitwise not (`popcount_not`: the free-bit count
 `cnt64(^word)` is `64 - cnt64(word)`, the allocator bitmap law).
+`umulh a b` is `⌊a · b / 2^64⌋`: it and the wrapping product are the two
+words of the product over the naturals (`umulh_mul`), it commutes, and it
+is zero against 0 and 1. `rorv` is `BitVec.rotateRight`, which reduces its
+count modulo the width as the instruction does (`rorv32_mod`,
+`rorv64_mod`), and is the identity at zero.
+
+There is no carry row. `ADCS` and `SBCS` read and write the carry flag, and
+an instruction function is a function of Oak integers with no flags
+register; a carry chain is therefore not expressible as a call, and
+`bits.add_carry` and `bits.sub_borrow` have no instruction function to
+equal (`74-bits.md` §3).
 
 ### 3.3 Lowering
 
@@ -1338,6 +1352,17 @@ the compiler's own `__builtin_popcount`, which lowers to exactly `fmov`,
 lanes; an inline-assembly form pinning a vector register serialized the
 scan at half the speed of the SWAR loop (`benchmarks/kernels`). Both lowerings are exercised by the
 executable test suite; the interpreter implementation is the third witness.
+The portable `rorv` is the shift pair with both counts masked below the
+width; the portable `umulh` is the product by 32-bit halves, which needs
+no integer wider than its operands and so builds for 32-bit targets
+without a 128-bit type.
+
+The native AArch64 lane (`94-assembler.md` §9) lowers each row to the
+instruction itself, `cnt` to `fmov`, `cnt`, `addv`, `umov`, and expands a
+function whose body is one expression over these rows at its calls
+(`94-assembler.md` §9.as). The verifier reads a call as the term its ISA
+lowering gives the instruction, so a natively lowered body that calls a
+row is compared with its Oak body term for term.
 
 ## 4. Interpreter semantics
 

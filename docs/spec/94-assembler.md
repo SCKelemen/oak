@@ -393,6 +393,20 @@ explicit distinction between evaluator-modulo counts and Lean's raw shifts;
 it does not refine the Go implementation or establish an end-to-end ASL path.
 No checker, memory-effect, ordering, or authority admission is widened.
 
+**The by-parts high word and the lane-summed count (2026-11-29).** Two more
+value identities are spelled before comparison (§9.as).
+`asm/high_product.go` gives the high word of a 64-bit product computed over
+32-bit halves the `umulh` spelling, under the commutations of its sums,
+products, and masks and either grouping of its three addends, exact in its
+constants; `Oak.Stdlib.Bits.mul_wide_u64_high_is_umulh` proves the algebra
+over the naturals. The executor spells the population count of a
+general-register word, which the machine forms as `fmov`, `cnt`, `addv`,
+`umov`, as the word's `cnt` term (`asm/verify_vector.go`,
+`popcountOfWord`); the equality with the lane-by-lane sum is decided at the
+bit level at both widths in `TestPopcountOfWordIsTheLaneSum`. As above,
+neither proof refines the Go implementation: a near miss of the product and
+a count of the wrong word or lane are each tested to stay refuted.
+
 **Implemented** (`asm/verify.go`, `Oak.AssemblerSemantics`): for a function
 with both an asm unit and an Oak fallback body, the asm gate runs the
 verifier and labels its verdict — **proven** when both sides normalize to
@@ -970,7 +984,7 @@ on the wide moves. By group, with the verifier's status:
 | bit manipulation, extends | `rev rev16 rev32 rbit clz cls sxtb sxth sxtw uxtb uxth` | modeled (`clz` as a priority encoder) |
 | wide moves | `movz movn movk` | modeled |
 | conditional | `csel cset csetm csinc csinv csneg cinc cinv cneg ccmp ccmn` | modeled |
-| multiply, divide | `mul smull umull smaddl umaddl smsubl umsubl smnegl umnegl smulh umulh udiv sdiv` | modeled; two symbolic operands, high products, and division exceed the bit-level budget (evidence); Oak's `/` and `%` trap and stay unlowered |
+| multiply, divide | `mul smull umull smaddl umaddl smsubl umsubl smnegl umnegl smulh umulh udiv sdiv` | modeled; two symbolic operands, high products, and division exceed the bit-level budget (evidence), except that a high word computed by 32-bit halves is spelled `umulh` in the comparison's canonical form and so meets the instruction term for term (§9.as); Oak's `/` and `%` trap and stay unlowered |
 | memory | `ldr str ldp stp ldnp stnp ldrb ldrh strb strh ldrsb ldrsh ldrsw ldpsw ldur stur ldurb ldurh sturb sturh ldursb ldursh ldursw`, the unprivileged `ldtr sttr ldtrb ldtrh sttrb sttrh ldtrsb ldtrsh ldtrsw`, `adr adrp`, `prfm prfum rprfm` | loads through spans and the frame modeled (sign-extending loads sign-extend the element); the unprivileged forms, `adr`/`adrp`, and the prefetches checked only |
 | ordered, exclusive, atomic | `ldar ldxr ldaxr ldapr stlr stxr stlxr ldlar stllr` (+`b`/`h`), the pairs `ldxp ldaxp stxp stlxp`, the LSE set `ldadd ldclr ldeor ldset ldsmax ldsmin ldumax ldumin swp cas` × {`-`,`a`,`l`,`al`} × {`-`,`b`,`h`}, `casp` × {`-`,`a`,`l`,`al`}, the store-only `stadd stclr steor stset stsmax stsmin stumax stumin` × {`-`,`l`} × {`-`,`b`,`h`}, `clrex` | checked: a guarded writable span, one element or pair sized by the value registers, roles per operation (`stxr`/`stxp` write their status register, `cas`/`casp` read every register, the store-only forms write none); trusted by the verifier |
 | branches | `b b.cond cbz cbnz tbz tbnz bl blr br ret ret-xN` | `br`/`blr` checked as an indirect transfer/call; trusted |
@@ -4185,6 +4199,11 @@ The fifty-fourth increment is aggregate helpers (§9 "Aggregate helpers"):
 the native lane expands small record- and array-typed helpers at their
 calls, a field-path argument standing for a read-only parameter without
 a copy (`Oak.Inlining.eval_subst`).
+A later increment is instruction realizations (§9.as): a straight-line
+unsigned function the verifier proves equal to an instruction expression
+is lowered as that instruction and expanded at its calls, and the high
+word of a product by 32-bit halves is spelled `umulh`
+(`Oak.Stdlib.Bits.mul_wide_u64_high_is_umulh`).
 
 The fifty-third increment is fields in registers (§9 "Fields in
 registers"): the scalar fields a loop touches of a top-level record
@@ -11183,3 +11202,190 @@ What remains on the lane says where to go next: of the 104 refusals left,
 it believes uninitialized. Those are §9.an and §9.aq exactly — the
 initialized set carried at labels, and labels seeded from predecessors
 rather than from walk order — now owed to the second checker.
+
+### 9.as Instruction realizations (2026-11-29)
+
+**The rule (`compiler/native_realize.go`, `nativegen/realize.go`,
+`nativegen/inline.go`; AArch64 lane).** A straight-line function over
+fixed-width unsigned integers may compute what one instruction computes —
+the SWAR population count is `CNT`, the swap network `RBIT`, the masked
+shift pair `RORV`, the product by 32-bit halves `UMULH`. The portable body
+is the function's definition (`75-standard-library.md` §11, §18), so the
+lane may emit the instruction only under a machine-checked equality with
+it. The equality is established here by the verifier, per function, and
+never by a rule about the body's shape.
+
+*The search.* A candidate is a function of one or two fixed-width unsigned
+parameters whose body is pure and straight-line: no loop, no element
+access, no match, no effect row, calls only to functions of the same kind
+(`RealizationCandidate`; the gate bounds the search's cost and is not what
+makes a result sound). From the signature alone the lane lists the
+instruction expressions such a function could be, as Oak source over the
+`arm64` instruction functions (`RealizationTemplates`, `92-ffi.md` §3.2):
+
+| Signature | Expressions tried |
+| --- | --- |
+| `(x: uN) -> uM` | `cnt`, `clz`, `clz(rbit)`, `rbit`, `rev` of the operand at 32 or 64 bits; for a narrow `N`, the count less the widening's zeros, the reversal shifted back down, and the trailing count under a sentinel bit at bit `N` |
+| `(x: u32/u64, n: u32/u64)` to `x`'s type | `rorv(x, n)`, `rorv(x, 0 - n)`, and for two `u64` the two orders of `umulh` |
+| `(x: u8/u16, n: u32)` to `x`'s type | `rorv32` of `x` repeated across the word, by `n` and by `0 - n`, truncated |
+| `(a: u64, b: u64)` to a record of two `u64` | `umulh` and `a * b` in either field order, `umulh` in either operand order |
+
+For each expression `R` in turn the lane lowers `R` under the function's
+signature to a body `A` and asks the verifier two questions:
+
+```
+A = the Oak body as written      (every operand; traps included)
+A = R                            (the same comparison, R as the body)
+```
+
+Both proven give `R` equal to the Oak body, through `A`. The first proven
+expression is the function's *realization*; a function with none is
+untouched. Callees are searched before callers, and a callee already
+realized is taken at its realization while its caller is judged.
+
+*What a realization changes.* (1) The function's own native body is
+lowered from `R`, through the candidate search like any body, and held to
+the Oak body **as written**: its verdict is the ordinary one, "proven equal
+to its Oak body", and a lowering of `R` that went through a body rewrite
+(whose result would become the verifier's reference, §9.ag) is not judged
+at all. (2) In every other function of the pass, the callee map the
+lowering and the verifier share holds `R` as the function's body. The
+verifier takes a call at its callee's body on both sides (§8, call
+summaries), so a caller is compared against `R` where it calls the
+function; substituting `R` for the body there is an instance of the
+equality just proven. (3) A scalar function whose body is one expression
+over its parameters, literals, operators, conversions, the scalar `arm64`
+instruction functions, and calls to other such functions is expanded at
+its calls on the native lane (`instructionHelper`), as an aggregate helper
+is (§9 "Aggregate helpers"): the instruction stands where the `bl` was,
+and a wrapper such as `bit_len_u32(x) = 32 - leading_zeros_u32(x)` becomes
+`movz`, `clz`, `sub` in its caller. The source-level inliner leaves a
+`pub` helper alone, so without (3) every use paid a call for one
+instruction.
+
+*What is trusted.* The verifier, as for every native body: its term
+semantics of `clz`, `rbit`, `rev`, `cnt`, `ror`, and `umulh`
+(`Oak.AssemblerSemantics`, `Oak.Intrinsics`, the QEMU and Sail
+differentials) and its decisions. Nothing else: no table says which body
+is which instruction, the realization of a function is recomputed (or read
+from the verdict cache under the cache's key: the lowered assembly, the
+body judged against, the reachable callees, the compiler) in every
+compilation, and a body one constant away from an idiom is refuted by the
+first question — on a witness input, before any diagram is built
+(`TestNativeShapesIdiomsAndNearMisses`: a wrong mask in the population
+count, the byte swap, the bit reversal, the rotation, and the by-parts
+product each lower as written). The search compares values, so a different
+spelling of an idiom — operands commuted, masks on the other side, locals
+renamed — is realized like the standard library's.
+
+**The by-parts product (`asm/high_product.go`).** The counts, reversals,
+and rotations are decided at the bit level. A 64-bit multiplier is not:
+the diagrams leave `umulh` to the witnesses, so `umulh x9, x0, x1` and a
+body that computes the high word over 32-bit halves were two terms no
+decision related, and such a body lowered *as written* with its operands
+in another order was already only witness-checked. The comparison's
+canonical form (`canonical`, §8) now spells the by-parts sum
+
+```
+middle = aH·bL + ((aL·bL) >> 32)
+cross  = (middle & 0xFFFFFFFF) + aL·bH
+high   = aH·bH + (middle >> 32) + (cross >> 32)
+```
+
+as `a umulh b`, for arbitrary 64-bit terms `a` and `b`, under the
+commutations of its sums, products, and masks and either grouping of the
+three addends, exact in the constants and in which half meets which. This
+is a rule in the verifier and so part of its trust base, on the footing of
+the other canonical spellings (`asm/canonical_bitwise.go`): the algebra is
+proved in Lean — `Oak.Stdlib.Bits.mul_wide_u64_high_is_umulh` and
+`by_parts_high_is_umulh`, over the naturals, Lean's standard axioms only —
+and the Go implementation is tested against `math/bits.Mul64` on every
+commutation (`TestHighProductFoldsToUmulh`) and against five near misses
+(`TestHighProductNearMissesStay`); it is not proved to refine the theorem.
+With it, `mul_wide_u64` lowered as `umulh`, `mul` is "the same term on both
+sides" as its Oak body.
+
+**The lane-summed count (`asm/verify_vector.go`).** A population count is
+`fmov`, `cnt`, `addv`, `umov`, which the executor read lane by lane as a
+sum of eight byte counts: the value of the word's `cnt` term, and another
+term. The executor now records that a vector value is a word `fmov` moved
+in, then that its byte lanes are that word's byte counts, then that its
+low lane is their sum, and spells the last move as the word's `cnt`; each
+fact is set by the one instruction that establishes it and belongs to that
+value alone. The equality with the lane-by-lane term is decided at the bit
+level at 32 and 64 bits (`TestPopcountOfWordIsTheLaneSum`), and a count of
+the wrong word or a move of another lane is still a mismatch.
+
+**A realization never costs a caller its proof.** A caller holding a
+callee's instruction is compared with its Oak body term for term, and term
+equality is finer than value equality: a narrow operand's masks, for one,
+are spelled differently by the machine's `and` on a W register and by the
+Oak side's truncation. Where nothing else stands in the way the diagrams
+settle that; beside arithmetic they cannot decide (a product of two
+unknown words) they do not, and the caller would fall from proven to
+witness-checked. So a body the verifier does not follow with realizations
+in place is lowered again as it would be without any — its callees at
+their bodies as written, and a call to an instruction helper left a call,
+summarized at the written body on both sides as any call is — and that form
+is kept when it is proven (`nativegen.KeepInstructionCalls`; the report
+says "keeps its calls"). Of 32 callers written to try this, one realized
+operation each beside a 64-bit product, 15 hold the instruction and are
+proven, nine keep the call and are proven, one (the product read through
+`.high`, which the lane never expanded) calls as it did, proven, and seven
+— the narrow-result operations — are witness-checked as they were before
+any realization
+(`TestNativeRealizationKeepsCallersProven` pins one of each of the first
+two kinds).
+
+**Also.** `arm64.rorv32`, `arm64.rorv64`, and `arm64.umulh` are new
+instruction functions (`92-ffi.md` §3.2); `arm64.cnt32`/`cnt64`, which the
+lane left to the C backend, lower to `fmov`, `cnt`, `addv`, `umov`; a
+subtraction from zero lowers to `neg`.
+
+**Compiler-known portable operations.** Should the library come to call
+compiler-known portable operations (a `count_ones` builtin, say) where it
+now spells the shift-and-mask sequence, the lane needs nothing new of this
+mechanism. Such an operation would arrive as one row per name and width:
+its signature; its *definition*, an Oak body in the portable subset, which
+is what the interpreter runs and what the verifier lowers a call to; and
+its *native expression* over the instruction functions, one of the forms
+in the table above. The lane lowers a call from the expression, the
+verifier takes the operation at its definition, and the obligation is the
+two questions above, asked once per operation in a compilation (or held as
+an `oak prove` theorem `operation(x) == expression(x)`, the form
+`spec/oak/stdlib_bits` already has). An operation whose expression is not
+proven lowers from its definition. A library function whose body is one
+call to such an operation is then an instruction helper, as one over
+`arm64` functions is today.
+
+**Measured** (verdict cache off):
+
+| | before | after |
+| --- | ---: | ---: |
+| instructions in the 45 `bits` bodies | 730 | 446 |
+| `bits` bodies emitted as their instruction | 0 | 32 |
+| `bits` verdicts weaker than "proven" | 0 | 0 |
+| instructions in the six `benchmarks/stdlib` bits loops, lowered natively | 241 | 170 |
+| calls in those loops to an operation that is now realized | 8 | 0 |
+
+The timings are `benchmarks/native/README.md` ("Bits: instruction
+realizations"): four of the six workloads now run at the C backend's
+`-O2` speed or Go's; `mul_wide` is a quarter faster and still behind, the
+record's trip through the frame being most of its loop; `carry` is
+unchanged.
+
+Other programs change only where they hold such a function. In
+`benchmarks/kernels/oak`, lowered whole (54 bodies), two bodies differ:
+`hash__rotr32`, sixteen instructions as written, is realized as
+`arm64.rorv32(x, n)` and is six; and `bench_bitmap`, which calls
+`arm64.cnt64` and so stayed with the C backend, is lowered natively for the
+first time, proven. No verdict moved down.
+
+**Limits.** `ADCS`/`SBCS` have no instruction function (they read and
+write a flag), so a carry chain is not realized. A realized function of
+two words returned in a record keeps the record's lowering around its two
+instructions. The search runs on the AArch64 lane only: the expressions
+are `arm64` functions, and the RV64 lane's assembler has no Zbb, only
+`mulhu`. The RV64 verifier shares the by-parts spelling. Setting
+`OAK_NATIVE_REALIZE=0` turns the search off and lowers every body as
+written.
