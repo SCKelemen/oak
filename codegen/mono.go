@@ -205,7 +205,11 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 			cg.emitTypeUnit(unit, tc)
 			continue
 		}
-		if _, isRecord := recordDefinitionShape(adt); isRecord {
+		if recordLit, isRecord := recordDefinitionShape(adt); isRecord {
+			if len(recordLit.FieldOrder) == 0 {
+				cg.emitPhantomRecord(unit.name)
+				continue
+			}
 			records = append(records, unit)
 		} else {
 			unions = append(unions, unit)
@@ -218,7 +222,11 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 		}
 		instantiation := inst
 		unit := typeEmissionUnit{name: inst.MangledName(), instantiation: &instantiation}
-		if _, isRecord := recordDefinitionShape(template); isRecord {
+		if recordLit, isRecord := recordDefinitionShape(template); isRecord {
+			if len(recordLit.FieldOrder) == 0 {
+				cg.emitPhantomRecord(unit.name)
+				continue
+			}
 			records = append(records, unit)
 		} else {
 			unions = append(unions, unit)

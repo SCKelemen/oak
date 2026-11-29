@@ -397,6 +397,13 @@ func (tc *TypeChecker) invokeInstantiated(expr *ast.InvocationExpression, templa
 	if !tc.validateTemplateRowArguments(expr, template, args) {
 		return nil
 	}
+	// A type argument becomes the type of what the function declares with
+	// it (docs/spec/20-types.md section 3.2).
+	for index, arg := range args {
+		if !tc.requireFunctionTypeArgument(expr, template.Name.Value, index, arg) {
+			return nil
+		}
+	}
 	mangled, ok := tc.instantiateFunctionTemplate(template, args)
 	if !ok {
 		tc.addError(expr, "cannot instantiate %s: type arguments must be mangleable concrete types", template.Name.Value)
@@ -849,6 +856,12 @@ func (tc *TypeChecker) specializeConstrainedCall(expr *ast.InvocationExpression,
 			return
 		}
 		args = append(args, concrete)
+	}
+	// As for an unconstrained template (invokeInstantiated).
+	for index, arg := range args {
+		if !tc.requireFunctionTypeArgument(expr, template.Name.Value, index, arg) {
+			return
+		}
 	}
 	mangled, ok := tc.instantiateFunctionTemplate(template, args)
 	if !ok {

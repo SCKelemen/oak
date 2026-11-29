@@ -102,6 +102,11 @@ func (tc *TypeChecker) parseGenericTypeApplication(expr ast.Expression) (Type, b
 	// then need no special cases); other concrete applications are recorded
 	// for the backend to monomorphize (typechecker/mono.go).
 	if template, isRecordTemplate := tc.recordTemplates[name]; isRecordTemplate {
+		// An argument the template stores in a field is the type of a
+		// value (docs/spec/20-types.md section 3.2).
+		if !tc.requireValueTypeArguments(expr, name, args) {
+			return nil, true
+		}
 		if instantiated := tc.instantiateRecordTemplate(template, args); instantiated != nil {
 			return instantiated, true
 		}

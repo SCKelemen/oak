@@ -1,0 +1,17 @@
+// Record composition defines members and selects no representation
+// (docs/spec/40-records.md section 10), so a composed record is not the type
+// of a value (docs/spec/20-types.md section 3.2). The review found the
+// binding and the construction accepted, the emitted type holding a tag and
+// no field, and the C compiler refusing the field designators.
+// finding: adt-patterns-records F8; type-system F8
+// roadmap: A13
+// probe: adt-patterns-records/p/r3.oak
+// probe: type-system/probes/a/k12_composition.oak
+// frontend: reject OAK-T0901
+Point2: type = struct { x: i32, y: i32 }
+Point3: type = Point2 & { z: i32 }
+
+main: (): i32 {
+  p: Point3 = Point3 { x: 1, y: 2, z: 3 }
+  p.x + p.y + p.z
+}

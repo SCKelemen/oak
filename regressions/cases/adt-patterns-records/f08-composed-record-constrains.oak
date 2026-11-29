@@ -1,0 +1,23 @@
+// A composed record is a constraint: `age_of` accepts every record with the
+// members of both components, and is specialized for the struct that stores
+// them (docs/spec/40-records.md section 10). The review found the composed
+// record accepted as a value and refused by the C compiler; this is the
+// position it has a meaning in.
+// finding: adt-patterns-records F8; type-system F8
+// roadmap: A13
+// probe: adt-patterns-records/p/r3b.oak
+// frontend: accept
+// build: exit 37
+// sanitize: clean
+Named: type = { label: u32 }
+Aged: type = { age: i32 }
+Person: type = Named & Aged
+
+Stored: type = struct { label: u32, age: i32 }
+
+age_of[T: Person]: (record: T): i32 = record.age + i32_bits_u32(record.label)
+
+main: (): i32 {
+  stored: Stored = Stored { label: 7, age: 30 }
+  age_of(stored)
+}

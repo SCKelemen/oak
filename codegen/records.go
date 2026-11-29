@@ -197,6 +197,16 @@ func (cg *CodeGenerator) emitUnsupportedRecordLayout(cName string) {
 	cg.write(fmt.Sprintf("OAK_UNSUPPORTED_RECORD_LAYOUT(%s);\n\n", cName))
 }
 
+// emitPhantomRecord stands in the emitted C for a record declared with no
+// fields. Such a record is not a value type: the checker admits it as a
+// phantom type argument and nowhere a value is declared
+// (docs/spec/20-types.md section 3.2, docs/spec/40-records.md section 11).
+// No C object has its type, so there is no struct to emit, and C has no
+// struct without members to emit it as.
+func (cg *CodeGenerator) emitPhantomRecord(typeName string) {
+	cg.write(fmt.Sprintf("/* %s declares no fields: a phantom marker with no storage (docs/spec/40-records.md section 11) */\n\n", cg.cTypeName(typeName)))
+}
+
 // emitRecordTypeDef emits the struct typedef for a declared record type and
 // the layout assertions binding the emitted C to the proven placement.
 func (cg *CodeGenerator) emitRecordTypeDef(typeName string, recordLit *ast.RecordLiteral) {

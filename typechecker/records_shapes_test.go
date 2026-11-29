@@ -9,7 +9,10 @@ import (
 // type { a, b: u8 } is an order-free structural SHAPE; the struct keyword
 // commits to an ordered concrete layout and, once named, to nominal
 // identity. Both ordered structs over {a, b} satisfy the shape; neither
-// substitutes for the other.
+// substitutes for the other. A shape is satisfied in a constraint
+// position, where the function is specialized for the struct
+// (docs/spec/20-types.md §5.1); a value position admits its own declared
+// type alone (TestDeclaredRecordsDoNotInterchange).
 func TestStructsSatisfyRecordShapes(t *testing.T) {
 	input := `u8_ab: type = { a, b: u8 }
 
@@ -23,7 +26,7 @@ BA: type = struct {
   a: u8
 }
 
-sum: (v: u8_ab): u8 = v.a + v.b
+sum[T: u8_ab]: (v: T): u8 = v.a + v.b
 
 both: (x: AB, y: BA): u8 = sum(x) + sum(y)
 `
@@ -50,7 +53,7 @@ FieldAligned: type = struct {
   a: u8
 }
 
-sum: (v: u8_ab): u8 = v.a + v.b
+sum[T: u8_ab]: (v: T): u8 = v.a + v.b
 
 all: (n: Natural, p: Packed, a: Aligned, f: FieldAligned): u8 =
   sum(n) + sum(p) + sum(a) + sum(f)

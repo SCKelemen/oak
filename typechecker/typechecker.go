@@ -727,6 +727,8 @@ type TypeChecker struct {
 	// with a private synthetic type parameter.
 	rowFunctionTemplates            map[string]bool
 	functionTemplateRowRequirements map[string]map[string]*RecordType
+	// valueTypes serves the value-type judgment (value_types.go).
+	valueTypes valueTypeState
 }
 
 // Env returns the type environment (for use by borrow checker)
@@ -922,6 +924,7 @@ func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{
 			message,
 		)
 	}
+	explainRecordFlow(d, format, args)
 	tc.diagnostics.AddDiagnostic(d)
 }
 
@@ -2734,6 +2737,9 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 			if paramType == nil {
 				return nil
 			}
+			// A literal's parameters and result are value positions as a
+			// declaration's are (docs/spec/20-types.md section 3.2).
+			tc.requireValueType(param.Type, "function literal: parameter "+param.Name.Value, paramType, false)
 			paramTypes = append(paramTypes, paramType)
 			funcEnv.SetType(param.Name.Value, paramType)
 		}
@@ -2750,6 +2756,7 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 		if declaredReturn == nil {
 			return nil
 		}
+		tc.requireValueType(fn.ReturnType, "function literal: result", declaredReturn, true)
 	}
 
 	// Save current environment and switch to function environment
@@ -4636,6 +4643,11 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		// Record types defined as "Name: type = { ... }" are stored as RecordType in the environment
 		// ADT types with a single record variant are also stored as RecordType
 		if recordType, ok := namedType.(*RecordType); ok {
+			// Constructing a record makes a value of its type
+			// (docs/spec/20-types.md section 3.2).
+			if !tc.requireValueType(expr, "record literal "+typeName, recordType, false) {
+				return nil
+			}
 			// Direct record type
 			expectedType = []Type{recordType}
 		}
@@ -5027,6 +5039,13 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				return
 			}
 		}
+		// A binding holds a value, so its type is a value type
+		// (docs/spec/20-types.md section 3.2). The name keeps its declared
+		// type, so the uses that follow are not reported a second time.
+		if !tc.requireValueType(stmt.Type, "variable "+stmt.Name.Value, varType, stmt.Value != nil) {
+			tc.env.SetType(stmt.Name.Value, varType)
+			return
+		}
 		savedDeclared := tc.initializerDeclaredType
 		tc.initializerDeclaredType = varType
 		defer func() { tc.initializerDeclaredType = savedDeclared }()
@@ -5148,6 +5167,12 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				if tc.rejectBufferValue(stmt.Value, inferredType, "copied into another binding") {
 					return
 				}
+				// The inferred type is the type of a value as well
+				// (docs/spec/20-types.md section 3.2).
+				if !tc.requireValueType(stmt.Value, "variable "+stmt.Name.Value, inferredType, true) {
+					tc.env.SetType(stmt.Name.Value, inferredType)
+					return
+				}
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
@@ -5200,6 +5225,11 @@ func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
 // directional and recursive; Type.Equals is broader and cannot safely decide
 // lattice identity or nested value flow.
 func (tc *TypeChecker) representationPreservingAssignable(valueType, targetType Type) bool {
+	// Two declared records are two representations, whatever their fields
+	// (docs/spec/20-types.md sections 5 and 5.1; value_types.go).
+	if declaredRecordFlowRefused(valueType, targetType) {
+		return false
+	}
 	if latticeAtomIdentical(valueType, targetType) {
 		return true
 	}
@@ -5469,6 +5499,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 			tc.addError(stmt.Receiver.Type, "method %s: invalid receiver type", stmt.Name.Value)
 			return
 		}
+		// A receiver is the method's first parameter.
+		tc.requireValueType(stmt.Receiver.Type, fmt.Sprintf("receiver %s of %s", stmt.Receiver.Name.Value, stmt.Name.Value), receiverType, false)
 		funcEnv.SetType(stmt.Receiver.Name.Value, receiverType)
 	}
 
@@ -5501,6 +5533,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		if tc.rejectBufferValue(param.Type, paramType, "a parameter") {
 			return
 		}
+		// A parameter receives a value (docs/spec/20-types.md section 3.2).
+		tc.requireValueType(param.Type, fmt.Sprintf("parameter %s of %s", param.Name.Value, stmt.Name.Value), paramType, false)
 		if param.Variadic {
 			// The body sees the trailing parameter as a read-only view of a
 			// caller-owned argument array (docs/spec/10-syntax.md).
@@ -5522,6 +5556,10 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	}
 	if tc.rejectBufferValue(stmt.ReturnType, returnType, "returned") {
 		return
+	}
+	// A result is a value, or never (docs/spec/20-types.md section 3.2).
+	if stmt.ReturnType != nil {
+		tc.requireValueType(stmt.ReturnType, fmt.Sprintf("function %s: result", stmt.Name.Value), returnType, true)
 	}
 
 	// Pre-bind the declared signature so the body can reference itself:
@@ -5663,6 +5701,11 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 					// Collect all record types from the intersection and merge them
 					recordType := tc.normalizeIntersectionToRecord(intersection)
 					if recordType != nil {
+						// Composition forms a semantic record and selects no
+						// representation (docs/spec/40-records.md section
+						// 10): the name is a constraint, never the type of a
+						// value (value_types.go).
+						tc.noteComposedRecord(stmt.Name.Value, recordType)
 						recordScheme := Generalize(recordType, tc.env)
 						tc.env.Set(stmt.Name.Value, recordScheme)
 					}
@@ -5740,6 +5783,9 @@ func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
 			if payloadType == nil {
 				tc.addError(variant.Payload, "ADT %s variant %s: invalid payload type", stmt.Name.Value, variantName)
 			} else {
+				// A payload is stored in the sum's value
+				// (docs/spec/20-types.md section 3.2).
+				tc.requireValueType(variant.Payload, fmt.Sprintf("ADT %s variant %s: payload", stmt.Name.Value, variantName), payloadType, false)
 				tc.adtPayloadTypes[stmt.Name.Value][variantName] = payloadType
 			}
 		}
@@ -5824,6 +5870,11 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 		if recordLit.Layout != nil && recordLit.Layout.Packed && fieldType != nil && ContainsAtomicStorage(fieldType) {
 			tc.addError(fieldExpr, "record type %s: packed records cannot contain atomic storage (field %s); misaligned atomics are undefined behavior", typeName, fieldName)
 		}
+		// A field is stored in the record's value
+		// (docs/spec/20-types.md section 3.2).
+		if fieldType != nil {
+			tc.requireValueType(fieldExpr, fmt.Sprintf("record type %s field %s", typeName, fieldName), fieldType, false)
+		}
 		if fieldType == nil {
 			// fieldExpr might be an expression, try to use it as a node
 			if node, ok := fieldExpr.(ast.Node); ok {
@@ -5869,11 +5920,12 @@ func (tc *TypeChecker) parseRecordTypeFromLiteral(recordLit *ast.RecordLiteral) 
 		}
 	}
 
-	// Canonicalize empty record {} to Unit
-	if len(fields) == 0 {
-		return &UnitType{}
-	}
-
+	// A declaration with no fields keeps its record type: a named empty
+	// struct is nominally distinct from Unit and from every other empty
+	// struct (docs/spec/40-records.md section 11, docs/spec/20-types.md
+	// section 2), which is what lets it serve as a phantom marker. It is
+	// not a value type (value_types.go), so no backend stores one.
+	//
 	// The struct keyword commits the declaration to concrete ordered
 	// representation — and, once named, to nominal identity. A plain
 	// { ... } declaration stays a structural shape.

@@ -12,7 +12,10 @@ import (
 )
 
 // Choice has 2^64+1 elements. Wide has just
-// two elements, whose ranks differ in its first field.
+// two elements, whose ranks differ in its first field. Single is a type
+// with one value that is a value type: a sum with one variant. A struct
+// with no fields has one value too and cannot be a field
+// (docs/spec/20-types.md section 3.2).
 func TestSolverFiniteDomainCoverage(t *testing.T) {
 	var fields strings.Builder
 	fields.WriteString("flag: Bool")
@@ -22,7 +25,7 @@ func TestSolverFiniteDomainCoverage(t *testing.T) {
 	src := `Pair16: type = struct { a: u16, b: u16 }
 World: type = struct { left: Pair16, right: Pair16 }
 Choice: type = Safe | Other: World
-Single: type = struct { }
+Single: type = | Only
 Wide: type = struct { ` + fields.String() + ` }
 only_safe: theorem (x: Choice) = x ? | .Safe => true | .Other(_) => false
 never_set: theorem (v: Wide) = !v.flag

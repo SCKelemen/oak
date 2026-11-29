@@ -604,6 +604,11 @@ func (tc *TypeChecker) resolveRecordTemplateApplication(expr ast.Expression) (Ty
 		}
 		args = append(args, arg)
 	}
+	// An argument the template stores in a field is the type of a value
+	// (docs/spec/20-types.md section 3.2).
+	if !tc.requireValueTypeArguments(expr, name, args) {
+		return nil, true
+	}
 	if instantiated := tc.instantiateRecordTemplate(template, args); instantiated != nil {
 		return instantiated, true
 	}
@@ -661,6 +666,10 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		if fieldType == nil {
 			return nil
 		}
+		// A template's fields are checked with each instantiation, so
+		// this is where a field type the template itself writes is seen
+		// (docs/spec/20-types.md section 3.2).
+		tc.requireValueType(field.Value, fmt.Sprintf("record type %s field %s", template.Name.Value, field.Name), fieldType, false)
 		fields[field.Name] = fieldType
 		order = append(order, field.Name)
 	}

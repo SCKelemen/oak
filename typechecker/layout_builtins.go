@@ -192,6 +192,12 @@ func (tc *TypeChecker) resolveLayoutBuiltin(expr *ast.InvocationExpression) (Typ
 			tc.addError(expr, "%s requires a declared record or primitive type, not an anonymous shape", callee.Value)
 			return nil, true
 		}
+		if len(t.Fields) == 0 {
+			// A record with no fields is never storage, so no lane has a
+			// layout to report for it (docs/spec/40-records.md section 11).
+			tc.addError(expr, "%s requires a type that has storage: %s has no fields and is not a value type", callee.Value, t.Name)
+			return nil, true
+		}
 		query.TypeName = t.Name
 		query.Record = true
 	case *PrimitiveType:

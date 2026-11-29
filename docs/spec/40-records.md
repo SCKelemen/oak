@@ -137,6 +137,12 @@ BA: type = struct { b: u8, a: u8 }     // different layout, different type
 `AB` and `BA` are distinct nominal types with distinct layouts, and both
 satisfy `u8_ab`. The representation choice is never part of `Shape`.
 
+Satisfaction is a constraint relation (§3), not value flow: a record value
+flows only to a position of its own declared type (`20-types.md` §5.1). A
+function that accepts every record with the fields of `u8_ab` takes the
+shape as a constraint, `sum[T: u8_ab]: (v: T): u8`, and is specialized for
+each struct; a parameter declared `v: u8_ab` takes a `u8_ab`.
+
 This is the earlier Oak distinction between the **type layer** and the **layout layer**, made explicit in the modern Semantic IR.
 
 ## 6. Natural ordered representation
@@ -514,6 +520,13 @@ Duplicate field names are accepted only if their semantic types and correctness-
 
 Representation does not automatically compose with semantic record composition. If the resulting type needs concrete storage, its representation must be selected/resolved independently.
 
+No form selects one yet, so a composed record is not a value type
+(`20-types.md` §3.2). It constrains a type parameter, `[T: Point3]`, as any
+shape does. Written as the type of a binding, a parameter, a result, a
+field, an element or a payload, or constructed as `Point3 { ... }`, it is
+refused with `OAK-T0901`, which gives the `struct` declaration that stores
+those members: `Point3: type = struct { x: i32, y: i32, z: i32 }`.
+
 ## 11. Empty records, empty structs, and Unit
 
 An empty semantic record has one value and zero members. It has the same semantic cardinality as Unit, but named types remain nominally distinct.
@@ -523,6 +536,16 @@ An empty natural struct has zero data bytes and alignment 1 in the natural repre
 The canonical procedure-like return spelling is `()`.
 
 Named empty marker types are useful as phantom tags even when a selected runtime representation is zero-sized.
+
+No backend represents a zero-sized value, so a record with no fields is not
+a value type (`20-types.md` §3.2): it is not the type of a binding, a
+parameter, a result, a field, an element or a payload, it is not
+constructed, and `size_of`, `align_of` and `offset_of` have no storage to
+describe for it. Each of these is an error where it is written
+(`OAK-T0901`). As a phantom type argument it is what this section says:
+with `Fresh: type = struct { }` and `Sealed: type = struct { }`,
+`Segment[Fresh]` and `Segment[Sealed]` are distinct types with the layout of
+`Segment`'s own fields, and no backend emits anything for the two markers.
 
 ## 12. Metadata: typed field tags
 

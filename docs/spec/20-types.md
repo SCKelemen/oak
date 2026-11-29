@@ -101,6 +101,44 @@ no expected type, incompatible arm representations are an error rather than an
 implicitly tagged join. A future dynamic `any` or first-class union feature
 must specify its representation and conversions before relaxing this rule.
 
+### 3.2 Value types
+
+A **value type** is a type whose values have a runtime representation, and
+only a value type may be the type of a binding, a parameter, a result, a
+record field, an array, view or span element, a sum-type payload, or a type
+argument that a generic declaration puts in one of those positions.
+
+A type that takes part in checking without a representation is not one:
+
+| Type | Why it is not a value type | What to write |
+| --- | --- | --- |
+| `any` | No representation is specified for it (§2). | The type the value has, or a sum type of the alternatives. |
+| `never` | It has no values (§2). It is the type of a result, and of a binding whose initializer does not return; it has no zero value, so such a binding needs that initializer. | The type of the value the position holds. |
+| `A & B` in an annotation | A meet is not a runtime value (§3.1). `&` composes records in a type declaration (§7) and joins constraints (§8). | A declared `struct` with the fields of both, or the constraint `[T: A & B]`. |
+| An interface | It is a predicate over types (§8). | The constraint `[T: Reader]`. |
+| A record shape that no declaration names, `{ a: u8 }`, and an extensible record `{ r \| a: u8 }` anywhere but a function's parameter list | A shape has no layout until a declaration names it (`40-records.md` §1, §15). | A declared record; a constraint on a type parameter where any record with those fields will do. |
+| A composed record, `Point3: type = Point2 & { z: i32 }` | Composition defines members and selects no representation (§7, `40-records.md` §10). | A `struct` declared with those fields. The composed name remains a constraint. |
+| A record or struct with no fields | Its representation is zero bytes (`40-records.md` §11), and no backend represents a zero-sized value. | `()` for the unit value. The record remains a phantom type argument (§9). |
+
+The checker decides this where the type is written: at each of those
+positions, for the annotated and for the inferred type of a binding, and at
+a construction `T { ... }`, which makes a value of `T`. It reports
+`OAK-T0901`, naming the component that is not a value type and what to write
+instead. Nothing that fails the rule reaches a backend, so `oak vet` and
+`oak build` agree on it.
+
+A type argument is in a value position when the generic declaration writes
+its parameter in a field or a payload: directly, as an element, in a
+function type, or as an argument that another declaration holds. A
+parameter the declaration never writes there is a phantom (§9), and its
+argument is not the type of any value: with `Fresh: type = struct { }` and
+`Segment[S]: type = struct { id: u32 }`, `Segment[Fresh]` is a value type
+with the layout of `id`. A type argument of a generic function that is
+never a value type is refused where the function is instantiated. A record
+with no fields may be a phantom there, and the instantiated function is
+checked like any other, so a parameter or a binding of that type is
+reported in it.
+
 ## 4. ADTs are tagged sums, not ordinary union values
 
 An Oak declaration such as:
@@ -171,11 +209,19 @@ u8_ab: type = { a, b: u8 }             // shape: order-free
 AB: type = struct { a: u8, b: u8 }     // ordered layout, nominal
 BA: type = struct { b: u8, a: u8 }     // different layout, different type
 
-sum: (v: u8_ab): u8 = v.a + v.b        // AB and BA both satisfy u8_ab
+sum[T: u8_ab]: (v: T): u8 = v.a + v.b  // AB and BA both satisfy u8_ab
 ```
 
 `AB` and `BA` never substitute for each other (nominal, and their layouts
-differ), but both flow into `u8_ab` positions. Anonymous shapes and shape
+differ), and both satisfy `u8_ab` where it is a constraint: `sum` is
+specialized for each. Satisfaction is not value flow. **A record value
+flows only to a position of its own declared type.** A parameter declared
+`v: u8_ab` takes a `u8_ab` and refuses an `AB`, and one declared semantic
+record does not flow into another that lists the same fields (§5): each
+declaration is a separate representation, and no conversion between them is
+specified. The mismatch is `OAK-T1101`, and it names the constraint form. A
+record literal that names no type takes the type of its position, so
+`p: u8_ab = { a: 1, b: 2 }` constructs a `u8_ab`. Anonymous shapes and shape
 *constraints* (§9 of `10-syntax.md`) remain satisfaction checks, not
 identity. Grouped field names (`a, b: u8`) declare each name at the shared
 type, in written order.
@@ -222,6 +268,11 @@ Duplicate fields are legal only when their types and required semantic attribute
 
 Composition does not imply that the resulting type has the same runtime representation policy as any component. Representation composition must be established separately.
 
+No form establishes it yet. A composed record is therefore a semantic record
+with no representation: it constrains a type parameter (`[T: Point3]`), and
+it is not a value type (§3.2). Storage for those members is a `struct`
+declared with them.
+
 ## 8. Interface constraints are predicates
 
 An interface constraint describes requirements on a type's operations. It is best understood as a predicate over types, not as a runtime interface object.
@@ -264,6 +315,10 @@ Id[T]: type = u64
 can make `Id[User]` distinct from `Id[Order]` while both lower to the same machine representation.
 
 Phantom identity belongs to the type axis. It must not silently add runtime fields.
+
+The argument of a phantom parameter is not the type of any value, so it need
+not be a value type (§3.2): a marker may be a struct with no fields
+(`Fresh: type = struct { }`, `40-records.md` §11).
 
 A record template's literal takes its type arguments from the expected
 type (`Segment { ... }` against `Segment[Fresh]`), or is an error asking for
