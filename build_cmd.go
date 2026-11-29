@@ -142,6 +142,8 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 		if code := checkSanitize("oak build", stderr, o.sanitize, tgt, o.native || o.link != "c" || o.verified, asmGiven, &o.asm); code != 0 {
 			return code
 		}
+	}
+	if len(o.sanitize.Runtime()) > 0 {
 		if o.emitC || strings.HasSuffix(o.output, ".c") {
 			fmt.Fprintln(stderr, "oak build: --sanitize builds an executable; --emit-c writes C, which a sanitizer instruments only when the C is compiled with its flags (docs/spec/115-tooling.md section 1a)")
 			return 2
@@ -246,6 +248,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	}
 	if o.optReport {
 		comp = comp.WithOptReport()
+	}
+	if o.sanitize.Has(toolchain.Elision) {
+		comp = comp.WithElisionAudit()
 	}
 	if o.verified {
 		comp = comp.WithVerifiedProfile()
@@ -485,7 +490,9 @@ func checkSanitize(command string, stderr io.Writer, set toolchain.Sanitizers, t
 		fmt.Fprintf(stderr, "%s: --sanitize: %v\n", command, err)
 		return 2
 	}
-	if native {
+	// The elision audit is the compiler's own and reaches native bodies
+	// too; only the runtime sanitizers need the C path.
+	if native && len(set.Runtime()) > 0 {
 		fmt.Fprintf(stderr, "%s: --sanitize instruments the emitted C, and natively lowered bodies are machine code no sanitizer sees; drop --native, --link oak and --verified\n", command)
 		return 2
 	}

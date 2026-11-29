@@ -20,6 +20,14 @@ the default `-O2`, `--sanitize` runs the Oak side under ASan/UBSan for
 correctness only, `--skip-go` times Oak alone, and `--inspect DIR` keeps
 the generated C.
 
+For the end-to-end stream copy workload, run
+`python3 benchmarks/stdlib/streamcopy/run.py --output /tmp/streamcopy.json`.
+It builds the Oak example and C and Go references, verifies each binary's
+output by SHA-256, then times a 64 MiB cached regular file copied to
+`/dev/null`. All three use 32 KiB scratch. The Go reference wraps its file
+descriptors as `io.Reader` and `io.Writer` to select the userspace path in
+`io.CopyBuffer`. Each timed trial includes process startup.
+
 ## What is measured
 
 Each workload is one operation over one deterministic corpus, generated
@@ -36,6 +44,7 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `stream/limited_frames` | Read consecutive 257-byte frames into a 64-byte span with `stream.read_limited` | `io.LimitedReader` over `bytes.Reader` | bounded `memcpy` | 16,384 frames at full scale. Each read contributes its first and last byte to a checksum. Each frame ends with an EOF probe. |
 | `bufio/short`, `bufio/long`, `bufio/mixed` | Split a byte buffer into lines and checksum the lengths | `bufio.ScanLines` | libc `memchr` | About 4 MiB of 32-byte, 4096-byte, or mixed 1–4097-byte records. The mixed widths vary alignment and cross the 32- and 64-byte scan boundaries. |
 | `bufio/reader_mixed` | `bufio.poll_line` and `bufio.supply` with an 8 KiB reader and `stream.read` | `bufio.Scanner` over `bytes.Reader` with an 8 KiB buffer | — | Same mixed records and checksum, including copying from the memory source, refills and compaction. |
 | `bits/count_ones`, `bits/zeros`, `bits/reverse`, `bits/rotate`, `bits/carry`, `bits/mul_wide` | `bits.count_ones_u64`; `leading_zeros`/`trailing_zeros`/`bit_len`; `reverse_bits`/`reverse_bytes`; `rotate_left_u64`/`rotate_right_u32`; `add_carry`/`sub_borrow`; `mul_wide_u64` (the last four as dependent chains) | `math/bits` | compiler builtins (`__builtin_popcountll`, `clzll`, `ctzll`, `bswap64`, overflow builtins, `unsigned __int128`) | 4,000,000 u64 of mixed bit lengths |

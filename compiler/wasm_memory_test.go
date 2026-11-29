@@ -207,7 +207,9 @@ for(const total of [0,1,8,16,17,33,256]) {
   const pats=[];
   let end=0;
   for(let j=0;j<total;j++) {
-    const p=[(j*71)&255, 255-(j&15), (j^128)&255];
+    // The first literal of group two extends the first literal of group one.
+    // A single candidate position must contribute to both group counts.
+    const p=j===16 ? [...pats[0],0] : [(j*71)&255, 255-(j&15), (j^128)&255];
     if(j%2) p.push(0);
     pats.push(p);
     view.setUint32(starts+j*4,end,true);
@@ -254,6 +256,7 @@ for(const total of [0,1,8,16,17,33,256]) {
       bytes.fill(0xcc,at);
       bytes.set(p,at+n-p.length);
       if(n>=p.length+7) bytes.set(p,at+4);
+      if(j===16 && n>=68) bytes.set(p,at+63);
       check(n,at);
       if(p.length===4) {
         bytes[at+n-1]^=255;

@@ -2233,7 +2233,10 @@ func executeBodyChunk(fn *Function, sig *ast.FunctionStatement, concrete map[str
 	// budget the body runs again merging its paths at their joins
 	// (joinPoints), linear in the forks rather than exponential.
 	result, exec, reason, ok := executeBodyChunkJoining(fn, sig, concrete, half, chunk, false)
-	if !ok && strings.HasPrefix(reason, "more paths than the verifier's budget") {
+	if !ok && (strings.HasPrefix(reason, "more paths than the verifier's budget") || (exec != nil && exec.incompatibleLoopPaths)) {
+		// A fork can make a later loop constant on one arm and symbolic
+		// on the other. Joining the incoming values lets the shared site
+		// run once with its full input. All proof obligations are rebuilt.
 		return executeBodyChunkJoining(fn, sig, concrete, half, chunk, true)
 	}
 	if ok && exec != nil && !exec.loopsInLayoutOrder() {
@@ -2744,6 +2747,9 @@ type pathExecutor struct {
 	// the range of indices the site's events occupy. A site reached again
 	// on another path reuses them (asm/loops.go, loopSite).
 	sites map[string]loopSite
+	// The same loop or call site produced incompatible summaries on
+	// diverging paths during this execution.
+	incompatibleLoopPaths bool
 	// joins: each forward conditional branch's immediate post-dominator
 	// (joinPoints) — the item where its two paths meet again, at which
 	// the executor merges their states into one continuation instead of
@@ -6747,8 +6753,20 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 	for name := range leaves {
 		names = append(names, name)
 	}
-	sort.Strings(names)
 	arg, _, isRecord := lo.recordSpanAtRoot(span)
+	// Match the aggregate copy's layout order, including element 9 before
+	// element 10. The value was read in full before any leaf is written.
+	sort.Slice(names, func(i, j int) bool {
+		a, knownA := arg.leavesByName[names[i]]
+		b, knownB := arg.leavesByName[names[j]]
+		if knownA != knownB {
+			return knownA
+		}
+		if knownA {
+			return a < b
+		}
+		return names[i] < names[j]
+	})
 	for _, name := range names {
 		memory, at := span+name, idx
 		width := 0
