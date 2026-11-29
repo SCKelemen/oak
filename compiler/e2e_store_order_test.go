@@ -15,7 +15,7 @@ func TestE2EIndexedStoreOrder(t *testing.T) {
 	const advance = "i: u32 = 0\n  while i < u32(1) {\n    cursor = cursor + u32(1000)\n    i = i + u32(1)\n  }\n"
 	cases := map[string]string{
 		"global index, owned array": "cursor: u32 = 0\nnext_byte: (): u8 {\n  " + advance + "  u8(42)\n}\n\nmain: (): i32 {\n  buf: [4]u8\n  buf[cursor] = next_byte()\n  i32(buf[0])\n}\n",
-		"global index, span": "cursor: u32 = 0\nnext_byte: (): u8 {\n  " + advance + "  u8(42)\n}\n\nfill: (out: [*]u8): () {\n  out[cursor] = next_byte()\n}\n\nmain: (): i32 {\n  buf: [4]u8\n  fill(span(&buf))\n  i32(buf[0])\n}\n",
+		"global index, span":        "cursor: u32 = 0\nnext_byte: (): u8 {\n  " + advance + "  u8(42)\n}\n\nfill: (out: [*]u8): () {\n  out[cursor] = next_byte()\n}\n\nmain: (): i32 {\n  buf: [4]u8\n  fill(span(&buf))\n  i32(buf[0])\n}\n",
 		"call index evaluated once": "calls: u32 = 6\nnext: (): u32 {\n  i: u32 = 0\n  while i < u32(1) {\n    calls = calls + u32(1)\n    i = i + u32(1)\n  }\n  calls\n}\n\nmain: (): i32 {\n  a: [8]u8\n  a[next()] = u8(42)\n  i32(a[7])\n}\n",
 		// The same rule for an operator: the global is read before the
 		// call that changes it (1 + 41).
