@@ -181,12 +181,25 @@ func TestFactorialShapedRecursionLowersToLoop(t *testing.T) {
 	}
 }
 
-// A self call inside a non-lowerable arm (binding pattern) fails closed to
-// the recorded obligation.
-func TestSelfCallInBindingArmIsNotLowered(t *testing.T) {
+// A self call in a catch-all binding arm is a lowerable tail site: the
+// backend declares the binding inside the arm (codegen emitCatchAllBinding),
+// so the recursion compiles to a loop with no recorded obligation.
+func TestSelfCallInBindingArmIsLowered(t *testing.T) {
 	result := analyze(t, "fn f(n: i32) -> i32 {\nn ?\n  | 0 -> 0\n  | m -> f(m - 1)\n}")
+	if !result.LoopLowered["f"] {
+		t.Fatal("a self call in a catch-all binding arm must be loop-lowered")
+	}
+	if got := countCode(result, CodeTailRecursionObligation); got != 0 {
+		t.Fatalf("a lowered tail cycle recorded %d %s obligations: %#v", got, CodeTailRecursionObligation, result.Diagnostics())
+	}
+}
+
+// A self call under a match the backend cannot lower (a non-identifier
+// scrutinee) fails closed to the recorded obligation.
+func TestSelfCallUnderNonIdentifierScrutineeIsNotLowered(t *testing.T) {
+	result := analyze(t, "fn f(n: i32) -> i32 {\n(n - 1) ?\n  | 0 -> 0\n  | _ -> f(n - 1)\n}")
 	if result.LoopLowered["f"] {
-		t.Fatal("binding-pattern arm must not be loop-lowered")
+		t.Fatal("a match over a non-identifier scrutinee must not be loop-lowered")
 	}
 	if got := countCode(result, CodeTailRecursionObligation); got != 1 {
 		t.Fatalf("non-lowerable tail cycle produced %d %s records, want exactly 1: %#v",
