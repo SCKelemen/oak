@@ -37,7 +37,7 @@ expression: (b: Bool): i32 = b ? { return 38 } | 7
 		{"expression", 38, 7},
 	} {
 		fmt.Fprintf(&oakMain, "  assert(%s(true) == %d && %s(false) == %d)\n", tc.function, tc.taken, tc.function, tc.untaken)
-		fmt.Fprintf(&declarations, "extern int32_t oak_%s(int);\n", tc.function)
+		fmt.Fprintf(&declarations, "extern int32_t oak_%s(Bool);\n", tc.function)
 		fmt.Fprintf(&calls, "  if (oak_%s(1) != %d || oak_%s(0) != %d) return %d;\n", tc.function, tc.taken, tc.function, tc.untaken, i+1)
 	}
 	source := functions + oakMain.String() + " 42\n}\n"
@@ -58,7 +58,7 @@ expression: (b: Bool): i32 = b ? { return 38 } | 7
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	driver := "#include <stdint.h>\n" + declarations.String() + "int main(void) {\n" + calls.String() + "  return 0;\n}\n"
+	driver := "#include <stdint.h>\ntypedef enum oak_Bool { oak_Bool_False, oak_Bool_True } Bool;\n" + declarations.String() + "int main(void) {\n" + calls.String() + "  return 0;\n}\n"
 	if err := os.WriteFile(filepath.Join(dir, "driver.c"), []byte(driver), 0600); err != nil {
 		t.Fatal(err)
 	}
