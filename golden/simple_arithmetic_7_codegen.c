@@ -418,7 +418,8 @@ static inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }
 static inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }
 static inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }
 #endif
-#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)
+/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */
+#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 
 /* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */
 static Bool oak_is_valid_utf8(oak_view_u8 v) {
@@ -474,7 +475,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-// @source: unknown.oak:5:0-8:4
+// @source: unknown.oak:5:0-8:16
 // @package: main
 // @kind: ADT
 // @identifier: Status
@@ -490,7 +491,7 @@ typedef struct oak_Status {
 
 typedef char oak_union_layout_Status[ (sizeof(oak_Status) == 4u && _Alignof(oak_Status) == 4u && offsetof(oak_Status, tag) == 0u) ? 1 : -1 ];
 
-// @source: unknown.oak:6:4
+// @source: unknown.oak:6:4-6:6
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::Ok
@@ -500,7 +501,7 @@ static inline oak_Status oak_Status_Ok(  ) {
     return res;
 }
 
-// @source: unknown.oak:7:4
+// @source: unknown.oak:7:4-7:12
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::NotFound
@@ -510,7 +511,7 @@ static inline oak_Status oak_Status_NotFound(  ) {
     return res;
 }
 
-// @source: unknown.oak:8:4
+// @source: unknown.oak:8:4-8:16
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::Unauthorized
@@ -529,14 +530,24 @@ static const i32 x = ((i32)(8));
 #define OAK_INLINE extern inline __attribute__((always_inline))
 i32 oak_main( void );
 
-// @source: unknown.oak:10:0-29:0
+// @source: unknown.oak:10:0-29:1
 // @package: main
 // @kind: function
 // @identifier: main
 // @signature: fn main() -> i32
 i32 oak_main(  ) {
     i32 y   = oak_mul_i32( x, 2 )  ;
-    string result   = ( ( x == 5 ) ? ( (string) { .data = (u8*)str_lit_0, .len = 4 } ) : ( x == 8 ) ? ( (string) { .data = (u8*)str_lit_1, .len = 5 } ) : ( (string) { .data = (u8*)str_lit_2, .len = 5 } ) )  ;
+    string oak__seq_0;
+    if ( x == 5 ) {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_0, .len = 4 } );
+    }
+    else if ( x == 8 ) {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_1, .len = 5 } );
+    }
+    else {
+      oak__seq_0 = ( (string) { .data = (u8*)str_lit_2, .len = 5 } );
+    }
+    string result   = oak__seq_0  ;
     oak_Status status1   = oak_Status_Ok()  ;
     oak_Status status2   = oak_Status_NotFound()  ;
     i32 code   = 0  ;

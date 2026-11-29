@@ -147,15 +147,21 @@ returns a named domain outcome rather than discarding one fact to fit
 `Result`. Anonymous tuple conventions must not become a second multiple-return
 mechanism.
 
-The current bootstrap implementation spells `Optional[T]` as `Option[T]` and
-also exports byte and collection operations unqualified. That is implementation
+The bootstrap prelude exports the specified `Ordering`. A package importing
+`std` that previously declared `Ordering` can remove its local declaration.
+
+The prelude accepts `Optional[T]` and the earlier `Option[T]` spelling.
+They use one nominal declaration, including its constructor tags and generated
+C representation. Existing functions can take one spelling and return the
+other. New APIs use `Optional[T]`.
+
+The bootstrap prelude also exports byte and collection operations unqualified. That is implementation
 history, not the v1 boundary. Byte sequences, bounded bitsets, fixed-width
 byte-order conversion, contiguous byte queues/builders, and bounded array lists
 now have qualified `bytes`, `bitset`, `endian`, `buffer`, and `array_list`
 packages specified by `76-bytes.md` through `81-array-list.md`, with flat
 spellings derived only for compatibility.
-Migrating
-the canonical type name, removing those spellings, and cutting the remaining
+Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 
@@ -186,7 +192,9 @@ an overly broad package. In particular:
 - paths do not perform filesystem access;
 - codecs do not perform I/O;
 - ordinary hashing is separate from cryptographic and constant-time claims;
-- portable algorithms do not expose a target ABI in their public signatures.
+- portable algorithms do not expose a target ABI in their public signatures;
+- replicated data types (`crdt`, [106-crdt.md](106-crdt.md)) depend on
+  `causal_frontier` alone: no clock, transport, allocator, or identity.
 
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives

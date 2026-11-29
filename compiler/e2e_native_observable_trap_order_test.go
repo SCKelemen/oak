@@ -1,0 +1,84 @@
+package compiler
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+
+	"github.com/SCKelemen/oak/asm"
+)
+
+func TestDarwinTrapBeforeLaterArgumentEffect(t *testing.T) {
+	requireDarwinArm64Host(t)
+	const source = `
+bump: (v:[*]u32): u32 {
+  v[0] = v[0] + u32(1)
+  v[0]
+}
+checked_index: (v:[*]u32,i:u32): u32 = v[i] + bump(v)
+checked_div: (v:[*]u32,d:u32): u32 = u32(11) / d + bump(v)
+`
+	// The parent can read an observable write even after the child traps.
+	// The successful inputs force both calls to perform the write, too.
+	const harness = `
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <signal.h>
+#include <stdint.h>
+typedef struct { uint32_t *base; uint32_t len; } Span;
+extern uint32_t oak_checked_div(Span,uint32_t);
+extern uint32_t oak_checked_index(Span,uint32_t);
+static void trapped(int signal_number) { (void)signal_number; _exit(47); }
+int main(void) {
+  uint32_t *cell=mmap(0,4096,PROT_READ|PROT_WRITE,MAP_SHARED|MAP_ANON,-1,0);
+  if (cell==MAP_FAILED) return 1;
+  Span v={cell,1};
+  *cell=1; if (oak_checked_index(v,0)!=3 || *cell!=2) return 2;
+  *cell=1; if (oak_checked_div(v,1)!=13 || *cell!=2) return 3;
+  for (int i=0; i<2; i++) {
+    *cell=1;
+    pid_t child=fork();
+    if (child<0) return 4;
+    if (child==0) {
+      signal(SIGTRAP,trapped); signal(SIGILL,trapped); signal(SIGABRT,trapped);
+      if (i==0) oak_checked_index(v,1); else oak_checked_div(v,0);
+      _exit(0);
+    }
+    int status;
+    if (waitpid(child,&status,0)!=child || !WIFEXITED(status) || WEXITSTATUS(status)!=47) return 5;
+    if (*cell!=1) return 6;
+  }
+  return 0;
+}
+`
+	comp := New().WithSource("trap_order.oak", source)
+	dir := t.TempDir()
+	c, err := comp.EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	obj, err := comp.WithVerifiedProfile().EmitNativeObject(asm.MachO).Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string][]byte{"caller.c": []byte(harness), "generated.c": []byte(c), "native.o": obj} {
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, body := range []string{"generated.c", "native.o"} {
+		t.Run(body, func(t *testing.T) {
+			exe := filepath.Join(dir, body+".check")
+			cmd := exec.Command("clang", "-std=c99", "-O1", "-Wno-parentheses-equality", "caller.c", body, "-o", exe)
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("linking: %v\n%s", err, out)
+			}
+			if out, err := exec.Command(exe).CombinedOutput(); err != nil {
+				t.Fatalf("observing trap order: %v\n%s", err, out)
+			}
+		})
+	}
+}

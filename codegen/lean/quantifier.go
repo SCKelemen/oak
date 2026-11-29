@@ -2,6 +2,7 @@ package lean
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 )
@@ -76,15 +77,25 @@ func (em *emitter) quantifierDomain(typ ast.Expression, leanType string) (string
 	if !ok {
 		return "", fmt.Errorf("quantifier over %s is outside the extracted subset", ident.Value)
 	}
-	out := "["
+	var out strings.Builder
+	out.WriteByte('[')
 	for i, variant := range adt.Variants {
+		unit := false
 		if variant.Payload != nil {
-			return "", fmt.Errorf("quantifier over %s: variant %s carries a payload", ident.Value, variant.Name.Value)
+			t, err := em.leanType(variant.Payload)
+			if err != nil || t != "Unit" {
+				return "", fmt.Errorf("quantifier over %s: variant %s carries a payload", ident.Value, variant.Name.Value)
+			}
+			unit = true
 		}
 		if i > 0 {
-			out += ", "
+			out.WriteString(", ")
 		}
-		out += fmt.Sprintf("%s.%s", leanName, variant.Name.Value)
+		fmt.Fprintf(&out, "%s.%s", leanName, variant.Name.Value)
+		if unit {
+			out.WriteString(" ()")
+		}
 	}
-	return out + "]", nil
+	out.WriteByte(']')
+	return out.String(), nil
 }

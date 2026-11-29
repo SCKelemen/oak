@@ -339,3 +339,18 @@ func TestVerifyCountedLoops(t *testing.T) {
 		t.Fatalf("exceeding the unrolling budget must be trusted, got %s: %s", budget.Kind, budget.Message)
 	}
 }
+
+func TestVerifyScalarEvidenceRequiresAnInDomainInput(t *testing.T) {
+	t.Setenv("OAK_VERIFY_BUDGET", "base")
+	sig, err := parseSignature("product: (x: u32, y: u32) -> u32")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo := newLowering(sig)
+	x, y := paramTerm("x", 32), paramTerm("y", 32)
+	lo.machineTrap = cmpTerm("ne", x, constTerm(4711, 32))
+	verdict := decideEqual(&Function{Name: "product"}, lo, binaryTerm("mul", x, y), constTerm(0, 32), 32, "")
+	if verdict.Kind != VerdictMismatch && (verdict.Kind != VerdictTrusted || !strings.Contains(verdict.Message, "no completed witness")) {
+		t.Fatalf("product with a restricted input domain returned %s: %s", verdict.Kind, verdict.Message)
+	}
+}
