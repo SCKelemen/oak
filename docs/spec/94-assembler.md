@@ -5300,8 +5300,18 @@ imply a source case at the same entry (`Oak.TrapDomainAdmission.guard_cases_exac
 `guard_coverage`). Before the case split, the checker simplifies guards
 under the source entry facts. It tries direct source checks before adding
 optional first-iteration evidence to cover a hoisted guard. Proving coverage
-against either subset suffices. The Go lowering, normalization and equality decisions
-remain implementation obligations.
+against either subset suffices. A caller path that includes a disjunction of callee
+traps can also be checked one alternative at a time under the other
+path facts. Every alternative must establish a source trap. The path
+checker shares its 511-visit allowance across conditional and
+disjunctive branches. With an escalated verification budget, the result
+and written values can be checked for every value of a shared typed
+subexpression. This lets two copies of a page-table walk agree without
+constructing a diagram for the address of each shared load. Masks with a
+clear low bit discard a comparison result at every register width
+(`Oak.BitwiseCanonical.comparison_and_high_mask`). The Go
+lowering, normalization and equality decisions remain implementation
+obligations.
 
 A loop proof is first tried with every
 loop's reach condition — the Oak arm it sits in, the machine's path to

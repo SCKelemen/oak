@@ -31,3 +31,29 @@ func TestSharedGuardAbstractionPreservesIndependentInputs(t *testing.T) {
 		t.Fatal("a distinct large term or input was conflated")
 	}
 }
+
+func TestSharedMemoryValuesRetainHighBits(t *testing.T) {
+	index := paramTerm("i", 8)
+	value := selectTerm("s", index, 64)
+	for i := range 140 {
+		when := cmpTerm("eq", index, constTerm(uint64(i), 8))
+		value = iteTerm(when, binaryTerm("xor", value, constTerm(uint64(i), 64)), value)
+	}
+	other := paramTerm("other", 64)
+	left := binaryTerm("add", value, other)
+	width := func(name string) int {
+		if name == "i" {
+			return 8
+		}
+		return 64
+	}
+	one := constTerm(1, 1)
+	right := binaryTerm("add", other, value)
+	if !decideAbstractingShared(one, left, right, width, false) {
+		t.Fatal("the same load plus the same operand must agree in either order")
+	}
+	wrong := binaryTerm("xor", right, constTerm(1<<63, 64))
+	if decideAbstractingShared(one, left, wrong, width, false) {
+		t.Fatal("the shared value lost its high bit")
+	}
+}

@@ -140,3 +140,24 @@ func TestConditionalWordAgreesWithBitBlaster(t *testing.T) {
 		t.Fatal("flags=2 takes the first arm with a clear low bit")
 	}
 }
+
+// A comparison writes exactly zero or one. A mask of high register
+// bits can keep the incoming high bits of a word but none of a flag.
+func TestComparisonHighMaskPreservesArbitraryWords(t *testing.T) {
+	word := paramTerm("word", 64)
+	flag := cmpTerm("ne", word, constTerm(0, 64))
+	high := constTerm(0xffffffff00000000, 64)
+	masked := func(t *term) *term { return respell(binaryTerm("and", t, high)) }
+	if got := masked(flag); got.kind != termConst || got.value != 0 || got.width != 64 {
+		t.Fatalf("a masked comparison kept high bits: %s", got)
+	}
+	for _, bits := range []uint64{0, 1, 1 << 32, 1 << 63, ^uint64(0)} {
+		env := map[string]uint64{"word": bits}
+		if got := masked(word).eval(env); got != bits&high.value {
+			t.Fatalf("masking word %#x produced %#x", bits, got)
+		}
+		if got := respell(binaryTerm("and", flag, constTerm(3, 64))).eval(env); got != flag.eval(env) {
+			t.Fatalf("masking the low bit changed the comparison at %#x", bits)
+		}
+	}
+}

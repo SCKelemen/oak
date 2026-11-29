@@ -12498,6 +12498,13 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
 	}
 
+	// The values read at shared symbolic addresses can be universally
+	// quantified. Equality for all values also holds when those values
+	// are the actual loads from memory.
+	if escalatedNodeBudget() > 0 && decideAbstractingShared(constTerm(1, 1), asmTerm, oakTerm, lowering.declaredWidth, false) {
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body for all shared subexpression values%s", fn.Name, note)}
+	}
+
 	// Beyond the linear form: bit-blast both sides. Equal canonical nodes
 	// for every bit is a proof at the bit level; a differing bit gives a
 	// concrete counterexample; exceeding the node budget under every
