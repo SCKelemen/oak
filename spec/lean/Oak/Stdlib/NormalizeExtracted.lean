@@ -671,24 +671,28 @@ def normalize_nfd_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Nor
   let unused : Array UInt8 := Array.replicate 1 (0 : UInt8)
   let sink : Array UInt8 := unused
   let (r1, sink) ← normalize_run sink src false false (0 : UInt32) fuel
+  let unused := sink
   pure r1
 
 def normalize_nfkd_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError) := do
   let unused : Array UInt8 := Array.replicate 1 (0 : UInt8)
   let sink : Array UInt8 := unused
   let (r1, sink) ← normalize_run sink src true false (0 : UInt32) fuel
+  let unused := sink
   pure r1
 
 def normalize_nfc_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError) := do
   let unused : Array UInt8 := Array.replicate 1 (0 : UInt8)
   let sink : Array UInt8 := unused
   let (r1, sink) ← normalize_run sink src false true (0 : UInt32) fuel
+  let unused := sink
   pure r1
 
 def normalize_nfkc_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_NormalizeError) := do
   let unused : Array UInt8 := Array.replicate 1 (0 : UInt8)
   let sink : Array UInt8 := unused
   let (r1, sink) ← normalize_run sink src true true (0 : UInt32) fuel
+  let unused := sink
   pure r1
 
 def normalize_form (dst : Array UInt8) (src : Array UInt8) (form : UInt32) (fuel : Nat) : Option (Result_u32_NormalizeError × Array UInt8) := do
