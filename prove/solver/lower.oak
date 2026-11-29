@@ -216,6 +216,8 @@ LS_QUANT_DEPTH: u32 = 17
 LS_GUARD_PRIVATE_DEPTH: u32 = 18
 // Validated maximum symbol count from the serialized functions.
 LS_SYMBOL_LIMIT: u32 = 19
+// One plus the innermost branch snapshot's call depth, or zero outside a branch.
+LS_BRANCH_DEPTH: u32 = 20
 
 lower_layout: (max_terms: u32, leaves: u32): Lower {
   sym_at: u32 = 0
@@ -1091,12 +1093,20 @@ sym_owner: (lw: Lower, w: [*]u32, sym: u32): u32 = w[sym_slot(lw, w, sym) + u32(
 rebind_owners: (lw: Lower, w: [*]u32, sym: u32, fresh: u32): () {
   owner: u32 = sym_owner(lw, w, sym)
   guard: u32 = 0
-  while owner != NONE && guard < MAX_DEPTH {
-    oslot: u32 = lw.sym_at + owner * SYM_WORDS
-    w[oslot + u32(2)] = fresh
-    owner = w[oslot + u32(3)]
-    guard = guard + u32(1)
+  branch: u32 = state(lw, w, LS_BRANCH_DEPTH)
+  while owner != NONE && guard < MAX_DEPTH && !failed(lw, w) {
+    // A callee's store may rebind the snapshot's frame or a private
+    // descendant. An ancestor's state is absent from the branch join.
+    owner / MAX_SYMBOLS + u32(1) < branch ? {
+      fail_at(lw, w, u32(55))
+    } | {
+      oslot: u32 = lw.sym_at + owner * SYM_WORDS
+      w[oslot + u32(2)] = fresh
+      owner = w[oslot + u32(3)]
+      guard = guard + u32(1)
+    }
   }
+  owner != NONE ? { fail_at(lw, w, u32(55)) } | { }
 }
 
 clear_depth: (lw: Lower, w: [*]u32, depth: u32): () {
@@ -1134,6 +1144,10 @@ restore_snapshot: (lw: Lower, w: [*]u32, slot: u32): () {
   }
 }
 
+// A view symbol refers to the entire concrete backing block. Its serialized
+// type has no leaves of its own; each element contributes its type's leaves.
+symbol_block_leaves: (sx: []u32, typ: u32): u32 = is_view_type(sx, typ) ? type_length(sx, typ) * type_leaves(sx, type_elem(sx, typ)) | type_leaves(sx, typ)
+
 // merge_snapshot: every symbol bound in both the true arm's snapshot and
 // now, with different values, becomes a select on the condition.
 merge_snapshot: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, slot: u32, cond: u32): () {
@@ -1153,7 +1167,7 @@ merge_snapshot: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, slot: u32, cond: u3
         then_block: u32 = w[at + u32(2)]
         then_block != sym_block(lw, w, i) ? {
           typ: u32 = sym_type(lw, w, i)
-          bind_aggregate(lw, w, i, typ, merge_blocks(lw, w, b, c, then_block, sym_block(lw, w, i), type_leaves(sx, typ)))
+          bind_aggregate(lw, w, i, typ, merge_blocks(lw, w, b, c, then_block, sym_block(lw, w, i), symbol_block_leaves(sx, typ)))
         } | { }
       } | {
         then_value != now ? { w[sym_slot(lw, w, i)] = t_ite(lw, w, b, c, then_value, now) } | { }
@@ -2287,7 +2301,7 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
     root_type: u32 = sym_type(lw, w, sym)
     // A view's block is the aliased array's: its leaves are the concrete
     // view's length times the element's.
-    root_leaves: u32 = is_view_type(sx, root_type) ? { type_length(sx, root_type) * type_leaves(sx, type_elem(sx, root_type)) } | { type_leaves(sx, root_type) }
+    root_leaves: u32 = symbol_block_leaves(sx, root_type)
     owner: u32 = sym_owner(lw, w, sym)
     fresh: u32 = copy_block(lw, w, sym_block(lw, w, sym), root_leaves)
     fresh == NONE ? { } | {
@@ -2297,9 +2311,9 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       // top-level statements: under a conditional the caller's merge
       // would not see it (reason 40).
       owner == NONE ? { } | {
-        // A span can carry the guarded frame's owner through several
-        // calls. Refuse before changing any owner on a symbolic path.
-        (state(lw, w, LS_GUARD_PRIVATE_DEPTH) != u32(0) || state(lw, w, LS_SNAP_SP) != u32(0)) ? { fail_at(lw, w, u32(55)) } | {
+        // A short-circuit operand has no state join. Other branches
+        // check each owner against the snapshot in rebind_owners.
+        state(lw, w, LS_GUARD_PRIVATE_DEPTH) != u32(0) ? { fail_at(lw, w, u32(55)) } | {
           state(lw, w, LS_STMTS) != w[lw.entry_at + state(lw, w, LS_DEPTH)] + u32(1) ? { fail_at(lw, w, u32(40)) } | { rebind_owners(lw, w, sym, fresh) }
         }
       }
@@ -2423,6 +2437,8 @@ step_conditional: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       set_state(lw, w, LS_SNAP_SP, slot + u32(2))
       w[f + u32(4)] = ret
       w[f + u32(5)] = slot
+      w[f + u32(10)] = state(lw, w, LS_BRANCH_DEPTH)
+      set_state(lw, w, LS_BRANCH_DEPTH, state(lw, w, LS_DEPTH) + u32(1))
       snapshot(lw, w, slot)
       w[f + u32(3)] = u32(2)
       push_path(lw, w, b, ret)
@@ -2445,6 +2461,7 @@ step_conditional: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
     yes: u32 = w[f + u32(6)]
     merge_snapshot(lw, w, b, sx, slot + u32(1), cond)
     set_state(lw, w, LS_SNAP_SP, slot)
+    set_state(lw, w, LS_BRANCH_DEPTH, w[f + u32(10)])
     kind == F_AGG ? {
       set_ret_agg(lw, w, typ, merge_blocks(lw, w, b, t_truncate(lw, w, b, cond, u32(1)), yes, state(lw, w, LS_RET_BLOCK), type_leaves(sx, typ)))
     } | {
@@ -2578,6 +2595,8 @@ step_match: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   phase == u32(9) ? {
     w[f + u32(4)] = is_sum_type(sx, st) ? { state(lw, w, LS_RET_BLOCK) } | { state(lw, w, LS_RET) }
     set_state(lw, w, LS_SNAP_SP, w[f + u32(9)] + count + u32(1))
+    w[f + u32(10)] = state(lw, w, LS_BRANCH_DEPTH)
+    set_state(lw, w, LS_BRANCH_DEPTH, state(lw, w, LS_DEPTH) + u32(1))
     snapshot(lw, w, w[f + u32(9)])
     w[f + u32(3)] = u32(11)
   } | {
@@ -2625,7 +2644,7 @@ step_match: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
             cj: u32 = w[lw.argv_at + w[f + u32(7)] + j]
             oj_at: u32 = lw.snap_at + ((slot + u32(1) + j) * MAX_SYMBOLS + sym) * SYM_WORDS
             merged_value == AGG ? {
-              w[oj_at + u32(2)] != merged_block ? { merged_block = merge_blocks(lw, w, b, cj, w[oj_at + u32(2)], merged_block, type_leaves(sx, typ)) } | { }
+              w[oj_at + u32(2)] != merged_block ? { merged_block = merge_blocks(lw, w, b, cj, w[oj_at + u32(2)], merged_block, symbol_block_leaves(sx, typ)) } | { }
             } | {
               w[oj_at] != merged_value ? { merged_value = t_ite(lw, w, b, cj, w[oj_at], merged_value) } | { }
             }
@@ -2646,6 +2665,7 @@ step_match: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         aggregate ? { set_ret_agg(lw, w, result_type, result) } | { set_state(lw, w, LS_RET, result) }
       } | { }
       set_state(lw, w, LS_SNAP_SP, slot)
+      set_state(lw, w, LS_BRANCH_DEPTH, w[f + u32(10)])
       set_state(lw, w, LS_ARGV_SP, w[f + u32(7)])
       pop_frame_l(lw, w)
     } | {

@@ -60,30 +60,63 @@ main: (): i32 = 0
 	}
 }
 
-// The owner can reside in a caller's frame, outside the branch snapshot.
-func TestOakSolverLeavesConditionalAliasStoreOpen(t *testing.T) {
+// Stores through a helper can reach a local of the split itself, a view of
+// one, or an ancestor outside the captured frame. Only the last escapes.
+func TestOakSolverConditionalAliasScope(t *testing.T) {
 	const source = `touch: (dest: [*]u32): u32 {
   dest[0] = u32(9)
   dest[0]
 }
-bad_alias: theorem (gate: Bool, x: u32) {
+maybe_touch: (gate: Bool, dest: [*]u32, x: u32): u32 =
+  gate ? touch(dest) | x
+captured: theorem (gate: Bool, x: u32) {
   a: [1]u32 = [1]u32{x}
   y: u32 = gate ? touch(span(&a)) | x
   a[0] == x
 }
-
+captured_ok: theorem (gate: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  y: u32 = gate ? touch(span(&a)) | x
+  a[0] == (gate ? u32(9) | x)
+}
+escaped: theorem (gate: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  y: u32 = maybe_touch(gate, span(&a), x)
+  a[0] == x
+}
+view_ok: theorem (gate: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  v: [*]u32 = span(&a)
+  y: u32 = gate ? touch(v) | x
+  v[0] == (gate ? u32(9) | x)
+}
+multi_view_ok: theorem (k, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  v: [*]u32 = span(&a)
+  y: u32 = k ? | 0 => touch(v) | _ => x
+  v[0] == (k == u32(0) ? u32(9) | x)
+}
 main: (): i32 = 0
 `
 	path := filepath.Join(t.TempDir(), "alias.oak")
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
-	code, out := oak(t, "prove", "--solver", "self", "--cross", "none", path)
-	if code != 1 || !strings.Contains(out, "open      bad_alias:") {
-		t.Fatalf("alias store outside the snapshot: exit %d\n%s", code, out)
-	}
-	code, out = oak(t, "prove", "--cross", "go", path)
-	if code != 1 || !strings.Contains(out, "refuted   bad_alias: counterexample gate=1, x=0") {
-		t.Fatalf("default solver missed the caller-visible write: exit %d\n%s", code, out)
+	for _, solver := range []string{"self", "oak"} {
+		t.Run(solver, func(t *testing.T) {
+			cross, escaped := "none", "open      escaped:"
+			if solver == "oak" {
+				cross, escaped = "go", "refuted   escaped: counterexample gate=1, x=0"
+			}
+			code, out := oak(t, "prove", "--solver", solver, "--cross", cross, path)
+			if code != 1 || strings.Contains(out, "disagrees") {
+				t.Fatalf("unexpected verdicts: exit %d\n%s", code, out)
+			}
+			for _, want := range []string{"refuted   captured: counterexample gate=1, x=0", "decided   captured_ok:", "decided   view_ok:", "decided   multi_view_ok:", escaped} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q:\n%s", want, out)
+				}
+			}
+		})
 	}
 }
