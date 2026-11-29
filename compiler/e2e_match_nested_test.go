@@ -53,3 +53,17 @@ func TestE2EMatchNestedPatternsAndStrings(t *testing.T) {
 		})
 	}
 }
+
+// TestE2ESumWithSumPayload checks that a sum type holding another sum type
+// by value compiles: the unions are emitted after the unions their payloads
+// name. In alphabetical order `Opt_Res_i32_i32` came before `Res_i32_i32`,
+// and the C compiler met the payload's type first (review:
+// adt-patterns-records F5).
+func TestE2ESumWithSumPayload(t *testing.T) {
+	src := "Opt[T]: type = | Some: T | None\nRes[T, E]: type = | Ok: T | Err: E\n" +
+		"inner: (r: Opt[Res[i32, i32]]): i32 = r ?\n  | .Some(o) -> 41\n  | .None -> 0\n" +
+		"main: (): i32 {\n  v: Opt[Res[i32, i32]] = .Some(.Ok(41))\n  inner(v) + 1\n}\n"
+	if code, abnormal := buildAndRun(t, "sum_payload", src); abnormal || code != 42 {
+		t.Fatalf("exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
