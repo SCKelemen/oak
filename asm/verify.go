@@ -7334,22 +7334,25 @@ type matchArm struct {
 // folds decides statically through the same chain.
 func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func()) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
 	fallback = -1
-	place, _, isAggregate := lo.readPlace(match.Scrutinee)
+	var place *oakValue
 	var tag, scrutinee *term
-	var width int
-	if isAggregate && place.typ.kind == oakADT {
-		tag = place.fields["tag"].scalar
-	} else {
-		w, _, isScalar := lo.operandContract(match.Scrutinee)
-		if !isScalar {
-			return nil, -1, "a match scrutinee outside the subset", false
-		}
-		width = w
+	width, _, scalar := lo.operandContract(match.Scrutinee)
+	if scalar && width > 0 {
 		value, reason, ok := lo.lower(match.Scrutinee, width)
 		if !ok {
 			return nil, -1, reason, false
 		}
 		scrutinee = value
+	} else {
+		value, reason, ok := lo.readPlace(match.Scrutinee)
+		if !ok {
+			return nil, -1, reason, false
+		}
+		if value.typ.kind != oakADT {
+			return nil, -1, "a match scrutinee outside the subset", false
+		}
+		place = value
+		tag = place.fields["tag"].scalar
 	}
 	// bindArm installs the arm's pattern binding where the caller asks for
 	// it — after the caller has restored the locals the arms fork from —
@@ -7470,13 +7473,16 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 // condition, merged leaf-wise into the fallback.
 func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Expression) (*oakValue, string, bool)) (*oakValue, string, bool) {
 	values := map[int]*oakValue{}
-	// Every arm runs on a copy of the locals before the match, and the
-	// locals after are the arms' outcomes selected by the arms' conditions
-	// (as lowerMatchStatement merges them): an arm's block may assign.
-	before := lo.snapshotLocals()
+	// The scrutinee runs before every arm. Its writes belong to the
+	// starting state for all arms, including an arm that binds a pattern.
+	var before map[string]localSnapshot
 	outcomes := map[int]map[string]localSnapshot{}
 	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func()) (string, bool) {
-		lo.restoreLocals(before)
+		if index == 0 {
+			before = lo.snapshotLocals()
+		} else {
+			lo.restoreLocals(before)
+		}
 		bind()
 		value, reason, ok := body(armBody)
 		if !ok {
@@ -7511,6 +7517,9 @@ func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Exp
 		local.value = merged
 	}
 	result := values[fallback]
+	if result == nil {
+		return nil, "", true // a statement match has only the merged locals
+	}
 	for i := len(cases) - 1; i >= 0; i-- {
 		result = mergeValues(cases[i].cond, values[cases[i].index], result)
 	}
@@ -7568,6 +7577,36 @@ func (lo *oakLowering) aggregateRoot(expr ast.Expression) (*oakType, bool) {
 			return nil, false
 		}
 		return lo.namedType(e.TypeName.Value)
+	}
+	return nil, false
+}
+
+// aggregatePlaceType follows the declared shape of a field or element without
+// lowering its index or materializing its base. Both can execute source effects.
+func (lo *oakLowering) aggregatePlaceType(expr ast.Expression) (*oakType, bool) {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		if view, ok := lo.views[e.Value]; ok {
+			if owner, _, ok := lo.viewOwner(view); ok {
+				return owner.typ, true
+			}
+		}
+		if local := lo.locals[e.Value]; local != nil && local.agg != nil {
+			return local.agg.typ, true
+		}
+	case *ast.IndexExpression:
+		base, ok := lo.aggregatePlaceType(e.Left)
+		if !ok {
+			return nil, false
+		}
+		if !e.Dot && base.kind == oakArray {
+			return base.elem, true
+		}
+		if field, named := e.Index.(*ast.Identifier); e.Dot && named {
+			return base.field(field.Value)
+		}
+	default:
+		return lo.aggregateRoot(expr)
 	}
 	return nil, false
 }
@@ -8593,42 +8632,11 @@ func (lo *oakLowering) mergeLocals(cond *term, afterTrue map[string]localSnapsho
 // the arms' outcomes selected by the arms' conditions, the fallback arm
 // standing for every remaining value.
 func (lo *oakLowering) lowerMatchStatement(match *ast.MatchExpression) (string, bool) {
-	before := lo.snapshotLocals()
-	outcomes := map[int]map[string]localSnapshot{}
-	cases, fallback, reason, ok := lo.matchArms(match, func(index int, body ast.Expression, bind func()) (string, bool) {
-		lo.restoreLocals(before)
-		bind()
-		if reason, ok := lo.lowerArm(body); !ok {
-			return reason, false
-		}
-		outcomes[index] = lo.snapshotLocals()
-		return "", true
+	_, reason, ok := lo.selectMatch(match, func(body ast.Expression) (*oakValue, string, bool) {
+		reason, ok := lo.lowerArm(body)
+		return nil, reason, ok
 	})
-	if !ok {
-		return reason, false
-	}
-	lo.restoreLocals(before)
-	for name, local := range lo.locals {
-		if _, existed := before[name]; !existed {
-			continue
-		}
-		if local.agg != nil {
-			merged := outcomes[fallback][name].agg
-			for i := len(cases) - 1; i >= 0; i-- {
-				merged = mergeValues(cases[i].cond, outcomes[cases[i].index][name].agg, merged)
-			}
-			overwriteValue(local.agg, merged)
-			continue
-		}
-		merged := outcomes[fallback][name].value
-		for i := len(cases) - 1; i >= 0; i-- {
-			if v := outcomes[cases[i].index][name].value; v != merged {
-				merged = iteTerm(cases[i].cond, v, merged)
-			}
-		}
-		local.value = merged
-	}
-	return "", true
+	return reason, ok
 }
 
 // statementConditional recognizes a Bool conditional with a true arm and an
@@ -10614,8 +10622,8 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		}
 	case *ast.IndexExpression:
 		if lo.aggregateChain(e) {
-			if leaf, _, ok := lo.readPlace(e); ok && leaf.typ.kind == oakScalar {
-				return leaf.typ.width, leaf.typ.signed, true
+			if typ, ok := lo.aggregatePlaceType(e); ok && typ.kind == oakScalar {
+				return typ.width, typ.signed, true
 			}
 			return 0, false, false
 		}
