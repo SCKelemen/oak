@@ -114,6 +114,14 @@ func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protor
 				}
 				write = fmt.Sprintf("protobuf.put_bytes(dst, offset, %s, %s)", field, value)
 				read = fmt.Sprintf("protobuf.%s(src, %s)", get, field)
+			case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Sint32Kind, protoreflect.Sint64Kind:
+				typ = "i64"
+				if f.Kind() == protoreflect.Int32Kind || f.Kind() == protoreflect.Sint32Kind {
+					typ = "i32"
+				}
+				resultType = typ
+				write = fmt.Sprintf("protobuf.put_%s(dst, offset, %s, value)", f.Kind(), field)
+				read = fmt.Sprintf("protobuf.get_%s(src, %s)", f.Kind(), field)
 			case protoreflect.Uint64Kind, protoreflect.Uint32Kind, protoreflect.BoolKind:
 				typ, write, read = "u64", "value", ".Ok(bits)"
 				if f.Kind() == protoreflect.Uint32Kind {

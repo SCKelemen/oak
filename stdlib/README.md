@@ -1713,7 +1713,8 @@ exact space. The signed counterparts are `varint_size_signed(value)`,
 `varint_encode_signed`, and `varint_decode_signed`. They use ZigZag, so
 values from −64 through 63 take one byte. Both encodings take at most ten
 bytes. For direct conversion between `i64` and its unsigned wire value, use
-`zigzag_encode` and `zigzag_decode`. A short destination produces
+`zigzag_encode` and `zigzag_decode`. The corresponding 32-bit conversions
+are `zigzag_encode_i32` and `zigzag_decode_i32`. A short destination produces
 `DestinationTooSmall` before any write.
 
 On success, each decoder returns the value and the absolute offset `next`.

@@ -895,6 +895,23 @@ theorem zigzag_right_inverse (u : UInt64) (fuel : Nat) :
   simp [zigzag_encode, zigzag_decode]
   split <;> bv_decide
 
+/-- Encoding a sign-extended Int32 produces the same wire word, with all
+upper bits clear. Narrowing to UInt32 in the Oak encoder loses no data. -/
+theorem zigzag_i32_wire (v : Int32) (fuel : Nat) :
+    (zigzag_encode_i32 v fuel).map UInt32.toUInt64 = zigzag_encode v.toInt64 fuel := by
+  simp [zigzag_encode_i32, zigzag_encode]
+  split <;> bv_decide
+
+theorem zigzag_i32_left_inverse (v : Int32) (fuel : Nat) :
+    (zigzag_encode_i32 v fuel >>= fun u => zigzag_decode_i32 u fuel) = some v := by
+  simp [zigzag_encode_i32, zigzag_decode_i32, zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
+theorem zigzag_i32_right_inverse (u : UInt32) (fuel : Nat) :
+    (zigzag_decode_i32 u fuel >>= fun v => zigzag_encode_i32 v fuel) = some u := by
+  simp [zigzag_encode_i32, zigzag_decode_i32, zigzag_encode, zigzag_decode]
+  split <;> bv_decide
+
 /-- Signed sizing gives the actual byte count and the exact decode cursor. -/
 theorem signed_round_trip (v : Int64) (dst : Array UInt8) (h10 : 10 ≤ dst.size)
     (hsmall : dst.size < 2 ^ 32) (fuel : Nat) (hf : 10 < fuel) :

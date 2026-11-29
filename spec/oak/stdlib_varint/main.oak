@@ -17,6 +17,10 @@ zigzag_roundtrip_i64: theorem (v: i64) { varint.zigzag_decode(varint.zigzag_enco
 
 zigzag_roundtrip_u64: theorem (v: u64) { varint.zigzag_encode(varint.zigzag_decode(v)) == v }
 
+zigzag_roundtrip_i32: theorem (v: i32) { varint.zigzag_decode_i32(varint.zigzag_encode_i32(v)) == v }
+
+zigzag_roundtrip_u32: theorem (v: u32) { varint.zigzag_encode_i32(varint.zigzag_decode_i32(v)) == v }
+
 zigzag_small: theorem (v: i16) { !(v >= i16(-64) && v < i16(64)) || varint.zigzag_encode(i64(v)) < u64(128) }
 
 main: (): i32 = 0

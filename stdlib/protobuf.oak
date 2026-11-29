@@ -107,3 +107,33 @@ pub get_uint: (src: []u8, number: u32): Result[u64, Error] {
   field: Field = try last(src, number, u32(0), false)
   .Ok(field.value)
 }
+
+// Proto int32 and int64 use two's-complement varints. A negative int32 is
+// sign-extended to 64 bits and occupies ten payload bytes.
+pub put_int64: (dst: [*]u8, offset: u32, number: u32, value: i64): Result[u32, Error] =
+  put_uint(dst, offset, number, u64_bits_i64(value))
+pub put_int32: (dst: [*]u8, offset: u32, number: u32, value: i32): Result[u32, Error] =
+  put_int64(dst, offset, number, i64(value))
+pub get_int64: (src: []u8, number: u32): Result[i64, Error] {
+  bits: u64 = try get_uint(src, number)
+  .Ok(i64_bits_u64(bits))
+}
+pub get_int32: (src: []u8, number: u32): Result[i32, Error] {
+  bits: u64 = try get_uint(src, number)
+  .Ok(i32_bits_u32(u32_trunc_u64(bits)))
+}
+
+// Proto sint32 and sint64 use ZigZag. Narrow the wire value to the
+// declared width before decoding sint32, including for oversized varints.
+pub put_sint64: (dst: [*]u8, offset: u32, number: u32, value: i64): Result[u32, Error] =
+  put_uint(dst, offset, number, varint.zigzag_encode(value))
+pub put_sint32: (dst: [*]u8, offset: u32, number: u32, value: i32): Result[u32, Error] =
+  put_uint(dst, offset, number, u64(varint.zigzag_encode_i32(value)))
+pub get_sint64: (src: []u8, number: u32): Result[i64, Error] {
+  bits: u64 = try get_uint(src, number)
+  .Ok(varint.zigzag_decode(bits))
+}
+pub get_sint32: (src: []u8, number: u32): Result[i32, Error] {
+  bits: u64 = try get_uint(src, number)
+  .Ok(varint.zigzag_decode_i32(u32_trunc_u64(bits)))
+}

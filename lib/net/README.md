@@ -86,8 +86,11 @@ call: (channel: grpc.Channel, message: []u8): Result[Bool, status.Code] {
 ```
 
 Generated field accessors cover proto3 implicit-presence `string`, `bytes`,
-`bool`, `uint32`, and `uint64` fields on the service's request and response
-types. Writers return the next output offset. String and bytes readers return
+`bool`, `uint32`, `uint64`, `int32`, `int64`, `sint32`, and `sint64` fields
+on request and response messages. Oak uses `i32` and `i64` for the signed
+types. The generator selects the wire encoding from the schema. For example,
+`-1` takes ten payload bytes in an `int32` field and one in a `sint32` field.
+Writers return the absolute next output offset. String and bytes readers return
 a window into the input. The caller retains its storage. A missing scalar gets
 its proto3 default, and duplicate singular fields use the last matching
 occurrence. Service methods also accept externally serialized protobuf
@@ -95,6 +98,12 @@ messages. Applications using maps, repeated fields, presence, nested records,
 or other scalar types supply their own message codecs. The Oak field reader
 handles wire types 0, 1, 2, and 5 and reports deprecated groups as unsupported.
 [Generated example](../../examples/networking/svc_echo/service.oak) · [Protobuf wire format](https://protobuf.dev/programming-guides/encoding/)
+
+For a hand-written codec, `protobuf.put_sint32(dst, offset, field, value)`
+and `protobuf.get_sint32(src, field)` use the same interface as their
+`int32`, `int64`, and `sint64` counterparts. A short destination yields `NoSpace`
+before any bytes are written. From the repository root, replay updates across
+concatenated messages with `oak test --sim SignedFieldMerge --seed 42 examples/protobuf`.
 
 ## Test your application
 
