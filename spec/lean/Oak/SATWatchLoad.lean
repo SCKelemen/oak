@@ -6,16 +6,17 @@ namespace Oak.SATPropagation.WatchLoad
 open Oak
 
 inductive Region where
-  | seen | starts | lengths | ids | store | heads | links | blockers | scratch | cursors | lock | activity | state
+  | assign | level | reason | seen | trail | starts | lengths | ids | store | heads | links | blockers | scratch | cursors | lock | activity | state
   deriving DecidableEq
 
 def base (l : SatLayout) : Region → UInt32
+  | .assign => l.assign_at | .level => l.level_at | .reason => l.reason_at | .trail => l.trail_at
   | .seen => l.seen_at | .starts => l.starts_at | .lengths => l.lengths_at | .ids => l.ids_at
   | .heads => l.watch_head_at | .links => l.watch_next_at | .blockers => l.watch_block_at
   | .cursors => l.remap_at | .store => l.store_at | .scratch => l.learnt_at | .lock => l.lock_at
   | .activity => l.cact_at | .state => l.state_at
 def cap (l : SatLayout) : Region → Nat
-  | .seen => l.vars.toNat | .scratch => l.vars.toNat+1 | .store => l.store_cap.toNat
+  | .assign | .reason | .level | .trail | .seen => l.vars.toNat | .scratch => l.vars.toNat+1 | .store => l.store_cap.toNat
   | .heads => 2*(l.vars.toNat+1) | .links | .blockers => 2*l.clause_cap.toNat
   | .state => 40 | _ => l.clause_cap.toNat
 abbrev addr (l : SatLayout) (r : Region) (i : Nat) := (base l r).toNat+i
@@ -37,7 +38,11 @@ theorem allocated {vars clauses store record : UInt32} {f : Nat} {l : SatLayout}
     (made : sat_layout vars clauses store record f = some l) (size : l.total.toNat ≤ m.size) :
     Layout l m := by
   have chain :
-      l.seen_at.toNat+l.vars.toNat ≤ l.starts_at.toNat ∧
+      l.assign_at.toNat+l.vars.toNat ≤ l.level_at.toNat ∧
+      l.level_at.toNat+l.vars.toNat ≤ l.reason_at.toNat ∧
+      l.reason_at.toNat+l.vars.toNat ≤ l.seen_at.toNat ∧
+      l.seen_at.toNat+l.vars.toNat ≤ l.trail_at.toNat ∧
+      l.trail_at.toNat+l.vars.toNat ≤ l.starts_at.toNat ∧
       l.starts_at.toNat+l.clause_cap.toNat ≤ l.lengths_at.toNat ∧
       l.lengths_at.toNat+l.clause_cap.toNat ≤ l.ids_at.toNat ∧
       l.ids_at.toNat+l.clause_cap.toNat ≤ l.store_at.toNat ∧
@@ -57,7 +62,7 @@ theorem allocated {vars clauses store record : UInt32} {f : Nat} {l : SatLayout}
     simp (disch := omega) only [ST_WORDS, UInt32.toNat_add, UInt32.toNat_mul, UInt32.toNat_ofNat,
       Nat.reducePow, Nat.mod_eq_of_lt]
     omega
-  obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13⟩ := chain
+  obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13,h14,h15,h16,h17⟩ := chain
   have limit := l.total.toNat_lt
   constructor
   · intro r; cases r <;> simp only [base,cap] at * <;> constructor <;> omega

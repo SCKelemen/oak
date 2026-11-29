@@ -1,4 +1,4 @@
-import Oak.SATWatchRead
+import Oak.SATWatchLoadState
 import Lean
 open Oak.SATPropagation Oak.SATPropagation.WatchLoad
 
@@ -35,11 +35,22 @@ example : (sat_read_clause l m #[2,3] 0 2 3).map (fun p => (p.1,get l p.2 .state
 example : (sat_read_clause l m #[2,3,6] 0 3 4).map (fun p => (p.1,get l p.2 .state 8)) =
   some (SAT_NONE,SAT_MALFORMED) := by decide +kernel
 
+-- Eight raw words, although the physical scratch holds four. Duplicates
+-- leave exactly three distinct variables; pre-existing trailing scratch and
+-- seen words are checked explicitly as well.
+example : (sat_read_clause l m #[2,2,4,0,2,4,4,0] 0 8 9).map (fun p =>
+    (p.1, [get l p.2 .scratch 0,get l p.2 .scratch 1,get l p.2 .scratch 2,
+      get l p.2 .seen 0,get l p.2 .seen 1,get l p.2 .seen 2])) =
+  some (3,[2,4,0,0,0,0]) := by decide +kernel
+example : (sat_read_clause l m #[2,2,2,3,2,2,2,2] 0 8 9).map (fun p =>
+    (p.1,get l p.2 .state 8,get l p.2 .seen 1)) = some (SAT_NONE,0,0) := by decide +kernel
+
 open Lean in
 run_cmd do
   
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
-  for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained] do
+  for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained, ``nonmalformed_frame,
+      ``appended, ``Appended.represented, ``Appended.installed] do
     let axioms ← collectAxioms theoremName
     for a in axioms do
       unless allowed.contains a do throwError "{theoremName} depends on {a}"
