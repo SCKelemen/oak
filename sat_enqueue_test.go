@@ -20,11 +20,13 @@ func TestOakSATPropagationExtraction(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The full deletion routine also prints through the host I/O boundary.
-	// Extract its checked reason loop directly alongside the other arena operations.
-	tree := withReasonRemapPass(t, model.Tree.Root)
+	// Extract its checked compaction and reason loops and the reducer prefix ending at its call site.
+	tree := withReduceMarks(t, withReasonRemapPass(t, model.Tree.Root))
+	tree = withClauseCompaction(t, tree)
 	got, err := lean.Emit(tree, model.TypeChecker, "Oak.SATPropagation", map[string]bool{
 		"sat_propagate": true, "sat_record_word": true, "sat_record_words": true,
-		"sat_backtrack": true, "sat_layout": true, "sat_remap_reasons_pass": true,
+		"sat_backtrack": true, "sat_layout": true, "sat_remap_reasons_pass": true, "sat_reduce_marks": true,
+		"sat_compact_clauses_pass": true,
 	})
 	if err != nil {
 		t.Fatal(err)

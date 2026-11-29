@@ -92,6 +92,83 @@ The exit status is that of the tests: a refuted theorem fails `oak prove`,
 not `oak test`. A test prefix still makes a declaration a test, so a
 theorem named `TestX` or `PropertyX` rejects for its signature.
 
+## Concurrent tests
+
+A concurrent test runs thread bodies under every schedule within a
+preemption bound and checks each execution against the memory model
+(`66-memory-model.md`). It is declared in a `*_test.oak` file:
+
+```oak
+SpscHandoff: concurrent {
+  setup { rings.spsc_init(span(&cursor)) }
+  thread { produce(span(&cursor), span(&storage), u32(3)) }
+  thread { consume(span(&cursor), span(&storage), u32(3)) }
+  check { delivered() }
+}
+```
+
+The declaration has at least two `thread` clauses, and at most one `setup`
+and one `check`, in any order. `concurrent` and the clause names are
+contextual words, as `theorem` is.
+
+**Checking.** Before checking, the compiler turns each block into a function
+(`compiler/concurrent.go`): `setup` and each `thread` into one of type
+`(): ()`, and `check` into one of type `(): Bool`. So each thread body is
+typed and borrow-checked as the function it runs as: a span of shared
+storage is borrowed within one thread body. The functions' names are the
+compiler's, and reports spell them `setup`, `thread 0`, `thread 1` and
+`check`.
+
+**Running.** `oak test` runs a concurrent test on the checked interpreter
+(package `modelcheck`), never in the native harness; a package of concurrent
+tests alone builds none. Each execution:
+- runs `setup` once;
+- starts the threads, one at a time, switching only at atomic operations;
+- records every plain element and record-field access;
+- runs `check` once every thread has finished.
+
+The schedules are every sequence of switches within the preemption bound,
+explored depth first. `--preemptions n` sets the bound: how many times a
+schedule may switch away from a thread that could continue (default 2; 0
+allows none, up to 16). A thread re-reading cells nothing has written since
+it last read them is spinning, and runs only when no other thread can, so a
+spin-wait ends.
+
+**Verdicts.** The first execution with any of these fails the test:
+- a data race: two accesses to one location, at least one of them plain,
+  neither happening before the other, decided by the memory model's own
+  race predicate over the execution's reads-from, modification order and
+  synchronization;
+- a failed assertion or runtime check in a thread;
+- a `check` that returns false;
+- a livelock: every unfinished thread spinning on values no thread writes
+  again.
+
+The report names the failure and the schedule that led to it, with file
+positions:
+
+```text
+FAIL <dir>/Relaxed (1 schedule, 2 threads, preemption bound 2)
+  data race: thread 0 write at handoff_test.oak:17:9 and thread 1 read at handoff_test.oak:22:35 ...
+  schedule:
+    thread 0: start thread 0
+    thread 0: atomic_store_relaxed at handoff_test.oak:18:25
+    thread 1: start thread 1
+    thread 1: atomic_load_relaxed at handoff_test.oak:21:36
+```
+
+A passing test reads `PASS <dir>/SpscHandoff (226 schedules, 2 threads,
+preemption bound 2)`. A JSON record has `kind` `concurrent`, with `threads`
+and, when present, `setup` and `check`.
+
+**Limits.** The interleavings are sequentially consistent: outcomes only
+weak memory allows, such as relaxed store buffering, are not generated yet.
+A race between plain accesses is still found, because happens-before
+decides it. Plain accesses are tracked for array elements and record
+fields, not for scalar globals. A schedule in which a spinning thread runs
+while another could is not explored, so a spin loop with its own bound is
+explored only as far as it gives up after the others run.
+
 ## Isolation, outcomes, and reporting
 
 Every normal runner case runs in a fresh native child process. Assertions and
@@ -1181,12 +1258,13 @@ the test reports.
   incomplete enumeration.
 
 Interleavings are sequentially consistent; weak-memory reorderings are the
-memory model's (`66-memory-model.md`). **Atomics are not intercepted**: a
-package with `Sim` targets rejects `Atomic` storage and operations
-("Deterministic event simulation"), and no build mode routes an
+memory model's (`66-memory-model.md`). **Atomics are not intercepted here**:
+a package with `Sim` targets rejects `Atomic` storage and operations
+("Deterministic event simulation"), and no native build mode routes an
 `atomic_*` builtin through a scheduler. Real lock-free Oak code is
-therefore schedule-tested as a step-machine transcription of it, and run
-itself only on real threads (below).
+schedule-tested by a concurrent test ("Concurrent tests", above), which
+runs it under every schedule on the checked interpreter, and run on real
+threads (below).
 
 ### Linearizability
 

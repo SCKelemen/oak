@@ -58,16 +58,16 @@ private theorem stateAddrs {l : SatLayout} {m : Array UInt32} {s c : UInt32} (r 
     addAddr _ _ (by change l.state_at.toNat + 27 < 2^32; omega), addAddr _ _ h⟩
 
 /-- Snapshot copy in ascending slot order. -/
-private def copy (m : Array UInt32) (source dest : Nat) : Nat → Array UInt32
+def copy (m : Array UInt32) (source dest : Nat) : Nat → Array UInt32
   | 0 => m
   | n + 1 => (copy m source dest n).setIfInBounds (dest + n) (m.getD (source + n) 0)
 
-private theorem copy_size (m : Array UInt32) (s d n : Nat) : (copy m s d n).size = m.size := by
+theorem copy_size (m : Array UInt32) (s d n : Nat) : (copy m s d n).size = m.size := by
   induction n with
   | zero => rfl
   | succ n ih => simp [copy, ih]
 
-private theorem copy_read (m : Array UInt32) (s d n q : Nat) (fits : d + n ≤ m.size) :
+theorem copy_read (m : Array UInt32) (s d n q : Nat) (fits : d + n ≤ m.size) :
     (copy m s d n).getD q 0 = prefixWord m s d n q := by
   induction n with
   | zero => simp only [copy, prefixWord, Nat.add_zero, if_neg (show ¬ (d ≤ q ∧ q < d) by omega)]

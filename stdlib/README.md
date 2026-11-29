@@ -811,6 +811,7 @@ optimization level, and what is proved.
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
+| `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
 | `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |

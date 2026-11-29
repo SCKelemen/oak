@@ -316,6 +316,7 @@ var byteVectorInstructions = map[string]vectorSignature{
 	"store_u8x16": {11, "()", []optir.Type{"u32", "u32", "u32", "v128"}},
 	"tbl_u8x16":   {14, "v128", []optir.Type{"v128", "v128"}},
 	"splat_u8x16": {15, "v128", []optir.Type{"u8"}},
+	"eq_u8x16":    {35, "v128", []optir.Type{"v128", "v128"}},
 	"and_u8x16":   {78, "v128", []optir.Type{"v128", "v128"}},
 	"or_u8x16":    {80, "v128", []optir.Type{"v128", "v128"}},
 	"xor_u8x16":   {81, "v128", []optir.Type{"v128", "v128"}},
@@ -432,7 +433,7 @@ func pureVectorOp(op optir.Operation) bool {
 		return false
 	}
 	switch op.Attributes[0].Value {
-	case "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16":
+	case "eq_u8x16", "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16":
 		return true
 	}
 	return false

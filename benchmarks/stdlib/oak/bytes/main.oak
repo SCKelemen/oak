@@ -1,0 +1,8 @@
+package main
+
+import("bytes")
+
+pub last_position: (src: []u8, needle: u8): u32 =
+  bytes.find_last(src, needle) ? | .Some(i) => i + u32(1) | .None => u32(0)
+
+main: (): i32 = 0

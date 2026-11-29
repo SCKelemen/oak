@@ -36,7 +36,12 @@ step_tail: (src: []u8, at: u32): u32 {
 step: (src: []u8, at: u32): u32 {
   len(src) >= u32(4) ? {
     at < len(src) - u32(4) ? {
-      at + utf8_sequence_width(u32(src[at]), u32(src[at + u32(1)]), u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+      lead: u32 = u32(src[at])
+      second: u32 = u32(src[at + u32(1)])
+      third: u32 = u32(src[at + u32(2)])
+      fourth: u32 = u32(src[at + u32(3)])
+      width: u32 = utf8_sequence_width(lead, second, third, fourth)
+      at + width
     } | { step_tail(src, at) }
   } | { step_tail(src, at) }
 }

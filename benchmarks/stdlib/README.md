@@ -44,6 +44,7 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bytes/find_last_short`, `bytes/find_last_long` | Reverse byte search over a view | `bytes.LastIndexByte` | Scalar reverse loop | About 4 MiB of 17- or 1,025-byte records with a varying target. Equal numbers of last-byte hits, middle hits, first-byte hits and misses to within one record |
 | `path/is_local`, `path/valid_fs_name` | Check lexical containment and UTF-8 filesystem-name syntax | `filepath.IsLocal`, `fs.ValidPath` | `memchr` for locality | 65,536 paths. Each starts with a four-digit hexadecimal component and ends with one of eight suffixes covering nested names, parents, dot elements, empty elements and malformed UTF-8. |
 | `stream/limited_frames` | Read consecutive 257-byte frames into a 64-byte span with `stream.read_limited` | `io.LimitedReader` over `bytes.Reader` | bounded `memcpy` | 16,384 frames at full scale. Each read contributes its first and last byte to a checksum. Each frame ends with an EOF probe. |
 | `stream/write_17`, `stream/write_4096` | Append fixed-size blocks with `stream.write` into caller memory | builtin `copy` | bounded `memcpy` | About 4 MiB appended past a five-byte prefix. The last block is three bytes short. Each backend validates the entire destination before timing. Every call contributes its accepted count and last byte to the checksum. |

@@ -2995,6 +2995,60 @@ func (p *Parser) parseLiteralsDeclarationFromName(name *ast.Identifier) *ast.Lit
 // commas. The cursor is on `protocol`. Structure only: states are the
 // names the transitions and `initial` mention, and the compiler checks
 // that the initial state exists and that names are unique.
+// parseConcurrentDeclarationFromName parses the clauses of a concurrent
+// test: `setup { ... }` and `check { ... }` at most once each, and at least
+// two `thread { ... }` bodies, in any order.
+func (p *Parser) parseConcurrentDeclarationFromName(name *ast.Identifier) *ast.ConcurrentDeclaration {
+	decl := &ast.ConcurrentDeclaration{Token: name.Token, Name: name}
+	p.nextToken() // consume `concurrent`; currentToken is '{'
+	p.nextToken() // first clause, or '}'
+	for {
+		for p.currentTokenIs(token.COMMA) || p.currentTokenIs(token.SEMI) {
+			p.nextToken()
+		}
+		if p.currentTokenIs(token.RBRACE) {
+			decl.EndToken = p.currentToken
+			break
+		}
+		if p.currentTokenIs(token.EOF) {
+			p.addErrorAtCurrentToken("concurrent test is missing its closing brace")
+			return nil
+		}
+		clause := p.currentToken
+		if !p.currentTokenIs(token.IDENT) || !p.peekTokenIs(token.LBRACE) {
+			p.addErrorAtCurrentToken("a concurrent test's clauses are `setup { ... }`, `thread { ... }` and `check { ... }`")
+			return nil
+		}
+		p.nextToken() // '{'
+		block := p.parseBlockStatement()
+		switch clause.Literal {
+		case "setup":
+			if decl.Setup != nil {
+				p.addErrorAtToken(&clause, "a concurrent test has at most one setup clause")
+				return nil
+			}
+			decl.Setup = block
+		case "thread":
+			decl.Threads = append(decl.Threads, block)
+		case "check":
+			if decl.Check != nil {
+				p.addErrorAtToken(&clause, "a concurrent test has at most one check clause")
+				return nil
+			}
+			decl.Check = block
+		default:
+			p.addErrorAtToken(&clause, "a concurrent test's clauses are `setup { ... }`, `thread { ... }` and `check { ... }`")
+			return nil
+		}
+		p.nextToken() // past the clause's '}'
+	}
+	if len(decl.Threads) < 2 {
+		p.addErrorAtToken(&decl.Token, "a concurrent test runs at least two threads")
+		return nil
+	}
+	return decl
+}
+
 func (p *Parser) parseProtocolDeclarationFromName(name *ast.Identifier) *ast.ProtocolDeclaration {
 	decl := &ast.ProtocolDeclaration{Token: name.Token, Name: name}
 	p.nextToken() // consume `protocol`; currentToken is '='
@@ -5233,6 +5287,15 @@ func (p *Parser) parseIdentLedStatement() ast.Statement {
 	// `literals` is contextual too.
 	if p.currentTokenIs(token.IDENT) && p.currentToken.Literal == "literals" && p.peekTokenIs(token.ASSIGN) {
 		if decl := p.parseLiteralsDeclarationFromName(name); decl != nil {
+			return decl
+		}
+		return nil
+	}
+	// Concurrent test: Name: concurrent { setup { } thread { } thread { }
+	// check { } } (docs/spec/110-testing.md, "Concurrent tests").
+	// `concurrent` is contextual: only IDENT ':' concurrent '{' reads as one.
+	if p.currentTokenIs(token.IDENT) && p.currentToken.Literal == "concurrent" && p.peekTokenIs(token.LBRACE) {
+		if decl := p.parseConcurrentDeclarationFromName(name); decl != nil {
 			return decl
 		}
 		return nil

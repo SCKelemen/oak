@@ -435,8 +435,13 @@ def utf8_pkg_step (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt
     if (decide ((src.size.toUInt32) >= (4 : UInt32))) then (do
       let r2 ← (
         if (decide (at_ < ((src.size.toUInt32) - (4 : UInt32)))) then (do
-          let r3 ← utf8_sequence_width ((src.getD at_.toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) fuel
-          pure (at_ + r3))
+          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+          let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let r3 ← utf8_sequence_width lead second third fourth fuel
+          let width : UInt32 := r3
+          pure (at_ + width))
         else (do
           let r4 ← utf8_pkg_step_tail src at_ fuel
           pure r4))
@@ -1567,14 +1572,28 @@ def text_contains (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Opti
   let found : Option_u32 := r1
   pure (match found with | (.Some at_) => true | .None => false)
 
-def text_last_index.loop1 (src : Array UInt8) (target : UInt8) (at_ : UInt32) (found : Bool) : Nat → Option (UInt32 × Bool)
+def find_last.loop1 (src : Array UInt8) (end_ : UInt32) (target : (Vector UInt8 16)) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if ((decide (at_ > (0 : UInt32))) && (!found)) then do
-      let at_ := (at_ - (1 : UInt32))
-      let found := ((src.getD at_.toNat (0 : UInt8)) == target)
-      text_last_index.loop1 src target at_ found fuel
-    else pure (at_, found)
+    if ((decide (end_ >= (16 : UInt32))) && (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.eqMask (Oak.Simd.Bytes16.load src (end_ - (16 : UInt32))) target)))) then do
+      let end_ := (end_ - (16 : UInt32))
+      find_last.loop1 src end_ target fuel
+    else pure end_
+
+def find_last.loop2 (src : Array UInt8) (needle : UInt8) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (end_ > (0 : UInt32))) && ((src.getD (end_ - (1 : UInt32)).toNat (0 : UInt8)) != needle)) then do
+      let end_ := (end_ - (1 : UInt32))
+      find_last.loop2 src needle end_ fuel
+    else pure end_
+
+def find_last (src : Array UInt8) (needle : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let end_ : UInt32 := (src.size.toUInt32)
+  let target : (Vector UInt8 16) := (Oak.Simd.Bytes16.splat needle)
+  let end_ ← find_last.loop1 src end_ target fuel
+  let end_ ← find_last.loop2 src needle end_ fuel
+  pure (if (end_ == (0 : UInt32)) then Option_u32.None else (Option_u32.Some (end_ - (1 : UInt32))))
 
 def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Option (Option_u32) := do
   let r1 ← text_require src fuel
@@ -1589,14 +1608,11 @@ def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Op
         else (do
           let r5 ← (
             if ((needle.size.toUInt32) == (1 : UInt32)) then (do
-              let target : UInt8 := (needle.getD 0 (0 : UInt8))
-              let at_ : UInt32 := (src.size.toUInt32)
-              let found : Bool := false
-              let (at_, found) ← text_last_index.loop1 src target at_ found fuel
-              pure (if found then (Option_u32.Some at_) else Option_u32.None))
+              let r6 ← find_last src (needle.getD 0 (0 : UInt8)) fuel
+              pure r6)
             else (do
-              let r6 ← text_rfind_two_way src needle fuel
-              pure r6))
+              let r7 ← text_rfind_two_way src needle fuel
+              pure r7))
           pure r5))
       pure r4))
   pure r3
@@ -1604,6 +1620,11 @@ def text_last_index (src : Array UInt8) (needle : Array UInt8) (fuel : Nat) : Op
 def text_index_byte (src : Array UInt8) (value : UInt8) (fuel : Nat) : Option (Option_u32) := do
   let r1 ← text_require src fuel
   let r2 ← find src value fuel
+  pure r2
+
+def text_last_index_byte (src : Array UInt8) (value : UInt8) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← text_require src fuel
+  let r2 ← find_last src value fuel
   pure r2
 
 def text_index_rune.loop1 (src : Array UInt8) (value : UInt32) (at_ : UInt32) (index : UInt32) (found : Bool) : Nat → Option (UInt32 × UInt32 × Bool)

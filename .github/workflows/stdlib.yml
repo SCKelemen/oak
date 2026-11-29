@@ -46,6 +46,10 @@ jobs:
         run: go test ./serialize -run TestGoldenCorpusMatches -count=1
       - name: Test runtime string views
         run: go test ./compiler -run '(TestE2EStringViews|TestStringViews)' -count=1
+      - name: Explore the interleavings of the sync mutex and the rings
+        # Concurrent tests (docs/spec/110-testing.md): every schedule
+        # within the default preemption bound, each checked for data races.
+        run: go run . test --run '^(MutexExcludes|SpscDelivers|MpscDeliversPerProducer)$' examples/sync
       - name: Check buffered I/O against Go and replay short transfers
         run: |
           go test ./compiler -run '^TestE2EStdlibBufio' -count=1
@@ -71,6 +75,12 @@ jobs:
           go run . test --run '^(Test|Property)Scripted' --seed 42 examples/testing/iotest
           go run . test --sim '^SimScriptedStreams$' --seed 42 --runs 500 examples/testing/iotest
           go run . test --sanitize --fuzz '^FuzzScriptedStreams$' --seed 42 --runs 1000 examples/testing/iotest
+      - name: Check reverse byte search
+        run: |
+          go test ./compiler -run '^(TestE2EStdlibBytesFindLast|TestWasmBytesFindLast)$' -count=1
+          go run . test --run '^(Test|Property)ByteSearch' --seed 42 --runs 500 examples/text
+          go run . test --sanitize --fuzz '^FuzzByteSearchLast$' --seed 42 --runs 1000 examples/text
+          go run . test --sim '^SimByteSearchChunks$' --seed 42 --runs 500 examples/text
       - name: Test strings
         run: go test ./compiler -run 'TestE2EStdlibText' -count=1
       - name: Test strconv

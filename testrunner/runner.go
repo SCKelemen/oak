@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/modelcheck"
 	"io"
 	"os"
 	"regexp"
@@ -28,9 +30,13 @@ type Config struct {
 	// (OAKOS/OAKARCH, else the host). A foreign hosted target is built
 	// through its cross toolchain and every test is reported "built", not
 	// run; a freestanding target has no test harness and is refused.
-	Target, CPU                          string
-	target                               target.Target
-	Runs, MaxBytes, Shrink, MaxDiscards  int
+	Target, CPU                         string
+	target                              target.Target
+	Runs, MaxBytes, Shrink, MaxDiscards int
+	// Preemptions is a concurrent test's preemption bound: how many times
+	// a schedule may switch away from a thread that could continue
+	// (package modelcheck).
+	Preemptions                          int
 	Seed                                 uint64
 	Timeout, BuildTimeout, ShrinkTimeout time.Duration
 	// TimeoutRetries is how many times an execution that reached Timeout
@@ -63,7 +69,7 @@ type Config struct {
 }
 
 func Defaults() Config {
-	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
+	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Preemptions: 2, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
 }
 
 type Result struct {
@@ -162,7 +168,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
-	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
+	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
 		fmt.Fprintln(stderr, "invalid test configuration")
 		return 2
 	}
@@ -359,7 +365,15 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			if result.TimeoutRetries > 0 {
 				retried = fmt.Sprintf(", %d timeout retries", result.TimeoutRetries)
 			}
-			fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches, retried)
+			if result.Kind == "concurrent" {
+				schedules := "schedules"
+				if result.Cases == 1 {
+					schedules = "schedule"
+				}
+				fmt.Fprintf(stdout, "%s %s/%s (%d %s, %d threads, preemption bound %d)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, schedules, result.Threads, cfg.Preemptions)
+			} else {
+				fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches, retried)
+			}
 			if result.Failure != "" {
 				if result.Class != "" {
 					fmt.Fprintln(stdout, "  "+result.Class+": "+result.Failure)
@@ -429,6 +443,34 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 		if len(pkg.Tests) == 0 {
 			continue
 		}
+		// Concurrent tests run on the checked interpreter; the rest in the
+		// native harness, which a package of concurrent tests alone does
+		// not build.
+		var concurrent, compiled []Test
+		for _, test := range pkg.Tests {
+			if test.Kind == "concurrent" {
+				concurrent = append(concurrent, test)
+			} else {
+				compiled = append(compiled, test)
+			}
+		}
+		if len(concurrent) != 0 {
+			model, modelErr := semanticModel(pkg)
+			for _, test := range concurrent {
+				result := runConcurrent(pkg, test, model, modelErr, cfg)
+				if result.Status == "error" {
+					code = 2
+				}
+				if result.Status != "pass" && code == 0 {
+					code = 1
+				}
+				emit(result)
+			}
+		}
+		if len(compiled) == 0 {
+			continue
+		}
+		pkg.Tests = compiled
 		native, err := buildNative(pkg, cfg)
 		if err != nil {
 			emit(Result{Package: pkg.Dir, Status: "error", Failure: err.Error(), Seed: cfg.Seed})
@@ -893,3 +935,97 @@ func sanitizerRecord(set toolchain.Sanitizers) string {
 	}
 	return set.String()
 }
+
+// semanticModel is the checked program of a package's test build, which
+// its concurrent tests run on.
+func semanticModel(pkg Package) (*compiler.SemanticModel, error) {
+	comp, err := pkg.Compilation()
+	if err != nil {
+		return nil, err
+	}
+	return comp.SemanticModel().Get()
+}
+
+// runConcurrent explores a concurrent test's interleavings on the checked
+// interpreter (package modelcheck; docs/spec/110-testing.md, "Concurrent
+// tests"): every schedule within the preemption bound, each execution
+// checked for data races, the threads' assertions and the check clause.
+func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelErr error, cfg Config) Result {
+	result := Result{Test: test, Package: pkg.Dir, Seed: cfg.Seed}
+	if modelErr != nil {
+		result.Status, result.Failure = "error", modelErr.Error()
+		return result
+	}
+	setup, threads, check := compiler.ConcurrentFunctions(test.Name, test.Threads)
+	bound := cfg.Preemptions
+	if bound == 0 {
+		bound = -1 // no preemption; modelcheck reads zero as its default
+	}
+	opts := modelcheck.Options{Threads: threads, PreemptionBound: bound}
+	if test.Setup {
+		opts.Setup = setup
+	}
+	if test.Check {
+		opts.Check = check
+	}
+	report, err := modelcheck.Explore(model, opts)
+	if err != nil {
+		result.Status, result.Failure = "error", err.Error()
+		return result
+	}
+	result.Cases = report.Executions
+	if report.Failure != nil {
+		result.Status = "fail"
+		text := demangleConcurrent(report.Failure.Error(), test)
+		if !pkg.Module {
+			text = sourcePositions(text, pkg.Source)
+		}
+		result.Failure = strings.ReplaceAll(text, "\n", "\n  ")
+		return result
+	}
+	result.Status = "pass"
+	if !report.Complete {
+		result.Output = fmt.Sprintf("  stopped after %d schedules, the bound on schedules; not every schedule within the preemption bound was explored", report.Executions)
+	}
+	return result
+}
+
+// demangleConcurrent spells the functions a concurrent test became by the
+// clause they came from.
+func demangleConcurrent(text string, test Test) string {
+	setup, threads, check := compiler.ConcurrentFunctions(test.Name, test.Threads)
+	replacements := []string{setup, "setup", check, "check"}
+	for i, thread := range threads {
+		replacements = append(replacements, thread, fmt.Sprintf("thread %d", i))
+	}
+	return strings.NewReplacer(replacements...).Replace(text)
+}
+
+// sourcePositions spells the positions of a bootstrap package's report in
+// its files: Load assembles the package by concatenation, each file after a
+// `// oak test source: NAME` line, so a line of the assembled source is a
+// line of the file the last such marker names.
+func sourcePositions(text, source string) string {
+	type start struct {
+		line int
+		file string
+	}
+	var starts []start
+	for i, line := range strings.Split(source, "\n") {
+		if name, ok := strings.CutPrefix(line, "// oak test source: "); ok {
+			starts = append(starts, start{line: i + 1, file: name})
+		}
+	}
+	return assembledPosition.ReplaceAllStringFunc(text, func(match string) string {
+		parts := assembledPosition.FindStringSubmatch(match)
+		line, _ := strconv.Atoi(parts[1])
+		for i := len(starts) - 1; i >= 0; i-- {
+			if starts[i].line < line {
+				return fmt.Sprintf("at %s:%d:%s", starts[i].file, line-starts[i].line, parts[2])
+			}
+		}
+		return match
+	})
+}
+
+var assembledPosition = regexp.MustCompile(`at (\d+):(\d+)`)
