@@ -2,10 +2,10 @@
 
 Status: executable library and examples. `tested` is not `proved`: section 10
 says, property by property, what is proved, what is tested, and what is only
-argued. This chapter depends on two packages that had not landed when it was
-written — `testing/simulation` (histories and the linearizability checker,
-`110-testing.md` "Linearizability" on its branch) and `crdt` (`106-crdt.md`) —
-and is written against a vendored snapshot of each.
+argued. It builds on `testing/simulation` (histories and the linearizability
+checker, `110-testing.md` "Linearizability") and takes the standard library's
+replicated types (`105-causal-frontier.md`, `106-crdt.md`) as its worked
+examples.
 
 A test author should be able to say "this operation is idempotent", "this
 merge is a join semilattice", "these guards partition the input", "this
@@ -527,7 +527,7 @@ What is established, and how.
 **Proved.** Nothing in these two packages is proved. Laws of the *types*
 checked in the examples are proved elsewhere and cited where used:
 `Oak.CausalFrontier` (join semilattice laws of the frontier);
-`Oak.Linearizability` on the `testing/simulation` branch (the witness check
+`Oak.Linearizability` (the witness check
 of `simulation.linearizable`).
 
 **Tested.**

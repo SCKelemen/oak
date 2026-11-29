@@ -54,7 +54,7 @@ compiler's internals, which move freely.
 | Measured constants (`(measured: lo, hi)`) | `60-effects-allocation.md` §10b | direction | first increment 2026-09-13; the hook's name and the environment spelling are the surface |
 | `view_as[U]` / `span_as[U]` scalar views of record views | `50-borrowing.md` §8d | stabilizing | |
 | `Launch` test targets and `test_launch` | `110-testing.md` | direction | first increment 2026-09-12; the sidecar format is the runner's own |
-| Standard test properties (`testing/laws`, `testing/consistency`) | `111-test-properties.md` | direction | first increment 2026-11-29; written against vendored snapshots of `testing/simulation` and `crdt`, whose `Op`/`History` shapes may still change |
+| Standard test properties (`testing/laws`, `testing/consistency`) | `111-test-properties.md` | direction | first increment 2026-11-29; the consistency checkers share `testing/simulation`'s `Op` and `History` |
 | IO port: caller-owned completion rings, `open`/`close`/`pread`/`pwrite`/`fsync`/`fdatasync`/`fsyncdir`, `replace io => iosim\|ionative` | `120-io.md` §8 increments 2–3 | stabilizing | `#106`; `iosim` and the portable `ionative` landed 2026-09-11 with `Oak.IoPort`; the ring shape is fixed by the io_uring increment to come |
 | IO surface beyond the port (io_uring realization, registered buffers, sockets) | `120-io.md` §8 increment 4 | direction | `#106`; designed, no realization yet |
 | Floating point beyond `f32`/`f64` arithmetic and the two float vectors | `20-types.md` §11.3 | stabilizing | |
