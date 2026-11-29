@@ -30,6 +30,10 @@ type Export struct {
 // validator enforces the same limit.
 const maxResults = 16
 
+// CFG size bounds materialization work. The forward emitter separately limits
+// nesting to maxForwardBlocks, and larger graphs can use the dispatcher.
+const maxCFGBlocks = 256
+
 type Module struct {
 	Bytes   []byte   `json:"bytes"`
 	Exports []Export `json:"exports"`
@@ -168,8 +172,8 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		if cfg.Name == "" || len(cfg.Name) > 256 || !utf8.ValidString(cfg.Name) || byName[cfg.Name] != nil {
 			return Module{}, fmt.Errorf("wasm: invalid or duplicate function name %q", cfg.Name)
 		}
-		if len(cfg.Blocks) == 0 || len(cfg.Blocks) > 128 || len(cfg.Results) == 0 || len(cfg.Results) > maxResults {
-			return Module{}, fmt.Errorf("wasm: %s needs 1..128 blocks and 1..%d results", cfg.Name, maxResults)
+		if len(cfg.Blocks) == 0 || len(cfg.Blocks) > maxCFGBlocks || len(cfg.Results) == 0 || len(cfg.Results) > maxResults {
+			return Module{}, fmt.Errorf("wasm: %s needs 1..%d blocks and 1..%d results", cfg.Name, maxCFGBlocks, maxResults)
 		}
 		f := &function{cfg: cfg, structured: input.structured, index: uint32(len(functions)), locals: map[optir.ValueID]uint32{}, types: map[optir.ValueID]optir.Type{}, blocks: map[optir.BlockID]int{}}
 		for i, b := range cfg.Blocks {
