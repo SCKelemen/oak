@@ -138,14 +138,15 @@ def fixture := mix ++ outer
 
 structure Observation where
   result : BitVec 64
-  saved20 : BitVec 64
-  saved29 : BitVec 64
+  calleeSaved : BitVec 64
+  outsideFrame : BitVec 8
   saved30 : BitVec 64
   sp : Nat
   pc : BitVec 64
   deriving DecidableEq
 
-def observe (origin : BitVec 64) (s : State) : Observation := ⟨s.regs 0, s.regs 20, s.regs 29, s.regs 30, s.sp, origin + s.pc⟩
+def observe (origin : BitVec 64) (r : Reg) (a : Nat) (s : State) : Observation :=
+  ⟨s.regs 0, s.regs r, s.mem a, s.regs 30, s.sp, origin + s.pc⟩
 
 private theorem load_word (m : Memory) (a : Nat) (v : BitVec 64) :
     (loadBytes 4 (storeBytes 4 m a v) a).truncate 32 = v.truncate 32 := by
@@ -162,30 +163,37 @@ private theorem writeW_apply (rs : Registers) (dst : Reg) (v : BitVec 32) (r : R
 private theorem writeX_apply (rs : Registers) (dst : Reg) (v : BitVec 64) (r : Reg) :
     writeReg rs dst v r = if dst != 31#5 && r == dst then v else rs r := rfl
 
-private theorem relative_link (origin off : BitVec 64) : origin + off - origin = off := by bv_decide
-private theorem absolute_return (origin addr : BitVec 64) : origin + (addr - origin) = addr := by bv_decide
+private theorem relative_link (origin off : BitVec 64) : origin + off - origin = off := by
+  rw [BitVec.add_comm, BitVec.add_sub_cancel]
+private theorem absolute_return (origin addr : BitVec 64) : origin + (addr - origin) = addr := by
+  rw [BitVec.add_comm, BitVec.sub_add_cancel]
 
 private theorem low32 (x : BitVec 32) :
     (x.zeroExtend 64).extractLsb' 0 32 = x := by bv_decide
 
+private theorem calleeSavedCases : ∀ r : Reg, 19 ≤ r.toNat → r.toNat ≤ 29 →
+    r = 19#5 ∨ r = 20#5 ∨ r = 21#5 ∨ r = 22#5 ∨ r = 23#5 ∨ r = 24#5 ∨ r = 25#5 ∨ r = 26#5 ∨ r = 27#5 ∨ r = 28#5 ∨ r = 29#5 := by decide +kernel
+
 set_option maxRecDepth 100000
 set_option maxHeartbeats 1000000
 
-private theorem linearStep {n : Nat} {origin : BitVec 64} {code : List Instruction} {s t : State}
+private theorem linearStep {n : Nat} {origin : BitVec 64} {r : Reg} {a : Nat} {code : List Instruction} {s t : State}
     {op : Instruction} {expected : Observation}
     (hf : fetch code s.pc = some op) (hs : execute origin op s = some t)
-    (tail : (run n origin code t).map (observe origin) = some expected) :
-    (run (n+1) origin code s).map (observe origin) = some expected := by
+    (tail : (run n origin code t).map (observe origin r a) = some expected) :
+    (run (n+1) origin code s).map (observe origin r a) = some expected := by
   simpa only [run, hf, Bind.bind, Option.bind, hs] using tail
 
 /-- The nested call's first stack argument is live across the evaluation of
 its second argument. Both calls execute their decoded callee and return to
 their own link value. The incoming register file and memory are unrestricted. -/
 theorem nested_return (origin : BitVec 64) (regs : Registers) (mem : Memory)
-    (block : Nat) (fits : 16*block+208 < 2^64) :
-    (run 45 origin fixture ⟨regs, 16*block+208, mem, 24⟩).map (observe origin) =
+    (block : Nat) (fits : 16*block+208 < 2^64)
+    (r : Reg) (hr : 19 ≤ r.toNat ∧ r.toNat ≤ 29)
+    (a : Nat) (ha : a < 16*block ∨ 16*block+208 ≤ a) :
+    (run 45 origin fixture ⟨regs, 16*block+208, mem, 24⟩).map (observe origin r a) =
       some ⟨((readW regs 0 + 3) + (readW regs 0 + 20)).zeroExtend 64,
-        regs 20, regs 29, regs 30, 16*block+208, regs 30⟩ := by
+        regs r, mem a, regs 30, 16*block+208, regs 30⟩ := by
   have range : 16 * block + 208 < 18446744073709551616 := fits
   iterate 45
     apply linearStep
@@ -199,37 +207,49 @@ theorem nested_return (origin : BitVec 64) (regs : Registers) (mem : Memory)
         simp (disch := omega) [execute, advance, validAccess, writeW_apply, writeX_apply, Nat.add_assoc, Nat.add_sub_assoc,
           readW, readX, load_x, load_word, Oak.AArch64SpillMemory.load_disjoint, low32, relative_link]
       all_goals split <;> first | omega | rfl
-  simp [run, observe, readW, writeW_apply, writeX_apply, absolute_return]
+  have choices := calleeSavedCases r hr.1 hr.2
+  simp only [run, Option.map_some, observe, Option.some.injEq, Observation.mk.injEq]
+  repeat' apply And.intro
+  all_goals first
+    | rfl
+    | exact absolute_return _ _
+    | solve | simp (disch := omega) only [Oak.AArch64SpillMemory.store_outside]
+    | solve | simp [writeW_apply, writeX_apply]
+    | rcases choices with h | h | h | h | h | h | h | h | h | h | h <;> subst r <;> rfl
 
-/-- Check every emitted little-endian instruction before running the projected
-machine. Entry is the byte displacement of outer, just after the six-word mix. -/
+/-- A linked instruction range is aligned and representable without wrapping. -/
 def validTextAddress (origin : BitVec 64) (size : Nat) : Bool :=
   decide (origin.toNat % 4 = 0 ∧ origin.toNat + size ≤ 2^64)
 
 /-- Projected instruction fetch assumes executable immutable text disjoint from
 the writable stack. The last return observes the caller-provided target. -/
 def invoke (text : List UInt8) (origin : BitVec 64) (regs : Registers)
-    (sp : Nat) (mem : Memory) : Option Observation :=
+    (sp : Nat) (mem : Memory) (r : Reg) (a : Nat) : Option Observation :=
   if validTextAddress origin text.length then
-    (decodeText text).bind fun code => (run 45 origin code ⟨regs, sp, mem, 24⟩).map (observe origin)
+    (decodeText text).bind fun code => (run 45 origin code ⟨regs, sp, mem, 24⟩).map (observe origin r a)
   else none
 
 /-- 208 bytes cover the caller's 128-byte frame and each 80-byte callee frame.
-The result and restored state are independent of the incoming bytes and of
-the high half of the scalar argument. -/
+For every entry state the integer callee-saved registers, link, stack
+pointer, and every byte outside those frames are preserved. -/
 def CorrectAt (text : List UInt8) (origin : BitVec 64) : Prop :=
   ∀ (regs : Registers) (mem : Memory) (block : Nat), 16*block+208 < 2^64 →
-    invoke text origin regs (16*block+208) mem = some
-      ⟨(2 * readW regs 0 + 23).zeroExtend 64, regs 20, regs 29, regs 30, 16*block+208, regs 30⟩
+    ∀ (r : Reg), 19 ≤ r.toNat ∧ r.toNat ≤ 29 →
+    ∀ (a : Nat), a < 16*block ∨ 16*block+208 ≤ a →
+    invoke text origin regs (16*block+208) mem r a = some
+      ⟨(2 * readW regs 0 + 23).zeroExtend 64, regs r, mem a, regs 30, 16*block+208, regs 30⟩
 
-private theorem oak_result (x : BitVec 32) : (x+3) + (x+20) = 2*x+23 := by bv_decide
+private theorem oak_result (x : BitVec 32) : (x+3) + (x+20) = 2*x+23 := by
+  change (x + 3#32) + (x + 20#32) = 2#32*x + 23#32
+  rw [BitVec.two_mul, show 23#32 = 3#32 + 20#32 by decide]
+  ac_rfl
 
 theorem correctAt (text : List UInt8) (origin : BitVec 64) (h : decodeText text = some fixture)
     (valid : validTextAddress origin text.length = true) :
     CorrectAt text origin := by
-  intro regs mem block fits
+  intro regs mem block fits r hr a ha
   simp only [invoke, valid, if_true, h, Option.bind_some]
   rw [← oak_result]
-  exact nested_return origin regs mem block fits
+  exact nested_return origin regs mem block fits r hr a ha
 
 end Oak.AArch64NestedCall
