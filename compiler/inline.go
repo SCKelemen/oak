@@ -459,9 +459,11 @@ func inlinableBody(v reflect.Value) bool {
 
 type callerScope struct {
 	declared map[string]bool
-	// types is the declared type of every parameter and annotated local of
-	// the caller, by name; a name it lacks is a pattern binding or a
-	// global, whose type the inliner does not know.
+	// types is the declared type of every name the caller binds, by name
+	// (collectDeclaredTypes). A name it holds without a type is one the
+	// inliner cannot type by name: a pattern binding, or a name that
+	// scopes of the caller declare with different types. A name it lacks
+	// is not the caller's.
 	types map[string]ast.Expression
 }
 
@@ -1032,11 +1034,28 @@ func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 	})
 }
 
-// collectDeclaredTypes gathers the declared type of every parameter and
-// annotated local in a syntax tree, by name (Oak forbids shadowing, so a
-// name declares once per function). A variadic parameter is left out: the
-// body sees it as a slice of its spelled element type.
+// collectDeclaredTypes gathers the declared type of every name a syntax
+// tree binds, by name. Oak forbids shadowing, so a name is declared once
+// in a scope, but not once in a function: sibling blocks, match arms and
+// loop bodies may reuse a name (docs/spec/10-syntax.md section 4c), a
+// declaration may follow a block that used the name, and a function
+// literal has parameters of its own. The map is read by name alone, so a
+// name has a type in it only when every declaration of the name spells
+// that type. Every other name the tree binds is held with no type (nil):
+// a name two declarations type differently, a pattern binding, an
+// unannotated local, an untyped parameter of a function literal, and a
+// variadic parameter, which the body sees as a slice of its spelled
+// element type.
 func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
+	declare := func(name *ast.Identifier, typ ast.Expression) {
+		if name == nil {
+			return
+		}
+		if earlier, declared := into[name.Value]; declared && (earlier == nil || typ == nil || earlier.String() != typ.String()) {
+			typ = nil
+		}
+		into[name.Value] = typ
+	}
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
@@ -1044,12 +1063,18 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 			collectDeclaredTypes(reflect.ValueOf(n.Body), into)
 			return false
 		case *ast.FunctionParameter:
-			if n.Name != nil && n.Type != nil && !n.Variadic {
-				into[n.Name.Value] = n.Type
+			if n.Variadic {
+				declare(n.Name, nil)
+			} else {
+				declare(n.Name, n.Type)
 			}
 		case *ast.VariableDeclaration:
-			if n.Name != nil && n.Type != nil {
-				into[n.Name.Value] = n.Type
+			declare(n.Name, n.Type)
+		case *ast.BindingPattern:
+			declare(n.Name, nil)
+		case *ast.FunctionLiteral:
+			for _, arg := range n.Arguments {
+				declare(arg, nil)
 			}
 		}
 		return true
@@ -1063,7 +1088,8 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 // checker: the merged body reads the caller's variable where the callee
 // declared its parameter, and no seam remains to compare the two types
 // at. Same spelling, same type; anything else — another spelling, a
-// pattern binding or global the inliner has no type for, or a same-shape
+// pattern binding or global the inliner has no type for, a name that
+// scopes of the caller declare with different types, or a same-shape
 // phantom instantiation (Idx[Thread] for Idx[Timer]) — is bound through a
 // typed temporary, whose declaration the checker types as it would have
 // typed the argument.

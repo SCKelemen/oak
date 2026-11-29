@@ -478,8 +478,11 @@ by-value arguments that may change keep their evaluation point through
 a scalar temporary or the original aggregate call. Substitution requires
 the parameter's own type spelling: the pass runs before the type
 checker, and a substituted name is the one argument no seam remains to
-check, so a name of another spelling, or one the pass has no declaration
-for (a pattern binding), binds through the typed temporary below, whose
+check, so a name of another spelling, one the pass has no declaration
+for (a pattern binding), or one that scopes of the caller declare with
+different types (the pass finds a declaration by name, and sibling blocks
+may reuse a name, `10-syntax.md` §4c) binds through the typed temporary
+below, whose
 declaration the checker types as it types a call's argument (`Buffer[Device]`
 passed for `Buffer[Staging]` is rejected whether or not the helper inlines);
 so does an integer
