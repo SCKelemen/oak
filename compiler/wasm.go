@@ -13,10 +13,10 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v12 adds direct return_call for cycles in the structured lowering.
-const wasmEncodeRevision = "oak.wasm.encode.v12/" + wasm.TailCallProfile
+// v15 inlines bounded register-only byte-vector expressions.
+const wasmEncodeRevision = "oak.wasm.encode.v15/" + wasm.StorageProfile
 
-const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.CoreSpecRevision
+const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.

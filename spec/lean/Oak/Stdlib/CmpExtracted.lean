@@ -98,20 +98,20 @@ def drive_compare_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (Ordering) :=
   let r1 ← compare_u8 a b fuel
   pure r1
 
-def minimum_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
+def min_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
   let zero : UInt8 := (0 : UInt8)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
-  let r1 ← minimum_u8 a b fuel
+def drive_min_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
+  let r1 ← min_u8 a b fuel
   pure r1
 
-def maximum_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
+def max_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
   let zero : UInt8 := (0 : UInt8)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
-  let r1 ← maximum_u8 a b fuel
+def drive_max_u8 (a : UInt8) (b : UInt8) (fuel : Nat) : Option (UInt8) := do
+  let r1 ← max_u8 a b fuel
   pure r1
 
 def clamp_u8 (x : UInt8) (low : UInt8) (high : UInt8) (fuel : Nat) : Option (UInt8) := do
@@ -131,20 +131,20 @@ def drive_compare_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (Ordering)
   let r1 ← compare_u16 a b fuel
   pure r1
 
-def minimum_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
+def min_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
   let zero : UInt16 := (0 : UInt16)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
-  let r1 ← minimum_u16 a b fuel
+def drive_min_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
+  let r1 ← min_u16 a b fuel
   pure r1
 
-def maximum_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
+def max_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
   let zero : UInt16 := (0 : UInt16)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
-  let r1 ← maximum_u16 a b fuel
+def drive_max_u16 (a : UInt16) (b : UInt16) (fuel : Nat) : Option (UInt16) := do
+  let r1 ← max_u16 a b fuel
   pure r1
 
 def clamp_u16 (x : UInt16) (low : UInt16) (high : UInt16) (fuel : Nat) : Option (UInt16) := do
@@ -164,20 +164,20 @@ def drive_compare_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (Ordering)
   let r1 ← compare_u32 a b fuel
   pure r1
 
-def minimum_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
+def min_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
   let zero : UInt32 := (0 : UInt32)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let r1 ← minimum_u32 a b fuel
+def drive_min_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← min_u32 a b fuel
   pure r1
 
-def maximum_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
+def max_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
   let zero : UInt32 := (0 : UInt32)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let r1 ← maximum_u32 a b fuel
+def drive_max_u32 (a : UInt32) (b : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← max_u32 a b fuel
   pure r1
 
 def clamp_u32 (x : UInt32) (low : UInt32) (high : UInt32) (fuel : Nat) : Option (UInt32) := do
@@ -197,20 +197,20 @@ def drive_compare_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (Ordering)
   let r1 ← compare_u64 a b fuel
   pure r1
 
-def minimum_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
+def min_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
   let zero : UInt64 := (0 : UInt64)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
-  let r1 ← minimum_u64 a b fuel
+def drive_min_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← min_u64 a b fuel
   pure r1
 
-def maximum_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
+def max_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
   let zero : UInt64 := (0 : UInt64)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
-  let r1 ← maximum_u64 a b fuel
+def drive_max_u64 (a : UInt64) (b : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← max_u64 a b fuel
   pure r1
 
 def clamp_u64 (x : UInt64) (low : UInt64) (high : UInt64) (fuel : Nat) : Option (UInt64) := do
@@ -230,20 +230,20 @@ def drive_compare_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Ordering) := d
   let r1 ← compare_i8 a b fuel
   pure r1
 
-def minimum_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
+def min_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
   let zero : Int8 := (0 : Int8)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
-  let r1 ← minimum_i8 a b fuel
+def drive_min_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
+  let r1 ← min_i8 a b fuel
   pure r1
 
-def maximum_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
+def max_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
   let zero : Int8 := (0 : Int8)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
-  let r1 ← maximum_i8 a b fuel
+def drive_max_i8 (a : Int8) (b : Int8) (fuel : Nat) : Option (Int8) := do
+  let r1 ← max_i8 a b fuel
   pure r1
 
 def clamp_i8 (x : Int8) (low : Int8) (high : Int8) (fuel : Nat) : Option (Int8) := do
@@ -263,20 +263,20 @@ def drive_compare_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Ordering) :
   let r1 ← compare_i16 a b fuel
   pure r1
 
-def minimum_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
+def min_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
   let zero : Int16 := (0 : Int16)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
-  let r1 ← minimum_i16 a b fuel
+def drive_min_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
+  let r1 ← min_i16 a b fuel
   pure r1
 
-def maximum_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
+def max_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
   let zero : Int16 := (0 : Int16)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
-  let r1 ← maximum_i16 a b fuel
+def drive_max_i16 (a : Int16) (b : Int16) (fuel : Nat) : Option (Int16) := do
+  let r1 ← max_i16 a b fuel
   pure r1
 
 def clamp_i16 (x : Int16) (low : Int16) (high : Int16) (fuel : Nat) : Option (Int16) := do
@@ -296,20 +296,20 @@ def drive_compare_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Ordering) :
   let r1 ← compare_i32 a b fuel
   pure r1
 
-def minimum_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
+def min_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
   let zero : Int32 := (0 : Int32)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
-  let r1 ← minimum_i32 a b fuel
+def drive_min_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
+  let r1 ← min_i32 a b fuel
   pure r1
 
-def maximum_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
+def max_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
   let zero : Int32 := (0 : Int32)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
-  let r1 ← maximum_i32 a b fuel
+def drive_max_i32 (a : Int32) (b : Int32) (fuel : Nat) : Option (Int32) := do
+  let r1 ← max_i32 a b fuel
   pure r1
 
 def clamp_i32 (x : Int32) (low : Int32) (high : Int32) (fuel : Nat) : Option (Int32) := do
@@ -329,20 +329,20 @@ def drive_compare_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Ordering) :
   let r1 ← compare_i64 a b fuel
   pure r1
 
-def minimum_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
+def min_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
   let zero : Int64 := (0 : Int64)
   pure (if (decide (b < a)) then b else a)
 
-def drive_minimum_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
-  let r1 ← minimum_i64 a b fuel
+def drive_min_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
+  let r1 ← min_i64 a b fuel
   pure r1
 
-def maximum_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
+def max_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
   let zero : Int64 := (0 : Int64)
   pure (if (decide (a < b)) then b else a)
 
-def drive_maximum_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
-  let r1 ← maximum_i64 a b fuel
+def drive_max_i64 (a : Int64) (b : Int64) (fuel : Nat) : Option (Int64) := do
+  let r1 ← max_i64 a b fuel
   pure r1
 
 def clamp_i64 (x : Int64) (low : Int64) (high : Int64) (fuel : Nat) : Option (Int64) := do

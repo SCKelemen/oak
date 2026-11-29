@@ -108,6 +108,12 @@ def main():
             ("udp.go", "FuzzUDPConnectedDelivery", [
                 ("if n > len(dst)", "if n >= len(dst)", "/seed#2"),
             ]),
+            ("udp_batch.go", "TestUDPBatchWire", [
+                ("uint64(len(sizes)) > uint64(len(data))", "uint64(len(sizes)) >= uint64(len(data))", "/udp4"),
+            ]),
+            ("udp_batch.go", "TestUDPBatchPartialSend", [
+                ("return done, nil", "return 0, nil", ""),
+            ]),
             ("mailto.go", "TestMailto", [
                 ("if i == at {", "if i != at {", ""),
                 ('if seen[key] {', 'if false {', ""),

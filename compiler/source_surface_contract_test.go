@@ -78,7 +78,7 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `array_list`: bounded generic vectors over caller storage": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_array_list_package_test.go"},
 	},
-	"Core `Ordering` and qualified `cmp`: three-way comparison, `minimum`/`maximum`/`clamp`, the `Ordering` algebra, total and partial float orders": {
+	"Core `Ordering` and qualified `cmp`: three-way comparison, `min`/`max`/`clamp`, the `Ordering` algebra, total and partial float orders": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_cmp_package_test.go"},
 	},
 	"Qualified `atomic`: the builtin namespace, `fetch_sub`/`fetch_and`/`fetch_or`/`fetch_xor`, and fetch-max/fetch-min compositions": {

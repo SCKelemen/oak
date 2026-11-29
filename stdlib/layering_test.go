@@ -131,6 +131,7 @@ var packagePlacements = map[string]placement{
 
 	// Text and data: encoded text, Unicode, codecs and data formats, pure
 	// time values.
+	"bufio":     {layerText, freestanding},
 	"unicode":   {layerText, freestanding},
 	"strings":   {layerText, freestanding},
 	"grapheme":  {layerText, freestanding},
@@ -586,7 +587,7 @@ func TestLayeringSharedFragmentsAreDeclared(t *testing.T) {
 				t.Errorf("shared fragment %s: package %s contains it = %v, recorded = %v", file, name, has, allowed[name])
 			}
 		}
-		if count := strings.Count(Source, marker); count != 1 {
+		if count := strings.Count(FlatSource(), marker); count != 1 {
 			t.Errorf("the flat prelude contains shared fragment %s %d times, want exactly once", file, count)
 		}
 	}

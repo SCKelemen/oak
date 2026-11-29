@@ -135,6 +135,86 @@ func TestWalkSyntaxConcurrentPlans(t *testing.T) {
 	wg.Wait()
 }
 
+func TestCloneTransformAndStampPreserveExactSemantics(t *testing.T) {
+	p := parser.New(layout.New(scanner.New(`
+Pair: type = struct { left: u32, right: u32 }
+f: (a: Pair): u32 {
+  x: u32 = a.left + u32(1)
+  x + a.right
+}
+`)))
+	orig := p.ParseProgram()
+	if errs := p.Errors(); len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	cloned := cloneSyntax(reflect.ValueOf(orig)).Interface().(*ast.Program)
+	if cloned == orig || cloned.String() != orig.String() {
+		t.Fatal("cloneSyntax did not produce an equal independent copy")
+	}
+	stampSemanticContext(reflect.ValueOf(cloned), "pkg#file.oak")
+	var origStamped, cloneUnstamped int
+	var checkTokens func(v reflect.Value, want string, mismatches *int)
+	checkTokens = func(v reflect.Value, want string, mismatches *int) {
+		switch v.Kind() {
+		case reflect.Pointer, reflect.Interface:
+			if !v.IsNil() {
+				checkTokens(v.Elem(), want, mismatches)
+			}
+		case reflect.Struct:
+			if tok, ok := v.Interface().(token.Token); ok {
+				if tok.SemanticContext != want {
+					*mismatches++
+				}
+				return
+			}
+			for i := 0; i < v.NumField(); i++ {
+				checkTokens(v.Field(i), want, mismatches)
+			}
+		case reflect.Slice:
+			for i := 0; i < v.Len(); i++ {
+				checkTokens(v.Index(i), want, mismatches)
+			}
+		case reflect.Map:
+			iter := v.MapRange()
+			for iter.Next() {
+				checkTokens(iter.Value(), want, mismatches)
+			}
+		}
+	}
+	checkTokens(reflect.ValueOf(orig), "", &origStamped)
+	checkTokens(reflect.ValueOf(cloned), "pkg#file.oak", &cloneUnstamped)
+	if origStamped != 0 || cloneUnstamped != 0 {
+		t.Fatalf("token stamping mismatch: origStamped=%d cloneUnstamped=%d", origStamped, cloneUnstamped)
+	}
+	if err := transformSyntax(reflect.ValueOf(cloned), func(e ast.Expression) (ast.Expression, error) {
+		if id, ok := e.(*ast.Identifier); ok && id.Value == "x" {
+			return &ast.Identifier{Token: id.Token, Value: "y"}, nil
+		}
+		return e, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if s := cloned.String(); !containsAll(s, "a.left", "a.right", "y") {
+		t.Fatalf("unexpected transformed program:\n%s", s)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
 func TestCloneSyntaxIsolatesMutableFieldsAndPreservesCallIdentity(t *testing.T) {
 	call := &ast.InvocationExpression{Function: &ast.Identifier{Value: "pick"}, Arguments: []ast.Expression{}}
 	record := &ast.RecordLiteral{Fields: map[string]ast.Expression{"value": call},
@@ -202,4 +282,48 @@ func TestTransformSyntaxVisitsReplacementChildrenInMapOrder(t *testing.T) {
 		selector.Index.(*ast.Identifier).Value != "field" || selector.Token.Literal != "." {
 		t.Fatalf("incorrect member rewrite: %s", selector)
 	}
+}
+
+func TestTransformSyntaxRestoresCallbackResult(t *testing.T) {
+	t.Run("visitor rebinds slot", func(t *testing.T) {
+		child := &ast.Identifier{Value: "child"}
+		original := &ast.PrefixExpression{Operator: "-", Right: child}
+		var slot ast.Expression = original
+		var sawChild bool
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(e ast.Expression) (ast.Expression, error) {
+			if e == original {
+				slot = &ast.Identifier{Value: "intermediate"}
+			}
+			sawChild = sawChild || e == child
+			return e, nil
+		})
+		if err != nil || slot != original || !sawChild {
+			t.Fatalf("slot=%v, saw original child=%t, err=%v", slot, sawChild, err)
+		}
+	})
+
+	t.Run("typed nil changes type", func(t *testing.T) {
+		var slot ast.Expression = (*ast.Identifier)(nil)
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(ast.Expression) (ast.Expression, error) {
+			return (*ast.Boolean)(nil), nil
+		})
+		if value, ok := slot.(*ast.Boolean); err != nil || !ok || value != nil {
+			t.Fatalf("slot type=%T, err=%v", slot, err)
+		}
+	})
+
+	t.Run("noncomparable value", func(t *testing.T) {
+		type withLabels struct {
+			*ast.Identifier
+			labels []string
+		}
+		id := &ast.Identifier{Value: "labelled"}
+		var slot ast.Expression = withLabels{id, []string{"first"}}
+		err := transformSyntax(reflect.ValueOf(&slot).Elem(), func(ast.Expression) (ast.Expression, error) {
+			return withLabels{id, []string{"changed"}}, nil
+		})
+		if value := slot.(withLabels); err != nil || !reflect.DeepEqual(value.labels, []string{"changed"}) {
+			t.Fatalf("labels=%v, err=%v", value.labels, err)
+		}
+	})
 }

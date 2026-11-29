@@ -1,6 +1,109 @@
 # Standard library benchmark results
 
-## Bits, 2026-11-29
+## Bits builtin forms, 2026-11-29
+
+The C backend's builtin forms of the `bits` package
+(`docs/spec/74-bits.md` §3.1) against the Oak bodies they replace, Go's
+`math/bits`, and hand-written C over the same builtins. Each pair of
+columns is one A/B on one tree: the same generated C compiled with
+`-DOAK_PORTABLE_INTRINSICS` (the Oak bodies, which is the C the backend
+emitted before the builtin forms) and without it, the two runs back to
+back. Apple M4 Max, macOS 26.3.1, Go 1.27.1, `--only bits/`, scale 1.0, 31
+samples per backend, at `-O1` — the `oak build` default — and `-O2`, with
+Apple clang 21.0.0 and Homebrew clang 23.1.1. Cells are the median and the
+interquartile range; every ratio uses the Go median of its own run.
+
+**The machine was heavily loaded by other test suites (load average about 70
+to 110 throughout).** Timings fall on a few discrete steps about 5% to 10%
+apart (1.05, 1.15; 1.46, 1.53, 1.68, …) as the cores change frequency, and
+Go's own median moves between runs by as much (`bits/carry` 1.35 to 1.55).
+Read a difference under about 10% as noise.
+
+Raw data: `bits-{portable,builtin}-{clang21,llvm23}-{O1,O2}-2026-11-29-m4max.json`.
+
+`-O1`, Apple clang 21 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 (1.81–1.81) | 1.46 | 1.23× | 1.68 (1.54–1.68) | 2.36 | 1.46 | 1.15× |
+| bits/count_ones | 0.75 (0.75–0.75) | 0.42 | 1.76× | 0.44 (0.43–0.45) | 0.44 | 0.42 | 1.04× |
+| bits/mul_wide | 3.53 (3.53–3.53) | 1.97 | 1.79× | 1.96 (1.80–1.96) | 1.88 | 1.80 | 1.09× |
+| bits/reverse | 1.05 (1.05–1.05) | 1.05 | 1.00× | 1.05 (1.05–1.15) | 1.05 | 1.05 | 1.00× |
+| bits/rotate | 1.05 (1.01–1.05) | 1.06 | 0.99× | 1.15 (1.05–1.15) | 1.15 | 1.06 | 1.09× |
+| bits/zeros | 2.01 (2.01–2.21) | 0.78 | 2.58× | 1.53 (1.50–1.62) | 1.53 | 0.72 | 2.14× |
+
+`-O1`, LLVM 23 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.76 (1.76–1.77) | 1.46 | 1.21× | 1.53 (1.42–1.53) | 2.15 | 1.35 | 1.13× |
+| bits/count_ones | 0.82 (0.82–0.83) | 0.46 | 1.79× | 0.44 (0.40–0.44) | 0.44 | 0.41 | 1.06× |
+| bits/mul_wide | 3.70 (3.54–3.87) | 1.97 | 1.88× | 1.66 (1.66–1.66) | 1.66 | 1.80 | 0.92× |
+| bits/reverse | 1.08 (1.05–1.29) | 1.05 | 1.03× | 1.05 (1.05–1.05) | 1.05 | 0.97 | 1.08× |
+| bits/rotate | 1.05 (1.05–1.06) | 1.06 | 0.99× | 1.05 (1.05–1.05) | 1.05 | 0.98 | 1.07× |
+| bits/zeros | 2.20 (2.20–2.21) | 0.71 | 3.10× | 1.70 (1.53–8.79) | 1.70 | 0.71 | 2.39× |
+
+`-O2`, Apple clang 21 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 (1.81–1.97) | 1.46 | 1.24× | 1.53 (1.53–1.61) | 2.16 | 1.46 | 1.05× |
+| bits/count_ones | 0.14 (0.14–0.15) | 0.42 | 0.34× | 0.14 (0.14–0.14) | 0.14 | 0.42 | 0.33× |
+| bits/mul_wide | 3.53 (3.53–3.53) | 1.98 | 1.78× | 1.80 (1.80–1.97) | 1.79 | 1.80 | 1.00× |
+| bits/reverse | 1.15 (1.05–1.21) | 1.05 | 1.09× | 1.05 (1.05–1.05) | 1.05 | 1.15 | 0.91× |
+| bits/rotate | 1.15 (1.15–1.15) | 1.06 | 1.09× | 1.05 (1.05–1.07) | 1.05 | 1.10 | 0.95× |
+| bits/zeros | 0.48 (0.47–0.48) | 0.71 | 0.67× | 0.43 (0.43–0.43) | 0.43 | 0.71 | 0.61× |
+
+`-O2`, LLVM 23 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.76 (1.69–1.81) | 1.55 | 1.14× | 1.55 (1.55–1.59) | 2.16 | 1.46 | 1.06× |
+| bits/count_ones | 0.15 (0.15–0.16) | 0.42 | 0.36× | 0.15 (0.15–0.16) | 0.15 | 0.42 | 0.37× |
+| bits/mul_wide | 1.80 (1.80–1.80) | 1.97 | 0.91× | 1.79 (1.79–1.79) | 1.79 | 1.80 | 0.99× |
+| bits/reverse | 1.05 (1.05–1.05) | 1.05 | 1.00× | 1.05 (1.05–1.15) | 1.05 | 1.06 | 1.00× |
+| bits/rotate | 1.05 (1.05–1.05) | 1.06 | 0.99× | 1.05 (1.05–1.06) | 1.05 | 1.06 | 0.99× |
+| bits/zeros | 0.43 (0.43–0.44) | 0.71 | 0.61× | 0.48 (0.47–0.49) | 0.48 | 0.78 | 0.61× |
+
+What changed and what did not:
+
+- **`bits/count_ones` at `-O1`: 1.76×–1.79× → 1.04×–1.06×** (within noise
+  of Go and equal to the C builtin loop). The count is `cnt`/`addv` at the
+  default level instead of a shift-and-mask sequence. At `-O2` the loop was
+  already vectorized and is unchanged.
+- **`bits/mul_wide`: 1.78×–1.88× → 0.92×–1.09×** wherever the compiler did
+  not recognize the by-parts product (Apple clang 21 at both levels, LLVM
+  23 at `-O1`): `umulh`, `mul` instead of four widening multiplies. LLVM 23
+  at `-O2` already selected `umulh` and is unchanged.
+- **`bits/carry`: 1.14×–1.24× → 1.05×–1.15×.** The overflow builtins give
+  `adcs` and `sbcs`; hand-written C with the per-word `ull` builtins and an
+  `unsigned long long` carry is slower than both. The remaining 5% to 15%
+  is at the resolution of this machine; the emitted loop differs from Go's
+  by one `and #1` per carried flag, which LLVM inserts because the carry is
+  a one-bit value across the loop.
+- **`bits/zeros` at `-O1`: 2.58×–3.10× → 2.14×–2.39×, not at Go's time.**
+  The instructions are selected (`clz`; `rbit`, `clz`), and the Oak loop is
+  now the same code as the C builtin loop at the same level (equal
+  columns). What remains is the loop, not the package: at `-O1` clang
+  neither vectorizes nor regroups the three per-word terms, and adds them
+  into the running total one after another (`add`; `add …, lsl #8`; `sub …,
+  lsl #16`; `add`), four dependent operations per word; Go's compiler sums
+  the three terms first and reaches the total in two plain additions. At
+  `-O2` the same source is 0.61× of Go.
+  `docs/spec/05-ergonomics-and-cost.md` ("The mechanical backend") leaves
+  reassociation and vectorization to the level the program is built at.
+- **`bits/reverse`, `bits/rotate`:** no builtin form; the Oak loop and the
+  C builtin loop are the same instructions (`rbit`/`rev`, `ror`) in every
+  configuration, and every ratio is within noise of 1.
+
+Under `--sanitize` (ASan and UBSan, whose `builtin` check reports a
+count-zeros builtin evaluated at zero) all six workloads pass their
+checksum preflight with both compilers.
+
+## Bits, 2026-11-29 (Oak bodies only)
+
+Superseded by the section above: these are the measurements that motivated
+the builtin forms, taken before them.
 
 The `bits` package (`docs/spec/74-bits.md`) against Go's `math/bits` and the
 C compiler's builtins. Oak revision `48449aa7015272fe61941656ff5c247cb25e8bed`, Apple M4 Max, macOS 26.3.1, Go

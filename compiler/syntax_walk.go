@@ -23,6 +23,9 @@ func cloneSyntaxGraph(v reflect.Value, copies map[any]reflect.Value) reflect.Val
 	case reflect.Pointer:
 		return cloneSyntaxPointer(v, copies)
 	case reflect.Interface, reflect.Struct, reflect.Slice, reflect.Map:
+		if v.Kind() == reflect.Struct && !syntaxHasReferences(v.Type()) {
+			return v
+		}
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 		cloneSyntaxReferences(out, copies)
@@ -95,7 +98,8 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 	if !v.IsValid() {
 		return nil
 	}
-	if v.Kind() == reflect.Interface {
+	switch v.Kind() {
+	case reflect.Interface:
 		if v.IsNil() {
 			return nil
 		}
@@ -104,11 +108,20 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 			if err != nil {
 				return err
 			}
-			v.Set(reflect.ValueOf(replacement))
+			value := reflect.ValueOf(replacement)
+			// Visitors usually retain the node. Compare with the slot after
+			// the visit: a callback may also have rebound it. Pointer identity
+			// includes the dynamic type, even for typed nils.
+			if !value.IsValid() {
+				v.Set(reflect.Zero(v.Type()))
+				return nil
+			}
+			if value.Kind() != reflect.Pointer || v.Interface() != replacement || !v.CanSet() {
+				v.Set(value)
+			}
 		}
 		return transformSyntax(v.Elem(), visit)
-	}
-	if v.Kind() == reflect.Pointer {
+	case reflect.Pointer:
 		if v.IsNil() {
 			return nil
 		}
@@ -116,8 +129,6 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 			return transformSyntax(reflect.ValueOf(&index.Left).Elem(), visit)
 		}
 		return transformSyntax(v.Elem(), visit)
-	}
-	switch v.Kind() {
 	case reflect.Struct:
 		for _, i := range syntaxFields(v.Type()) {
 			if err := transformSyntax(v.Field(i), visit); err != nil {
@@ -131,6 +142,9 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 			}
 		}
 	case reflect.Map:
+		if v.Len() == 0 {
+			return nil
+		}
 		// AST expression maps have string keys. Sorting avoids randomized discovery
 		// order changing specialization order and generated output.
 		keys := v.MapKeys()

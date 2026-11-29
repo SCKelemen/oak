@@ -5,6 +5,7 @@ import "fmt"
 // reader is restricted to its section/body slice. Errors are sticky; no
 // length is converted to int or used for allocation before checking bounds.
 type reader struct {
+	storage   bool
 	data      []byte
 	pos, base int
 	err       error
@@ -45,7 +46,7 @@ func (r *reader) take(n uint32) []byte {
 func (r *reader) sub(n uint32) reader {
 	base := r.base + r.pos
 	data := r.take(n)
-	return reader{data: data, base: base, err: r.err}
+	return reader{data: data, base: base, err: r.err, storage: r.storage}
 }
 
 func (r *reader) done() error {
@@ -105,6 +106,11 @@ func (r *reader) valueType() ValueType {
 		return I32
 	case 0x7e:
 		return I64
+	case 0x7b:
+		if r.storage {
+			return V128
+		}
+		fallthrough
 	default:
 		r.fail("only i32/i64 value types are admitted")
 		return ""
