@@ -225,6 +225,9 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 				return invalid(fmt.Sprintf("function %q: region parameter %q has borrowed fields that cannot all be tracked", stmt.Name.Value, name),
 					"only views, spans, records of them, and ADT payloads of them can be a region's source")
 			}
+			if len(contract.owners) == 0 && len(fields) > 8 {
+				contract.owners = make(map[string]bool, len(fields))
+			}
 			for _, field := range fields {
 				contract.owners[withPrefix(parameterOwnerPrefix+name, field.Path)] = true
 			}
@@ -258,6 +261,12 @@ func (bc *BorrowChecker) registerRegionAggregateParameter(name string, typ typec
 	fields, complete := env.BorrowPaths(typ)
 	if !complete {
 		return false
+	}
+	// These fields all acquire distinct loans. Reserve their known size in
+	// a fresh function scope without replacing any surrounding owner state.
+	if len(fields) > 8 && len(bc.activeBorrows) == 0 && len(bc.ownerStates) == 0 {
+		bc.activeBorrows = make(map[string]borrowInfo, len(fields))
+		bc.ownerStates = make(map[string]BorrowState, len(fields))
 	}
 	for _, field := range fields {
 		owner := withPrefix(parameterOwnerPrefix+name, field.Path)
