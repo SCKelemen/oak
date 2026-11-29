@@ -128,7 +128,7 @@ func (cg *CodeGenerator) emitArgvArgument(bytes, slots ast.Expression, arg ast.E
 	cg.emitExpressionFragment(slots, tc)
 	cg.output.WriteString(" ).base, (u64)( ")
 	cg.emitExpressionFragment(slots, tc)
-	cg.output.WriteString(fmt.Sprintf(" ).len, %s, %d )", cStringLiteral(file), line))
+	cg.output.WriteString(fmt.Sprintf(" ).len, %s, %d )", sourceNameLiteral(file), line))
 }
 
 // emitOutArgument lowers `c.out(x)` at its extern call site (docs/spec/
@@ -147,7 +147,7 @@ func (cg *CodeGenerator) emitForeignFunctionAt(call *ast.InvocationExpression, t
 	file := cg.tokenSourceFile(call.Token)
 	cg.output.WriteString("oak_fn_at( (void *)( ")
 	cg.emitExpressionFragment(call.Arguments[0], tc)
-	cg.output.WriteString(fmt.Sprintf(" ), %s, %d )", cStringLiteral(file), call.Token.Line))
+	cg.output.WriteString(fmt.Sprintf(" ), %s, %d )", sourceNameLiteral(file), call.Token.Line))
 }
 
 // emitForeignFunctionCallee lowers the callee of a call through a `c.Fn`
@@ -221,7 +221,7 @@ func (cg *CodeGenerator) emitCStringArgument(operand ast.Expression, arg ast.Exp
 	}
 	cg.output.WriteString("oak_cstr_u8( ")
 	cg.emitExpressionFragment(operand, tc)
-	cg.output.WriteString(fmt.Sprintf(", %s, %d )", cStringLiteral(file), line))
+	cg.output.WriteString(fmt.Sprintf(", %s, %d )", sourceNameLiteral(file), line))
 }
 
 // emitLibraryCall lowers a compiler-known library call. The typechecker owns

@@ -341,21 +341,25 @@ array is spelled, so `"éa"` is
 static const u8 str_lit_0[4] = { 195, 169, 97, 0 };
 ```
 
-The bytes are never spelled as a C string literal, because what a C string
-literal means depends on what follows an escape and on the dialect. A
-hexadecimal escape has no length limit: `"\x01"` before `2` is the one byte
-`0x12`, and `"\xc3\xa9"` before `a` is an error in clang and, with a
-warning, one truncated byte in GCC. `??!` is a trigraph in the ISO dialects
-before C23, and `oak build` compiles with one (`-std=c99`). Either would
-leave the array shorter than the length its uses carry, so a read of the
-literal would run past the array's end.
+The bytes are never spelled as a C string literal, because the C lexer
+would read them and what it reads depends on what follows and on the
+dialect. `??!` is a trigraph, one character, in the ISO dialects before
+C23, and `oak build` compiles with one (`-std=c99`). A hexadecimal escape
+has no length limit: `"\x01"` before `2` is the one byte `0x12`, and
+`"\xc3\xa9"` before `a` is an error in clang and, with a warning, one
+truncated byte in GCC. Either leaves the array shorter than the length its
+uses carry, so a read of the literal runs past the array's end. As numbers
+with a written bound, the array has the literal's length and its bytes
+whatever the dialect.
 
 Where C accepts only a string literal — the source file name a trap helper
-prints, and the file of a `#line` directive (§10) — the backend writes
-printable ASCII as itself, except `\"`, `\\` and `\?` for those three
-characters, and every other byte as a three-digit octal escape. An octal
-escape ends after its third digit, and escaping each `?` leaves no `??` to
-begin a trigraph, so the literal is the name's bytes in every dialect.
+prints, and the file of a `#line` directive (§10) — the backend writes the
+name's bytes as they are, except the ones that cannot stand for themselves:
+`\"`, `\\` and `\?` for those three characters, and `\a`, `\b`, `\f`,
+`\n`, `\r`, `\t` and `\v` for the control characters C names. Escaping each
+`?` leaves no `??` to begin a trigraph. It writes no numeric escape: a
+hexadecimal one has no length limit, and clang 23 rejects every numeric
+escape in the file name of a `#line` directive.
 
 ## 9. Function values/closures
 
