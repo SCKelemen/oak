@@ -26,6 +26,11 @@ func TestE2EMatchArmsSelectExactlyOne(t *testing.T) {
 		// effects again and tested later arms against later results.
 		{"call scrutinee in return position", "calls: u32 = 0\nnext: (): u32 {\n  i: u32 = 0\n  while i < u32(1) {\n    calls = calls + u32(1)\n    i = i + u32(1)\n  }\n  calls\n}\npick: (): u32 = next() ?\n  | 0 => u32(100)\n  | 1 => u32(200)\n  | _ => u32(300)\nmain: (): i32 {\n  r: u32 = pick()\n  r == u32(200) && calls == u32(1) ? 42 | 1\n}\n", 42},
 		{"call scrutinee in a declaration", "calls: u32 = 0\nnext: (): u32 {\n  i: u32 = 0\n  while i < u32(1) {\n    calls = calls + u32(1)\n    i = i + u32(1)\n  }\n  calls\n}\nmain: (): i32 {\n  r: u32 = next() ? 0 => u32(100) | 1 => u32(200) | _ => u32(300)\n  r == u32(200) && calls == u32(1) ? 42 | 1\n}\n", 42},
+		// A pattern binding the name its declaration initializes: the
+		// hoisted arm's assignment wrote the binding, and the declaration
+		// kept its zero.
+		{"payload binder named like its declaration", "R: type = | Ok: u32 | Err: u32\nf: (): R = .Ok(u32(41))\nmain: (): i32 {\n  n: u32 = f() ? | .Ok(n) => n + u32(1) | .Err(e) => u32(0)\n  i32_bits_u32(n)\n}\n", 42},
+		{"catch-all named like its declaration", "main: (): i32 {\n  x: u32 = u32(41)\n  n: u32 = x ? 0 => u32(0) | n => n + u32(1)\n  i32_bits_u32(n)\n}\n", 42},
 		{"integer payload literal before a binding", "Shape: type = Dot | Line: i32\n\nscore: (s: Shape): i32 = s ? .Line(0) => 1 | .Line(n) => n + 2 | .Dot => 5\n\nmain: (): i32 = score(.Line(40))\n", 42},
 	}
 	for _, c := range cases {
