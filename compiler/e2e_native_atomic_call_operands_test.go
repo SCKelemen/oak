@@ -110,6 +110,130 @@ func TestE2ENativeAtomicCallOperands(t *testing.T) {
 	}
 }
 
+// An index the operand's call could change is evaluated exactly once, before
+// the operands, and the cell is the one it named then: `bump` and `nudge`
+// move the slot the index was read from while they compute the operand.
+const nativeAtomicCapturedIndexProgram = `
+Cursor: type = struct { head: u64, tail: Atomic[i16] }
+
+pub step: (x: u32): u32 {
+  x + 1
+}
+
+pub bump: (slots: [*]u32, v: u32): u32 {
+  slots[0] = 2
+  v + 1
+}
+
+pub nudge: (slots: [*]u32, w: i16): i16 {
+  slots[0] = 0
+  w - 1
+}
+
+moved: (cells: [*]Atomic[u32], slots: [*]u32, v: u32): u32 {
+  // slots[0] is 1 when the index is read and 2 after the operand:
+  // cells[1]: 0 -> v + 1
+  a: u32 = atomic_fetch_add_relaxed(cells[slots[0]], bump(slots, v))
+  slots[0] = 1
+  // cells[1]: expects v + 1, -> v + 2; cells[2] is never written
+  b: u32 = atomic_compare_exchange_acq_rel_acquire(cells[slots[0]], step(v), bump(slots, step(v)))
+  a + b + atomic_load_relaxed(cells[1]) + atomic_load_relaxed(cells[2])
+}
+
+moved_field: (cursors: [*]Cursor, slots: [*]u32, w: i16): i16 {
+  // slots[0] is 1 when the index is read and 0 after the operand:
+  // cursors[1].tail: 0 -> w - 1; cursors[0].tail is never written
+  c: i16 = atomic_exchange_seq_cst(cursors[slots[0]].tail, nudge(slots, w))
+  c + atomic_load_relaxed(cursors[1].tail) + atomic_load_relaxed(cursors[0].tail)
+}
+
+main: (): i32 {
+  passed: i32 = 0
+  moving: [4]Atomic[u32]
+  slots: [1]u32
+  slots[0] = u32(1)
+  // 0 + 6 + 7 + 0
+  passed = passed + (moved(span(&moving), span(&slots), u32(5)) == u32(13) ? 1 | 0)
+  passed = passed + (slots[0] == u32(2) ? 1 | 0)
+  cursors: [2]Cursor
+  slots[0] = u32(1)
+  // 0 + -4 + 0
+  passed = passed + (moved_field(span(&cursors), span(&slots), i16(-3)) == i16(-4) ? 1 | 0)
+  passed = passed + (slots[0] == u32(0) ? 1 | 0)
+  passed
+}
+`
+
+func TestE2ENativeAtomicCapturedIndex(t *testing.T) {
+	requireArm64Host(t)
+	const src, want = nativeAtomicCapturedIndexProgram, 4
+	if got := interpretChecked(t, src); got != want {
+		t.Fatalf("interpreter: %d of %d checks passed", got, want)
+	}
+	if code, abnormal := buildAndRun(t, "atomic_captured_index_c", src); abnormal || code != want {
+		t.Fatalf("C backend: exit = (%d, abnormal=%v), want %d", code, abnormal, want)
+	}
+	code, infos := nativeLowered(t, "atomic_captured_index", src)
+	if code != want {
+		t.Fatalf("native: exit = %d, want %d\n%s", code, want, infos)
+	}
+	for _, fn := range []string{"moved", "moved_field"} {
+		if !strings.Contains(infos, "asm unit "+fn+":") {
+			t.Errorf("%s must lower natively; diagnostics:\n%s", fn, infos)
+		}
+	}
+}
+
+// The index is a call that counts itself: every operation evaluates it
+// exactly once, so four operations reach four successive cells and leave the
+// count at four. The interpreter and the C backend are held to that here.
+// The native lane evaluates the index once too
+// (nativegen.TestAtomicOperandCallCapturesAnUnstableIndex), but it does not
+// build this program yet, with or without a call in the operand: the
+// verifier's Oak-side model of a read-modify-write lowers the cell path
+// twice (asm/atomics.go, lowerAtomic: atomicCell, then spanElementTerm), so
+// it counts the index's effect twice and reports a disagreement with the
+// machine code that counted it once. The verifier fails closed.
+const atomicCountedIndexProgram = `
+pub step: (x: u32): u32 {
+  x + 1
+}
+
+pub next: (count: [*]u32): u32 {
+  count[0] = count[0] + 1
+  count[0] - 1
+}
+
+` + `counted: (cells: [*]Atomic[u32], count: [*]u32, v: u32): u32 {
+  // cells[0] = v + 1
+  atomic_store_release(cells[next(count)], step(v))
+  // cells[1]: 0 -> v + 1
+  a: u32 = atomic_fetch_add_seq_cst(cells[next(count)], step(v))
+  // cells[2]: 0 -> 1
+  b: u32 = atomic_exchange_acq_rel(cells[next(count)], step(a))
+  // cells[3]: expects 0, 0 -> v + 1
+  c: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[next(count)], step(b) - 1, step(v))
+  a + b + c + atomic_load_relaxed(cells[0]) + atomic_load_relaxed(cells[1]) + atomic_load_relaxed(cells[2]) + atomic_load_relaxed(cells[3])
+}
+
+main: (): i32 {
+  cells: [4]Atomic[u32]
+  count: [1]u32
+  // 0 + 0 + 0 + 6 + 6 + 1 + 6
+  total: u32 = counted(span(&cells), span(&count), u32(5))
+  total == u32(19) && count[0] == u32(4) ? 42 | 7
+}
+`
+
+func TestE2EAtomicCountedIndexEvaluatedOnce(t *testing.T) {
+	if got := interpretChecked(t, atomicCountedIndexProgram); got != 42 {
+		t.Fatalf("interpreter: %d, want 42", got)
+	}
+	if code, abnormal := buildAndRun(t, "atomic_counted_index_c", atomicCountedIndexProgram); abnormal || code != 42 {
+		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
+
 // The reported program: a fetch-max written as a compare-exchange loop whose
 // desired operand is the call, the shape stdlib/atomic.oak's acq_rel and
 // seq_cst compositions take.

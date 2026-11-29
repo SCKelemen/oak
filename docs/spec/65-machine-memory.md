@@ -357,9 +357,13 @@ in source order, then the operands, and the cell's address is formed again
 after the last call from the span and its local indices — a `bl` gives the
 scratch registers to the callee, and an address reloaded from the call
 spill is no element region to the checker. No call sits inside the
-exclusive loop. A cell whose index is not a local the call leaves alone
-(an index that itself calls or reads memory) under such an operand is left
-to the C backend.
+exclusive loop. An index the call could change (one that itself calls or
+reads memory: `cells[next()]`, `cursors[slots[0]].tail`) is evaluated
+exactly once, first, into a register that holds a plain value across the
+call, and both lowerings of the path use that value, each under its own
+length guard: the cell is the one the index named before the operands ran.
+Only a path whose changeable index is not the first it evaluates is left
+to the C backend, which the build reports with the reason.
 The checker admits an exclusive store or LSE atomic through an element
 region as it does through a span base (`asm/check.go`, `atomicAccess`);
 the verifier decides the atomics under its sequential model

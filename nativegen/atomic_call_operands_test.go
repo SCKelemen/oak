@@ -1,7 +1,6 @@
 package nativegen
 
 import (
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -36,6 +35,26 @@ var atomicCallShapes = []struct{ name, body string }{
 	{"field_cas", "atomic_compare_exchange_seq_cst_acquire(cursors[i].tail, step(v), step(v))"},
 	{"address", "atomic_fetch_add_relaxed(cells[pick(i)], v)"},
 	{"field_address", "atomic_exchange_seq_cst(cursors[pick(i)].tail, v)"},
+	// An index the operand's call could change: a call, or a read of
+	// memory. It is evaluated once, before the operands.
+	{"address_store", "atomic_store_release(cells[pick(i)], step(v))\n  atomic_load_acquire(cells[i])"},
+	{"address_exchange", "atomic_exchange_acq_rel(cells[pick(i)], step(v))"},
+	{"address_fetch_add", "atomic_fetch_add_seq_cst(cells[pick(i)], step(v))"},
+	{"address_fetch_sub", "atomic_fetch_sub_relaxed(cells[pick(i)], step(v))"},
+	{"address_fetch_and", "atomic_fetch_and_acquire(cells[pick(i)], step(v))"},
+	{"address_fetch_or", "atomic_fetch_or_release(cells[pick(i)], step(v))"},
+	{"address_fetch_xor", "atomic_fetch_xor_acq_rel(cells[pick(i)], step(v))"},
+	{"address_cas", "atomic_compare_exchange_seq_cst_seq_cst(cells[pick(i)], step(v), step(step(v)))"},
+	{"field_address_store", "atomic_store_seq_cst(cursors[pick(i)].tail, step(v))\n  atomic_load_relaxed(cursors[i].tail)"},
+	{"field_address_fetch_add", "atomic_fetch_add_acq_rel(cursors[pick(i)].tail, step(v))"},
+	{"field_address_cas", "atomic_compare_exchange_acq_rel_acquire(cursors[pick(i)].tail, v, step(v))"},
+	{"memory_index_fetch_add", "atomic_fetch_add_relaxed(cells[slots[0]], step(v))"},
+	{"memory_index_cas", "atomic_compare_exchange_seq_cst_seq_cst(cells[slots[i]], step(v), step(v))"},
+	{"memory_index_field_exchange", "atomic_exchange_seq_cst(cursors[slots[0]].tail, step(v))"},
+	{"wide_index_fetch_add", "atomic_fetch_add_relaxed(cells[wide(i)], step(v))"},
+	{"signed_index_fetch_add", "atomic_fetch_add_relaxed(cells[signed(i)], step(v))"},
+	{"counting_index_fetch_add", "atomic_fetch_add_relaxed(cells[tick(slots)], step(v))"},
+	{"counting_index_field_cas", "atomic_compare_exchange_seq_cst_seq_cst(cursors[tick(slots)].tail, step(v), step(v))"},
 }
 
 func atomicCallSource(carrier, body string) string {
@@ -50,14 +69,29 @@ pick: (x: u32): u32 {
   x
 }
 
-op: (cells: [*]Atomic[%[1]s], cursors: [*]Cursor, i: u32, v: %[1]s): %[1]s {
+wide: (x: u32): u64 {
+  u64(x)
+}
+
+signed: (x: u32): i32 {
+  i32_bits_u32(x)
+}
+
+tick: (count: [*]u32): u32 {
+  count[0] = count[0] + 1
+  count[0] - 1
+}
+
+op: (cells: [*]Atomic[%[1]s], cursors: [*]Cursor, slots: [*]u32, i: u32, v: %[1]s): %[1]s {
   %[2]s
 }`, carrier, body)
 }
 
 // callFreeCellAccesses checks the shape the fix establishes: every access
 // through a register goes through one written since the last call, and no
-// call sits between an exclusive load and its store.
+// call sits between an exclusive load and its store. A reload from the
+// frame after a call writes a register too, but only a plain value: the
+// checker, run beside this, refuses an access through one.
 func callFreeCellAccesses(t *testing.T, body *asm.Function) {
 	t.Helper()
 	written := map[int]bool{}
@@ -98,8 +132,8 @@ func callFreeCellAccesses(t *testing.T, body *asm.Function) {
 }
 
 func TestAtomicOperandCallsLowerPastTheChecker(t *testing.T) {
-	symbols := map[string]bool{"step": true, "pick": true}
-	for _, carrier := range []string{"u8", "i16", "u32", "i32", "u64", "i64"} {
+	symbols := map[string]bool{"step": true, "pick": true, "wide": true, "signed": true, "tick": true}
+	for _, carrier := range []string{"u8", "i8", "u16", "i16", "u32", "i32", "u64", "i64"} {
 		for _, shape := range atomicCallShapes {
 			t.Run(carrier+"/"+shape.name, func(t *testing.T) {
 				fn, functions, records, tc := checkedFillFunction(t, atomicCallSource(carrier, shape.body), "op")
@@ -111,6 +145,11 @@ func TestAtomicOperandCallsLowerPastTheChecker(t *testing.T) {
 					text := Describe(body)
 					if !strings.Contains(text, "bl step") && !strings.Contains(text, "bl pick") {
 						t.Fatalf("the fixture must keep its call:\n%s", text)
+					}
+					for _, callee := range []string{"pick", "wide", "signed", "tick"} {
+						if n := strings.Count(text, "bl "+callee+"\n"); n > 1 {
+							t.Fatalf("the index is evaluated %d times, want once:\n%s", n, text)
+						}
 					}
 					if findings := asm.Check(body, fn, symbols); len(findings) != 0 {
 						t.Fatalf("reallocate=%v: the checker refuses the lowering: %v\n%s", reallocate, findings, text)
@@ -163,19 +202,29 @@ fetch_max: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
 	}
 }
 
-// A cell whose index is not a local the call leaves alone cannot be
-// addressed again after the operand's call; the function is left to the C
-// backend rather than lowered with the address held across the call.
-func TestAtomicOperandCallWithUnstableIndexIsLeftToC(t *testing.T) {
-	for _, body := range []string{
-		"atomic_fetch_add_relaxed(cells[pick(i)], step(v))",
-		"atomic_compare_exchange_seq_cst_seq_cst(cursors[pick(i)].tail, v, step(v))",
-	} {
-		fn, functions, records, tc := checkedFillFunction(t, atomicCallSource("u32", body), "op")
-		_, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, functions, records, nil, nil, tc)
-		var refusal Unsupported
-		if !errors.As(err, &refusal) || !strings.Contains(refusal.Reason, "an operand that calls") {
-			t.Errorf("%s: err = %v, want the lowering left to the C backend", body, err)
-		}
+// The captured index: `cells[pick(i)]` under an operand that calls. The
+// index is evaluated once and first, its bounds check traps before the
+// operand runs, and the access goes through an address formed from the
+// captured value under a second guard after the operand's call.
+func TestAtomicOperandCallCapturesAnUnstableIndex(t *testing.T) {
+	fn, functions, records, tc := checkedFillFunction(t, atomicCallSource("u32", "atomic_compare_exchange_seq_cst_seq_cst(cells[pick(i)], v, step(v))"), "op")
+	body, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, functions, records, nil, nil, tc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := Describe(body)
+	if findings := asm.Check(body, fn, map[string]bool{"step": true, "pick": true}); len(findings) != 0 {
+		t.Fatalf("the checker refuses the lowering: %v\n%s", findings, text)
+	}
+	callFreeCellAccesses(t, body)
+	pick, step, load := strings.Index(text, "bl pick"), strings.Index(text, "bl step"), strings.Index(text, "ldaxr")
+	if pick < 0 || step < pick || load < step || strings.Count(text, "bl pick") != 1 || strings.Count(text, "bl step") != 1 {
+		t.Fatalf("want the index's call once, then the operand's once, then the exclusive load:\n%s", text)
+	}
+	if n := strings.Count(text[pick:step], "b.hs"); n != 1 {
+		t.Errorf("%d bounds checks between the index and the operand, want 1:\n%s", n, text)
+	}
+	if n := strings.Count(text[step:load], "b.hs"); n != 1 {
+		t.Errorf("%d bounds checks between the operand and the exclusive load, want 1:\n%s", n, text)
 	}
 }
