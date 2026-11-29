@@ -1830,6 +1830,9 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if isAbrupt(value) {
 			return value
 		}
+		if observer := memoryObserver(); observer != nil {
+			observer.Field(record, fieldName.Value, true, stmt.Target.Token)
+		}
 		record.Fields[fieldName.Value] = copyValue(value)
 		return NULL
 	}
@@ -1915,6 +1918,9 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		// Record field access: record.field
 		if record, ok := left.(*object.Record); ok {
 			if fieldValue, exists := record.Fields[fieldName.Value]; exists {
+				if observer := memoryObserver(); observer != nil {
+					observer.Field(record, fieldName.Value, false, ie.Token)
+				}
 				return fieldValue
 			}
 			return newError("field '%s' not found in record", fieldName.Value)

@@ -298,9 +298,16 @@ type cellState struct {
 	writes        int
 }
 
+// elementKey and fieldKey name the plain locations: an array element and a
+// record field.
 type elementKey struct {
 	array *object.Array
 	index int
+}
+
+type fieldKey struct {
+	record *object.Record
+	field  string
 }
 
 // eventInfo is a recorded event's provenance, for reports.
@@ -323,7 +330,7 @@ type execution struct {
 	records      []semir.MemoryEvent
 	infos        []eventInfo
 	cells        map[*object.AtomicCell]*cellState
-	elements     map[elementKey]semir.MemoryLocationID
+	plain        map[any]semir.MemoryLocationID
 	elementUsers map[semir.MemoryLocationID]map[int]bool
 	nextLocation semir.MemoryLocationID
 }
@@ -349,7 +356,17 @@ func (o observer) AfterAtomic(cell *object.AtomicCell, spec semir.AtomicBuiltinS
 }
 
 func (o observer) Element(array *object.Array, index int, write bool, pos token.Token) {
-	o.x.recordElement(o.t, array, index, write, pos)
+	if _, isCell := array.Elements[index].(*object.AtomicCell); isCell {
+		return // the path to an atomic cell, not a data access
+	}
+	o.x.recordPlain(o.t, elementKey{array: array, index: index}, write, pos)
+}
+
+func (o observer) Field(record *object.Record, field string, write bool, pos token.Token) {
+	if _, isCell := record.Fields[field].(*object.AtomicCell); isCell {
+		return
+	}
+	o.x.recordPlain(o.t, fieldKey{record: record, field: field}, write, pos)
 }
 
 // execute runs one schedule: the prefix's choices, then the default policy.
@@ -373,7 +390,7 @@ func execute(model *compiler.SemanticModel, opts Options, prefix []int) (*execut
 		events:       make(chan threadEvent),
 		prefix:       prefix,
 		cells:        map[*object.AtomicCell]*cellState{},
-		elements:     map[elementKey]semir.MemoryLocationID{},
+		plain:        map[any]semir.MemoryLocationID{},
 		elementUsers: map[semir.MemoryLocationID]map[int]bool{},
 	}
 	for i, entry := range opts.Threads {
@@ -630,16 +647,12 @@ func (x *execution) noteWrite(writer *thread, c *object.AtomicCell, state *cellS
 	}
 }
 
-func (x *execution) recordElement(t *thread, array *object.Array, index int, write bool, pos token.Token) {
-	if _, isCell := array.Elements[index].(*object.AtomicCell); isCell {
-		return // the path to an atomic cell, not a data access
-	}
-	key := elementKey{array: array, index: index}
-	location, ok := x.elements[key]
+func (x *execution) recordPlain(t *thread, key any, write bool, pos token.Token) {
+	location, ok := x.plain[key]
 	if !ok {
 		x.nextLocation++
 		location = x.nextLocation
-		x.elements[key] = location
+		x.plain[key] = location
 		x.elementUsers[location] = map[int]bool{}
 	}
 	x.elementUsers[location][t.index] = true

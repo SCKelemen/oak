@@ -142,3 +142,34 @@ func TestAssertionFailureIsReported(t *testing.T) {
 		t.Fatalf("got %+v, want the consumer's assertion", report)
 	}
 }
+
+// A record field is a plain location of its own: publishing it needs the
+// same release/acquire pair as an array element.
+const fieldPublication = `Box: type = struct { value: u32, ready: Atomic[u32] }
+boxes: [1]Box
+
+producer: (): () {
+  boxes[0].value = u32(9)
+  atomic_store_ORDER_W(boxes[0].ready, u32(1))
+}
+
+consumer: (): () {
+  atomic_load_ORDER_R(boxes[0].ready) == u32(1) ? { assert(boxes[0].value == u32(9)) }
+}
+
+main: (): i32 = 0
+`
+
+func TestRecordFieldPublication(t *testing.T) {
+	field := func(write, read string) string {
+		return strings.NewReplacer("ORDER_W", write, "ORDER_R", read).Replace(fieldPublication)
+	}
+	clean := explore(t, field("release", "acquire"), Options{Threads: []string{"producer", "consumer"}})
+	if clean.Failure != nil || !clean.Complete {
+		t.Fatalf("release/acquire: %+v", clean)
+	}
+	racy := explore(t, field("relaxed", "relaxed"), Options{Threads: []string{"producer", "consumer"}})
+	if racy.Failure == nil || racy.Failure.Kind != "data race" {
+		t.Fatalf("relaxed: got %+v, want a data race on the field", racy)
+	}
+}

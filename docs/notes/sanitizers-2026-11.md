@@ -163,8 +163,8 @@ acquire (CS-12).
 
    It runs every schedule within a preemption bound on the checked
    interpreter and checks each execution:
-   - Atomic operations are the scheduling points (`evaluator.MemoryObserver`)
-     and plain element accesses are recorded.
+   - Atomic operations are the scheduling points (`evaluator.MemoryObserver`),
+     and plain element and field accesses are recorded.
    - Each execution becomes a `semir.MemoryExecution`, with reads-from,
      modification order and release, release-sequence and fence edges, and
      `FirstDataRace` decides its races.
@@ -188,8 +188,8 @@ acquire (CS-12).
    - Only sequentially consistent interleavings are explored. Outcomes only
      weak memory allows (relaxed store buffering) need reads-from
      exploration.
-   - Plain accesses are tracked for array and span elements, not for
-     record fields or scalar globals.
+   - Plain accesses are tracked for array and span elements and record
+     fields, not for scalar globals.
    - A bounded spin loses the schedules where the spinner runs while
      another thread could.
 

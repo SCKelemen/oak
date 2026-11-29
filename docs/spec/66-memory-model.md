@@ -284,7 +284,7 @@ AArch64 instructions.
 Package `modelcheck` produces such executions from Oak code. It runs Oak
 thread bodies on the checked interpreter under every schedule within a
 preemption bound, with atomic operations as the scheduling points and plain
-element accesses recorded. It derives each execution's reads-from,
+element and field accesses recorded. It derives each execution's reads-from,
 modification order and synchronizes-with edges from what happened, and
 checks the execution with `Validate` and `FirstDataRace`, together with the
 threads' assertions. Version 1 explores sequentially consistent

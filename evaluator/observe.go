@@ -28,6 +28,8 @@ type MemoryObserver interface {
 	AfterAtomic(cell *object.AtomicCell, spec semir.AtomicBuiltinSpec, wrote bool, value int64, pos token.Token)
 	// Element reports a plain read or write of element index of array.
 	Element(array *object.Array, index int, write bool, pos token.Token)
+	// Field reports a plain read or write of a record's field.
+	Field(record *object.Record, field string, write bool, pos token.Token)
 }
 
 // observers maps a goroutine to the observer of the thread it runs. Only
