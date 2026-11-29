@@ -124,7 +124,11 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	if err != nil {
 		return nil, err
 	}
-	compilation := packageCompilation(pkg, adapter)
+	// The harness links its own C main and renames the application's entry
+	// wrapper, which is compiled all the same: main is optional, and a
+	// parameterless main needs a result the wrapper returns
+	// (docs/spec/90-backend.md §3a).
+	compilation := packageCompilation(pkg, adapter).WithEntryWrapper()
 	var kernels *metal.Result
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
 		kernels = emitted

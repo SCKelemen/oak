@@ -225,6 +225,84 @@ If a selected language feature requires such machinery, the semantic model must 
 
 A semantic record/shape constraint specifically does not authorize the backend to invent a runtime dictionary, boxed record, or vtable. Specialization must resolve its required members against the concrete type.
 
+## 3a. The entry point
+
+Status: implemented (`compiler/entry_point.go`; `compiler/entry_point_test.go`,
+`entry_point_cli_test.go`, `testrunner/entry_point_test.go`). This section
+states what the entry code serves today. Which result types 1.0 keeps, and
+whether a status outside 0..255 traps, is not decided
+(`docs/notes/v1-roadmap-2026-11.md`, item L9).
+
+An executable starts at the function `main` of the root package
+(`83-modules.md` §2). The only code a backend adds around the program is the
+code that calls it:
+
+- **The C entry wrapper.** For a `main` without parameters the C backend
+  emits a C `main` that calls it and returns its result converted to `int`,
+  or 0 when `main` has no result. Before the call it keeps `argc` and `argv`
+  for a program that reads its arguments (§2a) and runs the processor probe
+  of a dispatching program (`93-simd.md` §6.1). Every executable the
+  target's C toolchain links starts there: the default lane, `--native`,
+  and a `wasip1/wasm32` module, whose `_start` calls it.
+- **The Oak linker's start code.** An executable the Oak assembler links
+  (`--link oak`, `--verified`, `--link oak-image`; `94-assembler.md` §9) has
+  no wrapper. Its start stub, or dyld on darwin/arm64, calls `main` and
+  hands the integer result register to the exit call.
+
+Neither passes `main` an argument. A build that links an executable
+therefore holds `main` to three rules, checked after type checking and
+before any backend runs, in `oak build`, `oak run`, `oak install` and the
+prover's compiled witness alike:
+
+| Code | Rule |
+| --- | --- |
+| `OAK-C0201` | The root package declares a function named `main`. A variable, a type or a method of that name is not one, and an empty file has none. |
+| `OAK-C0202` | `main` takes no parameters and no type parameters, and it has an Oak body: it is not an extern binding (`92-ffi.md` §2.3). A hosted program reads its arguments through `import("processnative")` (§2a). |
+| `OAK-C0203` | The result of `main` is a type the entry code returns as the exit status. |
+
+Each is one error at a position: the declaration that holds the name, the
+first parameter, the result type, or, for a missing `main`, the file (the
+first file of a package directory).
+
+**Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
+the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the
+integer members of the `c` library (`92-ffi.md` §2.1). A `main` whose
+result is `never` reaches no conversion and is admitted. Every other result
+is refused:
+
+- `f32`, `f64` and the floating members of `c`: C's conversion of a
+  floating value to `int` is undefined outside `int`'s range, which §7a
+  rules out;
+- a record, an ADT, an array, a string, a view or a function value, for
+  which the wrapper has no conversion, and a foreign pointer, which is not
+  a status;
+- `int`, `uint`, `ptr` and `uptr`: the C backend does not lower the
+  machine-sized names in a signature (`20-types.md` §11; road map decision
+  Q4).
+
+The Oak linker's start code returns what the integer result register holds,
+so `main` returns `Bool` or a fixed-width integer of at most 64 bits there.
+`()` is refused: nothing would set the status. (Before the check such a
+program exited with whatever the register held: 1 on darwin/arm64, where the
+C lane exits 0.)
+
+The status a host reports is its own reduction of the value. A POSIX host
+reports the low 8 bits, so `i32(256)` exits 0 and `i32(0) - i32(1)` exits
+255. A WASI module passes the 32-bit value to `proc_exit` unreduced.
+
+**Builds without an executable.** `oak vet`, `oak prove`, the language
+server, `--emit-c`, a `core/wasm32` module (no start function, every
+function exported: `91-wasm.md` §1) and an object of the Oak assembler's
+code (`--link oak` for a freestanding target) carry no entry code. There
+`main` is an ordinary function with any signature, and may be absent.
+
+An object the C toolchain compiles (`-o name.o`, every freestanding target)
+and a test binary (`110-testing.md`) need no `main` either. The C backend
+still emits the wrapper for a parameterless `main`, and it is compiled into
+them. In those builds a `main` declared without parameters is therefore held
+to `OAK-C0203` and to the Oak body of `OAK-C0202`; a `main` with parameters
+or type parameters gets no wrapper and is not judged.
+
 ## 4. Generics
 
 Generic functions/types specialize by default.

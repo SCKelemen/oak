@@ -147,6 +147,9 @@ type Compilation struct {
 	// a driver adds declarations the program did not write, such as the
 	// prover's protocol obligations (docs/spec/125-verification.md §2a).
 	syntaxRewrites []func(*SyntaxTree) error
+	// entry is the entry code a stage or a driver says the output carries
+	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+	entry entryCode
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -566,6 +569,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := comp.gate("typecheck", tc.Diagnostics(), tree.Modules); err != nil {
 			return nil, err
 		}
+		// A build that links an executable needs an entry point its entry
+		// code can serve; reported here, before any backend runs
+		// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+		if err := comp.checkEntryPoint(tree, publicRoot, tc); err != nil {
+			return nil, err
+		}
 		// Generic specialization happens during the first checked pass. Cheap
 		// canonicalization can now use concrete bodies and authoritative Bool
 		// resolutions without multiplying generic IR. A fresh checker validates
@@ -905,6 +914,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	comp.options.EntryReachable = true // an executable: main is the entry point
+	comp.entry = entryStart            // called by the Oak linker's start code, not a C wrapper
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64

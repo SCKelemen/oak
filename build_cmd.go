@@ -388,6 +388,11 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if !objectOutput {
 		// An executable: native lowering covers what main reaches.
 		comp = comp.WithEntryReachable()
+	} else {
+		// An object needs no main, but the C entry wrapper of a
+		// parameterless main is compiled into it
+		// (docs/spec/90-backend.md §3a).
+		comp = comp.WithEntryWrapper()
 	}
 	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {

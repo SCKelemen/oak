@@ -33,6 +33,9 @@ and start with a prefix followed by an uppercase ASCII letter or underscore:
 Methods, generic tests, extern tests, variadics, and other signatures reject.
 All functions still undergo the normal type, borrow, and discipline checks.
 The application `main` is compiled but is not used as the test entry point.
+It may be absent. When it is declared without parameters its C entry wrapper
+is compiled into the test binary under another name, so its result must be
+one the wrapper returns (`90-backend.md` §3a).
 `--run` filters all kinds; `--fuzz` selects mutation fuzz campaigns; `--sim` selects
 simulation campaigns. No matching tests is an error, including empty discovery.
 `--list` discovers and validates registrations without native compilation.

@@ -71,7 +71,8 @@ Rules (diagnostic `OAK-M0103`):
 - an importable package is named after the last segment of its import path
   (`example.com/hello/geometry` is `package geometry`) — there is no Go-style
   gap between directory name and package name;
-- `package main` cannot be imported; it is the root of an executable build.
+- `package main` cannot be imported; it is the root of an executable build,
+  which starts at its function `main` (`90-backend.md` §3a).
 
 Files are a storage spelling of a package, not a semantic boundary (the
 constitution's syntax-equivalence rule applied to file boundaries). All
