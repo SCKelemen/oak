@@ -62,6 +62,29 @@ happens-before relation of chapter 66 (`Oak.Rings`, and
 The canonical consumers are the 1024cores queue family: the intrusive
 MPSC's atomic next links and the bounded MPMC's per-slot sequence cells.
 
+**Ring capacity.** A ring's capacity is the length of its storage span and
+is a power of two no larger than 2^31: positions are `u32` counters that
+wrap, the slot of a position is the position masked, and the count is the
+wrapping difference of two positions. The SPSC ring admits every such
+capacity, one slot included, because it tells full from empty by
+`tail - head`. The rings that hand a slot over through its sequence cell
+(MPSC and MPMC, whether a producer claims by compare-exchange or by
+ticket) require **at least two** slots. A cell reads `pos` while its slot
+is free for position `pos`, `pos + 1` while it holds that position's item,
+and `pos + capacity` once the consumer has recycled it for the next round.
+With one slot the last two are one value, so a producer would read a full
+ring as free and overwrite the item it holds. `mpsc_check` and
+`mpmc_check`, and the ticket forms `mpsc_publish`, `mpmc_publish` and
+`mpmc_take`, which take no cursor and state the shape themselves, assert
+the bound: every operation that reads or writes a sequence cell traps on a
+one-slot ring instead of admitting it (the three ticket claims take only
+the cursor and see no capacity). The bound is stated in Oak and decided by
+`oak prove` (`spec/oak/stdlib_rings`, `125-verification.md` §6): the two
+admission tests, transcribed, refuse an occupied slot at every position
+for every capacity from two to 2^31, and the library's two-slot rings
+refuse a push or a publish into a full ring and keep what they hold, from
+start positions on both sides of the counters' wrap.
+
 The SPSC package also exposes a **batched publication and zero-copy receive
 surface**. It does not change the ring's memory model; it changes how many
 payload operations one publication covers:

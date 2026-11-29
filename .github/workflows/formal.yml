@@ -221,6 +221,11 @@ jobs:
       - name: Require floating-point and extracted Lean execution
         run: python3 .github/scripts/required_backend_tests.py lean-compiler
 
+      - name: Compare record borrow presence with the Lean fixed point
+        env:
+          OAK_REQUIRE_BORROW_PRESENCE_LEAN: '1'
+        run: go test ./typechecker -run '^TestBorrowStorageGraphOracle$' -count=1 -v
+
       - name: Check parsed scalar expressions against the typed core
         env:
           OAK_REQUIRE_SCALAR_ELABORATION_LEAN: '1'

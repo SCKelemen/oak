@@ -194,8 +194,8 @@ decimal, fractional-clock, offset, component-arithmetic, and buffer layers:
   kernel-only integer guard and non-wrapping sum laws.
 - `TimeDecimalLaws.lean` reconstructs two- and four-digit fields and relates
   the actual date writer and reader to a ten-byte canonical calendar spelling.
-  Its bounded arithmetic uses `bv_decide` and therefore the pinned native LRAT
-  checker, with native decision axioms.
+  The kernel checks digit bounds and reconstruction using natural-number
+  division and remainder.
 - `TimeCodecLaws.lean` proves that every valid date formats canonically and
   parses back to itself through any ten-byte destination; eleven units of
   extraction fuel suffice. It also proves that successful date, clock, and
@@ -215,7 +215,7 @@ decimal, fractional-clock, offset, component-arithmetic, and buffer layers:
   suffice. Successful lengths are respectively 8–18, 19–29, and 20–35 bytes;
   the entire unused suffix and destination size are preserved. RFC3339 returns
   the original offset kind, keeping `Z`, `+00:00`, and `-00:00` distinct.
-  These composition proofs inherit the decimal/calendar native trust noted
+  These composition proofs inherit the Gregorian calendar certificates noted
   above; clock field bounds and numeric offset reconstruction also use
   `bv_decide` with the pinned native LRAT checker.
 - `TimeComponentLaws.lean` proves the private guards called by the extracted
@@ -231,10 +231,9 @@ decimal, fractional-clock, offset, component-arithmetic, and buffer layers:
   decomposition; acceptance of canonical duration prefixes by the component
   guards; and reconstruction of every field of a sign-coherent period.
   The sign precondition is connected to the actual formatter's rejection guard.
-  Unit decomposition and prefix bounds are kernel checked; signed bit-vector
-  conversion facts use the pinned native LRAT checker. These are component
-  contracts, not yet complete period/duration text round-trip proofs. The
-  fractional-second writer/reader composition and whole-record grammar
+  The kernel checks unit decomposition, prefix bounds, and signed conversion
+  through the integer interpretation of each component. The fractional-second
+  writer/reader composition and whole-record grammar
   contracts remain open.
 - `TimeParserBoundsLaws.lean` proves the actual extracted main loop preserves
   separate month/day and nanosecond limits, for arbitrary input and any fuel
