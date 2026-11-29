@@ -10649,6 +10649,11 @@ own entry condition (`entryCondition`: the continue test at the header
 values): a loop that does not run leaves every variable and memory at
 its header, as the unreached loop does. The rule is tried in both
 directions after the direct comparison fails, under the same premise.
+When the machine enters a header the source skips, the checker also proves
+that the machine's first header cannot trap on that path. A zero body count
+still permits a header assertion to fail. The phase rule on the remaining
+paths composes with this check in
+`Oak.TrapDomainAdmission.admit_extra_machine_entry`.
 
 **Loops that never ran keep their variables (2026-09-16).** The scalar
 counterpart: the Oak side's summary of a loop leaves each variable at

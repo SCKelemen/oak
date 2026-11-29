@@ -94,6 +94,25 @@ done:
 	}
 }
 
+func TestGuardedLoopHeaderWriteIsNotReplayed(t *testing.T) {
+	src, err := parseSignatureWithBody(`scan: (n: u32) -> u32 {
+  i: u32 = u32(0)
+  while (true ? { i = i + u32(1); i } | u32(0)) < n { }
+  i
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lo := newLowering(src)
+	lo.inlining = map[string]bool{"scan": true}
+	lo.trapDomainTracked = true
+	lo.conditionalOperand = true
+	_, why, ok := lo.lower(src.Body, 32)
+	if ok || !strings.Contains(why, "possibly effectful header") {
+		t.Fatalf("guarded loop with a header increment: ok=%t, reason=%q", ok, why)
+	}
+}
+
 func TestGuardedTrapCasesTruthTable(t *testing.T) {
 	// Mix word-valued and one-bit leaves. In a trap predicate only bit
 	// zero is significant, including under a wider bitwise and/or.

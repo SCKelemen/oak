@@ -3277,8 +3277,20 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// A guarded callee can contribute an event to the native induction:
 	// its reach and trap domains are checked against the machine. Other
 	// clients cannot discharge those obligations. Keep their fallback.
-	if lo.conditionalOperand && (len(lo.inlining) == 0 || !lo.trapDomainTracked) {
-		return "a loop requiring an induction summary under a short-circuit guard", false
+	if lo.conditionalOperand {
+		if len(lo.inlining) == 0 || !lo.trapDomainTracked {
+			return "a loop requiring an induction summary under a short-circuit guard", false
+		}
+		// The entry probe and symbolic header both lower the condition.
+		// A header write cannot be replayed as a read-only test.
+		readOnly := func(call *ast.InvocationExpression) bool {
+			name, direct := call.Function.(*ast.Identifier)
+			return direct && call.ResolvedMethod == "" && lo.functions[name.Value] == nil &&
+				lo.externs[name.Value] == nil && finiteApplicationBuiltin(name.Value, call)
+		}
+		if ast.ExpressionMayWrite(loop.Condition, readOnly, nil) {
+			return "a guarded loop with a possibly effectful header", false
+		}
 	}
 	if lo.concrete != nil {
 		return "a loop that a witness run could not decide", false
@@ -3526,7 +3538,7 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	if !ok {
 		return reason, false
 	}
-	if lo.trapDomainTracked {
+	if lo.trapDomainTracked && !lo.importingMachineLoops {
 		// A peeled guard may be justified by the source's actual first
 		// iteration, never by an arbitrary hypothetical later iteration.
 		if trap, known := firstIterationTrap(ev, lo.loopBase+len(lo.loops)); known {
@@ -5367,6 +5379,20 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			if entry, known := asmEv.entryCondition(); known && entry != nil {
 				asmRuns := binaryTerm("and", asmReached, truncate(substitute(entry, sigma), 1))
 				equal, decided = implies(premise, oakReached, asmRuns)
+				if decided && equal && asmEv.headerTrap != nil {
+					// The extra zero-trip machine entry still evaluates its
+					// header. The per-iteration trap proof assumes source
+					// reach, so discharge this first header separately.
+					headerTrap, known := asmEv.entryPredicate(asmEv.headerTrap)
+					extra := conjoin(asmReached, notTerm(oakReached))
+					equal = false
+					if known {
+						equal, decided = implies(conjoin(premise, extra), truncate(substitute(headerTrap, sigma), 1), constTerm(0, 1))
+					}
+					if !decided || !equal {
+						return evidence(fmt.Sprintf("loop %d may trap in a header the source skips", k+1))
+					}
+				}
 			}
 		}
 		if !decided || !equal {

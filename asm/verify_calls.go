@@ -152,6 +152,7 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 	// outgoing area below (the shared layout), so their count is no bar.
 	lo := newLowering(callee)
 	lo.trapDomainTracked = true
+	lo.importingMachineLoops = true
 	if x.env != nil && traps == &x.callTraps && (path == nil || path.kind == termConst && path.value&1 != 0) {
 		// A failed concrete bounds check can stop lowering before the
 		// callee produces a value. It is a machine witness only on a

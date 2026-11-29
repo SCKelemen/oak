@@ -5701,6 +5701,10 @@ type oakLowering struct {
 	// machine-trap admission checks. Unlike trapsTracked, it
 	// retains the assembler lowering's loop and value policies.
 	trapDomainTracked bool
+	// importingMachineLoops retains each summarized native callee's header and
+	// body traps in its own induction event. First-iteration projections are
+	// additional source evidence for hoisted guards, not new machine guards.
+	importingMachineLoops bool
 	// witnessTrapped: in a witness run (concrete), a trap condition held
 	// on the input — Oak traps there (addTrap). The witness comparisons
 	// skip such an input, and the machine trapping on an input without it

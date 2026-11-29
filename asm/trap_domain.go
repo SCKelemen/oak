@@ -66,6 +66,11 @@ func firstIterationTrap(ev *loopEvent, lastLoop int) (*term, bool) {
 				}
 			}
 		}
+		for _, arg := range t.args {
+			if !closed(arg) {
+				return false
+			}
+		}
 		return closed(t.cond) && closed(t.left) && closed(t.right)
 	}
 	if !closed(entry) {

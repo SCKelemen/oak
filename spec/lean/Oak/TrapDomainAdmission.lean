@@ -101,6 +101,28 @@ theorem admit_loop_prefix {State : Type}
     have rest := safe.2 hc
     exact ⟨phase.2 hc rest.1, ih (next s) (reachStep s hr hc) rest.2⟩
 
+/-- A machine loop whose body runs on exactly the source iterations may
+still evaluate an extra header where the source skips the loop. Transfer
+of a safe prefix requires that this header is total at its entry state.
+No condition on a hypothetical later iteration is needed on that path. -/
+theorem admit_extra_machine_entry {State : Type}
+    (sourceReached machineReached continues machineHeader machineBody sourceHeader sourceBody : State → Prop)
+    (next : State → State)
+    (extraStops : ∀ s, machineReached s → ¬ sourceReached s → ¬ continues s)
+    (extraHeader : ∀ s, machineReached s → ¬ sourceReached s → ¬ machineHeader s)
+    (both : ∀ n s, machineReached s → sourceReached s →
+      LoopTrapFree sourceHeader sourceBody continues next n s →
+      LoopTrapFree machineHeader machineBody continues next n s) :
+    ∀ n s, machineReached s →
+      (sourceReached s → LoopTrapFree sourceHeader sourceBody continues next n s) →
+      LoopTrapFree machineHeader machineBody continues next n s := by
+  intro n s hm safe
+  by_cases hs : sourceReached s
+  · exact both n s hm hs (safe hs)
+  · cases n with
+    | zero => exact extraHeader s hm hs
+    | succ n => exact ⟨extraHeader s hm hs, fun h => False.elim (extraStops s hm hs h)⟩
+
 /-- The positive Boolean connectives distributed by the native trap checker.
 An atom denotes the low bit of an arbitrary machine term. -/
 inductive Guard (Atom : Type) where
