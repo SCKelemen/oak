@@ -39,8 +39,6 @@
 // release sequence (docs/spec/67-memory-ordering.md section 2), exactly as
 // a primitive fetch-max would be. The first read in those forms is only the
 // loop's guess at the cell's value; the compare-exchange is the operation.
-// The desired value is bound to `next` before the compare-exchange: the
-// native AArch64 lowering refuses a compare-exchange whose operand is a call.
 package atomic
 
 umax32: (a: u32, b: u32): u32 = a < b ? b | a
@@ -63,8 +61,7 @@ pub fetch_max_u32_acq_rel: (cells: [*]Atomic[u32], index: u32, value: u32): u32 
   seen: u32 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u32 = umax32(seen, value)
-    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, next)
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax32(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -75,8 +72,7 @@ pub fetch_max_u32_seq_cst: (cells: [*]Atomic[u32], index: u32, value: u32): u32 
   seen: u32 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u32 = umax32(seen, value)
-    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, next)
+    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umax32(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -98,8 +94,7 @@ pub fetch_min_u32_acq_rel: (cells: [*]Atomic[u32], index: u32, value: u32): u32 
   seen: u32 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u32 = umin32(seen, value)
-    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, next)
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umin32(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -110,8 +105,7 @@ pub fetch_min_u32_seq_cst: (cells: [*]Atomic[u32], index: u32, value: u32): u32 
   seen: u32 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u32 = umin32(seen, value)
-    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, next)
+    prior: u32 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umin32(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -133,8 +127,7 @@ pub fetch_max_u64_acq_rel: (cells: [*]Atomic[u64], index: u32, value: u64): u64 
   seen: u64 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u64 = umax64(seen, value)
-    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, next)
+    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax64(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -145,8 +138,7 @@ pub fetch_max_u64_seq_cst: (cells: [*]Atomic[u64], index: u32, value: u64): u64 
   seen: u64 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u64 = umax64(seen, value)
-    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, next)
+    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umax64(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -168,8 +160,7 @@ pub fetch_min_u64_acq_rel: (cells: [*]Atomic[u64], index: u32, value: u64): u64 
   seen: u64 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u64 = umin64(seen, value)
-    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, next)
+    prior: u64 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umin64(seen, value))
     done = prior == seen
     seen = prior
   }
@@ -180,8 +171,7 @@ pub fetch_min_u64_seq_cst: (cells: [*]Atomic[u64], index: u32, value: u64): u64 
   seen: u64 = atomic_load_relaxed(cells[index])
   done: Bool = false
   while !done {
-    next: u64 = umin64(seen, value)
-    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, next)
+    prior: u64 = atomic_compare_exchange_seq_cst_seq_cst(cells[index], seen, umin64(seen, value))
     done = prior == seen
     seen = prior
   }

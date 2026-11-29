@@ -286,7 +286,8 @@ func atomicCellAccess(call *ast.InvocationExpression) (root string, write, atomi
 	case semir.AtomicBuiltinFence:
 		return "", false, true
 	case semir.AtomicBuiltinLoad:
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange, semir.AtomicBuiltinCompareExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange, semir.AtomicBuiltinCompareExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		write = true
 	default:
 		return "", false, false

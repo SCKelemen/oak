@@ -2,9 +2,11 @@ package compiler
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/diagnostic"
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
@@ -71,6 +73,7 @@ func (c atomicWidthCarrier) value(pattern uint64) string {
 // than by repeating its list.
 type atomicBuiltinSurface struct {
 	loads, stores, fetchAdds, exchanges, compareExchanges, fences []string
+	fetchSubs, fetchAnds, fetchOrs, fetchXors                     []string
 }
 
 func atomicBuiltins(t *testing.T) atomicBuiltinSurface {
@@ -95,30 +98,45 @@ func atomicBuiltins(t *testing.T) atomicBuiltinSurface {
 			surface.compareExchanges = append(surface.compareExchanges, name)
 		case semir.AtomicBuiltinFence:
 			surface.fences = append(surface.fences, name)
+		case semir.AtomicBuiltinFetchSub:
+			surface.fetchSubs = append(surface.fetchSubs, name)
+		case semir.AtomicBuiltinFetchAnd:
+			surface.fetchAnds = append(surface.fetchAnds, name)
+		case semir.AtomicBuiltinFetchOr:
+			surface.fetchOrs = append(surface.fetchOrs, name)
+		case semir.AtomicBuiltinFetchXor:
+			surface.fetchXors = append(surface.fetchXors, name)
 		default:
 			t.Fatalf("%s is an atomic builtin of a kind this table does not cover", name)
 		}
 	}
 	for _, order := range orders {
-		for _, operation := range []string{"load", "store", "fetch_add", "exchange", "fence"} {
+		for _, operation := range []string{"load", "store", "fetch_add", "exchange", "fence", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor"} {
 			add("atomic_" + operation + "_" + order)
 		}
 		for _, failure := range orders {
 			add("atomic_compare_exchange_" + order + "_" + failure)
 		}
-		// Fetch-add is the one arithmetic read-modify-write. Another one
-		// wraps at the carrier width too and belongs in this table.
-		for _, operation := range []string{"fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "fetch_nand", "fetch_min", "fetch_max", "add_fetch", "sub_fetch"} {
+		// The fetch family is add, sub, and, or and xor (docs/spec/89-atomic.md
+		// section 3). Another read-modify-write computes in the carrier
+		// width too and belongs in this table.
+		for _, operation := range []string{"fetch_nand", "fetch_min", "fetch_max", "add_fetch", "sub_fetch"} {
 			if _, isBuiltin := semir.LookupAtomicBuiltin("atomic_" + operation + "_" + order); isBuiltin {
 				t.Fatalf("atomic_%s_%s is a builtin: add its operation to atomicWidthProgram", operation, order)
 			}
 		}
 	}
-	// docs/spec/65-machine-memory.md sections 3 and 4: 3 loads, 3 stores, 5
-	// fetch-adds, 5 exchanges, 9 compare-exchanges, 4 fences.
-	counts := []int{len(surface.loads), len(surface.stores), len(surface.fetchAdds), len(surface.exchanges), len(surface.compareExchanges), len(surface.fences)}
-	if fmt.Sprint(counts) != "[3 3 5 5 9 4]" {
-		t.Fatalf("the atomic builtin surface is %v by operation, want [3 3 5 5 9 4]: %+v", counts, surface)
+	// docs/spec/65-machine-memory.md sections 3 and 4 and
+	// docs/spec/89-atomic.md section 3: 3 loads, 3 stores, 5 fetch-adds, 5
+	// exchanges, 9 compare-exchanges, 4 fences, and 5 each of fetch-sub,
+	// fetch-and, fetch-or and fetch-xor — the 49 of
+	// Oak.MemoryOrderRefinement.catalogue_size.
+	counts := []int{
+		len(surface.loads), len(surface.stores), len(surface.fetchAdds), len(surface.exchanges), len(surface.compareExchanges), len(surface.fences),
+		len(surface.fetchSubs), len(surface.fetchAnds), len(surface.fetchOrs), len(surface.fetchXors),
+	}
+	if fmt.Sprint(counts) != "[3 3 5 5 9 4 5 5 5 5]" {
+		t.Fatalf("the atomic builtin surface is %v by operation, want [3 3 5 5 9 4 5 5 5 5]: %+v", counts, surface)
 	}
 	return surface
 }
@@ -178,6 +196,37 @@ func atomicWidthProgram(carrier atomicWidthCarrier, surface atomicBuiltinSurface
 			check(place, fmt.Sprintf("%s adding %s", name, carrier.value(c.delta)), c.start,
 				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.delta)), c.start, c.start+c.delta)
 		}
+		// Fetch-sub at and across the same wrap points, from the other
+		// side.
+		for _, c := range []struct{ start, delta uint64 }{
+			{0, 1},          // across zero to the unsigned maximum; 0 - 1
+			{half, 1},       // across the signed minimum to the signed maximum
+			{half - 1, top}, // across the signed maximum: - -1
+			{top, top},      // the unsigned maximum less itself; -1 - -1
+			{8, top - 7},    // 8 - (2^N - 8) is 16
+			{half, half},    // the signed minimum less itself
+		} {
+			name := next(surface.fetchSubs)
+			check(place, fmt.Sprintf("%s subtracting %s", name, carrier.value(c.delta)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.delta)), c.start, c.start-c.delta)
+		}
+		// The bitwise fetches over the sign bit and the bits beside it: a
+		// lane that widened the cell or the operand by the wrong sign, or
+		// kept bits above the carrier, differs here.
+		alternating := carrier.mask(0x5555555555555555)
+		for _, c := range []struct{ start, operand uint64 }{
+			{top, half}, {half | 1, top - 1}, {alternating, half | alternating>>1},
+		} {
+			name := next(surface.fetchAnds)
+			check(place, fmt.Sprintf("%s with %s", name, carrier.value(c.operand)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.operand)), c.start, c.start&c.operand)
+			name = next(surface.fetchOrs)
+			check(place, fmt.Sprintf("%s with %s", name, carrier.value(c.operand)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.operand)), c.start, c.start|c.operand)
+			name = next(surface.fetchXors)
+			check(place, fmt.Sprintf("%s with %s", name, carrier.value(c.operand)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.operand)), c.start, c.start^c.operand)
+		}
 		for _, c := range []struct{ start, value uint64 }{
 			{0, top}, {top, half}, {half, half - 1}, {half - 1, 0}, {1, top - 1},
 		} {
@@ -221,6 +270,38 @@ func atomicWidthProgram(carrier atomicWidthCarrier, surface atomicBuiltinSurface
 		checks = append(checks, fmt.Sprintf("%s(span(&%s)) on a cell holding 16, then %s: want 16 returned and one unit of 8 left", c.drop, c.storage, c.units))
 	}
 
+	// The fetch family in functions that borrow the storage as a span: the
+	// shape the native lane lowers (docs/spec/65-machine-memory.md section
+	// 7a), so its exclusive loops are held to the same N-bit arithmetic.
+	alternating := carrier.mask(0x5555555555555555)
+	var borrowed strings.Builder
+	for _, family := range []struct {
+		operation string
+		model     func(start, operand uint64) uint64
+		cases     [][2]uint64
+	}{
+		{"add", func(a, b uint64) uint64 { return a + b }, [][2]uint64{{top, 1}, {half - 1, 1}}},
+		{"sub", func(a, b uint64) uint64 { return a - b }, [][2]uint64{{0, 1}, {half, 1}}},
+		{"and", func(a, b uint64) uint64 { return a & b }, [][2]uint64{{top, half}, {alternating, half | alternating>>1}}},
+		{"or", func(a, b uint64) uint64 { return a | b }, [][2]uint64{{half - 1, half}, {alternating, alternating >> 1}}},
+		{"xor", func(a, b uint64) uint64 { return a ^ b }, [][2]uint64{{top, half}, {half, top}}},
+	} {
+		for _, form := range []struct{ suffix, param, cell, storage, place, order string }{
+			{"", "cells: [*]Atomic[" + T + "]", "cells[0]", "reported_cells", "reported_cells[0]", "relaxed"},
+			{"_field", "recs: [*]Rec", "recs[0].hits", "reported_recs", "reported_recs[0].hits", "seq_cst"},
+		} {
+			fn := "borrowed_" + family.operation + form.suffix
+			fmt.Fprintf(&borrowed, "%s: (%s, operand: %s): %s {\n  atomic_fetch_%s_%s(%s, operand)\n}\n\n", fn, form.param, T, T, family.operation, form.order, form.cell)
+			// Rec holds an array of cells, which keeps a [*]Rec parameter
+			// out of the native subset: its functions stay with C.
+			borrowedFunctions[fn] = form.suffix == ""
+			for _, c := range family.cases {
+				check(form.place, fmt.Sprintf("%s with %s", fn, carrier.value(c[1])), c[0],
+					fmt.Sprintf("%s(span(&%s), %s)", fn, form.storage, carrier.literal(c[1])), c[0], family.model(c[0], c[1]))
+			}
+		}
+	}
+
 	var fences strings.Builder
 	for _, fence := range surface.fences {
 		fmt.Fprintf(&fences, "  %s()\n", fence)
@@ -261,7 +342,7 @@ units_field: (recs: [*]Rec): %[1]s {
   atomic_load_relaxed(recs[0].hits) %[4]s
 }
 
-main: (): i32 {
+%[5]smain: (): i32 {
   local_cell: Atomic[%[1]s]
   lent_cells: [2]Atomic[%[1]s]
   cells: [*]Atomic[%[1]s] = span(&lent_cells)
@@ -272,12 +353,18 @@ main: (): i32 {
   passed: u32 = 0
 %[2]s%[3]s  i32_bits_u32(passed)
 }
-`, T, fences.String(), body.String(), units)
+`, T, fences.String(), body.String(), units, borrowed.String())
 	return program, checks
 }
 
+// borrowedFunctions are the span-borrowing fetch functions of
+// atomicWidthProgram; true marks one the native lane must lower itself.
+var borrowedFunctions = map[string]bool{}
+
 // Every carrier, every atomic builtin, every kind of atomic storage: the
-// compiled C and the interpreter pass every check of the carrier's program.
+// compiled C, the interpreter, and on an AArch64 host the native lane (which
+// lowers the span-borrowing functions) pass every check of the carrier's
+// program.
 func TestDifferentialAtomicCarrierWidth(t *testing.T) {
 	surface := atomicBuiltins(t)
 	for _, carrier := range atomicWidthCarriers {
@@ -303,6 +390,26 @@ func TestDifferentialAtomicCarrierWidth(t *testing.T) {
 			}
 			report("compiled C", int64(compiled))
 			report("interpreter", interpretChecked(t, src))
+			if runtime.GOARCH != "arm64" {
+				return
+			}
+			var infos []string
+			comp := New().WithSource("atomic_width.oak", src).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+				if d.Source == "native" {
+					infos = append(infos, d.Message)
+				}
+			})
+			_, native, abnormal := buildAndRunFrom(t, "atomic_width_native_"+carrier.name, comp)
+			joined := strings.Join(infos, "\n")
+			if abnormal {
+				t.Fatalf("the natively lowered program trapped\n%s", joined)
+			}
+			report("native", int64(native))
+			for fn, native := range borrowedFunctions {
+				if native && !strings.Contains(joined, "asm unit "+fn+":") {
+					t.Errorf("%s must lower natively; diagnostics:\n%s", fn, joined)
+				}
+			}
 		})
 	}
 }
