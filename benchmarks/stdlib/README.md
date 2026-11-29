@@ -11,6 +11,11 @@ exercise equality and mismatches at the first or last element. Each backend
 uses the same distinct buffers. The C reference checks the lengths before
 calling `memcmp` with the runtime width.
 
+`slices/mismatch_u32` uses the same corpus and checksums the first differing
+element position or the first missing element of a shorter view. Oak runs
+both the default comparison and an explicit equality predicate. C and Go
+scan the shared prefix in ascending index order.
+
 `slices/find_u32` and `slices/find_last_u32` search views of zero through 40
 elements. Rows cycle through misses, hits at the front or back, and duplicate
 hits. The checksum includes each returned position. Oak also runs a widening

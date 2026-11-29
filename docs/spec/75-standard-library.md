@@ -175,6 +175,14 @@ mismatch. `equal_by(left, right, same)` takes a pure `(A, B) -> Bool` and
 allows distinct left and right element types. It calls the predicate in
 index order with the left element first, and only when the lengths agree.
 
+`first_mismatch(left, right)` returns the zero-based index of the first
+unequal pair as `.Some(i)`. If all shared elements agree and one view ends
+first, it returns `.Some(i)` at that end. Two equal views yield `.None`,
+including two empty views. `first_mismatch_by(left, right, same)` accepts
+a pure `(A, B) -> Bool` and compares the left element with the right one
+in ascending index order. Both forms stop at the first disagreement or
+when either view ends, using constant auxiliary space.
+
 `match_at(src, pattern, offset)` is true when the entire pattern fits at
 the given element offset and each source element equals its corresponding
 pattern element. An empty pattern matches every offset through `len(src)`

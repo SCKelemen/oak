@@ -46,6 +46,8 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
     assert(pos(slices.find(r,r[1])) == u32(2) && pos(slices.find_last(r,r[1])) == u32(4))
     assert(slices.contains(p,r[0]) && !slices.contains(p[0:0],r[0]))
     assert(slices.equal(p,r[1:3]) && !slices.equal(r[0:2],p))
+    assert(pos(slices.first_mismatch(r,r[0:3])) == u32(4))
+    assert(pos(slices.first_mismatch(p,r[1:3])) == u32(0))
     assert(!slices.equal(r,p) && !slices.equal(p,r))
     assert(!slices.has_prefix(r,p) && !slices.has_suffix(r,p))
     assert(slices.match_at(r,p,u32(1)) && !slices.match_at(r,p,u32(2)))
@@ -78,6 +80,7 @@ check_%[1]s: (): () {
     assert(pos(slices.find_by(v,p[0],eq_%[1]s)) == u32(2))
     assert(pos(slices.find_last_by(v,p[0],eq_%[1]s)) == u32(3) && slices.contains_by(v,p[0],eq_%[1]s))
     assert(slices.equal_by(v[1:2],p,eq_%[1]s))
+    assert(pos(slices.first_mismatch_by(v[1:3],p,eq_%[1]s)) == u32(2))
     assert(!slices.has_prefix_by(v,p,eq_%[1]s) && slices.has_suffix_by(v,p,eq_%[1]s))
     assert(slices.match_at_by(v,p,u32(1),eq_%[1]s) && !slices.match_at_by(v,p,u32(3),eq_%[1]s))
   }
@@ -107,6 +110,8 @@ check_%[1]s: (): () {
     assert(pos(slices.find(v,v[1])) == u32(1) && pos(slices.find_last(v,v[0])) == u32(2))
     assert(!slices.contains(v,v[2]) && pos(slices.find_last(v,v[2])) == u32(0))
     assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
+    assert(pos(slices.first_mismatch(v,v)) == u32(3))
+    assert(pos(slices.first_mismatch(v[0:1],v[1:2])) == u32(0))
     assert(slices.match_at(v, v[u32(0):u32(1)], u32(1)))
     assert(!slices.has_suffix(v, v[u32(2):u32(3)]) && !slices.has_prefix(v,v))
   }
@@ -149,6 +154,14 @@ check_equality: (): () {
   wide: [3]u32 = [512,257,65535]
   a: []u16 = view(&samples)
   b: []u32 = view(&wide)
+  assert(pos(slices.first_mismatch_by(a,b,same_wide)) == u32(2))
+  assert(pos(slices.first_mismatch_by(a,b[0:1],same_wide)) == u32(2))
+  assert(pos(slices.first_mismatch_by(a[2:3],b[0:0],same_wide)) == u32(1))
+  assert(pos(slices.first_mismatch_by(a[1:2],a[0:1],less)) == u32(0))
+  assert(pos(slices.first_mismatch_by(a[0:1],a[1:2],less)) == u32(1))
+  assert(pos(slices.first_mismatch(a[0:2],a[0:1])) == u32(2))
+  assert(pos(slices.first_mismatch(a[0:1],a[0:2])) == u32(2))
+  assert(pos(slices.first_mismatch(a[1:2],a[1:2])) == u32(0))
   assert(pos(slices.find_by(a,u32(256),same_wide)) == u32(2))
   assert(slices.contains_by(a,u32(256),same_wide))
   assert(pos(slices.find_last_by(a[0:2],u32(512),same_wide)) == u32(1))
@@ -192,6 +205,7 @@ main: (): i32 {
     other[0].raw = u32(2)
     assert(pos(slices.find_by(r,other[0],same_raw)) == u32(2))
     assert(slices.equal_by(r[1:2],view(&other),same_raw))
+    assert(pos(slices.first_mismatch_by(r,view(&other),same_raw)) == u32(1))
     assert(slices.has_prefix_by(r, r[0:1], same_tag))
   }
   assert(moved(slices.move_within(span(&tags),u32(1),u32(0),u32(1)),u32(1)))
@@ -233,6 +247,9 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"predicate_arguments", "equal_by(subslice(src, offset, n), needle, same)", "equal_by(needle, subslice(src, offset, n), same)", 1},
 		{"predicate_stride", "same(left[i], right[i])", "same(left[0], right[0])", 1},
 		{"length_guard", "len(left) != n ? { return false }", "len(left) < n ? { return false }", 2},
+		{"mismatch_prefix", "matched == left_len && matched == right_len", "matched == left_len || matched == right_len", 1},
+		{"mismatch_index", ".Some(matched)", ".Some(matched + u32(1))", 1},
+		{"mismatch_by_left_length", "matching_prefix_len_by(left, right, same), len(left), len(right)", "matching_prefix_len_by(left, right, same), len(right), len(right)", 1},
 		{"search_skip_matches", "src[i] != value", "src[i] == value", 1},
 		{"search_reverse_position", ".Some(end - u32(1))", ".Some(end)", 2},
 		{"search_predicate", "!same(src[i], key)", "same(src[i], key)", 1},
@@ -293,6 +310,7 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"element mismatch", "b: [2]u32\nslices.match_at(view(s),view(&b),u32(0)) ? 1 | 0", "type"},
 		{"equal mismatch", "b: [2]u32\nslices.equal(view(s),view(&b)) ? 1 | 0", "type"},
 		{"equal comparator mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.equal_by(view(&b), view(&c), same_tag) ? 1 | 0", "type"},
+		{"mismatch tag mismatch", "b: [1]Tagged[u8]\nc: [1]Tagged[u16]\n_ = slices.first_mismatch(view(&b),view(&c))\n0", "type"},
 		{"search key tag mismatch", "b: [2]Tagged[u8]\nc: [1]Tagged[u16]\nslices.contains_by(view(&b), c[0], same_tag) ? 1 | 0", "type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -320,6 +338,8 @@ func TestWasmProjectedSliceMatch(t *testing.T) {
 	comp := slicesPackage(t, `
 matches: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src), pat, at)
 eq: (src: [*]u32, other: []u32): Bool = slices.equal(view(src), other)
+mismatch: (a: []u32, b: []u32): u32 =
+  slices.first_mismatch(a,b) ? | .Some(i) => i+u32(1) | .None => u32(0)
 has: (src: [*]u32, value: u32): Bool = slices.contains(view(src), value)
 first: (src: []u32, value: u32): u32 =
   slices.find(src,value) ? | .Some(i) => i+u32(1) | .None => u32(0)
@@ -334,7 +354,7 @@ fill_at: (dst: [*]u32, off: u32, n: u32, value: u32): Bool =
   slices.fill_at(dst,off,n,value) ? | .Ok(k) => k == n | .Err(e) => false
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last", "shift", "copy_some", "copy_all_at", "fill_at"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "mismatch", "has", "first", "last", "shift", "copy_some", "copy_all_at", "fill_at"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -344,6 +364,10 @@ if (!e.matches(base, 3, base+16, 0, 3) || e.matches(base, 3, base, 0, -1))
 if (words.join() !== "1,257,2,257") throw Error("match changed the span");
 if (!e.eq(base+4, 1, base+12, 1) || e.eq(base, 2, base, 1))
   throw Error("wrong whole-view equality");
+if (e.mismatch(base+4, 2, base+12, 1) !== 2 || e.mismatch(base+12, 1, base+4, 2) !== 2 ||
+    e.mismatch(base+4, 1, base+12, 1) !== 0 || e.mismatch(base, 2, base+8, 2) !== 1 ||
+    e.mismatch(base, 4, base+16, 0) !== 1)
+  throw Error("wrong first divergence or end of view");
 if (!e.has(base+4, 3, 257) || e.has(base+4, 3, 1) || e.has(base+16, 0, 0))
   throw Error("wrong membership result");
 if (e.first(base+4, 3, 257) !== 1 || e.last(base+4, 3, 257) !== 3 ||

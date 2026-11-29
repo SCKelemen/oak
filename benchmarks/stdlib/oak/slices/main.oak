@@ -6,6 +6,11 @@ pub match_view: (src: []u32, pat: []u32, at: u32): Bool = slices.match_at(src,pa
 pub match_span: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src),pat,at)
 pub equal_view: (a: []u32, b: []u32): Bool = slices.equal(a,b)
 pub equal_span: (a: [*]u32, b: []u32): Bool = slices.equal(view(a),b)
+same_word: (a: u32, b: u32): Bool = a == b
+pub mismatch_words: (a: []u32, b: []u32): u32 =
+  slices.first_mismatch(a,b) ? | .Some(i) => i+u32(1) | .None => u32(0)
+pub mismatch_words_by: (a: []u32, b: []u32): u32 =
+  slices.first_mismatch_by(a,b,same_word) ? | .Some(i) => i+u32(1) | .None => u32(0)
 pub first_position: (src: []u32, value: u32): u32 =
   slices.find(src, value) ? | .Some(i) => i + u32(1) | .None => u32(0)
 pub last_position: (src: []u32, value: u32): u32 =

@@ -40,10 +40,11 @@ func init() {
 	const moveWidth = 256
 	type move struct{ dst, src, n uint32 }
 	var moves []move
-	var matchJob, equalJob, firstJob, lastJob, moveJob, copyJob, fillJob *workload
+	var matchJob, equalJob, mismatchJob, firstJob, lastJob, moveJob, copyJob, fillJob *workload
 	setup := func(scale float64) {
 		rows = setupSliceRows(scale, false, &pattern, matchJob)
 		equalRows = setupSliceRows(scale, true, &pattern, equalJob)
+		mismatchJob.items, mismatchJob.bytes = equalJob.items, equalJob.bytes
 		count := scaled(scale, 32768)
 		searchRows = make([]uint32, count*sliceRowWidth)
 		elements := 0
@@ -113,6 +114,28 @@ func init() {
 			sum *= 31
 			if slices.Equal(equalRows[at:at+n], pattern[:m]) {
 				sum++
+			}
+		}
+		return sum
+	})
+	mismatchJob = register("slices/mismatch_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(equalRows); i, pos = i+1, pos+sliceRowWidth {
+			at := pos + i%9
+			n := i % (len(pattern) + 1)
+			m := n
+			if i%5 == 0 {
+				m = (n + 1) % (len(pattern) + 1)
+			}
+			a, b := equalRows[at:at+n], pattern[:m]
+			j := 0
+			limit := min(len(a), len(b))
+			for j < limit && a[j] == b[j] {
+				j++
+			}
+			sum *= 31
+			if j != n || j != m {
+				sum += uint64(j + 1)
 			}
 		}
 		return sum

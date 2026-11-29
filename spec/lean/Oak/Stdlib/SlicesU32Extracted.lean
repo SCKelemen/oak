@@ -22,6 +22,32 @@ inductive Result_u32_RangeError where
   | Err (payload : RangeError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+def mismatch_position (matched : UInt32) (left_len : UInt32) (right_len : UInt32) (fuel : Nat) : Option (Option_u32) := do
+  pure (if ((matched == left_len) && (matched == right_len)) then Option_u32.None else (Option_u32.Some matched))
+
+def matching_prefix_len_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (((decide (i < (left.size.toUInt32))) && (decide (i < n))) && ((left.getD i.toNat (0 : UInt32)) == (right.getD i.toNat (0 : UInt32)))) then do
+      let i := (i + (1 : UInt32))
+      matching_prefix_len_u32.loop1 left right n i fuel
+    else pure i
+
+def matching_prefix_len_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (UInt32) := do
+  let n : UInt32 := (right.size.toUInt32)
+  let i : UInt32 := (0 : UInt32)
+  let i ← matching_prefix_len_u32.loop1 left right n i fuel
+  pure i
+
+def first_mismatch_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← matching_prefix_len_u32 left right fuel
+  let r2 ← mismatch_position r1 (left.size.toUInt32) (right.size.toUInt32) fuel
+  pure r2
+
+def slices_first_mismatch (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Option_u32) := do
+  let r1 ← first_mismatch_u32 a b fuel
+  pure r1
+
 def fill_u32.loop1 (dst : Array UInt32) (value : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -155,23 +181,14 @@ def slices_move (s : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32
   let (r1, s) ← move_within_u32 s dst src count fuel
   pure (r1, s)
 
-def equal_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if (((decide (i < (left.size.toUInt32))) && (decide (i < n))) && ((left.getD i.toNat (0 : UInt32)) == (right.getD i.toNat (0 : UInt32)))) then do
-      let i := (i + (1 : UInt32))
-      equal_u32.loop1 left right n i fuel
-    else pure i
-
 def equal_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (right.size.toUInt32)
   let r1 ← (
     if ((left.size.toUInt32) != n) then (do
       pure false)
     else (do
-      let i : UInt32 := (0 : UInt32)
-      let i ← equal_u32.loop1 left right n i fuel
-      pure (i == n)))
+      let r2 ← matching_prefix_len_u32 left right fuel
+      pure (r2 == n)))
   pure r1
 
 def slices_equal (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Bool) := do

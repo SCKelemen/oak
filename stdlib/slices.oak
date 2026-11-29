@@ -1,26 +1,49 @@
 package slices
 
-// Compare complete views in order. A length mismatch needs no element reads.
-pub equal[T]: (left: []T, right: []T): Bool {
+matching_prefix_len[T]: (left: []T, right: []T): u32 {
   n: u32 = len(right)
-  len(left) != n ? { return false }
   i: u32 = 0
   while i < len(left) && i < n && left[i] == right[i] {
     i = i + u32(1)
   }
-  i == n
+  i
+}
+
+matching_prefix_len_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): u32 {
+  n: u32 = len(right)
+  i: u32 = 0
+  while i < len(left) && i < n && same(left[i], right[i]) {
+    i = i + u32(1)
+  }
+  i
+}
+
+// Compare complete views in order. A length mismatch needs no element reads.
+pub equal[T]: (left: []T, right: []T): Bool {
+  n: u32 = len(right)
+  len(left) != n ? { return false }
+  matching_prefix_len(left, right) == n
 }
 
 // Each operand keeps its own element type, including any phantom tags.
 pub equal_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Bool {
   n: u32 = len(right)
   len(left) != n ? { return false }
-  i: u32 = 0
-  while i < len(left) && i < n && same(left[i], right[i]) {
-    i = i + u32(1)
-  }
-  i == n
+  matching_prefix_len_by(left, right, same) == n
 }
+
+mismatch_position: (matched: u32, left_len: u32, right_len: u32): Option[u32] =
+  matched == left_len && matched == right_len ? .None | .Some(matched)
+
+// The first unequal element, or the shorter length when one view ends first.
+// Return .None when both views agree through their common end.
+pub first_mismatch[T]: (left: []T, right: []T): Option[u32] =
+  mismatch_position(matching_prefix_len(left, right), len(left), len(right))
+
+// Compare in index order, calling same(left element, right element) until
+// the first disagreement or the end of either view.
+pub first_mismatch_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Option[u32] =
+  mismatch_position(matching_prefix_len_by(left, right, same), len(left), len(right))
 
 // Match a complete pattern at an element offset, relative to the supplied view.
 pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
