@@ -1751,7 +1751,8 @@ Done on 2026-09-13:
 2. **Translation validation of the trusted core** (§2.4):
    `codegen/translation_validation_test.go`, arm64 through clang — at
    armv8.0, at armv8.1-a (LSE), and as the Apple cores' compilers build it
-   (`-mcpu=apple-m1`: LSE atomics, `ldapr` for an acquire load) — and rv64
+   (`-mcpu=apple-m1`: LSE atomics; an acquire load is `ldar` there too,
+   `69-aarch64-memory-refinement.md` §3a) — and rv64
    through GCC. Every helper is decided on arm64 (73 proven, 20
    witnessed: the multiplications and the narrow and signed divisions);
    what it does not decide

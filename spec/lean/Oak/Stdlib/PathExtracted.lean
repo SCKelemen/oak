@@ -2,6 +2,8 @@
 -- Extracted from the type-checked program; docs/spec/95-extraction.md
 -- states the translation and its modeling choices.
 
+import Oak.Utf8Exec
+
 set_option autoImplicit false
 set_option linter.unusedVariables false
 set_option maxRecDepth 65536
@@ -40,6 +42,13 @@ structure PathSplit where
   file : PathRange
   deriving Repr, BEq, DecidableEq
 instance : Inhabited PathSplit := ⟨{ dir := (default : PathRange), file := (default : PathRange) }⟩
+
+inductive PathElement where
+  | Empty
+  | Current
+  | Parent
+  | Name
+  deriving Repr, Inhabited, BEq, DecidableEq
 
 structure PathScalar where
   value : UInt32
@@ -358,6 +367,91 @@ def path_ext (src : Array UInt8) (fuel : Nat) : Option (PathRange) := do
   let r1 ← path_range found n fuel
   pure r1
 
+def path_component_end.loop1 (src : Array UInt8) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (i < (src.size.toUInt32))) && ((src.getD i.toNat (0 : UInt8)) != (47 : UInt8))) then do
+      let i := (i + (1 : UInt32))
+      path_component_end.loop1 src i fuel
+    else pure i
+
+def path_component_end (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let i : UInt32 := at_
+  let i ← path_component_end.loop1 src i fuel
+  pure i
+
+def path_element (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (PathElement) := do
+  let width : UInt32 := (end_ - start)
+  pure (if (width == (0 : UInt32)) then PathElement.Empty else (if ((width == (1 : UInt32)) && ((src.getD start.toNat (0 : UInt8)) == (46 : UInt8))) then PathElement.Current else (if (((width == (2 : UInt32)) && ((src.getD start.toNat (0 : UInt8)) == (46 : UInt8))) && ((src.getD (start + (1 : UInt32)).toNat (0 : UInt8)) == (46 : UInt8))) then PathElement.Parent else PathElement.Name)))
+
+def path_is_local.loop1 (src : Array UInt8) (at_ : UInt32) (depth : Int64) : Nat → Option (UInt32 × Int64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (depth >= (0 : Int64))) && (decide (at_ < (src.size.toUInt32)))) then do
+      let r4 ← path_component_end src at_ fuel
+      let end_ : UInt32 := r4
+      let r5 ← path_element src at_ end_ fuel
+      let depth := (match r5 with | .Parent => (depth - (1 : Int64)) | .Name => (depth + (1 : Int64)) | _ => depth)
+      let at_ := end_
+      let at_ ← (if (decide (at_ < (src.size.toUInt32))) then (do
+          let at_ := (at_ + (1 : UInt32))
+          pure at_)
+        else (do
+          pure at_))
+      path_is_local.loop1 src at_ depth fuel
+    else pure (at_, depth)
+
+def path_is_local (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if ((src.size.toUInt32) == (0 : UInt32)) then (do
+      pure true)
+    else (do
+      let r2 ← path_is_abs src fuel
+      pure r2))
+  let r3 ← (
+    if r1 then (do
+      pure false)
+    else (do
+      let at_ : UInt32 := (0 : UInt32)
+      let depth : Int64 := (0 : Int64)
+      let (at_, depth) ← path_is_local.loop1 src at_ depth fuel
+      pure (decide (depth >= (0 : Int64)))))
+  pure r3
+
+def path_valid_fs_name.loop1 (src : Array UInt8) (n : UInt32) (at_ : UInt32) (ordinary : Bool) : Nat → Option (UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (ordinary && (decide (at_ < n))) then do
+      let r3 ← path_component_end src at_ fuel
+      let end_ : UInt32 := r3
+      let r4 ← path_element src at_ end_ fuel
+      let ordinary := (match r4 with | .Name => true | _ => false)
+      let at_ := end_
+      let at_ ← (if (decide (at_ < n)) then (do
+          let at_ := (at_ + (1 : UInt32))
+          pure at_)
+        else (do
+          pure at_))
+      path_valid_fs_name.loop1 src n at_ ordinary fuel
+    else pure (at_, ordinary)
+
+def path_valid_fs_name (src : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let r1 ← (
+    if ((n == (0 : UInt32)) || ((src.getD (n - (1 : UInt32)).toNat (0 : UInt8)) == (47 : UInt8))) then (do
+      pure false)
+    else (do
+      let r2 ← (
+        if ((n == (1 : UInt32)) && ((src.getD 0 (0 : UInt8)) == (46 : UInt8))) then (do
+          pure true)
+        else (do
+          let at_ : UInt32 := (0 : UInt32)
+          let ordinary : Bool := true
+          let (at_, ordinary) ← path_valid_fs_name.loop1 src n at_ ordinary fuel
+          pure (ordinary && (Oak.Utf8Exec.valid src))))
+      pure r2))
+  pure r1
+
 def path_next_component.loop1 (src : Array UInt8) (n : UInt32) (start : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -365,14 +459,6 @@ def path_next_component.loop1 (src : Array UInt8) (n : UInt32) (start : UInt32) 
       let start := (start + (1 : UInt32))
       path_next_component.loop1 src n start fuel
     else pure start
-
-def path_next_component.loop2 (src : Array UInt8) (n : UInt32) (end_ : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (end_ < n)) && ((src.getD end_.toNat (0 : UInt8)) != (47 : UInt8))) then do
-      let end_ := (end_ + (1 : UInt32))
-      path_next_component.loop2 src n end_ fuel
-    else pure end_
 
 def path_next_component (src : Array UInt8) (begin : UInt32) (fuel : Nat) : Option (Option_PathRange) := do
   let n : UInt32 := (src.size.toUInt32)
@@ -382,10 +468,9 @@ def path_next_component (src : Array UInt8) (begin : UInt32) (fuel : Nat) : Opti
     if (decide (start >= n)) then (do
       pure Option_PathRange.None)
     else (do
-      let end_ : UInt32 := start
-      let end_ ← path_next_component.loop2 src n end_ fuel
-      let r2 ← path_range start end_ fuel
-      pure (Option_PathRange.Some r2)))
+      let r2 ← path_component_end src start fuel
+      let r3 ← path_range start r2 fuel
+      pure (Option_PathRange.Some r3)))
   pure r1
 
 def path_scalar_of (decoded : Result_TextScalar_TextError) (at_ : UInt32) (fuel : Nat) : Option (PathScalar) := do
@@ -756,19 +841,6 @@ def path_match (pattern : Array UInt8) (name : Array UInt8) (fuel : Nat) : Optio
   let r1 ← path_match_code pattern name fuel
   let code : UInt32 := r1
   pure (if (code == (2 : UInt32)) then (Result_Bool_PathError.Err PathError.BadPattern) else (Result_Bool_PathError.Ok (code == (1 : UInt32))))
-
-def path_component_end.loop1 (src : Array UInt8) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < (src.size.toUInt32))) && ((src.getD i.toNat (0 : UInt8)) != (47 : UInt8))) then do
-      let i := (i + (1 : UInt32))
-      path_component_end.loop1 src i fuel
-    else pure i
-
-def path_component_end (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let i : UInt32 := at_
-  let i ← path_component_end.loop1 src i fuel
-  pure i
 
 def path_component_next (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
   let r1 ← path_component_end src at_ fuel

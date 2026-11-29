@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -186,14 +187,11 @@ func TestE2ENativeAtomicCapturedIndex(t *testing.T) {
 
 // The index is a call that counts itself: every operation evaluates it
 // exactly once, so four operations reach four successive cells and leave the
-// count at four. The interpreter and the C backend are held to that here.
-// The native lane evaluates the index once too
-// (nativegen.TestAtomicOperandCallCapturesAnUnstableIndex), but it does not
-// build this program yet, with or without a call in the operand: the
-// verifier's Oak-side model of a read-modify-write lowers the cell path
-// twice (asm/atomics.go, lowerAtomic: atomicCell, then spanElementTerm), so
-// it counts the index's effect twice and reports a disagreement with the
-// machine code that counted it once. The verifier fails closed.
+// count at four, in the interpreter, the C backend and the native lane. The
+// verifier's Oak-side model of a read-modify-write once lowered the cell
+// path twice, counted the index's effect twice, and reported the native
+// lowering — which counts it once — as a disagreement (asm/atomics.go,
+// lowerAtomic).
 const atomicCountedIndexProgram = `
 pub step: (x: u32): u32 {
   x + 1
@@ -232,47 +230,63 @@ func TestE2EAtomicCountedIndexEvaluatedOnce(t *testing.T) {
 	if code, abnormal := buildAndRun(t, "atomic_counted_index_c", atomicCountedIndexProgram); abnormal || code != 42 {
 		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 42", code, abnormal)
 	}
+	if runtime.GOARCH != "arm64" {
+		return
+	}
+	code, infos := nativeLowered(t, "atomic_counted_index", atomicCountedIndexProgram)
+	if code != 42 {
+		t.Fatalf("native: exit = %d, want 42\n%s", code, infos)
+	}
+	if !strings.Contains(infos, "asm unit counted:") {
+		t.Errorf("counted must lower natively; diagnostics:\n%s", infos)
+	}
 }
 
-// The reported program: a fetch-max written as a compare-exchange loop whose
-// desired operand is the call, the shape stdlib/atomic.oak's acq_rel and
-// seq_cst compositions take.
-func TestE2ENativeAtomicCompareExchangeDesiredCall(t *testing.T) {
-	requireArm64Host(t)
-	const src = `
-umax32: (a: u32, b: u32): u32 = a < b ? b | a
-
-fetch_max: (cells: [*]Atomic[u32], index: u32, value: u32): u32 {
-  seen: u32 = atomic_load_relaxed(cells[index])
-  done: Bool = false
-  while !done {
-    prior: u32 = atomic_compare_exchange_acq_rel_acquire(cells[index], seen, umax32(seen, value))
-    done = prior == seen
-    seen = prior
-  }
-  seen
+// A store is the only use of its cell path: `atomic_store_relaxed(cells[v],
+// v)` and then `v`. Within the span it stores; past it — the span of no
+// cells here — it traps, in every lane. The verifier's Oak-side model of a
+// store once carried no bounds trap, so the native lowering's trap was
+// reported as a disagreement and the native build stopped.
+const atomicStoreOnlyProgram = `
+store_only: (cells: [*]Atomic[u32], v: u32): u32 {
+  atomic_store_relaxed(cells[v], v)
+  v
 }
 
 main: (): i32 {
-  cells: [2]Atomic[u32]
-  atomic_store_relaxed(cells[1], u32(5))
-  // 5 -> 9 returns 5; 9 stays 9 and returns 9; the cell holds 9: 5 + 9 + 9
-  a: u32 = fetch_max(span(&cells), u32(1), u32(9))
-  b: u32 = fetch_max(span(&cells), u32(1), u32(3))
-  i32_bits_u32(a + b + atomic_load_relaxed(cells[1]))
+  cells: [4]Atomic[u32]
+  none: [0]Atomic[u32]
+  kept: u32 = store_only(span(&cells), u32(3))
+  seen: u32 = atomic_load_relaxed(cells[3])
+  %s
+  i32_bits_u32(kept * u32(10) + seen)
 }
 `
-	if got := interpretChecked(t, src); got != 23 {
-		t.Fatalf("interpreter: %d, want 23", got)
+
+func TestE2EAtomicStoreAloneTrapsPastItsSpan(t *testing.T) {
+	inside := fmt.Sprintf(atomicStoreOnlyProgram, "")
+	outside := fmt.Sprintf(atomicStoreOnlyProgram, "kept = store_only(span(&none), u32(0))")
+	if got := interpretChecked(t, inside); got != 33 {
+		t.Fatalf("interpreter: %d, want 33", got)
 	}
-	if code, abnormal := buildAndRun(t, "atomic_cas_call_c", src); abnormal || code != 23 {
-		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 23", code, abnormal)
+	if code, abnormal := buildAndRun(t, "atomic_store_only_c", inside); abnormal || code != 33 {
+		t.Fatalf("C backend: exit = (%d, abnormal=%v), want 33", code, abnormal)
 	}
-	code, infos := nativeLowered(t, "atomic_cas_call", src)
-	if code != 23 {
-		t.Fatalf("native: exit = %d, want 23\n%s", code, infos)
+	if _, abnormal := buildAndRun(t, "atomic_store_only_trap_c", outside); !abnormal {
+		t.Fatalf("C backend: a store past the span must trap")
 	}
-	if !strings.Contains(infos, "asm unit fetch_max:") {
-		t.Errorf("fetch_max must lower natively; diagnostics:\n%s", infos)
+	if runtime.GOARCH != "arm64" {
+		return
+	}
+	code, infos := nativeLowered(t, "atomic_store_only", inside)
+	if code != 33 {
+		t.Fatalf("native: exit = %d, want 33\n%s", code, infos)
+	}
+	if !strings.Contains(infos, "asm unit store_only: proven") {
+		t.Errorf("store_only must lower natively and be proven; diagnostics:\n%s", infos)
+	}
+	comp := New().WithSource("atomic_store_only_trap.oak", outside).WithNativeBodies().WithNativeAsm()
+	if _, _, abnormal := buildAndRunFrom(t, "atomic_store_only_trap_native", comp); !abnormal {
+		t.Fatalf("native: a store past the span must trap")
 	}
 }

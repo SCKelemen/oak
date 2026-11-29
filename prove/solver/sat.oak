@@ -379,10 +379,13 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
   ok = ok && at == end
   ok ? {
     sat_set(l, mem, ST_NEXT_ID, clause_count + u32(1))
-    sat_set(l, mem, ST_INITIAL, clause_count)
-    sat_set(l, mem, ST_REDUCE_LIMIT, clause_count / u32(3) + u32(300))
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_eliminate(l, mem) } | { }
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_subsume(l, mem) } | { }
+    // Surviving input clauses and preprocessing resolvents form the fixed
+    // prefix. Clauses learned by search start immediately after it.
+    initial: u32 = sat_state(l, mem, ST_CLAUSES)
+    sat_set(l, mem, ST_INITIAL, initial)
+    sat_set(l, mem, ST_REDUCE_LIMIT, initial / u32(3) + u32(300))
   } | {
     sat_state(l, mem, ST_STATUS) != SAT_EXCEEDED_STORE ? { sat_set(l, mem, ST_STATUS, SAT_MALFORMED) }
   }
@@ -395,7 +398,6 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
 // watch lists from the kept clauses.
 sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
   clauses: u32 = sat_state(l, mem, ST_CLAUSES)
-  initial: u32 = sat_state(l, mem, ST_INITIAL)
   n: u32 = sat_state(l, mem, ST_TRAIL_LEN)
   c: u32 = 0
   i: u32 = 0
@@ -451,12 +453,11 @@ sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
       mem[l.remap_at + c] = kept
       used = used + length
       kept = kept + u32(1)
-    } | { }
+    } | { mem[l.remap_at + c] = SAT_NONE }
     c = c + u32(1)
   }
   sat_set(l, mem, ST_CLAUSES, kept)
   sat_set(l, mem, ST_STORE_USED, used)
-  sat_set(l, mem, ST_LEARNED, kept - initial)
   sat_set(l, mem, ST_DELETED, sat_state(l, mem, ST_DELETED) + (clauses - kept))
   // Reasons follow their clauses.
   i = u32(0)
@@ -483,20 +484,15 @@ sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
   }
 }
 
-// sat_reduce drops learned clauses at level zero once they outnumber the
-// reduce limit: every learned clause longer than two literals that is not
-// the reason of a level-zero assignment goes, oldest half first, in one
-// LRAT deletion line carrying the last certificate id. The store is then
-// compacted in place (a kept clause never moves up), clause indices are
-// remapped through the scratch array, level-zero reasons follow, and the
-// occurrence lists are rebuilt from the kept clauses.
+// At level zero, drop unlocked learned clauses longer than two literals
+// whose activity is below the candidates' mean. If all scores tie, drop
+// the older half. Compaction records the deletions and rebuilds the watches.
 sat_reduce: (l: SatLayout, mem: [*]u32): () {
   clauses: u32 = sat_state(l, mem, ST_CLAUSES)
   initial: u32 = sat_state(l, mem, ST_INITIAL)
   c: u32 = 0
   while c < clauses {
     mem[l.lock_at + c] = u32(0)
-    mem[l.remap_at + c] = SAT_NONE
     c = c + u32(1)
   }
   n: u32 = sat_state(l, mem, ST_TRAIL_LEN)
@@ -540,7 +536,12 @@ sat_reduce: (l: SatLayout, mem: [*]u32): () {
       c = c + u32(1)
     }
   } | { }
-  dropped > u32(0) ? { sat_delete_marked(l, mem) } | { }
+  // Compaction borrows the watch cursors for its remap and reinstalls
+  // every kept watch. A reduction with no deletions keeps the live cursors.
+  dropped > u32(0) ? {
+    sat_delete_marked(l, mem)
+    sat_set(l, mem, ST_LEARNED, sat_state(l, mem, ST_CLAUSES) - initial)
+  } | { }
   sat_set(l, mem, ST_REDUCTIONS, sat_state(l, mem, ST_REDUCTIONS) + u32(1))
   limit: u32 = sat_state(l, mem, ST_REDUCE_LIMIT)
   sat_set(l, mem, ST_REDUCE_LIMIT, limit + limit / u32(10) + u32(100))
@@ -572,13 +573,13 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
       next: u32 = mem[l.watch_next_at + node]
       visits = visits + u32(1)
       other: u32 = mem[l.watch_block_at + node]
-      other_value: u32 = mem[l.assign_at + other / u32(2)]
+      other_value: u32 = mem[l.assign_at + (other >> u32(1))]
       moved: Bool = false
       other_value == sat_lit_true(other) ? {
         hits = hits + u32(1)
       } | {
-        c: u32 = node / u32(2)
-        k: u32 = node % u32(2)
+        c: u32 = (node >> u32(1))
+        k: u32 = (node & u32(1))
         start: u32 = mem[l.starts_at + c]
         n: u32 = mem[l.lengths_at + c]
         // Look for a replacement watch among the unwatched literals.
@@ -591,7 +592,7 @@ sat_propagate: (l: SatLayout, mem: [*]u32): u32 {
         j: u32 = circular ? { mem[l.remap_at + c] } | { u32(2) }
         while remaining > u32(0) && !moved {
           candidate: u32 = mem[l.store_at + start + j]
-          value: u32 = mem[l.assign_at + candidate / u32(2)]
+          value: u32 = mem[l.assign_at + (candidate >> u32(1))]
           wanted: u32 = sat_lit_true(candidate)
           value == u32(0) || value == wanted ? {
             mem[l.store_at + start + j] = falsified
@@ -720,7 +721,7 @@ sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, pa
   j: u32 = 0
   while j < n {
     q: u32 = mem[l.store_at + start + j]
-    v: u32 = q / u32(2)
+    v: u32 = q >> u32(1)
     q != skip && mem[l.seen_at + v] == u32(0) ? {
       lv: u32 = mem[l.level_at + v]
       lv > u32(0) ? {
@@ -796,7 +797,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   while !done && index > u32(0) {
     index = index - u32(1)
     p: u32 = mem[l.trail_at + index]
-    v: u32 = p / u32(2)
+    v: u32 = p >> u32(1)
     mem[l.seen_at + v] == u32(1) && mem[l.level_at + v] >= current ? {
       path = path - u32(1)
       path == u32(0) && (!to_decision || mem[l.reason_at + v] == SAT_NONE) ? {
@@ -822,7 +823,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   k: u32 = 1
   while k < n {
     q: u32 = mem[l.learnt_at + k]
-    v: u32 = q / u32(2)
+    v: u32 = q >> u32(1)
     reason: u32 = mem[l.reason_at + v]
     removable: Bool = reason != SAT_NONE
     removable ? {
@@ -830,7 +831,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
       length: u32 = mem[l.lengths_at + reason]
       j: u32 = 0
       while j < length && removable {
-        w: u32 = mem[l.store_at + start + j] / u32(2)
+        w: u32 = mem[l.store_at + start + j] >> u32(1)
         w != v ? {
           mark: u32 = mem[l.seen_at + w]
           removable = mark == u32(1) || mark == u32(3) || mem[l.level_at + w] == u32(0)
@@ -846,7 +847,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
       length: u32 = mem[l.lengths_at + reason]
       j: u32 = 0
       while j < length {
-        w: u32 = mem[l.store_at + start + j] / u32(2)
+        w: u32 = mem[l.store_at + start + j] >> u32(1)
         mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? {
           mem[l.seen_at + w] = u32(2)
           sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))
@@ -871,7 +872,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   i: u32 = root_end
   while i > u32(0) {
     i = i - u32(1)
-    v: u32 = mem[l.trail_at + i] / u32(2)
+    v: u32 = mem[l.trail_at + i] >> u32(1)
     mem[l.seen_at + v] == u32(2) ? {
       reason: u32 = mem[l.reason_at + v]
       reason != SAT_NONE ? {
@@ -879,7 +880,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
         length: u32 = mem[l.lengths_at + reason]
         j: u32 = 0
         while j < length {
-          w: u32 = mem[l.store_at + start + j] / u32(2)
+          w: u32 = mem[l.store_at + start + j] >> u32(1)
           mem[l.seen_at + w] == u32(0) ? { mem[l.seen_at + w] = u32(2) } | { }
           j = j + u32(1)
         }
@@ -889,7 +890,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   hints: u32 = 0
   i = u32(0)
   while i < root_end {
-    v: u32 = mem[l.trail_at + i] / u32(2)
+    v: u32 = mem[l.trail_at + i] >> u32(1)
     mem[l.seen_at + v] == u32(2) ? {
       reason: u32 = mem[l.reason_at + v]
       reason != SAT_NONE && hints < l.hints_cap ? {
@@ -905,7 +906,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   lower_end: u32 = current > u32(0) ? { mem[l.lim_at + current - u32(1)] } | { trail_len }
   i = replay_level < current ? { mem[l.lim_at + replay_level - u32(1)] } | { lower_end }
   while i < lower_end {
-    v: u32 = mem[l.trail_at + i] / u32(2)
+    v: u32 = mem[l.trail_at + i] >> u32(1)
     mem[l.seen_at + v] == u32(3) ? {
       reason: u32 = mem[l.reason_at + v]
       reason != SAT_NONE && hints < l.hints_cap ? {
@@ -936,7 +937,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   at: u32 = 1
   k = u32(1)
   while k < n {
-    v: u32 = mem[l.learnt_at + k] / u32(2)
+    v: u32 = mem[l.learnt_at + k] >> u32(1)
     mem[l.seen_at + v] = u32(0)
     lv: u32 = mem[l.level_at + v]
     lv > back ? {
@@ -1413,10 +1414,6 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
     v = v + u32(1)
   }
   any_marked ? { sat_delete_marked(l, mem) } | { }
-  // Every clause that remains is part of the formula the search works on.
-  sat_set(l, mem, ST_INITIAL, sat_state(l, mem, ST_CLAUSES))
-  sat_set(l, mem, ST_LEARNED, u32(0))
-  sat_set(l, mem, ST_REDUCE_LIMIT, sat_state(l, mem, ST_CLAUSES) / u32(3) + u32(300))
 }
 
 // sat_extend completes a model over the eliminated variables: each starts

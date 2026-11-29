@@ -214,6 +214,7 @@ var packagePlacements = map[string]placement{
 	"streamsim":            {layerVerification, capability},
 	"syncsim":              {layerVerification, capability},
 	"testing/property":     {layerVerification, capability},
+	"testing/iotest":       {layerVerification, freestanding},
 	"testing/differential": {layerVerification, capability},
 	"testing/simulation":   {layerVerification, capability},
 	"testing/emulation":    {layerVerification, capability},

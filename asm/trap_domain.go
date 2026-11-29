@@ -179,6 +179,12 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		if covers(oak) {
 			return true
 		}
+		// A conditional choice of memory versions can occur inside a second
+		// load's address. For each value of the selector, prove the source
+		// trap on every trapping machine path under the original premise.
+		if guard := loopMemoryReadGuard(machine); guard != nil && trapPathsUnderReadChoice(premise, machine, oak, guard) {
+			return true
+		}
 		bad := binaryTerm("and", machine, notTerm(oak))
 		if holds, decided := implies(premise, bad, constTerm(0, 1)); decided && holds {
 			return true
@@ -244,6 +250,29 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 		return "root trap-domain obligation around the loops is not proven", false
 	}
 	return "", true
+}
+
+func trapPathsUnderReadChoice(premise, machine, oak, guard *term) bool {
+	if _, large := dagNodes(loopReadChoiceNodeLimit, premise, machine, oak); large {
+		return false
+	}
+	for _, fact := range []*term{guard, notTerm(guard)} {
+		pruned := pruneUnderFacts(fact, []*term{premise, machine, oak})
+		path := canonical(conjoin(fact, pruned[0]))
+		known := newTrapFacts(conjunctsOf(path))
+		machine := respell(canonical(pruned[1]))
+		ends, ok := positiveTrapCases(respell(canonical(known.settle(machine))))
+		if !ok {
+			return false
+		}
+		source := sourceTrapProof{source: pruned[2]}
+		for _, row := range ends {
+			if !source.onPath(conjoin(path, conjoinAll(row)), 0) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // dropUnreachableTraps removes from a trap disjunction the comparisons

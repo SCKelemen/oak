@@ -303,6 +303,11 @@ jobs:
         OAK_REQUIRE_AARCH64_CLANG: '1'
       run: go test -v ./codegen -run '^TestAArch64'
 
+    - name: Verify built AArch64 objects contain no RCpc acquire load
+      env:
+        OAK_REQUIRE_AARCH64_CLANG: '1'
+      run: go test -v -timeout 20m . -run '^Test(BuildAArch64AcquireLoadsAreLDAR|ScanAArch64OrderedLoads)$'
+
     - name: Verify memory-model litmus outcomes
       env:
         OAK_REQUIRE_HERD7: '1'

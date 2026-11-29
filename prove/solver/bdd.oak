@@ -810,6 +810,20 @@ store_bits: (l: Layout, mem: [*]u32, t: u32, b: Bits, w: u32): () {
   }
 }
 
+// Each literal lane keeps the left edge or folds to false, as proved by
+// Oak.CNFFolds.and_constant_lane. Bits past the mask start at zero.
+and_constant: (a: Bits, lo: u32, hi: u32, width: u32): Bits {
+  out: Bits
+  mask: u64 = (u64(hi) << u64(32)) | u64(lo)
+  i: u32 = 0
+  while i < width && mask != u64(0) {
+    out.at[i] = (mask & u64(1)) != u64(0) ? { a.at[i] } | { BDD_FALSE }
+    mask = mask >> u64(1)
+    i = i + u32(1)
+  }
+  out
+}
+
 pointwise: (l: Layout, mem: [*]u32, op: u32, a: Bits, b: Bits, w: u32): Bits {
   out: Bits
   i: u32 = 0
@@ -1362,7 +1376,10 @@ select_bits: (l: Layout, mem: [*]u32, p: []u32, key: u32, idx: Index, w: u32): B
 // blast_term computes term t's bits from its operands' (already blasted,
 // the table is in dependency order); false when the term is unsupported.
 blast_term: (l: Layout, mem: [*]u32, p: []u32, t: u32): Bool {
-  kind: u32 = term_kind(p, t)
+  blast_term_kind(l, mem, p, t, term_kind(p, t))
+}
+
+blast_term_kind: (l: Layout, mem: [*]u32, p: []u32, t: u32, kind: u32): Bool {
   w: u32 = term_width(p, t)
   ok: Bool = true
   out: Bits
@@ -1448,25 +1465,34 @@ blast_term: (l: Layout, mem: [*]u32, p: []u32, t: u32): Bool {
     op: u32 = term_op(p, t)
     left: Bits = operand(l, mem, p, t, u32(0), w)
     unary: Bool = op >= BOP_REV
-    right: Bits = unary ? { zero_bits() } | { operand(l, mem, p, t, u32(1), w) }
-    right_const: Bool = !unary && term_kind(p, term_b(p, t)) == KIND_CONST
-    op == BOP_AND ? { out = pointwise(l, mem, OP_AND, left, right, w) } | {
-    op == BOP_OR ? { out = pointwise(l, mem, OP_OR, left, right, w) } | {
-    op == BOP_XOR ? { out = pointwise(l, mem, OP_XOR, left, right, w) } | {
-    op == BOP_ADD ? { out = add_bits(l, mem, left, right, BDD_FALSE, w) } | {
-    op == BOP_SUB ? { out = add_bits(l, mem, left, not_bits(l, mem, right, w), BDD_TRUE, w) } | {
-    op == BOP_SHL ? { out = right_const ? { shift_const(left, const_count(p, term_b(p, t), w), true, w) } | { shift_barrel(l, mem, left, right, true, w) } } | {
-    op == BOP_SHR ? { out = right_const ? { shift_const(left, const_count(p, term_b(p, t), w), false, w) } | { shift_barrel(l, mem, left, right, false, w) } } | {
-    op == BOP_SAR ? { out = right_const ? { shift_right_arith(left, const_count(p, term_b(p, t), w), w) } | { shift_barrel_arith(l, mem, left, right, w) } } | {
-    op == BOP_MUL ? { out = multiply(l, mem, left, right, w) } | {
-    op == BOP_ROR ? { out = right_const ? { rotate_right(left, const_count(p, term_b(p, t), w), w) } | { rotate_barrel(l, mem, left, right, w) } } | {
-    (op == BOP_REV || op == BOP_REV16 || op == BOP_REV32 || op == BOP_RBIT) ? { out = permute_bits(op, left, w) } | {
-    op == BOP_CLZ ? { out = count_leading_zeros(l, mem, left, w) } | {
-    op == BOP_CNT ? { out = pop_count(l, mem, left, w) } | {
-    op == BOP_CLS ? {
-      x: Bits = pointwise(l, mem, OP_XOR, left, shift_right_arith(left, u32(1), w), w)
-      out = add_bits(l, mem, count_leading_zeros(l, mem, x, w), all_ones(w), BDD_FALSE, w)
-    } | { ok = false } } } } } } } } } } } } } }
+    rhs: u32 = term_b(p, t)
+    right_const: Bool = !unary && term_kind(p, rhs) == KIND_CONST
+    // The clause engine folds each mask bit without mutating its arena.
+    // BDD replay still visits each application and charges its work.
+    op == BOP_AND && right_const && mem[l.state_at + STATE_MODE] == u32(1) ? {
+      rw: u32 = term_width(p, rhs)
+      used: u32 = rw < w ? { rw } | { w }
+      out = and_constant(left, term_vlo(p, rhs), term_vhi(p, rhs), used)
+    } | {
+      right: Bits = unary ? { zero_bits() } | { operand(l, mem, p, t, u32(1), w) }
+      op == BOP_AND ? { out = pointwise(l, mem, OP_AND, left, right, w) } | {
+      op == BOP_OR ? { out = pointwise(l, mem, OP_OR, left, right, w) } | {
+      op == BOP_XOR ? { out = pointwise(l, mem, OP_XOR, left, right, w) } | {
+      op == BOP_ADD ? { out = add_bits(l, mem, left, right, BDD_FALSE, w) } | {
+      op == BOP_SUB ? { out = add_bits(l, mem, left, not_bits(l, mem, right, w), BDD_TRUE, w) } | {
+      op == BOP_SHL ? { out = right_const ? { shift_const(left, const_count(p, term_b(p, t), w), true, w) } | { shift_barrel(l, mem, left, right, true, w) } } | {
+      op == BOP_SHR ? { out = right_const ? { shift_const(left, const_count(p, term_b(p, t), w), false, w) } | { shift_barrel(l, mem, left, right, false, w) } } | {
+      op == BOP_SAR ? { out = right_const ? { shift_right_arith(left, const_count(p, term_b(p, t), w), w) } | { shift_barrel_arith(l, mem, left, right, w) } } | {
+      op == BOP_MUL ? { out = multiply(l, mem, left, right, w) } | {
+      op == BOP_ROR ? { out = right_const ? { rotate_right(left, const_count(p, term_b(p, t), w), w) } | { rotate_barrel(l, mem, left, right, w) } } | {
+      (op == BOP_REV || op == BOP_REV16 || op == BOP_REV32 || op == BOP_RBIT) ? { out = permute_bits(op, left, w) } | {
+      op == BOP_CLZ ? { out = count_leading_zeros(l, mem, left, w) } | {
+      op == BOP_CNT ? { out = pop_count(l, mem, left, w) } | {
+      op == BOP_CLS ? {
+        x: Bits = pointwise(l, mem, OP_XOR, left, shift_right_arith(left, u32(1), w), w)
+        out = add_bits(l, mem, count_leading_zeros(l, mem, x, w), all_ones(w), BDD_FALSE, w)
+      } | { ok = false } } } } } } } } } } } } } }
+    }
   } } } } } } }
   (ok && !paused(l, mem) && !exceeded(l, mem)) ? { store_bits(l, mem, t, out, w) } | { }
   ok

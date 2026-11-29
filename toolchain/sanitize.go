@@ -36,11 +36,16 @@ const (
 	// (UndefinedBehaviorSanitizer): an emitter bug, or an unsafe
 	// assumption a program broke.
 	Undefined Sanitizer = "undefined"
+	// Elision is Oak's own sanitizer, with no runtime: every element check
+	// the checker proved unnecessary stays in the program, in every
+	// backend (compiler.WithElisionAudit). A check that fails where the
+	// plain build elided it is an unsound proof, a compiler bug.
+	Elision Sanitizer = "elision"
 )
 
 // sanitizerOrder is the canonical order of a set: the flag spelling, the
 // cache key and the diagnostics all use it.
-var sanitizerOrder = []Sanitizer{Address, HWAddress, Thread, Memory, Leak, Undefined}
+var sanitizerOrder = []Sanitizer{Address, HWAddress, Thread, Memory, Leak, Undefined, Elision}
 
 // exclusive are the sanitizers that each own the program's memory layout;
 // at most one of them may instrument a program.
@@ -60,6 +65,7 @@ var runtimeName = map[Sanitizer]string{
 	Memory:    "MemorySanitizer",
 	Leak:      "LeakSanitizer",
 	Undefined: "UndefinedBehaviorSanitizer",
+	Elision:   "the elision audit",
 }
 
 // ParseSanitizers reads a comma-separated list. The empty string is the
@@ -112,6 +118,18 @@ func (s Sanitizers) String() string { return strings.Join(names(s), ",") }
 // Has reports whether the set contains name.
 func (s Sanitizers) Has(name Sanitizer) bool { return slices.Contains(s, name) }
 
+// Runtime is the set without Oak's own elision audit: the sanitizers the C
+// compiler instruments the emitted C with, from compiler-rt.
+func (s Sanitizers) Runtime() Sanitizers {
+	var runtime Sanitizers
+	for _, name := range s {
+		if name != Elision {
+			runtime = append(runtime, name)
+		}
+	}
+	return runtime
+}
+
 // Instruments reports whether a sanitizer needs every body of the program
 // instrumented to give true results: ThreadSanitizer misses the races of
 // code it does not see, and MemorySanitizer reports the writes of such code
@@ -144,7 +162,7 @@ func hostSupport(t target.Target) []Sanitizer {
 func (s Sanitizers) Trapping(t target.Target) bool { return s.trappingFor(t, target.Host()) }
 
 func (s Sanitizers) trappingFor(t, host target.Target) bool {
-	return len(s) > 0 && t != host
+	return len(s.Runtime()) > 0 && t != host
 }
 
 // Check reports whether every sanitizer of the set is available for t,
@@ -152,6 +170,8 @@ func (s Sanitizers) trappingFor(t, host target.Target) bool {
 func (s Sanitizers) Check(t target.Target) error { return s.checkFor(t, target.Host()) }
 
 func (s Sanitizers) checkFor(t, host target.Target) error {
+	// The elision audit is compiled in, so every target can carry it.
+	s = s.Runtime()
 	if len(s) == 0 {
 		return nil
 	}
@@ -188,6 +208,7 @@ func (s Sanitizers) CompileFlags(t target.Target) []string {
 }
 
 func (s Sanitizers) compileFlags(t, host target.Target) []string {
+	s = s.Runtime()
 	if len(s) == 0 {
 		return nil
 	}

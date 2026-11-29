@@ -72,22 +72,36 @@ combination of their literals' nibbles, and verification runs through
 every literal in the bucket; with two literals per bucket the prefilter
 keeps its selectivity and a candidate lane verifies against two.
 
-**Kernel.** Sixty-four bytes a step under the wrap-free guard
-(`while len(bytes) >= u32(66) && off <= len(bytes) - u32(66)`, so every
-load is proven in range and emitted without its check): for each of four
-sixteen-byte blocks and each group, the block and the blocks one and two
-bytes on are looked up through the group's three table pairs
-(`simd.tbl_u8x16` on each nibble, ANDed), and the AND of the three
-lookups is the block's candidate mask for that group — bit `b` of lane
-`i` set when every one of the three bytes at `off + i` could begin a
-literal of the group's bucket `b`. The scanner combines the four masks from each group.
-A clean 64-byte step costs twelve loads, twenty-four lookups per group,
-and one test. With up to sixteen literals, the scanner loads the tables
-once, and a positive step passes its four masks directly to
-verification. For larger sets, a positive step recomputes each group's
-masks and verifies the flagged lanes against that group's literals.
-In the remaining sixty-five bytes or fewer, a single literal is compared
-directly. For larger sets the scanner tests the same tables one position
+**Kernel.** Each vector covers sixteen possible starts. At each lane,
+the scanner looks up the low and high nibbles of three consecutive bytes.
+A bit survives the AND of those six lookups when all three bytes are
+possible in the same bucket. Only matching buckets need full comparisons.
+
+For `count`, the outer loop walks the groups of sixteen literals. It loads
+each group's six tables once. Each 16-byte block is classified and its
+flagged lanes are verified before the next block is loaded. Each literal belongs to one
+group. `grouped_kernel_eq_scalar` proves that the bulk passes and the shared
+tail count all occurrences, including overlaps between groups. The bulk
+ends at the largest multiple of 16 that leaves the two lookahead bytes,
+or zero for an input shorter than two bytes. `bulk_step_iff` proves that
+the SIMD loop guard selects exactly the aligned offsets below this cutoff.
+`bulk_tail_bounds` proves that at most 17 bytes remain.
+
+When 16 or 17 bytes remain, one final SIMD load covers 14 possible starts.
+The scanner computes all three lookup masks from those same bytes and
+shifts the second and third masks into alignment. A table lookup one lane
+past the end returns zero, so the last two lanes cannot produce candidates.
+`bit_windowMask` and `window_eq_total` prove that verifying the resulting
+candidates counts exactly the occurrences at the first 14 positions.
+`window_remaining` proves that the advance leaves two or three bytes for
+every supported 32-bit input length. Only the three-byte remainder has a
+possible start. For shorter windows the scalar loop checks at most 13 starts.
+
+For `find_from`, the outer loop advances through the input so it can stop
+at the earliest match. Each 64-byte step tests four blocks. A single group reuses its masks directly. With
+multiple groups, each positive step verifies the candidates by group.
+The scalar tail for `find_from` covers at most 65 bytes.
+A single literal is compared directly. For larger sets the scanner tests the same tables one position
 at a time. A group must admit all three prefix bytes in a common bucket
 before the scanner compares complete literals.
 
@@ -120,9 +134,9 @@ test `(cand & bucket_bit(j)) != 0` on the stored masks is exactly
 has three bytes left to read and its group has a nonzero mask.
 `spec/lean/Oak/TeddyCount.lean` models the stepping: a
 block's verified count is the occurrence count at each of its sixteen
-positions (`block_eq_total`, from `exact`), a step is four blocks, and
-`k` steps plus the tail over `[64 k, n)` are the occurrences over `[0, n)`
-for any `k` with `64 k ≤ n` (`kernel_eq_total`) — the guard's choice
+positions (`block_eq_total`, from `exact`), and
+`k` steps plus the tail over `[16 k, n)` are the occurrences over `[0, n)`
+for any `k` with `16 k ≤ n` (`kernel_eq_total`) — the guard's choice
 included. `spec/lean/Oak/TeddyStream.lean` states the streaming
 contract: a feed counts the occurrences *ending* in its chunk, the feeds
 of two adjacent chunks count what one feed of their union counts
@@ -143,10 +157,9 @@ For each literal the kernel checks only overlaps from
 `crossing_overlap` proves these bounds select every start in the carry
 whose literal could end in this chunk. A first-byte comparison filters
 those starts before the remaining bytes are compared across the two
-views. On ARM64 the native verifier proves all three crossing-search
-loops and both loops that copy the returned carry. The full `feed`
-composition still has a trusted verdict. Differential tests compare the
-executable kernel with an independent occurrence count for each chunk,
+views. The ARM64 native proof gate checks the result of `feed` and
+both fields of the next carry, including the 64 tail bytes. Differential
+tests compare the executable kernel with an independent count for each chunk,
 including empty chunks, overlapping literals, and a 64-byte literal.
 
 The theorems are per group: each group is a `LitSet` of at most sixteen

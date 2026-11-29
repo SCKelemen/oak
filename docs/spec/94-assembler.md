@@ -10294,6 +10294,14 @@ callee-save trimming and empty-frame elision handle frames that become empty.
 Free-input vector-result/mixed-parameter proofs, exhausted-pool and nested-scope
 reuse tests cover the allocation priority in `nativegen/leaf_vector_homes_test.go`.
 
+An ARM64 leaf can also keep each register-passed SIMD parameter in its
+incoming register. Once unused argument registers run out, the allocator
+can give a local a caller-saved vector register from v16–v31 while leaving
+the expression scratch reserve available. This avoids saving and restoring
+d8–d15 just to hold the inputs and intermediate masks of the literal
+classifier. A function that sets up a sibling call still stages its
+incoming parameters for the outgoing moves.
+
 The validator's loop goes from forty q-register frame accesses to none,
 its whole body from forty-one to one, and both bodies still prove (the
 three data-dependent loops coupled inductively as before). The fixture
@@ -10607,6 +10615,13 @@ carries only the leaves under one (`assignedFieldPaths`,
 `underAssignedPath`); a leaf the loop never writes keeps its header
 value, as the machine's unwritten slot or register does, and the event
 fails closed if the body left it changed after all.
+
+A literal subscript selects the assigned element, including in a nested
+field. A dynamic subscript carries the entire indexed array. In the tail
+of a lane-wise reduction, only `acc[0]` changes. Its floating-point type
+allows the induction to pair an `f32` element with the low 32 bits of a
+SIMD register and prove that a scalar write clears the upper bits. The
+other elements retain the values established by the packed loop.
 
 **The bound a conditional gives (2026-09-17).** A store into a frame
 array at a data-dependent index stays a write to the array's slots only
