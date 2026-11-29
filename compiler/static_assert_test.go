@@ -547,53 +547,89 @@ func TestStaticAssertNegatedLiteralKeepsItsConstructorsWidth(t *testing.T) {
 	}
 }
 
-// An operator over untyped literals takes its type from where it stands
-// (docs/spec/25-type-inference.md section 3a). A claim is decided on it only
-// when that is its one value: the same computed exactly, and at `int` when
-// its literals fit `int`. `2147483647 + 1` beside an i64 is 2147483648 to
-// the checker and the interpreter and wraps in the `int` the C backend
-// computes it in; `255 + 1` beside a u8 is 0 in Oak and 256 in a C
-// comparison. Deciding either would let a claim hold that a compiled
-// program contradicts, so the stage says the claim cannot be decided, and
-// what to write.
-func TestStaticAssertRefusesUntypedArithmeticWithMoreThanOneValue(t *testing.T) {
+// Untyped literals take their type from where they stand
+// (docs/spec/25-type-inference.md section 3a), and an operator between them
+// wraps at that type on every lane: the C backend folds it with the
+// interpreter. What the backend emits as written instead, the C compiler
+// computes in C's types, and three operations then have two values: a
+// negation that does not fit its type, a complement at u32 beside a
+// literal past C's int, and anything on literals alone at u128. Deciding a
+// claim with one value would let it hold while a compiled program computes
+// the other (the second claim below is false, and held), so the stage says
+// the claim cannot be decided, and what to write.
+func TestStaticAssertRefusesUntypedArithmeticWithTwoValues(t *testing.T) {
 	build := func(claim string) Compilation {
 		return New().WithSource("untyped.oak", "static_assert("+claim+")\nmain: (): i32 = 0\n").WithTarget(target.Host())
 	}
 	for claim, want := range map[string]string{
-		"i64(2147483647 + 1) == i64(2147483648)": "2147483647 + 1 is arithmetic over untyped literals and has more than one value: 2147483648 at i64, -2147483648 at int, the type of an untyped literal",
-		"u64(65536 * 65536) > u64(0)":            "65536 * 65536 is arithmetic over untyped literals and has more than one value: 4294967296 at u64, 0 at int",
-		"u8(5) < 255 + 1":                        "255 + 1 is arithmetic over untyped literals and has more than one value: 0 at u8, 256 exactly",
-		"u8(255 + 1) == u8(0)":                   "255 + 1 is arithmetic over untyped literals and has more than one value: 0 at u8, 256 exactly",
-		"-4294967295 < 0":                        "-4294967295 is arithmetic over untyped literals and has more than one value: 1 at i32, -4294967295 exactly",
-		"2147483647 + 1 > 0":                     "2147483647 + 1 is arithmetic over untyped literals and has more than one value: -2147483648 at i32, 2147483648 exactly",
-		"i8(-(-128)) == i8(-128)":                "-(-128) is arithmetic over untyped literals and has more than one value: -128 at i8, 128 exactly",
+		// A negation past the range of its type: of `int` where nothing
+		// gives the literal another, of the type beside it otherwise.
+		"-4294967295 < 0":           "-4294967295 negates untyped literals past the range of i32 and has two values: 1 at i32, -4294967295 exactly",
+		"-5000000000 == -705032704": "-5000000000 negates untyped literals past the range of i32 and has two values: -705032704 at i32, -5000000000 exactly",
+		"i8(5) > -(-128)":           "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"i8(-(-128)) == i8(-128)":   "-(-128) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"i8(1) > -(127 + 1)":        "-(127 + 1) negates untyped literals past the range of i8 and has two values: -128 at i8, 128 exactly",
+		"u8(1) > -(1 - 127)":        "-(1 - 127) negates untyped literals past the range of u8 and has two values: 126 at u8, -130 exactly",
+		"u64(1) > -(1 - 3)":         "-(1 - 3) negates untyped literals past the range of u64 and has two values: 2 at u64, -18446744073709551614 exactly",
+		"u8(7) == 7 | -(1 - 2)":     "-(1 - 2) negates untyped literals past the range of u8 and has two values: 1 at u8, -255 exactly",
+		// A complement at u32, where a literal past C's int makes the
+		// emitted arithmetic a long: in the same expression or beside it.
+		"u32(0) == ^4294967295":       "^4294967295 complements untyped literals at u32, and the literal 4294967295 makes the emitted C compute in a long",
+		"(u32(5) | 4294967295) == ^0": "^0 complements untyped literals at u32, and the literal 4294967295 makes the emitted C compute in a long",
+		// Literals alone at u128.
+		"u128(2147483648) == 2147483647 + 1": "2147483647 + 1 computes with untyped literals alone at u128, which the interpreter does in 64 bits",
+		"u128(18446744073709551365) == ^250": "^250 computes with untyped literals alone at u128, which the interpreter does in 64 bits",
 	} {
 		_, err := build(claim).EmitC().Get()
 		diagnostics := staticAssertRejection(t, err)
 		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "static_assert cannot be decided at compile time: "+want) ||
-			!strings.Contains(diagnostics[0].Title, "give one of its literals a type") {
+			!strings.Contains(diagnostics[0].Title, "give a literal its type (docs/spec/25-type-inference.md section 3a)") {
 			t.Errorf("%s: want the refusal %q, got %v", claim, want, err)
 		}
 	}
-	// Untyped arithmetic with one value is decided.
+	// Everything else on untyped literals has one value, the one at its
+	// context's type.
 	for _, claim := range []string{
 		"1 + 1 == 2",
 		"u32(16) == 4 * 4",
 		"u32(4 + 4 + 8) == u32(16)",
+		"i64(2147483647 + 1) == i64(2147483648)",
+		"u64(65536 * 65536) == u64(4294967296)",
+		"u8(255 + 1) == u8(0)",
+		"!(u8(5) < 255 + 1)",
 		"i64(-5000000000 / 2) == i64(0) - i64(2500000000)",
 		"u64(4294967295 + 1) == u64(4294967296)",
 		"i64(-(5000000000 + 1)) == i64(0) - i64(5000000001)",
+		"i64(-(-5000000000)) == i64(5000000000)",
+		"i64(5000000000) * -1 == i64(-5000000000)",
+		"i8(-128) < i8(0) && i32(5) > -2147483648",
+		"u8(5) == 7 & 13",
+		"u8(0) == ^255",
+		"u32(4294967295) == ^0",
+		"(u32(13) & ^7) == u32(8)",
+		"u32(2147483646) == ^2147483648 + 4294967295",
+		"u32(1) == -(^0)",
+		"u64(0) == ^18446744073709551615",
+		"u128(2147483648) == u128(2147483647) + 1",
+		"u128(5) == 7 & 13",
+		"^u128(250) > u128(18446744073709551365)",
 	} {
 		if _, err := build(claim).EmitC().Get(); err != nil {
-			t.Errorf("%s: a claim over untyped arithmetic with one value was rejected: %v", claim, err)
+			t.Errorf("%s: a claim over untyped literals with one value was rejected: %v", claim, err)
 		}
+	}
+	// And is decided with that value: 255 + 1 beside a u8 is 0.
+	_, err := build("u8(5) < 255 + 1").EmitC().Get()
+	if diagnostics := staticAssertRejection(t, err); len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "is false: the left side is 5 and the right side is 0") {
+		t.Errorf("u8(5) < 255 + 1: want it false with the right side 0, got %v", err)
 	}
 }
 
 // literalAgreementCases are constant expressions built from literals at the
 // edges of the integer types: negated literals in constructors, untyped
-// arithmetic in constructors and beside typed operands, and comparisons.
+// arithmetic in constructors and beside typed operands, signs and
+// complements over literals and over their operators, and comparisons.
+// Each is a type and an expression of it; the checker refuses some.
 func literalAgreementCases() [][2]string {
 	var cases [][2]string
 	add := func(typ string, exprs ...string) {
@@ -623,6 +659,64 @@ func literalAgreementCases() [][2]string {
 	add("u64", "u32(1) + u64(4294967295)", "u8(255) * u64(72340172838076673)")
 	add("i64", "i8(-128) - i64(1)", "i64(i8(-128)) + i32(5)", "i32(-2147483648) - i64(1)")
 	add("i16", "i8(-128) - i16(1)", "i16(-32768) + i8(-1)")
+	// A sign over an operator between literals, in a constructor and
+	// beside a typed operand, and a sign over a sign.
+	for _, b := range []string{"1", "127", "128", "255", "32767", "32768", "65535", "2147483647", "2147483648", "4294967295", "4294967296", "9223372036854775807"} {
+		add("Bool", "-("+b+" + 1) < 0", "-("+b+" - 1) < 0", "i64(1) > -("+b+" + 1)", "i32(1) > -("+b+" + 1)", "i16(1) > -("+b+" + 1)", "i8(1) > -("+b+" + 1)",
+			"u8(1) > -("+b+" + 1)", "u16(1) > -(1 - "+b+")", "u32(1) > -(1 - "+b+")", "u64(1) > -(1 - "+b+")", "u8(1) > -(1 - "+b+")",
+			"-(-"+b+") > 0", "i64(0) < -(-"+b+")", "i8(0) < -(-"+b+")", "i16(0) < -(-"+b+")", "i32(0) < -(-"+b+")")
+		add("i64", "i64(-("+b+" - 1))", "i64(-(-(-"+b+")))", "i64(-(-("+b+" + 1)))")
+		add("i32", "i32(-("+b+" + 1))", "i32(-(-"+b+"))")
+		add("i16", "i16(-("+b+" + 1))", "i16(-(-"+b+"))")
+		add("i8", "i8(-("+b+" + 1))", "i8(-(-"+b+"))", "i8(-("+b+" - 1))")
+		add("u8", "u8(-("+b+" + 1))", "u8(-(1 - "+b+"))", "u8(-"+b+")")
+		add("u16", "u16(-("+b+" + 1))", "u16(-(1 - "+b+"))")
+		add("u32", "u32(-("+b+" + 1))", "u32(-(1 - "+b+"))", "u32(-"+b+")")
+		add("u64", "u64(-("+b+" + 1))", "u64(-(1 - "+b+"))", "u64(-"+b+")")
+	}
+	// A parenthesized literal under a sign, two signs, a negative factor,
+	// shifts and complements of untyped literals.
+	add("i64", "i64(-(5000000000))", "i64(- -5000000000)", "i64(- - -5000000000)", "i64(5000000000) * -1", "-1 * i64(5000000000)",
+		"i64(-(2147483648))", "i64(- -2147483648)", "i64(2147483648) * -1", "i64(1 << 40)", "i64(1 << 31)", "i64(1 << 62)", "i64(-1 << 40)",
+		"i64(-(1 << 40))", "i64(^5000000000)", "i64(^0)", "i64(1) << 40", "i64(-1) >> 1", "i64(-(1 << 31))")
+	add("u64", "u64(1 << 40)", "u64(1 << 31)", "u64(1 << 32)", "u64(1 << 63)", "u64(1) << 40", "u64(^0)", "u64(^5000000000)", "u64(1 << 40) >> 8")
+	add("u32", "u32(1 << 31)", "u32(^0)", "u32(^250)", "u32(1 << 16 << 15)")
+	add("i32", "i32(1 << 30)", "i32(^5)", "i32(-(1 << 30))", "i32(-(1 << 30) - (1 << 30))", "i32(-(1 << 31))")
+	add("u8", "u8(^0)", "u8(^250)", "u8(1 << 7)", "u8(^(254 + 1))", "u8(^(1 + 1))")
+	add("u16", "u16(^0)", "u16(1 << 15)", "u16(^(65534 + 1))")
+	add("i8", "i8(^127)", "i8(^0)", "i8(^(-128))", "i8(-(1 << 7))", "i8(-(1 << 6) - (1 << 6))")
+	add("Bool", "1 << 30 > 0", "1 << 31 > 0", "-(1 << 31) < 0", "-(1 << 30) < 0", "^5 == -6", "^0 < 0", "u8(5) == ^250", "u8(1) < ^(1 + 1)", "u16(1) < ^(65534 + 1)",
+		"u32(5) < ^250", "u64(5) < ^0", "u64(5) < ^250", "i8(5) > ^127", "i64(5) > ^5000000000", "u64(1 << 40) == u64(1099511627776)",
+		"i64(5000000000) * -1 == i64(-5000000000)", "i64(- -5000000000) == i64(5000000000)", "i64(-(5000000000)) < i64(0)")
+	// Bitwise operators and shifts between untyped literals, beside an
+	// unsigned operand.
+	add("Bool", "u8(5) == 7 & 13", "u8(255) == 240 | 15", "u32(6) == 5 ^ 3", "u8(250) == 255 ^ 5", "u8(128) == 1 << 7", "u8(254) == 255 << 1", "u8(1) < 255 << 1",
+		"u8(63) == 255 >> 2", "u8(0) == 1 << 7 << 1", "u8(1) < (255 << 1) >> 1", "u16(1) < 65535 << 1", "u32(1) < 4294967295 << 1", "u64(1) < 18446744073709551615 << 1",
+		"u8(5) == (255 + 1) | 5", "u8(4) == 12 & (255 + 5)", "u32(0) == 65536 * 65536 | 0", "u32(1) < 1 << 31", "u64(1) < 1 << 63", "u64(1) < 1 << 40",
+		"u8(1) < 3 * (255 >> 1)", "u8(200) > 255 & (100 + 100)", "u16(1) < (65535 ^ 255) << 8", "u8(1) < 1 + (255 << 1)", "u8(1) < (255 << 1) + 1",
+		"u8(7) == 7 | -(1 - 1)", "u8(7) == 7 | -(1 - 2)", "u8(1) == 7 & -(1 - 2)", "u32(7) == 7 | -(1 - 2)", "u64(7) == 7 | -(1 - 2)", "u8(250) == 255 ^ (2 + 3)")
+	// At u128 the backend folds no operator between untyped literals.
+	add("Bool", "u128(5) == 2 + 3", "u128(2147483648) == 2147483647 + 1", "u128(2147483648) == u128(2147483647) + 1", "u128(5) == 7 & 13", "u128(5) < 7 | (2 + 3)",
+		"u128(18446744073709551615) + u128(1) > u128(18446744073709551615)", "u128(5) > -(7 & 13)", "u128(1) > -(1 - 1)", "u128(5) == 10 / 2", "u128(4) == 1 << 2",
+		"u128(18446744073709551365) == ^250", "u128(5) < ^250", "u128(5) < ^0", "u128(5) < ^u128(0)", "u128(250) == ^(^250)", "^u128(250) > u128(18446744073709551365)",
+		"u128(18446744073709551615) == u128(0) - 1", "u128(0) - 1 > u128(18446744073709551615)", "u128(5) < u128(0) - 1", "u128(18446744073709551615) * 4 > u128(18446744073709551615)",
+		"u128(5) + 250 == u128(255)", "u128(5) - 250 > u128(5)", "u128(1) << 100 > u128(18446744073709551615)", "u128(18446744073709551615) < 18446744073709551615 + u128(1)")
+	// A complement of untyped literals.
+	add("Bool", "u32(0) == ^4294967295", "u32(2147483647) == ^2147483648", "u32(5) < ^4294967290", "u32(5) == 5 & ^2147483648", "u32(4294967295) == ^(4294967295 & 0)",
+		"u32(0) == ^(4294967295 | 0)", "u32(4294967294) == ^(0 + 1)", "u32(0) == ^(4294967294 + 1)", "u32(2147483648) == ^2147483647", "u32(4294967288) == ^7",
+		"u64(0) == ^18446744073709551615", "u64(9223372036854775807) == ^9223372036854775808", "u64(18446744069414584320) == ^4294967295", "u16(0) == ^65535", "u8(0) == ^255",
+		"u8(1) == 1 & ^254", "u16(255) == ^65280", "u64(5) == 5 & ^2147483648", "u32(1) > ^4294967295", "u32(7) == 7 | ^4294967295")
+	add("u32", "u32(^4294967295)", "u32(^2147483648)", "u32(^7)", "u32(5) & ^2147483648", "u32(5) | ^4294967295", "u32(1) + ^4294967295", "^u32(2147483648)")
+	add("u64", "u64(^4294967295)", "u64(5) & ^2147483648", "u64(^9223372036854775808)")
+	add("Bool", "(u32(5) | 4294967295) == ^0", "(u32(5) | 4294967295) == ^(4294967294 + 1)", "u32(4294967295) == ^0", "(u32(5) | 2147483647) == ^0", "u32(5) & ^7 == u32(0)",
+		"^0 + 4294967295 == u32(4294967294)", "u32(4294967294) == ^0 + 4294967295", "-(^0) == u32(1)", "u32(1) == -(^0)", "u32(4294967295) == ^(1 - 1)",
+		"(u64(5) | 4294967295) == ^0", "u64(5) < 18446744073709551615", "u64(5) < 9223372036854775808", "u64(18446744073709551615) == 18446744073709551615 | 0",
+		"u128(5) < 18446744073709551615", "u128(18446744073709551615) == 18446744073709551615", "u128(18446744073709551615) + u128(1) > 18446744073709551615",
+		"u128(18446744073709551615) == 18446744073709551615 | 0", "(u16(5) | 255) == ^65280", "(u8(5) | 250) == ^0", "u32(5) < ^(2147483647 & 7)", "u32(5) < ^2147483647",
+		"u32(2147483646) == ^2147483648 + 4294967295", "(u32(5) | 4294967295) == ^0 + 1", "(u32(5) | 4294967295) == ^0 << 1", "(u32(5) | 4294967295) == -(^0)",
+		"(u32(5) + 4294967295) == ^0", "u32(5) + 4294967295 == ^0 - 4294967291", "(u32(5) | 4294967295) + ^0 == u32(4294967294)", "u32(1) << ^4294967295 == u32(1)",
+		"(u32(5) & ^2147483648) == u32(5)", "(u32(2147483653) & ^2147483648) == u32(5)", "(u32(5) | ^2147483648) == u32(2147483647)", "u32(5) < 1 << 31",
+		"u8(1) < 1 << -(1 - 2)", "u8(252) == -(1 + 1) << 1", "u8(4) == (7 & 13) << 1 >> 1 ^ 1")
 	return cases
 }
 
@@ -630,9 +724,10 @@ func literalAgreementCases() [][2]string {
 // stage decides: for each case the interpreter's value under the checker's
 // widths, which is what a claim is decided with, is the value the C lane
 // computes at run time, under the build's data model. A case the stage
-// refuses is exempt, and is the reason it is refused: several of them
-// compute something else when compiled. On 83b7ea80 the negated literals
-// past 32 bits disagreed (the stage wrapped them), and nothing was refused.
+// refuses is exempt, and that is why it is refused: for some claim over it
+// the compiled program computes another value. On 83b7ea80 the negated
+// literals past 32 bits disagreed (the stage wrapped them), and nothing
+// was refused.
 func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 	host := target.Host()
 	bits := func(typ, name string) string {
@@ -651,7 +746,7 @@ func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 		value     uint64 // the value's 64 bits, sign-extended; 0 or 1 for a Bool
 	}
 	var agree []decided
-	refused := map[string]bool{}
+	refused, notPrograms := map[string]bool{}, map[string]bool{}
 	for _, c := range literalAgreementCases() {
 		typ, expr := c[0], c[1]
 		src := fmt.Sprintf("static_assert((%s) == (%s))\nmain: (): i32 {\n  x: %s = %s\n  0\n}\n", expr, expr, typ, expr)
@@ -663,7 +758,8 @@ func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 			refused[expr] = true
 			continue
 		case errors.As(err, &rejected) && rejected.Phase == "typecheck":
-			continue // not a program: the checker refuses the expression
+			notPrograms[expr] = true // the checker refuses the expression
+			continue
 		default:
 			t.Fatalf("%s: %v", expr, err)
 		}
@@ -705,6 +801,22 @@ func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 		"i32(-2147483648)":                   1<<64 - 2147483648,
 		"u64(0) - 1":                         1<<64 - 1,
 		"u64(4294967295 + 1)":                4294967296,
+		// Arithmetic between untyped literals wraps at its context's type.
+		"i64(2147483647 + 1)": 2147483648,
+		"u64(65536 * 65536)":  4294967296,
+		"u32(65536 * 65536)":  0,
+		"u8(255 + 1)":         0,
+		"u8(5) < 255 + 1":     0,
+		// A parenthesized literal under a sign, two signs, a negative
+		// factor, a shift.
+		"i64(-(5000000000))":   1<<64 - 5000000000,
+		"i64(- -5000000000)":   5000000000,
+		"i64(5000000000) * -1": 1<<64 - 5000000000,
+		"u64(1) << 40":         1 << 40,
+		// A complement of a literal, where a constructor or a helper
+		// converts what C computed.
+		"u32(4294967295) == ^0":                       1,
+		"u32(2147483646) == ^2147483648 + 4294967295": 1,
 	} {
 		found := false
 		for _, d := range agree {
@@ -719,13 +831,23 @@ func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
 			t.Errorf("%s: not decided (refused: %v)", expr, refused[expr])
 		}
 	}
-	// What must be refused: untyped arithmetic with more than one value.
-	for _, expr := range []string{"i64(2147483647 + 1)", "u64(65536 * 65536)", "u32(65536 * 65536)", "u8(5) < 255 + 1", "-4294967296 < 0", "-2147483648 - 1 < -2147483648", "i8(-(-128))"} {
+	// What must be refused, since the emitted C computes another value: a
+	// negation that does not fit its type, a complement at u32 beside a
+	// literal past C's int, and literals alone at u128.
+	for _, expr := range []string{
+		"-4294967296 < 0", "-9223372036854775807 < 0", "i8(-(-128))", "i32(-(-2147483648))", "i8(1) > -(127 + 1)", "u8(1) > -(1 - 127)", "u8(7) == 7 | -(1 - 2)",
+		"u32(0) == ^4294967295", "(u32(5) | 4294967295) == ^0", "u128(2147483648) == 2147483647 + 1", "u128(18446744073709551365) == ^250",
+	} {
 		if !refused[expr] {
-			t.Errorf("%s: the stage decides it, but it has more than one value", expr)
+			t.Errorf("%s: the stage decides it, but it has two values", expr)
 		}
 	}
-	if len(agree) < 250 || len(refused) < 20 {
+	// And what is no program at all: a shift of untyped literals in a
+	// constructor, which the checker types as int before it is a u64.
+	if !notPrograms["u64(1 << 40)"] {
+		t.Errorf("u64(1 << 40): the checker admits it; the sweep must cover it (decided: %v, refused: %v)", !refused["u64(1 << 40)"], refused["u64(1 << 40)"])
+	}
+	if len(agree) < 600 || len(refused) < 100 {
 		t.Fatalf("the sweep is too small to mean anything: %d decided, %d refused", len(agree), len(refused))
 	}
 

@@ -16,14 +16,14 @@ package compiler
 // backend runs: `oak vet`, every build lane, the tests and the prover report
 // the same diagnostic.
 //
-// One arithmetic decides a claim, or none does. An operator over untyped
-// literals takes its type from where it stands
-// (docs/spec/25-type-inference.md section 3a), and not every reading of it
-// gives that value: `2147483647 + 1` is 2147483648 beside an i64 and wraps
-// at `int`, the type an untyped literal has by default and the type the C
-// backend still computes such an operator in. A claim that rests on an
-// operator with more than one reading is refused (untypedReadings); the
-// author gives a literal its type.
+// One arithmetic decides a claim, or none does. Untyped literals take
+// their type from where they stand (docs/spec/25-type-inference.md section
+// 3a), and the interpreter wraps an operator over them at that type, as
+// every lane computes it. A few operations on literals alone are the
+// exception, where the C backend emits them as written and the C compiler
+// computes another value: `-(-128)` beside an i8 is -128 in Oak and 128 in
+// the emitted C. A claim that rests on one is refused (untypedReadings
+// lists them); the author gives a literal its type.
 //
 // A claim that holds leaves nothing behind. Its statement is removed, so
 // no lane has to know the form: the native lanes lower a function that
@@ -35,6 +35,8 @@ package compiler
 
 import (
 	"fmt"
+	"math"
+	"math/big"
 	"reflect"
 	"strconv"
 	"strings"
@@ -110,8 +112,6 @@ type staticAsserts struct {
 	root        *ast.Program
 	model       *layoutModel
 	env         *object.Environment
-	exact       *object.Environment // no widths: the interpreter's untyped 64-bit integers
-	atInt       *object.Environment // every operator at the default literal type
 	diagnostics []*diagnostic.Diagnostic
 	// reported holds the diagnostics already made, by place and text: a
 	// helper inlined into its callers states its claim once per copy.
@@ -338,105 +338,218 @@ func decidedToken(claim ast.Expression) token.Token {
 	return tok
 }
 
-// untypedReadings finds an operator over untyped literals in the claim that
-// does not have one value, and says what its values are; "" when every
-// such operator has one.
+// untypedArithmetic is what one pass over a claim finds of the arithmetic
+// it does on untyped literals alone, as the C backend would emit it.
+type untypedArithmetic struct {
+	// readings says what the first operation that has two values computes.
+	readings string
+	// complement is a complement of untyped literals at u32 that the
+	// backend emits as a bare `~`, and that nothing converts back.
+	complement *ast.PrefixExpression
+	// long is a literal past C's int that the backend emits as written,
+	// and that nothing converts: the C arithmetic it takes part in is done
+	// in a long.
+	long *ast.IntegerLiteral
+}
+
+func (found *untypedArithmetic) add(readings string) {
+	if found.readings == "" {
+		found.readings = readings
+	}
+}
+
+// untypedReadings finds arithmetic on untyped literals in the claim that
+// does not have one value, and says what its values are; "" when there is
+// none.
 //
-// A literal-only expression takes its type from its context, and the
-// interpreter evaluates it at the width the checker recorded there. That
-// is the claim's value only if nothing else could be: the same expression
-// computed exactly, and computed at `int` when every literal in it fits
-// `int` (the reading it has with no context, and the one the C backend
-// emits for a literal-only operator, docs/notes/v1-review-2026-11/
-// redteam-arith-types.md finding 3). Where the readings differ, a claim
-// decided with one of them would be contradicted by a program computing
-// another, so the claim is not decided. A bare literal has one reading:
-// the checker holds it to its type's range.
-func (d *staticAsserts) untypedReadings(expr ast.Expression) string {
-	if typechecker.IsLiteralOnlyExpression(expr) {
-		if _, bare := expr.(*ast.IntegerLiteral); bare {
-			return ""
+// An expression of literals alone takes its type from its context
+// (docs/spec/25-type-inference.md section 3a), and the interpreter
+// evaluates it at the widths the checker recorded there. For an operator
+// between literals that is the value a compiled program has, too: the C
+// backend folds the operator with this interpreter
+// (codegen.foldLiteralOnly). What the backend does not fold it emits as
+// written, and the C compiler computes that in C's own types. A claim
+// decided with one of two values could be contradicted by a program that
+// computes the other, so it is not decided. Three operations have two:
+//
+//   - A negation whose value at its type is not the exact negation of its
+//     operand. It wraps in Oak, and C negates in int or wider and keeps the
+//     result: `n > -(-128)` with n: i8 compares with -128 in Oak and with
+//     128 in the emitted C, and `-4294967295` with no context wraps at
+//     `int`, 32 bits in a build.
+//   - A complement at u32 in a claim that writes a literal past C's int.
+//     The backend narrows `~` back at u8 and u16 and emits it bare above
+//     them. C complements an int to a negative number, which converts to
+//     the same bits wherever it meets a u32 or a u64, but not where a
+//     literal has made the arithmetic a long: `u32(0) == ^4294967295` is
+//     0 == 0 in Oak and 0 == -4294967296 in the emitted C.
+//   - Any operation on literals alone at u128, where the backend folds
+//     nothing and the interpreter has the 64 bits of a literal to work in.
+func (d *staticAsserts) untypedReadings(claim ast.Expression) string {
+	var found untypedArithmetic
+	d.typedPart(claim, &found, false)
+	if found.readings == "" && found.complement != nil && found.long != nil {
+		return fmt.Sprintf("%s complements untyped literals at u32, and the literal %s makes the emitted C compute in a long, where that complement is a negative number; give a literal its type (docs/spec/25-type-inference.md section 3a)",
+			d.render(found.complement), found.long.Token.Literal)
+	}
+	return found.readings
+}
+
+// isUntyped reports whether an expression is built from integer literals
+// alone, with signs, complements and operators: no operand brings a type.
+func isUntyped(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		return true
+	case *ast.PrefixExpression:
+		return (e.Operator == "-" || e.Operator == "^") && isUntyped(e.Right)
+	case *ast.InfixExpression:
+		switch e.Operator {
+		case "+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>":
+			return isUntyped(e.Left) && isUntyped(e.Right)
 		}
-		return d.literalReadings(expr)
+	}
+	return false
+}
+
+// convertsOperands reports whether the emitted C hands an operator's
+// operands to a total helper (oak_add_u32 and the like), whose parameters
+// convert each to the operator's type. The bitwise operators and the
+// comparisons are C's own, computed in the common type of their operands.
+func convertsOperands(operator string) bool {
+	switch operator {
+	case "+", "-", "*", "/", "%", "<<", ">>":
+		return true
+	}
+	return false
+}
+
+// typedPart walks a claim down to its untyped operands. converted says
+// that what reads the expression converts it to its type, as a constructor
+// does its argument and a helper its operands, so the C type it was
+// computed in reaches no further.
+func (d *staticAsserts) typedPart(expr ast.Expression, found *untypedArithmetic, converted bool) {
+	if isUntyped(expr) {
+		d.writtenPart(expr, found, converted)
+		return
 	}
 	switch e := expr.(type) {
 	case *ast.PrefixExpression:
-		return d.untypedReadings(e.Right)
+		d.typedPart(e.Right, found, converted || e.Operator == "-")
 	case *ast.InfixExpression:
-		if readings := d.untypedReadings(e.Left); readings != "" {
-			return readings
-		}
-		return d.untypedReadings(e.Right)
+		converted = converted || convertsOperands(e.Operator)
+		d.typedPart(e.Left, found, converted)
+		d.typedPart(e.Right, found, converted)
 	case *ast.InvocationExpression:
 		if _, isQuery := d.layoutQuery(e); isQuery {
-			return ""
+			return
 		}
 		for _, argument := range e.Arguments {
-			if readings := d.untypedReadings(argument); readings != "" {
-				return readings
-			}
+			d.typedPart(argument, found, true)
 		}
 	}
-	return ""
 }
 
-// literalReadings evaluates one literal-only expression three ways, each
-// with the interpreter: at the widths the checker recorded for it, with no
-// widths at all (exactly, in 64 bits), and at `int`.
-func (d *staticAsserts) literalReadings(expr ast.Expression) string {
-	here, isInteger := evaluator.Eval(expr, d.environment()).(*object.Integer)
-	if !isInteger {
+// folds reports whether the C backend computes a literal-only operator as
+// the interpreter does, everything under it included: it folds arithmetic
+// with the interpreter (codegen.foldLiteralOnly) and hands a shift to its
+// total helper, where the checker recorded a fixed-width type of at most
+// 64 bits.
+func (d *staticAsserts) folds(operator *ast.InfixExpression) bool {
+	if !typechecker.IsLiteralOnlyExpression(operator) || !convertsOperands(operator.Operator) {
+		return false
+	}
+	switch name, _ := d.tc.ArithmeticType(operator.Token); name {
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+		return true
+	}
+	return false
+}
+
+// writtenPart follows an untyped expression as the C backend emits it
+// (codegen.emitExpressionFragment), down to the literals and the operators
+// that fold.
+func (d *staticAsserts) writtenPart(expr ast.Expression, found *untypedArithmetic, converted bool) {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		if !converted && found.long == nil && (e.Wide || e.Value > math.MaxInt32) {
+			found.long = e
+		}
+	case *ast.PrefixExpression:
+		typeName, _ := d.tc.ArithmeticType(e.Token)
+		// A negation of anything but literals, their signs and their
+		// operators goes through the total helper.
+		helper := e.Operator == "-" && !typechecker.IsLiteralOnlyExpression(e.Right)
+		switch {
+		case typeName == "u128":
+			found.add(d.unfoldedReadings(e, typeName))
+		case e.Operator == "^":
+			if typeName == "u32" && !converted && found.complement == nil {
+				found.complement = e
+			}
+		case !helper:
+			found.add(d.negationReadings(e))
+		}
+		d.writtenPart(e.Right, found, converted || helper)
+	case *ast.InfixExpression:
+		if d.folds(e) {
+			return
+		}
+		// A bitwise operator is emitted as it is written, and has one
+		// value while its operands do: they are unsigned and in range.
+		// Arithmetic is a total helper, unless it is between literals
+		// alone at a type the backend does not fold at.
+		helper := convertsOperands(e.Operator)
+		if helper && typechecker.IsLiteralOnlyExpression(e) {
+			typeName, _ := d.tc.ArithmeticType(e.Token)
+			found.add(d.unfoldedReadings(e, typeName))
+		}
+		d.writtenPart(e.Left, found, converted || helper)
+		d.writtenPart(e.Right, found, converted || helper)
+	}
+}
+
+// negationReadings reports a negation of literals whose value, at the
+// width the checker recorded for it, is not the exact negation of its
+// operand's: the one that wraps.
+func (d *staticAsserts) negationReadings(negation *ast.PrefixExpression) string {
+	here, isInteger := evaluator.Eval(negation, d.environment()).(*object.Integer)
+	operand, operandIsInteger := evaluator.Eval(negation.Right, d.environment()).(*object.Integer)
+	if !isInteger || !operandIsInteger {
 		// A trap is reported when the claim itself is evaluated.
 		return ""
 	}
-	if d.exact == nil {
-		d.exact = object.NewEnvironment()
-		d.atInt = object.NewEnvironment()
-		defaultType := d.tc.FixedWidthName("int")
-		d.atInt.SetArithmeticWidths(func(token.Token) (string, bool) { return defaultType, true })
+	typeName, typed := "its type", "where it stands"
+	if name, recorded := d.tc.ArithmeticType(negation.Token); recorded {
+		typeName, typed = name, "at "+name
 	}
-	typed := "where it stands"
-	if tok, positioned := ast.ExpressionToken(expr); positioned {
-		if name, recorded := d.tc.ArithmeticType(tok); recorded {
-			typed = "at " + name
-		}
+	exact := new(big.Int).Neg(integerAt(operand.Value, typeName))
+	value := integerAt(here.Value, typeName)
+	if exact.Cmp(value) == 0 {
+		return ""
 	}
-	differs := func(reading object.Object, name string) string {
-		value := "no value"
-		switch r := reading.(type) {
-		case *object.Integer:
-			if r.Value == here.Value {
-				return ""
-			}
-			value = r.Inspect()
-		case *object.Error:
-			value = "a trap (" + r.Message + ")"
-		}
-		return fmt.Sprintf("%s is arithmetic over untyped literals and has more than one value: %s %s, %s %s; give one of its literals a type (docs/spec/25-type-inference.md section 3a)",
-			d.render(expr), here.Inspect(), typed, value, name)
-	}
-	if readings := differs(evaluator.Eval(expr, d.exact), "exactly"); readings != "" {
-		return readings
-	}
-	if d.literalsFitInt(expr) {
-		return differs(evaluator.Eval(expr, d.atInt), "at int, the type of an untyped literal")
-	}
-	return ""
+	return fmt.Sprintf("%s negates untyped literals past the range of %s and has two values: %s %s, %s exactly; give a literal its type (docs/spec/25-type-inference.md section 3a)",
+		d.render(negation), typeName, value, typed, exact)
 }
 
-// literalsFitInt reports whether every literal of a literal-only expression
-// is in the range of `int`, so the expression can be computed at `int`.
-func (d *staticAsserts) literalsFitInt(expr ast.Expression) bool {
-	switch e := expr.(type) {
-	case *ast.IntegerLiteral:
-		bits, err := strconv.Atoi(strings.TrimPrefix(d.tc.FixedWidthName("int"), "i"))
-		return err == nil && !e.Wide && e.Value >= 0 && (bits >= 64 || e.Value < int64(1)<<(bits-1))
-	case *ast.PrefixExpression:
-		return d.literalsFitInt(e.Right)
-	case *ast.InfixExpression:
-		return d.literalsFitInt(e.Left) && d.literalsFitInt(e.Right)
+// unfoldedReadings says that an operation on literals alone, at a type
+// wider than the interpreter's integers (u128), is one the interpreter
+// cannot compute at that type.
+func (d *staticAsserts) unfoldedReadings(expr ast.Expression, typeName string) string {
+	if typeName == "" {
+		typeName = "a type the checker did not record"
 	}
-	return false
+	return fmt.Sprintf("%s computes with untyped literals alone at %s, which the interpreter does in 64 bits; give a literal its type (docs/spec/25-type-inference.md section 3a)",
+		d.render(expr), typeName)
+}
+
+// integerAt is an interpreter integer as the number it stands for at the
+// named type: a u64 is held as its 64 bits.
+func integerAt(value int64, typeName string) *big.Int {
+	if typeName == "u64" {
+		return new(big.Int).SetUint64(uint64(value))
+	}
+	return big.NewInt(value)
 }
 
 // undecided reports a claim Oak cannot evaluate, with the reason.
