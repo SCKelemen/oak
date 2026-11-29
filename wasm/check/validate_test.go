@@ -271,18 +271,21 @@ func FuzzWasmValidate(f *testing.F) {
 	for _, tt := range controlFixtures() {
 		f.Add(scalarFixture(tt.result, tt.code...))
 	}
+	f.Add(storageFixture(nil, []byte{1, 0x7f, 0, 0x41, 16, 0x0b}, []byte{1, 0, 0x41, 0, 0x0b, 0}))
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := Validate(data)
-		if err != nil {
-			if r.SHA256 != "" {
-				t.Fatal("partial evidence on refusal")
+		for _, profile := range []string{Profile, TailCallProfile, MemoryProfile, StorageProfile} {
+			r, err := ValidateProfile(data, profile)
+			if err != nil {
+				if r.SHA256 != "" {
+					t.Fatal("partial evidence on refusal")
+				}
+				continue
 			}
-			return
-		}
-		hash := sha256.Sum256(data)
-		if r.SHA256 != hex.EncodeToString(hash[:]) {
-			t.Fatal("wrong byte identity")
+			hash := sha256.Sum256(data)
+			if r.SHA256 != hex.EncodeToString(hash[:]) {
+				t.Fatal("wrong byte identity")
+			}
 		}
 	})
 }
