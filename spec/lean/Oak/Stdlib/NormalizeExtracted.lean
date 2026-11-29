@@ -489,10 +489,42 @@ def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fou
   let kind : UInt32 := ((info >>> (4 : UInt32)) &&& (7 : UInt32))
   pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
 
+def utf8_value2 (first : UInt32) (second : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32)))
+
+def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32)))
+
+def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32)))
+
 def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← utf8_sequence_width first second third fourth fuel
   let width : UInt32 := r1
-  pure (if ((width == (0 : UInt32)) || (decide (width > remaining))) then (Result_TextScalar_TextError.Err TextError.InvalidEncoding) else (if (width == (1 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := first, next := (offset + (1 : UInt32)) } : TextScalar)) else (if (width == (2 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32))), next := (offset + (2 : UInt32)) } : TextScalar)) else (if (width == (3 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32))), next := (offset + (3 : UInt32)) } : TextScalar)) else (Result_TextScalar_TextError.Ok ({ value := (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32))), next := (offset + (4 : UInt32)) } : TextScalar))))))
+  let r2 ← (
+    if ((width == (0 : UInt32)) || (decide (width > remaining))) then (do
+      pure (Result_TextScalar_TextError.Err TextError.InvalidEncoding))
+    else (do
+      let r3 ← (
+        if (width == (1 : UInt32)) then (do
+          pure (Result_TextScalar_TextError.Ok ({ value := first, next := (offset + (1 : UInt32)) } : TextScalar)))
+        else (do
+          let r4 ← (
+            if (width == (2 : UInt32)) then (do
+              let r5 ← utf8_value2 first second fuel
+              pure (Result_TextScalar_TextError.Ok ({ value := r5, next := (offset + (2 : UInt32)) } : TextScalar)))
+            else (do
+              let r6 ← (
+                if (width == (3 : UInt32)) then (do
+                  let r7 ← utf8_value3 first second third fuel
+                  pure (Result_TextScalar_TextError.Ok ({ value := r7, next := (offset + (3 : UInt32)) } : TextScalar)))
+                else (do
+                  let r8 ← utf8_value4 first second third fourth fuel
+                  pure (Result_TextScalar_TextError.Ok ({ value := r8, next := (offset + (4 : UInt32)) } : TextScalar))))
+              pure r6))
+          pure r4))
+      pure r3))
+  pure r2
 
 def utf8_decode (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← (

@@ -31,8 +31,7 @@ function output(data, expected, stride, run) {
   }
   if(mem[dst-1]!==0xa5 || mem[dst+n*stride]!==0xa5) throw Error("out of bounds write");
 }
-for(const s of ["","ASCII\x00",String.fromCodePoint(0x7f,0x80,0x7ff,0x800,0xd7ff,0xe000,0xffff,0x10000,0x10ffff),
-                 "λ".repeat(17)+"😀"+"界".repeat(29)]) {
+function checkText(s) {
   const data=enc.encode(s), u16=Array.from({length:s.length},(_,i)=>s.charCodeAt(i));
   output(data,u16,2,e.units16);
   output(data,Array.from(s,c=>c.codePointAt(0)),4,e.units32);
@@ -40,6 +39,15 @@ for(const s of ["","ASCII\x00",String.fromCodePoint(0x7f,0x80,0x7ff,0x800,0xd7ff
     const raw=u16.flatMap(u=>big?[u>>>8,u&255]:[u&255,u>>>8]);
     output(data,raw,1,(d,n,p,l)=>e.bytes16(d,n,p,l,big));
   }
+}
+checkText("");
+checkText("ASCII\x00");
+checkText("λ".repeat(17)+"😀"+"界".repeat(29));
+// Keep input and output disjoint in the module's initial memory while
+// checking all scalar values against the engine's standard text encoding.
+for (let first=0;first<0x110000;first+=1024) {
+  if(first>=0xd800 && first<0xe000) continue;
+  checkText(String.fromCodePoint(...Array.from({length:1024},(_,i)=>first+i)));
 }
 for (const bad of [[0xff],[0xed,0xa0,0x80],[65,0xf0,0x90,0x80]]) {
   const at=mem.length-bad.length;
