@@ -57,7 +57,7 @@ of Oak's median time to Go's.
 | `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
 | `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |
 | `cmp/clamp` | `cmp.clamp` over a span | `min(max(x, low), high)` loop | plain C loop | 4,000,000 u32 |
-| `varint/encode`, `varint/decode` | `varint_encode`/`varint_decode` (canonical LEB128) | `encoding/binary` `PutUvarint`/`Uvarint` | plain LEB128 loop | 1,000,000 u64, lengths 1..10 bytes uniform |
+| `varint/encode`, `varint/decode`, `varint/decode_signed` | Unsigned encode, unsigned and ZigZag decode | `encoding/binary` `PutUvarint`, `Uvarint`, `Varint` | Bounded LEB128 with canonical decoding | 1,000,000 values, widths 1..10. All decoders checksum each value inline. |
 | `encoding/base64_encode`, `encoding/base64_decode` | `base64_encode`/`base64_decode` (strict, padded) | `encoding/base64` `StdEncoding` | — | 16 MiB random bytes |
 | `encoding/hex_encode`, `encoding/hex_decode` | `hex_encode`/`hex_decode` | `encoding/hex` | — | 16 MiB random bytes |
 | `encoding/percent_encode` | `percent_encode` (unreserved set, uppercase escapes) | `url.QueryEscape` (allocates) | — | 4 MiB, 70% unreserved, no spaces |
