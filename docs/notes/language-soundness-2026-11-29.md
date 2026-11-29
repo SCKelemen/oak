@@ -124,3 +124,9 @@ distinct native-decision axioms. Their replacements use only standard
 Lean axioms, and ten declarations require no axioms. The two ISA modules
 that timed out during the earlier review also rebuilt successfully with
 their original sources.
+
+Across five alternating single-threaded elaborations per version, the
+decimal calendar proof fell from 3.057 s to 1.210 s and signed periods from
+1.078 s to 0.722 s. Base64 rose from 14.314 s to 16.689 s as its round-trip
+theorem shed 13 native-decision axioms. The four measured compiled Lean
+modules together fell from 24.56 MB to 9.89 MB.
