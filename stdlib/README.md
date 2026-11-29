@@ -735,8 +735,8 @@ its operations; it depends on the core only and allocates nothing.
 | Function | Result |
 | --- | --- |
 | `cmp.compare(a, b)` | `Ordering` of two machine integers of one type; generic, instantiated per type |
-| `cmp.minimum(a, b)`, `cmp.maximum(a, b)` | The lesser and the greater machine integer |
-| `cmp.clamp(x, low, high)` | `minimum(maximum(x, low), high)`; total, and `high` when the bounds are inverted |
+| `cmp.min(a, b)`, `cmp.max(a, b)` | The lesser and the greater machine integer |
+| `cmp.clamp(x, low, high)` | `min(max(x, low), high)`; total, and `high` when the bounds are inverted |
 | `cmp.reverse(o)` | Exchanges `Less` and `Greater` |
 | `cmp.then(first, second)` | Lexicographic composition: `second` when `first` is `Equal` |
 | `cmp.sign(o)` | -1, 0, or 1 as `i32` |
@@ -758,9 +758,9 @@ newer: (a: Version, b: Version): Bool =
 The integer operations reject `f32` and `f64` operands at compile time: under
 `<` a NaN has no `Ordering`, so a float comparison names its order,
 `total_*` or `partial_*`. The float intrinsics `min`, `max`, and `abs` are
-unchanged beside the package, which is why its integer operations are spelled
-`minimum` and `maximum`. `cmp` is a qualified package only; it is not part of
-`import(std)`. The normative contract, emitted-instruction shapes, and proof
+unchanged beside the package: its integer `cmp.min` and `cmp.max` are reached
+only through the qualifier. `cmp` is a qualified package only; it is not part
+of `import(std)`. The normative contract, emitted-instruction shapes, and proof
 status are in `docs/spec/84-cmp.md`.
 
 ## Bounded bitsets (`import("bitset")`)
