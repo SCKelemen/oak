@@ -476,7 +476,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
 i32 oak_fact( i32 n, i32 acc );
 i32 oak_main( void );
 
-// @source: unknown.oak:1:0-5:0
+// @source: unknown.oak:1:0-5:1
 // @package: main
 // @kind: function
 // @identifier: fact
@@ -496,7 +496,7 @@ i32 oak_fact( i32 n, i32 acc ) {
     }
 }
 
-// @source: unknown.oak:7:0-10:0
+// @source: unknown.oak:7:0-10:1
 // @package: main
 // @kind: function
 // @identifier: main

@@ -469,7 +469,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-// @source: unknown.oak:1:0-1:19
+// @source: unknown.oak:1:0-1:27
 // @package: main
 // @kind: ADT
 // @identifier: Overflow
@@ -483,7 +483,7 @@ typedef struct oak_Overflow {
 
 typedef char oak_union_layout_Overflow[ (sizeof(oak_Overflow) == 4u && _Alignof(oak_Overflow) == 4u && offsetof(oak_Overflow, tag) == 0u) ? 1 : -1 ];
 
-// @source: unknown.oak:1:19
+// @source: unknown.oak:1:19-1:27
 // @package: main
 // @kind: constructor
 // @identifier: oak_Overflow::Overflow
@@ -493,7 +493,7 @@ static inline oak_Overflow oak_Overflow_Overflow(  ) {
     return res;
 }
 
-// @source: unknown.oak:5:0-5:28
+// @source: unknown.oak:5:0-5:32
 // @package: main
 // @kind: ADT
 // @identifier: Option_u32
@@ -511,7 +511,7 @@ typedef struct oak_Option_u32 {
 
 typedef char oak_union_layout_Option_u32[ (sizeof(oak_Option_u32) == 8u && _Alignof(oak_Option_u32) == 4u && offsetof(oak_Option_u32, tag) == 0u && offsetof(oak_Option_u32, payload) == 4u) ? 1 : -1 ];
 
-// @source: unknown.oak:5:18
+// @source: unknown.oak:5:18-5:22
 // @package: main
 // @kind: constructor
 // @identifier: oak_Option_u32::Some
@@ -522,7 +522,7 @@ static inline oak_Option_u32 oak_Option_u32_Some( u32 value ) {
     return res;
 }
 
-// @source: unknown.oak:5:28
+// @source: unknown.oak:5:28-5:32
 // @package: main
 // @kind: constructor
 // @identifier: oak_Option_u32::None
@@ -532,7 +532,7 @@ static inline oak_Option_u32 oak_Option_u32_None(  ) {
     return res;
 }
 
-// @source: unknown.oak:3:0-3:29
+// @source: unknown.oak:3:0-3:32
 // @package: main
 // @kind: ADT
 // @identifier: Result_u8_Overflow
@@ -551,7 +551,7 @@ typedef struct oak_Result_u8_Overflow {
 
 typedef char oak_union_layout_Result_u8_Overflow[ (sizeof(oak_Result_u8_Overflow) == 8u && _Alignof(oak_Result_u8_Overflow) == 4u && offsetof(oak_Result_u8_Overflow, tag) == 0u && offsetof(oak_Result_u8_Overflow, payload) == 4u) ? 1 : -1 ];
 
-// @source: unknown.oak:3:21
+// @source: unknown.oak:3:21-3:23
 // @package: main
 // @kind: constructor
 // @identifier: oak_Result_u8_Overflow::Ok
@@ -562,7 +562,7 @@ static inline oak_Result_u8_Overflow oak_Result_u8_Overflow_Ok( u8 value ) {
     return res;
 }
 
-// @source: unknown.oak:3:29
+// @source: unknown.oak:3:29-3:32
 // @package: main
 // @kind: constructor
 // @identifier: oak_Result_u8_Overflow::Err
@@ -593,7 +593,7 @@ static inline oak_Result_u8_Overflow oak_conv_u8_checked_u32( u32 x ) {
 OAK_INLINE oak_Option_u32 oak_first_even( u32 a, u32 b );
 i32 oak_main( void );
 
-// @source: unknown.oak:7:0-11:0
+// @source: unknown.oak:7:0-11:1
 // @package: main
 // @kind: function
 // @identifier: first_even
@@ -610,7 +610,7 @@ OAK_INLINE oak_Option_u32 oak_first_even( u32 a, u32 b ) {
     }
 }
 
-// @source: unknown.oak:13:0-21:0
+// @source: unknown.oak:13:0-21:1
 // @package: main
 // @kind: function
 // @identifier: main
@@ -618,13 +618,13 @@ OAK_INLINE oak_Option_u32 oak_first_even( u32 a, u32 b ) {
 i32 oak_main(  ) {
     oak_Option_u32 found   = oak_first_even( ((u32)( 3 )), ((u32)( 8 )) )  ;
     i32 byteRange   = 0  ;
-    oak_Result_u8_Overflow oak__scrutinee_0 = oak_conv_u8_checked_u32( ((u32)( 300 )) );
-    if ( oak__scrutinee_0.tag == oak_Result_u8_Overflow_tag_Ok ) {
-      u8 v = oak__scrutinee_0.payload.Ok;
+    __typeof__( oak_conv_u8_checked_u32( ((u32)( 300 )) ) ) oak__seq_0 = oak_conv_u8_checked_u32( ((u32)( 300 )) );
+    if ( oak__seq_0.tag == oak_Result_u8_Overflow_tag_Ok ) {
+      u8 v = oak__seq_0.payload.Ok;
       byteRange     = ((i32)( v ))    ;
     }
-    else if ( oak__scrutinee_0.tag == oak_Result_u8_Overflow_tag_Err ) {
-      oak_Overflow e = oak__scrutinee_0.payload.Err;
+    else if ( oak__seq_0.tag == oak_Result_u8_Overflow_tag_Err ) {
+      oak_Overflow e = oak__seq_0.payload.Err;
       byteRange     = ( 0 - 1 )    ;
     }
     else { __builtin_trap(); /* unreachable: exhaustive match */ }

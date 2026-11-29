@@ -507,7 +507,7 @@ static inline u32 oak_arm64_rev32( u32 x ) {
 #define OAK_INLINE extern inline __attribute__((always_inline))
 i32 oak_main( void );
 
-// @source: unknown.oak:1:0-6:0
+// @source: unknown.oak:1:0-6:1
 // @package: main
 // @kind: function
 // @identifier: main

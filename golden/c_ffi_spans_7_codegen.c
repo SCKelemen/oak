@@ -489,7 +489,7 @@ extern int puts( const char * s );
 void oak_emit( oak_view_u8 bytes );
 i32 oak_main( void );
 
-// @source: unknown.oak:4:0-6:0
+// @source: unknown.oak:4:0-6:1
 // @package: main
 // @kind: function
 // @identifier: emit
@@ -498,7 +498,7 @@ void oak_emit( oak_view_u8 bytes ) {
 write( ((int)( 1 )), (void *)( bytes ).base, (size_t)( bytes ).len )  ;
 }
 
-// @source: unknown.oak:8:0-13:0
+// @source: unknown.oak:8:0-13:1
 // @package: main
 // @kind: function
 // @identifier: main

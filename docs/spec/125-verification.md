@@ -850,6 +850,14 @@ verifier fixtures check the Go implementation; the laws are not a formal
 refinement of that implementation. This optimization does not change the
 standalone Oak lowering or the certificate acceptance rules.
 
+When the right operand of `&&` or `||` depends on a symbolic guard,
+a called function can update its own locals and run counted loops with
+concrete iteration bounds. A trap in the call is an obligation only for
+inputs that reach it. The source solver declines a guarded write through
+a borrowed span, including a span forwarded by another function.
+The Go verifier also requires each loop test to fold before taking
+the next iteration under a symbolic guard.
+
 The bit-level rung is decided by the solver written in Oak
 (`prove/solver/bdd.oak`, §7) by default: a theorem the exhaustive decider
 does not reach is lowered to the decider's terms and serialized under
