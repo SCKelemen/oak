@@ -1922,12 +1922,43 @@ of different threads are ordered by millisecond only, and uniqueness across
 threads rests on the random bits. Two generators can only collide inside
 one millisecond, on the same 42-bit counter value and the same 32-bit tail;
 with independent seeds and n values in a millisecond across all generators
-that is on the order of n²/2⁷⁴. A single generator shared by several
-threads must be guarded by the caller's lock (the record and the generator
-are plain data). A lock-free shared generator, timestamp and counter in one
-atomic word advanced by compare-exchange, is not provided: it needs its own
-layout (the 48-bit timestamp leaves 16 bits of counter in a 64-bit word)
-and its own stress and model checking, and has not been built.
+that is on the order of n²/2⁷⁴. A `uuid_v7_monotonic` generator shared by
+several threads must be guarded by the caller's lock (the record and the
+generator are plain data).
+
+For one totally ordered stream drawn by many threads without a lock,
+`stdlib/uuidshared.oak` (`import("uuidshared")`) has
+`uuidshared_v7(cells, index, unix_millis, rand, dst)`. The generator is one
+`Atomic[u64]` cell that starts at zero, `timestamp << 16 | counter`,
+advanced by a compare-exchange loop; a value is timestamp 48 bits, version,
+counter high 12 bits, variant, counter low 4 bits, and 58 random bits taken
+from the caller's `rand` word (the calling thread's own source, never
+shared). For all calls on one cell:
+
+- no two return the same value (they differ in the first 70 bits);
+- the values are strictly increasing in the order the compare-exchanges
+  succeed, which agrees with each thread's own order and with any
+  happens-before order between calls;
+- a clock that stalls or goes backward never produces a smaller value, and
+  a value's timestamp is never behind the reading it was made from;
+- it is lock-free, not wait-free.
+
+The 16-bit counter gives 65,536 values per millisecond (65 million a
+second); past that it carries into the timestamp, so the generator borrows
+from the next millisecond rather than refusing, as RFC 9562 §6.2 allows.
+The only refusals are a short destination, a clock reading past 48 bits,
+and `CounterOverflow` at the last word of the format. It is a separate
+package because `uuid` is in the flat prelude and the Lean extraction,
+which carry no atomics. Evidence: a TLA+ model checked by TLC with the
+plain-store defect refuted (`spec/tla/uuid`); a pthread stress test with
+that defect planted and a ThreadSanitizer run
+(`compiler/e2e_stdlib_uuidshared_test.go`); a Go model on one thread,
+compiled and interpreted; Lean laws for the word arithmetic and the value
+layout (`UuidSharedLaws.lean`: the successor is strictly greater, the
+timestamp never decreases, word order is `uuid_compare` order). The
+concurrent guarantees are model-checked and tested, not proved. It does not
+scale with threads (one cache line; about 70 M values/s at 8 to 12 threads
+against 290 M/s on one, on a loaded machine); a generator per thread does.
 
 Evidence, per layer (`VERIFICATION.md` has the row): Go end-to-end tests
 compare a compiled program with the RFC 9562 Appendix A and B vectors and

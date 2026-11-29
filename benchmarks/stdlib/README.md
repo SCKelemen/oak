@@ -125,6 +125,9 @@ Planned once the packages land on `specification`: `float` (shortest
 formatting and correctly rounded parsing against `strconv`), `path`
 (clean and match against Go's `path`), URL reference resolution against `net/url`, `grapheme` (segmentation against `x/text`).
 
+`uuid_shared/` is a separate thread-scaling harness for the shared
+version 7 generator (its own README).
+
 See [RESULTS.md](RESULTS.md) for the recorded baselines.
 The per-package status table `stdlib/VERIFICATION.md` carries the latest
 Oak / Go ratio next to each package's tests and proofs.
