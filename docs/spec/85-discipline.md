@@ -81,8 +81,8 @@ Current enforcement:
   sites **compiles to a loop** in the C backend (parameter rebinding plus
   `continue` in a `while (1)` frame): accepted silently, genuinely
   constant-stack. Lowerable tail sites are the body result, block trailing
-  expressions, and the arms of result-position matches over an identifier
-  scrutinee with literal/wildcard patterns — so terminating recursion
+  expressions, both arms of a result-position Boolean conditional, and the
+  arms of matches over an identifier scrutinee with literal/wildcard patterns — so terminating recursion
   (base case + tail call) lowers, with base-case arms becoming guarded
   returns.
 - Mutual tail recursion whose members share one signature (types and
@@ -92,7 +92,7 @@ Current enforcement:
   single frame, and thin wrappers preserving each member's identity. This
   is the cooperative state-machine / superloop shape of embedded firmware.
 - Tail-only cycles the backend does not lower yet (mismatched signatures,
-  binding/variant-pattern arms, non-identifier scrutinees) are accepted
+  unsupported patterns or scrutinee forms) are accepted
   with the recorded obligation
   `OAK-D0102` (warning): eliminable in principle, elimination not yet
   guaranteed. Strict profile treats this as a rejection until lowering
