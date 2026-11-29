@@ -190,6 +190,13 @@ atomic_exchange_acq_rel(cell, value) -> T
 atomic_exchange_seq_cst(cell, value) -> T
 ```
 
+Fetch-sub, fetch-and, fetch-or, and fetch-xor complete C11's fetch family
+(`89-atomic.md` §3): each exists for all five orders, returns the prior
+value, writes `prior op value` at the carrier's width, and lowers to
+`atomic_fetch_{sub,and,or,xor}_explicit`. With `import("atomic")` every
+builtin of this chapter is also spelled `atomic.<operation>_<order>`; the
+two spellings are one operation.
+
 Fetch-add returns the pre-add value and exists for all five orders. Fences exist
 for acquire, release, acq-rel, and seq-cst. Atomic exchange is a normative
 source builtin: it is legal at every RMW order (the `rmw` row of
@@ -285,6 +292,7 @@ is one instruction on that base, or the exclusive loop:
 | `atomic_store_relaxed` / `_release` / `_seq_cst` | `str` / `stlr` / `stlr` |
 | `atomic_fence_acquire` / `_release` / `_acq_rel` / `_seq_cst` | `dmb ishld` / `dmb ish` / `dmb ish` / `dmb ish` |
 | `atomic_fetch_add_*`, `atomic_exchange_*` | `ldxr`\|`ldaxr` (acquire when the order acquires) … `stxr`\|`stlxr` (release when it releases), `cbnz` on the status |
+| `atomic_fetch_sub_*`, `atomic_fetch_and_*`, `atomic_fetch_or_*`, `atomic_fetch_xor_*` | the same loop with `sub`, `and`, `orr`, `eor` between the exclusive load and store |
 | `atomic_compare_exchange_<s>_<f>` | the same loop around `cmp`/`b.ne`; the load takes the acquire form when either order acquires, the store the release form when the success order releases |
 
 Every order maps to a form at least as strong as it asks (the CAS load is
@@ -322,6 +330,7 @@ loop is.
 
 The Go evaluator keeps one persistent `sync/atomic.Int64` cell per Oak atomic
 cell. It executes load/store/fetch-add and sequential strong-CAS value semantics.
+Read-modify-writes wrap at the carrier's width, as every backend's cell does.
 Go atomics over-strengthen several Oak order variants, so the evaluator is not
 a weak-memory oracle. Exact order behavior belongs to generated-C/ISA tests and
 the formal memory model.
@@ -404,7 +413,7 @@ Acceptance spans the whole executable stack:
 | global seq-cst order/read visibility | specified + implemented + Lean-modeled in chapter 68 |
 | language-level memory relation set | explicit through seq-cst |
 | C refinement of the total arithmetic macros | proved: `Oak.ArithmeticRefinement` transliterates `OAK_ARITH_U`/`OAK_ARITH_I` and proves each body equal to the fixed-width operator; `codegen/arithmetic_refinement_test.go` pins the emitted text |
-| order tables and builtin catalogue | correspondence: `Oak.MemoryOrderRefinement` decides the `legal`/`casLegal` tables and the 29-builtin catalogue, `semir/memory_refinement_test.go` pins the same against the Go decision procedures |
+| order tables and builtin catalogue | correspondence: `Oak.MemoryOrderRefinement` decides the `legal`/`casLegal` tables and the 49-builtin catalogue, `semir/memory_refinement_test.go` pins the same against the Go decision procedures |
 | strong compare-exchange helper | refinement: `Oak.CompareExchangeRefinement` proves the `__oak_cas_*` body meets §3's value contract over C11's primitive; `codegen/compare_exchange_refinement_test.go` pins the text |
 | checked, saturating, trapping arithmetic and checked shifts | refinement: `Oak.CheckedArithmeticRefinement` proves the helper decisions against 20-types §11.1a over the overflow builtins' contract; `codegen/checked_arithmetic_refinement_test.go` pins the text |
 | explicit integer conversions | refinement: `Oak.ConversionRefinement` proves the `oak_conv_*` bodies to 20-types §11.1 for every admitted pair; pinned by `codegen/conversion_refinement_test.go` and `compiler/e2e_conversion_refinement_test.go` |

@@ -70,6 +70,7 @@ Use these terms precisely:
 - `81-array-list.md` — bounded generic array lists over caller-owned storage, with atomic failures and ordered or constant-time removal
 - `82-package-semver.md` — checked public API snapshots and automatic SemVer
 - `83-modules.md` — packages, modules (`oak.mod`), imports, `pub`/`pub(opaque)` visibility, sealed imports, injective internal naming
+- `89-atomic.md` — the `atomic` package: the qualified namespace of the atomic builtins, the fetch family, fetch-max/fetch-min compositions, and the per-target admission and progress table
 - `71-codecs.md` — phantom-typed producer/consumer codecs: formats, encodings, policies, and validation state as erased type parameters (normative design)
 - `90-backend.md` — executable lowering and C-backend requirements
 - `91-wasm.md` — experimental Core Wasm scalar profile and explicit verification boundary

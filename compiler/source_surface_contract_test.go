@@ -66,6 +66,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `array_list`: bounded generic vectors over caller storage": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_array_list_package_test.go"},
 	},
+	"Qualified `atomic`: the builtin namespace, `fetch_sub`/`fetch_and`/`fetch_or`/`fetch_xor`, and fetch-max/fetch-min compositions": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_atomic_package_test.go"},
+	},
 	"Derived declarations (`derive.equal/hash/compare/format`)": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_derived_json_test.go", "compiler/e2e_modules_test.go"},
 	},
