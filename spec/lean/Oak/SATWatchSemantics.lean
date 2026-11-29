@@ -216,6 +216,26 @@ private theorem watches {l : SatLayout} {m : Array UInt32} {node : UInt32} {circ
       have := UInt32.lt_iff_toNat_lt.mp hi
       omega
 
+/-- Every slot except the cached opposite watch has already been falsified. -/
+theorem other_slots_false {l : SatLayout} {m : Array UInt32} {f node i : UInt32} {circ : Bool} {w : Watch}
+    (p : Physical l m node circ) (read : readWatch l m circ node = w) (r : Represented l m w f)
+    (closed : Exhausted l m w) (triggered : AssignedFalse l m f)
+    (hi : i < w.width) (other : i ≠ 1 - w.slot) : AssignedFalse l m (literal l m w.start i) := by
+  obtain ⟨slot, opposite, width⟩ := watches read closed
+  have valid := (r.active i hi).1
+  by_cases watched : i = w.slot
+  · simpa only [watched, r.trigger] using triggered
+  · have suffix : 2 ≤ i := by
+      apply UInt32.le_iff_toNat_le.mpr
+      have ho : i.toNat ≠ (1 - w.slot).toNat := fun eq => other (UInt32.toNat_inj.mp eq)
+      have hw : i.toNat ≠ w.slot.toNat := fun eq => watched (UInt32.toNat_inj.mp eq)
+      change 2 ≤ i.toNat
+      omega
+    have miss := closed.unavailable i suffix hi
+    simp only [available] at miss
+    rw [assignment_read p valid] at miss
+    simpa [AssignedFalse] using miss
+
 /-- Once the suffix search is exhausted and the triggered watch is false,
 the original physical clause is satisfied precisely when its cached opposite
 literal holds. This applies to every completion of the existing live assignments. -/
@@ -234,18 +254,7 @@ theorem clause_iff_other {l : SatLayout} {m : Array UInt32} {f node : UInt32} {c
     obtain ⟨valid, active⟩ := r.active i hi
     apply False.elim
     apply nonHolds extends_ valid active _ holds
-    by_cases watched : i = w.slot
-    · simpa only [watched, r.trigger] using triggered
-    · have suffix : 2 ≤ i := by
-        apply UInt32.le_iff_toNat_le.mpr
-        have ho : i.toNat ≠ (1 - w.slot).toNat := fun eq => other (UInt32.toNat_inj.mp eq)
-        have hw : i.toNat ≠ w.slot.toNat := fun eq => watched (UInt32.toNat_inj.mp eq)
-        change 2 ≤ i.toNat
-        omega
-      have miss := closed.unavailable i suffix hi
-      simp only [available] at miss
-      rw [assignment_read p valid] at miss
-      simpa [AssignedFalse] using miss
+    exact other_slots_false p read r closed triggered hi other
   · intro holds
     exact ⟨_, (mem_clauseAt p read r _).mpr ⟨_, inside, congrArg SATModel.literal r.cached⟩, holds⟩
 
@@ -273,6 +282,20 @@ private theorem agrees_enqueued (a : RupCheck.Assignment) (word : UInt32) :
   unfold SATEnqueue.assignedValue
   split <;> simp
 
+private theorem assignment_unchanged {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
+    (ready : SATEnqueue.Ready l m word) (step : SATEnqueue.Enqueued l m out word reason)
+    (v : Nat) (valid : v < l.vars.toNat) (other : v ≠ SATEnqueue.varIndex word) :
+    value l out v = value l m v := by
+  have al := ready.assignBeforeLevel
+  have lr := ready.levelBeforeReason
+  have rt := ready.reasonBeforeTrail
+  have ts := ready.trailBeforeState
+  have distinct := step.frame (l.assign_at.toNat + v)
+    (by unfold SATEnqueue.assignSlot; omega)
+    (by unfold SATEnqueue.levelSlot; omega) (by unfold SATEnqueue.reasonSlot; omega)
+    (by unfold SATEnqueue.trailSlot; omega) (by unfold SATEnqueue.countSlot; omega)
+  simp only [value, Array.getD_eq_getD_getElem?, distinct]
+
 /-- Enqueuing into a free slot preserves precisely the old completions in
 which the enqueued literal holds. All other variable words retain their values. -/
 theorem enqueue_extends {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
@@ -280,28 +303,90 @@ theorem enqueue_extends {l : SatLayout} {m out : Array UInt32} {word reason : UI
     (step : SATEnqueue.Enqueued l m out word reason) (a : RupCheck.Assignment) :
     Extends l out a ↔ Extends l m a ∧ RupCheck.Holds a (SATModel.literal word) := by
   have wrote : value l out (SATEnqueue.varIndex word) = SATEnqueue.assignedValue word := step.assignment
-  have elsewhere (v : Nat) (valid : v < l.vars.toNat) (other : v ≠ SATEnqueue.varIndex word) :
-      value l out v = value l m v := by
-    have al := ready.assignBeforeLevel
-    have lr := ready.levelBeforeReason
-    have rt := ready.reasonBeforeTrail
-    have ts := ready.trailBeforeState
-    have distinct := step.frame (l.assign_at.toNat + v)
-      (by unfold SATEnqueue.assignSlot; omega)
-      (by unfold SATEnqueue.levelSlot; omega) (by unfold SATEnqueue.reasonSlot; omega)
-      (by unfold SATEnqueue.trailSlot; omega) (by unfold SATEnqueue.countSlot; omega)
-    simp only [value, Array.getD_eq_getD_getElem?, distinct]
   constructor
   · intro after
     refine ⟨?_, (agrees_enqueued a word).mp (wrote ▸ after _ ready.variableValid)⟩
     intro v hv
     by_cases same : v = SATEnqueue.varIndex word
     · simp [same, free]
-    · exact elsewhere v hv same ▸ after v hv
+    · exact assignment_unchanged ready step v hv same ▸ after v hv
   · rintro ⟨before, holds⟩ v hv
     by_cases same : v = SATEnqueue.varIndex word
     · subst v; rw [wrote]; exact (agrees_enqueued a word).mpr holds
-    · rw [elsewhere v hv same]; exact before v hv
+    · rw [assignment_unchanged ready step v hv same]; exact before v hv
+
+/-- Every live assignment has a matching literal at a published trail index.
+Eliminated and unassigned variables impose no requirement. -/
+def TrailCovers (l : SatLayout) (m : Array UInt32) : Prop :=
+  ∀ v, v < l.vars.toNat → (value l m v = 1 ∨ value l m v = 2) →
+    ∃ i, i < (SATEnqueue.trailCount l m).toNat ∧
+      let entry := m.getD (SATEnqueue.trailSlot l i) 0
+      SATEnqueue.varIndex entry = v ∧ SATEnqueue.assignedValue entry = value l m v
+
+theorem TrailCovers.enqueue {l : SatLayout} {m out : Array UInt32} {word reason : UInt32}
+    (covered : TrailCovers l m) (ready : SATEnqueue.Ready l m word)
+    (step : SATEnqueue.Enqueued l m out word reason) : TrailCovers l out := by
+  intro v valid live
+  have count := step.count
+  by_cases eq : v = SATEnqueue.varIndex word
+  · subst v
+    exact ⟨(SATEnqueue.trailCount l m).toNat, by omega, by rw [step.appended]; exact ⟨rfl, step.assignment.symm⟩⟩
+  · have same := assignment_unchanged ready step v valid eq
+    obtain ⟨i, hi, varEq, code⟩ := covered v valid (same ▸ live)
+    exact ⟨i, by omega, by rw [step.priorTrail i hi, same]; exact ⟨varEq, code⟩⟩
+
+private theorem opposite_literal {a b : UInt32} (index : SATEnqueue.varIndex a = SATEnqueue.varIndex b)
+    (different : SATEnqueue.assignedValue a ≠ SATEnqueue.assignedValue b) :
+    SATModel.literal a = RupCheck.negate (SATModel.literal b) := by
+  have code (x : UInt32) := SATModel.literal_value_sound x _ 0 (SATEnqueue.literal_true x 0).2
+  unfold SATModel.literal RupCheck.negate
+  have ix : (a / 2).toNat = (b / 2).toNat := by
+    rw [UInt32.toNat_div, UInt32.toNat_div]
+    exact index
+  simp only [RupCheck.Literal.mk.injEq, ix, true_and, ← code]
+  unfold SATEnqueue.assignedValue at different ⊢
+  split <;> split <;> simp_all
+
+/-- The reason recorded for the new trail slot only uses earlier assignments. -/
+def ChronologicalReason (l : SatLayout) (m out : Array UInt32) (word reason : UInt32) : Prop :=
+  let pos := (SATEnqueue.trailCount l m).toNat
+  out.getD (SATEnqueue.trailSlot l pos) 0 = word ∧ out.getD (SATEnqueue.reasonSlot l word) 0 = reason ∧
+    ∀ lit ∈ clauseAt l m reason, lit ≠ SATModel.literal word →
+      ∃ i, i < pos ∧ SATModel.literal (out.getD (SATEnqueue.trailSlot l i) 0) = RupCheck.negate lit
+
+/-- The reason inspected by the watch loop is chronological. In the arena
+after the enqueue, each other reason literal has its negation strictly before
+the new literal. This follows from coverage of the input trail. -/
+theorem unit_reason_order {l : SatLayout} {m out : Array UInt32} {f node : UInt32} {circ : Bool} {w : Watch}
+    (p : Physical l m node circ) (read : readWatch l m circ node = w) (r : Represented l m w f)
+    (closed : Exhausted l m w) (triggered : AssignedFalse l m f) (covered : TrailCovers l m)
+    (step : SATEnqueue.Enqueued l m out w.other w.clause) :
+    ChronologicalReason l m out w.other w.clause := by
+  refine ⟨step.appended, step.reasonWord, ?_⟩
+  intro lit member differs
+  obtain ⟨j, hj, rfl⟩ := (mem_clauseAt p read r lit).mp member
+  have other : j ≠ 1 - w.slot := fun eq => differs (by rw [eq, r.cached])
+  obtain ⟨valid, active⟩ := r.active j hj
+  obtain ⟨nonzero, wrong⟩ := other_slots_false p read r closed triggered hj other
+  obtain ⟨i, hi, varEq, code⟩ := covered _ valid (assigned active nonzero)
+  refine ⟨i, hi, ?_⟩
+  rw [step.priorTrail i hi]
+  apply opposite_literal varEq
+  rw [code, ← code_eq]
+  exact wrong
+
+/-- The production watch step enqueues a chronological reason and preserves
+assignment coverage for the next watch visit. -/
+theorem unit_chronological {l : SatLayout} {m : Array UInt32} {f node : UInt32} {circ : Bool} {w : Watch}
+    (visits hits prev : UInt32) (fuel : Nat) (live : node ≠ SAT_NONE)
+    (p : Physical l m node circ) (read : readWatch l m circ node = w) (r : Represented l m w f)
+    (closed : Exhausted l m w) (triggered : AssignedFalse l m f) (covered : TrailCovers l m)
+    (enough : w.width.toNat - 2 < fuel) (free : w.value = 0) (ready : SATEnqueue.Ready l m w.other) :
+    ∃ out, ChronologicalReason l m out w.other w.clause ∧ TrailCovers l out ∧
+      sat_propagate.loop2 l m SAT_NONE visits hits circ f prev node (fuel + 1) =
+        sat_propagate.loop2 l out SAT_NONE (visits + 1) hits circ f node w.next fuel := by
+  obtain ⟨out, step, run⟩ := unit l m visits hits f prev node circ fuel live w read closed enough free ready
+  exact ⟨out, unit_reason_order p read r closed triggered covered step, covered.enqueue ready step, run⟩
 
 /-- The production unit branch enqueues a previously free variable with this
 clause as reason. Every Boolean completion satisfying the reason must satisfy
