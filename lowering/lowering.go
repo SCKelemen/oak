@@ -279,11 +279,7 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 	statements := body.Block.Statements
 	lowered := make([]ast.Statement, 0, len(statements))
 	for _, stmt := range statements[:len(statements)-1] {
-		if hoisted, wasHoisted := hoistBoolMatchValue(stmt, tc); wasHoisted {
-			lowered = append(lowered, hoisted...)
-			continue
-		}
-		lowered = append(lowered, lowerStatement(stmt, tc))
+		lowered = appendLoweredStatement(lowered, stmt, tc)
 	}
 	last := statements[len(statements)-1]
 	if exprStmt, isExpr := last.(*ast.ExpressionStatement); isExpr {
@@ -294,7 +290,7 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 			Discard:    exprStmt.Discard,
 		})
 	} else {
-		lowered = append(lowered, lowerStatement(last, tc))
+		lowered = appendLoweredStatement(lowered, last, tc)
 	}
 	return &ast.BlockExpression{
 		BaseNode: body.BaseNode,
@@ -311,21 +307,22 @@ func lowerFunctionBodyBlock(body *ast.BlockExpression, tc *typechecker.TypeCheck
 func lowerBlockStatement(block *ast.BlockStatement, tc *typechecker.TypeChecker) *ast.BlockStatement {
 	loweredStmts := make([]ast.Statement, 0, len(block.Statements))
 	for _, stmt := range block.Statements {
-		// A declaration or assignment whose value is a Bool condition match
-		// with statement-bearing branches hoists into a declaration plus a
-		// branch statement assigning each branch's trailing value — the C an
-		// author would write (docs/spec/10-syntax.md §3a).
-		if hoisted, wasHoisted := hoistBoolMatchValue(stmt, tc); wasHoisted {
-			loweredStmts = append(loweredStmts, hoisted...)
-			continue
-		}
-		loweredStmts = append(loweredStmts, lowerStatement(stmt, tc))
+		loweredStmts = appendLoweredStatement(loweredStmts, stmt, tc)
 	}
 	return &ast.BlockStatement{
 		BaseNode:   block.BaseNode,
 		Token:      block.Token,
 		Statements: loweredStmts,
 	}
+}
+
+// A declaration or assignment at any statement position may need a sequence
+// of branches to compute its value, including the final statement of an arm.
+func appendLoweredStatement(out []ast.Statement, stmt ast.Statement, tc *typechecker.TypeChecker) []ast.Statement {
+	if hoisted, ok := hoistBoolMatchValue(stmt, tc); ok {
+		return append(out, hoisted...)
+	}
+	return append(out, lowerStatement(stmt, tc))
 }
 
 // hoistBoolMatchValue expands `x: T = cond ? {…; a} | {…; b}` (and the
@@ -463,37 +460,42 @@ func boolMatchArms(match *ast.MatchExpression) (trueBody, falseBody ast.Expressi
 }
 
 func branchCarriesStatements(body ast.Expression) bool {
-	block, isBlock := body.(*ast.BlockExpression)
-	return isBlock && block.Block != nil && len(block.Block.Statements) > 1
+	switch e := body.(type) {
+	case *ast.MatchExpression:
+		return matchNeedsHoist(e)
+	case *ast.BlockExpression:
+		if e.Block != nil && len(e.Block.Statements) == 1 {
+			if tail, ok := e.Block.Statements[0].(*ast.ExpressionStatement); ok {
+				return branchCarriesStatements(tail.Expression)
+			}
+		}
+		return e.Block != nil && len(e.Block.Statements) > 1
+	}
+	return false
 }
 
-// branchAssignBlock lowers one value branch into a block whose final
-// statement assigns the branch's trailing value to name.
+// branchAssignBlock lowers one value branch and assigns its trailing value.
+// A nested match can itself require branches to fill the destination.
 func branchAssignBlock(name *ast.Identifier, body ast.Expression, tc *typechecker.TypeChecker) (*ast.BlockStatement, bool) {
-	assign := func(value ast.Expression) ast.Statement {
-		return &ast.AssignmentStatement{Name: name, Value: lowerExpression(value, tc)}
-	}
 	block, isBlock := body.(*ast.BlockExpression)
-	if !isBlock {
-		return &ast.BlockStatement{Statements: []ast.Statement{assign(body)}}, true
+	result := &ast.BlockStatement{}
+	if isBlock {
+		if block.Block == nil || len(block.Block.Statements) == 0 {
+			return nil, false
+		}
+		statements := block.Block.Statements
+		trailing, ok := statements[len(statements)-1].(*ast.ExpressionStatement)
+		if !ok || trailing.Discard {
+			return nil, false
+		}
+		result.BaseNode, result.Token = block.Block.BaseNode, block.Block.Token
+		for _, inner := range statements[:len(statements)-1] {
+			result.Statements = appendLoweredStatement(result.Statements, inner, tc)
+		}
+		body = trailing.Expression
 	}
-	if block.Block == nil || len(block.Block.Statements) == 0 {
-		return nil, false
-	}
-	statements := block.Block.Statements
-	trailing, isExpr := statements[len(statements)-1].(*ast.ExpressionStatement)
-	if !isExpr {
-		return nil, false
-	}
-	loweredLead := make([]ast.Statement, 0, len(statements))
-	for _, inner := range statements[:len(statements)-1] {
-		loweredLead = append(loweredLead, lowerStatement(inner, tc))
-	}
-	return &ast.BlockStatement{
-		BaseNode:   block.Block.BaseNode,
-		Token:      block.Block.Token,
-		Statements: append(loweredLead, assign(trailing.Expression)),
-	}, true
+	result.Statements = appendLoweredStatement(result.Statements, &ast.AssignmentStatement{Name: name, Value: body}, tc)
+	return result, true
 }
 
 // lowerExpression lowers an expression
