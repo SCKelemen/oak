@@ -582,6 +582,14 @@ only exceptions are the conditional constructs: `&&` and `||` evaluate
 their right operand only when the left one has not decided the result,
 and a conditional evaluates only the arm it selects, after its condition.
 
+An indexed assignment evaluates the receiver, then the final index, then
+the value to store. It checks the final index against the selected
+receiver when it performs the store. In `rows[pick()].words[j()] = rhs()`,
+Oak calls `pick` once and checks the row before calling `j`. If the row
+exists, Oak evaluates `j()` and `rhs()` in that order before checking the
+word index. A field assignment such as `rows[pick()].tag = rhs()` also
+selects and checks its receiver before evaluating the value.
+
 This is the order the interpreter follows, the order the Lean extraction's
 `let` chains spell, and the order Zig fixes for the programs the
 differential tests compare against. It is a rule about observable
