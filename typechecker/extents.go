@@ -120,6 +120,9 @@ func (tc *TypeChecker) IndexProven(tok token.Token) bool {
 // (IndexProven).
 func (tc *TypeChecker) SetElisionAudit(on bool) { tc.auditElision = on }
 
+// ElisionAuditEnabled requires backends to retain the original checked accesses.
+func (tc *TypeChecker) ElisionAuditEnabled() bool { return tc.auditElision }
+
 // ProvenIndexCount is the number of element accesses proven in range: the
 // checks a build elides, and an elision audit keeps.
 func (tc *TypeChecker) ProvenIndexCount() int {

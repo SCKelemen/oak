@@ -178,32 +178,14 @@ pub valid: (bytes: []u8): Bool {
   !simd.any_u8x16(simd.or_u8x16(error, prev_incomplete))
 }
 
-// locate_from: the first ill-formed byte at or after the sequence boundary
-// nearest before `off`, by the scalar decoder. Everything before `off`
-// passed the vector classification, so the faulty sequence's lead is at
-// most three bytes before it; starting three bytes back and advancing over
-// continuation bytes lands on a boundary — a lead or an ASCII byte — from
-// which the scalar walk either decodes whole sequences and continues, or
-// reports the lead of the one that fails (the truncated sequence a carried
-// `incomplete` mask stands for included).
-locate_from: (bytes: []u8, off: u32): u32 {
-  n: u32 = len(bytes)
-  start: u32 = off >= u32(3) ? { off - u32(3) } | { u32(0) }
-  while start < off && start < n && (bytes[start] & u8(192)) == u8(128) {
-    start = start + u32(1)
-  }
-  first_error_at(bytes, start)
-}
-
 // locate reports the offset of the first ill-formed byte, or len(bytes)
 // when the input is well-formed — the position simdutf's `_with_errors`
 // variants return. Reject fast, locate slow: the steps are classified
 // exactly as `valid` classifies them, and the first step whose error lanes
 // (or carried `incomplete` mask) are nonzero hands over to the scalar
-// decoder from a boundary just before it (locate_from). It agrees with
-// `first_error` on every input, which the differential tests
-// check under both lowerings; `valid` remains the fast path when only the
-// verdict is wanted.
+// decoder at a boundary in or before the failed step (locate_from).
+// Oak.Utf8Locate.locate_eq_first_error proves the block model agrees with
+// the extracted scalar locator. Differential tests exercise both lowerings.
 pub locate: (bytes: []u8): u32 {
   high1: simd.U8x16 = simd.load_u8x16(view(&table_high1), u32(0))
   low1: simd.U8x16 = simd.load_u8x16(view(&table_low1), u32(0))

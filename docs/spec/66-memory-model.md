@@ -282,15 +282,18 @@ AArch64 instructions.
 - chapter-68 tests cover global SC membership/order and SC-read visibility.
 
 Package `modelcheck` produces such executions from Oak code. It runs Oak
-thread bodies on the checked interpreter under every schedule within a
-preemption bound, with atomic operations as the scheduling points and plain
-element and field accesses recorded. It derives each execution's reads-from,
+thread bodies on the checked interpreter under every execution within a
+preemption bound and a stale-read bound, with atomic operations as the
+scheduling points and plain element and field accesses recorded. An atomic
+load may read any store of its cell that its thread's view allows: views
+enforce coherence and move with this chapter's synchronizes-with edges, and
+seq_cst operations keep the global order of chapter 68, with seq_cst
+fences given C++20's rules. So outcomes only weak memory allows, such as
+store buffering and relaxed message passing, are generated, and none that
+the model forbids. The checker derives each execution's reads-from,
 modification order and synchronizes-with edges from what happened, and
 checks the execution with `Validate` and `FirstDataRace`, together with the
-threads' assertions. Version 1 explores sequentially consistent
-interleavings: race detection is exact for those executions, and outcomes
-only weak memory allows are not yet generated
-(`docs/notes/sanitizers-2026-11.md`).
+threads' assertions (`docs/notes/sanitizers-2026-11.md`).
 
 The full repository Go/race suite and Lean build remain CI acceptance gates.
 

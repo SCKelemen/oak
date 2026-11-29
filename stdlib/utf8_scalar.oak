@@ -93,6 +93,19 @@ pub first_error_at: (src: []u8, start: u32): u32 = scalar_error_at(src, ascii_en
 
 pub first_error: (src: []u8): u32 = first_error_at(src, u32(0))
 
+// After the vector scan passes the prefix ending at off, the lead of an
+// unfinished sequence can be up to three bytes back. Start there and skip
+// continuation bytes to resume at a scalar boundary. Utf8RestartLaws
+// proves this fallback returns the same absolute offset as first_error.
+locate_from: (bytes: []u8, off: u32): u32 {
+  n: u32 = len(bytes)
+  start: u32 = off >= u32(3) ? { off - u32(3) } | { u32(0) }
+  while start < off && start < n && (bytes[start] & u8(192)) == u8(128) {
+    start = start + u32(1)
+  }
+  first_error_at(bytes, start)
+}
+
 // count: the number of scalar values in well-formed UTF-8, or
 // InvalidEncoding. Each byte of an ASCII run contributes one scalar.
 pub count: (src: []u8): Result[u32, Error] {

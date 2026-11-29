@@ -1,0 +1,589 @@
+// Causal delta anti-entropy (stdlib/crdt_sync.oak, docs/spec/106-crdt.md
+// section 15), run with `oak test examples/crdt`.
+package main
+
+import("crdt")
+import(testing)
+import("testing/simulation")
+import("varint")
+
+sync_log: (r: Result[crdt.SyncLog, crdt.Error], id: u32): crdt.SyncLog {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.sync_open(u64(0))
+    }
+}
+
+sync_sent: (r: Result[crdt.SyncSent, crdt.Error], id: u32): crdt.SyncSent {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.SyncSent { bytes: u32(0), hi: u64(0), full: false }
+    }
+}
+
+sync_receipt: (r: Result[crdt.SyncReceipt, crdt.Error], id: u32): crdt.SyncReceipt {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.SyncReceipt { count: u32(0), log: crdt.sync_open(u64(0)), seen: u64(0), refused: false }
+    }
+}
+
+sync_delta: (r: Result[crdt.Delta, crdt.Error], id: u32): crdt.Delta {
+  r ?
+    | .Ok(v) => v
+    | .Err(e) => {
+      testing_fail(id)
+      crdt.Delta { count: u32(0), live: crdt.Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: u32(0) }
+    }
+}
+
+// The history of section 7: an add, its removal and a second add at replica
+// 0. Replica 1 is offered the third change before the second; it refuses,
+// and after the interval from where it is, it holds one entry.
+TestCrdtSyncRefusesGap: (): () {
+  ae: [8]crdt.Dotted
+  av: [2]u64
+  al: [8]crdt.SyncSlot
+  be: [8]crdt.Dotted
+  bv: [2]u64
+  bl: [8]crdt.SyncSlot
+  dead: [4]crdt.Dotted
+  ge: [8]crdt.Dotted
+  gv: [2]u64
+  wire: [128]u8
+  ackw: [16]u8
+  alog: crdt.SyncLog = crdt.sync_open(u64(0))
+  blog: crdt.SyncLog = crdt.sync_open(u64(0))
+  d: crdt.Delta = sync_delta(crdt.awset_add_delta(span(&ae), u32(0), span(&av), u32(0), u64(7), span(&dead)), u32(9400))
+  alog = sync_log(crdt.sync_record(span(&al), alog, d, view(&dead)), u32(9400))
+  ac: u32 = d.count
+  // Replica 1 receives the first change.
+  sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, u64(0), view(&ae)[u32(0):ac], view(&av)), u32(9401))
+  test_check(!sent.full && sent.hi == u64(1), u32(9401))
+  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), blog, u64(0), view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9402))
+  test_check(got.count == u32(1) && got.seen == u64(1) && !got.refused, u32(9402))
+  blog = got.log
+  d = sync_delta(crdt.awset_remove_delta(span(&ae), ac, u64(7), span(&dead)), u32(9403))
+  alog = sync_log(crdt.sync_record(span(&al), alog, d, view(&dead)), u32(9403))
+  ac = d.count
+  d = sync_delta(crdt.awset_add_delta(span(&ae), ac, span(&av), u32(0), u64(7), span(&dead)), u32(9403))
+  alog = sync_log(crdt.sync_record(span(&al), alog, d, view(&dead)), u32(9403))
+  ac = d.count
+  test_check(alog.next == u64(3) && alog.base == u64(0), u32(9403))
+  // A sender that believes replica 1 is at 2 sends the third change alone.
+  sent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, u64(2), view(&ae)[u32(0):ac], view(&av)), u32(9404))
+  got = sync_receipt(crdt.sync_receive(span(&be), got.count, span(&bv), span(&bl), blog, got.seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9404))
+  test_check(got.refused && got.count == u32(1) && got.seen == u64(1), u32(9404))
+  n: u32 = 0
+  crdt.sync_ack_encode(span(&ackw), got.seen, got.refused) ?
+    | .Ok(v) => { n = v }
+    | .Err(e) => { testing_fail(u32(9405)) }
+  acked: u64 = u64(2)
+  crdt.sync_ack(alog, acked, view(&ackw)[u32(0):n]) ?
+    | .Ok(v) => {
+      acked = v.acked
+      test_check(v.refused, u32(9405))
+    }
+    | .Err(e) => { testing_fail(u32(9405)) }
+  test_check(acked == u64(1), u32(9405))
+  sent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):alog.slots], alog, acked, view(&ae)[u32(0):ac], view(&av)), u32(9406))
+  got = sync_receipt(crdt.sync_receive(span(&be), got.count, span(&bv), span(&bl), blog, got.seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9406))
+  test_check(!got.refused && got.count == u32(1) && got.seen == u64(3), u32(9406))
+  test_check(be[0].key == u64(7) && be[0].dot == crdt.dot_pack(u32(0), u64(2)) && bv[0] == u64(2), u32(9407))
+  test_check(got.log.next == u64(3), u32(9407))
+}
+
+sync_bytes: (got: []u8, want: []u8): Bool {
+  ok: Bool = len(got) == len(want)
+  i: u32 = 0
+  while ok && i < len(got) {
+    ok = got[i] == want[i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+// The worked examples of docs/spec/106-crdt.md section 15.4, byte for
+// byte: replica 0 of two adds 7, removes it and adds it again.
+TestCrdtSyncVectors: (): () {
+  ae: [4]crdt.Dotted
+  av: [2]u64
+  al: [8]crdt.SyncSlot
+  dead: [4]crdt.Dotted
+  wire: [64]u8
+  log: crdt.SyncLog = crdt.sync_open(u64(0))
+  d: crdt.Delta = sync_delta(crdt.awset_add_delta(span(&ae), u32(0), span(&av), u32(0), u64(7), span(&dead)), u32(9430))
+  log = sync_log(crdt.sync_record(span(&al), log, d, view(&dead)), u32(9430))
+  d = sync_delta(crdt.awset_remove_delta(span(&ae), d.count, u64(7), span(&dead)), u32(9430))
+  log = sync_log(crdt.sync_record(span(&al), log, d, view(&dead)), u32(9430))
+  // A removal of an element that is not there changes nothing and is not
+  // numbered.
+  d = sync_delta(crdt.awset_remove_delta(span(&ae), d.count, u64(9), span(&dead)), u32(9430))
+  log = sync_log(crdt.sync_record(span(&al), log, d, view(&dead)), u32(9430))
+  test_check(log.next == u64(2) && log.slots == u32(2), u32(9430))
+  d = sync_delta(crdt.awset_add_delta(span(&ae), d.count, span(&av), u32(0), u64(7), span(&dead)), u32(9430))
+  log = sync_log(crdt.sync_record(span(&al), log, d, view(&dead)), u32(9430))
+  test_check(log.next == u64(3) && log.base == u64(0) && log.slots == u32(3), u32(9430))
+  // The log: the first add's new entry, the removal's removed entry, the
+  // second add's new entry.
+  test_check(al[0].seq == u64(9223372036854775808) && al[1].seq == u64(1) && al[2].seq == u64(9223372036854775810), u32(9431))
+  test_check(al[1].key == u64(7) && al[1].dot == crdt.dot_pack(u32(0), u64(1)) && al[2].dot == crdt.dot_pack(u32(0), u64(2)), u32(9431))
+  // The interval [0, 3).
+  whole: [16]u8 = [16]u8{ 1, 10, 0, 3, 1, 7, 0, 1, 2, 7, 0, 1, 1, 7, 0, 2 }
+  sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):log.slots], log, u64(0), view(&ae)[u32(0):d.count], view(&av)), u32(9432))
+  test_check(!sent.full && sent.hi == u64(3) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&whole)), u32(9432))
+  // The interval [1, 3), and its prefix [1, 2) when the buffer holds one
+  // record only.
+  tail: [12]u8 = [12]u8{ 1, 10, 1, 3, 2, 7, 0, 1, 1, 7, 0, 2 }
+  sent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):log.slots], log, u64(1), view(&ae)[u32(0):d.count], view(&av)), u32(9433))
+  test_check(sent.hi == u64(3) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&tail)), u32(9433))
+  short: [8]u8 = [8]u8{ 1, 10, 1, 2, 2, 7, 0, 1 }
+  sent = sync_sent(crdt.sync_send(span(&wire)[u32(0):u32(11)], view(&al)[u32(0):log.slots], log, u64(1), view(&ae)[u32(0):d.count], view(&av)), u32(9433))
+  test_check(sent.hi == u64(2) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&short)), u32(9433))
+  // Nothing to send to a neighbor that has acknowledged everything; Full,
+  // with nothing written, when not one record fits.
+  sent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):log.slots], log, u64(3), view(&ae)[u32(0):d.count], view(&av)), u32(9434))
+  test_check(sent.bytes == u32(0) && sent.hi == u64(3), u32(9434))
+  crdt.sync_send(span(&wire)[u32(20):u32(27)], view(&al)[u32(0):log.slots], log, u64(1), view(&ae)[u32(0):d.count], view(&av)) ?
+    | .Ok(v) => { testing_fail(u32(9434)) }
+    | .Err(e) => { test_check(wire[20] == u8(0) && wire[26] == u8(0), u32(9434)) }
+  // After a restart the log is empty: the full state, numbered 3.
+  state: [27]u8 = [27]u8{ 1, 11, 3, 1, 8, 2, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0, 2 }
+  sent = sync_sent(crdt.sync_send(span(&wire), view(&al)[u32(0):u32(0)], crdt.sync_open(log.next), u64(0), view(&ae)[u32(0):d.count], view(&av)), u32(9435))
+  test_check(sent.full && sent.hi == u64(3) && sync_bytes(view(&wire)[u32(0):sent.bytes], view(&state)), u32(9435))
+  // A new replica joins it: one entry, `seen` at 3, and its own log cut
+  // (the change is numbered 0 and not logged).
+  be: [4]crdt.Dotted
+  bv: [2]u64
+  bl: [4]crdt.SyncSlot
+  ge: [4]crdt.Dotted
+  gv: [2]u64
+  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), crdt.sync_open(u64(0)), u64(0), view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9436))
+  test_check(got.count == u32(1) && got.seen == u64(3) && !got.refused && got.log.next == u64(1) && got.log.base == u64(1) && got.log.slots == u32(0), u32(9436))
+  test_check(be[0].key == u64(7) && be[0].dot == crdt.dot_pack(u32(0), u64(2)) && bv[0] == u64(2) && bv[1] == u64(0), u32(9436))
+  // The same state again changes nothing and cuts nothing.
+  again: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&be), got.count, span(&bv), span(&bl), got.log, got.seen, view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9436))
+  test_check(again.count == u32(1) && again.seen == u64(3) && again.log.next == u64(1), u32(9436))
+  // Acknowledgements.
+  ackw: [8]u8
+  yes: [4]u8 = [4]u8{ 1, 12, 3, 0 }
+  no: [4]u8 = [4]u8{ 1, 12, 1, 1 }
+  crdt.sync_ack_encode(span(&ackw), u64(3), false) ?
+    | .Ok(n) => { test_check(sync_bytes(view(&ackw)[u32(0):n], view(&yes)), u32(9437)) }
+    | .Err(e) => { testing_fail(u32(9437)) }
+  crdt.sync_ack_encode(span(&ackw), u64(1), true) ?
+    | .Ok(n) => { test_check(sync_bytes(view(&ackw)[u32(0):n], view(&no)), u32(9437)) }
+    | .Err(e) => { testing_fail(u32(9437)) }
+  crdt.sync_ack(log, u64(2), view(&yes)) ?
+    | .Ok(v) => { test_check(v.acked == u64(3) && !v.refused, u32(9437)) }
+    | .Err(e) => { testing_fail(u32(9437)) }
+  // An old acknowledgement does not move the counter back; a refusal does.
+  old: [4]u8 = [4]u8{ 1, 12, 1, 0 }
+  crdt.sync_ack(log, u64(2), view(&old)) ?
+    | .Ok(v) => { test_check(v.acked == u64(2) && !v.refused, u32(9437)) }
+    | .Err(e) => { testing_fail(u32(9437)) }
+  crdt.sync_ack(log, u64(2), view(&no)) ?
+    | .Ok(v) => { test_check(v.acked == u64(1) && v.refused, u32(9437)) }
+    | .Err(e) => { testing_fail(u32(9437)) }
+  // An acknowledgement of a change this replica has not made is refused.
+  beyond: [4]u8 = [4]u8{ 1, 12, 4, 0 }
+  crdt.sync_ack(log, u64(2), view(&beyond)) ?
+    | .Ok(v) => { testing_fail(u32(9437)) }
+    | .Err(e) => { }
+  // Garbage collection: with one neighbor at 1 and one at 3 the record of
+  // change 0 goes; with both at 3 the log is empty.
+  nbr: [2]u64 = [2]u64{ 1, 3 }
+  log = sync_log(crdt.sync_collect(span(&al), log, view(&nbr)), u32(9438))
+  test_check(log.base == u64(1) && log.slots == u32(2) && al[0].seq == u64(1), u32(9438))
+  nbr[0] = u64(3)
+  log = sync_log(crdt.sync_collect(span(&al), log, view(&nbr)), u32(9438))
+  test_check(log.base == u64(3) && log.slots == u32(0) && log.next == u64(3), u32(9438))
+}
+
+// The error paths, each with the state it must leave untouched.
+TestCrdtSyncErrors: (): () {
+  ae: [2]crdt.Dotted
+  av: [2]u64
+  al: [2]crdt.SyncSlot
+  dead: [4]crdt.Dotted
+  ge: [2]crdt.Dotted
+  gv: [2]u64
+  wire: [64]u8
+  log: crdt.SyncLog = crdt.sync_open(u64(0))
+  // sync_record: a slot count beyond the storage, an exhausted sequence
+  // number, a delta that is not a mutator's.
+  one: crdt.Delta = crdt.Delta { count: u32(1), live: crdt.Dotted { key: u64(7), dot: crdt.dot_pack(u32(0), u64(1)) }, has_live: true, dead: u32(0) }
+  crdt.sync_record(span(&al), crdt.SyncLog { next: u64(0), base: u64(0), slots: u32(3) }, one, view(&dead)) ?
+    | .Ok(v) => { testing_fail(u32(9440)) }
+    | .Err(e) => { }
+  crdt.sync_record(span(&al), crdt.sync_open(u64(9223372036854775807)), one, view(&dead)) ?
+    | .Ok(v) => { testing_fail(u32(9440)) }
+    | .Err(e) => { }
+  crdt.sync_record(span(&al), log, crdt.Delta { count: u32(1), live: crdt.Dotted { key: u64(7), dot: u64(0) }, has_live: true, dead: u32(0) }, view(&dead)) ?
+    | .Ok(v) => { testing_fail(u32(9440)) }
+    | .Err(e) => { }
+  dead[0] = crdt.Dotted { key: u64(9), dot: crdt.dot_pack(u32(0), u64(2)) }
+  dead[1] = crdt.Dotted { key: u64(8), dot: crdt.dot_pack(u32(0), u64(1)) }
+  crdt.sync_record(span(&al), log, crdt.Delta { count: u32(0), live: one.live, has_live: false, dead: u32(2) }, view(&dead)) ?
+    | .Ok(v) => { testing_fail(u32(9440)) }
+    | .Err(e) => { }
+  test_check(al[0].seq == u64(0) && al[0].key == u64(0) && al[1].dot == u64(0), u32(9440))
+  // A delta larger than the whole log empties it: the change is numbered
+  // and the log starts after it. A full log drops its oldest record.
+  dead[1] = crdt.Dotted { key: u64(9), dot: crdt.dot_pack(u32(1), u64(1)) }
+  big: crdt.SyncLog = sync_log(crdt.sync_record(span(&al), log, crdt.Delta { count: u32(1), live: one.live, has_live: true, dead: u32(2) }, view(&dead)), u32(9441))
+  test_check(big.next == u64(1) && big.base == u64(1) && big.slots == u32(0), u32(9441))
+  log = sync_log(crdt.sync_record(span(&al), log, one, view(&dead)), u32(9441))
+  log = sync_log(crdt.sync_record(span(&al), log, one, view(&dead)), u32(9441))
+  log = sync_log(crdt.sync_record(span(&al), log, one, view(&dead)), u32(9441))
+  test_check(log.next == u64(3) && log.base == u64(1) && log.slots == u32(2) && al[0].seq == u64(9223372036854775809), u32(9441))
+  // sync_send: a slot count that is not the log's; a state that is not a
+  // valid dot store.
+  ae[0] = crdt.Dotted { key: u64(7), dot: crdt.dot_pack(u32(0), u64(5)) }
+  crdt.sync_send(span(&wire), view(&al)[u32(0):u32(1)], log, u64(0), view(&ae)[u32(0):u32(1)], view(&av)) ?
+    | .Ok(v) => { testing_fail(u32(9442)) }
+    | .Err(e) => { }
+  crdt.sync_send(span(&wire), view(&al), log, u64(0), view(&ae)[u32(0):u32(1)], view(&av)) ?
+    | .Ok(v) => { testing_fail(u32(9442)) }
+    | .Err(e) => { test_check(wire[0] == u8(0), u32(9442)) }
+  // sync_receive: bytes that are no message; a dot of an actor outside the
+  // vector; a full state for three replicas; a full state larger than the
+  // scratch; a first delta with no slot. Nothing is touched.
+  be: [1]crdt.Dotted
+  bv: [2]u64
+  bl: [2]crdt.SyncSlot
+  none: crdt.SyncLog = crdt.sync_open(u64(0))
+  junk: [4]u8 = [4]u8{ 1, 10, 0, 0 }
+  crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), none, u64(0), view(&junk), span(&ge), span(&gv)) ?
+    | .Ok(v) => { testing_fail(u32(9443)) }
+    | .Err(e) => { }
+  far: [8]u8 = [8]u8{ 1, 10, 0, 1, 1, 7, 2, 1 }
+  crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), none, u64(0), view(&far), span(&ge), span(&gv)) ?
+    | .Ok(v) => { testing_fail(u32(9443)) }
+    | .Err(e) => { }
+  three: [32]u8 = [32]u8{ 1, 11, 1, 1, 8, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+  crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), none, u64(0), view(&three), span(&ge), span(&gv)) ?
+    | .Ok(v) => { testing_fail(u32(9443)) }
+    | .Err(e) => { }
+  two: [16]u8 = [16]u8{ 1, 10, 0, 2, 1, 7, 0, 1, 1, 8, 0, 2, 0, 0, 0, 0 }
+  got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&be), u32(0), span(&bv), span(&bl), none, u64(0), view(&two)[u32(0):u32(12)], span(&ge), span(&gv)), u32(9444))
+  // The second delta has no slot in a store of one entry: the call
+  // succeeds with what it applied, and the delta is sent again.
+  test_check(got.count == u32(1) && got.seen == u64(1) && !got.refused && got.log.next == u64(1), u32(9444))
+  test_check(be[0].key == u64(7) && bv[0] == u64(1), u32(9444))
+  crdt.sync_receive(span(&be), got.count, span(&bv), span(&bl), got.log, got.seen, view(&two)[u32(0):u32(12)], span(&ge), span(&gv)) ?
+    | .Ok(v) => { testing_fail(u32(9444)) }
+    | .Err(e) => { test_check(be[0].key == u64(7) && bv[0] == u64(1) && bl[0].key == u64(7) && bl[1].key == u64(0), u32(9444)) }
+}
+
+sync_same: (a: []crdt.Dotted, b: []crdt.Dotted): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i].key == b[i].key && a[i].dot == b[i].dot
+    i = i + u32(1)
+  }
+  ok
+}
+
+sync_same_words: (a: []u64, b: []u64): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i] == b[i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+// sync_bound: at most one entry per actor per element. The entries are
+// sorted by element, then by dot, and dots order by actor first, so two
+// entries of one actor for one element are neighbors.
+sync_bound: (e: []crdt.Dotted): Bool {
+  ok: Bool = true
+  i: u32 = 1
+  while ok && i < len(e) {
+    ok = e[i - u32(1)].key != e[i].key || crdt.dot_actor(e[i - u32(1)].dot) != crdt.dot_actor(e[i].dot)
+    i = i + u32(1)
+  }
+  ok
+}
+
+// Two replicas of an add-wins set, stores sized exactly to the bound (three
+// elements, two actors: six entries). The tape interleaves mutations with
+// exchanges in both directions; an exchange sends from the acknowledged
+// counter or, one time in four, from a counter drawn at random. 9420 no
+// call fails (in particular no store is ever Full); 9421 a message that
+// starts after what the receiver has applied is refused and changes
+// nothing, and every other one advances `seen` to the message's end; 9422
+// after every step each store holds at most one entry per actor per
+// element and is a valid dot store with an empty cloud; 9423 after a final
+// exchange the replicas hold the same entries and vector.
+PropertyCrdtSyncIntervals: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  ents: [12]crdt.Dotted
+  vvs: [4]u64
+  logs: [16]crdt.SyncSlot
+  lnext: [2]u64
+  lbase: [2]u64
+  lslots: [2]u32
+  cnt: [2]u32
+  acked: [2]u64
+  seen: [2]u64
+  dead: [6]crdt.Dotted
+  ge: [6]crdt.Dotted
+  gv: [2]u64
+  wire: [160]u8
+  ackw: [16]u8
+  before: [6]crdt.Dotted
+  refusals: u32 = 0
+  fulls: u32 = 0
+  steps: u32 = 0
+  // After the tape's steps, four closing exchanges: 0 to 1 and 1 to 0,
+  // twice, from the acknowledged counters.
+  closing: u32 = 0
+  budget: u32 = test_range(choices, data, u32(4), u32(40))
+  while steps < budget || closing < u32(4) {
+    final: Bool = steps >= budget
+    r: u32 = final ? closing % u32(2) | test_range(choices, data, u32(0), u32(1))
+    eb: u32 = r * u32(6)
+    vb: u32 = r * u32(2)
+    lb: u32 = r * u32(8)
+    log: crdt.SyncLog = crdt.SyncLog { next: lnext[r], base: lbase[r], slots: lslots[r] }
+    !final && test_range(choices, data, u32(0), u32(2)) != u32(0) ? {
+      key: u64 = u64(test_range(choices, data, u32(1), u32(3)))
+      d: crdt.Delta = sync_delta(test_bool(choices, data) ? crdt.awset_remove_delta(span(&ents)[eb:eb + u32(6)], cnt[r], key, span(&dead)) | crdt.awset_add_delta(span(&ents)[eb:eb + u32(6)], cnt[r], span(&vvs)[vb:vb + u32(2)], r, key, span(&dead)), u32(9420))
+      cnt[r] = d.count
+      log = sync_log(crdt.sync_record(span(&logs)[lb:lb + u32(8)], log, d, view(&dead)), u32(9420))
+      lnext[r] = log.next
+      lbase[r] = log.base
+      lslots[r] = log.slots
+    } | {
+      // Replica r sends to the other one, `to`.
+      to: u32 = u32(1) - r
+      tb: u32 = to * u32(6)
+      from: u64 = acked[r]
+      !final && test_range(choices, data, u32(0), u32(3)) == u32(0) ? { from = u64(test_range(choices, data, u32(0), u32_trunc_u64(log.next))) }
+      sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), view(&logs)[lb:lb + log.slots], log, from, view(&ents)[eb:eb + cnt[r]], view(&vvs)[vb:vb + u32(2)]), u32(9420))
+      sent.full ? { fulls = fulls + u32(1) }
+      sent.bytes != u32(0) ? {
+        was: u32 = cnt[to]
+        i: u32 = 0
+        while i < was {
+          before[i] = ents[tb + i]
+          i = i + u32(1)
+        }
+        peer: crdt.SyncLog = crdt.SyncLog { next: lnext[to], base: lbase[to], slots: lslots[to] }
+        got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&ents)[tb:tb + u32(6)], was, span(&vvs)[to * u32(2):to * u32(2) + u32(2)], span(&logs)[to * u32(8):to * u32(8) + u32(8)], peer, seen[to], view(&wire)[u32(0):sent.bytes], span(&ge), span(&gv)), u32(9420))
+        gap: Bool = !sent.full && from > seen[to]
+        test_check(got.refused == gap, u32(9421))
+        got.refused ? {
+          refusals = refusals + u32(1)
+          test_check(got.seen == seen[to] && got.count == was && sync_same(view(&ents)[tb:tb + was], view(&before)[u32(0):was]), u32(9421))
+          test_check(got.log.next == peer.next && got.log.slots == peer.slots, u32(9421))
+        } | {
+          test_check(got.seen == (sent.hi > seen[to] ? sent.hi | seen[to]), u32(9421))
+        }
+        cnt[to] = got.count
+        lnext[to] = got.log.next
+        lbase[to] = got.log.base
+        lslots[to] = got.log.slots
+        seen[to] = got.seen
+        n: u32 = 0
+        crdt.sync_ack_encode(span(&ackw), got.seen, got.refused) ?
+          | .Ok(v) => { n = v }
+          | .Err(e) => { testing_fail(u32(9420)) }
+        crdt.sync_ack(log, acked[r], view(&ackw)[u32(0):n]) ?
+          | .Ok(v) => {
+            acked[r] = v.acked
+            test_check(v.refused == got.refused, u32(9421))
+          }
+          | .Err(e) => { testing_fail(u32(9420)) }
+      }
+      log = sync_log(crdt.sync_collect(span(&logs)[lb:lb + u32(8)], log, view(&acked)[r:r + u32(1)]), u32(9420))
+      lnext[r] = log.next
+      lbase[r] = log.base
+      lslots[r] = log.slots
+      final ? { closing = closing + u32(1) }
+    }
+    k: u32 = u32(0)
+    while k < u32(2) {
+      test_check(sync_bound(view(&ents)[k * u32(6):k * u32(6) + cnt[k]]), u32(9422))
+      test_check(crdt.dots_valid(view(&ents)[k * u32(6):k * u32(6) + cnt[k]], view(&vvs)[k * u32(2):k * u32(2) + u32(2)], view(&gv)[u32(0):u32(0)]), u32(9422))
+      k = k + u32(1)
+    }
+    steps = steps + u32(1)
+  }
+  test_check(cnt[0] == cnt[1] && sync_same(view(&ents)[u32(0):cnt[0]], view(&ents)[u32(6):u32(6) + cnt[1]]), u32(9423))
+  test_check(sync_same_words(view(&vvs)[u32(0):u32(2)], view(&vvs)[u32(2):u32(4)]), u32(9423))
+  testing_classify(refusals > u32(0) ? u32(220) | u32(221))
+  testing_classify(fulls > u32(0) ? u32(222) | u32(223))
+}
+
+// Three replicas of an add-wins set over the simulated network of
+// testing/simulation, under a swarm-drawn mix of loss, duplication,
+// reordering, partitions and crashes. Each store is sized exactly to the
+// bound (three elements, three actors: nine entries). On its timer a node
+// may mutate, then sends to both neighbors and collects its log. A node
+// sends ahead of the acknowledgements: every other tick it continues from
+// what it last sent rather than from what was acknowledged, so a lost
+// message leaves a gap that the receiver must refuse. A crash keeps the
+// store and the sequence number and loses the log and the acknowledged
+// counters; the tape decides whether `seen` is lost too.
+//
+// 9410 no call fails: no message is malformed and no store is ever Full;
+// 9411 at every step every store holds at most one entry per actor per
+// element; 9412 at every step every store is a valid dot store with an
+// empty cloud; 9413 (liveness) after the network quiesces the replicas hold
+// the same entries and vector.
+//
+// With PLANT 1 the receiver applies an interval wherever it starts. The
+// run then fails one of the four checks: a skipped removal leaves two
+// entries of one actor (9411) or a store that never converges (9413), and a
+// skipped add leaves a dot the vector cannot hold, which sync_receive
+// reports as Full (9410).
+SimCrdtSyncCausal: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]simulation.Net[3, 96, 200]
+  net: [*]simulation.Net[3, 96, 200] = span(&store)
+  simulation.net_init(net, test_swarm_mask(choices, data, simulation.NET_KINDS))
+  ents: [27]crdt.Dotted
+  vvs: [9]u64
+  logs: [48]crdt.SyncSlot
+  lnext: [3]u64
+  lbase: [3]u64
+  lslots: [3]u32
+  cnt: [3]u32
+  acked: [9]u64
+  ahead: [9]u64
+  seen: [9]u64
+  ticks: [3]u32
+  dead: [9]crdt.Dotted
+  ge: [9]crdt.Dotted
+  gv: [3]u64
+  nbr: [2]u64
+  inbox: [200]u8
+  wire: [200]u8
+  ackw: [16]u8
+  node: u32 = u32(0)
+  while node < u32(3) {
+    simulation.net_timer(net, node, u32(2) + node, u32(0))
+    node = node + u32(1)
+  }
+  ops: u32 = 0
+  refusals: u32 = 0
+  fulls: u32 = 0
+  rounds: u32 = 0
+  steps: u32 = 0
+  while steps < u32(1200) && rounds < u32(24) {
+    steps == u32(600) ? { simulation.net_quiesce(net) }
+    event: simulation.Event = simulation.net_step(net, choices, data, span(&inbox))
+    r: u32 = event.node
+    eb: u32 = r * u32(9)
+    vb: u32 = r * u32(3)
+    lb: u32 = r * u32(16)
+    log: crdt.SyncLog = crdt.SyncLog { next: lnext[r], base: lbase[r], slots: lslots[r] }
+    event.kind == simulation.TIMER ? {
+      steps < u32(600) && ops < u32(48) && test_range(choices, data, u32(0), u32(2)) != u32(0) ? {
+        key: u64 = u64(test_range(choices, data, u32(1), u32(3)))
+        d: crdt.Delta = sync_delta(test_bool(choices, data) ? crdt.awset_remove_delta(span(&ents)[eb:eb + u32(9)], cnt[r], key, span(&dead)) | crdt.awset_add_delta(span(&ents)[eb:eb + u32(9)], cnt[r], span(&vvs)[vb:vb + u32(3)], r, key, span(&dead)), u32(9410))
+        cnt[r] = d.count
+        log = sync_log(crdt.sync_record(span(&logs)[lb:lb + u32(16)], log, d, view(&dead)), u32(9410))
+        ops = ops + u32(1)
+      }
+      ticks[r] = ticks[r] + u32(1)
+      to: u32 = u32(0)
+      k: u32 = 0
+      while to < u32(3) {
+        to != r ? {
+          // Every other tick: go back to what was acknowledged, which
+          // retransmits whatever was lost.
+          from: u64 = ticks[r] % u32(2) == u32(0) || ahead[vb + to] < acked[vb + to] ? acked[vb + to] | ahead[vb + to]
+          sent: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), view(&logs)[lb:lb + log.slots], log, from, view(&ents)[eb:eb + cnt[r]], view(&vvs)[vb:vb + u32(3)]), u32(9410))
+          sent.bytes != u32(0) ? {
+            simulation.net_send(net, choices, data, r, to, view(&wire)[u32(0):sent.bytes])
+            ahead[vb + to] = sent.hi
+            sent.full ? { fulls = fulls + u32(1) }
+          }
+          nbr[k] = acked[vb + to]
+          k = k + u32(1)
+        }
+        to = to + u32(1)
+      }
+      log = sync_log(crdt.sync_collect(span(&logs)[lb:lb + u32(16)], log, view(&nbr)), u32(9410))
+      simulation.net_timer(net, r, u32(3), u32(0))
+      steps >= u32(600) && r == u32(0) ? { rounds = rounds + u32(1) }
+    }
+    event.kind == simulation.DELIVER ? {
+      from: u32 = event.from
+      u32(inbox[1]) == u32(12) ? {
+        crdt.sync_ack(log, acked[vb + from], view(&inbox)[u32(0):event.len]) ?
+          | .Ok(v) => {
+            acked[vb + from] = v.acked
+            // A refusal: the neighbor is waiting at v.acked, whatever was
+            // sent ahead. Send again at once, from there.
+            v.refused ? {
+              again: crdt.SyncSent = sync_sent(crdt.sync_send(span(&wire), view(&logs)[lb:lb + log.slots], log, v.acked, view(&ents)[eb:eb + cnt[r]], view(&vvs)[vb:vb + u32(3)]), u32(9410))
+              again.bytes != u32(0) ? { simulation.net_send(net, choices, data, r, from, view(&wire)[u32(0):again.bytes]) }
+              ahead[vb + from] = again.hi
+            }
+          }
+          | .Err(e) => { testing_fail(u32(9410)) }
+      } | {
+        applied: u64 = seen[vb + from]
+        // The planted receiver takes every interval as starting where it
+        // is: it never refuses.
+        PLANT == u32(1) && u32(inbox[1]) == u32(10) ? { applied = varint.varint_value(varint.varint_decode(view(&inbox)[u32(0):event.len], u32(2))).value }
+        got: crdt.SyncReceipt = sync_receipt(crdt.sync_receive(span(&ents)[eb:eb + u32(9)], cnt[r], span(&vvs)[vb:vb + u32(3)], span(&logs)[lb:lb + u32(16)], log, applied, view(&inbox)[u32(0):event.len], span(&ge), span(&gv)), u32(9410))
+        cnt[r] = got.count
+        log = got.log
+        got.refused ? { refusals = refusals + u32(1) }
+        seen[vb + from] = got.seen > seen[vb + from] || PLANT == u32(0) ? got.seen | seen[vb + from]
+        crdt.sync_ack_encode(span(&ackw), got.seen, got.refused) ?
+          | .Ok(n) => { simulation.net_send(net, choices, data, r, from, view(&ackw)[u32(0):n]) }
+          | .Err(e) => { testing_fail(u32(9410)) }
+      }
+    }
+    event.kind == simulation.CRASH ? {
+      log = crdt.sync_open(log.next)
+      lose: Bool = test_bool(choices, data)
+      j: u32 = 0
+      while j < u32(3) {
+        acked[vb + j] = u64(0)
+        ahead[vb + j] = u64(0)
+        lose ? { seen[vb + j] = u64(0) }
+        j = j + u32(1)
+      }
+    }
+    event.kind == simulation.RESTART ? { simulation.net_timer(net, r, u32(2), u32(0)) }
+    lnext[r] = log.next
+    lbase[r] = log.base
+    lslots[r] = log.slots
+    node = u32(0)
+    while node < u32(3) {
+      test_check(sync_bound(view(&ents)[node * u32(9):node * u32(9) + cnt[node]]), u32(9411))
+      test_check(crdt.dots_valid(view(&ents)[node * u32(9):node * u32(9) + cnt[node]], view(&vvs)[node * u32(3):node * u32(3) + u32(3)], view(&gv)[u32(0):u32(0)]), u32(9412))
+      node = node + u32(1)
+    }
+    steps = steps + u32(1)
+  }
+  same: Bool = true
+  node = u32(1)
+  while node < u32(3) {
+    same = same && cnt[node] == cnt[0] && sync_same(view(&ents)[u32(0):cnt[0]], view(&ents)[node * u32(9):node * u32(9) + cnt[node]])
+    same = same && sync_same_words(view(&vvs)[u32(0):u32(3)], view(&vvs)[node * u32(3):node * u32(3) + u32(3)])
+    node = node + u32(1)
+  }
+  test_liveness(same, u32(9413))
+  testing_classify(refusals > u32(0) ? u32(224) | u32(225))
+  testing_classify(fulls > u32(0) ? u32(226) | u32(227))
+  testing_classify(net[0].crashes > u32(0) ? u32(228) | u32(229))
+}

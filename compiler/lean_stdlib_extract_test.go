@@ -165,7 +165,7 @@ drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
 	// The byte-stream contract (docs/spec/122-stream.md): the transfer and
 	// status values, the in-memory reader and writer, the progress and copy
-	// machines, and read_limited, read_full and write_all bound to named
+	// machines, and the limited and full-transfer helpers bound to named
 	// operations. Sources stall or fill the request. Sinks refuse or accept
 	// the whole input. Helpers take function values and extract through these
 	// calls and are not roots themselves.
@@ -181,12 +181,13 @@ drive_fills: (dst: [*]u8): Transfer {
 }
 drive_refuses: (src: []u8): Transfer = ready(u32(0))
 drive_accepts: (src: []u8): Transfer = ready(len(src))
+drive_write_limited_accepted: (left: [*]u64, src: []u8): Transfer = write_limited(left, drive_accepts, src)
 drive_read_limited_filled: (left: [*]u64, dst: [*]u8): Transfer = read_limited(left, drive_fills, dst)
 drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
 drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
 drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
 drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
-`, excludeRoots: []string{"read_limited", "read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
+`, excludeRoots: []string{"write_limited", "read_limited", "read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)
@@ -236,6 +237,8 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// scalar operations and the Table 3-7 kernel, under the flat spellings
 	// stdlib.FlatText gives them.
 	{name: "utf8", file: "Utf8Extracted.lean", namespace: "Oak.Stdlib.Utf8"},
+	{name: "utf8_vector", file: "Utf8VectorExtracted.lean", namespace: "Oak.Stdlib.Utf8Vector",
+		source: stdlib.Flatten(stdlib.Packages["utf8"])},
 	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "strconv", "unicode", "utf8"}},
 	{name: "url", file: "UrlExtracted.lean", namespace: "Oak.Stdlib.Url"},
 	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},

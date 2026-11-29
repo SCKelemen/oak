@@ -134,6 +134,18 @@ pub read_limited: (remaining: [*]u64, from: ([*]u8) -> Transfer, dst: [*]u8): Tr
   finish_limited(remaining, offered, t)
 }
 
+// Offer at most the remaining frame length to the sink in one call.
+// Keep the sink's status with the accepted prefix. At the limit, the
+// next nonempty write returns End without calling the sink.
+pub write_limited: (remaining: [*]u64, into: ([]u8) -> Transfer, src: []u8): Transfer {
+  assert(len(remaining) == u32(1))
+  len(src) == u32(0) ? { return ready(u32(0)) }
+  offered: u32 = bounded_request(remaining[0], len(src))
+  offered == u32(0) ? { return ended(u32(0)) }
+  t: Transfer = into(src[u32(0):offered])
+  finish_limited(remaining, offered, t)
+}
+
 // Progress is the state of a read_full or a write_all: `done` of `goal`
 // bytes moved so far and the status of the last transfer. done <= goal
 // always, so the cumulative count cannot overflow and `rest` cannot wrap.

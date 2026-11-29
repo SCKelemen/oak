@@ -63,12 +63,12 @@ jobs:
           go run . test --sanitize --run '^(Test|Property)Stream(Copy|Write|Positioned)' --seed 42 examples/io/streamcopy/tests
           go run . test --sim '^SimStream(CopyStops|WriteChunks|Positioned)$' --seed 42 --runs 500 examples/io/streamcopy/tests
           go run . test --sanitize --fuzz '^FuzzStream(Copy|WriteWindow|Positioned)$' --seed 42 --runs 1000 examples/io/streamcopy/tests
-      - name: Check limited readers across adjacent frames and source stops
+      - name: Check limited readers and writers across frames and endpoint stops
         run: |
           go test ./compiler -run '^TestE2E(StdlibStreamLimited|ClosureCaptureNamesAcrossCalls)' -count=1
-          go run . test --run '^(Test|Property)LimitedReader$' --seed 42 examples/io/framecrc/tests
-          go run . test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
-          go run . test --sanitize --fuzz '^FuzzLimitedReader$' --seed 42 --runs 1000 examples/io/framecrc/tests
+          go run . test --run '^(Test|Property)Limited(Reader|Writer)$' --seed 42 examples/io/framecrc/tests
+          go run . test --sim '^SimLimited(Reader|Writer)$' --seed 42 --runs 500 examples/io/framecrc/tests
+          go run . test --sanitize --fuzz '^FuzzLimited(Reader|Writer)$' --seed 42 --runs 1000 examples/io/framecrc/tests
       - name: Check scripted streams and borrowed callback state
         run: |
           go test ./compiler -run '^(TestE2EStdlibScriptedStreams|TestE2ERecordSpanCaptureGuards|TestStreamSimulatedFaultsKeepExactPrefix)$' -count=1

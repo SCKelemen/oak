@@ -664,32 +664,9 @@ def utf8_to_utf16 (dst : Array UInt16) (src : Array UInt8) (fuel : Nat) : Option
       pure (r5, dst)))
   pure (r3, dst)
 
-def utf8_to_utf32_size.loop1 (src : Array UInt8) (at_ : UInt32) (total : UInt64) (valid : Bool) : Nat → Option (UInt32 × UInt64 × Bool)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (at_ < (src.size.toUInt32))) && valid) then do
-      let r1 ← utf8_decode src at_ fuel
-      let decoded : Result_TextScalar_TextError := r1
-      let r2 ← text_decode_ok decoded fuel
-      let valid := r2
-      let (at_, total) ← (if valid then (do
-          let r3 ← text_decoded decoded fuel
-          let item : TextScalar := r3
-          let at_ := item.next
-          let r4 ← utf32_width item.value fuel
-          let total := (total + (r4.toUInt64))
-          pure (at_, total))
-        else (do
-          pure (at_, total)))
-      utf8_to_utf32_size.loop1 src at_ total valid fuel
-    else pure (at_, total, valid)
-
 def utf8_to_utf32_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_TextError) := do
-  let at_ : UInt32 := (0 : UInt32)
-  let total : UInt64 := (0 : UInt64)
-  let valid : Bool := true
-  let (at_, total, valid) ← utf8_to_utf32_size.loop1 src at_ total valid fuel
-  pure (if (!valid) then (Result_u32_TextError.Err TextError.InvalidEncoding) else (if (decide (total > (4294967295 : UInt64))) then (Result_u32_TextError.Err TextError.SizeOverflow) else (Result_u32_TextError.Ok (total.toUInt32))))
+  let r1 ← utf8_count src fuel
+  pure r1
 
 def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
   | 0 => none

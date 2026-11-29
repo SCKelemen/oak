@@ -1,5 +1,60 @@
 # Standard library benchmark results
 
+## Short stream copies on ARM64, 2026-11-29
+
+The original limited-write result used one C reference, a call to the system
+`memcpy` for every record. On this Apple M5 Max, Apple Clang 21 at `-O2`
+emitted a call in the loop. On this macOS build, that symbol resolved to
+`_platform_memmove` in `libsystem_platform.dylib`. For disjoint copies
+shorter than 64 bytes, its ARM64 instructions loop over eight-byte chunks
+and then the individual trailing bytes.
+
+The Go 1.27.3 binary calls `runtime.memmove`. For a 27-byte record it
+loads and stores the first 16 and last 16 bytes. The five bytes in the
+middle are copied twice, and the entire copy fits in a straight-line
+sequence after the size check. The system routine handles those same
+27 bytes with three eight-byte transfers and three single-byte transfers.
+[Go ARM64 memory-copy source](https://go.dev/src/runtime/memmove_arm64.s)
+
+| Implementation | Median ns per frame |
+| --- | ---: |
+| C calling the system `memcpy` | 12.08 |
+| C copying fixed-width blocks at the two ends | 6.23 |
+| Go `copy` | 6.32 |
+| Oak `stream.write_limited` with a memory sink | 7.22 |
+| Oak with its portable byte loop, separate run | 12.41 |
+
+The two C implementations ran in the same binary on the same records.
+Switching only the copy strategy accounted for the measured C–Go gap
+on this corpus. Oak also checks the frame quota and the destination window.
+Each row is the median of 31 runs on a shared host over 65,536 records,
+with 2,069,310 accepted bytes. The portable run compiled the same generated
+C with `-DOAK_PORTABLE_INTRINSICS`. Both runs verified the complete
+destination and produced identical checksums. [Release samples](stream-short-copy-release-2026-11-29-m5max.json) · [Portable samples](stream-short-copy-portable-2026-11-29-m5max.json)
+
+```sh
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/short-copy.json
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --cflags='-O2 -DOAK_PORTABLE_INTRINSICS' --output /tmp/portable-copy.json
+```
+
+## Length-limited writes, 2026-11-29
+
+Each of 65,536 resident 64-byte records carries a quota from 0 to 64 bytes.
+Oak lends the permitted prefix to a memory sink. C and Go copy that prefix
+directly. Each backend verifies the entire destination before timing,
+including the untouched suffix of every record. The timed loop processes
+2,069,310 accepted bytes and checksums each transfer.
+
+| Median per record | Oak `stream.write_limited` | C `memcpy` | Go `copy` |
+| --- | ---: | ---: | ---: |
+| 31 runs on Apple M5 Max | 12.07 ns | 11.76 ns | 6.36 ns |
+
+Oak took 1.03 times the C reference time and 1.90 times the Go reference
+time for this memory sink. The benchmark used Apple Clang 21 at `-O2` and
+Go 1.27.3 on a shared machine. [Raw samples and checksums](stream-limited-writes-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/limited-writes.json`.
+
 ## Positioned memory transfers, 2026-11-29
 
 One operation reads a four-byte header and writes it into the record at the
@@ -769,6 +824,61 @@ grows to about 100,000 characters, against 59 µs (worst-placed actor) and
 arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
+
+### crdt causal delta anti-entropy, 2026-11-29
+
+The anti-entropy layer of `stdlib/crdt_sync.oak` (`docs/spec/106-crdt.md`
+section 15) on the same machine and toolchain, scale 1, 9 samples. **The
+machine was heavily loaded** (load average between 125 and 250 from
+unrelated jobs while it ran); the table gives the **minimum** over the
+samples of each side. Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/sync_ship --samples 9 --output results/crdt-sync.json`
+(with `OAK_BENCH_CRDT_STATS=1` the bridge prints the change, slot, byte
+and message counts below).
+
+One run: a replica has applied the delta workload's 1,000 mutations to
+the base set, logging each change with `sync_record` (728 of them change
+the 1,000-entry set, 767 the 100,000-entry one; a removal of an absent
+element is not a change). Its whole log is then shipped to a replica
+that holds the base, in messages of at most 1,400 bytes: `sync_send`,
+`sync_receive` (the validating scan, each delta applied in place and
+logged again for the receiver's own neighbors), `sync_ack_encode`,
+`sync_ack`, until everything is acknowledged. The setup checks that the
+receiver ends byte-equal to the sender.
+
+| Workload | Changes | Messages | Oak ns/change | Go ns/change | Oak / Go | Message bytes/change | Log bytes/change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `crdt/sync_ship_1k` | 728 | 4 | 387 | 269 | 1.44× | 6.96 | 31.8 |
+| `crdt/sync_ship_100k` | 767 | 5 | 26,198 | 24,046 | 1.09× | 9.09 | 32.9 |
+
+The Go side (`goref/crdt_sync.go`) is the same protocol over the
+slice-based dot store of `goref/crdt.go`, not an independent design; its
+checksum covers the receiver's state, the bytes and messages sent and the
+receiver's log, so it equals Oak's only if every message does.
+
+What the numbers say:
+
+- **Memory.** A logged change is 1.32 slots of 24 bytes on average: its
+  new entry or its removed one, and both for an add that replaces an
+  entry. The log holds a change until every neighbor has acknowledged it.
+- **Bytes.** A record is its head (1 byte), and per entry the key (2
+  bytes at 1,000 entries, 3 at 100,000), the actor (1) and the sequence
+  number (1 or 2): 7 to 9 bytes per change, against 16 per entry in
+  memory. The header and the acknowledgement are 10 bytes per message.
+- **Time at 100,000 entries** is the element moves of a dense array:
+  `crdt/orset_delta_100k` applies the same deltas with `dots_apply_delta`
+  and no protocol at 19.2 µs per delta, of which three in four change the
+  store, which is 25 µs per change.
+- **Time at 1,000 entries** is where the protocol shows. Applying the
+  deltas alone is 210 ns per delta in Oak and 158 in Go (the rows above),
+  about 290 and 220 per change; the layer adds about 100 ns per change in
+  Oak and 50 in Go. Oak reads each record four times (the validating
+  scan, the fit check, the application, the copy into the log) where the
+  Go twin reads it twice, and sizes each record before writing it; one of
+  the four could be removed by logging during application, and was not,
+  to keep the check that precedes the first store a function of its own
+  (`sync_fits`, whose frame is what `sync_receive_failure_frame` rests
+  on).
 
 ### crdt canonical encoding, 2026-11-29
 

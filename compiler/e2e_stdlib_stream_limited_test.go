@@ -75,6 +75,73 @@ func TestE2EStdlibStreamLimitedFrames(t *testing.T) {
 	}
 }
 
+// A frame offers all its input to stdout, even when the budget is shorter.
+// After the body the encoder emits its unused budget as a one-byte trailer.
+func TestE2EStdlibStreamLimitedWrites(t *testing.T) {
+	const program = `package main
+import("stream")
+import("streamnative")
+
+read_stdin: (dst: [*]u8): stream.Transfer effects { Host.Read } =
+  streamnative.streamnative_read(streamnative.streamnative_stdin(), dst)
+write_stdout: (src: []u8): stream.Transfer effects { Host.Write } =
+  streamnative.streamnative_write(streamnative.streamnative_stdout(), src)
+
+main: (): i32 {
+  header: [2]u8
+  body: [255]u8
+  while true {
+    h: stream.Progress = stream.read_full(read_stdin, span(&header))
+    h.status ? | .End => { h.done == u32(0) ? { return i32(0) } } | _ => {}
+    !stream.complete(h) ? { return i32(1) }
+    n: u32 = u32(header[1])
+    payload: stream.Progress = stream.read_full(read_stdin, span(&body)[u32(0):n])
+    !stream.complete(payload) ? { return i32(1) }
+    left: [1]u64 = [u64(header[0])]
+    pos: u32 = 0
+    while pos < n {
+      t: stream.Transfer = stream.write_limited(span(&left), write_stdout, view(&body)[pos:n])
+      pos = pos + t.count
+      t.status ? | .Ready => {} | .End => { left[0] == u64(0) ? { break }; return i32(1) }
+        | _ => { return i32(1) }
+    }
+    header[0] = u8_trunc_u32(u32_trunc_u64(left[0]))
+    trailer: stream.Progress = stream.write_all(write_stdout, view(&header)[u32(0):u32(1)])
+    !stream.complete(trailer) ? { return i32(1) }
+  }
+  0
+}`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/limitedwrite\noak 0.1.0\n", "main.oak": program})
+	bin := buildE2EBinary(t, "limitedwrite", New().WithPackageDir(dir))
+	var input, want bytes.Buffer
+	for quota := 0; quota < 256; quota++ {
+		for _, size := range []int{0, max(0, quota-1), quota, min(255, quota+1), 255} {
+			payload := make([]byte, size)
+			for i := range payload {
+				payload[i] = byte(quota + i*19)
+			}
+			input.Write([]byte{byte(quota), byte(size)})
+			input.Write(payload)
+			n, err := io.CopyN(&want, bytes.NewReader(payload), int64(quota))
+			if err != nil && err != io.EOF {
+				t.Fatal(err)
+			}
+			want.WriteByte(byte(quota) - byte(n))
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), runDeadline)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin)
+	cmd.Stdin = &input
+	got, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want.Bytes()) {
+		t.Fatalf("encoded frames differ from Go io.CopyN (got %d bytes, want %d)", len(got), want.Len())
+	}
+}
+
 func TestE2EStdlibStreamLimitedAccounting(t *testing.T) {
 	const program = `package main
 import("stream")
@@ -82,6 +149,10 @@ import("stream")
 source: (part: [*]u8): stream.Transfer {
   part[0] = u8(8)
   stream.failed(u32(1), i32(-9))
+}
+sink: (part: []u8): stream.Transfer {
+  len(part) == u32(2) && part[0] == u8(97) && part[1] == u8(98) ?
+    stream.failed(u32(1), i32(-7)) | stream.ended(u32(0))
 }
 main: (): i32 {
   left: [1]u64 = [2]
@@ -91,11 +162,17 @@ main: (): i32 {
     len(part) == offered ? source(part) | stream.ended(u32(0))
   }, span(&dst))
   ok: Bool = t.status ? | .Failed => t.cause == i32(-9) | _ => false
-  ok && left[0] == u64(1) && t.count == u32(1) && dst[0] == u8(8) ? i32(0) | i32(1)
+  !(ok && left[0] == u64(1) && t.count == u32(1) && dst[0] == u8(8)) ? { return i32(1) }
+  left[0] = u64(2)
+  t = stream.write_limited(span(&left), sink, str_bytes("abc"))
+  ok = t.status ? | .Failed => t.cause == i32(-7) | _ => false
+  ok && t.count == u32(1) && left[0] == u64(1) ? i32(0) | i32(1)
 }`
 	for _, tc := range []struct{ name, old, replacement string }{
 		{name: "reference"},
 		{"bypass_limit", "bounded_request(remaining[0], len(dst))", "len(dst)"},
+		{"bypass_write_limit", "bounded_request(remaining[0], len(src))", "len(src)"},
+		{"offer_suffix", "into(src[u32(0):offered])", "into(src[len(src) - offered:len(src)])"},
 		{"charge_request", "remaining[0] - u64(t.count)", "remaining[0] - u64(offered)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -119,7 +196,7 @@ main: (): i32 {
 				}
 				for _, alloc := range []string{"malloc(", "realloc(", "calloc("} {
 					if strings.Contains(c, alloc) {
-						t.Fatalf("limited reader emitted %s", alloc)
+						t.Fatalf("limited transfer emitted %s", alloc)
 					}
 				}
 			}
@@ -127,7 +204,7 @@ main: (): i32 {
 				t.Fatalf("interpreter exited %d, want %d", got, want)
 			}
 			if got, abnormal := buildPackageAndRun(t, comp); abnormal || got != want {
-				t.Fatalf("compiled reader exited %d, abnormal %v, want %d", got, abnormal, want)
+				t.Fatalf("compiled program exited %d, abnormal %v, want %d", got, abnormal, want)
 			}
 		})
 	}

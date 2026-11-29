@@ -1,10 +1,11 @@
 // Concurrent tests of the lock-free paths of `sync` and `rings`, run with
 // `oak test examples/sync` (docs/spec/110-testing.md, "Concurrent tests").
 // Unlike the step-machine simulations in sync_test.oak, these run the
-// library's own functions, atomics included, under every schedule within
-// the preemption bound, and check each execution for data races against
-// the memory model (docs/spec/66-memory-model.md): the orderings the
-// library documents are what keep its plain data race-free.
+// library's own functions, atomics included, under every execution within
+// the preemption and stale-read bounds, weak-memory reads included, and
+// check each execution for data races against the memory model
+// (docs/spec/66-memory-model.md): the orderings the library documents are
+// what keep its plain data race-free.
 package main
 
 import("sync")

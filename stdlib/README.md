@@ -2862,6 +2862,24 @@ printf '\000\000\000\011123456789' | oak run examples/io/framecrc
 oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
 ```
 
+Use `stream.write_limited` when an encoder shares a sink across frames.
+For example, if the sink accepts both bytes of the first frame below, it
+sees `AB`, the transfer reports `Ready(2)`, and the counter reaches zero.
+The caller can pass the remaining `xyz` to the next frame.
+
+```oak
+remaining: [1]u64 = [2]
+input: []u8 = str_bytes("ABxyz")
+t: stream.Transfer = stream.write_limited(span(&remaining), write_stdout, input)
+```
+
+A sink can return `Blocked` or `Failed` after accepting bytes. Use
+`t.count` to advance your input and pass the same counter on retry.
+To test an encoder, pass a `testing/iotest.write` callback with a schedule
+of short writes and a caller-owned capture buffer. The example checks the
+captured bytes across a blocked write, a retry and a second frame.
+[Scripted writer example and generated tests](../examples/io/framecrc/tests/limited_writer_test.oak)
+
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
 has signature `([]u8) -> stream.Transfer`.
@@ -3309,8 +3327,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
-`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak`,
+`stdlib/crdt_codec.oak` and `stdlib/crdt_sync.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -3436,6 +3454,32 @@ call that returns one has written nothing.
   4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
   sequence and 8.5 per node of one edited at random with 63-bit values
   (40 in memory).
+- **Causal delta anti-entropy** — a transport-agnostic layer that ships
+  the deltas of a dot store between replicas in causal order (Almeida,
+  Shoker, Baquero 2018, Algorithm 2;
+  [106-crdt.md](../docs/spec/106-crdt.md) section 15). A replica numbers
+  every change of its state, keeps the deltas of the recent ones in a log,
+  sends each neighbor the deltas that neighbor has not acknowledged, or
+  its full state when the log no longer reaches back that far, and applies
+  another replica's deltas only as contiguous intervals: a message that
+  would skip a change is refused. Every state on the way is then one that
+  full-state merges produce, so the context stays a version vector and a
+  store holds at most one entry per actor per element or key at every
+  step: a store sized to that bound never reports `Full`.
+  `sync_open(next)` starts or restarts a log;
+  `sync_record(slots, log, delta, dead)` numbers and logs the change a
+  `_delta` mutator made; `sync_send(dst, slots, log, acked, entries, vv)`
+  writes the message for one neighbor; `sync_receive(entries, count, vv,
+  slots, log, seen, src, scratch, scratch_vv)` applies or refuses one and
+  logs what it applied for this replica's other neighbors;
+  `sync_ack_encode(dst, seen, refused)` and `sync_ack(log, acked, src)`
+  carry the acknowledgement; `sync_collect(slots, log, acked)` drops what
+  every neighbor has acknowledged. Messages may be lost, duplicated and
+  reordered, and replicas may crash: the store and `SyncLog.next` must be
+  durable, the log and the acknowledged counters need not be. Measured:
+  387 ns per change sent, validated, applied, logged again and
+  acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
+  bytes of log per change. Sequences are not covered.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -3446,8 +3490,10 @@ PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
 tombstone reclamation, run-length coding in the encoding, rich-text marks,
-a move operation and a JSON document type; and a sync handshake or a
-frontier protocol over the encoding.
+a move operation and a JSON document type; for the anti-entropy layer,
+delta-groups (an interval travels as its deltas, not as their join),
+relay suppression (a delta is sent back to the neighbor it came from),
+and membership changes; and a frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
@@ -3460,15 +3506,22 @@ actor index, and bounding timestamps are the caller's
 
 Evidence: differential tests against Go models over generated traces
 (`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
-in both directions, with mutated bytes; choice-tape properties, a gossip
-simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+in both directions, with mutated bytes, and for the anti-entropy layer
+against a Go model of the protocol, message bytes and logs included;
+choice-tape properties, a gossip simulation, one fuzz target per decoder
+and a simulation of the anti-entropy layer over a network that loses,
+duplicates, reorders, partitions and crashes, which must find a planted
+receiver that applies deltas out of order (`examples/crdt`); a TLA+ model
+of that protocol with seeded bugs; and Lean
 proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved), and for the encoding the failure frames over
 the extraction and the round trip of the counters, registers and G-Set on
-a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
-not proved.
+a model, and for the anti-entropy layer the failure frames over the
+extraction and, on the dot-store model, that contiguous delta-intervals
+keep the per-actor bound. [VERIFICATION.md](VERIFICATION.md) lists the
+theorems and what is not proved.
 
 ## The `testing/*` packages
 
@@ -3614,6 +3667,7 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
 | a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+| anti-entropy receiver applies a delta-interval wherever it starts (`examples/crdt/plant.oak`, `testrunner/crdt_sync_planted_test.go`) | `simulation`: `SimCrdtSyncCausal`, network with loss, duplication, reordering, partitions and crashes | 400 | — | seed 1: case 6 |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
 depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.

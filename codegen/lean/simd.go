@@ -20,7 +20,17 @@ var byteVectorOps = map[string]struct {
 	"eq_u8x16":    {"eqMask", []string{leanByteVector, leanByteVector}},
 	"and_u8x16":   {"andMask", []string{leanByteVector, leanByteVector}},
 	"or_u8x16":    {"orMask", []string{leanByteVector, leanByteVector}},
+	"xor_u8x16":   {"xorMask", []string{leanByteVector, leanByteVector}},
+	"subs_u8x16":  {"subSat", []string{leanByteVector, leanByteVector}},
+	"tbl_u8x16":   {"tbl", []string{leanByteVector, leanByteVector}},
+	"shr_u8x16":   {"shr", []string{leanByteVector, "UInt32"}},
+	"prev_u8x16":  {"prev", []string{leanByteVector, leanByteVector, "UInt32"}},
 	"any_u8x16":   {"any", []string{leanByteVector}},
+}
+
+// These operations trap when their dynamic shift count is out of range.
+func checkedByteShift(op string) bool {
+	return op == "shr_u8x16" || op == "prev_u8x16"
 }
 
 func (em *emitter) byteVectorCall(op string, call *ast.InvocationExpression) (string, error) {
@@ -30,6 +40,7 @@ func (em *emitter) byteVectorCall(op string, call *ast.InvocationExpression) (st
 	}
 	em.usesByteSIMD = true
 	var args []string
+	captured := 0
 	for i, arg := range call.Arguments {
 		var before int
 		if em.hoisted != nil {
@@ -39,15 +50,26 @@ func (em *emitter) byteVectorCall(op string, call *ast.InvocationExpression) (st
 		if err != nil {
 			return "", err
 		}
-		// Capture the left operand before a call in the right operand can
-		// rebind a global or a span on which that left operand depends.
-		if i == 1 && em.hoisted != nil && len(*em.hoisted) > before {
-			saved := em.freshTemp()
-			bind := fmt.Sprintf("%slet %s := %s", em.indent, saved, args[0])
-			*em.hoisted = slices.Insert(*em.hoisted, before, bind)
-			args[0] = saved
+		// Capture earlier operands before this operand can rebind their state.
+		if em.hoisted != nil && len(*em.hoisted) > before && captured < i {
+			var binds []string
+			for ; captured < i; captured++ {
+				saved := em.freshTemp()
+				binds = append(binds, fmt.Sprintf("%slet %s := %s", em.indent, saved, args[captured]))
+				args[captured] = saved
+			}
+			*em.hoisted = slices.Insert(*em.hoisted, before, binds...)
 		}
 		args = append(args, term)
 	}
-	return "(Oak.Simd.Bytes16." + row.name + " " + strings.Join(args, " ") + ")", nil
+	term := "(Oak.Simd.Bytes16." + row.name + " " + strings.Join(args, " ") + ")"
+	if checkedByteShift(op) {
+		if em.hoisted == nil {
+			return "", fmt.Errorf("simd.%s in a position that cannot bind its result", op)
+		}
+		value := em.freshTemp()
+		*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet %s ← %s", em.indent, value, term))
+		return value, nil
+	}
+	return term, nil
 }

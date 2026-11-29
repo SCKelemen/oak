@@ -1,0 +1,118 @@
+package main
+
+import(testing)
+import("bytes")
+import("stream")
+import("testing/iotest")
+
+// Check the actual offered prefix, callback count, outcome and budget for
+// one attempt. Advance the caller's input cursor only by the confirmed count.
+write_step: (left: [*]u64, src: []u8, width: u32, mode: u32): u32 {
+  before: u64 = left[0]
+  offer: u32 = before < u64(len(src)) ? u32_trunc_u64(before) | len(src)
+  n: u32 = width < offer ? width | offer
+  counter: [1]u32
+  calls: [*]u32 = span(&counter)
+  t: stream.Transfer = stream.write_limited(left, fn(part: []u8): stream.Transfer {
+    calls[0] = calls[0] + u32(1)
+    test_check(bytes.equal(part, src[u32(0):offer]), u32(547))
+    mode == u32(5) ? stream.failed(len(part) + u32(1), i32(-17)) |
+      mode == u32(4) ? stream.ready(u32(0)) | mode == u32(7) ? stream.stalled() |
+      mode == u32(1) ? stream.blocked(n) | mode == u32(2) ? stream.failed(n, i32(-19)) |
+      mode == u32(3) ? stream.canceled(n) | mode == u32(6) ? stream.ended(n) | stream.ready(n)
+  }, src)
+  want: u32 = n
+  code: u32 = mode
+  cause: i32 = 0
+  offer == u32(0) ? {
+    code = len(src) == u32(0) ? u32(0) | u32(6)
+  } | {
+    mode == u32(4) || mode == u32(5) || mode == u32(7) ? { want = u32(0) }
+    mode == u32(7) || (mode == u32(0) && want == u32(0)) ? { code = u32(4) }
+    mode == u32(5) ? { code = u32(2) }
+    mode == u32(2) ? { cause = i32(-19) }
+  }
+  test_check(calls[0] == (offer > u32(0) ? u32(1) | u32(0)), u32(548))
+  test_check(t.count == want && status_code(t) == code && t.cause == cause, u32(549))
+  test_check(left[0] == before - u64(want), u32(550))
+  t.count
+}
+
+// Use the ordinary writer interface with a scripted sink. Two frames share
+// one cursor. The first write blocks after one byte and the second retries.
+scripted_frame: (left: [*]u64, state: [*]iotest.Script, plan: []stream.Transfer, dst: [*]u8, src: []u8): stream.Transfer =
+  stream.write_limited(left, fn(part: []u8): stream.Transfer = iotest.write(state, plan, dst, part), src)
+
+TestLimitedWriter: (): () {
+  src: []u8 = str_bytes("a\x00bNEXT")
+  left: [1]u64 = [3]
+  state: [1]iotest.Script
+  plan: [1]stream.Transfer = [stream.blocked(u32(1))]
+  buf: [8]u8 = [73,73,73,73,73,73,73,73]
+  t: stream.Transfer = scripted_frame(span(&left), span(&state), view(&plan), span(&buf), src)
+  test_check(status_code(t) == u32(1) && t.count == u32(1) && left[0] == u64(2), u32(551))
+  t = scripted_frame(span(&left), span(&state), view(&plan), span(&buf), src[t.count:len(src)])
+  test_check(stream.is_ready(t.status) && t.count == u32(2) && left[0] == u64(0), u32(552))
+  test_check(bytes.equal(view(&buf), str_bytes("a\x00bIIIII")), u32(553))
+  tail: []u8 = src[u32(3):len(src)]
+  t = scripted_frame(span(&left), span(&state), view(&plan), span(&buf), tail)
+  test_check(status_code(t) == u32(6) && t.count == u32(0), u32(554))
+  left[0] = u64(4)
+  t = scripted_frame(span(&left), span(&state), view(&plan), span(&buf), tail)
+  test_check(t.count == u32(4) && bytes.equal(view(&buf), str_bytes("a\x00bNEXTI")), u32(555))
+  // write_all can drain a producer's oversized offer up to the next boundary.
+  window: [1]u64 = [2]
+  budget: [*]u64 = span(&window)
+  fresh: [1]iotest.Script
+  endpoint: [*]iotest.Script = span(&fresh)
+  next: [3]u8 = [73,73,73]
+  capture: [*]u8 = span(&next)
+  schedule: []stream.Transfer
+  progress: stream.Progress = stream.write_all(fn(part: []u8): stream.Transfer =
+    scripted_frame(budget, endpoint, schedule, capture, part), src)
+  stopped: Bool = progress.status ? | .End => true | _ => false
+  test_check(stopped && progress.done == u32(2) && progress.goal == len(src), u32(557))
+  test_check(budget[0] == u64(0) && capture[0] == src[0] && capture[1] == src[1] && capture[2] == u8(73), u32(558))
+  empty: []u8
+  mode: u32 = 0
+  while mode < u32(8) {
+    left[0] = u64(0)
+    _ = write_step(span(&left), empty, u32(2), mode)
+    _ = write_step(span(&left), src, u32(2), mode)
+    left[0] = u64(2)
+    _ = write_step(span(&left), src, u32(2), mode)
+    left[0] = u64(18446744073709551615)
+    _ = write_step(span(&left), src, u32(1), mode)
+    mode = mode + u32(1)
+  }
+}
+
+exercise_writes: (src: []u8, tape: []u8, quota: u64): () {
+  left: [1]u64 = [quota]
+  pos: u32 = 0
+  i: u32 = 0
+  while i + u32(2) < len(tape) && i < u32(192) {
+    ask: u32 = u32(tape[i]) % u32(18)
+    ask > len(src) - pos ? { ask = len(src) - pos }
+    pos = pos + write_step(span(&left), src[pos:pos + ask], u32(tape[i + u32(1)]) % u32(18), u32(tape[i + u32(2)]) % u32(8))
+    i = i + u32(3)
+  }
+  pos = pos + write_step(span(&left), src[pos:len(src)], len(src), u32(0))
+  _ = write_step(span(&left), src[pos:len(src)], len(src), u32(0))
+  expected: u64 = quota < u64(len(src)) ? quota | u64(len(src))
+  test_check(u64(pos) == expected && left[0] == quota - expected, u32(556))
+}
+
+PropertyLimitedWriter: (src: []u8): () {
+  limit: u64 = len(src) > u32(0) ? u64(src[0]) | u64(0)
+  exercise_writes(src, str_bytes(""), limit)
+}
+
+SimLimitedWriter: (tape: []u8): () =
+  exercise_writes(str_bytes("first\x00frame\r\nsecond"), tape, u64(11))
+
+FuzzLimitedWriter: (data: []u8): () {
+  cut: u32 = len(data) / u32(2)
+  limit: u64 = cut > u32(0) ? u64(data[0]) | u64(0)
+  exercise_writes(data[cut:len(data)], data[u32(0):cut], limit)
+}

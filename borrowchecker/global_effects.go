@@ -15,6 +15,7 @@ import (
 func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typechecker.TypeEnvironment) {
 	bc.globalAccesses = make(map[string]map[string]bool)
 	bc.globalOwners = make(map[string]bool)
+	bc.callBindings = nil
 	functions := make(map[string]*ast.FunctionStatement)
 	calls := make(map[string]map[string]bool)
 	for _, statement := range program.Statements {
@@ -36,6 +37,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 	if len(bc.globalOwners) == 0 {
 		return
 	}
+	var visited []*ast.InvocationExpression
 	for name, fn := range functions {
 		accesses := make(map[string]bool)
 		callees := make(map[string]bool)
@@ -50,9 +52,18 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		// root global (`storage` in stdlib/rings.oak), and that parameter
 		// is not the global.
 		masked := make(map[string]int)
+		// spelled lists the global owners that a binding of this function
+		// hides. Every binding form comes into scope through bind.
+		var spelled []string
+		bind := func(name string) {
+			masked[name]++
+			if bc.globalOwners[name] {
+				spelled = append(spelled, name)
+			}
+		}
 		hide := func(names ...string) func() {
 			for _, name := range names {
-				masked[name]++
+				bind(name)
 			}
 			return func() {
 				for _, name := range names {
@@ -60,6 +71,15 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				}
 			}
 		}
+		// self is the name the type checker binds in the function's own
+		// body, for recursion. visited are the calls of the body, and
+		// through those among them whose callee is a value in scope.
+		self := ""
+		if fn.Name != nil {
+			self = fn.Name.Value
+		}
+		visited = visited[:0]
+		var through map[*ast.InvocationExpression]bool
 		mark := func(expr ast.Expression) {
 			for {
 				switch value := expr.(type) {
@@ -97,7 +117,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				for _, stmt := range value.Statements {
 					walk(stmt)
 					if decl, local := stmt.(*ast.VariableDeclaration); local && decl.Name != nil {
-						masked[decl.Name.Value]++
+						bind(decl.Name.Value)
 						declared = append(declared, decl.Name.Value)
 					}
 				}
@@ -116,6 +136,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				walk(value.Target)
 				walk(value.Value)
 			case *ast.InvocationExpression:
+				visited = append(visited, value)
 				if root, write, atomic := atomicCellAccess(value); atomic {
 					// No callee edge: the operation reaches its cell and
 					// nothing else. Walking the operands below records a
@@ -127,9 +148,25 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 					callees[value.ResolvedMethod] = true
 					walk(value.Function)
 				} else if id, ok := value.Function.(*ast.Identifier); ok {
-					callees[id.Value] = true
-					if id.Value == "span" && len(value.Arguments) == 1 {
-						mark(value.Arguments[0])
+					if value.CheckedBinding == ast.CallValue && id.Value != self {
+						// The type checker resolved the callee to a value in
+						// scope and not to the package's binding of the
+						// name: a function value, or a function this body
+						// declares. No function of the program that happens
+						// to be spelled the same stands in for it. The
+						// checker resolves a function's call of itself in
+						// the function's own scope too, and that call is
+						// the function of the program.
+						callees["$indirect"] = true
+						if through == nil {
+							through = make(map[*ast.InvocationExpression]bool)
+						}
+						through[value] = true
+					} else {
+						callees[id.Value] = true
+						if id.Value == "span" && len(value.Arguments) == 1 {
+							mark(value.Arguments[0])
+						}
 					}
 				} else if env.CheckedSIMDOperation(value) == "" {
 					callees["$indirect"] = true
@@ -164,7 +201,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				walk(value.Payload)
 			case *ast.QuantifierExpression:
 				for _, binder := range value.Binders {
-					masked[binder.Name.Value]++
+					bind(binder.Name.Value)
 				}
 				walk(value.Body)
 				for _, binder := range value.Binders {
@@ -209,8 +246,49 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		if fn.ExternSymbol != "" {
 			callees["$external"] = true
 		}
+		bc.recordCallBindings(visited, through, spelled, accesses)
 	}
 	bc.propagateGlobalAccesses(calls)
+}
+
+// callBinding is what the summary's walk of a function body resolved at one
+// of its calls. The check of the call reads it, so that it too takes no
+// binding of the body for a function of the program or for a global.
+type callBinding struct {
+	// indirect marks a call whose callee is a value in scope: a function
+	// value, or a function the body declares.
+	indirect bool
+	// locals are the global owners that a binding of the enclosing
+	// function hides and that the function never names. Its loans under
+	// that spelling are loans of its own binding, and it holds none of
+	// the global, which it would have to name to borrow.
+	locals map[string]bool
+}
+
+// recordCallBindings keeps a callBinding for each call of a function body
+// that has one. accesses are the owners the body names itself, before the
+// effects of its callees are merged in.
+func (bc *BorrowChecker) recordCallBindings(calls []*ast.InvocationExpression, through map[*ast.InvocationExpression]bool, spelled []string, accesses map[string]bool) {
+	var locals map[string]bool
+	for _, name := range spelled {
+		if _, named := accesses[name]; !named {
+			if locals == nil {
+				locals = make(map[string]bool)
+			}
+			locals[name] = true
+		}
+	}
+	if locals == nil && through == nil {
+		return
+	}
+	if bc.callBindings == nil {
+		bc.callBindings = make(map[*ast.InvocationExpression]callBinding)
+	}
+	for _, call := range calls {
+		if through[call] || locals != nil {
+			bc.callBindings[call] = callBinding{indirect: through[call], locals: locals}
+		}
+	}
 }
 
 // Propagate only changes to a callee's callers. Each (function, owner)
@@ -350,6 +428,7 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	if id, direct := call.Function.(*ast.Identifier); direct {
 		callee = id.Value
 	}
+	binding := bc.callBindings[call]
 	if root, write, atomic := atomicCellAccess(call); atomic {
 		// The operation accesses the owner it names and no other. A cell
 		// reached through a span is the loan that span already holds.
@@ -357,6 +436,9 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 			return
 		}
 		effects = map[string]bool{root: write}
+	} else if binding.indirect {
+		// Nothing is known of a call through a value: it may reach every
+		// global owner.
 	} else if callee != "" {
 		if known, exists := bc.globalAccesses[callee]; exists {
 			effects = known
@@ -368,6 +450,9 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	// call might actually issue a diagnostic.
 	var names []string
 	for owner, write := range effects {
+		if binding.locals[owner] {
+			continue
+		}
 		state := bc.ownerStates[owner]
 		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] != nil {
 			names = append(names, owner)

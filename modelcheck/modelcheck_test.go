@@ -3,6 +3,7 @@ package modelcheck
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SCKelemen/oak/compiler"
 )
@@ -171,5 +172,26 @@ func TestRecordFieldPublication(t *testing.T) {
 	racy := explore(t, field("relaxed", "relaxed"), Options{Threads: []string{"producer", "consumer"}})
 	if racy.Failure == nil || racy.Failure.Kind != "data race" {
 		t.Fatalf("relaxed: got %+v, want a data race on the field", racy)
+	}
+}
+
+// A thread that loops on plain memory never reaches a scheduling point:
+// the watchdog reports it after StepTimeout, and the thread's next plain
+// access unwinds it.
+const stuck = `cell: [1]u32
+
+stuck: (): () {
+  while cell[0] == u32(0) { }
+}
+
+idle: (): () { }
+
+main: (): i32 = 0
+`
+
+func TestStuckThreadIsReported(t *testing.T) {
+	report := explore(t, stuck, Options{Threads: []string{"stuck", "idle"}, StepTimeout: 300 * time.Millisecond})
+	if report.Failure == nil || report.Failure.Kind != "bound" || !strings.Contains(report.Failure.Message, "thread 0 (stuck) ran 300ms without reaching an atomic operation") {
+		t.Fatalf("got %+v", report)
 	}
 }
