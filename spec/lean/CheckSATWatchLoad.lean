@@ -39,7 +39,7 @@ open Lean in
 run_cmd do
   
   let allowed := [``propext, ``Classical.choice, ``Quot.sound]
-  for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid] do
+  for theoremName in [``allocated, ``copy_loop, ``publish_read, ``Oak.SATPropagation.WatchLoad.insert, ``input_valid, ``read_frame, ``retained] do
     let axioms ← collectAxioms theoremName
     for a in axioms do
       unless allowed.contains a do throwError "{theoremName} depends on {a}"

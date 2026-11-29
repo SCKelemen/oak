@@ -60,12 +60,12 @@ theorem allocated {vars clauses store record : UInt32} {f : Nat} {l : SatLayout}
   obtain ⟨h1,h2,h3,h4,h5,h6,h7,h8,h9,h10,h11,h12,h13⟩ := chain
   have limit := l.total.toNat_lt
   constructor
-  · intro r; cases r <;> simp only [addr,base,cap] at * <;> constructor <;> omega
+  · intro r; cases r <;> simp only [base,cap] at * <;> constructor <;> omega
   · intro r s i j ne hi hj; cases r <;> cases s <;> first | exact False.elim (ne rfl) | (simp only [addr,base,cap] at *; omega)
 
 private theorem add (a b : UInt32) (h : a.toNat+b.toNat<2^32) :
     (a+b).toNat = a.toNat+b.toNat := by rw [UInt32.toNat_add, Nat.mod_eq_of_lt h]
-private theorem address {l m} (p : Layout l m) (r : Region) {i : UInt32} (hi : i.toNat<cap l r) :
+theorem address {l m} (p : Layout l m) (r : Region) {i : UInt32} (hi : i.toNat<cap l r) :
     (base l r+i).toNat = addr l r i.toNat := add _ _ (p.fits r _ hi).2
 
 private theorem set_read (a : Array UInt32) (i q : Nat) (v : UInt32) (room : i<a.size) :
@@ -74,7 +74,7 @@ private theorem set_read (a : Array UInt32) (i q : Nat) (v : UInt32) (room : i<a
   · subst q; simp [room,Array.getD_eq_getD_getElem?]
   · simp [same,Array.getD_eq_getD_getElem?,Array.getElem?_setIfInBounds_ne (Ne.symm same)]
 
-private theorem write_read {l m a} (p : Layout l m) (sz : a.size=m.size) (r s : Region) {i j : Nat}
+theorem write_read {l m a} (p : Layout l m) (sz : a.size=m.size) (r s : Region) {i j : Nat}
     (hi : i<cap l r) (hj : j<cap l s) (v : UInt32) :
     get l (put l a r i v) s j = if s=r ∧ j=i then v else get l a s j := by
   rw [get,put,set_read _ _ _ _ (sz ▸ (p.fits r i hi).1)]
@@ -243,7 +243,7 @@ theorem insert {l m} (p : Layout l m) (n id : UInt32) (fuel : Nat)
   simp only [header,put] at cp
   rw [cp]
   by_cases wide : 2≤n <;> simp only [wide,decide_true,decide_false,if_true,if_false,
-    Bool.false_eq_true,Option.bind_some,reduceCtorEq,Option.bind_assoc,publish,header,put]
+    Bool.false_eq_true,Option.bind_some,Option.bind_assoc,publish,header,put]
 
 
 end Oak.SATPropagation.WatchLoad
