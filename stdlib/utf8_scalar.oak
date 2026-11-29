@@ -17,33 +17,31 @@ pub is_scalar: (value: u32): Bool = value <= u32(1114111) && (value < u32(55296)
 // alone. The argument is not checked to be a scalar value.
 pub scalar_width: (value: u32): u32 = value < u32(128) ? u32(1) | value < u32(2048) ? u32(2) | value < u32(65536) ? u32(3) | u32(4)
 
-// step_tail: the step for a position fewer than five bytes from the
-// end, where the loads stay checked and missing bytes read as zero (which
-// no table range accepts).
-step_tail: (src: []u8, at: u32): u32 {
+// Decode a multibyte lead with fewer than four bytes left in the view.
+// Missing continuation bytes read as zero, outside every accepted range.
+step_tail: (src: []u8, at: u32, info: u32): u32 {
   remaining: u32 = len(src) - at
   second: u32 = remaining > u32(1) ? u32(src[at + u32(1)]) | u32(0)
   third: u32 = remaining > u32(2) ? u32(src[at + u32(2)]) | u32(0)
   fourth: u32 = remaining > u32(3) ? u32(src[at + u32(3)]) | u32(0)
-  width: u32 = utf8_sequence_width(u32(src[at]), second, third, fourth)
+  width: u32 = utf8_multibyte_width(info, second, third, fourth)
   width > remaining ? at | at + width
 }
 
 // step: the offset just past the well-formed scalar at `at`, or `at`
 // itself when the bytes there are not well-formed (a scalar always advances,
-// so equality is the failure signal). `at` must be below len(src). Away
-// from the end the four loads are proven in bounds by the guard.
+// so equality is the failure signal). `at` must be below len(src). The lead
+// table gives the answer immediately for ASCII (1) and invalid leads (0).
 step: (src: []u8, at: u32): u32 {
-  len(src) >= u32(4) ? {
-    at < len(src) - u32(4) ? {
-      lead: u32 = u32(src[at])
+  info: u32 = u32(UTF8_LEAD[u32(src[at])])
+  info <= u32(1) ? at + info | {
+    len(src) >= u32(4) && at <= len(src) - u32(4) ? {
       second: u32 = u32(src[at + u32(1)])
       third: u32 = u32(src[at + u32(2)])
       fourth: u32 = u32(src[at + u32(3)])
-      width: u32 = utf8_sequence_width(lead, second, third, fourth)
-      at + width
-    } | { step_tail(src, at) }
-  } | { step_tail(src, at) }
+      at + utf8_multibyte_width(info, second, third, fourth)
+    } | { step_tail(src, at, info) }
+  }
 }
 
 // Test only full blocks so the vector load stays within the source view.
