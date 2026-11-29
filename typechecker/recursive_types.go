@@ -15,6 +15,132 @@ const (
 	maxRecursiveTypeCheckDepth    = 64
 )
 
+// orderTypeDeclarations returns top-level ADTType statements sorted so that
+// referenced declarations precede the declarations that reference them
+// (order-independent package scope, fixing forward references to records,
+// refinements, and generic templates). Cycles fall back to source order.
+func orderTypeDeclarations(program *ast.Program) []*ast.ADTType {
+	if program == nil {
+		return nil
+	}
+	byName := make(map[string]*ast.ADTType)
+	var all []*ast.ADTType
+	for _, stmt := range program.Statements {
+		adt, ok := stmt.(*ast.ADTType)
+		if !ok || adt == nil {
+			continue
+		}
+		all = append(all, adt)
+		if adt.Name != nil {
+			if _, exists := byName[adt.Name.Value]; !exists {
+				byName[adt.Name.Value] = adt
+			}
+		}
+	}
+	depsOf := func(adt *ast.ADTType) []string {
+		params := make(map[string]bool, len(adt.TypeParams))
+		for _, tp := range adt.TypeParams {
+			if tp != nil && tp.Name != nil {
+				params[tp.Name.Value] = true
+			}
+		}
+		var deps []string
+		seen := make(map[string]bool)
+		var walk func(expr ast.Expression)
+		walk = func(expr ast.Expression) {
+			if expr == nil {
+				return
+			}
+			switch e := expr.(type) {
+			case *ast.Identifier:
+				if !params[e.Value] && !seen[e.Value] && byName[e.Value] != nil && (adt.Name == nil || e.Value != adt.Name.Value) {
+					seen[e.Value] = true
+					deps = append(deps, e.Value)
+				}
+			case *ast.RecordLiteral:
+				for _, f := range e.FieldOrder {
+					walk(f.Value)
+				}
+			case *ast.InfixExpression:
+				walk(e.Left)
+				walk(e.Right)
+			case *ast.PrefixExpression:
+				walk(e.Right)
+			case *ast.IndexExpression:
+				if !e.Dot {
+					walk(e.Left)
+					walk(e.Index)
+				}
+			case *ast.FunctionTypeExpression:
+				for _, p := range e.Parameters {
+					walk(p)
+				}
+				walk(e.Return)
+			}
+		}
+		for _, v := range adt.Variants {
+			if v == nil || isUnitSingletonVariant(adt, v) {
+				continue
+			}
+			walk(v.Literal)
+			walk(v.Payload)
+		}
+		return deps
+	}
+
+	visited := make(map[*ast.ADTType]bool, len(all))
+	visiting := make(map[*ast.ADTType]bool, len(all))
+	ordered := make([]*ast.ADTType, 0, len(all))
+	var visit func(adt *ast.ADTType)
+	visit = func(adt *ast.ADTType) {
+		if visited[adt] || visiting[adt] {
+			return
+		}
+		visiting[adt] = true
+		for _, dep := range depsOf(adt) {
+			if target := byName[dep]; target != nil {
+				visit(target)
+			}
+		}
+		delete(visiting, adt)
+		visited[adt] = true
+		ordered = append(ordered, adt)
+	}
+	for _, adt := range all {
+		visit(adt)
+	}
+	return ordered
+}
+
+// zeroContainsNever reports whether a zero-initialized binding of typ would
+// fabricate a value of the uninhabited type never.
+func (tc *TypeChecker) zeroContainsNever(typ Type) bool {
+	return tc.zeroContainsNeverSeen(typ, map[Type]bool{})
+}
+
+func (tc *TypeChecker) zeroContainsNeverSeen(typ Type, seen map[Type]bool) bool {
+	if typ == nil || seen[typ] {
+		return false
+	}
+	switch t := typ.(type) {
+	case *NeverType:
+		return true
+	case *ArrayType:
+		if t.IsSlice || t.IsSpan || t.Length == 0 {
+			return false
+		}
+		return tc.zeroContainsNeverSeen(t.ElementType, seen)
+	case *RecordType:
+		seen[t] = true
+		for _, field := range t.Fields {
+			if tc.zeroContainsNeverSeen(field, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // checkRecursiveValueTypes rejects by-value recursive type declarations whose
 // storage size is infinite: self- or mutually-recursive records, non-empty
 // fixed arrays of a recursive type, recursive sum payloads, generic-mediated
