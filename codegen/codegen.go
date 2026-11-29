@@ -1389,7 +1389,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 			cg.write("  if ( ")
 			cg.emitExpressionFragment(match.Scrutinee, tc)
 			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
-			cg.emitPayloadLiteralGuard(arm, pattern, match.Scrutinee, tc)
+			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {
@@ -1443,7 +1443,7 @@ func (cg *CodeGenerator) endVoidArm() {
 // that is a binding or a wildcard tests nothing more; any other nested
 // pattern is an error, since guarding on the tag alone took the arm for
 // every payload.
-func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
+func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
 	switch payload := pattern.Payload.(type) {
 	case nil, *ast.BindingPattern, *ast.WildcardPattern:
 	case *ast.LiteralPattern:
@@ -1451,9 +1451,53 @@ func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, pattern *ast
 		cg.emitExpressionFragment(scrutinee, tc)
 		cg.output.WriteString(fmt.Sprintf(".payload.%s == ", pattern.Variant.Value))
 		cg.emitExpressionFragment(payload.Value, tc)
+	case *ast.VariantPattern:
+		// A nested variant with nothing under it (`.Err(.DestinationTooSmall)`):
+		// the payload's own tag is part of the guard. Testing the outer tag
+		// alone ran the arm for every inner variant.
+		inner := cg.variantPayloadCType(adt, pattern.Variant.Value)
+		if inner == "" || !payloadFree(payload.Payload) {
+			cg.refuseNestedPayload(arm, pattern)
+			return
+		}
+		cg.output.WriteString(" && ")
+		cg.emitExpressionFragment(scrutinee, tc)
+		cg.output.WriteString(fmt.Sprintf(".payload.%s.tag == %s_tag_%s", pattern.Variant.Value, inner, payload.Variant.Value))
 	default:
-		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the pattern %s nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", arm.Token.Line, arm.Token.Column, pattern.String()))
+		cg.refuseNestedPayload(arm, pattern)
 	}
+}
+
+// payloadFree reports a nested variant pattern's payload that binds and
+// tests nothing.
+func payloadFree(pattern ast.Pattern) bool {
+	switch p := pattern.(type) {
+	case nil, *ast.WildcardPattern:
+		return true
+	case *ast.BindingPattern:
+		return p.Name == nil || p.Name.Value == "_"
+	}
+	return false
+}
+
+// variantPayloadCType is the C type of a variant's payload, "" when the
+// variant has none or the declaration is unknown.
+func (cg *CodeGenerator) variantPayloadCType(adt *ast.ADTType, variant string) string {
+	if adt == nil {
+		return ""
+	}
+	for _, v := range adt.Variants {
+		if v.Name != nil && v.Name.Value == variant && v.Payload != nil {
+			return cg.parsePayloadType(v.Payload)
+		}
+	}
+	return ""
+}
+
+// refuseNestedPayload reports a payload pattern the C backend does not
+// lower: a binding or a test under a nested variant.
+func (cg *CodeGenerator) refuseNestedPayload(arm *ast.MatchArm, pattern *ast.VariantPattern) {
+	cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: the pattern %s nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", arm.Token.Line, arm.Token.Column, pattern.String()))
 }
 
 // catchAllName is the name a catch-all arm binds (`| other => ...`), or ""
@@ -1673,7 +1717,7 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 			emitGuard()
 			cg.emitExpressionFragment(match.Scrutinee, tc)
 			cg.output.WriteString(fmt.Sprintf(".tag == %s_tag_%s", cName, variantName))
-			cg.emitPayloadLiteralGuard(arm, pattern, match.Scrutinee, tc)
+			cg.emitPayloadLiteralGuard(arm, adt, pattern, match.Scrutinee, tc)
 			cg.output.WriteString(" ) {\n")
 			restorePayload := func() {}
 			if binding, ok := pattern.Payload.(*ast.BindingPattern); ok && binding.Name != nil {

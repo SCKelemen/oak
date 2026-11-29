@@ -381,6 +381,19 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 			case *ast.WildcardPattern, *ast.LiteralPattern:
 				// A literal payload joins the tag guard (codegen
 				// emitPayloadLiteralGuard).
+			case *ast.VariantPattern:
+				// A nested variant with nothing under it
+				// (`.Err(.DestinationTooSmall)`) joins the guard as the
+				// payload's own tag; one that binds or tests fails closed.
+				switch inner := payload.Payload.(type) {
+				case nil, *ast.WildcardPattern:
+				case *ast.BindingPattern:
+					if inner.Name == nil || inner.Name.Value != "_" {
+						return false
+					}
+				default:
+					return false
+				}
 			default:
 				return false
 			}

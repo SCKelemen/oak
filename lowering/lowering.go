@@ -364,6 +364,8 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		if !(branchCarriesStatements(trueBody) || branchCarriesStatements(falseBody)) {
 			return nil, false
 		}
+		unshadowArm(trueBody, name.Value, name.Value+"__then")
+		unshadowArm(falseBody, name.Value, name.Value+"__else")
 		trueBlock, trueOK := branchAssignBlock(name, trueBody, tc)
 		falseBlock, falseOK := branchAssignBlock(name, falseBody, tc)
 		if !trueOK || !falseOK {
@@ -406,6 +408,8 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 			fresh := name.Value + "__arm" + strconv.Itoa(i)
 			renameBinding(reflect.ValueOf(pattern), name.Value, fresh)
 			renameBinding(reflect.ValueOf(body), name.Value, fresh)
+		} else {
+			unshadowArm(body, name.Value, name.Value+"__arm"+strconv.Itoa(i))
 		}
 		armBlock, ok := branchAssignBlock(name, body, tc)
 		if !ok {
@@ -422,6 +426,31 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		return []ast.Statement{lead, hoisted}, true
 	}
 	return []ast.Statement{hoisted}, true
+}
+
+// unshadowArm renames a local the arm's own block declares with the
+// target's name (`v: u32 = n ? | .Ok(x) => { v: u32 = x + u32(1); v } |
+// ...`): the arm ends in `v = value`, which the inner local would take,
+// leaving the target at zero. The declaration's name and every later
+// statement are renamed; its initializer and the statements before it
+// still read the target.
+func unshadowArm(body ast.Expression, name, fresh string) {
+	block, ok := body.(*ast.BlockExpression)
+	if !ok || block.Block == nil {
+		return
+	}
+	for k, stmt := range block.Block.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Name.Value != name {
+			continue
+		}
+		decl.Name.Value = fresh
+		decl.Name.Token.Literal = fresh
+		for _, later := range block.Block.Statements[k+1:] {
+			renameBinding(reflect.ValueOf(later), name, fresh)
+		}
+		return
+	}
 }
 
 // patternBinds reports whether a match pattern binds name: a catch-all
