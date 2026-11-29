@@ -233,8 +233,7 @@ theorem rb_try_erase_not_linked {nodes : Array TreeNode} (hsz : nodes.size < 429
 
 /-! ## Decided on the extraction: every order of up to five elements -/
 
-namespace Decided
-namespace TreeCases
+namespace DecidedTree
 
 def fuel : Nat := 100000
 
@@ -324,10 +323,6 @@ def checkBuild (K : Kind) (keyOf : UInt32 → UInt64) (n : Nat) : Bool :=
     let b ← inorderOf folded 15
     pure (ok && a == b && a == range32 n)).getD false
 
-end TreeCases
-
-open TreeCases
-
 theorem rb_insert_erase_all_orders_distinct :
     (List.range 6).all (checkAll rbKind distinct) = true := by native_decide
 
@@ -341,6 +336,6 @@ theorem rb_build_sorted_agrees_with_fold :
     (List.range 13).all (fun n => checkBuild rbKind distinct n && checkBuild rbKind paired n) = true := by
   native_decide
 
-end Decided
+end DecidedTree
 
 end Oak.Stdlib.Intrusive
