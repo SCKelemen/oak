@@ -172,6 +172,30 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// TestJudgeShowsWhereAnUnfinishedTestStopped checks the report of a package
+// that ran out of time: the test that started and never finished prints the
+// tail of its output, where go test puts the timeout panic and its list of
+// running tests; a test that never started says so.
+func TestJudgeShowsWhereAnUnfinishedTestStopped(t *testing.T) {
+	tests := map[string]gate{"TestSlow": gateArm64, "TestQueued": gateArm64, "TestPass": gateArm64}
+	running := &result{}
+	running.output.WriteString("=== RUN   TestSlow\n" + strings.Repeat("progress\n", 100) + "panic: test timed out after 2h0m0s\n\trunning tests:\n\t\tTestSlow (1h59m)\n")
+	got := map[string]*result{"TestSlow": running, "TestPass": {action: "pass"}}
+	var report strings.Builder
+	if v := judge(&report, sortedKeys(tests), tests, got, nil, gateArm64, true); v.ok {
+		t.Fatal("an unfinished test fails the run")
+	}
+	text := report.String()
+	for _, want := range []string{"INTERRUPTED TestSlow: started without a final result", "panic: test timed out after 2h0m0s", "TestSlow (1h59m)", "NO RESULT TestQueued: selected but never reported"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("report lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "progress") > unfinishedTail {
+		t.Errorf("the report shows only the tail of the output:\n%s", text)
+	}
+}
+
 func TestInterruptedRunnerPrintsActiveTestOutput(t *testing.T) {
 	tests := map[string]gate{"TestActive": gateArm64, "TestPending": gateArm64}
 	active := &result{}
