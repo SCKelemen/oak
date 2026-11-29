@@ -20,7 +20,7 @@ import (
 // can share this environment without mutating its root.
 func proofEnvironment(model *compiler.SemanticModel) (*object.Environment, error) {
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	var variable map[string]bool
 	unavailable := map[*object.Error]bool{}
 	for _, stmt := range model.Tree.Root.Statements {

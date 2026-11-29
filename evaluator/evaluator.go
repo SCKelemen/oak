@@ -234,7 +234,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if indexExpr, ok := node.Function.(*ast.IndexExpression); ok {
 			if methodName, ok := indexExpr.Index.(*ast.Identifier); ok {
 				// This is a method call: recv.method(args)
-				return evalMethodCall(indexExpr.Left, methodName.Value, node.Arguments, env)
+				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env)
 			}
 		}
 		// Regular function call
@@ -442,37 +442,18 @@ func assignCached(node *ast.Identifier, env *object.Environment, val object.Obje
 }
 
 func evalIdentifier(node *ast.Identifier, env *object.Environment) object.Object {
-	// First check if it's an ADT type name - types are not values
-	// We need to check this BEFORE looking in the value store, because
-	// type names might have been incorrectly stored as empty records
+	// A value position first selects its lexical binding, including a
+	// quantifier binder whose spelling is also the name of a type.
+	if value, found := lookupCached(node, env); found {
+		return value
+	}
 	if !notTypeCached(node, env) {
-		// This is a type name, not a value - return NULL
-		// Don't look it up in the value store
 		return NULL
 	}
-
-	val, ok := lookupCached(node, env)
-	if !ok {
-		// Check built-in functions
-		if builtin, ok := getBuiltin(node.Value); ok {
-			return builtin
-		}
-		return newError("identifier not found: %s", node.Value)
+	if builtin, found := getBuiltin(node.Value); found {
+		return builtin
 	}
-
-	// If we got a value, check if it's an empty record that might be a type marker
-	// This is a workaround for the bug where type names are stored as empty records
-	if record, ok := val.(*object.Record); ok {
-		if len(record.Fields) == 0 {
-			// Empty record - check if this is actually a type name
-			if _, ok := env.GetADTType(node.Value); ok {
-				// This is a type, not a value - return NULL
-				return NULL
-			}
-		}
-	}
-
-	return val
+	return newError("identifier not found: %s", node.Value)
 }
 
 // Built-in functions
@@ -1078,6 +1059,13 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 		if realization, selected := selectRealization(fn); selected {
 			return applyFunction(realization, args)
 		}
+		fixed := len(fn.Parameters)
+		if fn.Variadic {
+			fixed--
+		}
+		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
+			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
+		}
 		extendedEnv := extendFunctionEnv(fn, args)
 		evaluated := Eval(fn.Body, extendedEnv)
 		object.ReleaseEnvironment(extendedEnv)
@@ -1322,9 +1310,12 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 		}
 	}
 	// Convert FunctionParameters to Identifiers
-	params := make([]*ast.Identifier, len(fn.Parameters))
-	for i, param := range fn.Parameters {
-		params[i] = param.Name
+	params := make([]*ast.Identifier, 0, len(fn.Parameters)+1)
+	if fn.Receiver != nil {
+		params = append(params, fn.Receiver.Name)
+	}
+	for _, param := range fn.Parameters {
+		params = append(params, param.Name)
 	}
 
 	env.MarkCaptured()
@@ -1344,41 +1335,32 @@ func evalFunctionStatement(fn *ast.FunctionStatement, env *object.Environment) o
 			methodKey := fmt.Sprintf("%s::%s", receiverTypeIdent.Value, fn.Name.Value)
 			env.Set(methodKey, function)
 		}
+	} else {
+		env.Set(fn.Name.Value, function)
 	}
-
-	// Also store as regular function (methods can be called as regular functions too)
-	env.Set(fn.Name.Value, function)
 	return function
 }
 
 // evalMethodCall evaluates a method call: recv.method(args)
-func evalMethodCall(recvExpr ast.Expression, methodName string, args []ast.Expression, env *object.Environment) object.Object {
+func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args []ast.Expression, env *object.Environment) object.Object {
 	// Evaluate receiver
 	recv := Eval(recvExpr, env)
 	if isError(recv) {
 		return recv
 	}
 
-	// Determine receiver type name
-	var receiverTypeName string
-	switch recv := recv.(type) {
-	case *object.ADTValue:
-		receiverTypeName = recv.TypeName
-	case *object.Record:
-		// For records, we need to know the record type name
-		// This is tricky - records don't store their type name
-		// For now, we'll need to infer it or store it
-		// Let's use a placeholder approach - we'll need to enhance this
-		return newError("method calls on records not yet fully supported")
-	default:
-		return newError("method calls not supported for type %s", recv.Type())
+	// Checked calls carry the exact receiver-qualified binding. The bare
+	// interpreter can also dispatch a sum value by its nominal type.
+	if methodKey == "" {
+		value, ok := recv.(*object.ADTValue)
+		if !ok {
+			return newError("cannot resolve method %s on receiver %s", methodName, recv.Type())
+		}
+		methodKey = value.TypeName + "::" + methodName
 	}
-
-	// Look up method: TypeName::methodName
-	methodKey := fmt.Sprintf("%s::%s", receiverTypeName, methodName)
 	method, ok := env.Get(methodKey)
 	if !ok {
-		return newError("method %s not found for type %s", methodName, receiverTypeName)
+		return newError("unknown method: %s", methodKey)
 	}
 
 	recv = copyValue(recv)
@@ -1551,26 +1533,20 @@ func evalAssignmentStatement(as *ast.AssignmentStatement, env *object.Environmen
 
 // Evaluate variant expression: .Ok or Status::Ok
 func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) object.Object {
-	var typeName string
-	var variantName string
-
+	variantName := ve.Variant.Value
+	typeName := ""
 	if ve.TypeName != nil {
-		// Type::Variant form
 		typeName = ve.TypeName.Value
-		variantName = ve.Variant.Value
-
-		// Verify the ADT type exists
-		_, ok := env.GetADTType(typeName)
-		if !ok {
-			return newError("unknown ADT type: %s", typeName)
-		}
+	} else if resolved, ok := env.VariantResolution(ve); ok {
+		typeName = resolved
 	} else {
-		// .Variant form - try to find the type by searching all ADT types
-		variantName = ve.Variant.Value
 		typeName = findADTTypeForVariant(variantName, env)
-		if typeName == "" {
-			return newError("cannot infer type for variant: .%s", variantName)
-		}
+	}
+	if typeName == "" {
+		return newError("cannot infer unique type for variant: .%s", variantName)
+	}
+	if _, ok := env.GetADTType(typeName); !ok {
+		return newError("unknown ADT type: %s", typeName)
 	}
 
 	// Evaluate payload if present
@@ -1595,21 +1571,19 @@ func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) o
 
 // Find ADT type that contains the given variant name
 func findADTTypeForVariant(variantName string, env *object.Environment) string {
-	// Search current environment
-	for name, adtType := range env.GetAllADTTypes() {
-		for _, variant := range adtType.Variants {
+	found := ""
+	for name, adt := range env.GetAllADTTypes() {
+		for _, variant := range adt.Variants {
 			if variant.Name == variantName {
-				return name
+				if found != "" {
+					return ""
+				}
+				found = name
+				break
 			}
 		}
 	}
-
-	// Search outer environments
-	if outer := env.GetOuter(); outer != nil {
-		return findADTTypeForVariant(variantName, outer)
-	}
-
-	return ""
+	return found
 }
 
 // Evaluate record literal: { field1: value1, field2: value2, ... }

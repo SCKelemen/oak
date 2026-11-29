@@ -122,11 +122,9 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	if err != nil {
 		return nil, fmt.Errorf("prove: loading the program in the interpreter: %w", err)
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return nil, err
 	}
 	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
 	// Each theorem is prepared in order (its domains through the checker
@@ -685,17 +683,12 @@ func GoEnumeration(model *compiler.SemanticModel, name string, cases int) (Resul
 	if err != nil {
 		return Result{}, false
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	var theorem *ast.FunctionStatement
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-			if fn.Theorem && fn.Name.Value == name {
-				theorem = fn
-			}
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return Result{}, false
 	}
-	if theorem == nil {
+	theorem := functions[name]
+	if theorem == nil || !theorem.Theorem {
 		return Result{}, false
 	}
 	p := prepare(env, model.TypeChecker, functions, declarationsOf(model.Tree.Root, model.TypeChecker), theorem, cases, false)

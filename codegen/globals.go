@@ -27,7 +27,7 @@ func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeC
 	cg.globalTypes = make(map[string]localContainer)
 	cg.mutatedGlobals = mutatedGlobals(program)
 	cg.foldEnv = object.NewEnvironment()
-	cg.foldEnv.SetArithmeticWidths(tc.ArithmeticType)
+	cg.foldEnv.SetCheckedTypes(tc)
 	cg.constantGlobals = make(map[string]bool)
 	if cg.nativeGlobals == nil {
 		cg.nativeGlobals = make(map[string]bool)
@@ -363,7 +363,7 @@ func (cg *CodeGenerator) emitFoldedConstant(expr ast.Expression, tc *typechecker
 	env := cg.foldEnv
 	if env == nil {
 		env = object.NewEnvironment()
-		env.SetArithmeticWidths(tc.ArithmeticType)
+		env.SetCheckedTypes(tc)
 	}
 	value := evaluator.Eval(expr, env)
 	fail := func(format string, args ...any) {

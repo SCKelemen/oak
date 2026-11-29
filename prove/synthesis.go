@@ -446,25 +446,13 @@ func synthesisDecide(model *compiler.SemanticModel, names []string, cases int) (
 	if len(names) == 0 {
 		return nil, nil
 	}
-	// The interpreter otherwise resolves an implicit variant by name alone.
-	// Carry the checker's resolution into the checked tree so e.g. .On cannot
-	// silently switch between a protocol's State and Step enums.
-	walkAST(model.Tree.Root, func(node ast.Node) {
-		if expr, ok := node.(*ast.VariantExpression); ok && expr.TypeName == nil {
-			if name, resolved := model.TypeChecker.VariantResolution(expr); resolved {
-				expr.TypeName = &ast.Identifier{Token: expr.Token, Value: name}
-			}
-		}
-	})
 	env, err := proofEnvironment(model)
 	if err != nil {
 		return nil, fmt.Errorf("synthesis: loading checked source: %w", err)
 	}
-	functions := map[string]*ast.FunctionStatement{}
-	for _, stmt := range model.Tree.Root.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil {
-			functions[fn.Name.Value] = fn
-		}
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		return nil, err
 	}
 	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
 	checks := make([]SynthesisCheck, 0, len(names))

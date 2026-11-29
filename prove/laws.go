@@ -127,6 +127,9 @@ func LawObligations(tree *compiler.SyntaxTree) error {
 // the protocol invariants' base and step obligations, then the operator
 // laws.
 func Obligations(tree *compiler.SyntaxTree) error {
+	if _, err := proofFunctions(tree.Root); err != nil {
+		return err
+	}
 	if err := ProtocolObligations(tree); err != nil {
 		return err
 	}
