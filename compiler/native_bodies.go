@@ -31,7 +31,7 @@ import (
 // are reported), and its Oak body stays as the portable realization. A
 // function outside the backend's subset is left to the C backend, with the
 // reason reported as information.
-func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker) nativeLowering {
+func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
@@ -111,12 +111,16 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// lowered all the same — a package compiled for its exports has no
 	// entry point of its own, and a test lowers each function it names.
 	graph := nativegen.BuildCallGraph(functions)
+	var siblingTargets map[string][]string
+	if comp.options.Target.AsmArch() == asm.ArchArm64 {
+		siblingTargets = graph.SiblingTargets()
+	}
 	// An executable's bodies that main does not reach are not lowered at
 	// all (Options.EntryReachable): the C backend keeps them, and no
 	// verdict, fallback, or verifier time is spent on code no path runs.
 	var live map[string]bool
 	if comp.options.EntryReachable {
-		live = graph.EntryReachable()
+		live = graph.ReachableFromEntry(entryName)
 	}
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
@@ -164,6 +168,12 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// its `static const`.
 		source := fn
 		lane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+		if siblingTargets != nil {
+			lane.RecursiveGroup = siblingTargets[fn.Name.Value]
+			if lane.RecursiveGroup == nil {
+				lane.RecursiveGroup = []string{}
+			}
+		}
 		lane.UnrollFillsEligible = nativegen.CanUnrollFills(source, tc, constants)
 		lane.LoopRewrites = nativegen.AnalyzeLoopRewriteEligibility(source, functions, tc)
 		// The processor decides the rv64 lane's vector lowering: the fixed
@@ -753,8 +763,19 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 		return out
 	}
 	eligible := codegen.ConstantScalarGlobals(root)
+	visitFoldedGlobals(root, tc, func(decl *ast.VariableDeclaration, value object.Object) {
+		if c, ok := foldedScalarGlobal(eligible, decl, value); ok {
+			out[decl.Name.Value] = c
+		}
+	})
+	return out
+}
+
+// visitFoldedGlobals evaluates static initializers in declaration order at
+// their checked widths. Each consumer selects the storage it can represent.
+func visitFoldedGlobals(root *ast.Program, tc *typechecker.TypeChecker, visit func(*ast.VariableDeclaration, object.Object)) {
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(tc.ArithmeticType)
+	env.SetCheckedTypes(tc)
 	folded := map[string]bool{}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
@@ -770,26 +791,32 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 			continue
 		}
 		folded[decl.Name.Value] = true
-		typeName, isIdent := decl.Type.(*ast.Identifier)
-		if _, isEligible := eligible[decl.Name.Value]; !isEligible || !isIdent || !constantScalarTypes[typeName.Value] {
-			continue
-		}
-		value, bound := env.Get(decl.Name.Value)
-		if !bound {
-			continue
-		}
-		switch v := value.(type) {
-		case *object.Integer:
-			out[decl.Name.Value] = asm.Constant{Type: typeName.Value, Value: uint64(v.Value)}
-		case *object.Boolean:
-			bit := uint64(0)
-			if v.Value {
-				bit = 1
-			}
-			out[decl.Name.Value] = asm.Constant{Type: typeName.Value, Value: bit}
+		if value, bound := env.Get(decl.Name.Value); bound {
+			visit(decl, value)
 		}
 	}
-	return out
+}
+
+func foldedScalarGlobal(eligible map[string]*ast.VariableDeclaration, decl *ast.VariableDeclaration, value object.Object) (asm.Constant, bool) {
+	typeName, named := decl.Type.(*ast.Identifier)
+	if !named || eligible[decl.Name.Value] != decl || !constantScalarTypes[typeName.Value] {
+		return asm.Constant{}, false
+	}
+	return scalarConstantValue(typeName.Value, value)
+}
+
+func scalarConstantValue(typeName string, value object.Object) (asm.Constant, bool) {
+	switch v := value.(type) {
+	case *object.Integer:
+		return asm.Constant{Type: typeName, Value: uint64(v.Value)}, true
+	case *object.Boolean:
+		bit := uint64(0)
+		if v.Value {
+			bit = 1
+		}
+		return asm.Constant{Type: typeName, Value: bit}, true
+	}
+	return asm.Constant{}, false
 }
 
 // joinLines spells the kept lines for the diagnostic.

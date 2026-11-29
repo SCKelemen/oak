@@ -69,7 +69,7 @@ func TestE2EInlinedHelperCarriesCallerProof(t *testing.T) {
 	if body == "" {
 		t.Fatal("sum_guarded not emitted")
 	}
-	if strings.Contains(body, "oak_index") || strings.Contains(body, "oak_lv_idx") {
+	if strings.Contains(body, "oak_0index") || strings.Contains(body, "oak_lv_idx") {
 		t.Errorf("sum_guarded carries a bounds check after inlining:\n%s", body)
 	}
 	if strings.Contains(body, "oak_byte_at(") || strings.Contains(body, "oak_weighted(") {
@@ -82,13 +82,13 @@ func TestE2EInlinedHelperCarriesCallerProof(t *testing.T) {
 	if firstSmall == "" {
 		t.Fatal("first_small not emitted")
 	}
-	if strings.Contains(firstSmall, "oak_index") {
+	if strings.Contains(firstSmall, "oak_0index") {
 		t.Errorf("first_small carries a bounds check after inlining:\n%s", firstSmall)
 	}
 	// The helper definitions keep their own checks: their indices are
 	// unconstrained.
 	helper := regexp.MustCompile(`(?s)\nOAK_INLINE u8 oak_byte_at\([^)]*\) \{.*?\n}\n`).FindString(code)
-	if helper == "" || !strings.Contains(helper, "oak_index") {
+	if helper == "" || !strings.Contains(helper, "oak_0index") {
 		t.Errorf("byte_at's own definition lost its check:\n%s", helper)
 	}
 	if _, exit, abnormal := buildAndRunFrom(t, "inline_helpers", New().WithSource("inline.oak", inlineHelperProgram)); abnormal || exit != 0 {

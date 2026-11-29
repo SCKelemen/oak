@@ -143,6 +143,15 @@ func TestOakCancellationBitmap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, solver)
+	cmd.Env = append(os.Environ(), "OAK_SOLVER_CANCEL_FD=3", "OAK_SOLVER_VARIANT=0")
+	checkOakCancellationBitmap(t, cmd)
+}
+
+func checkOakCancellationBitmap(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
 	bitmap, err := os.CreateTemp(t.TempDir(), "cancel")
 	if err != nil {
 		t.Fatal(err)
@@ -159,11 +168,7 @@ func TestOakCancellationBitmap(t *testing.T) {
 	// A one-bit constant true, one term and one root.
 	words := []uint32{1, 0, 1, 64, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0}
 	th := oakTheorem{Problems: []asm.Problem{{Words: words, Terms: 1}}}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, solver)
 	cmd.ExtraFiles = []*os.File{reader}
-	cmd.Env = append(os.Environ(), "OAK_SOLVER_CANCEL_FD=3", "OAK_SOLVER_VARIANT=0")
 	cmd.Stdin = bytes.NewReader(encodeProblems([]oakTheorem{th, th}, nil, 0, 64))
 	out, err := cmd.CombinedOutput()
 	if err != nil {

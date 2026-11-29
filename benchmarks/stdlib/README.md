@@ -37,7 +37,13 @@ of Oak's median time to Go's.
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
 | `bits/count_ones`, `bits/zeros`, `bits/reverse`, `bits/rotate`, `bits/carry`, `bits/mul_wide` | `bits.count_ones_u64`; `leading_zeros`/`trailing_zeros`/`bit_len`; `reverse_bits`/`reverse_bytes`; `rotate_left_u64`/`rotate_right_u32`; `add_carry`/`sub_borrow`; `mul_wide_u64` (the last four as dependent chains) | `math/bits` | compiler builtins (`__builtin_popcountll`, `clzll`, `ctzll`, `bswap64`, overflow builtins, `unsigned __int128`) | 4,000,000 u64 of mixed bit lengths |
+| `url/parse_ipv6` | `url_parse` with IPv6 validation | `net/url.Parse` + `netip.ParseAddr` | — | 65,536 references, one quarter each compressed, IPv4-embedded, expanded, and invalid double compression |
+| `bitset/count` | `bitset.count_ones` | `math/bits.OnesCount8` | — | 1 MiB of bytes with three high padding bits set in the final byte |
+| `bitset/find_set`, `bitset/find_clear` | Repeated `bitset_find_next` | Sum matching positions with `math/bits.TrailingZeros8` | — | 1 MiB with one match per 4 KiB and three matching padding bits outside the logical width |
 | `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
+| `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
+| `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |
+| `cmp/clamp` | `cmp.clamp` over a span | `min(max(x, low), high)` loop | plain C loop | 4,000,000 u32 |
 | `varint/encode`, `varint/decode` | `varint_encode`/`varint_decode` (canonical LEB128) | `encoding/binary` `PutUvarint`/`Uvarint` | plain LEB128 loop | 1,000,000 u64, lengths 1..10 bytes uniform |
 | `encoding/base64_encode`, `encoding/base64_decode` | `base64_encode`/`base64_decode` (strict, padded) | `encoding/base64` `StdEncoding` | — | 16 MiB random bytes |
 | `encoding/hex_encode`, `encoding/hex_decode` | `hex_encode`/`hex_decode` | `encoding/hex` | — | 16 MiB random bytes |
@@ -47,9 +53,31 @@ of Oak's median time to Go's.
 | `random/xoshiro` | `random_next` | a Go xoshiro256** in the harness | — | 100,000,000 draws |
 | `random/pcg` | — | `math/rand/v2` PCG (no Oak counterpart; context only) | — | 100,000,000 draws |
 | `uuid/v7_format` | `uuid_v7` + `uuid_format` | a Go implementation of the same layout in the harness | — | 1,000,000 UUIDs |
+| `uuid/format`, `uuid/format_simd`, `uuid/parse` | `uuid_format` (lowercase), `uuidsimd_format` (one call), `uuid_parse` (strict) | `encoding/hex` over the five groups and a 256-entry value table, the way `github.com/google/uuid` formats and parses, written in the harness | a table-driven loop in the bridge (`c_plain`) | 1,000,000 random values and their hyphenated text |
+| `uuid/v4`, `uuid/v7_monotonic`, `uuid/v4_batch`, `uuid/v7_monotonic_batch` | `uuid_v4`, `uuid_v7_monotonic` (eight values per millisecond), and their batch forms (one call; eight per batch for the monotonic one) | a Go implementation of the same layout and counter rule in the harness | the same in C in the bridge (`c_plain`) | 1,000,000 UUIDs |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
+| `strconv/parse_u64`, `strconv/parse_i64`, `strconv/format_u64`, `strconv/format_i64` | `strconv.parse_u64`, `parse_i64`, `format_u64`, `format_i64` at an offset | `strconv.ParseUint`, `ParseInt`, `AppendUint`, `AppendInt` | — | the same 1,000,000 numbers; the signed workloads read the text as `i64` (above the maximum is out of range) and format the bit patterns as `i64` |
+| `strided/compose` | sixteen movement operations per chain (four rounds of `permute`, `shrink`, `expand`, `shrink`) through `strided.Strided` values | the same operations over a struct of ten `uint32` | the same over a C struct | 1,000,000 chains |
+| `strided/index_view`, `strided/index_copy` | summing a buffer through a permuted and shrunk view with `strided.address`; materializing the view into a contiguous buffer first, then summing | the same loops | the same loops | 786,432 of 1,048,576 u32 (not scaled) |
+| `strided/walk_view_order_*`, `strided/walk_memory_order_*` | summing an `n × n` buffer through its transpose in the order of the view's shape, and with the stride-one axis innermost | the same loops | the same loops, unchecked | `n` = 128, 1024, 4096: 64 KiB, 4 MiB, 64 MiB of u32 (not scaled) |
 | `time/format_rfc3339`, `time/parse_rfc3339` | `format_rfc3339` (9 fraction digits, `Z`), `parse_rfc3339` | `time.AppendFormat`, `time.Parse(RFC3339Nano)` | — | 1,000,000 instants in ±2^61 ns |
+| `crdt/gcounter_merge_{8,64,1024}`, `crdt/pncounter_merge_{8,64,1024}` | `gcounter_merge`, `pncounter_merge` in place | a slice loop with `max`; `go-map`: a `map[uint32]uint64` by actor | — | 2^24 words joined per run, 16 source vectors round-robin |
+| `crdt/lww_merge` | fold of `lww_merge` | the same comparison on a struct | — | 1,000,000 records, timestamps in 0..4095 |
+| `crdt/mvreg_merge` | `dots_merge` | the same two-pointer join over slices | — | 1,000,000 joins of two 8-sibling registers, 64 actors |
+| `crdt/orset_ops_{1k,100k}` | `awset_add` / `awset_remove` | the same layout with `copy` | — | 100,000 (2,000) mutations on a 1,000 (100,000) element set |
+| `crdt/orset_merge_{1k,100k}` | `dots_merge` | slices; `go-map`: maps joined by definition, then sorted | — | 2,000 (20) joins of two replicas that differ in 20% of the elements |
+| `crdt/orset_delta_{1k,100k}`, `crdt/orset_sync_full_{1k,100k}` | `dots_apply_delta` per recorded delta; one `dots_merge` of the mutated replica | the same in place with `slices.Insert`/`Delete`; the same join | — | 1,000 deltas; 2,000 (20) full merges reaching the same state |
+| `crdt/gset_merge_100k` | `gset_merge` | the same branch-light two-pointer union | — | 20 unions of two 100,000-element sets |
+| `crdt/seq_type_{1k,100k}` | `seq_insert` at the end of an empty document, by actor 0 | the same layout (`goref/crdt_seq.go`): slices, `slices.Insert` | — | 1,000,000 inserts: 1,000 documents of 1,000 elements (10 of 100,000) |
+| `crdt/seq_random_{1k,100k}` | `seq_insert` and `seq_delete` (one in four) at uniformly random visible positions, by actor 1 | the same | — | 100,000 (2,000) edits on a document of 1,000 (100,000) elements typed in runs of 64 by actors 0 and 2, so the editor's nodes go to the middle of the id-sorted array |
+| `crdt/seq_merge_{1k,100k}` | `seq_merge` of two divergent replicas, then `seq_index` of the result | the same two-pointer union and threaded walk | — | 2,000 (20) merges of two replicas of the document above that made 40 (4,000) random edits each |
+| `crdt/encode_{gset_100k,orset_100k,seq_typed_100k,seq_edited_1k}`, `crdt/decode_…` | `gset_encode`, `dots_encode`, `seq_encode` (validity check, size pass, write) and `gset_decode`, `dots_decode`, `seq_decode` (validating scan, then fill) | the same algorithms over slices with `encoding/binary` (`goref/crdt_codec.go`); the encoded bytes must be equal | — | 20 encodings or decodings of the G-Set's first operand, of the 100k observed-remove set's base and of the 100k typed document; 500 of the 1k document after its 2,000 random edits (2,531 nodes). Items are elements and bytes are encoded bytes, so bytes per item is the encoded size of an element |
+
+| `probabilistic_filters/{bloom,blocked,counting,cuckoo,quotient}_{add,hit,miss}`, `…/{counting,cuckoo,quotient}_remove`, `…/xor{8,16}_{build,hit,miss}`, `…/fuse8_{build,hit,miss}`, `…/cuckoo_{hit,miss}_batch`, each `_l2` and `_mem`; `…/legacy_{bloom,blocked}_{add,hit,miss}` | `probabilistic/filters` at 12 bits per key and 8 probes (Bloom family), 71.5% load (cuckoo, quotient), 1.23 n + 32 cells (xor); the `legacy_` rows run the flat `filters` package at the same bits and probes | the same algorithms written over Go slices in `goref/probabilistic_filters.go` (identical counts required); no twin for the `legacy_`, `fuse8_` and `_batch` rows | — | 750,000 keys (`_l2`, every filter inside a 16 MiB L2) and 24,000,000 keys (`_mem`, every filter beyond the last-level cache); SplitMix64 keys, a disjoint stream for the misses |
+
+| `intrusive/list_*`, `intrusive/rb_*`, `intrusive/hash_*`, `intrusive/heap_*` | package `intrusive` (index-linked hooks in caller arrays); `oak_legacy` is the flat prelude's `dlist_*` / `min_heap_*` | the same index-linked structures written in Go (`go`), `container/list` (`go_container`), `map` (`go_map`), `container/heap` | pointer-linked `list_head`-style list, red-black tree with `rb_node`-layout nodes, `hlist`-style chains, array heap with back-references | lists 100,000 x 10 rounds to 1,000,000; trees and hash find 1,000 x 1,000 rounds, 100,000 x 10, 1,000,000; hash insert/erase and heap 1,000,000 |
+| `intrusive_layout/*` | variants against the package's simple form, same checksum: hooks embedded in 16/64/256-byte records, sorted span and Eytzinger search, bulk builds, batched lookups, timer wheel against heap | — | embedded-hook tree records, 4-ary and plain heaps | 1,000 to 4,000,000 elements, stated per row in RESULTS.md |
 
 The Oak side of each workload is a small `package main` under `oak/<pkg>/`
 exposing `bench_*` wrappers that take views and spans and return counts or
@@ -79,8 +107,7 @@ definitions, and the package name to `PACKAGES` in `run.py`. Corpus
 generators must be added to both `runner.h` and `goref/corpus.go`.
 Planned once the packages land on `specification`: `float` (shortest
 formatting and correctly rounded parsing against `strconv`), `path`
-(clean and match against Go's `path`), `url` (parse and resolve against
-`net/url`), `grapheme` (segmentation against `x/text`).
+(clean and match against Go's `path`), URL reference resolution against `net/url`, `grapheme` (segmentation against `x/text`).
 
 See [RESULTS.md](RESULTS.md) for the recorded baselines.
 The per-package status table `stdlib/VERIFICATION.md` carries the latest

@@ -108,6 +108,9 @@ func (tc *TypeChecker) registerAbstractTypes() {
 		underlying := tc.abstractTypes[fresh]
 		if def, isADT := tc.adtTypes[underlying]; isADT {
 			tc.adtTypes[fresh] = def
+			// Sealing changes which constructors the importer may name. The
+			// represented payloads still carry the same borrows as the source.
+			tc.adtPayloadTypes[fresh] = tc.adtPayloadTypes[underlying]
 			continue
 		}
 		if named, ok := tc.env.GetType(underlying); ok {
@@ -171,8 +174,9 @@ func (tc *TypeChecker) checkAbstractCoercion(callee string, expr *ast.Invocation
 		return nil, true
 	}
 	if !got.Equals(want) {
+		wantSpelling, gotSpelling := tc.spellPair(want, got)
 		d := tc.addTypeDiagnostic(expr, CodeSignatureType,
-			fmt.Sprintf("sealed boundary expects %s, got %s", modules.DemangleText(fmt.Sprint(want)), modules.DemangleText(fmt.Sprint(got))))
+			fmt.Sprintf("sealed boundary expects %s, got %s", modules.DemangleText(wantSpelling), modules.DemangleText(gotSpelling)))
 		d.AddNote("values cross a sealed import only through its signature's declared types")
 		return nil, true
 	}
@@ -203,7 +207,8 @@ func (tc *TypeChecker) opaqueOwner(typeName string) (string, bool) {
 	if owner, ok := tc.opaqueTypes[typeName]; ok {
 		return owner, true
 	}
-	if inst, ok := tc.adtInstantiations[typeName]; ok {
+	if tc.adtInstantiations[typeName] {
+		inst := tc.specializationNames[typeName]
 		if owner, ok := tc.opaqueTypes[inst.ADT]; ok {
 			return owner, true
 		}
@@ -261,8 +266,9 @@ func (tc *TypeChecker) CheckSignatureObligations(obligations []SignatureObligati
 		}
 		got := Instantiate(scheme, NewUnifier())
 		if got == nil || !signatureTypesIdentical(got, want) {
+			gotSpelling, wantSpelling := tc.spellPair(got, want)
 			d := tc.addTypeDiagnostic(obligation.Node, CodeSignatureType,
-				fmt.Sprintf("signature member %s has type %s, but the signature requires %s", obligation.Member, modules.DemangleText(fmt.Sprint(got)), modules.DemangleText(fmt.Sprint(want))))
+				fmt.Sprintf("signature member %s has type %s, but the signature requires %s", obligation.Member, modules.DemangleText(gotSpelling), modules.DemangleText(wantSpelling)))
 			d.AddNote("a sealed import checks the package against the signature exactly; the declaration must have the promised type")
 		}
 	}
@@ -283,8 +289,9 @@ func (tc *TypeChecker) checkSharedTypeMember(obligation SignatureObligation) {
 		got = &ADTType{Name: obligation.Internal}
 	}
 	if !signatureTypesIdentical(got, want) {
+		gotSpelling, wantSpelling := tc.spellPair(got, want)
 		d := tc.addTypeDiagnostic(obligation.Node, CodeSignatureType,
-			fmt.Sprintf("signature type member %s is %s, but the signature shares it as %s", obligation.Member, modules.DemangleText(fmt.Sprint(got)), modules.DemangleText(fmt.Sprint(want))))
+			fmt.Sprintf("signature type member %s is %s, but the signature shares it as %s", obligation.Member, modules.DemangleText(gotSpelling), modules.DemangleText(wantSpelling)))
 		d.AddNote("`Name: type = T` requires the package's type to be exactly T")
 	}
 }

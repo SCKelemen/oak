@@ -27,8 +27,7 @@ func AnalyzeLoopRewriteEligibility(fn *ast.FunctionStatement, functions map[stri
 		return LoopRewriteEligibility{}
 	}
 	body := inlineBody(fn, functions)
-	body = cloneNode(body).(ast.Expression)
-	body, _ = forwardSingleUseSpans(body)
+	body, _ = forwardSpansInCheckedBody(body, functions)
 	block, isBlock := body.(*ast.BlockExpression)
 	if !isBlock || block.Block == nil {
 		return LoopRewriteEligibility{}

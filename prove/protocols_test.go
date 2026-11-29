@@ -1,6 +1,8 @@
 package prove
 
 import (
+	"github.com/SCKelemen/oak/compiler"
+
 	"strings"
 	"testing"
 )
@@ -45,5 +47,28 @@ main: (): i32 = 0
 	}
 	if r := got["Lax: guards of pump from Idle"]; r.Status != Refuted || !r.Advisory || !strings.Contains(r.Detail, "amount = 4") {
 		t.Errorf("Lax: %+v", r)
+	}
+}
+
+// A consumer can supply a checked model directly without the obligation
+// rewrite. Matching names in that source do not establish an invariant.
+func TestProtocolObligationsRequireGeneratorOrigin(t *testing.T) {
+	src := `
+Gate: protocol = { initial Closed; stay: Closed -> Closed }
+false_claim: theorem (s: GateState) = false
+false_claim__base: theorem () = true
+false_claim__step: theorem () = true
+main: (): i32 = 0
+`
+	model, err := compiler.New().WithSource("user-obligations.oak", src).Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := Theorems(model, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 || rows[0].Status != Refuted || !rows[0].Invariant || rows[1].Status != Decided || rows[2].Status != Decided {
+		t.Fatalf("unrelated declarations affected the reachable claim: %+v", rows)
 	}
 }

@@ -72,8 +72,8 @@ func TestStatefulCopySourceClosure(t *testing.T) {
 	for _, dependency := range []struct {
 		path, embedded, digest string
 	}{
-		{"bytes.oak", stdlib.Packages["bytes"], "cc6c98c65c951d24df2c1e307d806069d1b49b91cde40ca78aabeba65233c712"},
-		{"std.oak", stdlib.Prelude, "10bbc09408ba76fccbac59f06936411e29eff8b81777c788b2b77b8e57eaa0e7"},
+		{"bytes.oak", stdlib.Packages["bytes"], "fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b"},
+		{"std.oak", stdlib.Prelude, "145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d"},
 	} {
 		disk, err := os.ReadFile(filepath.Join("..", "stdlib", dependency.path))
 		if err != nil {
@@ -340,7 +340,7 @@ func TestStatefulCopyCallerMemoryFixtures(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if failure, ok := result.(*object.Error); ok {
 			t.Fatal(failure.Message)

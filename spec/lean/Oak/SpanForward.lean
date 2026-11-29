@@ -50,4 +50,31 @@ theorem eval_subst_app (env : String → Nat) (x : String) (a arg : Expr) (f : N
     eval env (subst x a (.app f arg)) = eval env (.letIn x a (.app f arg)) := by
   simp [eval, subst, h]
 
+/-- Initializing a descriptor may trap or change observable state. -/
+inductive Outcome (σ α : Type) where
+  | trap (state : σ)
+  | value (state : σ) (result : α)
+
+abbrev Action (σ α : Type) := σ → Outcome σ α
+
+def thenDo (first : Action σ α) (next : α → Action σ β) : Action σ β :=
+  fun state => match first state with
+    | .trap final => .trap final
+    | .value final x => next x final
+
+/-- Moving a descriptor into an unconditional call preserves its trap,
+effects and value if every earlier argument is a total read and its
+combined value is stable across the initializer. Literal arguments are
+always stable; arbitrary reads are stable when the initializer leaves
+state unchanged. Later arguments and the call may have arbitrary effects. -/
+theorem forward_after_stable_reads (init : Action σ α) (read : σ → β)
+    (rest : β → α → Action σ γ)
+    (stable : ∀ s s' x, init s = .value s' x → read s' = read s) :
+    thenDo init (fun x s' => rest (read s') x s') =
+      fun s => thenDo init (rest (read s)) s := by
+  funext s
+  cases h : init s with
+  | trap final => simp [thenDo, h]
+  | value final x => simp [thenDo, h, stable s final x h]
+
 end Oak.SpanForward

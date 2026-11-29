@@ -92,7 +92,12 @@ func (tc *TypeChecker) closureCaptures(fn *ast.FunctionLiteral) []string {
 				walkExpr(e.High, locals)
 			}
 		case *ast.InvocationExpression:
-			walkExpr(e.Function, locals)
+			// A refinement name in callee position denotes its checked
+			// constructor. Only the arguments can capture values.
+			callee, named := e.Function.(*ast.Identifier)
+			if !named || tc.refinements[callee.Value] == nil {
+				walkExpr(e.Function, locals)
+			}
 			for _, arg := range e.Arguments {
 				walkExpr(arg, locals)
 			}

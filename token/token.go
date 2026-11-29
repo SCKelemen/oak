@@ -1,6 +1,9 @@
 package token
 
-import "strconv"
+import (
+	"sort"
+	"strconv"
+)
 
 type TokenKind int
 
@@ -189,6 +192,17 @@ func Lookup(candidate string) TokenKind {
 		return tok
 	}
 	return IDENT
+}
+
+// Keywords lists the reserved words, sorted (the language server's
+// completion offers them).
+func Keywords() []string {
+	words := make([]string, 0, len(keywords))
+	for word := range keywords {
+		words = append(words, word)
+	}
+	sort.Strings(words)
+	return words
 }
 
 // IsKeyword reports whether the kind is a reserved word.

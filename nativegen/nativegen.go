@@ -33,6 +33,7 @@ import (
 	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -354,6 +355,7 @@ type recordLayout struct {
 	// returned by value on the native lane (AAPCS64 flattens the lane
 	// array into the composite's members, an HFA question v1 leaves to C).
 	hasVec bool
+	hfa    homogeneousFloats
 	fields map[string]recordField
 	order  []string
 	// A tagged union (ADT) is a synthetic record: the u32 field "tag" at
@@ -434,49 +436,42 @@ type recordParam struct {
 // isHFA reports a homogeneous floating-point aggregate (all fields one
 // float type, at most four): AAPCS64 passes it in v registers, which v1
 // leaves to the C backend.
-func (l *recordLayout) isHFA() bool {
-	if len(l.order) == 0 {
-		return false
-	}
-	first, _ := hfaMember(l.fields[l.order[0]])
-	if !first.isFloat {
-		return false
-	}
-	// An array field's elements are members in their own right (AAPCS64
-	// §5.9.5.3 counts the fundamental data types of the composite), so
-	// `[4]f32` is an HFA and `[8]f32` a 32-byte composite by reference.
-	members := int64(0)
-	for _, name := range l.order {
-		field := l.fields[name]
-		member, count := hfaMember(field)
-		if field.kind == fieldRecord || member != first {
-			return false
-		}
-		members += count
-	}
-	return members <= 4
+func (l *recordLayout) isHFA() bool { return l.hfa.members != 0 }
+
+// AAPCS64 counts the fundamental floats of the full composite. Nested
+// records already have their classification when their parent is placed.
+type homogeneousFloats struct {
+	bits    uint8
+	members uint8
 }
 
-// hfaMember is a field's fundamental data type and member count for the
-// HFA rule: a float vector field is its lanes — the C backend's lane array
-// `struct { f32 lanes[4]; }` flattens into four float members (a lone
-// `simd.F32x4` field makes an HFA; two are eight members, a 32-byte
-// composite by reference); an array is its elements.
-func hfaMember(field recordField) (scalar, int64) {
-	if field.typ.isVec {
-		if !field.typ.laneFloat {
-			return field.typ, 1
+func (l *recordLayout) classifyFloats() homogeneousFloats {
+	var aggregate homogeneousFloats
+	for _, name := range l.order {
+		field := l.fields[name]
+		var element homogeneousFloats
+		switch {
+		case field.layout != nil:
+			element = field.layout.hfa
+		case field.typ.isVec && field.typ.laneFloat:
+			element = homogeneousFloats{uint8(field.typ.laneBits), uint8(field.typ.lanes)}
+		case field.typ.isFloat:
+			element = homogeneousFloats{uint8(field.typ.bits), 1}
+		default:
+			return homogeneousFloats{}
 		}
-		lane := scalars["f32"]
-		if field.typ.laneBits == 64 {
-			lane = scalars["f64"]
+		count := int64(1)
+		if field.kind == fieldArray {
+			count = field.length
 		}
-		return lane, int64(field.typ.lanes)
+		if element.members == 0 || count > int64((4-aggregate.members)/element.members) ||
+			(aggregate.members != 0 && element.bits != aggregate.bits) {
+			return homogeneousFloats{}
+		}
+		aggregate.bits = element.bits
+		aggregate.members += uint8(count) * element.members
 	}
-	if field.kind == fieldArray {
-		return field.typ, field.length
-	}
-	return field.typ, 1
+	return aggregate
 }
 
 // arrayLayout is an owned array of scalars `[N]T` seen as a value: the
@@ -493,6 +488,7 @@ func (g *generator) arrayLayout(elem scalar, length int64) *recordLayout {
 	rep := fieldRepresentations[elem.name]
 	size := int64(rep.Size) * length
 	layout := &recordLayout{name: key, size: size, align: int64(rep.Alignment), hasFloat: elem.isFloat, fields: map[string]recordField{"": {kind: fieldArray, typ: elem, length: length, size: size}}, order: []string{""}}
+	layout.hfa = layout.classifyFloats()
 	g.layouts[key] = layout
 	return layout
 }
@@ -516,6 +512,9 @@ func (g *generator) arrayLayoutOf(expr ast.Expression) (*recordLayout, bool) {
 func (g *generator) valueLayoutOf(typ ast.Expression) (layout *recordLayout, isValue bool, err error) {
 	if name, isRecord := g.recordTypeName(typ); isRecord {
 		layout, err = g.layoutOf(name)
+		if err == nil && layout.align > 8 && !layout.hasVec {
+			return nil, true, unsupported("over-aligned record %s requires the platform aggregate ABI", name)
+		}
 		return layout, true, err
 	}
 	if layout, isArray := g.arrayLayoutOf(typ); isArray {
@@ -575,7 +574,7 @@ func Composites(records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTT
 
 // composite is the layout as the checker and verifier see it.
 func (l *recordLayout) composite() asm.Composite {
-	out := asm.Composite{Size: l.size, HFA: l.isHFA()}
+	out := asm.Composite{Size: l.size, HFA: l.isHFA(), OverAligned: l.align > 8}
 	for _, name := range l.order {
 		field := l.fields[name]
 		placed := asm.CompositeField{Name: name, Offset: field.offset, Size: field.size}
@@ -732,6 +731,7 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	}
 	layout.size = int64(placed.Size)
 	layout.align = int64(placed.Alignment)
+	layout.hfa = layout.classifyFloats()
 	g.layouts[name] = layout
 	return layout, nil
 }
@@ -1291,8 +1291,10 @@ func unsupported(format string, args ...interface{}) Unsupported {
 type generator struct {
 	// rvLane marks the rv64 lane's embedding: the AArch64-only lowerings
 	// (the atomics) leave the function to the C backend there.
-	rvLane bool
-	fn     *ast.FunctionStatement
+	rvLane         bool
+	recursiveGroup []string
+	tailExits      map[string]string // callee symbol to frame-restoring exit label
+	fn             *ast.FunctionStatement
 	// scalarEligibilityReference is the immutable pre-unroll placement reference.
 	// It may only refuse scalar replacement otherwise admitted by fn.
 	scalarEligibilityReference ast.Expression
@@ -1574,6 +1576,9 @@ const vecCalleeLow, vecCalleeHigh = 8, 15
 // Lane names the assembler lane a body is lowered on and the target facts
 // the lowering depends on beyond the architecture.
 type Lane struct {
+	// RecursiveGroup is the sorted multi-function call graph component
+	// containing this body, or the single member a direct entry wrapper calls.
+	RecursiveGroup []string
 	// OptIR is the verified optimized SSA candidate available to the native
 	// selectors. UseOptIR is the candidate-search toggle;
 	// OptIRFingerprint and OptIRChanges make the materialization recipe and
@@ -1962,6 +1967,9 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 	}
 	switch native.Arch() {
 	case asm.ArchArm64:
+		if lane.RecursiveGroup == nil {
+			lane.RecursiveGroup = standaloneSiblingTargets(fn, functions)
+		}
 		var out *asm.Function
 		var err error
 		if lane.UseOptIR {
@@ -1978,8 +1986,11 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			// The ordinary lowering supplies only checked signature/ABI metadata.
 			// Its executable items are discarded by the selector.
 			var template *asm.Function
-			template, err = compileArm64(fn, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+			template, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, false, nil, false, false, false, false, false, lane.Tables, lane.PackedStackArgs, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
 			if err == nil {
+				if factsOf(template).siblingJumps {
+					return nil, unsupported("the OptIR selector does not preserve recursive sibling jumps")
+				}
 				template.Callees = functions
 				if lane.OptIRMemory == nil {
 					out, err = machine.LowerOptIRArm64(*lane.OptIR, template)
@@ -1999,20 +2010,23 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
-				optIRLowered[out] = lane.OptIRChanges
+				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
-			out, err = compileArm64(fn, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall)
+			out, err = session.compileArm64(fn, lane.RecursiveGroup, functions, records, adts, constants, lane.Globals, lane.Aggregates, tc, lane.ElideProven, lane.GuardLines, lane.Strength, lane.VectorHomes, lane.LoopArrayHomes, lane.LoopResultHomes, lane.ReuseFlags, lane.Tables, lane.PackedStackArgs, !lane.NoReductions, lane.UnrollFills, lane.HoistInvariants, lane.RotateLoops, lane.VectorBlocks, lane.MultiplyAdd, lane.ValueSelect, lane.VectorReductions, lane.VectorMaps, lane.VectorFolds, lane.UnrollVectorMaps, lane.UnrollVectorFolds, lane.VectorLanes, lane.UnrollConstant, lane.UnrollSmall)
 		}
 		if err != nil {
 			return out, err
 		}
+		if err := checkSiblingCalls(out, lane.RecursiveGroup, functions); err != nil {
+			return nil, err
+		}
 		if lane.Cleanup {
 			// Late copy and branch cleanup (nativegen/cleanup.go).
-			out.Items, cleanedCopies[out] = cleanupItems(out.Items)
+			out.Items, editFacts(out).cleanedCopies = cleanupItems(out.Items)
 		}
 		if lane.ShareVectorAddresses {
-			out.Items, sharedVectorAddressCount[out] = shareVectorAddresses(out.Items)
+			out.Items, editFacts(out).sharedVectorAddresses = shareVectorAddresses(out.Items)
 		}
 		// Global register reallocation (machine.Reallocate): the body's
 		// webs recolored and its copies coalesced; a lift the package
@@ -2036,7 +2050,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				return nil, unsupported("%v", err)
 			}
 			out.Items, out.Clobbers = trimmed.Items, trimmed.Clobbers
-			trimmedCalleeSaves[out] = sites
+			editFacts(out).trimmedCalleeSaves = sites
 		}
 		if lane.ElideEmptyFrame {
 			if !lane.TrimCalleeSaves {
@@ -2047,13 +2061,13 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 				return nil, unsupported("%v", err)
 			}
 			out.Items, out.Frame, out.OutgoingArgs = elided.Items, elided.Frame, elided.OutgoingArgs
-			elidedEmptyFrames[out] = frames
+			editFacts(out).elidedEmptyFrames = frames
 		}
 		if lane.CarryLoopIndices {
-			out.Items, carriedLoopIndices[out] = carryLoopIndices(out.Items)
+			out.Items, editFacts(out).carriedLoopIndices = carryLoopIndices(out.Items)
 		}
 		if lane.ElideRedundantGuards {
-			out.Items, redundantGuards[out] = elideRedundantGuards(out.Items)
+			out.Items, editFacts(out).redundantGuards = elideRedundantGuards(out.Items)
 		}
 		return scheduleLane(lane, out)
 	case asm.ArchRV64:
@@ -2076,7 +2090,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			// The ordinary lowering supplies only checked signature/ABI metadata.
 			// Its executable items are discarded by the selector.
 			var template *asm.Function
-			template, err = compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, false, false, false, false, nil, false)
+			template, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, false, false, false, false, nil, false)
 			if err == nil {
 				template.Callees = functions
 				if lane.OptIRMemory == nil {
@@ -2097,10 +2111,10 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 			}
 			if err == nil {
 				out.Globals = verificationGlobals(fn, functions, withArrayAggregates(lane.Globals, lane.Aggregates), out.Globals)
-				optIRLowered[out] = lane.OptIRChanges
+				editFacts(out).optIRLowered = lane.OptIRChanges
 			}
 		} else {
-			out, err = compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength)
+			out, err = session.compileRV64(fn, functions, records, adts, constants, tc, lane.SoftFloat, lane.Tables, lane.Globals, lane.Vector, !lane.NoReductions, lane.UnrollFills, lane.VectorMaps, lane.ElideProven, lane.GuardLines, lane.Strength)
 		}
 		if err != nil {
 			return nil, err
@@ -2176,13 +2190,22 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
-	return compileArm64(fn, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+	group := standaloneSiblingTargets(fn, functions)
+	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
+	if err == nil {
+		err = checkSiblingCalls(out, group, functions)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // scheduleLane applies the machine scheduler under Lane.Schedule; a lift
 // the machine package refuses leaves the configuration without a
 // lowering, so the candidate search keeps the body as emitted.
 func scheduleLane(lane Lane, out *asm.Function) (*asm.Function, error) {
+	facts := editFacts(out)
 	if lane.Fuse {
 		// Peephole fusion first (machine.Fuse): the scheduler then orders
 		// the fused instructions.
@@ -2191,7 +2214,7 @@ func scheduleLane(lane Lane, out *asm.Function) (*asm.Function, error) {
 			return nil, unsupported("%v", err)
 		}
 		out.Items = fused.Items
-		fusedOf[out] = n
+		facts.fused = n
 	}
 	if lane.FuseExits {
 		fused, n, err := machine.FuseExits(out)
@@ -2199,7 +2222,7 @@ func scheduleLane(lane Lane, out *asm.Function) (*asm.Function, error) {
 			return nil, unsupported("%v", err)
 		}
 		out.Items = fused.Items
-		fusedExitsOf[out] = n
+		facts.fusedExits = n
 	}
 	if lane.Schedule {
 		scheduled, moved, err := machine.Schedule(out)
@@ -2207,44 +2230,44 @@ func scheduleLane(lane Lane, out *asm.Function) (*asm.Function, error) {
 			return nil, unsupported("%v", err)
 		}
 		out.Items = scheduled.Items
-		scheduledOf[out] = moved
+		facts.scheduled = moved
 	}
 	// Record-base sharing recognizes final local materializations, including
 	// nearby independent instructions interleaved by this scheduler. Running it
 	// afterward also prevents scheduling from shortening or splitting the
 	// deliberately longer-lived carried value.
 	if lane.ShareRecordBases && lane.Schedule {
-		sharedRecordBases[out] = shareRecordBase(out)
+		facts.sharedRecordBases = shareRecordBase(out)
 	}
 	if lane.ReuseRecordBaseDestinations && lane.ShareRecordBases && lane.Schedule {
-		reusedRecordBaseDestinations[out] = reuseRecordBaseDestination(out)
+		facts.reusedRecordBaseDestinations = reuseRecordBaseDestination(out)
 	}
-	if lane.ReuseRemainingRecordBaseDestinations && reusedRecordBaseDestinations[out] > 0 {
-		reusedRemainingRecordBaseDestinations[out] = reuseRemainingRecordBaseDestinations(out)
+	if lane.ReuseRemainingRecordBaseDestinations && facts.reusedRecordBaseDestinations > 0 {
+		facts.reusedRemainingRecordBaseDestinations = reuseRemainingRecordBaseDestinations(out)
 	}
 	if lane.ShareGlobalAddresses && lane.Schedule {
-		sharedGlobalAddresses[out] = shareGlobalAddresses(out)
+		facts.sharedGlobalAddresses = shareGlobalAddresses(out)
 	}
 	if lane.ForwardGlobalLoads && lane.Schedule {
-		forwardedGlobalLoads[out] = forwardGlobalLoads(out)
+		facts.forwardedGlobalLoads = forwardGlobalLoads(out)
 	}
 	if lane.ElideGlobalLoadMasks && lane.ForwardGlobalLoads && lane.Schedule {
-		elidedGlobalLoadMasks[out] = elideGlobalLoadMasks(out)
+		facts.elidedGlobalLoadMasks = elideGlobalLoadMasks(out)
 	}
 	if lane.PostScheduleCleanup {
-		postScheduledCleanup[out] = postScheduleCleanup(out)
+		facts.postScheduledCleanup = postScheduleCleanup(out)
 	}
-	if lane.RescheduleRecordBaseCarriers && reusedRecordBaseDestinations[out] > 0 {
+	if lane.RescheduleRecordBaseCarriers && facts.reusedRecordBaseDestinations > 0 {
 		moved, err := rescheduleForFewerStalls(out)
 		if err != nil {
 			return nil, unsupported("%v", err)
 		}
 		if moved > 0 {
-			rescheduledRecordBaseCarriers[out] = moved
+			facts.rescheduledRecordBaseCarriers = moved
 		}
 	}
 	if lane.PostScheduleCleanup {
-		postScheduledCleanup[out] += postScheduleAliasLabelCleanup(out)
+		facts.postScheduledCleanup += postScheduleAliasLabelCleanup(out)
 	}
 	return out, nil
 }
@@ -2269,64 +2292,46 @@ func rescheduleForFewerStalls(fn *asm.Function) (int, error) {
 
 // Scheduled reports how many instructions a lowering moved under
 // Lane.Schedule.
-func Scheduled(fn *asm.Function) int { return scheduledOf[fn] }
-
-var scheduledOf = map[*asm.Function]int{}
+func Scheduled(fn *asm.Function) int { return factsOf(fn).scheduled }
 
 // Fused reports how many instruction pairs a lowering fused under
 // Lane.Fuse.
-func Fused(fn *asm.Function) int { return fusedOf[fn] }
-
-var fusedOf = map[*asm.Function]int{}
+func Fused(fn *asm.Function) int { return factsOf(fn).fused }
 
 // FusedExits reports how many loop tails a lowering fused under
 // Lane.FuseExits.
-func FusedExits(fn *asm.Function) int { return fusedExitsOf[fn] }
-
-var fusedExitsOf = map[*asm.Function]int{}
+func FusedExits(fn *asm.Function) int { return factsOf(fn).fusedExits }
 
 // Reallocated reports how many webs a lowering recolored and copies it
 // coalesced under Lane.Reallocate.
-func Reallocated(fn *asm.Function) int { return reallocated[fn] }
+func Reallocated(fn *asm.Function) int { return factsOf(fn).reallocated }
 
 // EvictedLeafCalleeSaves reports how many non-call-crossing AArch64 GPR webs
 // moved from callee-saved to caller-saved registers under the optional
 // allocation hint.
-func EvictedLeafCalleeSaves(fn *asm.Function) int { return evictedLeafCalleeSaves[fn] }
-
-var evictedLeafCalleeSaves = map[*asm.Function]int{}
+func EvictedLeafCalleeSaves(fn *asm.Function) int { return factsOf(fn).evictedLeafCalleeSaves }
 
 // RetainedCalleeSaveCarriers reports how many non-call-crossing AArch64 GPR
 // webs had a free caller-saved alternative but kept their stable callee-saved
 // color in the carrier-aware fallback candidate.
-func RetainedCalleeSaveCarriers(fn *asm.Function) int { return retainedCalleeSaveCarriers[fn] }
-
-var retainedCalleeSaveCarriers = map[*asm.Function]int{}
+func RetainedCalleeSaveCarriers(fn *asm.Function) int { return factsOf(fn).retainedCalleeSaveCarriers }
 
 // TrimmedCalleeSaves reports the dead callee homes and saved registers removed
 // under Lane.TrimCalleeSaves.
-func TrimmedCalleeSaves(fn *asm.Function) int { return trimmedCalleeSaves[fn] }
-
-var trimmedCalleeSaves = map[*asm.Function]int{}
+func TrimmedCalleeSaves(fn *asm.Function) int { return factsOf(fn).trimmedCalleeSaves }
 
 // ElidedEmptyFrames reports whether Lane.ElideEmptyFrame removed the exact
 // adjustment pair around an otherwise stack-free body.
-func ElidedEmptyFrames(fn *asm.Function) int { return elidedEmptyFrames[fn] }
-
-var elidedEmptyFrames = map[*asm.Function]int{}
+func ElidedEmptyFrames(fn *asm.Function) int { return factsOf(fn).elidedEmptyFrames }
 
 // OptIRLowered reports the generic SSA operations eliminated or hoisted by
 // the optimized CFG selected into fn. Zero means the body came from the
 // existing direct lowering.
-func OptIRLowered(fn *asm.Function) int { return optIRLowered[fn] }
-
-var optIRLowered = map[*asm.Function]int{}
+func OptIRLowered(fn *asm.Function) int { return factsOf(fn).optIRLowered }
 
 // FrameObjects reports the aggregates a lowering placed in its frame, by
 // sp-relative offset and size, for the machine package's slot promotion.
-func FrameObjects(fn *asm.Function) []machine.FrameObject { return frameObjectsOf[fn] }
-
-var frameObjectsOf = map[*asm.Function][]machine.FrameObject{}
+func FrameObjects(fn *asm.Function) []machine.FrameObject { return factsOf(fn).frameObjects }
 
 // recordFrameObjects translates the generator's slot-relative aggregates
 // to sp-relative offsets for the function.
@@ -2338,89 +2343,68 @@ func recordFrameObjects(fn *asm.Function, objects []machine.FrameObject, slotBas
 	for _, obj := range objects {
 		out = append(out, machine.FrameObject{Offset: slotBase + obj.Offset, Size: obj.Size, Name: obj.Name, Elem: obj.Elem})
 	}
-	frameObjectsOf[fn] = out
+	editFacts(fn).frameObjects = out
 	fn.FrameObjects = out
 }
 
-var reallocated = map[*asm.Function]int{}
-
 // PromotedSlots reports how many frame slots a lowering moved into
 // registers under Lane.Reallocate (machine.Promote).
-func PromotedSlots(fn *asm.Function) int { return promotedSlots[fn] }
-
-var promotedSlots = map[*asm.Function]int{}
+func PromotedSlots(fn *asm.Function) int { return factsOf(fn).promotedSlots }
 
 // ElidedGuards reports how many element guards a lowering left out under
 // Lane.ElideProven (for the compiler's diagnostics).
-func ElidedGuards(fn *asm.Function) int { return elidedGuards[fn] }
-
-var elidedGuards = map[*asm.Function]int{}
+func ElidedGuards(fn *asm.Function) int { return factsOf(fn).elidedGuards }
 
 // Reduced reports how many constant multiplications, divisions, and
 // remainders a lowering strength-reduced under Lane.Strength.
-func Reduced(fn *asm.Function) int { return reducedOps[fn] }
+func Reduced(fn *asm.Function) int { return factsOf(fn).reducedOps }
 
 // ReusedCompares reports how many compares a lowering left out under
 // Lane.ReuseFlags (an else arm reading its guard's flags).
-func ReusedCompares(fn *asm.Function) int { return reusedCompares[fn] }
-
-var reusedCompares = map[*asm.Function]int{}
+func ReusedCompares(fn *asm.Function) int { return factsOf(fn).reusedCompares }
 
 // Hoisted reports how many loops the loop-invariant pass changed under
 // Lane.HoistInvariants (the compiler's fallback lowers again without it
 // when the checker refuses the hoisted form).
-func Hoisted(fn *asm.Function) int { return hoistedLoops[fn] }
-
-var hoistedLoops = map[*asm.Function]int{}
+func Hoisted(fn *asm.Function) int { return factsOf(fn).hoistedLoops }
 
 // RotatedLoops reports how many loops a lowering bottom-tested under
 // Lane.RotateLoops.
-func RotatedLoops(fn *asm.Function) int { return rotatedLoops[fn] }
-
-var rotatedLoops = map[*asm.Function]int{}
-
-var reducedOps = map[*asm.Function]int{}
+func RotatedLoops(fn *asm.Function) int { return factsOf(fn).rotatedLoops }
 
 // VectorHomes reports how many vector locals a lowering kept in registers
 // across calls under Lane.VectorHomes.
-func VectorHomes(fn *asm.Function) int { return vectorHomesOf[fn] }
-
-var vectorHomesOf = map[*asm.Function]int{}
+func VectorHomes(fn *asm.Function) int { return factsOf(fn).vectorHomes }
 
 // LeafVectorHomes reports how many vector locals of a leaf a lowering
 // homed in the argument registers v1–v7 under Lane.VectorHomes.
-func LeafVectorHomes(fn *asm.Function) int { return leafVectorHomesOf[fn] }
-
-var leafVectorHomesOf = map[*asm.Function]int{}
+func LeafVectorHomes(fn *asm.Function) int { return factsOf(fn).leafVectorHomes }
 
 // Rotated reports how many shift-spelled rotations a lowering emitted as
 // `ror` (docs/spec/94-assembler.md §9 "Rotates").
-func Rotated(fn *asm.Function) int { return rotatedOps[fn] }
-
-var rotatedOps = map[*asm.Function]int{}
+func Rotated(fn *asm.Function) int { return factsOf(fn).rotatedOps }
 
 // pressured marks a lowering in which some scalar variable had to take a
 // caller-saved home or a frame slot: the second pass is worth its cost.
-var pressured = map[*asm.Function]bool{}
 
-func compileArm64(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool) (*asm.Function, error) {
+func (session *CompileSession) compileArm64(fn *ast.FunctionStatement, recursiveGroup []string, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, unroll bool, fills bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, vectorize bool, vmaps bool, vfolds bool, unrollMaps bool, unrollFolds bool, vlanes bool, constant bool, small bool) (*asm.Function, error) {
 	if fn.Body == nil || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 || fn.AsmBacked {
 		return nil, unsupported("not an ordinary function body")
 	}
 	// Layer A (nativegen/rewrite.go): the body's verified rewrites, the
 	// most rewritten shape tried first; a lowering a rewritten shape makes
 	// unsupported falls back to the shape before it, the source last.
-	for _, stage := range rewriteStages(fn, functions, constants, tc, true, unroll, fills, vectorize, vmaps, unrollMaps, vfolds, unrollFolds, vlanes, constant, small, strength) {
+	for _, stage := range session.rewriteStages(fn, functions, constants, tc, true, unroll, fills, vectorize, vmaps, unrollMaps, vfolds, unrollFolds, vlanes, constant, small, strength) {
 		if stage.body == fn.Body {
 			break
 		}
 		expanded := *fn
 		expanded.Body = stage.body
-		if out, err := compileArm64Body(&expanded, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects); err == nil {
+		if out, err := compileArm64Body(&expanded, recursiveGroup, stage.scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects); err == nil {
 			if stage.judged {
 				out.Body = stage.body
 			}
-			rewriteSitesOf[out] = stage.sites
+			editFacts(out).rewriteSites = stage.sites
 			return out, nil
 		} else if _, outside := err.(Unsupported); !outside {
 			return nil, err
@@ -2435,7 +2419,7 @@ func compileArm64(fn *ast.FunctionStatement, functions map[string]*ast.FunctionS
 			fmt.Fprintf(os.Stderr, "// stage fallback in %s after %s: %v\n", fn.Name.Value, strings.Join(names, ", "), err)
 		}
 	}
-	return compileArm64Body(fn, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects)
+	return compileArm64Body(fn, recursiveGroup, nil, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects)
 }
 
 // compileArm64Body lowers one function body as given — twice: the first
@@ -2446,13 +2430,13 @@ func compileArm64(fn *ast.FunctionStatement, functions map[string]*ast.FunctionS
 // in registers instead of frame slots. A second pass the lowering refuses
 // (it should not: a variable in a register needs no temporary a slot did)
 // leaves the first pass's code.
-func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool) (*asm.Function, error) {
-	first, peak, wanted, err := compileArm64Pass(fn, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0)
+func compileArm64Body(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool) (*asm.Function, error) {
+	first, peak, wanted, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, 0, 0, false)
 	if err != nil {
 		return nil, err
 	}
 	spare := scratchHigh - scratchLow + 1 - peak
-	if spare <= 0 || !pressured[first] {
+	if spare <= 0 || !factsOf(first).pressured {
 		spare = 0 // nothing to gain: every variable already has a register
 	}
 	// The loop-invariant pass reports the values it could not hoist for
@@ -2462,11 +2446,16 @@ func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	// every other taker (variables, field homes, span pairs, overflow
 	// scratch: reclaimReserve), so it only ever holds what would sit idle.
 	reserve := wanted
-	if spare == 0 && reserve == 0 {
+	// A cycle with only sibling jumps can keep its parameters in the incoming
+	// argument registers and leave the link register alone. Inspect actual
+	// instructions so ordinary calls nested in conditions or arguments keep
+	// their normal calling convention.
+	tailLeaf := first.Frame != 0 && onlySiblingJumps(first)
+	if spare == 0 && reserve == 0 && !tailLeaf {
 		return first, nil
 	}
-	second, _, _, err := compileArm64Pass(fn, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve)
-	if err != nil {
+	second, _, _, err := compileArm64Pass(fn, recursiveGroup, scalarEligibilityReference, functions, records, adts, constants, globals, aggregates, tc, elide, guardLines, strength, vhomes, arrayHomes, resultHomes, reuse, tables, packed, hoist, rotate, vblocks, fuse, selects, spare, reserve, tailLeaf)
+	if err != nil || (tailLeaf && !onlySiblingJumps(second)) {
 		return first, nil
 	}
 	return second, nil
@@ -2476,14 +2465,14 @@ func compileArm64Body(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 // registers, from x15 down, serve as variable homes instead of
 // temporaries. It reports the peak number of integer scratch registers
 // live at once.
-func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int) (*asm.Function, int, int, error) {
-	g := &generator{fn: fn, scalarEligibilityReference: scalarEligibilityReference, tc: tc, functions: functions, slots: map[string]int64{}, types: map[string]scalar{}, spans: map[string]span{}, arrays: map[string]*arrayLocal{}, recordDecls: records, adtDecls: adts, layouts: map[string]*recordLayout{}, records: map[string]*recordLocal{}, recordParams: map[string]*recordParam{}, regs: map[string]int{}, spill: map[int]int64{}, defined: map[int]bool{}, constants: constants, globals: globals, aggregates: aggregates, usedGlobals: map[string]asm.Global{}, tables: tables, line: fn.Token.Line, elide: elide, guardLines: guardLines, fillBlocks: map[string]fillBlockState{}, strength: strength, vectorHomes: vhomes, homesUsedV: map[int]bool{}, loopArrayHomesEnabled: arrayHomes, loopResultHomesEnabled: resultHomes, reuseFlags: reuse, flagsTo: map[string]string{}, packedStack: packed, bottomTest: rotate, fuseMultiplies: fuse, valueSelect: selects, stackParams: map[string]asm.ArgPlace{}, vecArgs: map[string]int{}}
+func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalarEligibilityReference ast.Expression, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, globals map[string]asm.Global, aggregates map[string]*ast.VariableDeclaration, tc *typechecker.TypeChecker, elide bool, guardLines map[int]bool, strength bool, vhomes bool, arrayHomes bool, resultHomes bool, reuse bool, tables map[string]GlobalArray, packed bool, hoist bool, rotate bool, vblocks bool, fuse bool, selects bool, spare int, reserve int, tailLeaf bool) (*asm.Function, int, int, error) {
+	g := &generator{fn: fn, recursiveGroup: recursiveGroup, scalarEligibilityReference: scalarEligibilityReference, tc: tc, functions: functions, slots: map[string]int64{}, types: map[string]scalar{}, spans: map[string]span{}, arrays: map[string]*arrayLocal{}, recordDecls: records, adtDecls: adts, layouts: map[string]*recordLayout{}, records: map[string]*recordLocal{}, recordParams: map[string]*recordParam{}, regs: map[string]int{}, spill: map[int]int64{}, defined: map[int]bool{}, constants: constants, globals: globals, aggregates: aggregates, usedGlobals: map[string]asm.Global{}, tables: tables, line: fn.Token.Line, elide: elide, guardLines: guardLines, fillBlocks: map[string]fillBlockState{}, strength: strength, vectorHomes: vhomes, homesUsedV: map[int]bool{}, loopArrayHomesEnabled: arrayHomes, loopResultHomesEnabled: resultHomes, reuseFlags: reuse, flagsTo: map[string]string{}, packedStack: packed, bottomTest: rotate, fuseMultiplies: fuse, valueSelect: selects, stackParams: map[string]asm.ArgPlace{}, vecArgs: map[string]int{}}
 	// A span pair parked in callee-saved registers survives a call, and a
 	// result: the result leaves in x0 (and x1), where a span parameter's
 	// pair is bound, and the checker's span facts flow in text order — a
 	// result placed in one arm would end the span before a later arm
 	// walks it.
-	g.hasCalls = mentionsCall(fn.Body)
+	g.hasCalls = !tailLeaf && mentionsCall(fn.Body)
 	g.argHomes = map[string]int{}
 	g.homesUsed = map[int]bool{}
 	g.loopHomes = map[string]map[int]bool{}
@@ -2493,7 +2482,10 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	if g.hasCalls {
 		g.lv = analyzeLiveness(fn)
 	}
-	parkSpans := g.hasCalls || returnsValue(fn)
+	// A leaf returning in v0 keeps its integer span registers intact on
+	// every return path. Integer and composite results can occupy x0/x1.
+	result, _ := scalarOf(fn.ReturnType)
+	parkSpans := g.hasCalls || (returnsValue(fn) && !result.isFloat && !result.isVec)
 	if hasVariables(fn) || parkSpans {
 		g.saveArea = 8 * (calleeHigh - calleeLow + 1)
 	}
@@ -2754,6 +2746,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 		return nil, 0, 0, unsupported("a frame of %d bytes", frame)
 	}
 	out := &asm.Function{Name: NativeSymbol(fn), Signature: fn, Line: fn.Token.Line, Arch: asm.ArchArm64, Fallback: true, Records: records, ADTs: adts, System: g.system, Tables: tableSizes(g.tables)}
+	facts := editFacts(out)
 	recordFrameObjects(out, g.frameObjects, g.slotMem(0).Offset)
 	out.ResultSlot = g.returnSlotPlaced
 	out.Globals = g.reachableGlobals()
@@ -2901,7 +2894,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	// The vector loads of a block read off one element address
 	// (nativegen/vector_blocks.go).
 	if vblocks {
-		body, fusedVectorBlocks[out] = blockVectorLoads(body)
+		body, facts.fusedVectorBlocks = blockVectorLoads(body)
 	}
 	// Loop-invariant code motion (nativegen/licm.go): the registers a rename
 	// may take are those neither the prologue nor the body names.
@@ -2911,7 +2904,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 		var hoistedInto []int
 		var moved int
 		body, hoistedInto, moved, hoistWanted = hoistInvariants(body, named, g.loopHomes, g.licmReserve, g.globals, g.trap)
-		hoistedLoops[out] = moved
+		facts.hoistedLoops = moved
 		for _, r := range hoistedInto {
 			if r >= 16 && r-16 >= g.ipScratch {
 				g.ipScratch = r - 16 + 1 // x16/x17 taken: declared as clobbers below
@@ -2991,7 +2984,8 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	out.Constants = constants
 	out.StackArgs, out.PackedStackArgs = g.stackArgs, g.packedStack
 	out.OutgoingArgs = g.outgoing
-	pressured[out] = g.pressure
+	facts.siblingJumps = len(g.tailExits) != 0
+	facts.pressured = g.pressure
 	spell := func(expr ast.Expression) {
 		if expr == nil {
 			return
@@ -3034,37 +3028,37 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 		}
 	}
 	if g.elided > 0 {
-		elidedGuards[out] = g.elided
+		facts.elidedGuards = g.elided
 	}
 	if g.reduced > 0 {
-		reducedOps[out] = g.reduced
+		facts.reducedOps = g.reduced
 	}
 	if g.fusedMultiplies > 0 {
-		fusedMultiplies[out] = g.fusedMultiplies
+		facts.fusedMultiplies = g.fusedMultiplies
 	}
 	if g.valueSelects > 0 {
-		valueSelects[out] = g.valueSelects
+		facts.valueSelects = g.valueSelects
 	}
 	if g.vecHomes > 0 {
-		vectorHomesOf[out] = g.vecHomes
+		facts.vectorHomes = g.vecHomes
 	}
 	if g.leafVecHomes > 0 {
-		leafVectorHomesOf[out] = g.leafVecHomes
+		facts.leafVectorHomes = g.leafVecHomes
 	}
 	if g.rotated > 0 {
-		rotatedOps[out] = g.rotated
+		facts.rotatedOps = g.rotated
 	}
 	if g.reused > 0 {
-		reusedCompares[out] = g.reused
+		facts.reusedCompares = g.reused
 	}
 	if g.bottomTested > 0 {
-		rotatedLoops[out] = g.bottomTested
+		facts.rotatedLoops = g.bottomTested
 	}
 	if g.arrayHomesCount > 0 {
-		loopArrayHomesOf[out] = g.arrayHomesCount
+		facts.loopArrayHomes = g.arrayHomesCount
 	}
 	if g.resultHomesCount > 0 {
-		loopResultHomesOf[out] = g.resultHomesCount
+		facts.loopResultHomes = g.resultHomesCount
 	}
 	return out, g.peakScratch, hoistWanted, nil
 }
@@ -3453,7 +3447,9 @@ func (g *generator) lowerMatch(match *ast.MatchExpression, arm func(body ast.Exp
 			g.usedTrap = true
 			g.emit("b", asm.Symbol{Name: g.trap})
 		}
-		g.label(end)
+		if g.reachesJoin(end) {
+			g.label(end)
+		}
 		g.release(tag)
 		g.releaseTemps(rec.temps)
 		return nil
@@ -3518,7 +3514,9 @@ func (g *generator) lowerMatch(match *ast.MatchExpression, arm func(body ast.Exp
 		g.usedTrap = true
 		g.emit("b", asm.Symbol{Name: g.trap})
 	}
-	g.label(end)
+	if g.reachesJoin(end) {
+		g.label(end)
+	}
 	if !fixed {
 		g.release(value)
 	}
@@ -3705,7 +3703,7 @@ func (g *generator) callRecord(e *ast.InvocationExpression) (*recordLocal, error
 		return nil, unsupported("a call to %s returning a record holding a vector", ident.Value)
 	}
 	dst := g.tempRecord(layout)
-	if _, err := g.callWith(e, dst); err != nil {
+	if _, err := g.callWith(e, dst, false); err != nil {
 		return nil, err
 	}
 	return dst, nil
@@ -3916,17 +3914,18 @@ func (g *generator) resultRecordInto(expr ast.Expression, outs []int) error {
 	return nil
 }
 
-// frameSize is the frame in bytes: the [x29, x30] pair when the body
-// calls, the slots, rounded up to 16.
+// frameSize includes the outgoing arguments, saved registers and local slots.
+// Only the end of the frame may be trimmed: slot and vector offsets have
+// already been emitted relative to the reserved GPR save area.
 func (g *generator) frameSize() int64 {
-	// saveArea is provisioned conservatively before lowering when a function
-	// has scalar parameters. A leaf whose values all remain in their argument
-	// registers consumes none of that reservation and needs no stack movement.
-	if !g.hasCalls && g.usedCallee == 0 && g.usedCalleeV == 0 && g.nslots == 0 &&
-		len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
-		return 0
+	end := g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots
+	if g.nslots == 0 && g.usedCalleeV == 0 && len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
+		if !g.hasCalls && g.usedCallee == 0 {
+			return 0
+		}
+		end = g.saveBase() + 8*int64(g.usedCallee)
 	}
-	return (g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots + 15) / 16 * 16
+	return (end + 15) / 16 * 16
 }
 
 // saveBaseV is the frame offset of the d8–d15 save area: past the
@@ -4451,8 +4450,13 @@ func (g *generator) label(name string) {
 }
 
 func (g *generator) newLabel(hint string) string {
-	g.labels++
-	return fmt.Sprintf("%s_%d", hint, g.labels)
+	for {
+		g.labels++
+		name := fmt.Sprintf("%s_%d", hint, g.labels)
+		if !slices.Contains(g.recursiveGroup, name) {
+			return name
+		}
+	}
 }
 
 // reg spells scratch register r at the type's width.
@@ -5232,7 +5236,7 @@ func (g *generator) lowerRecordDeclarationInto(s *ast.VariableDeclaration, typeN
 		if s.Name.Value == g.returnSlot && layout == g.resultRecord {
 			rec = &recordLocal{inReg: true, reg: g.resultAreaReg, layout: layout}
 		}
-		if _, err := g.callWith(call, rec); err != nil {
+		if _, err := g.callWith(call, rec, false); err != nil {
 			return err
 		}
 		g.bindRecord(s.Name.Value, rec)
@@ -6029,8 +6033,12 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 		}
 		return g.items, nil
 	}
-	g.label(retLabel)
-	g.epilogue()
+	if g.reachesJoin(retLabel) {
+		g.label(retLabel)
+		g.releaseFrame()
+		g.emit("ret")
+	}
+	g.emitSiblingExits()
 	if g.usedTrap {
 		g.label(trapLabel)
 		g.emit("brk", imm(1))
@@ -6038,7 +6046,7 @@ func (g *generator) lowerBody(body ast.Expression) ([]asm.Item, error) {
 	return g.items, nil
 }
 
-func (g *generator) epilogue() {
+func (g *generator) releaseFrame() {
 	frame := g.frameSize()
 	for i := 0; i < g.usedCalleeV; i += 2 {
 		offset := g.saveBaseV() + int64(8*i)
@@ -6062,7 +6070,6 @@ func (g *generator) epilogue() {
 	if frame > 0 {
 		g.emit("add", sp(), sp(), imm(frame))
 	}
-	g.emit("ret")
 }
 
 // moveResult places a value in the result register.
@@ -6194,7 +6201,7 @@ func (g *generator) lowerStatement(stmt ast.Statement, last bool, retLabel strin
 				// where it cannot observe that the result area is also its
 				// argument (aliasSafeCall; docs/spec/94-assembler.md §9
 				// "Copies at the boundary", destination passing).
-				if _, err := g.callWith(call, dst); err != nil {
+				if _, err := g.callWith(call, dst, false); err != nil {
 					return err
 				}
 				return g.reloadPromoted(s.Name.Value)
@@ -6618,6 +6625,9 @@ func (g *generator) conditionBranch(expr ast.Expression, target string, jumpIfFa
 		if codes, isComparison := conditionCodes[infix.Operator]; isComparison {
 			if operand, err := g.operandType(infix); err == nil && !operand.isFloat {
 				left, leftOK := g.simpleOperand(infix.Left, operand, false)
+				if leftOK && operandsMayWrite(infix.Right) {
+					leftOK = false // capture the left value before the right is evaluated
+				}
 				computedLeft := -1
 				if !leftOK && !g.rvLane {
 					// A computed left operand (a record field, `next.filled
@@ -6758,6 +6768,48 @@ func (g *generator) simpleOperand(expr ast.Expression, typ scalar, allowImm bool
 // expr evaluates an expression into a fresh scratch register, normalized at
 // its own type; hint types literals.
 func (g *generator) expr(expr ast.Expression, hint *scalar) (int, error) {
+	r, err := g.ownExpr(expr, hint)
+	if err != nil || hint == nil {
+		return r, err
+	}
+	if typ, err := g.typeOf(expr, hint); err == nil && implicitlyWidens(typ, *hint) {
+		g.widen(r, typ, *hint)
+	}
+	return r, nil
+}
+
+// implicitlyWidens reports the integer widening the checker admits
+// without a conversion (docs/spec/20-types.md section 11.1): to a
+// strictly wider type of the same signedness, or from unsigned to a
+// strictly wider signed type.
+func implicitlyWidens(from, to scalar) bool {
+	if from.isFloat || to.isFloat || from.isVec || to.isVec || from.isBool || to.isBool || from.bits == 0 || to.bits <= from.bits {
+		return false
+	}
+	return from.signed == to.signed || !from.signed
+}
+
+// widen extends a value of type from in r to the wider type to, as the
+// widening constructor does (convert). A narrow value sits in its W
+// register already extended by its own signedness (normalize), so a
+// widening within 32 bits is that value; into 64 bits a signed value
+// sign-extends and an unsigned one has its upper half cleared. Computing
+// at the operand's width left the upper half as it was: an i32 -1 summed
+// into an i64 added 4294967295.
+func (g *generator) widen(r int, from, to scalar) {
+	if from.wide() || !to.wide() {
+		return
+	}
+	if from.signed {
+		g.emit("sxtw", xr(r), wr(r))
+	} else if !g.lastWroteW(r) {
+		g.emit("mov", wr(r), wr(r))
+	}
+}
+
+// ownExpr lowers an expression at its own type: expr widens the result
+// into the context's.
+func (g *generator) ownExpr(expr ast.Expression, hint *scalar) (int, error) {
 	typ, err := g.typeOf(expr, hint)
 	if err != nil {
 		return 0, err
@@ -7139,7 +7191,7 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		// The operands where they are: a variable in its own register, a
 		// constant as the immediate `cmp` takes; the result in the left
 		// operand's scratch, or a fresh one when the left is a variable.
-		l, lfixed, err := g.operand(e.Left, operand)
+		l, lfixed, err := g.operand(e.Left, operand, e.Right)
 		if err != nil {
 			return 0, err
 		}
@@ -7222,7 +7274,7 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		// integer one is (operand); the result then needs its own
 		// register, which assignVar may rename to the home (retargetLast)
 		// — `total = total + x` becomes one fadd into the home.
-		l, lfixed, err := g.operand(e.Left, typ)
+		l, lfixed, err := g.operand(e.Left, typ, e.Right)
 		if err != nil {
 			return 0, err
 		}
@@ -7318,7 +7370,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 				op = "lsr"
 			}
 			g.emit(op, reg(l, typ), reg(l, typ), imm(count))
-			g.normalize(l, typ)
+			if e.Operator == "<<" {
+				g.normalize(l, typ)
+			}
 			return l, nil
 		}
 		r, err := g.expr(e.Right, &typ)
@@ -7335,7 +7389,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		}
 		g.emit(op, reg(l, typ), reg(l, typ), reg(r, typ))
 		g.release(r)
-		g.normalize(l, typ)
+		if e.Operator == "<<" {
+			g.normalize(l, typ)
+		}
 		return l, nil
 	}
 	// Strength reduction (Lane.Strength, docs/spec/90-backend.md §16): a
@@ -7487,7 +7543,7 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 			left, right = right, left
 		}
 	}
-	l, lfixed, err := g.operand(left, typ)
+	l, lfixed, err := g.operand(left, typ, right)
 	if err != nil {
 		return 0, err
 	}
@@ -7518,8 +7574,8 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 // releases it); anything else evaluates into a fresh scratch register.
 // sameOperand reports a binary operation whose two operands are the same
 // pure expression (`a[i] * a[i]`: the square): evaluated once, the one
-// register serves both sides. Pure means no call to a program function
-// (a call could observe or change what the second evaluation reads).
+// register serves both sides. Repeating a read is equivalent only when
+// evaluating the operand cannot itself write to storage.
 func (g *generator) sameOperand(e *ast.InfixExpression) bool {
 	if e.Left == nil || e.Right == nil {
 		return false
@@ -7527,7 +7583,7 @@ func (g *generator) sameOperand(e *ast.InfixExpression) bool {
 	if _, isLiteral := e.Left.(*ast.IntegerLiteral); isLiteral {
 		return false
 	}
-	return e.Left.String() == e.Right.String() && !g.callsProgramFunction(e.Left)
+	return e.Left.String() == e.Right.String() && !operandsMayWrite(e.Left)
 }
 
 // rotate recognizes a rotation spelled with shifts — `(x >> k) | (x << (W -
@@ -7551,13 +7607,14 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 	if left.Operator != ">>" || right.Operator != "<<" {
 		return nil, 0, false
 	}
-	rightCount, rightConst := constantValue(left.Right)
-	leftCount, leftConst := constantValue(right.Right)
-	if !rightConst || !leftConst || rightCount <= 0 || rightCount >= int64(typ.bits) || rightCount+leftCount != int64(typ.bits) {
+	rightCount, rightConst := g.constantOperand(left.Right, typ)
+	leftCount, leftConst := g.constantOperand(right.Right, typ)
+	width := uint64(typ.bits)
+	if !rightConst || !leftConst || rightCount == 0 || rightCount >= width || leftCount != width-rightCount {
 		return nil, 0, false
 	}
 	x := left.Left
-	if _, isLiteral := x.(*ast.IntegerLiteral); isLiteral || x.String() != right.Left.String() || g.callsProgramFunction(x) {
+	if _, isLiteral := x.(*ast.IntegerLiteral); isLiteral || x.String() != right.Left.String() || operandsMayWrite(x) {
 		return nil, 0, false
 	}
 	for _, shift := range []*ast.InfixExpression{left, right} {
@@ -7565,10 +7622,16 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 			return nil, 0, false
 		}
 	}
-	return x, rightCount, true
+	return x, int64(rightCount), true
 }
 
-func (g *generator) operand(expr ast.Expression, typ scalar) (int, bool, error) {
+func (g *generator) operand(expr ast.Expression, typ scalar, following ...ast.Expression) (int, bool, error) {
+	// A register home is read by the eventual instruction. Snapshot its
+	// value at the source evaluation point if a later operand can write.
+	if operandsMayWrite(following...) {
+		r, err := g.expr(expr, &typ)
+		return r, false, err
+	}
 	if ident, isIdent := expr.(*ast.Identifier); isIdent && !typ.isVec {
 		if v, inReg := g.regs[ident.Value]; inReg && v >= 0 {
 			if t, ok := g.types[ident.Value]; ok && t == typ {
@@ -7786,7 +7849,7 @@ func (g *generator) lastWroteW(r int) bool {
 // retargetable names the instructions whose destination may be renamed
 // without changing their meaning: they read their sources only (movk reads
 // its destination, the exclusives write a status).
-var retargetable = map[string]bool{"movi": true, "umin": true, "umax": true, "cmeq": true, "uqsub": true, "ushr": true, "sshr": true, "fmin": true, "fmax": true, "dup": true, "tbl": true, "ext": true, "cnt": true, "fadd": true, "fsub": true, "fmul": true, "fdiv": true, "fneg": true, "fabs": true, "fsqrt": true, "fmov": true, "scvtf": true, "ucvtf": true, "fcvt": true, "add": true, "sub": true, "mul": true, "and": true, "orr": true, "eor": true, "lsl": true, "lsr": true, "asr": true, "udiv": true, "sdiv": true, "msub": true, "madd": true, "mov": true, "movz": true, "mvn": true, "neg": true, "cset": true, "csel": true, "sxtb": true, "sxth": true, "uxtb": true, "uxth": true, "ldr": true, "ldrb": true, "ldrh": true, "ldrsb": true, "ldrsh": true, "ldrsw": true, "clz": true, "rbit": true, "rev": true, "rev16": true, "rev32": true}
+var retargetable = map[string]bool{"movi": true, "umin": true, "umax": true, "cmeq": true, "uqsub": true, "ushr": true, "sshr": true, "fmin": true, "fmax": true, "dup": true, "tbl": true, "ext": true, "cnt": true, "fadd": true, "fsub": true, "fmul": true, "fdiv": true, "fneg": true, "fabs": true, "fsqrt": true, "fmadd": true, "fmov": true, "scvtf": true, "ucvtf": true, "fcvt": true, "add": true, "sub": true, "mul": true, "and": true, "orr": true, "eor": true, "lsl": true, "lsr": true, "asr": true, "udiv": true, "sdiv": true, "msub": true, "madd": true, "mov": true, "movz": true, "mvn": true, "neg": true, "cset": true, "csel": true, "sxtb": true, "sxth": true, "uxtb": true, "uxth": true, "ldr": true, "ldrb": true, "ldrh": true, "ldrsb": true, "ldrsh": true, "ldrsw": true, "clz": true, "rbit": true, "rev": true, "rev16": true, "rev32": true}
 
 // retargetLast rewrites the last emitted instruction's destination from
 // scratch register r to register v, when that instruction is the one that
@@ -7850,13 +7913,22 @@ func isArrangement(vec string) bool {
 	return false
 }
 
-// operandType is the common type of a comparison's operands.
+// operandType is the common type of a comparison's operands: one
+// signedness with widths promoting to the wider (docs/spec/20-types.md
+// section 11.1), so `a < b` over i32 and i64 compares 64-bit values. The
+// left operand's type alone compared at 32 bits.
 func (g *generator) operandType(e *ast.InfixExpression) (scalar, error) {
-	if s, err := g.typeOf(e.Left, nil); err == nil && !isLiteral(e.Left) {
-		return s, nil
-	}
-	if s, err := g.typeOf(e.Right, nil); err == nil && !isLiteral(e.Right) {
-		return s, nil
+	left, errL := g.typeOf(e.Left, nil)
+	right, errR := g.typeOf(e.Right, nil)
+	leftTyped := errL == nil && !isLiteral(e.Left)
+	rightTyped := errR == nil && !isLiteral(e.Right)
+	switch {
+	case leftTyped && rightTyped && implicitlyWidens(left, right):
+		return right, nil
+	case leftTyped:
+		return left, nil
+	case rightTyped:
+		return right, nil
 	}
 	return g.typeOf(e.Left, nil)
 }
@@ -8224,12 +8296,20 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 	ident := e.Function.(*ast.Identifier)
 	op := floatIntrinsicOps[ident.Value]
 	var regs []int
-	for _, arg := range e.Arguments {
+	var fixedAddend bool
+	for i, arg := range e.Arguments {
 		argType, err := g.typeOf(arg, &typ)
 		if err != nil {
 			return 0, err
 		}
-		r, err := g.expr(arg, &argType)
+		var r int
+		if i == 2 && argType == typ {
+			// FMADD reads its final operand at the instruction. A resident
+			// addend at the operation's width needs no intervening move.
+			r, fixedAddend, err = g.operand(arg, typ)
+		} else {
+			r, err = g.expr(arg, &argType)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -8253,7 +8333,9 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 		// fma(a, b, c) = a*b + c: fmadd d, a, b, c.
 		g.emit(op, reg(regs[0], typ), reg(regs[0], typ), reg(regs[1], typ), reg(regs[2], typ))
 		g.release(regs[1])
-		g.release(regs[2])
+		if !fixedAddend {
+			g.release(regs[2])
+		}
 		return regs[0], nil
 	}
 	return 0, unsupported("the intrinsic %s with %d operands", ident.Value, len(regs))
@@ -8262,13 +8344,13 @@ func (g *generator) intrinsic(e *ast.InvocationExpression, typ scalar) (int, err
 // call evaluates a call: arguments into x0–x7, live scratch spilled around
 // the bl, the result (if any) into a fresh scratch register (-1 for unit).
 func (g *generator) call(e *ast.InvocationExpression) (int, error) {
-	return g.callWith(e, nil)
+	return g.callWith(e, nil, false)
 }
 
 // callWith lowers a call; recordResult, when the callee returns a record,
 // is the temp that receives it (chunks stored from x0/x1, or written by
 // the callee through x8).
-func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLocal) (int, error) {
+func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLocal, tail bool) (int, error) {
 	ident := e.Function.(*ast.Identifier)
 	callee, ok := g.functions[g.calleeName(ident)]
 	if !ok {
@@ -8304,47 +8386,70 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		isConst  bool
 		constant uint64
 		stored   bool
+		stagedAt int64 // stack-pointer offset of a private copy, past the outgoing area
 	}
-	// The integer-class arguments' places, from the callee's signature
-	// (asm/abi.go): known before the arguments are evaluated, so one bound
-	// for the stack is stored as soon as it is computed and holds no
-	// scratch register across the arguments after it.
-	var classes []asm.ArgClass
-	var intArgs []int
-	for i, p := range callee.Parameters {
+	classes := make([]asm.ArgClass, 0, len(callee.Parameters))
+	for _, p := range callee.Parameters {
 		class, ok := g.argClassOfAll(p.Type)
 		if !ok {
 			return 0, unsupported("a call to %s (parameter %s: %s)", ident.Value, p.Name.Value, p.Type.String())
 		}
 		classes = append(classes, class)
-		intArgs = append(intArgs, i)
 	}
 	places, stackBytes := asm.LayoutArguments(classes, g.packedStack)
 	if stackBytes > g.outgoing {
 		return 0, unsupported("a call to %s: %d bytes of stack arguments, more than the frame reserved", ident.Value, stackBytes)
 	}
-	placeOf := map[int]asm.ArgPlace{}
-	for k, i := range intArgs {
-		placeOf[i] = places[k]
+	// Nested calls use the same outgoing area. Publish a stack argument
+	// only after the last later expression that may write that area.
+	lastStackCall := -1
+	if stackBytes > 0 {
+		firstStack := 0
+		for !places[firstStack].OnStack {
+			firstStack++
+		}
+		for i := len(e.Arguments) - 1; i > firstStack; i-- {
+			if g.outgoingArea(e.Arguments[i]) > 0 {
+				lastStackCall = i
+				break
+			}
+		}
 	}
-	var args []argument
-	// push records an argument; one bound for the stack in scratch
-	// registers is stored to its slot now and its registers released.
+	args := make([]argument, 0, len(e.Arguments))
 	push := func(i int, a argument) {
-		place := placeOf[i]
+		place := places[i]
 		if place.OnStack && !a.fixed && !a.isConst && len(a.regs) > 0 {
+			offset := place.Offset
+			if i < lastStackCall {
+				// Keep even a long sequence of arguments out of scratch
+				// registers while the nested call evaluates its own arguments.
+				if a.types[0].isVec && g.nslots%2 != 0 {
+					g.nslots++
+				}
+				offset = g.slotMem(8 * g.nslots).Offset
+				a.stagedAt = offset
+				g.nslots += int64(len(a.regs))
+				if a.types[0].isVec {
+					g.nslots++ // a vector occupies two adjacent slots
+				}
+			}
 			for j, r := range a.regs {
 				operand := reg(r, a.types[j])
 				if a.types[j].isVec {
 					operand = qreg(r - vecBase) // a vector's sixteen bytes, whole
 				}
-				g.emit(stackStoreOf(a.types[j], len(a.regs) == 1), operand, mem(place.Offset+int64(8*j)))
+				store := stackStoreOf(a.types[j], len(a.regs) == 1 && a.stagedAt == 0)
+				g.emit(store, operand, mem(offset+int64(8*j)))
 				g.release(r)
 			}
-			a.regs, a.stored = nil, true
+			a.regs, a.stored = nil, a.stagedAt == 0
 		}
 		args = append(args, a)
 	}
+	// Sibling calls use only scalar GPR arguments. When all actuals live
+	// in registers, evaluating them cannot change any of their homes.
+	registerArgs := tail && g.registerSiblingArgs(e.Arguments)
+	lastWrite := lastArgumentWrite(e.Arguments)
 	for i, arg := range e.Arguments {
 		p := callee.Parameters[i]
 		if p.Variadic {
@@ -8352,14 +8457,14 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		if s, ok := scalarOf(p.Type); ok {
 			if !s.isFloat && !s.isVec {
-				// A constant, or a variable whose home is no argument
-				// register, is read at the move itself: no scratch held.
+				// Constants and homes that survive earlier outgoing moves
+				// can be read when their argument is placed.
 				if v, isConst := g.constantOperand(arg, s); isConst {
 					push(i, argument{types: []scalar{s}, isConst: true, constant: v})
 					continue
 				}
-				if ident, isIdent := arg.(*ast.Identifier); isIdent {
-					if v, inReg := g.regs[ident.Value]; inReg && v > 7 && v < vecBase {
+				if ident, isIdent := arg.(*ast.Identifier); isIdent && i >= lastWrite {
+					if v, inReg := g.regs[ident.Value]; inReg && v < vecBase && (v > 7 || registerArgs && v >= places[i].Reg) {
 						if t, known := g.types[ident.Value]; known && t == s {
 							push(i, argument{regs: []int{v}, types: []scalar{s}, fixed: true})
 							continue
@@ -8388,14 +8493,11 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			if rec.layout != layout {
 				return 0, unsupported("a call to %s: a %s where %s is expected", ident.Value, rec.layout.name, layout.name)
 			}
-			if layout.size > 16 && rec.paramRef {
-				// An in-place parameter passed on: the same address (the
-				// callee copies it if it writes its own; a read-only one
-				// reads the caller's memory, which nothing writes meanwhile).
-				push(i, argument{regs: []int{rec.reg}, types: []scalar{scalars["u64"]}, fixed: true})
-				continue
-			}
-			if layout.size > 16 && g.readsInPlace(callee, p) {
+			if layout.size > 16 && i >= lastWrite && g.readsInPlace(callee, p) {
+				if rec.paramRef {
+					push(i, argument{regs: []int{rec.reg}, types: []scalar{scalars["u64"]}, fixed: true})
+					continue
+				}
 				// The callee only reads: the address of the caller's own
 				// storage, no copy.
 				base, err := g.alloc(scalars["u64"])
@@ -8467,13 +8569,36 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 	}
 	// Variables in caller-saved homes: saved before the argument registers
 	// are written (a home may be one of them) and restored after the call.
-	homes := g.callerHomesLive(e)
+	var homes []int
+	if !tail {
+		homes = g.callerHomesLive(e)
+	}
 	for _, r := range homes {
 		g.emit("str", spillReg(r), g.slotMem(g.spillSlot(r)))
 	}
 	for i, arg := range args {
-		place := placeOf[i]
+		place := places[i]
+		if tail && !g.hasCalls {
+			g.homesUsed[place.Reg] = true
+		}
 		if arg.stored {
+			continue
+		}
+		if arg.stagedAt != 0 {
+			for j, typ := range arg.types {
+				r, err := g.alloc(typ)
+				if err != nil {
+					return 0, err
+				}
+				operand := reg(r, typ)
+				if typ.isVec {
+					operand = qreg(r - vecBase)
+				}
+				delta := int64(8 * j)
+				g.emit("ldr", operand, mem(arg.stagedAt+delta))
+				g.emit(stackStoreOf(typ, len(arg.types) == 1), operand, mem(place.Offset+delta))
+				g.release(r)
+			}
 			continue
 		}
 		if arg.isConst {
@@ -8503,7 +8628,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			case typ.isFloat:
 				g.emit("fmov", reg(vecBase+place.Reg, typ), reg(r, typ))
 			case !place.OnStack:
-				g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				if !registerArgs || place.Reg+j != r {
+					g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				}
 			default:
 				g.emit(stackStoreOf(typ, len(arg.regs) == 1), reg(r, typ), mem(place.Offset+int64(8*j)))
 			}
@@ -8523,6 +8650,19 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		} else {
 			g.emit("add", xr(8), sp(), imm(g.slotMem(recordResult.offset).Offset))
 		}
+	}
+	if tail {
+		target := callee.Name.Value
+		if g.tailExits == nil {
+			g.tailExits = make(map[string]string)
+		}
+		label := g.tailExits[target]
+		if label == "" {
+			label = g.newLabel("tail")
+			g.tailExits[target] = label
+		}
+		g.emit("b", asm.Symbol{Name: label})
+		return -1, nil
 	}
 	// Spill the live scratch registers that hold a value: the callee owns
 	// x9–x15 and v16–v23 (one allocated for an enclosing expression's
@@ -8827,35 +8967,7 @@ func constantArm(match *ast.MatchExpression) (ast.Expression, bool) {
 }
 
 func boolConditional(match *ast.MatchExpression) (whenTrue, whenFalse ast.Expression, ok bool) {
-	if match.Scrutinee == nil || len(match.Arms) != 2 {
-		return nil, nil, false
-	}
-	for i, arm := range match.Arms {
-		switch pattern := arm.Pattern.(type) {
-		case *ast.LiteralPattern:
-			lit, isBool := pattern.Value.(*ast.Boolean)
-			if !isBool {
-				return nil, nil, false
-			}
-			if lit.Value {
-				whenTrue = arm.Body
-			} else {
-				whenFalse = arm.Body
-			}
-		case *ast.WildcardPattern:
-			if i != 1 {
-				return nil, nil, false
-			}
-			if whenTrue == nil {
-				whenTrue = arm.Body
-			} else {
-				whenFalse = arm.Body
-			}
-		default:
-			return nil, nil, false
-		}
-	}
-	return whenTrue, whenFalse, whenTrue != nil && whenFalse != nil
+	return match.BoolBranches()
 }
 
 // statementConditional recognizes `cond ? a` and `cond ? a | b` in
@@ -9137,6 +9249,12 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 	return asm.Memory{Base: xr(state.addressReg), Offset: info.offset * int64(state.elementBytes)}, release, true, nil
 }
 
+// The checker's fallback is keyed by the emitted instruction's line.
+func (g *generator) spanIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] &&
+		(g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // guardedIndexAt is guardedIndex for the access at tok: when the checker
 // proved the index in range (IndexProven) and the lowering elides, the
 // guard is left out and the index is read from the variable's own
@@ -9144,16 +9262,14 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 // test compared, so the checker's fact from that test admits the access
 // without a second compare.
 func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Token) (int, error) {
-	// GuardLines is keyed by the line the emitted instructions carry (the
-	// statement's, g.line), the line a checker finding names.
-	if g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok)) {
+	if g.spanIndexProven(tok) {
 		// A constant index the typechecker proved (`state[0]` under
 		// `assert(len(state) == u32(1))`, `src[3]` under `len(src) >= 4`):
 		// the constant in a register with no guard; the checker knows the
 		// register's value and admits the access from the span's proven
 		// minimum (Oak.Assembler.constant_index_bound, exact_length_min).
 		if k, isConst := constantValue(index); isConst && k >= 0 && k < 1<<32 {
-			r, err := g.indexValue(index)
+			r, err := g.indexValueAtBound(index, sp.frameLen)
 			if err != nil {
 				return 0, err
 			}
@@ -9170,7 +9286,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 					return -v - 2, nil // encoded: a fixed register, not a scratch
 				}
 			}
-			r, err := g.indexValue(index)
+			r, err := g.indexValueAtBound(index, sp.frameLen)
 			if err != nil {
 				return 0, err
 			}
@@ -9196,10 +9312,15 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			}
 		}
 	}
-	r, err := g.indexValue(index)
+	r, err := g.indexValueAtBound(index, sp.frameLen)
 	if err != nil {
 		return 0, err
 	}
+	g.guardSpanIndex(sp, r)
+	return r, nil
+}
+
+func (g *generator) guardSpanIndex(sp span, r int) {
 	g.usedTrap = true
 	if immediate, ok := g.frameLengthImmediate(sp.frameLen); ok {
 		// A span over a frame array: the frame idiom's constant guard, so
@@ -9209,7 +9330,6 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 		g.emit("cmp", wr(r), wr(sp.lenReg))
 	}
 	g.branch("hs", g.trap)
-	return r, nil
 }
 
 func (g *generator) frameLengthImmediate(length int64) (asm.Immediate, bool) {
@@ -9219,46 +9339,81 @@ func (g *generator) frameLengthImmediate(length int64) (asm.Immediate, bool) {
 	return g.addSubImmediate(uint64(length))
 }
 
-// indexValue evaluates an element index into a 32-bit register: a u32 as
-// is; a u64 after checking its high word is zero (an index of 2^32 or more
-// is past every span and array, so it traps), leaving the low word for the
-// checker's 32-bit index idiom.
+// indexValue checks that the index is representable in the memory model's
+// unsigned 32-bit element register.
 func (g *generator) indexValue(index ast.Expression) (int, error) {
+	return g.indexValueAtBound(index, 0)
+}
+
+func (g *generator) indexValueAtBound(index ast.Expression, bound int64) (int, error) {
+	r, typ, err := g.rawIndexValue(index)
+	if err == nil {
+		err = g.checkIndexRange(r, typ, bound)
+	}
+	return r, err
+}
+
+// A store consumes the index expression before its value expression. Keep
+// the whole index until both have run: a high word is a bounds failure of
+// the store, not a failure of evaluating the index itself.
+func (g *generator) rawIndexValue(index ast.Expression) (int, scalar, error) {
 	if k, isConst := constantValue(index); isConst && k >= 0 && k < 1<<32 {
 		// A bare literal index (`cursor[0]`) is the unsigned constant it
 		// spells, whatever type inference would default it to.
 		r, err := g.alloc(scalars["u32"])
 		if err != nil {
-			return 0, err
+			return 0, scalar{}, err
 		}
 		g.constant(r, uint64(k), scalars["u32"])
-		return r, nil
+		return r, scalars["u32"], nil
 	}
 	idxType, err := g.typeOf(index, nil)
 	if err != nil {
-		return 0, err
+		return 0, scalar{}, err
 	}
 	if idxType.isBool || idxType.isFloat || (idxType.signed && idxType.bits != 32) {
-		return 0, unsupported("an element index of type %s (indices are unsigned or i32)", idxType.name)
+		return 0, scalar{}, unsupported("an element index of type %s (indices are unsigned or i32)", idxType.name)
 	}
-	// An i32 index guards as its 32-bit pattern: a negative one is a huge
-	// unsigned value `cmp wI, wLen; b.hs` traps, as the C backend's
-	// `(u64)(i)` does, and a non-negative one is its own zero-extension.
 	r, err := g.expr(index, &idxType)
 	if err != nil {
-		return 0, err
+		return 0, scalar{}, err
 	}
-	if idxType.wide() {
-		high, err := g.alloc(scalars["u64"])
-		if err != nil {
-			return 0, err
+	return r, idxType, nil
+}
+
+func (g *generator) checkIndexRange(r int, typ scalar, bound int64) error {
+	if typ.signed {
+		// With a short extent, the unsigned bounds comparison already
+		// rejects every negative i32. A longer span can otherwise admit
+		// -2 as element 0xfffffffe.
+		if bound <= 0 || bound > 1<<31 {
+			g.emit("cmp", wr(r), imm(0))
+			g.usedTrap = true
+			g.branch("lt", g.trap)
 		}
-		g.emit("lsr", xr(high), xr(r), imm(32))
-		g.usedTrap = true
-		g.emit("cbnz", xr(high), asm.Symbol{Name: g.trap})
-		g.release(high)
+		return nil
 	}
-	return r, nil
+	if !typ.wide() {
+		return nil
+	}
+	high, err := g.alloc(scalars["u64"])
+	if err != nil {
+		return err
+	}
+	g.emit("lsr", xr(high), xr(r), imm(32))
+	g.usedTrap = true
+	g.emit("cbnz", xr(high), asm.Symbol{Name: g.trap})
+	g.release(high)
+	return nil
+}
+
+// A stable, total scalar index can stay beside the final access. Otherwise
+// evaluate it now into a private scratch, preserved across calls in the RHS.
+func (g *generator) captureStoreIndex(index, value ast.Expression) (int, scalar, error) {
+	if _, literal := constantValue(index); literal || (g.speculable(index) && !operandsMayWrite(value)) {
+		return -1, scalar{}, nil
+	}
+	return g.rawIndexValue(index)
 }
 
 func log2Bytes(bytes int) int {
@@ -9317,6 +9472,10 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 	return scalar{}, nil, 0, false
 }
 
+func (g *generator) arrayIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // arrayAddress lowers `buf[i]` to a memory operand: a literal index inside
 // the array addresses its slot directly through sp; any other index goes
 // through the frame address of the array under the constant guard
@@ -9325,7 +9484,7 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 // load's destination, so it is returned separately).
 func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *token.Token) (address asm.Memory, indexReg, baseReg int, err error) {
 	size := int64(arr.elem.bits / 8)
-	elide := g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+	elide := g.arrayIndexProven(tok)
 	if k, isConst := constantValue(index); isConst && k >= 0 && k < arr.length {
 		// A constant element: its place — rebased through a temporary when
 		// the offset is past the load's immediate (a field far into a large
@@ -9365,7 +9524,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 		idx := wr(home)
 		return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, -1, releaseBase, nil
 	}
-	r, err := g.indexValue(index)
+	r, err := g.indexValueAtBound(index, arr.length)
 	if err != nil {
 		return asm.Memory{}, 0, 0, err
 	}
@@ -9376,12 +9535,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 	// checker admits the access from the facts on the path (the mask's
 	// bound, Oak.Assembler.masked_index_bound) or the compiler keeps this
 	// line's guards.
-	guard := true
-	if elide {
-		guard = false
-		g.elided++
-	}
-	return g.arrayAddressAt(arr, r, guard)
+	return g.arrayAddressAt(arr, r, !elide)
 }
 
 // indexHome is the register a 32-bit unsigned (or i32) index already lives
@@ -9441,6 +9595,8 @@ func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address 
 		if err := g.constantGuard(r, arr.length); err != nil {
 			return asm.Memory{}, 0, 0, err
 		}
+	} else {
+		g.elided++
 	}
 	idx := wr(r)
 	return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, r, releaseBase, nil
@@ -9602,25 +9758,6 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		g.releaseTemps(sc.temps)
 		return r, nil
 	}
-	if _, _, _, isArray := g.staticArrayOf(e.Left); isArray && g.callsProgramFunction(e.Index) {
-		// The index calls: evaluate it before the place, so the call's
-		// clobber of the scratch registers precedes the element address
-		// and the facts the checker holds about it (the OS pilot's N8).
-		if _, isConst := constantValue(e.Index); !isConst {
-			r, err := g.indexValue(e.Index)
-			if err != nil {
-				return 0, err
-			}
-			arr, err := g.arrayOperand(e.Left)
-			if err != nil {
-				return 0, err
-			}
-			if arr == nil {
-				return 0, unsupported("an index into %s (not an array)", e.Left.String())
-			}
-			return g.arrayElementReg(arr, e.Index, r, &e.Token)
-		}
-	}
 	if hidden, elem, isScalar := g.scalarElement(e); isScalar {
 		// An element of a scalar-replaced array: its hidden local.
 		r, err := g.alloc(elem)
@@ -9635,6 +9772,23 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		return 0, err
 	}
 	if arr != nil {
+		if arr.inReg && g.callsProgramFunction(e.Index) {
+			// Check the receiver before a calling subscript. Restore its
+			// address provenance from stable inputs after the call.
+			if !g.refreshableArray(e.Left, e.Index) {
+				return 0, unsupported("a computed array receiver that cannot be restored after its index call")
+			}
+			g.releaseTemps(arr.temps)
+			r, err := g.indexValueAtBound(e.Index, arr.length)
+			if err != nil {
+				return 0, err
+			}
+			arr, err = g.arrayOperand(e.Left)
+			if err != nil {
+				return 0, err
+			}
+			return g.arrayElementReg(arr, e.Index, r, &e.Token)
+		}
 		return g.arrayElement(arr, e.Index, &e.Token)
 	}
 	sp, err := g.spanOperand(e.Left)
@@ -9782,6 +9936,40 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 	return g.storeToPlace(target, s)
 }
 
+// A call preserves the local span descriptor and scalar used by
+// records[i].field, but the checker loses the derived pointer's provenance
+// when the scratch register goes through a call spill. Rebuild the address
+// from those bindings after the call. Its first bounds check stays before
+// both operands. Local assignments in either operand could rebind the names.
+func (g *generator) refreshableArray(receiver ast.Expression, operands ...ast.Expression) bool {
+	// Every native record field and array element is embedded in its
+	// owner. Its location depends on the root binding and the indices,
+	// so a call may change the data without changing the location.
+	for {
+		path, ok := receiver.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !path.Dot && !g.speculable(path.Index) {
+			return false
+		}
+		receiver = path.Left
+	}
+	if _, named := receiver.(*ast.Identifier); !named {
+		return false
+	}
+	stable := true
+	for _, operand := range operands {
+		walk(operand, func(n ast.Node) {
+			switch n.(type) {
+			case *ast.AssignmentStatement, *ast.VariableDeclaration:
+				stable = false
+			}
+		})
+	}
+	return stable
+}
+
 // elementStore lowers `v[i] = e` through a writable span.
 func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if s.Target.Dot {
@@ -9823,25 +10011,6 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		}
 		return g.storeToPlace(target, s)
 	}
-	// Operands that call are evaluated before the place: a `bl` clobbers
-	// the scratch registers and, to the checker, every fact about them,
-	// so an element address computed first would come back from its spill
-	// slot without provenance (the OS pilot's N8, `s[dom].pages[cell(i, j)]`).
-	value, idxReg := -1, -1
-	if elem, _, _, isArray := g.staticArrayOf(s.Target.Left); isArray && (g.callsProgramFunction(s.Value) || g.callsProgramFunction(s.Target.Index)) {
-		v, err := g.expr(s.Value, &elem)
-		if err != nil {
-			return err
-		}
-		value = v
-		if _, isConst := constantValue(s.Target.Index); !isConst {
-			r, err := g.indexValue(s.Target.Index)
-			if err != nil {
-				return err
-			}
-			idxReg = r
-		}
-	}
 	// A synthetic local span over a record field also has an underlying
 	// array, so the ordinary path below deliberately uses the array idiom.
 	// Give a blocked fill its checked 32-byte region first; metadata that
@@ -9875,16 +10044,31 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if arr.readOnly {
 			return unsupported("a store into %s through a view", s.Target.Left.String())
 		}
+		refresh := arr.inReg && (g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) && g.refreshableArray(s.Target.Left, s.Target.Index, s.Value)
+		if refresh {
+			g.releaseTemps(arr.temps)
+		}
+		idxReg, idxType, err := g.captureStoreIndex(s.Target.Index, s.Value)
+		if err != nil {
+			return err
+		}
+		value := -1
 		storeValue := asm.Register{}
 		zero, isZero := constantValue(s.Value)
-		if value < 0 && isZero && zero == 0 && !arr.elem.isFloat && !arr.elem.isVec {
+		if isZero && zero == 0 && !arr.elem.isFloat && !arr.elem.isVec {
 			storeValue = zeroReg(arr.elem)
-		} else if value < 0 {
+		} else {
 			v, err := g.expr(s.Value, &arr.elem)
 			if err != nil {
 				return err
 			}
 			value = v
+		}
+		if refresh {
+			arr, err = g.arrayOperand(s.Target.Left)
+			if err != nil {
+				return err
+			}
 		}
 		if value >= 0 {
 			storeValue = reg(value, arr.elem)
@@ -9892,7 +10076,13 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		var address asm.Memory
 		var idx, base int
 		if idxReg >= 0 {
-			address, idx, base, err = g.arrayAddressReg(arr, idxReg)
+			if err := g.checkIndexRange(idxReg, idxType, arr.length); err != nil {
+				return err
+			}
+			// A captured unsigned word is the same source index. Keep the
+			// machine checker's veto at this line, just as for a direct load.
+			elide := !idxType.signed && !idxType.wide() && g.arrayIndexProven(&s.Target.Token)
+			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
 		}
@@ -9915,13 +10105,30 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if !sp.writable {
 		return unsupported("a store through the view %s", s.Target.Left.String())
 	}
-	value, err = g.expr(s.Value, &sp.elem)
+	r, idxType, err := g.captureStoreIndex(s.Target.Index, s.Value)
 	if err != nil {
 		return err
 	}
-	r, err := g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
+	value, err := g.expr(s.Value, &sp.elem)
 	if err != nil {
 		return err
+	}
+	if r < 0 {
+		r, err = g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := g.checkIndexRange(r, idxType, sp.frameLen); err != nil {
+			return err
+		}
+		// Capturing a field's value in a scratch register preserves its
+		// source bound. The machine checker must still admit the access.
+		if !idxType.signed && !idxType.wide() && g.spanIndexProven(&s.Target.Token) {
+			g.elided++
+		} else {
+			g.guardSpanIndex(sp, r)
+		}
 	}
 	fixed := r < -1
 	if fixed {
@@ -9955,6 +10162,10 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 	case *ast.InvocationExpression:
 		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == g.fn.Name.Value && len(g.spans) == 0 {
 			return g.tailCall(e)
+		}
+		if g.siblingTailCall(e) {
+			_, err := g.callWith(e, nil, true)
+			return err
 		}
 	case *ast.MatchExpression:
 		if g.valueSelect && g.result != nil && !g.result.isFloat {
@@ -10028,7 +10239,9 @@ func (g *generator) resultExpr(expr ast.Expression) error {
 			if err := g.resultExpr(whenFalse); err != nil {
 				return err
 			}
-			g.label(end)
+			if g.reachesJoin(end) {
+				g.label(end)
+			}
 			return nil
 		}
 	case *ast.BlockExpression:
@@ -10077,7 +10290,7 @@ func (g *generator) valueOnly(expr ast.Expression) bool {
 		last, ok := e.Block.Statements[len(e.Block.Statements)-1].(*ast.ExpressionStatement)
 		return ok && !last.Discard && g.valueOnly(last.Expression)
 	case *ast.InvocationExpression:
-		if g.isTailCall(e) {
+		if g.isTailCall(e) || g.siblingTailCall(e) {
 			return false
 		}
 		if ident, ok := e.Function.(*ast.Identifier); ok {

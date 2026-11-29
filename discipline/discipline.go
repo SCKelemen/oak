@@ -18,6 +18,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/callgraph"
 )
 
 const (
@@ -115,7 +116,8 @@ func AnalyzeProgram(program *ast.Program) *Result {
 		edges[name] = collectCallEdges(functions[name], functions)
 	}
 
-	components := stronglyConnectedComponents(names, edges)
+	components := callgraph.Components(names, func(name string) []callEdge { return edges[name] },
+		func(edge callEdge) string { return edge.callee })
 
 	// Tarjan emits components callees-first, which is exactly the certificate
 	// order: rank(callee SCC) < rank(caller SCC), equal ranks inside an SCC.
@@ -347,7 +349,8 @@ func selfTailLoop(fn *ast.FunctionStatement) bool {
 }
 
 // LowerableMatchShape reports whether the backend can lower this match to
-// guarded statements in return position: the scrutinee is an identifier
+// guarded statements in return position: a Boolean conditional evaluates its
+// scrutinee once. For other patterns the scrutinee must be an identifier
 // (safe to re-evaluate per arm) and every arm pattern is a literal or the
 // wildcard. This is the single decision procedure shared by the analyzer
 // and the backend.
@@ -356,14 +359,18 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 		return false
 	}
 	if _, ok := m.Scrutinee.(*ast.Identifier); !ok {
-		return false
+		_, _, conditional := m.BoolBranches()
+		return conditional
 	}
 	for _, arm := range m.Arms {
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern, *ast.WildcardPattern:
 		case *ast.BindingPattern:
 			// `_` parses as a binding named "_": semantically the wildcard.
-			if pattern.Name == nil || pattern.Name.Value != "_" {
+			// A named catch-all (`| other => ...`) binds the scrutinee; the
+			// backend declares it before the arm body (codegen
+			// emitCatchAllBinding).
+			if pattern.Name == nil {
 				return false
 			}
 		case *ast.VariantPattern:
@@ -375,7 +382,17 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 				if payload.Name == nil {
 					return false
 				}
-			case *ast.WildcardPattern:
+			case *ast.WildcardPattern, *ast.LiteralPattern:
+				// A literal payload joins the tag guard (codegen
+				// emitPayloadLiteralGuard).
+			case *ast.VariantPattern:
+				// A nested variant joins the guard as the payload's own tag,
+				// with its literal and nested variant tests under it
+				// (codegen emitPayloadGuardAt); a binding under it fails
+				// closed.
+				if !nestedPatternGuardable(payload) {
+					return false
+				}
 			default:
 				return false
 			}
@@ -384,6 +401,20 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 		}
 	}
 	return true
+}
+
+// nestedPatternGuardable reports a nested variant pattern the C guard can
+// express: tags, literals and wildcards all the way down, no binding.
+func nestedPatternGuardable(pattern *ast.VariantPattern) bool {
+	switch inner := pattern.Payload.(type) {
+	case nil, *ast.WildcardPattern, *ast.LiteralPattern:
+		return true
+	case *ast.BindingPattern:
+		return inner.Name == nil || inner.Name.Value == "_"
+	case *ast.VariantPattern:
+		return nestedPatternGuardable(inner)
+	}
+	return false
 }
 
 // lowerableTailInvocations returns the invocations at positions the backend
@@ -637,60 +668,4 @@ func countCalls(expr ast.Expression, name string) int {
 		walkExpr(expr)
 	}
 	return count
-}
-
-// stronglyConnectedComponents runs Tarjan's algorithm over the call graph.
-// Components are emitted callees-first (reverse topological order of the
-// condensation), which doubles as the rank certificate order.
-func stronglyConnectedComponents(names []string, edges map[string][]callEdge) [][]string {
-	index := make(map[string]int)
-	lowlink := make(map[string]int)
-	onStack := make(map[string]bool)
-	var stack []string
-	var components [][]string
-	next := 0
-
-	var strongConnect func(name string)
-	strongConnect = func(name string) {
-		index[name] = next
-		lowlink[name] = next
-		next++
-		stack = append(stack, name)
-		onStack[name] = true
-
-		for _, edge := range edges[name] {
-			callee := edge.callee
-			if _, visited := index[callee]; !visited {
-				strongConnect(callee)
-				if lowlink[callee] < lowlink[name] {
-					lowlink[name] = lowlink[callee]
-				}
-			} else if onStack[callee] {
-				if index[callee] < lowlink[name] {
-					lowlink[name] = index[callee]
-				}
-			}
-		}
-
-		if lowlink[name] == index[name] {
-			var component []string
-			for {
-				top := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				onStack[top] = false
-				component = append(component, top)
-				if top == name {
-					break
-				}
-			}
-			components = append(components, component)
-		}
-	}
-
-	for _, name := range names {
-		if _, visited := index[name]; !visited {
-			strongConnect(name)
-		}
-	}
-	return components
 }

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -29,7 +30,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				bc.ownerStates[node.Name.Value] = Free
 			}
 		case *ast.FunctionStatement:
-			functions[node.Name.Value] = node
+			functions[typechecker.CallableBindingName(node)] = node
 		}
 	}
 	if len(bc.globalOwners) == 0 {
@@ -41,11 +42,12 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		bc.globalAccesses[name] = accesses
 		calls[name] = callees
 		var walk func(ast.Node)
+		var masked map[string]int
 		mark := func(expr ast.Expression) {
 			for {
 				switch value := expr.(type) {
 				case *ast.Identifier:
-					if bc.globalOwners[value.Value] {
+					if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 						accesses[value.Value] = true
 					}
 					return
@@ -61,7 +63,7 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 		walk = func(node ast.Node) {
 			switch value := node.(type) {
 			case *ast.Identifier:
-				if bc.globalOwners[value.Value] {
+				if bc.globalOwners[value.Value] && masked[value.Value] == 0 {
 					if _, recorded := accesses[value.Value]; !recorded {
 						accesses[value.Value] = false
 					}
@@ -89,13 +91,24 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				walk(value.Target)
 				walk(value.Value)
 			case *ast.InvocationExpression:
-				if id, ok := value.Function.(*ast.Identifier); ok {
+				if root, write, atomic := atomicCellAccess(value); atomic {
+					// No callee edge: the operation reaches its cell and
+					// nothing else. Walking the operands below records a
+					// read of a named owner; a store strengthens it.
+					if write && bc.globalOwners[root] && masked[root] == 0 {
+						accesses[root] = true
+					}
+				} else if value.ResolvedMethod != "" {
+					callees[value.ResolvedMethod] = true
+					walk(value.Function)
+				} else if id, ok := value.Function.(*ast.Identifier); ok {
 					callees[id.Value] = true
 					if id.Value == "span" && len(value.Arguments) == 1 {
 						mark(value.Arguments[0])
 					}
 				} else if env.CheckedSIMDOperation(value) == "" {
 					callees["$indirect"] = true
+					walk(value.Function)
 				}
 				for _, arg := range value.Arguments {
 					walk(arg)
@@ -124,6 +137,17 @@ func (bc *BorrowChecker) collectGlobalAccesses(program *ast.Program, env *typech
 				}
 			case *ast.VariantExpression:
 				walk(value.Payload)
+			case *ast.QuantifierExpression:
+				if masked == nil {
+					masked = make(map[string]int)
+				}
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]++
+				}
+				walk(value.Body)
+				for _, binder := range value.Binders {
+					masked[binder.Name.Value]--
+				}
 			case *ast.MatchExpression:
 				walk(value.Scrutinee)
 				for _, arm := range value.Arms {
@@ -234,15 +258,73 @@ func scalarIntegerName(name string) bool {
 	return false
 }
 
+// atomicCellAccess classifies a call to an atomic builtin by the storage it
+// accesses: the cell its first operand names and nothing else
+// (docs/spec/65-machine-memory.md section 1). The operand is a storage path
+// and root is the binding it starts from. Where root is a span, the cell is
+// storage a caller lent, which that loan already accounts for. Where root
+// is an owner, the operation is an access of that owner, which the loans
+// held by a caller govern (docs/spec/50-borrowing.md section 2). A fence
+// names no storage and has no root. write reports an operation that may
+// store to the cell; a load only reads it.
+//
+// An identifier spelling an atomic builtin is that builtin even where the
+// program declares a function of the same name, because the type checker
+// resolves the builtin first. Every other call, and a builtin whose kind,
+// operand count or cell operand is not one classified here, reports false
+// and keeps the conservative summary of an unknown callee.
+func atomicCellAccess(call *ast.InvocationExpression) (root string, write, atomic bool) {
+	id, named := call.Function.(*ast.Identifier)
+	if !named || call.ResolvedMethod != "" {
+		return "", false, false
+	}
+	spec, recognized := semir.LookupAtomicBuiltin(id.Value)
+	if !recognized || len(call.Arguments) != int(spec.Arity) {
+		return "", false, false
+	}
+	switch spec.Kind {
+	case semir.AtomicBuiltinFence:
+		return "", false, true
+	case semir.AtomicBuiltinLoad:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange, semir.AtomicBuiltinCompareExchange:
+		write = true
+	default:
+		return "", false, false
+	}
+	// The identifier under the path's field and element accesses.
+	path := call.Arguments[0]
+	for {
+		switch value := path.(type) {
+		case *ast.Identifier:
+			return value.Value, write, true
+		case *ast.IndexExpression:
+			path = value.Left
+		default:
+			return "", false, false
+		}
+	}
+}
+
 func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression, env *typechecker.TypeEnvironment) {
 	if len(bc.globalOwners) == 0 || (len(bc.activeBorrows) == 0 && len(bc.consumedOwners) == 0) || env.CheckedSIMDOperation(call) != "" {
 		return
 	}
 	effects := bc.globalOwners
-	if name, ok := call.Function.(*ast.Identifier); ok {
-		if known, exists := bc.globalAccesses[name.Value]; exists {
+	callee := call.ResolvedMethod
+	if id, direct := call.Function.(*ast.Identifier); direct {
+		callee = id.Value
+	}
+	if root, write, atomic := atomicCellAccess(call); atomic {
+		// The operation accesses the owner it names and no other. A cell
+		// reached through a span is the loan that span already holds.
+		if !bc.globalOwners[root] {
+			return
+		}
+		effects = map[string]bool{root: write}
+	} else if callee != "" {
+		if known, exists := bc.globalAccesses[callee]; exists {
 			effects = known
-		} else if pureBorrowBuiltin(name.Value) {
+		} else if pureBorrowBuiltin(callee) {
 			return
 		}
 	}
@@ -251,7 +333,7 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	var names []string
 	for owner, write := range effects {
 		state := bc.ownerStates[owner]
-		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] {
+		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] != nil {
 			names = append(names, owner)
 		}
 	}

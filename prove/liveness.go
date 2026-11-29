@@ -182,10 +182,15 @@ func exploreProtocol(tc *typechecker.TypeChecker, env *object.Environment, decl 
 	// The step values are enumerated once and tried at every reachable
 	// state, so their number is bounded by cases before they are built: a
 	// payload record of two u8 fields alone is 65536 steps.
-	if size, sizeReason := domainSize(tc, env, stepType); sizeReason == "" && size > int64(cases) {
+	space := newFiniteDomains(tc, env)
+	size, sizeReason := space.size(stepType)
+	if sizeReason != "" {
+		return nil, "steps: " + sizeReason
+	}
+	if size > int64(cases) {
 		return nil, fmt.Sprintf("steps: %d step values exceed %d cases (refine the payload types, or raise --cases)", size, cases)
 	}
-	steps, reason := valuesOf(tc, env, stepType)
+	steps, reason := space.values(stepType)
 	if reason != "" {
 		return nil, "steps: " + reason
 	}
@@ -536,8 +541,7 @@ func deepCopy(value object.Object) object.Object {
 // is small even though the domain is not, so the row is decided or
 // refuted with a reachable counterexample; a graph beyond the bound keeps
 // the inductive summary.
-func exploreInvariants(results []Result, model *compiler.SemanticModel, env *object.Environment, cases int) []Result {
-	candidates := invariantCandidates(model.Tree)
+func exploreInvariants(results []Result, model *compiler.SemanticModel, env *object.Environment, cases int, candidates map[string]*ast.ProtocolDeclaration, functions map[string]*ast.FunctionStatement) []Result {
 	if len(candidates) == 0 {
 		return results
 	}
@@ -583,8 +587,7 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 			results[i] = Result{Name: r.Name, Status: Decided,
 				Detail: fmt.Sprintf("invariant: holds on all %d reachable states (%s)", len(graph.states), r.Detail)}
 		}
-		superseded[r.Name+BaseSuffix] = true
-		superseded[r.Name+StepSuffix] = true
+		superseded[r.Name] = true
 	}
 	if len(superseded) == 0 {
 		return results
@@ -593,7 +596,8 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 	// summarized in the candidate's detail, no longer count on their own.
 	kept := results[:0]
 	for _, r := range results {
-		if !superseded[r.Name] {
+		fn := functions[r.Name]
+		if fn == nil || fn.ProtocolProof == nil || !superseded[fn.ProtocolProof.Invariant] {
 			kept = append(kept, r)
 		}
 	}

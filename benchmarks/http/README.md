@@ -65,3 +65,21 @@ to 1,490 bytes per operation and elapsed time from 462 to 95 µs. Direct
 reads took 56 µs and 1,035 bytes per request on the same fixture. Each value
 is the median of five 200 ms samples on the M5 Max. The baseline used the
 same RoundTripper and payload on the implementation at `928f58cd`.
+
+
+## Response metadata
+
+The HEAD benchmarks run a handler through Oak's in-process HTTP recorder with
+a prebuilt representation. The header benchmarks invoke the same serializer
+as `http.read_response_head` with caller-owned storage. Each value is the median
+of five 200 ms samples on the Apple M5 Max with Go 1.27.3. Each trial ran
+both builds in randomized order. The baseline used the same fixtures with
+the networking implementation from `c7443fc3`.
+
+| Operation | Before, µs | After, µs | Before, B/op | After, B/op |
+| --- | ---: | ---: | ---: | ---: |
+| Record HEAD for 256 B | 4.634 | 4.399 | 3,488 | 3,272 |
+| Record HEAD for 1 MiB | 247.625 | 6.383 | 1,051,848 | 3,272 |
+| Read small header block | 0.427 | 0.391 | 272 | 48 |
+| Read headers with a 16 KiB value | 16.845 | 17.429 | 18,744 | 48 |
+| Reject a 64 B destination for that block | 13.744 | 0.089 | 18,743 | 0 |

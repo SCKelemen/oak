@@ -1,6 +1,9 @@
 package asm
 
-import "sync/atomic"
+import (
+	"math"
+	"sync/atomic"
+)
 
 // A small reduced ordered binary decision diagram (ROBDD) for the §8
 // verifier's bit-blaster (docs/spec/94-assembler.md). Nodes are canonical:
@@ -24,26 +27,44 @@ const (
 	bddTrue  = 1
 )
 
+// A node's fields are 32 bits, as the tables' keys are: node ids and edges
+// fit (maxNodeBudget), and a node is twelve bytes instead of twenty-four,
+// which halves the arena of a diagram near the escalated budget.
 type bddNode struct {
-	variable int // ordering position; terminals use bddTerminalVar
-	low      int // cofactor for variable = 0
-	high     int // cofactor for variable = 1
+	variable int32 // ordering position; terminals use bddTerminalVar
+	low      int32 // cofactor for variable = 0
+	high     int32 // cofactor for variable = 1
 }
 
-const bddTerminalVar = int(^uint(0) >> 1)
+const bddTerminalVar = math.MaxInt32
+
+// maxNodeBudget bounds a node budget so that every edge (a node id shifted
+// left once, plus its complement bit) fits in a node's 32-bit fields, as
+// does an ite cache key's c+4 (ite).
+const maxNodeBudget = 1 << 29
 
 // The unique table and the operation cache are open-addressed hash tables
 // over the node ids (docs/notes/formal-methods-performance-2026-09.md,
 // item 2): flat slices of fixed-width entries, linear probing, a load
 // factor of at most one half, growth by rehashing into twice the capacity.
-// Node ids fit in 32 bits (the budget is two million). Go maps keyed by
-// the same triples were the engine's measured cost — the diagrams are
-// built and read through these two tables and almost nothing else.
-// An entry stores its node or result plus one, so that the zero value
-// an allocation already holds marks an empty slot: the tables were
-// filled with a sentinel at every allocation and doubling, a pass over
-// the whole table each time.
-type uniqueEntry struct{ variable, low, high, node1 int32 }
+// Node ids fit in 32 bits (maxNodeBudget). Go maps keyed by the same
+// triples were the engine's measured cost — the diagrams are built and
+// read through these two tables and almost nothing else. A slot stores
+// its node or result plus one, so that the zero value an allocation
+// already holds marks an empty slot: the tables were filled with a
+// sentinel at every allocation and doubling, a pass over the whole table
+// each time.
+//
+// A unique slot holds the node and its key's hash, not the key: the key
+// (variable, low, high) is the node itself, read from the arena when the
+// hashes agree. Eight bytes a slot instead of sixteen is most of a large
+// diagram's memory, the table having twice as many slots as the arena has
+// nodes; the stored hash keeps probes past other keys, and the rehash at
+// each doubling, out of the arena.
+type uniqueSlot struct {
+	node1 int32 // node id + 1; 0 marks an empty slot
+	hash  uint32
+}
 type opEntry struct{ op, a, b, result1 int32 }
 
 // Delay the large first allocation until a diagram inserts a key. Unused
@@ -51,13 +72,14 @@ type opEntry struct{ op, a, b, result1 int32 }
 const bddInitialTableCapacity = 1 << 16
 
 type uniqueTable struct {
-	entries []uniqueEntry // node1 == 0 marks an empty slot
-	count   int
+	slots []uniqueSlot
+	count int
 }
 
 type opTable struct {
 	entries []opEntry // result1 == 0 marks an empty slot
 	count   int
+	limit   int // entries past which the table overwrites (opCacheMaxEntries)
 }
 
 func hashMix(a, b, c uint32) uint32 {
@@ -68,57 +90,73 @@ func hashMix(a, b, c uint32) uint32 {
 	return h
 }
 
-func (t *uniqueTable) lookup(variable, low, high int32) (int32, bool) {
-	if len(t.entries) == 0 {
-		return 0, false
+// findNode is the node with the key, if the unique table holds one, and
+// the key's hash, which insertNode takes for a node the table lacks.
+func (b *bdd) findNode(variable, low, high int32) (int32, uint32, bool) {
+	hash := hashMix(uint32(variable), uint32(low), uint32(high))
+	slots := b.unique.slots
+	if len(slots) == 0 {
+		return 0, hash, false
 	}
-	mask := uint32(len(t.entries) - 1)
-	for i := hashMix(uint32(variable), uint32(low), uint32(high)) & mask; ; i = (i + 1) & mask {
-		e := &t.entries[i]
-		if e.node1 == 0 {
-			return 0, false
+	mask := uint32(len(slots) - 1)
+	for i := hash & mask; ; i = (i + 1) & mask {
+		slot := slots[i]
+		if slot.node1 == 0 {
+			return 0, hash, false
 		}
-		if e.variable == variable && e.low == low && e.high == high {
-			return e.node1 - 1, true
+		if slot.hash == hash {
+			if n := &b.nodes[slot.node1-1]; n.variable == variable && n.low == low && n.high == high {
+				return slot.node1 - 1, hash, true
+			}
 		}
 	}
 }
 
-// insert adds a key known to be absent.
-func (t *uniqueTable) insert(variable, low, high, node int32) {
-	if 2*(t.count+1) > len(t.entries) {
-		t.grow()
+// insertNode adds an arena node, with its key's hash, whose key the table
+// does not hold.
+func (b *bdd) insertNode(node int32, hash uint32) {
+	if 2*(b.unique.count+1) > len(b.unique.slots) {
+		old := b.unique.slots
+		b.unique.slots = make([]uniqueSlot, max(bddInitialTableCapacity, 2*len(old)))
+		for _, slot := range old {
+			if slot.node1 != 0 {
+				b.unique.place(slot)
+			}
+		}
 	}
-	t.place(uniqueEntry{variable, low, high, node + 1})
-	t.count++
+	b.unique.place(uniqueSlot{node + 1, hash})
+	b.unique.count++
 }
 
-// place stores an entry known to be absent at its probe position.
-func (t *uniqueTable) place(e uniqueEntry) {
-	mask := uint32(len(t.entries) - 1)
-	i := hashMix(uint32(e.variable), uint32(e.low), uint32(e.high)) & mask
-	for t.entries[i].node1 != 0 {
+// place stores a slot at its hash's probe position.
+func (t *uniqueTable) place(slot uniqueSlot) {
+	mask := uint32(len(t.slots) - 1)
+	i := slot.hash & mask
+	for t.slots[i].node1 != 0 {
 		i = (i + 1) & mask
 	}
-	t.entries[i] = e
+	t.slots[i] = slot
 }
 
-func (t *uniqueTable) grow() {
-	old := t.entries
-	t.entries = make([]uniqueEntry, max(bddInitialTableCapacity, 2*len(old)))
-	for _, e := range old {
-		if e.node1 != 0 {
-			t.place(e)
-		}
-	}
-}
+// The operation cache is a cache, not a store: past opCacheMaxEntries it
+// overwrites instead of growing. A lost entry is recomputed, and the unique
+// table makes the recomputed edge the same edge, so a miss costs time and
+// never a different diagram, node count or verdict. The bound keeps a
+// diagram's memory proportional to its nodes: unbounded, the cache held an
+// entry per operation, past a gigabyte for each variable order racing under
+// the escalated budget (asm/verify.go, escalatedNodeBudget).
+const (
+	opCacheMaxEntries = 1 << 22 // 64 MiB of 16-byte entries
+	opCacheProbes     = 8       // slots a lookup or an insert examines
+)
 
 func (t *opTable) lookup(op, a, b int32) (int32, bool) {
 	if len(t.entries) == 0 {
 		return 0, false
 	}
 	mask := uint32(len(t.entries) - 1)
-	for i := hashMix(uint32(op), uint32(a), uint32(b)) & mask; ; i = (i + 1) & mask {
+	i := hashMix(uint32(op), uint32(a), uint32(b)) & mask
+	for range opCacheProbes {
 		e := &t.entries[i]
 		if e.result1 == 0 {
 			return 0, false
@@ -126,31 +164,40 @@ func (t *opTable) lookup(op, a, b int32) (int32, bool) {
 		if e.a == a && e.b == b && e.op == op {
 			return e.result1 - 1, true
 		}
+		i = (i + 1) & mask
 	}
+	return 0, false
 }
 
-// insert adds a key known to be absent.
+// insert caches a result, growing the table below its bound.
 func (t *opTable) insert(op, a, b, result int32) {
-	if 2*(t.count+1) > len(t.entries) {
+	if 2*(t.count+1) > len(t.entries) && len(t.entries) < t.limit {
 		t.grow()
 	}
 	t.place(opEntry{op, a, b, result + 1})
-	t.count++
 }
 
-// place stores an entry known to be absent at its probe position.
+// place stores an entry in the first free slot of its probe window, or
+// over the window's first slot when every slot holds another key.
 func (t *opTable) place(e opEntry) {
 	mask := uint32(len(t.entries) - 1)
-	i := hashMix(uint32(e.op), uint32(e.a), uint32(e.b)) & mask
-	for t.entries[i].result1 != 0 {
+	home := hashMix(uint32(e.op), uint32(e.a), uint32(e.b)) & mask
+	i := home
+	for range opCacheProbes {
+		if t.entries[i].result1 == 0 {
+			t.entries[i] = e
+			t.count++
+			return
+		}
 		i = (i + 1) & mask
 	}
-	t.entries[i] = e
+	t.entries[home] = e
 }
 
 func (t *opTable) grow() {
 	old := t.entries
 	t.entries = make([]opEntry, max(bddInitialTableCapacity, 2*len(old)))
+	t.count = 0
 	for _, e := range old {
 		if e.result1 != 0 {
 			t.place(e)
@@ -176,17 +223,17 @@ const (
 )
 
 func newBDD(budget int) *bdd {
-	return &bdd{nodes: []bddNode{{variable: bddTerminalVar}}, budget: budget}
+	return &bdd{nodes: []bddNode{{variable: bddTerminalVar}}, memo: opTable{limit: opCacheMaxEntries}, budget: budget}
 }
 
 // variableOf is the variable of an edge's node; a terminal edge's is the
 // terminal marker, which orders after every real variable.
-func (b *bdd) variableOf(e int) int { return b.nodes[e>>1].variable }
+func (b *bdd) variableOf(e int) int { return int(b.nodes[e>>1].variable) }
 
 // low and high are an edge's cofactors: the node's, complemented when the
 // edge is (Oak.BddComplement.cofactor_complement).
-func (b *bdd) low(e int) int  { return b.nodes[e>>1].low ^ (e & 1) }
-func (b *bdd) high(e int) int { return b.nodes[e>>1].high ^ (e & 1) }
+func (b *bdd) low(e int) int  { return int(b.nodes[e>>1].low) ^ (e & 1) }
+func (b *bdd) high(e int) int { return int(b.nodes[e>>1].high) ^ (e & 1) }
 
 // mk returns the canonical edge for (variable, low, high). A complemented
 // high edge is normalized by complementing both cofactors and the result
@@ -198,8 +245,9 @@ func (b *bdd) mk(variable, low, high int) int {
 	}
 	flip := high & 1
 	low, high = low^flip, high^flip
-	if n, ok := b.unique.lookup(int32(variable), int32(low), int32(high)); ok {
-		return int(n)<<1 ^ flip
+	found, hash, ok := b.findNode(int32(variable), int32(low), int32(high))
+	if ok {
+		return int(found)<<1 ^ flip
 	}
 	if len(b.nodes) >= b.budget || (b.stop != nil && b.stop.Load()) {
 		b.exceeded = true
@@ -216,9 +264,9 @@ func (b *bdd) mk(variable, low, high int) int {
 		copy(nodes, b.nodes)
 		b.nodes = nodes
 	}
-	b.nodes = append(b.nodes, bddNode{variable: variable, low: low, high: high})
+	b.nodes = append(b.nodes, bddNode{variable: int32(variable), low: int32(low), high: int32(high)})
 	n := len(b.nodes) - 1
-	b.unique.insert(int32(variable), int32(low), int32(high), int32(n))
+	b.insertNode(int32(n), hash)
 	return n<<1 ^ flip
 }
 

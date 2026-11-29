@@ -17,11 +17,31 @@ transliterations whose laws `Oak.Extents` states individually
 (`guard_without_wrap`, `bound_through_upper`, `kill_is_conservative`, …).
 The Go decision is maintained as a line-for-line transliteration of
 `indexUnder` below; `docs/spec/50-borrowing.md` names both. Go's `int64`
-bounds and offsets are the non-negative values the recognizers admit
-(`constantIndex` refuses negatives), modeled as `Nat`; dead facts are
+bounds and offsets have to fit the non-negative `Int64` range.
+`mulAddFits_iff` below establishes the arithmetic criterion for that bridge.
+Unrepresentable bounds are discarded. Dead facts are
 filtered before the decision, as every Go loop skips them. -/
 
 namespace Oak.ExtentsRefinement
+
+/-- The Go checker's high/low product test for the natural-number bound
+`x*k+c`. The two halves of `bits.Mul64` represent the product `p` by quotient
+and remainder modulo 2^64. The subtraction is exact under `c ≤ limit`. -/
+theorem mulAddFits_iff (p c limit word : Nat) (hc : c ≤ limit) (hl : limit < word) :
+    p / word = 0 ∧ p % word ≤ limit - c ↔ p + c ≤ limit := by
+  constructor
+  · rintro ⟨hi, lo⟩
+    have parts := Nat.mod_add_div p word
+    simp [hi] at parts
+    omega
+  · intro fits
+    have small : p < word := by omega
+    simp only [Nat.div_eq_of_lt small, Nat.mod_eq_of_lt small, true_and]
+    omega
+
+theorem int64MulAddFits (x k c : Nat) (hc : c ≤ 2^63 - 1) :
+    x*k / 2^64 = 0 ∧ x*k % 2^64 ≤ 2^63 - 1 - c ↔ x*k + c ≤ 2^63 - 1 :=
+  mulAddFits_iff (x*k) c (2^63 - 1) (2^64) hc (by decide)
 
 /-- The live facts `indexUnder` consults, as the checker stores them
     (`extentFact`): the container, the other binding, the literal bound,
@@ -160,6 +180,45 @@ def indexUnder (facts : List Fact) (name : String) (static : Option Nat) : Shape
 
 /-- Every fact in a list holds. -/
 def Holds (env : Env) (facts : List Fact) : Prop := ∀ f ∈ facts, f.holds env
+
+/-- The binding and container paths used by a resolved proposition. A
+pattern rebinding hides every path rooted at the newly introduced name. -/
+def Fact.paths : Fact → List String
+  | .minLen c _ => [c]
+  | .indexBound c o _ | .sameLen c o | .divIndex c o _ => [c, o]
+  | .indexLit o _ | .lowerLit o _ => [o]
+
+theorem Fact.holds_congr (f : Fact) (a b : Env)
+    (agree : ∀ p ∈ f.paths, a.value p = b.value p ∧ a.len p = b.len p) :
+    f.holds a ↔ f.holds b := by
+  cases f <;> simp_all [Fact.paths, Fact.holds]
+
+/-- Entering a scope may change arbitrarily many values and lengths at
+hidden paths. Every retained proposition still holds if all its paths
+retain their denotations. -/
+theorem holds_visible_after_rebinding (facts : List Fact) (a b : Env) (visible : String → Bool)
+    (holds : Holds a facts)
+    (agree : ∀ p, visible p = true → a.value p = b.value p ∧ a.len p = b.len p) :
+    Holds b (facts.filter fun f => f.paths.all visible) := by
+  intro f member
+  obtain ⟨before, kept⟩ := List.mem_filter.mp member
+  exact (f.holds_congr a b (fun p hp => agree p (List.all_eq_true.mp kept p hp))).mp (holds f before)
+
+/-- For any number of visited binder valuations, inherited facts on paths
+outside both the binder set and the body's writes remain true. This
+also covers enumeration that stops after its first deciding assignment. -/
+theorem holds_through_enumeration (facts : List Fact) (state : Nat → Env)
+    (stable : String → Bool) (initial : Holds (state 0) facts)
+    (step : ∀ i p, stable p = true →
+      (state i).value p = (state (i + 1)).value p ∧ (state i).len p = (state (i + 1)).len p) (n : Nat) :
+    Holds (state n) (facts.filter fun f => f.paths.all stable) := by
+  apply holds_visible_after_rebinding _ _ _ _ initial
+  intro p hp
+  induction n with
+  | zero => exact ⟨rfl, rfl⟩
+  | succ i ih =>
+    obtain ⟨hv, hl⟩ := step i p hp
+    exact ⟨ih.1.trans hv, ih.2.trans hl⟩
 
 theorem lengthAtLeast_sound {facts : List Fact} {name : String} {static : Option Nat} {n : Nat}
     {env : Env} (hfacts : Holds env facts) (hstatic : ∀ N, static = some N → env.len name = N)
@@ -463,5 +522,8 @@ example : indexUnder [Fact.indexLit "i" 6] "v" (some 8) (Shape.offset "i" 2) = t
 example : indexUnder [Fact.indexLit "i" 4] "v" (some 8) (Shape.scaled "i" 2 1) = true := by decide
 example : indexUnder [Fact.minLen "v" 4, Fact.indexLit "i" 4] "v" none (Shape.offset "i" 0) = true := by decide
 example : indexUnder [Fact.indexLit "i" 9] "v" (some 8) (Shape.offset "i" 0) = false := by decide
+
+example : indexUnder [] "" (some 8) (Shape.offset "x" 0) = false := by decide
+example : indexUnder [Fact.indexLit "x" 8] "" (some 8) (Shape.offset "x" 0) = true := by decide
 
 end Oak.ExtentsRefinement

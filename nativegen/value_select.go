@@ -114,7 +114,7 @@ func (g *generator) recognizeValueSelect(e *ast.MatchExpression, typ scalar) (va
 		return valueSelect{}, false
 	}
 	compare, isInfix := e.Scrutinee.(*ast.InfixExpression)
-	if !isInfix {
+	if !isInfix || operandsMayWrite(compare) {
 		return valueSelect{}, false
 	}
 	if _, isComparison := conditionCodes[compare.Operator]; !isComparison {
@@ -202,6 +202,4 @@ func (g *generator) valueSelectForm(e *ast.MatchExpression, typ scalar) (int, bo
 
 // ValueSelects reports how many value-position select forms a lowering
 // emitted under Lane.ValueSelect.
-func ValueSelects(fn *asm.Function) int { return valueSelects[fn] }
-
-var valueSelects = map[*asm.Function]int{}
+func ValueSelects(fn *asm.Function) int { return factsOf(fn).valueSelects }

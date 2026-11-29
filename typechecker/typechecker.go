@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/semir"
@@ -282,23 +283,28 @@ func (t *RecordType) String() string {
 	if t.Name != "" && t.Struct {
 		return t.Name
 	}
-	// Canonical form: struct{ field1: Type1, field2: Type2, ... }
-	var out string
-	out += "struct{"
-	first := true
-	for _, name := range t.orderedFieldNames() {
-		typ := t.Fields[name]
-		if !first {
-			out += ", "
+	// Canonical form: struct{ field1: Type1, field2: Type2, ... }, in
+	// declaration order (sorted when unknown), so the text is the same on
+	// every run: it appears in diagnostics and keys recursion guards.
+	if len(t.Fields) == 0 {
+		return "struct{}"
+	}
+	var out strings.Builder
+	out.WriteString("struct{ ")
+	for i, name := range t.orderedFieldNames() {
+		if i > 0 {
+			out.WriteString(", ")
 		}
-		out += fmt.Sprintf(" %s: %s", name, typ.String())
-		first = false
+		out.WriteString(name)
+		out.WriteString(": ")
+		if typ := t.Fields[name]; typ != nil {
+			out.WriteString(typ.String())
+		} else {
+			out.WriteString("?")
+		}
 	}
-	if len(t.Fields) > 0 {
-		out += " "
-	}
-	out += "}"
-	return out
+	out.WriteString(" }")
+	return out.String()
 }
 
 func (t *RecordType) Equals(other Type) bool {
@@ -514,6 +520,8 @@ func (t *FunctionType) Equals(other Type) bool {
 
 // TypeChecker performs type checking on AST nodes
 type TypeChecker struct {
+	hasWideSequenceBound bool
+	returnPlaces         map[*TypeScheme]ast.Expression
 	// indexDecisionHook, when set (tests), observes every extent decision
 	// indexUnder makes: the live facts, the index, the container, its
 	// type, and the verdict — what typechecker/extents_refinement_test.go
@@ -570,7 +578,13 @@ type TypeChecker struct {
 	// recordDecls keeps each declared record's literal, for the layout
 	// facts the checker reads without computing a layout: a declared
 	// struct(align: N) and per-field align (borrowAlignment).
-	recordDecls  map[string]*ast.RecordLiteral
+	recordDecls map[string]*ast.RecordLiteral
+	// unresolvedTypeNames are the type-position identifiers the type
+	// fallback read as undeclared sum types (unknown_types.go).
+	unresolvedTypeNames []*ast.Identifier
+	// typeMarkers are protocol states and facts a type position may name
+	// without a type declaration (DeclareTypeMarkers).
+	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
 	intSize      int // Platform size for int/uint (default: 64)
 	ptrSize      int // Platform size for ptr/uptr (default: 64)
@@ -580,7 +594,7 @@ type TypeChecker struct {
 	// Monomorphization records (typechecker/mono.go): the concrete
 	// generic-ADT instantiations the program uses and the instantiation
 	// each variant expression / match scrutinee was checked against.
-	adtInstantiations map[string]Instantiation
+	adtInstantiations map[string]bool
 	// loopDepth counts the while bodies enclosing the statement being
 	// checked; a function body starts a fresh count.
 	loopDepth          int
@@ -598,9 +612,6 @@ type TypeChecker struct {
 	// tagSchemas holds declared tag schemas (json: tag = { name: string }) —
 	// the closed namespace field tags check against (typechecker/tags.go).
 	tagSchemas map[string]*RecordType
-	// boolFacts remembers, per Bool binding, the extent facts of the
-	// condition assigned to it (typechecker/extents.go).
-	boolFacts map[string][]extentFact
 	// globalIndexNames are the top-level scalar variables admitted as
 	// index participants of extent facts (typechecker/extents.go
 	// globalIndexBinding); a call to a program function kills their facts.
@@ -658,6 +669,7 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
+	nextReturnKey   int
 	// shiftWidths records the operand width of each shift expression
 	// (position-keyed), consumed by the backend's checked-shift emission.
 	shiftWidths map[tokenKey]int
@@ -668,6 +680,9 @@ type TypeChecker struct {
 	// declares it ("" for the root), so the no-shadowing rule is checked
 	// against the declaring package's scope (docs/spec/83-modules.md section 7).
 	globalOwners map[string]string
+	// templateBarriers holds, per package-level function, the barriers that
+	// fix a generic function's own type parameters (resolveTemplateBarriers).
+	templateBarriers map[string]GeneralizationBarrier
 	// externFunctions names the extern bindings (docs/spec/92-ffi.md section 2.3),
 	// whose calls may carry boundary spans (section 2.5).
 	externFunctions        map[string]bool
@@ -679,6 +694,10 @@ type TypeChecker struct {
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
 	indexProofs map[tokenKey]IndexProof
+	// indexStandings tracks, per position, whether every element access
+	// checked there was proven: one position can hold several accesses
+	// (typechecker/extents.go indexStanding).
+	indexStandings map[tokenKey]indexStanding
 	// scalarGlobalDeclarations and scalarGlobalWrites retain the checked
 	// declaration-region and direct-write authority consumed by the first
 	// MemorySSA native-lowering slice (scalar_global_writes.go).
@@ -687,10 +706,9 @@ type TypeChecker struct {
 	asmBackedFunctions       map[string]bool
 	functionTemplates        map[string]*ast.FunctionStatement
 	functionInstantiations   map[string]*ast.FunctionStatement
-	// instantiationTemplates maps each specialization's mangled name back
-	// to its template, so resource contracts declared for a template apply
-	// to every specialization (docs/spec/50-borrowing.md section 9).
-	instantiationTemplates     map[string]string
+	// All emitted type and function specializations share the symbol table.
+	specializationNames        map[string]Instantiation
+	specializationReserved     map[string]bool
 	functionInstantiationOrder []string
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary
@@ -747,6 +765,23 @@ func (e *TypeEnvironment) GetType(name string) (Type, bool) {
 		return nil, false
 	}
 	return scheme.Type, true
+}
+
+// Names lists every name the environment and its enclosing environments
+// bind, sorted, for tooling (the language server's completion).
+func (e *TypeEnvironment) Names() []string {
+	seen := map[string]bool{}
+	for env := e; env != nil; env = env.outer {
+		for name := range env.store {
+			seen[name] = true
+		}
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Set stores a type scheme in the environment
@@ -845,7 +880,7 @@ func (tc *TypeChecker) ClearErrors() {
 // addError creates and adds a diagnostic error
 // If node is provided, uses its position; otherwise creates a diagnostic with zero range
 func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{}) {
-	message := fmt.Sprintf("[type error] "+format, args...)
+	message := fmt.Sprintf("[type error] "+format, tc.distinctSpellings(args)...)
 	var d *diagnostic.Diagnostic
 	if node != nil {
 		d = diagnostic.NewDiagnosticFromNode(node, "typechecker", message)
@@ -901,6 +936,9 @@ func constParameterKind(param *ast.TypeParameter) string {
 }
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
+	if !tc.checkPackageCallableNames(program) {
+		return
+	}
 	// Bounds facts may use an exact global only when no statement anywhere in
 	// the program writes or addresses it. Collect that negative fact before
 	// declaration order starts checking function bodies (globals.go).
@@ -1036,6 +1074,8 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// Refinements specialized on demand while checking join the program
 	// (typechecker/refinement_templates.go).
 	tc.appendLateRefinementInstances(program)
+	// Names a type position used without any declaration (unknown_types.go).
+	tc.reportUnknownTypeNames(program)
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -1046,7 +1086,7 @@ func (tc *TypeChecker) recordGlobalOwners(program *ast.Program) {
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case *ast.FunctionStatement:
-			if s.Name != nil {
+			if s.Name != nil && s.Receiver == nil {
 				tc.globalOwners[s.Name.Value] = tc.packageOf(s.Name.Token)
 			}
 		case *ast.VariableDeclaration:
@@ -1515,7 +1555,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		if !ok || fn == nil || fn.Name == nil || fn.Receiver == nil {
 			continue
 		}
-		if key := methodBarrierKey(fn); key != "" {
+		if key := CallableBindingName(fn); key != "" {
 			if _, exists := tc.env.Get(key); !exists {
 				if scheme := tc.predeclaredMethodBarrierScheme(fn); scheme != nil {
 					tc.env.Set(key, scheme)
@@ -1530,10 +1570,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 			if !ok || fn == nil || fn.Name == nil {
 				continue
 			}
-			key := fn.Name.Value
-			if fn.Receiver != nil {
-				key = methodBarrierKey(fn)
-			}
+			key := CallableBindingName(fn)
 			if key == "" {
 				continue
 			}
@@ -1567,6 +1604,8 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		}
 	}
 
+	tc.resolveTemplateBarriers(program)
+
 	// Forward callers run before the declaration's full check. Barred generic
 	// schemes must therefore share one persistent substitution now; retaining
 	// quantified TypeVars here would freshen every forward use independently.
@@ -1578,6 +1617,12 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		scheme, ok := tc.env.Get(fn.Name.Value)
 		if !ok || scheme == nil || scheme.GeneralizationBarriers == 0 ||
 			len(scheme.TypeVars) == 0 || scheme.Monomorphic != nil {
+			continue
+		}
+		// The barriers stay on the scheme for callers; a barrier that comes
+		// only from package-level bindings leaves the type parameters free
+		// (resolveTemplateBarriers).
+		if tc.templateBarriers[fn.Name.Value] == 0 {
 			continue
 		}
 		wanted := make(map[string]bool, len(scheme.TypeVars))
@@ -1644,15 +1689,54 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 	}
 }
 
-func methodBarrierKey(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil || fn.Receiver == nil {
-		return ""
+// CallableBindingName names the slot shared by signature predeclaration,
+// authority analysis, and finalization. Imported receiver type names have
+// already been qualified by the package loader.
+func CallableBindingName(fn *ast.FunctionStatement) string {
+	return fn.BindingName()
+}
+
+// Diagnose ambiguous callables before templates, signatures, or flow facts
+// can retain either declaration as the meaning of the same source name.
+func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
+	seen := make(map[string]bool, len(program.Statements))
+	valid := true
+	hasTemplate := false
+	for _, stmt := range program.Statements {
+		var id *ast.Identifier
+		var name string
+		callable := false
+		switch decl := stmt.(type) {
+		case *ast.FunctionStatement:
+			id, name, callable = decl.Name, CallableBindingName(decl), true
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
+		case *ast.VariableDeclaration:
+			id = decl.Name
+		case *ast.ADTType:
+			id = decl.Name
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
+		case *ast.InterfaceType:
+			id = decl.Name
+		default:
+			continue
+		}
+		if id == nil {
+			continue
+		}
+		if !callable {
+			name = id.Value
+		}
+		if firstCallable, exists := seen[name]; exists && (callable || firstCallable) {
+			tc.addCodedError(id, CodeRedeclared, "%s already declared in this package", name)
+			valid = false
+			continue
+		}
+		seen[name] = callable
 	}
-	receiver, ok := fn.Receiver.Type.(*ast.Identifier)
-	if !ok || receiver.Value == "" {
-		return ""
+	if hasTemplate {
+		tc.specializationReserved = seen
 	}
-	return receiver.Value + "::" + fn.Name.Value
+	return valid
 }
 
 // CheckExpression type checks a single expression and returns its type
@@ -1775,6 +1859,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
+		e.CheckedU128 = false
 		// Integer literals take the expected integer type from their context:
 		// declarations, assignments, arguments, returns, indices, and the peer
 		// operand of an arithmetic, comparison, or bitwise operator. A literal
@@ -1790,6 +1875,11 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.literalFits(e, primType.Name) {
+					e.CheckedU128 = primType.Name == "u128"
+					// Where a refined type is expected the literal must
+					// also satisfy the predicate, decided here
+					// (docs/spec/20-types.md section 12).
+					tc.checkRefinedLiteral(e, e, false, primType)
 					return primType
 				}
 				if tc.isNumericType(primType) {
@@ -1835,6 +1925,14 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	case *ast.SliceExpression:
 		return tc.checkSliceExpression(e)
 	case *ast.BlockExpression:
+		// A generated continuation can yield a different type from the
+		// operand whose location it borrows, or from another wrapper there.
+		// Give the expression its own context, retaining the block's source
+		// token (including its package or specialization) on every recheck.
+		if e.ReturnContinuation && tc.env.CheckedExpressionType(e) == nil {
+			tc.nextReturnKey++
+			e.Token.SemanticContext = e.Block.Token.SemanticContext + "|return:" + strconv.Itoa(tc.nextReturnKey)
+		}
 		return tc.checkBlockExpressionContext(e.Block, statementPosition, expected)
 	case *ast.ArrayLiteral:
 		return tc.checkArrayLiteral(e, expected)
@@ -1918,7 +2016,13 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral {
 			if prim, ok := expected.(*PrimitiveType); ok && tc.isNumericType(prim) {
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
-					return prim
+					tc.checkRefinedLiteral(expr, lit, true, prim)
+					// Record the expected type as the negation's width. A
+					// constructor checks its argument once untyped, which
+					// recorded the literal's default int (32 bits in a
+					// build), and again at its own type: without this,
+					// `i64(-4294967297)` kept the int record and folded to -1.
+					return tc.recordNegation(expr, prim)
 				}
 				tc.addCodedError(expr, CodeLiteralRange, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
 				return prim
@@ -1928,13 +2032,18 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 	var operandExpected Type
 	if prim, ok := expected.(*PrimitiveType); ok && (tc.isNumericType(prim) || IsFloatName(prim.Name)) {
 		// Negation keeps a signed type and complement keeps an unsigned type, so
-		// the operand shares the expected type in both well-typed cases.
-		operandExpected = prim
+		// the operand shares the expected type in both well-typed cases. An
+		// expected refinement is read at its base: the operator's result is
+		// a base value (docs/spec/20-types.md section 12).
+		operandExpected = unrefined(prim)
 	}
 	rightType := tc.checkExpression(expr.Right, operandExpected)
 	if rightType == nil {
 		return nil
 	}
+	// A refined operand is read at its base, so `-t` and `^s` are base
+	// values (docs/spec/20-types.md section 12).
+	rightType = unrefined(rightType)
 	if ContainsAtomicStorage(rightType) {
 		tc.addError(expr.Right, "Atomic[T] cannot be used with prefix operators; load the cell explicitly")
 		return nil
@@ -1948,9 +2057,14 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		}
 		return &BoolType{}
 	case "^":
-		// Bitwise complement (Go-style unary ^), unsigned-only.
+		// Bitwise complement (Go-style unary ^), unsigned-only, total in
+		// the operand's own width like negation (docs/spec/10-syntax.md
+		// section 3b: same-width operands): `^x` with x: u8 = 0 is 255,
+		// also where it widens into a u64. The recorded width is what the
+		// interpreter wraps to and the C backend narrows C's promoted `~`
+		// to; unrecorded, both produced 2^64 - 1.
 		if prim, ok := rightType.(*PrimitiveType); ok && prim.Name[0] == 'u' {
-			return rightType
+			return tc.recordNegation(expr, prim)
 		}
 		tc.addError(expr, "operator ^ (complement) requires an unsigned fixed-width operand, got %s", rightType)
 		return nil
@@ -1991,14 +2105,18 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 		expr.Operator == "<<" || expr.Operator == ">>"
 	arithmetic := expr.Operator == "+" || expr.Operator == "-" || expr.Operator == "*" ||
 		expr.Operator == "/" || expr.Operator == "%"
+	// An operator reads a refined operand at its base and yields a base
+	// value (docs/spec/20-types.md section 12): neither an expected
+	// refinement nor a refined peer types a literal operand, so `s + 9` with
+	// s: Slot is a u16 sum and `s + s` is not a Slot.
 	var operandExpected Type
 	if (arithmetic || bitwise) && expected != nil && (tc.isNumericType(expected) || tc.isFloatType(expected)) {
-		operandExpected = expected
+		operandExpected = unrefined(expected)
 	}
 	comparison := expr.Operator == "==" || expr.Operator == "!="
 	peerContext := func(typ Type) Type {
 		if typ != nil && (tc.isNumericType(typ) || tc.isFloatType(typ)) {
-			return typ
+			return unrefined(typ)
 		}
 		// A bare variant compared with a typed peer (`s == .Established`)
 		// takes the peer's ADT: a state name several typestates of one
@@ -2043,6 +2161,7 @@ func (tc *TypeChecker) checkInfixExpression(expr *ast.InfixExpression, expectedT
 	if leftType == nil || rightType == nil {
 		return nil
 	}
+	leftType, rightType = unrefined(leftType), unrefined(rightType)
 	if ContainsAtomicStorage(leftType) || ContainsAtomicStorage(rightType) {
 		tc.addError(expr, "Atomic[T] cells cannot participate in ordinary operators; use explicit atomic_load_*/store_*/fetch_add_* operations")
 		return nil
@@ -2186,6 +2305,10 @@ func IsLiteralOnlyExpression(expr ast.Expression) bool {
 // Implements widening conversions: u8 -> u16 -> u32 -> u64, i8 -> i16 -> i32 -> i64
 // No implicit conversion between signed and unsigned
 func (tc *TypeChecker) promoteNumericTypes(node ast.Node, left, right Type) Type {
+	// The common type is a base type: a refined operand contributes its
+	// width and never its predicate (docs/spec/20-types.md section 12), so
+	// neither `[s, n]` nor `s + n` with s: Slot and n: u16 is a Slot.
+	left, right = unrefined(left), unrefined(right)
 	leftPrim, leftOk := left.(*PrimitiveType)
 	rightPrim, rightOk := right.(*PrimitiveType)
 
@@ -2448,7 +2571,7 @@ func (tc *TypeChecker) checkSubsliceBuiltin(expr *ast.InvocationExpression) Type
 		if boundType == nil {
 			continue
 		}
-		if prim, ok := boundType.(*PrimitiveType); !ok || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(boundType) {
 			tc.addError(bound, "subslice bounds must be integers, got %s", boundType)
 		}
 	}
@@ -2562,12 +2685,14 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 	// Type check function body (BlockStatement - check last expression)
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
+	outerFacts := tc.enterCallableFacts(fn.Parameters, paramTypes)
 	var returnType Type
 	if typed {
 		returnType = tc.checkBlockExpression(fn.Body, declaredReturn)
 	} else {
 		returnType = tc.checkBlockExpression(fn.Body)
 	}
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if returnType == nil {
 		returnType = &UnitType{}
@@ -2601,6 +2726,12 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 }
 
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
+	expr.CheckedBinding = ast.CallUnresolved
+	if _, named := expr.Function.(*ast.Identifier); named {
+		// Named intrinsics are handled before ordinary value lookup below.
+		// Generic and uniform-call rewrites re-enter with the resolved callee.
+		expr.CheckedBinding = ast.CallIntrinsic
+	}
 	beforeInvocation := len(tc.Errors())
 	tc.beginMonomorphicTransaction()
 	defer func() {
@@ -2842,6 +2973,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 
 	// Regular function call
+	expr.CheckedBinding = ast.CallValue
 	// Get the function identifier to retrieve the scheme for constraint checking
 	var funcScheme *TypeScheme
 	if funcIdent, ok := expr.Function.(*ast.Identifier); ok {
@@ -2879,6 +3011,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	if !ok {
 		tc.addCodedError(expr, CodeNotCallable, "attempting to call non-function type: %s", funcType)
 		return nil
+	}
+
+	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
+		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
 	}
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
@@ -3107,8 +3245,6 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	return result
 }
 
-// checkReinterpretCast checks view_as[U](src: []T) and span_as[U](src: [*]T) calls
-// These functions reinterpret views/spans to different element types
 // reinterpretScalars are the element types a scalar view may have.
 var reinterpretScalars = map[string]bool{
 	"u8": true, "u16": true, "u32": true, "u64": true,
@@ -3116,14 +3252,10 @@ var reinterpretScalars = map[string]bool{
 	"f32": true, "f64": true,
 }
 
-// checkReinterpretCast types view_as[U](v) and span_as[U](s)
-// (docs/spec/50-borrowing.md section 8d): the source is a view (or span)
-// of a declared record whose fields are all U — scalars or fixed arrays of
-// U — so the record's natural layout is contiguous scalars and the result
-// is the same storage as a []U (or [*]U) of len(v) * K elements, K the
-// scalars per record. The call site is rewritten to the plain builtin name
-// (the callee shape the later phases dispatch on) and K is recorded for
-// the backend, position-keyed.
+// checkReinterpretCast checks the declared layout before reinterpreting a
+// record view or span as scalars (docs/spec/50-borrowing.md section 8d).
+// Density includes the stride between consecutive records. The declared
+// alignment or an explicit borrow alignment must support the target scalar.
 func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax ast.Expression, expr *ast.InvocationExpression) Type {
 	name := callee.Value
 	if len(expr.Arguments) != 1 {
@@ -3134,6 +3266,9 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 	prim, isPrim := target.(*PrimitiveType)
 	if target == nil || !isPrim || !reinterpretScalars[prim.Name] {
 		tc.addError(targetSyntax, "%s: the target is a fixed-width integer or floating-point type, got %s", name, targetSyntax.String())
+		return nil
+	}
+	if tc.refinedReinterpretTarget(name, targetSyntax, prim) {
 		return nil
 	}
 	srcType := tc.checkExpression(expr.Arguments[0])
@@ -3157,40 +3292,75 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(expr.Arguments[0], "%s reinterprets a view of records, got a view of %s", name, arr.ElementType)
 		return nil
 	}
-	count := int64(0)
-	for _, field := range record.Order {
-		switch ft := record.Fields[field].(type) {
-		case *PrimitiveType:
-			if ft.Name == prim.Name {
-				count++
-				continue
-			}
-		case *ArrayType:
-			if element, ok := ft.ElementType.(*PrimitiveType); ok && ft.Length > 0 && !ft.IsSlice && !ft.IsSpan && element.Name == prim.Name {
-				count += ft.Length
-				continue
-			}
+	if !tc.checkOpaqueProjection(expr.Token, record.Name, expr, "reinterpret") {
+		return nil
+	}
+	shape, declared := tc.recordDeclaration(record.Name)
+	if !declared || len(shape.FieldOrder) == 0 {
+		tc.addError(expr.Arguments[0], "%s[%s] requires a declared record with fields", name, prim.Name)
+		return nil
+	}
+	scalar := semir.FieldRepresentations[prim.Name]
+	fields := make([]semir.RecordFieldRepresentation, 0, len(shape.FieldOrder))
+	for _, field := range shape.FieldOrder {
+		typ := record.Fields[field.Name]
+		elements := int64(1)
+		if array, ok := typ.(*ArrayType); ok && !array.IsSlice && !array.IsSpan && array.Length > 0 {
+			typ = array.ElementType
+			elements = array.Length
 		}
-		tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s, so the record's layout is contiguous %ss", name, prim.Name, field, record.Name, record.Fields[field], prim.Name, prim.Name, prim.Name)
+		element, ok := typ.(*PrimitiveType)
+		if !ok || normalizePrimitiveName(element.Name) != normalizePrimitiveName(prim.Name) {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s", name, prim.Name, field.Name, record.Name, record.Fields[field.Name], prim.Name, prim.Name)
+			return nil
+		}
+		if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field.Name, element) {
+			return nil
+		}
+		if elements > int64(^uint32(0)/scalar.Size) {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s exceeds the record layout size limit", name, prim.Name, field.Name, record.Name)
+			return nil
+		}
+		if field.Align != 0 && field.Align < scalar.Alignment {
+			tc.addError(expr.Arguments[0], "%s[%s]: alignment of field %s is below the scalar alignment %d", name, prim.Name, field.Name, scalar.Alignment)
+			return nil
+		}
+		fields = append(fields, semir.RecordFieldRepresentation{
+			Name: field.Name, Size: uint32(elements) * scalar.Size, Alignment: max(scalar.Alignment, field.Align),
+		})
+	}
+	spec := semir.RecordLayoutSpec{}
+	if shape.Layout != nil {
+		spec = semir.RecordLayoutSpec(*shape.Layout)
+	}
+	layout, err := semir.RecordLayoutWithSpec(fields, spec)
+	if err != nil {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s requires contiguous scalar storage: %v", name, prim.Name, record.Name, err)
 		return nil
 	}
-	if count == 0 {
-		tc.addError(expr.Arguments[0], "%s[%s]: %s has no fields", name, prim.Name, record.Name)
+	if err := semir.CheckNoPadding(layout); err != nil {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s is %d bytes under its declared layout, %d more than its %s scalars: %v", name, prim.Name, record.Name, layout.Size, scalarViewPadding(layout), prim.Name, err)
 		return nil
 	}
+	if max(layout.Alignment, arr.Align) < scalar.Alignment {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s does not guarantee scalar alignment %d", name, prim.Name, record.Name, scalar.Alignment)
+		return nil
+	}
+	count := int64(layout.Size / scalar.Size)
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
 // Reinterpretation is what the backend needs of a view_as/span_as call:
-// the scalars per record and the scalar element type.
+// the nominal source record, target scalar and scalar count per record.
 type Reinterpretation struct {
 	Factor  int64
-	Element string
+	Element string // underlying Oak scalar name
+	Record  string
 }
 
 // ReinterpretationAt reports the reinterpretation recorded for the
@@ -3266,7 +3436,18 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 
 	// Check if argument is a primitive type
 	argPrim, ok := argType.(*PrimitiveType)
-	if !ok {
+	// An integer constructor takes an integer. A floating-point operand
+	// moves to an integer type through the named conversions only
+	// (docs/spec/20-types.md section 11.3.4). The call keeps the
+	// constructor's type, so the one mistake is reported once.
+	if ok && (IsFloatName(argPrim.Name) || IsStorageFloatName(argPrim.Name)) {
+		tc.rejectFloatOperandOfIntegerConstructor(typeName, argPrim.Name, args[0])
+		return &PrimitiveType{Name: typeName}
+	}
+	// The widening rule below ranges over the machine integers (section
+	// 11.1); a primitive it does not know would read there as an unsigned
+	// integer of no width, which widens into every type.
+	if !ok || tc.FixedWidthName(argPrim.Name) == "" {
 		tc.addError(args[0], "primitive constructor %s requires a primitive integer argument, got %s", typeName, argType)
 		return nil
 	}
@@ -3798,14 +3979,32 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 // under its internal name. Unexported functions of other packages are not
 // reachable: the same `pub` boundary as a qualified call.
 func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) {
-	if _, visible := tc.env.Get(name); visible {
+	// A generic function whose signature applies a generic type to its own
+	// parameters (get[T]: (b: Box[T]): T) has no type to bind before it is
+	// instantiated: it is visible as a template.
+	visible := func(callee string) bool {
+		if _, bound := tc.env.Get(callee); bound {
+			return true
+		}
+		_, isTemplate := tc.functionTemplates[callee]
+		return isTemplate
+	}
+	if visible(name) {
 		return name, true
 	}
 	typeName := ""
 	switch t := recvType.(type) {
 	case *RecordType:
 		typeName = t.Name
+		// An instance of a generic record is declared where its template
+		// is. Its symbol (Box_i32 under the package's prefix) is not a
+		// package-qualified name.
+		if instance, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance {
+			typeName = instance.Template
+		}
 	case *ADTType:
+		typeName = t.Name
+	case *GenericType:
 		typeName = t.Name
 	}
 	path, _, mangled := modules.Demangle(typeName)
@@ -3817,7 +4016,7 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		return "", false
 	}
 	internal := modules.Mangle(path, name)
-	if _, present := tc.env.Get(internal); !present {
+	if !visible(internal) {
 		return "", false
 	}
 	return internal, true
@@ -3881,6 +4080,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	if stmt == nil || stmt.Target == nil {
 		return
 	}
+	stmt.Target.Left = tc.resolveReturnPlace(stmt.Target.Left)
 	seqType := tc.checkExpression(stmt.Target.Left)
 	if seqType == nil {
 		return
@@ -3944,7 +4144,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		tc.recordRefinedIndexProof(stmt.Target, arr, indexType)
 	}
 	if indexType != nil {
-		if prim, isPrim := indexType.(*PrimitiveType); !isPrim || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(stmt.Target.Index, "index must be an integer, got %s", indexType)
 		}
 	}
@@ -4012,6 +4212,11 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			continue
 		}
 
+		tc.restoreDead(armsBefore)
+		// Capture the pattern's own binders before installing a narrowed
+		// type for the original scrutinee.
+		shadowed := tc.hideBinderFacts(armEnv.store)
+
 		// Type narrowing: use lattice narrowing
 		narrowedType := NarrowType(scrutineeType, arm.Pattern)
 
@@ -4032,7 +4237,6 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		var armType Type
 		// Arms are alternatives: each starts from the facts live before the
 		// match, and the union of their kills applies afterwards.
-		tc.restoreDead(armsBefore)
 		armMark := tc.enterArmFacts(expr, arm)
 		if statementPosition {
 			armType = tc.checkExpressionContext(arm.Body, true)
@@ -4042,6 +4246,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			armType = tc.checkExpression(arm.Body)
 		}
 		tc.popExtentFacts(armMark)
+		tc.restoreBinderFacts(shadowed)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		if armType == nil {
 			// Unreachable or error - use never type
@@ -4140,7 +4345,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 				if tc.literalFits(intLit, prim.Name) {
 					return expectedType
 				}
-				tc.addError(p.Value, "pattern literal %d does not fit in scrutinee type %s", intLit.Value, expectedType)
+				tc.addCodedError(p.Value, CodeLiteralRange, "pattern literal %s does not fit in scrutinee type %s", intLit.Token.Literal, expectedType)
 				return nil
 			}
 		}
@@ -4151,6 +4356,14 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 		if !litType.Equals(expectedType) {
 			tc.addError(p.Value, "pattern literal type %s does not match expected type %s", litType, expectedType)
 			return nil
+		}
+		if str, isString := p.Value.(*ast.StringLiteral); isString {
+			// A string pattern compares contents: the backend tests it with
+			// the string equality, which it emits when one is recorded.
+			if tc.equalityTypes == nil {
+				tc.equalityTypes = map[tokenKey]string{}
+			}
+			tc.equalityTypes[positionKey(str.Token)] = "string"
 		}
 		return expectedType
 	case *ast.VariantPattern:
@@ -4296,6 +4509,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
+	expr.CheckedTypeName = ""
 	if expr.Extension != nil {
 		tc.addError(expr, "extensible record syntax is a type constraint, not a record value")
 		return nil
@@ -4349,7 +4563,9 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 
 	fields := make(map[string]Type)
 	holdsBuffer := false
-	for name, fieldExpr := range expr.Fields {
+	// A field can contain a block that changes the facts available to
+	// later fields. Check values in the same order they execute.
+	for name, fieldExpr := range expr.FieldValues {
 		// Check if this looks like a type definition context
 		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
 		// In value contexts, field expressions are values
@@ -4439,6 +4655,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		if !valid {
 			return nil
 		}
+		expr.CheckedTypeName = expectedRecord.Name
 		return expectedRecord
 	}
 
@@ -4451,6 +4668,11 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	expr.Left = tc.resolveReturnPlace(expr.Left)
+	if expr.TypeForm == ast.IndexGenericType {
+		tc.addError(expr, "type application %s cannot be used as a value", expr)
+		return nil
+	}
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
 	// We check this BEFORE checking leftType because type names aren't in the value environment
@@ -4529,7 +4751,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		// Index must be an integer type
-		if !tc.isNumericType(indexType) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(expr.Index, "array index must be numeric type, got %s", indexType)
 			return nil
 		}
@@ -4546,7 +4768,28 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	return nil
 }
 
+// isSequenceInteger records whether this program has any bounds wider than
+// a machine word. Ordinary programs need no expression type lookups during
+// index and slice lowering.
+func (tc *TypeChecker) isSequenceInteger(typ Type) bool {
+	if prim, ok := typ.(*PrimitiveType); ok && prim.Name == "u128" {
+		tc.hasWideSequenceBound = true
+	}
+	return tc.isNumericType(typ)
+}
+
+// WideSequenceBound tests the checked source operand by AST identity, including
+// generic instantiations which may share a source position.
+func (tc *TypeChecker) WideSequenceBound(bound ast.Expression) bool {
+	if tc == nil || !tc.hasWideSequenceBound {
+		return false
+	}
+	typ, ok := tc.env.CheckedExpressionType(bound).(*PrimitiveType)
+	return ok && typ.Name == "u128"
+}
+
 func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
+	expr.Seq = tc.resolveReturnPlace(expr.Seq)
 	seqType := tc.checkExpression(expr.Seq)
 	if seqType == nil {
 		return nil
@@ -4558,7 +4801,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if lowType == nil {
 			return nil
 		}
-		if !tc.isNumericType(lowType) {
+		if !tc.isSequenceInteger(lowType) {
 			tc.addError(expr.Low, "slice low bound must be numeric type, got %s", lowType)
 			return nil
 		}
@@ -4569,7 +4812,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if highType == nil {
 			return nil
 		}
-		if !tc.isNumericType(highType) {
+		if !tc.isSequenceInteger(highType) {
 			tc.addError(expr.High, "slice high bound must be numeric type, got %s", highType)
 			return nil
 		}
@@ -4686,9 +4929,8 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			// A zero-initialized binding whose type holds a refinement is
 			// admitted only when zero satisfies the predicate: nothing else
 			// may produce a refined value (typechecker/refinements.go).
-			if path, refinement, outside := tc.zeroOutsideRefinement(varType, "", map[string]bool{}); outside {
-				tc.addTypeDiagnostic(stmt.Name, CodeRefinementShape,
-					fmt.Sprintf("variable %s: the zero value of %s%s is outside the refinement %s; initialize it", stmt.Name.Value, varType.String(), path, refinement))
+			if found := tc.zeroOutsideRefinement(varType); found != nil {
+				tc.reportZeroOutsideRefinement(stmt, varType, found)
 				return
 			}
 		}
@@ -4789,7 +5031,18 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 	} else {
 		// Type inference from initializer (HM-style)
 		if stmt.Value != nil {
-			inferredType := tc.checkExpression(stmt.Value)
+			if stmt.ReturnPlace {
+				stmt.Value = tc.resolveReturnPlace(stmt.Value)
+			}
+			inferredType := tc.checkReturnOperandInitializer(stmt)
+			var originalPlace ast.Expression
+			if stmt.ReturnPlace && ownedReturnPlace(stmt.Value, inferredType) {
+				originalPlace = stmt.Value
+				stmt.Value = returnPlaceEvaluation(stmt.Token, originalPlace)
+				stmt.ReturnPlace = false
+				stmt.Type = &ast.Identifier{Token: stmt.Token, Value: "i32"}
+				inferredType = tc.checkExpression(stmt.Value, &PrimitiveType{Name: "i32"})
+			}
 			if inferredType != nil {
 				if accessor, unresolved := inferredType.(*FieldAccessorType); unresolved {
 					tc.addError(stmt.Value, "field accessor .%s needs an explicit function type or a contextual function argument", accessor.Field)
@@ -4805,6 +5058,12 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
+				if originalPlace != nil {
+					if tc.returnPlaces == nil {
+						tc.returnPlaces = make(map[*TypeScheme]ast.Expression)
+					}
+					tc.returnPlaces[scheme] = originalPlace
+				}
 			}
 		} else {
 			tc.addError(stmt.Name, "variable %s: no type annotation and no initializer", stmt.Name.Value)
@@ -5204,18 +5463,9 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 	// return type.
 	savedLoopDepth := tc.loopDepth
 	tc.loopDepth = 0
-	// Parameters of a refined type carry the refinement's predicate into
-	// the body as extent facts (typechecker/refinements.go); the facts are
-	// read in the body's scope, where the parameters are local bindings.
-	var refinementFacts []extentFact
-	for i, param := range stmt.Parameters {
-		if i < len(paramTypes) {
-			refinementFacts = append(refinementFacts, tc.refinementFacts(param.Name.Value, paramTypes[i])...)
-		}
-	}
-	refinementMark := tc.pushExtentFacts(refinementFacts)
+	outerFacts := tc.enterCallableFacts(stmt.Parameters, paramTypes)
 	bodyType := tc.checkExpression(stmt.Body, returnType)
-	tc.popExtentFacts(refinementMark)
+	tc.extentFacts = outerFacts
 	tc.loopDepth = savedLoopDepth
 	if bodyType == nil {
 		bodyType = &UnitType{}
@@ -5245,7 +5495,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Preserve any persistent state committed by callers that appeared before
 	// this declaration; finalization must not reopen a barred generic.
-	predeclared, _ := tc.env.Get(stmt.Name.Value)
+	key := CallableBindingName(stmt)
+	predeclared, _ := tc.env.Get(key)
 
 	// Store function type in environment
 	funcType := &FunctionType{
@@ -5281,19 +5532,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		predeclared.GeneralizationBarriers |= funcScheme.GeneralizationBarriers
 		funcScheme = predeclared
 	}
-	tc.env.Set(stmt.Name.Value, funcScheme)
-
-	// If this is a method, also store it with TypeName::methodName key
-	if stmt.Receiver != nil {
-		receiverType := tc.parseTypeExpressionInEnv(stmt.Receiver.Type, funcEnv)
-		if receiverType != nil {
-			// For ADT types, use the type name
-			if adtType, ok := receiverType.(*ADTType); ok {
-				methodKey := fmt.Sprintf("%s::%s", adtType.Name, stmt.Name.Value)
-				tc.env.Set(methodKey, funcScheme)
-			}
-		}
-	}
+	tc.env.Set(key, funcScheme)
 }
 
 func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
@@ -5479,7 +5718,8 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 	}
 	// Check that all fields have valid type annotations
 	fieldNames := make(map[string]bool)
-	for fieldName, fieldExpr := range recordLit.Fields {
+	for _, fieldName := range recordLit.FieldNames() {
+		fieldExpr := recordLit.Fields[fieldName]
 		// Check for duplicate field names
 		if fieldNames[fieldName] {
 			// Use the record literal as the node if available, otherwise nil
@@ -5627,7 +5867,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	// earlier statement of the body executes again after the assignment
 	// (typechecker/extents.go).
 	conditionFacts := tc.loopConditionFacts(stmt)
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(stmt) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(stmt) {
 		// A call anywhere in the loop may write a global index on some
 		// iteration before the condition is re-evaluated: the enclosing
 		// facts over globals die, and the condition establishes none.
@@ -5756,6 +5996,13 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	for i := 0; i < len(block.Statements)-1; i++ {
+		// A statement that calls a program function may have a global
+		// index written under it: the facts over globals die first, here
+		// as in checkBlockStatement. A function body, a conditional's arm,
+		// and a value block are checked here, and they kept a guard's
+		// fact across `smash()`, which set the index past the span: the
+		// store after it was emitted unchecked.
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5770,6 +6017,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	// discard (`_ = expr`, docs/spec/85-discipline.md section 6) is a
 	// statement, never the block's value: the block is unit.
 	lastStmt := block.Statements[len(block.Statements)-1]
+	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
 		if statementPosition {
 			return tc.checkExpressionContext(exprStmt.Expression, true)
@@ -5797,6 +6045,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5819,6 +6068,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	}
 	errorsBefore := len(tc.Errors())
 	var tailType Type
+	tc.killGlobalIndexFacts(tail)
 	if expected != nil {
 		tailType = tc.checkExpression(tail.Expression, expected)
 	} else {
@@ -5921,7 +6171,7 @@ func (tc *TypeChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock) {
 func typeExpressionFor(t Type, tok token.Token) ast.Expression {
 	switch t := t.(type) {
 	case *PrimitiveType:
-		return &ast.Identifier{Token: tok, Value: t.Name}
+		return &ast.Identifier{Token: tok, Value: t.String()}
 	case *BoolType:
 		return &ast.Identifier{Token: tok, Value: "Bool"}
 	case *RecordType:
@@ -6316,7 +6566,11 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6400,7 +6654,8 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			// In a type annotation, fieldExpr should be a type expression
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
@@ -6506,7 +6761,11 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6587,7 +6846,8 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			fieldType := tc.parseTypeExpressionNonIntersection(fieldExpr)
 			if fieldType == nil {
 				return nil
@@ -7013,7 +7273,8 @@ func (tc *TypeChecker) flattenRecordComposition(expr ast.Expression, fields *map
 	// Base case: either a record literal or a type name
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		// Parse record literal fields
-		for fieldName, fieldExpr := range recordLit.Fields {
+		for _, fieldName := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[fieldName]
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
 				if node, ok := fieldExpr.(ast.Node); ok {

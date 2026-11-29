@@ -34,6 +34,8 @@ import (
 	"encoding/hex"
 	"hash"
 	"math"
+	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -41,27 +43,31 @@ import (
 	"github.com/SCKelemen/oak/token"
 )
 
-type extentFactKind int
+type extentFactKind uint8
 
 const (
-	factMinLen     extentFactKind = iota // len(container) >= bound
-	factIndexBound                       // index < len(container)
-	factSameLen                          // len(container) == len(other)
-	factUpperBound                       // other <= len(container), other a local binding
-	factIndexLit                         // other < bound, a literal bound on a local binding
-	factLowerLit                         // bound <= other, a literal lower bound on a local binding
-	factBelow                            // other < via, a guard between two local bindings
-	factDivUpper                         // other <= len(container) / bound, a quotient binding
-	factDivIndex                         // other < len(container) / bound
-	factLenAlias                         // other == len(container), a binding declared as the length
+	factMinLen      extentFactKind = iota // len(container) >= bound
+	factIndexBound                        // index < len(container)
+	factSameLen                           // len(container) == len(other)
+	factUpperBound                        // other <= len(container), other a local binding
+	factIndexLit                          // other < bound, a literal bound on a local binding
+	factLowerLit                          // bound <= other, a literal lower bound on a local binding
+	factBelow                             // other < via, a guard between two local bindings
+	factDivUpper                          // other <= len(container) / bound, a quotient binding
+	factDivIndex                          // other < len(container) / bound
+	factLenAlias                          // other == len(container), a binding declared as the length
+	factConditional                       // establishes conditionalKind only when condition is true
+	factShadowed                          // a participant is hidden by a pattern binding
 )
 
 type extentFact struct {
-	kind      extentFactKind
-	container string
-	other     string // factIndexBound: the index binding; factSameLen: the other container
-	bound     int64  // factMinLen
-	offset    int64  // factIndexBound: i + offset < len(container) (0 for a plain bound)
+	kind            extentFactKind
+	conditionalKind extentFactKind
+	condition       *ast.Identifier
+	container       string
+	other           string // factIndexBound: the index binding; factSameLen: the other container
+	bound           int64  // factMinLen
+	offset          int64  // factIndexBound: i + offset < len(container) (0 for a plain bound)
 	// dead marks a fact invalidated by a later assignment to one of its
 	// bindings (flow-sensitive kill); a dead fact proves nothing but keeps
 	// its stack position so scope marks stay valid.
@@ -134,14 +140,67 @@ func (tc *TypeChecker) IndexProofs() map[string]IndexProof {
 	return out
 }
 
+// indexStanding is what the checker knows about the element accesses it has
+// checked at one source position.
+//
+// A position can hold more than one access. The parser copies a deferred
+// statement to every exit of its block and leaves the original at the
+// block's end, and it copies the rest of a block into every arm that does
+// not return (parser/defer.go, parser/return.go; docs/spec/10-syntax.md
+// sections 2e and 4b). The copies are distinct nodes that keep the
+// original's tokens, each is checked under the facts that dominate it, and
+// the backends ask for a proof by position (IndexProven). A proof therefore
+// stands only while every access checked at the position has one: the copy
+// of `defer s[i] = 9` before a `break` under `i < len(s)` is in range, the
+// copy at the end of the loop body is not, and both keep the check
+// (docs/spec/50-borrowing.md, "One position, several copies").
+type indexStanding uint8
+
+const (
+	// indexPending: the access being checked has no proof yet.
+	indexPending indexStanding = iota + 1
+	// indexAllProven: every access checked at the position so far has one.
+	indexAllProven
+	// indexRefused: an access at the position ended without a proof. No
+	// later proof at the position is recorded.
+	indexRefused
+)
+
+// beginIndexAccess opens the check of one element access at tok. It runs
+// once per access, before any law is tried. An earlier access at the same
+// position that ended without a proof refuses the position; an earlier
+// proof is withdrawn until this access has its own.
+func (tc *TypeChecker) beginIndexAccess(tok token.Token) {
+	key := positionKey(tok)
+	if tc.indexStandings == nil {
+		tc.indexStandings = make(map[tokenKey]indexStanding)
+	}
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexRefused
+		return
+	}
+	tc.indexStandings[key] = indexPending
+	delete(tc.provenIndices, key)
+	delete(tc.indexProofs, key)
+}
+
 func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string, arr *ArrayType, proposition, witness string, dependencies ...string) {
+	key := positionKey(tok)
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexAllProven
+	}
 	if tc.provenIndices == nil {
 		tc.provenIndices = make(map[tokenKey]bool)
 	}
 	if tc.indexProofs == nil {
 		tc.indexProofs = make(map[tokenKey]IndexProof)
 	}
-	key := positionKey(tok)
 	extent := int64(-1)
 	if arr != nil && arr.Length >= 0 && !arr.IsSlice && !arr.IsSpan {
 		extent = arr.Length
@@ -158,6 +217,24 @@ func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string
 	proof.ID = checkedIndexProofID(key, proof)
 	tc.provenIndices[key] = true
 	tc.indexProofs[key] = proof
+}
+
+// recordRefinementDischarge notes whether the construction `Name(e)` just
+// checked at tok had its predicate proven. Constructions share a position
+// the way element accesses do (indexStanding), and the backend drops the
+// guard by position (RefinementDischarged), so the guard goes only while
+// every construction checked there was discharged: an entry that is false
+// stays false. `defer note(Slot(i))` copied before a `break` under
+// `i < 4` and to the end of the loop body keeps the guard in both copies.
+func (tc *TypeChecker) recordRefinementDischarge(tok token.Token, discharged bool) {
+	key := positionKey(tok)
+	if tc.refinementDischarged == nil {
+		tc.refinementDischarged = map[tokenKey]bool{}
+	}
+	if earlier, checked := tc.refinementDischarged[key]; checked && !earlier {
+		return
+	}
+	tc.refinementDischarged[key] = discharged
 }
 
 func fmtScope(key tokenKey) string {
@@ -196,21 +273,33 @@ func (tc *TypeChecker) popExtentFacts(mark int) {
 	tc.extentFacts = tc.extentFacts[:mark]
 }
 
-// localBinding reports whether name (a binding or a field path) is rooted
-// at a binding no callee can reassign: one the current scope resolves and
-// that is not a global (Oak forbids shadowing, so a global name is the
-// global). A package qualifier (`hash.TABLE`) is not a binding at all and
-// is refused.
+// A spelling denotes the top-level variable only while lexical lookup
+// still resolves the declaration that supplied its value.
+func (tc *TypeChecker) visibleGlobal(name string) (*TypeScheme, bool) {
+	if tc.globalEnv == nil {
+		return nil, false
+	}
+	global, exists := tc.globalEnv.Get(name)
+	if !exists {
+		return nil, false
+	}
+	visible, ok := tc.env.Get(name)
+	return global, ok && visible == global
+}
+
+// localBinding reports whether a binding or a field path is rooted at a
+// visible local. A pattern binding can share a spelling with a global.
 func (tc *TypeChecker) localBinding(name string) bool {
 	if tc.globalEnv == nil || tc.env == tc.globalEnv {
 		return false
 	}
 	root := pathRoot(name)
-	if _, isGlobal := tc.globalEnv.Get(root); isGlobal {
+	binding, bound := tc.env.Get(root)
+	if !bound {
 		return false
 	}
-	_, bound := tc.env.Get(root)
-	return bound
+	global, found := tc.globalEnv.Get(root)
+	return !found || global != binding
 }
 
 // globalIndexBinding admits a top-level unsigned scalar variable as an
@@ -224,7 +313,7 @@ func (tc *TypeChecker) globalIndexBinding(name string) bool {
 	if tc.globalEnv == nil || tc.env == tc.globalEnv || strings.Contains(name, ".") {
 		return false
 	}
-	scheme, isGlobal := tc.globalEnv.Get(name)
+	scheme, isGlobal := tc.visibleGlobal(name)
 	if !isGlobal || scheme == nil {
 		return false
 	}
@@ -247,7 +336,7 @@ func (tc *TypeChecker) globalIndexBinding(name string) bool {
 // killGlobalIndexFacts kills every fact a global index participates in
 // when node calls a program function, which may write the global.
 func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(node) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(node) {
 		tc.killFacts(tc.globalIndexNames)
 	}
 }
@@ -256,59 +345,61 @@ func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
 // node — not a scalar constructor, a conversion, `len`, `span`, `view`,
 // `subslice`, or `assert`, none of which writes a global. Unknown node
 // kinds count as calls: the rule fails closed.
-func containsProgramCall(node ast.Node) bool {
+func (tc *TypeChecker) containsProgramCall(node ast.Node) bool {
 	switch n := node.(type) {
 	case nil:
 		return false
 	case *ast.BlockStatement:
 		for _, stmt := range n.Statements {
-			if containsProgramCall(stmt) {
+			if tc.containsProgramCall(stmt) {
 				return true
 			}
 		}
 		return false
 	case *ast.BlockExpression:
-		return containsProgramCall(n.Block)
+		return tc.containsProgramCall(n.Block)
+	case *ast.QuantifierExpression:
+		return tc.containsProgramCall(n.Body)
 	case *ast.UnsafeBlock:
-		return containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Body)
 	case *ast.ExpressionStatement:
-		return containsProgramCall(n.Expression)
+		return tc.containsProgramCall(n.Expression)
 	case *ast.AssignmentStatement:
-		return containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Value)
 	case *ast.VariableDeclaration:
-		return n.Value != nil && containsProgramCall(n.Value)
+		return n.Value != nil && tc.containsProgramCall(n.Value)
 	case *ast.IndexAssignmentStatement:
-		return containsProgramCall(n.Target) || containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Target) || tc.containsProgramCall(n.Value)
 	case *ast.WhileStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Body)
 	case *ast.IfStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Consequence) || (n.Alternative != nil && containsProgramCall(n.Alternative))
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Consequence) || (n.Alternative != nil && tc.containsProgramCall(n.Alternative))
 	case *ast.BreakStatement:
 		return false
 	case *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral:
 		return false
 	case *ast.InfixExpression:
-		return containsProgramCall(n.Left) || containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Left) || tc.containsProgramCall(n.Right)
 	case *ast.PrefixExpression:
-		return containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Right)
 	case *ast.IndexExpression:
-		return containsProgramCall(n.Left) || (n.Index != nil && containsProgramCall(n.Index))
+		return tc.containsProgramCall(n.Left) || (n.Index != nil && tc.containsProgramCall(n.Index))
 	case *ast.MatchExpression:
-		if containsProgramCall(n.Scrutinee) {
+		if tc.containsProgramCall(n.Scrutinee) {
 			return true
 		}
 		for _, arm := range n.Arms {
-			if arm != nil && containsProgramCall(arm.Body) {
+			if arm != nil && tc.containsProgramCall(arm.Body) {
 				return true
 			}
 		}
 		return false
 	case *ast.InvocationExpression:
-		if isProgramCall(n) {
+		if tc.isProgramCall(n) {
 			return true
 		}
 		for _, arg := range n.Arguments {
-			if containsProgramCall(arg) {
+			if tc.containsProgramCall(arg) {
 				return true
 			}
 		}
@@ -319,9 +410,14 @@ func containsProgramCall(node ast.Node) bool {
 
 // isProgramCall reports a call that may run program code: anything but a
 // scalar constructor, a conversion, or one of the checker's own builtins.
-func isProgramCall(call *ast.InvocationExpression) bool {
+func (tc *TypeChecker) isProgramCall(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent {
+		return true
+	}
+	if _, declared := tc.globalOwners[ident.Value]; declared {
+		// A program function, even one named like a builtin: a user `cap`
+		// that moves a global index is a call the facts must die at.
 		return true
 	}
 	switch normalizePrimitiveName(ident.Value) {
@@ -401,7 +497,7 @@ func (tc *TypeChecker) globalStaticArray(name string) bool {
 	if tc.globalEnv == nil || strings.Contains(name, ".") {
 		return false
 	}
-	scheme, isGlobal := tc.globalEnv.Get(name)
+	scheme, isGlobal := tc.visibleGlobal(name)
 	if !isGlobal || scheme == nil {
 		return false
 	}
@@ -488,7 +584,9 @@ func touchedBy(assigned map[string]bool, path string) bool {
 func constantIndex(expr ast.Expression) (int64, bool) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		return e.Value, true
+		// Wide literals carry their u64 magnitude as a negative int64 bit
+		// pattern. No signed extent or predicate bound represents them.
+		return e.Value, !e.Wide
 	case *ast.InfixExpression:
 		// A sum, product, or difference of two literals converted to one
 		// unsigned type (`u32(0) + u32(3)`, the shape an inlined helper's
@@ -557,8 +655,11 @@ func constantIndex(expr ast.Expression) (int64, bool) {
 // placed, signed, or otherwise unsupported globals remain ordinary bindings.
 func (tc *TypeChecker) extentConstant(expr ast.Expression) (int64, bool) {
 	if ident, isIdent := expr.(*ast.Identifier); isIdent {
-		value, exact := tc.extentIntegerGlobals[ident.Value]
-		return value, exact
+		if value, exact := tc.extentIntegerGlobals[ident.Value]; exact {
+			_, global := tc.visibleGlobal(ident.Value)
+			return value, global
+		}
+		return 0, false
 	}
 	return constantIndex(expr)
 }
@@ -717,7 +818,7 @@ func scaledIndex2(expr ast.Expression) (name1 string, scale1 int64, name2 string
 	products := 0
 	for _, addend := range addends {
 		if k, isConst := constantIndex(addend); isConst {
-			if k < 0 {
+			if k < 0 || offset > math.MaxInt64-k {
 				return "", 0, "", 0, 0, false
 			}
 			offset += k
@@ -837,12 +938,13 @@ func (tc *TypeChecker) resolveIndexPairs(facts []extentFact, pairs []indexPair) 
 // boolBindingFacts returns the facts a Bool binding remembers, marked as
 // recovered through the binding.
 func (tc *TypeChecker) boolBindingFacts(name string) []extentFact {
-	stored := tc.boolFacts[name]
-	facts := make([]extentFact, 0, len(stored))
-	for _, fact := range stored {
-		if fact.dead {
+	var facts []extentFact
+	for _, fact := range tc.extentFacts {
+		if fact.dead || fact.kind != factConditional || fact.condition.Value != name {
 			continue
 		}
+		fact.kind = fact.conditionalKind
+		fact.condition = nil
 		fact.viaBinding = true
 		facts = append(facts, fact)
 	}
@@ -888,6 +990,13 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 	if infix.Operator == "&&" {
 		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier)
 		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, earlier...), left...))
+		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Right) {
+			// The right conjunct runs after the left one was tested, and a
+			// program function it calls may write a global index: the left
+			// conjunct's facts over globals do not reach the arm
+			// (`IDX < len(t) && smash()`).
+			left, leftPairs = withoutFactsOn(left, leftPairs, tc.globalIndexNames)
+		}
 		return append(left, right...), append(leftPairs, rightPairs...), false
 	}
 	leftLen, leftIsLen := lenOf(infix.Left)
@@ -935,11 +1044,15 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		case "<":
 			return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst}}, nil, aliased
 		case "<=":
-			return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			if rightConst < math.MaxInt64 {
+				return []extentFact{{kind: factIndexLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			}
 		case ">=":
 			return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst}}, nil, aliased
 		case ">":
-			return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			if rightConst < math.MaxInt64 {
+				return []extentFact{{kind: factLowerLit, other: leftIndex, bound: rightConst + 1}}, nil, aliased
+			}
 		}
 	}
 	if rightIsIndex && !rightIsConst && rightOffset == 0 && leftIsConst && leftConst >= 0 && local(rightIndex) {
@@ -947,11 +1060,15 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 		case ">":
 			return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst}}, nil, aliased
 		case ">=":
-			return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			if leftConst < math.MaxInt64 {
+				return []extentFact{{kind: factIndexLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			}
 		case "<=":
 			return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst}}, nil, aliased
 		case "<":
-			return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			if leftConst < math.MaxInt64 {
+				return []extentFact{{kind: factLowerLit, other: rightIndex, bound: leftConst + 1}}, nil, aliased
+			}
 		}
 	}
 
@@ -965,7 +1082,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 			return []extentFact{{kind: factUpperBound, container: leftLen, other: rightIndex}}, nil, aliased
 		}
 	case ">":
-		if leftIsLen && rightIsConst && rightConst >= 0 && container(leftLen) {
+		if leftIsLen && rightIsConst && rightConst >= 0 && rightConst < math.MaxInt64 && container(leftLen) {
 			return []extentFact{{kind: factMinLen, container: leftLen, bound: rightConst + 1}}, nil, aliased
 		}
 		// n > i between two local bindings: i < n.
@@ -998,7 +1115,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 			return []extentFact{{kind: factIndexBound, container: minusLen, other: leftIndex, offset: minusK - 1}}, nil, aliased
 		}
 	case "<":
-		if leftIsConst && rightIsLen && leftConst >= 0 && container(rightLen) {
+		if leftIsConst && rightIsLen && leftConst >= 0 && leftConst < math.MaxInt64 && container(rightLen) {
 			return []extentFact{{kind: factMinLen, container: rightLen, bound: leftConst + 1}}, nil, aliased
 		}
 		if leftIsIndex && !leftIsConst && leftOffset == 0 && rightIsLen && local(leftIndex) && container(rightLen) {
@@ -1109,27 +1226,45 @@ func factNames(facts []extentFact) map[string]bool {
 	return names
 }
 
+// withoutFactsOn drops the facts and index pairs that mention one of the
+// names.
+func withoutFactsOn(facts []extentFact, pairs []indexPair, names map[string]bool) ([]extentFact, []indexPair) {
+	var keptFacts []extentFact
+	for _, fact := range facts {
+		if !fact.dependsOn(names) {
+			keptFacts = append(keptFacts, fact)
+		}
+	}
+	var keptPairs []indexPair
+	for _, pair := range pairs {
+		if !touchedBy(names, pair.index) && !touchedBy(names, pair.bound) {
+			keptPairs = append(keptPairs, pair)
+		}
+	}
+	return keptFacts, keptPairs
+}
+
 // dependsOn reports whether a fact mentions any of the names.
 func (fact extentFact) dependsOn(names map[string]bool) bool {
-	return (fact.container != "" && touchedBy(names, fact.container)) ||
+	return (fact.condition != nil && names[fact.condition.Value]) ||
+		(fact.container != "" && touchedBy(names, fact.container)) ||
 		(fact.other != "" && touchedBy(names, fact.other)) ||
 		(fact.via != "" && touchedBy(names, fact.via))
 }
 
-// rememberBoolFacts records the facts a Bool binding's new value carries
-// (none clears any earlier association).
+// A Bool assignment records conditional facts on the same lexical stack as
+// ordinary facts. Popping a scope and joining branch invalidations therefore
+// apply equally to the condition, its participants, and direct bounds.
 func (tc *TypeChecker) rememberBoolFacts(name *ast.Identifier, facts []extentFact) {
 	if name == nil {
 		return
 	}
-	if tc.boolFacts == nil {
-		tc.boolFacts = make(map[string][]extentFact)
+	for _, fact := range facts {
+		fact.condition = name
+		fact.conditionalKind = fact.kind
+		fact.kind = factConditional
+		tc.extentFacts = append(tc.extentFacts, fact)
 	}
-	if len(facts) == 0 {
-		delete(tc.boolFacts, name.Value)
-		return
-	}
-	tc.boolFacts[name.Value] = facts
 }
 
 // loopConditionFacts derives the facts a while condition establishes for
@@ -1171,63 +1306,23 @@ func (tc *TypeChecker) loopConditionFacts(loop *ast.WhileStatement) []extentFact
 // names. exceptLast skips a trailing assignment statement of the top-level
 // block (the loop's canonical increment).
 func assignsAny(node ast.Node, names map[string]bool, exceptLast bool) bool {
-	switch n := node.(type) {
-	case nil:
-		return false
-	case *ast.BlockStatement:
-		for i, stmt := range n.Statements {
-			if exceptLast && i == len(n.Statements)-1 {
-				if _, isAssign := stmt.(*ast.AssignmentStatement); isAssign {
-					continue
+	if exceptLast {
+		if expr, ok := node.(*ast.BlockExpression); ok {
+			node = expr.Block
+		}
+		if block, ok := node.(*ast.BlockStatement); ok && len(block.Statements) > 0 {
+			last := len(block.Statements) - 1
+			switch tail := block.Statements[last].(type) {
+			case *ast.AssignmentStatement:
+				node = &ast.BlockStatement{Statements: block.Statements[:last]}
+			case *ast.IndexAssignmentStatement:
+				if tail.Target != nil && tail.Target.Dot {
+					node = &ast.BlockStatement{Statements: block.Statements[:last]}
 				}
-				if field, isField := stmt.(*ast.IndexAssignmentStatement); isField && field.Target != nil && field.Target.Dot {
-					continue
-				}
-			}
-			if assignsAny(stmt, names, false) {
-				return true
 			}
 		}
-		return false
-	case *ast.BlockExpression:
-		return assignsAny(n.Block, names, exceptLast)
-	case *ast.AssignmentStatement:
-		return n.Name != nil && touchedBy(names, n.Name.Value)
-	case *ast.VariableDeclaration:
-		return n.Name != nil && touchedBy(names, n.Name.Value)
-	case *ast.WhileStatement:
-		return assignsAny(n.Condition, names, false) || assignsAny(n.Body, names, false)
-	case *ast.ExpressionStatement:
-		return assignsAny(n.Expression, names, false)
-	case *ast.IndexAssignmentStatement:
-		// A field assignment writes the path; an element write leaves the
-		// container's length alone.
-		if n.Target != nil && n.Target.Dot {
-			if path, isPath := pathOf(n.Target); isPath && touchedBy(names, path) {
-				return true
-			}
-		}
-		return assignsAny(n.Value, names, false)
-	case *ast.MatchExpression:
-		for _, arm := range n.Arms {
-			if assignsAny(arm.Body, names, false) {
-				return true
-			}
-		}
-		return assignsAny(n.Scrutinee, names, false)
-	case *ast.InvocationExpression:
-		for _, arg := range n.Arguments {
-			if assignsAny(arg, names, false) {
-				return true
-			}
-		}
-		return false
-	case *ast.InfixExpression:
-		return assignsAny(n.Left, names, false) || assignsAny(n.Right, names, false)
-	case *ast.PrefixExpression:
-		return assignsAny(n.Right, names, false)
 	}
-	return false
+	return anyAssignment(node, nil, func(path string, _ ast.Expression) bool { return touchedBy(names, path) })
 }
 
 // enterFactScope pushes the facts a dominating condition establishes for
@@ -1241,60 +1336,110 @@ func (tc *TypeChecker) enterFactScope(cond ast.Expression) int {
 	return tc.pushExtentFacts(facts)
 }
 
-// assignedNames collects every binding the node (recursively) assigns or
-// declares, in any branch or loop it contains.
-func assignedNames(node ast.Node, into map[string]bool) {
+// anyAssignment visits the writes visible to an enclosing scope. Nested
+// pattern/quantifier binders hide outer names; function bodies execute
+// only when called. The callback can stop after the first relevant write.
+func anyAssignment(node ast.Node, bound []string, match func(string, ast.Expression) bool) bool {
+	walk := func(child ast.Node) bool { return anyAssignment(child, bound, match) }
+	write := func(path string, value ast.Expression) bool {
+		return (len(bound) == 0 || !slices.Contains(bound, pathRoot(path))) && match(path, value)
+	}
 	switch n := node.(type) {
-	case nil:
 	case *ast.BlockStatement:
 		for _, stmt := range n.Statements {
-			assignedNames(stmt, into)
-		}
-	case *ast.BlockExpression:
-		assignedNames(n.Block, into)
-	case *ast.UnsafeBlock:
-		assignedNames(n.Body, into)
-	case *ast.AssignmentStatement:
-		if n.Name != nil {
-			into[n.Name.Value] = true
-		}
-		assignedNames(n.Value, into)
-	case *ast.VariableDeclaration:
-		if n.Name != nil {
-			into[n.Name.Value] = true
-		}
-		assignedNames(n.Value, into)
-	case *ast.WhileStatement:
-		assignedNames(n.Condition, into)
-		assignedNames(n.Body, into)
-	case *ast.IfStatement:
-		assignedNames(n.Condition, into)
-		assignedNames(n.Consequence, into)
-		assignedNames(n.Alternative, into)
-	case *ast.ExpressionStatement:
-		assignedNames(n.Expression, into)
-	case *ast.IndexAssignmentStatement:
-		if n.Target != nil && n.Target.Dot {
-			if path, isPath := pathOf(n.Target); isPath {
-				into[path] = true
+			if walk(stmt) {
+				return true
 			}
 		}
-		assignedNames(n.Value, into)
-	case *ast.MatchExpression:
-		assignedNames(n.Scrutinee, into)
-		for _, arm := range n.Arms {
-			assignedNames(arm.Body, into)
+	case *ast.BlockExpression:
+		return n.Block != nil && walk(n.Block)
+	case *ast.UnsafeBlock:
+		return n.Body != nil && walk(n.Body)
+	case *ast.AssignmentStatement:
+		return (n.Name != nil && write(n.Name.Value, n.Value)) || walk(n.Value)
+	case *ast.VariableDeclaration:
+		return (n.Name != nil && write(n.Name.Value, n.Value)) || walk(n.Value)
+	case *ast.IndexAssignmentStatement:
+		if n.Target != nil {
+			if n.Target.Dot {
+				if path, ok := pathOf(n.Target); ok && write(path, n.Value) {
+					return true
+				}
+			}
+			if walk(n.Target) {
+				return true
+			}
 		}
+		return walk(n.Value)
+	case *ast.WhileStatement:
+		return walk(n.Condition) || (n.Body != nil && walk(n.Body))
+	case *ast.IfStatement:
+		return walk(n.Condition) || (n.Consequence != nil && walk(n.Consequence)) || walk(n.Alternative)
+	case *ast.ExpressionStatement:
+		return walk(n.Expression)
+	case *ast.ReturnStatement:
+		return walk(n.Value)
+	case *ast.DeferStatement:
+		return walk(n.Body)
+	case *ast.MatchExpression:
+		if walk(n.Scrutinee) {
+			return true
+		}
+		for _, arm := range n.Arms {
+			if arm != nil && anyAssignment(arm.Body, append(bound, patternBindingNames(arm.Pattern)...), match) {
+				return true
+			}
+		}
+	case *ast.QuantifierExpression:
+		for _, binder := range n.Binders {
+			if binder != nil && binder.Name != nil {
+				bound = append(bound, binder.Name.Value)
+			}
+		}
+		return n.Body != nil && anyAssignment(n.Body, bound, match)
 	case *ast.InvocationExpression:
+		if walk(n.Function) {
+			return true
+		}
 		for _, arg := range n.Arguments {
-			assignedNames(arg, into)
+			if walk(arg) {
+				return true
+			}
 		}
 	case *ast.InfixExpression:
-		assignedNames(n.Left, into)
-		assignedNames(n.Right, into)
+		return walk(n.Left) || walk(n.Right)
 	case *ast.PrefixExpression:
-		assignedNames(n.Right, into)
+		return walk(n.Right)
+	case *ast.IndexExpression:
+		return walk(n.Left) || walk(n.Index)
+	case *ast.SliceExpression:
+		return walk(n.Seq) || walk(n.Low) || walk(n.High)
+	case *ast.ArrayLiteral:
+		for _, e := range n.Elements {
+			if walk(e) {
+				return true
+			}
+		}
+	case *ast.RecordLiteral:
+		for _, e := range n.FieldValues {
+			if walk(e) {
+				return true
+			}
+		}
+	case *ast.VariantExpression:
+		return walk(n.Payload)
+	case *ast.TryExpression:
+		return walk(n.Operand)
 	}
+	return false
+}
+
+// assignedNames collects every enclosing binding the node may write.
+func assignedNames(node ast.Node, into map[string]bool) {
+	anyAssignment(node, nil, func(path string, _ ast.Expression) bool {
+		into[path] = true
+		return false
+	})
 }
 
 // killFacts marks every live fact that depends on one of the names dead,
@@ -1308,20 +1453,6 @@ func (tc *TypeChecker) killFacts(names map[string]bool) {
 		if fact.dependsOn(names) {
 			fact.dead = true
 		}
-	}
-	// Remembered Bool conditions die with their bindings or participants.
-	for bound, facts := range tc.boolFacts {
-		if names[bound] {
-			delete(tc.boolFacts, bound)
-			continue
-		}
-		kept := facts[:0]
-		for _, fact := range facts {
-			if !fact.dependsOn(names) {
-				kept = append(kept, fact)
-			}
-		}
-		tc.boolFacts[bound] = kept
 	}
 }
 
@@ -1360,16 +1491,92 @@ func unionDead(a, b []bool) []bool {
 }
 
 // recordIndexProof marks v[index] proven when a fact or a static extent
-// bounds it; the backend then elides the check.
+// bounds it; the backend then elides the check. Every element access comes
+// here once, before its index is typed, so this is where its check opens
+// (beginIndexAccess).
 func (tc *TypeChecker) recordIndexProof(expr *ast.IndexExpression, arr *ArrayType) {
+	tc.beginIndexAccess(expr.Token)
 	name, isPath := extentContainerPath(expr.Left)
 	if !isPath || arr == nil {
+		return
+	}
+	if tc.indexMayBeNegative(expr.Index) {
 		return
 	}
 	if !tc.indexUnder(expr.Index, name, arr) {
 		return
 	}
 	tc.recordCheckedIndexProof(expr.Token, name, arr, "index-in-extent", "Oak.ExtentsRefinement.indexUnder_sound")
+}
+
+// indexMayBeNegative reports whether an index may be negative here: it
+// reads a binding or field of signed type that no live fact bounds below
+// by zero. The extent laws are stated over naturals
+// (Oak.ExtentsRefinement.indexUnder_sound quantifies over Nat), so they
+// discharge a signed index only once it is known to be non-negative; an
+// upper bound alone (`i < 4`) kept i = -1 inside the extent, and the
+// unchecked store wrote p.b[-1] over the neighbouring field. A constant
+// and a mask by a non-negative constant carry their own bound.
+func (tc *TypeChecker) indexMayBeNegative(index ast.Expression) bool {
+	if k, isConst := constantIndex(index); isConst {
+		return k < 0
+	}
+	if _, isMasked := maskedIndex(index); isMasked {
+		return false
+	}
+	var paths []string
+	if name, _, isOffset := offsetIndex(index); isOffset {
+		paths = []string{name}
+	} else if name, _, _, isScaled := scaledIndex(index); isScaled {
+		paths = []string{name}
+	} else if first, _, second, _, _, isScaled2 := scaledIndex2(index); isScaled2 {
+		paths = []string{first, second}
+	}
+	for _, path := range paths {
+		if tc.signedPath(path) && !tc.boundedBelowByZero(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// signedPath reports whether a binding or field path (`i`, `p.idx`) has a
+// signed integer type.
+func (tc *TypeChecker) signedPath(path string) bool {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return false
+		}
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return false
+	}
+	switch normalizePrimitiveName(primitive.Name) {
+	case "i8", "i16", "i32", "i64", "int":
+		return true
+	}
+	return false
+}
+
+// boundedBelowByZero reports a live literal lower bound of at least zero on
+// a binding (`i >= 0`, or a larger bound).
+func (tc *TypeChecker) boundedBelowByZero(path string) bool {
+	for _, fact := range tc.extentFacts {
+		if !fact.dead && fact.kind == factLowerLit && fact.other == path && fact.bound >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // provenBelow reports whether the live facts prove `index < bound` for a
@@ -1381,6 +1588,20 @@ func (tc *TypeChecker) provenBelow(index ast.Expression, bound int64) bool {
 		return false
 	}
 	return tc.indexUnder(index, "", &ArrayType{Length: bound, ElementType: &UnitType{}})
+}
+
+// extentMulAdd computes x*k+c in the nonnegative int64 range used for
+// proof facts. Oak evaluates machine arithmetic at its source width, but
+// the upper bounds used to justify check removal are natural numbers.
+func extentMulAdd(x, k, c int64) (int64, bool) {
+	if x < 0 || k < 0 || c < 0 {
+		return 0, false
+	}
+	hi, lo := bits.Mul64(uint64(x), uint64(k))
+	if hi != 0 || lo > uint64(math.MaxInt64-c) {
+		return 0, false
+	}
+	return int64(lo) + c, true
 }
 
 // indexUnder decides whether the live facts prove index < the extent of
@@ -1409,6 +1630,11 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		}
 		return false
 	}
+	// Convert an inclusive maximum to a required length only when its
+	// successor is representable by the facts.
+	lengthAbove := func(maximum int64, exact bool) bool {
+		return exact && maximum < math.MaxInt64 && lengthAtLeast(maximum+1)
+	}
 	// literalUpper: the live literal bound on a binding, if any.
 	literalUpper := func(binding string) (int64, bool) {
 		bound, found := int64(0), false
@@ -1434,12 +1660,12 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		proven = lengthAtLeast(bound)
 	} else if mask, isMasked := maskedIndex(indexExpr); isMasked {
 		// e & M < len whenever M < len (Oak.Extents.masked_under_length).
-		proven = lengthAtLeast(mask + 1)
+		proven = lengthAbove(mask, true)
 	} else if index, scale, offset, isScaled := scaledIndex(indexExpr); isScaled {
 		// i * K + j under i < U needs (U - 1) * K + j < len
 		// (Oak.Extents.scaled_under_bound).
 		if upper, bounded := literalUpper(index); bounded && upper >= 1 {
-			proven = lengthAtLeast((upper-1)*scale + offset + 1)
+			proven = lengthAbove(extentMulAdd(upper-1, scale, offset))
 		}
 		// i * K + j under i < len(c) / K with j < K (Oak.Extents.div_bound_scaled).
 		for _, fact := range tc.extentFacts {
@@ -1453,7 +1679,9 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		u1, bounded1 := literalUpper(n1)
 		u2, bounded2 := literalUpper(n2)
 		if bounded1 && bounded2 && u1 >= 1 && u2 >= 1 {
-			proven = lengthAtLeast((u1-1)*k1 + (u2-1)*k2 + c + 1)
+			if first, exact := extentMulAdd(u1-1, k1, c); exact {
+				proven = lengthAbove(extentMulAdd(u2-1, k2, first))
+			}
 		}
 	} else if index, k, isMinus := minusIndex(indexExpr); isMinus {
 		// i - K under K <= L <= i and i < U needs U - K <= len
@@ -1483,7 +1711,7 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 		}
 	} else if index, offset, isIndex := offsetIndex(indexExpr); isIndex {
 		// i + j under i < K needs K + j <= len (Oak.Extents.literal_bound_under_length).
-		if upper, bounded := literalUpper(index); bounded && lengthAtLeast(upper+offset) {
+		if upper, bounded := literalUpper(index); bounded && upper <= math.MaxInt64-offset && lengthAtLeast(upper+offset) {
 			proven = true
 		}
 		// i + j under i < len(c) / K with j < K (Oak.Extents.div_bound_under_length).
@@ -1512,7 +1740,7 @@ func (tc *TypeChecker) indexUnder(indexExpr ast.Expression, name string, arr *Ar
 	if tc.indexDecisionHook != nil {
 		var live []extentFact
 		for _, fact := range tc.extentFacts {
-			if !fact.dead {
+			if !fact.dead && fact.kind != factConditional && fact.kind != factShadowed {
 				live = append(live, fact)
 			}
 		}
@@ -1545,6 +1773,9 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	// (docs/spec/50-borrowing.md, lower bound; literal bound): `i: u32 =
 	// 16` is `16 <= i` and `i < 17` until the binding is written.
 	if k, isConst := constantIndex(decl.Value); isConst && k >= 0 {
+		if k == math.MaxInt64 {
+			return []extentFact{{kind: factLowerLit, other: decl.Name.Value, bound: k}}
+		}
 		return []extentFact{
 			{kind: factLowerLit, other: decl.Name.Value, bound: k},
 			{kind: factIndexLit, other: decl.Name.Value, bound: k + 1},
@@ -1617,15 +1848,16 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	// operand, `limit < K + 1` from a literal, and a binding operand's own
 	// live bounds — so a loop `while i < limit` proves `v[i]`
 	// (docs/spec/50-borrowing.md, minimum through a conditional; Zig's
-	// bounded slice loop spelled in Oak).
-	if x, y, isMin := conditionalMin(decl.Value); isMin {
+	// bounded slice loop spelled in Oak). It is a minimum only when each
+	// operand is one value (singleValue).
+	if x, y, isMin := conditionalMin(decl.Value); isMin && tc.singleValue(x) && tc.singleValue(y) {
 		var facts []extentFact
 		for _, operand := range []ast.Expression{x, y} {
 			if container, isLen := lenOf(operand); isLen && tc.localBinding(container) {
 				facts = append(facts, extentFact{kind: factUpperBound, container: container, other: decl.Name.Value})
 				continue
 			}
-			if k, isConst := constantIndex(operand); isConst && k >= 0 {
+			if k, isConst := constantIndex(operand); isConst && k >= 0 && k < math.MaxInt64 {
 				facts = append(facts, extentFact{kind: factIndexLit, other: decl.Name.Value, bound: k + 1})
 				continue
 			}
@@ -1787,15 +2019,10 @@ func (tc *TypeChecker) scaled2DeclarationBound(decl *ast.VariableDeclaration) (i
 		if !ok || upper <= 0 || !fitsUnsignedExclusive(upper, term.bits) {
 			return 0, false
 		}
-		factor := upper - 1
-		if term.scale != 0 && factor > math.MaxInt64/term.scale {
+		maximum, ok = extentMulAdd(upper-1, term.scale, maximum)
+		if !ok {
 			return 0, false
 		}
-		contribution := factor * term.scale
-		if maximum > math.MaxInt64-contribution {
-			return 0, false
-		}
-		maximum += contribution
 	}
 	if maximum == math.MaxInt64 {
 		return 0, false
@@ -1923,6 +2150,77 @@ func (tc *TypeChecker) enterDeclarationFacts(decl *ast.VariableDeclaration, rest
 	tc.pushExtentFacts(facts)
 }
 
+// A callable body runs at invocation. Its parameters supply the entry
+// facts independently of the flow state where the callable was defined.
+func (tc *TypeChecker) enterCallableFacts(params []*ast.FunctionParameter, types []Type) []extentFact {
+	outer := tc.extentFacts
+	tc.extentFacts = nil
+	for i, param := range params {
+		if i < len(types) {
+			tc.pushExtentFacts(tc.refinementFacts(param.Name.Value, types[i]))
+		}
+	}
+	return outer
+}
+
+type shadowedExtentFact struct {
+	index int
+	prior extentFact
+}
+
+// A pattern or quantifier introduces a new binding even when it names an
+// outer scalar, Bool condition, or field-path root. Keep each outer fact
+// in its stack slot so writes to its other participants still invalidate
+// it, while making the fact unavailable inside the binder's scope.
+func (tc *TypeChecker) hideBinderFacts(bindings map[string]*TypeScheme) []shadowedExtentFact {
+	if len(bindings) == 0 {
+		return nil
+	}
+	var saved []shadowedExtentFact
+	for i := range tc.extentFacts {
+		fact := &tc.extentFacts[i]
+		if fact.dead {
+			continue
+		}
+		prior := *fact
+		hide := func(path string) string {
+			root := pathRoot(path)
+			if _, shadowed := bindings[root]; !shadowed {
+				return path
+			}
+			fact.kind = factShadowed
+			// A call may still write a hidden global. Preserve its name
+			// for that invalidation even while the fact is unavailable.
+			if tc.globalIndexNames[root] {
+				return path
+			}
+			return ""
+		}
+		fact.container = hide(fact.container)
+		fact.other = hide(fact.other)
+		fact.via = hide(fact.via)
+		if fact.condition != nil {
+			if _, shadowed := bindings[fact.condition.Value]; shadowed {
+				fact.kind = factShadowed
+				fact.condition = nil
+			}
+		}
+		if *fact != prior {
+			saved = append(saved, shadowedExtentFact{i, prior})
+		}
+	}
+	return saved
+}
+
+func (tc *TypeChecker) restoreBinderFacts(saved []shadowedExtentFact) {
+	for _, entry := range saved {
+		fact := &tc.extentFacts[entry.index]
+		dead := fact.dead
+		*fact = entry.prior
+		fact.dead = dead
+	}
+}
+
 // enterArmFacts gives the TRUE arm of a Bool ?-match the facts its
 // condition establishes (the sugar lowers `cond ? a | b` to true/false
 // literal arms, so the true arm is the fall-through under the check).
@@ -1940,8 +2238,9 @@ func (tc *TypeChecker) enterArmFacts(match *ast.MatchExpression, arm *ast.MatchA
 
 // lowerBoundsSurviving names the bindings whose literal lower bounds a
 // loop keeps alive through its body: the loop's own condition bounds the
-// binding above (so the increment cannot wrap), and the body's only write
-// to it is the trailing `i = i + c` with c a literal, which only raises it
+// binding above, far enough below the top of its type that the increment
+// cannot wrap (incrementFits), and the body's only write to it is the
+// trailing `i = i + c` with c a literal, which then only raises it
 // (Oak.Extents.increment_keeps_lower_bound, increment_without_wrap). Any
 // other write kills the bound on entry like every other fact.
 func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionFacts []extentFact) map[string]bool {
@@ -1973,13 +2272,18 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !isIncrement || increment.Operator != "+" {
 		return keep
 	}
+	var step int64
 	incrementOf := func(a, b ast.Expression) bool {
 		path, isPath := pathOf(a)
 		if !isPath || path != name {
 			return false
 		}
 		c, isConst := constantIndex(b)
-		return isConst && c >= 0
+		if !isConst || c < 0 {
+			return false
+		}
+		step = c
+		return true
 	}
 	if !incrementOf(increment.Left, increment.Right) && !incrementOf(increment.Right, increment.Left) {
 		return keep
@@ -1993,8 +2297,143 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !bounded || assignsAny(loop.Body, map[string]bool{name: true}, true) || assignsAny(loop.Condition, map[string]bool{name: true}, false) {
 		return keep
 	}
+	if !tc.incrementFits(loop.Condition, name, step) {
+		return keep
+	}
 	keep[name] = true
 	return keep
+}
+
+// incrementFits reports whether `name = name + step` at the end of an
+// iteration cannot wrap: one of the loop condition's own comparisons puts
+// name at or below a number, and that number plus step is still a value of
+// name's type. This is the hypothesis of Oak.Extents.increment_without_wrap
+// (`i < U` and `U + c <= 2^w`; `2^(w-1)` for a signed type), without which
+// a lower bound does not survive the increment: `i: u8 = 16` under
+// `while i < u8(64)` with `i = i + u8(255)` is 15 after one iteration, and
+// `w[i - u8(16)]` is `w[255]` (docs/spec/50-borrowing.md, lower bound and
+// subtraction).
+//
+// The number is read from the condition's syntax and from declared types,
+// never from a fact: the condition is evaluated before every iteration and
+// the body does not write name before the increment, so it holds there
+// whatever else the loop writes.
+func (tc *TypeChecker) incrementFits(cond ast.Expression, name string, step int64) bool {
+	top, signed, isInteger := tc.integerTop(name)
+	if !isInteger || step < 0 {
+		return false
+	}
+	infix, isInfix := cond.(*ast.InfixExpression)
+	if !isInfix {
+		return false
+	}
+	if infix.Operator == "&&" {
+		// Both conjuncts held when the body was entered: either may bound.
+		return tc.incrementFits(infix.Left, name, step) || tc.incrementFits(infix.Right, name, step)
+	}
+	// Read the comparison as `name < other` or `name <= other`.
+	var other ast.Expression
+	var inclusive bool
+	left, leftIsPath := pathOf(infix.Left)
+	right, rightIsPath := pathOf(infix.Right)
+	switch {
+	case leftIsPath && left == name && (infix.Operator == "<" || infix.Operator == "<="):
+		other, inclusive = infix.Right, infix.Operator == "<="
+	case rightIsPath && right == name && (infix.Operator == ">" || infix.Operator == ">="):
+		other, inclusive = infix.Left, infix.Operator == ">="
+	default:
+		return false
+	}
+	// most is the largest value other can have, so name is at most `most`
+	// under `<=` and at most `most - 1` under `<`.
+	var most uint64
+	if k, isConst := tc.extentConstant(other); isConst {
+		if k < 0 {
+			return false
+		}
+		most = uint64(k)
+	} else if container, isLen := lenOf(other); isLen {
+		// A length is a u32 and is compared unsigned.
+		if signed {
+			return false
+		}
+		most = tc.lengthTop(container)
+	} else if path, isPath := pathOf(other); isPath && path != name {
+		otherTop, otherSigned, otherIsInteger := tc.integerTop(path)
+		if !otherIsInteger || otherSigned != signed {
+			return false
+		}
+		most = otherTop
+	} else {
+		return false
+	}
+	if !inclusive {
+		if most == 0 {
+			return false
+		}
+		most--
+	}
+	return most <= top && uint64(step) <= top-most
+}
+
+// pathType is the declared type of a binding or of a field path rooted at
+// one (`i`, `t.filled`).
+func (tc *TypeChecker) pathType(path string) (Type, bool) {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return nil, false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return nil, false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return nil, false
+		}
+	}
+	return typ, typ != nil
+}
+
+// integerTop is the largest value a binding or field path of fixed-width
+// integer type can hold, and whether the type is signed: 2^w - 1, or
+// 2^(w-1) - 1 for a signed type. A type wider than 64 bits has no answer
+// here, and neither has anything that is not an integer.
+func (tc *TypeChecker) integerTop(path string) (top uint64, signed bool, ok bool) {
+	typ, found := tc.pathType(path)
+	if !found {
+		return 0, false, false
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return 0, false, false
+	}
+	fixed := tc.FixedWidthName(primitive.Name)
+	width := PrimitiveBits(fixed)
+	if fixed == "" || width <= 0 || width > 64 {
+		return 0, false, false
+	}
+	signed = fixed[0] == 'i'
+	if signed {
+		width--
+	}
+	if width == 64 {
+		return math.MaxUint64, signed, true
+	}
+	return uint64(1)<<uint(width) - 1, signed, true
+}
+
+// lengthTop is the largest value `len(container)` can have: the declared
+// extent of an owned array, and otherwise the largest u32, the type the
+// checker gives `len` of every container (checkInvocationExpression).
+func (tc *TypeChecker) lengthTop(container string) uint64 {
+	if typ, found := tc.pathType(container); found {
+		if array, isArray := typ.(*ArrayType); isArray && array.Length >= 0 && !array.IsSlice && !array.IsSpan {
+			return uint64(array.Length)
+		}
+	}
+	return math.MaxUint32
 }
 
 // midpointOf reads `a + (b - a) / K` (either operand order of the sum)
@@ -2085,52 +2524,12 @@ func (tc *TypeChecker) upperBoundsSurviving(loop *ast.WhileStatement, conditionF
 // collectAssignments gathers the values written to a plain binding
 // anywhere in the node, declarations included.
 func collectAssignments(node ast.Node, name string, into *[]ast.Expression) {
-	switch n := node.(type) {
-	case nil:
-	case *ast.BlockStatement:
-		for _, stmt := range n.Statements {
-			collectAssignments(stmt, name, into)
+	anyAssignment(node, nil, func(path string, value ast.Expression) bool {
+		if path == name {
+			*into = append(*into, value)
 		}
-	case *ast.BlockExpression:
-		collectAssignments(n.Block, name, into)
-	case *ast.UnsafeBlock:
-		collectAssignments(n.Body, name, into)
-	case *ast.AssignmentStatement:
-		if n.Name != nil && n.Name.Value == name {
-			*into = append(*into, n.Value)
-		}
-		collectAssignments(n.Value, name, into)
-	case *ast.VariableDeclaration:
-		if n.Name != nil && n.Name.Value == name {
-			*into = append(*into, n.Value)
-		}
-		collectAssignments(n.Value, name, into)
-	case *ast.WhileStatement:
-		collectAssignments(n.Condition, name, into)
-		collectAssignments(n.Body, name, into)
-	case *ast.IfStatement:
-		collectAssignments(n.Condition, name, into)
-		collectAssignments(n.Consequence, name, into)
-		collectAssignments(n.Alternative, name, into)
-	case *ast.ExpressionStatement:
-		collectAssignments(n.Expression, name, into)
-	case *ast.IndexAssignmentStatement:
-		collectAssignments(n.Value, name, into)
-	case *ast.MatchExpression:
-		collectAssignments(n.Scrutinee, name, into)
-		for _, arm := range n.Arms {
-			collectAssignments(arm.Body, name, into)
-		}
-	case *ast.InvocationExpression:
-		for _, arg := range n.Arguments {
-			collectAssignments(arg, name, into)
-		}
-	case *ast.InfixExpression:
-		collectAssignments(n.Left, name, into)
-		collectAssignments(n.Right, name, into)
-	case *ast.PrefixExpression:
-		collectAssignments(n.Right, name, into)
-	}
+		return false
+	})
 }
 
 // killFactsAssignedByExcept kills the facts a loop invalidates, keeping
@@ -2157,19 +2556,6 @@ func (tc *TypeChecker) killFactsAssignedByExcept(node ast.Node, keepLower, keepU
 			fact.dead = true
 		}
 	}
-	for bound, facts := range tc.boolFacts {
-		if names[bound] {
-			delete(tc.boolFacts, bound)
-			continue
-		}
-		kept := facts[:0]
-		for _, fact := range facts {
-			if !fact.dependsOn(names) {
-				kept = append(kept, fact)
-			}
-		}
-		tc.boolFacts[bound] = kept
-	}
 }
 
 // loopExitFact is the lower bound a loop leaves behind: `while i < K` (a
@@ -2195,7 +2581,9 @@ func (tc *TypeChecker) loopExitFact(loop *ast.WhileStatement) []extentFact {
 	case "<":
 		return []extentFact{{kind: factLowerLit, other: index, bound: k}}
 	case "<=":
-		return []extentFact{{kind: factLowerLit, other: index, bound: k + 1}}
+		if k < math.MaxInt64 {
+			return []extentFact{{kind: factLowerLit, other: index, bound: k + 1}}
+		}
 	}
 	return nil
 }
@@ -2251,6 +2639,7 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	if op != "load" && op != "store" {
 		return
 	}
+	tc.beginIndexAccess(call.Token)
 	var lanes int64
 	for _, shape := range SimdShapes {
 		if shape.Suffix == suffix {
@@ -2291,9 +2680,33 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	tc.recordCheckedIndexProof(call.Token, name, nil, "index-window-in-extent", "Oak.ExtentsRefinement.indexUnder_sound", "lanes="+strconv.FormatInt(lanes, 10))
 }
 
+// singleValue reports whether an operand of a minimum yields the same value
+// each time it is evaluated, and has no effect: a literal or a top-level
+// integer no statement writes, a local binding or a field path rooted at
+// one, or the length of a local binding or of a top-level owned array.
+// `x < y ? x | y` evaluates the operand it yields twice, once in the
+// condition and once in the arm, so it is the smaller of the two only for
+// such operands. A call, an atomic load, a global variable (which a call
+// may write) and any expression that holds one are refused:
+// `next() < len(v) ? next() | len(v)` is whatever the second call returns,
+// and `limit <= len(v)` taken from its length operand let a loop under
+// `i < limit` read past v (docs/spec/50-borrowing.md, minimum through a
+// conditional).
+func (tc *TypeChecker) singleValue(operand ast.Expression) bool {
+	if _, isConst := tc.extentConstant(operand); isConst {
+		return true
+	}
+	if container, isLen := lenOf(operand); isLen {
+		return tc.localBinding(container) || tc.globalStaticArray(container)
+	}
+	name, isPath := pathOf(operand)
+	return isPath && tc.localBinding(name)
+}
+
 // conditionalMin reads a minimum spelled as a Bool conditional: `a < b ? a
 // | b`, `a <= b ? a | b`, `a > b ? b | a`, `a >= b ? b | a` (the taken arm
-// is the smaller operand). It returns the two operands.
+// is the smaller operand). It returns the two operands; the declaration
+// rule accepts them only when each is one value (singleValue).
 func conditionalMin(expr ast.Expression) (x, y ast.Expression, ok bool) {
 	match, isMatch := expr.(*ast.MatchExpression)
 	if !isMatch || match.Scrutinee == nil || len(match.Arms) != 2 {

@@ -16,7 +16,6 @@ package typechecker
 
 import (
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -82,7 +81,15 @@ func (tc *TypeChecker) registerFunctionTemplate(stmt *ast.FunctionStatement) {
 		}
 		facts := functionStatementCaptureFacts(stmt, factsEnv)
 		facts.Barriers |= scheme.GeneralizationBarriers
-		if !facts.Safe() && len(scheme.TypeVars) > 0 {
+		// Callers still see every barrier (facts, recorded below); what
+		// fixes a package-level template's own parameters is narrower
+		// (resolveTemplateBarriers). A template the forward pass did not
+		// analyze keeps every barrier.
+		blocking := facts
+		if barriers, analyzed := tc.templateBarriers[stmt.Name.Value]; analyzed && tc.globalEnv != nil && tc.env == tc.globalEnv {
+			blocking = GeneralizationFacts{Barriers: barriers}
+		}
+		if !blocking.Safe() && len(scheme.TypeVars) > 0 {
 			scheme = makeMonomorphicScheme(scheme.Type, scheme.Constraints)
 		}
 		scheme.GeneralizationBarriers = facts.Barriers
@@ -200,7 +207,7 @@ func (tc *TypeChecker) bindFieldAccessorTypeParams(paramType ast.Expression, acc
 	}
 	spellings := make(map[string]ast.Expression, len(bindings))
 	for name, bound := range bindings {
-		spelling, ok := ArgumentSpelling(bound)
+		spelling, ok := tc.argumentSpelling(bound)
 		if !ok {
 			tc.addError(at, "argument %d: cannot specialize field accessor .%s for %s", argPosition, accessor.Field.Value, bound)
 			return false
@@ -272,10 +279,14 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 			return tc.bindTypeParams(t.Left, arr.ElementType, paramSet, bindings, at, argPosition)
 		}
 		// Ring[T, N] against a record instantiation Ring_u8_8: recover the
-		// arguments positionally from the recorded instantiation.
+		// arguments positionally from the recorded instantiation. They are
+		// the types the instance was built from, never its name atoms read
+		// back as identifiers: the atom of a nested instance (Box_u8 inside
+		// Box[Box[u8]]) is a symbol, and an identifier spelled like it names
+		// a different type (docs/spec/20-types.md §11.2).
 		if rec, isRec := argType.(*RecordType); isRec {
 			name, argExprs, ok := lenientFlattenApplication(t)
-			inst, known := tc.adtInstantiations[rec.Name]
+			inst, known := tc.recordInstantiationArgs[rec.Name]
 			if ok && known {
 				// A region record's region parameters were erased before
 				// its instantiation was named (regions.go), so Mat[R, N, K]
@@ -297,24 +308,15 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 					}
 				}
 			}
-			if !ok || !known || inst.ADT != name || len(inst.Args) != len(argExprs) {
+			if !ok || !known || inst.Template != name || len(inst.Args) != len(argExprs) {
 				return true
 			}
 			for i, argExpr := range argExprs {
 				ident, isIdent := argExpr.(*ast.Identifier)
-				if !isIdent || !paramSet[ident.Value] {
+				if !isIdent || !paramSet[ident.Value] || inst.Args[i] == nil {
 					continue
 				}
-				var argument Type
-				if value, err := strconv.ParseInt(inst.Args[i], 10, 64); err == nil {
-					argument = &ConstIntType{Value: value}
-				} else {
-					argument = tc.parseTypeExpression(&ast.Identifier{Value: inst.Args[i]})
-				}
-				if argument == nil {
-					continue
-				}
-				if !bind(ident.Value, argument) {
+				if !bind(ident.Value, inst.Args[i]) {
 					return false
 				}
 			}
@@ -416,14 +418,23 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	atoms := make([]string, 0, len(args))
 	for _, arg := range args {
-		atom, ok := typeAtom(arg)
+		atom, ok := tc.argumentAtom(arg, true)
 		if !ok {
 			return "", false
 		}
 		atoms = append(atoms, atom)
 	}
-	mangled := Instantiation{ADT: template.Name.Value, Args: atoms}.MangledName()
-	if _, cached := tc.functionInstantiations[mangled]; cached {
+	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
+	short := inst.MangledName()
+	// A source declaration that owns the short spelling (law_idem_u64 beside
+	// law_idem[T] at u64) leaves this instantiation the generated spelling,
+	// as a type specialization takes it (chooseName).
+	_, reserved := tc.specializationReserved[short]
+	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
+	if mangled == "" {
+		return "", false
+	}
+	if tc.functionInstantiations[mangled] != nil {
 		return mangled, true
 	}
 	// The mangled name must be free: a user declaration spelled like an
@@ -436,7 +447,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 
 	bindings := make(map[string]ast.Expression, len(args))
 	for i, tp := range template.TypeParams {
-		spelling, ok := ArgumentSpelling(args[i])
+		spelling, ok := tc.argumentSpelling(args[i])
 		if !ok {
 			return "", false
 		}
@@ -462,10 +473,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		tc.functionInstantiations = make(map[string]*ast.FunctionStatement)
 	}
 	tc.functionInstantiations[mangled] = specialized
-	if tc.instantiationTemplates == nil {
-		tc.instantiationTemplates = make(map[string]string)
+	if !allocated {
+		tc.registerSpecialization(mangled, inst)
 	}
-	tc.instantiationTemplates[mangled] = template.Name.Value
 	tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
 	tc.copyRegionSignature(template.Name.Value, mangled)
 
@@ -503,9 +513,12 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // non-instantiation, never a silently unsubstituted body.
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
 	specialized := &ast.FunctionStatement{
-		Token:    template.Token,
-		EndToken: template.EndToken,
-		Name:     &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Token:           template.Token,
+		EndToken:        template.EndToken,
+		Name:            &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Effects:         template.Effects,
+		EffectsDeclared: template.EffectsDeclared,
+		Forbids:         template.Forbids,
 	}
 	for _, param := range template.Parameters {
 		if param.Name != nil {

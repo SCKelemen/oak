@@ -195,6 +195,15 @@ func (c *httpClient) fetchBody(ctx context.Context, method, url, media string, b
 		return responseInfo{}, err
 	}
 	defer resp.Body.Close()
+	limit := len(dst)
+	if !direct {
+		limit = min(limit, messageLimit)
+	}
+	// HEAD and 304 can advertise the size of a different response's body.
+	// Even when the advertised length fits, read to EOF and enforce bounds.
+	if method != http.MethodHead && !noResponseContent(resp.StatusCode) && resp.ContentLength > int64(limit) {
+		return responseInfo{}, tooLarge
+	}
 	var n int
 	if direct {
 		n, err = readHTTPInto(resp.Body, dst)
@@ -217,7 +226,6 @@ type byteStream interface {
 
 var byteStreams handles[byteStream]
 var tcpListeners handles[net.Listener]
-var udpSockets handles[*net.UDPConn]
 var quicListeners handles[*quic.Listener]
 var quicConns handles[*quic.Conn]
 

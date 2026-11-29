@@ -1,0 +1,9 @@
+calls: u32 = 0
+produce: (): [2]u8 {
+  calls = calls + u32(1)
+  [u8(4), u8(2)]
+}
+main: (): i32 {
+  n: u32 = len(produce())
+  i32_bits_u32(n + calls * u32(40))
+}

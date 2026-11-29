@@ -1,0 +1,129 @@
+// Three-way comparison over the core Ordering type (docs/spec/84-cmp.md).
+// Freestanding and pure: no storage, no allocation, no effect, no trap.
+package cmp
+
+// The Ordering algebra. `then` is the lexicographic combinator: the first
+// decided outcome wins, and Equal defers to the next key.
+pub is_less: (o: Ordering): Bool = o ?
+  | .Less => true
+  | .Equal => false
+  | .Greater => false
+
+pub is_equal: (o: Ordering): Bool = o ?
+  | .Less => false
+  | .Equal => true
+  | .Greater => false
+
+pub is_greater: (o: Ordering): Bool = o ?
+  | .Less => false
+  | .Equal => false
+  | .Greater => true
+
+pub is_less_or_equal: (o: Ordering): Bool = o ?
+  | .Less => true
+  | .Equal => true
+  | .Greater => false
+
+pub is_greater_or_equal: (o: Ordering): Bool = o ?
+  | .Less => false
+  | .Equal => true
+  | .Greater => true
+
+pub is_not_equal: (o: Ordering): Bool = o ?
+  | .Less => true
+  | .Equal => false
+  | .Greater => true
+
+pub reverse: (o: Ordering): Ordering = o ?
+  | .Less => .Greater
+  | .Equal => .Equal
+  | .Greater => .Less
+
+pub then: (first: Ordering, second: Ordering): Ordering = first ?
+  | .Less => .Less
+  | .Equal => second
+  | .Greater => .Greater
+
+// The C-shaped -1, 0, 1 spelling, for boundaries that still carry an integer.
+pub sign: (o: Ordering): i32 = o ?
+  | .Less => -1
+  | .Equal => 0
+  | .Greater => 1
+
+// Machine integers of one type. The `zero` binding admits exactly the types
+// that take an integer literal, so an instantiation at f32 or f64 is rejected
+// at compile time instead of answering Greater for a NaN operand; floats use
+// total_f32/total_f64 or partial_f32/partial_f64 below.
+pub compare[T]: (a: T, b: T): Ordering {
+  zero: T = 0
+  a < b ? .Less | (a == b ? .Equal | .Greater)
+}
+
+// Named minimum and maximum, not min and max: those are the float intrinsics
+// of docs/spec/20-types.md section 11.3.5 and stay available beside this
+// package.
+pub minimum[T]: (a: T, b: T): T {
+  zero: T = 0
+  b < a ? b | a
+}
+
+pub maximum[T]: (a: T, b: T): T {
+  zero: T = 0
+  a < b ? b | a
+}
+
+// clamp(x, low, high) is minimum(maximum(x, low), high), total for every
+// argument: when low <= high the result lies in [low, high], and when
+// low > high it is high.
+pub clamp[T]: (x: T, low: T, high: T): T {
+  zero: T = 0
+  raised: T = x < low ? low | x
+  high < raised ? high | raised
+}
+
+// IEEE 754-2019 totalOrder as a signed integer key over the bit pattern:
+// negative patterns have their magnitude bits complemented, so signed integer
+// order on keys is -NaN < -inf < finite negatives < -0.0 < +0.0 < finite
+// positives < +inf < +NaN, with NaNs ordered by payload. The key is a
+// bijection, so two floats share a key exactly when they share a bit pattern.
+pub total_key_bits_u32: (pattern: u32): i32 {
+  key: i32 = i32_bits_u32(pattern)
+  key < 0 ? i32_bits_u32(pattern ^ u32(2147483647)) | key
+}
+
+pub total_key_bits_u64: (pattern: u64): i64 {
+  key: i64 = i64_bits_u64(pattern)
+  key < 0 ? i64_bits_u64(pattern ^ u64(9223372036854775807)) | key
+}
+
+pub total_key_f32: (x: f32): i32 = total_key_bits_u32(u32_bits_f32(x))
+pub total_key_f64: (x: f64): i64 = total_key_bits_u64(u64_bits_f64(x))
+
+// The total order over stored bit patterns: Equal exactly for identical
+// patterns.
+pub total_bits_u32: (a: u32, b: u32): Ordering {
+  left: i32 = total_key_bits_u32(a)
+  right: i32 = total_key_bits_u32(b)
+  left < right ? .Less | (left == right ? .Equal | .Greater)
+}
+
+pub total_bits_u64: (a: u64, b: u64): Ordering {
+  left: i64 = total_key_bits_u64(a)
+  right: i64 = total_key_bits_u64(b)
+  left < right ? .Less | (left == right ? .Equal | .Greater)
+}
+
+// The total order on floats is the order of their patterns, so -0.0 is Less
+// than +0.0 and every NaN has a place.
+pub total_f32: (a: f32, b: f32): Ordering = total_bits_u32(u32_bits_f32(a), u32_bits_f32(b))
+pub total_f64: (a: f64, b: f64): Ordering = total_bits_u64(u64_bits_f64(a), u64_bits_f64(b))
+
+// The IEEE partial order of `<` and `==`: -0.0 and +0.0 are Equal, and a NaN
+// operand is unordered, reported as None rather than as any Ordering.
+pub partial_f32: (a: f32, b: f32): Option[Ordering] {
+  a < b ? .Some(.Less) | (a > b ? .Some(.Greater) | (a == b ? .Some(.Equal) | .None))
+}
+
+pub partial_f64: (a: f64, b: f64): Option[Ordering] {
+  a < b ? .Some(.Less) | (a > b ? .Some(.Greater) | (a == b ? .Some(.Equal) | .None))
+}

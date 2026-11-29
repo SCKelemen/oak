@@ -12,11 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -85,15 +87,20 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	if err != nil {
 		return err
 	}
+	resume := phaseMark()
 	_, err = compileC(stdout, stderr, tgt, drv, code, object, inputs, binary)
+	resume()
 	return err
 }
 
-// ccFlags are the fixed C compiler flags for executables: -ffp-contract=off
-// keeps floating-point semantics exactly as written (docs/spec/90-backend.md
-// section 7a); -lm links the C99 math library the float intrinsics lower to.
-// The optimization level is cOptLevel's (`--opt`, OAKOPT; default 1).
-var ccFlags = []string{"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality"}
+// ccFlags are the fixed C compiler flags for executables: the C lane's one
+// dialect, which decides what the C means and which `oak test` passes too
+// (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b), then the
+// build's own, which silences clang's warning about the parenthesized
+// comparisons the emitter writes. -lm links the C99 math library the float
+// intrinsics lower to. The optimization level is cOptLevel's (`--opt`,
+// OAKOPT; default 1).
+var ccFlags = append(toolchain.SemanticFlags(), "-Wno-parentheses-equality")
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3
 // (docs/spec/05-ergonomics-and-cost.md, "The mechanical backend"): the
@@ -135,12 +142,25 @@ func applyOptLevel(flag string) error {
 	return nil
 }
 
-// ccArgs is the flag list for one compile: the fixed flags and the level.
+// cDebugInfo makes the C compiler write DWARF (-g) from the #line
+// directives of a --debug build (docs/spec/90-backend.md section 10). The
+// build command sets it with applyDebugInfo and clears it on return, so it
+// never carries into another command run by the same process.
+var cDebugInfo bool
+
+func applyDebugInfo(enabled bool) { cDebugInfo = enabled }
+
+// ccArgs is the flag list for one compile: the fixed flags, the level, and
+// -g for a debug build.
 func ccArgs() []string {
-	return append(append([]string{}, ccFlags...), fmt.Sprintf("-O%d", cOptLevel))
+	args := append(append([]string{}, ccFlags...), fmt.Sprintf("-O%d", cOptLevel))
+	if cDebugInfo {
+		args = append(args, "-g")
+	}
+	return args
 }
 
-// compileC turns emitted C (and an optional asm companion object) into the
+// compileStaged turns emitted C (and an optional asm companion object) into the
 // executable at binary — or, for a freestanding target, the relocatable
 // object — through the build cache: a hit copies the cached output, a miss
 // compiles with a fixed argument list and stores the result. The driver is
@@ -152,26 +172,36 @@ func ccArgs() []string {
 // frameworks as `-framework Name` for Darwin targets; their contents are
 // part of the cache identity, so a rebuilt library invalidates the cached
 // executable. The C compiler's own output goes to stdout and stderr. It
-// reports whether the output came from the cache.
-func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
+// reports whether the output came from the cache. binary is compileC's
+// staging file, never a path a user named (cbuild_staging.go).
+func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
 	work, err := os.MkdirTemp("", "oak-build-")
 	if err != nil {
 		return false, err
 	}
-	defer os.RemoveAll(work)
+	defer childproc.Scratch(work)()
 	linkArgs, linkIdentity, err := linkArguments(tgt, inputs, work, stderr)
 	if err != nil {
 		return false, err
 	}
 	flags := append(append([]string{}, drv.Args...), ccArgs()...)
+	if cDebugInfo {
+		// A WASI driver strips debug sections at link (package toolchain);
+		// a debug build keeps them.
+		flags = slices.DeleteFunc(flags, func(flag string) bool { return flag == "-Wl,--strip-debug" })
+	}
 	if drv.Static {
 		flags = append(flags, "-static")
 	}
 	if drv.Object {
 		flags = append(flags, "-c")
 	}
+	enterCCompile()
 	key := ""
-	if identity, err := buildcache.CompilerIdentity(drv.Path); err == nil {
+	// On macOS the debug map is a .dSYM bundle beside the executable,
+	// which the cache does not hold, so a debug build there compiles.
+	cacheable := !(cDebugInfo && tgt.OS == target.OSDarwin)
+	if identity, err := buildcache.CompilerIdentity(drv.Path); err == nil && cacheable {
 		key = buildcache.Key("oak-exe-v2", tgt.String(), code, string(object), identity, strings.Join(flags, " "), linkIdentity)
 		if cached, ok := buildcache.Lookup(key); ok {
 			if err := buildcache.Copy(cached, binary); err == nil {
@@ -199,13 +229,13 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 			compileArgs := append(append([]string{}, flags...), "-o", cObject, cPath)
 			compile := exec.Command(drv.Path, compileArgs...)
 			compile.Stdout, compile.Stderr = stdout, stderr
-			if err := compile.Run(); err != nil {
+			if err := childproc.Run(compile); err != nil {
 				return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 			}
 			mergeArgs := append(append([]string{}, drv.Args...), "-nostdlib", "-r", "-o", binary, cObject, objPath)
 			merge := exec.Command(drv.Path, mergeArgs...)
 			merge.Stdout, merge.Stderr = stdout, stderr
-			if err := merge.Run(); err != nil {
+			if err := childproc.Run(merge); err != nil {
 				return false, fmt.Errorf("partial link for %s failed (%s -r): %v", tgt, drv.Command(), err)
 			}
 			if key != "" {
@@ -221,7 +251,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 	}
 	build := exec.Command(drv.Path, ccArgs...)
 	build.Stdout, build.Stderr = stdout, stderr
-	if err := build.Run(); err != nil {
+	if err := childproc.Run(build); err != nil {
 		return false, fmt.Errorf("C compilation for %s failed (%s): %v", tgt, drv.Command(), err)
 	}
 	if key != "" {
@@ -237,6 +267,7 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 // build-cache keys; "source" inputs are written into work first. On hosts
 // without frameworks a `framework` line is skipped with one note on notes.
 func linkArguments(tgt target.Target, inputs []compiler.LinkInput, work string, notes io.Writer) ([]string, string, error) {
+	enterLink()
 	inputs, err := compiler.ResolveSDKLinks(inputs, tgt)
 	if err != nil {
 		return nil, "", err

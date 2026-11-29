@@ -14,7 +14,9 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,8 +115,98 @@ func TestOakNetworking(t *testing.T) {
 		}
 	}
 	cert, key, roots := testIdentity(t, dir)
+	t.Run("address_join", func(t *testing.T) {
+		var cases strings.Builder
+		for _, host := range []string{"", "127.0.0.1", "host.test", "::", "2001:db8::1", "fe80::1%lo0", "café.test", "[::1]", ":misc:", strings.Repeat("a", 128)} {
+			for _, port := range []string{"", "0", "65535", "https", "a:b"} {
+				fmt.Fprintf(&cases, "  ok = check(%q, %q, %q) && ok\n", host, port, net.JoinHostPort(host, port))
+			}
+		}
+		emitScopes := func(a netip.Addr) {
+			fmt.Fprintf(&cases, "  ok = scopes(%q, %t, %t, %t, %t, %t, %t) && ok\n", a.String(), a.IsLoopback(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(), a.IsUnspecified())
+			fmt.Fprintf(&cases, "  ok = (wire(%q, \"%x\") ? | .Ok(v) => v | .Err(e) => false) && ok\n", a.String(), a.AsSlice())
+		}
+		// Both sides of each CIDR boundary, including mapped IPv4 spellings.
+		for _, raw := range []string{
+			"0.0.0.0", "9.255.255.255", "10.0.0.0", "10.255.255.255", "11.0.0.0",
+			"126.255.255.255", "127.0.0.0", "127.255.255.255", "128.0.0.0",
+			"169.253.255.255", "169.254.0.0", "169.254.255.255", "169.255.0.0",
+			"172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0",
+			"192.167.255.255", "192.168.0.0", "192.168.255.255", "192.169.0.0",
+			"224.0.0.0", "224.0.0.255", "224.0.1.0",
+			"::", "::1", "::2", "fbff::", "fc00::", "fdff:ffff::", "fe00::", "fe7f:ffff::", "fe80::", "febf:ffff::", "fec0::",
+			"ff01::1", "ff02::1", "ff12::1", "fff1::1", "ff05::1",
+		} {
+			a := netip.MustParseAddr(raw)
+			emitScopes(a)
+			if a.Is4() {
+				emitScopes(netip.AddrFrom16(a.As16()))
+			}
+		}
+		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))
+	})
+	t.Run("addr_port", func(t *testing.T) {
+		var cases strings.Builder
+		hosts := []string{"127.0.0.1", "0.0.0.0", "[::]", "[0:0:0:0:0:0:0:1]", "[::ffff:192.0.2.1]",
+			"[FE80::1%lo0]", "[fe80::1%a:%β]]", "[fe80::1%" + strings.Repeat("a", 256) + "]",
+			"localhost", "127.00.0.1", "[127.0.0.1]", "fe80::1", "[::1%]", ""}
+		for _, host := range hosts {
+			for _, port := range []string{"0", "65535", strings.Repeat("0", 64) + "42", "65536", "-1", "+1", "service", ""} {
+				raw := host + ":" + port
+				peer, err := netip.ParseAddrPort(raw)
+				if err != nil {
+					fmt.Fprintf(&cases, "  assert(rejected(%q))\n", raw)
+				} else {
+					fmt.Fprintf(&cases, "  assert(check(%q, %q, %q, u16(%d)))\n", raw, peer.String(), peer.Addr().Zone(), peer.Port())
+				}
+			}
+		}
+		run(t, build(t, "addrport", "// GO_ADDRPORT_CASES", cases.String()))
+	})
+	t.Run("cidr_prefix", func(t *testing.T) {
+		var cases strings.Builder
+		random := mathrand.New(mathrand.NewPCG(17, 42))
+		for _, width := range []int{32, 128} {
+			for bits := 0; bits <= width; bits++ {
+				var data [16]byte
+				for i := range data {
+					data[i] = byte(random.Uint32())
+				}
+				asAddr := func(data [16]byte) netip.Addr {
+					if width == 32 {
+						return netip.AddrFrom4([4]byte(data[:4]))
+					}
+					return netip.AddrFrom16(data)
+				}
+				p := netip.PrefixFrom(asAddr(data), bits)
+				inside := data
+				if bits < width {
+					inside[bits/8] ^= 0x80 >> (bits % 8)
+				}
+				candidate := data
+				if bits > 0 {
+					last := bits - 1
+					candidate[last/8] ^= 0x80 >> (last % 8)
+				}
+				other := netip.PrefixFrom(asAddr(candidate), random.IntN(width+1))
+				fmt.Fprintf(&cases, "  ok = check(%q, u32(%d), %q, %q, %q, %t, %t) && ok\n",
+					p.String(), bits, p.Masked().String(), asAddr(inside).String(), other.String(),
+					p.Contains(other.Addr()), p.Overlaps(other))
+			}
+		}
+		run(t, build(t, "prefix", "// GO_CIDR_CASES", cases.String()))
+	})
 	t.Run("tcp_udp_quic", func(t *testing.T) {
-		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))
+		var extra string
+		probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+		if err == nil {
+			probe.Close()
+			extra = `v6: Bool = try check_udp("[::1]:0", "::1")
+  assert(v6)`
+		} else {
+			t.Logf("IPv6 loopback unavailable: %v", err)
+		}
+		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key, "// OPTIONAL_IPV6_DATAGRAMS", extra))
 	})
 	start := func(t *testing.T, bin string) (*exec.Cmd, string) {
 		t.Helper()
@@ -196,6 +288,49 @@ func TestOakNetworking(t *testing.T) {
 		}
 	})
 	_, addr := start(t, build(t, "server", "CERT_FILE", cert, "KEY_FILE", key))
+	t.Run("buffered_responses", func(t *testing.T) {
+		for _, protocol := range []uint32{1, 2, 3} {
+			c, err := newHTTPClient(protocol, 0, cert)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.close()
+			for _, tc := range []struct {
+				method, path string
+				code, size   int
+				length       string
+			}{
+				{"GET", "/asset", 200, 8192, "8192"}, {"HEAD", "/known-size", 200, 0, "1234567"},
+				{"HEAD", "/unknown-size", 200, 0, ""}, {"GET", "/no-content", 204, 0, ""},
+				{"GET", "/reset", 205, 0, "0"}, {"GET", "/not-modified", 304, 0, ""},
+			} {
+				call, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+				resp, err := c.open(call, tc.method, "https://"+addr+tc.path, "", nil, false)
+				if err != nil {
+					cancel()
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				cancel()
+				if err != nil || resp.StatusCode != tc.code || len(body) != tc.size || resp.ProtoMajor != int(protocol) {
+					t.Fatalf("HTTP/%d %s: status=%d size=%d err=%v", protocol, tc.path, resp.StatusCode, len(body), err)
+				}
+				if tc.path == "/asset" && (resp.ContentLength != 8192 || len(resp.TransferEncoding) != 0) {
+					t.Errorf("HTTP/%d length=%d transfer=%v", protocol, resp.ContentLength, resp.TransferEncoding)
+				}
+				if got := resp.Header.Get("Content-Length"); got != tc.length {
+					t.Errorf("HTTP/%d %s %s Content-Length=%q, want %q", protocol, tc.method, tc.path, got, tc.length)
+				}
+				if (tc.code == 204 || tc.code == 304 || tc.path == "/unknown-size") && (len(resp.Trailer) != 0 || resp.Header.Get("X-End") != "") {
+					t.Errorf("HTTP/%d %s unexpectedly sent trailer: header=%q trailers=%v", protocol, tc.path, resp.Header.Get("X-End"), resp.Trailer)
+				}
+				if tc.code == 304 && resp.Header.Get("ETag") != "\"v1\"" {
+					t.Errorf("HTTP/%d missing validator", protocol)
+				}
+			}
+		}
+	})
 
 	// An ordinary generated-message peer uses the default protobuf codec.
 	cc, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12})))

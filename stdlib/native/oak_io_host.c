@@ -1,6 +1,6 @@
 // Reference host shim for the Oak `ionative` package (stdlib/ionative.oak):
-// the portable backend of docs/spec/120-io.md §5. Each function performs one
-// POSIX call (readdir: one directory walk), never allocates or retries, and
+// the portable backend of docs/spec/120-io.md §5. Each function runs one
+// port operation without allocating or retrying and
 // returns >= 0 on success or the negated port error code on failure; the raw
 // errno of the last failure is kept for the trace. Every path arrives as a
 // window of `len` bytes whose last byte must be NUL — checked by the Oak side
@@ -60,6 +60,24 @@ int64_t oak_io_host_open(const uint8_t *path, size_t len) {
     if (!oak_io_path_ok(path, len)) return -OAK_IO_ERR_INVALID;
     int fd = open((const char *)path, O_RDWR | O_CREAT, 0644);
     if (fd < 0) return oak_io_fail(errno);
+    return (int64_t)fd;
+}
+
+// Open an existing file without obtaining write access or creating a name.
+int64_t oak_io_host_open_read(const uint8_t *path, size_t len) {
+    if (!oak_io_path_ok(path, len)) return -OAK_IO_ERR_INVALID;
+    int fd = open((const char *)path, O_RDONLY);
+    if (fd < 0) return oak_io_fail(errno);
+    struct stat st;
+    if (fstat(fd, &st) != 0) {
+        int err = errno;
+        close(fd);
+        return oak_io_fail(err);
+    }
+    if (S_ISDIR(st.st_mode)) {
+        close(fd);
+        return oak_io_fail(EISDIR);
+    }
     return (int64_t)fd;
 }
 

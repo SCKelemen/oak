@@ -1,0 +1,241 @@
+// Benchmark entry points for probabilistic/filters. Each wrapper runs one
+// operation over a corpus of 64-bit keys and returns a count the runner
+// uses as the checksum (keys newly added, keys reported present, ...). The
+// `legacy_*` wrappers run the flat `filters` package's Bloom filter over the
+// same keys for comparison.
+package main
+
+import("probabilistic/filters")
+legacy := import("filters")
+
+pub bench_bloom_add: (storage: [*]u64, words: u32, probes: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: seed }
+  fresh: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.bloom_add(storage, cfg, keys[i])) ? { fresh = fresh + u32(1) }
+    i = i + u32(1)
+  }
+  fresh
+}
+
+pub bench_bloom_contains: (storage: []u64, words: u32, probes: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: probes, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.bloom_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_blocked_add: (storage: [*]u64, blocks: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Blocked = filters.Blocked { blocks: blocks, seed: seed }
+  fresh: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.blocked_add(storage, cfg, keys[i])) ? { fresh = fresh + u32(1) }
+    i = i + u32(1)
+  }
+  fresh
+}
+
+pub bench_blocked_contains: (storage: []u64, blocks: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Blocked = filters.Blocked { blocks: blocks, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.blocked_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_counting_add: (storage: [*]u64, words: u32, probes: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Counting = filters.Counting { words: words, probes: probes, seed: seed }
+  exact: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.counting_add(storage, cfg, keys[i])) ? { exact = exact + u32(1) }
+    i = i + u32(1)
+  }
+  exact
+}
+
+pub bench_counting_contains: (storage: []u64, words: u32, probes: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Counting = filters.Counting { words: words, probes: probes, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.counting_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_counting_remove: (storage: [*]u64, words: u32, probes: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Counting = filters.Counting { words: words, probes: probes, seed: seed }
+  removed: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.counting_remove(storage, cfg, keys[i])) ? { removed = removed + u32(1) }
+    i = i + u32(1)
+  }
+  removed
+}
+
+pub bench_cuckoo_add: (storage: [*]u64, buckets: u32, kicks: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: buckets, kicks: kicks, seed: seed }
+  stored: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.failure(filters.cuckoo_add(storage, cfg, keys[i])) == u32(0) ? { stored = stored + u32(1) }
+    i = i + u32(1)
+  }
+  stored
+}
+
+pub bench_cuckoo_contains: (storage: []u64, buckets: u32, kicks: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: buckets, kicks: kicks, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.cuckoo_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_cuckoo_remove: (storage: [*]u64, buckets: u32, kicks: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: buckets, kicks: kicks, seed: seed }
+  removed: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.cuckoo_remove(storage, cfg, keys[i])) ? { removed = removed + u32(1) }
+    i = i + u32(1)
+  }
+  removed
+}
+
+pub bench_quotient_add: (storage: [*]u16, qbits: u32, rbits: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Quotient = filters.Quotient { qbits: qbits, rbits: rbits, seed: seed }
+  stored: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.quotient_add(storage, cfg, keys[i])) ? { stored = stored + u32(1) }
+    i = i + u32(1)
+  }
+  stored
+}
+
+pub bench_quotient_contains: (storage: []u16, qbits: u32, rbits: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Quotient = filters.Quotient { qbits: qbits, rbits: rbits, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.quotient_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_quotient_remove: (storage: [*]u16, qbits: u32, rbits: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Quotient = filters.Quotient { qbits: qbits, rbits: rbits, seed: seed }
+  removed: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.quotient_remove(storage, cfg, keys[i])) ? { removed = removed + u32(1) }
+    i = i + u32(1)
+  }
+  removed
+}
+
+// Returns the number of keys built over, 0 on failure.
+pub bench_xor8_build: (storage: [*]u8, block: u32, seed: u64, keys: []u64, scratch: [*]u64): u32 {
+  cfg: filters.Xor = filters.Xor { block: block, seed: seed }
+  filters.count_or(filters.xor8_build(storage, cfg, keys, scratch), u32(0))
+}
+
+pub bench_xor8_contains: (storage: []u8, block: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Xor = filters.Xor { block: block, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.xor8_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+pub bench_xor16_build: (storage: [*]u16, block: u32, seed: u64, keys: []u64, scratch: [*]u64): u32 {
+  cfg: filters.Xor = filters.Xor { block: block, seed: seed }
+  filters.count_or(filters.xor16_build(storage, cfg, keys, scratch), u32(0))
+}
+
+pub bench_xor16_contains: (storage: []u16, block: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Xor = filters.Xor { block: block, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.xor16_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+legacy_true: (result: Result[Bool, legacy.FilterError]): Bool = result ? | .Ok(b) => b | .Err(e) => false
+
+pub bench_legacy_bloom_add: (storage: [*]u8, cells: u32, probes: u32, seed: u64, blocked: Bool, keys: []u64): u32 {
+  cfg: legacy.BloomConfig = legacy.BloomConfig { cells: cells, probes: probes, seed: seed, blocked: blocked }
+  fresh: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    legacy_true(legacy.bloom_insert(storage, cfg, keys[i])) ? { fresh = fresh + u32(1) }
+    i = i + u32(1)
+  }
+  fresh
+}
+
+pub bench_legacy_bloom_contains: (storage: []u8, cells: u32, probes: u32, seed: u64, blocked: Bool, keys: []u64): u32 {
+  cfg: legacy.BloomConfig = legacy.BloomConfig { cells: cells, probes: probes, seed: seed, blocked: blocked }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    legacy_true(legacy.bloom_query(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+// The batch query: the count of keys present, the same count the
+// single-key loop returns, with the per-key answers written to `out`.
+pub bench_cuckoo_contains_batch: (storage: []u64, buckets: u32, kicks: u32, seed: u64, keys: []u64, out: [*]u8): u32 {
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: buckets, kicks: kicks, seed: seed }
+  filters.count_or(filters.cuckoo_contains_batch(storage, cfg, keys, out), u32(0))
+}
+
+pub bench_fuse8_build: (storage: [*]u8, length: u32, count: u32, seed: u64, keys: []u64, scratch: [*]u64): u32 {
+  cfg: filters.Fuse = filters.Fuse { segment_length: length, segment_count: count, seed: seed }
+  filters.count_or(filters.fuse8_build(storage, cfg, keys, scratch), u32(0))
+}
+
+pub bench_fuse8_contains: (storage: []u8, length: u32, count: u32, seed: u64, keys: []u64): u32 {
+  cfg: filters.Fuse = filters.Fuse { segment_length: length, segment_count: count, seed: seed }
+  hits: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(keys) {
+    filters.is_true(filters.fuse8_contains(storage, cfg, keys[i])) ? { hits = hits + u32(1) }
+    i = i + u32(1)
+  }
+  hits
+}
+
+// The geometry fuse_sized picks, for the bridge: length in the low half.
+pub bench_fuse_geometry: (keys: u32): u64 {
+  packed: u64 = u64(0)
+  filters.fuse_sized(keys, u64(0)) ? | .Ok(cfg) => { packed = (u64(cfg.segment_count) << u64(32)) + u64(cfg.segment_length) } | .Err(e) => { packed = u64(0) }
+  packed
+}
+
+main: (): i32 = 0

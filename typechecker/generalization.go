@@ -231,7 +231,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 	referenced := make(map[string]bool)
 	var walkExpr func(ast.Expression)
 	var walkStmt func(ast.Statement)
-	var walkBlock func(*ast.BlockStatement)
+	var walkBlock func(*ast.BlockStatement, ...*ast.FunctionParameter)
 	walkExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.Identifier:
@@ -279,6 +279,10 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkExpr(e.Function)
 			for _, argument := range e.Arguments {
 				walkExpr(argument)
+			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				walkBlock(e.Body.Block, e.Binders...)
 			}
 		case *ast.BlockExpression:
 			walkBlock(e.Block)
@@ -359,7 +363,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkBlock(s.Body)
 		}
 	}
-	walkBlock = func(block *ast.BlockStatement) {
+	walkBlock = func(block *ast.BlockStatement, binders ...*ast.FunctionParameter) {
 		if block == nil {
 			return
 		}
@@ -370,6 +374,14 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			bound[name] = isBound
 		}
 		env = NewEnclosedTypeEnvironment(outerEnv)
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				bound[binder.Name.Value] = true
+				if typ := generalizationDeclaredType(binder.Type, outerEnv); typ != nil {
+					env.SetType(binder.Name.Value, typ)
+				}
+			}
+		}
 		for _, statement := range block.Statements {
 			walkStmt(statement)
 		}
@@ -450,6 +462,13 @@ func isNonCapturingBuiltin(name string) bool {
 		"len", "is_valid_utf8", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
 		return true
 	}
+	// Layout introspection and static_assert are compile-time facts of a
+	// type (docs/spec/40-records.md §6b), not values a body captures
+	// (docs/spec/25-type-inference.md §7): a template that asks
+	// size_of[T]() stays generic and instantiates at a second type.
+	if layoutBuiltinNames[name] || name == "static_assert" {
+		return true
+	}
 	if FloatIntrinsicName(name) {
 		return true
 	}
@@ -471,6 +490,79 @@ func patternBindingNames(pattern ast.Pattern) []string {
 	}
 	visit(pattern)
 	return names
+}
+
+// resolveTemplateBarriers computes, for every package-level function, the
+// barriers that fix a generic function's own type parameters at their first
+// instantiation (docs/spec/25-type-inference.md section 7: generalization
+// may not duplicate or widen authority). They are the authority barriers
+// without the evidence package-level bindings contribute. A global's type
+// is declared or comes from its constant initializer, so reading or writing
+// it cannot reach state at a type that depends on a type parameter, and
+// each specialization's body is still checked at its concrete types. An
+// unsafe block, an unresolved name or a method of unknown authority still
+// binds, in the function and in every package-level function that reaches
+// it. Barriers only accumulate, so the iteration terminates over the finite
+// barrier bitset, as resolvePredeclaredFunctionBarriers does.
+func (tc *TypeChecker) resolveTemplateBarriers(program *ast.Program) {
+	tc.templateBarriers = make(map[string]GeneralizationBarrier)
+	globals := make(map[string]bool)
+	var functions []*ast.FunctionStatement
+	for _, statement := range program.Statements {
+		switch s := statement.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				globals[s.Name.Value] = true
+			}
+		case *ast.FunctionStatement:
+			if s != nil && s.Name != nil && s.Receiver == nil {
+				if _, ok := tc.env.Get(s.Name.Value); ok {
+					functions = append(functions, s)
+					tc.templateBarriers[s.Name.Value] = 0
+				}
+			}
+		}
+	}
+	for {
+		// Callees are read at their template barriers, not their full ones.
+		overlay := NewEnclosedTypeEnvironment(tc.env)
+		for _, fn := range functions {
+			if scheme, ok := tc.env.Get(fn.Name.Value); ok && scheme != nil {
+				copied := *scheme
+				copied.GeneralizationBarriers = tc.templateBarriers[fn.Name.Value]
+				overlay.Set(fn.Name.Value, &copied)
+			}
+		}
+		changed := false
+		for _, fn := range functions {
+			scheme, ok := overlay.Get(fn.Name.Value)
+			if !ok || scheme == nil {
+				continue
+			}
+			facts := functionStatementCaptureFactsWithBound(fn, functionFactsEnv(fn, scheme, overlay), globals)
+			if joined := tc.templateBarriers[fn.Name.Value] | facts.Barriers; joined != tc.templateBarriers[fn.Name.Value] {
+				tc.templateBarriers[fn.Name.Value] = joined
+				changed = true
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+// functionFactsEnv scopes fn's parameters, at the types of its signature,
+// over env for capture analysis.
+func functionFactsEnv(fn *ast.FunctionStatement, scheme *TypeScheme, env *TypeEnvironment) *TypeEnvironment {
+	factsEnv := NewEnclosedTypeEnvironment(env)
+	if signature, ok := scheme.Type.(*FunctionType); ok && len(signature.Parameters) == len(fn.Parameters) {
+		for i, parameter := range fn.Parameters {
+			if parameter != nil && parameter.Name != nil {
+				factsEnv.SetType(parameter.Name.Value, signature.Parameters[i])
+			}
+		}
+	}
+	return factsEnv
 }
 
 // functionStatementCaptureFacts treats a named function declaration as the
@@ -607,7 +699,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 	var statementBindingFacts func(ast.Statement) GeneralizationFacts
 	var visitExpr func(ast.Expression)
 	var visitStmt func(ast.Statement)
-	var visitBlock func(*ast.BlockStatement)
+	var visitBlock func(*ast.BlockStatement, ...*ast.FunctionParameter)
 
 	captureScope = func() (*TypeEnvironment, map[string]bool) {
 		scopedEnv := NewEnclosedTypeEnvironment(env)
@@ -862,6 +954,10 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			for _, field := range e.OrderedFields() {
 				visitExpr(field.Value)
 			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				visitBlock(e.Body.Block, e.Binders...)
+			}
 		case *ast.BlockExpression:
 			visitBlock(e.Block)
 		case *ast.MatchExpression:
@@ -964,7 +1060,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			}
 		}
 	}
-	visitBlock = func(block *ast.BlockStatement) {
+	visitBlock = func(block *ast.BlockStatement, binders ...*ast.FunctionParameter) {
 		if block == nil {
 			return
 		}
@@ -978,8 +1074,20 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 		for name, local := range outerFacts {
 			localFacts[name] = local
 		}
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				metadataBound[binder.Name.Value] = true
+				delete(localFacts, binder.Name.Value)
+			}
+		}
 		for _, statement := range block.Statements {
 			visitStmt(statement)
+		}
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				// A quantifier binder can shadow an inherited local.
+				delete(localFacts, binder.Name.Value)
+			}
 		}
 		// New nested declarations leave with the block, but authority updates
 		// to inherited locals are monotone dataflow facts and survive scope exit.

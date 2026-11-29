@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"testing"
@@ -160,5 +161,60 @@ func TestProtocolConfiguration(t *testing.T) {
 		if validMethod(tc.path) != tc.valid {
 			t.Errorf("validMethod(%q) != %v", tc.path, tc.valid)
 		}
+	}
+}
+
+func TestDispatchAcknowledgesAcceptedOperationDuringShutdown(t *testing.T) {
+	for _, stop := range []string{"cancel", "listener"} {
+		t.Run(stop, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &listener{incoming: make(chan int64), done: make(chan struct{})}
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				r := &request{ctx: ctx}
+				finished := make(chan error, 1)
+				go func() { finished <- s.dispatch(r) }()
+				if _, err := s.accept(); err != nil {
+					t.Fatal(err)
+				}
+				entered, release := make(chan struct{}), make(chan struct{})
+				result := make(chan error, 1)
+				want := errors.New("accepted operation result")
+				go func() {
+					result <- r.apply(func() error {
+						close(entered)
+						<-release
+						return want
+					}, true, nil)
+				}()
+				<-entered
+				competing := make(chan error, 1)
+				ran := false
+				go func() {
+					competing <- r.apply(func() error { ran = true; return nil }, true, nil)
+				}()
+				if stop == "cancel" {
+					cancel()
+				} else {
+					close(s.done)
+				}
+				synctest.Wait()
+				select {
+				case err := <-result:
+					t.Fatalf("borrow ended before the accepted operation returned: %v", err)
+				default:
+				}
+				close(release)
+				if err := <-result; err != want {
+					t.Fatalf("accepted caller got %v, want %v", err, want)
+				}
+				if err := <-finished; err != want {
+					t.Fatalf("dispatch returned %v, want %v", err, want)
+				}
+				if err := <-competing; err == nil || ran {
+					t.Fatalf("competing terminal operation ran=%t, error=%v", ran, err)
+				}
+			})
+		})
 	}
 }

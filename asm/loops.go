@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // loopShape is a recognized asm loop: a header label, an exit test (`cmp`
@@ -1001,6 +1002,51 @@ func (x *pathExecutor) descends(inner, outer *loopEvent) bool {
 	return false
 }
 
+// Induction replays the entry test over fresh header values and models
+// the exiting test as leaving those values intact. A counted loop that
+// unrolls can execute a mutating test exactly and does not use this rule.
+func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e.Block == nil {
+			return false
+		}
+		for _, stmt := range e.Block.Statements {
+			part, ok := stmt.(*ast.ExpressionStatement)
+			if !ok || !lo.readOnlyLoopHeader(part.Expression) {
+				return false
+			}
+		}
+		return true
+	case *ast.MatchExpression:
+		yes, no, ok := boolConditional(e)
+		return ok && lo.readOnlyLoopHeader(e.Scrutinee) && lo.readOnlyLoopHeader(yes) && lo.readOnlyLoopHeader(no)
+	case *ast.InfixExpression:
+		return lo.readOnlyLoopHeader(e.Left) && lo.readOnlyLoopHeader(e.Right)
+	case *ast.PrefixExpression:
+		return lo.readOnlyLoopHeader(e.Right)
+	}
+	return !ast.ExpressionMayWrite(expr, func(call *ast.InvocationExpression) bool {
+		if call.ResolvedMethod != "" {
+			return false
+		}
+		if member, isSIMD := simdMember(call.Function); isSIMD {
+			return readOnlyHeaderSIMD(member)
+		}
+		if _, _, instruction := instructionFunction(call); instruction {
+			return true
+		}
+		name, direct := call.Function.(*ast.Identifier)
+		if !direct || lo.externs[name.Value] != nil {
+			return false
+		}
+		if callee := lo.functions[name.Value]; callee != nil {
+			return !lo.conditionalOperand && lo.pureCall(callee, map[string]bool{}, true)
+		}
+		return finiteApplicationBuiltin(name.Value, call)
+	}, nil)
+}
+
 // loopEvent summarizes a top-level asm loop reached at an undecided exit,
 // or at a header whose initial tail condition was independently proved true,
 // then continues past the exit.
@@ -1384,7 +1430,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 			freshState.regs[reg] = zeroExtend(fresh, 64)
 			continue
 		}
-		if width == 32 && !upperClear(value, x.declared) {
+		if width == 32 && !upperClear(value, x.declared) && !x.loopWordOnly(reg) {
 			if os.Getenv("OAK_VERIFY_TRACE") != "" {
 				fmt.Fprintf(os.Stderr, "verify %s: loop %d: %s written as w only but its header value is not known zero-extended: %s\n", x.fn.Name, ev.index, name, value)
 			}
@@ -2207,9 +2253,9 @@ func (x *pathExecutor) cellsStoredIn(shape loopShape) []string {
 // callee's result is a term over the iteration's fresh symbols; a callee
 // with memory effects (stores through spans, package cells) is refused,
 // since the loop summary carries registers and frame slots, not memories.
-func (x *pathExecutor) summarizeCallInLoop(instr Instruction, st *symbolicState) (string, bool) {
+func (x *pathExecutor) summarizeCallInLoop(instr Instruction, st *symbolicState, traps **term, path *term) (string, bool) {
 	cellsBefore := st.clone().globals
-	reason, ok := x.summarizeCall(instr, st)
+	reason, ok := x.summarizeCallAt(instr, st, traps, path)
 	if !ok {
 		return reason, false
 	}
@@ -2369,7 +2415,7 @@ func (x *pathExecutor) headerCondition(shape loopShape, fresh *symbolicState, tr
 				}
 				reason, ok = "", true
 			case instr.Mnemonic == "bl" || instr.Mnemonic == "call":
-				reason, ok = x.summarizeCallInLoop(instr, st)
+				reason, ok = x.summarizeCallInLoop(instr, st, traps, cond)
 			case x.arch == ArchRV64:
 				reason, ok = x.stepRV64(instr, st)
 			case isFrameMemory(instr):
@@ -3080,7 +3126,7 @@ func (x *pathExecutor) runBody(shape loopShape, state *symbolicState, traps **te
 				// A program function in the body: summarized on the path's
 				// state, its result a term over the fresh symbols.
 				x.callAt = pc
-				if reason, ok := x.summarizeCallInLoop(instr, st); !ok {
+				if reason, ok := x.summarizeCallInLoop(instr, st, traps, cond); !ok {
 					return nil, reason, false
 				}
 				pc++
@@ -3274,6 +3320,15 @@ func (lo *oakLowering) recordSpanAtRoot(root string) (recordSpanArg, string, boo
 // loopEvent summarizes the Oak `while` whose condition did not fold, then
 // leaves the locals at their fresh symbols for the code after the loop.
 func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
+	// A guarded callee can contribute an event to the native induction:
+	// its reach and trap domains are checked against the machine. Other
+	// clients cannot discharge those obligations. Keep their fallback.
+	if lo.conditionalOperand && (len(lo.inlining) == 0 || !lo.trapDomainTracked) {
+		return "a loop requiring an induction summary under a short-circuit guard", false
+	}
+	if !lo.readOnlyLoopHeader(loop.Condition) {
+		return "an induction loop with a possibly effectful header", false
+	}
 	if lo.concrete != nil {
 		return "a loop that a witness run could not decide", false
 	}
@@ -3520,11 +3575,17 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	if !ok {
 		return reason, false
 	}
-	if lo.trapDomainTracked {
+	if lo.trapDomainTracked && !lo.importingMachineLoops {
 		// A peeled guard may be justified by the source's actual first
 		// iteration, never by an arbitrary hypothetical later iteration.
 		if trap, known := firstIterationTrap(ev, lo.loopBase+len(lo.loops)); known {
 			outerTraps = append(outerTraps, trap)
+			if trap.kind != termConst {
+				if lo.projectedTraps == nil {
+					lo.projectedTraps = make(map[*term]bool)
+				}
+				lo.projectedTraps[trap] = true
+			}
 		}
 	}
 	// The iteration's stores, for the coupling proof; past the loop the
@@ -4386,9 +4447,8 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			return trusted("the data-dependent loops nest differently on the two sides")
 		}
 	}
-	// Witnesses: concrete inputs decide every loop. A unit function (no
-	// result term: the span memories are the comparison) has none here;
-	// its proof is the coupling alone.
+	// Compare completed concrete runs, including the final memories of
+	// unit functions. The induction can still prove a loop independently.
 	checked := 0
 	work := 0
 	stageStarted := time.Now()
@@ -4479,6 +4539,9 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// coupling below is an induction that needs none, so the decision
 	// proceeds and the verdict says how many inputs agreed.
 	evidence := func(reason string) Verdict {
+		if checked == 0 {
+			return trusted(reason + ", no completed witness")
+		}
 		return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on %d concrete inputs (evidence, not proof: %s)", fn.Name, checked, reason)}
 	}
 	reachSymbol := func(k int) *term { return paramTerm(fmt.Sprintf("reach#%d", k+1), 1) }
@@ -4667,7 +4730,10 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			}
 		}
 		runs := truncate(substitute(ev.cond, headerSigma), 1)
-		if k < len(asmLoops) && asmLoops[k] != nil {
+		// Dropping the reach conjunct weakens this premise. The abstract
+		// search can use that stronger obligation without traversing the
+		// entire caller guard for every candidate pairing.
+		if !abstractReach && k < len(asmLoops) && asmLoops[k] != nil {
 			if reached := asmLoops[k].reached; reached != nil {
 				runs = binaryTerm("and", runs, truncate(substitute(reached, sigma), 1))
 			}
@@ -5317,12 +5383,6 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// a nested event is compared while its parent iteration is active.
 	for k, oakEv := range oakLoops {
 		asmEv := asmLoops[k]
-		if asmEv.oakDerived && len(asmEv.entry) == 0 && len(asmEv.writes) == 0 {
-			// A callee's loop that stores nothing carries no reach condition
-			// (summarizeCall): the same summary on both sides, its values
-			// coupled below, its result under each side's path in the terms.
-			continue
-		}
 		premise := constTerm(1, 1)
 		if oakEv.parent > 0 {
 			premise = binaryTerm("and", premise, bodyPremise(oakEv.parent-1, sigma, true))
@@ -5336,7 +5396,11 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		}
 		oakReached = truncate(substitute(oakReached, sigma), 1)
 		asmReached = truncate(substitute(asmReached, sigma), 1)
-		equal, decided := implies(premise, oakReached, asmReached)
+		equal := decideAbstractingShared(premise, oakReached, asmReached, widthOfName, false)
+		decided := equal
+		if !equal {
+			equal, decided = implies(premise, oakReached, asmReached)
+		}
 		if (!decided || !equal) && domainPremise != nil {
 			premise = binaryTerm("and", domainPremise, premise)
 			equal, decided = implies(premise, oakReached, asmReached)
@@ -5358,6 +5422,20 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			if entry, known := asmEv.entryCondition(); known && entry != nil {
 				asmRuns := binaryTerm("and", asmReached, truncate(substitute(entry, sigma), 1))
 				equal, decided = implies(premise, oakReached, asmRuns)
+				if decided && equal && asmEv.headerTrap != nil {
+					// The extra zero-trip machine entry still evaluates its
+					// header. The per-iteration trap proof assumes source
+					// reach, so discharge this first header separately.
+					headerTrap, known := asmEv.entryPredicate(asmEv.headerTrap)
+					extra := conjoin(asmReached, notTerm(oakReached))
+					equal = false
+					if known {
+						equal, decided = implies(conjoin(premise, extra), truncate(substitute(headerTrap, sigma), 1), constTerm(0, 1))
+					}
+					if !decided || !equal {
+						return evidence(fmt.Sprintf("loop %d may trap in a header the source skips", k+1))
+					}
+				}
 			}
 		}
 		if !decided || !equal {
@@ -5377,7 +5455,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			return impliesEqualWithin(premise, a, b, widthOfName, trapBudget)
 		}
 	}
-	if reason, ok := decideLoopTrapDomains(exec, lowering, sigma, newTrapImplies); !ok {
+	if reason, ok := decideLoopTrapDomains(exec, lowering, sigma, widthOfName, newTrapImplies); !ok {
 		return evidence(reason)
 	}
 	// The iterations' stores: each event's two sides store through the
@@ -6889,6 +6967,10 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	var stop atomic.Bool
 	type attempt struct{ holds, decided bool }
 	results := make(chan attempt, len(blasters))
+	// A racer that panics answers as an order that did not decide, and its
+	// panic continues on this goroutine once every racer has answered, where
+	// a command reports it (internal/ice).
+	var crash ice.Relay
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		if budget != nil {
@@ -6904,6 +6986,7 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			}
 		}
 		go func(bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{} })
 			holds, decided := impliesEqualUnder(bl, premise, a, b, width)
 			results <- attempt{holds, decided}
 		}(bl)
@@ -6917,6 +7000,7 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			stop.Store(true)
 		}
 	}
+	crash.Rethrow()
 	if budget != nil {
 		// The decision cost the proof its largest diagram: undecided ones
 		// near the per-decision budget exhaust the proof's in a few tries.
@@ -8580,7 +8664,7 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 	}
 	pBits := bl.blast(premise)
 	stage("the premise")
-	if pBits == nil {
+	if pBits == nil || bl.bdd.exceeded {
 		if trace && bl.bdd.exceeded && os.Getenv("OAK_VERIFY_PREMISE_PROBE") != "" {
 			// Which conjunct of the premise the diagrams cannot hold:
 			// each alone, under a fresh diagram of the decision's budget.
@@ -8609,6 +8693,11 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 		}
 		return false, false
 	}
+	// A completed false premise has no satisfying assignments, regardless
+	// of the size of the terms being compared.
+	if pBits[0] == bddFalse {
+		return true, true
+	}
 	if pBits[0] != bddTrue {
 		bl.assume, bl.assumed = pBits[0], true // the premise settles the branches it decides
 	}
@@ -8619,7 +8708,7 @@ func impliesEqualUnder(bl *blaster, premise, a, b *term, width int) (holds bool,
 	}
 	bBits := bl.blast(b)
 	stage("b")
-	if pBits == nil || aBits == nil || bBits == nil || bl.bdd.exceeded {
+	if aBits == nil || bBits == nil || bl.bdd.exceeded {
 		return false, false
 	}
 	allEqual := bddTrue

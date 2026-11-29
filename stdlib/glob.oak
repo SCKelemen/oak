@@ -1,0 +1,8 @@
+package glob
+
+import("path")
+
+// Match a whole slash-separated path. ** as a complete component spans
+// directories. The path package owns the grammar and BadPattern error.
+pub matches: (pattern: string, name: string): Result[Bool, path.PathError] =
+  path.path_match_glob(str_bytes(pattern), str_bytes(name))

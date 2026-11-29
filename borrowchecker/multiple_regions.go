@@ -53,12 +53,12 @@ func (bc *BorrowChecker) multipleRegionContract(stmt *ast.FunctionStatement, fn 
 		return contract
 	}
 	validate := func(typ typechecker.Type, paths map[string]string) bool {
-		fields, complete := borrowFieldsOf(typ, env)
+		fields, complete := env.BorrowPaths(typ)
 		if !complete || len(fields) != len(paths) {
 			return false
 		}
 		for _, field := range fields {
-			if field.kind != BorrowView || paths[field.path] == "" {
+			if field.Span || paths[field.Path] == "" {
 				return false
 			}
 		}
@@ -130,14 +130,10 @@ func (bc *BorrowChecker) fieldProvenance(expr ast.Expression, path string, env *
 	if name, ok := fieldPath(expr); ok {
 		name = withPrefix(name, path)
 		if info, tracked := bc.activeBorrows[name]; tracked {
-			return map[string]bool{info.owner: true}, true
+			return info.originOwners(), true
 		}
 		if names := bc.aggregateBorrowNames(name); len(names) != 0 {
-			owners := make(map[string]bool)
-			for _, child := range names {
-				owners[bc.activeBorrows[child].owner] = true
-			}
-			return owners, true
+			return bc.aggregateOrigins(names), true
 		}
 	}
 	switch e := expr.(type) {

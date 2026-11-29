@@ -40,7 +40,7 @@ func TestE2EScalarViewOfRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(emitted, "(oak_view_f32){ (const f32 *)( (oak_view_oak_Row){ cache.v, 3 } ).base, (u32)(( (oak_view_oak_Row){ cache.v, 3 } ).len * 6u) }") {
+	if !strings.Contains(emitted, "oak_0view_as_oak_Row_f32( (oak_view_oak_Row){ cache.v, 3 } )") {
 		t.Fatalf("the scalar view must be the source's storage with the record's scalar count:\n%s", emitted)
 	}
 }
@@ -84,9 +84,35 @@ main: (): i32 = {
 }
 
 // The rule fails closed: a field of another type, a non-record source, a
-// span source, a missing target type, and a target that is not a scalar.
+// span source, a missing target type, a target that is not a scalar, and a
+// record whose declared layout pads it. The padded record is the review's
+// probe c02 (redteam-memory-safety MS-12): its scalar view was accepted and
+// read one field and two bytes of padding where the interpreter read three
+// fields.
 func TestScalarViewRejections(t *testing.T) {
 	cases := map[string][2]string{
+		"padded record": {`Row: type = struct(align: 16) { a: u8 }
+main: (): i32 = {
+  rows: [3]Row = [Row { a: 1 }, Row { a: 2 }, Row { a: 4 }]
+  flat: []u8 = view_as[u8](view(&rows))
+  i32(flat[0]) + i32(flat[1]) + i32(flat[2])
+}`, "view_as[u8]: Row is 16 bytes under its declared layout, 15 more than its u8 scalars"},
+		"padded record span": {`Row: type = struct(align: 16) { a: u8 }
+main: (): i32 = {
+  rows: [3]Row = [Row { a: 1 }, Row { a: 2 }, Row { a: 4 }]
+  true ? {
+    whole: [*]Row = span(&rows)
+    flat: [*]u8 = span_as[u8](whole)
+    flat[1] = 9
+  }
+  i32(rows[1].a)
+}`, "span_as[u8]: Row is 16 bytes under its declared layout, 15 more than its u8 scalars"},
+		"padded field": {`Row: type = struct { a: u32, b(align: 16): u32 }
+main: (): i32 = {
+  rows: [1]Row = [Row { a: 1, b: 2 }]
+  flat: []u32 = view_as[u32](view(&rows))
+  i32_bits_u32(flat[1])
+}`, "view_as[u32]: Row is 32 bytes under its declared layout, 24 more than its u32 scalars"},
 		"mixed fields": {`Mixed: type = struct { a: f32, n: u32 }
 main: (): i32 = {
   xs: [1]Mixed = [Mixed { a: 1.0, n: 2 }]
@@ -125,5 +151,55 @@ main: (): i32 = {
 		if !strings.Contains(err.Error(), c[1]) {
 			t.Fatalf("%s: want %q, got %v", name, c[1], err)
 		}
+	}
+}
+
+func TestScalarViewUsesDeclaredOrderAfterEffects(t *testing.T) {
+	const src = `
+Pair: type = struct { first: u32, second: u32 }
+next: (counter: [*]u32): u32 {
+	counter[0] = counter[0] + 1
+	counter[0]
+}
+main: (): i32 {
+	counter: [1]u32
+	rows: [1]Pair = [Pair { second: next(span(&counter)), first: next(span(&counter)) }]
+	scalars: []u32 = view_as[u32](view(&rows))
+	scalars[0] == 2 && scalars[1] == 1 && counter[0] == 2 ? 42 | 1
+}`
+	if got := interpretChecked(t, src); got != 42 {
+		t.Fatalf("checked interpreter = %d, want 42", got)
+	}
+	if got := interpret(t, src); got != 42 {
+		t.Fatalf("interpreter = %d, want 42", got)
+	}
+	if got, abnormal := buildAndRun(t, "scalar_order", src); abnormal || got != 42 {
+		t.Fatalf("compiled result = %d, abnormal %v", got, abnormal)
+	}
+}
+
+// A declared alignment that leaves the record exactly its scalars keeps
+// its scalar view: sixteen bytes of four f32 at alignment 16, eight bytes
+// of two u32 at alignment 8.
+func TestScalarViewOfAlignedRecords(t *testing.T) {
+	src := `
+Quad: type = struct(align: 16) { v: [4]f32 }
+Pair: type = struct(align: 8) { lo: u32, hi: u32 }
+main: (): i32 = {
+  quads: [2]Quad = [Quad { v: [1.0, 2.0, 3.0, 4.0] }, Quad { v: [5.0, 6.0, 7.0, 8.0] }]
+  pairs: [2]Pair = [Pair { lo: 1, hi: 2 }, Pair { lo: 3, hi: 4 }]
+  floats: []f32 = view_as[f32](view(&quads))
+  words: []u32 = view_as[u32](view(&pairs))
+  // 8 + 4 scalars, words 1 + 2 + 3 + 4 = 10, and 20 more
+  len(floats) != 8 ? 10 | floats[4] != 5.0 ? 11 | floats[7] != 8.0 ? 12 |
+  i32_bits_u32(len(floats) + len(words) + words[0] + words[1] + words[2] + words[3]) + 20
+}
+`
+	if got := interpret(t, src); got != 42 {
+		t.Fatalf("interpreter = %d, want 42", got)
+	}
+	code, abnormal := buildAndRun(t, "scalar_view_aligned", src)
+	if abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
 }

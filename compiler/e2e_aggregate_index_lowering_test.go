@@ -107,8 +107,8 @@ main: (): i32 {
 	if code, abnormal := runAggregateGeneratedC(t, "aggregate_index", output); abnormal || code != 42 {
 		t.Fatalf("C backend: exit=(%d, abnormal=%v), want 42\n%s", code, abnormal, output)
 	}
-	const fixedIndex = "#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])"
-	const duplicatedIndex = "#define oak_index(base, len, i) ((u64)(i) < (u64)(len) ? (base)[(i)] : (base)[oak_bounds_trap()])"
+	const fixedIndex = "#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])"
+	const duplicatedIndex = "#define oak_0index(base, len, i) ((u64)(i) < (u64)(len) ? (base)[(i)] : (base)[oak_bounds_trap()])"
 	mutated := strings.Replace(output, fixedIndex, duplicatedIndex, 1)
 	if mutated == output {
 		t.Fatalf("generated C lacks the single-evaluation owned-array index macro:\n%s", output)
@@ -128,7 +128,7 @@ func aggregateIndexInterpreterTraps(t *testing.T, source string) {
 		t.Fatal(err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 		t.Fatalf("defining the program failed: %s", result.Inspect())
 	}

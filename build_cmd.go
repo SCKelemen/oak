@@ -22,8 +22,8 @@ import (
 // buildOptions are the flags of `oak build`.
 type buildOptions struct {
 	output, header, lean, leanNamespace, leanFloats, metal string
-	profile, target, cpu, opt, asm, link                   string
-	emitC, metalCheck, lines, native, verifyFresh          bool
+	profile, target, cpu, opt, asm, link, entry            string
+	emitC, metalCheck, lines, native, verifyFresh, debug   bool
 	optReport, verified                                    bool
 	// cpuGiven and optGiven report --cpu and --opt on the command line, as
 	// opposed to OAKCPU and OAKOPT, which a core/wasm32 build ignores.
@@ -44,6 +44,7 @@ func newBuildCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
+	str(&o.entry, "entry", "", "process entry: a top-level function of type (): i32 (default main)")
 	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
 	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
 	cliapp.CPUFlag(fs, &o.cpu)
@@ -72,8 +73,9 @@ func newBuildCommand() *clix.Command {
 		Value: &o.asm,
 	})
 	boolean(&o.lines, "lines", "emit #line directives so C diagnostics point at Oak source")
+	boolean(&o.debug, "debug", "write DWARF debug information that maps the executable to Oak source lines, for lldb and gdb: absolute #line directives and the C compiler's -g; on macOS the debug map is the .dSYM beside the executable (implies --lines; docs/spec/90-backend.md section 10)")
 	boolean(&o.native, "native", "lower Oak bodies through the native backend where its subset reaches (docs/spec/94-assembler.md section 9)")
-	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache under the temporary directory (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
+	boolean(&o.verifyFresh, "verify-fresh", "verify every natively lowered body anew, bypassing the verdict cache (the full check; OAK_VERIFY_CACHE=0 does the same; docs/spec/94-assembler.md section 9)")
 	// OAK_OPT_REPORT is the compiler's own switch (any value turns the
 	// report on, for every compilation), so the flag does not read it.
 	boolean(&o.optReport, "opt-report", "print the native lane's optimization report: what the candidate search tried, kept, and set aside for each body, with the facts that licensed it (OAK_OPT_REPORT=1 does the same; docs/notes/optimizer-search-2026-09.md)")
@@ -133,7 +135,7 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 	if o.asm == "" {
 		o.asm = defaultAsmMode(tgt)
 	}
-	if tgt.CoreWasm() && (o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines) {
+	if tgt.CoreWasm() && (o.entry != "" || o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines || o.debug) {
 		fmt.Fprintln(stderr, "oak build: core/wasm32 scalar profile does not support --verified, native/C/link/CPU/optimization/extraction options")
 		return 2
 	}
@@ -143,6 +145,16 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 			return 2
 		}
 	}
+	if o.debug && (o.link != "c" || o.verified) {
+		// The Oak assembler and linker write no DWARF yet; a debug build
+		// that silently had none would be worse than a refusal.
+		fmt.Fprintln(stderr, "oak build: --debug needs the C link (--link c): the Oak assembler does not write DWARF yet")
+		return 2
+	}
+	// The C driver's -g is this build's alone: oak run, install and prove
+	// compile through the same driver in the same process (tests).
+	applyDebugInfo(o.debug)
+	defer applyDebugInfo(false)
 	if o.verified && o.link == "c" {
 		o.link = "oak"
 	}
@@ -178,7 +190,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
 	}
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt)
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt).WithEntryFunction(o.entry)
 	output := o.output
 	if tgt.CoreWasm() {
 		module, err := comp.EmitWasm().Get()
@@ -201,6 +213,9 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	comp = comp.WithCPU(o.cpu)
 	if o.lines {
 		comp = comp.WithLineDirectives()
+	}
+	if o.debug {
+		comp = comp.WithDebugInfo()
 	}
 	if o.native {
 		comp = comp.WithNativeBodies()
@@ -374,6 +389,11 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if !objectOutput {
 		// An executable: native lowering covers what main reaches.
 		comp = comp.WithEntryReachable()
+	} else {
+		// An object needs no main, but the C entry wrapper of a
+		// parameterless main is compiled into it
+		// (docs/spec/90-backend.md §3a).
+		comp = comp.WithEntryWrapper()
 	}
 	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {

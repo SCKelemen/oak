@@ -52,7 +52,18 @@ c_side: (p1: u32, p2: u32, p3: u32, p4: u32, p5: u32, p6: u32, p7: u32, p8: u32,
 
 through_c: (base: u32) -> u32 = c_side(base, base, base, base, base, base, base, base, u32(100), u16(7))
 
+// The first nine stack arguments must survive the call in the last one.
+wide_sum: (p0: u32, p1: u32, p2: u32, p3: u32, p4: u32, p5: u32, p6: u32, p7: u32, p8: u32, p9: u32, p10: u32, p11: u32, p12: u32, p13: u32, p14: u32, p15: u32, p16: u32, p17: u32): u32 {
+  total := p8 + p9 + p10 + p11 + p12 + p13 + p14 + p15 + p16 + p17
+  total = total ^ u32(0)
+  total
+}
+nested_wide: (x: u32): u32 {
+  wide_sum(0, 0, 0, 0, 0, 0, 0, 0, x + 1, x + 2, x + 3, x + 4, x + 5, x + 6, x + 7, x + 8, x + 9, wide_sum(0, 0, 0, 0, 0, 0, 0, 0, x + 20, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+}
+
 main: (): i32 {
+  assert(nested_wide(5) == u32(115))
   assert(nine(u32(1), u32(2), u32(3), u32(4), u32(5), u32(6), u32(7), u32(8), u8(9)) == u32(45))
   assert(twelve(u32(1), u32(2), u32(3), u32(4), u32(5), u32(6), u32(7), u32(8), u8(9), u16(300), u64(1000), true) == u64(1346))
   buf: [3]u32 = [u32(10), u32(20), u32(30)]
@@ -78,7 +89,7 @@ func TestE2ENativeStackArgs(t *testing.T) {
 	if abnormal || code != 42 {
 		t.Fatalf("native stack args: exit = (%d, abnormal=%v), want 42\n%s", code, abnormal, joined)
 	}
-	for _, fn := range []string{"nine", "twelve", "tail_sum", "records_last", "through_c", "main"} {
+	for _, fn := range []string{"nine", "twelve", "tail_sum", "records_last", "through_c", "nested_wide", "main"} {
 		if !strings.Contains(joined, "asm unit "+fn+":") {
 			t.Errorf("%s was not lowered by the native backend; diagnostics:\n%s", fn, joined)
 		}

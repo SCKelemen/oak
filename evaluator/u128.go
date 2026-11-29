@@ -9,6 +9,7 @@ package evaluator
 
 import (
 	"math/big"
+	"math/bits"
 
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/typechecker"
@@ -31,24 +32,27 @@ func asU128(obj object.Object) (*object.U128, bool) {
 
 // evalU128Infix is the operator table over two u128 operands.
 func evalU128Infix(operator string, left, right *object.U128) object.Object {
-	a, b := left.Big(), right.Big()
 	switch operator {
 	case "+":
-		return object.U128FromBig(new(big.Int).Add(a, b))
+		lo, carry := bits.Add64(left.Lo, right.Lo, 0)
+		hi, _ := bits.Add64(left.Hi, right.Hi, carry)
+		return &object.U128{Hi: hi, Lo: lo}
 	case "-":
-		return object.U128FromBig(new(big.Int).Sub(a, b))
+		lo, borrow := bits.Sub64(left.Lo, right.Lo, 0)
+		hi, _ := bits.Sub64(left.Hi, right.Hi, borrow)
+		return &object.U128{Hi: hi, Lo: lo}
 	case "*":
-		return object.U128FromBig(new(big.Int).Mul(a, b))
+		return object.U128FromBig(new(big.Int).Mul(left.Big(), right.Big()))
 	case "/":
 		if right.IsZero() {
 			return newError("division by zero")
 		}
-		return object.U128FromBig(new(big.Int).Quo(a, b))
+		return object.U128FromBig(new(big.Int).Quo(left.Big(), right.Big()))
 	case "%":
 		if right.IsZero() {
 			return newError("modulo by zero")
 		}
-		return object.U128FromBig(new(big.Int).Rem(a, b))
+		return object.U128FromBig(new(big.Int).Rem(left.Big(), right.Big()))
 	case "&":
 		return &object.U128{Hi: left.Hi & right.Hi, Lo: left.Lo & right.Lo}
 	case "|":
@@ -62,9 +66,9 @@ func evalU128Infix(operator string, left, right *object.U128) object.Object {
 			return newError("shift count out of range: %s", right.Inspect())
 		}
 		if operator == "<<" {
-			return object.U128FromBig(new(big.Int).Lsh(a, uint(right.Lo)))
+			return object.U128FromBig(new(big.Int).Lsh(left.Big(), uint(right.Lo)))
 		}
-		return object.U128FromBig(new(big.Int).Rsh(a, uint(right.Lo)))
+		return object.U128FromBig(new(big.Int).Rsh(left.Big(), uint(right.Lo)))
 	case "<":
 		return nativeBoolToBooleanObject(left.Less(right))
 	case ">":

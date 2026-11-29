@@ -4,6 +4,7 @@ on:
   schedule:
     - cron: '45 3 * * *'
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches:
       - specification
       - docs/spec-consolidation

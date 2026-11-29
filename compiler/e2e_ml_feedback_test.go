@@ -115,8 +115,8 @@ main: (): i32 {
 	if err != nil {
 		t.Fatalf("strict compilation failed: %v", err)
 	}
-	if !strings.Contains(output, `"a\tb\n"`) {
-		t.Fatalf("escape sequences must reach the C literal decoded and re-escaped; got:\n%s", output)
+	if !strings.Contains(output, "[5] = { 97, 9, 98, 10, 0 };") {
+		t.Fatalf("escape sequences must reach the C array decoded, as bytes; got:\n%s", output)
 	}
 	code, _ := buildPackageAndRun(t, comp)
 	if code != 0 {

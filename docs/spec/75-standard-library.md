@@ -147,17 +147,31 @@ returns a named domain outcome rather than discarding one fact to fit
 `Result`. Anonymous tuple conventions must not become a second multiple-return
 mechanism.
 
-The current bootstrap implementation spells `Optional[T]` as `Option[T]` and
-also exports byte and collection operations unqualified. That is implementation
+The bootstrap prelude exports the specified `Ordering`, and `84-cmp.md`
+specifies it together with the qualified `cmp` package of operations over it.
+`derive.compare`, `bytes.order`, and `cmp` produce and consume that one type.
+A package importing `std` that previously declared `Ordering` can remove its
+local declaration.
+
+The prelude accepts `Optional[T]` and the earlier `Option[T]` spelling.
+They use one nominal declaration, including its constructor tags and generated
+C representation. Existing functions can take one spelling and return the
+other. New APIs use `Optional[T]`.
+
+The bootstrap prelude also exports byte and collection operations unqualified. That is implementation
 history, not the v1 boundary. Byte sequences, bounded bitsets, fixed-width
 byte-order conversion, contiguous byte queues/builders, and bounded array lists
 now have qualified `bytes`, `bitset`, `endian`, `buffer`, and `array_list`
 packages specified by `76-bytes.md` through `81-array-list.md`, with flat
 spellings derived only for compatibility.
-Migrating
-the canonical type name, removing those spellings, and cutting the remaining
+Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
+
+The core carries one function beside those types: the non-wrapping range
+predicate `index_range_fits(length, offset, width)` of section 8. It is the
+guard every range-checked foundation package states, so it sits below them
+rather than in one of them; a language-level bounds predicate may replace it.
 
 No filesystem, network, clock, entropy, environment, formatting, collection,
 or text service enters every program through the core import.
@@ -170,26 +184,73 @@ boundaries and dependency direction are normative.
 | Layer | Responsibilities and likely packages | May depend on |
 | --- | --- | --- |
 | Core | `std`: `Optional`, `Result`, `Ordering`, `Overflow` | language primitives only |
-| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, portable `math` | core |
+| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, `strconv`, `utf8`, portable `math`, `atomic` (the builtin namespace and its compositions, `89-atomic.md`) | core |
 | Storage and algorithms | `buffer`, array lists, rings, deques, heaps, bitsets, intrusive structures, slabs, arenas, `sort`, deterministic hashes | pure foundation and caller-provided storage |
 | Text and data | `strings`, `unicode`, normalization, graphemes, `encoding`, `json`, `url`, `path`, `uuid`, pure calendar/time values | pure foundation and storage algorithms |
-| Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
+| Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, `sync` (locks and waits as step machines over atomics), portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
+
+| Parallel and machine-portable | `reduce`, `shape`, `tensor`, `strided` (strided views; the stride model `tensor` shares), `canon` (the lane, tile and split rules of the canonical order, with measured constants), `kernels` (the canonical matvec, row sum and layer norm as kernel declarations), concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
 | Service contracts | I/O, files, networking, clocks, entropy, processes, object storage | lower layers plus explicit capabilities/effects |
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
-| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults | public contracts; production packages never depend on test runners |
+| Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults; the `testing/*` family (`property`, `differential`, `simulation`, `emulation`, `hypothesis`, `fuzz`, `stress`; `110-testing.md`, "The testing packages") | public contracts; production packages never depend on test runners |
 
-The `bits` leaf of the pure foundation is specified by `74-bits.md`; it
-imports nothing, so every other package may depend on it.
-
-Dependencies point downward. A cycle indicates a missing lower-level concept or
-an overly broad package. In particular:
+Dependencies point downward. A package may import its own layer or a lower
+one, and the import graph is acyclic. A cycle indicates a missing lower-level
+concept or an overly broad package. In particular:
 
 - pure time values and calendar arithmetic do not depend on a clock;
 - deterministic pseudorandom algorithms do not depend on entropy;
 - paths do not perform filesystem access;
 - codecs do not perform I/O;
 - ordinary hashing is separate from cryptographic and constant-time claims;
-- portable algorithms do not expose a target ABI in their public signatures.
+- portable algorithms do not expose a target ABI in their public signatures;
+- replicated data types (`crdt`, [106-crdt.md](106-crdt.md)) depend on
+  `causal_frontier` alone: no clock, transport, allocator, or identity.
+
+`probabilistic/filters` (approximate-membership filters over caller storage:
+Bloom, blocked and counting Bloom, cuckoo, quotient, and xor) sits in the
+storage-and-algorithms layer and depends on the core only. Its mixer is
+ordinary hashing in the sense above: the stated false-positive rates assume
+uniformly distributed key hashes and make no claim against chosen keys, so
+untrusted keys are hashed with a keyed function first
+([`stdlib/README.md`](../../stdlib/README.md)).
+
+The foundation packages `bytes`, `endian`, `utf8`, `bits`, `cmp`, `strconv`,
+and `atomic` are leaves: each imports no package and builds on the core
+prelude alone, so every other package may depend on any of them. `bits` is
+specified by `74-bits.md`, `strconv` by `73-strconv.md`, `cmp` and the core
+`Ordering` it operates on by `84-cmp.md`, and `atomic` by `89-atomic.md`.
+`strings` imports `utf8` and `strconv` and restates both under its
+established names. The service contract `stream` (`122-stream.md`) is a leaf
+in its own layer: it imports nothing, and its realizations `streamnative`
+and `streamsim` import it. The one predicate `bytes`, `endian`, and `utf8` share,
+the non-wrapping range check of section 8, is the core prelude's
+`index_range_fits(length, offset, width)`; `bytes.range_fits` is its package
+spelling (`76-bytes.md` §5). UTF-8 well-formedness belongs to `utf8`
+(`72-utf8.md`), below `strings` and every other text package. `utf8` is in
+this layer although its validator is a portable-vector program: the vectors
+of `93-simd.md` are language values, not a package it depends on.
+
+**The layering is machine-checked.** `stdlib/layering_test.go` holds one
+table, `packagePlacements`, that assigns every embedded library package its
+layer from the table above and its environment from section 3. The test
+parses each package's import clauses with the Oak parser and fails when a
+package is unplaced, when an import does not resolve to a placed package,
+when an import points upward, when the graph has a cycle, when a foundation
+leaf or a contract leaf imports anything, or when a package's environment disagrees with its
+source (a package that binds an extern symbol is a target package; a
+freestanding package declares no operating-system, host, or allocation
+effect). It asserts the first law of section 18 directly: a freestanding
+package reaches no capability or target package through any chain of
+imports. A dependency the rules reject and the library still has is listed
+in that file's `knownExceptions` with its reason, and an exception that no
+longer occurs fails the test. Port paths such as `io` and `objstore`, which
+name a service whose realization a `replace` directive selects and which
+have no package of their own (`120-io.md` §1), are recorded there as
+`portPaths`, and a source file compiled into more than one package as
+`sharedFragments` (today only the `utf8` kernel that `strings` also
+compiles, `72-utf8.md` §5). Changing a package's layer is a change to that
+table and is reviewed as one.
 
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives
@@ -244,7 +305,10 @@ report only the terminal error after losing progress.
 
 Length and offset validation is performed without wrapping the expression being
 validated. Prefer subtraction after establishing an ordering, checked
-arithmetic, or a proved bound. Untrusted sizes are bounded before allocation,
+arithmetic, or a proved bound. The core prelude states the common case once:
+`index_range_fits(length, offset, width)` is true exactly when
+`[offset, offset + width)` lies inside `length` elements, and it never forms
+`offset + width`. Untrusted sizes are bounded before allocation,
 iteration, indexing, and decompression.
 
 ## 9. Pointers, storage, and allocation
@@ -304,6 +368,42 @@ No single `List` type stands for all four. APIs state whether values are copied,
 moved, borrowed, or retained and which mutations invalidate positions, views,
 handles, or iterators. Zeroed bytes are not assumed to initialize an arbitrary
 `T`.
+
+### 9.1 Intrusive structures are the default (owner policy, 2026-11-29)
+
+For linked and ordered structures the library's default is the intrusive
+form (`import("intrusive")`): the caller owns the element array, the links
+live in caller-owned hook arrays beside it, and the container owns nothing.
+Containers that own a dense array of copied elements remain available
+where they measure better; they are not the default.
+
+The preference follows from the rules above rather than adding one. Storage
+is the caller's, so there is nothing to allocate and no capacity of the
+container's own: an insertion cannot fail with "full". Lifetimes are the
+element array's and explicit. An element is linked, never copied, so a
+handle (its index) stays valid for as long as the element exists and
+removal by handle is O(1) with no search. One element can be in several
+structures at once through one hook array per membership. Every link is a
+bounds-checked index, so misuse cannot reach memory outside the hook array.
+
+The decision rule, with the measurements behind it
+(`benchmarks/stdlib/RESULTS.md`, "Intrusive containers"; Apple M4 Max,
+minima under load): use the intrusive form when elements are erased or
+moved by handle, are in more than one structure, or are larger than a few
+words. Use a dense form when elements are small, membership is single,
+and the workload is scans or lookups with no erase by handle:
+
+- a static sorted span with binary search answered a lookup in 10.8 ns
+  against 17.3 ns for the red-black tree at 1,000 keys, and 3 to 11 times
+  faster at 100,000 and 1,000,000;
+- a plain binary heap of keys popped in 79.8 ns against 152.4 ns for the
+  addressable heap, whose position array pays only for erase and re-key;
+- a FIFO of small copyable values is a ring.
+
+Where the intrusive form is the intended tool it measured ahead: list push
+and pop 1.99 ns against 15.43 ns for the prelude's embedded-hook list,
+erase by handle 19.3 against 57.4 ns, and hooks in a parallel array walked
+3.3 to 6.2 times faster than hooks embedded in the element record.
 
 ## 10. Composition without an abstraction tower
 
@@ -455,6 +555,16 @@ and progress guarantee such as blocking, lock-free, wait-free, or bounded retry.
 Index links alone do not establish liveness, membership, ABA safety, or safe
 reclamation.
 
+Blocking is a service, not a property of a lock. `sync` (`stdlib/README.md`,
+"Synchronization") states every waiting operation as a step machine over the
+primitive's atomic state — non-blocking, allocation-free, portable to a
+freestanding target — and leaves parking to a realization: `syncnative`
+drives the machines on operating-system threads through a host shim and is
+the only package that declares `Thread.Block`; `syncsim` drives the same
+machines under the deterministic scheduler. Its progress guarantee is
+stated, not implied: the try operations are lock-free, the blocking ones
+are neither fair nor bounded, and the reader-writer mutex prefers writers.
+
 Ordinary algorithms remain sequential. Parallel execution is requested through
 an explicit API or order block whose laws permit its grouping and ordering. The
 contract states total work, dependency span, storage, synchronization, numeric
@@ -507,7 +617,8 @@ Large catalogs do not become trustworthy merely by accumulating unit tests.
 The architecture is applied in this order:
 
 1. settle the `Optional`/`Result`/`Ordering` core identity and migrate
-   `Option`;
+   `Option` (`Ordering` is settled by `84-cmp.md`; the `Option` migration
+   remains);
 2. cut the flat bootstrap bytes and collections into qualified freestanding
    packages without changing semantics;
 3. publish the public-contract template in generated package documentation and
@@ -528,7 +639,8 @@ do not force v1 to preserve an accidental unqualified namespace.
 ## 18. Required architectural laws
 
 - A freestanding package has no transitive dependency on a capability or target
-  realization package.
+  realization package. (Checked for every embedded package by
+  `stdlib/layering_test.go`, section 6.)
 - A portable operation has one result semantics across all selected target
   realizations.
 - A package admitted to a portability profile has no undeclared dependency on a

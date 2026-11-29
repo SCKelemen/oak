@@ -100,7 +100,7 @@ func evalArm64Intrinsic(member string, args []ast.Expression, env *object.Enviro
 		return newError("arm64.%s takes exactly one argument", member)
 	}
 	operandObject := Eval(args[0], env)
-	if isError(operandObject) {
+	if isAbrupt(operandObject) {
 		return operandObject
 	}
 	operand, ok := operandObject.(*object.Integer)
@@ -137,7 +137,7 @@ func evalArm64VectorIntrinsic(member string, args []ast.Expression, env *object.
 		return newError("arm64.%s takes exactly one argument", member)
 	}
 	operandObject := Eval(args[0], env)
-	if isError(operandObject) {
+	if isAbrupt(operandObject) {
 		return operandObject
 	}
 	vec, ok := operandObject.(*object.Vector)

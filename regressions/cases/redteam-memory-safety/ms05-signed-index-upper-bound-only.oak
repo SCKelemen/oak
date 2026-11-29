@@ -1,0 +1,17 @@
+// An upper bound on a signed index does not prove the access: with i = -3 the
+// guard `i < 4` holds and a[i] traps (docs/spec/50-borrowing.md section 7:
+// safe code has no undefined behavior). The review found the access emitted
+// unchecked.
+// finding: redteam-memory-safety MS-5; type-system F1
+// roadmap: A5
+// probe: redteam-memory-safety/p/g01.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: i32 = -3
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  i: i32 = IDX
+  i < 4 ? i32(a[i]) | 0
+}

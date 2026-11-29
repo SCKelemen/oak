@@ -1,0 +1,140 @@
+package main
+
+import(testing)
+import("bytes")
+import("net")
+import("net/status")
+
+prefix_text_is: (p: net.Prefix, want: string): Bool {
+  dst: [43]u8
+  n: u32 = net.format_prefix(p, span(&dst)) ? | .Ok(v) => v | .Err(e) => u32(0)
+  data: []u8 = view(&dst)
+  bytes.equal(data[u32(0):n], str_bytes(want))
+}
+
+check_prefix_examples: (): Result[Bool, status.Code] {
+  lan: net.Prefix = try net.parse_prefix("192.168.1.199/24")
+  host: net.Prefix = try net.parse_prefix("192.168.1.255/32")
+  next: net.Prefix = try net.parse_prefix("192.168.2.0/24")
+  v4: net.Prefix = try net.parse_prefix("0.0.0.0/0")
+  v6: net.Prefix = try net.parse_prefix("::/0")
+  mapped: net.Prefix = try net.parse_prefix("::ffff:192.168.1.199/120")
+  test_check(net.prefix_bits(lan) == u32(24) && prefix_text_is(lan, "192.168.1.199/24"), u32(351))
+  test_check(prefix_text_is(net.prefix_masked(lan), "192.168.1.0/24"), u32(352))
+  test_check(net.prefix_overlaps(lan, host) && net.prefix_overlaps(host, lan) &&
+    !net.prefix_overlaps(lan, next), u32(353))
+  test_check(net.prefix_contains(v4, net.prefix_addr(lan)) && !net.prefix_contains(v4, net.prefix_addr(mapped)) &&
+    net.prefix_contains(v6, net.prefix_addr(mapped)) && !net.prefix_overlaps(v4, v6), u32(354))
+  test_check(prefix_text_is(net.prefix_masked(mapped), "::ffff:192.168.1.0/120"), u32(355))
+  short: [42]u8
+  bytes.fill(span(&short), u8(167))
+  full: net.Prefix = try net.parse_prefix("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128")
+  exhausted: Bool = net.format_prefix(full, span(&short)) ? | .Err(e) => e == .ResourceExhausted | _ => false
+  test_check(exhausted && prefix_text_is(full, "ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128"), u32(356))
+  i: u32 = u32(0)
+  while i < len(short) { test_check(short[i] == u8(167), u32(357)); i = i + u32(1) }
+  bad: [1]net.Prefix
+  valid: Bool = net.format_prefix(bad[0], span(&short)) ? | .Err(e) => e == .InvalidArgument | _ => false
+  .Ok(valid && !net.prefix_valid(bad[0]) && !net.prefix_contains(bad[0], net.prefix_addr(lan)) &&
+    !net.prefix_overlaps(bad[0], v4) && !net.prefix_overlaps(v6, bad[0]))
+}
+
+prefix_rejected: (text: string): Bool =
+  net.parse_prefix(text) ? | .Err(e) => e == .InvalidArgument | _ => false
+
+TestCidrPrefix: (): () {
+  ok: Bool = check_prefix_examples() ? | .Ok(v) => v | .Err(e) => false
+  test_check(ok, u32(358))
+  test_check(prefix_rejected("10.0.0.1/33") && prefix_rejected("::/129") && prefix_rejected("10.0.0.1/01"), u32(359))
+  test_check(prefix_rejected("::/") && prefix_rejected("::") && prefix_rejected("/1") && prefix_rejected(":://1") &&
+    prefix_rejected("::/256") && prefix_rejected("::/1000") && prefix_rejected("::/+1") && prefix_rejected("::/-1") &&
+    prefix_rejected("::/ 1") && prefix_rejected("::/１") && prefix_rejected("fe80::1%en0/64") &&
+    prefix_rejected("[::1]/128") && prefix_rejected("localhost/8"), u32(360))
+}
+
+check_prefix_roundtrip: (p: net.Prefix): Result[Bool, status.Code] {
+  dst: [43]u8
+  n: u32 = try net.format_prefix(p, span(&dst))
+  data: []u8 = view(&dst)
+  rendered: []u8 = data[u32(0):n]
+  text: string = str_from_utf8(rendered)
+  q: net.Prefix = try net.parse_prefix(text)
+  m: net.Prefix = net.prefix_masked(p)
+  .Ok(net.prefix_valid(p) && prefix_text_is(q, text) &&
+    net.prefix_bits(p) == net.prefix_bits(q) && net.prefix_overlaps(p, q) &&
+    net.prefix_contains(m, net.prefix_addr(p)) && net.prefix_contains(p, net.prefix_addr(m)))
+}
+
+// The tape selects a family and width, then also supplies raw
+// ASCII input to exercise the parser's rejection and canonicalization paths.
+FuzzCidrPrefix: (sample: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  ipv4: Bool = test_bool(choices, sample)
+  bits: u32 = test_range(choices, sample, u32(0), u32(132))
+  host: string = ipv4 ? "203.0.113.195" | "2001:db8:abce:789f:82:feff:89ab:cdef"
+  net.parse_ip(host) ? | .Err(e) => { test_check(false, u32(361)) } | .Ok(ip) => {
+    net.prefix_from(ip, bits) ? | .Err(e) => {
+      test_check(e == .InvalidArgument && bits > (ipv4 ? u32(32) | u32(128)), u32(362))
+    } | .Ok(p) => {
+      test_check(bits <= (ipv4 ? u32(32) | u32(128)), u32(363))
+      ok: Bool = check_prefix_roundtrip(p) ? | .Ok(v) => v | .Err(e) => false
+      test_check(ok, u32(364))
+    }
+  }
+  raw: [64]u8
+  size: u32 = len(sample) < len(raw) ? len(sample) | len(raw)
+  i: u32 = u32(0)
+  while i < size { raw[i] = sample[i] & u8(127); i = i + u32(1) }
+  data: []u8 = view(&raw)
+  text: []u8 = data[u32(0):size]
+  input: string = str_from_utf8(text)
+  net.parse_prefix(input) ? | .Err(e) => { test_check(e == .InvalidArgument, u32(365)) }
+    | .Ok(p) => {
+      ok: Bool = check_prefix_roundtrip(p) ? | .Ok(v) => v | .Err(e) => false
+      test_check(ok, u32(366))
+    }
+}
+
+// Replay updates to a three-route table. At every step compare longest-prefix
+// selection with the expected default, private network, or site route.
+route_edits: (sample: []u8): Result[Bool, status.Code] {
+  default_route: net.Prefix = try net.parse_prefix("0.0.0.0/0")
+  network: net.Prefix = try net.parse_prefix("10.0.0.9/8")
+  site: net.Prefix = try net.parse_prefix("10.42.0.1/16")
+  routes: [3]net.Prefix = [default_route, network, site]
+  active: [3]Bool = [true, true, true]
+  outside: net.IP = try net.parse_ip("192.0.2.42")
+  office: net.IP = try net.parse_ip("10.41.1.5")
+  local: net.IP = try net.parse_ip("10.42.255.255")
+  clients: [3]net.IP = [outside, office, local]
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  step: u32 = u32(0)
+  while step < u32(16) {
+    changed: u32 = test_range(choices, sample, u32(0), u32(2))
+    active[changed] = !active[changed]
+    client: u32 = test_range(choices, sample, u32(0), u32(2))
+    longest: u32 = u32(0)
+    selected: u32 = u32(3)
+    i: u32 = u32(0)
+    while i < u32(3) {
+      p: net.Prefix = routes[i]
+      active[i] && net.prefix_contains(p, clients[client]) && net.prefix_bits(p) >= longest ? {
+        selected = i
+        longest = net.prefix_bits(p)
+      }
+      i = i + u32(1)
+    }
+    expected: u32 = client == u32(2) && active[2] ? u32(2) |
+      client >= u32(1) && active[1] ? u32(1) | active[0] ? u32(0) | u32(3)
+    test_check(selected == expected, u32(367))
+    step = step + u32(1)
+  }
+  .Ok(true)
+}
+
+PropertyCidrRouteEdits: (sample: []u8): () {
+  ok: Bool = route_edits(sample) ? | .Ok(v) => v | .Err(e) => false
+  test_check(ok, u32(368))
+}

@@ -1,0 +1,35 @@
+package regex
+
+pub(opaque) Pattern: type = struct { id: i64 }
+pub Error: type = InvalidPattern | Closed | InvalidRange
+pub Range: type = struct { start: u32, end: u32 }
+pub Search: type = Missing | Found: Range
+
+native_compile: (p: c.Ptr, n: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_regex_compile")
+native_match: (id: c.Int64, p: c.Ptr, n: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_regex_match")
+native_find: (id: c.Int64, p: c.Ptr, n: c.Size, out: c.Ptr, count: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_regex_find")
+native_close: (id: c.Int64): () effects { Memory.Free } = c.extern("oak_regex_close")
+
+pub compile: (expression: string): Result[Pattern, Error] {
+  src: []u8 = str_bytes(expression)
+  id: i64 = i64(native_compile(c.span_of(src)))
+  id < i64(0) ? { .Err(.InvalidPattern) } | { .Ok(Pattern { id: id }) }
+}
+pub matches: (pattern: Pattern, text: string): Result[Bool, Error] {
+  src: []u8 = str_bytes(text)
+  code: i64 = i64(native_match(c.Int64(pattern.id), c.span_of(src)))
+  code < i64(0) ? { .Err(.Closed) } | { .Ok(code == i64(1)) }
+}
+
+// Validate the half-open UTF-8 byte range before publishing it to Oak.
+checked_range: (start: u32, end: u32, size: u32): Result[Search, Error] =
+  start <= end && end <= size ? { .Ok(.Found(Range { start: start, end: end })) } | { .Err(.InvalidRange) }
+
+pub find: (pattern: Pattern, text: string): Result[Search, Error] {
+  src: []u8 = str_bytes(text)
+  bounds: [2]u32
+  out: [*]u32 = span(&bounds)
+  code: i64 = i64(native_find(c.Int64(pattern.id), c.span_of(src), c.span_mut_of(out)))
+  code < i64(0) ? { .Err(.Closed) } | code == i64(0) ? { .Ok(.Missing) } | { checked_range(out[0], out[1], len(src)) }
+}
+pub close: (pattern: Pattern): () { native_close(c.Int64(pattern.id)) }

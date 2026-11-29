@@ -27,11 +27,11 @@ inductive Result_u64_Error where
   | Err (payload : Error)
   deriving Repr, Inhabited, BEq, DecidableEq
 
-def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def read_u16_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u16_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (2 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (2 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt16 := (0 : UInt16)
@@ -43,7 +43,7 @@ def read_u16_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u16_le (dst : Array UInt8) (offset : UInt32) (value : UInt16) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (2 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (2 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (0 : UInt16)).toUInt8)
@@ -54,7 +54,7 @@ def write_u16_le (dst : Array UInt8) (offset : UInt32) (value : UInt16) (fuel : 
   pure (r2, dst)
 
 def read_u16_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u16_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (2 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (2 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt16 := (0 : UInt16)
@@ -66,7 +66,7 @@ def read_u16_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u16_be (dst : Array UInt8) (offset : UInt32) (value : UInt16) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (2 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (2 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (8 : UInt16)).toUInt8)
@@ -77,7 +77,7 @@ def write_u16_be (dst : Array UInt8) (offset : UInt32) (value : UInt16) (fuel : 
   pure (r2, dst)
 
 def read_u32_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u32_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (4 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt32 := (0 : UInt32)
@@ -91,7 +91,7 @@ def read_u32_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u32_le (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (4 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (0 : UInt32)).toUInt8)
@@ -104,7 +104,7 @@ def write_u32_le (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : 
   pure (r2, dst)
 
 def read_u32_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u32_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (4 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt32 := (0 : UInt32)
@@ -118,7 +118,7 @@ def read_u32_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u32_be (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (4 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (4 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (24 : UInt32)).toUInt8)
@@ -131,7 +131,7 @@ def write_u32_be (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : 
   pure (r2, dst)
 
 def read_u64_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u64_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (8 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (8 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt64 := (0 : UInt64)
@@ -149,7 +149,7 @@ def read_u64_le (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u64_le (dst : Array UInt8) (offset : UInt32) (value : UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (8 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (8 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (0 : UInt64)).toUInt8)
@@ -166,7 +166,7 @@ def write_u64_le (dst : Array UInt8) (offset : UInt32) (value : UInt64) (fuel : 
   pure (r2, dst)
 
 def read_u64_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_u64_Error) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (8 : UInt32) fuel
+  let r1 ← index_range_fits (src.size.toUInt32) offset (8 : UInt32) fuel
   let r2 ← (
     if r1 then (do
       let value : UInt64 := (0 : UInt64)
@@ -184,7 +184,7 @@ def read_u64_be (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Res
   pure r2
 
 def write_u64_be (dst : Array UInt8) (offset : UInt32) (value : UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
-  let r1 ← range_fits (dst.size.toUInt32) offset (8 : UInt32) fuel
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (8 : UInt32) fuel
   let (r2, dst) ← (
     if r1 then (do
       let dst := dst.setIfInBounds (offset + (0 : UInt32)).toNat ((value >>> (56 : UInt64)).toUInt8)

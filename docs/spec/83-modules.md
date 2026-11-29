@@ -71,13 +71,21 @@ Rules (diagnostic `OAK-M0103`):
 - an importable package is named after the last segment of its import path
   (`example.com/hello/geometry` is `package geometry`) — there is no Go-style
   gap between directory name and package name;
-- `package main` cannot be imported; it is the root of an executable build.
+- `package main` cannot be imported; it is the root of an executable build,
+  which starts at its function `main` (`90-backend.md` §3a).
 
 Files are a storage spelling of a package, not a semantic boundary (the
 constitution's syntax-equivalence rule applied to file boundaries). All
 package-level declarations of all files share one package scope, exported or
 not, and imports are package-scoped (section 3.3). `*_test.oak` files belong to
 the package only when the build is a test build (`110-testing.md`).
+
+A package function has one declaration per name, including generic
+functions. Its parameter types and return type do not distinguish
+declarations. Each receiver type has its own method names. Two receiver
+types may both declare `score`, and an independent package function
+`score` may coexist with both. An unqualified call uses the package
+function. Section 6.5 and `10-syntax.md` §13 give the receiver lookup rule.
 
 ## 3. Imports
 
@@ -160,6 +168,33 @@ r: ring.Ring[u8, 8]             // exported generic type with arguments
 geo.Point { x: 1, y: 2 }        // typed record literal (transparent types only)
 s: geo.Shape = .Line(3)         // variant construction with expected type
 ```
+
+A qualified import binds the alias and **nothing else**. The members of an
+imported package are never in scope unqualified — not its exports, not its
+private declarations, not the exports of the packages it imports in turn —
+whether the package belongs to a module or to the standard library. So an
+unqualified identifier in a package means, in this order of *existence* and
+never of precedence (Oak has no shadowing): a local binding or parameter, a
+declaration of the package itself, a name bound by a selective or open
+import, a name of the core prelude when the build splices it (section 9), or
+a compiler builtin. Consequently:
+
+- a package may declare, or bind locally, a name that an imported package
+  also exports; the two never meet, because the import's is spelled
+  `alias.name`;
+- two imported packages may export the same name;
+- a compiler builtin (`min`, `len`, the conversion families, ...) keeps its
+  meaning whatever any imported package exports;
+- adding an export to a package cannot change the meaning of, or break, a
+  program that imports it qualified.
+
+An unqualified use of a name that only an imported package declares is
+rejected with `OAK-M0117`, which names the package and the spelling to
+write (`range_fits` → `bytes.range_fits`, or `b.range_fits` under the alias
+`b`). When the name is exported only by a standard library package the
+package does not import, the unbound-name diagnostic names the import to
+add. The diagnostic is advice about an unbound name, never a resolution: it
+is produced only where the name has no meaning.
 
 `alias.Type.Variant(payload)` and `alias.Type.Variant` construct variants of
 an imported ADT exactly like the unqualified `Type.Variant(payload)` form:
@@ -546,7 +581,10 @@ point_hash: (v: Point): u64 = derive.hash
   and payload, with shift-xor steps that never overflow-trap.
 - `derive.compare` requires `(a: T, b: T): Ordering` with
   `Ordering: type = Less | Equal | Greater` in scope, and orders records
-  lexicographically by field and ADTs by variant index then payload.
+  lexicographically by field and ADTs by variant index then payload. The core
+  prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
+  standard library package, or `import(std)`, has it in scope and must not
+  declare its own; a program that imports none declares it.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
@@ -720,6 +758,9 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0112` | manifest error: malformed `oak.mod`, dependency module not locatable, module path disagreement |
 | `OAK-M0113` | sealed import: member type differs from the signature |
 | `OAK-M0114` | method declared outside the package of its receiver type |
+| `OAK-M0115` | `open import` binds a name that is already bound (section 3.2) |
+| `OAK-M0116` | ill-formed nested module (section 3.5) |
+| `OAK-M0117` | unqualified use of a name that is in scope only as `alias.member` of an imported package; the diagnostic names the package and the qualified spelling (section 3.4) |
 | `OAK-M0201` | `derive.<kind>`: unknown kind |
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |
@@ -744,10 +785,11 @@ rejected as before. Contextual codec forms (`from`, `encode`, `decode`,
 reserve ordinary declaration names (`71-codecs.md` §12).
 
 **Standard library packages.** The library files are real packages:
-`bytes`, `bitset`, `endian`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
+`bytes`, `bitset`, `endian`, `utf8`, `strconv`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
 `causal_frontier`, `math`, `hash`, `mx`, and `arena` each carry a package clause, import the
-library packages they use (`endian` and `varint` import `bytes`, `strings`
-imports `bytes` and `unicode`, `json` imports `bytes` and `strings`, `filters`
+library packages they use (`bytes`, `endian`, `utf8`, and `strconv` import nothing,
+`varint` imports `bytes`, `strings`
+imports `bytes`, `strconv`, `unicode`, and `utf8`, `json` imports `bytes` and `strings`, `filters`
 and `bitset_algebra` import `bitset`, and
 `hash_table` imports `filters`), qualify their cross-references,
 and mark their exports `pub`. `math` (`20-types.md` §11.3.6), `hash`
@@ -756,15 +798,27 @@ MXFP4 blocks), and `arena` (`92-ffi.md` §2.8.4: reservations over a
 buffer) are packages only: their names
 (`exp`, `log`, `sha256`, …) are too common to enter every program
 unqualified, so they are never part of the flat prelude below. `import("json")`
-loads json, strings, bytes, unicode, and the **core prelude**
-(`std.oak`: Option, Result, Overflow, and remaining bootstrap helpers), which every
+loads json, strings, bytes, unicode, utf8, and the **core prelude**
+(`std.oak`: Option, Result, Overflow, the range predicate `index_range_fits`,
+and remaining bootstrap helpers), which every
 library package builds on unqualified — and nothing else. The legacy flat
 prelude of `import(std)` is *derived* from the same sources at build time:
 clauses and imports dropped, cross-references de-qualified, concatenated in
 dependency order. One source, two spellings; the flat one cannot drift from
-the packages. A program may use both: the core types are shared, so a value
+the packages. The direction of those imports is itself checked: the layers
+of `75-standard-library.md` §6 are held by `stdlib/layering_test.go`. A program may use both: the core types are shared, so a value
 from `strings.utf8_decode` and one from the flat `utf8_decode` have the same
 `Result` type.
+
+**Builtin namespaces.** One standard library package names language
+builtins: with `import("atomic")`, a reference `atomic.M` to a name the
+package does not declare, where `atomic_M` is an atomic builtin
+(`65-machine-memory.md`, `89-atomic.md` §3), elaborates to that builtin's
+identifier rather than to a mangled member. Nothing is wrapped: the
+elaborated program is the one the flat spelling produces. A name that is
+neither a member nor a builtin is `OAK-M0105` as for any package; a sealed
+import exposes only its signature; the rule applies to the embedded standard
+library package and to no user package of the same name.
 
 **Library sugar on package spellings.** Derived JSON codecs
 (`encode[T, Json]`, `from[T](v).to[Json](dst)`), typed text literals
@@ -775,6 +829,28 @@ names to the imported packages' internal names; a name belonging to a
 library package the program did not import fails closed with a diagnostic
 naming the import to add (`encode` needs `import("json")`, text needs
 `import("strings")`). The flat prelude keeps the flat names.
+
+This resolution is the **compiler's internal route** and applies only to
+syntax the compiler generated. Its table is closed: the exported members of
+the sugar packages (`json`, `strings`), whose names carry their package's
+prefix, and the listed compatibility spellings of other packages' members
+(`bytes_range_fits` for `bytes.range_fits`; `append_bytes` and `append_byte`
+for the fluent byte builder of `buffer`). An identifier written in source
+text is never resolved through it: with `import("bytes")`, neither
+`range_fits` nor `bytes_range_fits` names anything in the importer
+(`OAK-M0117`, section 3.4). Only `import(std)` provides flat names.
+
+**What the core prelude reserves.** The core prelude is spliced unqualified
+into any program that loads a library package, so its declarations are in
+scope unqualified in every package of that program and, because Oak has no
+shadowing, a package-level declaration of the root package that repeats one
+of its names is rejected, exactly as for `import(std)`. A library
+*package's* exports reserve nothing: they are qualified. The reserved set is
+therefore the declarations of `std.oak`, which today is larger than the v1
+core of `75-standard-library.md` section 5 (it still carries bootstrap
+helpers not yet cut into packages); shrinking it to the v1 core is the
+recorded migration of that section, and each name moved out of the prelude
+into a package stops being reserved.
 
 ## 10. Interaction with other chapters
 

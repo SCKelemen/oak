@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/netip"
 	"sync"
-	"time"
 	"unsafe"
 
 	"github.com/quic-go/quic-go"
@@ -181,7 +180,10 @@ func oak_udp_bind(p unsafe.Pointer, n C.size_t) C.int64_t {
 		return result(0, invalid)
 	}
 	conn, err := net.ListenUDP("udp", addr)
-	return addHandle(&udpSockets, conn, err)
+	if err != nil {
+		return result(0, networkError(err))
+	}
+	return result(udpSockets.add(newUDPSocket(conn)), nil)
 }
 
 //export oak_udp_send
@@ -194,14 +196,50 @@ func oak_udp_send(id C.int64_t, a unsafe.Pointer, an C.size_t, p unsafe.Pointer,
 	if err != nil {
 		return result(0, invalid)
 	}
-	if n > 65535 {
-		return result(0, tooLarge)
+	sent, err := s.send(addr, bytesAt(p, n), uint32(ms))
+	return result(int64(sent), err)
+}
+
+//export oak_udp_dial
+func oak_udp_dial(p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, err := dialUDP(textAt(p, n), uint32(ms))
+	return addHandle(&udpSockets, s, err)
+}
+
+//export oak_udp_send_connected
+func oak_udp_send_connected(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
 	}
-	if err = s.SetWriteDeadline(time.Now().Add(time.Duration(ms) * time.Millisecond)); err != nil {
-		return result(0, networkError(err))
+	sent, err := s.send(netip.AddrPort{}, bytesAt(p, n), uint32(ms))
+	return result(int64(sent), err)
+}
+
+//export oak_udp_receive_payload
+func oak_udp_receive_payload(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
 	}
-	sent, err := s.WriteToUDPAddrPort(bytesAt(p, n), addr)
-	return result(int64(sent), networkError(err))
+	return result(s.receive(bytesAt(p, n), nil, uint32(ms)))
+}
+
+//export oak_udp_send_addr_port
+func oak_udp_send_addr_port(id C.int64_t, peer unsafe.Pointer, count C.size_t, zone unsafe.Pointer, zn C.size_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	if count != 1 {
+		return result(0, invalid)
+	}
+	addr, err := (*addrPortValue)(peer).addrPort(textAt(zone, zn))
+	if err != nil {
+		return result(0, err)
+	}
+	sent, err := s.send(addr, bytesAt(p, n), uint32(ms))
+	return result(int64(sent), err)
 }
 
 //export oak_udp_receive
@@ -210,22 +248,19 @@ func oak_udp_receive(id C.int64_t, p unsafe.Pointer, n C.size_t, peer unsafe.Poi
 	if !ok {
 		return result(0, expired)
 	}
-	if err := s.SetReadDeadline(time.Now().Add(time.Duration(ms) * time.Millisecond)); err != nil {
-		return result(0, networkError(err))
+	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(peer, pn)}, uint32(ms)))
+}
+
+//export oak_udp_receive_addr_port
+func oak_udp_receive_addr_port(id C.int64_t, p unsafe.Pointer, n C.size_t, peer unsafe.Pointer, count C.size_t, zone unsafe.Pointer, zn C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
 	}
-	// One spare byte distinguishes a full buffer from a truncated datagram.
-	data := make([]byte, min(int(n)+1, 65536))
-	size, addr, err := s.ReadFromUDPAddrPort(data)
-	if err != nil {
-		return result(0, networkError(err))
+	if count != 1 {
+		return result(0, invalid)
 	}
-	address := addr.String()
-	if size > int(n) || len(address) > int(pn) {
-		return result(0, tooLarge)
-	}
-	copy(bytesAt(p, n), data[:size])
-	copy(bytesAt(peer, pn), address)
-	return result(int64(len(address))<<32|int64(size), nil)
+	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(zone, zn), peer: (*addrPortValue)(peer)}, uint32(ms)))
 }
 
 //export oak_udp_close

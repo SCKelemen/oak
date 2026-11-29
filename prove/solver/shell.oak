@@ -622,11 +622,39 @@ GEN_MAX: u32 = 65536
 
 // generate_into appends the obligations and probes the parsed file calls
 // for to its bytes: the new byte count, NONE past the capacity.
-generate_into: (tables: []u32, n_raw: u32, bytes: [*]u8, nbytes: u32): u32 {
+generate_into: (tables: []u32, n_raw: u32, bytes: [*]u8, nbytes: u32, guard_start: [*]u32): u32 {
   rx: []u32 = subslice(tables, u32(0), n_raw)
   raw: Raw = raw_layout(rx)
-  total: u32 = generated_source(bytes, nbytes, rx, raw)
+  total: u32 = generated_source(bytes, nbytes, rx, raw, guard_start)
   (total != NONE && total > nbytes + GEN_MAX) ? { NONE } | { total }
+}
+
+// The first parse covers source declarations alone. Mark proof declarations
+// by byte spans in the generated suffix of the second parse. A generated
+// function must have a unique name, including the generated reachability probe.
+RAW_PROOF_OBLIGATION: u32 = 4
+RAW_PROOF_GUARD: u32 = 8
+
+mark_generated_proofs: (raw: Raw, tables: [*]u32, source_end: u32, guard_start: u32): Bool {
+  fi: u32 = 0
+  ok: Bool = true
+  while fi < raw.nfuncs && ok {
+    entry: u32 = raw.funcs_at + fi * u32(8)
+    start: u32 = tables[entry + u32(6)]
+    start >= source_end ? {
+      prior: u32 = 0
+      while prior < fi && ok {
+        ok = tables[raw.funcs_at + prior * u32(8)] != tables[entry]
+        prior = prior + u32(1)
+      }
+      at: u32 = entry + u32(5)
+      (tables[at] & u32(2)) != u32(0) ? {
+        tables[at] = tables[at] | (start >= guard_start ? { RAW_PROOF_GUARD } | { RAW_PROOF_OBLIGATION })
+      } | { }
+    } | { }
+    fi = fi + u32(1)
+  }
+  ok
 }
 
 // shell_main runs the ladder over the file's theorems.
@@ -695,7 +723,8 @@ shell_main: (): i32 {
       n_raw = parse_source(par, span(&pbuf), view(&file_words), nbytes, span(&tables), u32(0), arena_words)
       reason = parse_reason(par, span(&pbuf))
       n_raw == u32(0) ? { } | {
-        total: u32 = generate_into(view(&tables), n_raw, span(&file_bytes), nbytes)
+        guard_start: [1]u32
+        total: u32 = generate_into(view(&tables), n_raw, span(&file_bytes), nbytes, span(&guard_start))
         // OAK_PROVE_TRACE=1 prints the generated source.
         (total != NONE && total > nbytes && trace_env()) ? { write_bytes(view(&file_bytes), nbytes, total) } | { }
         total == NONE ? {
@@ -707,6 +736,7 @@ shell_main: (): i32 {
             words_of_prefix(view(&file_bytes), span(&file_words), total)
             n_raw = parse_source(par, span(&pbuf), view(&file_words), total, span(&tables), u32(0), arena_words)
             reason = parse_reason(par, span(&pbuf))
+            (n_raw != u32(0) && !mark_generated_proofs(raw_layout(view(&tables)), span(&tables), nbytes, guard_start[u32(0)])) ? { n_raw = u32(0); reason = u32(901) } | { }
           } | { }
         }
       }
@@ -748,6 +778,10 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
     (rf_word(rx, raw, fi, u32(5)) & u32(2)) != u32(0) ? {
       theorems = theorems + u32(1)
       kind: u32 = decide_one(le, ew, lw, ser, ser_raw, out_raw, work_raw, b0, b1, b2, rx, raw, fi, cases, budget)
+      !le_failed(le, ew) ? {
+        role: u32 = rf_word(rx, raw, fi, u32(5)) & (RAW_PROOF_OBLIGATION | RAW_PROOF_GUARD)
+        set_row_flags(le, ew, lst(le, ew, LN_NROWS) - u32(1), role)
+      } | { }
     } | { }
     fi = fi + u32(1)
   }
@@ -759,8 +793,7 @@ prove_rows: (le: Lem, ew: [*]u32, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: 
   }
   code: i32 = 0
   (theorems == u32(0) && nlive == u32(0)) ? { txt_no_theorems() } | {
-    fold_invariants(le, ew)
-    fold_exclusivity(le, ew)
+    raw.nprotos > u32(0) ? { fold_invariants(le, ew); fold_exclusivity(le, ew) } | { }
     explore_all(le, ew, ser, ser_raw, out_raw, lw, work_raw, b0, ex_raw, rx, raw, cases)
     witness_failed: Bool = false
     witness_on ? {

@@ -4,7 +4,7 @@ package compiler
 // as a source transformation"). A private leaf helper of at most twelve
 // lines is the shape the C backend already emits as a forced-inline
 // function; this pass performs the same inlining on the source tree
-// before the type checker runs, so the merged body carries the caller's
+// after checking the original calls, so the merged body carries the caller's
 // extent facts into the callee's element accesses (typechecker/extents.go):
 // a guard around the call proves the index inside the helper, and neither
 // backend emits a bounds check for it. The rule is mechanical and visible:
@@ -58,12 +58,17 @@ type inlineCandidate struct {
 	// writesThroughParam: an element or field write on a parameter, visible
 	// to the caller when the parameter is a span.
 	writesThroughParam bool
+	// mayWriteCaller covers a global write, a write through a parameter or
+	// an operation whose effects the source pass cannot establish.
+	mayWriteCaller bool
 	// types is the declared type of each local the body introduces.
 	types map[string]ast.Expression
 }
 
 type inliner struct {
+	allows     func(*ast.InvocationExpression, string) bool
 	functions  map[string]*ast.FunctionStatement
+	operators  map[string]bool // an unresolved infix with this spelling may call user code
 	candidates map[string]*inlineCandidate
 	// transitions are the functions a protocol names as `via` callables
 	// (docs/spec/112-protocols.md section 5): the resource analysis judges
@@ -78,6 +83,7 @@ type inliner struct {
 	// globalTypes is the declared type of every package-level variable.
 	globalTypes map[string]ast.Expression
 	counter     int
+	rewrites    int
 	caller      string
 	applied     map[inlineEdge]int
 }
@@ -111,11 +117,11 @@ type inlineEdge struct {
 // protocols are the program's protocol declarations (compiler/protocols.go
 // lowers them out of the tree before this pass and keeps them beside it,
 // Protocols(tree)); their via callables stay calls.
-func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (decisions []OptimizationDecision) {
+func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (decisions []OptimizationDecision) {
 	if program == nil {
 		return nil
 	}
-	in := &inliner{functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
+	in := &inliner{allows: allows, functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
 		case *ast.ADTType:
@@ -123,7 +129,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 				in.refinements[decl.Name.Value] = true
 			}
 		case *ast.VariableDeclaration:
-			if decl.Name != nil && decl.Type != nil {
+			if decl.Name != nil {
 				in.globalTypes[decl.Name.Value] = decl.Type
 			}
 		}
@@ -133,6 +139,12 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
 		case *ast.FunctionStatement:
+			if decl.Operator != "" {
+				if in.operators == nil {
+					in.operators = map[string]bool{}
+				}
+				in.operators[decl.Operator] = true
+			}
 			if decl.Name != nil && decl.Receiver == nil {
 				if in.functions[decl.Name.Value] != nil {
 					duplicates[decl.Name.Value] = true
@@ -167,7 +179,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 		if len(in.candidates) == 0 {
 			return nil
 		}
-		before := in.counter
+		before := in.rewrites
 		for _, stmt := range program.Statements {
 			fn, ok := stmt.(*ast.FunctionStatement)
 			if !ok || fn.Body == nil || fn.ExternSymbol != "" || fn.Name == nil {
@@ -198,18 +210,22 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 				fn.Body = body
 			}
 		}
-		if in.counter == before {
+		if in.rewrites == before {
 			return nil
 		}
 	}
 	return nil
 }
 
-func (in *inliner) record(cand *inlineCandidate) {
-	if cand == nil || cand.fn == nil || cand.fn.Name == nil || in.caller == "" {
-		return
+// accept checks the source binding before either splice site commits the
+// proposed expansion. Only committed rewrites can make another helper a leaf.
+func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate) bool {
+	if !in.allows(call, cand.fn.Name.Value) {
+		return false
 	}
 	in.applied[inlineEdge{caller: in.caller, callee: cand.fn.Name.Value}]++
+	in.rewrites++
+	return true
 }
 
 func (in *inliner) decisions() []OptimizationDecision {
@@ -331,7 +347,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for name := range params {
 		delete(cand.free, name)
 	}
-	collectWrites(reflect.ValueOf(body), params, cand)
+	in.collectWrites(reflect.ValueOf(body), params, cand)
 	paramTypes := map[string]ast.Expression{}
 	for _, p := range fn.Parameters {
 		paramTypes[p.Name.Value] = p.Type
@@ -410,6 +426,112 @@ type callerScope struct {
 	types map[string]ast.Expression
 }
 
+// A final element store checks bounds after evaluating its value. Hoisting
+// a direct RHS helper past a local receiver and a local scalar index is safe
+// when evaluating the actuals cannot rebind either name. A callee cannot
+// access its caller's local bindings. A nested receiver could trap, and a
+// global index could be changed in the helper, so both keep their order.
+func (in *inliner) stableStoreOperands(s *ast.IndexAssignmentStatement, scope *callerScope) bool {
+	if s.Target.Dot {
+		return false
+	}
+	base, named := s.Target.Left.(*ast.Identifier)
+	if !named {
+		return false
+	}
+	if _, global := in.globalTypes[base.Value]; global || !scope.declared[base.Value] {
+		return false
+	}
+	switch index := s.Target.Index.(type) {
+	case *ast.IntegerLiteral:
+	case *ast.Identifier:
+		if _, global := in.globalTypes[index.Value]; global || !scope.declared[index.Value] {
+			return false
+		}
+	default:
+		return false
+	}
+	call, direct := s.Value.(*ast.InvocationExpression)
+	if !direct || in.candidateOf(call) == nil {
+		return false
+	}
+	for _, arg := range call.Arguments {
+		if ast.ExpressionMayWrite(arg, in.readOnlyArgumentCall, in.operators) {
+			return false
+		}
+	}
+	return true
+}
+
+// A read-only receiver can trap before an index helper runs. A total
+// integer expression changes no state and has no trap of its own, so its
+// result temporary can still be emitted before the store. Keeping that
+// typed temporary exposes its arithmetic bounds to both backends.
+func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
+	if target.Dot || ast.ExpressionMayWrite(target.Left, h.in.readOnlyArgumentCall, h.in.operators) {
+		return
+	}
+	call, ok := target.Index.(*ast.InvocationExpression)
+	if !ok {
+		return
+	}
+	cand := h.in.candidateOf(call)
+	if cand == nil || cand.mayWriteCaller || len(cand.body.Block.Statements) != 1 {
+		return
+	}
+	result, ok := cand.body.Block.Statements[0].(*ast.ExpressionStatement)
+	if !ok || !h.in.totalIntegerExpression(result.Expression) {
+		return
+	}
+	for i, arg := range call.Arguments {
+		if !storeIndexIntegerType(cand.fn.Parameters[i].Type) {
+			return
+		}
+		switch arg.(type) {
+		case *ast.Identifier, *ast.IntegerLiteral:
+		default:
+			return
+		}
+	}
+	index := hoister{in: h.in, scope: h.scope}
+	index.walkCall(&target.Index, call)
+	h.hoisted = append(h.hoisted, index.hoisted...)
+}
+
+func storeIndexIntegerType(expr ast.Expression) bool {
+	name, ok := expr.(*ast.Identifier)
+	if ok {
+		switch name.Value {
+		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+			return true
+		}
+	}
+	return false
+}
+
+func (in *inliner) totalIntegerExpression(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral:
+		return true
+	case *ast.InvocationExpression:
+		name, ok := e.Function.(*ast.Identifier)
+		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || in.functions[name.Value] != nil || !storeIndexIntegerType(name) {
+			return false
+		}
+		_, global := in.globalTypes[name.Value]
+		return !global && in.totalIntegerExpression(e.Arguments[0])
+	case *ast.InfixExpression:
+		if in.operators[e.Operator] {
+			return false
+		}
+		switch e.Operator {
+		case "+", "-", "*", "&", "|", "^":
+			return in.totalIntegerExpression(e.Left) && in.totalIntegerExpression(e.Right)
+		}
+	}
+	return false
+}
+
 // inlineBlock rewrites the statements of one block in place.
 func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 	if block == nil || block.DeferredFrom > 0 {
@@ -447,16 +569,19 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		// index (`pages[cell(t, j)] = u64(0)`) is spliced before the
 		// statement like one in the value, so neither backend keeps the
 		// call in the loop — then the value's, in evaluation order.
-		var hoisted []ast.Statement
-		if s.Target != nil {
+		h := hoister{in: in, scope: scope}
+		if s.Target != nil && !in.stableStoreOperands(s, scope) {
 			var target ast.Expression = s.Target
-			hoisted = append(hoisted, in.hoistOperands(&target, scope)...)
+			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
 				s.Target = rewritten
+				if h.blocked {
+					h.totalStoreIndex(s.Target)
+				}
 			}
 		}
-		hoisted = append(hoisted, in.hoistOperands(&s.Value, scope)...)
-		return append(hoisted, s)
+		h.walk(&s.Value)
+		return append(h.hoisted, s)
 	case *ast.ExpressionStatement:
 		if s.Expression == nil {
 			return []ast.Statement{s}
@@ -497,14 +622,15 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
 		if cand := in.candidateOf(e); cand != nil {
+			h := hoister{in: in, scope: scope}
 			for i := range e.Arguments {
-				hoisted = append(hoisted, in.hoistOperands(&e.Arguments[i], scope)...)
+				h.walk(&e.Arguments[i])
 			}
+			hoisted = h.hoisted
 			stmts, tail, ok := in.expand(e, cand, scope, true)
-			if !ok || (!statement && containsBlock(tail)) {
+			if !ok || (!statement && containsBlock(tail)) || !in.accept(e, cand) {
 				return hoisted, false
 			}
-			in.record(cand)
 			hoisted = append(hoisted, stmts...)
 			if tail == nil {
 				return hoisted, true
@@ -560,119 +686,129 @@ type hoister struct {
 	in      *inliner
 	scope   *callerScope
 	hoisted []ast.Statement
-	// blocked is set once a call this pass does not inline has been passed
-	// in evaluation order: hoisting a later call above it would reorder
-	// two user-level effects.
-	blocked bool
+	// A prior operation remains in the expression. A possible write or
+	// trap bars later hoists; a total read bars hoists that could change it.
+	blocked   bool
+	priorRead bool
 }
 
 func (h *hoister) walk(slot *ast.Expression) {
-	if slot == nil || *slot == nil {
+	if h.blocked || slot == nil || *slot == nil {
 		return
 	}
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
-		for i := range e.Arguments {
-			h.walk(&e.Arguments[i])
-		}
-		cand := h.in.candidateOf(e)
-		if cand == nil {
-			if !h.in.pureBuiltinCall(e) {
-				h.blocked = true
-			}
-			return
-		}
-		if h.blocked || !scalarTypeSyntax(cand.fn.ReturnType) {
-			h.blocked = true
-			return
-		}
-		stmts, tail, ok := h.in.expand(e, cand, h.scope, false)
-		if !ok || tail == nil || containsBlock(tail) {
-			h.blocked = true
-			return
-		}
-		h.in.record(cand)
-		name := h.in.resultName()
-		result := &ast.VariableDeclaration{
-			Token: e.Token,
-			Name:  identifierAt(e.Token, name),
-			Type:  cloneExpression(cand.fn.ReturnType),
-			Value: tail,
-		}
-		h.hoisted = append(append(h.hoisted, stmts...), result)
-		*slot = identifierAt(e.Token, name)
+		h.walkCall(slot, e)
 	case *ast.InfixExpression:
 		h.walk(&e.Left)
 		if e.Operator == "&&" || e.Operator == "||" {
+			h.blocked = true // the unvisited right operand is conditional
 			return
 		}
 		h.walk(&e.Right)
+		if h.in.operators[e.Operator] {
+			h.blocked = true
+		}
+		switch e.Operator {
+		case "/", "%", "<<", ">>":
+			h.blocked = true // the source operation can trap
+		}
 	case *ast.PrefixExpression:
 		h.walk(&e.Right)
 	case *ast.IndexExpression:
 		h.walk(&e.Left)
 		if !e.Dot {
 			h.walk(&e.Index)
+			h.blocked = true // the source bounds check precedes the next operand
 		}
 	case *ast.MatchExpression:
 		h.walk(&e.Scrutinee)
-		// Arms evaluate conditionally: nothing crosses them.
-	case *ast.FunctionLiteral, *ast.BlockExpression, *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean:
-		return
-	default:
-		// Other composite expressions (literals of arrays and records, casts
-		// spelled as calls are handled above) evaluate their exported
-		// expression slots in field order.
-		v := reflect.ValueOf(*slot)
-		if v.Kind() != reflect.Pointer || v.IsNil() {
+		h.blocked = true // the selected arm runs before the next operand
+	case *ast.ArrayLiteral:
+		for i := range e.Elements {
+			h.walk(&e.Elements[i])
+		}
+	case *ast.RecordLiteral:
+		if len(e.FieldOrder) != len(e.Fields) {
+			h.blocked = true
 			return
 		}
-		h.walkFields(v.Elem())
+		for i := range e.FieldOrder {
+			f := &e.FieldOrder[i]
+			if e.Fields[f.Name] != f.Value {
+				h.blocked = true
+				return
+			}
+			h.walk(&f.Value)
+			e.Fields[f.Name] = f.Value
+		}
+	case *ast.VariantExpression:
+		h.walk(&e.Payload)
+	case *ast.Identifier:
+		h.priorRead = true
+	case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean:
+	default:
+		h.blocked = true // an opaque operand may read, write, or trap
 	}
 }
 
-func (h *hoister) walkFields(v reflect.Value) {
-	switch v.Kind() {
-	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			f := v.Field(i)
-			if !v.Type().Field(i).IsExported() {
-				continue
-			}
-			if f.Kind() == reflect.Interface && f.Type() == reflect.TypeOf((*ast.Expression)(nil)).Elem() {
-				if f.CanAddr() {
-					h.walk(f.Addr().Interface().(*ast.Expression))
-				}
-				continue
-			}
-			h.walkFields(f)
-		}
-	case reflect.Slice:
-		for i := 0; i < v.Len(); i++ {
-			h.walkFields(v.Index(i))
-		}
-	case reflect.Map:
-		// Record literal fields carry their order in FieldOrder; the map
-		// shares the same expression nodes, so the slice walk covers them.
+func (h *hoister) walkCall(slot *ast.Expression, call *ast.InvocationExpression) {
+	name, named := call.Function.(*ast.Identifier)
+	if !named || call.ResolvedMethod != "" {
+		h.blocked = true // evaluating a receiver or callable may have effects
+		return
 	}
+	if h.scope.declared[name.Value] || h.in.globalTypes[name.Value] != nil {
+		h.priorRead = true // the callable itself is evaluated before its arguments
+	}
+	readBeforeCall := h.priorRead
+	for i := range call.Arguments {
+		h.walk(&call.Arguments[i])
+	}
+	cand := h.in.candidateOf(call)
+	if cand == nil {
+		if !h.in.readOnlyArgumentCall(call) || name.Value == "subslice" || name.Value == "subview" {
+			h.blocked = true
+		}
+		return
+	}
+	if h.blocked || readBeforeCall && cand.mayWriteCaller || !scalarTypeSyntax(cand.fn.ReturnType) {
+		h.blocked = true
+		return
+	}
+	stmts, tail, ok := h.in.expand(call, cand, h.scope, false)
+	if !ok || tail == nil || containsBlock(tail) || !h.in.accept(call, cand) {
+		h.blocked = true
+		return
+	}
+	result := h.in.resultName()
+	h.hoisted = append(h.hoisted, stmts...)
+	h.hoisted = append(h.hoisted, &ast.VariableDeclaration{
+		Token: call.Token, Name: identifierAt(call.Token, result),
+		Type: cloneExpression(cand.fn.ReturnType), Value: tail,
+	})
+	*slot = identifierAt(call.Token, result)
+	// Its actuals now execute in the hoisted statements. The expression
+	// retains only a read of a fresh temporary unknown to source helpers.
+	h.priorRead = readBeforeCall
 }
 
-// pureBuiltinCall reports whether a call names no user function: a type
-// conversion, len, or another builtin. Reordering a pure read across one
-// changes nothing but which trap fires first.
-func (in *inliner) pureBuiltinCall(call *ast.InvocationExpression) bool {
-	ident, ok := call.Function.(*ast.Identifier)
-	if !ok {
+// These builtins can inspect values or trap while evaluating actuals.
+// A call through a value, an ordinary function, or another builtin
+// conservatively requires earlier by-value arguments to be captured.
+func (in *inliner) readOnlyArgumentCall(call *ast.InvocationExpression) bool {
+	id, named := call.Function.(*ast.Identifier)
+	if !named || call.ResolvedMethod != "" || in.functions[id.Value] != nil {
 		return false
 	}
-	if in.functions[ident.Value] != nil {
-		return false
+	if scalarTypeSyntax(id) {
+		return true
 	}
-	switch ident.Value {
-	case "assert", "panic", "unreachable", "print", "println", "eprint", "eprintln", "exit":
-		return false
+	switch id.Value {
+	case "len", "view", "span", "subslice", "subview":
+		return true
 	}
-	return true
+	return false
 }
 
 func (in *inliner) candidateOf(call *ast.InvocationExpression) *inlineCandidate {
@@ -705,11 +841,16 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 			return nil, nil, false
 		}
 	}
+	lastWrite := ast.LastPotentialArgumentWrite(call.Arguments, in.readOnlyArgumentCall, in.operators)
+	maySubstitute := func(i int, p *ast.FunctionParameter) bool {
+		id, ok := call.Arguments[i].(*ast.Identifier)
+		return ok && i >= lastWrite && (scope.declared[id.Value] || !cand.mayWriteCaller) &&
+			!cand.assigned[p.Name.Value] && !cand.declared[id.Value] && !in.refinedParameter(p.Type) &&
+			(!cand.writesThroughParam || scalarTypeSyntax(p.Type) || spanOrViewSyntax(p.Type)) &&
+			in.declaredAs(scope, id.Value, p.Type)
+	}
 	for i, p := range cand.fn.Parameters {
-		if ident, isIdent := call.Arguments[i].(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) {
-			continue
-		}
-		if !scalarTypeSyntax(p.Type) {
+		if !scalarTypeSyntax(p.Type) && !maySubstitute(i, p) {
 			return nil, nil, false
 		}
 	}
@@ -721,8 +862,8 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	var stmts []ast.Statement
 	for i, p := range cand.fn.Parameters {
 		arg := call.Arguments[i]
-		if ident, isIdent := arg.(*ast.Identifier); isIdent && !cand.assigned[p.Name.Value] && !cand.declared[ident.Value] && !in.refinedParameter(p.Type) && in.declaredAs(scope, ident.Value, p.Type) {
-			rename[p.Name.Value] = ident.Value
+		if maySubstitute(i, p) {
+			rename[p.Name.Value] = arg.(*ast.Identifier).Value
 			continue
 		}
 		if literal, isLiteral := literalArgument(arg, p.Type); isLiteral && !cand.assigned[p.Name.Value] {
@@ -756,7 +897,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
 	stampSemanticContext(reflect.ValueOf(body), context)
-	renameBindings(reflect.ValueOf(body), rename)
+	renameBindings(reflect.ValueOf(body), rename, prefix)
 	if len(substitute) > 0 {
 		substituteBindings(reflect.ValueOf(body), substitute)
 	}
@@ -891,6 +1032,10 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// Quantifier binders exist only inside this body.
+			collectDeclaredNames(reflect.ValueOf(n.Body), into)
+			return false
 		case *ast.FunctionParameter:
 			if n.Name != nil {
 				into[n.Name.Value] = true
@@ -921,6 +1066,10 @@ func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// Quantifier binders exist only inside this body.
+			collectDeclaredTypes(reflect.ValueOf(n.Body), into)
+			return false
 		case *ast.FunctionParameter:
 			if n.Name != nil && n.Type != nil && !n.Variadic {
 				into[n.Name.Value] = n.Type
@@ -936,15 +1085,10 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 
 // declaredAs reports whether the caller's name is declared with exactly
 // the parameter's type spelling — the condition for substituting it for
-// the parameter. The inliner runs before the type checker, so a direct
-// substitution is the one place a call's argument would escape the
-// checker: the merged body reads the caller's variable where the callee
-// declared its parameter, and no seam remains to compare the two types
-// at. Same spelling, same type; anything else — another spelling, a
-// pattern binding or global the inliner has no type for, or a same-shape
-// phantom instantiation (Idx[Thread] for Idx[Timer]) — is bound through a
-// typed temporary, whose declaration the checker types as it would have
-// typed the argument.
+// the parameter. The source check has established assignability. The
+// independent check of the expanded body must still see the representation
+// and refinements the callee uses. Other scalar arguments retain a typed
+// temporary, and aggregate arguments that cannot substitute retain the call.
 func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expression) bool {
 	declared, known := scope.types[name]
 	if !known {
@@ -961,6 +1105,17 @@ func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expressio
 func collectReferencedNames(v reflect.Value, into map[string]bool) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			body := map[string]bool{}
+			collectReferencedNames(reflect.ValueOf(n.Body), body)
+			for _, binder := range n.Binders {
+				delete(body, binder.Name.Value)
+				collectReferencedNames(reflect.ValueOf(binder.Type), into)
+			}
+			for name := range body {
+				into[name] = true
+			}
+			return false
 		case *ast.Identifier:
 			into[n.Value] = true
 		case *ast.IndexExpression:
@@ -982,18 +1137,36 @@ func collectReferencedNames(v reflect.Value, into map[string]bool) {
 
 // collectWrites records which parameters the body assigns and whether it
 // writes an element or member through one.
-func collectWrites(v reflect.Value, params map[string]bool, cand *inlineCandidate) {
+func (in *inliner) collectWrites(v reflect.Value, params map[string]bool, cand *inlineCandidate) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.AssignmentStatement:
-			if n.Name != nil && params[n.Name.Value] {
+			if n.Name == nil {
+				cand.mayWriteCaller = true
+			} else if params[n.Name.Value] {
 				cand.assigned[n.Name.Value] = true
+			} else if !cand.declared[n.Name.Value] {
+				cand.mayWriteCaller = true
 			}
 		case *ast.IndexAssignmentStatement:
-			if root := indexRoot(n.Target); root != nil && params[root.Value] {
+			root := indexRoot(n.Target)
+			if root == nil || !cand.declared[root.Value] {
+				cand.mayWriteCaller = true
+			}
+			if root != nil && params[root.Value] {
 				cand.writesThroughParam = true
 				cand.writtenParams[root.Value] = true
 			}
+		case *ast.InvocationExpression:
+			if !in.readOnlyArgumentCall(n) {
+				cand.mayWriteCaller = true
+			}
+		case *ast.InfixExpression:
+			if in.operators[n.Operator] {
+				cand.mayWriteCaller = true
+			}
+		case *ast.UnsafeBlock:
+			cand.mayWriteCaller = true
 		}
 		return true
 	})
@@ -1148,9 +1321,25 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
 // renameBindings applies rename to every identifier occurrence that names a
 // binding: member labels, variant names, field accessors, and the type
 // annotations of declarations are left alone.
-func renameBindings(v reflect.Value, rename map[string]string) {
+func renameBindings(v reflect.Value, rename map[string]string, prefix string) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// The annotations are outside the binder scope. Only the body
+			// sees the fresh names, including under another quantifier.
+			inner := make(map[string]string, len(rename)+len(n.Binders))
+			for name, target := range rename {
+				inner[name] = target
+			}
+			nested := prefix + "q_"
+			for _, binder := range n.Binders {
+				from := binder.Name.Value
+				to := nested + from
+				inner[from] = to
+				binder.Name.Value, binder.Name.Token.Literal = to, to
+			}
+			renameBindings(reflect.ValueOf(n.Body), inner, nested)
+			return false
 		case *ast.Identifier:
 			if to, ok := rename[n.Value]; ok {
 				n.Value = to
@@ -1158,14 +1347,14 @@ func renameBindings(v reflect.Value, rename map[string]string) {
 			}
 		case *ast.IndexExpression:
 			if n.Dot {
-				renameBindings(reflect.ValueOf(n.Left), rename)
+				renameBindings(reflect.ValueOf(n.Left), rename, prefix)
 				return false
 			}
 		case *ast.FieldAccessorExpression:
 			return false
 		case *ast.VariantPattern:
 			if n.Payload != nil {
-				renameBindings(reflect.ValueOf(n.Payload), rename)
+				renameBindings(reflect.ValueOf(n.Payload), rename, prefix)
 			}
 			return false
 		case *ast.VariableDeclaration:
@@ -1175,7 +1364,7 @@ func renameBindings(v reflect.Value, rename map[string]string) {
 					n.Name.Token.Literal = to
 				}
 			}
-			renameBindings(reflect.ValueOf(n.Value), rename)
+			renameBindings(reflect.ValueOf(n.Value), rename, prefix)
 			return false
 		case *ast.BindingPattern:
 			if n.Name != nil {

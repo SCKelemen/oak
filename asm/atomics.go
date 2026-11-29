@@ -89,12 +89,14 @@ func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.Invoc
 			return nil, reason, false
 		}
 		value = v
-	case semir.AtomicBuiltinFetchAdd:
+	case semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		v, reason, ok := lo.lower(call.Arguments[1], w)
 		if !ok {
 			return nil, reason, false
 		}
-		value = binaryTerm("add", old, v)
+		// The fetch operator's name is the term operator's.
+		operator, _ := spec.Kind.FetchOperator()
+		value = binaryTerm(operator, old, v)
 	case semir.AtomicBuiltinCompareExchange:
 		expected, reason, ok := lo.lower(call.Arguments[1], w)
 		if !ok {

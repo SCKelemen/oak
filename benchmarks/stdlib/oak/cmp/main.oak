@@ -1,0 +1,132 @@
+// Benchmark entry points for the cmp package. The same in-place heapsort is
+// written three times: ordered by the machine `<`, by matching the Ordering
+// that cmp.compare returns, and over f64 by cmp.total_f64. The first two sort
+// the same u32 corpus, so their difference is the cost of the Ordering value.
+package main
+
+import("cmp")
+
+sift_direct: (items: [*]u32, start: u32, end: u32): () {
+  root: u32 = start
+  more: Bool = true
+  while more {
+    child: u32 = root * u32(2) + u32(1)
+    child >= end ? { more = false } | {
+      right: u32 = child + u32(1)
+      largest: u32 = right < end && items[child] < items[right] ? right | child
+      items[root] < items[largest] ? {
+        held: u32 = items[root]
+        items[root] = items[largest]
+        items[largest] = held
+        root = largest
+      } | { more = false }
+    }
+  }
+}
+
+pub bench_sort_direct: (items: [*]u32): () {
+  n: u32 = len(items)
+  n > u32(1) ? {
+    start: u32 = n / u32(2)
+    while start > u32(0) {
+      start = start - u32(1)
+      sift_direct(items, start, n)
+    }
+    end: u32 = n
+    while end > u32(1) {
+      end = end - u32(1)
+      held: u32 = items[0]
+      items[0] = items[end]
+      items[end] = held
+      sift_direct(items, u32(0), end)
+    }
+  }
+}
+
+sift_compare: (items: [*]u32, start: u32, end: u32): () {
+  root: u32 = start
+  more: Bool = true
+  while more {
+    child: u32 = root * u32(2) + u32(1)
+    child >= end ? { more = false } | {
+      right: u32 = child + u32(1)
+      largest: u32 = right < end && cmp.is_less(cmp.compare(items[child], items[right])) ? right | child
+      cmp.compare(items[root], items[largest]) ?
+        | .Less => {
+          held: u32 = items[root]
+          items[root] = items[largest]
+          items[largest] = held
+          root = largest
+        }
+        | .Equal => { more = false }
+        | .Greater => { more = false }
+    }
+  }
+}
+
+pub bench_sort_compare: (items: [*]u32): () {
+  n: u32 = len(items)
+  n > u32(1) ? {
+    start: u32 = n / u32(2)
+    while start > u32(0) {
+      start = start - u32(1)
+      sift_compare(items, start, n)
+    }
+    end: u32 = n
+    while end > u32(1) {
+      end = end - u32(1)
+      held: u32 = items[0]
+      items[0] = items[end]
+      items[end] = held
+      sift_compare(items, u32(0), end)
+    }
+  }
+}
+
+sift_total: (items: [*]f64, start: u32, end: u32): () {
+  root: u32 = start
+  more: Bool = true
+  while more {
+    child: u32 = root * u32(2) + u32(1)
+    child >= end ? { more = false } | {
+      right: u32 = child + u32(1)
+      largest: u32 = right < end && cmp.is_less(cmp.total_f64(items[child], items[right])) ? right | child
+      cmp.is_less(cmp.total_f64(items[root], items[largest])) ? {
+        held: f64 = items[root]
+        items[root] = items[largest]
+        items[largest] = held
+        root = largest
+      } | { more = false }
+    }
+  }
+}
+
+pub bench_sort_total: (items: [*]f64): () {
+  n: u32 = len(items)
+  n > u32(1) ? {
+    start: u32 = n / u32(2)
+    while start > u32(0) {
+      start = start - u32(1)
+      sift_total(items, start, n)
+    }
+    end: u32 = n
+    while end > u32(1) {
+      end = end - u32(1)
+      held: f64 = items[0]
+      items[0] = items[end]
+      items[end] = held
+      sift_total(items, u32(0), end)
+    }
+  }
+}
+
+// Clamps every element into [low, high] in place.
+pub bench_clamp: (items: [*]u32, low: u32, high: u32): () {
+  i: u32 = 0
+  while i < len(items) {
+    items[i] = cmp.clamp(items[i], low, high)
+    i = i + u32(1)
+  }
+}
+
+main: (): i32 = 0

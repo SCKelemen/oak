@@ -18,12 +18,16 @@ import (
 // prove --witness` evaluates it in the compiled program as well, so a law
 // about the backend's own lowering (a protocol's table, an intrinsic's
 // portable form) is checked where it runs. The witness is a syntax
-// rewrite: `main` is replaced by a driver that loops over the same domains
-// through the width-conversion rows, calls each theorem, and exits with
+// rewrite that preserves the original `main`. A fresh process entry loops over
+// the same domains through the width-conversion rows, calls each theorem, and exits with
 // the 1-based index of the first theorem that fails, zero when all hold.
 // Parameters the driver can enumerate are u8, u16, i8, i16, Bool, and
 // payload-free sum types (declared, or a protocol's state type); a theorem
 // with any other parameter is left to the interpreter's verdict.
+
+// WitnessBatchSize is the number of one-based failure indices an ordinary
+// program exit status can transmit. Zero means every row in the batch passed.
+const WitnessBatchSize = 255
 
 // WitnessPlan is what the rewrite covered, in the order the driver checks.
 type WitnessPlan struct {
@@ -53,24 +57,21 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 	decided := map[string]bool{}
 	exhaustive := map[string]bool{}
 	for _, r := range results {
-		if r.Status == Decided {
+		if r.Status == Decided && !r.Invariant {
 			decided[r.Name] = true
 			exhaustive[r.Name] = strings.HasPrefix(r.Detail, "all ")
 		}
 	}
 	return func(tree *compiler.SyntaxTree) error {
+		plan.Covered = nil
 		plan.Skipped = map[string]string{}
 		enums := enumDomains(tree)
 		var driver strings.Builder
-		driver.WriteString("main: (): i32 {\n  witness_failing: u32 = 0\n")
+		entry := witnessEntryName(tree.Root)
+		fmt.Fprintf(&driver, "%s: (): i32 {\n", entry)
 		index := 0
-		kept := make([]ast.Statement, 0, len(tree.Root.Statements))
 		for _, stmt := range tree.Root.Statements {
 			fn, isFn := stmt.(*ast.FunctionStatement)
-			if isFn && fn.Name != nil && fn.Name.Value == "main" && fn.Receiver == nil {
-				continue // the driver is the program's main
-			}
-			kept = append(kept, stmt)
 			if !isFn || !fn.Theorem || fn.Name == nil || !decided[fn.Name.Value] {
 				continue
 			}
@@ -81,18 +82,38 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 				}
 				continue
 			}
+			if index == WitnessBatchSize {
+				return fmt.Errorf("prove: more than %d enumerable theorems in one compiled witness batch", WitnessBatchSize)
+			}
 			index++
 			plan.Covered = append(plan.Covered, fn.Name.Value)
 			driver.WriteString(body)
 		}
-		driver.WriteString("  i32_bits_u32(witness_failing)\n}\n")
+		driver.WriteString("  0\n}\n")
 		p := parser.New(layout.New(scanner.New(driver.String())))
 		program := p.ParseProgram()
 		if errs := p.Errors(); len(errs) != 0 {
 			return fmt.Errorf("prove: witness driver: %s", strings.Join(errs, "; "))
 		}
-		tree.Root.Statements = append(kept, program.Statements...)
+		tree.AppendEntry(entry, program)
 		return nil
+	}
+}
+
+// witnessEntryName chooses an unused identifier in the already elaborated tree.
+func witnessEntryName(root *ast.Program) string {
+	const prefix = "wit_entry"
+	used := map[string]bool{}
+	walkAST(root, func(n ast.Node) {
+		if id, ok := n.(*ast.Identifier); ok && strings.HasPrefix(id.Value, prefix) {
+			used[id.Value] = true
+		}
+	})
+	for suffix := 0; ; suffix++ {
+		name := fmt.Sprintf("%s%d", prefix, suffix)
+		if !used[name] {
+			return name
+		}
 	}
 }
 
@@ -146,65 +167,72 @@ func enumDomains(tree *compiler.SyntaxTree) map[string][]string {
 func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index int, cases int) (string, string) {
 	var out strings.Builder
 	indent := "  "
-	out.WriteString(indent + "{\n")
-	indent += "  "
 	var args []string
 	total := 1
-	for i, param := range fn.Parameters {
+	if len(fn.Parameters) > 0 {
+		// A single-iteration loop gives these counters their own lexical
+		// scope and propagates an early return from any inner loop.
+		out.WriteString(indent + "while true {\n")
+		indent += "  "
+	}
+	for _, param := range fn.Parameters {
 		typeName, isIdent := param.Type.(*ast.Identifier)
 		if !isIdent || param.Variadic {
 			return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", param.Name.Value, param.Type.String())
 		}
-		counter := fmt.Sprintf("witness_k%d", i)
-		name := param.Name.Value
+		// Source parameter names already coexist with all visible globals.
+		// Use them as rank counters and convert at the call, so the driver
+		// needs no additional value bindings or private counter names.
+		counter := param.Name.Value
 		var count int
-		var binding string
+		var value string
 		switch typeName.Value {
 		case "u8":
-			count, binding = 256, fmt.Sprintf("%s: u8 = u8_trunc_u32(%s)", name, counter)
+			count, value = 256, "u8_trunc_u32("+counter+")"
 		case "u16":
-			count, binding = 65536, fmt.Sprintf("%s: u16 = u16_trunc_u32(%s)", name, counter)
+			count, value = 65536, "u16_trunc_u32("+counter+")"
 		case "i8":
-			count, binding = 256, fmt.Sprintf("%s: i8 = i8_bits_u8(u8_trunc_u32(%s))", name, counter)
+			count, value = 256, "i8_bits_u8(u8_trunc_u32("+counter+"))"
 		case "i16":
-			count, binding = 65536, fmt.Sprintf("%s: i16 = i16_bits_u16(u16_trunc_u32(%s))", name, counter)
+			count, value = 65536, "i16_bits_u16(u16_trunc_u32("+counter+"))"
 		case "Bool":
-			count, binding = 2, fmt.Sprintf("%s: Bool = %s == u32(1)", name, counter)
+			count, value = 2, counter+" == u32(1)"
 		default:
 			variants, isEnum := enums[typeName.Value]
 			if !isEnum {
-				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", name, typeName.Value)
+				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", counter, typeName.Value)
 			}
 			count = len(variants)
 			var chain strings.Builder
 			for k, variant := range variants {
-				if k == len(variants)-1 {
-					fmt.Fprintf(&chain, "%s.%s", typeName.Value, variant)
-				} else {
-					fmt.Fprintf(&chain, "%s == u32(%d) ? %s.%s | ", counter, k, typeName.Value, variant)
+				if k < count-1 {
+					fmt.Fprintf(&chain, "%s == u32(%d) ? ", counter, k)
+				}
+				fmt.Fprintf(&chain, "%s.%s", typeName.Value, variant)
+				if k < count-1 {
+					chain.WriteString(" | ")
 				}
 			}
-			binding = fmt.Sprintf("%s: %s = %s", name, typeName.Value, chain.String())
+			value = chain.String()
 		}
-		total *= count
-		if total > cases {
+		if count == 0 || total > cases/count {
 			return "", fmt.Sprintf("the domain exceeds %d cases", cases)
 		}
+		total *= count
 		fmt.Fprintf(&out, "%s%s: u32 = 0\n%swhile %s < u32(%d) {\n", indent, counter, indent, counter, count)
 		indent += "  "
-		fmt.Fprintf(&out, "%s%s\n", indent, binding)
-		args = append(args, name)
+		args = append(args, value)
 	}
-	fmt.Fprintf(&out, "%s%s(%s) ? { } | { witness_failing = witness_failing == u32(0) ? u32(%d) | witness_failing }\n",
-		indent, fn.Name.Value, strings.Join(args, ", "), index)
+	fmt.Fprintf(&out, "%s%s(%s) ? { } | { return i32(%d) }\n", indent, fn.Name.Value, strings.Join(args, ", "), index)
 	for i := len(fn.Parameters) - 1; i >= 0; i-- {
-		counter := fmt.Sprintf("witness_k%d", i)
+		counter := fn.Parameters[i].Name.Value
 		fmt.Fprintf(&out, "%s%s = %s + u32(1)\n", indent, counter, counter)
 		indent = indent[:len(indent)-2]
 		out.WriteString(indent + "}\n")
 	}
-	indent = indent[:len(indent)-2]
-	out.WriteString(indent + "}\n")
+	if len(fn.Parameters) > 0 {
+		out.WriteString(indent + "break\n  }\n")
+	}
 	return out.String(), ""
 }
 
@@ -212,21 +240,21 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 // driver's status (the 1-based index of the first failing theorem, zero
 // when all hold).
 func ApplyWitness(results []Result, plan WitnessPlan, exit int) []Result {
-	covered := map[string]bool{}
-	for _, name := range plan.Covered {
-		covered[name] = true
+	if exit < 0 || exit > len(plan.Covered) || len(plan.Covered) > WitnessBatchSize {
+		return results
 	}
-	failing := ""
-	if exit > 0 && exit <= len(plan.Covered) {
-		failing = plan.Covered[exit-1]
+	ranks := make(map[string]int, len(plan.Covered))
+	for i, name := range plan.Covered {
+		ranks[name] = i + 1
 	}
 	for i, r := range results {
+		rank := ranks[r.Name]
 		switch {
-		case r.Name == failing:
-			results[i] = Result{Name: r.Name, Status: Refuted,
-				Detail: "the compiled program disagrees with the interpreter (" + r.Detail + ")"}
-		case covered[r.Name] && exit >= 0:
+		case rank == 0:
+		case exit == 0 || rank < exit:
 			results[i].Detail += "; witnessed in the compiled program"
+		case rank == exit:
+			results[i] = Result{Name: r.Name, Status: Refuted, Detail: "the compiled program disagrees with the interpreter (" + r.Detail + ")"}
 		}
 	}
 	return results

@@ -3,6 +3,8 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -85,10 +87,20 @@ func (p *Program) SetTrailingTrivia(trivia []token.Token) {
 	p.TrailingTriviaTokens = trivia
 }
 
+// IdentifierOrigin records how a lowered identifier obtained its spelling.
+type IdentifierOrigin uint8
+
+const (
+	OriginalIdentifier IdentifierOrigin = iota
+	GeneratedIdentifier
+	RenamedSourceIdentifier
+)
+
 type Identifier struct {
 	BaseNode
-	Token token.Token // 'ident' token
-	Value string
+	Token  token.Token // 'ident' token
+	Value  string
+	Origin IdentifierOrigin
 	// Cache is the interpreter's resolution cache for this occurrence: the
 	// scope distance and slot where the name was last found, packed as
 	// hops<<16 | slot+1, zero when unknown. It is read and written with
@@ -99,6 +111,19 @@ type Identifier struct {
 	// as of type-declaration generation NotType-1 (zero: unknown), read
 	// and written with sync/atomic (object.ADTGeneration).
 	NotType uint32
+}
+
+// SourceSpelling is the name subject to source-level reservations. A generated
+// identifier has no source spelling. A renamed binding retains its source token.
+func (i *Identifier) SourceSpelling() string {
+	switch i.Origin {
+	case GeneratedIdentifier:
+		return ""
+	case RenamedSourceIdentifier:
+		return i.Token.Literal
+	default:
+		return i.Value
+	}
 }
 
 func (i *Identifier) expressionNode()      {}
@@ -133,8 +158,11 @@ type IntegerLiteral struct {
 	Value int64
 	// Wide marks a literal above the signed 64-bit range (2^63 .. 2^64-1):
 	// Value then holds the unsigned magnitude's two's-complement bit
-	// pattern, and only u64/uint/uptr contexts admit the literal.
+	// pattern. Only unsigned contexts of at least 64 bits admit it.
 	Wide bool
+	// CheckedU128 requests the two-word carrier for a contextually typed
+	// literal, including values whose magnitude fits in a single byte.
+	CheckedU128 bool `json:"-"`
 }
 
 // Magnitude returns the literal's unsigned value (the full u64 range).
@@ -220,8 +248,10 @@ type RecordLiteral struct {
 	// Extension is the row variable in { r | name: string }.
 	// It is type-level metadata and has no runtime representation.
 	Extension *Identifier
-	TypeName  *Identifier       // optional type name for type-qualified literals: TypeName{ ... }
-	Layout    *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
+	TypeName  *Identifier // optional type name for type-qualified literals: TypeName{ ... }
+	// CheckedTypeName retains a contextual nominal type when a later pass clones the literal.
+	CheckedTypeName string            `json:"-"`
+	Layout          *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
 }
 
 // RecordLayoutSpec is the source-declared layout discipline of a struct type
@@ -260,6 +290,47 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 		return nil
 	}
 	return rl.FieldOrder
+}
+
+// FieldNames returns every field name: source order where it is known, then
+// any field present only in the Fields map, sorted. A pass that checks or
+// reports per field iterates these names rather than the map, so its
+// diagnostics, and which field fails first, never depend on Go's map
+// iteration order. Values are read from Fields, which rewrites keep current.
+func (rl *RecordLiteral) FieldNames() []string {
+	names := make([]string, 0, len(rl.Fields))
+	for name := range rl.FieldValues {
+		names = append(names, name)
+	}
+	return names
+}
+
+// FieldValues visits the current expressions in written order. Rewrites
+// may replace the lookup-map values while preserving field names and order.
+// Legacy map-only literals use a deterministic order.
+func (rl *RecordLiteral) FieldValues(yield func(string, Expression) bool) {
+	if len(rl.FieldOrder) == len(rl.Fields) {
+		complete := true
+		for _, field := range rl.FieldOrder {
+			if _, present := rl.Fields[field.Name]; !present {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			for _, field := range rl.FieldOrder {
+				if !yield(field.Name, rl.Fields[field.Name]) {
+					return
+				}
+			}
+			return
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rl.Fields)) {
+		if !yield(name, rl.Fields[name]) {
+			return
+		}
+	}
 }
 
 func (rl *RecordLiteral) expressionNode()      {}
@@ -498,6 +569,10 @@ type BlockStatement struct {
 	// the tail's type, binds a valued tail to a temporary before them and
 	// resets this to zero.
 	DeferredFrom int
+	// DeferredAt aligns with the deferred suffix. Each entry is the
+	// number of ordinary statements preceding its source registration.
+	// The return lowering uses it to unwind just the reached defers.
+	DeferredAt []int
 }
 
 func (bs *BlockStatement) statementNode()       {}
@@ -522,6 +597,8 @@ func (bs *BlockStatement) String() string {
 // block's value is the trailing expression statement's expression, or unit
 // when the block is empty or ends with a non-expression statement.
 type BlockExpression struct {
+	// ReturnContinuation marks a parser-generated statement sequence that shares its enclosing lexical scope.
+	ReturnContinuation bool `json:"-"`
 	BaseNode
 	Token token.Token // { token
 	Block *BlockStatement
@@ -545,7 +622,7 @@ func (be *BlockExpression) Result() Expression {
 	if be.Block == nil || len(be.Block.Statements) == 0 {
 		return nil
 	}
-	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok {
+	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok && !exprStmt.Discard {
 		return exprStmt.Expression
 	}
 	return nil
@@ -672,6 +749,17 @@ func (fl *FunctionLiteral) String() string {
 	return out.String()
 }
 
+// CallBinding identifies the dispatch path selected while checking an invocation.
+// The same identifier can be a compiler intrinsic or a value in scope.
+type CallBinding uint8
+
+const (
+	CallUnresolved CallBinding = iota
+	CallIntrinsic
+	CallPackageBinding
+	CallValue
+)
+
 type InvocationExpression struct {
 	BaseNode
 	Token     token.Token // ( token
@@ -683,7 +771,8 @@ type InvocationExpression struct {
 	// (it is not an argument, so explicit argument indices never shift);
 	// the backend lowers the call to the method's C function with the
 	// receiver as its first parameter (docs/spec/90-backend.md).
-	ResolvedMethod string `json:",omitempty"`
+	ResolvedMethod string      `json:",omitempty"`
+	CheckedBinding CallBinding `json:"-"`
 }
 
 func (ie InvocationExpression) expressionNode()      {}
@@ -705,8 +794,25 @@ func (ie InvocationExpression) String() string {
 
 }
 
+// ReturnFieldContext records the source of a record field's expected type when
+// return lowering has to evaluate that field before the record constructor.
+type ReturnFieldContext struct {
+	Name        string
+	Constructor *Identifier
+	Annotation  Expression
+	Binding     *Identifier
+	// Parameter is one-based for a named call, zero for assignment.
+	Parameter int
+}
+
 // Variable declaration: a: type = value or a: type
 type VariableDeclaration struct {
+	// ReturnPlace marks a compiler-created operand binding for a store or
+	// index receiver. Checking keeps an owned place in its original storage
+	// while a view or span binding snapshots the descriptor.
+	ReturnPlace bool                `json:"-"`
+	ReturnField *ReturnFieldContext `json:"-"`
+
 	BaseNode
 	Token token.Token
 	Name  *Identifier
@@ -900,6 +1006,59 @@ func (ve *VariantExpression) String() string {
 		out.WriteRune(')')
 	}
 	return out.String()
+}
+
+// BoolBranches recognizes a Bool condition match: two arms whose
+// patterns are the true/false literals (a trailing wildcard covers the
+// remaining case). Returns the branch bodies.
+func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok bool) {
+	if match == nil || match.Scrutinee == nil || len(match.Arms) != 2 {
+		return nil, nil, false
+	}
+	for i, arm := range match.Arms {
+		if arm == nil {
+			return nil, nil, false
+		}
+		switch pattern := arm.Pattern.(type) {
+		case *LiteralPattern:
+			boolLit, isBool := pattern.Value.(*Boolean)
+			if !isBool {
+				return nil, nil, false
+			}
+			if boolLit.Value {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		case *WildcardPattern:
+			if i != 1 {
+				return nil, nil, false
+			}
+			if trueBody == nil {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
+		default:
+			return nil, nil, false
+		}
+	}
+	if trueBody == nil || falseBody == nil {
+		return nil, nil, false
+	}
+	return trueBody, falseBody, true
+}
+
+// BindsPayload reports whether an arm introduces a payload with this name.
+func (match *MatchExpression) BindsPayload(name string) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*VariantPattern); ok {
+			if payload, ok := variant.Payload.(*BindingPattern); ok && payload.Name != nil && payload.Name.Value == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (me *MatchExpression) expressionNode()      {}
@@ -1316,6 +1475,17 @@ func (l *LawClause) String() string {
 	return l.Name + "(" + l.Argument.String() + ")"
 }
 
+// ProtocolProofOrigin identifies a theorem emitted by the protocol generator.
+// An invariant obligation carries its owner, a guard pair its two lines.
+type ProtocolProofOrigin struct {
+	Invariant string
+	Protocol  string
+	Step      string
+	State     string
+	First     int
+	Second    int
+}
+
 type FunctionStatement struct {
 	BaseNode
 	Token      token.Token        // 'fn' token
@@ -1330,7 +1500,8 @@ type FunctionStatement struct {
 	// (docs/spec/125-verification.md): a Bool-valued function whose
 	// parameters are universally quantified. It is checked and compiled as
 	// an ordinary function; `oak prove` discharges it.
-	Theorem bool
+	Theorem       bool
+	ProtocolProof *ProtocolProofOrigin // nil for source declarations
 	// ExternSymbol, when non-empty, marks an extern C binding
 	// (docs/spec/92-ffi.md section 2.3): the definition was
 	// `c.extern("symbol")`, the function has no Oak body, and calls
@@ -1444,6 +1615,21 @@ type EffectName struct {
 
 func (e *EffectName) TokenLiteral() string { return e.Token.Literal }
 func (e *EffectName) String() string       { return e.Namespace + "." + e.Name }
+
+// BindingName identifies a top-level function or receiver method in the
+// checked call graph. The loader has already qualified imported names.
+func (fn *FunctionStatement) BindingName() string {
+	if fn == nil || fn.Name == nil {
+		return ""
+	}
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
+		return ""
+	}
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
 
 func (fs *FunctionStatement) statementNode()       {}
 func (fs *FunctionStatement) TokenLiteral() string { return fs.Token.Literal }
@@ -1733,8 +1919,9 @@ func (ub *UnsafeBlock) String() string {
 	return out.String()
 }
 
-// REPLCommand represents a REPL directive like :exit, :quit, :help
-// These are part of the language syntax and are type-checked
+// REPLCommand represents a REPL directive like :exit, :quit, :help.
+// A directive is REPL input, not Oak source: only the REPL's parser
+// (parser.NewREPL) produces this node, and no compilation unit holds one.
 type REPLCommand struct {
 	BaseNode
 	Token token.Token  // ':' token

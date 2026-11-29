@@ -129,8 +129,12 @@ func TestWasmForwardAdmission(t *testing.T) {
 
 func TestWasmForwardDepthLimit(t *testing.T) {
 	engine := wasmtest.Require(t)
-	var modules []string
-	for _, n := range []int{127, 128} {
+	type fixture struct {
+		Blocks int    `json:"blocks"`
+		Module string `json:"module"`
+	}
+	var modules []fixture
+	for _, n := range []int{127, 128, maxCFGBlocks, maxCFGBlocks + 1} {
 		skips := make([]int, n-1)
 		for i := range skips {
 			skips[i] = i + 1
@@ -147,10 +151,16 @@ func TestWasmForwardDepthLimit(t *testing.T) {
 		// An unused signed division adds an internal if at maximum nesting.
 		cfg.Blocks[0].Operations = append(cfg.Blocks[0].Operations, optir.Operation{Code: optir.OpIntDiv, Results: []optir.Value{{ID: 10000, Type: "i64"}}, Operands: []optir.ValueID{1, 2}, Effects: []optir.Effect{optir.EffectTrap}})
 		m, err := Emit([]optir.CFG{cfg})
+		if n > maxCFGBlocks {
+			if err == nil || len(m.Bytes) != 0 {
+				t.Fatalf("materialized graph beyond block limit: %d", n)
+			}
+			continue
+		}
 		if err != nil {
 			t.Fatal(n, err)
 		}
-		modules = append(modules, base64.StdEncoding.EncodeToString(m.Bytes))
+		modules = append(modules, fixture{Blocks: n, Module: base64.StdEncoding.EncodeToString(m.Bytes)})
 		// Pin the route: the 128-block graph must keep the dispatcher. The
 		// admitted 127-block graph must not silently retreat from this boundary.
 		// Inspect the materialized body through the same private helper setup as
@@ -219,11 +229,11 @@ func TestWasmForwardDepthLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := `
-for(const [index,encoded] of JSON.parse(typeof Deno!=="undefined"?Deno.args[0]:process.argv[1]).entries()){
+for(const {blocks, module: encoded} of JSON.parse(typeof Deno!=="undefined"?Deno.args[0]:process.argv[1])){
   const e=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))),{}).exports;
   for(const [x,y] of [[1n,2n],[-9223372036854775808n,-1n]]){
     let a=x,b=y;
-    for(let i=0;i<126+index;i++){const sum=BigInt.asIntN(64,a+b);if(a<b)a=sum;else [a,b]=[b,sum]}
+    for(let i=0;i<blocks-1;i++){const sum=BigInt.asIntN(64,a+b);if(a<b)a=sum;else [a,b]=[b,sum]}
     if(e.forward(x,y)!==BigInt.asIntN(64,a+b))throw Error("limit result mismatch");
   }
   let trapped=false;try{e.forward(1n,0n)}catch(err){if(!(err instanceof WebAssembly.RuntimeError))throw err;trapped=true}

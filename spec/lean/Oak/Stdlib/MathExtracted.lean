@@ -1602,28 +1602,33 @@ def asin (x : Float) (fuel : Nat) : Option (Float) := do
   let ix : UInt64 := (hx &&& (2147483647 : UInt64))
   let r2 ← (
     if (decide (ix >= (1072693248 : UInt64))) then (do
-      let r3 ← low_word x fuel
-      let r4 ← (
-        if ((ix == (1072693248 : UInt64)) && (r3 == (0 : UInt64))) then (do
+      let r3 ← (
+        if (ix == (1072693248 : UInt64)) then (do
+          let r4 ← low_word x fuel
+          pure (r4 == (0 : UInt64)))
+        else (do
+          pure false))
+      let r5 ← (
+        if r3 then (do
           pure (x * PIO2_HI))
         else (do
-          let r5 ← nan  fuel
-          pure r5))
-      pure r4)
+          let r6 ← nan  fuel
+          pure r6))
+      pure r5)
     else (do
-      let r6 ← (
+      let r7 ← (
         if (decide (ix < (1071644672 : UInt64))) then (do
-          let r7 ← (
+          let r8 ← (
             if (decide (ix < (1045430272 : UInt64))) then (do
               pure x)
             else (do
-              let r8 ← asin_ratio (x * x) fuel
-              pure (x + (x * r8))))
-          pure r7)
+              let r9 ← asin_ratio (x * x) fuel
+              pure (x + (x * r9))))
+          pure r8)
         else (do
-          let r9 ← asin_large x hx ix fuel
-          pure r9))
-      pure r6))
+          let r10 ← asin_large x hx ix fuel
+          pure r10))
+      pure r7))
   pure r2
 
 def acos_negative (x : Float) (fuel : Nat) : Option (Float) := do
@@ -1650,34 +1655,39 @@ def acos (x : Float) (fuel : Nat) : Option (Float) := do
   let negative : Bool := (decide (hx >= (2147483648 : UInt64)))
   let r2 ← (
     if (decide (ix >= (1072693248 : UInt64))) then (do
-      let r3 ← low_word x fuel
-      let r4 ← (
-        if ((ix == (1072693248 : UInt64)) && (r3 == (0 : UInt64))) then (do
+      let r3 ← (
+        if (ix == (1072693248 : UInt64)) then (do
+          let r4 ← low_word x fuel
+          pure (r4 == (0 : UInt64)))
+        else (do
+          pure false))
+      let r5 ← (
+        if r3 then (do
           pure (if negative then ((Float.ofBits (0x4000000000000000 : UInt64) /- 2.0 -/) * PIO2_HI) else (Float.ofBits (0x0000000000000000 : UInt64) /- 0.0 -/)))
         else (do
-          let r5 ← nan  fuel
-          pure r5))
-      pure r4)
+          let r6 ← nan  fuel
+          pure r6))
+      pure r5)
     else (do
-      let r6 ← (
+      let r7 ← (
         if (decide (ix < (1071644672 : UInt64))) then (do
-          let r7 ← (
+          let r8 ← (
             if (decide (ix <= (1012924416 : UInt64))) then (do
               pure PIO2_HI)
             else (do
-              let r8 ← asin_ratio (x * x) fuel
-              pure (PIO2_HI - (x - (PIO2_LO - (x * r8))))))
-          pure r7)
+              let r9 ← asin_ratio (x * x) fuel
+              pure (PIO2_HI - (x - (PIO2_LO - (x * r9))))))
+          pure r8)
         else (do
-          let r9 ← (
+          let r10 ← (
             if negative then (do
-              let r10 ← acos_negative x fuel
-              pure r10)
+              let r11 ← acos_negative x fuel
+              pure r11)
             else (do
-              let r11 ← acos_positive x fuel
-              pure r11))
-          pure r9))
-      pure r6))
+              let r12 ← acos_positive x fuel
+              pure r12))
+          pure r10))
+      pure r7))
   pure r2
 
 def expo2 (x : Float) (fuel : Nat) : Option (Float) := do

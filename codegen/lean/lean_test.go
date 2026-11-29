@@ -565,3 +565,14 @@ func TestExtractionUnsignedSignedWidening(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckedStringConstructionStaysInSelectedArm(t *testing.T) {
+	out, err := extract(t, `pick: (take: Bool, xs: []u8): string = take ? str_from_utf8(xs) | "ok"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, guard := strings.Index(out, "if take then (do"), strings.Index(out, "Oak.Utf8Exec.valid")
+	if branch < 0 || guard < branch {
+		t.Fatalf("UTF-8 validation escaped its arm:\n%s", out)
+	}
+}

@@ -15,12 +15,31 @@ import (
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-// floatOf builds a Float of the given width, rounding the value once.
+// floatOf builds a Float of the given width, rounding the value once. A NaN
+// is not rounded: it keeps its sign and quiet bit, and at 32 bits the part
+// of its payload binary32 holds (object.Float32FromBits), so the results of
+// the bit operations (abs, copysign) carry a signaling NaN through.
 func floatOf(value float64, bits int) *object.Float {
 	if bits == 32 {
-		value = float64(float32(value))
+		if value != value {
+			value = object.Float32FromBits(object.Float32Bits(value))
+		} else {
+			value = float64(float32(value))
+		}
 	}
 	return &object.Float{Value: value, Bits: bits}
+}
+
+// quietNaN is the NaN an IEEE operation delivers for a NaN operand: the
+// operand with its quiet bit set (docs/spec/20-types.md section 11.3.3, NaN
+// payloads). Numbers pass through. The conversions between formats and the
+// integer roundings apply it, so their result does not depend on whether
+// the host computes them with an instruction (which quiets) or in software.
+func quietNaN(value float64) float64 {
+	if value != value {
+		return math.Float64frombits(math.Float64bits(value) | 1<<51)
+	}
+	return value
 }
 
 // evalFloatLiteral rounds the literal to the width the checker recorded for
@@ -93,8 +112,13 @@ func evalFloatConstructor(typeName string, arg object.Object) object.Object {
 		return newError("primitive constructor %s requires a floating-point argument, got %s", typeName, arg.Type())
 	}
 	// A storage format widens exactly: its Value already is the widened
-	// number (section 11.3.1).
-	return floatOf(value.Value, typechecker.FloatBits(typeName))
+	// number (section 11.3.1). Widening is a conversion, so a signaling NaN
+	// arrives quiet; the constructor at the value's own width is a copy.
+	bits := typechecker.FloatBits(typeName)
+	if bits == value.Bits && value.Format == "" {
+		return &object.Float{Value: value.Value, Bits: bits}
+	}
+	return floatOf(quietNaN(value.Value), bits)
 }
 
 // evalFloatConversion evaluates the float rows of {target}_{op}_{source}.
@@ -126,14 +150,17 @@ func evalFloatConversion(name, target, op, source string, operand object.Object,
 			}
 			return floatOf(float64(v.Value), bits)
 		case *object.Float:
-			return floatOf(v.Value, bits)
+			// f32_round_f64 is a conversion: a NaN arrives quiet.
+			return floatOf(quietNaN(v.Value), bits)
 		}
 	case "bits":
 		switch v := operand.(type) {
 		case *object.Integer:
 			switch target {
 			case "f32":
-				return &object.Float{Value: float64(math.Float32frombits(uint32(v.Value))), Bits: 32}
+				// Reinterpretation keeps every bit, a signaling NaN's
+				// included (section 11.3.4).
+				return &object.Float{Value: object.Float32FromBits(uint32(v.Value)), Bits: 32}
 			case "f16", "bf16", "f8e4m3", "f8e5m2":
 				return storageFloat(target, uint16(v.Value))
 			}
@@ -143,7 +170,7 @@ func evalFloatConversion(name, target, op, source string, operand object.Object,
 			case 8, 16:
 				return &object.Integer{Value: int64(StorageBits(v))}
 			case 32:
-				return &object.Integer{Value: int64(math.Float32bits(float32(v.Value)))}
+				return &object.Integer{Value: int64(object.Float32Bits(v.Value))}
 			}
 			return &object.Integer{Value: int64(math.Float64bits(v.Value))}
 		}
@@ -249,7 +276,7 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 	values := make([]float64, 0, len(call.Arguments))
 	for _, arg := range call.Arguments {
 		evaluated := Eval(arg, env)
-		if isError(evaluated) {
+		if isAbrupt(evaluated) {
 			return evaluated, true
 		}
 		f, isFloat := evaluated.(*object.Float)
@@ -283,15 +310,15 @@ func evalFloatIntrinsic(name string, call *ast.InvocationExpression, env *object
 	case "copysign":
 		return num(math.Copysign(values[0], values[1])), true
 	case "floor":
-		return num(math.Floor(values[0])), true
+		return num(quietNaN(math.Floor(values[0]))), true
 	case "ceil":
-		return num(math.Ceil(values[0])), true
+		return num(quietNaN(math.Ceil(values[0]))), true
 	case "trunc":
-		return num(math.Trunc(values[0])), true
+		return num(quietNaN(math.Trunc(values[0]))), true
 	case "round":
-		return num(math.Round(values[0])), true
+		return num(quietNaN(math.Round(values[0]))), true
 	case "round_even":
-		return num(math.RoundToEven(values[0])), true
+		return num(quietNaN(math.RoundToEven(values[0]))), true
 	case "min":
 		return num(ieeeMinimum(values[0], values[1])), true
 	case "max":
@@ -388,7 +415,7 @@ func isNormal(x float64, width int) bool {
 func totalOrder(a, b float64, width int) bool {
 	key := func(x float64) int64 {
 		if width == 32 {
-			bits := int32(math.Float32bits(float32(x)))
+			bits := int32(object.Float32Bits(x))
 			if bits < 0 {
 				bits ^= 0x7FFFFFFF
 			}
@@ -512,7 +539,11 @@ func float32ToBfloat16(x float32) uint16 {
 	return uint16(upper)
 }
 
-// storageFloat builds the storage-format object for a bit pattern.
+// storageFloat builds the storage-format object for a bit pattern. A NaN
+// pattern is held exactly, like an f32's (object.Float32FromBits): its sign
+// and fraction sit at the top of the binary32 fraction with no quiet bit
+// forced, so StorageBits returns the pattern that was stored. Widening it
+// to f32 is the conversion, which quiets (evalFloatConstructor).
 func storageFloat(format string, bits uint16) *object.Float {
 	var value float32
 	width := 16
@@ -525,23 +556,42 @@ func storageFloat(format string, bits uint16) *object.Float {
 		value, width = F8E4M3ToFloat32(uint8(bits)), 8
 	case "f8e5m2":
 		value, width = F8E5M2ToFloat32(uint8(bits)), 8
+		if bits&0x7C == 0x7C && bits&0x3 != 0 {
+			// F8E5M2ToFloat32 is the widening, which sets the quiet bit.
+			value = math.Float32frombits(uint32(bits&0x80)<<24 | 0x7F800000 | uint32(bits&0x3)<<21)
+		}
 	}
-	return &object.Float{Value: float64(value), Bits: width, Format: format}
+	return &object.Float{Value: object.Float32FromBits(math.Float32bits(value)), Bits: width, Format: format}
 }
 
-// storageBits recovers the bit pattern of a storage-format value. A stored
-// value is exactly representable in its format, so rounding it again is
-// the identity; a NaN reproduces the format's quiet NaN.
+// StorageBits recovers the bit pattern of a storage-format value. A stored
+// number is exactly representable in its format, so rounding it again is
+// the identity; a stored NaN gives back its own pattern, signaling or
+// quiet (docs/spec/20-types.md section 11.3.4, the bits row).
 func StorageBits(f *object.Float) uint16 {
+	wide := object.Float32Bits(f.Value)
+	if f.Value != f.Value {
+		sign, fraction := wide>>31, wide&0x007FFFFF
+		switch f.Format {
+		case "f16":
+			return uint16(sign<<15 | 0x7C00 | fraction>>13)
+		case "f8e4m3":
+			return uint16(sign<<7 | 0x7F)
+		case "f8e5m2":
+			return uint16(sign<<7 | 0x7C | fraction>>21)
+		}
+		return uint16(wide >> 16)
+	}
+	x := math.Float32frombits(wide)
 	switch f.Format {
 	case "f16":
-		return float32ToHalf(float32(f.Value))
+		return float32ToHalf(x)
 	case "f8e4m3":
-		return uint16(Float32ToF8E4M3(float32(f.Value)))
+		return uint16(Float32ToF8E4M3(x))
 	case "f8e5m2":
-		return uint16(Float32ToF8E5M2(float32(f.Value)))
+		return uint16(Float32ToF8E5M2(x))
 	}
-	return float32ToBfloat16(float32(f.Value))
+	return float32ToBfloat16(x)
 }
 
 // storageRound rounds an f32 into a storage format's bit pattern (nearest

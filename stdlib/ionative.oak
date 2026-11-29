@@ -43,6 +43,7 @@ pub io_op_stat: (): u32 = u32(12)
 pub io_op_unlink: (): u32 = u32(13)
 pub io_op_open_direct: (): u32 = u32(14)
 pub io_op_mkdir: (): u32 = u32(15)
+pub io_op_open_read: (): u32 = u32(19)
 
 // Direct I/O (docs/spec/120-io.md sections 2, 3, 5): a file opened with
 // open_direct bypasses the host's cache, and its reads and writes must be
@@ -79,6 +80,7 @@ pub io_request: (op: u32, file: u32, offset: u64, base: u32, len: u32, tag: u64,
 // -(port error code) on failure; the raw errno of the last failure is
 // available for the trace.
 ionative_host_open: (path: c.Ptr, len: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_io_host_open")
+ionative_host_open_read: (path: c.Ptr, len: c.Size): c.Int64 effects { Os.Syscall } = c.extern("oak_io_host_open_read")
 ionative_host_close: (fd: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_io_host_close")
 ionative_host_pread: (fd: c.Int64, buf: c.Ptr, len: c.Size, offset: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_io_host_pread")
 ionative_host_pwrite: (fd: c.Int64, buf: c.Ptr, len: c.Size, offset: c.Int64): c.Int64 effects { Os.Syscall } = c.extern("oak_io_host_pwrite")
@@ -105,6 +107,7 @@ ionative_slots: (): u32 = u32(16)
 ionative_fds: [16]i64
 ionative_open: [16]Bool
 ionative_direct: [16]Bool
+ionative_read_only: [16]Bool
 
 // io_attach takes the same arguments as iosim's and ignores them: the
 // operating system needs no tape and injects its own faults. Like a crash
@@ -116,6 +119,7 @@ pub io_attach: (data: []u8, faults: u32): () {
     ionative_open[s] ? { _ = ionative_host_close(c.Int64(ionative_fds[s])) }
     ionative_open[s] = false
     ionative_direct[s] = false
+    ionative_read_only[s] = false
     s = s + u32(1)
   }
 }
@@ -185,7 +189,7 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
   n: u32 = request.buf.len
   tag: u64 = request.tag
   in_region: Bool = base <= ring[0].region_len && n <= ring[0].region_len - base
-  opens: Bool = op == io_op_open() || op == io_op_create() || op == io_op_open_direct()
+  opens: Bool = op == io_op_open() || op == io_op_open_read() || op == io_op_create() || op == io_op_open_direct()
   opens || op == io_op_fsyncdir() || op == io_op_unlink() || op == io_op_mkdir() ? {
     // The path is the window's bytes and must end in NUL inside the window.
     !ionative_path_ok(ring, region, base, n) ? { IoCompletion { tag: tag, result: u32(0), error: io_err_invalid() } } | {
@@ -199,15 +203,17 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
     } | {
       path: [*]u8 = subslice(region, base, n)
       raw: i64 = op == io_op_open() ? { i64(ionative_host_open(c.span_mut_of(path))) } | {
+        op == io_op_open_read() ? { i64(ionative_host_open_read(c.span_mut_of(path))) } | {
         op == io_op_open_direct() ? { i64(ionative_host_open_direct(c.span_mut_of(path))) } | {
         op == io_op_create() ? { i64(ionative_host_create(c.span_mut_of(path))) } | {
         op == io_op_unlink() ? { i64(ionative_host_unlink(c.span_mut_of(path))) } | {
         op == io_op_mkdir() ? { i64(ionative_host_mkdir(c.span_mut_of(path))) } | {
-        i64(ionative_host_fsyncdir(c.span_mut_of(path))) } } } } }
+        i64(ionative_host_fsyncdir(c.span_mut_of(path))) } } } } } }
       opens && raw >= i64(0) ? {
         ionative_fds[slot] = raw
         ionative_open[slot] = true
         ionative_direct[slot] = op == io_op_open_direct()
+        ionative_read_only[slot] = op == io_op_open_read()
         IoCompletion { tag: tag, result: slot, error: u32(0) }
       } | { ionative_completion(tag, raw) }
     } } }
@@ -227,9 +233,11 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
     } }
   } | {
   slot >= ring[0].files || !ionative_open[slot] ? { IoCompletion { tag: tag, result: u32(0), error: io_err_closed() } } | {
+  ionative_read_only[slot] && (op == io_op_pwrite() || op == io_op_truncate()) ? { IoCompletion { tag: tag, result: u32(0), error: io_err_access() } } | {
   op == io_op_close() ? {
     ionative_open[slot] = false
     ionative_direct[slot] = false
+    ionative_read_only[slot] = false
     ionative_completion(tag, i64(ionative_host_close(c.Int64(ionative_fds[slot]))))
   } | {
   op == io_op_fsync() || op == io_op_fdatasync() ? {
@@ -265,7 +273,7 @@ ionative_execute: (ring: [*]IoRing, region: [*]u8, request: IoRequest): IoComple
     ionative_completion(tag, raw)
   } | {
     IoCompletion { tag: tag, result: u32(0), error: io_err_invalid() }
-  } } } } } } } } } } }
+  } } } } } } } } } } } }
 }
 
 // io_wait executes every pending request in submission order and returns

@@ -92,3 +92,39 @@ func BenchmarkMemoryAtOverwrite(b *testing.B) {
 		}
 	}
 }
+
+func TestMemoryAtGuardedStoreGroups(t *testing.T) {
+	p, q, read := paramTerm("p", 32), paramTerm("q", 32), paramTerm("read", 32)
+	g, h := paramTerm("g", 1), paramTerm("h", 1)
+	entry := constTerm(19, 32)
+	writes := []*spanWrite{
+		{index: p, value: constTerm(1, 32), guard: g}, {index: q, value: constTerm(2, 32), guard: g},
+		{index: p, value: constTerm(3, 32), guard: h}, {index: q, value: constTerm(4, 32), guard: h},
+		{index: constTerm(0, 32), value: constTerm(5, 32)},
+		{index: q, value: constTerm(6, 32), guard: g}, {index: p, value: constTerm(7, 32), guard: g},
+	}
+	// Long logs share predicates across repeated addresses and guards.
+	var log []*spanWrite
+	for range 6 {
+		log = append(log, writes...)
+	}
+	result := memoryAt(log, read, entry)
+	for pv := range uint64(8) {
+		for qv := range uint64(8) {
+			for rv := range uint64(8) {
+				for flags := range uint64(4) {
+					env := map[string]uint64{"p": pv, "q": qv, "read": rv, "g": flags & 1, "h": flags >> 1}
+					want := uint64(19)
+					for _, w := range log {
+						if (w.guard == nil || w.guard.eval(env) == 1) && w.index.eval(env) == rv {
+							want = w.value.eval(env)
+						}
+					}
+					if got := result.eval(env); got != want {
+						t.Fatalf("%v: read %d, want %d", env, got, want)
+					}
+				}
+			}
+		}
+	}
+}
