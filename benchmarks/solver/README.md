@@ -122,6 +122,12 @@ Smaller cases varied. For eight pigeons, the Oak-native pair measured
 45.8 and 48.9 ms. For seven pigeons, the WASI pair measured 5.65 and
 7.18 ms. [Timings, formula and checked-output hashes](circular-watch-2026-11-29.json).
 
+## Short clauses in watched-literal propagation
+
+Across five specification proofs on an M5 Max, binary and ternary clauses accounted for 59–90% of visits whose cached blocker was not true. Separate hosted and mixed ARM64 builds specialized binary misses, ternary misses, or both. Every process reproduced its reference stdout and LRAT bytes. Go and Oak independently checked the five certificates.
+
+The production solver keeps the general loop. In a 25-pair confirmation, handling the only ternary replacement directly changed median paired CPU time by −2.05% to +3.74% in hosted builds and −0.69% to +1.70% in mixed builds. The native worker grew from 1,368 to 1,740 bytes. Each timed sample starts a fresh uninstrumented solver process. A separate run collected the visit counts. The record includes the exact source changes, per-proof counts, process samples and hashes. [Short-clause measurements](short-clause-propagation-arm64-2026-11-29.json).
+
 ## WASI instruction and memory budgets
 
 The WASI solver job generates five fixed SAT inputs with the Go benchmark.
