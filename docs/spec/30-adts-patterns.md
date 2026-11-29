@@ -303,9 +303,47 @@ itself), `string` (by its bytes, `70-strings.md`), nested named sum types
 and records (`40-records.md` §16), fixed
 arrays of integers or `Bool` — and refused otherwise (`OAK-T0601`): a view
 or span payload, a storage float (`f16`, `bf16`, `f8e4m3`, `f8e5m2`), an
-anonymous record shape, or a generic instantiation. The backend emits one
-equality function per compared type (`oak_eq_T`; `oak_eq_string` compares
-lengths, then bytes), and the interpreter
-compares the same way, so the two realizations agree by construction and
-the differential sweep holds them to it.
+anonymous record shape, or a generic instantiation. A `()` payload has one
+value and takes no part. The tags decide before a payload is read, so a
+payload of one variant is never compared with a payload of another. A
+float payload compares as a float does alone: a value that carries a NaN
+differs from every value, its own copy included.
+
+### 14.1 The operands of `==` and `!=`
+
+The two operators are defined on these operand types, both operands of one
+type, and on no other:
+
+| Operand type | Equality |
+| --- | --- |
+| a machine integer: a fixed-width type, an alias or platform-sized name of one, a refined integer at its base | by value; one signedness, widths promote (`20-types.md` §11.1) |
+| `Bool` | by value |
+| `f32`, `f64` | IEEE: a NaN differs from every value, itself included, and `+0.0 == -0.0` (`20-types.md` §11.3) |
+| `string` | by its bytes: the lengths, then the bytes (`70-strings.md`) |
+| a concrete sum type | the tags, then the payloads (above) |
+| a declared record | field by field (`40-records.md` §16) |
+| a fixed array `[N]T` of integers or `Bool` | element by element |
+| a `c.*` value | as C compares that scalar or pointer (`92-ffi.md` §2.1 withholds arithmetic and ordering, not equality) |
+
+Every other operand type is refused at the operator (`OAK-T0601`), so no
+backend is asked to compare it: a view or span (a borrow has no equality
+of its own; compare the elements), a fixed array of anything but integers
+or `Bool` (floats, storage floats, records, sum types, arrays), an
+anonymous record shape, an instantiation of a generic sum type or record,
+a `()` operand (it has one value, so there is nothing to compare), a
+function value, a vector (`93-simd.md` has the lane comparisons). A
+storage float has no comparison at all (`20-types.md` §11.3.1). A `c.*`
+value is an operand type only: it is not among the payload and field
+types. A declared record or sum type may bind `==` to a function of its
+own (`10-syntax.md` §14), and the operator is then that call.
+
+The C backend emits one equality function per compared type, at file scope
+and ahead of every function that calls it: `oak_eq_T` for a sum type or
+record, `oak_eq_oak_arr_E_N` for a fixed array, whether it is compared
+directly or held in an aggregate, and `oak_eq_string`, which compares
+lengths, then bytes. The interpreter compares the same way, and the native
+backend leaves a body that compares a sum type, a record, a string or a
+fixed array to the C backend, so the realizations agree by construction.
+`compiler/differential_equality_test.go` holds the three to one reference
+on every admitted type.
 

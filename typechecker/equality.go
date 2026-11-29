@@ -2,22 +2,31 @@ package typechecker
 
 import (
 	"fmt"
+	"sort"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
 )
 
-// Equality on aggregates (docs/spec/30-adts-patterns.md §14, docs/spec/40-records.md
-// §16). `==` and `!=` on sum-type and record values compare structurally:
-// the variant tags, then the payloads; the fields in declaration order. The
-// checker admits the comparison when every part has an equality of its own
-// — machine integers, `Bool`, `f32`/`f64` (IEEE, so NaN differs from
-// itself), nested named sum types and records, fixed arrays of integers or
-// `Bool` — and records the aggregate's name at the operator so the C backend
-// emits that type's equality function; the interpreter compares the same way.
-// Views and spans, anonymous record shapes, storage floats, and generic
-// instantiations are refused (`OAK-T0601`) rather than compared by identity
-// or by bits.
+// Equality (docs/spec/30-adts-patterns.md §14, docs/spec/40-records.md §16).
+// `==` and `!=` are defined on the types that section lists and on no
+// other. Machine integers and floats are compared by the operator itself
+// (checkInfixExpression); every other operand type comes here.
+//
+// Sum-type and record values compare structurally: the variant tags, then
+// the payloads; the fields in declaration order. The checker admits the
+// comparison when every part has an equality of its own — machine integers,
+// `Bool`, `f32`/`f64` (IEEE, so NaN differs from itself), strings, nested
+// named sum types and records, owned arrays of integers or `Bool` — and
+// records the aggregate's name at the operator so the C backend emits that
+// type's equality function; the interpreter compares the same way. An owned
+// array of integers or `Bool` compares element by element, and the checker
+// records its type at the operator for the same reason.
+//
+// Everything else is refused (`OAK-T0601`) rather than compared by identity
+// or by bits, or left for the C compiler to refuse: views and spans,
+// anonymous record shapes, storage floats, generic instantiations, arrays
+// of anything else, unit operands, function values, vectors.
 
 // CodeEqualityUndefined reports `==`/`!=` on a type without an equality.
 const CodeEqualityUndefined = "OAK-T0601"
@@ -29,22 +38,29 @@ type EqualityVariant struct {
 	Payload Type
 }
 
-// checkAggregateEquality admits or refuses `==`/`!=` at an aggregate type
-// and records the admitted aggregate's name for the backend.
+// checkAggregateEquality admits or refuses `==`/`!=` at operands of type
+// typ, which is neither a machine integer nor a float, and records what the
+// backend calls a function for: the named aggregate, the string, or the
+// owned array.
 func (tc *TypeChecker) checkAggregateEquality(expr *ast.InfixExpression, typ Type) bool {
-	name, isAggregate := aggregateName(typ)
-	if !isAggregate {
-		return true
-	}
-	if reason := tc.equalityReason(typ, map[string]bool{}); reason != "" {
+	if reason := tc.operandEqualityReason(typ); reason != "" {
 		tc.addTypeDiagnostic(expr, CodeEqualityUndefined,
-			fmt.Sprintf("operator %s is not defined on %s: %s", expr.Operator, typ.String(), reason))
+			fmt.Sprintf("operator %s is not defined on %s: %s", expr.Operator, tc.equalitySpelling(typ), reason))
 		return false
 	}
-	if tc.equalityTypes == nil {
-		tc.equalityTypes = map[tokenKey]string{}
+	if array, isArray := typ.(*ArrayType); isArray {
+		if tc.equalityArrays == nil {
+			tc.equalityArrays = map[tokenKey]*ArrayType{}
+		}
+		tc.equalityArrays[positionKey(expr.Token)] = array
+		return true
 	}
-	tc.equalityTypes[positionKey(expr.Token)] = name
+	if name, isAggregate := aggregateName(typ); isAggregate {
+		if tc.equalityTypes == nil {
+			tc.equalityTypes = map[tokenKey]string{}
+		}
+		tc.equalityTypes[positionKey(expr.Token)] = name
+	}
 	return true
 }
 
@@ -52,6 +68,35 @@ func (tc *TypeChecker) checkAggregateEquality(expr *ast.InfixExpression, typ Typ
 func (tc *TypeChecker) EqualityType(tok token.Token) (string, bool) {
 	name, ok := tc.equalityTypes[positionKey(tok)]
 	return name, ok
+}
+
+// EqualityArray reports the owned array type an `==`/`!=` at tok compares
+// element by element.
+func (tc *TypeChecker) EqualityArray(tok token.Token) (*ArrayType, bool) {
+	array, ok := tc.equalityArrays[positionKey(tok)]
+	return array, ok
+}
+
+// EqualityArrays lists the owned array types the program compares with
+// `==`/`!=` directly, one of each, ordered by spelling, so the backend
+// places each equality function at file scope ahead of the bodies that
+// call it. An array a sum type or record holds needs no entry: its
+// function is emitted with the aggregate's.
+func (tc *TypeChecker) EqualityArrays() []*ArrayType {
+	bySpelling := map[string]*ArrayType{}
+	for _, array := range tc.equalityArrays {
+		bySpelling[array.String()] = array
+	}
+	spellings := make([]string, 0, len(bySpelling))
+	for spelling := range bySpelling {
+		spellings = append(spellings, spelling)
+	}
+	sort.Strings(spellings)
+	arrays := make([]*ArrayType, 0, len(spellings))
+	for _, spelling := range spellings {
+		arrays = append(arrays, bySpelling[spelling])
+	}
+	return arrays
 }
 
 func aggregateName(typ Type) (string, bool) {
@@ -72,18 +117,61 @@ func aggregateName(typ Type) (string, bool) {
 	return "", false
 }
 
-// equalityReason is empty when typ has an equality, else why it has none.
+// operandEqualityReason is equalityReason for the operands of an `==` or
+// `!=` themselves. Four kinds differ from a payload or a field. A unit
+// operand has one value, so there is nothing to compare, where a unit
+// payload simply takes no part. A `c.*` value is a C scalar or pointer and
+// compares as C compares it (docs/spec/92-ffi.md §2.1 withholds arithmetic
+// and ordering, not equality), though it is not among the payload and
+// field types. An open type is checked at its instantiation. An operand of
+// type `never` yields no value (docs/spec/20-types.md §2), so the
+// comparison is never made.
+func (tc *TypeChecker) operandEqualityReason(typ Type) string {
+	switch typ.(type) {
+	case *UnitType:
+		return "() has one value, so there is nothing to compare"
+	case *CType, *TypeVar, *NeverType:
+		return ""
+	}
+	return tc.equalityReason(typ, map[string]bool{})
+}
+
+// equalitySpelling spells a type in an equality diagnostic: an instance of
+// a record template as its application, Box[u8], where the type itself
+// prints its symbol, Box_u8.
+func (tc *TypeChecker) equalitySpelling(typ Type) string {
+	if record, isRecord := typ.(*RecordType); isRecord && record.Name != "" {
+		if inst, isInstance := tc.recordInstantiationArgs[record.Name]; isInstance {
+			return (&GenericType{Name: inst.Template, TypeArgs: inst.Args}).String()
+		}
+	}
+	return typ.String()
+}
+
+// genericEqualityReason is why an instantiation of a generic sum type or
+// record has no equality (docs/spec/30-adts-patterns.md §14).
+func genericEqualityReason(spelling string) string {
+	return fmt.Sprintf("%s is a generic instantiation; equality is defined on concrete sum types and records", spelling)
+}
+
+// equalityReason is empty when typ has an equality as a payload, a field
+// or an operand, else why it has none.
 func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string {
 	switch t := typ.(type) {
 	case *BoolType, *UnitType, *StringType:
 		return ""
 	case *PrimitiveType:
-		if IsFloatName(t.Name) && t.Name != "f32" && t.Name != "f64" {
+		if IsStorageFloatName(t.Name) {
 			return fmt.Sprintf("%s is a storage format; widen it before comparing", t.Name)
 		}
 		return ""
 	case *NarrowedADTVariantType:
+		if len(t.TypeArgs) != 0 {
+			return genericEqualityReason((&GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs}).String())
+		}
 		return tc.equalityReason(&ADTType{Name: t.ADTName}, visiting)
+	case *GenericType:
+		return genericEqualityReason(t.String())
 	case *ADTType:
 		if visiting[t.Name] {
 			return ""
@@ -106,6 +194,9 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 		if t.Name == "" {
 			return "an anonymous record shape has no equality; declare it as a struct"
 		}
+		if _, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance {
+			return genericEqualityReason(tc.equalitySpelling(t))
+		}
 		if visiting[t.Name] {
 			return ""
 		}
@@ -122,7 +213,7 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 		return ""
 	case *ArrayType:
 		if t.IsSlice || t.IsSpan {
-			return "a view compares by identity, not by contents; compare the elements"
+			return "a view or span is a borrow, with no equality of its own; compare the elements"
 		}
 		switch e := t.ElementType.(type) {
 		case *BoolType:
@@ -131,9 +222,14 @@ func (tc *TypeChecker) equalityReason(typ Type, visiting map[string]bool) string
 			if IsFloatName(e.Name) {
 				return "arrays of floats have no equality; compare the elements"
 			}
+			if IsStorageFloatName(e.Name) {
+				return fmt.Sprintf("%s is a storage format; widen the elements before comparing them", e.Name)
+			}
 			return ""
 		}
 		return "arrays compare element by element only over integers and Bool"
+	case *FunctionType, *FieldAccessorType:
+		return "function values have no equality"
 	}
 	return fmt.Sprintf("%s has no equality", typ.String())
 }

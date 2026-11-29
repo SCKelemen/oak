@@ -1,0 +1,31 @@
+// A record with an owned array field compares field by field, the array
+// element by element: `x == y` and `x != z` hold, as they do for a sum type
+// that carries the array and for the arrays themselves, and the program exits
+// 42. The review found the checker accepting the comparison and the C compiler
+// refusing the program: the array's equality function was emitted inside the
+// record's (`function definition is not allowed here`).
+// finding: adt-patterns-records F9
+// roadmap: A13
+// probe: adt-patterns-records/p/d5b.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+A: type = struct { buf: [4]u8, n: u32 }
+
+Frame: type =
+  | Raw: [4]u8
+  | Parsed: A
+  | Missing
+
+main: (): i32 {
+  x: A = A { buf: [u8(1), u8(2), u8(3), u8(4)], n: 7 }
+  y: A = A { buf: [u8(1), u8(2), u8(3), u8(4)], n: 7 }
+  z: A = A { buf: [u8(1), u8(2), u8(3), u8(5)], n: 7 }
+  raw: Frame = .Raw(x.buf)
+  other: Frame = .Raw(z.buf)
+  parsed: Frame = .Parsed(y)
+  records: Bool = x == y && x != z
+  sums: Bool = raw != other && raw != parsed && parsed == Frame.Parsed(x)
+  arrays: Bool = x.buf == y.buf && x.buf != z.buf
+  (records && sums && arrays) ? 42 | 1
+}

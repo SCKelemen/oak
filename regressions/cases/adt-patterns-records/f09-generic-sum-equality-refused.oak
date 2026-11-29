@@ -1,0 +1,17 @@
+// `==` on two values of a generic sum instance is refused: equality is
+// defined on concrete sum types and records, not on a generic instantiation
+// (OAK-T0601). The review found the checker accepting the comparison and the
+// C compiler refusing the program (`invalid operands to binary expression`).
+// finding: adt-patterns-records F9
+// roadmap: A13
+// probe: adt-patterns-records/p/d6.oak
+// frontend: reject OAK-T0601
+Opt[T]: type =
+  | Some: T
+  | None
+
+main: (): i32 {
+  a: Opt[i32] = .Some(1)
+  b: Opt[i32] = .Some(1)
+  (a == b) ? 42 | 1
+}
