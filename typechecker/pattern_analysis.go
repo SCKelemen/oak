@@ -96,7 +96,11 @@ func (tc *TypeChecker) variantPayloadType(parent Type, variant *object.ADTVarian
 	if !reachable {
 		return nil
 	}
-	return tc.instantiateStoredType(variant.Payload, bindings)
+	// The checked payload type, instantiated: re-parsing the stored
+	// spelling read `Box[Bool]` as one name with no variants, so a nested
+	// pattern under it was "invalid", the analysis unreliable, and a
+	// non-exhaustive match accepted (review: adt-patterns-records F3).
+	return tc.instantiatedVariantPayload(adtName, variant, bindings)
 }
 
 func literalMatchesCoverageType(typ Type, expr ast.Expression) bool {
