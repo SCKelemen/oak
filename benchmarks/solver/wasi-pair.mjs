@@ -3,16 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WASI } from "node:wasi";
 
-const [before, after, frame, checkedOutput] = process.argv.slice(2);
+const [before, after, frame, checkedOutput, checkedAfter = checkedOutput] = process.argv.slice(2);
 if (!before || !after || !frame || !checkedOutput) {
-  throw new Error("usage: node wasi-pair.mjs before.wasm after.wasm formula.frame checked.out");
+  throw new Error("usage: node wasi-pair.mjs before.wasm after.wasm formula.frame checked-before.out [checked-after.out]");
 }
 const modules = [before, after].map(path => new WebAssembly.Module(readFileSync(path)));
-const expected = readFileSync(checkedOutput);
+const outputs = [checkedOutput, checkedAfter].map(path => readFileSync(path));
 const dir = mkdtempSync(join(tmpdir(), "oak-wasi-bench-"));
 const output = join(dir, "stdout");
 
-function sample(module) {
+function sample(module, expected) {
   const stdin = openSync(frame, "r");
   try {
     const stdout = openSync(output, "w");
@@ -40,7 +40,7 @@ try {
   const samples = [[], []];
   for (let round = 0; round < 16; round++) {
     for (const index of round % 2 === 0 ? [0, 1] : [1, 0]) {
-      const observation = sample(modules[index]);
+      const observation = sample(modules[index], outputs[index]);
       if (round >= 4) samples[index].push(observation);
     }
   }

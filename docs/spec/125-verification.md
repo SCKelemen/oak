@@ -1411,7 +1411,9 @@ In order of payoff, each reusing a surface that exists:
 - **A certificate rung.** Landed as `--solver sat` (§3, §4): the clause
   engine, the two LRAT checkers, `Oak.RupCheck`, and the solver written in
   Oak (`prove/solver/sat.oak`) as the rung's default, with clause-database
-  reduction, two-watched-literal propagation, minimization, Luby
+  reduction, two-watched-literal propagation with a circular replacement
+  search that visits every unwatched literal before declaring a unit or
+  conflict, minimization, Luby
   restarts, bounded variable elimination at load, failed-literal
   probing before the search (a failed polarity learned as a unit, a
   literal implied by both polarities recorded through two implications
