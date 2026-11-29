@@ -89,4 +89,18 @@ theorem skip_disjoint_write {α : Type} {a b : Interval} {read write : Nat}
     (if guard && decide (read = write) then new else old) = old := by
   simp [disjoint_ne hr hw hd]
 
+/-- Consecutive stores with the same guard preserve their order when the
+guard is applied once to the group's resulting read value. Each update
+already includes its address comparison. -/
+theorem group_guarded_writes {α : Type} (taken : Bool)
+    (updates : List (α → α)) (entry : α) :
+    updates.foldl (fun old update => if taken then update old else old) entry =
+      (if taken then updates.foldl (fun old update => update old) entry else entry) := by
+  cases taken with
+  | false =>
+    induction updates with
+    | nil => rfl
+    | cons update rest ih => simpa [List.foldl] using ih
+  | true => simp
+
 end Oak.IndexBounds

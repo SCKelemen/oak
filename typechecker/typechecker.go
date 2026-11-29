@@ -282,23 +282,28 @@ func (t *RecordType) String() string {
 	if t.Name != "" && t.Struct {
 		return t.Name
 	}
-	// Canonical form: struct{ field1: Type1, field2: Type2, ... }
-	var out string
-	out += "struct{"
-	first := true
-	for _, name := range t.orderedFieldNames() {
-		typ := t.Fields[name]
-		if !first {
-			out += ", "
+	// Canonical form: struct{ field1: Type1, field2: Type2, ... }, in
+	// declaration order (sorted when unknown), so the text is the same on
+	// every run: it appears in diagnostics and keys recursion guards.
+	if len(t.Fields) == 0 {
+		return "struct{}"
+	}
+	var out strings.Builder
+	out.WriteString("struct{ ")
+	for i, name := range t.orderedFieldNames() {
+		if i > 0 {
+			out.WriteString(", ")
 		}
-		out += fmt.Sprintf(" %s: %s", name, typ.String())
-		first = false
+		out.WriteString(name)
+		out.WriteString(": ")
+		if typ := t.Fields[name]; typ != nil {
+			out.WriteString(typ.String())
+		} else {
+			out.WriteString("?")
+		}
 	}
-	if len(t.Fields) > 0 {
-		out += " "
-	}
-	out += "}"
-	return out
+	out.WriteString(" }")
+	return out.String()
 }
 
 func (t *RecordType) Equals(other Type) bool {
@@ -514,6 +519,7 @@ func (t *FunctionType) Equals(other Type) bool {
 
 // TypeChecker performs type checking on AST nodes
 type TypeChecker struct {
+	returnPlaces map[*TypeScheme]ast.Expression
 	// indexDecisionHook, when set (tests), observes every extent decision
 	// indexUnder makes: the live facts, the index, the container, its
 	// type, and the verdict — what typechecker/extents_refinement_test.go
@@ -1661,16 +1667,7 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 // authority analysis, and finalization. Imported receiver type names have
 // already been qualified by the package loader.
 func CallableBindingName(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil {
-		return ""
-	}
-	if fn.Receiver == nil {
-		return fn.Name.Value
-	}
-	if fn.Receiver.Type == nil {
-		return ""
-	}
-	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+	return fn.BindingName()
 }
 
 // Diagnose ambiguous callables before templates, signatures, or flow facts
@@ -2009,9 +2006,14 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		}
 		return &BoolType{}
 	case "^":
-		// Bitwise complement (Go-style unary ^), unsigned-only.
+		// Bitwise complement (Go-style unary ^), unsigned-only, total in
+		// the operand's own width like negation (docs/spec/10-syntax.md
+		// section 3b: same-width operands): `^x` with x: u8 = 0 is 255,
+		// also where it widens into a u64. The recorded width is what the
+		// interpreter wraps to and the C backend narrows C's promoted `~`
+		// to; unrecorded, both produced 2^64 - 1.
 		if prim, ok := rightType.(*PrimitiveType); ok && prim.Name[0] == 'u' {
-			return rightType
+			return tc.recordNegation(expr, prim)
 		}
 		tc.addError(expr, "operator ^ (complement) requires an unsigned fixed-width operand, got %s", rightType)
 		return nil
@@ -3944,6 +3946,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 	if stmt == nil || stmt.Target == nil {
 		return
 	}
+	stmt.Target.Left = tc.resolveReturnPlace(stmt.Target.Left)
 	seqType := tc.checkExpression(stmt.Target.Left)
 	if seqType == nil {
 		return
@@ -4364,6 +4367,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
+	expr.CheckedTypeName = ""
 	if expr.Extension != nil {
 		tc.addError(expr, "extensible record syntax is a type constraint, not a record value")
 		return nil
@@ -4509,6 +4513,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		if !valid {
 			return nil
 		}
+		expr.CheckedTypeName = expectedRecord.Name
 		return expectedRecord
 	}
 
@@ -4521,6 +4526,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	expr.Left = tc.resolveReturnPlace(expr.Left)
 	if expr.TypeForm == ast.IndexGenericType {
 		tc.addError(expr, "type application %s cannot be used as a value", expr)
 		return nil
@@ -4621,6 +4627,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 }
 
 func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
+	expr.Seq = tc.resolveReturnPlace(expr.Seq)
 	seqType := tc.checkExpression(expr.Seq)
 	if seqType == nil {
 		return nil
@@ -4863,7 +4870,18 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 	} else {
 		// Type inference from initializer (HM-style)
 		if stmt.Value != nil {
-			inferredType := tc.checkExpression(stmt.Value)
+			if stmt.ReturnPlace {
+				stmt.Value = tc.resolveReturnPlace(stmt.Value)
+			}
+			inferredType := tc.checkReturnOperandInitializer(stmt)
+			var originalPlace ast.Expression
+			if stmt.ReturnPlace && ownedReturnPlace(stmt.Value, inferredType) {
+				originalPlace = stmt.Value
+				stmt.Value = returnPlaceEvaluation(stmt.Token, originalPlace)
+				stmt.ReturnPlace = false
+				stmt.Type = &ast.Identifier{Token: stmt.Token, Value: "i32"}
+				inferredType = tc.checkExpression(stmt.Value, &PrimitiveType{Name: "i32"})
+			}
 			if inferredType != nil {
 				if accessor, unresolved := inferredType.(*FieldAccessorType); unresolved {
 					tc.addError(stmt.Value, "field accessor .%s needs an explicit function type or a contextual function argument", accessor.Field)
@@ -4879,6 +4897,12 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 				// Generalize: convert to a type scheme
 				scheme := GeneralizeWithFacts(inferredType, tc.env, deriveGeneralizationFacts(inferredType, stmt.Value, tc.env, tc))
 				tc.env.Set(stmt.Name.Value, scheme)
+				if originalPlace != nil {
+					if tc.returnPlaces == nil {
+						tc.returnPlaces = make(map[*TypeScheme]ast.Expression)
+					}
+					tc.returnPlaces[scheme] = originalPlace
+				}
 			}
 		} else {
 			tc.addError(stmt.Name, "variable %s: no type annotation and no initializer", stmt.Name.Value)
@@ -5533,7 +5557,8 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 	}
 	// Check that all fields have valid type annotations
 	fieldNames := make(map[string]bool)
-	for fieldName, fieldExpr := range recordLit.Fields {
+	for _, fieldName := range recordLit.FieldNames() {
+		fieldExpr := recordLit.Fields[fieldName]
 		// Check for duplicate field names
 		if fieldNames[fieldName] {
 			// Use the record literal as the node if available, otherwise nil
@@ -6454,7 +6479,8 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			// In a type annotation, fieldExpr should be a type expression
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
@@ -6641,7 +6667,8 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 	// Handle record types: { field: Type, ... }
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		fields := make(map[string]Type)
-		for name, fieldExpr := range recordLit.Fields {
+		for _, name := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[name]
 			fieldType := tc.parseTypeExpressionNonIntersection(fieldExpr)
 			if fieldType == nil {
 				return nil
@@ -7067,7 +7094,8 @@ func (tc *TypeChecker) flattenRecordComposition(expr ast.Expression, fields *map
 	// Base case: either a record literal or a type name
 	if recordLit, ok := expr.(*ast.RecordLiteral); ok {
 		// Parse record literal fields
-		for fieldName, fieldExpr := range recordLit.Fields {
+		for _, fieldName := range recordLit.FieldNames() {
+			fieldExpr := recordLit.Fields[fieldName]
 			fieldType := tc.parseTypeExpression(fieldExpr)
 			if fieldType == nil {
 				if node, ok := fieldExpr.(ast.Node); ok {
