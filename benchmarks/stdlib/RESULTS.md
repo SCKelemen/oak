@@ -1,5 +1,42 @@
 # Standard library benchmark results
 
+## Bits, 2026-11-29
+
+The `bits` package (`docs/spec/74-bits.md`) against Go's `math/bits` and the
+C compiler's builtins. Oak revision `48449aa7015272fe61941656ff5c247cb25e8bed`, Apple M4 Max, macOS 26.3.1, Go
+1.27.1, `--only bits/`, scale 1.0, 31 samples per backend, medians, `-O2`
+with two C compilers: Apple clang 21.0.0 (the system `cc`) and Homebrew
+clang 23.1.1. **The machine was heavily loaded by other test suites (load
+average above 100 throughout)**, so read the ratios, not the absolute
+numbers, and treat differences under about 10% as noise. Raw data:
+[bits-2026-11-29-m4max.json](bits-2026-11-29-m4max.json) and
+[bits-llvm23-2026-11-29-m4max.json](bits-llvm23-2026-11-29-m4max.json).
+The Go column is from the Apple clang run; each ratio uses the Go figure of
+its own run.
+
+| Workload | Oak ns/item (clang 21) | C builtin (clang 21) | Go ns/item | Oak / Go (clang 21) | Oak ns/item (LLVM 23) | C builtin (LLVM 23) | Oak / Go (LLVM 23) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 | 2.20 | 1.46 | 1.24× | 1.76 | 2.28 | 1.12× |
+| bits/count_ones | 0.15 | 0.15 | 0.46 | 0.33× | 0.15 | 0.15 | 0.33× |
+| bits/mul_wide | 3.53 | 1.79 | 1.80 | 1.96× | 1.80 | 1.82 | 0.92× |
+| bits/reverse | 1.15 | 1.15 | 1.05 | 1.09× | 1.12 | 1.15 | 1.07× |
+| bits/rotate | 1.15 | 1.13 | 1.06 | 1.09× | 1.05 | 1.05 | 1.00× |
+| bits/zeros | 0.47 | 0.46 | 0.78 | 0.61× | 0.52 | 0.51 | 0.67× |
+
+`count_ones` and `zeros` are independent per word, so the C compiler
+overlaps or vectorizes the iterations of the Oak loop exactly as it does
+the builtin loop (the two columns agree), and Go's compiler does less of
+that. `reverse`, `rotate`, `carry`, and `mul_wide` are dependent chains and
+measure instruction latency. In `reverse` and `rotate` the Oak loop is the
+same instructions as the builtin loop (`rbit`/`rev`, `ror`); `carry`
+selects `adcs` for the sum and `subs`/`ccmp` for the difference. `mul_wide`
+is the one workload decided by the compiler: Apple clang 21 keeps the four
+32-bit partial products of the portable definition, about twice Go's
+`umulh`; LLVM 23 recognizes the by-parts product and emits `umulh`, `mul`,
+at parity. At `-O1`, the `oak build` default, the population count is not
+recognized: `count_ones` and `zeros` measured 1.8× and 3.0× Go's time in a
+separate `--cflags=-O1` run on the same machine (not kept as raw data).
+
 ## Baseline, 2026-09-12
 
 Measured Oak revision: `03caff729fa15e92d69b9867745e8015ec89e630`, the base
@@ -133,6 +170,85 @@ access must move by whole elements of the span's element type), so it waits
 on that assembler extension. Off AArch64 and under
 `-DOAK_PORTABLE_INTRINSICS` the portable rows of the baseline apply.
 
+## Ordering and comparison, 2026-11-29
+
+Measured Oak revision: `fd1f9cfbd270ce6276be28e6a859a06062292411`, the `cmp`
+package and core `Ordering` (`docs/spec/84-cmp.md`). Apple M4 Max, macOS
+26.3.1, Apple clang 21.0.0 `-O2`, Go 1.27.1, scale 1.0, eleven samples per
+backend, medians. The machine was running other test suites, so the ratios
+are the figures to read. Raw data:
+[cmp-2026-11-29-m4max.json](cmp-2026-11-29-m4max.json).
+
+| Workload | Oak ns/item | Go ns/item | Oak / Go time | References |
+| --- | ---: | ---: | ---: | --- |
+| cmp/sort_compare | 40.27 | 95.75 | 0.42× | oak_direct 74.27 ns/item, c_qsort 79.83 ns/item |
+| cmp/sort_total_f64 | 63.00 | 111.98 | 0.56× | c_qsort 92.26 ns/item |
+| cmp/clamp | 1.54 | 2.41 | 0.64× | c_loop 1.54 ns/item |
+
+`cmp/sort_compare` sorts 100,000 random `u32` with one in-place heapsort
+written twice in `oak/cmp/main.oak`: `oak` orders by matching the `Ordering`
+that `cmp.compare` returns, `oak_direct` by the machine `<`. The `Ordering`
+form is not slower; here it is 1.8 times faster. The two sift-down loops
+compile to the same instructions except for the choice between the two
+children, which is an unpredictable branch on random data: through
+`cmp.is_less(cmp.compare(left, right))` clang emits `cmp; csel`, and for the
+short-circuit `right < end && items[child] < items[right]` it emits
+`cmp; b.lo`. The measurement is of that one if-conversion decision, not of a
+property of `Ordering`; it shows that the value leaves no residue (no tag is
+materialized in either loop) and that this C shape happens to be the one
+clang selects on. Go's figure is `slices.SortFunc` over `cmp.Compare`, a
+different algorithm (pdqsort) through an indirect comparator call, so that
+ratio is not a like-for-like comparison of comparators.
+
+`cmp/sort_total_f64` sorts 100,000 raw 64-bit patterns as `f64`, so the
+corpus contains NaNs of both signs, both zeros, infinities, and subnormals,
+by `cmp.total_f64`; the C and Go references sort the same patterns by the
+same totalOrder key. `cmp/clamp` clamps 4,000,000 `u32` into a fixed window
+and matches the plain C loop to the reported precision; the Oak loop
+vectorizes to `umax.4s; umin.4s`.
+## Integer text, 2026-11-29: strconv
+
+Measured Oak revision: `b531e488fc9f2d67f01486d80db2762dbcc8e756`, with the
+`strconv` package (`docs/spec/73-strconv.md`) and `strings.append_u64` /
+`text_parse_u64` derived from it. Same machine and toolchain as the earlier
+sections (Apple M4 Max, Apple clang 21.0.0 `-O2`, Go 1.27.1), scale 1.0.
+
+The machine was heavily loaded by other test suites for the whole session
+(load average between 160 and 380 on 16 cores), so the medians the driver
+prints moved by a factor of two or more between runs and are not reported.
+The table gives the **minimum** ns per item over every sample of four runs
+(9, 9, 9, and 15 samples) for each side, before and after; the ratio is the
+figure to read and the absolute numbers are inflated. Raw data for the last
+run: [strconv-2026-11-29-m4max.json](strconv-2026-11-29-m4max.json). These
+numbers should be re-recorded on a quiet machine.
+
+| Workload | Oak ns/item (min) | Go ns/item (min) | Oak / Go time |
+| --- | ---: | ---: | ---: |
+| strings/append_u64, before | 42.18 | 38.53 | 1.09× |
+| strings/append_u64, after | 34.87–37.72 | 36.67–38.56 | 0.95–0.98× |
+| strings/parse_u64, before | 21.89 | 30.98 | 0.71× |
+| strings/parse_u64, after | 20.67–23.50 | 29.32–31.24 | 0.71–0.75× |
+| strconv/format_u64 | 35.01–35.07 | 37.35–38.70 | 0.91–0.94× |
+| strconv/format_i64 | 34.94–34.99 | 39.10–39.34 | 0.89× |
+| strconv/parse_u64 | 19.21–21.27 | 29.71–30.73 | 0.65–0.69× |
+| strconv/parse_i64 | 20.83–20.97 | 37.21–38.69 | 0.54–0.56× |
+
+The workload time includes the harness's byte-serial FNV-1a over the output
+(formatting) and the newline scan and fold (parsing), which dominate. Timing
+the Oak entry points alone on the same corpus (minimum of 60 repetitions, no
+checksum): `strings.append_u64` plus its newline 26.7 ns before and 21.1–22.1
+ns after; `strconv.format_u64` plus a newline store 17.9–19.3 ns; the parse
+loop 20.9–21.6 ns before, 20.3–21.0 ns after, and 19.8–21.0 ns through
+`strconv.parse_u64`.
+
+In the generated C at `-O2` on arm64, `strconv`'s decimal length is a
+branch-free chain of conditional selects behind one branch, each division by
+100 is a multiply-high and shift, the pair-table index needs no bounds check,
+and the two remaining checks per pair are the destination stores. The decimal
+scan loop is one digit test, the two range comparisons, and one multiply-add
+per byte, with no division. The native backend lowers the same bodies and
+proves them equal, but emits a hardware `udiv` for each constant division and
+repeats it for the quotient.
 ## crdt, 2026-11-29
 
 Apple M4 Max (16 logical CPUs), Darwin 25.3.0, Apple clang
@@ -638,7 +754,8 @@ bridge, and there is no Go twin for the fuse rows.
    with a sentinel `next == offset` for failure, or a scan API that yields
    values into a caller span in batches, would remove the tag; both are API
    additions rather than rewrites.
-3. **`strings/append_u64` 1.08–1.19×** and **`percent_encode` 1.03×**:
+3. **`strings/append_u64` 1.08–1.19×** (closed on 2026-11-29 by the
+   two-digit table in `strconv`; see the section above) and **`percent_encode` 1.03×**:
    digit-at-a-time loops with a checked store per byte; a two-digits-per-step
    table (as Go's `strconv` uses) and a proven-extent destination window
    would close the rest.
