@@ -75,7 +75,7 @@ theorem encoded_bcond_tag (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     (encode kind low imm &&& 0xff000010#32 == 0x54000000#32) =
       (match kind with | .bcond => true | _ => false) := by
   cases kind <;>
-    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64, operand] <;> bv_decide
+    simp only [encode, Kind.row, bcond, cbz32, cbz64, cbnz32, cbnz64, operand] <;> bv_decide (config := { timeout := 120 })
 
 theorem encoded_low (kind : Kind) (low : BitVec 5) (imm : BitVec 19) :
     (encode kind low imm).extractLsb' 0 5 = normalizedLow kind low := by
