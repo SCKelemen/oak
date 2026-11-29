@@ -1,0 +1,1305 @@
+{
+  "metadata": {
+    "schema": "oak-stdlib-benchmark-v1",
+    "mode": "resident corpus, steady state",
+    "scale": 1.0,
+    "samples": 11,
+    "only": "cmp/",
+    "machine": "arm64",
+    "platform": "macOS-26.3.1-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M4 Max",
+    "logical_cpu_count": 16,
+    "oak": {
+      "sha": "fd1f9cfbd270ce6276be28e6a859a06062292411",
+      "tracked_changes": false
+    },
+    "cc": "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+    "go": "go version go1.27.1 darwin/arm64",
+    "flags": [
+      "-O2"
+    ],
+    "allocation_counts": null,
+    "core_affinity": "not controlled",
+    "cache_flush": false,
+    "generated_c_sha256": {
+      "cmp": "f09baa519bd2397b4351aa7203b854d3bef67e34b5585b923ac40c4ff2d1f393"
+    },
+    "commands": [
+      [
+        "go",
+        "run",
+        ".",
+        "build",
+        "-o",
+        "/var/folders/h4/7zdg3m7s02j_ym20ys_0h0b00000gn/T/oak-stdlib-bench-aa65sk3n/oak_cmp.c",
+        "/Users/sam/oak/oak/.claude/worktrees/agent-ad9d236bd1f25aa69/benchmarks/stdlib/oak/cmp"
+      ],
+      [
+        "cc",
+        "-std=c99",
+        "-O2",
+        "-I/var/folders/h4/7zdg3m7s02j_ym20ys_0h0b00000gn/T/oak-stdlib-bench-aa65sk3n",
+        "-I/Users/sam/oak/oak/.claude/worktrees/agent-ad9d236bd1f25aa69/benchmarks/stdlib",
+        "/Users/sam/oak/oak/.claude/worktrees/agent-ad9d236bd1f25aa69/benchmarks/stdlib/runner.c",
+        "/Users/sam/oak/oak/.claude/worktrees/agent-ad9d236bd1f25aa69/benchmarks/stdlib/bridge_cmp.c",
+        "-o",
+        "/var/folders/h4/7zdg3m7s02j_ym20ys_0h0b00000gn/T/oak-stdlib-bench-aa65sk3n/bench_cmp"
+      ],
+      [
+        "/var/folders/h4/7zdg3m7s02j_ym20ys_0h0b00000gn/T/oak-stdlib-bench-aa65sk3n/bench_cmp",
+        "1.0",
+        "11",
+        "cmp/"
+      ],
+      [
+        "go",
+        "run",
+        "./benchmarks/stdlib/goref",
+        "1.0",
+        "11",
+        "cmp/"
+      ]
+    ]
+  },
+  "summary": {
+    "cmp/clamp": {
+      "oak": {
+        "median_ns": 6179000,
+        "median_ns_per_item": 1.54475,
+        "median_mb_per_second": 2589.4157630684576,
+        "items": 4000000,
+        "bytes": 16000000,
+        "runs": 11
+      },
+      "c_loop": {
+        "median_ns": 6180000,
+        "median_ns_per_item": 1.545,
+        "median_mb_per_second": 2588.996763754045,
+        "items": 4000000,
+        "bytes": 16000000,
+        "runs": 11
+      },
+      "go": {
+        "median_ns": 9645208,
+        "median_ns_per_item": 2.411302,
+        "median_mb_per_second": 1658.8548427364137,
+        "items": 4000000,
+        "bytes": 16000000,
+        "runs": 11
+      },
+      "oak_over_go_time": 0.6406290045792687
+    },
+    "cmp/sort_compare": {
+      "oak": {
+        "median_ns": 4027000,
+        "median_ns_per_item": 40.27,
+        "median_mb_per_second": 99.32952570151478,
+        "items": 100000,
+        "bytes": 400000,
+        "runs": 11
+      },
+      "oak_direct": {
+        "median_ns": 7427000,
+        "median_ns_per_item": 74.27,
+        "median_mb_per_second": 53.85754678874377,
+        "items": 100000,
+        "bytes": 400000,
+        "runs": 11
+      },
+      "c_qsort": {
+        "median_ns": 7983000,
+        "median_ns_per_item": 79.83,
+        "median_mb_per_second": 50.10647626205687,
+        "items": 100000,
+        "bytes": 400000,
+        "runs": 11
+      },
+      "go": {
+        "median_ns": 9574750,
+        "median_ns_per_item": 95.7475,
+        "median_mb_per_second": 41.77654769054023,
+        "items": 100000,
+        "bytes": 400000,
+        "runs": 11
+      },
+      "oak_over_go_time": 0.4205853938745137
+    },
+    "cmp/sort_total_f64": {
+      "oak": {
+        "median_ns": 6300000,
+        "median_ns_per_item": 63.0,
+        "median_mb_per_second": 126.98412698412697,
+        "items": 100000,
+        "bytes": 800000,
+        "runs": 11
+      },
+      "c_qsort": {
+        "median_ns": 9226000,
+        "median_ns_per_item": 92.26,
+        "median_mb_per_second": 86.71146759158898,
+        "items": 100000,
+        "bytes": 800000,
+        "runs": 11
+      },
+      "go": {
+        "median_ns": 11197625,
+        "median_ns_per_item": 111.97625,
+        "median_mb_per_second": 71.44372132483451,
+        "items": 100000,
+        "bytes": 800000,
+        "runs": 11
+      },
+      "oak_over_go_time": 0.5626193054330717
+    }
+  },
+  "preflight": {
+    "oak": {
+      "cmp/sort_compare": {
+        "event": "preflight",
+        "workload": "cmp/sort_compare",
+        "items": 100000,
+        "bytes": 400000,
+        "checksum": 9521391194386357263,
+        "side": "oak"
+      },
+      "cmp/sort_total_f64": {
+        "event": "preflight",
+        "workload": "cmp/sort_total_f64",
+        "items": 100000,
+        "bytes": 800000,
+        "checksum": 6419867632128602082,
+        "side": "oak"
+      },
+      "cmp/clamp": {
+        "event": "preflight",
+        "workload": "cmp/clamp",
+        "items": 4000000,
+        "bytes": 16000000,
+        "checksum": 7425376411264709250,
+        "side": "oak"
+      }
+    },
+    "go": {
+      "cmp/sort_compare": {
+        "event": "preflight",
+        "workload": "cmp/sort_compare",
+        "items": 100000,
+        "bytes": 400000,
+        "checksum": 9521391194386357263
+      },
+      "cmp/sort_total_f64": {
+        "event": "preflight",
+        "workload": "cmp/sort_total_f64",
+        "items": 100000,
+        "bytes": 800000,
+        "checksum": 6419867632128602082
+      },
+      "cmp/clamp": {
+        "event": "preflight",
+        "workload": "cmp/clamp",
+        "items": 4000000,
+        "bytes": 16000000,
+        "checksum": 7425376411264709250
+      }
+    }
+  },
+  "samples": [
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 0,
+      "ns": 4056000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 0,
+      "ns": 7427000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 0,
+      "ns": 7983000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 1,
+      "ns": 107579000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 1,
+      "ns": 152285000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 1,
+      "ns": 3795000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 2,
+      "ns": 3750000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 2,
+      "ns": 25073000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 2,
+      "ns": 246763000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 3,
+      "ns": 48766000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 3,
+      "ns": 6980000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 3,
+      "ns": 40836000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 4,
+      "ns": 3827000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 4,
+      "ns": 6989000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 4,
+      "ns": 7448000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 5,
+      "ns": 7392000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 5,
+      "ns": 7036000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 5,
+      "ns": 3820000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 6,
+      "ns": 3796000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 6,
+      "ns": 7020000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 6,
+      "ns": 7510000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 7,
+      "ns": 7308000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 7,
+      "ns": 7161000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 7,
+      "ns": 4081000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 8,
+      "ns": 4070000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 8,
+      "ns": 7490000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 8,
+      "ns": 7975000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 9,
+      "ns": 97848000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 9,
+      "ns": 69329000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 9,
+      "ns": 4101000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak",
+      "sample": 10,
+      "ns": 4027000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "oak_direct",
+      "sample": 10,
+      "ns": 7429000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "c_qsort",
+      "sample": 10,
+      "ns": 94511000,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 0,
+      "ns": 6300000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 0,
+      "ns": 8514000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 1,
+      "ns": 8347000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 1,
+      "ns": 6258000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 2,
+      "ns": 6265000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 2,
+      "ns": 202121000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 3,
+      "ns": 8405000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 3,
+      "ns": 6293000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 4,
+      "ns": 6285000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 4,
+      "ns": 8482000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 5,
+      "ns": 8281000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 5,
+      "ns": 6333000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 6,
+      "ns": 6255000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 6,
+      "ns": 194144000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 7,
+      "ns": 32084000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 7,
+      "ns": 6809000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 8,
+      "ns": 6773000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 8,
+      "ns": 9226000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 9,
+      "ns": 50978000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 9,
+      "ns": 101831000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "oak",
+      "sample": 10,
+      "ns": 98934000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "c_qsort",
+      "sample": 10,
+      "ns": 17619000,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 0,
+      "ns": 6218000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 0,
+      "ns": 60207000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 1,
+      "ns": 6194000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 1,
+      "ns": 6180000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 2,
+      "ns": 6179000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 2,
+      "ns": 6224000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 3,
+      "ns": 60508000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 3,
+      "ns": 6178000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 4,
+      "ns": 159325000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 4,
+      "ns": 6177000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 5,
+      "ns": 6176000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 5,
+      "ns": 6176000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 6,
+      "ns": 6191000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 6,
+      "ns": 6192000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 7,
+      "ns": 6180000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 7,
+      "ns": 6199000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 8,
+      "ns": 6178000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 8,
+      "ns": 6177000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 9,
+      "ns": 6176000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 9,
+      "ns": 6179000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "oak",
+      "sample": 10,
+      "ns": 6177000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "c_loop",
+      "sample": 10,
+      "ns": 6173000,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "ns": 9569500,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 1,
+      "ns": 9587625,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 2,
+      "ns": 9515625,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 3,
+      "ns": 15436459,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 4,
+      "ns": 143227917,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 5,
+      "ns": 15294667,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 6,
+      "ns": 9541042,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 7,
+      "ns": 9446041,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 8,
+      "ns": 75510875,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 9,
+      "ns": 9558292,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_compare",
+      "backend": "go",
+      "sample": 10,
+      "ns": 9574750,
+      "items": 100000,
+      "bytes": 400000,
+      "checksum": 9521391194386357263
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "ns": 11197625,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 1,
+      "ns": 11166250,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 2,
+      "ns": 11165583,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 3,
+      "ns": 11137041,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 4,
+      "ns": 11188750,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 5,
+      "ns": 11166959,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 6,
+      "ns": 11369750,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 7,
+      "ns": 12621291,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 8,
+      "ns": 19758583,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 9,
+      "ns": 11200083,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/sort_total_f64",
+      "backend": "go",
+      "sample": 10,
+      "ns": 11221209,
+      "items": 100000,
+      "bytes": 800000,
+      "checksum": 6419867632128602082
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "ns": 8793083,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 1,
+      "ns": 8770375,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 2,
+      "ns": 50869291,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 3,
+      "ns": 8788750,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 4,
+      "ns": 9059084,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 5,
+      "ns": 9676625,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 6,
+      "ns": 9645208,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 7,
+      "ns": 34392417,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 8,
+      "ns": 222276208,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 9,
+      "ns": 139819208,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    },
+    {
+      "event": "sample",
+      "workload": "cmp/clamp",
+      "backend": "go",
+      "sample": 10,
+      "ns": 8782250,
+      "items": 4000000,
+      "bytes": 16000000,
+      "checksum": 7425376411264709250
+    }
+  ]
+}
