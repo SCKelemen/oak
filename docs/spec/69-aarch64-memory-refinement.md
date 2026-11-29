@@ -173,8 +173,20 @@ Two gates cover these builds:
   the default processor and with `--cpu apple_m1`, `cortex_a76` and
   `neoverse_n1`. It reads the instruction words of the executable sections
   of what was built (Mach-O or ELF) and fails if any is in the `LDAPR` or
-  `LDAPUR` encoding class, or if no `LDAR` is present. It needs no
-  disassembler.
+  `LDAPUR` encoding class. It needs no disassembler. The program's cells
+  are really shared, so the loads cannot be optimized away: a C driver in a
+  separately compiled object, linked through the manifest's `link` line,
+  owns the storage and runs the exported Oak functions on two threads (an
+  SPSC transfer, a counter under a `sync` mutex, a once, each load order on
+  a plain cell), and the host rows run the result. An executable is
+  dead-stripped at link, and a program that only called its own functions
+  on its own locals was once reduced to a `main` with no ordered load. The
+  gate therefore also requires at least ten ordered loads per build (the
+  count in the program's source), every exported function present as a
+  symbol, and exactly one `LDAR` in each function whose body is one acquire
+  or seq-cst load, one of which `main` does not reach, so that under
+  `--native` the gate holds a body the C backend keeps as well as the ones
+  Oak's emitter lowers.
 
 What these gates do not cover: a compiler named through `OAK_CC` is the
 user's, and Oak passes it no processor; the mapping of §2 still applies,
