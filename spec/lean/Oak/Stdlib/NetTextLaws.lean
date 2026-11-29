@@ -1,6 +1,6 @@
 import Oak.Stdlib.NetExtracted
 import Oak.Stdlib.PathGlobLaws
-import Oak.Stdlib.UrlLaws
+import Oak.Stdlib.UrlIPLiteralLaws
 import Oak.Stdlib.RegexRangeExtracted
 
 namespace Oak.Stdlib.Net

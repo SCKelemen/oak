@@ -830,6 +830,13 @@ percent-encoded — decode them with the `encoding` package's
 reference parses back to the ranges it was built from, and dot-segment
 removal is idempotent and leaves no `.` or `..` segment.
 
+Bracketed hosts accept IPv6 and IPvFuture literals. For IPv6, a single
+`::` can supply one or more missing groups, and a final dotted IPv4 address
+counts as two groups. For example, `//[::ffff:192.0.2.1]:80` parses with
+the brackets in the host range. `//[1:2:3]` and `//[::ffff:192.0.02.1]`
+return `.InvalidHost`. Run `build/oak test --fuzz '^FuzzUrlIPv4Octet$' --seed 42 --runs 1000 examples/text`
+to replay the dotted-tail checks. [RFC 3986 §3.2.2](https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2)
+
 ## UUIDs
 
 `stdlib/uuid.oak` (`import("uuid")`, also in the flat prelude) makes and
