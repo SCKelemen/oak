@@ -744,10 +744,11 @@ rejected as before. Contextual codec forms (`from`, `encode`, `decode`,
 reserve ordinary declaration names (`71-codecs.md` §12).
 
 **Standard library packages.** The library files are real packages:
-`bytes`, `bitset`, `endian`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
+`bytes`, `bitset`, `endian`, `utf8`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
 `causal_frontier`, `math`, `hash`, `mx`, and `arena` each carry a package clause, import the
-library packages they use (`endian` and `varint` import `bytes`, `strings`
-imports `bytes` and `unicode`, `json` imports `bytes` and `strings`, `filters`
+library packages they use (`bytes`, `endian`, and `utf8` import nothing,
+`varint` imports `bytes`, `strings`
+imports `bytes`, `unicode`, and `utf8`, `json` imports `bytes` and `strings`, `filters`
 and `bitset_algebra` import `bitset`, and
 `hash_table` imports `filters`), qualify their cross-references,
 and mark their exports `pub`. `math` (`20-types.md` §11.3.6), `hash`
@@ -756,13 +757,15 @@ MXFP4 blocks), and `arena` (`92-ffi.md` §2.8.4: reservations over a
 buffer) are packages only: their names
 (`exp`, `log`, `sha256`, …) are too common to enter every program
 unqualified, so they are never part of the flat prelude below. `import("json")`
-loads json, strings, bytes, unicode, and the **core prelude**
-(`std.oak`: Option, Result, Overflow, and remaining bootstrap helpers), which every
+loads json, strings, bytes, unicode, utf8, and the **core prelude**
+(`std.oak`: Option, Result, Overflow, the range predicate `index_range_fits`,
+and remaining bootstrap helpers), which every
 library package builds on unqualified — and nothing else. The legacy flat
 prelude of `import(std)` is *derived* from the same sources at build time:
 clauses and imports dropped, cross-references de-qualified, concatenated in
 dependency order. One source, two spellings; the flat one cannot drift from
-the packages. A program may use both: the core types are shared, so a value
+the packages. The direction of those imports is itself checked: the layers
+of `75-standard-library.md` §6 are held by `stdlib/layering_test.go`. A program may use both: the core types are shared, so a value
 from `strings.utf8_decode` and one from the flat `utf8_decode` have the same
 `Result` type.
 

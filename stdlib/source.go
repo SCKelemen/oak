@@ -57,8 +57,32 @@ var unicodeSource string
 //go:embed json.oak
 var jsonSource string
 
+// utf8 is the UTF-8 leaf (docs/spec/72-utf8.md): one package in three
+// files, joined below as time's two are. utf8.oak holds the package clause
+// and the vector validator, utf8_scalar.oak the scalar operations the text
+// packages build on, and utf8_table.oak the Table 3-7 kernel both read.
+// Only the scalar file and the kernel enter the flat prelude: the vector
+// validator's names (valid, locate) stay qualified.
+//
 //go:embed utf8.oak
-var utf8Source string
+var utf8VectorSource string
+
+//go:embed utf8_scalar.oak
+var utf8ScalarSource string
+
+// utf8TableSource is the leaf's one shared fragment. It is part of package
+// utf8 and is also compiled into package strings (stringsPackageSource): the
+// forced inliner expands private helpers of the calling package only
+// (docs/spec/90-backend.md section 9), and strings.utf8_decode needs the
+// kernel inside its loads. One source text, a private instance in each of
+// the two packages, and exactly one in any flat view.
+//
+//go:embed utf8_table.oak
+var utf8TableSource string
+
+var utf8Source = utf8VectorSource + "\n" + utf8ScalarSource + "\n" + utf8TableSource
+
+var stringsPackageSource = stringsSource + "\n" + utf8TableSource
 
 //go:embed literals.oak
 var literalsSource string
@@ -424,14 +448,14 @@ var Prelude = baseSource
 // cross-references de-qualified — in dependency order. Library sources are
 // written once as real packages (docs/spec/83-modules.md section 9); the
 // flat spelling is derived here so the two views cannot drift.
-var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
+var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
 	flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
 	flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
 	flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
 
 var (
-	clauseLine = regexp.MustCompile(`(?m)^package [a-z_]+\n`)
-	importLine = regexp.MustCompile(`(?m)^import\("[a-z_]+"\)\n`)
+	clauseLine = regexp.MustCompile(`(?m)^package [a-z0-9_]+\n`)
+	importLine = regexp.MustCompile(`(?m)^import\("[a-z0-9_]+"\)\n`)
 	// A package qualifier is only a qualifier when nothing precedes it: after
 	// a `.` it is a field named like a package (the `Url` record's `path`), so
 	// the leading context is kept and only the qualifier is dropped.
@@ -443,7 +467,31 @@ var (
 	bufferFlatFunc    = regexp.MustCompile(`\b(check|live_len|tail_space|append|peek|peek_into|consume|read_into|compact|reset|finish)\b`)
 	arrayListFlatType = regexp.MustCompile(`\b(Cursor|Error)\b`)
 	arrayListFlatFunc = regexp.MustCompile(`\b(check|push|get|set|pop|insert|remove|swap_remove|clear)\b`)
+	// A qualified reference to the utf8 leaf from another package's text.
+	utf8Qualified = regexp.MustCompile(`(^|[^.\w])utf8\.([A-Za-z_]\w*)`)
+	// The types and functions utf8_scalar.oak declares at top level, read from
+	// the text itself so a new declaration cannot be missed.
+	utf8ScalarDecl     = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_]\w*): (?:type =|\()`)
+	utf8ScalarFlatName = func() *regexp.Regexp {
+		var names []string
+		for _, match := range utf8ScalarDecl.FindAllStringSubmatch(utf8ScalarSource, -1) {
+			names = append(names, regexp.QuoteMeta(match[1]))
+		}
+		return regexp.MustCompile(`\b(` + strings.Join(names, "|") + `)\b`)
+	}()
 )
+
+// utf8FlatName is the flat spelling of one utf8 member. The natural
+// `utf8_<name>` spellings (utf8_count, utf8_first_error, ...) have belonged
+// to the strings package's operations since before the leaf existed and keep
+// that meaning, so the leaf's own declarations take `utf8_pkg_<name>` in a
+// flat view, and its error type `Utf8Error`.
+func utf8FlatName(member string) string {
+	if member == "Error" {
+		return "Utf8Error"
+	}
+	return "utf8_pkg_" + member
+}
 
 // flatten derives the prelude spelling of a library package: no clause, no
 // imports, unqualified references. Library identifiers are unique across
@@ -451,7 +499,20 @@ var (
 func flatten(text string) string {
 	text = clauseLine.ReplaceAllString(text, "")
 	text = importLine.ReplaceAllString(text, "")
+	text = utf8Qualified.ReplaceAllStringFunc(text, func(reference string) string {
+		parts := utf8Qualified.FindStringSubmatch(reference)
+		return parts[1] + utf8FlatName(parts[2])
+	})
 	return qualification.ReplaceAllString(text, "$1")
+}
+
+// flattenUtf8 derives the flat spelling of the utf8 leaf: the Table 3-7
+// kernel as written (its UTF8_ and utf8_sequence_width names are the ones
+// strings.oak reads), then the scalar file with every top-level type and
+// function it declares, and every use of one inside it, under its
+// utf8FlatName. The vector validator is not part of any flat view.
+func flattenUtf8() string {
+	return flatten(utf8TableSource) + "\n" + utf8ScalarFlatName.ReplaceAllStringFunc(flatten(utf8ScalarSource), utf8FlatName)
 }
 
 // flattenLegacy preserves collision-resistant foundation names when deriving
@@ -635,7 +696,7 @@ var Packages = map[string]string{
 	"iosim":           iosimSource,
 	"ionative":        ionativeSource,
 	"objsim":          objsimSource,
-	"strings":         stringsSource,
+	"strings":         stringsPackageSource,
 	"unicode":         unicodeSource,
 	"json":            jsonSource,
 	"utf8":            utf8Source,
@@ -701,8 +762,30 @@ var CompatibilityNames = map[string][]CompatibilityName{
 }
 
 // Flatten derives the prelude spelling of one library package's text: no
-// package clause, no imports, qualified cross-references de-qualified. The
-// Lean extraction of the standard library builds a package's program from
-// the core prelude plus the flattened texts of the package and its
-// dependencies (compiler/lean_stdlib_extract_test.go).
+// package clause, no imports, qualified cross-references de-qualified. A
+// program assembled from several packages takes each package's text from
+// FlatText instead, which knows the two packages Flatten alone is wrong for.
 func Flatten(text string) string { return flatten(text) }
+
+// FlatText is the text of one library package in a single-namespace program:
+// Flatten of the package, except for the two packages that share the Table
+// 3-7 kernel. utf8 contributes the kernel and its scalar file under the
+// `utf8_pkg_` spellings of the flat prelude (its short member names — count,
+// valid, step — would collide with ordinary locals once unqualified, and
+// its vector validator stays qualified); strings contributes strings.oak
+// alone and takes the kernel from utf8, which it imports. The Lean
+// extraction of the standard library assembles its programs from these
+// texts (compiler/lean_stdlib_extract_test.go).
+func FlatText(path string) (string, bool) {
+	switch path {
+	case "utf8":
+		return flattenUtf8(), true
+	case "strings":
+		return flatten(stringsSource), true
+	}
+	text, ok := Packages[path]
+	if !ok {
+		return "", false
+	}
+	return flatten(text), true
+}

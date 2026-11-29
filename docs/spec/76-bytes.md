@@ -82,6 +82,13 @@ A match at index `i` takes `i + 1` byte comparisons. An absent byte takes
 forms `offset + width`, so hostile `u32` offsets cannot wrap the validation. A
 zero-width range fits at the end but not beyond it.
 
+The predicate is defined once, in the core prelude, as
+`index_range_fits(length, offset, width)` (`75-standard-library.md` §8), and
+`bytes.range_fits` is its package spelling: a forwarding definition, not a
+second one. That placement lets `endian` and `utf8` state the same guard
+without importing `bytes`, so all three are leaves over the core prelude. The
+flat `bytes_range_fits` is derived from `bytes.range_fits` as before.
+
 `fill(dst, value)` writes `value` to every byte. `copy_at(dst, offset, src)`
 copies the complete source at that offset and returns `Ok(len(src))`; an invalid
 range returns `Err(OutOfBounds)` before any write. Both are O(the number of
@@ -141,8 +148,10 @@ remaining correspondence is explicitly recorded.
   end, directly over the extraction. `copy_into_spec` and `copy_at_spec` prove
   successful contents, destination size, and every destination-frame byte
   for lengths below `2^32`, a source that fits the destination interval, and
-  fuel strictly above the source length. `range_fits_success_iff` identifies
-  the exact nonwrapping range guard. `equal_at_stop` and `find_at_stop`
+  fuel strictly above the source length. `index_range_fits_success_iff`
+  identifies the exact nonwrapping range guard for the core predicate, for
+  every `u32` length, offset, and width; `range_fits_eq_index_range_fits` and
+  `range_fits_success_iff` carry it to the package spelling. `equal_at_stop` and `find_at_stop`
   characterize both scans at the first deciding index or the logical end.
   An index of `k` needs at most `k + 1` loop-fuel steps.
 - **Refined:** not yet. The extractor/compiler correspondence remains the

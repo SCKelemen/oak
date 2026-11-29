@@ -1,6 +1,10 @@
 package utf8
 
-import("strings")
+// The package is a leaf over the core prelude: it imports nothing
+// (docs/spec/72-utf8.md). This file is its vector validator; its scalar
+// operations (is_scalar, scalar_width, count, first_error_at) are
+// stdlib/utf8_scalar.oak and its Table 3-7 kernel stdlib/utf8_table.oak,
+// the same package.
 
 // UTF-8 validation over Oak's portable vectors (docs/spec/70-strings.md,
 // docs/spec/93-simd.md section 1.5): the lookup-table classification of
@@ -188,7 +192,7 @@ locate_from: (bytes: []u8, off: u32): u32 {
   while start < off && start < n && (bytes[start] & u8(192)) == u8(128) {
     start = start + u32(1)
   }
-  strings.utf8_first_error_at(bytes, start)
+  first_error_at(bytes, start)
 }
 
 // locate reports the offset of the first ill-formed byte, or len(bytes)
@@ -197,7 +201,7 @@ locate_from: (bytes: []u8, off: u32): u32 {
 // exactly as `valid` classifies them, and the first step whose error lanes
 // (or carried `incomplete` mask) are nonzero hands over to the scalar
 // decoder from a boundary just before it (locate_from). It agrees with
-// `strings.utf8_first_error` on every input, which the differential tests
+// `first_error` on every input, which the differential tests
 // check under both lowerings; `valid` remains the fast path when only the
 // verdict is wanted.
 pub locate: (bytes: []u8): u32 {

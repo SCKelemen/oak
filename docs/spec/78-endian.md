@@ -7,7 +7,8 @@ are stabilizing; target-specific load/store realizations are future work.
 
 `endian` encodes fixed-width integers in caller-owned byte storage without
 allocation, host-byte-order assumptions, alignment requirements, or unsafe
-pointer conversion.
+pointer conversion. It is a pure-foundation leaf (`75-standard-library.md`
+§6): it imports no package and builds on the core prelude alone.
 
 ```oak
 import("endian")
@@ -29,7 +30,12 @@ A read returns the unsigned integer whose bytes at `[offset, offset + width)`
 have the named order. A successful write replaces exactly that range and
 returns `Ok(width)`; the count is not the next offset.
 
-Every operation first calls `bytes.range_fits(len(storage), offset, width)`.
+Every operation first evaluates the core prelude's range predicate,
+`index_range_fits(len(storage), offset, width)`: true exactly when
+`offset <= length` and `width <= length - offset`, the ordering established
+before the subtraction (`75-standard-library.md` §8). `bytes.range_fits` is
+the same predicate under its package name (`76-bytes.md` §5); `endian` does
+not import `bytes` to use it.
 An offset beyond the end or an incomplete range returns
 `Err(BufferTooSmall)`. No byte is read or written on failure, and failed writes
 leave the complete destination unchanged. In particular, the maximum `u32`
@@ -56,8 +62,9 @@ the portable signature does not expose an architecture ABI.
 
 ## 4. Evidence and remaining work
 
-- **Implemented:** `stdlib/endian.oak`, depending only on `bytes`; legacy
-  `bytes_read_*` and `bytes_write_*` names are derived for `import(std)`.
+- **Implemented:** `stdlib/endian.oak`, importing no package (held by
+  `stdlib/layering_test.go`); legacy `bytes_read_*` and `bytes_write_*` names
+  are derived for `import(std)`.
 - **Tested:** `compiler/e2e_stdlib_endian_package_test.go` executes all twelve
   operations through the interpreter and C backend, checks exact bytes,
   boundary preservation, hostile-offset rejection, failure atomicity,
@@ -69,6 +76,9 @@ the portable signature does not expose an architecture ABI.
 - **Proved:** `EndianLaws.lean` proves every rejected write preserves arbitrary
   destination storage, rejected reads return `BufferTooSmall`, and fixes
   representative little- and big-endian decoding results.
+  `index_range_fits_success_iff` proves the guard accepts exactly when
+  `offset + width <= length` over the natural numbers, for every `u32`
+  length, offset, and width: it never wraps.
 - **Refined:** not yet; scalar-to-target-load/store correspondence is the next
   proof-directed performance increment.
 

@@ -45,6 +45,13 @@ are evaluated once, and reversed or out-of-range bounds trap.
 | `utf8_decode(src, offset)` and corresponding UTF-16/32 functions | `TextScalar { value, next }`, next code-unit offset |
 | `utf8_decode_previous(src, end)` | Scalar ending exactly at `end`; `next` is its starting byte offset |
 
+`unicode_is_scalar`, `utf8_width`, `utf8_count`, `utf8_validate`,
+`utf8_first_error`, and `utf8_first_error_at` are the `utf8` package's
+operations under the names they have always had here: `utf8` is the leaf that
+owns UTF-8 well-formedness, and this package imports it
+(`docs/spec/72-utf8.md`). `utf8_decode` and `utf8_encode` are defined here
+and read the leaf's Table 3-7 kernel.
+
 `utf8_validate`, `utf8_count`, and `utf8_decode` classify a sequence through
 one 256-entry lead table (width plus the accepted range of the second byte,
 Unicode Table 3-7) and two 8-entry range tables, so over-long forms,

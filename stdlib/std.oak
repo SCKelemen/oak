@@ -7,6 +7,16 @@ pub option_or[T]: (item: Option[T], fallback: T): T = item ?
   | .Some(value) => value
   | .None => fallback
 
+// The half-open index range [offset, offset + width) lies inside storage of
+// `length` elements. The ordering is established before the subtraction, so
+// offset + width is never formed and a hostile offset cannot wrap the check
+// (docs/spec/75-standard-library.md section 8). Every range-checked library
+// operation states its guard with this one predicate; `bytes.range_fits` is
+// its public package spelling.
+pub index_range_fits: (length: u32, offset: u32, width: u32): Bool {
+  offset > length ? false | width <= length - offset
+}
+
 // Capacity is the supplied storage length. This cursor owns no elements.
 // A cursor is paired with the same storage for its entire active lifetime.
 pub RingCursor: type = struct {

@@ -57,6 +57,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `bitset`: `storage_bytes`, `contains`, `set`, `count_ones`, `Error`": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_bitset_package_test.go"},
 	},
+	"Qualified `utf8`: scalar values, widths, counting, first ill-formed byte, and the vector validator": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_utf8_package_test.go", "compiler/e2e_stdlib_utf8_test.go"},
+	},
 	"Qualified `endian`: concrete `u16`/`u32`/`u64` reads and writes in both byte orders": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_endian_package_test.go"},
 	},
