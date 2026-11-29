@@ -283,6 +283,10 @@ backend work, not a change to this contract.
   antisymmetric, transitive, and total, and lifts these to `total_f32` and
   `total_f64` through `toBits`; for binary32 it proves agreement with the
   `Oak.FloatBits` model of totalOrder and refinement of IEEE `<`.
+  The integer and total-order theorems decided over bit vectors use
+  `bv_decide` and so rest on its native-evaluation axiom; the `Ordering`
+  algebra and the closed forms of `min` and `max` use only Lean's standard
+  axioms.
   `spec/oak/stdlib_cmp/main.oak` states 56 of these laws as Oak theorems over
   the library itself, decided for every operand by the compiler's decider,
   including the 64-bit float order, its agreement with the `total_order`
