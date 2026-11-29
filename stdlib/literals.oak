@@ -17,10 +17,7 @@ package literals
 // set built at run time.
 
 // bucket_bit: literal j sits in bucket j % 8.
-bucket_bit: (j: u32): u8 {
-  bits: [8]u8 = [u8(1), u8(2), u8(4), u8(8), u8(16), u8(32), u8(64), u8(128)]
-  bits[j % u32(8)]
-}
+bucket_bit: (j: u32): u8 = u8(1) << u8_trunc_u32(j & u32(7))
 
 // groups_of: one eight-bucket group per sixteen literals (two literals per
 // bucket at most), so a bucket's candidates verify against few literals
@@ -106,7 +103,7 @@ classify: (lo0: simd.U8x16, hi0: simd.U8x16, lo1: simd.U8x16, hi1: simd.U8x16, l
 // verify_count: the literals of [first, last) that occur at the candidate
 // lanes of one block.
 verify_count: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts: []u32, first: u32, last: u32): u32 {
-  lanes: [16]u8 = [u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0)]
+  lanes: [16]u8
   simd.store_u8x16(span(&lanes), u32(0), cand)
   hits: u32 = u32(0)
   l: u32 = u32(0)
@@ -127,7 +124,7 @@ verify_count: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts:
 // verify_first: the first candidate lane of one block where some literal
 // of [first, last) occurs, as a position, or len(bytes) when none does.
 verify_first: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts: []u32, first: u32, last: u32): u32 {
-  lanes: [16]u8 = [u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0)]
+  lanes: [16]u8
   simd.store_u8x16(span(&lanes), u32(0), cand)
   n: u32 = len(bytes)
   found: u32 = n
@@ -143,6 +140,15 @@ verify_first: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts:
     } | { }
     l = l + u32(1)
   }
+  found
+}
+
+verify_blocks_count: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, first: u32, last: u32, ca: simd.U8x16, cb: simd.U8x16, cc: simd.U8x16, cd: simd.U8x16): u32 {
+  found: u32 = u32(0)
+  simd.any_u8x16(ca) ? { found = found + verify_count(ca, bytes, off, patterns, starts, first, last) } | { }
+  simd.any_u8x16(cb) ? { found = found + verify_count(cb, bytes, off + u32(16), patterns, starts, first, last) } | { }
+  simd.any_u8x16(cc) ? { found = found + verify_count(cc, bytes, off + u32(32), patterns, starts, first, last) } | { }
+  simd.any_u8x16(cd) ? { found = found + verify_count(cd, bytes, off + u32(48), patterns, starts, first, last) } | { }
   found
 }
 
@@ -165,10 +171,7 @@ step_count: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, t
     cb: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, b0, b1, b2)
     cc: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, c0, c1, c2)
     cd: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, d0, d1, d2)
-    simd.any_u8x16(ca) ? { found = found + verify_count(ca, bytes, off, patterns, starts, first, last) } | { }
-    simd.any_u8x16(cb) ? { found = found + verify_count(cb, bytes, off + u32(16), patterns, starts, first, last) } | { }
-    simd.any_u8x16(cc) ? { found = found + verify_count(cc, bytes, off + u32(32), patterns, starts, first, last) } | { }
-    simd.any_u8x16(cd) ? { found = found + verify_count(cd, bytes, off + u32(48), patterns, starts, first, last) } | { }
+    found = found + verify_blocks_count(bytes, off, patterns, starts, first, last, ca, cb, cc, cd)
     g = g + u32(1)
   }
   found
@@ -176,9 +179,9 @@ step_count: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, t
 
 // count: the number of occurrences of every literal in bytes. Sixty-four
 // bytes a step under the wrap-free guard: twelve loads, every group's
-// tables and lookups, one test; only a step with candidates classifies
-// again, out of line, and verifies. The last bytes are tried literal by
-// literal.
+// tables and lookups, and one test. Positive steps reuse the masks for
+// a single group or recompute each group's masks for a larger set.
+// The last bytes are tried literal by literal.
 pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8): u32 {
   groups: u32 = groups_of(total)
   assert(groups <= len(tables) / u32(96))
@@ -195,42 +198,44 @@ pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8
     lo2: simd.U8x16 = simd.load_u8x16(tables, u32(64))
     hi2: simd.U8x16 = simd.load_u8x16(tables, u32(80))
     while len(bytes) >= u32(66) && off <= len(bytes) - u32(66) {
-      a0: simd.U8x16 = simd.load_u8x16(bytes, off)
-      a1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(1))
-      a2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(2))
-      b0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(16))
-      b1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(17))
-      b2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(18))
-      c0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(32))
-      c1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(33))
-      c2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(34))
-      d0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(48))
-      d1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(49))
-      d2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(50))
+      window: []u8 = subslice(bytes, off, u32(66))
+      a0: simd.U8x16 = simd.load_u8x16(window, u32(0))
+      a1: simd.U8x16 = simd.load_u8x16(window, u32(1))
+      a2: simd.U8x16 = simd.load_u8x16(window, u32(2))
+      b0: simd.U8x16 = simd.load_u8x16(window, u32(16))
+      b1: simd.U8x16 = simd.load_u8x16(window, u32(17))
+      b2: simd.U8x16 = simd.load_u8x16(window, u32(18))
+      c0: simd.U8x16 = simd.load_u8x16(window, u32(32))
+      c1: simd.U8x16 = simd.load_u8x16(window, u32(33))
+      c2: simd.U8x16 = simd.load_u8x16(window, u32(34))
+      d0: simd.U8x16 = simd.load_u8x16(window, u32(48))
+      d1: simd.U8x16 = simd.load_u8x16(window, u32(49))
+      d2: simd.U8x16 = simd.load_u8x16(window, u32(50))
       ca: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, a0, a1, a2)
       cb: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, b0, b1, b2)
       cc: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, c0, c1, c2)
       cd: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, d0, d1, d2)
       any: simd.U8x16 = simd.or_u8x16(simd.or_u8x16(ca, cb), simd.or_u8x16(cc, cd))
       simd.any_u8x16(any) ? {
-        found = found + step_count(bytes, off, patterns, starts, total, tables, groups, nib, a0, a1, a2, b0, b1, b2, c0, c1, c2, d0, d1, d2)
+        found = found + verify_blocks_count(bytes, off, patterns, starts, u32(0), total, ca, cb, cc, cd)
       } | { }
       off = off + u32(64)
     }
   } | {
     while len(bytes) >= u32(66) && off <= len(bytes) - u32(66) {
-      a0: simd.U8x16 = simd.load_u8x16(bytes, off)
-      a1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(1))
-      a2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(2))
-      b0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(16))
-      b1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(17))
-      b2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(18))
-      c0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(32))
-      c1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(33))
-      c2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(34))
-      d0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(48))
-      d1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(49))
-      d2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(50))
+      window: []u8 = subslice(bytes, off, u32(66))
+      a0: simd.U8x16 = simd.load_u8x16(window, u32(0))
+      a1: simd.U8x16 = simd.load_u8x16(window, u32(1))
+      a2: simd.U8x16 = simd.load_u8x16(window, u32(2))
+      b0: simd.U8x16 = simd.load_u8x16(window, u32(16))
+      b1: simd.U8x16 = simd.load_u8x16(window, u32(17))
+      b2: simd.U8x16 = simd.load_u8x16(window, u32(18))
+      c0: simd.U8x16 = simd.load_u8x16(window, u32(32))
+      c1: simd.U8x16 = simd.load_u8x16(window, u32(33))
+      c2: simd.U8x16 = simd.load_u8x16(window, u32(34))
+      d0: simd.U8x16 = simd.load_u8x16(window, u32(48))
+      d1: simd.U8x16 = simd.load_u8x16(window, u32(49))
+      d2: simd.U8x16 = simd.load_u8x16(window, u32(50))
       // every group's candidates over the four blocks, ORed; the group loop
       // sits in this body so the classification inlines and the step is
       // call-free until it has something to verify
@@ -268,6 +273,16 @@ pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8
   found
 }
 
+verify_blocks_first: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, first: u32, last: u32, ca: simd.U8x16, cb: simd.U8x16, cc: simd.U8x16, cd: simd.U8x16): u32 {
+  n: u32 = len(bytes)
+  here: u32 = n
+  simd.any_u8x16(ca) ? { here = verify_first(ca, bytes, off, patterns, starts, first, last) } | { }
+  here == n && simd.any_u8x16(cb) ? { here = verify_first(cb, bytes, off + u32(16), patterns, starts, first, last) } | { }
+  here == n && simd.any_u8x16(cc) ? { here = verify_first(cc, bytes, off + u32(32), patterns, starts, first, last) } | { }
+  here == n && simd.any_u8x16(cd) ? { here = verify_first(cd, bytes, off + u32(48), patterns, starts, first, last) } | { }
+  here
+}
+
 // step_first: the first position in one step with candidates where some
 // literal occurs, or len(bytes): the earliest position over every group.
 step_first: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, tables: []u8, groups: u32, nib: simd.U8x16, a0: simd.U8x16, a1: simd.U8x16, a2: simd.U8x16, b0: simd.U8x16, b1: simd.U8x16, b2: simd.U8x16, c0: simd.U8x16, c1: simd.U8x16, c2: simd.U8x16, d0: simd.U8x16, d1: simd.U8x16, d2: simd.U8x16): u32 {
@@ -288,11 +303,7 @@ step_first: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, t
     cb: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, b0, b1, b2)
     cc: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, c0, c1, c2)
     cd: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, d0, d1, d2)
-    here: u32 = n
-    simd.any_u8x16(ca) ? { here = verify_first(ca, bytes, off, patterns, starts, first, last) } | { }
-    here == n && simd.any_u8x16(cb) ? { here = verify_first(cb, bytes, off + u32(16), patterns, starts, first, last) } | { }
-    here == n && simd.any_u8x16(cc) ? { here = verify_first(cc, bytes, off + u32(32), patterns, starts, first, last) } | { }
-    here == n && simd.any_u8x16(cd) ? { here = verify_first(cd, bytes, off + u32(48), patterns, starts, first, last) } | { }
+    here: u32 = verify_blocks_first(bytes, off, patterns, starts, first, last, ca, cb, cc, cd)
     found = here < found ? here | found
     g = g + u32(1)
   }
@@ -316,42 +327,44 @@ pub find_from: (bytes: []u8, start: u32, patterns: []u8, starts: []u32, total: u
     lo2: simd.U8x16 = simd.load_u8x16(tables, u32(64))
     hi2: simd.U8x16 = simd.load_u8x16(tables, u32(80))
     while found == n && n >= u32(66) && off <= n - u32(66) {
-      a0: simd.U8x16 = simd.load_u8x16(bytes, off)
-      a1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(1))
-      a2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(2))
-      b0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(16))
-      b1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(17))
-      b2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(18))
-      c0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(32))
-      c1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(33))
-      c2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(34))
-      d0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(48))
-      d1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(49))
-      d2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(50))
+      window: []u8 = subslice(bytes, off, u32(66))
+      a0: simd.U8x16 = simd.load_u8x16(window, u32(0))
+      a1: simd.U8x16 = simd.load_u8x16(window, u32(1))
+      a2: simd.U8x16 = simd.load_u8x16(window, u32(2))
+      b0: simd.U8x16 = simd.load_u8x16(window, u32(16))
+      b1: simd.U8x16 = simd.load_u8x16(window, u32(17))
+      b2: simd.U8x16 = simd.load_u8x16(window, u32(18))
+      c0: simd.U8x16 = simd.load_u8x16(window, u32(32))
+      c1: simd.U8x16 = simd.load_u8x16(window, u32(33))
+      c2: simd.U8x16 = simd.load_u8x16(window, u32(34))
+      d0: simd.U8x16 = simd.load_u8x16(window, u32(48))
+      d1: simd.U8x16 = simd.load_u8x16(window, u32(49))
+      d2: simd.U8x16 = simd.load_u8x16(window, u32(50))
       ca: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, a0, a1, a2)
       cb: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, b0, b1, b2)
       cc: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, c0, c1, c2)
       cd: simd.U8x16 = classify(lo0, hi0, lo1, hi1, lo2, hi2, nib, d0, d1, d2)
       any: simd.U8x16 = simd.or_u8x16(simd.or_u8x16(ca, cb), simd.or_u8x16(cc, cd))
       simd.any_u8x16(any) ? {
-        found = step_first(bytes, off, patterns, starts, total, tables, groups, nib, a0, a1, a2, b0, b1, b2, c0, c1, c2, d0, d1, d2)
+        found = verify_blocks_first(bytes, off, patterns, starts, u32(0), total, ca, cb, cc, cd)
       } | { }
       off = off + u32(64)
     }
   } | {
     while found == n && n >= u32(66) && off <= n - u32(66) {
-      a0: simd.U8x16 = simd.load_u8x16(bytes, off)
-      a1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(1))
-      a2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(2))
-      b0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(16))
-      b1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(17))
-      b2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(18))
-      c0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(32))
-      c1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(33))
-      c2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(34))
-      d0: simd.U8x16 = simd.load_u8x16(bytes, off + u32(48))
-      d1: simd.U8x16 = simd.load_u8x16(bytes, off + u32(49))
-      d2: simd.U8x16 = simd.load_u8x16(bytes, off + u32(50))
+      window: []u8 = subslice(bytes, off, u32(66))
+      a0: simd.U8x16 = simd.load_u8x16(window, u32(0))
+      a1: simd.U8x16 = simd.load_u8x16(window, u32(1))
+      a2: simd.U8x16 = simd.load_u8x16(window, u32(2))
+      b0: simd.U8x16 = simd.load_u8x16(window, u32(16))
+      b1: simd.U8x16 = simd.load_u8x16(window, u32(17))
+      b2: simd.U8x16 = simd.load_u8x16(window, u32(18))
+      c0: simd.U8x16 = simd.load_u8x16(window, u32(32))
+      c1: simd.U8x16 = simd.load_u8x16(window, u32(33))
+      c2: simd.U8x16 = simd.load_u8x16(window, u32(34))
+      d0: simd.U8x16 = simd.load_u8x16(window, u32(48))
+      d1: simd.U8x16 = simd.load_u8x16(window, u32(49))
+      d2: simd.U8x16 = simd.load_u8x16(window, u32(50))
       // every group's candidates over the four blocks, ORed; the group loop
       // sits in this body so the classification inlines and the step is
       // call-free until it has something to verify

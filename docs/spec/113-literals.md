@@ -80,14 +80,12 @@ bytes on are looked up through the group's three table pairs
 (`simd.tbl_u8x16` on each nibble, ANDed), and the AND of the three
 lookups is the block's candidate mask for that group — bit `b` of lane
 `i` set when every one of the three bytes at `off + i` could begin a
-literal of the group's bucket `b`. Every group's four masks are ORed
-before any is examined, so a clean step is twelve loads, twenty-four
-lookups per group, and one test; a step with candidates classifies again
-out of line and each flagged lane is compared against its group's
-bucket's literals with an explicit bound `pos + len <= len(bytes)`. A
-set of one group runs a loop with the tables hoisted out of the scan,
-the shape measured at the ceiling; the group loop sits inside the scan
-loop so the classification inlines and the step stays call-free. The
+literal of the group's bucket `b`. The scanner combines the four masks from each group.
+A clean 64-byte step costs twelve loads, twenty-four lookups per group,
+and one test. With up to sixteen literals, the scanner loads the tables
+once, and a positive step passes its four masks directly to
+verification. For larger sets, a positive step recomputes each group's
+masks and verifies the flagged lanes against that group's literals. The
 last sixty-five bytes or fewer are tried literal by literal.
 
 ## 3. The standard library module

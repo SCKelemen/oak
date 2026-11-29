@@ -227,7 +227,7 @@ func TestWasmValidationLimits(t *testing.T) {
 		"module":       make([]byte, MaxModuleBytes+1),
 		"depth":        scalarFixture(0, append(bytes.Repeat([]byte{2, 0x40}, maxControlDepth), bytes.Repeat([]byte{0x0b}, maxControlDepth+1)...)...),
 		"stack":        scalarFixture(0, append(bytes.Repeat([]byte{0x41, 0}, maxStack+1), 0x0b)...),
-		"instructions": scalarFixture(0, append(bytes.Repeat([]byte{0x01}, maxInstructions), 0x0b)...),
+		"instructions": scalarFixture(0, append(bytes.Repeat([]byte{0x01}, MaxInstructions), 0x0b)...),
 	} {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Validate(data); err == nil || (!strings.Contains(err.Error(), "limit") && !strings.Contains(err.Error(), "exceeds")) {

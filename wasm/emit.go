@@ -61,16 +61,18 @@ type candidateInput struct {
 }
 
 type function struct {
-	cfg        optir.CFG
-	structured *optir.Function
-	entry      optir.Block
-	slots      map[optir.ValueID]int
-	index      uint32
-	locals     map[optir.ValueID]uint32
-	types      map[optir.ValueID]optir.Type
-	localTypes []byte
-	blocks     map[optir.BlockID]int
-	tailCalls  map[optir.ValueID]bool
+	cfg          optir.CFG
+	structured   *optir.Function
+	entry        optir.Block
+	slots        map[optir.ValueID]int
+	vectorLeaf   []vectorInstruction
+	inlineBudget *int
+	index        uint32
+	locals       map[optir.ValueID]uint32
+	types        map[optir.ValueID]optir.Type
+	localTypes   []byte
+	blocks       map[optir.BlockID]int
+	tailCalls    map[optir.ValueID]bool
 
 	stackDefinitions map[optir.ValueID]optir.Operation
 	stackActive      map[optir.ValueID]bool
@@ -130,7 +132,7 @@ func EncodeCandidate(cfgs []optir.CFG) (Module, error) {
 	for i, cfg := range cfgs {
 		inputs[i] = candidateInput{cfg: cfg}
 	}
-	return encodeCandidateInputs(inputs)
+	return encodeCandidateInputs(inputs, false)
 }
 
 // EncodeStructuredCandidate is untrusted materialization for exact checked
@@ -163,10 +165,10 @@ func EncodeStructuredCandidate(inputs []FunctionInput) (Module, error) {
 		}
 		prepared[i] = candidateInput{cfg: cfg, structured: &structured}
 	}
-	return encodeCandidateInputs(prepared)
+	return encodeCandidateInputs(prepared, true)
 }
 
-func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
+func encodeCandidateInputs(inputs []candidateInput, inline bool) (Module, error) {
 	if len(inputs) == 0 || len(inputs) > 128 {
 		return Module{}, fmt.Errorf("wasm: need 1..128 functions")
 	}
@@ -274,6 +276,13 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		}
 		memory = true
 	}
+	remainingInline := maxVectorInlineInstructions
+	if storage && inline {
+		for _, f := range functions {
+			f.vectorLeaf = f.vectorExpression()
+			f.inlineBudget = &remainingInline
+		}
+	}
 	// Wrappers share the implementation's type index. Internal calls continue
 	// to target the implementation and can use compiler-owned storage.
 	wrappers := map[uint32]uint32{}
@@ -378,6 +387,11 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 		data.u(uint64(len(layout.data)))
 		data = append(data, layout.data...)
 		b.section(11, data)
+	}
+	// Expansion introduces neither locals nor control frames. Keep an
+	// unexpanded module available near byte or instruction admission limits.
+	if remainingInline < maxVectorInlineInstructions && (len(b) > check.MaxModuleBytes || len(code)+len(wrapperCode) > check.MaxInstructions) {
+		return encodeCandidateInputs(inputs, false)
 	}
 	out.Bytes = []byte(b)
 	return out, nil
@@ -820,6 +834,11 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 			if f.types[id] != callee.entry.Parameters[i].Type {
 				return fmt.Errorf("callee argument type mismatch")
 			}
+		}
+		if f.emitVectorCall(b, op, callee) {
+			break
+		}
+		for _, id := range op.Operands {
 			if err := f.emitValue(b, id, functions); err != nil {
 				return err
 			}

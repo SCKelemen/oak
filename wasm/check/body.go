@@ -94,7 +94,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 	v := bodyValidator{r: r, control: []frame{{kind: 0xff, results: sig.results}}}
 	for r.err == nil && len(v.control) != 0 {
 		*instructions++
-		if *instructions > maxInstructions {
+		if *instructions > MaxInstructions {
 			r.fail("instruction limit exceeded")
 			break
 		}

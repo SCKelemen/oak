@@ -112,7 +112,10 @@ are outside this profile.
 The byte scanner uses `simd.U8x16` load, store, splat, bitwise AND/OR, table
 lookup, logical right shift, and any-nonzero. Wasm swizzle zeroes lanes whose
 index exceeds 15. A vector load or store checks all 16 bytes before accessing
-memory. Shifts by 8 or more trap. Each module passes the independent
+memory. Shifts by 8 or more trap. The direct emitter can inline small
+register-only SIMD helpers when their arguments have already been evaluated.
+A shift qualifies only if its count is a constant below eight. The size
+budget limits expansion across the module. Each module passes the independent
 `oak.wasm.check.storage.v1` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.

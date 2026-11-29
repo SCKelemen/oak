@@ -129,6 +129,30 @@ if(e.http_count(0,0)!==0 || e.main()!==0) throw Error("invalid result after a tr
 `)
 }
 
+func TestWasmDirectLiteralOverlaps(t *testing.T) {
+	const source = `package main
+Hits: literals = { "aaa", "aaaa", "aaab", "aba", "bab", "abc", "abcd", "abx", "aaaba" }
+`
+	runStorageModule(t, source, `
+const pats=["aaa","aaaa","aaab","aba","bab","abc","abcd","abx","aaaba"];
+const heap=new Uint8Array(e.memory.buffer), data=new TextEncoder();
+for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
+  for(const pos of [0,14,15,16,30,31,32,46,47,48,62,63,64]) {
+    const txt=("z".repeat(pos)+"aaaaababcabcdaba".repeat(9)+"abc").slice(0,n);
+    const at=heap.length-txt.length;
+    heap.set(data.encode(txt),at);
+    const hits=[];
+    for(let i=0;i<txt.length;i++) for(const pat of pats) if(txt.startsWith(pat,i)) hits.push(i);
+    if(e.hits_count(at,txt.length)!==hits.length) throw Error("overlap count "+[n,pos]);
+    for(const start of [0,pos,pos+1,txt.length,0xffffffff]) {
+      const first=hits.find(i=>i>=start) ?? txt.length;
+      if(e.hits_find(at,txt.length,start)!==first) throw Error("overlap find "+[n,pos,start]);
+    }
+  }
+}
+`)
+}
+
 // Exercise the first multi-group case and the maximum supported pattern count.
 func TestWasmDirectLiteralGroups(t *testing.T) {
 	for _, count := range []int{17, 256} {
@@ -170,6 +194,33 @@ for (const f of [()=>e.wide(base,1,1n<<32n),()=>e.part(end-4,2,0,0),
 if (a[end-1]!==0) throw Error("trapping store modified memory");
 e.fill16(end-16,16,0,4);
 if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
+`)
+}
+
+func TestWasmVectorCallPreservesEvaluation(t *testing.T) {
+	const source = `
+combine: (x: simd.U8x16, y: simd.U8x16, unused: simd.U8x16): simd.U8x16 =
+  simd.or_u8x16(simd.shr_u8x16(x,u32(4)), y)
+shift: (x: simd.U8x16, bits: u32): simd.U8x16 {
+  discarded: simd.U8x16 = simd.shr_u8x16(x,bits)
+  x
+}
+scan: (s: []u8, dst: [*]u8, off: u32, bits: u32): () {
+  x: simd.U8x16 = simd.load_u8x16(s,u32(0))
+  y: simd.U8x16 = simd.load_u8x16(s,u32(16))
+  v: simd.U8x16 = combine(x,y,simd.load_u8x16(s,off))
+  simd.store_u8x16(dst,u32(0),shift(v,bits))
+}
+`
+	runStorageModule(t, source, `
+const a=new Uint8Array(e.memory.buffer);
+for(let i=0;i<32;i++) a[base+i]=(i*19+67)&255;
+const original=a.slice(base,base+32);
+trap(()=>e.scan(base,32,base,32,17,4));
+trap(()=>e.scan(base,32,base,32,16,8));
+if(!original.every((v,i)=>v===a[base+i])) throw Error("store ran after trapping argument or shift");
+e.scan(base,32,base,32,16,7);
+for(let i=0;i<16;i++) if(a[base+i]!==((original[i]>>>4)|original[i+16])) throw Error("wrong vector operands");
 `)
 }
 

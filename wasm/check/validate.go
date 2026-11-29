@@ -28,7 +28,7 @@ const (
 	maxResults        = 16    // scalar v2 multi-value results (flattened aggregates)
 	maxLocals         = 16449 // SSA locals, parameters and dispatcher PC
 	maxTotalLocals    = 65536
-	maxInstructions   = 262144
+	MaxInstructions   = 262144
 	maxControlDepth   = 128
 	maxStack          = 16384
 )
