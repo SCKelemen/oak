@@ -33,10 +33,18 @@ type Config struct {
 	Runs, MaxBytes, Shrink, MaxDiscards  int
 	Seed                                 uint64
 	Timeout, BuildTimeout, ShrinkTimeout time.Duration
-	Run, Fuzz, Sim, Replay               string
-	JSON, List, Verbose, Sanitize        bool
-	TraceProcesses                       bool // full compiler/test launch diagnostics on stderr
-	processTrace                         *processTracer
+	// TimeoutRetries is how many times an execution that reached Timeout
+	// having consumed almost no processor time is executed again, alone,
+	// before the timeout is reported (docs/spec/110-testing.md, "Timeouts
+	// and starvation"); 0 reports every timeout at once.
+	TimeoutRetries int
+	// starve and observe are test hooks (nativeProgram.starve, observe).
+	starve                        func(index int) bool
+	observe                       func(out outcome)
+	Run, Fuzz, Sim, Replay        string
+	JSON, List, Verbose, Sanitize bool
+	TraceProcesses                bool // full compiler/test launch diagnostics on stderr
+	processTrace                  *processTracer
 	// Device replays recorded kernel launches on this machine's GPU and
 	// compares them with the host's run (docs/spec/110-testing.md, "Launch
 	// targets"); off, launches are recorded and counted but not replayed.
@@ -52,7 +60,7 @@ type Config struct {
 }
 
 func Defaults() Config {
-	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true}
+	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
 }
 
 type Result struct {
@@ -78,6 +86,16 @@ type Result struct {
 	Discards int    `json:"discards"`
 	Seed     uint64 `json:"seed"`
 	Failure  string `json:"failure,omitempty"`
+	// TimeoutRetries counts the re-executions the runner performed for this
+	// test because an execution reached the case timeout having consumed
+	// almost no processor time (docs/spec/110-testing.md, "Timeouts and
+	// starvation"). A passing test with a nonzero count ran on a machine
+	// that did not schedule one of its cases in time, or has a case that
+	// blocks only sometimes. TimeoutCPUNanos is, for a reported timeout,
+	// the processor time the timed-out execution had consumed; absent when
+	// the runner could not measure it.
+	TimeoutRetries  int    `json:"timeout_retries,omitempty"`
+	TimeoutCPUNanos *int64 `json:"timeout_cpu_nanos,omitempty"`
 	// Class names what kind of failure this is (110-testing.md, "Failure
 	// classes"): "correctness" for a violated invariant, "liveness" for a
 	// failed liveness check or a timeout, "crash" for a trap or signal,
@@ -103,6 +121,14 @@ type Result struct {
 func (r *Result) setTrace(trace []TraceEvent, truncated bool) {
 	r.Trace, r.TraceTruncated = trace, truncated
 	r.TraceText = r.schema.describeAll(trace)
+}
+
+// setTimeout records the processor time of a timed-out execution.
+func (r *Result) setTimeout(out outcome) {
+	if out.timedOut && out.cpuKnown {
+		nanos := int64(out.cpu)
+		r.TimeoutCPUNanos = &nanos
+	}
 }
 
 // setValues carries a value-reporting failure's two operands into the result
@@ -133,7 +159,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
-	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
+	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
 		fmt.Fprintln(stderr, "invalid test configuration")
 		return 2
 	}
@@ -316,13 +342,20 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 					launches = fmt.Sprintf(", %d launches on %s", result.Launches, result.Device)
 				}
 			}
-			fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches)
+			retried := ""
+			if result.TimeoutRetries > 0 {
+				retried = fmt.Sprintf(", %d timeout retries", result.TimeoutRetries)
+			}
+			fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches, retried)
 			if result.Failure != "" {
 				if result.Class != "" {
 					fmt.Fprintln(stdout, "  "+result.Class+": "+result.Failure)
 				} else {
 					fmt.Fprintln(stdout, "  "+result.Failure)
 				}
+			}
+			if result.TimeoutCPUNanos != nil {
+				fmt.Fprintf(stdout, "  timeout: %s of processor time in %s\n", time.Duration(*result.TimeoutCPUNanos), cfg.Timeout)
 			}
 			if result.Artifact != "" {
 				adapterFlag := ""
@@ -419,7 +452,9 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 					break
 				}
 			}
+			retried := native.retried.Load()
 			result := runTest(pkg, test, index, native, cfg, cover, replay)
+			result.TimeoutRetries = int(native.retried.Load() - retried)
 			if result.Status == "error" {
 				code = 2
 			}
@@ -492,6 +527,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		result.Output = out.output
 		result.setTrace(out.trace, out.traceTruncated)
 		result.setValues(out)
+		result.setTimeout(out)
 		if format != "" {
 			result.Commands = decodeCommands(replay.Input)
 		}
@@ -583,6 +619,7 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		result.Failure = out.signature
 		result.Class = FailureClass(out.signature)
 		result.Output = out.output
+		result.setTimeout(out)
 		best := input
 		// Timeouts and infrastructure failures are not stable shrink predicates.
 		if test.Kind != "unit" && test.Kind != "launch" && test.Kind != "table" && cfg.Shrink > 0 && out.signature != "timeout" && !strings.HasPrefix(out.signature, "harness:") {
@@ -597,7 +634,10 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 					minimize = MinimizeCommands
 				}
 				best = minimize(ctx, input, cfg.Shrink, func(candidate []byte) bool {
-					r := native.run(index, candidate)
+					// A candidate is executed once: one that times out is
+					// rejected whatever the reason, which can only leave
+					// the failure less reduced.
+					r := native.runOnce(index, candidate)
 					matches := r.status == "fail" && r.signature == out.signature
 					if matches {
 						bestOutcome = r

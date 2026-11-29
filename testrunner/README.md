@@ -111,7 +111,12 @@ per test so the next invocation continues where the last one stopped; distinct
 `--seed` values shard a campaign across machines.
 
 `--timeout`, `--max-bytes`, `--max-discards`, `--shrink`, and `--shrink-timeout` make
-campaign costs explicit. `--cover 1:10,2:1` requires sample counts for IDs emitted
+campaign costs explicit. A case that reaches `--timeout` having used almost no
+processor time may have been starved by a loaded machine rather than hung, so
+it is executed again, alone, up to `--timeout-retries` times (default 2) and is
+a timeout only if it times out every time; the result counts the re-executions
+(`timeout_retries`). `--timeout-retries 0` reports every timeout at once, for
+hunting a hang that is itself intermittent. `--cover 1:10,2:1` requires sample counts for IDs emitted
 by `testing_classify`. Rejected inputs never count as passes. Use `--sanitize`
 when your C compiler supports address/undefined-behavior sanitizers.
 

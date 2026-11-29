@@ -775,8 +775,14 @@ a case (the difference in user time between 3,000 cases and one, 2026-11-29),
 four orders of magnitude under the runner's default two-second case limit,
 and in 20,000 cases each no input reproducibly took 5 ms. A case of these
 targets that times out has been starved by the machine, not delayed by the
-checker; there is nothing in the target to cut. Under load, run them with a
-larger `--timeout`, as the Go tests do.
+checker; there is nothing in the target to cut. The runner recognizes the
+situation (`110-testing.md`, "Timeouts and starvation"): an execution that
+reaches the limit having used less than a sixty-fourth of it in processor time
+is executed again, alone, and the case is a `timeout` only if that times out
+too; a run that needed it says so (`timeout_retries` in the result, `N
+timeout retries` in the summary line). A larger `--timeout` remains the
+answer on a machine so loaded that the re-executions are not scheduled
+either, and is what the Go tests pass.
 
 Limits of this version, each a decision someone may want to revisit:
 

@@ -61,6 +61,7 @@ func NewCommand() *clix.Command {
 	integer(&cfg.Shrink, "shrink", defaults.Shrink, "maximum minimization executions; 0 disables")
 	integer(&cfg.MaxDiscards, "max-discards", defaults.MaxDiscards, "maximum rejected generated cases")
 	duration(&cfg.Timeout, "timeout", defaults.Timeout, "per-case process timeout")
+	integer(&cfg.TimeoutRetries, "timeout-retries", defaults.TimeoutRetries, "re-executions, alone, of a case that reached --timeout with almost no processor time used, before it is reported as a timeout (0..16); 0 reports every timeout at once")
 	duration(&cfg.BuildTimeout, "build-timeout", defaults.BuildTimeout, "per-package C compiler timeout")
 	duration(&cfg.ShrinkTimeout, "shrink-timeout", defaults.ShrinkTimeout, "minimization time budget (plus at most one case timeout)")
 	str(&cfg.Run, "run", "test name regular expression")
