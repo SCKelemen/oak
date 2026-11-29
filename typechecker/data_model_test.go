@@ -38,12 +38,12 @@ func TestNewUsesTheHostDataModel(t *testing.T) {
 }
 
 // A negated literal under a typed context is one constant of that type
-// (docs/spec/25-type-inference.md §3a): no negation is recorded for it. A
-// constructor checks its argument without a context first and then against
-// the constructed type; the first check's `int` negation used to stay
-// recorded, and the interpreter wrapped `i64(-5000000000)` to the width of
-// `int`.
-func TestNegatedLiteralUnderAConstructorRecordsNoIntNegation(t *testing.T) {
+// (docs/spec/25-type-inference.md §3a), and the negation is recorded at that
+// type. A constructor checks its argument without a context first and then
+// against the constructed type; the first check's `int` negation used to
+// stay recorded, and the interpreter wrapped `i64(-5000000000)` to the width
+// of `int`.
+func TestNegatedLiteralUnderAConstructorIsRecordedAtItsType(t *testing.T) {
 	for _, source := range []string{
 		"x: i64 = i64(-5000000000)",
 		"x: i64 = i64(-5000000000 + 1)",
@@ -63,12 +63,8 @@ func TestNegatedLiteralUnderAConstructorRecordsNoIntNegation(t *testing.T) {
 			walk = func(expr ast.Expression) {
 				switch e := expr.(type) {
 				case *ast.PrefixExpression:
-					if _, literal := e.Right.(*ast.IntegerLiteral); literal && e.Operator == "-" {
-						negations++
-						if width, recorded := tc.ArithmeticType(e.Token); recorded {
-							t.Errorf("%s with a %d-bit int: the negated literal is recorded as a %s negation", source, intSize, width)
-						}
-					} else if width, recorded := tc.ArithmeticType(e.Token); !recorded || width != "i64" {
+					negations++
+					if width, recorded := tc.ArithmeticType(e.Token); !recorded || width != "i64" {
 						t.Errorf("%s with a %d-bit int: the negation is recorded as %q (%v), want i64", source, intSize, width, recorded)
 					}
 					walk(e.Right)
@@ -94,7 +90,7 @@ func TestNegatedLiteralUnderAConstructorRecordsNoIntNegation(t *testing.T) {
 				}
 			}
 			if negations == 0 {
-				t.Fatalf("%s: no negated literal found in the tree", source)
+				t.Fatalf("%s: no negation found in the tree", source)
 			}
 		}
 	}
