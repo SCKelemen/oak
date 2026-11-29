@@ -179,11 +179,22 @@ operand types the builtins are specified at. `-DOAK_PORTABLE_INTRINSICS`
 turns every gate off, so one emitted file is both forms and the tests run
 both.
 
-**Keyed to the checked source.** The substitution applies to the functions
-of the embedded `stdlib/bits.oak` loaded as package `bits`, identified by
-the context the module loader stamps on its tokens, which no user file can
-carry. A user package named `bits`, or the library source compiled under
-another path, keeps its Oak bodies.
+**Keyed to the proved body, failing closed.** A function gets its builtin
+form only when (1) its tokens carry the context the module loader stamps on
+the embedded `stdlib/bits.oak` loaded as package `bits`, which no user file
+can carry; (2) the embedded source at the function's token range is that
+function's declaration; and (3) the SHA-256 of that declaration (comments
+and whitespace aside) and of its printed syntax tree, together with those
+of every `bits` function it is defined through, equals the fingerprint
+pinned in `codegen/bits_realization.go`. Otherwise the Oak body alone is
+emitted. Editing a realized body, or a function it calls, therefore
+withdraws the builtin form from it and from its dependents, and
+`stdlib/bits_realization_key_test.go` fails until the extraction is
+regenerated, `BitsRealization.lean` builds against it, and the pin is
+replaced; the same test edits one body at a time in a copy of the source
+and checks that exactly the affected operations fall back. A user package
+named `bits`, the library source under another path, and a `replace`
+alias keep their Oak bodies.
 
 **Machine-checked.** `spec/lean/Oak/Stdlib/BitsRealization.lean` states the
 builtins' documented contract — the count of one bits; the count of leading
@@ -200,15 +211,39 @@ through `mul_wide_u64_exact`). `codegen/bits_realization_test.go` requires
 every emitted statement to be the C quoted in that module and every
 realized operation to have its theorem.
 
-The trust base of the substitution is therefore: the builtins' documented
-contract and the C compiler implementing it; the C typing the
-transliteration reads off (`unsigned int` is 32 bits, checked by the gate;
-`Bool` is the values 0 and 1; a `u8`/`u16` operand is explicitly cast to
-`u32`, so nothing is left to integer promotion); the extractor's
-correspondence between `stdlib/bits.oak` and `BitsExtracted.lean`
-(`95-extraction.md`); and `bv_decide`'s native-evaluation axiom for the
-count theorems. The emission of the surrounding function is not proved
-(section 4, Refined).
+**Trust base of the C builtin forms.**
+
+- **Proved** (`BitsRealization.lean`, for every operand, against
+  `BitsExtracted.lean`), with the builtin each theorem licenses:
+  `count_ones_u8_eq`, `_u16_eq`, `_u32_eq` — `__builtin_popcount`;
+  `count_ones_u64_eq` — `__builtin_popcountll`;
+  `leading_zeros_u8_eq`, `_u16_eq`, `_u32_eq`, `bit_len_u8_eq`, `_u16_eq`,
+  `_u32_eq` — `__builtin_clz`; `leading_zeros_u64_eq`, `bit_len_u64_eq` —
+  `__builtin_clzll`; `trailing_zeros_u8_eq`, `_u16_eq`, `_u32_eq` —
+  `__builtin_ctz`; `trailing_zeros_u64_eq` — `__builtin_ctzll`;
+  `add_carry_u32_eq`, `_u64_eq` — `__builtin_add_overflow`;
+  `sub_borrow_u32_eq`, `_u64_eq` — `__builtin_sub_overflow`;
+  `mul_wide_u64_eq` — the `unsigned __int128` product.
+- **Excluded by proof:** the undefined operand. `__builtin_clz` and
+  `__builtin_ctz` are modeled as undefined at 0; in the emitted C the
+  operand is nonzero either under `x == 0u ? W : …` (the 32- and 64-bit
+  counts, every `bit_len`, the narrow leading counts) or by a sentinel bit
+  (`(u32)x | 0x100u`, `| 0x10000u` for the narrow trailing counts), and
+  each theorem shows the builtin is not reached at 0.
+- **Checked mechanically, not proved:** that the emitter writes the
+  builtin the theorem names for the function it names — the emitted
+  statements are compared with the C quoted in the Lean module
+  (`codegen/bits_realization_test.go`) and the function is identified by
+  the pinned fingerprint of its body (above).
+- **Trusted:** that the C compiler's builtins have their documented
+  semantics (tested, at zero and at the maximum of every width among
+  others, section 4); that `unsigned int` is 32 bits and `unsigned long
+  long` 64 (tested by the gate) and `Bool` is 0 or 1; the extractor's
+  correspondence between `stdlib/bits.oak` and `BitsExtracted.lean`
+  (`95-extraction.md`); the C emission of the function around the
+  builtin; and `bv_decide`'s native-evaluation axiom under the sixteen
+  count theorems (the carry, borrow, and product theorems use only Lean's
+  standard axioms).
 
 The Oak theorems of `spec/oak/stdlib_bits` remain the same fact stated
 against the AArch64 instruction functions (`92-ffi.md` §3): each body

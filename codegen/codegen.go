@@ -1201,7 +1201,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// builtin form (codegen/bits_realization.go): the family gates precede
 	// the first such definition, outside any lane condition, so every
 	// later definition sees them.
-	bitsBuiltin, hasBitsBuiltin := bitsRealizationFor(fn)
+	bitsBuiltin, hasBitsBuiltin := bitsRealizationFor(fn, func(name string) *ast.FunctionStatement { return cg.programFunctions[name] })
 	if hasBitsBuiltin && !cg.bitsGatesEmitted {
 		cg.bitsGatesEmitted = true
 		cg.writeRaw(bitsRealizationGates)

@@ -936,8 +936,11 @@ population count.
 
 Unlike the protocol tables of §14, nothing marks these functions in the
 syntax tree: the substitution is keyed to the embedded library source (the
-context the module loader stamps on `<stdlib>/bits.oak`), so a user
-package of the same name keeps its bodies. It is admitted under
+context the module loader stamps on `<stdlib>/bits.oak`) and to a pinned
+fingerprint of each function's body and of the bodies it is defined
+through, so a user package of the same name keeps its bodies and an
+edited library body falls back to itself until its proof and pin are
+renewed. It is admitted under
 `75-standard-library.md` §11 and §18 because each builtin form is
 transliterated and proved equal to the extracted Oak definition for every
 operand in `spec/lean/Oak/Stdlib/BitsRealization.lean`, with the emitted

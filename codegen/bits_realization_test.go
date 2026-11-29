@@ -10,6 +10,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -98,9 +99,13 @@ func leanCode(source string) []string {
 	return lines
 }
 
-// A realization is keyed to the embedded library source: the same names in
-// a user package, or the library source under another path, keep their Oak
-// bodies.
+// A realization is keyed to the pinned body of the embedded library source
+// (bitsRealizationFor). The positive case and the fallback when a body
+// changes are exercised through the module loader in
+// stdlib/bits_realization_key_test.go; here, trees that are not that
+// source are refused: another context, another name, a method, and the
+// right context and name over a tree whose tokens do not cover the
+// declaration in the embedded text.
 func TestBitsRealizationIsKeyedToTheEmbeddedPackage(t *testing.T) {
 	function := func(name, context string) *ast.FunctionStatement {
 		return &ast.FunctionStatement{
@@ -108,11 +113,32 @@ func TestBitsRealizationIsKeyedToTheEmbeddedPackage(t *testing.T) {
 			Name:  &ast.Identifier{Value: name},
 		}
 	}
+	none := func(string) *ast.FunctionStatement { return nil }
 	internal := bitsRealizationPrefix + modules.Escape("count_ones_u32")
-	if _, ok := bitsRealizationFor(function(internal, bitsRealizationContext)); !ok {
-		t.Fatalf("%s of the embedded package has no realization", internal)
+	source := stdlib.Packages["bits"]
+	start := strings.Index(source, "count_ones_u32: (x: u32): u32 {")
+	if start < 0 {
+		t.Fatal("bits.oak has no count_ones_u32")
 	}
+	end := start + strings.Index(source[start:], "\n}\n") + 2
+	// The right context, name, and token range, but not the tree parsed
+	// from that text: the printed tree differs, so the fingerprint does.
+	forged := function(internal, bitsRealizationContext)
+	forged.Name.Token = token.Token{ByteStart: start, ByteEnd: start + len("count_ones_u32")}
+	forged.EndToken = token.Token{ByteStart: end - 1, ByteEnd: end}
+	if text, ok := bitsDeclarationText(source, forged, "count_ones_u32"); !ok || !strings.HasPrefix(text, "count_ones_u32: (x: u32): u32 { pairs: u32 =") {
+		t.Fatalf("the forged range does not cover the declaration: %q", text)
+	}
+	shifted := function(internal, bitsRealizationContext)
+	shifted.Name.Token = token.Token{ByteStart: start + 1, ByteEnd: start + len("count_ones_u32")}
+	shifted.EndToken = token.Token{ByteStart: end - 1, ByteEnd: end}
+	method := function(internal, bitsRealizationContext)
+	method.Receiver = &ast.FunctionParameter{}
 	for _, other := range []*ast.FunctionStatement{
+		forged,
+		shifted,
+		method,
+		function(internal, bitsRealizationContext),
 		function(internal, "bits#/home/user/project/bits/bits.oak"),
 		function(internal, "example.com/m/bits#<stdlib>/bits.oak"),
 		function(internal, ""),
@@ -121,13 +147,19 @@ func TestBitsRealizationIsKeyedToTheEmbeddedPackage(t *testing.T) {
 		function(bitsRealizationPrefix+modules.Escape("rotate_left_u32"), bitsRealizationContext),
 		nil,
 	} {
-		if _, ok := bitsRealizationFor(other); ok {
-			t.Errorf("%+v is realized, but it is not a realized operation of the embedded bits package", other)
+		if _, ok := bitsRealizationFor(other, none); ok {
+			t.Errorf("%+v is realized, but it is not the pinned body of a realized operation of the embedded bits package", other)
 		}
 	}
-	method := function(internal, bitsRealizationContext)
-	method.Receiver = &ast.FunctionParameter{}
-	if _, ok := bitsRealizationFor(method); ok {
-		t.Error("a method is realized")
+	// Every realized operation has a pin and every pin a realized operation.
+	for name := range bitsRealizations {
+		if len(bitsRealizationPins[name]) != 64 {
+			t.Errorf("%s has no pinned fingerprint", name)
+		}
+	}
+	for name := range bitsRealizationPins {
+		if _, realized := bitsRealizations[name]; !realized {
+			t.Errorf("%s is pinned but not realized", name)
+		}
 	}
 }
