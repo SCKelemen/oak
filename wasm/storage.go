@@ -324,6 +324,7 @@ var byteVectorInstructions = map[string]vectorSignature{
 	"prev_u8x16":     {13, "v128", []optir.Type{"v128", "v128", "u32"}},
 	"any_u8x16":      {83, "Bool", []optir.Type{"v128"}},
 	"movemask_u8x16": {100, "u32", []optir.Type{"v128"}},
+	"ctz_u32":        {0x68, "u32", []optir.Type{"u32"}},
 	"popcount_u32":   {0x69, "u32", []optir.Type{"u32"}},
 	"shr_u8x16":      {109, "v128", []optir.Type{"v128", "u32"}},
 }
@@ -394,8 +395,8 @@ func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*f
 			return err
 		}
 	}
-	if name == "popcount_u32" {
-		b.op(sig.code) // i32.popcnt is a scalar instruction.
+	if name == "ctz_u32" || name == "popcount_u32" {
+		b.op(sig.code) // Scalar bit counts use unprefixed opcodes.
 	} else {
 		b.op(0xfd, sig.code)
 	}
@@ -439,7 +440,7 @@ func pureVectorOp(op optir.Operation) bool {
 		return false
 	}
 	switch op.Attributes[0].Value {
-	case "eq_u8x16", "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16", "movemask_u8x16", "popcount_u32":
+	case "eq_u8x16", "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16", "movemask_u8x16", "ctz_u32", "popcount_u32":
 		return true
 	}
 	return false

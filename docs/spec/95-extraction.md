@@ -56,7 +56,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
-| `simd.movemask_u8x16`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Population count sums the set bits across all 32 positions. |
+| `simd.movemask_u8x16`, `simd.ctz_u32`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Trailing-zero count returns the first set bit index or 32 for zero. Population count sums the set bits across all 32 positions. |
 | `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
 | `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |

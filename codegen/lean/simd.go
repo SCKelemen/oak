@@ -26,6 +26,7 @@ var byteVectorOps = map[string]struct {
 	"shr_u8x16":      {"Bytes16.shr", []string{leanByteVector, "UInt32"}},
 	"prev_u8x16":     {"Bytes16.prev", []string{leanByteVector, leanByteVector, "UInt32"}},
 	"movemask_u8x16": {"Bytes16.mask", []string{leanByteVector}},
+	"ctz_u32":        {"ctz32", []string{"UInt32"}},
 	"popcount_u32":   {"popcount32", []string{"UInt32"}},
 	"any_u8x16":      {"Bytes16.any", []string{leanByteVector}},
 }

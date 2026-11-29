@@ -128,6 +128,39 @@ stayed identical. The module exporting the three converters grew by
 python3 benchmarks/stdlib/run.py --only strings/utf16_mixed --samples 66 --output /tmp/oak-mixed-utf16.json
 ```
 
+## ASCII runs in mixed UTF-8 on ARM64 and Wasm, 2026-11-29
+
+The scalar counter consumes one or two ASCII bytes inline. For longer
+runs it scans 16-byte blocks and uses the first set bit of the mixed
+block's lane mask to locate the first non-ASCII byte. UTF-16 conversion
+uses this counter to validate and size the input before writing.
+
+We compared against `bd1ccdcf` using the same 128 KiB inputs and standalone
+`-O2` benchmark bridge on an Apple M5 Max. Linux ran in an ARM64 container on
+the same machine. Each of three trials alternated the order of 11 pairs of
+process invocations. Each process warmed up for five conversions and timed
+61 more. The table shows the median reduction in elapsed time across trials,
+with the range in parentheses.
+
+| UTF-16 input | macOS, Apple Clang 21 | Linux, GCC 12 |
+| --- | ---: | ---: |
+| Repeated `aaλ` | 17.5% (17.4–22.4%) | 9.5% (8.5–10.9%) |
+| Repeated `hello λ世🙂!` | 6.7% (6.0–11.2%) | 5.0% (4.1–6.0%) |
+
+The ASCII control's median time changed by 0.0% on macOS and increased
+0.2% on Linux. All-supplementary text showed a 0.0% median change on macOS.
+On Linux the three trials ranged from 8.2% slower to 3.5% faster.
+
+For direct Wasm, Wasmtime fuel for UTF-16 units fell from 35,193,523 to
+30,999,276 for `aaλ` (11.9%) and from 26,911,472 to 25,707,277 for the
+mixed phrase (4.5%). The ASCII control used 47 additional fuel units per
+128 KiB conversion. All-supplementary fuel was identical. The module
+exporting the three converters grew by 186 bytes to 7,218 bytes.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_short_ascii_runs --samples 66 --output /tmp/oak-short-ascii.json
+```
+
 ## Short stream copies on ARM64, 2026-11-29
 
 The original limited-write result used one C reference, a call to the system

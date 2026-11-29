@@ -54,14 +54,20 @@ ascii_block: (src: []u8, at: u32): Bool {
   } | { false }
 }
 
-// End of the ASCII run beginning at start. Test the high bits of a full
-// block together, then walk the short prefix before the first non-ASCII byte.
+// Skip complete ASCII blocks. In the first mixed block, the lowest set
+// mask bit locates the first non-ASCII byte. Scan a short tail bytewise.
 ascii_end: (src: []u8, start: u32): u32 {
   at: u32 = start
   while ascii_block(src, at) {
     at = at + u32(16)
   }
-  while at < len(src) && src[at] < u8(128) { at = at + u32(1) }
+  len(src) >= u32(16) && at <= len(src) - u32(16) ? {
+    // A full block here failed ascii_block, so its mask is nonzero.
+    bits: u32 = simd.movemask_u8x16(simd.load_u8x16(src, at))
+    at = at + simd.ctz_u32(bits)
+  } | {
+    while at < len(src) && src[at] < u8(128) { at = at + u32(1) }
+  }
   at
 }
 
@@ -114,9 +120,12 @@ pub count: (src: []u8): Result[u32, Error] {
   well_formed: Bool = true
   while at < len(src) && well_formed {
     src[at] < u8(128) ? {
-      // An isolated ASCII byte needs no vector probe.
-      next: u32 = at + u32(1)
-      end: u32 = next < len(src) && src[next] < u8(128) ? ascii_end(src, at) | next
+      // Consume runs of one or two ASCII bytes without a vector probe.
+      end: u32 = at + u32(1)
+      end < len(src) && src[end] < u8(128) ? {
+        end = end + u32(1)
+        end < len(src) && src[end] < u8(128) ? { end = ascii_end(src, at) }
+      }
       total = total + (end - at)
       at = end
     } | {

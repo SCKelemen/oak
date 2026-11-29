@@ -47,6 +47,7 @@ func TestWasmStorageValidation(t *testing.T) {
 		{"short vector constant", []byte{0xfd, 12, 42}, global, data},
 		{"missing shuffle input", append(append([]byte{0x41, 0, 0xfd, 15, 0xfd, 13}, make([]byte, 16)...), 0x1a), global, data},
 		{"integer operand to lane mask", []byte{0x41, 0, 0xfd, 100, 0x1a}, global, data},
+		{"wide operand to i32.ctz", []byte{0x42, 0, 0x68, 0x1a}, global, data},
 		{"wide operand to i32.popcnt", []byte{0x42, 0, 0x69, 0x1a}, global, data},
 		{"unknown vector", []byte{0, 0xfd, 77}, global, data},
 		{"unapproved vector memarg", []byte{0, 0xfd, 0, 0, 1}, global, data},

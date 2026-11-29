@@ -362,6 +362,13 @@ def popcountLow : Nat → Nat → Nat
   | 0, _ => 0
   | n + 1, x => x % 2 + popcountLow n (x / 2)
 
+/-- Count low zero bits, returning the word width for zero. -/
+def trailingZerosLow : Nat → Nat → Nat
+  | 0, _ => 0
+  | n + 1, x => if x % 2 = 0 then 1 + trailingZerosLow n (x / 2) else 0
+
+def ctz32 (x : UInt32) : UInt32 := (trailingZerosLow 32 x.toNat).toUInt32
+
 def popcount32 (x : UInt32) : UInt32 := (popcountLow 32 x.toNat).toUInt32
 
 /-- **Bounded by the lane count**: a mask over `n` lanes is below `2^n`, so
@@ -404,6 +411,44 @@ theorem popcount32_mask (v : Bytes16) :
     Nat.mod_eq_of_lt (by change movemask 8 (v.toList.map UInt8.toNat) < 2^32; omega)]
   rw [popcountLow_movemask _ _ _ (by simp)]
   simp [List.countP_map, Function.comp_def]
+
+private theorem byte_top_bit (b : UInt8) :
+    topBit 8 b.toNat = (if 128 ≤ b then 1 else 0) := by
+  have table : ∀ i : Fin 256, topBit 8 i.val = (if 128 ≤ i.val.toUInt8 then 1 else 0) := by
+    decide +kernel
+  simpa using table ⟨b.toNat, b.toNat_lt⟩
+
+private theorem trailingZeros_mask (xs : List UInt8) (width : Nat) (fit : xs.length ≤ width)
+    (hit : ∃ b ∈ xs, 128 ≤ b) :
+    trailingZerosLow width (movemask 8 (xs.map UInt8.toNat)) = xs.findIdx (fun b => 128 ≤ b) := by
+  induction xs generalizing width with
+  | nil => simp at hit
+  | cons b xs ih =>
+    cases width with
+    | zero => simp at fit
+    | succ width =>
+      simp only [List.map_cons, movemask, trailingZerosLow, List.findIdx_cons, byte_top_bit]
+      by_cases high : 128 ≤ b
+      · simp [high, Nat.add_mod]
+      · have tail : ∃ x ∈ xs, 128 ≤ x := by
+          obtain ⟨x, hx, yes⟩ := hit
+          rcases List.mem_cons.mp hx with rfl | rest
+          · contradiction
+          · exact ⟨x, rest, yes⟩
+        simp [high, ih width (by simpa using fit) tail, Nat.add_comm]
+
+/-- In a block containing a high byte, trailing zeros count its ASCII prefix. -/
+theorem ctz32_mask (v : Bytes16) (hit : ∃ b ∈ v.toList, 128 ≤ b) :
+    (ctz32 (Bytes16.mask v)).toNat = v.toList.findIdx (fun b => 128 ≤ b) := by
+  have maskFits := movemask_lt 8 (v.toList.map UInt8.toNat)
+  simp only [List.length_map, Vector.length_toList] at maskFits
+  unfold ctz32 Bytes16.mask
+  rw [show (movemask 8 (v.toList.map UInt8.toNat)).toUInt32.toNat = _ from
+    Nat.mod_eq_of_lt (by change movemask 8 (v.toList.map UInt8.toNat) < 2^32; omega)]
+  rw [trailingZeros_mask _ _ (by simp) hit]
+  have idx := List.findIdx_le_length (xs := v.toList) (p := fun b => decide (128 ≤ b))
+  simp only [Vector.length_toList] at idx
+  exact Nat.mod_eq_of_lt (by omega)
 
 /-- **Bit zero is lane zero.** -/
 theorem movemask_bit_zero (laneBits x : Nat) (rest : Vec) :

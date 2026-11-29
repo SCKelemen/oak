@@ -527,7 +527,7 @@ func (c utf16Corpus) convert() uint64 {
 	return uint64(len(out))<<32 | uint64(out[len(out)-1])
 }
 
-var asciiUTF16, mixedUTF16, supplementaryUTF16 utf16Corpus
+var asciiUTF16, shortASCIIUTF16, mixedUTF16, supplementaryUTF16 utf16Corpus
 var supplementaryRunes []rune
 
 func supplementaryUTF32() uint64 {
@@ -548,6 +548,7 @@ func supplementaryUTF32() uint64 {
 
 func stringsSetup(scale float64) {
 	asciiUTF16 = newUTF16Corpus(scale, "A")
+	shortASCIIUTF16 = newUTF16Corpus(scale, "aaλ")
 	mixedUTF16 = newUTF16Corpus(scale, "hello λ世🙂!")
 	supplementaryUTF16 = newUTF16Corpus(scale, "🙂🚀🧭🌍")
 	want := []rune(supplementaryUTF16.text)
@@ -579,6 +580,8 @@ func stringsSetup(scale float64) {
 		switch w.name {
 		case "strings/utf16_ascii":
 			w.items, w.bytes = uint64(len(asciiUTF16.text)), uint64(len(asciiUTF16.text))
+		case "strings/utf16_short_ascii_runs":
+			w.items, w.bytes = uint64(len(shortASCIIUTF16.text)), uint64(len(shortASCIIUTF16.text))
 		case "strings/utf16_mixed":
 			w.items, w.bytes = uint64(len(mixedUTF16.text)), uint64(len(mixedUTF16.text))
 		case "strings/utf16_supplementary", "strings/utf32_supplementary":
@@ -848,6 +851,7 @@ func init() {
 	register("uuid/v7_monotonic_batch", "go", uuidSetup, uuidV7Monotonic)
 	register("strings/match_ends", "go", stringsSetup, matchEnds)
 	register("strings/utf16_ascii", "go", stringsSetup, func() uint64 { return asciiUTF16.convert() })
+	register("strings/utf16_short_ascii_runs", "go", stringsSetup, func() uint64 { return shortASCIIUTF16.convert() })
 	register("strings/utf16_mixed", "go", stringsSetup, func() uint64 { return mixedUTF16.convert() })
 	register("strings/utf16_supplementary", "go", stringsSetup, func() uint64 { return supplementaryUTF16.convert() })
 	register("strings/utf32_supplementary", "go", stringsSetup, supplementaryUTF32)
