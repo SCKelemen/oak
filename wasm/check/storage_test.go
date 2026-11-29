@@ -42,6 +42,10 @@ func TestWasmStorageValidation(t *testing.T) {
 	}{
 		{"scalar as vector", []byte{0x41, 0, 0xfd, 83, 0x1a}, global, data},
 		{"nonzero copy index", []byte{0, 0xfc, 10, 0, 1}, global, data},
+		{"out-of-range shuffle lane", append([]byte{0, 0xfd, 13, 32}, make([]byte, 15)...), global, data},
+		{"short shuffle", []byte{0, 0xfd, 13, 0, 1, 2}, global, data},
+		{"short vector constant", []byte{0xfd, 12, 42}, global, data},
+		{"missing shuffle input", append(append([]byte{0x41, 0, 0xfd, 15, 0xfd, 13}, make([]byte, 16)...), 0x1a), global, data},
 		{"unknown vector", []byte{0, 0xfd, 77}, global, data},
 		{"unapproved vector memarg", []byte{0, 0xfd, 0, 0, 1}, global, data},
 		{"mutable heap base", nil, []byte{1, 0x7f, 1, 0x41, 16, 0x0b}, data},

@@ -10,10 +10,19 @@ import (
 )
 
 func TestPackedLocalByteInitializer(t *testing.T) {
-	const src = `get: (i: u32, x: u8): u8 {
-  a: [17]u8 = [0, 1, 2, 3, 124, 128, 254, 255, 255, 254, 128, 9, 8, 255, 0, 128, x]
-  a[i]
-}`
+	const elements = "0, u8(1), 2, 3, 124, 128, 254, u8(255), u8(255), 254, 128, 9, 8, 255, 0, 128, x"
+	for _, tc := range []struct{ name, src string }{
+		{"local", `get: (i: u32, x: u8): u8 { a: [17]u8 = [` + elements + `]; a[i] }`},
+		{"result", `get: (x: u8): [17]u8 = [17]u8{` + elements + `}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkPackedByteInitializer(t, tc.src)
+		})
+	}
+}
+
+func checkPackedByteInitializer(t *testing.T, src string) {
+	t.Helper()
 	fn, funcs, records, tc := checkedFillFunction(t, src, "get")
 	body, err := CompileFor(Lane{Arch: asm.ArchArm64}, fn, funcs, records, nil, nil, tc)
 	if err != nil {
@@ -22,17 +31,20 @@ func TestPackedLocalByteInitializer(t *testing.T) {
 	if findings := asm.Check(body, fn, map[string]bool{"get": true}); len(findings) != 0 {
 		t.Fatal(findings)
 	}
-	byteStores := 0
+	frameByteStores := 0
 	for _, item := range body.Items {
 		if ins, ok := item.(asm.Instruction); ok && ins.Mnemonic == "strb" {
-			byteStores++
+			// The indirect result also copies the final byte to x8.
+			if dst := ins.Operands[1].(asm.Memory); dst.Base.Class == asm.ClassSP {
+				frameByteStores++
+			}
 		}
 	}
-	if byteStores != 1 {
-		t.Fatalf("expected a byte store only for the final parameter, got %d\n%s", byteStores, Describe(body))
+	if frameByteStores != 1 {
+		t.Fatalf("expected one frame byte store for the final parameter, got %d\n%s", frameByteStores, Describe(body))
 	}
 	if v := asm.Verify(body, fn, fn.Body); v.Kind != asm.VerdictProven {
-		t.Fatalf("packed array read: %s", v.Message)
+		t.Fatalf("packed byte initializer: %s", v.Message)
 	}
 }
 

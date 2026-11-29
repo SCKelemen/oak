@@ -59,6 +59,11 @@ func (a *AtomicCell) carrierValue(v int64) int64 {
 	return int64(uint64(v) << shift >> shift)
 }
 
+// Carrier folds v into the cell's carrier, as every write does: a
+// compare-exchange succeeds exactly when the observed value equals the
+// expected value's carrier.
+func (a *AtomicCell) Carrier(v int64) int64 { return a.carrierValue(v) }
+
 // Load returns the cell's value, a carrier value.
 func (a *AtomicCell) Load() int64 {
 	return a.value.Load()

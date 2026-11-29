@@ -117,3 +117,24 @@ SimSignedFieldMerge: (tape: []u8): () {
     step = step + u32(1)
   }
 }
+
+// Deliver a known value, an unknown value (300), then an explicit reset to
+// zero. Decode every delivered prefix against the independent field boundaries.
+SimOpenEnumUpdates: (tape: []u8): () {
+  wire: []u8 = str_bytes("\x08\x01\x08\xac\x02\x08\x00")
+  end: u32 = 0
+  step: u32 = 0
+  while true {
+    result: Result[i32, protobuf.Error] = protobuf.get_int32(wire[u32(0):end], u32(1))
+    end == u32(0) || end == u32(2) || end == u32(5) || end == u32(7) ? {
+      want: i32 = end == u32(2) ? i32(1) | (end == u32(5) ? i32(300) | i32(0))
+      test_check(result ? | .Ok(v) => v == want | _ => false, u32(7406))
+    } | {
+      test_check(result ? | .Err(.Malformed) => true | _ => false, u32(7407))
+    }
+    end == len(wire) ? { return }
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(3) | u32(1)
+    end = chunk < len(wire) - end ? end + chunk | len(wire)
+    step = step + u32(1)
+  }
+}

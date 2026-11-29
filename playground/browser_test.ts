@@ -221,6 +221,28 @@ try {
     "PASS: one compiler worker serves cold and three warm requests",
     JSON.stringify({ cold: JSON.parse(coldTiming), warm: warmTimings }),
   );
+  const vectorSource = `main: (): u32 {
+  out: [16]u8
+  v: simd.U8x16 = simd.prev_u8x16(simd.splat_u8x16(u8(1)), simd.splat_u8x16(u8(41)), u32(1))
+  simd.store_u8x16(span(&out), u32(0), v)
+  u32(out[0]) + u32(out[15])
+}`;
+  await evaluate(`
+    document.getElementById('source').value = ${JSON.stringify(vectorSource)};
+    document.getElementById('source').dispatchEvent(new Event('input'));
+    document.getElementById('run').click();
+  `);
+  for (let i = 0; i < 100; i++) {
+    if (await evaluate("!document.getElementById('run').disabled")) break;
+    await sleep(100);
+  }
+  output = String(
+    await evaluate("document.getElementById('output').textContent"),
+  );
+  if (output !== "Result: 42") throw Error("Byte shuffle failed: " + output);
+  console.log(
+    "PASS: storage-profile byte shuffle executed in the guest worker",
+  );
   await evaluate(`
     document.getElementById('source').value = '/* 😀 */ main: (): i32 = missing()';
     document.getElementById('source').dispatchEvent(new Event('input'));

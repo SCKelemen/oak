@@ -192,9 +192,7 @@ scan_group: (bytes: []u8, patterns: []u8, starts: []u32, first: u32, last: u32, 
 // contains fourteen complete three-byte prefixes in a single SIMD load.
 count_tail_block: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, tables: []u8, groups: u32): u32 {
   v: simd.U8x16 = simd.load_u8x16(bytes, off)
-  // The last index reads zero. Two shifts discard lanes 14 and 15.
-  successor: [16]u8 = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
-  next: simd.U8x16 = simd.load_u8x16(view(&successor), u32(0))
+  zero: simd.U8x16 = simd.splat_u8x16(u8(0))
   nib: simd.U8x16 = simd.splat_u8x16(u8(15))
   lo: simd.U8x16 = simd.and_u8x16(v, nib)
   hi: simd.U8x16 = simd.shr_u8x16(v, u32(4))
@@ -213,8 +211,9 @@ count_tail_block: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: 
     a: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo0, lo), simd.tbl_u8x16(hi0, hi))
     b: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo1, lo), simd.tbl_u8x16(hi1, hi))
     c: simd.U8x16 = simd.and_u8x16(simd.tbl_u8x16(lo2, lo), simd.tbl_u8x16(hi2, hi))
-    bc: simd.U8x16 = simd.and_u8x16(b, simd.tbl_u8x16(c, next))
-    ca: simd.U8x16 = simd.and_u8x16(a, simd.tbl_u8x16(bc, next))
+    // Each window drops the first mask byte and brings in a zero at lane 15.
+    bc: simd.U8x16 = simd.and_u8x16(b, simd.prev_u8x16(c, zero, u32(15)))
+    ca: simd.U8x16 = simd.and_u8x16(a, simd.prev_u8x16(bc, zero, u32(15)))
     simd.any_u8x16(ca) ? {
       hits = hits + verify_count(ca, bytes, off, patterns, starts, first, last)
     } | { }

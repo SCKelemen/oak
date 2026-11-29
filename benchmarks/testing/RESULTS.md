@@ -79,3 +79,38 @@ quiet machine in `docs/spec/110-testing.md` is 1,080).
 - **The checker** clears a 4,096-entry memo table per history (most of
   the 400 ns of an 8-operation check) and then takes one search step per
   operation on a history with no backtracking.
+
+## Outcomes and keys, 2026-11-29
+
+Same machine, load average about 100 (other suites running), `-O2`.
+
+**Per-key checking.** Sixty register operations on six keys: every one of
+the fifty-four writes is invoked before any responds, then each key is
+read once. Step counts are deterministic; times are the minimum of three
+runs. The whole-history check uses the product model (six registers in one
+state word) and a budget of two million steps.
+
+| History | Checked | Verdict | Steps | Time |
+| --- | --- | --- | ---: | ---: |
+| reads see the first write (linearizable) | key by key | linearizable | 12,450 | 0.25 ms |
+| the same | whole | undecided at budget | 2,000,000 | 123 ms |
+| reads see a value never written | key by key | violation (first key) | 4,609 | 0.15 ms |
+| the same | whole | undecided at budget | 2,000,000 | 158 ms |
+
+Nine writes open on one key are about `2^9` placed sets; fifty-four open
+across the history are `2^54`. Partitioning is what decides these; the
+64-operation capacity of a history was not what stopped them.
+
+**The witness check.** `witness_valid` compared each placed operation with
+every earlier one through `h[0].ops[...]`, which the generated C answers by
+copying the history record; it was 95% of a 64-operation check. The check
+is now one pass (an operation responded before some earlier-placed one was
+invoked exactly when it responded before the latest of their invocations).
+Processor time of the `linearizable/*` workloads, before and after, same
+step counts:
+
+| Workload | Before | After |
+| --- | ---: | ---: |
+| `linearizable/8_ops` (212,500 checks) | 0.18 s | 0.07 s |
+| `linearizable/32_ops` (53,125 checks) | 0.64 s | 0.06 s |
+| `linearizable/64_ops` (21,250 checks) | 1.13 s | 0.10 s |
