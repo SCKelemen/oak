@@ -44,6 +44,8 @@ jobs:
         working-directory: spec/lean
         run: |
           lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATRecordCopy Oak.SATHeap
+          lake build Oak.SATBacktrack
+          lake env lean CheckSATBacktrack.lean
           lake env lean CheckSATRecordCopy.lean
           lake env lean CheckSATHeap.lean
           lake env lean CheckSATWatchSearch.lean
@@ -58,7 +60,7 @@ jobs:
       - name: Check self-hosted SAT model and enqueue contracts
         env:
           OAK_REQUIRE_SAT_MODEL_LEAN: '1'
-        run: go test . -run '^TestOakSAT(Model|PropagationExtraction|Enqueue)' -count=1 -timeout=10m -v
+        run: go test . -run '^TestOakSAT(Model|PropagationExtraction|Enqueue|Backtrack)' -count=1 -timeout=10m -v
 
   assembler-entry-provenance:
     name: Native verifier entry provenance
