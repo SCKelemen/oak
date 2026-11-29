@@ -71,6 +71,14 @@ func (h *handles[T]) get(id int64) (T, bool) {
 	var zero T
 	return zero, false
 }
+func (h *handles[T]) take(id int64) (T, bool) {
+	v, ok := h.items.LoadAndDelete(id)
+	if ok {
+		return v.(T), true
+	}
+	var zero T
+	return zero, false
+}
 func (h *handles[T]) remove(id int64) { h.items.Delete(id) }
 
 type listener struct {
@@ -84,11 +92,16 @@ type listener struct {
 	done     chan struct{}
 }
 type operation struct {
-	run      func() error
-	terminal bool
-	status   error
-	ack      chan error
+	run       func() error
+	terminal  bool
+	status    error
+	bodyChunk []byte
 }
+type operationResult struct {
+	n   int
+	err error
+}
+
 type request struct {
 	ctx          context.Context
 	path, method string
@@ -96,10 +109,12 @@ type request struct {
 		RecvMsg(any) error
 		SendMsg(any) error
 	}
-	http   *http.Request
-	writer http.ResponseWriter
-	ops    chan operation
-	done   chan struct{}
+	http    *http.Request
+	bodyErr error // accessed by the dispatch loop
+	writer  http.ResponseWriter
+	ops     chan operation
+	ack     chan operationResult
+	done    chan struct{}
 }
 
 var servers handles[*listener]
@@ -139,6 +154,7 @@ func (s *listener) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *listener) dispatch(r *request) error {
 	r.ops = make(chan operation)
+	r.ack = make(chan operationResult)
 	r.done = make(chan struct{})
 	id := requests.add(r)
 	defer requests.remove(id)
@@ -157,11 +173,18 @@ func (s *listener) dispatch(r *request) error {
 		case <-r.ctx.Done():
 			return status.FromContextError(r.ctx.Err()).Err()
 		case op := <-r.ops:
-			err := op.run()
-			op.ack <- err
+			var result operationResult
+			if op.bodyChunk != nil {
+				result.n, result.err = readHTTPChunk(r.http.Body, op.bodyChunk, &r.bodyErr)
+			} else {
+				result.err = op.run()
+			}
+			// Both channels are unbuffered. Only the sender of this operation
+			// can receive its result before dispatch accepts another operation.
+			r.ack <- result
 			if op.terminal {
-				if err != nil {
-					return err
+				if result.err != nil {
+					return result.err
 				}
 				return op.status
 			}
@@ -169,14 +192,16 @@ func (s *listener) dispatch(r *request) error {
 	}
 }
 func (r *request) apply(run func() error, terminal bool, final error) error {
-	op := operation{run: run, terminal: terminal, status: final, ack: make(chan error, 1)}
+	return r.perform(operation{run: run, terminal: terminal, status: final}).err
+}
+func (r *request) perform(op operation) operationResult {
 	select {
 	case r.ops <- op:
-		return <-op.ack
+		return <-r.ack
 	case <-r.ctx.Done():
-		return status.FromContextError(r.ctx.Err()).Err()
+		return operationResult{err: status.FromContextError(r.ctx.Err()).Err()}
 	case <-r.done:
-		return expired
+		return operationResult{err: expired}
 	}
 }
 func (s *listener) accept() (int64, error) {

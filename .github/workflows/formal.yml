@@ -215,8 +215,16 @@ jobs:
         with:
           go-version: '1.27.1'
 
+      - name: Check standard library network and text contracts
+        run: make -C lib/net formal
+
       - name: Require floating-point and extracted Lean execution
         run: python3 .github/scripts/required_backend_tests.py lean-compiler
+
+      - name: Check parsed scalar expressions against the typed core
+        env:
+          OAK_REQUIRE_SCALAR_ELABORATION_LEAN: '1'
+        run: go test ./compiler -run '^TestScalarFrontendElaboration$' -count=1 -timeout=15m -v
 
       - name: Require generated Lean namespace imports
         run: python3 .github/scripts/required_backend_tests.py lean-cli
@@ -230,10 +238,12 @@ jobs:
       - name: Check bounded production correspondence
         run: go test ./asm -run 'TestAArch64Branch26RelocationMatchesLean|TestAArch64ADRL21PatchBoundaries|TestRV64PCRelMatchesLean|TestValidateCNFAllocationMatchesLean|TestValidateCNFTraceMatchesLean|TestNativeCNFReplay(Apply|Term|Word|WordPairs|Header|Finish|Settled|MetadataSettled|Recording)MatchesLean|TestNativeCNFReplayWordProjection' -count=1 -v
 
-      - name: Check ARM64 bitwise emitted bytes against Lean
+      - name: Check ARM64 bitwise bytes and complete scalar leaf objects against Lean
         env:
           OAK_REQUIRE_ARM64_LEAN: '1'
-        run: go test ./asm -run '^TestAArch64BitwiseFunction' -count=1 -v
+        run: |
+          go test ./asm -run '^TestAArch64BitwiseFunction' -count=1 -v
+          go test ./compiler -run '^TestARM64ScalarLeafSourceObjectProof$' -count=1 -v
 
       - name: Check complete native bitwise objects and theorem trust
         run: |

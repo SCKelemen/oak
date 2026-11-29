@@ -51,14 +51,14 @@ The unrestricted native build remains the open solver gate. In cold runs on macO
 
 | # | Workstream | First deliverable | Gates | State |
 | --- | --- | --- | --- | --- |
-| P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the nine-function native solver runs on push, and the unrestricted solver has a dedicated nightly and manual workflow | G1, G3 | In progress |
+| P0 | Test on the targets | `arm64-hosts.yml` runs every host-gated test on `ubuntu-24.04-arm` and `macos-15`, failing on a skip where the gates hold; the BLAKE3 update proof runs on both hosts, and the nine-function native solver runs on push, and the unrestricted solver has a dedicated nightly and manual workflow | G1, G3 | In progress: linux/arm64 is green. On darwin/arm64 the escalated-budget replica proof peaked at 14.6 GB and swapped the 7 GB runner past the two-hour package timeout until the BDD engine's memory was bounded (#827), and the tampered-image check falls back to `codesign` where the host does not enforce signatures (#825) |
 | P1 | Release engineering | Build and qualify both ARM64 archives on a tag, draft release notes, publish the first 0.x release | G4, G5 | The tag-triggered draft release workflow landed in #813. The first release is pending. |
 | P2 | WASI as a target | Register `wasip1/wasm32` through the C backend and a wasi-libc toolchain, and run the end-to-end corpus under Wasmtime and Node in CI; `checkpoint.yml` and `tools/solver-wasi` show the path works | G1, G2, G6 | In progress: the target, `oak run` through Wasmtime, the `wasip1` lane and the `WASI preview 1 target` CI job |
 | P3 | Linear memory in the direct emitter | Roadmap W3: arrays, spans and strings, the cause of 21 of the 34 remaining refusals | G2 | Open |
 | P4 | Hosted runtime | An allocator over OS pages (`mmap`, `memory.grow`); arguments, environment and process exit; clocks; randomness ([120-io](../spec/120-io.md)) | G6 | In progress: process inputs, byte streams and entropy follow one deterministic pattern — portable value, native edge, simulated realization, freestanding hook ([host capabilities](host-capabilities-2026-11.md)); clocks build on WASI; memory comes from `pagesnative` at the edge, with failure plans in arenas |
 | P5 | Standard library v1 | The package cut and the `Option` to `Optional` migration; API documentation | G7 | Open |
 | P6 | Frontend soundness | The type-system audit items T1–T6 ([audit](../type-system-v1-audit.md)); parser and type checker fuzzing in CI | G3 | In progress: `fuzz.yml` fuzzes the scanner, layout, parser and checker (run twice for determinism) on every push and nightly (#822); the first runs fixed a positionless EOF diagnostic, a parser panic, a loop accepted without a condition, and map-ordered diagnostics. The audit items remain open. |
-| P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | In progress: the core type and syntax errors carry stable codes (`OAK-T1001`–`OAK-T1503`, `OAK-P1001`–`OAK-P1006`, #824); specialized type errors still use the fallback code; DWARF and completion are open. |
+| P7 | Diagnostics and tooling | Stable codes, DWARF line tables, language server completion | G8 | In progress: the core type and syntax errors carry stable codes (`OAK-T1001`–`OAK-T1503`, `OAK-P1001`–`OAK-P1006`, #824); specialized type errors still use the fallback code. `oak build --debug` writes DWARF line tables that map executables to Oak source through the C path (#828); the native backend's DWARF and language server completion are open. |
 | P8 | Performance gates | Benchmarks with regression thresholds on ARM64 hardware | G9 | Checkpoint gates repeated WASI reads on both hosts. The broader compiler, runtime and solver thresholds remain open. |
 
 P0 comes first because no other gate can be checked without it. P1 starts the
@@ -83,6 +83,11 @@ The Darwin host job reached its two-hour compiler package limit after 102 of
 four longest completed tests in that run fall in different shards. The
 `Native host tests (darwin/arm64)` check requires all four shard results,
 and the nine-function solver corpus runs once per host.
+The Linux job runs all four groups in sequence on one runner. In a Debian
+ARM64 VM with 7.75 GiB of RAM, one process running the 197 compiler tests
+was killed during the Stage 2 replica test even with a 3 GiB Go heap target.
+All four groups completed with that target and zero OOM kills when started
+as separate processes.
 
 The **Full native solver** workflow runs nightly and can also be dispatched
 with `gh workflow run native-solver.yml --ref specification`. On each ARM64
@@ -95,5 +100,10 @@ A final job starts in a fresh directory, restores those results for the same
 host and test executable, builds the solver with unrestricted native selection,
 and runs every file in `TestOakShellAgreesNative`. Cache misses undergo normal
 verification. A passing final job is the qualification result for that host.
+After that job passes, CI retains its verdict files under the host name,
+SHA-256 of the test executable and solver source digest. On a matching
+run the final job builds the unrestricted solver and runs the full corpus
+again using those verdicts. A cold build uses all 32 shards. When a shard
+fails, a retry can resume the candidates it completed.
 
 Update the State column as work lands, with the commit or PR that moved it.

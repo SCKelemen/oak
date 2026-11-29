@@ -256,6 +256,17 @@ func renderInstruction(fn *Function, instr Instruction, symbolFor func(string) s
 		}
 		parts = append(parts, renderOperand(operand, symbolFor, numbers, defined))
 	}
+	// GNU as 2.40 gates the bfc spelling on Armv8.2. Inserting the
+	// zero register is the same base Armv8-A bitfield instruction.
+	if mnemonic == "bfc" && len(parts) == 3 {
+		if dest, ok := instr.Operands[0].(Register); ok && (dest.Class == ClassW || dest.Class == ClassX) {
+			zero := "xzr"
+			if dest.Class == ClassW {
+				zero = "wzr"
+			}
+			return fmt.Sprintf("bfi %s, %s, %s, %s", parts[0], zero, parts[1], parts[2])
+		}
+	}
 	return mnemonic + " " + strings.Join(parts, ", ")
 }
 

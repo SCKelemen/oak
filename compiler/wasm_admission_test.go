@@ -338,7 +338,7 @@ scaled: (x: u32): u32 = x * ROWS + COLS
 		{"measured", "TILE: u32 (measured: 2, 8) = 4\ntiles: (): u32 = TILE", "measured constant TILE is supplied at load"},
 		{"load-time initializer", "f: (): i32 = 41\nG: i32 = f()\nmain: (): i32 = 42", "needs load-time initialization (OAK-T0501)"},
 		{"section", "ring: [8]u64 (section: \"shared\")\nmain: (): i32 = 42", "placed in section"},
-		{"memory global read", "TABLE: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = TABLE[0]", "IndexExpression is outside the first OptIR subset"},
+		{"memory global read", "TABLE: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = TABLE[0]", "TABLE is not a flattened [4]u8 binding"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireWasmRefusal(t, tc.name+".oak", tc.source, tc.reason) })
 	}
@@ -703,8 +703,109 @@ tally: (n: u32): i32 {
 	for _, tc := range []struct{ name, source, reason string }{
 		{"checked conversion without Overflow shape", "Overflow: type = | Overflow | Underflow\nResult[T, E]: type = Ok: T | Err: E\nmain: (): i32 = u8_checked_u32(u32(300)) ? | .Ok(v) => i32(v) | .Err(e) => 0", "needs Result[u8, Overflow]"},
 		{"record equality", "Point: type = struct { x: i32, y: i32 }\nsame: (a: Point, b: Point): Bool = a == b", "outside the scalar OptIR subset"},
-		{"array field", "Named: type = struct { bytes: [4]u8, id: u32 }\nid: (n: Named): u32 = n.id", "outside the scalar and flattened-aggregate OptIR subset"},
+		{"array field over leaf limit", "Named: type = struct { bytes: [65]u8, id: u32 }\nid: (n: Named): u32 = n.id", "fixed-size OptIR profile"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireWasmRefusal(t, tc.name+".oak", tc.source, tc.reason) })
 	}
+}
+
+func TestWasmFixedArrayExecution(t *testing.T) {
+	const source = `Record: type = struct { data: [2]u8, counter: u32 }
+read: (x: Record): u8 = x.data[1]
+pair: (x: u8): [2]u8 = [2]u8{x, u8(7)}
+from_call: (x: u8): u8 = pair(x)[0]
+indexed: (i: i64): i32 { a: [3]i32 = [12, 16, 42]
+  a[i] }
+sized: (a: [3]u16): u32 = len(a)
+field_length: (a: Record): u32 = len(a.data)
+row_length: (i: i32): u32 { a: [2][3]u8; len(a[i]) }
+checked_pair: (x: u8): [2]u8 { assert(x > u8(0)); pair(x) }
+call_length: (x: u8): u32 = len(checked_pair(x))
+row: (i: u8): [2]u8 { a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i] }
+update: (x: Record): Record {
+  x.data[1] = x.data[0]
+  x
+}
+write: (x: Record, i: i64, v: u8): Record {
+  x.data[i] = v
+  x
+}
+nested: (i: u8, j: u64): [2][2]u8 {
+  a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i][j] = u8(43)
+  a
+}
+replace_row: (i: u32): [2][2]u8 {
+  a: [2][2]u8 = [[u8(2), u8(3)], [u8(5), u8(7)]]
+  a[i] = a[u32(1) - i]
+  a
+}
+fill: (n: u32): [4]u32 {
+  a: [4]u32
+  i: u32 = 0
+  while i < n { a[i] = i + u32(11); i = i + u32(1) }
+  a
+}
+copy: (x: Record): u8 {
+  changed: Record = update(x)
+  x.data[1] + changed.data[1]
+}
+loop: (count: u32): u32 {
+  values: [2]u32
+  i: u32 = 0
+  while i < count {
+    values[0] = values[1]
+    values[1] = values[0] + u32(1)
+    i = i + u32(1)
+  }
+  values[0] + values[1]
+}
+main: (): i32 {
+  a: [2]i32 = [40, 2]
+  a[0] + a[1]
+}`
+	engine := wasmtest.Require(t)
+	module, err := New().WithSource("array.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWasmCases(t, engine, module, []wasmCase{
+		{"main", []string{}, "42"},
+		{"from_call", []string{"250"}, "250"},
+		{"indexed", []string{"0"}, "12"},
+		{"indexed", []string{"1"}, "16"},
+		{"indexed", []string{"2"}, "42"},
+		{"indexed", []string{"3"}, "trap"},
+		{"indexed", []string{"-1"}, "trap"},
+		{"indexed", []string{"4294967296"}, "trap"},
+		{"write", []string{"2", "3", "17", "0", "251"}, "251,3,17"},
+		{"write", []string{"2", "3", "17", "1", "251"}, "2,251,17"},
+		{"write", []string{"2", "3", "17", "-1", "251"}, "trap"},
+		{"write", []string{"2", "3", "17", "4294967296", "251"}, "trap"},
+		{"nested", []string{"0", "1"}, "2,43,5,7"},
+		{"nested", []string{"1", "0"}, "2,3,43,7"},
+		{"nested", []string{"2", "0"}, "trap"},
+		{"nested", []string{"1", "4294967296"}, "trap"},
+		{"replace_row", []string{"0"}, "5,7,5,7"},
+		{"replace_row", []string{"1"}, "2,3,2,3"},
+		{"fill", []string{"0"}, "0,0,0,0"},
+		{"fill", []string{"3"}, "11,12,13,0"},
+		{"fill", []string{"5"}, "trap"},
+		{"sized", []string{"1", "2", "3"}, "3"},
+		{"field_length", []string{"2", "3", "4"}, "2"},
+		{"row_length", []string{"1"}, "3"},
+		{"row_length", []string{"2"}, "trap"},
+		{"call_length", []string{"1"}, "2"},
+		{"call_length", []string{"0"}, "trap"},
+		{"row", []string{"1"}, "5,7"},
+		{"row", []string{"2"}, "trap"},
+		{"pair", []string{"250"}, "250,7"},
+		{"read", []string{"1", "250", "6"}, "250"},
+		{"read", []string{"1", "256", "6"}, "trap"},
+		{"update", []string{"37", "250", "6"}, "37,37,6"},
+		{"copy", []string{"37", "250", "6"}, "31"},
+		{"loop", []string{"0"}, "0"},
+		{"loop", []string{"4"}, "7"},
+	})
 }

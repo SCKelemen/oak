@@ -6,6 +6,8 @@
 package layout
 
 import (
+	"slices"
+
 	"github.com/SCKelemen/oak/source"
 	"github.com/SCKelemen/oak/token"
 )
@@ -26,18 +28,35 @@ type Normalizer struct {
 // not target runtime code, and a materialized stream makes equivalence testing
 // and diagnostics straightforward.
 func New(src token.Source) *Normalizer {
-	raw := make([]token.Token, 0, 256)
+	var file *source.File
+	if located, ok := src.(token.LocatedSource); ok {
+		file = located.SourceFile()
+	}
+
+	// Small files get an exact-sized stream. For longer files, sample
+	// the observed bytes per token once to avoid repeatedly reallocating
+	// the full token slice. Cap the estimate so a long final comment
+	// or string cannot reserve space proportional to its byte length.
+	var sample [64]token.Token
+	for i := range sample {
+		sample[i] = src.NextToken()
+		if sample[i].TokenKind == token.EOF {
+			return &Normalizer{tokens: normalize(slices.Clone(sample[:i+1])), file: file}
+		}
+	}
+	capacity := 2 * len(sample)
+	if file != nil {
+		bytesPerToken := max(1, sample[len(sample)-1].ByteEnd/len(sample))
+		capacity = max(capacity, min(8192, len(file.Text)/bytesPerToken))
+	}
+	raw := make([]token.Token, len(sample), capacity)
+	copy(raw, sample[:])
 	for {
 		tok := src.NextToken()
 		raw = append(raw, tok)
 		if tok.TokenKind == token.EOF {
 			break
 		}
-	}
-
-	var file *source.File
-	if located, ok := src.(token.LocatedSource); ok {
-		file = located.SourceFile()
 	}
 	return &Normalizer{tokens: normalize(raw), file: file}
 }
@@ -59,6 +78,22 @@ func (n *Normalizer) NextToken() token.Token {
 	return tok
 }
 
+// Peek exposes the normalized stream directly to parser lookahead.
+// The positioned EOF terminates a lookahead into the remaining stream.
+func (n *Normalizer) Peek(offset int) token.Token {
+	if offset < 0 {
+		return token.Token{TokenKind: token.ILLEGAL, Literal: "negative token lookahead"}
+	}
+	remaining := len(n.tokens) - n.index
+	if remaining == 0 {
+		return token.Token{TokenKind: token.EOF}
+	}
+	if offset >= remaining {
+		return n.tokens[len(n.tokens)-1]
+	}
+	return n.tokens[n.index+offset]
+}
+
 // SourceFile preserves source identity across normalization.
 func (n *Normalizer) SourceFile() *source.File { return n.file }
 
@@ -70,7 +105,18 @@ type pendingBody struct {
 }
 
 func normalize(raw []token.Token) []token.Token {
-	out := make([]token.Token, 0, len(raw)+8)
+	// Most explicitly braced files need no edits. Copy runs of input only
+	// when inserting a token, so those files can keep their original slice.
+	var out []token.Token
+	copied := 0
+	insert := func(at int, added token.Token) {
+		if out == nil {
+			out = make([]token.Token, 0, len(raw)+8)
+		}
+		out = append(out, raw[copied:at]...)
+		out = append(out, added)
+		copied = at
+	}
 	type layoutBody struct {
 		indent, explicitDepth int
 	}
@@ -90,16 +136,15 @@ func normalize(raw []token.Token) []token.Token {
 
 	for i, tok := range raw {
 		if tok.TokenKind == token.TRIVIA || tok.TokenKind == token.COMMENT {
-			out = append(out, tok)
 			continue
 		}
 
 		if tok.TokenKind == token.EOF {
 			for len(bodies) > 0 {
-				out = append(out, synthetic(token.RBRACE, tok))
+				insert(i, synthetic(token.RBRACE, tok))
 				bodies = bodies[:len(bodies)-1]
 			}
-			out = append(out, tok)
+			raw = raw[:i+1]
 			break
 		}
 
@@ -118,7 +163,7 @@ func normalize(raw []token.Token) []token.Token {
 		// close a layout body outside that block.
 		if tok.TokenKind == token.RBRACE {
 			for len(bodies) > 0 && bodies[len(bodies)-1].explicitDepth >= explicitDepth {
-				out = append(out, synthetic(token.RBRACE, tok))
+				insert(i, synthetic(token.RBRACE, tok))
 				bodies = bodies[:len(bodies)-1]
 			}
 			pending.active = false
@@ -133,10 +178,10 @@ func normalize(raw []token.Token) []token.Token {
 		if newLine && !continuation {
 			if pending.active {
 				if tok.Column > pending.indent {
-					out = append(out, synthetic(token.LBRACE, tok))
+					insert(i, synthetic(token.LBRACE, tok))
 					bodies = append(bodies, layoutBody{tok.Column, explicitDepth})
 				} else if !pending.optional {
-					out = append(out, token.Token{
+					insert(i, token.Token{
 						TokenKind: token.ILLEGAL,
 						Literal:   "expected indented body",
 						Line:      tok.Line,
@@ -151,7 +196,7 @@ func normalize(raw []token.Token) []token.Token {
 				pending.active = false
 			}
 			for len(bodies) > 0 && bodies[len(bodies)-1].explicitDepth == explicitDepth && tok.Column < bodies[len(bodies)-1].indent {
-				out = append(out, synthetic(token.RBRACE, tok))
+				insert(i, synthetic(token.RBRACE, tok))
 				bodies = bodies[:len(bodies)-1]
 			}
 		}
@@ -184,8 +229,6 @@ func normalize(raw []token.Token) []token.Token {
 				typeEnd = end
 			}
 		}
-
-		out = append(out, tok)
 
 		switch tok.TokenKind {
 		case token.WHILE, token.UNSAFE:
@@ -223,7 +266,10 @@ func normalize(raw []token.Token) []token.Token {
 		havePrevious = true
 	}
 
-	return out
+	if out == nil {
+		return raw
+	}
+	return append(out, raw[copied:]...)
 }
 
 func synthetic(kind token.TokenKind, at token.Token) token.Token {

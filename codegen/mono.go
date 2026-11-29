@@ -252,7 +252,7 @@ func (cg *CodeGenerator) emitTypesInDependencyOrder(program *ast.Program, tc *ty
 	}
 	for _, unit := range pending {
 		// Fail closed: a record whose field types never became placeable.
-		cg.write(fmt.Sprintf("OAK_UNSUPPORTED_RECORD_LAYOUT(%s);\n\n", cg.cTypeName(unit.name)))
+		cg.emitUnsupportedRecordLayout(cg.cTypeName(unit.name))
 	}
 
 	// Tagged unions after every record they might carry.

@@ -3,6 +3,8 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -269,24 +271,38 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 // iteration order. Values are read from Fields, which rewrites keep current.
 func (rl *RecordLiteral) FieldNames() []string {
 	names := make([]string, 0, len(rl.Fields))
-	seen := make(map[string]bool, len(rl.Fields))
-	for _, field := range rl.FieldOrder {
-		if _, present := rl.Fields[field.Name]; present && !seen[field.Name] {
-			seen[field.Name] = true
-			names = append(names, field.Name)
+	for name := range rl.FieldValues {
+		names = append(names, name)
+	}
+	return names
+}
+
+// FieldValues visits the current expressions in written order. Rewrites
+// may replace the lookup-map values while preserving field names and order.
+// Legacy map-only literals use a deterministic order.
+func (rl *RecordLiteral) FieldValues(yield func(string, Expression) bool) {
+	if len(rl.FieldOrder) == len(rl.Fields) {
+		complete := true
+		for _, field := range rl.FieldOrder {
+			if _, present := rl.Fields[field.Name]; !present {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			for _, field := range rl.FieldOrder {
+				if !yield(field.Name, rl.Fields[field.Name]) {
+					return
+				}
+			}
+			return
 		}
 	}
-	if len(names) == len(rl.Fields) {
-		return names
-	}
-	unordered := make([]string, 0, len(rl.Fields)-len(names))
-	for name := range rl.Fields {
-		if !seen[name] {
-			unordered = append(unordered, name)
+	for _, name := range slices.Sorted(maps.Keys(rl.Fields)) {
+		if !yield(name, rl.Fields[name]) {
+			return
 		}
 	}
-	sort.Strings(unordered)
-	return append(names, unordered...)
 }
 
 func (rl *RecordLiteral) expressionNode()      {}
@@ -572,7 +588,7 @@ func (be *BlockExpression) Result() Expression {
 	if be.Block == nil || len(be.Block.Statements) == 0 {
 		return nil
 	}
-	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok {
+	if exprStmt, ok := be.Block.Statements[len(be.Block.Statements)-1].(*ExpressionStatement); ok && !exprStmt.Discard {
 		return exprStmt.Expression
 	}
 	return nil
@@ -1343,6 +1359,17 @@ func (l *LawClause) String() string {
 	return l.Name + "(" + l.Argument.String() + ")"
 }
 
+// ProtocolProofOrigin identifies a theorem emitted by the protocol generator.
+// An invariant obligation carries its owner, a guard pair its two lines.
+type ProtocolProofOrigin struct {
+	Invariant string
+	Protocol  string
+	Step      string
+	State     string
+	First     int
+	Second    int
+}
+
 type FunctionStatement struct {
 	BaseNode
 	Token      token.Token        // 'fn' token
@@ -1357,7 +1384,8 @@ type FunctionStatement struct {
 	// (docs/spec/125-verification.md): a Bool-valued function whose
 	// parameters are universally quantified. It is checked and compiled as
 	// an ordinary function; `oak prove` discharges it.
-	Theorem bool
+	Theorem       bool
+	ProtocolProof *ProtocolProofOrigin // nil for source declarations
 	// ExternSymbol, when non-empty, marks an extern C binding
 	// (docs/spec/92-ffi.md section 2.3): the definition was
 	// `c.extern("symbol")`, the function has no Oak body, and calls

@@ -171,3 +171,19 @@ func TestJudge(t *testing.T) {
 		}
 	}
 }
+
+func TestInterruptedRunnerPrintsActiveTestOutput(t *testing.T) {
+	tests := map[string]gate{"TestActive": gateArm64, "TestPending": gateArm64}
+	active := &result{}
+	active.output.WriteString("compiling instruction corpus\n")
+	var log strings.Builder
+	v := judge(&log, sortedKeys(tests), tests, map[string]*result{"TestActive": active}, nil, gateArm64, true)
+	if v.ok || !v.unexplainedExit {
+		t.Fatalf("interrupted package verdict: %+v", v)
+	}
+	for _, want := range []string{"INTERRUPTED TestActive", "compiling instruction corpus", "NO RESULT TestPending"} {
+		if !strings.Contains(log.String(), want) {
+			t.Errorf("missing %q in %q", want, log.String())
+		}
+	}
+}
