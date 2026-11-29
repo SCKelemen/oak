@@ -355,6 +355,76 @@ non-empty input (`Oak.Reduce.tree_assoc`), and `tree` is lowered to
 combine performs no effects, which is what lets a kernel body call
 `reduce.tree` (`56-kernels.md` §7) and what a regrouping backend relies on.
 
+## The canonical order's rules (`import("canon")`)
+
+The policy of the canonical reduction order, lifted from the `canon`
+package of the ml tensor compiler (ml RFC 0006 item 3). The order itself is
+the language's: `reduce.lanes`, lane-strided partial accumulators combined
+through the xor butterfly (`docs/spec/55-parallelism.md` §4). This package
+picks its parameters: how many lanes a reduction gets, when a matmul runs
+tiled, how many ways its inner axis is split. The numbers were measured on
+ml's harness and each constant's comment names the ml design log entry;
+they are policy under a name, not a claim about every machine, which is
+why the two machine-dependent targets are measured constants
+(`docs/spec/60-effects-allocation.md` §10b). It is a sibling of `reduce`
+rather than a section of it so that `reduce` stays mechanism and a program
+that only wants `reduce.tree` does not inherit a load-time question.
+
+| Function | Meaning |
+| --- | --- |
+| `canon.reduce_lanes(extent, outputs, axis_contiguous)` | The lane count of a reduction over `extent` elements into `outputs` outputs: 256 for at most 16 outputs over 512 or more elements, and for a contiguous reduction of 4096 or more elements into 4096 or more outputs; 32 for fewer than 4096 outputs over 512 or more; 1 for 4096 or more outputs read strided; otherwise 32, 8, 4 or 1 by extent (256, 64, 16). Always 1, 4, 8, 32 or 256. |
+| `canon.matvec_lanes(extent, outputs, axis_contiguous)` | The same rule without the wide-row case: the lane count of an untiled matmul's reduction. |
+| `canon.tile_rows(rows)`, `canon.matmul_tiles(rows, cols)` | The tiled kernel's tile height (16, 32 or 64) and the number of output tiles, `tile_rows` high and `TILE` wide. |
+| `canon.matmul_tiled(rows, inner, cols)`, `canon.matmul_tiled_split(rows, chunk, cols, splits)` | Whether the matmul, or its split form, runs as the tiled kernel: at least 4096 outputs, 16 rows, an inner axis of 16, and `TILE_MIN_TILES` threadgroups. |
+| `canon.matmul_lanes(rows, inner, cols, axis_contiguous)`, `canon.matmul_split_lanes(rows, chunk, cols, splits, axis_contiguous)` | One lane on a tiled shape (the tiled kernel accumulates sequentially), `matvec_lanes` otherwise. |
+| `canon.matmul_splits(rows, inner, cols, b_k_contiguous)` | How many partial products the inner axis is split into: the smallest power of two up to 64 that reaches `TILE_GROUPS` threadgroups (tiled) or `SPLIT_THREADS` threads (weight strided along k), while the chunks stay whole and at least 32 elements (64 tiled); otherwise 1. |
+| `canon.WIDE_LANES`, `MID_LANES`, `TILE`, `TILE_MIN_TILES`, `TILE_MIN_ROWS` | 256, 32, 64, 16, 16. |
+| `canon.TILE_GROUPS`, `canon.SPLIT_THREADS` | Measured constants: 16..1024 pinned 128, and 4096..1048576 pinned 65536; supplied at load through `OAK_MEASURED_TILE_GROUPS` / `OAK_MEASURED_SPLIT_THREADS` or the host's hook. |
+| `canon.plus(a, b)` | `f32` addition declaring `laws { associative, commutative, identity(0.0) }`. |
+| `canon.canonical_sum(values, count, run)` | `reduce.lanes(values, 0.0, plus, count, run)`: the one definition of "the sum" the kernels package implements. `count` a power of two up to 256 and `run` at least one, asserted by `reduce.lanes`; every count the rules return qualifies. |
+
+The algebraic contract is Futhark's, stated in Oak's vocabulary: a
+reduction that may be regrouped needs an associative operator with a
+neutral element (Futhark's `reduce`), and one that may also reorder needs
+a commutative one (`reduce_comm`). The lane rule does both, so its operator
+declares all three laws, and under them the lane count and run are
+immaterial (`Oak.Stdlib.Canon.sum_grouping_immaterial`). Oak differs in
+that the permission is never taken silently: `canonical_sum` computes the
+grouping it names on every backend, bit for bit.
+
+Extents are `u32` and products of extents saturate at `2^32 - 1` rather
+than wrapping, so every rule answers as unbounded arithmetic would. Not
+lifted from ml: `lane_of` (it is `reduce.lane_of`) and `butterfly` (it is
+the second half of `reduce.lanes`).
+
+## GPU kernels in the canonical order (`import("kernels")`)
+
+Three kernel declarations (`docs/spec/56-kernels.md`) lifted from the
+`kernels` package of the ml tensor compiler (ml RFC 0006 item 2). They are
+the specification faster kernels are checked against, not the fastest
+spelling of their forms: each is the shortest Oak that computes its form
+in the declared order, so the host realization (plain C, on any machine)
+and the device realization (the emitted Metal) are the same bits, and both
+equal `canon.canonical_sum`. ml measured them behind its hand-written
+emitter text for the same forms (ml design log 0114); nothing was
+re-measured here.
+
+| Kernel | Computes |
+| --- | --- |
+| `kernels.matvec32(gid, w, x, out, k, steps)` | `out[gid]` is the inner product of row `gid` of the row-major weight `w` (rows of `k = 128 * steps`) and `x`: a threadgroup of 32 lanes per row, runs of 4, the xor butterfly. `canonical_sum` of the row's products at `(32, 4)`. |
+| `kernels.rowsum256(gid, x, out, cols)` | `out[gid]` is the sum of row `gid` of `x`: `reduce.group_lanes` at 256 lanes and runs of 4. `canonical_sum` of the row at `(256, 4)`. |
+| `kernels.layer_norm256(gid, x, sq, gamma, beta, out, cols, eps)` | Row `gid` of `out` is `(x - mean) * rstd * gamma + beta`, the mean and variance from the canonical sums of the row and of `sq` (the squares, a second input because the kernel subset has no mapped reduction), `rstd = 1 / sqrt(max(variance, 0) + eps)`; `cols` a multiple of 256. |
+| `kernels.add_f32(a, b)` | The addition the reductions are of, declaring `laws { associative, commutative, identity(0.0) }`; it is `canon.plus` under a name the emitted Metal does not already use. |
+
+Every result leaves through an exclusive span the caller owns (`out`);
+nothing is allocated or returned. The host realization runs the positions,
+and the lanes of each position, sequentially in order; the device runs
+them in any order, and the two agree because the positions are
+independent (`Oak.Kernel.run_perm`) and the lanes compute one declared
+grouping (`Oak.Reduce.lanes`). `examples/kernels` holds each kernel to
+`canonical_sum` as a `Launch` target, which replays every launch on the
+GPU where the runner finds one and compares the spans bit for bit.
+
 ## Shape in the type (`import("shape")`)
 
 Matrices whose dimensions are const parameters (`docs/spec/56-kernels.md`
@@ -369,6 +439,7 @@ mismatch is a type error at the call.
 | `mat_matvec(w: Mat[R, N, K], x: [K]f32, out: [*]f32)` | `out[i] = Σₖ w[i, k] · x[k]`, left to right from 0; the vector's length is `K` by type. |
 | `mat_matmul(a: Mat[A, N, K], b: Mat[B, K, M], out: [*]f32)` | `a · b` row major into `out` (`N * M` elements); the shared `K` is the type equation. |
 | `mat_row_major`, `mat_tensor` | The layout-typed `RowMajor2` and the strided `Tensor2` of the tensor package over the same storage. |
+| `mat_view(m)` | The matrix as a `strided.Strided`: rank two and the extents `N`, `K` from the type, row-major strides, checked against the storage; `Extent` only when `N` or `K` is zero. The entry to the strided package's movement operations for a sized caller. |
 
 ## Tensors (`import("tensor")`)
 
@@ -388,6 +459,7 @@ caller-owned span, so nothing allocates.
 | `tensor_sum(t)` | Every element in row-major order, left to right, from 0. |
 | `tensor_matmul(a, b, out)` | `out[i, j]` is the inner product of row `i` of `a` and column `j` of `b`, accumulated left to right from 0; shapes `m x k`, `k x n`, `m x n` asserted. |
 | `tensor_relu(x, out)`, `tensor_add(a, b, out)`, `tensor_scale(x, s, out)`, `tensor_fill(t, v)` | Elementwise into `out`, shapes asserted. |
+| `tensor_view(t)`, `tensor_of_view(data, v)` | The bridge to the `strided` package: the tensor's layout as a checked rank-2 `strided.Strided` (`Extent` for a tensor with no rows or no columns), and a rank-2 view paired with its storage (rank and fit asserted). `Oak.Stdlib.Tensor.at_of_view`, `view_of_view`, `view_transpose`. |
 
 A kernel (`56-kernels.md`) computes the same element function per grid
 position over `t.data` and the shape scalars, since kernels take no
@@ -395,6 +467,96 @@ records. `Oak.Stdlib.TensorLaws` proves the transposition laws over the
 extraction, that `tensor_sum` is the row-major left fold from zero
 (`tensor_sum_spec`), and that `tensor_matmul` into a contiguous output
 writes the inner product at every `(i, j)` in shape (`tensor_matmul_spec`).
+
+## Strided views (`import("strided")`)
+
+The strided view algebra, rank 1 through 4: a shape, one stride per axis and
+an offset over a flat buffer. A view maps a multi-index to the flat position
+`offset + i0*t0 + i1*t1 + i2*t2 + i3*t3`; the movement operations build new
+views from old ones and never move an element. Lifted from the `view`
+package of the ml tensor compiler (ml RFC 0006 item 1), where it is the
+index algebra under the lazy graph and the kernel emitters.
+
+The package is named `strided`, not `view` as in ml, because `view` is the
+builtin that borrows a view of an array.
+
+A view is a plain value, `strided.Strided`: ten `u32` fields (`rank`,
+`s0..s3`, `t0..t3`, `offset`), 40 bytes, alignment 4, no array inside, so
+it is passed and returned in registers and every operation but `reshape`
+is straight-line code with no loop, no division and no allocation. Axes at
+or beyond the rank are kept in one normal form, extent one and stride
+zero. ml kept its views in a package-global arena of 16384 slots addressed
+by `u32` ids; here there is no package state and no arena. A program that
+wants ids as edges keeps `Strided` values in an `array_list` over its own
+storage. An id-addressed form of the operations was built and measured
+during the lift, cost 1.9 times the value form on the same chain
+(`benchmarks/stdlib/RESULTS.md`), and was removed.
+
+| Operation | Result |
+| --- | --- |
+| `strided.contiguous(rank, d0, d1, d2, d3)` | The row-major view of a shape; extents beyond the rank are ignored. `Rank` unless `1 <= rank <= 4`, `Extent` for a zero extent, `Overflow` when the element count exceeds `2^32 - 1`. |
+| `strided.checked(v, len)` | Admits a view written by hand against a buffer of `len` elements and normalizes the axes beyond its rank: `Rank`, `Extent`, `Overflow`, or `Bounds` when the last addressed position is at or past `len`. The overflow cases are decided in `u64`; nothing wraps. |
+| `strided.address(v, i0, i1, i2, i3)` | The flat position of an element; checks nothing. For a view this package built and an index within the shape it is below the length the view was checked against and does not wrap (`Oak.Stdlib.Strided.address_spec`). |
+| `strided.in_shape(v, i0, i1, i2, i3)` | Whether the index is within the shape on every axis. |
+| `strided.shape_at(v, d)`, `strided.stride_at(v, d)` | The extent and stride of an axis chosen at run time; one and zero at or beyond the rank. |
+| `strided.numel(v)`, `strided.required_len(v)` | The element count, and the smallest buffer length the view fits (one past its last position). |
+| `strided.contiguous_like(v)`, `strided.same_shape(a, b)` | The row-major view of the same shape (the layout of an output buffer), and shape equality. |
+| `strided.is_contiguous(v)` | Offset zero and row-major strides, ignoring axes of extent one. True exactly when the view addresses its elements in row-major order (`is_contiguous_iff`). |
+| `strided.permute(v, p0, p1, p2, p3)` | Axis `d` of the result is axis `p_d` of the source; arguments beyond the rank are ignored. `Axis` unless the first `rank` arguments are a permutation of `0..rank-1`. |
+| `strided.expand(v, d0, d1, d2, d3)` | An axis of extent one grows to any extent with stride zero; every other axis keeps its extent. `Extent` otherwise or for a zero extent, `Overflow` when the count no longer fits. |
+| `strided.shrink(v, axis, lo, hi)` | Keeps `[lo, hi)` along one axis: only the offset and that extent change. `Axis` for an axis at or beyond the rank, `Range` for an empty window or one past the extent. |
+| `strided.reshape(v, rank, d0, d1, d2, d3)` | The same elements in the same row-major order under a new shape, with no copy: extent-one axes come and go freely, adjacent axes that are contiguous among themselves merge, an axis splits. `Rank`, `Extent`, `Count` for a different element count, `Copy` when no single view expresses the result (materialize, then reshape the contiguous copy, which always succeeds). |
+| `strided.reduce_shape(v, axis)` | The contiguous shape of a reduction over `axis`: the source's shape with extent one there. |
+
+Every fallible operation returns `Result[strided.Strided, strided.Error]` and, the
+view being a value, a failed call changes nothing. The invariant the
+operations keep is `Oak.Stdlib.Strided.Wf`: the rank is 1 through 4, the axes
+beyond it are in normal form, every extent is at least one, the element
+count fits in `u32`, and the last addressed position is below the buffer
+length. A view that came from `contiguous` or `checked` and then through
+any chain of `permute`, `expand`, `shrink` and `reshape` satisfies it over
+the same buffer, so reading `data[strided.address(v, ...)]` under `in_shape`
+is in bounds.
+
+**Cost.** Movement operations are free in the size of the data: each is a
+few register operations (under four nanoseconds measured, with its checks
+and its `Result`). A chain of them is already one view, so there is
+nothing to compose afterwards. A consumer must materialize in two cases
+only: `reshape` answered `Copy`, or it needs contiguous storage and
+`is_contiguous` is false. What is not free is the order of traversal.
+Walking a transposed matrix in the order of the view's shape costs the
+same as memory order while the data fits the first-level cache, about
+four to seven times more at 4 MiB, and twelve to sixteen times more at
+64 MiB on the machine in `RESULTS.md`: iterate with the smallest-stride
+axis innermost wherever the result allows it, and tile when it does not.
+
+**Checks.** Every precondition is a run-time check, because a `Strided`
+carries its rank and extents at run time. A caller holding a
+`shape.Mat[R, N, K]` has its rank and extents in the type, and
+`shape.mat_view(m)` gives the view with only non-emptiness left to check.
+The type system cannot carry strides, state a permutation, or equate
+products of const parameters, so there is no sized form of the movement
+operations.
+
+**Sharing.** A view is an immutable value: no operation writes through its
+argument, so views are copied and shared between threads freely.
+
+`strided` and `tensor` are one stride model: a `tensor.Tensor2` is a rank-2
+view paired with its storage. `tensor.tensor_view(t)` is the tensor's
+layout as a checked `strided.Strided`, and `tensor.tensor_of_view(data, v)`
+pairs a rank-2 view with storage, so a movement operation the tensor
+package does not spell (a shrink, an expand, a reshape) is the strided
+package's on the description:
+
+```oak
+sv := import("strided")
+t := import("tensor")
+
+// The last two columns of a 2 x 3 matrix, with no copy.
+last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) ?
+  | .Ok(v) => sv.shrink(v, u32(1), u32(1), u32(3))
+  | .Err(reason) => .Err(reason)
+```
 
 ## UTF-8 validation (`import("utf8")`)
 
@@ -2398,3 +2560,164 @@ counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
+
+## The `testing/*` packages
+
+`import(testing)` is the root: checks, the choice tape, typed commands, the
+event queue, the simulated disk, crashes and the fair scheduler
+(`docs/spec/110-testing.md`). Seven library packages build on it, each
+imported by quoted path beside it. Nothing existing moved or changed.
+
+| Package | Reach for it when | Size |
+| --- | --- | --- |
+| `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
+| `testing/differential` | two implementations must agree | eight comparison helpers |
+| `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |
+| `testing/emulation` | the code depends on a service | toolkit (log, fault plan, conformance) and a message queue emulator |
+| `testing/hypothesis` | a stateful API has a model | two functions over the runner's command histories |
+| `testing/fuzz` | a `Fuzz` target assembles structured input | two functions |
+| `testing/stress` | the interleavings must be the machine's | the Oak half of a C or Go thread harness |
+
+**Boundaries.** `property` is values from a tape and laws about pure
+functions. `differential` is comparison: it generates nothing. `hypothesis`
+is stateful sequences — commands, a model, an implementation — and is thin
+because the runner owns generation, shrinking with preconditions, the
+discard budget, pinned examples and replay. `fuzz` is thin because fuzzer
+bytes under a cursor are a choice tape, so `property`'s generators are the
+structured decoder and one harness body serves `Property` and `Fuzz`
+targets. `simulation` is everything deterministic about concurrency and
+distribution; `stress` is its complement on real threads and is separate
+because it needs atomics, which a package with `Sim` targets may not
+import. `emulation` is for dependencies: realizations of a port, held to
+the real one by conformance.
+
+### Three lines each
+
+```oak
+// property: a generated value and a law
+x: u32 = property.any_u32(choices, data)
+property.law_idempotent[u32](x, clamp, u32(1))
+
+// differential: batch result equals the scalar function mapped
+simd_square(xs, out)
+differential.check_batch_map[u32, u32](xs, got, square, u32(2))
+
+// simulation, network: three nodes, faults from the tape
+net: [1]simulation.Net[3, 32, 16]
+simulation.net_init(span(&net), test_swarm_mask(choices, data, simulation.NET_KINDS))
+event: simulation.Event = simulation.net_step(span(&net), choices, data, span(&inbox))
+
+// simulation, schedules: which thread steps next
+simulation.sched_init(sched, u32(2), u32(2))
+t: u32 = simulation.sched_pick(sched, choices, data, runnable(world))
+
+// simulation, linearizability: record, then check against a model
+op: u32 = simulation.invoke(h, thread, PUSH, value)
+simulation.respond(h, op, result)
+simulation.check_linearizable(h, lin, u64(0), stack_model, u32(100000), u32(3))
+
+// emulation: two realizations, one script, equal logs
+result: u64 = emulation.record(log, OP_PUT, key, value, status)
+emulation.check_conforms(emulator_log, reference_log, u32(4))
+
+// hypothesis: generator companion and target
+hypothesis.emit[Model](span(&tape), data, empty, propose, legal, advance, u32(20))
+hypothesis.check[Ring, Model](data, span(&ring), empty, legal, advance, expect, apply, u32(5))
+
+// fuzz: a dictionary token, then the raw remainder
+n: u32 = fuzz.token(choices, data, view(&dictionary), u8(32), dst)
+m: u32 = fuzz.rest(choices, data, tail)
+
+// stress: per-thread log around one operation, on a real thread
+op: u32 = stress.begin(logs, thread, INC, u64(0), now())
+stress.end(logs, thread, op, result, now())
+```
+
+Working tests of each are under `examples/testing/<package>/`.
+
+### API
+
+`testing/property` — draws: `word`, `wide` (ordered, all or nothing),
+`scale`, `range`, `range_u64`, `range_i32`, `range_i64`, `biased(bits)`,
+`any_u8/u16/u32/u64/i32/i64`, `any_f64`, `any_f32`, `chance(num, den)`,
+`weighted(weights)`, `scalar`. Fills: `fill_bytes`, `fill_range`, `ascii`,
+`utf8`, `utf8_damaged`, `permutation`, `shuffle[T]`, `subset[T]`,
+`ascending`, `nearly_ascending`. Sizing and labels: `budget`, `classify`.
+Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
+`law_associative`, `law_monotone`.
+
+`testing/differential` — `first_mismatch[T]`, `check_equal[T]`,
+`check_agree[A, R]`, `check_batch_map[A, R]`, `check_bulk_fold[A, S]`,
+`unordered_equal[T]`, `check_ulps_f64`, `check_ulps_f32`.
+
+`testing/simulation` — network: `Net[N, CAP, W]`, `net_init`,
+`net_set_loss`, `net_send`, `net_timer`, `net_step`, `net_quiesce`,
+`net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
+`sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
+`explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
+`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
+`linearizable`, `check_linearizable`, `witness_valid`.
+
+`testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
+`replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
+`faults_random`, `fault`; the queue `Queue[CAP, W]`, `queue_init`,
+`queue_send`, `queue_receive`, `queue_ack`.
+
+`testing/hypothesis` — `emit[M]`, `check[S, M]`.
+`testing/fuzz` — `rest`, `token`.
+`testing/stress` — `Gate`, `gate_reset`, `gate_arrive`, `gate_release`;
+`ThreadLog`, `log_reset`, `begin`, `end`, `jitter`, `collect`.
+
+Layout assertions for code under test need no library: `static_assert`
+over `size_of[T]()`, `align_of[T]()` and `offset_of[T](field)`
+(`docs/spec/40-records.md` §6b), and `struct(align: 128)` for a cache line
+of its own.
+
+### Planted bugs
+
+`testrunner/testing_packages_test.go` sets the `PLANT` constant of each
+example directory and requires the bug found within the budget, with the
+stated signature, minimized as stated, and reproduced from its artifact.
+"Case" is where seed 1 found it; the last column is ten seeds
+(`OAK_TESTING_FIND_RATES=1`), tapes of up to 1,024 bytes. Cases 1 to 4 are
+the runner's fixed seeds (empty, zeros, all ones, ascending): a bug found
+at case 3 is found by the all-ones tape, whatever the seed.
+
+| Bug | Found by | Budget | Minimized to | Ten seeds |
+| --- | --- | ---: | --- | --- |
+| bucket overflows above 1000 | `property`: `PropertyBucketBounded` | 200 | exactly 1001 | 10/10, case 3 |
+| two equal neighbors miscounted | `property`: `PropertyRunsCounted` | 200 | `[0, 0]` | 10/10, case 3 |
+| sort drops duplicates | `differential`: `check_equal` vs `sort` | 200 | `[1, 0, 0]` (smallest tape; see the specification) | 10/10, case 3 |
+| batch form skips its tail | `differential`: `check_batch_map` | 200 | one element | 10/10, case 3 |
+| ring buffer accepts a fifth element | `hypothesis`: `check` | 200 | five pushes of 0 | 10/10, case 1 |
+| emulator hides a message a tick too long | `emulation`: `check_conforms` | 400 | — | 10/10, cases 5–11 |
+| consumer not idempotent | `emulation`: queue with early redelivery | 400 | — | 10/10, case 3 |
+| planted divergence in `iosim` (dropped writes, bit flips) | `emulation`: `check_conforms` vs `ionative` | 300 | — | seed 1: case 5 |
+| register never resends after a heal | `simulation`: network, liveness after quiescence | 400 | — | 10/10, case 4 |
+| storage acknowledges before fsync | `simulation`: network with crashes, simulated disk | 400 | — | 10/10, cases 5–12 |
+| counter loses an update | `simulation`: bounded preemption / PCT / exhaustive | 400 / 400 / 1 | — | 10/10 case 3; 10/10 cases 5–25; always |
+| mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
+| Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
+| double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+
+Every correct twin passes the same targets. The lost wakeup needs PCT
+depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
+
+### Limits, stated
+
+- No targeted search, no in-source required distribution (the runner's
+  `--cover id:count` is the only coverage requirement), no size parameter
+  that grows over a campaign (`budget` sizes by the tape instead).
+- Shrinking is the runner's and is minimal in tape order: coupled equal
+  draws keep their value.
+- Atomics cannot be intercepted, so schedule exploration runs step-machine
+  transcriptions; the real code runs under `stress`.
+- A history holds 64 operations and a model state is one `u64`.
+- The network's next-event scan is linear in the slots in use.
+- `law_*` and `check_agree` take pure functions over scalars and named
+  types; laws over storage compute both sides and call `check_equal`.
+- A library package's parameter and local names share a namespace with
+  the importing package's top-level names (a root function named `pick`
+  collided with a local of `testing/simulation`); until the compiler
+  scopes them, rename the root declaration.
