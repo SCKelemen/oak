@@ -5,8 +5,9 @@ import "encoding/binary"
 var fixedFields []uint32
 var fixedValues []uint64
 var fixedWire []byte
+var repeatedWire []byte
 
-func fixedSetup(scale float64) {
+func protobufSetup(scale float64) {
 	numbers := [...]uint32{1, 16, 2048, 262144, 536870911}
 	count := scaled(scale, 262144)
 	state := splitMix{71}
@@ -20,9 +21,17 @@ func fixedSetup(scale float64) {
 		size += 9 + slot
 	}
 	fixedWire = make([]byte, size)
+	records := scaled(scale, 131072)
+	repeatedWire = make([]byte, 0, records*9)
+	for i := range records {
+		repeatedWire = append(repeatedWire, 16, 7, 10, 0, 10, 3, byte(i), byte(i>>8), byte(i>>16))
+	}
 	for _, w := range workloads {
-		if w.name == "protobuf/put_fixed64" {
+		switch w.name {
+		case "protobuf/put_fixed64":
 			w.items, w.bytes = uint64(count), uint64(size)
+		case "protobuf/next_bytes":
+			w.items, w.bytes = uint64(records*2), uint64(len(repeatedWire))
 		}
 	}
 }
@@ -47,21 +56,6 @@ func putFixed64() uint64 {
 		return 0
 	}
 	return fnvBytes(fixedWire)
-}
-
-var repeatedWire []byte
-
-func repeatedSetup(scale float64) {
-	records := scaled(scale, 131072)
-	repeatedWire = make([]byte, 0, records*9)
-	for i := range records {
-		repeatedWire = append(repeatedWire, 16, 7, 10, 0, 10, 3, byte(i), byte(i>>8), byte(i>>16))
-	}
-	for _, w := range workloads {
-		if w.name == "protobuf/next_bytes" {
-			w.items, w.bytes = uint64(records*2), uint64(len(repeatedWire))
-		}
-	}
 }
 
 func nextBytes() uint64 {

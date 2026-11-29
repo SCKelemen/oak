@@ -1,5 +1,23 @@
 # Standard library benchmark results
 
+## Protobuf repeated byte fields, 2026-11-29
+
+Each traversal reads 262,144 matching elements in a resident 1,179,648-byte
+message. Half the elements are empty, half contain three bytes, and an
+unrelated varint precedes each pair. Both implementations checksum the
+ending offset of each match and the first byte of each nonempty payload.
+
+| Median of 31 traversals | ns per matching element | MB/s |
+| --- | ---: | ---: |
+| Oak `protobuf.next_bytes` | 5.58 | 806.9 |
+| Go wire scan using `encoding/binary.Uvarint` | 5.65 | 796.4 |
+
+Measured on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+The corpus exercises one-byte tags and lengths. Both checksums agreed.
+[Raw samples, checksums and build revision](protobuf-repeated-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only protobuf/next_bytes --samples 31 --output /tmp/repeated.json`.
+
 ## Protobuf fixed64 field writes, 2026-11-29
 
 Each run writes 262,144 unsigned 64-bit fields into an exactly sized,
