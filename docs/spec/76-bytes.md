@@ -224,7 +224,12 @@ and pattern helpers and runs the same corpus on ARM64 hosts.
 `TestWasmBytesMatch` exercises views ending at the edge of WebAssembly linear
 memory. The unit, property, fuzz, and deterministic chunk-arrival tests are
 runnable Oak programs in `examples/text/byte_match_test.oak` and
-`examples/text/string_order_test.oak`.
+`examples/text/string_order_test.oak`. To repeat the ordering fuzz campaign
+with address and undefined-behavior sanitizers, use the same seed.
+
+```sh
+oak test --fuzz '^FuzzStringOrder$' --sanitize --seed 6341 --runs 2000 examples/text
+```
 
 `compiler/lean_stdlib_bytes_copy_test.go` adds 174 shared independent-Go-oracle
 cases for compiled/interpreted copies and kernel-decided extraction results,
