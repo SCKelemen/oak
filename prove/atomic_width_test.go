@@ -95,3 +95,120 @@ main: (): i32 = 0
 		}
 	}
 }
+
+// A theorem may declare atomic storage of no elements: an array of no
+// records that hold cells, of no cells, of no arrays of cells, of no
+// instances of a generic record, and records whose arrays are empty. The
+// interpreter once indexed the first element of an array of records
+// unconditionally, so `recs: [0]Rec` stopped `oak prove` with a Go panic
+// (index out of range) instead of a verdict.
+func TestZeroLengthAtomicStorageTheorems(t *testing.T) {
+	src := `
+Rec: type = struct {
+  pad: u32
+  hits: Atomic[u8]
+}
+
+Lanes: type = struct {
+  lanes: [0]Atomic[u8]
+}
+
+Mixed: type = struct {
+  hits: Atomic[u8]
+  lanes: [0]Atomic[u8]
+  pad: [0]u8
+}
+
+Empty: type = struct {
+  pad: [0]u8
+}
+
+Box[T]: type = struct {
+  item: T
+  hits: Atomic[u8]
+}
+
+empty_ok: theorem () {
+  recs: [0]Rec
+  true
+}
+
+no_records: theorem () {
+  recs: [0]Rec
+  len(span(&recs)) == u32(0)
+}
+
+no_cells: theorem () {
+  cells: [0]Atomic[u8]
+  len(span(&cells)) == u32(0)
+}
+
+no_cells_in_a_record: theorem () {
+  one: Lanes
+  none: [0]Lanes
+  two: [2]Lanes
+  len(span(&none)) == u32(0) && len(span(&two)) == u32(2)
+}
+
+cell_beside_empty_arrays: theorem (v: u8) {
+  mixed: Mixed
+  none: [0]Mixed
+  atomic_store_relaxed(mixed.hits, v)
+  atomic_load_relaxed(mixed.hits) == v && len(span(&none)) == u32(0)
+}
+
+no_generic_records: theorem () {
+  boxes: [0]Box[u32]
+  len(span(&boxes)) == u32(0)
+}
+
+empty_record: theorem () {
+  one: Empty
+  none: [0]Empty
+  two: [2]Empty
+  len(span(&none)) == u32(0) && len(span(&two)) == u32(2)
+}
+
+zero_outer_dimension: theorem () {
+  grid: [0][2]Atomic[u8]
+  both: [0][0]Atomic[u8]
+  len(span(&grid)) == u32(0) && len(span(&both)) == u32(0)
+}
+
+zero_inner_dimension: theorem () {
+  grid: [2][0]Atomic[u8]
+  plain: [2][0]u8
+  len(span(&grid)) == u32(2) && len(span(&plain)) == u32(2)
+}
+
+main: (): i32 = 0
+`
+	results, err := Theorems(check(t, src), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"empty_ok":                 "all 1 cases",
+		"no_records":               "all 1 cases",
+		"no_cells":                 "all 1 cases",
+		"no_cells_in_a_record":     "all 1 cases",
+		"cell_beside_empty_arrays": "all 256 cases",
+		"no_generic_records":       "all 1 cases",
+		"empty_record":             "all 1 cases",
+		"zero_outer_dimension":     "all 1 cases",
+		"zero_inner_dimension":     "all 1 cases",
+	}
+	if len(results) != len(want) {
+		t.Fatalf("got %d results, want %d: %+v", len(results), len(want), results)
+	}
+	for _, r := range results {
+		detail, known := want[r.Name]
+		if !known {
+			t.Errorf("unexpected theorem %s", r.Name)
+			continue
+		}
+		if r.Status != Decided || r.Detail != detail {
+			t.Errorf("%s: %s (%s), want decided (%s)", r.Name, r.Status, r.Detail, detail)
+		}
+	}
+}

@@ -143,7 +143,8 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 
 // zeroAtomicStorage constructs the zero value for atomic-bearing storage
 // declarations: records whose fields include cells, and owned arrays of
-// cells. Non-atomic declarations report false and take the ordinary path.
+// cells, of such records and of such arrays, of any length including none.
+// Non-atomic declarations report false and take the ordinary path.
 func zeroAtomicStorage(typeExpr ast.Expression, env *object.Environment) (object.Object, bool) {
 	switch t := typeExpr.(type) {
 	case *ast.IndexExpression:
@@ -152,10 +153,15 @@ func zeroAtomicStorage(typeExpr ast.Expression, env *object.Environment) (object
 			return nil, false
 		}
 		if !isAtomicTypeExpression(t.Left) {
-			// Arrays of atomic-bearing records also qualify.
+			// Arrays of atomic-bearing storage also qualify: records that
+			// hold cells, and arrays of cells. The element type decides, so
+			// an array of no elements is atomic storage too; it has no first
+			// element to keep.
 			if elem, isStorage := zeroAtomicStorage(t.Left, env); isStorage {
 				elements := make([]object.Object, length.Value)
-				elements[0] = elem
+				if length.Value > 0 {
+					elements[0] = elem
+				}
 				for i := int64(1); i < length.Value; i++ {
 					fresh, _ := zeroAtomicStorage(t.Left, env)
 					elements[i] = fresh

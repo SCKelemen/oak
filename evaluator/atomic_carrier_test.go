@@ -250,3 +250,65 @@ main()
 		t.Fatalf("units left = %v, want 111: one unit in the span's cell, in the record's cell and in the global cell", result.Inspect())
 	}
 }
+
+// Atomic storage of no elements is storage like any other. An array of no
+// cells, of no records that hold cells, or of no arrays of cells is an empty
+// array, and a record's zero-length array of cells is an empty field; an
+// array of some such elements still gives each element its own cells. The
+// first element of an array of records was once taken unconditionally, so
+// `recs: [0]Rec` stopped the interpreter with an index out of range.
+func TestAtomicEvaluatorZeroLengthStorage(t *testing.T) {
+	declarations := `
+Rec: type = struct {
+  pad: u32
+  hits: Atomic[u8]
+}
+Lanes: type = struct {
+  lanes: [0]Atomic[u8]
+}
+Mixed: type = struct {
+  hits: Atomic[u8]
+  lanes: [0]Atomic[u8]
+}
+Box[T]: type = struct {
+  item: T
+  hits: Atomic[u8]
+}
+`
+	for _, c := range []struct{ declaration, path, want string }{
+		{"recs: [0]Rec", "recs", "[]"},
+		{"cells: [0]Atomic[u8]", "cells", "[]"},
+		{"grid: [0][2]Atomic[u8]", "grid", "[]"},
+		{"grid: [2][0]Atomic[u8]", "grid", "[[], []]"},
+		{"deep: [0][0]Atomic[u8]", "deep", "[]"},
+		{"lanes: Lanes", "lanes", "{lanes: []}"},
+		{"none: [0]Lanes", "none", "[]"},
+		{"two: [2]Lanes", "two", "[{lanes: []}, {lanes: []}]"},
+		{"mixed: Mixed", "mixed.lanes", "[]"},
+		{"mixed: Mixed", "mixed.hits", "Atomic[u8](0)"},
+		{"mixes: [0]Mixed", "mixes", "[]"},
+		{"boxes: [0]Box[u32]", "boxes", "[]"},
+		{"one: [1]Rec", "one[0].hits", "Atomic[u8](0)"},
+	} {
+		result := evalAtomicStatements(t, object.NewEnvironment(), declarations+c.declaration+"\n"+c.path)
+		if got := result.Inspect(); got != c.want {
+			t.Errorf("%s: %s is %s, want %s", c.declaration, c.path, got, c.want)
+		}
+	}
+	// Every element of an array of records has its own cells.
+	env := object.NewEnvironment()
+	evalAtomicStatements(t, env, declarations+`
+recs: [3]Rec
+atomic_store_relaxed(recs[0].hits, u8(1))
+atomic_store_relaxed(recs[1].hits, u8(2))
+atomic_store_relaxed(recs[2].hits, u8(3))
+a: u8 = atomic_load_relaxed(recs[0].hits)
+b: u8 = atomic_load_relaxed(recs[1].hits)
+c: u8 = atomic_load_relaxed(recs[2].hits)
+`)
+	for name, want := range map[string]int64{"a": 1, "b": 2, "c": 3} {
+		if got := boundInteger(t, env, name); got != want {
+			t.Errorf("%s = %d, want %d", name, got, want)
+		}
+	}
+}

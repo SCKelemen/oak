@@ -397,3 +397,42 @@ func TestDifferentialRingTicketClaimsWrap(t *testing.T) {
 		t.Errorf("interpreter: %d, want 42", got)
 	}
 }
+
+// Atomic storage of no elements is declared and left alone in both
+// realizations: an array of no records that hold cells, of no cells, of no
+// arrays of cells and of no instances of a generic record, beside an array
+// that has elements. The interpreter once indexed the first element of an
+// array of records unconditionally and stopped with an index out of range
+// (`recs: [0]Rec`). A record with a zero-length array field and an array
+// whose inner dimension is zero are not here: the C compiler rejects the C
+// emitted for them, so there is no compiled result to compare with.
+func TestDifferentialZeroLengthAtomicStorage(t *testing.T) {
+	src := `
+Rec: type = struct {
+  pad: u32
+  hits: Atomic[u8]
+}
+
+Box[T]: type = struct {
+  item: T
+  hits: Atomic[u8]
+}
+
+main: (): i32 {
+  recs: [0]Rec
+  cells: [0]Atomic[u8]
+  grid: [0][2]Atomic[u8]
+  boxes: [0]Box[u32]
+  kept: [2]Rec
+  atomic_store_relaxed(kept[1].hits, u8(38))
+  empty: Bool = len(span(&recs)) == u32(0) && len(span(&cells)) == u32(0) && len(span(&grid)) == u32(0) && len(span(&boxes)) == u32(0)
+  empty ? i32(atomic_load_relaxed(kept[1].hits)) + i32_bits_u32(len(span(&kept))) + 2 | 7
+}
+`
+	if code, abnormal := buildAndRun(t, "zero_length_atomic_storage", src); abnormal || code != 42 {
+		t.Errorf("compiled: exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+	if got := interpretChecked(t, src); got != 42 {
+		t.Errorf("interpreter: %d, want 42", got)
+	}
+}
