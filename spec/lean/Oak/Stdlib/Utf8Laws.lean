@@ -1,5 +1,4 @@
 import Oak.Stdlib.Utf8Extracted
-import Std.Tactic.BVDecide
 
 /-!
 # Oak.Stdlib.Utf8Laws — laws of the extracted `utf8` leaf
@@ -21,6 +20,8 @@ Both public scans have the specified empty-input results.
 
 The full kernel theorem is `sequence_width_spec` in `Utf8SequenceLaws.lean`.
 It compares the returned width with `Oak.Utf8Validity.Seq` on every byte window.
+`Utf8ScanLaws.lean` lifts the kernel and ASCII scan laws to the error offset
+and scalar count on whole views.
 -/
 
 set_option maxRecDepth 65536
@@ -221,7 +222,8 @@ theorem sequence_width_truncated (fuel : Nat) :
 /-! ## The ASCII run consumed by the scans -/
 
 private theorem high_bit_clear (b : UInt8) : b &&& 128 = 0 ↔ b < 128 := by
-  bv_decide
+  have h : ∀ i : Fin 256, i.val.toUInt8 &&& 128 = 0 ↔ i.val.toUInt8 < 128 := by decide +kernel
+  simpa using h ⟨b.toNat, b.toNat_lt⟩
 
 private theorem no_high_bits_iff (src : Array UInt8) (at_ : UInt32) :
     Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.andMask (Oak.Simd.Bytes16.load src at_)

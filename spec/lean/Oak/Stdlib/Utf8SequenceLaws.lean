@@ -43,7 +43,9 @@ private theorem continuation_mask (b : UInt8) :
 private theorem kernel_row (a b c d : UInt8) (fuel : Nat) :
     utf8_sequence_width a.toUInt32 b.toUInt32 c.toUInt32 d.toUInt32 fuel =
       some (rowWidth a.toNat b.toNat c.toNat d.toNat).toUInt32 := by
-  have masked : a.toUInt32 &&& 255 = a.toUInt32 := by bv_decide
+  have mask : ∀ i : Fin 256, i.val.toUInt8.toUInt32 &&& 255 = i.val.toUInt8.toUInt32 := by
+    decide +kernel
+  have masked : a.toUInt32 &&& 255 = a.toUInt32 := by simpa using mask ⟨a.toNat, a.toNat_lt⟩
   obtain ⟨zero, one, two, three, lo, hi⟩ := lead_fields ⟨a.toNat, a.toNat_lt⟩
   simp only [utf8_sequence_width, masked, UInt8.toNat_toUInt32, zero, one, two, three,
     UInt32.lt_iff_toNat_lt, gt_iff_lt, lo, hi, continuation_mask, Bool.or_eq_true,
