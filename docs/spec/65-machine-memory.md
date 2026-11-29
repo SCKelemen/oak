@@ -20,6 +20,13 @@ Native-width integers, pointers, booleans, records, sums, and aggregates are not
 v1 carriers. Their width, provenance, layout, or lock-freedom contracts must be
 specified before they can become atomic carriers.
 
+A refinement of a carrier (`20-types.md` §12) is not a carrier either:
+`Atomic[Slot]` is refused (`OAK-T0604`). A cell is zero-initialized and
+`atomic_fetch_add_*` adds in place, so a cell of a refinement would hold,
+and its loads would return, values that no construction `Slot(v)` checked.
+A cell holds a base value: declare `Atomic[u16]`, store a `Slot` into it
+freely, and construct `Slot(v)` from a loaded value where one is needed.
+
 A source cell is declared directly:
 
 ```text

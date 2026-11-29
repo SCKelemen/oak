@@ -941,6 +941,18 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)
 		return cg.parseTypeExpression(typeExpr)
 	}
+	// A match that takes the statement form has no C expression for
+	// __typeof__ to read. When its value is a generic instantiation the
+	// temporary takes the monomorphized name (typechecker/mono.go), the
+	// name its C typedef carries. Every other value keeps __typeof__.
+	if match, isMatch := value.(*ast.MatchExpression); isMatch && !cg.scalarMatch(match) {
+		if generic, isGeneric := checked.(*typechecker.GenericType); isGeneric {
+			if typeExpr, ok := typechecker.ArgumentSpelling(generic); ok {
+				cg.localTypes[name] = cg.classifyContainer(typeExpr)
+				return cg.parseTypeExpression(typeExpr)
+			}
+		}
+	}
 	cg.seqTypeofFallbacks++
 	cg.localTypes[name] = localContainer{kind: containerUnknown}
 	return fmt.Sprintf("__typeof__( %s )", cg.fragmentText(value, tc))

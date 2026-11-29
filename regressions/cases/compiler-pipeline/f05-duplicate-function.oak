@@ -1,0 +1,13 @@
+// Two top-level functions of one name are an Oak error (OAK-T1003). The review
+// found the program accepted and the redefinition reported by the C compiler.
+// finding: compiler-pipeline F5; cli-dx F5; diagnostics F4
+// roadmap: A13
+// probe: compiler-pipeline/ice/a17_dup_fn.oak
+// frontend: reject OAK-T1003
+f: (): u32 = u32(1)
+
+f: (): u32 = u32(2)
+
+main: (): i32 {
+  i32(0)
+}

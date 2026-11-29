@@ -1,0 +1,26 @@
+// A borrow carried by the operand of `try` is live in the rest of the block:
+// `f.payload` views `data`, so the store to `data` is rejected. The review
+// found the program accepted.
+// finding: borrowing-ownership F5
+// roadmap: A7
+// probe: borrowing-ownership/p/p41b.oak
+// frontend: reject
+import(std)
+
+Frame[R]: type = struct { kind: u32, payload: View[u8, R] }
+
+FrameError: type = | Short | Bad
+
+parse[R]: (src: View[u8, R]): Result[Frame[R], FrameError] = len(src) < u32(2) ? { .Err(.Short) } | { .Ok(Frame { kind: u32(src[0]), payload: subslice(src, u32(1), len(src) - u32(1)) }) }
+
+delta: (): Result[u32, FrameError] {
+  data: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  f: Frame = try parse(view(&data))
+  before: u8 = f.payload[0]
+  data[1] = 99
+  .Ok(u32(f.payload[0]) - u32(before))
+}
+
+main: (): i32 {
+  delta() ? | .Ok(n) => i32_bits_u32(n) | .Err(e) => 0
+}

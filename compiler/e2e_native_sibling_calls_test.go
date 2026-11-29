@@ -142,6 +142,11 @@ func TestVerifiedFramedScalarTailEntry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			for _, fn := range model.AsmFunctions {
+				if fn.Name == "left" && (fn.Frame == 0 || fn.Frame > 48) {
+					t.Fatalf("expected a private frame of at most 48 bytes for the five saved registers, got %d", fn.Frame)
+				}
+			}
 			for member, deps := range map[string][]string{
 				"main": {"right"}, "right": {"left"}, "left": {"right", "step"}, "step": {},
 			} {
