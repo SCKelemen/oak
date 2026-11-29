@@ -130,11 +130,22 @@ of two adjacent chunks count what one feed of their union counts
 occurrences (`endsIn_whole`), and an occurrence ending in a chunk starts
 within `longest - 1` bytes before it (`start_in_carry`), which is why a
 carry of that many bytes joined with the chunk holds it whole.
+For a declared set, the compiler also computes the carry length and a
+256-byte table of adjacent literal bytes. The first byte of the new chunk
+selects a row. The low three bits of the last carried byte select a bit
+in that row. A clear bit skips the entire crossing search.
+`boundary_mask_of_crossing` proves that every crossing occurrence sets
+the tested bit. Collisions can only trigger extra comparisons. The
+runtime `feed` takes the same search and carry-update paths with the
+length computed from its offsets. An empty set retains zero bytes.
 For each literal the kernel checks only overlaps from
 `max(1, length - chunkLength)` through `min(saved, length - 1)`.
 `crossing_overlap` proves these bounds select every start in the carry
 whose literal could end in this chunk. A first-byte comparison filters
-those starts before full verification. Differential tests compare the
+those starts before the remaining bytes are compared across the two
+views. On ARM64 the native verifier proves all three crossing-search
+loops and both loops that copy the returned carry. The full `feed`
+composition still has a trusted verdict. Differential tests compare the
 executable kernel with an independent occurrence count for each chunk,
 including empty chunks, overlapping literals, and a 64-byte literal.
 
