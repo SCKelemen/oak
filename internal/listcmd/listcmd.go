@@ -1,28 +1,34 @@
 // Package listcmd implements `oak list` (docs/spec/115-tooling.md): the
-// packages of a module with their imports.
+// packages of a module with their imports, or the embedded standard library
+// (`oak list std`).
 package listcmd
 
 import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
 	"github.com/SCKelemen/clix/v2"
 
+	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/internal/cliapp"
 	"github.com/SCKelemen/oak/internal/pkgargs"
 	"github.com/SCKelemen/oak/modules"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/stdlib"
 )
 
 // NewCommand returns `oak list`.
 func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("list")
-	cmd.Short = "list the packages of the module with their imports"
-	cmd.Usage = "oak list [--json] [--deps] [dir|pattern]"
+	cmd.Short = "list the packages of the module (or std) with their imports"
+	cmd.Usage = "oak list [--json] [--deps] [dir|pattern|std]"
 	var asJSON, deps bool
 	var target string
 	cmd.Flags.BoolVar(clix.BoolVarOptions{
@@ -34,7 +40,7 @@ func NewCommand() *clix.Command {
 		Value:       &deps,
 	})
 	cmd.Flags.StringVar(clix.StringVarOptions{
-		FlagOptions: clix.FlagOptions{Name: "package", Usage: "module directory or package pattern", Positional: true},
+		FlagOptions: clix.FlagOptions{Name: "package", Usage: "module directory, package directory, pattern, or std", Positional: true},
 		Default:     ".",
 		Value:       &target,
 	})
@@ -44,13 +50,34 @@ func NewCommand() *clix.Command {
 	return cmd
 }
 
+type listedPackage struct {
+	Path    string   `json:"path"`
+	Dir     string   `json:"dir,omitempty"`
+	Module  string   `json:"module"`
+	Imports []string `json:"imports"`
+}
+
 // list prints the packages of the module at target (or, with deps, every
-// package the module's build reaches) with their imports; a pattern
-// selects the module packages under its directory.
+// package the module's build reaches) with their imports; `std` lists the
+// embedded standard library packages.
 func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
+	if target == "std" || target == "std/..." {
+		return emitListed(stdout, stderr, listStdlib(), asJSON)
+	}
+	if _, ok := stdlib.Packages[target]; ok {
+		if info, err := os.Stat(target); err != nil || !info.IsDir() {
+			return emitListed(stdout, stderr, []listedPackage{stdlibEntry(target, stdlib.Packages[target])}, asJSON)
+		}
+	}
 	dir := strings.TrimSuffix(strings.TrimSuffix(target, "..."), "/")
 	if dir == "" {
 		dir = "."
+	}
+	if !pkgargs.IsPattern(target) {
+		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
+			fmt.Fprintf(stderr, "oak list: %s is a file; pass a module or package directory\n", target)
+			return 1
+		}
 	}
 	var only map[string]bool
 	if pkgargs.IsPattern(target) {
@@ -60,13 +87,23 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 			return 1
 		}
 		only = map[string]bool{}
-		for _, target := range targets {
-			if abs, err := filepath.Abs(target); err == nil {
+		for _, t := range targets {
+			if abs, err := filepath.Abs(t); err == nil {
 				only[abs] = true
 			}
 		}
 		if moduleDir := pkgargs.EnclosingModule(mustAbs(dir)); moduleDir != "" {
 			dir = moduleDir
+		}
+	} else {
+		// Support running `oak list` inside a package subdirectory (cli-dx 15):
+		// walk up to the enclosing oak.mod and scope output to dir's subtree.
+		absDir := mustAbs(dir)
+		if _, err := os.Stat(filepath.Join(absDir, modules.ManifestFile)); err != nil {
+			if moduleDir := pkgargs.EnclosingModule(absDir); moduleDir != "" {
+				dir = moduleDir
+				only = map[string]bool{absDir: true}
+			}
 		}
 	}
 	manifest, packages, err := compiler.ModulePackages(dir)
@@ -74,14 +111,8 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 		fmt.Fprintf(stderr, "oak list: %v\n", err)
 		return 1
 	}
-	type listed struct {
-		Path    string   `json:"path"`
-		Dir     string   `json:"dir,omitempty"`
-		Module  string   `json:"module"`
-		Imports []string `json:"imports"`
-	}
 	seen := map[string]bool{}
-	var out []listed
+	var out []listedPackage
 	paths := make([]string, 0, len(packages))
 	for path := range packages {
 		paths = append(paths, path)
@@ -89,7 +120,20 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 	sort.Strings(paths)
 	for _, path := range paths {
 		if only != nil {
-			if abs, err := filepath.Abs(packages[path]); err != nil || !only[abs] {
+			absPkg, err := filepath.Abs(packages[path])
+			if err != nil {
+				continue
+			}
+			matched := only[absPkg]
+			if !matched && !pkgargs.IsPattern(target) {
+				for root := range only {
+					if strings.HasPrefix(absPkg, root+string(filepath.Separator)) {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
 				continue
 			}
 		}
@@ -107,7 +151,7 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 				continue
 			}
 			seen[loaded] = true
-			entry := listed{Path: loaded, Module: tree.Modules.ModuleOf[loaded], Imports: tree.Modules.Imports[loaded]}
+			entry := listedPackage{Path: loaded, Module: tree.Modules.ModuleOf[loaded], Imports: tree.Modules.Imports[loaded]}
 			if inModule {
 				entry.Dir = packages[loaded]
 			}
@@ -120,6 +164,10 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 			out = append(out, entry)
 		}
 	}
+	return emitListed(stdout, stderr, out, asJSON)
+}
+
+func emitListed(stdout, stderr io.Writer, out []listedPackage, asJSON bool) int {
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	if asJSON {
 		encoder := json.NewEncoder(stdout)
@@ -137,6 +185,57 @@ func list(stdout, stderr io.Writer, target string, asJSON, deps bool) int {
 		}
 	}
 	return 0
+}
+
+func listStdlib() []listedPackage {
+	out := make([]listedPackage, 0, len(stdlib.Packages))
+	for path, src := range stdlib.Packages {
+		out = append(out, stdlibEntry(path, src))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out
+}
+
+func stdlibEntry(path, src string) listedPackage {
+	imports := parseImportPaths(src)
+	return listedPackage{
+		Path:    path,
+		Module:  "std",
+		Imports: imports,
+	}
+}
+
+func parseImportPaths(src string) []string {
+	p := parser.New(scanner.New(src))
+	prog := p.ParseProgram()
+	if prog == nil {
+		return []string{}
+	}
+	seen := map[string]bool{}
+	var out []string
+	add := func(path string) {
+		if path != "" && !seen[path] {
+			seen[path] = true
+			out = append(out, path)
+		}
+	}
+	for _, stmt := range prog.Statements {
+		switch s := stmt.(type) {
+		case *ast.ImportStatement:
+			if s.Path != nil {
+				add(s.Path.Value)
+			}
+		case *ast.VariableDeclaration:
+			if imp, ok := s.Value.(*ast.ImportExpression); ok && imp.Path != nil {
+				add(imp.Path.Value)
+			}
+		}
+	}
+	sort.Strings(out)
+	if out == nil {
+		return []string{}
+	}
+	return out
 }
 
 func mustAbs(dir string) string {
