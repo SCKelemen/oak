@@ -5288,6 +5288,11 @@ proof checks that the machine and source reach the same iterations. A
 read-only callee can still trap on a span read or assertion. The caller
 checks the callee's entry traps at its invocation guard and phase, and the
 loop's header and body traps at the corresponding induction phases.
+The induction rule replays the entry test over symbolic loop variables and
+therefore requires a header that preserves storage, including on the final
+false test. Assertions and read-only span predicates can qualify. A loop
+whose condition mutates a caller local, package cell, or span stays outside
+induction. A bounded loop that fully unrolls executes every test directly.
 For an opaque pure call the complete input tuple also determines an
 uninterpreted trap bit. A skipped call supplies no source trap.
 

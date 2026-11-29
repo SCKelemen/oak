@@ -1001,6 +1001,51 @@ func (x *pathExecutor) descends(inner, outer *loopEvent) bool {
 	return false
 }
 
+// Induction replays the entry test over fresh header values and models
+// the exiting test as leaving those values intact. A counted loop that
+// unrolls can execute a mutating test exactly and does not use this rule.
+func (lo *oakLowering) readOnlyLoopHeader(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e.Block == nil {
+			return false
+		}
+		for _, stmt := range e.Block.Statements {
+			part, ok := stmt.(*ast.ExpressionStatement)
+			if !ok || !lo.readOnlyLoopHeader(part.Expression) {
+				return false
+			}
+		}
+		return true
+	case *ast.MatchExpression:
+		yes, no, ok := boolConditional(e)
+		return ok && lo.readOnlyLoopHeader(e.Scrutinee) && lo.readOnlyLoopHeader(yes) && lo.readOnlyLoopHeader(no)
+	case *ast.InfixExpression:
+		return lo.readOnlyLoopHeader(e.Left) && lo.readOnlyLoopHeader(e.Right)
+	case *ast.PrefixExpression:
+		return lo.readOnlyLoopHeader(e.Right)
+	}
+	return !ast.ExpressionMayWrite(expr, func(call *ast.InvocationExpression) bool {
+		if call.ResolvedMethod != "" {
+			return false
+		}
+		if member, isSIMD := simdMember(call.Function); isSIMD {
+			return readOnlyHeaderSIMD(member)
+		}
+		if _, _, instruction := instructionFunction(call); instruction {
+			return true
+		}
+		name, direct := call.Function.(*ast.Identifier)
+		if !direct || lo.externs[name.Value] != nil {
+			return false
+		}
+		if callee := lo.functions[name.Value]; callee != nil {
+			return !lo.conditionalOperand && lo.pureCall(callee, map[string]bool{}, true)
+		}
+		return finiteApplicationBuiltin(name.Value, call)
+	}, nil)
+}
+
 // loopEvent summarizes a top-level asm loop reached at an undecided exit,
 // or at a header whose initial tail condition was independently proved true,
 // then continues past the exit.
@@ -3277,20 +3322,11 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// A guarded callee can contribute an event to the native induction:
 	// its reach and trap domains are checked against the machine. Other
 	// clients cannot discharge those obligations. Keep their fallback.
-	if lo.conditionalOperand {
-		if len(lo.inlining) == 0 || !lo.trapDomainTracked {
-			return "a loop requiring an induction summary under a short-circuit guard", false
-		}
-		// The entry probe and symbolic header both lower the condition.
-		// A header write cannot be replayed as a read-only test.
-		readOnly := func(call *ast.InvocationExpression) bool {
-			name, direct := call.Function.(*ast.Identifier)
-			return direct && call.ResolvedMethod == "" && lo.functions[name.Value] == nil &&
-				lo.externs[name.Value] == nil && finiteApplicationBuiltin(name.Value, call)
-		}
-		if ast.ExpressionMayWrite(loop.Condition, readOnly, nil) {
-			return "a guarded loop with a possibly effectful header", false
-		}
+	if lo.conditionalOperand && (len(lo.inlining) == 0 || !lo.trapDomainTracked) {
+		return "a loop requiring an induction summary under a short-circuit guard", false
+	}
+	if !lo.readOnlyLoopHeader(loop.Condition) {
+		return "an induction loop with a possibly effectful header", false
 	}
 	if lo.concrete != nil {
 		return "a loop that a witness run could not decide", false
