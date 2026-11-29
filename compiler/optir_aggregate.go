@@ -596,7 +596,7 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 			if err != nil {
 				return optIRValue{}, err
 			}
-			index, err := lowerer.arrayIndex(expression, region)
+			index, err := lowerer.arrayIndex(expression, region, maxWasmViewElements)
 			if err != nil {
 				return optIRValue{}, err
 			}
@@ -643,7 +643,7 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *op
 	if literal, ok := expr.Index.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < int64(n) {
 		return at(region, int(literal.Value)), nil
 	}
-	index, err := lowerer.arrayIndex(expr, region)
+	index, err := lowerer.arrayIndex(expr, region, uint64(n))
 	if err != nil {
 		return optIRValue{}, err
 	}
@@ -672,7 +672,7 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *op
 
 // Keep every input bit until the unsigned bounds check, including the sign
 // bit of a signed index. This also rejects negative inputs.
-func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir.Region) (optir.Value, error) {
+func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir.Region, maxLength uint64) (optir.Value, error) {
 	index, err := lowerer.lowerExpression(expr.Index, region)
 	if err != nil {
 		return optir.Value{}, err
@@ -682,6 +682,13 @@ func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir
 		return optir.Value{}, refuseOptIR(expr.Token, "array index requires an integer of at most 64 bits")
 	}
 	if index.Type[0] == 'i' {
+		// Reinterpreting a signed index at its original width is sufficient
+		// only if every negative bit pattern lies beyond the maximum length.
+		// Sign extension preserves that property for larger wasm32 views.
+		if width < 64 && uint64(1)<<(width-1) < maxLength {
+			index = lowerer.emitPlain(region, optir.OpCastInt, "i64", "index.signed", expr.Token, []optir.ValueID{index.ID}, nil, nil)
+			width = 64
+		}
 		unsigned := optir.Type("u" + strconv.Itoa(width))
 		index = lowerer.emitPlain(region, optir.OpIntBits, unsigned, "index.bits", expr.Token, []optir.ValueID{index.ID}, nil, nil)
 	}
@@ -1249,7 +1256,7 @@ func (lowerer *optIRLowerer) storeLocalMember(stmt *ast.IndexAssignmentStatement
 			if part.Dot || !ok || array.IsSpan || array.IsSlice || len(shape.fields) == 0 {
 				return refuseOptIR(part.Token, "store requires a flattened field or owned fixed array")
 			}
-			index, err := lowerer.arrayIndex(part, region)
+			index, err := lowerer.arrayIndex(part, region, uint64(len(shape.fields)))
 			if err != nil {
 				return err
 			}

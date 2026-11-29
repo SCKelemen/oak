@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"encoding/base64"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -13,6 +14,8 @@ import (
 func TestWasmDirectByteViews(t *testing.T) {
 	const source = `
 at: (s: []u8, i: u64): u8 = s[i]
+at_i8: (s: []u8, i: i8): u8 = s[i]
+at_i16: (s: []u8, i: i16): u8 = s[i]
 len_of: (s: []u8): u32 = len(s)
 sum: (s: []u8): u32 {
   n: u32 = 0
@@ -36,10 +39,11 @@ sum: (s: []u8): u32 {
 const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
 const module = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
 if (WebAssembly.Module.imports(module).length) throw Error("unexpected import");
-const {memory, sum, at, len_of} = new WebAssembly.Instance(module).exports;
+const {memory, sum, at, at_i8, at_i16, len_of} = new WebAssembly.Instance(module).exports;
 new Uint8Array(memory.buffer).set([2,251,3],65533);
 if (sum(65533,3)!==256 || sum(65536,0)!==0) throw Error("incorrect byte sum");
-for (const f of [()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)]) {
+if(at_i8(65533,3,1)!==251 || at_i16(65533,3,2)!==3) throw Error("signed positive index");
+for (const f of [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)]) {
   let trapped = false;
   try {f()} catch(e) {if (!(e instanceof WebAssembly.RuntimeError)) throw e; trapped=true}
   if (!trapped) throw Error("expected bounds trap");
@@ -114,6 +118,15 @@ if(e.http_count(0,0)!==0 || e.main()!==0) throw Error("invalid result after a tr
 `)
 }
 
+// Exercise the first multi-group case and the maximum supported pattern count.
+func TestWasmDirectLiteralGroups(t *testing.T) {
+	for _, count := range []int{17, 256} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			runStorageModule(t, bigLiteralsProgram(count, 8192), `if(e.main()!==0) throw Error("multi-group scanner disagrees with scalar reference");`)
+		})
+	}
+}
+
 func TestWasmStorageValuesAndBounds(t *testing.T) {
 	const source = `Pair: type = struct { value: u32 }
 make: (x: u32): Pair = Pair { value: x }
@@ -125,6 +138,7 @@ owned: (): u32 {
   n + p.value + mix(make(u32(2)), make(u32(3)))
 }
 wide: (v: []u32, index: u64): u32 = v[index]
+put: (s: [*]u8, i: i8): () { s[i] = u8(91) }
 part: (v: []u32, start: u32, size: u32): u32 = len(subslice(v,start,size))
 fill16: (s: [*]u8, off: u32, shift: u32): () = simd.store_u8x16(s,off,simd.shr_u8x16(simd.splat_u8x16(u8(240)),shift))
 `
@@ -134,6 +148,10 @@ const end=a.length;
 new DataView(a.buffer).setUint32(base+1,0xedadbab1,true);
 if(e.wide(base+1,1,0n)>>>0 !== 0xedadbab1) throw Error("unaligned read");
 if(e.owned()!==126 || e.part(end-4,1,1,0)!==0) throw Error("copy or empty suffix");
+e.put(base,256,127);
+if(a[base+127]!==91) throw Error("signed positive store");
+trap(()=>e.put(base,256,-1));
+if(a[base+255]!==0) throw Error("negative index wrote into the span");
 for (const f of [()=>e.wide(base,1,1n<<32n),()=>e.part(end-4,2,0,0),
     ()=>e.part(base,3,4,0),()=>e.part(base,3,2,2),()=>e.change(base-1),
     ()=>e.change(end-1),()=>e.fill16(end-16,15,0,0),()=>e.fill16(end-16,16,0xffffffff,0),
