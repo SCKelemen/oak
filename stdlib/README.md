@@ -2737,8 +2737,9 @@ and `write_all(into, src)`: it never waits, keeps the exact prefix on every
 stop, cannot overflow, and names a zero-progress answer `Stalled` so no
 loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `copy_request`, `copy_took`, `copy_gave`) is the same for a copy of at most
-`limit` bytes through scratch the consumer owns. A function literal that
-captures its realization is specialized into a direct call.
+`limit` bytes through scratch the consumer owns. With `read_full` and
+`write_all`, a function literal can capture local state and specialize to
+a direct call.
 
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
