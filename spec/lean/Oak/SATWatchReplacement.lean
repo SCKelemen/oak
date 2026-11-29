@@ -28,11 +28,7 @@ theorem admitted {l s circ ns node w slot}
     (atNode : Reached l s circ ns node w) (lo : 2 ≤ slot) (hi : slot < w.width) :
     Relocation.Admitted l s.mem (Queue.literal l s ^^^ 1) (ns.getLastD SAT_NONE) node w.start w.width slot := by
   have bounded := atNode.physical.nodeTable
-  have same : (node ^^^ 1).toNat / 2 = node.toNat / 2 := by
-    simp only [UInt32.toNat_xor, UInt32.toNat_one]
-    change (node.toNat ^^^ 1) / 2^1 = node.toNat / 2^1
-    rw [← Nat.shiftRight_eq_div_pow, Nat.shiftRight_xor_distrib]
-    simp [Nat.shiftRight_eq_div_pow]
+  have same : (node ^^^ 1).toNat / 2 = node.toNat / 2 := varIndex_negated node
   have valid := (atNode.clause.active slot hi).1
   unfold SATEnqueue.varIndex at valid
   obtain ⟨rest, _, links⟩ := atNode.member
