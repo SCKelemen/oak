@@ -989,12 +989,27 @@ func syntaxFields(typ reflect.Type) []int {
 	}
 	fields := make([]int, 0, typ.NumField())
 	for i := 0; i < typ.NumField(); i++ {
-		if typ.Field(i).IsExported() {
+		field := typ.Field(i)
+		if field.IsExported() && syntaxHasReferences(field.Type) {
 			fields = append(fields, i)
 		}
 	}
 	cached, _ := syntaxFieldCache.LoadOrStore(typ, fields)
 	return cached.([]int)
+}
+
+// Scalars, including all the fields of a source token, need no recursive
+// work during a walk or after a shallow copy. Unexported fields and arrays
+// have always been opaque to both operations.
+func syntaxHasReferences(typ reflect.Type) bool {
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+		return true
+	case reflect.Struct:
+		return len(syntaxFields(typ)) != 0
+	default:
+		return false
+	}
 }
 
 // walkSyntax visits every pointer node in a syntax tree, pre-order; visit

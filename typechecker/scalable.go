@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/token"
 )
 
 // checkScalableLocality enforces docs/spec/93-simd.md section 4 item 7:
@@ -14,11 +15,11 @@ import (
 // hardware registers whose width is not a type property. One diagnostic,
 // OAK-S0401.
 func (tc *TypeChecker) checkScalableLocality(program *ast.Program) {
-	scalable := func(expr ast.Expression) bool {
-		if expr == nil {
+	scalable := func(node ast.Node) bool {
+		if node == nil {
 			return false
 		}
-		text := expr.String()
+		text := node.String()
 		return strings.Contains(text, "simd.Active") || strings.Contains(text, "simd.Scalable")
 	}
 	report := func(node ast.Node, what string) {
@@ -50,7 +51,7 @@ func (tc *TypeChecker) checkScalableLocality(program *ast.Program) {
 					report(node, "the result of "+node.Name.Value)
 				}
 			case *ast.ADTType:
-				if node.Name != nil && (strings.Contains(node.String(), "simd.Active") || strings.Contains(node.String(), "simd.Scalable")) {
+				if node.Name != nil && scalable(node) {
 					report(node, "a field of "+node.Name.Value)
 				}
 			case *ast.VariableDeclaration:
@@ -64,9 +65,14 @@ func (tc *TypeChecker) checkScalableLocality(program *ast.Program) {
 				visit(reflect.ValueOf(value.Interface()))
 			}
 		case reflect.Struct:
+			// Tokens carry positions and spellings, with no nested declarations.
+			if value.Type() == reflect.TypeFor[token.Token]() {
+				return
+			}
 			for i := 0; i < value.NumField(); i++ {
-				if value.Type().Field(i).IsExported() {
-					visit(value.Field(i))
+				field := value.Field(i)
+				if field.CanInterface() {
+					visit(field)
 				}
 			}
 		case reflect.Slice:

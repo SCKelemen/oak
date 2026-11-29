@@ -6043,7 +6043,11 @@ do (`20-types.md`), the float operations round once per lane as the
 scalar operators do — so the blocked map is the element-wise map for any
 function of the elements (`Oak.Map.blocked_eq`, `block_eq`); nothing
 reassociates, no fact of the body is required, and the remainder loop is
-the source loop itself. The lowering sees the rewritten body and the
+the source loop itself. An in-place map may also use `while i < n`
+after `n: u32 = len(a)` or `n := len(a)` in the same block. Only a
+constant declaration of the induction variable may separate the bound
+from the loop. The recognized loop body updates the index and span
+elements, preserving the captured extent. The lowering sees the rewritten body and the
 verifier proves the assembly against it: the two loops coupled
 inductively and the span memory of `dst` compared after them (§9 "Span
 memories through loops", "Loops that never ran keep the entry memory",

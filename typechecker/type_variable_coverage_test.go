@@ -70,13 +70,19 @@ func TestTypeVariableConstructorCoverage(t *testing.T) {
 				t.Error("independent instantiations did not freshen the nested binder")
 			}
 
+			shared := &FunctionType{Parameters: []Type{input}, ReturnType: input}
+			instance := Instantiate(Generalize(shared, nil), NewUnifier()).(*FunctionType)
+			if instance.ReturnType != instance.Parameters[0] || instance.ReturnType == input {
+				t.Error("a shared constructor must be copied once per instance")
+			}
+
 			persistent := make(Substitution)
 			group := &monomorphicGroup{}
 			markMonomorphicTypeVars(input, persistent, group)
 			if tv.Monomorphic == nil || tv.monomorphicGroup != group {
 				t.Error("monomorphic marking missed the nested binder")
 			}
-			if findMonomorphicSubstitution(input) == nil || findMonomorphicGroup(input) != group {
+			if findMonomorphicSubstitution(input, nil) == nil || findMonomorphicGroup(input) != group {
 				t.Error("monomorphic lookup missed the nested binder")
 			}
 			blocked := Generalize(input, nil)
@@ -164,4 +170,79 @@ func BenchmarkTypeVariableOccursDAG(b *testing.B) {
 			b.Fatal("invented occurrence")
 		}
 	}
+}
+
+func TestInstantiateSharedSignature(t *testing.T) {
+	scheme := Generalize(variableCoverageDAG(16), nil)
+	unifier := NewUnifier()
+	leaf := func(typ Type) *TypeVar {
+		t.Helper()
+		for depth := 0; depth < 16; depth++ {
+			node := typ.(*FunctionType)
+			if node.Parameters[0] != node.ReturnType {
+				t.Fatalf("parameter and result lost their shared type at depth %d", depth)
+			}
+			typ = node.ReturnType
+		}
+		return typ.(*TypeVar)
+	}
+	first, second := Instantiate(scheme, unifier), Instantiate(scheme, unifier)
+	a, b := leaf(first), leaf(second)
+	if first == second || a == b || a == scheme.QuantifiedBinders[0] || b == scheme.QuantifiedBinders[0] {
+		t.Fatal("instances must freshen independently of each other and the scheme")
+	}
+}
+
+func TestInstantiateSharedSignatureSubstitutionScopes(t *testing.T) {
+	// The same Box[T] appears under two explicit maps and the local map. Using
+	// one cache across these three scopes would substitute the wrong element.
+	variable := &TypeVar{Name: "T"}
+	box := &GenericType{Name: "Box", TypeArgs: []Type{variable}}
+	b8, b16, b32 := &PrimitiveType{Name: "u8"}, &PrimitiveType{Name: "u16"}, &PrimitiveType{Name: "u32"}
+	left, right := &TypeVar{Name: "L"}, &TypeVar{Name: "R"}
+	left.Monomorphic = Substitution{left: box, variable: b8}
+	right.Monomorphic = Substitution{right: box, variable: b16}
+	scheme := &TypeScheme{
+		TypeVars: []string{"T"}, QuantifiedBinders: []*TypeVar{variable},
+		Type: &FunctionType{Parameters: []Type{left, right, left}, ReturnType: box},
+	}
+	check := func(wantLeft Type) {
+		t.Helper()
+		instance, ok := InstantiateWithConstraints(scheme, map[string]Type{"T": b32}, NewUnifier(), nil)
+		if !ok {
+			t.Fatal("unconstrained instantiation failed")
+		}
+		fn := instance.(*FunctionType)
+		wantTypes := []Type{wantLeft, b16, wantLeft, b32}
+		for i, typ := range []Type{fn.Parameters[0], fn.Parameters[1], fn.Parameters[2], fn.ReturnType} {
+			want := wantTypes[i]
+			if got := typ.(*GenericType).TypeArgs[0]; got != want {
+				t.Fatalf("child %d: got %v, want %v", i, got, want)
+			}
+		}
+	}
+	check(b8)
+	left.Monomorphic[variable] = b16
+	check(b16)
+}
+
+func BenchmarkInstantiateSharedSignature(b *testing.B) {
+	run := func(b *testing.B, typ Type) {
+		scheme := Generalize(typ, nil)
+		unifier := NewUnifier()
+		b.ReportAllocs()
+		for b.Loop() {
+			if Instantiate(scheme, unifier) == nil {
+				b.Fatal("missing instance")
+			}
+		}
+	}
+	for _, depth := range []int{1, 8, 12, 16} {
+		b.Run(fmt.Sprint(depth), func(b *testing.B) {
+			run(b, variableCoverageDAG(depth))
+		})
+	}
+	b.Run("unshared_tree8", func(b *testing.B) {
+		run(b, variableCoverageTree(8))
+	})
 }

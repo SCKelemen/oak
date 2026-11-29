@@ -151,6 +151,52 @@ clang -arch arm64 -std=c11 -O2 benchmarks/native/byte_scans.c -o /tmp/byte_scans
 /tmp/byte_scans "$baseline.dylib" "$candidate.dylib" > scan-3.csv
 ```
 
+## Running a map with a captured span length on ARM64
+
+The workload runs an in-place integer map one million times and checks all
+257 words, including the scalar tail. On an Apple M5 Max, median wall time
+for the complete native executable fell from **132.86 to 28.34 ms** across
+12 alternating pairs (4.63× median paired speedup). Each process exited
+with status 42. The native worker grew from 44 to 184 bytes and retained
+a proven verdict. The native caller kept its 612-byte body and trusted
+verdict. At three words, scalar cleanup and the vector guards raised median
+worker time from 1.22 to 1.64 ns/call. At 4,099 words, the same worker took
+1,105 and 264 ns/call. The lexical binding correction produced the same
+complete ARM64 object as the original vectorization. [Samples and object
+hashes](results/map-length-snapshot-2026-11-29.json).
+
+From the repository root on macOS ARM64, build the same workload with both
+compilers. Each measured pair includes process startup and the result checks.
+
+```sh
+run_dir=$(mktemp -d)
+git worktree add --detach "$run_dir/before" b118d5b0
+go -C "$run_dir/before" build -o "$run_dir/oak-before" .
+go build -o "$run_dir/oak-after" .
+for version in before after; do
+  "$run_dir/oak-$version" build --native --verify-fresh -o "$run_dir/$version.out" benchmarks/native/map_length_snapshot.oak
+done
+git worktree remove "$run_dir/before"
+python3 - "$run_dir" <<'PY'
+from pathlib import Path
+from subprocess import run
+from sys import argv
+from time import perf_counter_ns
+
+for pair in range(13):
+    order = ("before", "after") if pair % 2 == 0 else ("after", "before")
+    times = {}
+    for version in order:
+        start = perf_counter_ns()
+        result = run([Path(argv[1]) / (version + ".out")], capture_output=True)
+        times[version] = (perf_counter_ns() - start) / 1e6
+        if result.returncode != 42 or result.stdout or result.stderr:
+            raise SystemExit(f"{version}: {result}")
+    if pair:
+        print(pair, times["before"], times["after"])
+PY
+```
+
 ## Numerical optimization experiments
 
 [Measured FMA maps and reductions](exact_fma/README.md) compare C, native

@@ -17,6 +17,10 @@ const (
 	Validator         = "oak.wasm.check.v2"
 	TailCallProfile   = "oak.wasm.scalar.v3"
 	TailCallValidator = "oak.wasm.check.v3"
+	MemoryProfile     = "oak.wasm.memory.v1"
+	MemoryValidator   = "oak.wasm.check.memory.v1"
+	StorageProfile    = "oak.wasm.storage.v1"
+	StorageValidator  = "oak.wasm.check.storage.v1"
 	CoreSpecRevision  = "779957d81feca2ec6a372c40a9130e28ef390645"
 	MaxModuleBytes    = 1 << 20
 	maxFunctions      = 128
@@ -24,7 +28,7 @@ const (
 	maxResults        = 16    // scalar v2 multi-value results (flattened aggregates)
 	maxLocals         = 16449 // SSA locals, parameters and dispatcher PC
 	maxTotalLocals    = 65536
-	maxInstructions   = 262144
+	MaxInstructions   = 262144
 	maxControlDepth   = 128
 	maxStack          = 16384
 )
@@ -32,8 +36,9 @@ const (
 type ValueType string
 
 const (
-	I32 ValueType = "i32"
-	I64 ValueType = "i64"
+	I32  ValueType = "i32"
+	I64  ValueType = "i64"
+	V128 ValueType = "v128"
 )
 
 type Export struct {
@@ -72,6 +77,10 @@ func Validate(data []byte) (Report, error) {
 func ValidateProfile(data []byte, profile string) (Report, error) {
 	validator := Validator
 	switch profile {
+	case StorageProfile:
+		validator = StorageValidator
+	case MemoryProfile:
+		validator = MemoryValidator
 	case TailCallProfile:
 		validator = TailCallValidator
 	case Profile:
@@ -82,7 +91,8 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 		return Report{}, fmt.Errorf("wasm check: module exceeds 1 MiB")
 	}
 	snapshot := append([]byte(nil), data...)
-	r := reader{data: snapshot}
+	storage := profile == StorageProfile
+	r := reader{data: snapshot, storage: storage}
 	if !bytes.Equal(r.take(8), []byte{0, 0x61, 0x73, 0x6d, 1, 0, 0, 0}) {
 		r.fail("invalid Wasm magic/version")
 	}
@@ -90,8 +100,19 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 	out := Report{Profile: profile, Validator: validator, Specification: CoreSpecRevision, Exports: []Export{}}
 	totalLocals := 0
 	// Require each section exactly once, in order, with exact length coverage.
-	// No custom sections, imports, start, memory or other ambient authority.
-	for _, section := range []byte{1, 3, 7, 10} {
+	// Each dialect specifies its memory, global, and data sections explicitly.
+	sections := []byte{1, 3, 7, 10}
+	var pages, heapBase uint32
+	memory := profile == MemoryProfile || storage
+	if memory {
+		sections = []byte{1, 3, 5, 7, 10}
+	}
+	functionLimit := uint32(maxFunctions)
+	if storage {
+		functionLimit *= 2 // at most one public entry wrapper per implementation
+		sections = []byte{1, 3, 5, 6, 7, 10, 11}
+	}
+	for _, section := range sections {
 		if r.byte() != section {
 			r.fail("expected section %d", section)
 		}
@@ -120,7 +141,7 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 				types = append(types, sig)
 			}
 		case 3:
-			n := s.count(maxFunctions)
+			n := s.count(functionLimit)
 			if n == 0 {
 				s.fail("no functions")
 			}
@@ -132,9 +153,32 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 				}
 				functions = append(functions, types[idx])
 			}
+		case 5:
+			if s.u32() != 1 || s.byte() != 0 {
+				s.fail("expected one unshared memory")
+			}
+			pages = s.u32()
+			if pages == 0 || pages > 257 || !storage && pages != 1 {
+				s.fail("invalid initial memory size")
+			}
+		case 6:
+			if s.u32() != 1 || s.byte() != 0x7f || s.byte() != 0 || s.byte() != 0x41 {
+				s.fail("expected one immutable i32 heap base")
+			}
+			heapBase = uint32(s.integer(32, true))
+			if s.byte() != 0x0b || heapBase > 16<<20 || heapBase >= pages*65536 || heapBase%16 != 0 {
+				s.fail("invalid heap base")
+			}
 		case 7:
 			names := map[string]bool{}
-			for i, n := 0, s.count(maxFunctions); i < n && s.err == nil; i++ {
+			limit := uint32(maxFunctions)
+			if memory {
+				limit++
+			}
+			if storage {
+				limit++
+			}
+			for i, n := 0, s.count(limit); i < n && s.err == nil; i++ {
 				nameLength := s.count(256)
 				name := string(s.take(uint32(nameLength)))
 				if name == "" || !utf8.ValidString(name) || names[name] {
@@ -142,8 +186,21 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 					break
 				}
 				names[name] = true
-				if s.byte() != 0 {
-					s.fail("only function exports are admitted")
+				kind := s.byte()
+				if memory && name == "memory" {
+					if kind != 2 || s.u32() != 0 {
+						s.fail("expected export of linear memory zero")
+					}
+					continue
+				}
+				if storage && name == "__heap_base" {
+					if kind != 3 || s.u32() != 0 {
+						s.fail("invalid heap base export")
+					}
+					continue
+				}
+				if kind != 0 {
+					s.fail("only function exports are admitted here")
 				}
 				idx := s.u32()
 				if uint64(idx) >= uint64(len(functions)) {
@@ -153,17 +210,32 @@ func ValidateProfile(data []byte, profile string) (Report, error) {
 				sig := functions[idx]
 				out.Exports = append(out.Exports, Export{Name: name, Function: idx, Parameters: append([]ValueType{}, sig.parameters...), Results: append([]ValueType{}, sig.results...)})
 			}
+			if storage && !names["__heap_base"] {
+				s.fail("missing heap base export")
+			}
+			if memory && !names["memory"] {
+				s.fail("missing linear memory export")
+			}
 		case 10:
-			n := s.count(maxFunctions)
+			n := s.count(functionLimit)
 			if n != len(functions) {
 				s.fail("function/code counts disagree")
 			}
 			for i := 0; i < n && s.err == nil; i++ {
 				body := s.sub(s.u32())
-				if err := validateBody(&body, functions[i], functions, &totalLocals, &out.Instructions, profile == TailCallProfile); err != nil {
+				if err := validateBody(&body, functions[i], functions, &totalLocals, &out.Instructions, profile == TailCallProfile || memory, memory); err != nil {
 					return Report{}, fmt.Errorf("wasm check: function %d: %w", i, err)
 				}
 			}
+		case 11:
+			if s.u32() != 1 || s.u32() != 0 || s.byte() != 0x41 || s.integer(32, true) != 0 || s.byte() != 0x0b {
+				s.fail("expected active data at offset zero")
+			}
+			size := s.u32()
+			if size > heapBase {
+				s.fail("static data exceeds reserved memory")
+			}
+			s.take(size)
 		}
 		if err := s.done(); err != nil {
 			return Report{}, err

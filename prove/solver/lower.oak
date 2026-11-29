@@ -2454,6 +2454,44 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   } } } } } }
 }
 
+// An unsigned counter stepping by one towards an unchanged bound stops
+// exactly at that bound. The strict guard excludes wraparound, including
+// when the bound is the largest word or zero. Match the entire body so
+// that summarizing it cannot discard a store, trap or second assignment.
+unit_counter_step: (sx: []u32, body: u32, counter: u32, typ: u32, op: u32): Bool {
+  node_kind(sx, body) == SYN_BLOCK && node_b(sx, body) == u32(1) ? {
+    stmt: u32 = list_item(sx, node_a(sx, body), u32(0))
+    node_kind(sx, stmt) == SYN_ASSIGN && node_a(sx, stmt) == counter ? {
+      rhs: u32 = node_b(sx, stmt)
+      node_kind(sx, rhs) == SYN_INFIX && node_a(sx, rhs) == op ? {
+        left: u32 = node_b(sx, rhs)
+        one: u32 = node_c(sx, rhs)
+        node_kind(sx, one) == SYN_CONV && node_type(sx, one) == typ ? { one = node_c(sx, one) } | { }
+        node_kind(sx, left) == SYN_SYM && node_a(sx, left) == counter && node_kind(sx, one) == SYN_INTLIT && node_vlo(sx, one) == u32(1) && node_vhi(sx, one) == u32(0)
+      } | { false }
+    } | { false }
+  } | { false }
+}
+
+summarize_counter: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, loop: u32, guard: u32): Bool {
+  cond: u32 = node_a(sx, loop)
+  rel: u32 = node_a(sx, cond)
+  node_kind(sx, cond) == SYN_INFIX && (rel == IOP_LT || rel == IOP_GT) ? {
+    left: u32 = node_b(sx, cond)
+    right: u32 = node_c(sx, cond)
+    node_kind(sx, left) == SYN_SYM && node_kind(sx, right) == SYN_SYM ? {
+      counter: u32 = node_a(sx, left)
+      bound: u32 = node_a(sx, right)
+      typ: u32 = sym_type(lw, w, counter)
+      op: u32 = rel == IOP_LT ? IOP_ADD | IOP_SUB
+      counter != bound && typ == sym_type(lw, w, bound) && is_scalar_type(sx, typ) && !scalar_signed(sx, typ) && !is_float_type(sx, typ) && scalar_width(sx, typ) > u32(1) && unit_counter_step(sx, node_b(sx, loop), counter, typ, op) ? {
+        bind_scalar(lw, w, counter, t_ite(lw, w, b, guard, sym_value(lw, w, bound), sym_value(lw, w, counter)), typ)
+        true
+      } | { false }
+    } | { false }
+  } | { false }
+}
+
 // step_while unrolls a counted loop: the condition must fold to a
 // constant before every iteration (word 8 counts the iterations).
 step_while: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
@@ -2473,7 +2511,7 @@ step_while: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         w[f + u32(3)] = u32(0)
         push_stmts(lw, w, sx, node_b(sx, node), u32(0), false, false)
       }
-    } | { fail_at(lw, w, u32(24)) }
+    } | { summarize_counter(lw, w, b, sx, node, ret) ? { pop_frame_l(lw, w) } | { fail_at(lw, w, u32(24)) } }
   }
 }
 
