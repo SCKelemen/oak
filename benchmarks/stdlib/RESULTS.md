@@ -2174,3 +2174,22 @@ Oak's forward search had the lowest median on these inputs. The Go reverse
 loop had the lowest median for last occurrence. Go used `slices.Index` in the
 forward direction. All four implementations agreed in both directions over
 31 samples on the Apple M5 Max. [Raw timings, toolchains, and checksums](slices-find-u32-2026-11-29-m5max.json)
+
+## Moving overlapping typed spans, 2026-11-29
+
+Each sample performs 32,768 moves of 1–128 `u32` elements in one 256-word
+buffer. Half of the moves shift the range by one element. The others shift it
+by 128 elements, giving disjoint ranges. Each group includes both directions.
+Every operation writes a new source value before the move and observes the
+last destination element afterward. Each sample also checksums the final buffer.
+
+| Build on Apple M5 Max | Oak ns/move | C `memmove` ns/move | Go `copy` ns/move |
+| --- | ---: | ---: | ---: |
+| Hosted, Apple Clang 21 at `-O2` | 14.71 | 14.37 | 11.16 |
+| Same flags plus `OAK_PORTABLE_INTRINSICS` | 34.42 | 12.51 | 11.51 |
+
+Medians cover 31 samples per build on a shared host. The hosted Oak path calls
+the compiler's overlap-safe move after validating the two ranges. The portable
+path executes the directional Oak loops. All six measurements produced the same
+checksum. [Hosted samples](slices-move-u32-hosted-2026-11-29-m5max.json) and
+[portable samples](slices-move-u32-portable-2026-11-29-m5max.json).
