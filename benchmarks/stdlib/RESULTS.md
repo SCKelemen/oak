@@ -1,5 +1,20 @@
 # Standard library benchmark results
 
+## Buffered stream reader, 2026-11-29
+
+Both readers consumed 9,828 mixed-length records from a 4 MiB memory source
+through an 8 KiB buffer. The timed loop includes copying refills, scanning,
+compaction and checksumming payload lengths. The checksums agreed. Medians
+are from 11 traversals on an Apple M5 Max running macOS 26.6, with Apple
+clang 21 at `-O2` and Go 1.27.3. [Raw samples and checksums](bufio-reader-2026-11-29-m5max.json)
+
+| Reader | ns/line | GB/s |
+| --- | ---: | ---: |
+| Oak `bufio.poll_line` with `stream.read` | 25.13 | 16.96 |
+| Go `bufio.Scanner` with `bytes.Reader` | 26.65 | 16.00 |
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bufio/reader_mixed --samples 11 --output /tmp/reader.json`.
+
 ## Buffered line splitting, 2026-11-29
 
 Median nanoseconds per line on an Apple M5 Max, macOS 26.6, Apple clang 21
