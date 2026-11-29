@@ -4366,6 +4366,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 }
 
 func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType ...Type) Type {
+	expr.CheckedTypeName = ""
 	if expr.Extension != nil {
 		tc.addError(expr, "extensible record syntax is a type constraint, not a record value")
 		return nil
@@ -4511,6 +4512,7 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 		if !valid {
 			return nil
 		}
+		expr.CheckedTypeName = expectedRecord.Name
 		return expectedRecord
 	}
 
@@ -4870,7 +4872,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			if stmt.ReturnPlace {
 				stmt.Value = tc.resolveReturnPlace(stmt.Value)
 			}
-			inferredType := tc.checkExpression(stmt.Value)
+			inferredType := tc.checkReturnOperandInitializer(stmt)
 			var originalPlace ast.Expression
 			if stmt.ReturnPlace && ownedReturnPlace(stmt.Value, inferredType) {
 				originalPlace = stmt.Value

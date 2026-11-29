@@ -122,7 +122,7 @@ func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
 	}
 	lr.protectReturnBindings(body)
 	lr.unwindSourceReturns(body, nil)
-	lr.prepareReturnBlock(body)
+	lr.prepareReturnBlockTail(body, lr.returnType)
 	if !blockReturns(body, true) {
 		return
 	}

@@ -12,13 +12,25 @@ import (
 // lowering loop exits and threading the rest of the function into its
 // continuing arms. Return-free operand trees remain the original AST.
 func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
+	lr.prepareReturnBlockTail(block, nil)
+}
+
+func (lr *returnLowering) prepareReturnBlockTail(block *ast.BlockStatement, tailType ast.Expression) {
 	if block == nil {
 		return
+	}
+	tail := len(block.Statements) - 1
+	if block.DeferredFrom > 0 {
+		tail = block.DeferredFrom - 1
 	}
 	for i, statement := range block.Statements {
 		switch s := statement.(type) {
 		case *ast.ExpressionStatement:
-			s.Expression = lr.prepareReturnValue(s.Expression)
+			var annotation ast.Expression
+			if i == tail && !s.Discard {
+				annotation = tailType
+			}
+			s.Expression = lr.prepareReturnInitializer(s.Expression, annotation, nil)
 			if s.Discard && expressionReturns(s.Expression, true) {
 				block.Statements[i] = returnExprStmt(lr.withReturnValue(s.Expression, func(value ast.Expression) ast.Statement {
 					result := *s
@@ -27,7 +39,7 @@ func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
 				}))
 			}
 		case *ast.VariableDeclaration:
-			s.Value = lr.prepareReturnValue(s.Value)
+			s.Value = lr.prepareReturnInitializer(s.Value, s.Type, nil)
 			if expressionReturns(s.Value, true) {
 				block.Statements[i] = returnExprStmt(lr.withReturnValue(s.Value, func(value ast.Expression) ast.Statement {
 					result := *s
@@ -36,7 +48,7 @@ func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
 				}))
 			}
 		case *ast.AssignmentStatement:
-			s.Value = lr.prepareReturnValue(s.Value)
+			s.Value = lr.prepareReturnInitializer(s.Value, nil, s.Name)
 			if expressionReturns(s.Value, true) {
 				block.Statements[i] = returnExprStmt(lr.withReturnValue(s.Value, func(value ast.Expression) ast.Statement {
 					result := *s
@@ -47,7 +59,7 @@ func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
 		case *ast.IndexAssignmentStatement:
 			block.Statements[i] = lr.prepareReturnStore(s)
 		case *ast.ReturnStatement:
-			s.Value = lr.prepareReturnValue(s.Value)
+			s.Value = lr.prepareReturnInitializer(s.Value, lr.returnType, nil)
 			if expressionReturns(s.Value, true) {
 				block.Statements[i] = returnExprStmt(lr.withReturnValue(s.Value, func(value ast.Expression) ast.Statement {
 					result := *s
@@ -174,32 +186,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			return lr.sequenceReturnGroup(e.Elements, e.Token, false, hint, normal)
 		}
 	case *ast.RecordLiteral:
-		// Parsing supplies authoritative FieldOrder. Preserve both views
-		// of the literal and all field metadata when rebuilding a path.
-		fields := e.OrderedFields()
-		found := false
-		for i, field := range fields {
-			value := lr.prepareReturnValue(e.Fields[field.Name])
-			e.Fields[field.Name] = value
-			fields[i].Value = value
-			found = found || expressionReturns(value, true)
-		}
-		if found {
-			values := make([]ast.Expression, len(fields))
-			for i, field := range fields {
-				values[i] = field.Value
-			}
-			return lr.sequenceReturnValues(values, e.Token, func(values []ast.Expression) ast.Statement {
-				result := *e
-				result.FieldOrder = slices.Clone(fields)
-				result.Fields = make(map[string]ast.Expression, len(fields))
-				for i, field := range fields {
-					result.Fields[field.Name] = values[i]
-					result.FieldOrder[i].Value = values[i]
-				}
-				return returnExprStmt(&result)
-			})
-		}
+		return lr.prepareReturnRecord(e, nil, nil)
 	case *ast.VariantExpression:
 		e.Payload = lr.prepareReturnValue(e.Payload)
 		if expressionReturns(e.Payload, true) {

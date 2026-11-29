@@ -290,8 +290,9 @@ one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
 (the cell needs a type; a guard clause does not). Type errors surface
 through the ordinary checker on the lowered form. The names
-The lowering chooses fresh names for its temporaries. Parameters, locals
-and globals may use the spellings shown above.
+The lowering chooses fresh names for its temporaries. In single-file
+programs these spellings keep their source meaning. Package sources follow
+the identifier rules in `83-modules.md`.
 
 ## 3. Functions
 

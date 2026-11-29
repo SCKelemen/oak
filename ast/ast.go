@@ -222,8 +222,10 @@ type RecordLiteral struct {
 	// Extension is the row variable in { r | name: string }.
 	// It is type-level metadata and has no runtime representation.
 	Extension *Identifier
-	TypeName  *Identifier       // optional type name for type-qualified literals: TypeName{ ... }
-	Layout    *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
+	TypeName  *Identifier // optional type name for type-qualified literals: TypeName{ ... }
+	// CheckedTypeName retains a contextual nominal type when a later pass clones the literal.
+	CheckedTypeName string            `json:"-"`
+	Layout          *RecordLayoutSpec // optional declared layout: struct(packed), struct(align: 64)
 }
 
 // RecordLayoutSpec is the source-declared layout discipline of a struct type
@@ -741,12 +743,22 @@ func (ie InvocationExpression) String() string {
 
 }
 
+// ReturnFieldContext records the source of a record field's expected type when
+// return lowering has to evaluate that field before the record constructor.
+type ReturnFieldContext struct {
+	Name        string
+	Constructor *Identifier
+	Annotation  Expression
+	Assignment  *Identifier
+}
+
 // Variable declaration: a: type = value or a: type
 type VariableDeclaration struct {
 	// ReturnPlace marks a compiler-created operand binding for a store or
 	// index receiver. Checking keeps an owned place in its original storage
 	// while a view or span binding snapshots the descriptor.
-	ReturnPlace bool `json:"-"`
+	ReturnPlace bool                `json:"-"`
+	ReturnField *ReturnFieldContext `json:"-"`
 
 	BaseNode
 	Token token.Token

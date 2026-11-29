@@ -67,3 +67,34 @@ func returnPlaceEvaluation(tok token.Token, place ast.Expression) ast.Expression
 		place = x.Left
 	}
 }
+
+// Use the same nominal or contextual record field type that would have
+// reached the initializer before return lowering moved it into a binding.
+func (tc *TypeChecker) checkReturnOperandInitializer(stmt *ast.VariableDeclaration) Type {
+	if field := stmt.ReturnField; field != nil {
+		var record *RecordType
+		if field.Constructor != nil {
+			typ, _ := tc.env.GetType(field.Constructor.Value)
+			record, _ = typ.(*RecordType)
+		}
+		if record == nil {
+			var expected Type
+			if field.Annotation != nil {
+				expected = tc.parseTypeExpression(field.Annotation)
+			} else if field.Assignment != nil {
+				if scheme, ok := tc.env.Get(field.Assignment.Value); ok {
+					expected = scheme.Type
+				}
+			}
+			if field.Constructor == nil {
+				record, _ = expected.(*RecordType)
+			} else {
+				record = tc.templateLiteralInstance(field.Constructor.Value, expected)
+			}
+		}
+		if record != nil && record.Fields[field.Name] != nil {
+			return tc.checkExpression(stmt.Value, record.Fields[field.Name])
+		}
+	}
+	return tc.checkExpression(stmt.Value)
+}
