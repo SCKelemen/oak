@@ -225,7 +225,7 @@ func TestE2EStringLiteralBytes(t *testing.T) {
 			literalSpelled(`\0001`, "\x00001"), literalSpelled("SECRET-ADJACENT-LITERAL", "SECRET-ADJACENT-LITERAL"),
 			literalSpelled(`\0a`, "\x00a"), literalSpelled(`\x00abc`, "\x00abc"), literalSpelled(`d/a\0d/b\0`, "d/a\x00d/b\x00"),
 			literalSpelled("éa", "\xc3\xa9a"), literalSpelled("é1", "\xc3\xa91"), literalSpelled("über", "\xc3\xbcber"),
-			literalSpelled("42€ée", "42\xe2\x82\xac\xc3\xa9e"), literalSpelled("über 1é2 café\n", "\xc3\xbcber 1\xc3\xa92 caf\xc3\xa9\n"),
+			literalSpelled("42€ée", "42\xe2\x82\xac\xc3\xa9e"), literalSpelled(`über 1é2 café\n`, "\xc3\xbcber 1\xc3\xa92 caf\xc3\xa9\n"),
 			literalSpelled(`\00123456789`, "\x000123456789"), literalSpelled(`\x7f7f`, "\x7f7f"), literalSpelled(`\xff0`, "\xff0"),
 		}},
 		{"trigraphs", slices.Concat(trigraphs, inText)},
