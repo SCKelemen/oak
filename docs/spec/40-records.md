@@ -383,9 +383,14 @@ static_assert(align_of[Line]() == u32(64))
 - A claim that holds is not part of the program. Its statement is removed
   once it is decided, so no lane has to know the form: the native lanes
   lower a function that states a claim, and the WebAssembly profile
-  admits a module that states one (`91-wasm.md` §2.1). A claim that ends
-  a block yields that block's unit value; its statement stays, with the
-  literal `true` as its argument.
+  admits a module that states one (`91-wasm.md` §2.1). One position keeps
+  the statement. A claim that ends a block yields that block's unit
+  value, so it is removed only where the block plainly stays unit without
+  it: after an assignment or a loop, or as a function's whole body.
+  Elsewhere at the end of a block, and in an expression position, the
+  claim stays with the literal `true` as its argument, and a lane that
+  never lowered the form leaves that function to the C backend, or
+  refuses it, as before.
 - **The C compiler agrees, or the C build stops.** On the C lane a layout
   builtin still lowers to `sizeof`/`_Alignof`/`offsetof` over the emitted
   type. The emitted C asserts that each equals the number the layout

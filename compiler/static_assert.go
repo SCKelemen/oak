@@ -19,10 +19,10 @@ package compiler
 // A claim that holds leaves nothing behind. Its statement is removed, so
 // no lane has to know the form: the native lanes lower a function that
 // states one, the WebAssembly profile admits a module that states one, and
-// the interpreter loads it. Where removing the statement would change what
-// its block yields (the claim is the block's last statement, or sits in an
-// expression position) the claim stays, decided: its argument becomes the
-// literal `true`.
+// the interpreter loads it. Where removing the statement could change what
+// its block yields (the claim ends a block whose value would then be the
+// statement before it, or sits in an expression position) the claim stays,
+// decided: its argument becomes the literal `true`.
 
 import (
 	"fmt"
@@ -52,7 +52,7 @@ func decideStaticAsserts(root *ast.Program, tc *typechecker.TypeChecker) []*diag
 	if root == nil || tc == nil {
 		return nil
 	}
-	decider := &staticAsserts{tc: tc, root: root, reported: map[string]bool{}}
+	decider := &staticAsserts{tc: tc, root: root, reported: map[string]bool{}, bodies: map[*ast.BlockStatement]bool{}}
 	// Every recorded query takes its number here, the ones outside a claim
 	// too: the interpreter reads them (object.Environment.LayoutValue) and
 	// the C backend asserts them against the C compiler. The model is built
@@ -101,6 +101,8 @@ type staticAsserts struct {
 	// reported holds the diagnostics already made, by place and text: a
 	// helper inlined into its callers states its claim once per copy.
 	reported map[string]bool
+	// bodies are the blocks that are a function's whole body.
+	bodies map[*ast.BlockStatement]bool
 }
 
 func (d *staticAsserts) layout() *layoutModel {
@@ -162,6 +164,11 @@ func (d *staticAsserts) walk(v reflect.Value) {
 		if v.IsNil() {
 			return
 		}
+		if function, isFunction := v.Interface().(*ast.FunctionStatement); isFunction {
+			if body, isBody := function.Body.(*ast.BlockExpression); isBody && body != nil && body.Block != nil {
+				d.bodies[body.Block] = true
+			}
+		}
 		if block, isBlock := v.Interface().(*ast.BlockStatement); isBlock {
 			d.block(block)
 			return
@@ -189,20 +196,27 @@ func (d *staticAsserts) walk(v reflect.Value) {
 }
 
 // block decides the claims among a block's statements and removes each one
-// that holds, except a claim that ends the block: the block then yields
-// what the claim yields, the unit value, and removing it would make the
-// statement before it the block's value.
+// that holds. A claim that ends the block yields the block's value, the
+// unit value, so it is removed only where the block still yields unit
+// without it (endsInUnit); otherwise the statement before it would become
+// the block's value.
 func (d *staticAsserts) block(block *ast.BlockStatement) {
 	var kept []ast.Statement
 	for i, statement := range block.Statements {
 		call, isClaim := claimStatement(statement)
 		if !isClaim {
 			d.walk(reflect.ValueOf(statement))
-		} else if d.decide(call) && i != len(block.Statements)-1 {
-			if kept == nil {
-				kept = append(make([]ast.Statement, 0, len(block.Statements)-1), block.Statements[:i]...)
+		} else if d.decide(call) {
+			before := kept
+			if before == nil {
+				before = block.Statements[:i]
 			}
-			continue
+			if i != len(block.Statements)-1 || endsInUnit(before, d.bodies[block]) {
+				if kept == nil {
+					kept = append(make([]ast.Statement, 0, len(block.Statements)-1), block.Statements[:i]...)
+				}
+				continue
+			}
 		}
 		if kept != nil {
 			kept = append(kept, statement)
@@ -211,6 +225,22 @@ func (d *staticAsserts) block(block *ast.BlockStatement) {
 	if kept != nil {
 		block.Statements = kept
 	}
+}
+
+// endsInUnit reports whether a block made of these statements plainly
+// yields the unit value: it ends in an assignment or a loop, or it is a
+// function's body and empty. Every lane takes those forms as written
+// (`f: (): () { }`); any other ending, an expression statement above all,
+// may carry a value, and the claim after it stays.
+func endsInUnit(statements []ast.Statement, functionBody bool) bool {
+	if len(statements) == 0 {
+		return functionBody
+	}
+	switch statements[len(statements)-1].(type) {
+	case *ast.AssignmentStatement, *ast.IndexAssignmentStatement, *ast.WhileStatement:
+		return true
+	}
+	return false
 }
 
 // decide evaluates one claim and reports whether it holds. A claim that
@@ -267,7 +297,11 @@ func (d *staticAsserts) decide(call *ast.InvocationExpression) bool {
 		d.report(claim, fmt.Sprintf("static_assert cannot be decided at compile time: %s evaluates to %s, not to a Bool", d.render(claim), kind), facts)
 		return false
 	}
-	call.Arguments[0] = &ast.Boolean{Token: decidedToken(claim), Value: true}
+	decided := &ast.Boolean{Token: decidedToken(claim), Value: true}
+	// The checker types the literal, so a lane that asks for the type of
+	// every expression by position finds it (TypeChecker.ExpressionTypeAt).
+	d.tc.CheckExpression(decided)
+	call.Arguments[0] = decided
 	return true
 }
 

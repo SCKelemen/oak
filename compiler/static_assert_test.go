@@ -2,6 +2,7 @@ package compiler
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,9 +285,14 @@ func TestStaticAssertThatHoldsLeavesNothingBehind(t *testing.T) {
 	const src = `
 Ring: type = struct { head: u32, tail: u32, buffer: [8]u8 }
 static_assert(size_of[Ring]() == u32(16))
+check: (): () {
+  static_assert(align_of[Ring]() == u32(4))
+  static_assert(u8(0) - u8(1) > u8(200))
+}
 main: (): i32 {
   static_assert(offset_of[Ring](buffer) == u32(8))
   static_assert(u8(255) + u8(1) == u8(0))
+  check()
   7
 }
 `
@@ -313,88 +319,71 @@ main: (): i32 {
 	}
 }
 
-// A claim that ends a block yields the block's value, the unit value, so
-// its statement stays (removing it would make `bump()` the body's result)
-// and only its argument changes: `static_assert(true)`, a decided fact the
-// C compiler has no arithmetic to redo. The claim here is false as a C
-// constant expression.
-func TestStaticAssertThatEndsABlockStaysDecided(t *testing.T) {
-	const src = `
+// remainingClaims lists the static_assert calls still in a checked program.
+func remainingClaims(root *ast.Program) []*ast.InvocationExpression {
+	var claims []*ast.InvocationExpression
+	(&syntaxVisitor{expr: func(slot reflect.Value) {
+		if call, isClaim := claimOf(slot.Interface().(ast.Expression)); isClaim {
+			claims = append(claims, call)
+		}
+	}}).walk(reflect.ValueOf(root), false)
+	return claims
+}
+
+// A claim that ends a block yields the block's value, the unit value. It is
+// removed where the block plainly stays unit without it: after a loop or an
+// assignment, or as a function's whole body. Anywhere else its statement
+// stays (removing it could make the statement before it the block's
+// result) and only its argument changes: `static_assert(true)`, a decided
+// fact the C compiler has no arithmetic to redo. The claim here is false as
+// a C constant expression, so a claim handed on unchanged fails the C build.
+func TestStaticAssertThatEndsABlock(t *testing.T) {
+	const prelude = `
 counter: u32 = 0
 bump: (): u32 {
   counter = counter + u32(1)
   counter
 }
-note: (): () {
-  bump()
-  static_assert(u8(255) + u8(1) == u8(0))
-}
-main: (): i32 {
-  note()
-  counter == u32(1) ? 7 | 1
-}
 `
-	model, err := New().WithSource("tail.oak", src).Check().Get()
-	if err != nil {
-		t.Fatal(err)
+	const claim = "  static_assert(u8(255) + u8(1) == u8(0))\n"
+	cases := []struct {
+		name  string
+		body  string
+		count uint32 // what counter holds once note has run
+		stays bool
+	}{
+		{"after a loop", "  i: u32 = 0\n  while i < u32(3) {\n    counter = counter + u32(1)\n    i = i + u32(1)\n  }\n" + claim, 3, false},
+		{"after an assignment", "  counter = u32(5)\n" + claim, 5, false},
+		{"as the whole body", claim, 0, false},
+		{"after a call whose value it hides", "  bump()\n" + claim, 1, true},
+		{"after a declaration", "  counter = u32(2)\n  x: u32 = 4\n" + claim, 2, true},
+		{"alone in a branch", "  counter == u32(0) ? {\n  " + claim + "  }\n  counter = u32(6)\n", 6, true},
 	}
-	var body []ast.Statement
-	for _, statement := range model.Tree.Root.Statements {
-		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name.Value == "note" {
-			(&staticAssertBlocks{visit: func(block *ast.BlockStatement) {
-				if body == nil {
-					body = block.Statements
-				}
-			}}).walk(reflect.ValueOf(function))
-		}
-	}
-	if len(body) != 2 {
-		t.Fatalf("note has %d statements, want the call and the claim", len(body))
-	}
-	call, isClaim := claimStatement(body[1])
-	if !isClaim {
-		t.Fatalf("note does not end in its claim: %s", body[1].String())
-	}
-	if decided, isLiteral := call.Arguments[0].(*ast.Boolean); !isLiteral || !decided.Value {
-		t.Fatalf("the kept claim is not decided: %s", call.String())
-	}
-	if code, abnormal := buildAndRun(t, "tail", src); abnormal || code != 7 {
-		t.Fatalf("exit = (%d, abnormal=%v), want 7", code, abnormal)
-	}
-}
-
-// staticAssertBlocks visits every block under a node, outermost first.
-type staticAssertBlocks struct {
-	visit func(*ast.BlockStatement)
-}
-
-func (b *staticAssertBlocks) walk(v reflect.Value) {
-	switch v.Kind() {
-	case reflect.Interface:
-		if !v.IsNil() {
-			b.walk(v.Elem())
-		}
-	case reflect.Pointer:
-		if v.IsNil() {
-			return
-		}
-		if block, isBlock := v.Interface().(*ast.BlockStatement); isBlock {
-			b.visit(block)
-		}
-		b.walk(v.Elem())
-	case reflect.Struct:
-		if v.Type() == tokenType {
-			return
-		}
-		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
-				b.walk(v.Field(i))
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			src := prelude + "note: (): () {\n" + c.body + "}\nmain: (): i32 {\n  note()\n  counter == u32(" + fmt.Sprint(c.count) + ") ? 7 | 1\n}\n"
+			model, err := New().WithSource("tail.oak", src).Check().Get()
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-	case reflect.Slice:
-		for i := 0; i < v.Len(); i++ {
-			b.walk(v.Index(i))
-		}
+			claims := remainingClaims(model.Tree.Root)
+			switch {
+			case !c.stays && len(claims) != 0:
+				t.Fatalf("the claim was not removed: %s", claims[0].String())
+			case c.stays && len(claims) != 1:
+				t.Fatalf("%d claims remain, want the one that ends the block", len(claims))
+			case c.stays:
+				if decided, isLiteral := claims[0].Arguments[0].(*ast.Boolean); !isLiteral || !decided.Value {
+					t.Fatalf("the claim that stays is not decided: %s", claims[0].String())
+				}
+			}
+			if got := interpretWithLayout(t, src); got != 7 {
+				t.Fatalf("interpreter: main() = %d, want 7", got)
+			}
+			if code, abnormal := buildAndRun(t, "tail", src); abnormal || code != 7 {
+				t.Fatalf("compiled: exit = (%d, abnormal=%v), want 7", code, abnormal)
+			}
+		})
 	}
 }
 
