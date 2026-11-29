@@ -137,6 +137,7 @@ func TestBorrowStorageGraphOracle(t *testing.T) {
 	view := &ArrayType{IsSlice: true, Length: -1, ElementType: &PrimitiveType{Name: "u8"}}
 	const n = 3
 	names := [n]string{"a", "b", "c"}
+	var presence []bool
 	for edges := 0; edges < 1<<(n*n); edges++ {
 		var reach [n][n]bool
 		for i := range n {
@@ -178,12 +179,15 @@ func TestBorrowStorageGraphOracle(t *testing.T) {
 					}
 				}
 				paths, complete := env.BorrowPaths(r)
-				if env.ContainsBorrowStorage(r) != has[i] || complete != finite || complete && (len(paths) > 0) != has[i] {
-					t.Fatalf("edges=%09b borrowed=%03b root=%d: want borrowed=%t finite=%t, got paths=%v complete=%t", edges, mask, i, has[i], finite, paths, complete)
+				borrowed := env.ContainsBorrowStorage(r)
+				presence = append(presence, borrowed)
+				if borrowed != has[i] || complete != finite || complete && (len(paths) > 0) != has[i] {
+					t.Fatalf("edges=%09b borrowed=%03b root=%d: want borrowed=%t finite=%t, got borrowed=%t paths=%v complete=%t", edges, mask, i, has[i], finite, borrowed, paths, complete)
 				}
 			}
 		}
 	}
+	t.Run("Lean", func(t *testing.T) { checkBorrowStorageGraphLean(t, presence) })
 }
 
 func cyclicBorrowStorageDiamond(backToRoot bool) (*TypeEnvironment, *RecordType) {
