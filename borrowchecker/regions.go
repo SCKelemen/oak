@@ -89,33 +89,6 @@ func regionSignatureFor(name string, env *typechecker.TypeEnvironment) (*typeche
 	return fn, sig, true
 }
 
-// borrowField is one piece of borrowed storage inside a value: its dotted
-// path (record fields by name, a variant's payload as `$Variant`) and kind.
-type borrowField struct {
-	path string
-	kind borrowKind
-}
-
-// borrowFieldsOf lists the views and spans a value of the type carries, by
-// path (typechecker.TypeEnvironment.BorrowPaths). Reports false when the
-// type carries borrowed storage the path form does not cover, so callers
-// fail closed.
-func borrowFieldsOf(typ typechecker.Type, env *typechecker.TypeEnvironment) ([]borrowField, bool) {
-	paths, complete := env.BorrowPaths(typ)
-	if !complete {
-		return nil, false
-	}
-	fields := make([]borrowField, 0, len(paths))
-	for _, p := range paths {
-		kind := BorrowView
-		if p.Span {
-			kind = BorrowSpan
-		}
-		fields = append(fields, borrowField{path: p.Path, kind: kind})
-	}
-	return fields, true
-}
-
 // withPrefix names a borrow field under a binding.
 func withPrefix(binding, path string) string {
 	if binding == "" {
@@ -207,8 +180,8 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 			return invalid(fmt.Sprintf("function %q returns record %q with borrows but no single declared region", stmt.Name.Value, ret.Name),
 				"a record that crosses a call carries its borrows in exactly one region parameter (Cursor[R]: type = struct { data: View[u8, R], ... })")
 		}
-		if _, complete := borrowFieldsOf(ret, env); !complete {
-			return invalid(fmt.Sprintf("function %q returns record %q with borrowed storage outside the view/span field form", stmt.Name.Value, ret.Name),
+		if _, complete := env.BorrowPaths(ret); !complete {
+			return invalid(fmt.Sprintf("function %q returns record %q whose borrowed fields cannot all be tracked", stmt.Name.Value, ret.Name),
 				"only view and span fields (and records of them) cross a call in a region; strings and unions of borrows do not")
 		}
 		contract.kind = returnsAggregate
@@ -218,8 +191,8 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 		if !env.ContainsBorrowStorage(fn.ReturnType) {
 			return nil
 		}
-		if _, complete := borrowFieldsOf(fn.ReturnType, env); !complete {
-			return invalid(fmt.Sprintf("function %q returns a value with borrowed storage outside the view/span form", stmt.Name.Value),
+		if _, complete := env.BorrowPaths(fn.ReturnType); !complete {
+			return invalid(fmt.Sprintf("function %q returns a value whose borrowed fields cannot all be tracked", stmt.Name.Value),
 				"only views, spans, records of them, and ADT payloads of them cross a call in a region; strings and unions of borrows do not")
 		}
 		contract.kind = returnsAggregate
@@ -247,13 +220,13 @@ func (bc *BorrowChecker) returnContractFor(stmt *ast.FunctionStatement, env *typ
 			}
 			contract.owners[parameterOwnerPrefix+name] = true
 		default:
-			fields, complete := borrowFieldsOf(fn.Parameters[i], env)
+			fields, complete := env.BorrowPaths(fn.Parameters[i])
 			if !complete {
-				return invalid(fmt.Sprintf("function %q: region parameter %q carries borrowed storage outside the view/span form", stmt.Name.Value, name),
+				return invalid(fmt.Sprintf("function %q: region parameter %q has borrowed fields that cannot all be tracked", stmt.Name.Value, name),
 					"only views, spans, records of them, and ADT payloads of them can be a region's source")
 			}
 			for _, field := range fields {
-				contract.owners[withPrefix(parameterOwnerPrefix+name, field.path)] = true
+				contract.owners[withPrefix(parameterOwnerPrefix+name, field.Path)] = true
 			}
 		}
 	}
@@ -282,16 +255,16 @@ func displayRegion(region string) string {
 // registerRegionAggregateParameter registers an aggregate parameter's borrow
 // fields as borrows of synthetic owners, one per path.
 func (bc *BorrowChecker) registerRegionAggregateParameter(name string, typ typechecker.Type, origin ast.Node, env *typechecker.TypeEnvironment) bool {
-	fields, complete := borrowFieldsOf(typ, env)
+	fields, complete := env.BorrowPaths(typ)
 	if !complete {
 		return false
 	}
 	for _, field := range fields {
-		owner := withPrefix(parameterOwnerPrefix+name, field.path)
-		if field.kind == BorrowSpan {
-			bc.createSpanBorrowWithRegion(owner, withPrefix(name, field.path), nil, origin)
+		owner := withPrefix(parameterOwnerPrefix+name, field.Path)
+		if field.Span {
+			bc.createSpanBorrowWithRegion(owner, withPrefix(name, field.Path), nil, origin)
 		} else {
-			bc.createViewBorrowWithRegion(owner, withPrefix(name, field.path), nil, origin)
+			bc.createViewBorrowWithRegion(owner, withPrefix(name, field.Path), nil, origin)
 		}
 	}
 	return true
@@ -638,6 +611,14 @@ type borrowOrigins struct {
 	owners map[string]bool
 }
 
+// originOwners returns a read-only set. Joins accumulate into a fresh map.
+func (info borrowInfo) originOwners() map[string]bool {
+	if info.origins != nil {
+		return info.origins.owners
+	}
+	return map[string]bool{info.owner: true}
+}
+
 func (info borrowInfo) addOrigins(owners map[string]bool) {
 	if info.origins == nil {
 		owners[info.owner] = true
@@ -695,8 +676,7 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 	switch e := expr.(type) {
 	case *ast.Identifier:
 		if info, tracked := bc.activeBorrows[e.Value]; tracked {
-			info.addOrigins(owners)
-			return owners, true
+			return info.originOwners(), true
 		}
 		if names := bc.aggregateBorrowNames(e.Value); len(names) > 0 {
 			return bc.aggregateOrigins(names), true
@@ -723,8 +703,7 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 			return nil, false
 		}
 		if info, tracked := bc.activeBorrows[path]; tracked {
-			info.addOrigins(owners)
-			return owners, true
+			return info.originOwners(), true
 		}
 		if names := bc.aggregateBorrowNames(path); len(names) > 0 {
 			return bc.aggregateOrigins(names), true
@@ -792,8 +771,7 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 				// slots behind a span parameter).
 				if base, isElementField := elementFieldBase(e.Arguments[0]); isElementField {
 					if info, tracked := bc.activeBorrows[base]; tracked {
-						info.addOrigins(owners)
-						return owners, true
+						return info.originOwners(), true
 					}
 				}
 			}
@@ -1140,9 +1118,9 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 			return fail(fmt.Sprintf("cannot bind %q: the region argument of %q carries no %s", targetVar, callee, kindName(kind)))
 		}
 	default:
-		fields, complete := borrowFieldsOf(ret, env)
+		fields, complete := env.BorrowPaths(ret)
 		if !complete {
-			return fail(fmt.Sprintf("cannot bind %q: the result of %q carries borrowed storage outside the view/span form", targetVar, callee))
+			return fail(fmt.Sprintf("cannot bind %q: the result of %q has borrowed fields that cannot all be tracked", targetVar, callee))
 		}
 		// Every read-only field of this single-region result can select
 		// the same set of read-only inputs. Their live protections have
@@ -1157,15 +1135,19 @@ func (bc *BorrowChecker) bindRegionCall(call *ast.InvocationExpression, targetVa
 		}
 		var shared string
 		for _, field := range fields {
-			name := withPrefix(targetVar, field.path)
-			if shared != "" && field.kind == BorrowView {
+			name := withPrefix(targetVar, field.Path)
+			if shared != "" && !field.Span {
 				bc.createSubsliceWithRegion(shared, name, nil, call)
 				continue
 			}
-			if !derive(name, field.kind) {
-				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", targetVar, field.path, kindName(field.kind), callee))
+			kind := BorrowView
+			if field.Span {
+				kind = BorrowSpan
 			}
-			if shareReads && field.kind == BorrowView {
+			if !derive(name, kind) {
+				return fail(fmt.Sprintf("cannot bind %q: %q needs a %s and the region argument of %q carries none", targetVar, field.Path, kindName(kind), callee))
+			}
+			if shareReads && !field.Span {
 				shared = name
 			}
 		}
@@ -1191,8 +1173,6 @@ func (bc *BorrowChecker) renameBorrows(rename func(string) string) {
 		}
 		if name != old {
 			delete(bc.activeBorrows, old)
-			delete(bc.ownerOf, old)
-			bc.ownerOf[name] = loan.owner
 		}
 		if name != old || parent != loan.parent || childrenChanged {
 			loan.parent = parent
