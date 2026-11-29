@@ -60,8 +60,9 @@ var optionalFlags = []string{
 // be asked, or does not answer as a compiler does, gets the flags every
 // driver passes and no optional one (accepts). ctx bounds the question;
 // asked, when not nil, is given that command before it runs, so a caller
-// that records every compiler launch records this one (`oak test
-// --trace-processes`).
+// can run it where it runs its compiler and record it as the compiler
+// launch it is (`oak test` does both, for its build directory and
+// --trace-processes).
 func SemanticFlags(ctx context.Context, cc string, args []string, asked func(*exec.Cmd)) []string {
 	flags := append([]string{}, dialectFlags...)
 	for _, flag := range optionalFlags {
@@ -92,9 +93,11 @@ const (
 	questionUnit = "int " + questionMark + ";\n"
 )
 
-// questionTimeout bounds one question. A compiler preprocesses the unit in
-// milliseconds; a stand-in that waits for something else is not waited for.
-var questionTimeout = 30 * time.Second
+// questionTimeout bounds one question: the time `oak test` gives a whole
+// compile by default (--build-timeout). A compiler preprocesses the unit in
+// milliseconds, seconds on a machine under heavy load; a stand-in that
+// waits for something else is not waited for beyond it.
+var questionTimeout = time.Minute
 
 // accepts reports whether the compiler cc takes flag, and never guesses:
 // the compiler is asked to preprocess a one-line unit with the flag
@@ -141,8 +144,10 @@ func ask(ctx context.Context, cc string, args []string, flag string, asked func(
 	}
 	ctx, cancel := context.WithTimeout(ctx, questionTimeout)
 	defer cancel()
+	// Unless the caller places it, the question runs where the build
+	// runs, so a compiler named by a relative path (OAK_CC=./cc) is the
+	// one that is asked.
 	question := exec.CommandContext(ctx, cc, append(append([]string{}, args...), flag, "-E", unit)...)
-	question.Dir = dir // any stray output a driver writes lands in this directory
 	var answer unitEcho
 	question.Stdout = &answer
 	// A descendant that keeps the pipe open must not keep the build waiting.

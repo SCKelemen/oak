@@ -68,6 +68,14 @@ func TestSemanticFlagsAskTheCompiler(t *testing.T) {
 	if _, err := os.Stat(filepath.Dir(asked[3])); !os.IsNotExist(err) {
 		t.Fatalf("the question's directory must be removed: %v", err)
 	}
+
+	// A compiler named by a relative path, as OAK_CC=./cc is, is asked
+	// from the working directory the build runs it from.
+	relative := standInCompiler(t, "for unit in \"$@\"; do :; done\ncat \"$unit\"\n")
+	t.Chdir(filepath.Dir(relative))
+	if got := SemanticFlags(ctx, "./"+filepath.Base(relative), nil, nil); !slices.Equal(got, all) {
+		t.Fatalf("a compiler named by a relative path: %v, want %v", got, all)
+	}
 }
 
 // A compiler that does not answer as a compiler gets the flags every
@@ -188,8 +196,11 @@ func TestDialectKeepsADivergingLoop(t *testing.T) {
 		}
 		running = append(running, program)
 		go func() {
-			_ = program.Wait()
-			exited <- level
+			// Only a program that returned counts, not one this test or
+			// the host killed.
+			if program.Wait(); program.ProcessState != nil && program.ProcessState.Exited() {
+				exited <- level
+			}
 		}()
 	}
 	select {

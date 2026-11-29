@@ -133,8 +133,8 @@ func TestProcessTraceRecordsTheDialectQuestion(t *testing.T) {
 		count := 0
 		for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
 			var record struct {
-				Phase, Executable string
-				Argv              []string
+				Phase, Executable, CWD string
+				Argv                   []string
 			}
 			if err := json.Unmarshal([]byte(line), &record); err != nil {
 				t.Fatal("process trace contains a malformed JSON line")
@@ -145,6 +145,10 @@ func TestProcessTraceRecordsTheDialectQuestion(t *testing.T) {
 			count++
 			if record.Executable != standIn || !slices.Contains(record.Argv, "-fno-finite-loops") || !slices.Contains(record.Argv, "-E") {
 				t.Fatalf("the dialect question was traced as %s %q", record.Executable, record.Argv)
+			}
+			// The C compiler runs in the temporary build directory.
+			if !strings.HasPrefix(filepath.Base(record.CWD), "oak-test-") {
+				t.Fatalf("the dialect question ran in %s, want the build directory", record.CWD)
 			}
 		}
 		return count
