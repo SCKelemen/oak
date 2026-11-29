@@ -1,0 +1,55 @@
+package compiler
+
+import "testing"
+
+func TestWasmUTF8Transcoding(t *testing.T) {
+	const src = `package main
+import("strings")
+report: (r: Result[u32, strings.TextError]): u32 = r ?
+  | .Ok(n) => n
+  | .Err(reason) => (reason ? | .InvalidEncoding => u32(4294967295) | .DestinationTooSmall => u32(4294967294) | _ => u32(4294967293))
+units16: (dst: [*]u16, src: []u8): u32 = report(strings.utf8_to_utf16(dst,src))
+units32: (dst: [*]u32, src: []u8): u32 = report(strings.utf8_to_utf32(dst,src))
+bytes16: (dst: [*]u8, src: []u8, big: Bool): u32 = report(strings.utf8_to_utf16_bytes(dst,src,big))
+`
+	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
+	runStorageCompilation(t, New().WithPackageDir(root).WithWasmExports("units16", "units32", "bytes16"), `
+const mem = new Uint8Array(e.memory.buffer);
+const dst = (base+15)&~3;
+const word = new DataView(mem.buffer);
+const enc = new TextEncoder();
+function output(data, expected, stride, run) {
+  const src = mem.length-data.length, n = expected.length;
+  mem.set(data,src);
+  mem.fill(0xa5,dst-1,dst+n*stride+1);
+  if (n && run(dst,n-1,src,data.length)!==-2) throw Error("short destination");
+  if (!mem.subarray(dst-1,dst+n*stride+1).every(x=>x===0xa5)) throw Error("partial write");
+  if (run(dst,n,src,data.length)!==n) throw Error("length");
+  for(let i=0;i<n;i++){
+    const at = dst+stride*i, v = stride===1?mem[at]:stride===2?word.getUint16(at,true):word.getUint32(at,true);
+    if(v!==expected[i]) throw Error("unit "+i);
+  }
+  if(mem[dst-1]!==0xa5 || mem[dst+n*stride]!==0xa5) throw Error("out of bounds write");
+}
+for(const s of ["","ASCII\x00",String.fromCodePoint(0x7f,0x80,0x7ff,0x800,0xd7ff,0xe000,0xffff,0x10000,0x10ffff),
+                 "λ".repeat(17)+"😀"+"界".repeat(29)]) {
+  const data=enc.encode(s), u16=Array.from({length:s.length},(_,i)=>s.charCodeAt(i));
+  output(data,u16,2,e.units16);
+  output(data,Array.from(s,c=>c.codePointAt(0)),4,e.units32);
+  for (const big of [0,1]) {
+    const raw=u16.flatMap(u=>big?[u>>>8,u&255]:[u&255,u>>>8]);
+    output(data,raw,1,(d,n,p,l)=>e.bytes16(d,n,p,l,big));
+  }
+}
+for (const bad of [[0xff],[0xed,0xa0,0x80],[65,0xf0,0x90,0x80]]) {
+  const at=mem.length-bad.length;
+  mem.set(bad,at);
+  mem.fill(0xa5,dst,dst+32);
+  for(const cap of [0,8]) {
+    if(e.units16(dst,cap,at,bad.length)!==-1 || e.units32(dst,cap,at,bad.length)!==-1 ||
+       e.bytes16(dst,cap,at,bad.length,1)!==-1) throw Error("invalid encoding");
+  }
+  if(!mem.subarray(dst,dst+32).every(x=>x===0xa5)) throw Error("invalid input wrote output");
+}
+`)
+}

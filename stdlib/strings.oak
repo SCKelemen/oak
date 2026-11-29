@@ -36,15 +36,19 @@ pub utf32_width: (value: u32): u32 = u32(1)
 // read (UTF8_LEAD, utf8_sequence_width) is the leaf's stdlib/utf8_table.oak,
 // compiled into this package so it inlines into the loads below.
 
+utf8_value2: (first: u32, second: u32): u32 = ((first & u32(31)) << u32(6)) | (second & u32(63))
+utf8_value3: (first: u32, second: u32, third: u32): u32 = ((first & u32(15)) << u32(12)) | ((second & u32(63)) << u32(6)) | (third & u32(63))
+utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 = ((first & u32(7)) << u32(18)) | ((second & u32(63)) << u32(12)) | ((third & u32(63)) << u32(6)) | (fourth & u32(63))
+
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.
 utf8_decode_bytes: (first: u32, second: u32, third: u32, fourth: u32, remaining: u32, offset: u32): Result[TextScalar, TextError] {
   width: u32 = utf8_sequence_width(first, second, third, fourth)
   width == u32(0) || width > remaining ? { .Err(.InvalidEncoding) } |
   width == u32(1) ? { .Ok(TextScalar { value: first, next: offset + u32(1) }) } |
-  width == u32(2) ? { .Ok(TextScalar { value: ((first & u32(31)) << u32(6)) | (second & u32(63)), next: offset + u32(2) }) } |
-  width == u32(3) ? { .Ok(TextScalar { value: ((first & u32(15)) << u32(12)) | ((second & u32(63)) << u32(6)) | (third & u32(63)), next: offset + u32(3) }) } | {
-    .Ok(TextScalar { value: ((first & u32(7)) << u32(18)) | ((second & u32(63)) << u32(12)) | ((third & u32(63)) << u32(6)) | (fourth & u32(63)), next: offset + u32(4) })
+  width == u32(2) ? { .Ok(TextScalar { value: utf8_value2(first, second), next: offset + u32(2) }) } |
+  width == u32(3) ? { .Ok(TextScalar { value: utf8_value3(first, second, third), next: offset + u32(3) }) } | {
+    .Ok(TextScalar { value: utf8_value4(first, second, third, fourth), next: offset + u32(4) })
   }
 }
 
@@ -190,6 +194,26 @@ pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
     }
     .Ok(total)
   }
+// The preflight has validated the complete view. Every iteration starts at a
+// scalar boundary, so its lead determines the width and all loads fit.
+utf8_validated_scalar: (src: []u8, at: u32): TextScalar {
+  first: u32 = u32(src[at])
+  first < u32(128) ? { TextScalar { value: first, next: at + u32(1) } } | {
+    second: u32 = u32(src[at + u32(1)])
+    first < u32(224) ? {
+      TextScalar { value: utf8_value2(first, second), next: at + u32(2) }
+    } | {
+      third: u32 = u32(src[at + u32(2)])
+      first < u32(240) ? {
+        TextScalar { value: utf8_value3(first, second, third), next: at + u32(3) }
+      } | {
+        fourth: u32 = u32(src[at + u32(3)])
+        TextScalar { value: utf8_value4(first, second, third, fourth), next: at + u32(4) }
+      }
+    }
+  }
+}
+
 pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf16_size(src)
   !text_result_ok(measured) ? { measured } | {
@@ -198,7 +222,7 @@ pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
       at: u32 = 0
       out: u32 = 0
       while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
+        item: TextScalar = utf8_validated_scalar(src, at)
         written: Result[u32, TextError] = utf16_encode(dst, out, item.value)
         assert(text_result_ok(written))
         out = out + text_result_value(written)
@@ -220,7 +244,7 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
       at: u32 = 0
       out: u32 = 0
       while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
+        item: TextScalar = utf8_validated_scalar(src, at)
         written: Result[u32, TextError] = utf32_encode(dst, out, item.value)
         assert(text_result_ok(written))
         out = out + text_result_value(written)
@@ -1304,7 +1328,7 @@ pub utf8_to_utf16_bytes: (dst: [*]u8, src: []u8, big_endian: Bool): Result[u32, 
       at: u32 = 0
       out: u32 = 0
       while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
+        item: TextScalar = utf8_validated_scalar(src, at)
         units: [2]u16
         pair: [*]u16 = span(&units)
         width: u32 = text_result_value(utf16_encode(pair, u32(0), item.value))

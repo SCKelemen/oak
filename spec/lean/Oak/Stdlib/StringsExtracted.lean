@@ -229,6 +229,15 @@ def utf16_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
 def utf32_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (1 : UInt32)
 
+def utf8_value2 (first : UInt32) (second : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32)))
+
+def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32)))
+
+def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32)))
+
 def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
   let width : UInt32 := (info &&& (7 : UInt32))
@@ -238,7 +247,30 @@ def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fou
 def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← utf8_sequence_width first second third fourth fuel
   let width : UInt32 := r1
-  pure (if ((width == (0 : UInt32)) || (decide (width > remaining))) then (Result_TextScalar_TextError.Err TextError.InvalidEncoding) else (if (width == (1 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := first, next := (offset + (1 : UInt32)) } : TextScalar)) else (if (width == (2 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32))), next := (offset + (2 : UInt32)) } : TextScalar)) else (if (width == (3 : UInt32)) then (Result_TextScalar_TextError.Ok ({ value := ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32))), next := (offset + (3 : UInt32)) } : TextScalar)) else (Result_TextScalar_TextError.Ok ({ value := (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32))), next := (offset + (4 : UInt32)) } : TextScalar))))))
+  let r2 ← (
+    if ((width == (0 : UInt32)) || (decide (width > remaining))) then (do
+      pure (Result_TextScalar_TextError.Err TextError.InvalidEncoding))
+    else (do
+      let r3 ← (
+        if (width == (1 : UInt32)) then (do
+          pure (Result_TextScalar_TextError.Ok ({ value := first, next := (offset + (1 : UInt32)) } : TextScalar)))
+        else (do
+          let r4 ← (
+            if (width == (2 : UInt32)) then (do
+              let r5 ← utf8_value2 first second fuel
+              pure (Result_TextScalar_TextError.Ok ({ value := r5, next := (offset + (2 : UInt32)) } : TextScalar)))
+            else (do
+              let r6 ← (
+                if (width == (3 : UInt32)) then (do
+                  let r7 ← utf8_value3 first second third fuel
+                  pure (Result_TextScalar_TextError.Ok ({ value := r7, next := (offset + (3 : UInt32)) } : TextScalar)))
+                else (do
+                  let r8 ← utf8_value4 first second third fourth fuel
+                  pure (Result_TextScalar_TextError.Ok ({ value := r8, next := (offset + (4 : UInt32)) } : TextScalar))))
+              pure r6))
+          pure r4))
+      pure r3))
+  pure r2
 
 def utf8_decode (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← (
@@ -625,19 +657,43 @@ def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
       pure (Result_u32_TextError.Ok total)))
   pure r2
 
+def utf8_validated_scalar (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (TextScalar) := do
+  let first : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+  let r1 ← (
+    if (decide (first < (128 : UInt32))) then (do
+      pure ({ value := first, next := (at_ + (1 : UInt32)) } : TextScalar))
+    else (do
+      let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
+      let r2 ← (
+        if (decide (first < (224 : UInt32))) then (do
+          let r3 ← utf8_value2 first second fuel
+          pure ({ value := r3, next := (at_ + (2 : UInt32)) } : TextScalar))
+        else (do
+          let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
+          let r4 ← (
+            if (decide (first < (240 : UInt32))) then (do
+              let r5 ← utf8_value3 first second third fuel
+              pure ({ value := r5, next := (at_ + (3 : UInt32)) } : TextScalar))
+            else (do
+              let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
+              let r6 ← utf8_value4 first second third fourth fuel
+              pure ({ value := r6, next := (at_ + (4 : UInt32)) } : TextScalar)))
+          pure r4))
+      pure r2))
+  pure r1
+
 def utf8_to_utf16.loop1 (dst : Array UInt16) (src : Array UInt8) (at_ : UInt32) (out : UInt32) : Nat → Option (Array UInt16 × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r6 ← utf8_decode src at_ fuel
-      let r7 ← text_decoded r6 fuel
-      let item : TextScalar := r7
-      let (r8, dst) ← utf16_encode dst out item.value fuel
-      let written : Result_u32_TextError := r8
-      let r9 ← text_result_ok written fuel
-      let () ← (if r9 then pure () else none)
-      let r10 ← text_result_value written fuel
-      let out := (out + r10)
+      let r6 ← utf8_validated_scalar src at_ fuel
+      let item : TextScalar := r6
+      let (r7, dst) ← utf16_encode dst out item.value fuel
+      let written : Result_u32_TextError := r7
+      let r8 ← text_result_ok written fuel
+      let () ← (if r8 then pure () else none)
+      let r9 ← text_result_value written fuel
+      let out := (out + r9)
       let at_ := item.next
       utf8_to_utf16.loop1 dst src at_ out fuel
     else pure (dst, at_, out)
@@ -671,15 +727,14 @@ def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) 
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r6 ← utf8_decode src at_ fuel
-      let r7 ← text_decoded r6 fuel
-      let item : TextScalar := r7
-      let (r8, dst) ← utf32_encode dst out item.value fuel
-      let written : Result_u32_TextError := r8
-      let r9 ← text_result_ok written fuel
-      let () ← (if r9 then pure () else none)
-      let r10 ← text_result_value written fuel
-      let out := (out + r10)
+      let r6 ← utf8_validated_scalar src at_ fuel
+      let item : TextScalar := r6
+      let (r7, dst) ← utf32_encode dst out item.value fuel
+      let written : Result_u32_TextError := r7
+      let r8 ← text_result_ok written fuel
+      let () ← (if r8 then pure () else none)
+      let r9 ← text_result_value written fuel
+      let out := (out + r9)
       let at_ := item.next
       utf8_to_utf32.loop1 dst src at_ out fuel
     else pure (dst, at_, out)
@@ -3051,14 +3106,13 @@ def utf8_to_utf16_bytes.loop1 (dst : Array UInt8) (src : Array UInt8) (big_endia
   | 0 => none
   | fuel + 1 => do
     if (decide (at_ < (src.size.toUInt32))) then do
-      let r6 ← utf8_decode src at_ fuel
-      let r7 ← text_decoded r6 fuel
-      let item : TextScalar := r7
+      let r6 ← utf8_validated_scalar src at_ fuel
+      let item : TextScalar := r6
       let units : Array UInt16 := Array.replicate 2 (0 : UInt16)
       let pair : Array UInt16 := units
-      let (r8, pair) ← utf16_encode pair (0 : UInt32) item.value fuel
-      let r9 ← text_result_value r8 fuel
-      let width : UInt32 := r9
+      let (r7, pair) ← utf16_encode pair (0 : UInt32) item.value fuel
+      let r8 ← text_result_value r7 fuel
+      let width : UInt32 := r8
       let units := pair
       let i : UInt32 := (0 : UInt32)
       let (dst, out, i) ← utf8_to_utf16_bytes.loop2 dst big_endian out pair width i fuel
