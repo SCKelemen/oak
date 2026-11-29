@@ -1,0 +1,63 @@
+package main
+
+import(testing)
+import("strings")
+import("testing/property")
+
+TestStringMatch: (): () {
+  word: Str[Utf8] = "été"
+  test_check(strings.has_prefix(word, "é") && strings.has_suffix(word, "é"), u32(7540))
+  test_check(strings.match_at(word, "t", u32(2)) && !strings.match_at(word, "é", u32(1)), u32(7541))
+  test_check(strings.match_at(word, "", u32(1)) && strings.match_at(word, "", u32(5)), u32(7542))
+  test_check(!strings.match_at(word, "", u32(6)) && !strings.match_at("", "", u32(4294967295)), u32(7543))
+  test_check(strings.has_prefix("", "") && strings.has_suffix("", ""), u32(7544))
+  test_check(!strings.has_prefix("é", "é") && !strings.has_suffix("é", "été"), u32(7545))
+  test_check(strings.match_at("a\0b", "\0b", u32(1)), u32(7546))
+}
+
+PropertyStringMatch: (tape: []u8): () {
+  choices: [1]TestChoices
+  storage: [64]u8
+  n: u32 = property.utf8(span(&choices), tape, span(&storage))
+  src: []u8 = view(&storage)[u32(0):n]
+  a: u32 = test_range(span(&choices), tape, u32(0), n)
+  b: u32 = test_range(span(&choices), tape, a, n)
+  while !strings.text_is_boundary(src, a) { a = a - u32(1) }
+  while !strings.text_is_boundary(src, b) { b = b + u32(1) }
+  part: []u8 = src[a:b]
+  text: string = str_from_utf8(src)
+  pattern: string = str_from_utf8(part)
+  test_check(strings.match_at(text, pattern, a), u32(7547))
+  test_check(strings.has_prefix(text, pattern) == strings.text_has_prefix(src, part), u32(7548))
+  test_check(strings.has_suffix(text, pattern) == strings.text_has_suffix(src, part), u32(7549))
+}
+
+// Deliver one UTF-8 frame in chunks. Construct the text once its last byte arrives.
+SimStringMatchChunks: (tape: []u8): () {
+  choices: [1]TestChoices
+  payload: []u8 = str_bytes("é/東京\0")
+  storage: [16]u8
+  n: u32 = 0
+  while n < len(payload) {
+    width: u32 = test_range(span(&choices), tape, u32(1), len(payload) - n)
+    end: u32 = n + width
+    dst: [*]u8 = span(&storage)
+    while n < end { dst[n] = payload[n]; n = n + u32(1) }
+  }
+  frame: []u8 = view(&storage)[u32(0):n]
+  text: string = str_from_utf8(frame)
+  test_check(strings.has_prefix(text, "é/") && strings.has_suffix(text, "京\0"), u32(7550))
+  test_check(strings.match_at(text, "東京", u32(3)), u32(7551))
+}
+
+FuzzStringMatch: (tape: []u8): () {
+  choices: [1]TestChoices
+  cut: u32 = test_range(span(&choices), tape, u32(0), len(tape))
+  src: []u8 = tape[u32(0):cut]
+  part: []u8 = tape[cut:len(tape)]
+  !is_valid_utf8(src) || !is_valid_utf8(part) ? { return }
+  text: string = str_from_utf8(src)
+  pattern: string = str_from_utf8(part)
+  off: u32 = test_range(span(&choices), tape, u32(0), len(src))
+  test_check(strings.match_at(text, pattern, off) == strings.text_match_at(src, part, off), u32(7552))
+}

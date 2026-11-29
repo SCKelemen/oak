@@ -108,8 +108,9 @@ array (`90-backend.md` §8b) — sees the bytes the program means:
 Any other character after a backslash is an invalid escape and the literal
 is a parse error; there is no silent fallback. `\xHH` may produce a byte
 that is not valid UTF-8 on its own; the literal as a whole must still be
-valid UTF-8 where a `string` is required, and a `[]u8` context accepts any
-bytes. There is no raw-string form in v1: a literal that must contain a
+valid UTF-8 where a `string` is required. The compiler checks the decoded
+bytes after joining adjacent literal operands of `+`. A direct byte projection
+such as `str_bytes("\xff")` accepts arbitrary bytes. There is no raw-string form in v1: a literal that must contain a
 backslash spells it `\\`.
 
 Motivation recorded in `docs/notes/ml-feedback-2026-09.md` (finding F1): a

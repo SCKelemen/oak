@@ -36,15 +36,25 @@ pub utf32_width: (value: u32): u32 = u32(1)
 // read (UTF8_LEAD, utf8_sequence_width) is the leaf's stdlib/utf8_table.oak,
 // compiled into this package so it inlines into the loads below.
 
+// Both callers have validated the lead and continuation prefixes. Weight the
+// whole bytes by powers of 64, then subtract the fixed prefix contribution.
+// For three bytes, for example, that bias is (0xe0 << 12) + (0x80 << 6) + 0x80.
+utf8_value2: (first: u32, second: u32): u32 =
+  (first << u32(6)) + second - u32(0x3080)
+utf8_value3: (first: u32, second: u32, third: u32): u32 =
+  (first << u32(12)) + (second << u32(6)) + third - u32(0xe2080)
+utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 =
+  (first << u32(18)) + (second << u32(12)) + (third << u32(6)) + fourth - u32(0x3c82080)
+
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.
 utf8_decode_bytes: (first: u32, second: u32, third: u32, fourth: u32, remaining: u32, offset: u32): Result[TextScalar, TextError] {
   width: u32 = utf8_sequence_width(first, second, third, fourth)
   width == u32(0) || width > remaining ? { .Err(.InvalidEncoding) } |
   width == u32(1) ? { .Ok(TextScalar { value: first, next: offset + u32(1) }) } |
-  width == u32(2) ? { .Ok(TextScalar { value: ((first & u32(31)) << u32(6)) | (second & u32(63)), next: offset + u32(2) }) } |
-  width == u32(3) ? { .Ok(TextScalar { value: ((first & u32(15)) << u32(12)) | ((second & u32(63)) << u32(6)) | (third & u32(63)), next: offset + u32(3) }) } | {
-    .Ok(TextScalar { value: ((first & u32(7)) << u32(18)) | ((second & u32(63)) << u32(12)) | ((third & u32(63)) << u32(6)) | (fourth & u32(63)), next: offset + u32(4) })
+  width == u32(2) ? { .Ok(TextScalar { value: utf8_value2(first, second), next: offset + u32(2) }) } |
+  width == u32(3) ? { .Ok(TextScalar { value: utf8_value3(first, second, third), next: offset + u32(3) }) } | {
+    .Ok(TextScalar { value: utf8_value4(first, second, third, fourth), next: offset + u32(4) })
   }
 }
 
@@ -112,16 +122,26 @@ pub utf8_encode: (dst: [*]u8, offset: u32, value: u32): Result[u32, TextError] {
     }
   }
 }
+utf16_high_surrogate: (rest: u32): u16 = u16_trunc_u32(u32(55296) + (rest >> u32(10)))
+utf16_low_surrogate: (rest: u32): u16 = u16_trunc_u32(u32(56320) + (rest & u32(1023)))
+
+// The caller has checked the scalar and reserved its one or two code units.
+utf16_store_scalar: (dst: [*]u16, offset: u32, value: u32): u32 {
+  value < u32(65536) ? {
+    dst[offset] = u16_trunc_u32(value)
+    u32(1)
+  } | {
+    rest: u32 = value - u32(65536)
+    dst[offset] = utf16_high_surrogate(rest)
+    dst[offset + u32(1)] = utf16_low_surrogate(rest)
+    u32(2)
+  }
+}
 pub utf16_encode: (dst: [*]u16, offset: u32, value: u32): Result[u32, TextError] {
   !utf8.is_scalar(value) ? { .Err(.InvalidScalar) } | {
-    width: u32 = utf16_width(value)
-    !bytes.range_fits(len(dst), offset, width) ? { .Err(.DestinationTooSmall) } | {
-      width == u32(1) ? { dst[offset] = u16_trunc_u32(value) } | {
-        rest: u32 = value - u32(65536)
-        dst[offset] = u16_trunc_u32(u32(55296) + (rest >> u32(10)))
-        dst[offset + u32(1)] = u16_trunc_u32(u32(56320) + (rest & u32(1023)))
-      }
-      .Ok(width)
+    !bytes.range_fits(len(dst), offset, utf16_width(value)) ? { .Err(.DestinationTooSmall) } | {
+      written: u32 = utf16_store_scalar(dst, offset, value)
+      .Ok(written)
     }
   }
 }
@@ -173,35 +193,78 @@ pub utf8_count: (src: []u8): Result[u32, TextError] = utf8.count(src) ?
   | .Err(reason) => .Err(.InvalidEncoding)
 pub utf8_validate: (src: []u8): Bool = text_result_ok(utf8_count(src))
 
-pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] {
-  at: u32 = 0
-  total: u64 = 0
-  valid: Bool = true
-  while at < len(src) && valid {
-    decoded: Result[TextScalar, TextError] = utf8_decode(src, at)
-    valid = text_decode_ok(decoded)
-    valid ? { item: TextScalar = text_decoded(decoded)
-      at = item.next
-      total = total + u64(utf16_width(item.value))
+// Every scalar needs one UTF-16 unit, and a four-byte scalar needs a second.
+// Fewer than three excess UTF-8 bytes rule out a four-byte sequence.
+pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
+  | .Err(reason) => .Err(reason)
+  | .Ok(count) => {
+    total: u32 = count
+    len(src) - count >= u32(3) ? {
+      count == len(src) / u32(4) ? {
+        // Every scalar occupies four input bytes and needs a surrogate pair.
+        total = count + count
+      } | {
+        // A valid four-byte sequence starts at least four bytes before the end.
+        limit: u32 = len(src) - u32(3)
+        at: u32 = 0
+        // Saturating subtraction leaves the high bit set precisely for F0..FF.
+        while limit - at >= u32(16) {
+          block: simd.U8x16 = simd.load_u8x16(src, at)
+          wide: simd.U8x16 = simd.subs_u8x16(block, simd.splat_u8x16(u8(112)))
+          total = total + simd.popcount_u32(simd.movemask_u8x16(wide))
+          at = at + u32(16)
+        }
+        while at < limit {
+          total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
+          at = at + u32(1)
+        }
+      }
+    }
+    .Ok(total)
+  }
+// The preflight has validated the complete view. Every iteration starts at a
+// scalar boundary, so its lead determines the width and all loads fit.
+utf8_validated_scalar: (src: []u8, at: u32): TextScalar {
+  first: u32 = u32(src[at])
+  first < u32(128) ? { TextScalar { value: first, next: at + u32(1) } } | {
+    second: u32 = u32(src[at + u32(1)])
+    first < u32(224) ? {
+      TextScalar { value: utf8_value2(first, second), next: at + u32(2) }
+    } | {
+      third: u32 = u32(src[at + u32(2)])
+      first < u32(240) ? {
+        TextScalar { value: utf8_value3(first, second, third), next: at + u32(3) }
+      } | {
+        fourth: u32 = u32(src[at + u32(3)])
+        TextScalar { value: utf8_value4(first, second, third, fourth), next: at + u32(4) }
+      }
     }
   }
-  !valid ? { .Err(.InvalidEncoding) } | total > u64(4294967295) ? { .Err(.SizeOverflow) } | { .Ok(u32_trunc_u64(total)) }
 }
+
 pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf16_size(src)
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
-        written: Result[u32, TextError] = utf16_encode(dst, out, item.value)
-        assert(text_result_ok(written))
-        out = out + text_result_value(written)
-        at = item.next
+      // Only ASCII can use one UTF-16 unit per validated UTF-8 byte.
+      needed == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          dst[at] = u16(src[at])
+          at = at + u32(1)
+        }
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          written: u32 = utf16_store_scalar(dst, out, item.value)
+          out = out + written
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }
@@ -214,16 +277,34 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
-        written: Result[u32, TextError] = utf32_encode(dst, out, item.value)
-        assert(text_result_ok(written))
-        out = out + text_result_value(written)
-        at = item.next
+      // A validated UTF-8 view has one scalar per byte only for ASCII.
+      needed == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          dst[at] = u32(src[at])
+          at = at + u32(1)
+        }
+      } | needed == len(src) / u32(4) ? {
+        // Each scalar uses at most four bytes. Equality here requires all four
+        // for every scalar, so the source offset follows from the output index.
+        out: u32 = 0
+        while out < needed {
+          at: u32 = out * u32(4)
+          dst[out] = utf8_value4(u32(src[at]), u32(src[at + u32(1)]),
+            u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+          out = out + u32(1)
+        }
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          dst[out] = item.value
+          out = out + u32(1)
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }
@@ -391,6 +472,14 @@ pub utf32_to_utf16: (dst: [*]u16, src: []u32): Result[u32, TextError] {
     }
   }
 }
+
+// A string carries UTF-8 validity. These predicates only compare the requested bytes.
+pub has_prefix: (src: string, prefix: string): Bool =
+  bytes.has_prefix(str_bytes(src), str_bytes(prefix))
+pub has_suffix: (src: string, suffix: string): Bool =
+  bytes.has_suffix(str_bytes(src), str_bytes(suffix))
+pub match_at: (src: string, needle: string, offset: u32): Bool =
+  bytes.match_at(str_bytes(src), str_bytes(needle), offset)
 
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }
@@ -1285,34 +1374,48 @@ pub utf8_to_utf16_bytes_size: (src: []u8): Result[u32, TextError] {
   }
 }
 
+// Write one unit into the capacity already checked by the converter.
+utf16_store_bytes: (dst: [*]u8, out: u32, unit: u16, big_endian: Bool): () {
+  lo: u8 = u8_trunc_u16(unit)
+  hi: u8 = u8_trunc_u16(unit >> u16(8))
+  big_endian ? {
+    dst[out] = hi
+    dst[out + u32(1)] = lo
+  } | {
+    dst[out] = lo
+    dst[out + u32(1)] = hi
+  }
+}
+
 pub utf8_to_utf16_bytes: (dst: [*]u8, src: []u8, big_endian: Bool): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf16_bytes_size(src)
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = text_decoded(utf8_decode(src, at))
-        units: [2]u16
-        pair: [*]u16 = span(&units)
-        width: u32 = text_result_value(utf16_encode(pair, u32(0), item.value))
-        i: u32 = 0
-        while i < width {
-          unit: u32 = u32(pair[i])
-          big_endian ? {
-            dst[out] = u8_trunc_u32(unit >> u32(8))
-            dst[out + u32(1)] = u8_trunc_u32(unit & u32(255))
-          } | {
-            dst[out] = u8_trunc_u32(unit & u32(255))
-            dst[out + u32(1)] = u8_trunc_u32(unit >> u32(8))
-          }
-          out = out + u32(2)
-          i = i + u32(1)
+      needed / u32(2) == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          utf16_store_bytes(dst, at * u32(2), u16(src[at]), big_endian)
+          at = at + u32(1)
         }
-        at = item.next
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          item.value < u32(65536) ? {
+            utf16_store_bytes(dst, out, u16_trunc_u32(item.value), big_endian)
+            out = out + u32(2)
+          } | {
+            rest: u32 = item.value - u32(65536)
+            utf16_store_bytes(dst, out, utf16_high_surrogate(rest), big_endian)
+            utf16_store_bytes(dst, out + u32(2), utf16_low_surrogate(rest), big_endian)
+            out = out + u32(4)
+          }
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }

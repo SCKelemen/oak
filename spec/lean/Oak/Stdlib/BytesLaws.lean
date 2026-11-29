@@ -51,7 +51,7 @@ theorem find_empty (needle : UInt8) (fuel : Nat) :
 
 /-- A scan that advances one index at a time needs fuel only through its first
 stopping position, including the final guard evaluation. -/
-private theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
+theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UInt32 → Bool)
     (step : ∀ i f, loop i (f + 1) = if advance i then loop (i + 1) f else some i)
     (k : UInt32) (hprefix : ∀ j < k, advance j = true) (stop : advance k = false)
     (fuel : Nat) (i : UInt32) (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
@@ -246,7 +246,7 @@ theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
 
 /-! ## Range guards -/
 
-private theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
+theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
     n.toUInt32.toNat = n := by
   show (UInt32.ofNat _).toNat = _
   rw [UInt32.toNat_ofNat']
@@ -289,7 +289,7 @@ theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
 
 /-! ## Binary pattern matching -/
 
-private theorem first_stop (p : Nat → Prop) (n : Nat) :
+theorem first_stop (p : Nat → Prop) (n : Nat) :
     ∃ k, k ≤ n ∧ (∀ j < k, p j) ∧ (k = n ∨ ¬p k) := by
   induction n with
   | zero => exact ⟨0, by omega, by omega, .inl rfl⟩

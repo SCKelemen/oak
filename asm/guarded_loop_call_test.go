@@ -46,6 +46,20 @@ done:
   while i < len(v) { assert(i != u32(1234) || n != u32(1)); i = i + u32(1) }
   true
 }`
+	const headerScan = `scan: (v: []u32, n: u32) -> Bool {
+  i: u32 = u32(0)
+  while keep(v, i, n) { i = i + u32(1) }
+  true
+}`
+	keep, err := parseSignatureWithBody(`keep: (v: []u32, i: u32, n: u32) -> Bool {
+  assert(i != u32(1234) || n != u32(1))
+  i < len(v)
+}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orCode := strings.Replace(code, "cbz w19, done", "cbnz w19, done", 1)
+	orCode = strings.Replace(orCode, "mov w0, w19", "mov w0, #1", 1)
 	const opaque = `scan: (n: u32) -> Bool {
   assert(n != u32(1234))
   i: u32 = u32(0)
@@ -62,6 +76,10 @@ done:
 		{"eager opaque partial call", opaqueSource, opaque, strings.Replace(opaqueCode, "  cbz w19, done\n", "", 1), VerdictWitnessed},
 		{"ordinary conditional still skips", "take ? scan(v, n) | false", checkedRead, strings.Replace(code, "  cbz w19, done\n", "", 1), VerdictMismatch},
 		{"matching guard", "take && scan(v, n)", checkedRead, code, VerdictProven},
+		{"guarded header helper", "take && scan(v, n)", headerScan, code, VerdictProven},
+		{"wrong argument in header helper", "take && scan(v, n)", headerScan, strings.Replace(code, "  bl scan", "  add w2, w2, #1\n  bl scan", 1), VerdictWitnessed},
+		{"or skips header helper", "take || scan(v, n)", headerScan, orCode, VerdictProven},
+		{"eager or header helper", "take || scan(v, n)", headerScan, strings.Replace(orCode, "  cbnz w19, done\n", "", 1), VerdictWitnessed},
 		{"eager trap", "take && scan(v, n)", checkedRead, strings.Replace(code, "  cbz w19, done\n", "", 1), VerdictMismatch},
 		{"matching rare root trap", "take && scan(v, n)", rootGuard, code, VerdictProven},
 		{"wrong argument before loop", "take && scan(v, n)", rootGuard, strings.Replace(code, "  bl scan", "  add w2, w2, #1\n  bl scan", 1), VerdictWitnessed},
@@ -82,7 +100,7 @@ done:
 				t.Fatal(es)
 			}
 			fn := u.Functions[0]
-			fn.Callees = map[string]*ast.FunctionStatement{"scan": callee}
+			fn.Callees = map[string]*ast.FunctionStatement{"scan": callee, "keep": keep}
 			if findings := Check(fn, sig, map[string]bool{"scan": true}); len(findings) != 0 {
 				t.Fatal(findings)
 			}

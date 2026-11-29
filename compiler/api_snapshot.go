@@ -38,7 +38,14 @@ func (comp Compilation) APISnapshot(version string) Stage[packageapi.Snapshot] {
 
 func buildAPISnapshot(packageName, version string, model *SemanticModel, options Options) (packageapi.Snapshot, error) {
 	identity := func(text string) string { return text }
-	return snapshotDeclarations(packageName, version, model.PublicRoot, model.TypeChecker, options, identity)
+	var fullProgram *ast.Program
+	if model != nil && model.Tree != nil {
+		fullProgram = model.Tree.Root
+	}
+	if fullProgram == nil && model != nil {
+		fullProgram = model.PublicRoot
+	}
+	return snapshotDeclarationsWithModel(packageName, version, model.PublicRoot, fullProgram, model.TypeChecker, options, identity)
 }
 
 // snapshotDeclarations projects the public declarations of one program as a
@@ -48,10 +55,15 @@ func buildAPISnapshot(packageName, version string, model *SemanticModel, options
 // name and type text in the package's own spelling, so both routes yield the
 // snapshot a directory package would.
 func snapshotDeclarations(packageName, version string, program *ast.Program, checker *typechecker.TypeChecker, options Options, spell func(string) string) (packageapi.Snapshot, error) {
-	layouts, err := resolvePublicStructLayouts(program, options)
+	return snapshotDeclarationsWithModel(packageName, version, program, program, checker, options, spell)
+}
+
+func snapshotDeclarationsWithModel(packageName, version string, program *ast.Program, fullProgram *ast.Program, checker *typechecker.TypeChecker, options Options, spell func(string) string) (packageapi.Snapshot, error) {
+	layouts, err := resolvePublicStructLayoutsWithModel(program, fullProgram, checker, options)
 	if err != nil {
 		return packageapi.Snapshot{}, fmt.Errorf("public ABI projection failed: %w", err)
 	}
+	effects := newAPIEffectIndex(fullProgram, checker)
 
 	snapshot := packageapi.Snapshot{
 		Package: packageName,
@@ -81,11 +93,23 @@ func snapshotDeclarations(packageName, version string, program *ast.Program, che
 			}
 			name, kind = declaration.Name.Value, "interface"
 			typeIdentity, err = canonicalInterfaceDeclaration(declaration)
+		case *ast.TagDeclaration:
+			if declaration.Name == nil || !declaration.Exported {
+				continue
+			}
+			name, kind = declaration.Name.Value, "tag"
+			typeIdentity, err = canonicalTagDeclaration(declaration)
+		case *ast.ProtocolDeclaration:
+			if declaration.Name == nil || !declaration.Exported {
+				continue
+			}
+			name, kind = declaration.Name.Value, "protocol"
+			typeIdentity, err = canonicalProtocolDeclaration(declaration)
 		default:
 			continue
 		}
 		if err != nil {
-			return packageapi.Snapshot{}, fmt.Errorf("public type %q: %w", name, err)
+			return packageapi.Snapshot{}, fmt.Errorf("public %s %q: %w", kind, name, err)
 		}
 		abi := ""
 		if concreteStruct {
@@ -116,6 +140,18 @@ func snapshotDeclarations(packageName, version string, program *ast.Program, che
 			if declaration.Name == nil || !declaration.Exported {
 				continue
 			}
+			if declaration.Theorem {
+				typeIdentity, err := canonicalTheoremDeclaration(declaration, checker)
+				if err != nil {
+					return packageapi.Snapshot{}, fmt.Errorf("public theorem %q: %w", declaration.Name.Value, err)
+				}
+				snapshot.Exports[spell(declaration.Name.Value)] = packageapi.Export{
+					Kind: "theorem",
+					Type: spell(typeIdentity),
+				}
+				continue
+			}
+			effectsText, forbidsText := effects.summarize(declaration)
 			if declaration.Receiver != nil {
 				receiver, err := canonicalTypeExpression(declaration.Receiver.Type)
 				if err != nil {
@@ -126,38 +162,60 @@ func snapshotDeclarations(packageName, version string, program *ast.Program, che
 				if err != nil {
 					return packageapi.Snapshot{}, fmt.Errorf("public method %q: %w", name, err)
 				}
-				snapshot.Exports[spell(name)] = packageapi.Export{Kind: kind, Type: spell(typeIdentity)}
+				snapshot.Exports[spell(name)] = packageapi.Export{
+					Kind:    kind,
+					Type:    spell(typeIdentity),
+					Effects: effectsText,
+					Forbids: forbidsText,
+				}
 				continue
 			}
 			name, kind = declaration.Name.Value, "function"
+			// An explicit C ABI export is part of the public surface: its symbol
+			// is the function's ABI identity, so renaming or removing it is a
+			// major change (docs/spec/92-ffi.md section 2.9).
+			abi := ""
+			if declaration.ExportSymbol != "" {
+				abi = "c-export " + declaration.ExportSymbol
+			}
+			scheme, ok := checker.Env().Get(name)
+			if !ok || scheme == nil || scheme.Type == nil {
+				typeIdentity, err := canonicalFunctionDeclaration(declaration)
+				if err != nil {
+					return packageapi.Snapshot{}, fmt.Errorf("public function %q: %w", name, err)
+				}
+				snapshot.Exports[spell(name)] = packageapi.Export{
+					Kind:    kind,
+					Type:    spell(typeIdentity),
+					ABI:     abi,
+					Effects: effectsText,
+					Forbids: forbidsText,
+				}
+				continue
+			}
+			snapshot.Exports[spell(name)] = packageapi.Export{
+				Kind:    kind,
+				Type:    spell(canonicalSchemeWithFunction(scheme, declaration)),
+				ABI:     abi,
+				Effects: effectsText,
+				Forbids: forbidsText,
+			}
 		case *ast.VariableDeclaration:
 			if declaration.Name == nil || !declaration.Exported {
 				continue
 			}
 			name, kind = declaration.Name.Value, "value"
+			scheme, ok := checker.Env().Get(name)
+			if !ok || scheme == nil || scheme.Type == nil {
+				return packageapi.Snapshot{}, fmt.Errorf("public %s %q has no checked type", kind, name)
+			}
+			snapshot.Exports[spell(name)] = packageapi.Export{
+				Kind: kind,
+				Type: spell(canonicalSchemeWithSyntax(scheme, declaration.Type)),
+			}
 		default:
 			continue
 		}
-		// An explicit C ABI export is part of the public surface: its symbol
-		// is the function's ABI identity, so renaming or removing it is a
-		// major change (docs/spec/92-ffi.md section 2.9).
-		abi := ""
-		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.ExportSymbol != "" {
-			abi = "c-export " + function.ExportSymbol
-		}
-		scheme, ok := checker.Env().Get(name)
-		if function, isFunction := statement.(*ast.FunctionStatement); isFunction && (!ok || scheme == nil || scheme.Type == nil) {
-			typeIdentity, err := canonicalFunctionDeclaration(function)
-			if err != nil {
-				return packageapi.Snapshot{}, fmt.Errorf("public function %q: %w", name, err)
-			}
-			snapshot.Exports[spell(name)] = packageapi.Export{Kind: kind, Type: spell(typeIdentity), ABI: abi}
-			continue
-		}
-		if !ok || scheme == nil || scheme.Type == nil {
-			return packageapi.Snapshot{}, fmt.Errorf("public %s %q has no checked type", kind, name)
-		}
-		snapshot.Exports[spell(name)] = packageapi.Export{Kind: kind, Type: spell(canonicalScheme(scheme)), ABI: abi}
 	}
 	return snapshot, nil
 }
@@ -194,6 +252,9 @@ func canonicalADTDeclaration(declaration *ast.ADTType, checker *typechecker.Type
 			base, err := canonicalTypeExpression(variant.Payload)
 			if err != nil {
 				return "", "", false, err
+			}
+			if declaration.Refinement != nil {
+				return "alias", "alias" + parameters + "(" + base + " where " + canonicalNodeText(declaration.Refinement) + ")", false, nil
 			}
 			return "alias", "alias" + parameters + "(" + base + ")", false, nil
 		}
@@ -264,6 +325,340 @@ func canonicalInterfaceDeclaration(declaration *ast.InterfaceType) (string, erro
 	return "interface" + parameters + "{" + strings.Join(methods, ";") + "}", nil
 }
 
+func canonicalTagDeclaration(declaration *ast.TagDeclaration) (string, error) {
+	if declaration.Opaque {
+		return "opaque", nil
+	}
+	if declaration.Schema == nil {
+		return "", fmt.Errorf("missing tag schema")
+	}
+	schemaIdentity, err := canonicalTypeExpression(declaration.Schema)
+	if err != nil {
+		return "", err
+	}
+	return "tag" + strings.TrimPrefix(schemaIdentity, "record"), nil
+}
+
+func canonicalProtocolDeclaration(declaration *ast.ProtocolDeclaration) (string, error) {
+	parts := make([]string, 0, 8)
+	if len(declaration.Resources) > 0 {
+		resources := make([]string, 0, len(declaration.Resources))
+		for _, r := range declaration.Resources {
+			if r != nil {
+				resources = append(resources, r.Value)
+			}
+		}
+		sort.Strings(resources)
+		parts = append(parts, "resources="+strings.Join(resources, ","))
+	}
+	if declaration.Initial != nil {
+		parts = append(parts, "initial="+declaration.Initial.Value)
+	}
+	if len(declaration.Facts) > 0 {
+		facts := make([]string, 0, len(declaration.Facts))
+		for _, fact := range declaration.Facts {
+			if fact == nil || fact.Name == nil {
+				return "", fmt.Errorf("invalid protocol fact")
+			}
+			markers := make([]string, 0, len(fact.Markers))
+			for _, m := range fact.Markers {
+				if m != nil {
+					markers = append(markers, m.Value)
+				}
+			}
+			facts = append(facts, fact.Name.Value+"="+strings.Join(markers, "|"))
+		}
+		sort.Strings(facts)
+		parts = append(parts, "facts="+strings.Join(facts, ","))
+	}
+	if declaration.Data != nil {
+		dataIdentity, err := canonicalTypeExpression(declaration.Data)
+		if err != nil {
+			return "", fmt.Errorf("protocol data: %w", err)
+		}
+		parts = append(parts, "data="+dataIdentity)
+	}
+	if declaration.Init != nil {
+		names := make([]string, 0, len(declaration.Init.Fields))
+		for name := range declaration.Init.Fields {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		initFields := make([]string, 0, len(names))
+		for _, name := range names {
+			initFields = append(initFields, name+":"+canonicalNodeText(declaration.Init.Fields[name]))
+		}
+		parts = append(parts, "init={"+strings.Join(initFields, ",")+"}")
+	}
+	if len(declaration.Transitions) > 0 {
+		transitions := make([]string, 0, len(declaration.Transitions))
+		for _, t := range declaration.Transitions {
+			if t == nil || t.Name == nil || t.From == nil || t.To == nil {
+				return "", fmt.Errorf("invalid protocol transition")
+			}
+			var b strings.Builder
+			b.WriteString(t.Name.Value)
+			if t.Param != nil {
+				paramType, err := canonicalTypeExpression(t.Param.Type)
+				if err != nil {
+					return "", fmt.Errorf("transition %q parameter: %w", t.Name.Value, err)
+				}
+				paramName := ""
+				if t.Param.Name != nil {
+					paramName = t.Param.Name.Value + ":"
+				}
+				b.WriteString("(" + paramName + paramType + ")")
+			}
+			b.WriteString(":" + t.From.Value + "->" + t.To.Value)
+			if t.Guard != nil {
+				b.WriteString(" when " + canonicalNodeText(t.Guard))
+			}
+			if t.Effects != nil {
+				b.WriteString(" then " + canonicalNodeText(t.Effects))
+			}
+			if t.Callable != nil {
+				b.WriteString(" via ")
+				if t.Trusted {
+					b.WriteString("unsafe ")
+				}
+				if t.CallableType != nil {
+					b.WriteString(t.CallableType.Value + ".")
+				}
+				b.WriteString(t.Callable.Value)
+				if len(t.Modes) > 0 {
+					modes := make([]string, 0, len(t.Modes))
+					for _, m := range t.Modes {
+						if m == nil || m.Name == nil {
+							continue
+						}
+						if m.Contract != nil {
+							contract := m.Name.Value + "(" + strings.Join(m.Contract.Modes, ",") + ")"
+							if m.Contract.ReturnsFresh {
+								contract += ":fresh"
+							}
+							modes = append(modes, contract)
+							continue
+						}
+						modes = append(modes, m.Mode+" "+m.Name.Value)
+					}
+					b.WriteString("(" + strings.Join(modes, ",") + ")")
+				}
+				if t.Result != nil {
+					b.WriteString(":" + t.Result.Kind)
+					if len(t.Result.Names) > 0 {
+						resultNames := make([]string, 0, len(t.Result.Names))
+						for _, n := range t.Result.Names {
+							if n != nil {
+								resultNames = append(resultNames, n.Value)
+							}
+						}
+						b.WriteString(" " + strings.Join(resultNames, ","))
+					}
+				}
+			}
+			transitions = append(transitions, b.String())
+		}
+		parts = append(parts, "transitions=["+strings.Join(transitions, ";")+"]")
+	}
+	if len(declaration.Fairness) > 0 {
+		fairness := make([]string, 0, len(declaration.Fairness))
+		for _, f := range declaration.Fairness {
+			if f == nil || f.Step == nil {
+				continue
+			}
+			kind := "weak"
+			if f.Strong {
+				kind = "strong"
+			}
+			fairness = append(fairness, kind+":"+f.Step.Value)
+		}
+		sort.Strings(fairness)
+		parts = append(parts, "fairness=["+strings.Join(fairness, ",")+"]")
+	}
+	if len(declaration.Liveness) > 0 {
+		liveness := make([]string, 0, len(declaration.Liveness))
+		for _, l := range declaration.Liveness {
+			if l == nil || l.Target == nil {
+				continue
+			}
+			if l.From != nil {
+				liveness = append(liveness, canonicalNodeText(l.From)+"->"+canonicalNodeText(l.Target))
+			} else {
+				liveness = append(liveness, canonicalNodeText(l.Target))
+			}
+		}
+		sort.Strings(liveness)
+		parts = append(parts, "liveness=["+strings.Join(liveness, ";")+"]")
+	}
+	return "protocol{" + strings.Join(parts, ";") + "}", nil
+}
+
+func canonicalTheoremDeclaration(declaration *ast.FunctionStatement, checker *typechecker.TypeChecker) (string, error) {
+	var checkedFn *typechecker.FunctionType
+	if checker != nil && declaration.Name != nil {
+		if scheme, ok := checker.Env().Get(declaration.Name.Value); ok && scheme != nil {
+			checkedFn, _ = scheme.Type.(*typechecker.FunctionType)
+		}
+	}
+	params := make([]string, 0, len(declaration.Parameters))
+	for i, param := range declaration.Parameters {
+		if param == nil {
+			return "", fmt.Errorf("invalid theorem parameter")
+		}
+		var typeText string
+		if checkedFn != nil && i < len(checkedFn.Parameters) {
+			typeText = canonicalCheckedTypeWithSyntax(checkedFn.Parameters[i], param.Type)
+		} else {
+			var err error
+			typeText, err = canonicalTypeExpression(param.Type)
+			if err != nil {
+				return "", err
+			}
+		}
+		if param.Name != nil {
+			params = append(params, param.Name.Value+":"+typeText)
+		} else {
+			params = append(params, typeText)
+		}
+	}
+	bodyText := canonicalNodeText(declaration.Body)
+	if _, isBlock := declaration.Body.(*ast.BlockExpression); !isBlock {
+		bodyText = "{ " + bodyText + " }"
+	}
+	return "theorem(" + strings.Join(params, ",") + ")" + bodyText, nil
+}
+
+func canonicalBlockText(block *ast.BlockStatement) string {
+	if block == nil {
+		return ""
+	}
+	parts := make([]string, 0, len(block.Statements))
+	for _, stmt := range block.Statements {
+		if stmt == nil {
+			continue
+		}
+		parts = append(parts, strings.TrimSpace(stmt.String()))
+	}
+	body := strings.Join(parts, "; ")
+	if block.Order != "" {
+		return "order " + block.Order + " { " + body + " }"
+	}
+	return body
+}
+
+func canonicalNodeText(node ast.Node) string {
+	if node == nil {
+		return ""
+	}
+	switch n := node.(type) {
+	case *ast.BlockExpression:
+		if n.Block == nil {
+			return "{}"
+		}
+		if n.Block.Order != "" {
+			return canonicalBlockText(n.Block)
+		}
+		return "{ " + canonicalBlockText(n.Block) + " }"
+	case *ast.BlockStatement:
+		return "{ " + canonicalBlockText(n) + " }"
+	default:
+		return strings.TrimSpace(node.String())
+	}
+}
+
+func canonicalEffectNames(effects []*ast.EffectName) []string {
+	seen := make(map[string]bool, len(effects))
+	names := make([]string, 0, len(effects))
+	for _, e := range effects {
+		if e == nil {
+			continue
+		}
+		key := effectKey(e)
+		if !seen[key] {
+			seen[key] = true
+			names = append(names, key)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func canonicalEffectClause(keyword string, names []string) string {
+	return keyword + "{" + strings.Join(names, ",") + "}"
+}
+
+type apiEffectIndex struct {
+	functions map[string]*ast.FunctionStatement
+	globals   *effectBinding
+	facts     map[string]*effectFacts
+	checker   *typechecker.TypeChecker
+}
+
+func newAPIEffectIndex(fullProgram *ast.Program, checker *typechecker.TypeChecker) *apiEffectIndex {
+	if fullProgram == nil {
+		return nil
+	}
+	functions, order := effectFunctions(fullProgram)
+	globals := globalEffectBindings(fullProgram, checker)
+	facts := make(map[string]*effectFacts, len(order))
+	for _, name := range order {
+		facts[name] = collectEffectFacts(functions[name], functions, globals, checker)
+	}
+	return &apiEffectIndex{
+		functions: functions,
+		globals:   globals,
+		facts:     facts,
+		checker:   checker,
+	}
+}
+
+func (idx *apiEffectIndex) summarize(fn *ast.FunctionStatement) (effectsText, forbidsText string) {
+	if fn == nil {
+		return "", ""
+	}
+	if len(fn.Forbids) > 0 {
+		forbidsText = canonicalEffectClause("forbids", canonicalEffectNames(fn.Forbids))
+	}
+	names := make(map[string]bool)
+	for _, e := range fn.Effects {
+		if e != nil {
+			names[effectKey(e)] = true
+		}
+	}
+	unknown := false
+	if idx != nil {
+		key := fn.BindingName()
+		own := idx.facts[key]
+		if own == nil {
+			own = collectEffectFacts(fn, idx.functions, idx.globals, idx.checker)
+		}
+		if own != nil {
+			reachable := reachableEffects(key, own, idx.facts)
+			for effect := range reachable.effects {
+				names[effect] = true
+			}
+			unknown = reachable.unknownSite != ""
+		}
+	} else {
+		foreign := fn.ExternSymbol != "" || fn.AsmBacked || fn.Body == nil
+		if foreign && !fn.EffectsDeclared {
+			unknown = true
+		}
+	}
+	sorted := make([]string, 0, len(names)+1)
+	for name := range names {
+		sorted = append(sorted, name)
+	}
+	sort.Strings(sorted)
+	if unknown {
+		sorted = append(sorted, "?")
+	}
+	if len(sorted) > 0 || fn.EffectsDeclared {
+		effectsText = canonicalEffectClause("effects", sorted)
+	}
+	return effectsText, forbidsText
+}
+
 func canonicalTypeParameters(parameters []*ast.TypeParameter) (string, error) {
 	parts := make([]string, 0, len(parameters))
 	for _, parameter := range parameters {
@@ -323,6 +718,9 @@ func canonicalFunctionDeclaration(function *ast.FunctionStatement) (string, erro
 		if err != nil {
 			return "", err
 		}
+		if retFn, isRetFn := function.ReturnType.(*ast.FunctionTypeExpression); isRetFn && retFn.EffectsDeclared {
+			result = "(" + result + ")"
+		}
 	}
 	prefix := ""
 	if len(typeParameters) != 0 {
@@ -375,8 +773,51 @@ func canonicalTypeExpression(expression ast.Expression) (string, error) {
 			if err != nil {
 				return "", err
 			}
+			if retFn, isRetFn := value.Return.(*ast.FunctionTypeExpression); isRetFn && (retFn.EffectsDeclared || value.EffectsDeclared) {
+				result = "(" + result + ")"
+			}
 		}
-		return "fn(" + strings.Join(parameters, ",") + ")->" + result, nil
+		row := ""
+		if value.EffectsDeclared {
+			row = " " + canonicalEffectClause("effects", canonicalEffectNames(value.Effects))
+		}
+		return "fn(" + strings.Join(parameters, ",") + ")->" + result + row, nil
+	case *ast.IndexExpression:
+		if value == nil {
+			return "", fmt.Errorf("nil indexed type")
+		}
+		base, err := canonicalTypeExpression(value.Left)
+		if err != nil {
+			return "", err
+		}
+		if value.TypeForm == ast.IndexGenericType {
+			if intLit, ok := value.Index.(*ast.IntegerLiteral); ok {
+				return appendGenericArgumentCanonical(base, strconv.FormatInt(intLit.Value, 10)), nil
+			}
+			arg, err := canonicalTypeExpression(value.Index)
+			if err != nil {
+				return "", err
+			}
+			return appendGenericArgumentCanonical(base, arg), nil
+		}
+		switch index := value.Index.(type) {
+		case *ast.Identifier:
+			if index.Value == "" {
+				return "[]" + base, nil
+			}
+			if index.Value == "*" {
+				return "[*]" + base, nil
+			}
+			return appendGenericArgumentCanonical(base, canonicalTypeText(index.Value)), nil
+		case *ast.IntegerLiteral:
+			return "[" + strconv.FormatInt(index.Value, 10) + "]" + base, nil
+		default:
+			arg, err := canonicalTypeExpression(value.Index)
+			if err != nil {
+				return "", err
+			}
+			return appendGenericArgumentCanonical(base, arg), nil
+		}
 	case *ast.InfixExpression:
 		if value.Operator == "&" || value.Operator == "|" {
 			left, err := canonicalTypeExpression(value.Left)
@@ -397,6 +838,24 @@ func canonicalTypeExpression(expression ast.Expression) (string, error) {
 		return "", err
 	}
 	return canonicalTypeText(identity), nil
+}
+
+func appendGenericArgumentCanonical(base, argument string) string {
+	if strings.HasSuffix(base, "]") {
+		depth := 0
+		for i := len(base) - 1; i >= 0; i-- {
+			switch base[i] {
+			case ']':
+				depth++
+			case '[':
+				depth--
+				if depth == 0 {
+					return base[:len(base)-1] + "," + argument + "]"
+				}
+			}
+		}
+	}
+	return base + "[" + argument + "]"
 }
 
 func canonicalDefinitionType(typ semir.Type) string {
@@ -454,7 +913,7 @@ func canonicalDefinitionType(typ semir.Type) string {
 	}
 }
 
-func canonicalScheme(scheme *typechecker.TypeScheme) string {
+func canonicalSchemePrefix(scheme *typechecker.TypeScheme) string {
 	vars := append([]string(nil), scheme.TypeVars...)
 	constraints := make([]string, 0, len(scheme.Constraints))
 	for _, constraint := range scheme.Constraints {
@@ -470,12 +929,135 @@ func canonicalScheme(scheme *typechecker.TypeScheme) string {
 	if len(constraints) != 0 {
 		prefix += "where[" + strings.Join(constraints, ",") + "]."
 	}
-	return prefix + canonicalCheckedType(scheme.Type)
+	return prefix
+}
+
+func canonicalScheme(scheme *typechecker.TypeScheme) string {
+	return canonicalSchemePrefix(scheme) + canonicalCheckedType(scheme.Type)
+}
+
+func canonicalSchemeWithFunction(scheme *typechecker.TypeScheme, fn *ast.FunctionStatement) string {
+	if fn == nil {
+		return canonicalScheme(scheme)
+	}
+	fnType, isFn := scheme.Type.(*typechecker.FunctionType)
+	if !isFn {
+		return canonicalScheme(scheme)
+	}
+	params := make([]string, 0, len(fnType.Parameters))
+	for i, parameter := range fnType.Parameters {
+		var paramSyntax ast.Expression
+		if i < len(fn.Parameters) && fn.Parameters[i] != nil {
+			paramSyntax = fn.Parameters[i].Type
+		}
+		params = append(params, canonicalCheckedTypeWithSyntax(parameter, paramSyntax))
+	}
+	if fnType.Variadic && len(params) != 0 {
+		params[len(params)-1] = "..." + strings.TrimPrefix(params[len(params)-1], "[]")
+	}
+	result := canonicalCheckedTypeWithSyntax(fnType.ReturnType, fn.ReturnType)
+	if retFn, isRetFn := fn.ReturnType.(*ast.FunctionTypeExpression); isRetFn && retFn.EffectsDeclared {
+		result = "(" + result + ")"
+	}
+	return canonicalSchemePrefix(scheme) + "fn(" + strings.Join(params, ",") + ")->" + result
+}
+
+func canonicalSchemeWithSyntax(scheme *typechecker.TypeScheme, syntax ast.Expression) string {
+	if syntax == nil {
+		return canonicalScheme(scheme)
+	}
+	return canonicalSchemePrefix(scheme) + canonicalCheckedTypeWithSyntax(scheme.Type, syntax)
+}
+
+func canonicalCheckedTypeWithSyntax(typ typechecker.Type, syntax ast.Expression) string {
+	if syntax == nil {
+		return canonicalCheckedType(typ)
+	}
+	switch value := typ.(type) {
+	case *typechecker.FunctionType:
+		fnSyntax, ok := syntax.(*ast.FunctionTypeExpression)
+		if !ok {
+			return canonicalCheckedType(typ)
+		}
+		params := make([]string, 0, len(value.Parameters))
+		for i, parameter := range value.Parameters {
+			var paramSyntax ast.Expression
+			if i < len(fnSyntax.Parameters) {
+				paramSyntax = fnSyntax.Parameters[i]
+			}
+			params = append(params, canonicalCheckedTypeWithSyntax(parameter, paramSyntax))
+		}
+		if value.Variadic && len(params) != 0 {
+			params[len(params)-1] = "..." + strings.TrimPrefix(params[len(params)-1], "[]")
+		}
+		result := canonicalCheckedTypeWithSyntax(value.ReturnType, fnSyntax.Return)
+		if retFn, isRetFn := fnSyntax.Return.(*ast.FunctionTypeExpression); isRetFn && (retFn.EffectsDeclared || fnSyntax.EffectsDeclared) {
+			result = "(" + result + ")"
+		}
+		row := ""
+		if fnSyntax.EffectsDeclared {
+			row = " " + canonicalEffectClause("effects", canonicalEffectNames(fnSyntax.Effects))
+		}
+		return "fn(" + strings.Join(params, ",") + ")->" + result + row
+	case *typechecker.ArrayType:
+		idxSyntax, ok := syntax.(*ast.IndexExpression)
+		if !ok {
+			return canonicalCheckedType(typ)
+		}
+		prefix := "[" + strconv.FormatInt(value.Length, 10) + "]"
+		if value.IsSpan {
+			prefix = "[*]"
+		} else if value.IsSlice {
+			prefix = "[]"
+		}
+		return prefix + canonicalCheckedTypeWithSyntax(value.ElementType, idxSyntax.Left)
+	case *typechecker.GenericType:
+		idxSyntax, ok := syntax.(*ast.IndexExpression)
+		if !ok {
+			return canonicalCheckedType(typ)
+		}
+		_, syntaxArgs, flatOK := flattenGenericApplication(idxSyntax)
+		if !flatOK || len(syntaxArgs) != len(value.TypeArgs) {
+			return canonicalCheckedType(typ)
+		}
+		args := make([]string, 0, len(value.TypeArgs))
+		for i, arg := range value.TypeArgs {
+			args = append(args, canonicalCheckedTypeWithSyntax(arg, syntaxArgs[i]))
+		}
+		return modules.DemangleText(value.Name) + "[" + strings.Join(args, ",") + "]"
+	case *typechecker.RecordType:
+		if value.Name != "" {
+			return modules.DemangleText(value.Name)
+		}
+		recSyntax, ok := syntax.(*ast.RecordLiteral)
+		if !ok {
+			return canonicalCheckedType(typ)
+		}
+		names := make([]string, 0, len(value.Fields))
+		for name := range value.Fields {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		fields := make([]string, 0, len(names))
+		for _, name := range names {
+			fields = append(fields, name+":"+canonicalCheckedTypeWithSyntax(value.Fields[name], recSyntax.Fields[name]))
+		}
+		row := ""
+		if value.Open {
+			row = "|" + value.Row
+		}
+		return "record{" + strings.Join(fields, ",") + row + "}"
+	default:
+		return canonicalCheckedType(typ)
+	}
 }
 
 func canonicalCheckedType(typ typechecker.Type) string {
 	switch value := typ.(type) {
 	case *typechecker.PrimitiveType:
+		if value.Refinement != "" {
+			return modules.DemangleText(value.Refinement)
+		}
 		return canonicalTypeText(value.Name)
 	case *typechecker.StringType:
 		return value.String()
@@ -626,12 +1208,16 @@ type resolvedRecordLayout struct {
 }
 
 func resolvePublicStructLayouts(program *ast.Program, options Options) (map[string]resolvedRecordLayout, error) {
-	type pendingRecord struct {
+	return resolvePublicStructLayoutsWithModel(program, program, nil, options)
+}
+
+func resolvePublicStructLayoutsWithModel(program *ast.Program, fullProgram *ast.Program, checker *typechecker.TypeChecker, options Options) (map[string]resolvedRecordLayout, error) {
+	resolver := newAPILayoutResolver(program, fullProgram, checker, options)
+	type candidate struct {
 		name     string
-		record   *ast.RecordLiteral
 		required bool
 	}
-	pending := make([]pendingRecord, 0)
+	candidates := make([]candidate, 0)
 	for _, statement := range program.Statements {
 		declaration, ok := statement.(*ast.ADTType)
 		if !ok || declaration.Name == nil || len(declaration.TypeParams) != 0 || len(declaration.Variants) != 1 {
@@ -643,48 +1229,511 @@ func resolvePublicStructLayouts(program *ast.Program, options Options) (map[stri
 			// private and pub(opaque) structs are resolved on a best-effort
 			// basis in case a public struct embeds one, without blocking the
 			// snapshot when they hold non-ABI field types.
-			pending = append(pending, pendingRecord{
+			candidates = append(candidates, candidate{
 				name:     declaration.Name.Value,
-				record:   record,
 				required: declaration.Exported && !declaration.Opaque,
 			})
 		}
 	}
-	resolved := make(map[string]resolvedRecordLayout)
-	for len(pending) != 0 {
-		progress := false
-		next := pending[:0]
-		for _, declaration := range pending {
-			layout, spec, ok, err := resolveRecordLayout(declaration.record, resolved, options, program)
-			if err != nil {
-				if declaration.required {
-					return nil, fmt.Errorf("struct %q: %w", declaration.name, err)
-				}
-				continue
+	resolved := make(map[string]resolvedRecordLayout, len(candidates))
+	var unresolved []string
+	for _, c := range candidates {
+		layout, ok, err := resolver.placeNamed(c.name)
+		if err != nil {
+			if c.required {
+				return nil, fmt.Errorf("struct %q: %w", c.name, err)
 			}
-			if !ok {
-				next = append(next, declaration)
-				continue
-			}
-			resolved[declaration.name] = resolvedRecordLayout{representation: layout, spec: spec}
-			progress = true
+			continue
 		}
-		if !progress {
-			var unresolved []string
-			for _, declaration := range next {
-				if declaration.required {
-					unresolved = append(unresolved, declaration.name)
-				}
+		if !ok {
+			if c.required {
+				unresolved = append(unresolved, c.name)
 			}
-			if len(unresolved) > 0 {
-				sort.Strings(unresolved)
-				return nil, fmt.Errorf("cannot resolve layouts for %s", strings.Join(unresolved, ", "))
-			}
-			break
+			continue
 		}
-		pending = next
+		resolved[c.name] = layout
+	}
+	if len(unresolved) > 0 {
+		sort.Strings(unresolved)
+		return nil, fmt.Errorf("cannot resolve layouts for %s", strings.Join(unresolved, ", "))
 	}
 	return resolved, nil
+}
+
+type apiLayoutResolver struct {
+	options     Options
+	checker     *typechecker.TypeChecker
+	records     map[string]*ast.RecordLiteral
+	unions      map[string]*ast.ADTType
+	refinements map[string]ast.Expression
+	aliases     map[string]ast.Expression
+	templates   map[string]*ast.ADTType
+	resolved    map[string]resolvedRecordLayout
+	placing     map[string]bool
+}
+
+func newAPILayoutResolver(program, fullProgram *ast.Program, checker *typechecker.TypeChecker, options Options) *apiLayoutResolver {
+	r := &apiLayoutResolver{
+		options:     options,
+		checker:     checker,
+		records:     make(map[string]*ast.RecordLiteral),
+		unions:      make(map[string]*ast.ADTType),
+		refinements: make(map[string]ast.Expression),
+		aliases:     make(map[string]ast.Expression),
+		templates:   make(map[string]*ast.ADTType),
+		resolved:    make(map[string]resolvedRecordLayout),
+		placing:     make(map[string]bool),
+	}
+	register := func(declaration *ast.ADTType, overwrite bool) {
+		if declaration == nil || declaration.Name == nil {
+			return
+		}
+		name := declaration.Name.Value
+		if len(declaration.TypeParams) > 0 {
+			if overwrite || r.templates[name] == nil {
+				r.templates[name] = declaration
+			}
+			return
+		}
+		if !overwrite {
+			if _, exists := r.records[name]; exists {
+				return
+			}
+			if _, exists := r.unions[name]; exists {
+				return
+			}
+			if _, exists := r.refinements[name]; exists {
+				return
+			}
+			if _, exists := r.aliases[name]; exists {
+				return
+			}
+		}
+		if declaration.Refinement != nil {
+			if len(declaration.Variants) == 1 && declaration.Variants[0] != nil && declaration.Variants[0].Payload != nil {
+				r.refinements[name] = declaration.Variants[0].Payload
+			}
+			return
+		}
+		if literal, isRecord := recordShape(declaration); isRecord {
+			r.records[name] = literal
+			return
+		}
+		if len(declaration.Variants) == 1 && declaration.Variants[0] != nil &&
+			declaration.Variants[0].Name != nil && declaration.Variants[0].Name.Value == name &&
+			declaration.Variants[0].Payload != nil && declaration.Variants[0].Literal == nil {
+			r.aliases[name] = declaration.Variants[0].Payload
+			return
+		}
+		r.unions[name] = declaration
+	}
+	// Register the elaborated program first so cross-package types, stdlib
+	// templates (Option, Result), and elaborated field references win over
+	// unelaborated alias syntax in PublicRoot.
+	if fullProgram != nil {
+		for _, statement := range fullProgram.Statements {
+			if declaration, ok := statement.(*ast.ADTType); ok {
+				register(declaration, true)
+			}
+		}
+	}
+	if program != nil && program != fullProgram {
+		for _, statement := range program.Statements {
+			if declaration, ok := statement.(*ast.ADTType); ok {
+				register(declaration, false)
+			}
+		}
+	}
+	if checker != nil {
+		for _, specialized := range specializedInstantiationDeclarations(checker, r.templates) {
+			register(specialized, false)
+		}
+	}
+	return r
+}
+
+func (r *apiLayoutResolver) ptrBytes() uint32 {
+	if r.options.PtrSize == 32 {
+		return 4
+	}
+	return 8
+}
+
+func (r *apiLayoutResolver) intBytes() uint32 {
+	if r.options.IntSize == 32 {
+		return 4
+	}
+	return 8
+}
+
+func (r *apiLayoutResolver) fatPointerLayout(firstField string) (semir.Representation, bool, error) {
+	ptr := r.ptrBytes()
+	layout, err := semir.NaturalRecordLayout([]semir.RecordFieldRepresentation{
+		{Name: firstField, Size: ptr, Alignment: ptr},
+		{Name: "len", Size: 4, Alignment: 4},
+	})
+	if err != nil {
+		return semir.Representation{}, false, err
+	}
+	return layout, true, nil
+}
+
+func (r *apiLayoutResolver) placeNamed(name string) (resolvedRecordLayout, bool, error) {
+	if cached, ok := r.resolved[name]; ok {
+		return cached, true, nil
+	}
+	if r.placing[name] {
+		return resolvedRecordLayout{}, false, fmt.Errorf("%s contains itself by value", name)
+	}
+	r.placing[name] = true
+	defer delete(r.placing, name)
+
+	if record, ok := r.records[name]; ok {
+		layout, spec, placed, err := r.placeRecordLiteral(record)
+		if err != nil || !placed {
+			return resolvedRecordLayout{}, placed, err
+		}
+		res := resolvedRecordLayout{representation: layout, spec: spec}
+		r.resolved[name] = res
+		return res, true, nil
+	}
+	if union, ok := r.unions[name]; ok {
+		layout, placed, err := r.placeUnion(union)
+		if err != nil || !placed {
+			return resolvedRecordLayout{}, placed, err
+		}
+		res := resolvedRecordLayout{representation: layout}
+		r.resolved[name] = res
+		return res, true, nil
+	}
+	if base, ok := r.refinements[name]; ok {
+		rep, placed, err := r.typeRepresentation(name, base)
+		if err != nil || !placed {
+			return resolvedRecordLayout{}, placed, err
+		}
+		res := resolvedRecordLayout{representation: semir.Representation{Resolved: true, Size: rep.Size, Alignment: rep.Alignment}}
+		r.resolved[name] = res
+		return res, true, nil
+	}
+	if target, ok := r.aliases[name]; ok {
+		rep, placed, err := r.typeRepresentation(name, target)
+		if err != nil || !placed {
+			return resolvedRecordLayout{}, placed, err
+		}
+		res := resolvedRecordLayout{representation: semir.Representation{Resolved: true, Size: rep.Size, Alignment: rep.Alignment}}
+		r.resolved[name] = res
+		return res, true, nil
+	}
+	return resolvedRecordLayout{}, false, nil
+}
+
+func (r *apiLayoutResolver) placeRecordLiteral(record *ast.RecordLiteral) (semir.Representation, semir.RecordLayoutSpec, bool, error) {
+	if record == nil || record.Extension != nil {
+		return semir.Representation{}, semir.RecordLayoutSpec{}, false, nil
+	}
+	fields := make([]semir.RecordFieldRepresentation, 0, len(record.FieldOrder))
+	spec := semir.RecordLayoutSpec{}
+	if record.Layout != nil {
+		spec.Packed = record.Layout.Packed
+		spec.Align = record.Layout.Align
+		spec.NoPadding = record.Layout.NoPadding
+	}
+	for _, field := range record.FieldOrder {
+		representation, ok, err := r.typeRepresentation(field.Name, field.Value)
+		if err != nil {
+			return semir.Representation{}, semir.RecordLayoutSpec{}, false, err
+		}
+		if !ok {
+			return semir.Representation{}, semir.RecordLayoutSpec{}, false, nil
+		}
+		if spec.Packed {
+			if _, isAtomic := atomicCarrierOf(field.Value); isAtomic {
+				return semir.Representation{}, semir.RecordLayoutSpec{}, false, fmt.Errorf("packed struct cannot hold atomic field %q", field.Name)
+			}
+			if field.Align != 0 {
+				return semir.Representation{}, semir.RecordLayoutSpec{}, false, fmt.Errorf("packed struct cannot raise field %q alignment", field.Name)
+			}
+		}
+		if field.Align != 0 {
+			if field.Align < representation.Alignment {
+				return semir.Representation{}, semir.RecordLayoutSpec{}, false, fmt.Errorf("field %q alignment %d is below natural alignment %d", field.Name, field.Align, representation.Alignment)
+			}
+			representation.Alignment = field.Align
+		}
+		fields = append(fields, representation)
+	}
+	layout, err := semir.RecordLayoutWithSpec(fields, spec)
+	return layout, spec, err == nil, err
+}
+
+func (r *apiLayoutResolver) placeUnion(union *ast.ADTType) (semir.Representation, bool, error) {
+	if union == nil {
+		return semir.Representation{}, false, nil
+	}
+	payloads := make([]semir.RecordFieldRepresentation, 0, len(union.Variants))
+	for _, variant := range union.Variants {
+		if variant == nil || variant.Name == nil || variant.Payload == nil || unitPayload(variant.Payload) {
+			continue
+		}
+		rep, ok, err := r.typeRepresentation(variant.Name.Value, variant.Payload)
+		if err != nil || !ok {
+			return semir.Representation{}, ok, err
+		}
+		payloads = append(payloads, rep)
+	}
+	layout, err := semir.TaggedUnionLayout(payloads)
+	return layout, err == nil, err
+}
+
+func (r *apiLayoutResolver) typeRepresentation(name string, expression ast.Expression) (semir.RecordFieldRepresentation, bool, error) {
+	if expression == nil {
+		return semir.RecordFieldRepresentation{}, false, nil
+	}
+	// Foreign function pointer c.Fn[...] lowers to void*.
+	if _, isCFn := typechecker.CFnTypeExpression(expression); isCFn {
+		ptr := r.ptrBytes()
+		return semir.RecordFieldRepresentation{Name: name, Size: ptr, Alignment: ptr}, true, nil
+	}
+	// Oak function type (A) -> B lowers to a plain function pointer.
+	if _, isFn := expression.(*ast.FunctionTypeExpression); isFn {
+		ptr := r.ptrBytes()
+		return semir.RecordFieldRepresentation{Name: name, Size: ptr, Alignment: ptr}, true, nil
+	}
+	// Inline closed semantic record type { a: u8, b: u32 }.
+	if inlineRecord, isRecord := expression.(*ast.RecordLiteral); isRecord {
+		if len(inlineRecord.FieldOrder) == 0 || inlineRecord.Extension != nil {
+			return semir.RecordFieldRepresentation{}, false, nil
+		}
+		layout, _, ok, err := r.placeRecordLiteral(inlineRecord)
+		if err != nil || !ok {
+			return semir.RecordFieldRepresentation{}, ok, err
+		}
+		return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
+	}
+	if indexed, ok := expression.(*ast.IndexExpression); ok {
+		if base, isIdent := indexed.Left.(*ast.Identifier); isIdent {
+			switch base.Value {
+			case "Atomic":
+				return r.typeRepresentation(name, indexed.Index)
+			case "Str":
+				layout, placed, err := r.fatPointerLayout("data")
+				if err != nil || !placed {
+					return semir.RecordFieldRepresentation{}, placed, err
+				}
+				return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
+			}
+		}
+		// Views []T, spans [*]T, and Buffer[T] / Buffer[T, S] share the {base, len} struct.
+		marker, isMarker := indexed.Index.(*ast.Identifier)
+		if isBufferType(indexed) || (isMarker && (marker.Value == "" || marker.Value == "*")) {
+			layout, placed, err := r.fatPointerLayout("base")
+			if err != nil || !placed {
+				return semir.RecordFieldRepresentation{}, placed, err
+			}
+			return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
+		}
+		// Generic refinement application (e.g. Bounded[8]).
+		if r.checker != nil {
+			if refName, isRef := r.checker.RefinementApplicationName(indexed); isRef {
+				return r.typeRepresentation(name, &ast.Identifier{Token: indexed.Token, Value: refName})
+			}
+			if mangled, isADT := r.checker.ADTApplicationName(indexed); isADT {
+				if layout, placed, err := r.placeNamed(mangled); err != nil {
+					return semir.RecordFieldRepresentation{}, false, err
+				} else if placed {
+					return semir.RecordFieldRepresentation{Name: name, Size: layout.representation.Size, Alignment: layout.representation.Alignment}, true, nil
+				}
+			}
+		}
+		// Generic struct / sum / alias / refinement instantiation fallback.
+		if layout, placed, err := r.placeGenericApplication(indexed); err != nil {
+			return semir.RecordFieldRepresentation{}, false, err
+		} else if placed {
+			return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
+		}
+		// Fixed-length owned array [N]T.
+		if indexed.TypeForm != ast.IndexGenericType {
+			if length, fixed := indexed.Index.(*ast.IntegerLiteral); fixed && length.Value >= 0 {
+				element, ok, err := r.typeRepresentation(name, indexed.Left)
+				if err != nil || !ok {
+					return semir.RecordFieldRepresentation{}, ok, err
+				}
+				total := uint64(element.Size) * uint64(length.Value)
+				if total > uint64(^uint32(0)) {
+					return semir.RecordFieldRepresentation{}, false, nil
+				}
+				return semir.RecordFieldRepresentation{Name: name, Size: uint32(total), Alignment: element.Alignment}, true, nil
+			}
+		}
+		return semir.RecordFieldRepresentation{}, false, nil
+	}
+	identifier, ok := expression.(*ast.Identifier)
+	if !ok {
+		return semir.RecordFieldRepresentation{}, false, nil
+	}
+	if identifier.Value == "string" {
+		layout, placed, err := r.fatPointerLayout("data")
+		if err != nil || !placed {
+			return semir.RecordFieldRepresentation{}, placed, err
+		}
+		return semir.RecordFieldRepresentation{Name: name, Size: layout.Size, Alignment: layout.Alignment}, true, nil
+	}
+	if rep, exists := semir.FieldRepresentations[identifier.Value]; exists {
+		rep.Name = name
+		return rep, true, nil
+	}
+	switch identifier.Value {
+	case "int", "uint":
+		w := r.intBytes()
+		return semir.RecordFieldRepresentation{Name: name, Size: w, Alignment: w}, true, nil
+	case "ptr", "uptr":
+		w := r.ptrBytes()
+		return semir.RecordFieldRepresentation{Name: name, Size: w, Alignment: w}, true, nil
+	}
+	if rep, exists := cFieldRepresentation(identifier.Value, r.ptrBytes()); exists {
+		rep.Name = name
+		return rep, true, nil
+	}
+	if nested, placed, err := r.placeNamed(identifier.Value); err != nil || placed {
+		if err != nil {
+			return semir.RecordFieldRepresentation{}, false, err
+		}
+		return semir.RecordFieldRepresentation{Name: name, Size: nested.representation.Size, Alignment: nested.representation.Alignment}, true, nil
+	}
+	if r.checker != nil {
+		if baseName, _, isRef := r.checker.Refinement(identifier.Value); isRef {
+			return r.typeRepresentation(name, &ast.Identifier{Token: identifier.Token, Value: baseName})
+		}
+	}
+	return semir.RecordFieldRepresentation{}, false, nil
+}
+
+// cFieldRepresentation returns the C ABI size and natural alignment of a c.*
+// boundary type on the ILP32/LP64 target model (docs/spec/92-ffi.md §2.1, §2.4).
+func cFieldRepresentation(typeName string, ptrBytes uint32) (semir.RecordFieldRepresentation, bool) {
+	if !strings.HasPrefix(typeName, "c.") {
+		return semir.RecordFieldRepresentation{}, false
+	}
+	switch strings.TrimPrefix(typeName, "c.") {
+	case "Char", "Bool", "Int8", "UInt8":
+		return semir.RecordFieldRepresentation{Size: 1, Alignment: 1}, true
+	case "Int16", "UInt16":
+		return semir.RecordFieldRepresentation{Size: 2, Alignment: 2}, true
+	case "Int32", "UInt32", "Int", "UInt", "Float":
+		return semir.RecordFieldRepresentation{Size: 4, Alignment: 4}, true
+	case "Int64", "UInt64", "Double":
+		return semir.RecordFieldRepresentation{Size: 8, Alignment: 8}, true
+	case "Long", "ULong", "Size", "Ptr", "String":
+		return semir.RecordFieldRepresentation{Size: ptrBytes, Alignment: ptrBytes}, true
+	default:
+		return semir.RecordFieldRepresentation{}, false
+	}
+}
+
+func (r *apiLayoutResolver) placeGenericApplication(application *ast.IndexExpression) (semir.Representation, bool, error) {
+	name, arguments, ok := flattenGenericApplication(application)
+	if !ok {
+		return semir.Representation{}, false, nil
+	}
+	template, exists := r.templates[name]
+	if !exists || len(template.TypeParams) != len(arguments) {
+		return semir.Representation{}, false, nil
+	}
+	key, err := canonicalTypeExpression(application)
+	if err != nil {
+		return semir.Representation{}, false, err
+	}
+	if cached, ok := r.resolved[key]; ok {
+		return cached.representation, true, nil
+	}
+	if r.placing[key] {
+		return semir.Representation{}, false, fmt.Errorf("%s contains itself by value", key)
+	}
+	r.placing[key] = true
+	defer delete(r.placing, key)
+
+	bindings := make(map[string]ast.Expression, len(arguments))
+	for i, parameter := range template.TypeParams {
+		if parameter == nil || parameter.Name == nil {
+			return semir.Representation{}, false, fmt.Errorf("generic type %q has invalid type parameters", name)
+		}
+		bindings[parameter.Name.Value] = arguments[i]
+	}
+
+	if template.Refinement != nil && len(template.Variants) == 1 && template.Variants[0] != nil && template.Variants[0].Payload != nil {
+		baseExpr := template.Variants[0].Payload
+		if substituted, ok := typechecker.SubstituteTypeAST(baseExpr, bindings); ok {
+			baseExpr = substituted
+		}
+		rep, placed, err := r.typeRepresentation(name, baseExpr)
+		if err != nil || !placed {
+			return semir.Representation{}, placed, err
+		}
+		layout := semir.Representation{Resolved: true, Size: rep.Size, Alignment: rep.Alignment}
+		r.resolved[key] = resolvedRecordLayout{representation: layout}
+		return layout, true, nil
+	}
+
+	if record, isRecord := recordShape(template); isRecord {
+		instantiated := *record
+		instantiated.Fields = make(map[string]ast.Expression, len(record.Fields))
+		instantiated.FieldOrder = make([]ast.RecordField, 0, len(record.FieldOrder))
+		for _, field := range record.FieldOrder {
+			fieldType, ok := typechecker.SubstituteTypeAST(field.Value, bindings)
+			if !ok {
+				return semir.Representation{}, false, fmt.Errorf("generic struct %q field %q cannot be specialized", name, field.Name)
+			}
+			copyField := field
+			copyField.Value = fieldType
+			instantiated.Fields[field.Name] = fieldType
+			instantiated.FieldOrder = append(instantiated.FieldOrder, copyField)
+		}
+		layout, spec, placed, err := r.placeRecordLiteral(&instantiated)
+		if err != nil || !placed {
+			return semir.Representation{}, placed, err
+		}
+		r.resolved[key] = resolvedRecordLayout{representation: layout, spec: spec}
+		return layout, true, nil
+	}
+
+	if len(template.Variants) == 1 && template.Variants[0] != nil &&
+		template.Variants[0].Name != nil && template.Variants[0].Name.Value == name &&
+		template.Variants[0].Payload != nil && template.Variants[0].Literal == nil {
+		target, ok := typechecker.SubstituteTypeAST(template.Variants[0].Payload, bindings)
+		if !ok {
+			return semir.Representation{}, false, fmt.Errorf("generic alias %q cannot be specialized", name)
+		}
+		rep, placed, err := r.typeRepresentation(name, target)
+		if err != nil || !placed {
+			return semir.Representation{}, placed, err
+		}
+		layout := semir.Representation{Resolved: true, Size: rep.Size, Alignment: rep.Alignment}
+		r.resolved[key] = resolvedRecordLayout{representation: layout}
+		return layout, true, nil
+	}
+
+	// Generic tagged union (e.g. Option[u32], Result[u64, u8]).
+	payloads := make([]semir.RecordFieldRepresentation, 0, len(template.Variants))
+	for _, variant := range template.Variants {
+		if variant == nil || variant.Name == nil || variant.Payload == nil || unitPayload(variant.Payload) {
+			continue
+		}
+		payloadType, ok := typechecker.SubstituteTypeAST(variant.Payload, bindings)
+		if !ok {
+			return semir.Representation{}, false, fmt.Errorf("generic union %q variant %q cannot be specialized", name, variant.Name.Value)
+		}
+		rep, placed, err := r.typeRepresentation(variant.Name.Value, payloadType)
+		if err != nil || !placed {
+			return semir.Representation{}, placed, err
+		}
+		payloads = append(payloads, rep)
+	}
+	layout, err := semir.TaggedUnionLayout(payloads)
+	if err != nil {
+		return semir.Representation{}, false, err
+	}
+	r.resolved[key] = resolvedRecordLayout{representation: layout}
+	return layout, true, nil
 }
 
 func resolveRecordLayout(record *ast.RecordLiteral, resolved map[string]resolvedRecordLayout, options Options, program *ast.Program) (semir.Representation, semir.RecordLayoutSpec, bool, error) {

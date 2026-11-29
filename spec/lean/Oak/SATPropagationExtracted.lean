@@ -50,9 +50,13 @@ instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : 
 
 def SAT_NONE : UInt32 := (4294967295 : UInt32)
 
+def SAT_RUNNING : UInt32 := (0 : UInt32)
+
 def ST_CLAUSES : UInt32 := (0 : UInt32)
 
 def ST_STORE_USED : UInt32 := (1 : UInt32)
+
+def ST_PENDING : UInt32 := (2 : UInt32)
 
 def ST_TRAIL_LEN : UInt32 := (3 : UInt32)
 
@@ -61,6 +65,8 @@ def ST_QHEAD : UInt32 := (4 : UInt32)
 def ST_LEVEL : UInt32 := (5 : UInt32)
 
 def ST_NEXT_ID : UInt32 := (7 : UInt32)
+
+def ST_STATUS : UInt32 := (8 : UInt32)
 
 def ST_INITIAL : UInt32 := (17 : UInt32)
 
@@ -119,15 +125,20 @@ def sat_layout (vars : UInt32) (clause_cap : UInt32) (store_cap : UInt32) (recor
   let state_at : UInt32 := (record_at + record_cap)
   pure ({ vars := vars, clause_cap := clause_cap, store_cap := store_cap, assign_at := assign_at, level_at := level_at, reason_at := reason_at, seen_at := seen_at, phase_at := phase_at, activity_at := activity_at, heap_at := heap_at, heap_pos_at := heap_pos_at, trail_at := trail_at, lim_at := lim_at, starts_at := starts_at, lengths_at := lengths_at, ids_at := ids_at, store_at := store_at, watch_head_at := watch_head_at, watch_next_at := watch_next_at, watch_block_at := watch_block_at, learnt_at := learnt_at, probe_at := probe_at, hints_at := hints_at, hints_cap := hints_cap, remap_at := remap_at, lock_at := lock_at, cact_at := cact_at, touched_at := touched_at, occ_count_at := occ_count_at, occ_start_at := occ_start_at, occ_list_at := occ_list_at, elim_at := elim_at, record_at := record_at, record_cap := record_cap, state_at := state_at, total := (state_at + ST_WORDS) } : SatLayout)
 
+def sat_state (l : SatLayout) (mem : Array UInt32) (k : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  pure ((mem.getD (l.state_at + k).toNat (0 : UInt32)), mem)
+
+def sat_preprocessing_open (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_STATUS fuel
+  let (r2, mem) ← sat_state l mem ST_PENDING fuel
+  pure (((r1 == SAT_RUNNING) && (r2 == SAT_NONE)), mem)
+
 def sat_lit_true (lit : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure ((1 : UInt32) + (lit &&& (1 : UInt32)))
 
 def sat_set (l : SatLayout) (mem : Array UInt32) (k : UInt32) (v : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let mem := mem.setIfInBounds (l.state_at + k).toNat v
   pure ((), mem)
-
-def sat_state (l : SatLayout) (mem : Array UInt32) (k : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
-  pure ((mem.getD (l.state_at + k).toNat (0 : UInt32)), mem)
 
 def sat_enqueue (l : SatLayout) (mem : Array UInt32) (lit : UInt32) (reason : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let v : UInt32 := (lit / (2 : UInt32))
@@ -290,7 +301,7 @@ def sat_heap_up.loop1 (mem : Array UInt32) (heap_at : UInt32) (pos_at : UInt32) 
   | 0 => none
   | fuel + 1 => do
     if ((decide (i > (0 : UInt32))) && (!done)) then do
-      let p : UInt32 := ((i - (1 : UInt32)) / (2 : UInt32))
+      let p : UInt32 := ((i - (1 : UInt32)) / (4 : UInt32))
       let parent : UInt32 := (mem.getD (heap_at + p).toNat (0 : UInt32))
       let moving_activity : UInt32 := (mem.getD (activity_at + moving).toNat (0 : UInt32))
       let parent_activity : UInt32 := (mem.getD (activity_at + parent).toNat (0 : UInt32))

@@ -6,10 +6,10 @@ import("net/status")
 pub(opaque) Listener: type = struct { id: i64 }
 pub(opaque) Connection: type = struct { id: i64 }
 
-native_quic_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size, alpn: c.Ptr, alpn_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_listen")
-native_quic_accept: (id: c.Int64, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_accept")
-native_quic_dial: (address: c.Ptr, address_len: c.Size, alpn: c.Ptr, alpn_len: c.Size, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_dial")
-native_quic_stream: (id: c.Int64, open: c.UInt32, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_stream")
+native_quic_listen: (address: c.Ptr, address_len: c.Size, cert: c.Ptr, cert_len: c.Size, key: c.Ptr, key_len: c.Size, alpn: c.Ptr, alpn_len: c.Size): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_quic_listen")
+native_quic_accept: (id: c.Int64, ms: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_quic_accept")
+native_quic_dial: (address: c.Ptr, address_len: c.Size, alpn: c.Ptr, alpn_len: c.Size, roots: c.Ptr, roots_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_quic_dial")
+native_quic_stream: (id: c.Int64, open: c.UInt32, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_quic_stream")
 native_quic_stop: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_stop")
 native_quic_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_quic_close")
 native_net_port: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_port")

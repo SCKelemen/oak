@@ -2713,3 +2713,20 @@ What the rows say:
 - The verifier refuted `bench_tiled` at aade7acd with a value the Oak body
   cannot produce (a negative sum of squares); reproduced there, gone at
   30ca36eb — a false alarm an upstream verifier fix closed.
+
+## Values stored at computed indices
+
+The scalar-index workload performs 6,291,456 stores and checks every affected
+word plus both neighboring guards. On an Apple M5 Max, median process CPU fell
+from 7.92 ms to 6.52 ms over 120 alternating pairs (17.46% less CPU within
+pairs). Inlining the integer value helper removed the call from the loop and
+reduced the native worker from 132 to 64 bytes. Both workers received an
+all-input verdict covering the loop and the written span.
+
+An earlier version also inlined values when the index read a record field.
+Four of five complete solver proof requests then used 0.75–1.11% more CPU.
+The deployed rule keeps calls at those stores and applies the optimization
+to a named receiver with a scalar arithmetic index. With this rule, the hosted
+and mixed native solver executables matched their reference binaries byte for byte.
+[Workload](indexed_store_value.oak)
+and [paired timings, compiler revisions and executable hashes](results/indexed-store-value-arm64-2026-11-29.json).

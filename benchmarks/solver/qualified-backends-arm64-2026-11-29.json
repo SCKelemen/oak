@@ -1,0 +1,257 @@
+{
+  "revision": "b6332487ecaf3e2372ed5271768c612a50b68954",
+  "host": "Apple M5 Max, macOS 26.6, darwin/arm64, shared host",
+  "builds": {
+    "hosted_and_mixed": "Use the two after binaries from integrated_rerun in downward-sift-arm64-2026-11-29.json. Hosted compiles the solver through C. Mixed selects nine SAT and record workers with the Oak ARM64 backend.",
+    "unrestricted": "Build the package test executable with go test -c. Run TestPrepareNativeSolver with OAK_CI_PREPARE_NATIVE_SOLVER=1 and OAK_NATIVE_ONLY unset. This uses the production solver builder and lets the Oak backend select every eligible worker. Run TestOakShellAgreesNative with the same executable and selection. The backend can keep individual functions on C.",
+    "test_executable_sha256": "b1501b87c4fed4ae8f21ea50b2fbf4d4a9cb3758519a06ac8ff4577b267059f4",
+    "solver_executable_sha256": {
+      "hosted": "0bc864fce606f5b5b7915f6893d375397e58b8ddcc34ba68149ee647ef70e28d",
+      "mixed": "b3f1e4c886088e3d32667db8a7a28b8c1fa6923fdb9233e3bcb3ba1a3673cd64",
+      "unrestricted": "bf180a4bec10866dd96a3ca0d8bfe5c6176c4ab6a6c0c2a2bec83f48321bb911"
+    }
+  },
+  "qualification": {
+    "candidate_verdicts": 1604,
+    "functions_with_candidate_verdicts": 897,
+    "unrestricted_builder_elapsed_seconds": 6575.34,
+    "unrestricted_specification_files_passed": 17,
+    "unrestricted_corpus_elapsed_seconds": 144.62,
+    "timing_context": "This unrestricted build used GOMAXPROCS=8 and GOMEMLIMIT=26GiB on a shared machine. The native verdict cache was enabled. Candidate checks can run concurrently. Elapsed times from different candidates can overlap.",
+    "cached_candidate_verdicts": 19,
+    "outcomes_over_candidate_attempts": {
+      "proven": 563,
+      "mismatch": 1,
+      "trusted": 654,
+      "witness-checked": 386
+    },
+    "rejected_candidate": "The post-schedule-cleanup candidate for bdd_allocation_words received the mismatch verdict. Its alternate without that cleanup received a proven verdict.",
+    "five_longest_candidate_checks": [
+      {
+        "function": "ap_certificate_after_proven",
+        "candidate": "schedule+reallocate+late-cleanup+post-schedule-cleanup",
+        "elapsed_seconds": 4014.48,
+        "outcome": "witness-checked"
+      },
+      {
+        "function": "le_intern_consts",
+        "candidate": "schedule+reallocate",
+        "elapsed_seconds": 1679.91,
+        "outcome": "proven"
+      },
+      {
+        "function": "step_view_ops",
+        "candidate": "schedule+reallocate+late-cleanup+post-schedule-cleanup",
+        "elapsed_seconds": 1678.64,
+        "outcome": "trusted"
+      },
+      {
+        "function": "ap_certificate_after_proven",
+        "candidate": "schedule+reallocate+late-cleanup",
+        "elapsed_seconds": 1458.44,
+        "outcome": "witness-checked"
+      },
+      {
+        "function": "le_init",
+        "candidate": "identity",
+        "elapsed_seconds": 1272.34,
+        "outcome": "trusted"
+      }
+    ]
+  },
+  "method": "For each proof, run a fresh process per backend with OAK_SOLVER_MODE=cnf, the same request on stdin, and OAK_RECORD_FILE set to an empty file. Compare stdout and binary LRAT to the checked references. Two batches of 40 matched triples rotate backend and proof order and reverse the initial backend order. Unmeasured warmups precede each batch. Each sample is child user plus system CPU in microseconds. Percent changes are medians of within-triple ratios. All 1,200 timed results and certificates match. All three binaries passed BenchmarkOakClauseEngine with the independent Go and Oak certificate checkers.",
+  "proofs": {
+    "is_subtype_complete": {
+      "request_sha256": "57a1a8d06aaae326a359c256f97bb0f7171124edc6c62d897c4a53bced669929",
+      "stdout_sha256": "069d5d9e8f1e87f288c58b77d2e38d2a6681c7076af8ddbce5ae4ca64ee1935d",
+      "lrat_sha256": "189e3462fc16980226a1fe5d75a22700560a09cbbe09957be20fe413f74c7527",
+      "median_cpu_us": {
+        "hosted": 25995.0,
+        "mixed": 28927.5,
+        "unrestricted": 32507.5
+      },
+      "median_paired_change_relative_to_hosted_pct": {
+        "mixed": 12.12,
+        "unrestricted": 25.89
+      },
+      "cpu_us": {
+        "hosted": [26838, 26031, 26219, 25426, 26155, 24478, 24934, 27215, 24354, 24772, 24846, 25140, 24511, 26159, 26042, 29682, 26747, 25206, 26266, 25349, 26516, 26275, 25500, 25854, 25893, 25003, 30754, 25169, 24621, 23287, 24390, 29633, 26502, 27518, 34568, 31367, 26755, 27092, 27038, 26556, 27083, 28712, 28214, 26946, 25529, 25229, 27908, 28105, 25221, 25131, 24424, 25758, 25897, 24863, 24924, 25576, 26337, 26656, 27464, 25639, 25396, 25470, 25136, 25795, 26242, 25941, 25959, 25699, 30417, 27495, 26759, 25127, 23557, 24032, 26041, 24195, 32884, 32305, 32871, 28551],
+        "mixed": [29038, 28516, 27801, 27771, 29933, 28489, 27334, 28041, 26266, 25728, 28348, 28317, 28986, 28552, 28927, 30579, 29097, 29047, 29913, 29830, 29782, 29803, 29092, 28526, 30326, 27584, 33714, 29149, 28104, 27441, 28430, 32354, 31032, 30341, 36325, 36285, 31171, 28662, 30372, 29830, 30046, 30983, 32082, 28937, 28408, 28684, 31699, 31996, 28487, 28628, 27629, 28216, 28101, 28338, 28821, 28830, 29015, 29219, 31644, 28928, 28190, 27752, 29096, 28797, 28736, 28876, 29519, 28492, 33620, 31626, 31912, 27652, 27696, 28039, 28290, 27081, 38343, 35321, 34350, 28839],
+        "unrestricted": [33869, 31702, 34139, 31441, 32789, 31912, 31168, 31504, 30794, 31632, 31803, 32447, 31840, 32543, 31566, 34787, 33407, 31382, 33707, 32688, 33290, 33082, 32079, 31478, 32820, 30855, 38708, 31789, 31104, 29746, 32454, 35970, 33269, 34146, 42428, 40785, 33700, 32418, 32544, 34051, 33147, 35611, 36522, 32502, 31523, 32513, 35419, 34639, 31596, 31790, 31228, 32056, 32080, 30832, 31490, 31703, 32777, 33750, 34725, 32360, 32252, 31729, 32408, 32609, 32125, 32834, 32958, 32550, 38053, 36488, 36704, 31085, 29918, 30453, 32480, 30866, 41108, 41623, 39679, 33666]
+      },
+      "oak_symbol_profile": {
+        "hosted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 333,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 151,
+            "oak_sat_mark_clause": 29,
+            "oak_sat_analyze_from": 26,
+            "oak_sat_heap_up": 25,
+            "oak_blast_term_kind": 22
+          }
+        },
+        "unrestricted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 544,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 239,
+            "oak_sat_analyze_from": 43,
+            "oak_sat_mark_clause": 38,
+            "oak_sat_heap_up": 30,
+            "oak_sat_backtrack": 17
+          }
+        }
+      }
+    },
+    "is_subtype_sound": {
+      "request_sha256": "d43e9dddbcd413925d86fd6a2a297a340b507e53a0b603b7c90fc35f874e791e",
+      "stdout_sha256": "d3747ec2e7b894d5cc9207d5f077b44dc200f8c4e2067bcf30cc29e1dd2766ea",
+      "lrat_sha256": "290fdf177ba19641914379f32221c45de234e5ae4a0fb32be325f4de18ad1ef5",
+      "median_cpu_us": {
+        "hosted": 27804.0,
+        "mixed": 31336.5,
+        "unrestricted": 33780.5
+      },
+      "median_paired_change_relative_to_hosted_pct": {
+        "mixed": 12.91,
+        "unrestricted": 21.99
+      },
+      "cpu_us": {
+        "hosted": [31405, 26965, 26849, 27940, 28834, 27283, 27622, 26184, 25516, 26520, 26315, 26820, 27295, 27594, 27214, 29573, 27015, 26868, 29456, 26240, 26530, 27927, 27819, 27674, 29195, 30936, 31551, 27456, 27142, 25681, 29081, 30519, 28690, 34509, 34476, 31535, 28176, 28315, 28682, 29909, 28454, 29980, 29481, 28059, 26587, 27766, 28279, 27805, 26850, 28444, 25864, 26588, 26986, 27037, 26943, 27860, 27803, 27798, 29507, 27954, 28136, 26672, 28171, 28417, 27661, 27428, 27685, 28033, 30789, 32339, 26129, 26501, 26124, 26252, 27399, 27386, 32574, 35478, 34872, 30837],
+        "mixed": [33193, 30058, 31467, 31331, 34059, 30130, 31421, 29902, 29178, 29226, 28820, 30561, 30011, 30165, 30530, 32857, 30772, 30828, 32308, 30372, 31134, 31934, 30095, 30416, 32406, 34478, 34748, 30376, 29559, 28081, 31782, 34898, 33301, 40009, 38914, 36117, 32722, 31183, 32875, 34358, 31514, 33670, 34342, 31471, 30730, 30722, 31293, 31429, 31369, 30417, 31393, 29677, 30619, 30540, 30727, 31353, 31436, 31463, 35991, 31186, 30932, 30394, 30209, 31945, 31342, 31873, 31430, 30982, 34114, 35480, 30735, 30046, 29786, 30373, 31234, 30436, 36968, 40889, 39118, 34279],
+        "unrestricted": [36094, 32656, 33211, 33532, 35035, 33283, 34252, 33348, 32720, 32205, 33268, 33374, 34108, 34400, 33106, 35027, 32899, 32946, 35108, 32901, 32843, 34540, 33644, 33070, 35272, 36310, 37458, 33140, 32211, 31803, 35943, 38125, 34913, 42100, 39805, 41000, 33763, 34685, 35425, 35396, 35110, 39519, 35081, 33785, 33032, 34036, 33776, 33693, 32771, 33269, 33042, 32905, 33344, 32711, 33636, 34021, 33923, 34872, 37052, 34482, 33787, 32709, 33125, 33791, 33887, 33597, 32923, 33937, 36940, 36998, 33336, 31183, 30876, 32935, 33747, 32872, 38040, 43289, 41146, 36995]
+      },
+      "oak_symbol_profile": {
+        "hosted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 416,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 233,
+            "oak_sat_analyze_from": 48,
+            "oak_sat_mark_clause": 25,
+            "oak_sat_heap_up": 22,
+            "oak_sat_heap_down": 18
+          }
+        },
+        "unrestricted": {
+          "processes_sampled_in_oak": 15,
+          "innermost_oak_samples": 716,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 376,
+            "oak_sat_analyze_from": 58,
+            "oak_sat_backtrack": 41,
+            "oak_sat_mark_clause": 38,
+            "oak_sat_heap_up": 27
+          }
+        }
+      }
+    },
+    "align_up_minimal_8": {
+      "request_sha256": "ba1cd37f41050ad084b3ff41d0e1a9d7f74c4303807486be90b94636ee732ed7",
+      "stdout_sha256": "0cf753ab837dc0cc1673b55877f60ae775f57de35e958a3bd75d2affcf17e3bb",
+      "lrat_sha256": "ae6f97c1804a9b1d3345965a6f60506e55fd1d50cf6d8d201acffa7d66d859d0",
+      "median_cpu_us": {
+        "hosted": 4598.5,
+        "mixed": 4980.5,
+        "unrestricted": 5347.5
+      },
+      "median_paired_change_relative_to_hosted_pct": {
+        "mixed": 7.88,
+        "unrestricted": 15.04
+      },
+      "cpu_us": {
+        "hosted": [4580, 4454, 4583, 4465, 4500, 4498, 4634, 4588, 4521, 4183, 4795, 3981, 4978, 4310, 4350, 5103, 5051, 4612, 4523, 4729, 5126, 5259, 4363, 4522, 4737, 4591, 5268, 4376, 4487, 4398, 4651, 5222, 4919, 5175, 6089, 4563, 4433, 4353, 4756, 4681, 5156, 5138, 4944, 4713, 5071, 4256, 4851, 4693, 4434, 4545, 4517, 4187, 4273, 4331, 4821, 4352, 4544, 4878, 5361, 4253, 4491, 4641, 4489, 4575, 4606, 4511, 4353, 4558, 5171, 5430, 4646, 4874, 4457, 4658, 4977, 3935, 6047, 5901, 5313, 5253],
+        "mixed": [5301, 5058, 4795, 5121, 4891, 4880, 4922, 5066, 4449, 4305, 4503, 4866, 5100, 4944, 4707, 4917, 5218, 4899, 5029, 5301, 5637, 5114, 4688, 4912, 5287, 4838, 5716, 4792, 4694, 4966, 4889, 5225, 4961, 5731, 6546, 4903, 4978, 5029, 5053, 4929, 4992, 5096, 5268, 5007, 4898, 4759, 5114, 5115, 5075, 4833, 4855, 4875, 4573, 4941, 5159, 4815, 4887, 5452, 5389, 4925, 5035, 4918, 4917, 5047, 5090, 4800, 4781, 4740, 6021, 6245, 5471, 5033, 5080, 4983, 4878, 4887, 6462, 6491, 5772, 5627],
+        "unrestricted": [5317, 5424, 5211, 5282, 4971, 5190, 5461, 5190, 5401, 5090, 4741, 4834, 4972, 4871, 5191, 5513, 5568, 5524, 5109, 5536, 5824, 5704, 5293, 5049, 4995, 5012, 5634, 5008, 4939, 4745, 5156, 6452, 5744, 6167, 6519, 5185, 5427, 5205, 5849, 5206, 5930, 6260, 6593, 5671, 5389, 5140, 5651, 5362, 5367, 5333, 5281, 5028, 5362, 4937, 5277, 5008, 5094, 5299, 5707, 5447, 5389, 5218, 5449, 5463, 5115, 5086, 5405, 5275, 5698, 5698, 5473, 5374, 4586, 5628, 5165, 4911, 6622, 7027, 6194, 5842]
+      }
+    },
+    "subtraction_under_bounds": {
+      "request_sha256": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+      "stdout_sha256": "5ae836e9a77a9bb5775f0dd1b8c8a227106dd8c38acbc81c5f9f599799931352",
+      "lrat_sha256": "fc1394fec7c6f382cf3a65c822a89fcff9872c1086ee9985a709f6449271c357",
+      "median_cpu_us": {
+        "hosted": 105753.5,
+        "mixed": 122717.0,
+        "unrestricted": 129672.0
+      },
+      "median_paired_change_relative_to_hosted_pct": {
+        "mixed": 15.97,
+        "unrestricted": 22.91
+      },
+      "cpu_us": {
+        "hosted": [111392, 105162, 101465, 103921, 103176, 100276, 101762, 100189, 100147, 99945, 102861, 102703, 101442, 105665, 102961, 112596, 109269, 104920, 106222, 105900, 105842, 109934, 102323, 103990, 105914, 103252, 126352, 103976, 101530, 99151, 102979, 115056, 114074, 120337, 155132, 117279, 110556, 113830, 106880, 114318, 109357, 118147, 113978, 103453, 102126, 106201, 108925, 112838, 105318, 100733, 102502, 104274, 103982, 102961, 102222, 103061, 106230, 109011, 107815, 109484, 103265, 102968, 106069, 106428, 106869, 105228, 103590, 110906, 113322, 116977, 115642, 100310, 98741, 97334, 109269, 100104, 121731, 127662, 132195, 120208],
+        "mixed": [128981, 125069, 117169, 119633, 122435, 116987, 118054, 117723, 115875, 117429, 120366, 118893, 116820, 124895, 121826, 123558, 128624, 122222, 119847, 123843, 127208, 130311, 119915, 118566, 124490, 120824, 143614, 120268, 116592, 116260, 118708, 136630, 131675, 135295, 165606, 142914, 125574, 125926, 123973, 130966, 127162, 135479, 133046, 119687, 119655, 119904, 124140, 129990, 120303, 119865, 118350, 119684, 119957, 117848, 120964, 119546, 123054, 128740, 122943, 125756, 120309, 120057, 122974, 123112, 122491, 123609, 119880, 129184, 143035, 142421, 132085, 119797, 114082, 118006, 128426, 119522, 162322, 150726, 149935, 139150],
+        "unrestricted": [135220, 132138, 123932, 127583, 127207, 123161, 123672, 123795, 123093, 123004, 126244, 124653, 123736, 130475, 126830, 127387, 133544, 131295, 126988, 131184, 131521, 138510, 126625, 124812, 130107, 129927, 150223, 126526, 121406, 120113, 127142, 148541, 151507, 154628, 175035, 144265, 135607, 132984, 131660, 139676, 139300, 148653, 136815, 129250, 127137, 129834, 138522, 141824, 128622, 126953, 127044, 124901, 126740, 126518, 125253, 126905, 130563, 131064, 130285, 131713, 126361, 126472, 129420, 129906, 129183, 129510, 125300, 134550, 147224, 146210, 152906, 123380, 122797, 123157, 131423, 129017, 159360, 159784, 168933, 150095]
+      },
+      "oak_symbol_profile": {
+        "hosted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 1838,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 976,
+            "oak_lrat_rup": 172,
+            "oak_sat_analyze_from": 164,
+            "oak_sat_heap_down": 131,
+            "oak_sat_mark_clause": 128
+          }
+        },
+        "unrestricted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 3122,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 1519,
+            "oak_sat_analyze_from": 337,
+            "oak_sat_mark_clause": 236,
+            "oak_sat_heap_up": 211,
+            "oak_sat_heap_down": 182
+          }
+        }
+      }
+    },
+    "offset_under_bound": {
+      "request_sha256": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+      "stdout_sha256": "ae8962ef955caaa10fc9a6f6623915e64d1210e3b6d9acf20c54dceea498a910",
+      "lrat_sha256": "adaf1af04e80a8ed73c1e98efb8df12333d7de5765594cdf1f88080efb760af6",
+      "median_cpu_us": {
+        "hosted": 90610.5,
+        "mixed": 105904.0,
+        "unrestricted": 111390.0
+      },
+      "median_paired_change_relative_to_hosted_pct": {
+        "mixed": 17.08,
+        "unrestricted": 23.01
+      },
+      "cpu_us": {
+        "hosted": [91601, 88942, 85191, 89980, 92194, 86514, 88907, 88574, 86138, 85837, 85837, 87962, 86047, 89522, 88749, 95026, 92871, 88660, 93007, 89520, 88787, 91977, 86659, 86430, 89610, 93721, 103305, 91853, 86365, 86304, 86252, 99752, 98578, 93726, 124425, 106307, 91855, 88073, 89537, 95621, 93598, 98946, 101366, 95787, 88388, 91572, 99679, 92626, 88610, 88893, 87939, 88970, 87686, 88683, 88604, 88838, 92310, 93310, 97836, 101132, 88902, 89105, 91488, 92128, 91380, 91551, 88898, 92031, 93212, 99889, 91241, 86562, 84548, 84967, 95016, 88864, 102261, 118294, 104520, 101428],
+        "mixed": [107824, 104104, 100304, 103475, 107247, 100491, 102912, 101361, 101187, 101269, 101184, 103456, 102757, 105555, 103393, 109182, 106886, 105501, 112174, 107265, 104769, 106725, 101870, 102040, 104671, 105107, 119627, 112141, 100758, 97831, 99997, 117111, 113654, 115696, 136956, 125913, 106563, 107072, 104125, 112836, 111739, 121393, 118055, 112019, 103936, 104889, 117824, 113142, 103667, 103962, 102873, 103147, 101719, 101950, 104807, 104043, 107415, 106335, 115979, 112452, 104228, 104195, 103435, 106392, 106613, 106328, 106253, 111801, 118345, 121695, 106311, 100614, 99594, 99769, 113502, 104203, 111528, 142226, 128296, 120571],
+        "unrestricted": [112269, 109359, 109741, 109103, 116552, 105324, 109370, 112613, 104595, 107854, 106275, 109142, 107258, 112273, 109352, 117559, 112350, 110224, 114952, 113285, 112095, 110988, 106067, 107675, 112336, 111045, 120717, 122699, 105551, 103737, 105403, 128651, 119989, 115914, 149671, 133445, 113492, 111479, 110134, 121585, 116776, 118602, 123854, 116657, 110930, 108963, 124618, 116650, 107944, 109197, 106686, 108406, 109301, 106559, 109167, 108250, 111301, 112381, 121234, 115372, 108527, 109385, 109619, 111291, 112410, 111286, 111979, 116359, 122835, 121055, 117038, 103505, 103284, 102183, 115591, 109587, 113506, 145819, 136864, 126196]
+      },
+      "oak_symbol_profile": {
+        "hosted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 1515,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 821,
+            "oak_sat_mark_clause": 147,
+            "oak_sat_analyze_from": 133,
+            "oak_sat_heap_up": 111,
+            "oak_lrat_rup": 91
+          }
+        },
+        "unrestricted": {
+          "processes_sampled_in_oak": 16,
+          "innermost_oak_samples": 2604,
+          "top_five_exclusive_samples": {
+            "oak_sat_propagate": 1384,
+            "oak_sat_analyze_from": 322,
+            "oak_sat_mark_clause": 193,
+            "oak_sat_heap_up": 162,
+            "oak_sat_heap_down": 118
+          }
+        }
+      }
+    }
+  },
+  "profile_method": "Profile 16 fresh processes per mode per longer request using macOS sample at 1 ms intervals. After the sampling tool announces startup, wait two seconds, then send the request. Subtract direct-child counts in the sampled stacks and count the innermost Oak symbols in the solver executable. System calls, external libraries, and the initial blocked read are excluded. These are stack samples, separate from the timed child CPU comparisons. Function boundaries and inlining can differ between backends. A completed trace without any samples in an Oak symbol contributes zero samples. Each entry records the number of traces with at least one such observation. Every profiled result and certificate matched the reference."
+}
