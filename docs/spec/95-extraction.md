@@ -1096,9 +1096,15 @@ the compiler compiles, up to the extractor and the compiler being correct:
   state after satisfies `DotsChecked` and denotes `DotStore.assign`
   (`assignState_checked`, `assignState_refines`, `nextDot_fresh`); the
   fields of the new dot (`pack_next_fields`) are a `bv_decide` fact.
-  Not over the extraction: the refinement of `dots_clear`
-  and `dots_apply_delta` to the model, the public wrappers of
-  `dots_assign`, and the bounded counter's invariant
+  `dots_clear_spec` and `dots_clear_refines` are the same for
+  `dots_clear`: `Err(.Full)` with nothing written or `Ok` with the live
+  entries `old[0, lo) ++ old[hi, count)`, and on a state `dots_valid`
+  accepts with a range holding exactly the dropped entries the state
+  after satisfies `DotsChecked` and denotes `DotStore.clear`
+  (`clearState_checked`, `clearState_refines`).
+  Not over the extraction: the refinement of
+  `dots_apply_delta` to the model, the public wrappers of
+  `dots_assign` and `dots_clear`, and the bounded counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,

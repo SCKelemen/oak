@@ -28,8 +28,18 @@ every input, by induction over the fuel of each extracted loop.
   precondition: only that it does not hold the dot after the new one,
   which is what `dots_assign_not_compact` exhibits.
 
-Not here: `dots_clear`, `dots_apply_delta`, the delta-mutator law and the
-public wrappers.
+* **`dots_clear`, every outcome, and the model** (`dots_clear_spec`,
+  `dots_clear_refines`). Under the same conventions: `Err(.Full)` with
+  nothing written exactly when `record` is set and `dead` is shorter than
+  the range; otherwise `Ok` with a delta without a live entry, the live
+  entries `old[0, lo) ++ old[hi, count)`, the storage past them untouched
+  and the removed entries recorded. For a `DotsChecked` state and a range
+  that holds exactly the entries whose key satisfies `drop`, the state
+  after (`clearState`) satisfies `DotsChecked` (`clearState_checked`) and
+  denotes `DotStore.clear` (`clearState_refines`).
+
+Not here: `dots_apply_delta`, the delta-mutator law and the public
+wrappers.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsAssignRefinement
@@ -335,6 +345,41 @@ theorem take_eq_insert {α : Type} (xs out : Array α) (d x : α) (lo hi n m : N
         simp only [hq, List.getElem_cons_succ, Array.getElem_toList, List.getElem_take,
           List.getElem_drop, this]
         congr 1; omega
+
+/-- The live prefix after the range `[lo, hi)` of the first `n` elements is
+removed. -/
+theorem take_eq_remove {α : Type} (xs out : Array α) (d : α) (lo hi n : Nat) (hlo : lo ≤ hi)
+    (hhi : hi ≤ n) (hn : n ≤ xs.size) (hsz : out.size = xs.size)
+    (h1 : ∀ p, p < lo → out.getD p d = xs.getD p d)
+    (h2 : ∀ p, lo ≤ p → p < n - (hi - lo) → out.getD p d = xs.getD (p + (hi - lo)) d) :
+    out.toList.take (n - (hi - lo)) = xs.toList.take lo ++ (xs.toList.drop hi).take (n - hi) := by
+  apply List.ext_getElem
+  · simp; omega
+  · intro p hp1 hp2
+    have hp : p < n - (hi - lo) := by simp at hp1; omega
+    rw [List.getElem_take, List.getElem_append]
+    by_cases hpa : p < lo
+    · have := h1 p hpa
+      rw [getD_getElem out p d (by omega), getD_getElem xs p d (by omega)] at this
+      have hlen : p < (xs.toList.take lo).length := by simp; omega
+      rw [dif_pos hlen, List.getElem_take]
+      simpa using this
+    · have := h2 p (by omega) hp
+      rw [getD_getElem out p d (by omega), getD_getElem xs _ d (by omega)] at this
+      have hlen : ¬ p < (xs.toList.take lo).length := by simp; omega
+      simp only [Array.getElem_toList] at this ⊢
+      rw [dif_neg hlen, this]
+      simp
+      congr 1; omega
+
+/-- A list is its part below `lo`, its range `[lo, hi)` and its part from
+`hi` on. -/
+theorem mem_three {α : Type} (l : List α) (lo hi : Nat) (hlo : lo ≤ hi) (x : α) (hx : x ∈ l) :
+    x ∈ l.take lo ∨ x ∈ (l.drop lo).take (hi - lo) ∨ x ∈ l.drop hi := by
+  have h1 := List.take_append_drop (hi - lo) (l.drop lo)
+  rw [List.drop_drop, show lo + (hi - lo) = hi by omega] at h1
+  rw [← List.take_append_drop lo l, ← h1] at hx
+  simpa [List.mem_append] using hx
 
 /-- A prefix that holds the slice `[lo, lo + n)` of another array. -/
 theorem take_eq_slice {α : Type} (xs out : Array α) (d : α) (lo n : Nat) (hn : lo + n ≤ xs.size)
@@ -748,13 +793,6 @@ theorem assignState_refines (s : DotsState) (lo hi : Nat) (actor : UInt32) (key 
     (hkeep₂ : ∀ e, e ∈ s.entries.drop hi → ¬ drop e.key) :
     dotsOf (assignState s lo hi actor key) =
       DotStore.assign (dotsOf s) drop key (dotOf (nextDot s.vv actor)) := by
-  have hsplit : ∀ x, x ∈ s.entries →
-      x ∈ s.entries.take lo ∨ x ∈ (s.entries.drop lo).take (hi - lo) ∨ x ∈ s.entries.drop hi := by
-    intro x hx
-    have h1 := List.take_append_drop (hi - lo) (s.entries.drop lo)
-    rw [List.drop_drop, show lo + (hi - lo) = hi by omega] at h1
-    rw [← List.take_append_drop lo s.entries, ← h1] at hx
-    simpa [List.mem_append] using hx
   apply DotStore.ext
   · intro e
     simp only [dotsOf, DotStore.assign, assignState]
@@ -767,7 +805,7 @@ theorem assignState_refines (s : DotsState) (lo hi : Nat) (actor : UInt32) (key 
         · exact Or.inr ⟨⟨x, List.mem_of_mem_drop h, rfl⟩, hkeep₂ x h⟩
     · rintro (h | ⟨⟨x, hx, rfl⟩, hnd⟩)
       · exact ⟨⟨key, nextDot s.vv actor⟩, List.mem_append_right _ List.mem_cons_self, h.symm⟩
-      · rcases hsplit x hx with h | h | h
+      · rcases mem_three s.entries lo hi hlo x hx with h | h | h
         · exact ⟨x, List.mem_append_left _ h, rfl⟩
         · exact absurd (hdrop x h) hnd
         · exact ⟨x, List.mem_append_right _ (List.mem_cons_of_mem _ h), rfl⟩
@@ -838,5 +876,160 @@ theorem dots_assign_refines (entries : Array Dotted) (count : UInt32) (vv : Arra
     nextDot_fresh _ c.1 actor hv ha⟩
   simp only [liveOf, assignState, hcnt, htake]
   rw [assign_live_eq _ _ _ _ _ hlo hhi]
+
+/-! ## `dots_clear` -/
+
+/-- The recording loop of `dots_clear` is the one of `dots_assign`. -/
+theorem clear_loop_eq (entries : Array Dotted) (lo : UInt32) (record : Bool) (removed : UInt32)
+    (fuel : Nat) : ∀ (dead : Array Dotted) (i : UInt32),
+    dots_clear.loop1 entries lo dead record removed i fuel =
+      dots_assign.loop1 entries lo dead record removed i fuel := by
+  induction fuel with
+  | zero => intro _ _; rfl
+  | succ fuel ih =>
+    intro dead i
+    unfold dots_clear.loop1 dots_assign.loop1
+    simp only [ih]
+
+/-- **`dots_clear`, every outcome.** For a range `lo ≤ hi ≤ count` inside
+the storage and span lengths below `2 ^ 32`: with `record` and a `dead`
+shorter than the range, `Err(.Full)` with the entries and `dead` as they
+were. Otherwise `Ok`: the delta has no live entry and the new count
+`count - (hi - lo)`; the live entries are the old ones below `lo` and from
+`hi` on; the storage past them is as it was; and with `record` the first
+`hi - lo` entries of `dead` are the removed ones (the rest of `dead` as it
+was), without it `dead` is unchanged. -/
+theorem dots_clear_spec (entries : Array Dotted) (count lo hi : UInt32) (dead : Array Dotted)
+    (record : Bool) (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32)
+    (hlo : lo.toNat ≤ hi.toNat) (hhi : hi.toNat ≤ count.toNat) (hcount : count.toNat ≤ entries.size)
+    (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    (record = true ∧ dead.size < hi.toNat - lo.toNat →
+      dots_clear entries count lo hi dead record fuel = some (.Err .Full, entries, dead)) ∧
+    (¬ (record = true ∧ dead.size < hi.toNat - lo.toNat) →
+      ∃ out out_dead,
+        dots_clear entries count lo hi dead record fuel =
+          some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, if record then hi - lo else 0⟩,
+            out, out_dead) ∧
+        (count - (hi - lo)).toNat = count.toNat - (hi.toNat - lo.toNat) ∧
+        (hi - lo).toNat = hi.toNat - lo.toNat ∧
+        out.size = entries.size ∧
+        out.toList.take (count.toNat - (hi.toNat - lo.toNat)) =
+          entries.toList.take lo.toNat ++ (entries.toList.drop hi.toNat).take (count.toNat - hi.toNat) ∧
+        out.toList.drop (count.toNat - (hi.toNat - lo.toNat)) =
+          entries.toList.drop (count.toNat - (hi.toNat - lo.toNat)) ∧
+        out_dead.size = dead.size ∧
+        (record = true →
+          out_dead.toList.take (hi.toNat - lo.toNat) =
+            (entries.toList.drop lo.toNat).take (hi.toNat - lo.toNat) ∧
+          out_dead.toList.drop (hi.toNat - lo.toNat) = dead.toList.drop (hi.toNat - lo.toNat)) ∧
+        (record = false → out_dead = dead)) := by
+  have hsub : (hi - lo).toNat = hi.toNat - lo.toNat :=
+    UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr hlo)
+  have hc : (record && decide (hi - lo > dead.size.toUInt32)) = true ↔
+      (record = true ∧ dead.size < hi.toNat - lo.toNat) := by
+    rw [Bool.and_eq_true, decide_eq_true_eq]
+    show (record = true ∧ dead.size.toUInt32 < hi - lo) ↔ _
+    rw [UInt32.lt_iff_toNat_lt, size_toUInt32 dead hd, hsub]
+  unfold dots_clear
+  simp only [Option.bind_eq_bind, Option.pure_def, clear_loop_eq]
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · simp only [hc.mpr h, ↓reduceIte, Option.bind_some]
+  · have n1 := Bool.eq_false_iff.mpr (fun h' => h (hc.mp h'))
+    obtain ⟨dead', i', hloop, hdsz, hdt, hdf⟩ := dead_loop_spec entries dead lo (hi - lo) record
+      (by rw [hsub]; omega) he (by
+        intro hr; rw [hsub]; apply Nat.le_of_not_lt; intro hlt; exact h ⟨hr, hlt⟩)
+      fuel (by rw [hsub]; omega)
+    rw [hsub] at hdt
+    have hcnt : (count - (hi - lo)).toNat = count.toNat - (hi.toNat - lo.toNat) := by
+      rw [UInt32.toNat_sub_of_le _ _ (by rw [UInt32.le_iff_toNat_le, hsub]; omega), hsub]
+    obtain ⟨o1, hshift, hosz, hd1, hd2, hd3⟩ := dots_shift_down_spec entries hi count (hi - lo) he
+      (by rw [hsub]; omega) hhi hcount fuel hf
+    rw [hsub] at hd1 hd2 hd3
+    simp only [n1, Bool.false_eq_true, ↓reduceIte, hloop, Option.bind_some, hshift]
+    refine ⟨o1, dead', rfl, hcnt, hsub, hosz, ?_, ?_, hdsz, hdt, hdf⟩
+    · exact take_eq_remove entries o1 default lo.toNat hi.toNat count.toNat hlo hhi hcount hosz
+        (fun p hp => hd1 p (by omega)) (fun p hp1 hp2 => hd2 p (by omega) hp2)
+    · exact drop_eq_of_getD entries o1 default _ hosz hd3
+
+/-! ## `dots_clear` against the model -/
+
+/-- The state `dots_clear` leaves: the entries below `lo` and from `hi`
+on; the context as it was. -/
+def clearState (s : DotsState) (lo hi : Nat) : DotsState :=
+  ⟨s.entries.take lo ++ s.entries.drop hi, s.vv, s.cloud⟩
+
+theorem clear_sublist {α : Type} (l : List α) (lo hi : Nat) (hlo : lo ≤ hi) :
+    (l.take lo ++ l.drop hi).Sublist l := by
+  have h := List.Sublist.append (List.Sublist.refl (l.take lo)) (List.drop_sublist_drop_left l hlo)
+  rwa [List.take_append_drop] at h
+
+/-- **`dots_clear` keeps a checked state checked.** -/
+theorem clearState_checked (s : DotsState) (lo hi : Nat) (c : DotsChecked s) (hlo : lo ≤ hi) :
+    DotsChecked (clearState s lo hi) :=
+  ⟨⟨List.Pairwise.sublist (clear_sublist s.entries lo hi hlo) c.1.entries_sorted, c.1.cloud_sorted,
+      c.1.actors, c.1.seqs, c.1.compact⟩,
+    fun e he => c.2 e ((clear_sublist s.entries lo hi hlo).subset he)⟩
+
+/-- **`dots_clear` is the model's `clear`.** When the removed range
+`[lo, hi)` holds exactly the entries whose key satisfies `drop`, the state
+`dots_clear` leaves denotes `DotStore.clear` of the state it started
+from. -/
+theorem clearState_refines (s : DotsState) (lo hi : Nat) (drop : UInt64 → Prop) (hlo : lo ≤ hi)
+    (hkeep₁ : ∀ e, e ∈ s.entries.take lo → ¬ drop e.key)
+    (hdrop : ∀ e, e ∈ (s.entries.drop lo).take (hi - lo) → drop e.key)
+    (hkeep₂ : ∀ e, e ∈ s.entries.drop hi → ¬ drop e.key) :
+    dotsOf (clearState s lo hi) = DotStore.clear (dotsOf s) drop := by
+  apply DotStore.ext
+  · intro e
+    simp only [dotsOf, DotStore.clear, clearState]
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      rcases List.mem_append.mp hx with h | h
+      · exact ⟨⟨x, List.mem_of_mem_take h, rfl⟩, hkeep₁ x h⟩
+      · exact ⟨⟨x, List.mem_of_mem_drop h, rfl⟩, hkeep₂ x h⟩
+    · rintro ⟨⟨x, hx, rfl⟩, hnd⟩
+      rcases mem_three s.entries lo hi hlo x hx with h | h | h
+      · exact ⟨x, List.mem_append_left _ h, rfl⟩
+      · exact absurd (hdrop x h) hnd
+      · exact ⟨x, List.mem_append_right _ h, rfl⟩
+  · intro d
+    rfl
+
+theorem clear_live_eq (l : List Dotted) (lo hi n : Nat) (hlo : lo ≤ hi) (hhi : hi ≤ n) :
+    l.take lo ++ (l.drop hi).take (n - hi) = (l.take n).take lo ++ (l.take n).drop hi := by
+  rw [List.take_take, Nat.min_eq_left (by omega), List.drop_take]
+
+/-- **`dots_clear` refines the model.** For a state `dots_valid` accepts
+(`DotsChecked`), room in `dead` when recording, and a range `[lo, hi)` that
+holds exactly the live entries whose key satisfies `drop`: `dots_clear`
+returns `Ok`; the live state it leaves is `clearState` of the one it
+started from, is accepted by `dots_valid` again, and denotes
+`DotStore.clear`. The vector and the cloud are not passed to `dots_clear`
+and so are unchanged. -/
+theorem dots_clear_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (lo hi : UInt32) (dead : Array Dotted) (record : Bool) (drop : UInt64 → Prop)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32)
+    (hlo : lo.toNat ≤ hi.toNat) (hhi : hi.toNat ≤ count.toNat) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (hroom : ¬ (record = true ∧ dead.size < hi.toNat - lo.toNat))
+    (hkeep₁ : ∀ e, e ∈ (liveOf entries count vv cl).entries.take lo.toNat → ¬ drop e.key)
+    (hdrop : ∀ e, e ∈ ((liveOf entries count vv cl).entries.drop lo.toNat).take (hi.toNat - lo.toNat) →
+      drop e.key)
+    (hkeep₂ : ∀ e, e ∈ (liveOf entries count vv cl).entries.drop hi.toNat → ¬ drop e.key)
+    (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ out out_dead,
+      dots_clear entries count lo hi dead record fuel =
+        some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, if record then hi - lo else 0⟩, out, out_dead) ∧
+      out.size = entries.size ∧ out_dead.size = dead.size ∧
+      liveOf out (count - (hi - lo)) vv cl = clearState (liveOf entries count vv cl) lo.toNat hi.toNat ∧
+      DotsChecked (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) ∧
+      dotsOf (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) =
+        DotStore.clear (dotsOf (liveOf entries count vv cl)) drop := by
+  obtain ⟨out, out_dead, heq, hcnt, _, hosz, htake, _, hdsz, _, _⟩ :=
+    (dots_clear_spec entries count lo hi dead record he hd hlo hhi hcount fuel hf).2 hroom
+  refine ⟨out, out_dead, heq, hosz, hdsz, ?_, clearState_checked _ _ _ c hlo,
+    clearState_refines _ _ _ drop hlo hkeep₁ hdrop hkeep₂⟩
+  simp only [liveOf, clearState, hcnt, htake]
+  rw [clear_live_eq _ _ _ _ hlo hhi]
 
 end Oak.Stdlib.Crdt.DotsAssignRefinement

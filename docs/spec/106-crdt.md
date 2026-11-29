@@ -716,11 +716,22 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    new dot was not in the context before (`nextDot_fresh`, from validity
    alone). `assignState_checked` uses less than the caller's precondition
    about the cloud: only that it does not hold the dot after the new one,
-   the situation of `dots_assign_not_compact`. The public wrappers that
-   compute `lo` and `hi` and call `dots_assign` are not covered. The
-   refinement of `dots_clear` and of
-   `dots_apply_delta` to the model is not proved: they are
-   related to them by the differential tests (compiled package against
+   the situation of `dots_assign_not_compact`. **`dots_clear` refines the
+   model**, in the same file and under the same conventions.
+   `dots_clear_spec`: `Err(.Full)` with the entries and `dead` unchanged
+   exactly when `record` is set and `dead` is shorter than the range;
+   otherwise `Ok` with a delta without a live entry and the count
+   `count - (hi - lo)`, the live entries being the old ones below `lo`
+   and from `hi` on, the storage past them untouched, and `dead` as for
+   `dots_assign`. `dots_clear_refines`: for a `DotsChecked` state and a
+   range holding exactly the live entries whose key satisfies `drop`, the
+   state after satisfies `DotsChecked` (`clearState_checked`) and denotes
+   `DotStore.clear` (`clearState_refines`); the vector and the cloud are
+   not passed to `dots_clear`. The public wrappers that
+   compute `lo` and `hi` and call `dots_assign` or `dots_clear` are not
+   covered. The refinement of
+   `dots_apply_delta` to the model is not proved: it is
+   related to it by the differential tests (compiled package against
    the Go model of these definitions) and the faithfulness test
    (extraction against compiled package), not by a theorem. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
@@ -778,10 +789,11 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of `dots_clear` and of `dots_apply_delta` to the
-models, and that the public wrappers of `dots_assign` (`awset_add`,
-`rwset_add`, `mvreg_write`, `ormap_put` and the rest) pass it a range and
-a key that meet the hypotheses of `dots_assign_refines` — including that `dots_apply_delta` establishes the two
+Not proved: the refinement of `dots_apply_delta` to the
+models, and that the public wrappers of `dots_assign` and `dots_clear`
+(`awset_add`, `awset_remove`, `rwset_add`, `mvreg_write`, `ormap_put`,
+`ormap_remove` and the rest) pass them a range and a key that meet the
+hypotheses of `dots_assign_refines` and `dots_clear_refines` — including that `dots_apply_delta` establishes the two
 preconditions of `ctx_add` (an actor inside the vector, room in the
 cloud) before each of its two calls, which are the only calls of
 `ctx_add` in the package — and so the delta-mutator law for the types built on them; the
