@@ -1,0 +1,2 @@
+go test fuzz v1
+string("t:{B:A C:B A:A A0:A A1:A B1:A}t[Y]")

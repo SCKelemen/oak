@@ -128,7 +128,7 @@ func aggregateIndexInterpreterTraps(t *testing.T, source string) {
 		t.Fatal(err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); isEvalError(result) {
 		t.Fatalf("defining the program failed: %s", result.Inspect())
 	}

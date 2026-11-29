@@ -1,0 +1,58 @@
+name: Front-end fuzzing
+# Coverage-guided Go fuzzing of the front end: FuzzScan (scanner), FuzzLayout
+# (layout normalizer), FuzzParse (parser) and FuzzCheck (parse through semantic
+# checking, run twice for determinism). Seeds are the repository's .oak files
+# plus every input a run has found (testdata/fuzz); ordinary `go test` replays
+# them in ci.yml. Pushes and pull requests fuzz briefly, the nightly run long.
+on:
+  schedule:
+    - cron: '6 4 * * *'
+  workflow_dispatch:
+    inputs:
+      fuzztime:
+        description: Time to fuzz each target (a Go duration)
+        default: 10m
+  push:
+    branches: [specification]
+  pull_request:
+    branches: [specification]
+# A started push run finishes and a newer push replaces a pending one; a PR
+# push supersedes the PR's earlier run (docs/notes/production-arm64-wasm-2026-11.md,
+# CI policy).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.run_attempt == 1 && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && github.run_attempt == 1 && format('push-{0}', github.ref) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: FuzzScan, package: scanner }
+          - { target: FuzzLayout, package: layout }
+          - { target: FuzzParse, package: parser }
+          - { target: FuzzCheck, package: compiler }
+    env:
+      FUZZTIME: ${{ github.event_name == 'schedule' && '20m' || github.event_name == 'workflow_dispatch' && inputs.fuzztime || '90s' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.1'
+      - name: Fuzz ${{ matrix.target }} for ${{ env.FUZZTIME }}
+        # The seed corpus replays first; a failing seed fails the step before
+        # any mutation. A new failure is minimized and written to
+        # testdata/fuzz/<target>/, uploaded below: commit that file with the
+        # fix so the input replays in every later test run.
+        run: go test ./${{ matrix.package }} -run '^$' -fuzz '^${{ matrix.target }}$' -fuzztime "$FUZZTIME" -parallel 4
+      - name: Upload the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}-failure
+          path: ${{ matrix.package }}/testdata/fuzz/${{ matrix.target }}/
+          if-no-files-found: ignore

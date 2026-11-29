@@ -343,6 +343,12 @@ func (s *Scanner) readWord() string {
 func (s *Scanner) readNumber() string {
 	position := s.head
 
+	// Each literal decides its own kind (docs/spec/20-types.md section
+	// 11.3.2). The integer radix forms below return without assigning the
+	// flag, so it is cleared here; otherwise they keep the kind of the
+	// number literal before them, and `0xFF` after `0.5` is a FLOAT.
+	s.lastNumberWasFloat = false
+
 	// 0x/0b sugar for the radix form: 0xFF reads as 16rFF, 0b1010 as
 	// 2r1010 (docs/spec/10-syntax.md). The canonical radix spelling stays.
 	if s.current == '0' && (s.peekRune() == 'x' || s.peekRune() == 'X' || s.peekRune() == 'b' || s.peekRune() == 'B') {

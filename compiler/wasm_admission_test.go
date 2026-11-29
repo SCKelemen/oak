@@ -338,7 +338,7 @@ scaled: (x: u32): u32 = x * ROWS + COLS
 		{"measured", "TILE: u32 (measured: 2, 8) = 4\ntiles: (): u32 = TILE", "measured constant TILE is supplied at load"},
 		{"load-time initializer", "f: (): i32 = 41\nG: i32 = f()\nmain: (): i32 = 42", "needs load-time initialization (OAK-T0501)"},
 		{"section", "ring: [8]u64 (section: \"shared\")\nmain: (): i32 = 42", "placed in section"},
-		{"memory global read", "TABLE: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = TABLE[0]", "TABLE is not a flattened [4]u8 binding"},
+		{"nested array global read", "TABLE: [2][2]u8 = [[u8(1), u8(2)], [u8(3), u8(4)]]\nfirst: (): u8 = TABLE[0][0]", "TABLE is not a flattened [2][2]u8 binding"},
 	} {
 		t.Run(tc.name, func(t *testing.T) { requireWasmRefusal(t, tc.name+".oak", tc.source, tc.reason) })
 	}
@@ -808,4 +808,98 @@ main: (): i32 {
 		{"loop", []string{"0"}, "0"},
 		{"loop", []string{"4"}, "7"},
 	})
+}
+
+func TestWasmImmutableScalarTables(t *testing.T) {
+	const source = `BASE: u32 = u32(11)
+YES: [4]Bool = [4]Bool{ true, false, true, false }
+TABLE: [4]u32 = [4]u32{ BASE, u32(0xffffffff), u32(29), BASE + u32(2) }
+SIGNED: [3]i16 = [3]i16{ -32768, 0, 32767 }
+get: (i: u64): u32 = TABLE[i]
+flag: (i: u32): Bool = YES[i]
+signed_get: (i: i32): i16 = SIGNED[i]
+copy_change: (): u32 {
+  copy: [4]u32 = TABLE
+  copy[1] = u32(4)
+  copy[1]
+}
+main: (): i32 = i32_bits_u32(get(u64(2)) + get(u64(3)))`
+	boundary := "CONTEXT: [4]u8 = [u8(1), u8(2), u8(3), u8(4)]\nfirst: (): u8 = CONTEXT[0]\n" +
+		"ONE: [1]u64 = [1]u64{0xffffffffffffffff}\n" +
+		"LAST: [64]u8 = [64]u8{" + strings.Repeat("0,", 63) + "251}\n" +
+		"one: (i: u64): u64 = ONE[i]\nlast: (i: u64): u8 = LAST[i]\n"
+	module, err := New().WithSource("table.oak", boundary+source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runWasmCases(t, wasmtest.Require(t), module, []wasmCase{
+		{"first", []string{}, "1"}, {"one", []string{"0"}, "18446744073709551615"}, {"one", []string{"1"}, "trap"},
+		{"last", []string{"62"}, "0"}, {"last", []string{"63"}, "251"}, {"last", []string{"64"}, "trap"},
+		{"get", []string{"0"}, "11"}, {"get", []string{"1"}, "4294967295"},
+		{"get", []string{"2"}, "29"}, {"get", []string{"3"}, "13"},
+		{"get", []string{"4"}, "trap"}, {"get", []string{"4294967297"}, "trap"},
+		{"get", []string{"18446744073709551615"}, "trap"},
+		{"flag", []string{"0"}, "true"}, {"flag", []string{"1"}, "false"},
+		{"signed_get", []string{"0"}, "-32768"}, {"signed_get", []string{"2"}, "32767"}, {"signed_get", []string{"-1"}, "trap"},
+		{"copy_change", []string{}, "4"}, {"get", []string{"1"}, "4294967295"}, {"main", []string{}, "42"},
+	})
+	oversize := "TABLE: [65]u8 = [65]u8{" + strings.Repeat("0,", 64) + "1}\nget: (): u8 = TABLE[0]"
+	requireWasmRefusal(t, "oversize.oak", oversize, "fixed-size OptIR profile")
+	requireWasmRefusal(t, "written.oak", `TABLE: [2]u8 = [2]u8{1, 2}
+get: (i: u32): u8 = TABLE[i]
+set: (x: u8): () { TABLE[0] = x }`, "TABLE")
+}
+
+func TestWasmConstantTableLiteralIndex(t *testing.T) {
+	table := "TABLE: [64]u32 = [64]u32{" + strings.Repeat("0,", 63) + "694}\n"
+	folded, err := New().WithSource("take.oak", table+"take: (): u32 = TABLE[63]").EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal, err := New().WithSource("take.oak", "take: (): u32 = u32(694)").EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(folded.Bytes, literal.Bytes) {
+		t.Fatalf("constant-index table read emitted %x, direct literal emitted %x", folded.Bytes, literal.Bytes)
+	}
+}
+
+func TestWasmRecursiveTailCalls(t *testing.T) {
+	const source = `Pair: type = struct { a: u32, b: u32 }
+sum_to: (n: u64, acc: u64): u64 = n == u64(0) ? acc | sum_to(n - u64(1), acc + n)
+even: (n: u32): Bool = n == u32(0) ? true | odd(n - u32(1))
+odd: (n: u32): Bool = n == u32(0) ? false | even(n - u32(1))
+rotate: (n: u32, a: u32, b: u32): Pair = n == u32(0) ? Pair { a: a, b: b } | rotate(n - u32(1), b, a)
+countdown: (n: u32): () { n > u32(0) ? { countdown(n - u32(1)) } }
+trap_arg: (n: u32, step: u32): u32 = n == u32(0) ? n | trap_arg(n - u32(1), u32(1) / step)
+after: (n: u32): u32 {
+  r: u32 = sum32(n)
+  assert(n != u32(9))
+  r
+}
+sum32: (n: u32): u32 = n == u32(0) ? n | sum32(n - u32(1))
+main: (): i32 = 0`
+	module, err := New().WithSource("tail.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.TailCallProfile || module.ByteValidation == nil || module.TranslationVerified {
+		t.Fatalf("unexpected tail-call admission: %+v", module.ByteValidation)
+	}
+	runWasmCases(t, wasmtest.Require(t), module, []wasmCase{
+		{"sum_to", []string{"10000000", "0"}, "50000005000000"},
+		{"even", []string{"4000000"}, "true"},
+		{"odd", []string{"4000000"}, "false"},
+		{"rotate", []string{"1000001", "11", "22"}, "22,11"},
+		{"countdown", []string{"1000000"}, "()"},
+		{"trap_arg", []string{"0", "0"}, "0"},
+		{"trap_arg", []string{"3", "0"}, "trap"},
+		{"after", []string{"100000"}, "0"},
+		{"after", []string{"9"}, "trap"},
+	})
+	module.Profile = wasm.Profile
+	if _, err := module.ValidateBytes(); err == nil {
+		t.Fatal("v2 manifest accepted a v3 tail call")
+	}
 }

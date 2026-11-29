@@ -11,8 +11,9 @@ import (
 // the source bindings first. Only names belonging to multiple bindings
 // need fresh spellings; unrelated names and outer references keep theirs.
 type returnBinding struct {
-	name string
-	uses []*ast.Identifier
+	otherUse bool
+	name     string
+	uses     []*ast.Identifier
 }
 
 type returnScope struct {
@@ -21,10 +22,11 @@ type returnScope struct {
 }
 
 type returnBindings struct {
-	outer     map[string]*returnBinding
-	first     map[string]*returnBinding
-	ambiguous map[string]bool
-	locals    []*returnBinding
+	unknownUses bool
+	outer       map[string]*returnBinding
+	first       map[string]*returnBinding
+	ambiguous   map[string]bool
+	locals      []*returnBinding
 }
 
 func newReturnScope(parent *returnScope) *returnScope {
@@ -57,12 +59,13 @@ func (rb *returnBindings) declare(scope *returnScope, id *ast.Identifier) *retur
 	return b
 }
 
-func (rb *returnBindings) read(scope *returnScope, id *ast.Identifier) {
+func (rb *returnBindings) read(scope *returnScope, id *ast.Identifier, guard bool) {
 	if id == nil || id.Value == "_" {
 		return
 	}
 	for s := scope; s != nil; s = s.parent {
 		if b := s.names[id.Value]; b != nil {
+			b.otherUse = b.otherUse || !guard
 			rb.note(b, id)
 			return
 		}
@@ -72,23 +75,40 @@ func (rb *returnBindings) read(scope *returnScope, id *ast.Identifier) {
 		b = &returnBinding{name: id.Value}
 		rb.outer[id.Value] = b
 	}
+	b.otherUse = b.otherUse || !guard
 	rb.note(b, id)
 }
 
 func (lr *returnLowering) protectReturnBindings(body *ast.BlockStatement) {
 	rb := returnBindings{outer: map[string]*returnBinding{}, first: map[string]*returnBinding{}, ambiguous: map[string]bool{}}
 	rb.block(nil, body)
+	// At this point dynamicNames contains only this function's parameters.
+	// A parameter used exclusively as a match discriminator cannot be
+	// reassigned, addressed or passed to a mutating operation in the body.
+	if !rb.unknownUses {
+		for name := range lr.dynamicNames {
+			if binding := rb.outer[name]; binding != nil && !binding.otherUse {
+				if lr.stableGuardParameters == nil {
+					lr.stableGuardParameters = make(map[string]bool)
+				}
+				lr.stableGuardParameters[name] = true
+			}
+		}
+	}
 	for _, b := range rb.locals {
 		lr.dynamicNames[b.name] = true
 		if !rb.ambiguous[b.name] {
 			continue
 		}
 		lr.nextValue++
-		name := fmt.Sprintf("return__binding_%d", lr.nextValue)
+		name := lr.p.freshReturnName(fmt.Sprintf("return__binding_%d", lr.nextValue))
 		lr.dynamicNames[name] = true
 		for _, id := range b.uses {
+			if id.Origin == ast.OriginalIdentifier {
+				id.Token.Literal = b.name
+				id.Origin = ast.RenamedSourceIdentifier
+			}
 			id.Value = name
-			id.Token.Literal = name
 		}
 	}
 }
@@ -119,7 +139,7 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 		rb.expression(s, x.Value)
 		rb.declare(s, x.Name)
 	case *ast.AssignmentStatement:
-		rb.read(s, x.Name)
+		rb.read(s, x.Name, false)
 		rb.expression(s, x.Value)
 	case *ast.IndexAssignmentStatement:
 		rb.expression(s, x.Target)
@@ -131,6 +151,7 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 	case *ast.BlockStatement:
 		rb.block(s, x)
 	case *ast.UnsafeBlock:
+		rb.unknownUses = true
 		rb.block(s, x.Body)
 	case *ast.WhileStatement:
 		rb.expression(s, x.Condition)
@@ -139,17 +160,24 @@ func (rb *returnBindings) statement(s *returnScope, stmt ast.Statement) {
 		rb.expression(s, x.Condition)
 		rb.block(s, x.Consequence)
 		rb.statement(s, x.Alternative)
+	case nil, *ast.BreakStatement:
+	default:
+		rb.unknownUses = true
 	}
 }
 
 func (rb *returnBindings) expression(s *returnScope, expr ast.Expression) {
 	switch x := expr.(type) {
 	case *ast.Identifier:
-		rb.read(s, x)
+		rb.read(s, x, false)
 	case *ast.BlockExpression:
 		rb.block(s, x.Block)
 	case *ast.MatchExpression:
-		rb.expression(s, x.Scrutinee)
+		if id, ok := x.Scrutinee.(*ast.Identifier); ok {
+			rb.read(s, id, true)
+		} else {
+			rb.expression(s, x.Scrutinee)
+		}
 		for _, arm := range x.Arms {
 			if arm != nil {
 				inner := newReturnScope(s)
@@ -194,6 +222,9 @@ func (rb *returnBindings) expression(s *returnScope, expr ast.Expression) {
 			rb.expression(s, v)
 		}
 	case *ast.RecordLiteral:
+		if len(x.OrderedFields()) != len(x.Fields) {
+			rb.unknownUses = true
+		}
 		for _, field := range x.OrderedFields() {
 			rb.expression(s, field.Value)
 		}
@@ -205,5 +236,8 @@ func (rb *returnBindings) expression(s *returnScope, expr ast.Expression) {
 		rb.expression(s, x.Operand)
 	case *ast.VariantExpression:
 		rb.expression(s, x.Payload)
+	case nil, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
+	default:
+		rb.unknownUses = true
 	}
 }

@@ -347,7 +347,8 @@ func selfTailLoop(fn *ast.FunctionStatement) bool {
 }
 
 // LowerableMatchShape reports whether the backend can lower this match to
-// guarded statements in return position: the scrutinee is an identifier
+// guarded statements in return position: a Boolean conditional evaluates its
+// scrutinee once. For other patterns the scrutinee must be an identifier
 // (safe to re-evaluate per arm) and every arm pattern is a literal or the
 // wildcard. This is the single decision procedure shared by the analyzer
 // and the backend.
@@ -356,7 +357,8 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 		return false
 	}
 	if _, ok := m.Scrutinee.(*ast.Identifier); !ok {
-		return false
+		_, _, conditional := m.BoolBranches()
+		return conditional
 	}
 	for _, arm := range m.Arms {
 		switch pattern := arm.Pattern.(type) {

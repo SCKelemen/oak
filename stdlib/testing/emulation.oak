@@ -1,0 +1,138 @@
+// Emulators instead of mocks (docs/spec/110-testing.md, "Emulation";
+// stdlib/README.md, "testing/emulation"). A mock scripts the calls one test
+// expects and answers them with canned values; it knows nothing, so it
+// cannot be wrong and cannot find anything. An emulator is a small,
+// faithful, in-memory implementation of a dependency's port: it has the
+// dependency's semantics, takes its nondeterminism from the choice tape,
+// injects the faults the real thing can produce, records what it was asked
+// so a test asserts afterwards, and is held to the real realization by a
+// conformance check so it cannot drift (the "fakes over mocks" practice;
+// Oak's port and realization mechanism, docs/spec/120-io.md section 1, is
+// what lets one program text meet either).
+//
+// This package is the toolkit for writing one, and one emulator written
+// with it (emulation_queue.oak):
+//
+//   - `Log`: the calls an emulator, or an adapter around a real
+//     realization, answered — for assertions after the fact
+//     (`count_of`), for conformance (`check_conforms`: two realizations
+//     driven by one script answer every call alike), and for replay
+//     (`replay`: a recorded log stands in for the realization that made it);
+//   - `Faults`: a fault plan — the k-th call fails (`faults_at`, the unit
+//     of exhaustive fault injection, as Zig's checkAllAllocationFailures),
+//     or calls fail at a tape-drawn rate (`faults_random`); an exhausted
+//     tape fails nothing.
+package emulation
+
+import(testing)
+
+// One answered call: the operation, two operands, and the result.
+pub Call: type = struct { op: u32, a: u64, b: u64, result: u64 }
+
+// `count` calls were recorded; `dropped` more did not fit (size CAP so it
+// stays zero; a comparison of logs that dropped calls fails); `cursor` is
+// the replay position.
+pub Log[CAP: u32]: type = struct { count: u32, dropped: u32, cursor: u32, calls: [CAP]Call }
+
+pub log_init[CAP: u32]: (log: [*]Log[CAP]): () {
+  assert(len(log) == u32(1))
+  log[0].count = u32(0)
+  log[0].dropped = u32(0)
+  log[0].cursor = u32(0)
+}
+
+// record appends a call and returns its result, so an emulator's operation
+// ends with `emulation.record(log, OP, a, b, result)`.
+pub record[CAP: u32]: (log: [*]Log[CAP], op: u32, a: u64, b: u64, result: u64): u64 {
+  log[0].count < CAP ? {
+    log[0].calls[log[0].count] = Call { op: op, a: a, b: b, result: result }
+    log[0].count = log[0].count + u32(1)
+  } | { log[0].dropped = log[0].dropped + u32(1) }
+  result
+}
+
+// count_of: how many recorded calls were operation `op`.
+pub count_of[CAP: u32]: (log: [*]Log[CAP], op: u32): u32 {
+  n: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < log[0].count {
+    log[0].calls[i].op == op ? { n = n + u32(1) }
+    i = i + u32(1)
+  }
+  n
+}
+
+// replay answers the next call from a recorded log: the recorded result
+// when the call is the one recorded at the cursor (same operation and
+// operands), None when it is not — the program under test diverged from
+// the recording — or when the recording is exhausted.
+pub replay[CAP: u32]: (log: [*]Log[CAP], op: u32, a: u64, b: u64): Option[u64] {
+  at: u32 = log[0].cursor
+  at < log[0].count && log[0].calls[at].op == op && log[0].calls[at].a == a && log[0].calls[at].b == b ? {
+    log[0].cursor = at + u32(1)
+    .Some(log[0].calls[at].result)
+  } | { .None }
+}
+
+// check_conforms: the conformance relation between two realizations of a
+// port driven by the same script — they answered the same calls with the
+// same results, call for call (trace equality on the recorded
+// observations; Oak.Emulation.checkConforms_iff, conforms_prefix). It fails
+// with `id` at the first divergence, after a trace event carrying the
+// call's index and both operations and results. Record only what the port
+// specifies: a result the port leaves open (a file descriptor number, a
+// timestamp) is normalized by the adapter before it is recorded.
+pub check_conforms[CAP: u32]: (got: [*]Log[CAP], want: [*]Log[CAP], id: u32): () {
+  n: u32 = got[0].count < want[0].count ? got[0].count | want[0].count
+  i: u32 = u32(0)
+  same: Bool = true
+  while same && i < n {
+    g: Call = got[0].calls[i]
+    w: Call = want[0].calls[i]
+    same = g.op == w.op && g.a == w.a && g.b == w.b && g.result == w.result
+    same ? { i = i + u32(1) }
+  }
+  !same ? {
+    testing_trace(id, (u64(i) << u64(32)) | u64(got[0].calls[i].op), got[0].calls[i].result)
+    testing_trace(id, (u64(i) << u64(32)) | u64(want[0].calls[i].op), want[0].calls[i].result)
+    testing_fail(id)
+  } | {
+    got[0].count != want[0].count || got[0].dropped != u32(0) || want[0].dropped != u32(0) ? {
+      testing_trace(id, u64(got[0].count), u64(want[0].count))
+      testing_fail(id)
+    }
+  }
+}
+
+// A fault plan. `calls` counts the faultable calls seen and `injected` the
+// faults delivered, so a test knows whether its plan was reached.
+pub Faults: type = struct { calls: u32, injected: u32, at: u32, rate: u32, code: u32 }
+
+NEVER: u32 = 4294967295
+
+pub faults_none: (): Faults = Faults { calls: u32(0), injected: u32(0), at: NEVER, rate: u32(0), code: u32(0) }
+
+// faults_at: the k-th faultable call (from zero) fails with `code`. A loop
+// over k = 0, 1, ... until a run injects nothing visits every single-fault
+// execution of a deterministic test.
+pub faults_at: (k: u32, code: u32): Faults = Faults { calls: u32(0), injected: u32(0), at: k, rate: u32(0), code: code }
+
+// faults_random: each faultable call fails with `code` with probability
+// rate / 256, drawn from the tape.
+pub faults_random: (rate: u32, code: u32): Faults {
+  assert(rate <= u32(255))
+  Faults { calls: u32(0), injected: u32(0), at: NEVER, rate: rate, code: code }
+}
+
+// fault is called by an emulator at each point where the dependency could
+// fail: zero means proceed, anything else is the error to return.
+pub fault: (plan: [*]Faults, choices: [*]TestChoices, data: []u8): u32 {
+  assert(len(plan) == u32(1))
+  index: u32 = plan[0].calls
+  plan[0].calls = index + u32(1)
+  roll: u32 = plan[0].rate > u32(0) ? u32(test_byte(choices, data)) | u32(0)
+  index == plan[0].at || roll + plan[0].rate >= u32(256) ? {
+    plan[0].injected = plan[0].injected + u32(1)
+    plan[0].code
+  } | { u32(0) }
+}

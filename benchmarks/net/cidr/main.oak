@@ -1,0 +1,25 @@
+package main
+import("net")
+import("net/status")
+
+batch: (): Result[u32, status.Code] {
+  private_net: net.Prefix = try net.parse_prefix("10.0.0.0/8")
+  office: net.Prefix = try net.parse_prefix("10.42.0.0/16")
+  v6: net.Prefix = try net.parse_prefix("2001:db8::/32")
+  mapped: net.Prefix = try net.parse_prefix("::ffff:10.42.0.0/120")
+  routes: [4]net.Prefix = [private_net, office, v6, mapped]
+  a: net.IP = try net.parse_ip("10.42.0.17")
+  b: net.IP = try net.parse_ip("10.43.0.9")
+  c: net.IP = try net.parse_ip("2001:db8::1")
+  d: net.IP = try net.parse_ip("::ffff:10.42.0.17")
+  ips: [4]net.IP = [a, b, c, d]
+  i: u32 = u32(0)
+  count: u32 = u32(0)
+  while i < u32(16000000) {
+    net.prefix_contains(routes[(i >> u32(2)) & u32(3)], ips[i & u32(3)]) ? { count = count + u32(1) }
+    i = i + u32(1)
+  }
+  .Ok(count)
+}
+
+main: (): i32 = batch() ? | .Err(e) => i32(2) | .Ok(n) => { n == u32(5000000) ? i32(0) | i32(1) }

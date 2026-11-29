@@ -1,0 +1,72 @@
+package main
+
+import(testing)
+import("bytes")
+import("net")
+import("net/status")
+
+check_ip_bytes: (src: []u8): Result[Bool, status.Code] {
+  ip: net.IP = try net.ip_from_bytes(src)
+  dst: [18]u8
+  bytes.fill(span(&dst), u8(165))
+  true ? {
+    out: [*]u8 = span(&dst)
+    n: u32 = len(src)
+    short: Bool = net.ip_to_bytes(ip, out[u32(1):n]) ? | .Err(e) => e == .ResourceExhausted | _ => false
+    test_check(short, u32(371))
+  }
+  i: u32 = u32(0)
+  while i < len(dst) { test_check(dst[i] == u8(165), u32(372)); i = i + u32(1) }
+  true ? {
+    out: [*]u8 = span(&dst)
+    written: u32 = net.ip_to_bytes(ip, out[u32(1):u32(17)]) ? | .Ok(n) => n | _ => u32(0)
+    test_check(written == len(src), u32(373))
+  }
+  data: []u8 = view(&dst)
+  i = u32(1) + len(src)
+  while i < len(data) { test_check(data[i] == u8(165), u32(374)); i = i + u32(1) }
+  .Ok(net.is_ipv4(ip) == (len(src) == u32(4)) && data[0] == u8(165) &&
+    bytes.equal(data[u32(1):u32(1) + len(src)], src))
+}
+
+verify_ip_bytes: (src: []u8): () {
+  ok: Bool = check_ip_bytes(src) ? | .Ok(b) => b | _ => false
+  test_check(ok, u32(375))
+}
+
+TestIPBytes: (): () {
+  v4: [4]u8 = [u8(127), u8(31), u8(2), u8(1)]
+  verify_ip_bytes(view(&v4))
+  mapped: [16]u8
+  mapped[10] = u8(255)
+  mapped[11] = u8(255)
+  mapped[12] = u8(127)
+  mapped[15] = u8(1)
+  verify_ip_bytes(view(&mapped))
+  classified: Bool = net.ip_from_bytes(view(&mapped)) ? | .Err(e) => false | .Ok(ip) =>
+    net.is_ipv6(ip) && net.is_loopback(ip)
+  test_check(classified, u32(376))
+  invalid: [1]net.IP
+  dst: [1]u8 = [u8(91)]
+  rejected: Bool = net.ip_to_bytes(invalid[0], span(&dst)) ? | .Err(e) => e == .InvalidArgument | _ => false
+  test_check(rejected && dst[0] == u8(91), u32(377))
+  scratch: [17]u8
+  data: []u8 = view(&scratch)
+  i: u32 = u32(0)
+  while i <= u32(17) {
+    i != u32(4) && i != u32(16) ? {
+      bad: Bool = net.ip_from_bytes(data[u32(0):i]) ? | .Err(e) => e == .InvalidArgument | _ => false
+      test_check(bad, u32(378))
+    }
+    i = i + u32(1)
+  }
+}
+
+FuzzIPBytes: (sample: []u8): () {
+  wire: [16]u8
+  size: u32 = len(sample) < u32(16) ? len(sample) | u32(16)
+  _ = bytes.copy_at(span(&wire), u32(0), sample[u32(0):size])
+  data: []u8 = view(&wire)
+  verify_ip_bytes(data[u32(0):u32(4)])
+  verify_ip_bytes(data)
+}

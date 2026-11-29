@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // The bit-level theorem decider (docs/spec/125-verification.md §3). A
@@ -85,8 +86,11 @@ type Guard struct {
 // parameter per field, a tag per union — under the hypothesis that every
 // tag names a variant.
 type Declarations struct {
-	Records map[string]*ast.RecordLiteral
-	ADTs    map[string]*ast.ADTType
+	// CheckedTypes supplies the result of checking each exact source expression.
+	// Rewritten expressions and raw assembler fixtures may have no entry.
+	CheckedTypes *typechecker.TypeEnvironment
+	Records      map[string]*ast.RecordLiteral
+	ADTs         map[string]*ast.ADTType
 	// Constants are the program's folded scalar constants, by name. A
 	// theorem that names one reads its value, as a body lowered for the
 	// native backend does: without them the decider met an identifier
@@ -178,6 +182,7 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	lowering.guards = guards
 	lowering.records, lowering.adts = decls.Records, decls.ADTs
 	lowering.constants = decls.Constants
+	lowering.checkedTypes = decls.CheckedTypes
 	lowering.trapsTracked = true
 	for _, param := range sig.Parameters {
 		if _, _, ok := contractBits(param.Type); ok {
