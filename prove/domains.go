@@ -10,8 +10,8 @@ import (
 )
 
 // A finite domain is sized before any product is materialized. Membership
-// checks for a refinement are shared by sizing and construction in this
-// enumeration. The bound on the final number of cases remains with the caller.
+// checks for a refinement are shared during sequential preparation of the
+// theorems in one checked program. Workers read the resulting values. The bound on the final number of cases remains with the caller.
 type finiteDomains struct {
 	tc      *typechecker.TypeChecker
 	env     *object.Environment
