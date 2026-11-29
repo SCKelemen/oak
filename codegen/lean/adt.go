@@ -547,6 +547,10 @@ func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 				needs = true
 			}
 		case *ast.InvocationExpression:
+			if checkedByteShift(em.env.CheckedSIMDOperation(x)) {
+				needs = true
+				return
+			}
 			if route, routed := em.routes[em.fnKey][x]; routed {
 				fn := em.functions[route.target]
 				if !allowTotalScalar || fn == nil || !em.totalScalarLeaf(fn.Body, 32) {

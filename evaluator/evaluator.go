@@ -160,6 +160,21 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		}
 
 	case *ast.InvocationExpression:
+		if node.CheckedBinding == ast.CallRefinement {
+			id, named := node.Function.(*ast.Identifier)
+			if !named || len(node.Arguments) != 1 {
+				return newError("expected a checked refinement constructor and one argument")
+			}
+			constructor, ok := env.RefinementConstructor(id.Value)
+			if !ok {
+				return newError("refinement %s has no available constructor; static storage requires a constant predicate", id.Value)
+			}
+			value := Eval(node.Arguments[0], env)
+			if isAbrupt(value) {
+				return value
+			}
+			return applyFunction(constructor, []object.Object{value}, env.Observer())
+		}
 		// view_as[U](v) and span_as[U](s) name their target type in the
 		// source (docs/spec/50-borrowing.md section 8d); the type checker
 		// rewrites the callee to the bare name, and an unchecked program
@@ -269,7 +284,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
-		return applyFunction(function, args)
+		return applyFunction(function, args, env.Observer())
 
 	case *ast.IndexExpression:
 		return evalIndexExpression(node, env)
@@ -328,14 +343,17 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
-
+	// The checker resolves a package's types before checking its initializers.
+	bindRefinements(program, env, nil)
 	for _, statement := range program.Statements {
-		// Handle REPL commands specially - they terminate evaluation
-		if _, ok := statement.(*ast.REPLCommand); ok {
-			// REPL commands are handled in the REPL itself, not here
-			// But we can return a special marker object if needed
-			// For now, just skip them in the evaluator
-			continue
+		switch decl := statement.(type) {
+		case *ast.REPLCommand:
+			continue // handled by the REPL
+		case *ast.ADTType:
+			if decl.Refinement != nil {
+				result = NULL // already bound above
+				continue
+			}
 		}
 
 		result = Eval(statement, env)
@@ -1124,7 +1142,7 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 // mutate any aggregate in args that the caller retains (e.g. read-only
 // protocol guards and invariant predicates).
 func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
-	return applyFunction(fn, args)
+	return applyFunction(fn, args, nil)
 }
 
 // ApplyNoCopyCapture runs fn(args...) without snapshotting aggregates and,
@@ -1134,7 +1152,7 @@ func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
 func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
 	fn, ok := fnObj.(*object.Function)
 	if !ok {
-		return applyFunction(fnObj, args), nil
+		return applyFunction(fnObj, args, nil), nil
 	}
 	if realization, selected := selectRealization(fn); selected {
 		return ApplyNoCopyCapture(realization, args, localName)
@@ -1146,7 +1164,7 @@ func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
 	}
-	extendedEnv := extendFunctionEnv(fn, args)
+	extendedEnv := extendFunctionEnv(fn, args, nil)
 	var result object.Object = NULL
 	for _, stmt := range fn.Body.Statements {
 		result = Eval(stmt, extendedEnv)
@@ -1199,14 +1217,16 @@ func Apply(fn object.Object, args []object.Object) object.Object {
 	if snapshots != nil {
 		args = snapshots
 	}
-	return applyFunction(fn, args)
+	return applyFunction(fn, args, nil)
 }
 
-func applyFunction(fn object.Object, args []object.Object) object.Object {
+// applyFunction calls fn with args. observer is the caller's memory
+// observer, which the callee's scope reports to.
+func applyFunction(fn object.Object, args []object.Object, observer any) object.Object {
 	switch fn := fn.(type) {
 	case *object.Function:
 		if realization, selected := selectRealization(fn); selected {
-			return applyFunction(realization, args)
+			return applyFunction(realization, args, observer)
 		}
 		fixed := len(fn.Parameters)
 		if fn.Variadic {
@@ -1215,7 +1235,7 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
 		}
-		extendedEnv := extendFunctionEnv(fn, args)
+		extendedEnv := extendFunctionEnv(fn, args, observer)
 		evaluated := Eval(fn.Body, extendedEnv)
 		object.ReleaseEnvironment(extendedEnv)
 		return unwrapReturnValue(evaluated)
@@ -1239,8 +1259,9 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 	}
 }
 
-func extendFunctionEnv(fn *object.Function, args []object.Object) *object.Environment {
+func extendFunctionEnv(fn *object.Function, args []object.Object, observer any) *object.Environment {
 	env := object.NewEnclosedEnvironment(fn.Env)
+	env.SetObserver(observer)
 
 	fixed := len(fn.Parameters)
 	if fn.Variadic && fixed > 0 {
@@ -1384,6 +1405,28 @@ func makeOptionSome(value object.Object) *object.ADTValue {
 	}
 }
 
+// NewConstantEnvironment installs only constructors whose predicates can run
+// in a static initializer. Dynamic predicates remain available in ordinary
+// execution, where the complete program and its effects are present.
+func NewConstantEnvironment(program *ast.Program, tc *typechecker.TypeChecker) *object.Environment {
+	env := object.NewEnvironment()
+	if tc != nil {
+		env.SetCheckedTypes(tc)
+		if len(tc.Refinements()) != 0 {
+			bindRefinements(program, env, tc.IsConstantPredicate)
+		}
+	}
+	return env
+}
+
+func bindRefinements(program *ast.Program, env *object.Environment, admit func(ast.Expression) bool) {
+	for _, stmt := range program.Statements {
+		if decl, ok := stmt.(*ast.ADTType); ok && decl.Refinement != nil && (admit == nil || admit(decl.Refinement)) {
+			evalADTType(decl, env)
+		}
+	}
+}
+
 // Evaluate ADT type definition
 func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 	// A refinement declaration binds its name to the checked construction:
@@ -1393,7 +1436,7 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 		value := &ast.Identifier{Token: adt.Name.Token, Value: "value"}
 		check := &ast.InvocationExpression{Token: adt.Name.Token,
 			Function:  &ast.Identifier{Token: adt.Name.Token, Value: "assert"},
-			Arguments: []ast.Expression{adt.Refinement}}
+			Arguments: []ast.Expression{adt.Refinement}, CheckedBinding: ast.CallIntrinsic}
 		body := &ast.BlockStatement{Token: adt.Name.Token, Statements: []ast.Statement{
 			&ast.ExpressionStatement{Token: adt.Name.Token, Expression: check},
 			&ast.ExpressionStatement{Token: adt.Name.Token, Expression: value},
@@ -1538,7 +1581,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args 
 	allArgs := append([]object.Object{recv}, methodArgs...)
 
 	// Call the method
-	return applyFunction(method, allArgs)
+	return applyFunction(method, allArgs, env.Observer())
 }
 
 // Evaluate while statement
@@ -1832,7 +1875,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if isAbrupt(value) {
 			return value
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Field(record, fieldName.Value, true, stmt.Target.Token)
 		}
 		record.Fields[fieldName.Value] = copyValue(value)
@@ -1857,7 +1900,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if idx >= uint64(view.Len) {
 			return newError("span index out of bounds: %s (length: %d)", index.Inspect(), view.Len)
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(view.Array, view.Start+int(idx), true, stmt.Target.Token)
 		}
 		view.Array.Elements[view.Start+int(idx)] = copyValue(value)
@@ -1870,7 +1913,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if idx >= uint64(len(array.Elements)) {
 		return newError("array index out of bounds: %s (length: %d)", index.Inspect(), len(array.Elements))
 	}
-	if observer := memoryObserver(); observer != nil {
+	if observer := memoryObserver(env); observer != nil {
 		observer.Element(array, int(idx), true, stmt.Target.Token)
 	}
 	array.Elements[idx] = copyValue(value)
@@ -1920,7 +1963,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		// Record field access: record.field
 		if record, ok := left.(*object.Record); ok {
 			if fieldValue, exists := record.Fields[fieldName.Value]; exists {
-				if observer := memoryObserver(); observer != nil {
+				if observer := memoryObserver(env); observer != nil {
 					observer.Field(record, fieldName.Value, false, ie.Token)
 				}
 				return fieldValue
@@ -1959,7 +2002,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if idx >= uint64(len(array.Elements)) {
 			return newError("array index out of bounds: %s (length: %d)", indexObj.Inspect(), len(array.Elements))
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(array, int(idx), false, ie.Token)
 		}
 
@@ -1974,7 +2017,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if idx >= uint64(view.Len) {
 			return newError("view index out of bounds: %s (length: %d)", indexObj.Inspect(), view.Len)
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(view.Array, view.Start+int(idx), false, ie.Token)
 		}
 		return view.Array.Elements[view.Start+int(idx)]

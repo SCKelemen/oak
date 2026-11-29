@@ -49,6 +49,11 @@ const (
 	// (docs/spec/60-effects-allocation.md section 2c): a misspelling, or an
 	// effect of a package the build does not import.
 	CodeEffectUndeclared = "OAK-E0106"
+	// CodeEffectBody reports a function with an Oak body whose declared
+	// `effects { ... }` clause omits an effect reachable from its body
+	// (effects-discipline-memory F9): on an Oak body, `effects { ... }` is a
+	// checked upper bound, matching effect rows on function types.
+	CodeEffectBody = "OAK-E0107"
 )
 
 const allocateEffect = "Memory.Allocate"
@@ -205,21 +210,28 @@ func effectFunctions(program *ast.Program) (map[string]*ast.FunctionStatement, [
 	return functions, order
 }
 
-// analyzeEffects checks every forbids clause in the program. `steady` names
-// the entry points whose Memory.Allocate clause the manifest implied; their
-// findings carry the steady-state diagnostic and spelling. `anyRows` says
-// whether the program as written has an effect row on a function type
-// (readEffectNames); no later phase adds one, so without it the row checks
-// have nothing to judge.
+// analyzeEffects checks every forbids clause and every declared effects
+// upper bound on functions with Oak bodies. `steady` names the entry points
+// whose Memory.Allocate clause the manifest implied; their findings carry the
+// steady-state diagnostic and spelling. `anyRows` says whether the program as
+// written has an effect row on a function type (readEffectNames); no later
+// phase adds one, so without it the row checks have nothing to judge.
 func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool, tc *typechecker.TypeChecker) []*diagnostic.Diagnostic {
 	anyForbids := false
+	anyBodyEffects := false
 	for _, stmt := range program.Statements {
-		if fn, ok := stmt.(*ast.FunctionStatement); ok && len(fn.Forbids) > 0 {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok {
+			continue
+		}
+		if len(fn.Forbids) > 0 {
 			anyForbids = true
-			break
+		}
+		if fn.EffectsDeclared && fn.Body != nil && fn.ExternSymbol == "" && !fn.AsmBacked {
+			anyBodyEffects = true
 		}
 	}
-	if !anyForbids && !anyRows {
+	if !anyForbids && !anyRows && !anyBodyEffects {
 		return nil
 	}
 	functions, order := effectFunctions(program)
@@ -232,48 +244,81 @@ func analyzeEffects(program *ast.Program, steady map[string]string, anyRows bool
 	report := func(code string, node ast.Node, format string, args ...interface{}) {
 		diags = append(diags, diagnostic.NewDiagnosticFromNodeWithCode(node, "compiler", code, fmt.Sprintf(format, args...)))
 	}
+	formatDeclared := func(declared effectSet) string {
+		text := rowText(declared)
+		if text == "" {
+			return "effects { }"
+		}
+		return "effects { " + text + " }"
+	}
 	for _, name := range order {
 		fn := functions[name]
-		if len(fn.Forbids) == 0 {
+		checkForbids := len(fn.Forbids) > 0
+		checkBody := fn.EffectsDeclared && fn.Body != nil && fn.ExternSymbol == "" && !fn.AsmBacked
+		if !checkForbids && !checkBody {
 			continue
 		}
 		own := facts[name]
 		label, isSteady := steady[name]
 		reachable := reachableEffects(name, own, facts)
-		for _, forbidden := range fn.Forbids {
-			key := effectKey(forbidden)
-			if own.declared[key] {
-				if isSteady && key == allocateEffect {
-					report(CodeSteadyAllocation, forbidden, "steady-state entry point %s (oak.mod: steady %s) declares %s itself", name, label, key)
-				} else {
-					report(CodeEffectContradiction, forbidden, "%s declares %s and forbids it", name, key)
+		if checkForbids {
+			for _, forbidden := range fn.Forbids {
+				key := effectKey(forbidden)
+				if own.declared[key] {
+					if isSteady && key == allocateEffect {
+						report(CodeSteadyAllocation, forbidden, "steady-state entry point %s (oak.mod: steady %s) declares %s itself", name, label, key)
+					} else {
+						report(CodeEffectContradiction, forbidden, "%s declares %s and forbids it", name, key)
+					}
+					continue
 				}
-				continue
-			}
-			if value := own.carried[key]; value != "" {
-				report(CodeEffectForbidden, forbidden, "%s forbids %s, which it may perform through the function value %s (its type allows it)", name, key, value)
-				continue
-			}
-			if origin, ok := reachable.effects[key]; ok {
-				last := origin.function
-				path := reachable.path(last)
-				performs := fmt.Sprintf("which %s performs", last)
-				if value := origin.through; value != "" {
-					performs = fmt.Sprintf("which %s may perform through the function value %s", last, value)
+				if value := own.carried[key]; value != "" {
+					report(CodeEffectForbidden, forbidden, "%s forbids %s, which it may perform through the function value %s (its type allows it)", name, key, value)
+					continue
 				}
-				if isSteady && key == allocateEffect {
-					report(CodeSteadyAllocation, forbidden, "steady-state entry point %s (oak.mod: steady %s) reaches %s, %s: %s", name, label, key, performs, strings.Join(path, " -> "))
+				if origin, ok := reachable.effects[key]; ok {
+					last := origin.function
+					path := reachable.path(last)
+					performs := fmt.Sprintf("which %s performs", last)
+					if value := origin.through; value != "" {
+						performs = fmt.Sprintf("which %s may perform through the function value %s", last, value)
+					}
+					if isSteady && key == allocateEffect {
+						report(CodeSteadyAllocation, forbidden, "steady-state entry point %s (oak.mod: steady %s) reaches %s, %s: %s", name, label, key, performs, strings.Join(path, " -> "))
+					} else {
+						report(CodeEffectForbidden, forbidden, "%s forbids %s, %s: %s", name, key, performs, strings.Join(path, " -> "))
+					}
+				}
+			}
+			if site := reachable.unknownSite; site != "" {
+				path := reachable.path(reachable.unknownFunction)
+				if isSteady {
+					report(CodeSteadyAllocation, fn.Name, "steady-state entry point %s (oak.mod: steady %s) reaches %s (%s), whose effects the compiler cannot know; declare them with an effects clause", name, label, site, strings.Join(path, " -> "))
 				} else {
-					report(CodeEffectForbidden, forbidden, "%s forbids %s, %s: %s", name, key, performs, strings.Join(path, " -> "))
+					report(CodeEffectUnknown, fn.Name, "%s forbids effects, but the compiler cannot know the effects of %s (%s); declare them with an effects clause", name, site, strings.Join(path, " -> "))
 				}
 			}
 		}
-		if site := reachable.unknownSite; site != "" {
-			path := reachable.path(reachable.unknownFunction)
-			if isSteady {
-				report(CodeSteadyAllocation, fn.Name, "steady-state entry point %s (oak.mod: steady %s) reaches %s (%s), whose effects the compiler cannot know; declare them with an effects clause", name, label, site, strings.Join(path, " -> "))
-			} else {
-				report(CodeEffectUnknown, fn.Name, "%s forbids effects, but the compiler cannot know the effects of %s (%s); declare them with an effects clause", name, site, strings.Join(path, " -> "))
+		if checkBody {
+			keys := make([]string, 0, len(reachable.effects))
+			for key := range reachable.effects {
+				if !own.declared[key] {
+					keys = append(keys, key)
+				}
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				origin := reachable.effects[key]
+				path := reachable.path(origin.function)
+				performs := fmt.Sprintf("which %s performs", origin.function)
+				if value := origin.through; value != "" {
+					performs = fmt.Sprintf("which %s may perform through the function value %s", origin.function, value)
+				}
+				report(CodeEffectBody, fn.Name, "%s declares %s, but reaches %s, %s: %s", name, formatDeclared(own.declared), key, performs, strings.Join(path, " -> "))
+			}
+			if !checkForbids && reachable.unknownSite != "" {
+				path := reachable.path(reachable.unknownFunction)
+				report(CodeEffectUnknown, fn.Name, "%s declares %s, but the compiler cannot know the effects of %s (%s); declare them with an effects clause", name, formatDeclared(own.declared), reachable.unknownSite, strings.Join(path, " -> "))
 			}
 		}
 	}

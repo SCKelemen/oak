@@ -22,6 +22,9 @@ pub RangeError: type = | OutOfBounds
 pub range_fits: (length: u32, offset: u32, width: u32): Bool
 pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError]
 pub equal: (left: []u8, right: []u8): Bool
+pub match_at: (src: []u8, needle: []u8, offset: u32): Bool
+pub has_prefix: (src: []u8, prefix: []u8): Bool
+pub has_suffix: (src: []u8, suffix: []u8): Bool
 pub find: (src: []u8, needle: u8): Option[u32]
 pub find_last: (src: []u8, needle: u8): Option[u32]
 pub fill: (dst: [*]u8, value: u8): ()
@@ -66,9 +69,25 @@ per copied byte. It does not trap for an in-contract call.
 and the byte at every index is equal. A length mismatch returns false.
 
 A length mismatch takes O(1) work. For equal lengths, the reference
-implementation stops at the first difference or the end, using O(1) auxiliary
-storage. Execution time depends on the common prefix. Cryptographic callers
+implementation skips equal 16-byte blocks, then compares bytes up to the
+first difference or the end. Every load stays inside both views. Auxiliary
+storage is O(1). Execution time depends on the common prefix. Cryptographic callers
 must use a separately specified operation.
+
+### 3.1. Binary patterns
+
+`match_at(src, needle, offset)` returns true exactly when the entire pattern
+fits at the given byte offset and every corresponding byte agrees. The offset
+is relative to the supplied view. An empty pattern matches every offset from
+zero through `len(src)` inclusive. Any offset beyond the end returns false,
+including a value that would wrap if the pattern length were added to it.
+
+`has_prefix(src, prefix)` matches at offset zero. `has_suffix(src, suffix)`
+matches at `len(src) - len(suffix)` when the suffix fits. Both return false
+for an oversized pattern and true for an empty one, including on empty input.
+All three accept arbitrary bytes, use O(1) auxiliary storage, and take at
+most O(pattern length) work. The corresponding `strings.text_has_prefix`
+and `strings.text_has_suffix` functions validate both arguments as UTF-8.
 
 ## 4. `find` and `find_last`
 
@@ -117,9 +136,14 @@ auxiliary storage O(1), with no allocation.
 `Ordering`. With `k` the first index at which the sequences differ, the result
 is `Less` when `left[k] < right[k]` and `Greater` otherwise; when one sequence
 is a prefix of the other the shorter is `Less`, and equal sequences are
-`Equal`. It reads bytes in ascending order and stops at the first difference,
-performing at most `min(len(left), len(right))` byte equality tests and one
-ordering test, with O(1) auxiliary storage. No constant-time claim is made.
+`Equal`. When the shorter view has 8 through 16 bytes, the implementation
+compares its first eight bytes with the other view as unsigned big-endian
+words. If they match, it compares the last eight bytes of that same common
+range. The windows may overlap, and every overlapping byte has already
+compared equal. Other lengths use a scan that skips equal 16-byte blocks
+and locates the first difference in the remaining bytes. Every load stays
+within both views. Worst-case work is O(minimum input length), with O(1)
+auxiliary storage and zero allocations.
 
 `compare(left, right)` is the same comparison spelled -1, 0, or 1: it is
 `order` followed by the mapping `Less`, `Equal`, `Greater` to -1, 0, 1, with
@@ -176,16 +200,43 @@ remaining correspondence is explicitly recorded.
   every `u32` length, offset, and width; `range_fits_eq_index_range_fits` and
   `range_fits_success_iff` carry it to the package spelling. `equal_at_stop` and `find_at_stop`
   characterize both scans at the first deciding index or the logical end.
+  `equal_spec` proves byte-for-byte array equality. `match_at_spec`,
+  `has_prefix_spec`, and `has_suffix_spec` prove the complete binary pattern
+  predicates for every representable view and sufficient loop fuel.
   `find_last_at_stop` characterizes the rightmost match or absence for every
   representable view with fuel strictly above its length.
   In the forward scans an index of `k` needs at most `k + 1` loop-fuel steps. `order_at_stop`
   characterizes lexicographic order the same way: at the first differing index
   the result is the unsigned order of the two bytes there, and otherwise the
-  order of the lengths. `order_reflexive` and `order_empty` follow, and
-  `compare_eq_order` proves `compare` is exactly `order` mapped to -1, 0, 1.
+  order of the lengths. For short views, `BytesOrderWords.lean` proves the
+  bounded eight-byte reads implement big-endian comparison and that the two
+  windows cover every possible deciding index. The packed-word proof expands
+  the eight bytes into base-256 digits and uses their unsigned bounds.
+  In `BytesOrderLaws.lean`,
+  `order_spec` uses the existence of a first mismatch or prefix end to prove
+  agreement with Lean's lexicographic byte-array order for every representable
+  pair, with fuel greater than the shorter length. Equal results characterize
+  byte-for-byte equality. The non-strict order is antisymmetric, and both
+  strict and non-strict comparisons are transitive. `compare_eq_order` carries
+  the result to the integer spelling (-1, 0, 1).
 - **Refined:** not yet. The extractor/compiler correspondence remains the
   project-wide boundary described by `95-extraction.md` and
   `126-verification-chain.md`.
+
+`TestE2EStdlibBytesMatch` compares the pattern predicates and ordering with Go
+on 6,865 records in default and portable C builds. It catches four seeded
+pattern defects and three ordering defects, including ignoring either word.
+The ARM64 lane requires translation proofs for the packed read, block scan,
+and pattern helpers and runs the same corpus on ARM64 hosts.
+`TestWasmBytesMatch` exercises views ending at the edge of WebAssembly linear
+memory. The unit, property, fuzz, and deterministic chunk-arrival tests are
+runnable Oak programs in `examples/text/byte_match_test.oak` and
+`examples/text/string_order_test.oak`. To repeat the ordering fuzz campaign
+with address and undefined-behavior sanitizers, use the same seed.
+
+```sh
+oak test --fuzz '^FuzzStringOrder$' --sanitize --seed 6341 --runs 2000 examples/text
+```
 
 `compiler/lean_stdlib_bytes_copy_test.go` adds 174 shared independent-Go-oracle
 cases for compiled/interpreted copies and kernel-decided extraction results,
@@ -193,7 +244,4 @@ including whole frames, empty/exact/short ranges, hostile offsets, and fuel
 boundaries. These are correspondence tests, not compiler-refinement proofs.
 
 Full extracted semantic theorems for successful overlap-safe movement and its
-frames and the remaining move-rejection cases remain open. For `order`, the
-existence of a deciding index for arbitrary inputs, and from it antisymmetry
-and transitivity over arbitrary byte arrays, are not yet proved; the pointwise
-characterization is.
+frames and the remaining move-rejection cases remain open.

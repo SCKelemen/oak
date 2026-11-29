@@ -234,6 +234,12 @@ func summarizeExclusivity(results []Result, functions map[string]*ast.FunctionSt
 // candidate into the candidate's own row: an invariant is a claim about
 // the reachable states, not every state, so the candidate is reported by
 // its base and step obligations rather than as a universal statement.
+// NotInductive starts the detail of an invariant candidate whose step
+// obligation is refuted: the candidate is open until the reachable states
+// decide it. The Oak prover spells the same words (prove/solver/explore.oak,
+// fold_invariants).
+const NotInductive = "invariant is not inductive, and the step's failing state may be unreachable: "
+
 func summarizeInvariants(results []Result, functions map[string]*ast.FunctionStatement, candidates map[string]*ast.ProtocolDeclaration) []Result {
 	obligations := make(map[string]Result)
 	for _, r := range results {
@@ -255,7 +261,12 @@ func summarizeInvariants(results []Result, functions map[string]*ast.FunctionSta
 		case base.Status == Refuted:
 			results[i] = Result{Name: r.Name, Status: Refuted, Detail: "invariant fails initially: " + base.Detail}
 		case step.Status == Refuted:
-			results[i] = Result{Name: r.Name, Status: Refuted, Detail: "invariant is not preserved: " + step.Detail}
+			// A counterexample to induction need not be a state any run
+			// reaches, so it refutes nothing: the candidate stays open
+			// until the reachable states decide it (exploreInvariants),
+			// refuted only at a reachable state that violates it
+			// (125-verification.md section 2a).
+			results[i] = Result{Name: r.Name, Status: Open, Detail: NotInductive + step.Detail}
 		default:
 			results[i] = Result{Name: r.Name, Status: Open,
 				Detail: fmt.Sprintf("invariant: base %s (%s), step %s (%s)", base.Status, base.Detail, step.Status, step.Detail)}

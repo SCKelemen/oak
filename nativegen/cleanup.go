@@ -34,7 +34,9 @@ import (
 //     `mov rD, rS` at the same width with rS dead after: the definition
 //     writes rD and the mov goes.
 //  3. `b L` followed by the label L: the branch goes.
-//  4. `mov rA, rA`: goes.
+//  4. An X self-move goes. A W self-move goes if the preceding item
+//     already cleared the upper half (Oak.AssemblerSemantics.movX_self
+//     and movW_self_eq_iff).
 //  5. `mov rV, rS; mov wI, wzr; str rV, [rB, wI, uxtw #scale]`
 //     becomes `str rS, [rB]` when both temporaries are dead. The source may
 //     be the matching zero register; aliases that would change the base or
@@ -334,8 +336,9 @@ func cleanupOnce(items []asm.Item, zeroStores bool) ([]asm.Item, int) {
 		if i+1 < len(items) {
 			next, hasNext = items[i+1].(asm.Instruction)
 		}
-		// Rule 4: a register moved onto itself.
-		if d, s, isMove := isRegisterMove(ins); isMove && d.Num == s.Num {
+		// Rule 4: moving Wa to itself can still zero-extend into Xa.
+		if d, s, isMove := isRegisterMove(ins); isMove && d.Num == s.Num &&
+			(d.Class == asm.ClassX || lastWroteW(out, d.Num)) {
 			removed++
 			continue
 		}

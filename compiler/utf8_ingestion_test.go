@@ -5,9 +5,7 @@ import (
 	"testing"
 )
 
-// Source ingestion validates UTF-8 (docs/spec/70-strings.md section 8): a
-// string literal therefore can never carry invalid bytes into `string`
-// values or generated C.
+// Source ingestion rejects an ill-formed source file before scanning.
 func TestParseRejectsInvalidUTF8Source(t *testing.T) {
 	src := "x: string = \"bad\xFFbyte\"\n"
 	_, err := New().WithSource("bad.oak", src).Parse().Get()
@@ -27,5 +25,32 @@ func TestParseAcceptsMultiByteUTF8Source(t *testing.T) {
 	}
 	if tree == nil || tree.Root == nil {
 		t.Fatal("expected a parsed program")
+	}
+}
+
+// Source encoding and the decoded bytes of a text literal have separate gates.
+// A literal used immediately as a byte view may contain every byte value.
+func TestDecodedStringLiterals(t *testing.T) {
+	for _, body := range []string{
+		`bad: string = "\xff"`,
+		`bad: (): string = "\xe2\x82"`,
+		`bad: (): u32 = use("a\x80")`,
+		`bad: (): u32 { s: Str[Utf8] = "\xed\xa0\x80"
+  use(s) }`,
+		`bad: (): u32 = use("\xc0" + "\x80")`,
+	} {
+		comp := New().WithSource("bad.oak", "use: (s: string): u32 = len(str_bytes(s))\n"+body+"\nmain: (): i32 = 0")
+		if _, err := comp.Check().Get(); err == nil || !strings.Contains(err.Error(), "invalid UTF-8 at decoded byte offset") {
+			t.Errorf("%s: expected invalid decoded text, got %v", body, err)
+		}
+	}
+	code, abnormal := buildAndRun(t, "decoded_string_literals", `
+main: (): i32 {
+  s: string = "\xc3" + "\xa9"
+  raw: []u8 = str_bytes("\xff")
+  s == "é" && raw[0] == u8(255) ? i32(42) | i32(0)
+}`)
+	if code != 42 || abnormal {
+		t.Fatalf("well-formed escaped text or binary byte projection failed: %d, abnormal %t", code, abnormal)
 	}
 }

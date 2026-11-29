@@ -341,7 +341,7 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		return refuted
 	}
 	simplified := simplifyLowered(lowered)
-	t, traps, names := simplified.claim, simplified.traps, simplified.names
+	t, traps := simplified.claim, simplified.traps
 	if holdsWordLevel(t) {
 		// The claim's sides reduce to one normal form (asm/wordlevel.go):
 		// it holds for every input, and the diagrams are left only the
@@ -352,11 +352,30 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		t = constTerm(1, 1)
 		simplified = simplified.withRoots(t, traps)
 	}
-	// The variable orders run together over the same terms, and the first
-	// to decide within the node budget stops the others: a proof does not
-	// depend on the order, and a theorem that is small under some order is
-	// decided in that order's time rather than after the others' failures.
-	blasters := simplified.blasters()
+	if decision, decided := raceOrders(simplified); decided {
+		return decision
+	}
+	// Simplification rebuilds the claim and its traps, and a rebuilt form
+	// can pass the node budget where the lowered one fits: lattice.oak's
+	// is_subtype_complete took 1097495 nodes lowered and exceeded the
+	// budget simplified. The lowered theorem is the theorem itself, so a
+	// decision of it is as sound; its orders run when the simplified ones
+	// did not decide.
+	if rebuilt(simplified, lowered) {
+		if decision, decided := raceOrders(lowered); decided {
+			return decision
+		}
+	}
+	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
+}
+
+// raceOrders decides lt under every variable order at once, over the same
+// terms: the first order to decide within the node budget stops the
+// others. A proof does not depend on the order, and a theorem that is small
+// under some order is decided in that order's time rather than after the
+// others' failures. It reports false when every order exceeded the budget.
+func raceOrders(lt *loweredTheorem) (Decision, bool) {
+	blasters := lt.blasters()
 	var stop atomic.Bool
 	type attempt struct {
 		decision Decision
@@ -370,22 +389,36 @@ func decideLowered(lowered *loweredTheorem) Decision {
 	defer crash.Rethrow()
 	// Number the shared term DAG once before the variable-order attempts run.
 	// Each attempt gets private value/stamp storage without writing term ids.
-	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
+	evaluator := newTermEvaluator(append([]*term{lt.claim}, lt.traps...)...)
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
 			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			decision, exceeded := decideBlasted(bl, simplified, traps, t, names, evaluator)
+			decision, exceeded := decideBlasted(bl, lt, lt.traps, lt.claim, lt.names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
 	}
 	for range blasters {
 		if a := <-results; !a.exceeded {
 			stop.Store(true)
-			return a.decision
+			return a.decision, true
 		}
 	}
-	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget"}
+	return Decision{}, false
+}
+
+// rebuilt reports whether simplification changed the theorem: its claim,
+// or any trap obligation.
+func rebuilt(simplified, lowered *loweredTheorem) bool {
+	if simplified.claim != lowered.claim || len(simplified.traps) != len(lowered.traps) {
+		return true
+	}
+	for i, trap := range simplified.traps {
+		if trap != lowered.traps[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // witnessEvaluationBudget bounds the quantifier body evaluations of the
@@ -510,18 +543,27 @@ func DecideWithOrder(sig *ast.FunctionStatement, functions map[string]*ast.Funct
 		return *undecided
 	}
 	simplified := simplifyLowered(lowered)
-	for _, bl := range simplified.blasters() {
-		if orderNames[bl.label] != order {
-			continue
-		}
-		evaluator := newTermEvaluator(append([]*term{simplified.claim}, simplified.traps...)...)
-		decision, exceeded := decideBlasted(bl, simplified, simplified.traps, simplified.claim, simplified.names, evaluator)
-		if exceeded {
-			return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
-		}
-		return decision
+	forms := []*loweredTheorem{simplified}
+	if rebuilt(simplified, lowered) {
+		forms = append(forms, lowered) // as decideLowered falls back
 	}
-	return Decision{Kind: DecisionUndecided, Message: "no " + order + " order applies to the theorem"}
+	applies := false
+	for _, form := range forms {
+		for _, bl := range form.blasters() {
+			if orderNames[bl.label] != order {
+				continue
+			}
+			applies = true
+			evaluator := newTermEvaluator(append([]*term{form.claim}, form.traps...)...)
+			if decision, exceeded := decideBlasted(bl, form, form.traps, form.claim, form.names, evaluator); !exceeded {
+				return decision
+			}
+		}
+	}
+	if !applies {
+		return Decision{Kind: DecisionUndecided, Message: "no " + order + " order applies to the theorem"}
+	}
+	return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
 }
 
 // WitnessRefutation runs only the witness pass of the decider: a

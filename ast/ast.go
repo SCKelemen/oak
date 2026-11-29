@@ -792,6 +792,7 @@ const (
 	CallIntrinsic
 	CallPackageBinding
 	CallValue
+	CallRefinement
 )
 
 type InvocationExpression struct {
@@ -807,6 +808,21 @@ type InvocationExpression struct {
 	// receiver as its first parameter (docs/spec/90-backend.md).
 	ResolvedMethod string      `json:",omitempty"`
 	CheckedBinding CallBinding `json:"-"`
+}
+
+// ViewedSpan identifies the source of the checked read-only reborrow view(s).
+// view(&owner) constructs a descriptor from owned storage instead.
+func ViewedSpan(expr Expression) *Identifier {
+	call, ok := expr.(*InvocationExpression)
+	if !ok || call.CheckedBinding != CallIntrinsic || len(call.Arguments) != 1 {
+		return nil
+	}
+	fn, ok := call.Function.(*Identifier)
+	if !ok || fn.Value != "view" {
+		return nil
+	}
+	source, _ := call.Arguments[0].(*Identifier)
+	return source
 }
 
 func (ie InvocationExpression) expressionNode()      {}

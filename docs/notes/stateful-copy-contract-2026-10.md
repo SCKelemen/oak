@@ -74,9 +74,13 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `3f76ad502c6bdc01b535fdc0734b7cac881d986d51828aa93636d473459bac8a` |
+| `stdlib/bytes.oak` | `d969aa7f9f48a191cf2c5cc65aa6eb103633d8bf3323a3de560836ea301bcdc4` |
 | `stdlib/std.oak` | `145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d` |
-| `BytesExtracted.lean` | `d65f5403a2e9b87754e9e73de6c88d580513df3f64e56ca9f92c195be9db8ac2` |
+| `BytesExtracted.lean` | `b32f9bdfca48d8056f0d33bc9a2c621438382dad65e8db1db46822c8383ec783` |
+
+The binary pattern predicates and vector equality refreshed the bytes source and
+extraction digests on 2026-11-29. The reviewed `copy_into` and its extracted
+loop are byte-for-byte identical to the preceding revision.
 
 Adding `bytes.find_last` on 2026-11-29 refreshed the bytes source and
 extraction digests. The extraction now imports `Oak.Simd` for reverse search.

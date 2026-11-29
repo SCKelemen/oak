@@ -1,0 +1,68 @@
+{
+  "host": "Apple M5 Max, Darwin arm64, macOS 26.6 (25G72), shared host.",
+  "baseline_revision": "e72ea75a2dbf6b97f73905290d4fe144b984b4a9",
+  "candidate_revision": "0652864e2e2bdabccf45278cc76fd8dc58b33fed",
+  "change": "Use a shifted add for a scalar integer product whose constant operand is 1 + 2^k on the AArch64 strength-reduction lane.",
+  "build": "Build each revision with go build -o oak . The candidate compiler change is in PR #1038. Copy one workload to an empty package directory as main.oak. Run OAKCACHE=off OAK_NATIVE_ONLY=FUNCTION oak build --native -o EXECUTABLE PACKAGE. For the recorded Mach-O hashes use the output basename records for walk, rolling for roll, and solver for the nine-worker control. The linker embeds this name in the code signature.",
+  "method": "Each pair executes both complete programs as separate processes. Child user plus system CPU time includes process startup. Two batches of 48 pairs alternate binary order, reverse the initial order in the second batch and exclude three warmup pairs per batch. Each invocation checks its result, exits zero and emits nothing. Negative paired changes indicate lower process CPU use.",
+  "cpu_unit": "microseconds",
+  "kernels": {
+    "walk": {
+      "source": "benchmarks/native/shifted_product/record_walk.oak",
+      "workload": "4,194,305 dependent lookups of field 1 in a 4,096-row, three-word table. This models the row stride in the Oak solver frontend, including the range check before each read.",
+      "source_sha256": "7eef0e61947983eb7a457065b4a1b8c43aaf30b97651df62d6da46a6f505de40",
+      "binary_sha256": {
+        "control": "f9f25de4baaaf293cf3e83815ea91986694f6319fdb125362f1cf2e7a5dcabaa",
+        "accepted": "c1168a33a84d93f766608510396a70e366bec4ecddb89e2e2e55b281b316d666"
+      },
+      "native_verdict": "Both revisions proved the loop against its Oak body by induction and agreed on 121 concrete inputs.",
+      "baseline_median_us": 10310.5,
+      "candidate_median_us": 9121.5,
+      "median_paired_change_percent": -10.933,
+      "faster_pairs": 96,
+      "pairs": 96,
+      "baseline_cpu_us": [10449, 10976, 10571, 10592, 9894, 10034, 9954, 10380, 10456, 9981, 10457, 10481, 10274, 10799, 10341, 10544, 9967, 10646, 10367, 10408, 10450, 10073, 9965, 10184, 10175, 10473, 9997, 9938, 9930, 10402, 10100, 9974, 10379, 9975, 10449, 9975, 10067, 10378, 10072, 9947, 10071, 10429, 10097, 10218, 10106, 10402, 10535, 9879, 10127, 10436, 9933, 10353, 10228, 10514, 10373, 9963, 10531, 9987, 9880, 10669, 10507, 10350, 10446, 10796, 9977, 10506, 10559, 10468, 9935, 10561, 10548, 10194, 9915, 10435, 9657, 9970, 10443, 10446, 9917, 10381, 10504, 10044, 10477, 10127, 9968, 10199, 10380, 10512, 10181, 10506, 10280, 9870, 10545, 10129, 10087, 9804],
+      "candidate_cpu_us": [9198, 9129, 9467, 9526, 9620, 9101, 9264, 9338, 9011, 9375, 9746, 9153, 8731, 8904, 8862, 9463, 9403, 9064, 9380, 9258, 8952, 9021, 8882, 8916, 9272, 9074, 9207, 9017, 9036, 9116, 8852, 9142, 9018, 8746, 9134, 8846, 9483, 9260, 9074, 8875, 8861, 8681, 9144, 8858, 8986, 9217, 9307, 9068, 9330, 8766, 9156, 9023, 9240, 9127, 8963, 9213, 8927, 9246, 9195, 8778, 9451, 9069, 9229, 9591, 9230, 9086, 9371, 9083, 9165, 9000, 8836, 8942, 9063, 9384, 9155, 9098, 9458, 9342, 9141, 8894, 8873, 8977, 9316, 9043, 9263, 9270, 8512, 9004, 9021, 9225, 9275, 9212, 8872, 9015, 9488, 9089]
+    },
+    "roll": {
+      "source": "benchmarks/native/shifted_product/rolling_hash.oak",
+      "workload": "8,388,608 rolling hash updates with a multiply by 33 and an XOR.",
+      "source_sha256": "82ca535eaf888cc7f94f7fe92d4ed64669d67454f82371a04e0743517ecf69e4",
+      "binary_sha256": {
+        "control": "0e75b166e0469e44905ba3b570ca856dd8388367aef4a2bd0090dbfa381e4288",
+        "accepted": "4dee30d58ce1b59b08162971e6a7304af979aea14e1d171a99efca41d7fa1ba9"
+      },
+      "native_verdict": "Both revisions proved the loop against its Oak body by induction and agreed on 304 concrete inputs.",
+      "baseline_median_us": 10471.5,
+      "candidate_median_us": 8452.5,
+      "median_paired_change_percent": -19.813,
+      "faster_pairs": 95,
+      "pairs": 96,
+      "baseline_cpu_us": [9910, 9840, 9884, 9667, 9744, 10093, 10040, 10164, 9991, 9616, 10270, 10512, 10132, 10290, 10432, 10212, 10080, 10035, 10251, 10658, 10527, 9875, 9729, 10104, 10350, 10148, 9979, 10566, 10510, 10112, 9988, 10216, 10493, 9960, 10383, 10133, 10247, 10123, 10402, 10253, 10314, 10329, 10428, 10543, 10517, 10525, 10450, 10537, 9876, 9653, 10528, 9798, 11135, 11216, 9747, 11909, 10385, 10153, 10587, 10194, 10840, 11003, 11947, 13393, 10114, 13501, 11395, 11635, 12800, 11360, 9841, 12988, 11079, 10252, 11065, 11722, 11767, 12017, 10727, 12023, 12104, 12236, 13978, 11447, 14406, 15726, 11949, 12316, 13045, 13816, 11913, 11836, 10938, 11950, 15116, 11833],
+      "candidate_cpu_us": [7770, 7872, 8296, 7749, 7953, 7780, 7622, 7908, 7866, 7974, 7885, 7905, 8564, 8462, 8459, 8740, 8650, 8354, 8677, 8440, 8015, 8385, 8178, 7993, 8314, 8143, 8253, 8060, 7973, 8040, 7879, 7634, 7843, 8323, 8653, 8035, 7678, 8449, 7701, 8516, 8456, 8217, 8304, 8414, 8487, 8288, 8753, 8593, 8233, 8127, 8037, 8124, 8130, 8553, 8423, 8791, 9117, 9336, 9126, 8098, 9528, 8411, 9153, 8509, 9674, 8242, 8105, 9333, 9574, 9056, 8200, 8797, 9393, 8481, 9334, 8078, 9474, 9905, 10368, 11131, 9815, 9180, 10505, 10026, 10659, 9233, 10674, 10278, 10050, 9284, 10310, 9126, 9552, 9373, 9256, 12494]
+    }
+  },
+  "solver_control": {
+    "result": "The selected nine-worker executable matched the reference image byte for byte. Every request matched both its expected stdout and its complete reference proof recording.",
+    "reference_recordings": "benchmarks/solver/activity-arguments-arm64-2026-11-29.json",
+    "selection": [
+      "sat_watch",
+      "sat_propagate",
+      "sat_mark_clause",
+      "sat_analyze_from",
+      "sat_heap_up",
+      "sat_heap_down",
+      "sat_record_word",
+      "sat_record_learnt",
+      "sat_record_words"
+    ],
+    "reference_sha256": "38883a154db2d14df31ec9f0f31c01a2dc3f73617973c621d8eb37eb20647964",
+    "proofs": [
+      "is_subtype_complete",
+      "is_subtype_sound",
+      "align_up_minimal_8",
+      "subtraction_under_bounds",
+      "offset_under_bound"
+    ]
+  }
+}

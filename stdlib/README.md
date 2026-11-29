@@ -810,6 +810,8 @@ optimization level, and what is proved.
 | --- | --- |
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
+| `bytes.has_prefix(src, pattern)`, `bytes.has_suffix(src, pattern)` | True when the complete binary pattern matches at that end. An empty pattern matches either end. |
+| `bytes.match_at(src, pattern, offset)` | True when the complete binary pattern matches at the view-relative byte offset. An offset past the end returns false. |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
 | `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
 | `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
@@ -825,6 +827,134 @@ The old `ByteRangeError` and `bytes_*` names remain in `import(std)` as
 compatibility spellings derived from the same source until the flat prelude is
 removed; short package names are not leaked into the flat namespace. The
 normative contract and proof status are in `docs/spec/76-bytes.md`.
+
+For a reader that receives partial frames, `bytes.match_at(frame, tag, offset)`
+returns false until the complete tag is available. The [chunked reader test](../examples/text/byte_match_test.oak)
+exercises this behavior under reproducible delivery schedules. Run it with
+`oak test --sim '^SimByteMatchChunks$' --seed 42 --runs 500 examples/text`.
+
+## Comparing, searching, and copying slices (`import("slices")`)
+
+`equal(left, right)` compares two complete views. Different lengths return
+false immediately. For equal lengths it reads pairs in order through the first
+mismatch. Two empty views compare equal.
+
+Use `first_mismatch(left, right)` when you need to report where two
+outputs diverge. For example, comparing `[10, 20]` with `[10, 30, 40]`
+returns `.Some(1)`. Comparing it with `[10, 20, 40]` returns `.Some(2)`,
+the first missing element. Equal outputs return `.None`. Positions are
+relative to the views, so a streaming caller can add a chunk's starting
+offset. Use `first_mismatch_by` for a custom comparison or different
+element types, including distinct phantom tags. Comparing two UTF-8 byte
+views gives a byte offset. Comparing two `[]rune` views gives a rune index.
+
+Use `slices.order(left, right)` to order integer keys lexicographically.
+For example, `[2]` sorts before `[2, 0]` and `[2, 9]` sorts before
+`[10]`. The result is `.Less`, `.Equal`, or `.Greater`. For floats or
+tagged records, pass a comparator to `order_by`. It stops at the first
+pair the comparator distinguishes. Both operations allocate nothing.
+
+```oak
+import("slices")
+import("cmp")
+
+sample_order: (a: [*]f32, b: []f32): Ordering =
+  slices.order_by(view(a), b, cmp.total_f32)
+```
+
+`has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
+compare elements in place. An offset counts elements from the start of the
+supplied view. An empty pattern matches at the end. Any offset past the end
+returns false.
+
+```oak
+import("slices")
+
+ends_in: (samples: [*]u16, trailer: []u16): Bool =
+  slices.has_suffix(view(samples), trailer)
+```
+
+Use `view(&array)` or `array[lo:hi]` for owned storage and `view(s)` for a
+named writable span. All three read the caller's storage without copying.
+The default comparison uses Oak's `==`. For `f32` and `f64`, signed zeros
+match and NaNs compare unequal even in the same window. Storage floats
+accept a caller-supplied comparison through the `_by` variants.
+
+```oak
+same_half: (a: f16, b: f16): Bool = f32(a) == f32(b)
+starts_with: (samples: []f16, pat: []f16): Bool =
+  slices.has_prefix_by(samples, pat, same_half)
+
+same_count: (sample: u16, expected: u32): Bool = u32(sample) == expected
+counts_agree: (samples: [*]u16, expected: []u32): Bool =
+  slices.equal_by(view(samples), expected, same_count)
+```
+
+`equal_by` can compare different widths or phantom tags when the predicate
+explicitly accepts both types. It uses constant space and passes individual
+elements to the predicate. The caller can keep both arrays in their original representation.
+
+`find` and `find_last` return the first and last indices of a single element.
+They count from zero in the supplied view and return `.None` on a miss.
+Use `contains` when only membership matters. The `_by` forms accept a key
+of a different type and stop at the first successful comparison in their
+search direction. For example, these functions search a writable span using
+a wider key without converting the array.
+
+```oak
+first_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_by(view(samples), key, same_count)
+last_count: (samples: [*]u16, key: u32): Option[u32] =
+  slices.find_last_by(view(samples), key, same_count)
+```
+
+To compact a buffer, pass the writable span and the unread element range
+to `move_within`. Offsets start at the beginning of that span. Moves in
+either direction support overlap, use constant space, and return the count
+on success. An invalid source or destination returns `.Err(.OutOfBounds)`
+before any write.
+
+```oak
+compact: (records: [*]u32, consumed: u32, unread: u32): Result[u32, slices.RangeError] =
+  slices.move_within(records, u32(0), consumed, unread)
+```
+
+To copy between buffers, choose how to handle a short destination. Use
+`copy_into(dst, src)` when the whole source must fit or `copy_at(dst, offset, src)`
+to write a complete chunk at an element offset. Both return the number copied
+on success and leave the destination intact on error. For streaming, use
+`copy_prefix(dst, src)` and advance by its return value. A zero-capacity
+destination makes zero progress. These functions allocate nothing and preserve
+the element type, including phantom tags.
+
+```oak
+append_samples: (out: [*]u16, used: u32, samples: []u16): Result[u32, slices.RangeError] =
+  slices.copy_at(out, used, samples)
+
+stage_samples: (scratch: [*]u16, pending: []u16): u32 = slices.copy_prefix(scratch, pending)
+```
+
+Use `slices.fill(span, value)` to initialize or reset every element in a
+writable span. For a run described by an offset and a count,
+`slices.fill_at(span, offset, count, value)` returns `.Ok(count)` on success
+or `.Err(.OutOfBounds)` before writing. For example, the following run writes
+three complete `u32` values into a buffer owned by the caller.
+
+```oak
+mark_run: (pixels: [*]u32, at: u32): Result[u32, slices.RangeError] =
+  slices.fill_at(pixels, at, u32(3), u32(0xff804020))
+```
+
+The specialized byte and validated UTF-8 operations live in `bytes` and
+`strings`. The example package checks equality against an elementwise model
+and replays chunked writes through a writable span. The same test entry
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [chunked output comparison](../examples/slices/mismatch_test.oak), [lexicographic ordering](../examples/slices/order_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), [streaming copies](../examples/slices/copy_test.oak), and [expanding runs into a fixed buffer](../examples/slices/fill_test.oak).
+
+```sh
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+```
 
 ## Ordering and comparison (`import("cmp")`)
 
@@ -1115,7 +1245,9 @@ the links live in a hook array the caller also owns, indexed by the same
 element index. New code should prefer this package to the prelude's
 `slist_*`/`dlist_*`/`min_heap_*` (which stay as they are): it unlinks by
 handle in O(1) without a search, lets one element be in several containers,
-has a safe mode, and its lists are proved against the extraction.
+has a safe mode, and its lists and the tree's queries, links, rotations and
+insert are proved against the extraction (see "Verification" below for
+what is and is not).
 
 The package imports nothing beyond the core prelude, so any package can
 build on it. It keeps no global state.
@@ -1434,10 +1566,57 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode); the list loops, the tree and the heap are decided on the
-extraction for every order of up to five elements (not proved for every
-input); everything is tested
-against independent models with `validate` after every operation.
+safe mode); the list loops and the heap are decided on the extraction for
+every order of up to five elements (not proved for every input);
+everything is tested against independent models with `validate` after
+every operation.
+
+For the red-black tree, `IntrusiveTreeRefinement.lean` proves statements
+about the extracted functions for every well-formed hook array, by
+induction over a binary-tree abstraction of the links (indices in range,
+parent links consistent, no hook reachable twice), with fuel bounds in the
+tree height:
+
+- the queries: `tree_first`, `tree_last`, `tree_next` and `tree_prev`
+  return the first, last, next and previous hook of the in-order sequence;
+  on a search tree `tree_find` returns a hook with the key exactly when
+  one exists and `tree_lower_bound`/`tree_upper_bound` return the first
+  hook whose key is not less/greater; `tree_select` and `tree_rank` agree
+  with positions in the in-order weight sequence for arbitrary weights,
+  given the count invariant with a total below 2^32;
+- the rotations keep well-formedness, the in-order sequence and the count
+  invariant, and change exactly the fields they name;
+- the link steps `tree_attach_after`, `tree_attach_before` and
+  `tree_link_equal` add exactly one element at the stated position and
+  keep the count invariant and the cached first element, and
+  `tree_set_weight` changes one weight and keeps the count invariant;
+- `rb_insert_equal`, `rb_link_after` and `rb_link_before`, fix-up
+  included, add exactly one element at the stated position and keep
+  well-formedness, the search order (for the key-ordered insert) and the
+  count invariant, and leave the header and the root black.
+
+`IntrusiveTreeColoring.lean` proves the balance of those inserts for every
+hook array: on a tree with the red-black coloring (a black header and a
+black root, no red hook with a red child, equal black counts on every
+path), `rb_insert_equal`, `rb_link_after` and `rb_link_before` return a
+tree with the red-black coloring; `tree_init` gives such a tree; and a
+tree with the coloring has height at most `2 * log2 (n + 1)` for `n`
+elements. The theorems above are therefore restated with fuel above
+`2 * log2 (n + 1)` (plus one for an insert) in place of the height.
+
+`IntrusiveTreeUnique.lean` proves, on a search tree with the red-black
+coloring: `rb_insert_unique` either inserts the hook between the smaller
+and the greater keys and returns it, keeping the search order and the
+coloring, or returns an element with the same key and leaves the hook
+array unchanged; and `rb_insert_after`, for a finger that is an element or
+`NIL`, inserts the hook after every element whose key is not greater and
+before every element whose key is greater, whether or not the hint fits,
+keeping the search order and the coloring.
+
+Not proved for every tree: erase (`tree_unlink`, the erase fix-up), which
+is decided for every order of up to five elements and tested beyond. The
+checkers `tree_validate` and `rb_validate` are not related to the Lean
+predicates.
 
 ## Intrusive lists and queues
 
@@ -2180,6 +2359,19 @@ right, so callers walk forward from 0.
 
 ## Strings and Unicode text
 
+Import `"strings"` for `strings.has_prefix(text, prefix)`,
+`strings.has_suffix(text, suffix)`, and `strings.match_at(text, pattern, byte_offset)`.
+These take `string` arguments directly, including literals. A buffer read
+through a named byte view can be validated once with `str_from_utf8` and
+matched repeatedly without another UTF-8 scan.
+
+Use `strings.order(left, right)` for lexicographic ordering of two strings.
+For example, `strings.order("oak", "oak/")` returns `.Less`. Case,
+embedded NULs, and differences in Unicode normalization are significant.
+The [ordering tests](../examples/text/string_order_test.oak) show how to
+check a comparison against a scalar-by-scalar oracle and replay chunked
+input with `oak test ./examples/text --sim '^SimStringOrder$' --seed 42`.
+
 The [strings API](STRINGS.md) is executable through `import(std)`: strict
 UTF-8/16/32 codecs, ASCII validation, Unicode 17 full casing and case folding,
 searching, trimming, split/fields iteration, range-based joining, replacement,
@@ -2862,6 +3054,24 @@ printf '\000\000\000\011123456789' | oak run examples/io/framecrc
 oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
 ```
 
+Use `stream.write_limited` when an encoder shares a sink across frames.
+For example, if the sink accepts both bytes of the first frame below, it
+sees `AB`, the transfer reports `Ready(2)`, and the counter reaches zero.
+The caller can pass the remaining `xyz` to the next frame.
+
+```oak
+remaining: [1]u64 = [2]
+input: []u8 = str_bytes("ABxyz")
+t: stream.Transfer = stream.write_limited(span(&remaining), write_stdout, input)
+```
+
+A sink can return `Blocked` or `Failed` after accepting bytes. Use
+`t.count` to advance your input and pass the same counter on retry.
+To test an encoder, pass a `testing/iotest.write` callback with a schedule
+of short writes and a caller-owned capture buffer. The example checks the
+captured bytes across a blocked write, a retry and a second frame.
+[Scripted writer example and generated tests](../examples/io/framecrc/tests/limited_writer_test.oak)
+
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
 has signature `([]u8) -> stream.Transfer`.
@@ -3309,8 +3519,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
-`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak`,
+`stdlib/crdt_codec.oak` and `stdlib/crdt_sync.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -3436,6 +3646,32 @@ call that returns one has written nothing.
   4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
   sequence and 8.5 per node of one edited at random with 63-bit values
   (40 in memory).
+- **Causal delta anti-entropy** — a transport-agnostic layer that ships
+  the deltas of a dot store between replicas in causal order (Almeida,
+  Shoker, Baquero 2018, Algorithm 2;
+  [106-crdt.md](../docs/spec/106-crdt.md) section 15). A replica numbers
+  every change of its state, keeps the deltas of the recent ones in a log,
+  sends each neighbor the deltas that neighbor has not acknowledged, or
+  its full state when the log no longer reaches back that far, and applies
+  another replica's deltas only as contiguous intervals: a message that
+  would skip a change is refused. Every state on the way is then one that
+  full-state merges produce, so the context stays a version vector and a
+  store holds at most one entry per actor per element or key at every
+  step: a store sized to that bound never reports `Full`.
+  `sync_open(next)` starts or restarts a log;
+  `sync_record(slots, log, delta, dead)` numbers and logs the change a
+  `_delta` mutator made; `sync_send(dst, slots, log, acked, entries, vv)`
+  writes the message for one neighbor; `sync_receive(entries, count, vv,
+  slots, log, seen, src, scratch, scratch_vv)` applies or refuses one and
+  logs what it applied for this replica's other neighbors;
+  `sync_ack_encode(dst, seen, refused)` and `sync_ack(log, acked, src)`
+  carry the acknowledgement; `sync_collect(slots, log, acked)` drops what
+  every neighbor has acknowledged. Messages may be lost, duplicated and
+  reordered, and replicas may crash: the store and `SyncLog.next` must be
+  durable, the log and the acknowledged counters need not be. Measured:
+  387 ns per change sent, validated, applied, logged again and
+  acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
+  bytes of log per change. Sequences are not covered.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -3446,8 +3682,10 @@ PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
 tombstone reclamation, run-length coding in the encoding, rich-text marks,
-a move operation and a JSON document type; and a sync handshake or a
-frontier protocol over the encoding.
+a move operation and a JSON document type; for the anti-entropy layer,
+delta-groups (an interval travels as its deltas, not as their join),
+relay suppression (a delta is sent back to the neighbor it came from),
+and membership changes; and a frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
@@ -3460,15 +3698,22 @@ actor index, and bounding timestamps are the caller's
 
 Evidence: differential tests against Go models over generated traces
 (`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
-in both directions, with mutated bytes; choice-tape properties, a gossip
-simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+in both directions, with mutated bytes, and for the anti-entropy layer
+against a Go model of the protocol, message bytes and logs included;
+choice-tape properties, a gossip simulation, one fuzz target per decoder
+and a simulation of the anti-entropy layer over a network that loses,
+duplicates, reorders, partitions and crashes, which must find a planted
+receiver that applies deltas out of order (`examples/crdt`); a TLA+ model
+of that protocol with seeded bugs; and Lean
 proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved), and for the encoding the failure frames over
 the extraction and the round trip of the counters, registers and G-Set on
-a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
-not proved.
+a model, and for the anti-entropy layer the failure frames over the
+extraction and, on the dot-store model, that contiguous delta-intervals
+keep the per-actor bound. [VERIFICATION.md](VERIFICATION.md) lists the
+theorems and what is not proved.
 
 ## The `testing/*` packages
 
@@ -3614,6 +3859,7 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
 | a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+| anti-entropy receiver applies a delta-interval wherever it starts (`examples/crdt/plant.oak`, `testrunner/crdt_sync_planted_test.go`) | `simulation`: `SimCrdtSyncCausal`, network with loss, duplication, reordering, partitions and crashes | 400 | — | seed 1: case 6 |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
 depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.

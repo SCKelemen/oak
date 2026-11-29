@@ -793,7 +793,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 
 		ice.Enter(ice.Analyze)
-		disciplineDiagnostics := discipline.AnalyzeProgram(tree.Root).Diagnostics()
+		disciplineDiagnostics := discipline.AnalyzeProgramWithTypes(tree.Root, tc).Diagnostics()
 		model.Diagnostics = append(model.Diagnostics, disciplineDiagnostics...)
 		if err := comp.gate("discipline", disciplineDiagnostics, tree.Modules); err != nil {
 			return nil, err

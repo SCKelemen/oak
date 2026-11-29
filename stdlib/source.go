@@ -19,6 +19,9 @@ var baseSource string
 //go:embed bytes.oak
 var bytesSource string
 
+//go:embed slices.oak
+var slicesSource string
+
 // bitset is the second freestanding foundation package cut out of the flat
 // bootstrap prelude. Its compatibility spelling is derived below.
 //
@@ -552,9 +555,9 @@ var ionativeSource string
 var objsimSource string
 
 // crdt is a library package only (import("crdt")): state-based replicated
-// data types with delta mutators and a canonical binary encoding over
-// caller-owned storage, built on causal_frontier's version vectors and
-// varint's LEB128 (stdlib/README.md).
+// data types with delta mutators, a canonical binary encoding and causal
+// delta anti-entropy over caller-owned storage, built on causal_frontier's
+// version vectors and varint's LEB128 (stdlib/README.md).
 //
 //go:embed crdt.oak
 var crdtBaseSource string
@@ -568,7 +571,10 @@ var crdtSeqSource string
 //go:embed crdt_codec.oak
 var crdtCodecSource string
 
-var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource + "\n" + crdtCodecSource
+//go:embed crdt_sync.oak
+var crdtSyncSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource + "\n" + crdtCodecSource + "\n" + crdtSyncSource
 
 // probabilistic/filters is a library package only
 // (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
@@ -635,7 +641,7 @@ var Prelude = baseSource
 func FlatSource() string {
 	flatSourceOnce.Do(func() {
 		flatSourceValue = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
-			flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
+			flattenLegacy(flatStringOps(stringsSource)) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
 			flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
 			flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
 	})
@@ -650,6 +656,8 @@ var (
 	clauseLine         *regexp.Regexp
 	importLine         *regexp.Regexp
 	qualification      *regexp.Regexp
+	stringOpName       *regexp.Regexp
+	stringOpRef        *regexp.Regexp
 	bytesFlatName      *regexp.Regexp
 	bitsetFlatName     *regexp.Regexp
 	endianFlatName     *regexp.Regexp
@@ -674,7 +682,10 @@ func initFlatteners() {
 		// a `.` it is a field named like a package (the `Url` record's `path`), so
 		// the leading context is kept and only the qualifier is dropped.
 		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|find_last|fill|copy_at|move_within|order|compare)\b`)
+		const stringOps = `(match_at|has_prefix|has_suffix|order)\b`
+		stringOpName = regexp.MustCompile(`(^|[^.\w])` + stringOps)
+		stringOpRef = regexp.MustCompile(`(^|[^.\w])strings\.` + stringOps)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|prefix_len|order_word|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
 		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
@@ -700,6 +711,9 @@ func initFlatteners() {
 			"bytes.RangeError", "ByteRangeError",
 			"bytes.range_fits", "bytes_range_fits",
 			"bytes.copy_into", "bytes_copy_into",
+			"bytes.match_at", "bytes_match_at",
+			"bytes.has_prefix", "bytes_has_prefix",
+			"bytes.has_suffix", "bytes_has_suffix",
 			"bytes.equal", "bytes_equal",
 			"bytes.find_last", "bytes_find_last",
 			"bytes.find", "bytes_find",
@@ -767,7 +781,15 @@ func flatten(text string) string {
 		parts := utf8Qualified.FindStringSubmatch(reference)
 		return parts[1] + utf8FlatName(parts[2])
 	})
+	text = stringOpRef.ReplaceAllString(text, "${1}strings_${2}")
 	return qualification.ReplaceAllString(text, "$1")
+}
+
+// Keep the string operations distinct from their byte-view counterparts when
+// composing the single namespaces used by extraction and import(std).
+func flatStringOps(text string) string {
+	initFlatteners()
+	return stringOpName.ReplaceAllString(text, "${1}strings_${2}")
 }
 
 // flattenUtf8 derives the flat spelling of the utf8 leaf: the Table 3-7
@@ -1023,6 +1045,7 @@ var Packages = map[string]string{
 	"bufio":           bufioSource,
 	"bytes":           bytesSource,
 	"cmp":             cmpSource,
+	"slices":          slicesSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
 	"bits":            bitsSource,
@@ -1174,7 +1197,7 @@ func FlatText(path string) (string, bool) {
 	case "utf8":
 		return flattenUtf8(), true
 	case "strings":
-		return flatten(stringsSource), true
+		return flatten(flatStringOps(stringsSource)), true
 	}
 	text, ok := Packages[path]
 	if !ok {

@@ -24,7 +24,7 @@ pub request_header: (ex: Exchange, name: string, value: string): status.Code {
   text: []u8 = str_bytes(value)
   status.from_native(i64(native_header(c.Int64(ex.id), c.span_of(key), c.span_of(text))))
 }
-pub run: (ex: Exchange, handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }): status.Code =
+pub run: (ex: Exchange, handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }): status.Code =
   nettest.run(ex.id, handler)
 pub close: (ex: Exchange): () { nettest.close(ex.id) }
 pub response: (ex: Exchange, dst: [*]u8): Result[Response, status.Code] {
@@ -38,7 +38,7 @@ pub response_header_at: (ex: Exchange, name: string, index: u32, dst: [*]u8): Re
   key: []u8 = str_bytes(name)
   status.count(i64(native_response_header(c.Int64(ex.id), c.span_of(key), c.UInt32(index), c.span_mut_of(dst))))
 }
-pub call: (handler: (http.Request) -> status.Code effects { Os.Syscall, Thread.Block }, method: string, target: string, body: []u8, dst: [*]u8): Result[Response, status.Code] {
+pub call: (handler: (http.Request) -> status.Code effects { Host.Entropy, Host.Read, Host.Write, Memory.Allocate, Memory.Free, Os.Syscall, Thread.Block }, method: string, target: string, body: []u8, dst: [*]u8): Result[Response, status.Code] {
   ex: Exchange = try request(method, target, body)
   code: status.Code = run(ex, handler)
   reply: Result[Response, status.Code] = status.number(code) == u32(0) ? { response(ex, dst) } | { .Err(code) }

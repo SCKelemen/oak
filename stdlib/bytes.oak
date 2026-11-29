@@ -23,19 +23,38 @@ pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {
   }
 }
 
+// Both views contain at least 16 bytes starting at i.
+block_equal: (left: []u8, right: []u8, i: u32): Bool =
+  !simd.any_u8x16(simd.xor_u8x16(simd.load_u8x16(left, i), simd.load_u8x16(right, i)))
+
+// Both views contain at least n bytes. Skip agreeing blocks, then locate
+// the first unequal byte within the block or tail where the scan stopped.
+prefix_len: (left: []u8, right: []u8, n: u32): u32 {
+  i: u32 = 0
+  while n >= u32(16) && i <= n - u32(16) && block_equal(left, right, i) {
+    i = i + u32(16)
+  }
+  while i < n && left[i] == right[i] {
+    i = i + u32(1)
+  }
+  i
+}
+
 // Ordinary byte equality. This makes no constant-time claim.
 pub equal: (left: []u8, right: []u8): Bool {
   n: u32 = len(left)
-  n == len(right) ? {
-    i: u32 = 0
-    while i < n && left[i] == right[i] {
-      i = i + u32(1)
-    }
-    i == n
-  } | {
-    false
-  }
+  n == len(right) && prefix_len(left, right, n) == n
 }
+
+// Match a whole binary pattern at an offset relative to this view.
+// The fit check precedes addition, including for an empty pattern.
+pub match_at: (src: []u8, needle: []u8, offset: u32): Bool =
+  range_fits(len(src), offset, len(needle)) ? equal(subslice(src, offset, len(needle)), needle) | false
+
+pub has_prefix: (src: []u8, prefix: []u8): Bool = match_at(src, prefix, u32(0))
+
+pub has_suffix: (src: []u8, suffix: []u8): Bool =
+  len(suffix) <= len(src) ? equal(subslice(src, len(src) - len(suffix), len(suffix)), suffix) | false
 
 // Returns the first matching byte position.
 pub find: (src: []u8, needle: u8): Option[u32] {
@@ -104,19 +123,34 @@ pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, R
   } | { .Err(.OutOfBounds) }
 }
 
+// A big-endian word gives its earliest byte the greatest weight.
+order_word: (src: []u8, at: u32): u64 {
+  w: []u8 = subslice(src, at, u32(8))
+  (u64(w[0]) << u64(56)) | (u64(w[1]) << u64(48)) |
+    (u64(w[2]) << u64(40)) | (u64(w[3]) << u64(32)) |
+    (u64(w[4]) << u64(24)) | (u64(w[5]) << u64(16)) |
+    (u64(w[6]) << u64(8)) | u64(w[7])
+}
+
 // Unsigned-byte lexicographic comparison as the core Ordering: the first differing
 // byte decides, and otherwise the shorter sequence is Less.
 pub order: (left: []u8, right: []u8): Ordering {
   limit: u32 = len(left) < len(right) ? len(left) | len(right)
-  i: u32 = 0
-  while i < limit && left[i] == right[i] {
-    i = i + u32(1)
-  }
-  i < limit ? {
-    left[i] < right[i] ? .Less | .Greater
+  // These two windows cover the common length. A repeated byte in their
+  // overlap has already compared equal when we reach the last window.
+  limit >= u32(8) && limit <= u32(16) ? {
+    a: u64 = order_word(left, u32(0))
+    b: u64 = order_word(right, u32(0))
+    a == b ? {
+      a = order_word(left, limit - u32(8))
+      b = order_word(right, limit - u32(8))
+    }
+    a != b ? { return a < b ? .Less | .Greater }
   } | {
-    len(left) < len(right) ? .Less | (len(left) == len(right) ? .Equal | .Greater)
+    i: u32 = prefix_len(left, right, limit)
+    i < limit ? { return left[i] < right[i] ? .Less | .Greater }
   }
+  len(left) < len(right) ? .Less | (len(left) == len(right) ? .Equal | .Greater)
 }
 
 // The -1, 0, 1 spelling of `order`, kept for callers that carry an integer.

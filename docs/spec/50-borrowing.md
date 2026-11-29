@@ -27,6 +27,14 @@ OwnerOf(subslice(v)) = OwnerOf(v)
 
 The compiler must not forget this relation merely because the derived value has its own pointer/length representation.
 
+For a named span `s: [*]T`, `view(s): []T` lends the same element window
+for reading. The projection preserves the owner, base, element count and
+alignment, including for a span that already starts partway through an array.
+Several such readers can overlap. A writable sibling must be disjoint from
+every live reader. Direct use of the source span resumes when the last
+reader ends. An argument such as `f(view(s))` lends for the call, and a
+region-indexed result can retain that loan under the rules of section 8c.
+
 A record that holds an owned array owns that storage: `span(&record.field)`
 and `view(&record.field)` borrow the record, the way a record holding a
 `Buffer` carries its custody (`92-ffi.md` §2.8.6), and the record is
@@ -73,6 +81,25 @@ respects the loans held by its caller, including argument temporaries.
 An atomic operation is such an access only of the owner its cell operand
 names, and of none where it reaches the cell through a span
 (`65-machine-memory.md` §1).
+
+What a callee accesses is decided by what its names denote, and a name is
+resolved as scope resolves it, per package (`83-modules.md` §7). A name in
+a function body is a global only where no binding of the body is in scope
+under that spelling: a receiver or a parameter, a local from its
+declaration to the end of its block, the binder of a match arm, a
+quantifier's binders, the parameters of a function literal. So a function
+whose parameter `dst` is spelled like a global `dst` of the package that
+imports it does not touch that global, and the global may be lent to it as
+a span. A global of another package with the same spelling is another
+owner. A call whose callee is a value in scope, a function value or a
+function the body declares, is a call the checker cannot see into even
+where a function of the program has that name, and it may reach every
+global. The loans a call must respect are those of the global itself: a
+function's own local with the global's spelling is not that owner, and a
+function that never names a global holds no loan of it
+(`borrowchecker/global_effects.go`,
+`compiler/e2e_global_effects_shadowing_test.go`,
+`compiler/e2e_global_binding_effects_test.go`).
 
 ## 2a. Alignment facts on views and spans
 

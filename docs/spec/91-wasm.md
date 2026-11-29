@@ -134,6 +134,11 @@ register-only SIMD helpers when their arguments have already been evaluated.
 A shift qualifies only if its count is a constant below eight. The size
 budget limits expansion across the module.
 
+The storage profile lowers `simd.movemask_u8x16` to `i8x16.bitmask`, `simd.ctz_u32` to
+`i32.ctz`, and `simd.popcount_u32` to `i32.popcnt`. The first byte in
+memory contributes bit zero of the mask. Counting trailing zeros in a
+zero word returns 32. All three operations return a `u32`.
+
 The storage profile also supports byte-wise XOR, unsigned saturating subtraction
 and `simd.prev_u8x16(prev, cur, n)`. A count in 0..16 selects the 16 bytes
 of `prev ++ cur` starting at lane `16 - n`. A larger count traps. Literal
@@ -148,6 +153,15 @@ error offsets against Go at vector boundaries and at the end of memory.
 Each module passes the independent `oak.wasm.check.storage.v3` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
+
+The `strings.utf8_to_utf16_size`
+and `strings.utf8_to_utf16_bytes_size` entry points accept the same byte-view
+ABI and return checked unit and byte counts respectively.
+`strings.utf8_to_utf16` and `strings.utf8_to_utf32` write to typed
+destination spans. `strings.utf8_to_utf16_bytes` writes the caller’s chosen
+byte order. Each converter validates the full input and checks capacity
+before writing. `TestWasmUTF8Transcoding` exercises exact-size, short,
+and malformed inputs through exported Wasm functions.
 
 ### 2.1 Top-level declarations
 

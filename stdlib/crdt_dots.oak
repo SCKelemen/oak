@@ -349,6 +349,17 @@ pub dots_merge: (dst: [*]Dotted, dst_vv: [*]u64, dst_cloud: [*]u64, a: []Dotted,
 // (key, next dot of `actor`), which the callers guarantee sorts at `lo`,
 // and advances the actor's vector word. With `record`, the removed entries
 // are copied to `dead` first.
+//
+// Precondition, the caller's (every mutator that takes an `actor`): the
+// state's cloud holds no dot of `actor`. The mutators do not see the cloud,
+// so they neither check this nor compact. It holds for a replica that
+// mutates only under its own actor and has not lost state: its vector word
+// then covers every dot it ever made. Where it fails (an actor id reused
+// after state loss, or a forged state), the new dot can leave the cloud
+// adjacent to the vector, which dots_valid refuses, and a later mutation can
+// reuse a dot that already names another event (docs/spec/106-crdt.md
+// sections 8 and 9; spec/lean/Oak/Stdlib/CrdtDotsMutatorRefinement.lean,
+// dots_assign_not_compact).
 dots_assign: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, key: u64, lo: u32, hi: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
   actor >= len(vv) || actor >= DOT_ACTOR_LIMIT ? { .Err(.ActorOutOfRange) } | {
     vv[actor] >= DOT_SEQ_MAX ? { .Err(.Overflow) } | {

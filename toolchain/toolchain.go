@@ -87,8 +87,8 @@ func Resolve(t target.Target, opts Options, look Lookup, getenv func(string) str
 		cpu = t.DefaultCPU()
 	}
 	finish := func(d Driver) (Driver, error) {
-		if flag := cpuFlag(d.Kind, t, cpu); flag != "" && d.Kind != "explicit" {
-			d.Args = append(d.Args, flag)
+		if d.Kind != "explicit" {
+			d.Args = append(d.Args, cpuFlags(d.Kind, t, cpu)...)
 		}
 		if t.Freestanding() {
 			d.Object = true
@@ -165,22 +165,81 @@ func AcceptsLockedAtomics(getenv func(string) string) bool {
 	return false
 }
 
-// cpuFlag spells the processor for the driver: -mcpu=<name> for zig and
-// clang (LLVM processor names, `cortex_m4`, `generic_rv64`); GNU gcc spells
-// Arm processors with a hyphen (`cortex-m4`) and RISC-V ones as -march
-// strings, which the LLVM names are not — so a GNU driver takes the Arm
-// spelling and leaves RISC-V to its own defaults ("": no flag).
-func cpuFlag(kind string, t target.Target, cpu string) string {
+// cpuFlags translates Oak's processor/ISA selector (`cortex_m4`,
+// `generic_rv64+m`, `rv64gcv`, ...) into driver-specific flags so zig,
+// clang, and GNU toolchains produce the same ISA and ABI
+// (targets-rv64-cross F3).
+func cpuFlags(kind string, t target.Target, cpu string) []string {
 	if cpu == "" {
-		return ""
+		return nil
 	}
-	if kind == "gnu" {
-		if t.Arch == target.ArchArm {
-			return "-mcpu=" + strings.ReplaceAll(cpu, "_", "-")
+	switch t.Arch {
+	case target.ArchArm:
+		if kind == "zig" {
+			return []string{"-mcpu=" + cpu}
 		}
-		return ""
+		// Both clang and GNU spell Arm cores with hyphens (`cortex-m4`).
+		return []string{"-mcpu=" + strings.ReplaceAll(cpu, "_", "-")}
+	case target.ArchRiscv64, target.ArchRiscv32:
+		return riscvCPUFlags(kind, t, cpu)
 	}
-	return "-mcpu=" + cpu
+	return []string{"-mcpu=" + cpu}
+}
+
+func riscvCPUFlags(kind string, t target.Target, cpu string) []string {
+	lower := strings.ToLower(strings.TrimSpace(cpu))
+	xlen := "64"
+	if t.Arch == target.ArchRiscv32 {
+		xlen = "32"
+	}
+	isGeneric := strings.HasPrefix(lower, "generic_rv64") || strings.HasPrefix(lower, "generic_rv32")
+	isISA := strings.HasPrefix(lower, "rv64") || strings.HasPrefix(lower, "rv32")
+	if kind == "zig" {
+		if isISA {
+			// Zig accepts `generic_rv64+m+a+...` rather than raw ISA strings
+			// such as `rv64gcv`.
+			feats := t.CPUFeatures(lower)
+			var parts []string
+			for _, ext := range []string{"m", "a", "f", "d", "c", "v"} {
+				if feats[ext] {
+					parts = append(parts, ext)
+				}
+			}
+			if len(parts) == 0 {
+				return []string{"-mcpu=generic_rv" + xlen}
+			}
+			return []string{"-mcpu=generic_rv" + xlen + "+" + strings.Join(parts, "+")}
+		}
+		return []string{"-mcpu=" + cpu}
+	}
+	if isGeneric || isISA {
+		feats := t.CPUFeatures(lower)
+		var march strings.Builder
+		march.WriteString("rv")
+		march.WriteString(xlen)
+		march.WriteByte('i')
+		for _, ext := range []string{"m", "a", "f", "d", "c", "v"} {
+			if feats[ext] {
+				march.WriteString(ext)
+			}
+		}
+		abi := "lp64"
+		if xlen == "32" {
+			abi = "ilp32"
+		}
+		switch {
+		case feats["d"]:
+			abi += "d"
+		case feats["f"]:
+			abi += "f"
+		}
+		return []string{"-march=" + march.String(), "-mabi=" + abi}
+	}
+	if kind == "clang" {
+		return []string{"-mcpu=" + strings.ReplaceAll(cpu, "_", "-")}
+	}
+	// Named RISC-V core on GNU: leave ISA/ABI to the toolchain default.
+	return nil
 }
 
 func prefixedNames(t target.Target) []string {

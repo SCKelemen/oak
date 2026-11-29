@@ -864,6 +864,9 @@ func (bc *BorrowChecker) provenanceOwners(expr ast.Expression, env *typechecker.
 		switch callee.Value {
 		case "view", "span":
 			if len(e.Arguments) == 1 {
+				if id := ast.ViewedSpan(e); id != nil {
+					return bc.provenanceOwners(id, env)
+				}
 				if owner := bc.extractOwnerName(e.Arguments[0]); owner != "" {
 					return map[string]bool{owner: true}, true
 				}
@@ -1005,6 +1008,9 @@ func (bc *BorrowChecker) sourceBorrows(expr ast.Expression, env *typechecker.Typ
 		case "view", "span":
 			if len(e.Arguments) != 1 {
 				return nil, false
+			}
+			if id := ast.ViewedSpan(e); id != nil {
+				return bc.sourceBorrows(id, env)
 			}
 			owner := bc.extractOwnerName(e.Arguments[0])
 			if owner == "" {

@@ -110,9 +110,15 @@ paid__step: theorem (s: TurnstileState, d: TurnstileData, step: TurnstileStep) {
 ```
 
 The candidate's own row reports the obligations: `decided` when both are,
-`refuted` naming which one fails and where (this turnstile's 8-bit
-counter wraps: `invariant is not preserved: counterexample ... coins:
-255`), `open` otherwise; the obligation rows follow with their detail.
+`refuted` when the base fails (`invariant fails initially: ...`: the
+initial state violates it), and `open` otherwise. A failing step alone
+refutes nothing. Its counterexample is a state that satisfies the
+invariant and steps out of it, and no run need reach that state, so the
+row reads `invariant is not inductive, and the step's failing state may
+be unreachable: counterexample ...` (this turnstile's 8-bit counter wraps
+at `coins: 255`). The obligation rows follow with their detail; the step
+row's `refuted` is the generated theorem's, which quantifies over every
+state.
 A step obligation over a `u32` record decides at the bit level (§3):
 the record and sum-type parameters are aggregates of leaves, the
 projection's `next` is inlined through its span, and its `assert` is a
@@ -124,7 +130,10 @@ exploration §2b uses (bounded by `--cases`): `invariant: holds on all 3
 reachable states` decides a `u32` budget whose reachable values are few,
 and `invariant fails at the reachable state Unlocked with {coins: 0}`
 names a state a run actually reaches, the inductive detail kept in
-parentheses. A graph beyond the bound keeps the inductive summary.
+parentheses. That is the only way a candidate whose base holds is
+`refuted`. A graph beyond the bound leaves the candidate `open`, with the
+inductive summary and the reason (`more than 4000 reachable states
+(raise --cases)`).
 Steps that carry a payload enumerate it with the step (`program(compare:
 u8)` is 256 steps). A candidate in the invariant subset is also stated in
 the protocol's model-checker module as `Invariant_<name>` and listed in
