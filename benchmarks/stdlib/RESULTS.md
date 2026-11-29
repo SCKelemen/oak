@@ -92,6 +92,28 @@ shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
 
 Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
 
+## Binary pattern matching, 2026-11-29
+
+The benchmark rotates through prefix, interior (offset 3) and suffix matches
+over approximately 4 MiB of resident records. Half the patterns match. A
+quarter differ in the first byte and a quarter in the last. All four
+implementations produced the same checksum for each corpus.
+
+| Pattern | Oak | Scalar Oak | Go | libc `memcmp` |
+| --- | ---: | ---: | ---: | ---: |
+| 9 bytes | 3.66 ns | 4.09 ns | 2.26 ns | 2.35 ns |
+| 257 bytes | 8.31 ns | 63.07 ns | 5.53 ns | 6.36 ns |
+
+These are median nanoseconds per record over 31 runs on a shared Apple M5
+Max, with Apple Clang 21 at `-O2` for generated Oak and C, and Go 1.27.3.
+The 257-byte corpus took 7.6 times as long with Oak's scalar equality loop
+as with its 16-byte block comparison. The Go column uses `bytes.HasPrefix`
+and `bytes.HasSuffix`. The C column calls `memcmp` at the known valid
+position. Byte throughput counts pattern bytes offered per call, including
+bytes after an early mismatch. [Raw samples and checksums](bytes-match-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bytes/match --samples 31 --output /tmp/match.json`.
+
 ## Reverse byte search, 2026-11-29
 
 Each benchmark searches approximately 4 MiB of resident records for a
