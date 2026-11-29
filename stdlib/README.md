@@ -2398,3 +2398,164 @@ counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
+
+## The `testing/*` packages
+
+`import(testing)` is the root: checks, the choice tape, typed commands, the
+event queue, the simulated disk, crashes and the fair scheduler
+(`docs/spec/110-testing.md`). Seven library packages build on it, each
+imported by quoted path beside it. Nothing existing moved or changed.
+
+| Package | Reach for it when | Size |
+| --- | --- | --- |
+| `testing/property` | a test needs generated values, or states an algebraic law | generators and five law checks |
+| `testing/differential` | two implementations must agree | eight comparison helpers |
+| `testing/simulation` | nodes exchange messages, threads interleave, or a concurrent history needs an oracle | network, scheduler, linearizability checker |
+| `testing/emulation` | the code depends on a service | toolkit (log, fault plan, conformance) and a message queue emulator |
+| `testing/hypothesis` | a stateful API has a model | two functions over the runner's command histories |
+| `testing/fuzz` | a `Fuzz` target assembles structured input | two functions |
+| `testing/stress` | the interleavings must be the machine's | the Oak half of a C or Go thread harness |
+
+**Boundaries.** `property` is values from a tape and laws about pure
+functions. `differential` is comparison: it generates nothing. `hypothesis`
+is stateful sequences — commands, a model, an implementation — and is thin
+because the runner owns generation, shrinking with preconditions, the
+discard budget, pinned examples and replay. `fuzz` is thin because fuzzer
+bytes under a cursor are a choice tape, so `property`'s generators are the
+structured decoder and one harness body serves `Property` and `Fuzz`
+targets. `simulation` is everything deterministic about concurrency and
+distribution; `stress` is its complement on real threads and is separate
+because it needs atomics, which a package with `Sim` targets may not
+import. `emulation` is for dependencies: realizations of a port, held to
+the real one by conformance.
+
+### Three lines each
+
+```oak
+// property: a generated value and a law
+x: u32 = property.any_u32(choices, data)
+property.law_idempotent[u32](x, clamp, u32(1))
+
+// differential: batch result equals the scalar function mapped
+simd_square(xs, out)
+differential.check_batch_map[u32, u32](xs, got, square, u32(2))
+
+// simulation, network: three nodes, faults from the tape
+net: [1]simulation.Net[3, 32, 16]
+simulation.net_init(span(&net), test_swarm_mask(choices, data, simulation.NET_KINDS))
+event: simulation.Event = simulation.net_step(span(&net), choices, data, span(&inbox))
+
+// simulation, schedules: which thread steps next
+simulation.sched_init(sched, u32(2), u32(2))
+t: u32 = simulation.sched_pick(sched, choices, data, runnable(world))
+
+// simulation, linearizability: record, then check against a model
+op: u32 = simulation.invoke(h, thread, PUSH, value)
+simulation.respond(h, op, result)
+simulation.check_linearizable(h, lin, u64(0), stack_model, u32(100000), u32(3))
+
+// emulation: two realizations, one script, equal logs
+result: u64 = emulation.record(log, OP_PUT, key, value, status)
+emulation.check_conforms(emulator_log, reference_log, u32(4))
+
+// hypothesis: generator companion and target
+hypothesis.emit[Model](span(&tape), data, empty, propose, legal, advance, u32(20))
+hypothesis.check[Ring, Model](data, span(&ring), empty, legal, advance, expect, apply, u32(5))
+
+// fuzz: a dictionary token, then the raw remainder
+n: u32 = fuzz.token(choices, data, view(&dictionary), u8(32), dst)
+m: u32 = fuzz.rest(choices, data, tail)
+
+// stress: per-thread log around one operation, on a real thread
+op: u32 = stress.begin(logs, thread, INC, u64(0), now())
+stress.end(logs, thread, op, result, now())
+```
+
+Working tests of each are under `examples/testing/<package>/`.
+
+### API
+
+`testing/property` — draws: `word`, `wide` (ordered, all or nothing),
+`scale`, `range`, `range_u64`, `range_i32`, `range_i64`, `biased(bits)`,
+`any_u8/u16/u32/u64/i32/i64`, `any_f64`, `any_f32`, `chance(num, den)`,
+`weighted(weights)`, `scalar`. Fills: `fill_bytes`, `fill_range`, `ascii`,
+`utf8`, `utf8_damaged`, `permutation`, `shuffle[T]`, `subset[T]`,
+`ascending`, `nearly_ascending`. Sizing and labels: `budget`, `classify`.
+Laws: `law_round_trip`, `law_idempotent`, `law_commutative`,
+`law_associative`, `law_monotone`.
+
+`testing/differential` — `first_mismatch[T]`, `check_equal[T]`,
+`check_agree[A, R]`, `check_batch_map[A, R]`, `check_bulk_fold[A, S]`,
+`unordered_equal[T]`, `check_ulps_f64`, `check_ulps_f32`.
+
+`testing/simulation` — network: `Net[N, CAP, W]`, `net_init`,
+`net_set_loss`, `net_send`, `net_timer`, `net_step`, `net_quiesce`,
+`net_cut`, `net_heal`, `net_crash`, `net_restart`. Schedules: `Sched`,
+`sched_init`, `sched_init_pct`, `sched_pick`; `Explore`, `explore_init`,
+`explore_choose`, `explore_next`, `sched_pick_all`. Histories: `History`,
+`history_init`, `invoke`, `respond`, `history_add`; `Linearizer`,
+`linearizable`, `check_linearizable`, `witness_valid`.
+
+`testing/emulation` — `Log[CAP]`, `log_init`, `record`, `count_of`,
+`replay`, `check_conforms`; `Faults`, `faults_none`, `faults_at`,
+`faults_random`, `fault`; the queue `Queue[CAP, W]`, `queue_init`,
+`queue_send`, `queue_receive`, `queue_ack`.
+
+`testing/hypothesis` — `emit[M]`, `check[S, M]`.
+`testing/fuzz` — `rest`, `token`.
+`testing/stress` — `Gate`, `gate_reset`, `gate_arrive`, `gate_release`;
+`ThreadLog`, `log_reset`, `begin`, `end`, `jitter`, `collect`.
+
+Layout assertions for code under test need no library: `static_assert`
+over `size_of[T]()`, `align_of[T]()` and `offset_of[T](field)`
+(`docs/spec/40-records.md` §6b), and `struct(align: 128)` for a cache line
+of its own.
+
+### Planted bugs
+
+`testrunner/testing_packages_test.go` sets the `PLANT` constant of each
+example directory and requires the bug found within the budget, with the
+stated signature, minimized as stated, and reproduced from its artifact.
+"Case" is where seed 1 found it; the last column is ten seeds
+(`OAK_TESTING_FIND_RATES=1`), tapes of up to 1,024 bytes. Cases 1 to 4 are
+the runner's fixed seeds (empty, zeros, all ones, ascending): a bug found
+at case 3 is found by the all-ones tape, whatever the seed.
+
+| Bug | Found by | Budget | Minimized to | Ten seeds |
+| --- | --- | ---: | --- | --- |
+| bucket overflows above 1000 | `property`: `PropertyBucketBounded` | 200 | exactly 1001 | 10/10, case 3 |
+| two equal neighbors miscounted | `property`: `PropertyRunsCounted` | 200 | `[0, 0]` | 10/10, case 3 |
+| sort drops duplicates | `differential`: `check_equal` vs `sort` | 200 | `[1, 0, 0]` (smallest tape; see the specification) | 10/10, case 3 |
+| batch form skips its tail | `differential`: `check_batch_map` | 200 | one element | 10/10, case 3 |
+| ring buffer accepts a fifth element | `hypothesis`: `check` | 200 | five pushes of 0 | 10/10, case 1 |
+| emulator hides a message a tick too long | `emulation`: `check_conforms` | 400 | — | 10/10, cases 5–11 |
+| consumer not idempotent | `emulation`: queue with early redelivery | 400 | — | 10/10, case 3 |
+| planted divergence in `iosim` (dropped writes, bit flips) | `emulation`: `check_conforms` vs `ionative` | 300 | — | seed 1: case 5 |
+| register never resends after a heal | `simulation`: network, liveness after quiescence | 400 | — | 10/10, case 4 |
+| storage acknowledges before fsync | `simulation`: network with crashes, simulated disk | 400 | — | 10/10, cases 5–12 |
+| counter loses an update | `simulation`: bounded preemption / PCT / exhaustive | 400 / 400 / 1 | — | 10/10 case 3; 10/10 cases 5–25; always |
+| mutex loses a wakeup | `simulation`: bounded preemption / PCT depth 3 / exhaustive | 400 / 2000 / 1 | — | 10/10 case 3; 10/10 cases 12–571 (median 104); always |
+| Treiber stack ABA | `simulation`: linearizability under the three schedulers | 2000 / 2000 / 1 | — | 10/10 cases 7–54 (median 24); 10/10 cases 6–73 (median 38); always |
+| double-checked init publishes early | `simulation`: linearizability under the three schedulers | 400 / 400 / 1 | — | 10/10 cases 5–23 (median 14); 10/10 case 4; always |
+| counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+
+Every correct twin passes the same targets. The lost wakeup needs PCT
+depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.
+
+### Limits, stated
+
+- No targeted search, no in-source required distribution (the runner's
+  `--cover id:count` is the only coverage requirement), no size parameter
+  that grows over a campaign (`budget` sizes by the tape instead).
+- Shrinking is the runner's and is minimal in tape order: coupled equal
+  draws keep their value.
+- Atomics cannot be intercepted, so schedule exploration runs step-machine
+  transcriptions; the real code runs under `stress`.
+- A history holds 64 operations and a model state is one `u64`.
+- The network's next-event scan is linear in the slots in use.
+- `law_*` and `check_agree` take pure functions over scalars and named
+  types; laws over storage compute both sides and call `check_equal`.
+- A library package's parameter and local names share a namespace with
+  the importing package's top-level names (a root function named `pick`
+  collided with a local of `testing/simulation`); until the compiler
+  scopes them, rename the root declaration.

@@ -1,0 +1,134 @@
+// Meta-tests for testing/differential, run with `oak test
+// examples/testing/differential`: correct twins agree under every helper,
+// and the comparison helpers are the relations they claim to be. The
+// planted divergences are in testrunner/testing_packages_test.go.
+package main
+
+import(std)
+import(testing)
+import("testing/property")
+import("testing/differential")
+
+// popcount two ways: the clear-lowest-bit loop and the parallel-bit fold.
+popcount_loop: (x: u32): u32 {
+  n: u32 = u32(0)
+  v: u32 = x
+  while v != u32(0) {
+    v = v & (v - u32(1))
+    n = n + u32(1)
+  }
+  n
+}
+
+popcount_fold: (x: u32): u32 {
+  a: u32 = x - ((x >> u32(1)) & u32(1431655765))
+  b: u32 = (a & u32(858993459)) + ((a >> u32(2)) & u32(858993459))
+  c: u32 = (b + (b >> u32(4))) & u32(252645135)
+  (c * u32(16843009)) >> u32(24)
+}
+
+// A "batch" form that walks four elements per step, against the scalar.
+popcount_batch: (xs: []u32, out: [*]u32): () {
+  i: u32 = u32(0)
+  while i + u32(4) <= len(xs) {
+    out[i] = popcount_fold(xs[i])
+    out[i + u32(1)] = popcount_fold(xs[i + u32(1)])
+    out[i + u32(2)] = popcount_fold(xs[i + u32(2)])
+    out[i + u32(3)] = popcount_fold(xs[i + u32(3)])
+    i = i + u32(4)
+  }
+  while i < len(xs) {
+    out[i] = popcount_loop(xs[i])
+    i = i + u32(1)
+  }
+}
+
+// A "bulk" checksum that folds two elements per step, against the single.
+mix: (acc: u64, x: u32): u64 = (acc ^ u64(x)) * u64(1099511628211)
+
+checksum_bulk: (xs: []u32): u64 {
+  acc: u64 = u64(14695981039346656037)
+  i: u32 = u32(0)
+  while i + u32(2) <= len(xs) {
+    acc = mix(mix(acc, xs[i]), xs[i + u32(1)])
+    i = i + u32(2)
+  }
+  i < len(xs) ? { acc = mix(acc, xs[i]) }
+  acc
+}
+
+halve: (x: f32): f32 = x * f32_round_f64(0.5)
+
+run_batch: (xs: []u32, whole: [*]u32, n: u32): () {
+  out: [*]u32 = subslice(whole, u32(0), n)
+  popcount_batch(xs, out)
+}
+
+// 8100 function against reference; 8101 batch equals map of scalar; 8102
+// bulk equals fold of single; 8103 a float batch within zero ulps.
+PropertyTwinsAgree: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  differential.check_agree[u32, u32](property.any_u32(choices, data), popcount_fold, popcount_loop, u32(8100))
+  input: [19]u32
+  n: u32 = property.range(choices, data, u32(0), u32(19))
+  property.fill_range(choices, data, span(&input), u32(0), u32(4294967295))
+  whole: []u32 = view(&input)
+  xs: []u32 = subslice(whole, u32(0), n)
+  output: [19]u32
+  run_batch(xs, span(&output), n)
+  outs: []u32 = view(&output)
+  got: []u32 = subslice(outs, u32(0), n)
+  differential.check_batch_map[u32, u32](xs, got, popcount_loop, u32(8101))
+  differential.check_bulk_fold[u32, u64](xs, checksum_bulk(xs), u64(14695981039346656037), mix, u32(8102))
+  fs: [8]f32
+  hs: [8]f32
+  ws: [8]f32
+  i: u32 = u32(0)
+  while i < u32(8) {
+    fs[i] = property.any_f32(choices, data)
+    hs[i] = fs[i] * f32_round_f64(0.5)
+    ws[i] = halve(fs[i])
+    i = i + u32(1)
+  }
+  differential.check_ulps_f32(view(&hs), view(&ws), u32(0), u32(8103))
+}
+
+// 8110 unordered_equal is reflexive, symmetric, and true of a shuffle;
+// 8111 it is false after one element changes; 8112 first_mismatch is
+// NO_MISMATCH exactly on equal views and otherwise names a differing index;
+// 8113 ulp distance is symmetric and zero on equal bits.
+PropertyComparisons: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: [12]u32
+  b: [12]u32
+  property.fill_range(choices, data, span(&a), u32(0), u32(5))
+  i: u32 = u32(0)
+  while i < u32(12) {
+    b[i] = a[i]
+    i = i + u32(1)
+  }
+  property.shuffle[u32](choices, data, span(&b))
+  test_check(differential.unordered_equal[u32](view(&a), view(&a)), u32(8110))
+  test_check(differential.unordered_equal[u32](view(&a), view(&b)), u32(8110))
+  test_check(differential.unordered_equal[u32](view(&b), view(&a)), u32(8110))
+  at: u32 = differential.first_mismatch[u32](view(&a), view(&b))
+  at != differential.NO_MISMATCH ? {
+    test_check(at < u32(12) && a[at] != b[at], u32(8112))
+    j: u32 = u32(0)
+    while j < at {
+      test_check(a[j] == b[j], u32(8112))
+      j = j + u32(1)
+    }
+  }
+  test_check(differential.first_mismatch[u32](view(&a), view(&a)) == differential.NO_MISMATCH, u32(8112))
+  k: u32 = property.range(choices, data, u32(0), u32(11))
+  b[k] = b[k] + u32(6)
+  test_check(!differential.unordered_equal[u32](view(&a), view(&b)), u32(8111))
+  test_check(!differential.unordered_equal[u32](view(&b), view(&a)), u32(8111))
+  x: f64 = property.any_f64(choices, data)
+  y: f64 = property.any_f64(choices, data)
+  test_check(test_ulp_distance_f64(x, y) == test_ulp_distance_f64(y, x), u32(8113))
+  test_check(test_ulp_distance_f64(x, x) == u64(0), u32(8113))
+}

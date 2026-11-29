@@ -1,0 +1,223 @@
+// Concurrent histories and linearizability (part of package simulation;
+// docs/spec/110-testing.md, "Linearizability").
+//
+// A history is the invocations and responses of operations by threads. It
+// is linearizable (Herlihy and Wing, "Linearizability: A Correctness
+// Condition for Concurrent Objects", TOPLAS 12(3), 1990) when the
+// operations can be put in one order that (1) keeps every pair in which one
+// responded before the other was invoked, and (2) is a run of the
+// sequential model with the recorded results. `linearizable` searches for
+// that order by the Wing and Gong algorithm with Lowe's memoization of
+// (linearized set, model state) configurations (Lowe, "Testing for
+// Linearizability", Concurrency and Computation 29(4), 2017, section 3; the
+// algorithm of Porcupine and Knossos). It is the oracle for any concurrent
+// structure: under `Sched` the history is recorded with `invoke` and
+// `respond`; from real threads it is assembled with `history_add` from
+// per-thread logs (testing/stress).
+//
+// Bounds: 64 operations per history; the model state is one u64 (a
+// counter, a register, a lock word, a small stack or set packed into bits);
+// the search stops after `budget` steps with UNKNOWN, never with a guess.
+
+pub PENDING: u64 = 18446744073709551615
+
+// `call` and `done` are the invocation and response times; an operation
+// that never responded has done == PENDING and may be linearized or not.
+pub Op: type = struct { thread: u32, kind: u32, arg: u64, ret: u64, call: u64, done: u64 }
+
+pub History: type = struct { count: u32, clock: u64, ops: [64]Op }
+
+pub history_init: (h: [*]History): () {
+  assert(len(h) == u32(1))
+  h[0].count = u32(0)
+  h[0].clock = u64(0)
+}
+
+// invoke records an invocation at the next logical time and returns the
+// operation's index for `respond`.
+pub invoke: (h: [*]History, thread: u32, kind: u32, arg: u64): u32 {
+  assert(h[0].count < u32(64))
+  index: u32 = h[0].count
+  h[0].clock = h[0].clock + u64(1)
+  h[0].ops[index] = Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: h[0].clock, done: PENDING }
+  h[0].count = index + u32(1)
+  index
+}
+
+pub respond: (h: [*]History, op: u32, ret: u64): () {
+  assert(op < h[0].count && h[0].ops[op].done == PENDING)
+  h[0].clock = h[0].clock + u64(1)
+  h[0].ops[op].ret = ret
+  h[0].ops[op].done = h[0].clock
+}
+
+// history_add appends an operation timestamped elsewhere (a real-thread
+// log): call < done. One operation precedes another only when its response
+// time is strictly less than the other's invocation time; equal times are
+// concurrent.
+pub history_add: (h: [*]History, op: Op): () {
+  assert(h[0].count < u32(64) && op.call < op.done)
+  h[0].ops[h[0].count] = op
+  h[0].count = h[0].count + u32(1)
+}
+
+pub LINEARIZABLE: u32 = 0
+pub VIOLATION: u32 = 1
+pub UNKNOWN: u32 = 2
+
+// The checker's storage and result. On LINEARIZABLE, order[0 .. length) is
+// the witness: operation indices in linearization order. On VIOLATION,
+// `stuck` is the longest prefix of a linearization any branch reached
+// before every extension was refused — where to look, not a minimal window.
+pub Linearizer: type = struct {
+  length: u32
+  stuck: u32
+  steps: u32
+  order: [64]u8
+  saved: [64]u64
+  memo_mask: [4096]u64
+  memo_state: [4096]u64
+}
+
+// True when (mask, state) was not seen before. A full neighborhood is
+// treated as unseen: the search stays exact, only slower.
+memo_new: (lin: [*]Linearizer, mask: u64, state: u64): Bool {
+  h: u64 = (mask * u64(11400714819323198485)) ^ (state * u64(14029467366897019727))
+  slot: u32 = u32_trunc_u64(h >> u64(52))
+  fresh: Bool = true
+  placed: Bool = false
+  probe: u32 = u32(0)
+  while probe < u32(16) && fresh && !placed {
+    at: u32 = (slot + probe) & u32(4095)
+    lin[0].memo_mask[at] == u64(0) ? {
+      lin[0].memo_mask[at] = mask
+      lin[0].memo_state[at] = state
+      placed = true
+    } | {
+      lin[0].memo_mask[at] == mask && lin[0].memo_state[at] == state ? { fresh = false }
+    }
+    probe = probe + u32(1)
+  }
+  fresh
+}
+
+// witness_valid: order[0 .. length) is a linearization of the history — the
+// definition, checked directly (Oak.Linearizability.witnessValid_iff): indices
+// are distinct operations, every completed operation appears, no operation
+// is placed before one that responded before it was invoked, and the model
+// accepts the sequence from `init`.
+pub witness_valid: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }): Bool {
+  n: u32 = h[0].count
+  length: u32 = lin[0].length
+  ok: Bool = length <= n
+  mask: u64 = u64(0)
+  state: u64 = init
+  p: u32 = u32(0)
+  while ok && p < length {
+    i: u32 = u32(lin[0].order[p])
+    ok = i < n && ((mask >> u64(i)) & u64(1)) == u64(0)
+    ok ? {
+      mask = mask | (u64(1) << u64(i))
+      q: u32 = u32(0)
+      while q < p {
+        h[0].ops[i].done < h[0].ops[u32(lin[0].order[q])].call ? { ok = false }
+        q = q + u32(1)
+      }
+      model(state, h[0].ops[i]) ? | .Some(next) => { state = next } | .None => { ok = false }
+    }
+    p = p + u32(1)
+  }
+  i: u32 = u32(0)
+  while ok && i < n {
+    h[0].ops[i].done != PENDING && ((mask >> u64(i)) & u64(1)) == u64(0) ? { ok = false }
+    i = i + u32(1)
+  }
+  ok
+}
+
+// linearizable decides whether the history is linearizable with respect to
+// `model` from state `init`. The model is the sequential specification:
+// given a state and an operation it returns the next state when the
+// operation with its recorded result is allowed there, and None otherwise;
+// for a pending operation (done == PENDING) it must not constrain `ret`.
+// LINEARIZABLE is returned only with a witness that `witness_valid`
+// accepts; VIOLATION only after the whole search space is exhausted;
+// UNKNOWN when `budget` steps were not enough.
+pub linearizable: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }, budget: u32): u32 {
+  assert(len(h) == u32(1) && len(lin) == u32(1))
+  n: u32 = h[0].count
+  i: u32 = u32(0)
+  while i < u32(4096) {
+    lin[0].memo_mask[i] = u64(0)
+    i = i + u32(1)
+  }
+  complete: u64 = u64(0)
+  i = u32(0)
+  while i < n {
+    h[0].ops[i].done != PENDING ? { complete = complete | (u64(1) << u64(i)) }
+    i = i + u32(1)
+  }
+  mask: u64 = u64(0)
+  state: u64 = init
+  depth: u32 = u32(0)
+  start: u32 = u32(0)
+  result: u32 = UNKNOWN
+  lin[0].stuck = u32(0)
+  lin[0].steps = u32(0)
+  while result == UNKNOWN && lin[0].steps < budget {
+    lin[0].steps = lin[0].steps + u32(1)
+    (mask & complete) == complete ? { result = LINEARIZABLE } | {
+      // An operation may go next only if no operation still to be placed
+      // responded before it was invoked.
+      frontier: u64 = PENDING
+      i = u32(0)
+      while i < n {
+        ((mask >> u64(i)) & u64(1)) == u64(0) && h[0].ops[i].done < frontier ? { frontier = h[0].ops[i].done }
+        i = i + u32(1)
+      }
+      found: Bool = false
+      i = start
+      while i < n && !found {
+        ((mask >> u64(i)) & u64(1)) == u64(0) && h[0].ops[i].call <= frontier ? {
+          model(state, h[0].ops[i]) ? | .Some(next) => {
+            memo_new(lin, mask | (u64(1) << u64(i)), next) ? {
+              lin[0].saved[depth] = state
+              lin[0].order[depth] = u8_trunc_u32(i)
+              depth = depth + u32(1)
+              mask = mask | (u64(1) << u64(i))
+              state = next
+              found = true
+            }
+          } | .None => { found = false }
+        }
+        i = i + u32(1)
+      }
+      found ? {
+        start = u32(0)
+        depth > lin[0].stuck ? { lin[0].stuck = depth }
+      } | {
+        depth == u32(0) ? { result = VIOLATION } | {
+          depth = depth - u32(1)
+          last: u32 = u32(lin[0].order[depth])
+          mask = mask ^ (u64(1) << u64(last))
+          state = lin[0].saved[depth]
+          start = last + u32(1)
+        }
+      }
+    }
+  }
+  lin[0].length = depth
+  result == LINEARIZABLE ? { assert(witness_valid(h, lin, init, model)) }
+  result
+}
+
+// check_linearizable fails with `id` unless the history is linearizable; a
+// search that ran out of budget fails too, since an undecided history is
+// not a pass. The trace event carries the result and `stuck`.
+pub check_linearizable: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }, budget: u32, id: u32): () {
+  result: u32 = linearizable(h, lin, init, model, budget)
+  result != LINEARIZABLE ? {
+    testing_trace(id, u64(result), u64(lin[0].stuck))
+    testing_fail(id)
+  }
+}

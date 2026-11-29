@@ -1,0 +1,8 @@
+// The planted-bug switch for this directory (see
+// examples/testing/simulation/plant.oak). Zero selects the correct twin.
+//
+//   7 ring buffer: the full test is off by one, so a fifth push into four
+//     slots is accepted and overwrites the oldest element
+package main
+
+PLANT: u32 = 0

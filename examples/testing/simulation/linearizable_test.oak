@@ -1,0 +1,217 @@
+// Validation of the linearizability checker of testing/simulation against
+// a brute-force checker written from the definition: every subset of the
+// pending operations, every permutation of the chosen ones. The two agree
+// on every register history of up to four operations (all of them,
+// enumerated) and on random histories of up to six.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+// A register: kind 0 writes `arg` (result 0), kind 1 reads the value.
+register: (state: u64, op: simulation.Op): Option[u64] {
+  allowed: Bool = op.kind == u32(0) ? op.ret == u64(0) | (op.done == simulation.PENDING || op.ret == state)
+  next: u64 = op.kind == u32(0) ? op.arg | state
+  allowed ? { .Some(next) } | { .None }
+}
+
+// Is order[0 .. m) a linearization of the chosen operations?
+is_linearization: (h: [*]simulation.History, order: [*]u32, m: u32): Bool {
+  ok: Bool = true
+  state: u64 = u64(0)
+  p: u32 = u32(0)
+  while ok && p < m {
+    q: u32 = u32(0)
+    while q < p {
+      h[0].ops[order[p]].done < h[0].ops[order[q]].call ? { ok = false }
+      q = q + u32(1)
+    }
+    register(state, h[0].ops[order[p]]) ? | .Some(next) => { state = next } | .None => { ok = false }
+    p = p + u32(1)
+  }
+  ok
+}
+
+// The next permutation of order[0 .. m) in lexicographic order; false after
+// the last.
+next_permutation: (order: [*]u32, m: u32): Bool {
+  i: u32 = m
+  found: Bool = false
+  while !found && i > u32(1) {
+    order[i - u32(2)] < order[i - u32(1)] ? { found = true } | { i = i - u32(1) }
+  }
+  found ? {
+    pivot: u32 = i - u32(2)
+    j: u32 = m - u32(1)
+    while order[j] <= order[pivot] { j = j - u32(1) }
+    held: u32 = order[pivot]
+    order[pivot] = order[j]
+    order[j] = held
+    lo: u32 = pivot + u32(1)
+    hi: u32 = m - u32(1)
+    while lo < hi {
+      held = order[lo]
+      order[lo] = order[hi]
+      order[hi] = held
+      lo = lo + u32(1)
+      hi = hi - u32(1)
+    }
+  }
+  found
+}
+
+// Linearizable by the definition: some subset of the pending operations
+// joined to the completed ones has a permutation that is a linearization.
+brute_force: (h: [*]simulation.History): Bool {
+  n: u32 = h[0].count
+  order_store: [8]u32
+  order: [*]u32 = span(&order_store)
+  result: Bool = false
+  subset: u32 = u32(0)
+  while !result && subset < (u32(1) << n) {
+    m: u32 = u32(0)
+    usable: Bool = true
+    i: u32 = u32(0)
+    while i < n {
+      chosen: Bool = ((subset >> i) & u32(1)) != u32(0)
+      pending: Bool = h[0].ops[i].done == simulation.PENDING
+      !pending && !chosen ? { usable = false }
+      chosen ? {
+        order[m] = i
+        m = m + u32(1)
+      }
+      i = i + u32(1)
+    }
+    usable ? {
+      more: Bool = true
+      while !result && more {
+        result = is_linearization(h, order, m)
+        more = next_permutation(order, m)
+      }
+    }
+    subset = subset + u32(1)
+  }
+  result
+}
+
+// One choice among n: from the enumeration, or from the tape.
+choose_among: (ex: [*]simulation.Explore, exhaustive: Bool, choices: [*]TestChoices, data: []u8, n: u32): u32 =
+  exhaustive ? simulation.explore_choose(ex, n) | test_range(choices, data, u32(0), n - u32(1))
+
+// Builds a history of `n` register operations over `values` values: an
+// arbitrary interleaving of invocations and responses, some left pending.
+build: (h: [*]simulation.History, ex: [*]simulation.Explore, exhaustive: Bool, choices: [*]TestChoices, data: []u8, n: u32, values: u32): () {
+  simulation.history_init(h)
+  open: [8]Bool
+  started: u32 = u32(0)
+  live: u32 = u32(0)
+  finished: Bool = false
+  while !finished {
+    // Options: start an operation, respond to the k-th open one, or stop
+    // (leaving the open ones pending) once every operation has started.
+    starts: u32 = started < n ? u32(1) | u32(0)
+    stops: u32 = started == n ? u32(1) | u32(0)
+    choice: u32 = choose_among(ex, exhaustive, choices, data, starts + live + stops)
+    choice < starts ? {
+      kind: u32 = choose_among(ex, exhaustive, choices, data, u32(2))
+      arg: u32 = kind == u32(0) ? u32(1) + choose_among(ex, exhaustive, choices, data, values) | u32(0)
+      op: u32 = simulation.invoke(h, started, kind, u64(arg))
+      open[op] = true
+      started = started + u32(1)
+      live = live + u32(1)
+    } | {
+      choice < starts + live ? {
+        k: u32 = choice - starts
+        i: u32 = u32(0)
+        target: u32 = n
+        while i < n && target == n {
+          open[i] ? {
+            k == u32(0) ? { target = i } | { k = k - u32(1) }
+          }
+          i = i + u32(1)
+        }
+        ret: u32 = h[0].ops[target].kind == u32(0) ? u32(0) | choose_among(ex, exhaustive, choices, data, values + u32(1))
+        simulation.respond(h, target, u64(ret))
+        open[target] = false
+        live = live - u32(1)
+      } | { finished = true }
+    }
+  }
+}
+
+// 8400 the checker decides within its budget; 8401 it agrees with the
+// definition; 8402 its witness is a linearization by this file's own
+// validator and holds every completed operation.
+compare: (h: [*]simulation.History, lin: [*]simulation.Linearizer): Bool {
+  result: u32 = simulation.linearizable(h, lin, u64(0), register, u32(1000000))
+  test_check(result != simulation.UNKNOWN, u32(8400))
+  expected: Bool = brute_force(h)
+  test_check_eq_bool(result == simulation.LINEARIZABLE, expected, u32(8401))
+  result == simulation.LINEARIZABLE ? {
+    order_store: [64]u32
+    order: [*]u32 = span(&order_store)
+    placed: [64]Bool
+    p: u32 = u32(0)
+    while p < lin[0].length {
+      order[p] = u32(lin[0].order[p])
+      test_check(!placed[order[p]], u32(8402))
+      placed[order[p]] = true
+      p = p + u32(1)
+    }
+    test_check(is_linearization(h, order, lin[0].length), u32(8402))
+    i: u32 = u32(0)
+    while i < h[0].count {
+      test_check(placed[i] || h[0].ops[i].done == simulation.PENDING, u32(8402))
+      i = i + u32(1)
+    }
+  }
+  expected
+}
+
+// Every history of up to four operations over one written value: 16,860.
+TestLinearizableAllSmallHistories: (): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u8
+  whole: []u8 = view(&none)
+  data: []u8 = subslice(whole, u32(0), u32(0))
+  yes: u32 = u32(0)
+  no: u32 = u32(0)
+  n: u32 = u32(1)
+  while n <= u32(4) {
+    simulation.explore_init(ex)
+    more: Bool = true
+    while more {
+      build(h, ex, true, choices, data, n, u32(1))
+      compare(h, lin) ? { yes = yes + u32(1) } | { no = no + u32(1) }
+      more = simulation.explore_next(ex)
+    }
+    test_check(!ex[0].truncated, u32(8403))
+    n = n + u32(1)
+  }
+  // 8404 the enumeration saw both verdicts, in the numbers this file's
+  // generator has (a change to either is a change to review).
+  testing_trace(u32(8404), u64(yes), u64(no))
+  test_check(yes == u32(10083) && no == u32(6777), u32(8404))
+}
+
+PropertyLinearizableAgreesWithDefinition: (data: []u8): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  n: u32 = test_range(choices, data, u32(1), u32(6))
+  build(h, ex, false, choices, data, n, u32(2))
+  testing_classify(compare(h, lin) ? u32(1) | u32(2))
+}

@@ -1,0 +1,433 @@
+// Generators over the choice tape (docs/spec/110-testing.md, "The testing
+// packages"; stdlib/README.md, "testing/property"). A library package
+// (import("testing/property")) beside import(testing): every generator is an
+// ordinary function of the cursor and the tape, total on every tape, with no
+// allocation and no state of its own.
+//
+// The design rule (Hypothesis, MacIver and Donaldson, "Test-Case Reduction
+// via Test-Case Generation", ECOOP 2020, section 2; Elm's shrinking by
+// construction): the runner minimizes the tape, never the value — it deletes
+// chunks and lowers bytes, accepting only candidates that are shorter or
+// lexicographically smaller (testrunner.Minimize) — so a generator must turn
+// a smaller tape into a simpler value. Three conventions deliver that:
+//   - draws read their bytes most significant first (`word`), so the
+//     lexicographic order of the bytes of one draw is the numeric order of
+//     the word, and ranges scale the word instead of reducing it modulo the
+//     width (`scale` is monotone; a modulo is not); a draw is all or
+//     nothing, so a truncated tape cannot stand for a coarser value;
+//   - an exhausted tape reads as zeros and zero is every generator's
+//     simplest value: the low end of a range, the identity permutation, the
+//     empty subset, the sorted sequence, `false`, +0.0, no damage;
+//   - a selector byte orders the classes of a biased generator from simple
+//     to wild (small, boundary, uniform), so lowering it simplifies.
+// The primitive draws of import(testing) (`test_u32`, `test_range`) are
+// little-endian and modulo; they stay as they are for the scenarios that
+// replay against them, and new generators should prefer these.
+package property
+
+import("sort")
+import(testing)
+
+U64_MAX: u64 = 18446744073709551615
+
+// word reads four tape bytes most significant first. A draw is all or
+// nothing: with fewer than four bytes left it reads zero and exhausts the
+// tape, so a tape cut short inside a draw gives the simplest value rather
+// than a coarse one, and the shrinker's deletions cannot trade the low
+// bytes of a value for a shorter tape.
+pub word: (choices: [*]TestChoices, data: []u8): u32 {
+  assert(len(choices) == u32(1))
+  offset: u32 = choices[0].offset
+  offset <= len(data) && len(data) - offset >= u32(4) ? {
+    choices[0].offset = offset + u32(4)
+    (u32(data[offset]) << u32(24)) | (u32(data[offset + u32(1)]) << u32(16)) | (u32(data[offset + u32(2)]) << u32(8)) | u32(data[offset + u32(3)])
+  } | {
+    choices[0].offset = len(data)
+    u32(0)
+  }
+}
+
+// wide reads eight tape bytes most significant first, all or nothing.
+pub wide: (choices: [*]TestChoices, data: []u8): u64 {
+  assert(len(choices) == u32(1))
+  offset: u32 = choices[0].offset
+  offset <= len(data) && len(data) - offset >= u32(8) ? {
+    upper: u64 = u64(word(choices, data))
+    lower: u64 = u64(word(choices, data))
+    (upper << u64(32)) | lower
+  } | {
+    choices[0].offset = len(data)
+    u64(0)
+  }
+}
+
+// scale maps a word onto [0, n) for 0 < n <= 2^32: floor(w * n / 2^32). It
+// is monotone in w and onto, the order-preserving replacement for `w % n`
+// (Oak.Stdlib.TestingProperty.scale_lt, scale_mono).
+pub scale: (w: u32, n: u64): u32 = u32_trunc_u64((u64(w) * n) >> u64(32))
+
+// range draws from the inclusive range; a zero tape draws `low`
+// (Oak.Stdlib.TestingProperty.range_total, range_exhausted, range_mono).
+pub range: (choices: [*]TestChoices, data: []u8, low: u32, high: u32): u32 {
+  assert(low <= high)
+  low + scale(word(choices, data), u64(high - low) + u64(1))
+}
+
+// mul_high is the upper 64 bits of the 128-bit product, by 32-bit limbs.
+mul_high: (a: u64, b: u64): u64 {
+  mask: u64 = u64(4294967295)
+  a_lo: u64 = a & mask
+  a_hi: u64 = a >> u64(32)
+  b_lo: u64 = b & mask
+  b_hi: u64 = b >> u64(32)
+  lh: u64 = a_lo * b_hi
+  hl: u64 = a_hi * b_lo
+  mid: u64 = ((a_lo * b_lo) >> u64(32)) + (lh & mask) + (hl & mask)
+  a_hi * b_hi + (lh >> u64(32)) + (hl >> u64(32)) + (mid >> u64(32))
+}
+
+// range_u64 scales a 64-bit draw the same way: floor(w * n / 2^64).
+pub range_u64: (choices: [*]TestChoices, data: []u8, low: u64, high: u64): u64 {
+  assert(low <= high)
+  w: u64 = wide(choices, data)
+  width: u64 = high - low
+  width == U64_MAX ? { w } | { low + mul_high(w, width + u64(1)) }
+}
+
+// The signed ranges shrink toward `low`, like the unsigned ones.
+pub range_i32: (choices: [*]TestChoices, data: []u8, low: i32, high: i32): i32 {
+  assert(low <= high)
+  width: u32 = u32_bits_i32(high) - u32_bits_i32(low)
+  i32_bits_u32(u32_bits_i32(low) + scale(word(choices, data), u64(width) + u64(1)))
+}
+
+pub range_i64: (choices: [*]TestChoices, data: []u8, low: i64, high: i64): i64 {
+  assert(low <= high)
+  width: u64 = u64_bits_i64(high) - u64_bits_i64(low)
+  i64_bits_u64(u64_bits_i64(low) + range_u64(choices, data, u64(0), width))
+}
+
+// biased draws a `bits`-wide unsigned value with boundary bias. The selector
+// byte picks the class, simplest first: below 96 a small value (one byte);
+// below 160 a boundary, 2^k - 2 .. 2^k + 1 for k in 0..bits, wrapped to the
+// width — so 0, 1, 2, every power of two with its neighbors, the maximum and
+// the value below it; otherwise `bits` uniform bits. Rates: 3/8 small, 1/4
+// boundary, 3/8 uniform. A zero tape draws 0.
+pub biased: (choices: [*]TestChoices, data: []u8, bits: u32): u64 {
+  assert(bits >= u32(1) && bits <= u32(64))
+  mask: u64 = bits == u32(64) ? U64_MAX | (u64(1) << u64(bits)) - u64(1)
+  selector: u32 = u32(test_byte(choices, data))
+  selector < u32(96) ? { u64(test_byte(choices, data)) & mask } | {
+    selector < u32(160) ? {
+      k: u32 = (u32(test_byte(choices, data)) * (bits + u32(1))) >> u32(8)
+      offset: u64 = u64(test_byte(choices, data) & u8(3))
+      base: u64 = k == u32(64) ? u64(0) | u64(1) << u64(k)
+      (base + offset - u64(2)) & mask
+    } | { wide(choices, data) & mask }
+  }
+}
+
+pub any_u8: (choices: [*]TestChoices, data: []u8): u8 = u8_trunc_u64(biased(choices, data, u32(8)))
+pub any_u16: (choices: [*]TestChoices, data: []u8): u16 = u16_trunc_u32(u32_trunc_u64(biased(choices, data, u32(16))))
+pub any_u32: (choices: [*]TestChoices, data: []u8): u32 = u32_trunc_u64(biased(choices, data, u32(32)))
+pub any_u64: (choices: [*]TestChoices, data: []u8): u64 = biased(choices, data, u32(64))
+
+// The signed forms are the ZigZag reading of the unsigned ones, so small
+// magnitudes of either sign are simple and the boundaries are plus and minus
+// the powers of two, the minimum and the maximum.
+pub any_i32: (choices: [*]TestChoices, data: []u8): i32 {
+  v: u32 = u32_trunc_u64(biased(choices, data, u32(32)))
+  i32_bits_u32((v >> u32(1)) ^ (u32(0) - (v & u32(1))))
+}
+
+pub any_i64: (choices: [*]TestChoices, data: []u8): i64 {
+  v: u64 = biased(choices, data, u32(64))
+  i64_bits_u64((v >> u64(1)) ^ (u64(0) - (v & u64(1))))
+}
+
+// chance is true with probability num/den; a zero tape draws false unless
+// num == den.
+pub chance: (choices: [*]TestChoices, data: []u8, num: u32, den: u32): Bool {
+  assert(den > u32(0) && num <= den)
+  range(choices, data, u32(0), den - u32(1)) >= den - num
+}
+
+// weighted draws an index with probability proportional to its weight; a
+// zero tape draws the first index of nonzero weight. The weights sum to
+// between 1 and 2^32.
+pub weighted: (choices: [*]TestChoices, data: []u8, weights: []u32): u32 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(weights) {
+    total = total + u64(weights[i])
+    i = i + u32(1)
+  }
+  assert(total > u64(0) && total <= u64(4294967296))
+  roll: u64 = u64(scale(word(choices, data), total))
+  seen: u64 = u64(0)
+  chosen: u32 = len(weights)
+  i = u32(0)
+  while i < len(weights) && chosen == len(weights) {
+    seen = seen + u64(weights[i])
+    roll < seen ? { chosen = i }
+    i = i + u32(1)
+  }
+  chosen
+}
+
+// The special doubles, simplest first: zeros, ones, the subnormal range
+// ends, the normal range ends, the neighbors of one, infinities, and NaNs
+// (quiet, signaling with a payload, negative with a full payload).
+F64_SPECIAL: [16]u64 = [16]u64{
+  0, 9223372036854775808, 4607182418800017408, 13830554455654793216,
+  1, 4503599627370495, 4503599627370496, 9218868437227405311,
+  18442240474082181119, 4607182418800017409, 4607182418800017407, 9218868437227405312,
+  18442240474082181120, 9221120237041090560, 9218868437227405313, 18446744073709551615
+}
+
+F32_SPECIAL: [16]u32 = [16]u32{
+  0, 2147483648, 1065353216, 3212836864,
+  1, 8388607, 8388608, 2139095039,
+  4286578687, 1065353217, 1065353215, 2139095040,
+  4286578688, 2143289344, 2139095041, 4294967295
+}
+
+// any_f64 draws a double from three classes like `biased`: a small whole
+// number (0.0 .. 255.0), one of sixteen special values, or 64 uniform bits
+// (every NaN payload, subnormal and sign is reachable). A zero tape draws
+// +0.0.
+pub any_f64: (choices: [*]TestChoices, data: []u8): f64 {
+  selector: u32 = u32(test_byte(choices, data))
+  selector < u32(96) ? { f64_round_u64(u64(test_byte(choices, data))) } | {
+    selector < u32(160) ? {
+      table: []u64 = view(&F64_SPECIAL)
+      f64_bits_u64(table[u32(test_byte(choices, data)) >> u32(4)])
+    } | { f64_bits_u64(wide(choices, data)) }
+  }
+}
+
+pub any_f32: (choices: [*]TestChoices, data: []u8): f32 {
+  selector: u32 = u32(test_byte(choices, data))
+  selector < u32(96) ? { f32_round_f64(f64_round_u64(u64(test_byte(choices, data)))) } | {
+    selector < u32(160) ? {
+      table: []u32 = view(&F32_SPECIAL)
+      f32_bits_u32(table[u32(test_byte(choices, data)) >> u32(4)])
+    } | { f32_bits_u32(word(choices, data)) }
+  }
+}
+
+// fill_bytes copies the next len(dst) tape bytes into dst, zeros once the
+// tape is exhausted: the one-call form of len(dst) `test_byte` draws, the
+// same bytes and the same cursor (examples/testing/property checks it on
+// every tape).
+pub fill_bytes: (choices: [*]TestChoices, data: []u8, dst: [*]u8): () {
+  assert(len(choices) == u32(1))
+  offset: u32 = choices[0].offset
+  available: u32 = offset < len(data) ? len(data) - offset | u32(0)
+  take: u32 = len(dst) < available ? len(dst) | available
+  i: u32 = u32(0)
+  while i < take {
+    dst[i] = data[offset + i]
+    i = i + u32(1)
+  }
+  while i < len(dst) {
+    dst[i] = u8(0)
+    i = i + u32(1)
+  }
+  choices[0].offset = offset + take
+}
+
+// fill_range fills dst with len(dst) `range` draws.
+pub fill_range: (choices: [*]TestChoices, data: []u8, dst: [*]u32, low: u32, high: u32): () {
+  i: u32 = u32(0)
+  while i < len(dst) {
+    dst[i] = range(choices, data, low, high)
+    i = i + u32(1)
+  }
+}
+
+// ascii fills dst with printable ASCII (32 .. 126); a zero tape gives
+// spaces.
+pub ascii: (choices: [*]TestChoices, data: []u8, dst: [*]u8): () {
+  fill_bytes(choices, data, dst)
+  i: u32 = u32(0)
+  while i < len(dst) {
+    dst[i] = u8_trunc_u32(u32(32) + ((u32(dst[i]) * u32(95)) >> u32(8)))
+    i = i + u32(1)
+  }
+}
+
+// scalar draws a Unicode scalar value: the selector byte picks the encoded
+// width (half one byte, the rest two, three and four), and the value is
+// scaled into that width's range, so each range's low end — U+0000, U+0080,
+// U+0800, U+10000 — is its simplest member; the surrogate gap is skipped.
+pub scalar: (choices: [*]TestChoices, data: []u8): u32 {
+  selector: u32 = u32(test_byte(choices, data))
+  selector < u32(128) ? { u32(test_byte(choices, data)) & u32(127) } | {
+    selector < u32(176) ? { range(choices, data, u32(128), u32(2047)) } | {
+      selector < u32(224) ? {
+        v: u32 = range(choices, data, u32(2048), u32(63487))
+        v >= u32(55296) ? v + u32(2048) | v
+      } | { range(choices, data, u32(65536), u32(1114111)) }
+    }
+  }
+}
+
+// utf8 fills dst with well-formed UTF-8 (RFC 3629 section 3) and returns
+// the byte count: scalars are encoded until the next one does not fit.
+pub utf8: (choices: [*]TestChoices, data: []u8, dst: [*]u8): u32 {
+  n: u32 = u32(0)
+  full: Bool = false
+  while !full {
+    v: u32 = scalar(choices, data)
+    width: u32 = v < u32(128) ? u32(1) | v < u32(2048) ? u32(2) | v < u32(65536) ? u32(3) | u32(4)
+    len(dst) - n < width ? { full = true } | {
+      width == u32(1) ? { dst[n] = u8_trunc_u32(v) } | {
+        width == u32(2) ? { dst[n] = u8_trunc_u32(u32(192) | (v >> u32(6))) } | {
+          width == u32(3) ? { dst[n] = u8_trunc_u32(u32(224) | (v >> u32(12))) } | {
+            dst[n] = u8_trunc_u32(u32(240) | (v >> u32(18)))
+          }
+        }
+        i: u32 = u32(1)
+        while i < width {
+          dst[n + i] = u8_trunc_u32(u32(128) | ((v >> ((width - i - u32(1)) * u32(6))) & u32(63)))
+          i = i + u32(1)
+        }
+      }
+      n = n + width
+    }
+  }
+  n
+}
+
+// utf8_damaged fills dst (at least four bytes) with text that is not
+// well-formed UTF-8 and returns the byte count: `utf8` output with one
+// damage that no context repairs — a byte that never occurs (0xFF, 0xC0), a
+// leading continuation byte, a truncated final sequence, or an encoded
+// surrogate.
+pub utf8_damaged: (choices: [*]TestChoices, data: []u8, dst: [*]u8): u32 {
+  assert(len(dst) >= u32(4))
+  n: u32 = utf8(choices, data, dst)
+  kind: u32 = range(choices, data, u32(0), u32(4))
+  kind == u32(0) ? { dst[range(choices, data, u32(0), n - u32(1))] = u8(255) } | {
+    kind == u32(1) ? { dst[range(choices, data, u32(0), n - u32(1))] = u8(192) } | {
+      kind == u32(2) ? { dst[0] = u8(128) } | {
+        kind == u32(3) ? { dst[n - u32(1)] = u8(226) } | {
+          dst[0] = u8(237)
+          dst[1] = u8(160)
+          dst[2] = u8(128)
+          n < u32(3) ? { n = u32(3) }
+        }
+      }
+    }
+  }
+  n
+}
+
+// shuffle permutes items in place (Fisher–Yates from the front); a zero
+// tape leaves them as they are.
+pub shuffle[T]: (choices: [*]TestChoices, data: []u8, items: [*]T): () {
+  n: u32 = len(items)
+  i: u32 = u32(0)
+  while i + u32(1) < n {
+    j: u32 = range(choices, data, i, n - u32(1))
+    held: T = items[i]
+    items[i] = items[j]
+    items[j] = held
+    i = i + u32(1)
+  }
+}
+
+// permutation fills dst with a permutation of 0 .. len(dst) - 1; a zero
+// tape gives the identity.
+pub permutation: (choices: [*]TestChoices, data: []u8, dst: [*]u32): () {
+  i: u32 = u32(0)
+  while i < len(dst) {
+    dst[i] = i
+    i = i + u32(1)
+  }
+  shuffle[u32](choices, data, dst)
+}
+
+// subset copies a subsequence of src into dst (as long as src) and returns
+// its length: each element is kept on a set low bit of one tape byte, so a
+// zero tape keeps none.
+pub subset[T]: (choices: [*]TestChoices, data: []u8, src: []T, dst: [*]T): u32 {
+  assert(len(dst) >= len(src))
+  n: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(src) {
+    test_bool(choices, data) ? {
+      dst[n] = src[i]
+      n = n + u32(1)
+    }
+    i = i + u32(1)
+  }
+  n
+}
+
+// ascending fills dst with a nondecreasing sequence of values in the range.
+pub ascending: (choices: [*]TestChoices, data: []u8, dst: [*]u32, low: u32, high: u32): () {
+  fill_range(choices, data, dst, low, high)
+  sort.sort_span[u32](dst)
+}
+
+// nearly_ascending is `ascending` followed by up to len(dst) / 8 + 1 swaps of
+// neighbors at drawn positions; a zero tape leaves it sorted.
+pub nearly_ascending: (choices: [*]TestChoices, data: []u8, dst: [*]u32, low: u32, high: u32): () {
+  ascending(choices, data, dst, low, high)
+  len(dst) >= u32(2) ? {
+    swaps: u32 = range(choices, data, u32(0), len(dst) / u32(8) + u32(1))
+    k: u32 = u32(0)
+    while k < swaps {
+      i: u32 = range(choices, data, u32(0), len(dst) - u32(2))
+      held: u32 = dst[i]
+      dst[i] = dst[i + u32(1)]
+      dst[i + u32(1)] = held
+      k = k + u32(1)
+    }
+  }
+}
+
+// budget is the size the rest of the tape can pay for: the unread bytes
+// divided by `unit` (the bytes one element costs), at most `max`. It draws
+// nothing. The runner's tapes vary in length up to --max-bytes, so sizing a
+// collection by `budget` makes its size grow with the tape and shrink with
+// it, and never asks an exhausted tape for a long tail of zeros.
+pub budget: (choices: [*]TestChoices, data: []u8, unit: u32, max: u32): u32 {
+  assert(len(choices) == u32(1) && unit > u32(0))
+  offset: u32 = choices[0].offset
+  left: u32 = offset < len(data) ? (len(data) - offset) / unit | u32(0)
+  left < max ? left | max
+}
+
+// classify marks class `id` reached when the condition holds (the label of
+// QuickCheck's `classify`); `oak test --cover id:count` requires a minimum
+// number of accepted cases per class.
+pub classify: (condition: Bool, id: u32): () {
+  condition ? { testing_classify(id) }
+}
+
+// The algebraic laws, each one check with the invariant id. The operations
+// are pure functions over a scalar or named type; laws over storage compare
+// the two results with testing/differential's `check_equal`.
+pub law_round_trip[T, U]: (x: T, there: (T) -> U effects { }, back: (U) -> T effects { }, id: u32): () {
+  test_check(back(there(x)) == x, id)
+}
+
+pub law_idempotent[T]: (x: T, f: (T) -> T effects { }, id: u32): () {
+  once: T = f(x)
+  test_check(f(once) == once, id)
+}
+
+pub law_commutative[T]: (a: T, b: T, f: (T, T) -> T effects { }, id: u32): () {
+  test_check(f(a, b) == f(b, a), id)
+}
+
+pub law_associative[T]: (a: T, b: T, c: T, f: (T, T) -> T effects { }, id: u32): () {
+  test_check(f(f(a, b), c) == f(a, f(b, c)), id)
+}
+
+pub law_monotone[T, U]: (a: T, b: T, f: (T) -> U effects { }, id: u32): () {
+  a <= b ? { test_check(f(a) <= f(b), id) } | { test_check(f(b) <= f(a), id) }
+}

@@ -1,0 +1,115 @@
+// The Oak side of a real-thread stress harness (docs/spec/110-testing.md,
+// "Real threads"; stdlib/README.md, "testing/stress"). Oak has no thread
+// creation of its own: a stress test's threads are started by a C or Go
+// harness that calls exported Oak loops (compiler/e2e_rings_test.go is the
+// pattern, compiler/e2e_testing_stress_test.go this package's own). What
+// every such harness needs on the Oak side, so it is written once:
+//
+//   - `Gate`: a start barrier — every thread arrives and spins until the
+//     harness releases them together, so the contended window opens with
+//     all threads in it;
+//   - `ThreadLog`: one history buffer per thread, each on its own cache
+//     lines (128 bytes, the line of Apple silicon and a multiple of the
+//     64-byte line elsewhere), so recording an operation writes memory no
+//     other thread touches and does not itself order the threads — a
+//     shared log or a shared logical clock would hide the very races under
+//     test. Timestamps come from the harness's monotonic clock;
+//   - `jitter`: a per-thread pseudo-random pause from a seed the harness
+//     derives from its tape or its seed, so runs differ in a reproducible
+//     way where the scheduler allows;
+//   - `collect`: the per-thread logs merged into a `simulation.History` for
+//     `simulation.linearizable`. Operations whose time ranges touch are
+//     taken as concurrent, so a coarse clock can only hide a violation,
+//     never invent one.
+//
+// This package uses atomics, so a package with `Sim` targets cannot import
+// it (110-testing.md, "Deterministic event simulation"): deterministic
+// schedule exploration is `simulation.Sched`; this is its complement on
+// real hardware, where the interleavings are the machine's. Run the
+// harness under ThreadSanitizer as well (`cc -fsanitize=thread -g -O1`):
+// it reports data races the history cannot see.
+package stress
+
+import("testing/simulation")
+
+pub Gate: type = struct(align: 128) { ready: Atomic[u32], open: Atomic[u32] }
+
+pub gate_reset: (gate: [*]Gate): () {
+  atomic_store_release(gate[0].ready, u32(0))
+  atomic_store_release(gate[0].open, u32(0))
+}
+
+// gate_arrive is called by each worker thread first: it announces itself
+// and spins until the gate opens.
+pub gate_arrive: (gate: [*]Gate): () {
+  arrived: u32 = atomic_fetch_add_relaxed(gate[0].ready, u32(1))
+  while atomic_load_acquire(gate[0].open) == u32(0) { }
+}
+
+// gate_release is called by the harness thread: it waits for `threads`
+// arrivals and opens the gate.
+pub gate_release: (gate: [*]Gate, threads: u32): () {
+  while atomic_load_acquire(gate[0].ready) < threads { }
+  atomic_store_release(gate[0].open, u32(1))
+}
+
+// One thread's history: sixteen operations, on its own cache lines. Only
+// its thread writes it until the threads have joined.
+pub ThreadLog: type = struct(align: 128) { thread: u32, count: u32, seed: u64, ops: [16]simulation.Op }
+
+pub log_reset: (logs: [*]ThreadLog, thread: u32, seed: u64): () {
+  logs[thread].thread = thread
+  logs[thread].count = u32(0)
+  logs[thread].seed = seed | u64(1)
+}
+
+// begin records an invocation at time `now` and returns its index for
+// `end`, which records the response.
+pub begin: (logs: [*]ThreadLog, thread: u32, kind: u32, arg: u64, now: u64): u32 {
+  index: u32 = logs[thread].count
+  assert(index < u32(16))
+  logs[thread].ops[index] = simulation.Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: now, done: simulation.PENDING }
+  logs[thread].count = index + u32(1)
+  index
+}
+
+pub end: (logs: [*]ThreadLog, thread: u32, op: u32, ret: u64, now: u64): () {
+  logs[thread].ops[op].ret = ret
+  logs[thread].ops[op].done = now
+}
+
+// jitter spins this thread for a pseudo-random 0 .. max rounds of its own
+// generator (xorshift64 over the log's seed), touching no shared memory.
+pub jitter: (logs: [*]ThreadLog, thread: u32, max: u32): () {
+  x: u64 = logs[thread].seed
+  x = x ^ (x << u64(13))
+  x = x ^ (x >> u64(7))
+  x = x ^ (x << u64(17))
+  rounds: u32 = u32_trunc_u64(x >> u64(33)) % (max + u32(1))
+  while rounds > u32(0) {
+    x = x ^ (x << u64(13))
+    x = x ^ (x >> u64(7))
+    x = x ^ (x << u64(17))
+    rounds = rounds - u32(1)
+  }
+  logs[thread].seed = x
+}
+
+// collect merges the logs of `threads` threads into one history, after the
+// threads have joined. An operation that never recorded a response stays
+// pending; one whose response time equals its invocation time is given the
+// next instant, so every operation spans time.
+pub collect: (logs: [*]ThreadLog, threads: u32, h: [*]simulation.History): () {
+  simulation.history_init(h)
+  t: u32 = u32(0)
+  while t < threads {
+    i: u32 = u32(0)
+    while i < logs[t].count {
+      op: simulation.Op = logs[t].ops[i]
+      op.done <= op.call ? { op.done = op.call + u64(1) }
+      simulation.history_add(h, op)
+      i = i + u32(1)
+    }
+    t = t + u32(1)
+  }
+}

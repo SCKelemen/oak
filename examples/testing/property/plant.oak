@@ -1,0 +1,8 @@
+// The planted-bug switch for this directory (see
+// examples/testing/simulation/plant.oak). Zero selects the correct twins.
+//
+//   10 bucket: a value above 1000 lands outside the last bucket
+//   11 runs: a list with two equal neighbors is counted one run too many
+package main
+
+PLANT: u32 = 0

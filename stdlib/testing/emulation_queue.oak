@@ -1,0 +1,128 @@
+// An emulated message queue with at-least-once delivery (part of package
+// emulation): the port of a hosted queue service — send, receive with a
+// visibility timeout, acknowledge — as a faithful in-memory realization
+// built with this package's toolkit. Semantics (Oak.Emulation: the model
+// and its laws):
+//
+//   - `queue_send` appends a message and returns its id (ids start at 1
+//     and never repeat); it returns 0 when the queue is full or the fault
+//     plan fails the call, and then nothing was enqueued;
+//   - `queue_receive` returns the oldest message that is visible at `now`
+//     and hides it for the timeout; a message that is not acknowledged in
+//     time becomes visible again and is delivered again, with its delivery
+//     count raised; with nothing visible the receipt's id is 0;
+//   - `queue_ack` removes a message for good and reports whether it was
+//     there; nothing but an acknowledgement removes a message.
+//
+// The tape supplies the one nondeterminism the port allows beyond the
+// timeout: under `redeliver`, one receive in sixteen leaves the message
+// visible, so the next receive delivers it again early — a consumer that
+// is not idempotent fails here, not in production. Every call is recorded
+// in the caller's `Log`. Storage: messages are slots linked in arrival
+// order by index (`Slot.next`), free slots linked the same way; CAP
+// messages of at most W bytes.
+
+pub QUEUE_SEND: u32 = 1
+pub QUEUE_RECEIVE: u32 = 2
+pub QUEUE_ACK: u32 = 3
+
+LINK_END: u32 = 4294967295
+
+pub Slot: type = struct { id: u32, len: u32, visible_at: u64, deliveries: u32, next: u32 }
+
+pub Queue[CAP: u32, W: u32]: type = struct {
+  timeout: u64
+  redeliver: Bool
+  last_id: u32
+  count: u32
+  head: u32
+  tail: u32
+  free: u32
+  slots: [CAP]Slot
+  body: [CAP][W]u8
+}
+
+pub Receipt: type = struct { id: u32, len: u32, deliveries: u32 }
+
+pub queue_init[CAP: u32, W: u32]: (q: [*]Queue[CAP, W], timeout: u64, redeliver: Bool): () {
+  // The visibility deadline now + timeout + 1 must not wrap.
+  assert(len(q) == u32(1) && CAP > u32(0) && timeout < u64(9223372036854775808))
+  q[0].timeout = timeout
+  q[0].redeliver = redeliver
+  q[0].last_id = u32(0)
+  q[0].count = u32(0)
+  q[0].head = LINK_END
+  q[0].tail = LINK_END
+  q[0].free = u32(0)
+  i: u32 = u32(0)
+  while i < CAP {
+    q[0].slots[i].next = i + u32(1) < CAP ? i + u32(1) | LINK_END
+    i = i + u32(1)
+  }
+}
+
+pub queue_send[CAP: u32, W: u32, L: u32]: (q: [*]Queue[CAP, W], log: [*]Log[L], plan: [*]Faults, choices: [*]TestChoices, data: []u8, payload: []u8): u32 {
+  assert(len(payload) <= W)
+  failed: u32 = fault(plan, choices, data)
+  slot: u32 = q[0].free
+  id: u32 = u32(0)
+  failed == u32(0) && slot != LINK_END ? {
+    q[0].free = q[0].slots[slot].next
+    q[0].last_id = q[0].last_id + u32(1)
+    id = q[0].last_id
+    q[0].slots[slot] = Slot { id: id, len: len(payload), visible_at: u64(0), deliveries: u32(0), next: LINK_END }
+    i: u32 = u32(0)
+    while i < len(payload) {
+      q[0].body[slot][i] = payload[i]
+      i = i + u32(1)
+    }
+    q[0].tail == LINK_END ? { q[0].head = slot } | { q[0].slots[q[0].tail].next = slot }
+    q[0].tail = slot
+    q[0].count = q[0].count + u32(1)
+  }
+  u32_trunc_u64(record(log, QUEUE_SEND, u64(len(payload)), u64(0), u64(id)))
+}
+
+pub queue_receive[CAP: u32, W: u32, L: u32]: (q: [*]Queue[CAP, W], log: [*]Log[L], choices: [*]TestChoices, data: []u8, now: u64, out: [*]u8): Receipt {
+  assert(now < u64(9223372036854775808))
+  slot: u32 = q[0].head
+  while slot != LINK_END && q[0].slots[slot].visible_at > now {
+    slot = q[0].slots[slot].next
+  }
+  receipt: Receipt = Receipt { id: u32(0), len: u32(0), deliveries: u32(0) }
+  slot != LINK_END ? {
+    early: Bool = q[0].redeliver && test_byte(choices, data) >= u8(240)
+    !early ? { q[0].slots[slot].visible_at = now + q[0].timeout + u64(1) }
+    q[0].slots[slot].deliveries = q[0].slots[slot].deliveries + u32(1)
+    n: u32 = q[0].slots[slot].len
+    assert(len(out) >= n)
+    i: u32 = u32(0)
+    while i < n {
+      out[i] = q[0].body[slot][i]
+      i = i + u32(1)
+    }
+    receipt = Receipt { id: q[0].slots[slot].id, len: n, deliveries: q[0].slots[slot].deliveries }
+  }
+  recorded: u64 = record(log, QUEUE_RECEIVE, now, u64(0), (u64(receipt.deliveries) << u64(32)) | u64(receipt.id))
+  receipt
+}
+
+pub queue_ack[CAP: u32, W: u32, L: u32]: (q: [*]Queue[CAP, W], log: [*]Log[L], id: u32): Bool {
+  before: u32 = LINK_END
+  slot: u32 = q[0].head
+  while slot != LINK_END && q[0].slots[slot].id != id {
+    before = slot
+    slot = q[0].slots[slot].next
+  }
+  found: Bool = slot != LINK_END && id != u32(0)
+  found ? {
+    after: u32 = q[0].slots[slot].next
+    before == LINK_END ? { q[0].head = after } | { q[0].slots[before].next = after }
+    q[0].tail == slot ? { q[0].tail = before }
+    q[0].slots[slot].id = u32(0)
+    q[0].slots[slot].next = q[0].free
+    q[0].free = slot
+    q[0].count = q[0].count - u32(1)
+  }
+  record(log, QUEUE_ACK, u64(id), u64(0), found ? u64(1) | u64(0)) == u64(1)
+}
