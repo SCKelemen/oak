@@ -437,7 +437,7 @@ theorem Seed.loaderState {l initial m words} (seed : Seed l initial m words)
   exact ⟨⟨layout,storage,PropagationTrail.Coherent.empty trail,installed⟩,loadLayout,
     fun c hc => (noRow c hc).elim,by rw [used]; exact Nat.zero_le _,
     fun v hv => by change (m.getD (l.assign_at.toNat+v) 0).toNat ≤ 2; rw [seed.assign v hv]; decide,
-    fun c hc => (noRow c hc).elim,seed.zeroState 4 (by decide)⟩
+    fun c hc => (noRow c hc).elim,seed.zeroState 4 (by decide),fun _ d _ hc => (noRow d hc).elim⟩
 
 /-- The public loader constructor and its own allocation-word budget supply
 all static premises of the physical row loop reached by an accepted call. -/

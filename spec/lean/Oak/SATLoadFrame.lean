@@ -90,7 +90,7 @@ theorem LoaderState.frame {l m out} (s : LoaderState l m) (size : out.size=m.siz
   refine ⟨⟨s.world.layout.of_size size,size.symm ▸ s.world.storage,coherent,
     ⟨hdr.transport old.db,bound,fun c hc i hi => codes _ (bound c hc i hi)⟩,forest,cache,?_⟩,
     s.layout.of_size size,?_,?_,codes,reset,
-    (same .state 4 (by simp [preserved]) (by simp [cap])).trans s.qhead⟩
+    (same .state 4 (by simp [preserved]) (by simp [cap])).trans s.qhead,s.ordered.headers hdr⟩
   · intro c hc wide
     change 2 ≤ get l out .cursors c.toNat ∧ (get l out .cursors c.toNat).toNat < ActiveDB.width l out c
     rw [reset c hc (by omega)]; exact ⟨by decide,wide⟩
@@ -141,7 +141,7 @@ theorem LoaderState.enqueue {l m out w c fuel} (s : LoaderState l m)
     simp only [get,Array.getD_eq_getD_getElem?,unchanged]
   have u : used l out = used l m := same .state 1 (by simp [cap]) (by simp)
   refine ⟨s.world.enqueue room free (fun _ => live) run,s.layout.of_size e.size,?_,u ▸ s.usedBound,?_,?_,
-    (same .state 4 (by simp [cap]) (by simp)).trans s.qhead⟩
+    (same .state 4 (by simp [cap]) (by simp)).trans s.qhead,s.ordered.headers hdr⟩
   · intro d hd
     rw [hdr.count_eq] at hd
     rw [hdr.starts _ hd,hdr.widths _ hd,u]; exact s.packed _ hd

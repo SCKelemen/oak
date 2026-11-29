@@ -1,4 +1,4 @@
-import Oak.SATWatchLoadState
+import Oak.SATRowOrder
 import Oak.SATWatchWorld
 
 /-! Combined live database, initialized assignments and bump frontier during
@@ -14,6 +14,7 @@ structure LoaderState (l : SatLayout) (m : Array UInt32) : Prop where
   reset : ∀ c : UInt32, c.toNat < ActiveDB.count l m → 2 ≤ ActiveDB.width l m c →
     get l m .cursors c.toNat = 2
   qhead : get l m .state 4 = 0
+  ordered : ActiveDB.Ordered l m
 
 
 open Oak SATEnqueue WatchCache WatchInstallLists WatchReachability WatchVisit.Semantics
@@ -273,7 +274,7 @@ theorem LoaderState.insert {l m n id fuel added out} (s : LoaderState l m)
   have usedNat : (used l out).toNat=u.toNat+n.toNat := by
     rw [endUsed,Backtrack.addAddr _ _ (by have := l.store_cap.toNat_lt; omega)]
   refine ⟨⟨⟨lay.of_size fr.size,allSize.symm ▸ s.world.storage,coherent,inOut,complete.lists,complete.cache,?_⟩,
-    layoutOut,?_,usedNat ▸ space,?_,complete.cursors,?_⟩,?_,?_⟩
+    layoutOut,?_,usedNat ▸ space,?_,complete.cursors,?_,(h.ordered s.ordered s.packed).headers hdr⟩,?_,?_⟩
   · intro d hd long
     change 2 ≤ WatchRebuild.cursorAt l out d ∧ (WatchRebuild.cursorAt l out d).toNat < _
     rw [complete.cursors d hd (by omega)]
