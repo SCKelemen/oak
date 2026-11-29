@@ -121,3 +121,28 @@ WASI median uses twelve paired fresh instances after four warmup rounds.
 Smaller cases varied. For eight pigeons, the Oak-native pair measured
 45.8 and 48.9 ms. For seven pigeons, the WASI pair measured 5.65 and
 7.18 ms. [Timings, formula and checked-output hashes](circular-watch-2026-11-29.json).
+
+## WASI instruction and memory budgets
+
+The WASI solver job generates five fixed SAT inputs with the Go benchmark.
+It checks each model or LRAT certificate against its original formula, then
+runs the same module and inputs under Wasmtime 51.0.0. The second engine must
+reproduce each checked result within its instruction-fuel budget and 40 MiB
+of linear memory. The workloads range from an implication chain to the
+nine-pigeon proof. Their budgets allow about 20% more fuel than measured
+on the macOS and Linux ARM64 hosts. Fuel measures guest instruction work.
+The paired CPU benchmarks above measure elapsed processor time.
+
+A sixth case proves a serialized constant theorem under a 24 MiB limit.
+Its worker used 16.75 MiB on ARM64 after source parsing and lowering were
+moved into the workers that need them. Each run writes the fuel and committed
+guest-memory counts to the workflow artifact.
+
+From the repository root, build the module and export the checked SAT inputs
+with the commands above, then run the gate in a Python environment with the
+pinned Wasmtime binding.
+
+```sh
+python -m pip install wasmtime==51.0.0
+python benchmarks/solver/wasmtime_gate.py build/solver.wasm build/solver-fixtures
+```
