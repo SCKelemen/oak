@@ -480,9 +480,10 @@ func (em *emitter) needsDo(body ast.Expression) bool {
 	return em.needsDoIn(body, false)
 }
 
-// A straight-line scalar helper with no effects or failing operations always
+// A helper made solely of pure, total projection terms always
 // returns a value in the projection. Its bind can precede a Boolean operator
-// without changing either branch. All other calls stay in the selected arm.
+// without changing either branch. Source bounds, shifts, and divisors are
+// checked separately before a Lean theorem is admitted (prove/lean_source.go).
 func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
 	if e == nil || depth == 0 {
 		return false
@@ -493,11 +494,20 @@ func (em *emitter) totalScalarLeaf(e ast.Expression, depth int) bool {
 	case *ast.PrefixExpression:
 		return (x.Operator == "!" || x.Operator == "-" || x.Operator == "~") && em.totalScalarLeaf(x.Right, depth-1)
 	case *ast.InfixExpression:
-		switch x.Operator {
-		case "/", "%", "<<", ">>":
+		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Right, depth-1)
+	case *ast.IndexExpression:
+		// Both field selection and the projection's getD produce a value.
+		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Index, depth-1)
+	case *ast.MatchExpression:
+		if !isBoolConditional(x) || len(x.Arms) != 2 || !em.totalScalarLeaf(x.Scrutinee, depth-1) {
 			return false
 		}
-		return em.totalScalarLeaf(x.Left, depth-1) && em.totalScalarLeaf(x.Right, depth-1)
+		for _, arm := range x.Arms {
+			if !em.totalScalarLeaf(arm.Body, depth-1) {
+				return false
+			}
+		}
+		return true
 	case *ast.InvocationExpression:
 		id, ok := x.Function.(*ast.Identifier)
 		if !ok || len(x.Arguments) != 1 || em.functions[id.Value] != nil {
