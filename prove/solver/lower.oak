@@ -1725,7 +1725,10 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       }
     } | {
       qop: u32 = node_c(sx, node) != u32(0) ? { u32(0) } | { u32(1) }
-      q: u32 = term_new(lw, w, b, KIND_QUANT, qop, u32(1), t_bit(lw, w, b, ret), w[f + u32(4)], NONE, leaf, u32(0))
+      // Word 7 marks a signed binder, which the enumeration runs from its
+      // minimum (eval_terms); the diagrams ignore it.
+      signed_binder: u32 = scalar_signed(sx, node_vhi(sx, node)) ? { u32(1) } | { u32(0) }
+      q: u32 = term_new(lw, w, b, KIND_QUANT, qop, u32(1), t_bit(lw, w, b, ret), w[f + u32(4)], NONE, leaf, signed_binder)
       set_state(lw, w, LS_RET, t_adapt(lw, w, b, q, width))
       pop_frame_l(lw, w)
     }
@@ -2920,11 +2923,27 @@ term_value: (lw: Lower, w: [*]u32, t: u32): u64 = (u64(w[lw.leaves_at + t * u32(
 // the next value, or closes at the deciding value — false under forall,
 // true under exists — or at the domain's end. Nested quantifiers open
 // frames of their own inside the restart.
-eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
+// eval_terms' results: the terms are outside the evaluator (a select),
+// evaluated, or evaluated up to a trap obligation that fired at a binder
+// value under a quantifier.
+EVAL_OUTSIDE: u32 = 0
+EVAL_DONE: u32 = 1
+EVAL_QTRAP: u32 = 2
+
+// A quantifier's body is evaluated at each binder value it visits, so its
+// trap obligations are read there too: the interpreter stops with the
+// body's error at the first value that traps (evaluator/quantifier.go,
+// docs/spec/10-syntax.md section 3e). Read once after the walk, a root
+// under the binder held only the last value's verdict, and a body that
+// divides by the binder at x = 0 was decided. A signed binder runs from
+// its minimum, the interpreter's order, so the enumeration stops at the
+// value the interpreter stops at. The ntraps roots are at traps_at.
+eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32): u32 {
   ok: Bool = true
+  qtrap: Bool = false
   t: u32 = 0
   qsp: u32 = 0
-  while t < nterms && ok {
+  while t < nterms && ok && !qtrap {
     kind: u32 = tkind(lw, w, b, t)
     width: u32 = twidth(lw, w, b, t)
     m: u64 = mask64(width)
@@ -2936,6 +2955,9 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
       leaf: u32 = tword(lw, w, b, t, u32(6))
       qw: u32 = b[HEADER_WORDS + leaf * LEAF_WORDS]
       universal: Bool = tword(lw, w, b, t, u32(1)) == u32(0)
+      // The k-th value visited is k's pattern, its sign bit flipped for a
+      // signed binder: -128 first for an i8, as the interpreter lists it.
+      flip: u32 = (tword(lw, w, b, t, u32(7)) != u32(0) && qw > u32(0)) ? { u32(1) << (qw - u32(1)) } | { u32(0) }
       active: Bool = qsp > u32(0) && w[lw.argv_at + (qsp - u32(1)) * u32(3)] == t
       !active ? {
         (qsp >= MAX_QFRAMES || qw > u32(16)) ? { ok = false } | {
@@ -2943,21 +2965,29 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
           w[fr] = t
           w[fr + u32(1)] = u32(0)
           qsp = qsp + u32(1)
-          w[lw.snap_at + leaf * u32(2)] = u32(0)
+          w[lw.snap_at + leaf * u32(2)] = flip
           w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
           next = bb
         }
       } | {
         fr: u32 = lw.argv_at + (qsp - u32(1)) * u32(3)
+        // The roots between the binder's parameter term and the
+        // quantifier were evaluated at this value.
+        r: u32 = 0
+        while r < ntraps {
+          root: u32 = w[lw.traps_at + r]
+          (root >= bb && root < t && (term_value(lw, w, root) & u64(1)) != u64(0)) ? { qtrap = true } | { }
+          r = r + u32(1)
+        }
         holds: Bool = (term_value(lw, w, a) & u64(1)) == u64(1)
         decided: Bool = holds != universal
         v: u32 = w[fr + u32(1)] + u32(1)
-        (decided || v >= (u32(1) << qw)) ? {
+        (qtrap || decided || v >= (u32(1) << qw)) ? {
           value = (decided != universal) ? { u64(1) } | { u64(0) }
           qsp = qsp - u32(1)
         } | {
           w[fr + u32(1)] = v
-          w[lw.snap_at + leaf * u32(2)] = v
+          w[lw.snap_at + leaf * u32(2)] = v ^ flip
           w[lw.snap_at + leaf * u32(2) + u32(1)] = u32(0)
           next = bb
         }
@@ -2979,7 +3009,7 @@ eval_terms: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32): Bool {
     w[lw.leaves_at + t * u32(2) + u32(1)] = u32_trunc_u64(value >> u64(32))
     t = next
   }
-  ok
+  !ok ? { EVAL_OUTSIDE } | { qtrap ? { EVAL_QTRAP } | { EVAL_DONE } }
 }
 
 // mentioned_leaves lists the leaves some parameter term reads (path
@@ -3019,14 +3049,16 @@ witness_pass: (lw: Lower, w: [*]u32, b: [*]u32, nterms: u32, ntraps: u32, claim:
   verdict: u32 = 0
   while k < total && verdict == u32(0) {
     fill_witness(lw, w, b, k, leaves, m)
-    eval_terms(lw, w, b, nterms) ? {
+    evaluated: u32 = eval_terms(lw, w, b, nterms, ntraps)
+    evaluated == EVAL_OUTSIDE ? { k = total } | {
+      verdict = evaluated == EVAL_QTRAP ? { u32(4) } | { u32(0) }
       r: u32 = 0
       while r < ntraps && verdict == u32(0) {
         verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(4) } | { u32(0) }
         r = r + u32(1)
       }
       verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(1) } | { verdict }
-    } | { k = total }
+    }
     k = k + u32(1)
   }
   verdict
@@ -3272,14 +3304,16 @@ enumerate_theorem: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, nte
       set_param_value(lw, w, sx, dom, t, param_leaf_start(sx, pstart + i), rest % d)
       rest = rest / d
     }
-    eval_terms(lw, w, b, nterms) ? {
+    evaluated: u32 = eval_terms(lw, w, b, nterms, ntraps)
+    evaluated == EVAL_OUTSIDE ? { verdict = u32(6) } | {
+      verdict = evaluated == EVAL_QTRAP ? { u32(6) } | { u32(0) }
       r: u32 = 0
       while r < ntraps && verdict == u32(0) {
         verdict = (term_value(lw, w, w[lw.traps_at + r]) & u64(1)) != u64(0) ? { u32(6) } | { u32(0) }
         r = r + u32(1)
       }
       verdict = (verdict == u32(0) && (term_value(lw, w, claim) & u64(1)) != u64(1)) ? { u32(7) } | { verdict }
-    } | { verdict = u32(6) }
+    }
     k = k + u64(1)
   }
   verdict == u32(0) ? { u32(5) } | { verdict }
@@ -3363,7 +3397,7 @@ probe_set_leaf: (lw: Lower, w: [*]u32, li: u32, value: u64): () {
 
 // probe_eval evaluates the lowered probe on the leaf values set: false
 // when a term is outside the evaluator.
-probe_eval: (lw: Lower, w: [*]u32, b: [*]u32): Bool = eval_terms(lw, w, b, b[u32(0)])
+probe_eval: (lw: Lower, w: [*]u32, b: [*]u32): Bool = eval_terms(lw, w, b, b[u32(0)], u32(0)) != EVAL_OUTSIDE
 
 // probe_out reads the k-th leaf of the probe's result after an evaluation.
 probe_out: (lw: Lower, w: [*]u32, b: [*]u32, k: u32): u64 = term_value(lw, w, b[b[u32(5)] + k])

@@ -563,15 +563,23 @@ confirm_at: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u3
     } | { }
     i = i + u32(1)
   }
+  // The roots where eval_terms reads a quantifier body's obligations at
+  // each binder value.
+  r: u32 = 0
+  while r < ntraps {
+    w[lw.traps_at + r] = b[root_base + r]
+    r = r + u32(1)
+  }
   fails: Bool = true
-  eval_terms(lw, w, b, nterms) ? {
-    fails = (term_value(lw, w, claim) & u64(1)) != u64(1)
-    r: u32 = 0
+  evaluated: u32 = eval_terms(lw, w, b, nterms, ntraps)
+  evaluated == EVAL_OUTSIDE ? { } | {
+    fails = evaluated == EVAL_QTRAP || (term_value(lw, w, claim) & u64(1)) != u64(1)
+    r = u32(0)
     while r < ntraps {
       fails = fails || (term_value(lw, w, b[root_base + r]) & u64(1)) != u64(0)
       r = r + u32(1)
     }
-  } | { }
+  }
   fails
 }
 
