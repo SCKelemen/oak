@@ -4,7 +4,8 @@
 The native lane's frame-slot forwarding (docs/spec/94-assembler.md §9
 "Slot forwarding"): a load of a frame slot that a register was just stored
 to, or loaded from, with the register unwritten since, is the register's
-value — the generator emits a `mov` or nothing. The model is a frame as a
+value at the width of the load. `Oak.AArch64SpillMemory.elide_word_reload_iff`
+characterizes when a W reload into its holder preserves the X register. The model here is a frame as a
 map from slot offsets to words; the register file changes only through the
 writes the generator tracks, so the value it recorded is the value the load
 would read. The second rule turns `cset` followed by `cbz`/`cbnz` into the
