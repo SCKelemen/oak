@@ -1,0 +1,33 @@
+package main
+
+import("bytes")
+import("net")
+import("net/status")
+import("net/udp")
+
+exchange: (socket: udp.Socket): Result[Bool, status.Code] {
+  port: u32 = try udp.port(socket)
+  ip: net.IP = try net.parse_ip("127.0.0.1")
+  peer: net.AddrPort = net.AddrPort { ip: ip, port: u16_trunc_u32(port) }
+  buf: [4]u8
+  zone: [1]u8
+  i: u32 = u32(0)
+  ok: Bool = true
+  while i < u32(20000) && ok {
+    sent: u32 = udp.send_to_addr_port(socket, peer, str_bytes("ping"), u32(1000)) ? | .Ok(n) => n | .Err(e) => u32(0)
+    ok = sent == u32(4) && (udp.receive_from_addr_port(socket, span(&buf), span(&zone), u32(1000)) ?
+      | .Err(e) => false
+      | .Ok(p) => p.size == sent && p.zone_size == u32(0) && p.peer.port == peer.port && net.is_loopback(p.peer.ip))
+    ok = ok && bytes.equal(view(&buf), str_bytes("ping"))
+    i = i + u32(1)
+  }
+  .Ok(ok)
+}
+
+main: (): i32 {
+  udp.bind("127.0.0.1:0") ? | .Err(e) => i32(2) | .Ok(socket) => {
+    ok: Bool = exchange(socket) ? | .Ok(v) => v | .Err(e) => false
+    udp.close(socket)
+    ok ? i32(0) | i32(1)
+  }
+}

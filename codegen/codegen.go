@@ -1430,19 +1430,8 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	if !resolved || cg.adtTypes[mangled] == nil {
 		return match
 	}
-	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
-		shadows := false
-		for _, arm := range match.Arms {
-			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
-				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
-					shadows = true
-					break
-				}
-			}
-		}
-		if !shadows {
-			return match
-		}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok && !match.BindsPayload(id.Value) {
+		return match
 	}
 	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
 	cg.scrutineeCounter++
@@ -3284,6 +3273,16 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 		cg.output.WriteString(", ")
 		cg.emitExpressionFragment(expr.Right, tc)
 		cg.output.WriteString(" )")
+		return
+	}
+	// An operator over literal-only operands takes its type from context
+	// and wraps in it (docs/spec/25-type-inference.md section 3a): `255 + 1`
+	// beside a u8 is 0. C would compute it in int (256, and a signed
+	// overflow for `2147483647 + 1`), so it is folded here, as the
+	// interpreter evaluates it, to a constant of the recorded type, which
+	// stays a C constant expression.
+	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+		cg.output.WriteString(folded)
 		return
 	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
