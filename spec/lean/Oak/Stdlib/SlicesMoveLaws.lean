@@ -1,5 +1,4 @@
-import Oak.Stdlib.SlicesU32Extracted
-import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.SlicesLaws
 
 namespace Oak.Stdlib.SlicesU32
 
@@ -91,19 +90,6 @@ private theorem backward (a : Array UInt32) (dst src count : UInt32)
       simp only [gt, decide_true, ↓reduceIte, nat_add dst (i-1) (by omega), nat_add src (i-1) (by omega), prev, write]
       rw [← prev]
       exact ih (i-1) (UInt32.le_iff_toNat_le.mpr (by omega)) (by omega)
-
-private theorem range_decide (a : Array UInt32) (pos n : UInt32) (fuel : Nat) (fits : a.size < 2^32) :
-    index_range_fits a.size.toUInt32 pos n fuel = some (decide (pos.toNat+n.toNat ≤ a.size)) := by
-  have spec := Bytes.index_range_fits_success_iff a.size.toUInt32 pos n fuel
-  rw [Bytes.toUInt32_toNat_of_lt _ fits] at spec
-  obtain ⟨b, run⟩ := Bytes.index_range_fits_total a.size.toUInt32 pos n fuel
-  change index_range_fits a.size.toUInt32 pos n fuel = some b at run
-  by_cases h : pos.toNat + n.toNat ≤ a.size
-  · simp only [h, decide_true]
-    exact spec.mpr h
-  · cases b with
-    | false => simpa [h] using run
-    | true => exact (h (spec.mp run)).elim
 
 /-- Every valid move copies from the original source, including either order
 of overlap. Every invalid move returns the original span, at any fuel. -/

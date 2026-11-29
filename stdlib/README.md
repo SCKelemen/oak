@@ -833,7 +833,7 @@ returns false until the complete tag is available. The [chunked reader test](../
 exercises this behavior under reproducible delivery schedules. Run it with
 `oak test --sim '^SimByteMatchChunks$' --seed 42 --runs 500 examples/text`.
 
-## Matching primitive slices (`import("slices")`)
+## Comparing, searching, and copying slices (`import("slices")`)
 
 `equal(left, right)` compares two complete views. Different lengths return
 false immediately. For equal lengths it reads pairs in order through the first
@@ -896,15 +896,30 @@ compact: (records: [*]u32, consumed: u32, unread: u32): Result[u32, slices.Range
   slices.move_within(records, u32(0), consumed, unread)
 ```
 
+To copy between buffers, choose how to handle a short destination. Use
+`copy_into(dst, src)` when the whole source must fit or `copy_at(dst, offset, src)`
+to write a complete chunk at an element offset. Both return the number copied
+on success and leave the destination intact on error. For streaming, use
+`copy_prefix(dst, src)` and advance by its return value. A zero-capacity
+destination makes zero progress. These functions allocate nothing and preserve
+the element type, including phantom tags.
+
+```oak
+append_samples: (out: [*]u16, used: u32, samples: []u16): Result[u32, slices.RangeError] =
+  slices.copy_at(out, used, samples)
+
+stage_samples: (scratch: [*]u16, pending: []u16): u32 = slices.copy_prefix(scratch, pending)
+```
+
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), and [buffer compaction simulation](../examples/slices/move_test.oak)
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), and [streaming through a fixed scratch buffer](../examples/slices/copy_test.oak).
 
 ```sh
-oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move)$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSlice(Match|Search|Move)$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move|Copy)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)

@@ -23,6 +23,12 @@ elements apart. Every timed batch starts with fresh values. The checksum
 includes the returned counts, the last word of each destination, and the
 complete final buffer. The references use C `memmove` and Go `copy`.
 
+`slices/copy_u32` uses the same lengths and offsets with two separate
+256-word buffers. It times successful `copy_at` calls against a full span
+and `copy_prefix` calls with equal-length source and destination windows.
+The C reference uses `memcpy` after a destination bounds check. Go uses
+`copy`. The checksum covers the returned counts and destination data.
+
 ```sh
 python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```

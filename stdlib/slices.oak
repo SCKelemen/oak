@@ -127,3 +127,27 @@ pub move_within[T]: (storage: [*]T, dst: u32, src: u32, count: u32): Result[u32,
   move_elements(storage, dst, src, count)
   .Ok(count)
 }
+
+// Copy forward until either view ends. Each cursor can advance to its
+// view's length, including when that length is the largest u32.
+copy_available[T]: (dst: [*]T, offset: u32, src: []T): u32 {
+  read: u32 = 0
+  write: u32 = offset
+  while read < len(src) && write < len(dst) {
+    dst[write] = src[read]
+    read = read + u32(1)
+    write = write + u32(1)
+  }
+  read
+}
+
+// Copy as many elements as fit and return the number written.
+pub copy_prefix[T]: (dst: [*]T, src: []T): u32 = copy_available(dst, u32(0), src)
+
+// Copy the complete source at an element offset, or fail before any store.
+pub copy_at[T]: (dst: [*]T, offset: u32, src: []T): Result[u32, RangeError] {
+  !index_range_fits(len(dst), offset, len(src)) ? { return .Err(.OutOfBounds) }
+  .Ok(copy_available(dst, offset, src))
+}
+
+pub copy_into[T]: (dst: [*]T, src: []T): Result[u32, RangeError] = copy_at(dst, u32(0), src)

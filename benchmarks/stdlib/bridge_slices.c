@@ -7,7 +7,7 @@ enum { width = 40, pattern_len = 32 };
 static uint32_t pattern[pattern_len], *records;
 static size_t count;
 
-enum { match_job, equal_job, first_job, last_job, move_job };
+enum { match_job, equal_job, first_job, last_job, move_job, copy_job };
 
 static void setup_records(double scale, int job) {
   count = bench_scaled(scale, 32768);
@@ -130,6 +130,8 @@ static void setup_moves(double scale) {
   }
   bench_workloads[move_job].items = count;
   bench_workloads[move_job].bytes = elements * sizeof(u32);
+  bench_workloads[copy_job].items = count;
+  bench_workloads[copy_job].bytes = elements * sizeof(u32);
 }
 
 static uint64_t run_moves(int backend) {
@@ -155,11 +157,36 @@ static uint64_t run_moves(int backend) {
 
 static void teardown_moves(void) { free(moves); }
 
+static uint64_t run_copies(int backend) {
+  u32 src[move_width], dst[move_width] = {0};
+  for (u32 j = 0; j < move_width; ++j) src[j] = j + 1;
+  uint64_t sum = 0;
+  for (size_t i = 0; i < count; ++i) {
+    Move m = moves[i];
+    src[m.src] = (u32)i;
+    u32 copied = 0;
+    if (backend == 0) {
+      copied = oak_copy_at_words((oak_span_u32){dst, move_width}, m.dst,
+                                 (oak_view_u32){src + m.src, m.n});
+    } else if (backend == 1) {
+      copied = oak_copy_prefix_words((oak_span_u32){dst + m.dst, m.n},
+                                     (oak_view_u32){src + m.src, m.n});
+    } else if (m.dst <= move_width && m.n <= move_width - m.dst) {
+      memcpy(dst + m.dst, src + m.src, m.n * sizeof *dst);
+      copied = m.n;
+    }
+    sum = 31 * sum + copied + dst[m.dst + m.n - 1];
+  }
+  for (u32 j = 0; j < move_width; ++j) sum = 31 * sum + dst[j];
+  return sum;
+}
+
 BenchWorkload bench_workloads[] = {
   [match_job] = {"slices/match_u32", {"oak", "oak_span", "c_memcmp"}, 3, setup_match, run, teardown, 0, 0},
   [equal_job] = {"slices/equal_u32", {"oak", "oak_span", "c_memcmp"}, 3, setup_equal, run_equal, teardown, 0, 0},
   [first_job] = {"slices/find_u32", {"oak", "oak_by", "c_scalar"}, 3, setup_search, run_first, teardown, 0, 0},
   [last_job] = {"slices/find_last_u32", {"oak", "oak_by", "c_scalar"}, 3, setup_search, run_last, teardown, 0, 0},
   [move_job] = {"slices/move_u32", {"oak", "c_memmove"}, 2, setup_moves, run_moves, teardown_moves, 0, 0},
+  [copy_job] = {"slices/copy_u32", {"oak", "oak_prefix", "c_memcpy"}, 3, setup_moves, run_copies, teardown_moves, 0, 0},
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

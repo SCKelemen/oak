@@ -22,8 +22,54 @@ inductive Result_u32_RangeError where
   | Err (payload : RangeError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+def copy_available_u32.loop1 (dst : Array UInt32) (src : Array UInt32) (read : UInt32) (write : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (read < (src.size.toUInt32))) && (decide (write < (dst.size.toUInt32)))) then do
+      let dst := dst.setIfInBounds write.toNat (src.getD read.toNat (0 : UInt32))
+      let read := (read + (1 : UInt32))
+      let write := (write + (1 : UInt32))
+      copy_available_u32.loop1 dst src read write fuel
+    else pure (dst, read, write)
+
+def copy_available_u32 (dst : Array UInt32) (offset : UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let read : UInt32 := (0 : UInt32)
+  let write : UInt32 := offset
+  let (dst, read, write) ← copy_available_u32.loop1 dst src read write fuel
+  pure (read, dst)
+
+def copy_prefix_u32 (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, dst) ← copy_available_u32 dst (0 : UInt32) src fuel
+  pure (r1, dst)
+
+def slices_copy_prefix (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (UInt32 × Array UInt32) := do
+  let (r1, dst) ← copy_prefix_u32 dst src fuel
+  pure (r1, dst)
+
 def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def copy_at_u32 (dst : Array UInt32) (offset : UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let r1 ← index_range_fits (dst.size.toUInt32) offset (src.size.toUInt32) fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_RangeError.Err RangeError.OutOfBounds), dst))
+    else (do
+      let (r3, dst) ← copy_available_u32 dst offset src fuel
+      pure ((Result_u32_RangeError.Ok r3), dst)))
+  pure (r2, dst)
+
+def slices_copy_at (dst : Array UInt32) (off : UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_at_u32 dst off src fuel
+  pure (r1, dst)
+
+def copy_into_u32 (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_at_u32 dst (0 : UInt32) src fuel
+  pure (r1, dst)
+
+def slices_copy_into (dst : Array UInt32) (src : Array UInt32) (fuel : Nat) : Option (Result_u32_RangeError × Array UInt32) := do
+  let (r1, dst) ← copy_into_u32 dst src fuel
+  pure (r1, dst)
 
 def move_elements_u32.loop1 (storage : Array UInt32) (dst : UInt32) (src : UInt32) (count : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
   | 0 => none

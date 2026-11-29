@@ -203,6 +203,17 @@ If either range exceeds the span, the call returns `.Err(.OutOfBounds)`
 before writing. A zero-length range can start anywhere through the end
 of the span. Equal source and destination offsets still require a valid range.
 
+`slices.copy_prefix(dst, src)` copies `min(len(dst), len(src))` elements from
+a read-only view into a separately borrowed writable span and returns that
+count as a `u32`. `slices.copy_at(dst, offset, src)` copies the entire view
+starting at the given destination element offset. On success it returns
+`.Ok(len(src))`. If the offset exceeds the destination length or the source
+exceeds the remaining capacity, it returns `.Err(.OutOfBounds)` before
+writing. An empty source fits at the end of the destination.
+`slices.copy_into(dst, src)` is `copy_at` at offset zero. All three operations
+require the same element type, including phantom tags, and use constant
+auxiliary space. Only the copied destination interval is written.
+
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the
 guard every range-checked foundation package states, so it sits below them

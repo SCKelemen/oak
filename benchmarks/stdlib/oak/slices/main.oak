@@ -17,4 +17,7 @@ pub last_position_by: (src: []u32, key: u64): u32 =
   slices.find_last_by(src, key, same_wide) ? | .Some(i) => i + u32(1) | .None => u32(0)
 pub move_words: (storage: [*]u32, dst: u32, src: u32, count: u32): u32 =
   slices.move_within(storage, dst, src, count) ? | .Ok(n) => n | .Err(e) => u32(0)
+pub copy_at_words: (dst: [*]u32, offset: u32, src: []u32): u32 =
+  slices.copy_at(dst, offset, src) ? | .Ok(n) => n | .Err(e) => u32(0)
+pub copy_prefix_words: (dst: [*]u32, src: []u32): u32 = slices.copy_prefix(dst, src)
 main: (): i32 = 0

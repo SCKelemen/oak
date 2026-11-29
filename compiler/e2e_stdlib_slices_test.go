@@ -38,6 +38,9 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
   {
     r: []%[1]s = view(s)
     p: []%[1]s = r[u32(1):u32(3)]
+    out: [3]%[1]s
+    assert(moved(slices.copy_at(span(&out),u32(1),p),u32(2)))
+    assert(out[1] == r[1] && out[2] == r[2])
     assert(pos(slices.find(r,r[1])) == u32(2) && pos(slices.find_last(r,r[1])) == u32(4))
     assert(slices.contains(p,r[0]) && !slices.contains(p[0:0],r[0]))
     assert(slices.equal(p,r[1:3]) && !slices.equal(r[0:2],p))
@@ -65,6 +68,9 @@ check_%[1]s: (): () {
   {
     v: []%[1]s = view(&a)
     p: []%[1]s = v[u32(2):u32(3)]
+    out: [2]%[1]s
+    assert(slices.copy_prefix(span(&out),v) == u32(2))
+    assert(f32(out[0]) == 1.0 && u32_bits_f32(f32(out[1])) == u32(2147483648))
     assert(pos(slices.find_by(v,p[0],eq_%[1]s)) == u32(2))
     assert(pos(slices.find_last_by(v,p[0],eq_%[1]s)) == u32(3) && slices.contains_by(v,p[0],eq_%[1]s))
     assert(slices.equal_by(v[1:2],p,eq_%[1]s))
@@ -78,9 +84,9 @@ check_%[1]s: (): () {
 		fmt.Fprintf(&main, "  check_%s()\n", typ)
 	}
 	for _, bits := range []int{32, 64} {
-		nan := "2143289344"
+		nan := "2143289635" // Quiet NaN with payload 0x123.
 		if bits == 64 {
-			nan = "9221120237041090560"
+			nan = "9221120237041090851"
 		}
 		fmt.Fprintf(&program, `ieee_%[1]d: (): () {
   storage: [3]f%[1]d
@@ -89,6 +95,9 @@ check_%[1]s: (): () {
   storage[2] = f%[1]d_bits_u%[1]d(u%[1]d(%[2]s))
   {
     v: []f%[1]d = view(&storage)
+    out: [3]f%[1]d
+    assert(moved(slices.copy_into(span(&out),v),u32(3)))
+    assert(u%[1]d_bits_f%[1]d(out[2]) == u%[1]d(%[2]s))
     assert(pos(slices.find(v,v[1])) == u32(1) && pos(slices.find_last(v,v[0])) == u32(2))
     assert(!slices.contains(v,v[2]) && pos(slices.find_last(v,v[2])) == u32(0))
     assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
@@ -168,6 +177,9 @@ main: (): i32 {
   tags[1].raw = u32(2)
   {
     r: []Tagged[u8] = view(&tags)
+    saved: [2]Tagged[u8]
+    assert(moved(slices.copy_into(span(&saved),r),u32(2)))
+    assert(saved[0].raw == u32(1) && saved[1].raw == u32(2))
     other: [1]Tagged[u16]
     other[0].raw = u32(2)
     assert(pos(slices.find_by(r,other[0],same_raw)) == u32(2))
@@ -185,6 +197,12 @@ main: (): i32 {
   assert(a[0] == u16(99) && a[2] == u16(42) && a[3] == u16(255) && a[4] == u16(99))
   assert(!moved(slices.move_within(span(&a),u32(6),u32(6),u32(0)),u32(0)))
   assert(!moved(slices.move_within(span(&a),u32(0),u32(5),u32(1)),u32(1)))
+  assert(!moved(slices.copy_into(span(&b)[1:2],view(&a)[0:2]),u32(1)))
+  assert(b[1] == u16(512))
+  assert(slices.copy_prefix(span(&b)[1:2],view(&a)[0:2]) == u32(1))
+  assert(b[1] == u16(99) && b[2] == u16(11))
+  assert(moved(slices.copy_at(span(&b),u32(2),view(&a)[1:2]),u32(1)))
+  assert(b[0] == u16(10) && b[2] == u16(42))
   42
 }
 `
@@ -205,6 +223,9 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"search_reverse_position", ".Some(end - u32(1))", ".Some(end)", 2},
 		{"search_predicate", "!same(src[i], key)", "same(src[i], key)", 1},
 		{"move_direction", "dst < src ?", "dst > src ?", 1},
+		{"copy_offset", "write: u32 = offset", "write: u32 = 0", 1},
+		{"copy_rejection", "!index_range_fits(len(dst), offset, len(src))", "offset > len(dst)", 1},
+		{"copy_count", "  read\n}", "  len(src)\n}", 1},
 		{"move_source_range", "!index_range_fits(len(storage), src, count)", "!index_range_fits(len(storage), dst, count)", 1},
 		{"move_empty_range", "!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count)", "count != u32(0) && (!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count))", 1},
 	} {
@@ -247,6 +268,8 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"write then read", "take_reversed(s, view(s))\n0", "OAK-B0107"},
 		{"returned alias", "r: []i32 = pass(view(s))\ns[0] = 5\nr[0]", "OAK-B0107"},
 		{"overlapping child", "r: []i32 = view(s)\nb: [*]i32 = s[0:1]\nb[0]", "OAK-B0108"},
+		{"overlapping copy", "_ = slices.copy_prefix(s, view(s))\n0", "OAK-B0107"},
+		{"copy tag mismatch", "b: [1]Tagged[u8]\nc: [1]Tagged[u16]\n_ = slices.copy_into(span(&b), view(&c))\n0", "type"},
 		{"tag mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.match_at_by(view(&b), view(&c), u32(0), same_tag) ? 1 | 0", "type"},
 		{"element mismatch", "b: [2]u32\nslices.match_at(view(s),view(&b),u32(0)) ? 1 | 0", "type"},
 		{"equal mismatch", "b: [2]u32\nslices.equal(view(s),view(&b)) ? 1 | 0", "type"},
@@ -285,9 +308,12 @@ last: (src: []u32, value: u32): u32 =
   slices.find_last(src,value) ? | .Some(i) => i+u32(1) | .None => u32(0)
 shift: (s: [*]u32, dst: u32, src: u32, count: u32): Bool =
   slices.move_within(s,dst,src,count) ? | .Ok(n) => n == count | .Err(e) => false
+copy_some: (dst: [*]u32, src: []u32): u32 = slices.copy_prefix(dst,src)
+copy_all_at: (dst: [*]u32, off: u32, src: []u32): Bool =
+  slices.copy_at(dst,off,src) ? | .Ok(n) => n == len(src) | .Err(e) => false
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last", "shift"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last", "shift", "copy_some", "copy_all_at"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -309,6 +335,15 @@ if (!e.shift(base+4, 3, 0, 1, 2) || words.join() !== "1,257,2,2")
 if (e.shift(base, 4, 0, -1, 1) || e.shift(base, 4, -1, -1, 0) ||
     !e.shift(base, 4, 4, 0, 0) || words.join() !== "1,257,2,2")
   throw Error("range checks changed data or status");
+const dest = new Uint32Array(e.memory.buffer, base+16, 4);
+dest.fill(17);
+if (e.copy_some(base+20, 2, base, 4) !== 2 || dest.join() !== "17,1,257,17")
+  throw Error("prefix copy crossed a window");
+if (e.copy_all_at(base+16, 4, -1, base, 0) || e.copy_all_at(base+16, 4, 1, base, 4) ||
+    dest.join() !== "17,1,257,17" || !e.copy_all_at(base+16, 4, 4, base, 0))
+  throw Error("strict copy range failure");
+if (!e.copy_all_at(base+16, 4, 2, base+4, 2) || dest.join() !== "17,1,257,2" ||
+    words.join() !== "1,257,2,2") throw Error("wrong element offset or source mutation");
 `)
 }
 
