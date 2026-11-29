@@ -165,26 +165,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			})
 		}
 	case *ast.ArrayLiteral:
-		found := false
-		for i, v := range e.Elements {
-			e.Elements[i] = lr.prepareReturnValue(v)
-			found = found || expressionReturns(e.Elements[i], true)
-		}
-		if found {
-			normal := func(values []ast.Expression) ast.Statement {
-				result := *e
-				result.Elements = values
-				return returnExprStmt(&result)
-			}
-			var hint returnOperandHint
-			if shape, ok := e.Type.(*ast.IndexExpression); ok && shape.TypeForm == ast.IndexArrayType {
-				if joined := lr.joinScalarReturnOperands(e.Elements, shape.Left, e.Token, normal); joined != nil {
-					return joined
-				}
-				hint = func(_ int, decl *ast.VariableDeclaration) { decl.Type = shape.Left }
-			}
-			return lr.sequenceReturnGroup(e.Elements, e.Token, false, hint, normal)
-		}
+		return lr.prepareReturnArray(e, nil)
 	case *ast.RecordLiteral:
 		return lr.prepareReturnRecord(e, ast.ReturnFieldContext{})
 	case *ast.VariantExpression:
@@ -201,19 +182,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 	case *ast.BlockExpression:
 		lr.prepareReturnBlock(e.Block)
 	case *ast.MatchExpression:
-		e.Scrutinee = lr.prepareReturnValue(e.Scrutinee)
-		for _, arm := range e.Arms {
-			if arm != nil {
-				arm.Body = lr.prepareReturnValue(arm.Body)
-			}
-		}
-		if expressionReturns(e.Scrutinee, true) {
-			return lr.withReturnValue(e.Scrutinee, func(scrutinee ast.Expression) ast.Statement {
-				result := *e
-				result.Scrutinee = scrutinee
-				return returnExprStmt(&result)
-			})
-		}
+		return lr.prepareReturnMatch(e, nil, nil)
 	case *ast.PrefixExpression:
 		e.Right = lr.prepareReturnValue(e.Right)
 		if expressionReturns(e.Right, true) {
@@ -290,6 +259,62 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 
 	}
 	return value
+}
+
+func (lr *returnLowering) prepareReturnMatch(e *ast.MatchExpression, annotation ast.Expression, assignment *ast.Identifier) ast.Expression {
+	e.Scrutinee = lr.prepareReturnValue(e.Scrutinee)
+	for _, arm := range e.Arms {
+		if arm != nil {
+			arm.Body = lr.prepareReturnInitializer(arm.Body, annotation, assignment)
+		}
+	}
+	if expressionReturns(e.Scrutinee, true) {
+		return lr.withReturnValue(e.Scrutinee, func(scrutinee ast.Expression) ast.Statement {
+			result := *e
+			result.Scrutinee = scrutinee
+			return returnExprStmt(&result)
+		})
+	}
+	return e
+}
+
+// An untyped array inherits the element type written by its enclosing
+// declaration or result, including through nested array elements. Preserve
+// a written fixed shape across inlining; the ordinary typed array checker
+// still validates its element count and types.
+func (lr *returnLowering) prepareReturnArray(e *ast.ArrayLiteral, annotation ast.Expression) ast.Expression {
+	shape := e.Type
+	if shape == nil {
+		shape = annotation
+	}
+	var element ast.Expression
+	if t, ok := shape.(*ast.IndexExpression); ok && t.TypeForm == ast.IndexArrayType {
+		element = t.Left
+		if _, fixed := t.Index.(*ast.IntegerLiteral); fixed && e.Type == nil {
+			e.Type = t
+		}
+	}
+	found := false
+	for i, v := range e.Elements {
+		e.Elements[i] = lr.prepareReturnInitializer(v, element, nil)
+		found = found || expressionReturns(e.Elements[i], true)
+	}
+	if !found {
+		return e
+	}
+	normal := func(values []ast.Expression) ast.Statement {
+		result := *e
+		result.Elements = values
+		return returnExprStmt(&result)
+	}
+	if joined := lr.joinScalarReturnOperands(e.Elements, element, e.Token, normal); joined != nil {
+		return joined
+	}
+	var hint returnOperandHint
+	if element != nil {
+		hint = func(_ int, decl *ast.VariableDeclaration) { decl.Type = element }
+	}
+	return lr.sequenceReturnGroup(e.Elements, e.Token, false, hint, normal)
 }
 
 // The callback occupies the normal completion of a block or arm. An

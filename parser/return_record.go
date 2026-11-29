@@ -10,8 +10,16 @@ import (
 // A named record literal has its own constructor. An anonymous literal or
 // a generic constructor can use the surrounding annotation or assignment.
 func (lr *returnLowering) prepareReturnInitializer(value, annotation ast.Expression, assignment *ast.Identifier) ast.Expression {
-	if record, ok := value.(*ast.RecordLiteral); ok {
-		return lr.prepareReturnRecord(record, ast.ReturnFieldContext{Annotation: annotation, Binding: assignment})
+	switch x := value.(type) {
+	case *ast.RecordLiteral:
+		return lr.prepareReturnRecord(x, ast.ReturnFieldContext{Annotation: annotation, Binding: assignment})
+	case *ast.ArrayLiteral:
+		return lr.prepareReturnArray(x, annotation)
+	case *ast.BlockExpression:
+		lr.prepareReturnBlockTail(x.Block, annotation)
+		return x
+	case *ast.MatchExpression:
+		return lr.prepareReturnMatch(x, annotation, assignment)
 	}
 	return lr.prepareReturnValue(value)
 }

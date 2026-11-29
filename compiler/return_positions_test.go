@@ -49,6 +49,9 @@ func TestSourceReturnsFromAggregateStoreAndCondition(t *testing.T) {
 		{"array with other completing choice", `a := [3]i32{false ? {false ? { return mark(8) }; mark(1)} | mark(2), false ? {return mark(9)} | mark(3),mark(4)}; a[0]+a[1]+a[2]`, 9, 234},
 		{"nested while exit and defers", `defer _ = mark(4); while true { defer _ = mark(3); while (true ? {return mark(2)} | false) { _ = mark(9) }; _ = mark(8) }; 1`, 2, 234},
 		{"read receiver index snapshot", `a:=[2][2]i32{[2]i32{3,4},[2]i32{5,6}}; i:i32=0; a[i][true ? {i=1; false ? {return mark(9)}; 0} | 1]`, 3, 0},
+		{"conditional contextual array", `a:[2]i32 = true ? [1+2, false ? {return 9} | 39] | [0,0]; a[0]+a[1]`, 42, 0},
+		{"declared context for untyped array", `a: [2]i32 = [1+2, false ? {return 3} | 39]; a[0]+a[1]`, 42, 0},
+		{"nested contextual arrays", `a: [2][2]i32 = [[1+2,false ? {return 9} | 39],[10,11]]; a[0][0]+a[0][1]`, 42, 0},
 		{"contextual array addition", `a := [2]i32{1 + 2, false ? { return 3 } | 39}; a[0]+a[1]`, 42, 0},
 		{"contextual array variant", `a := [2]Maybe{.Some(mark(1)), false ? {return mark(9)} | .None}; a[0] ? .Some(x) => x | .None => 0`, 1, 1},
 		{"contextual record variant", `p := Basket { first: .Some(mark(2)), second: false ? {return mark(9)} | mark(3) }; p.first ? .Some(x) => x | .None => 0`, 2, 23},
@@ -172,5 +175,29 @@ main: (): i32 { assert(run()==5 && trace==23); 42 }
 `
 	if got := interpretChecked(t, source); got != 42 {
 		t.Fatalf("interpreter result %d", got)
+	}
+}
+
+func TestReturnArrayResultKeepsElementTypeAndLength(t *testing.T) {
+	const src = `
+choose: (exit: Bool): [2]i32 {
+  [1 + 2, exit ? {return [10, 11]} | 39]
+}
+main: (): i32 {
+  a := choose(false)
+  b := choose(true)
+  assert(b[0] == 10 && b[1] == 11)
+  a[0]+a[1]
+}`
+	if got := interpretChecked(t, src); got != 42 {
+		t.Fatalf("interpreter returned %d", got)
+	}
+	if got := buildAndReturn(t, "return_array_result", src); got != 42 {
+		t.Fatalf("C returned %d", got)
+	}
+	invalid := strings.Replace(src, "[1 + 2, exit ? {return [10, 11]} | 39]", "[1 + 2, exit ? {return [10, 11]} | 39, 0]", 1)
+	_, err := New().WithSource("array_length.oak", invalid).Check().Get()
+	if err == nil || !strings.Contains(err.Error(), "has 3 elements, expected 2") {
+		t.Fatalf("expected length mismatch, got %v", err)
 	}
 }
