@@ -503,7 +503,7 @@ func (l *optIRLowerer) linearSIMD(c *ast.InvocationExpression, r *optir.Region) 
 	effects := optir.LinearStorageEffects(optir.OpLinearSIMD, name)
 	result := optir.Type("v128")
 	switch name {
-	case "load_u8x16", "shr_u8x16", "and_u8x16", "or_u8x16", "tbl_u8x16", "splat_u8x16",
+	case "load_u8x16", "eq_u8x16", "shr_u8x16", "and_u8x16", "or_u8x16", "tbl_u8x16", "splat_u8x16",
 		"xor_u8x16", "subs_u8x16", "prev_u8x16":
 	case "store_u8x16":
 		result = "()"

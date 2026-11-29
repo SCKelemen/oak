@@ -23,6 +23,7 @@ pub range_fits: (length: u32, offset: u32, width: u32): Bool
 pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError]
 pub equal: (left: []u8, right: []u8): Bool
 pub find: (src: []u8, needle: u8): Option[u32]
+pub find_last: (src: []u8, needle: u8): Option[u32]
 pub fill: (dst: [*]u8, value: u8): ()
 pub copy_at: (dst: [*]u8, offset: u32, src: []u8): Result[u32, RangeError]
 pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, RangeError]
@@ -69,7 +70,7 @@ implementation stops at the first difference or the end, using O(1) auxiliary
 storage. Execution time depends on the common prefix. Cryptographic callers
 must use a separately specified operation.
 
-## 4. `find`
+## 4. `find` and `find_last`
 
 `find(src, needle)` returns `Some(i)` for the least index `i` at which
 `src[i] == needle`, or `None` when no such index exists. Empty input returns
@@ -78,6 +79,13 @@ must use a separately specified operation.
 The reference implementation reads bytes in ascending order, stopping at the first match.
 A match at index `i` takes `i + 1` byte comparisons. An absent byte takes
 `len(src)` comparisons. The scan uses O(1) auxiliary storage.
+
+`find_last(src, needle)` returns `Some(i)` for the greatest index at which
+`src[i] == needle`. Empty input and an absent byte yield `None`. Both searches
+return offsets relative to the supplied view and accept arbitrary binary input.
+Reverse search uses O(1) auxiliary space and O(length) worst-case work. It
+skips complete 16-byte blocks with no match and scans backward through the
+candidate block or remaining prefix. Every load stays inside the view.
 
 ## 5. Ranges, initialization, movement, and ordering
 
@@ -168,7 +176,9 @@ remaining correspondence is explicitly recorded.
   every `u32` length, offset, and width; `range_fits_eq_index_range_fits` and
   `range_fits_success_iff` carry it to the package spelling. `equal_at_stop` and `find_at_stop`
   characterize both scans at the first deciding index or the logical end.
-  An index of `k` needs at most `k + 1` loop-fuel steps. `order_at_stop`
+  `find_last_at_stop` characterizes the rightmost match or absence for every
+  representable view with fuel strictly above its length.
+  In the forward scans an index of `k` needs at most `k + 1` loop-fuel steps. `order_at_stop`
   characterizes lexicographic order the same way: at the first differing index
   the result is the unsigned order of the two bytes there, and otherwise the
   order of the lengths. `order_reflexive` and `order_empty` follow, and

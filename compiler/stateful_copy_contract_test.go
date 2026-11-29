@@ -21,6 +21,8 @@ import (
 	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/typechecker"
+	"github.com/SCKelemen/oak/wasm"
+	"github.com/SCKelemen/oak/wasm/check"
 )
 
 // These are source/type/layout regression fixtures, not an acceptance profile
@@ -72,7 +74,7 @@ func TestStatefulCopySourceClosure(t *testing.T) {
 	for _, dependency := range []struct {
 		path, embedded, digest string
 	}{
-		{"bytes.oak", stdlib.Packages["bytes"], "fdb840a785f8b2fb36b60e800caf2eb1a34c9fbb822f9339601133052f01a96b"},
+		{"bytes.oak", stdlib.Packages["bytes"], "3f76ad502c6bdc01b535fdc0734b7cac881d986d51828aa93636d473459bac8a"},
 		{"std.oak", stdlib.Prelude, "145906e931fc6ac527f3ca9a79954a939172e524c7082c450b3c81f9bfcf072d"},
 	} {
 		disk, err := os.ReadFile(filepath.Join("..", "stdlib", dependency.path))
@@ -296,12 +298,17 @@ func TestStatefulCopyCurrentOptIRAndWasmRefusals(t *testing.T) {
 	if len(want) != 0 {
 		t.Fatalf("expected current OptIR refusals missing: %v", want)
 	}
-	// Type declarations are admitted since scalar v2; the spliced standard
-	// library's span parameters are the first refusal now.
-	if _, err := comp.EmitWasm().Get(); err == nil || !strings.Contains(err.Error(), "is outside the scalar and flattened-aggregate OptIR subset") {
-		t.Fatalf("current Wasm span refusal changed: %v", err)
-	} else {
-		t.Log(err)
+	// The public Wasm emitter selects linear storage for this caller. Keep
+	// checking the scalar refusal independently on the actual module bytes.
+	storage, err := comp.EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if storage.Profile != wasm.StorageProfile || storage.TranslationVerified || storage.ByteValidation == nil {
+		t.Fatalf("unexpected copy module profile or verification claim: %s", storage.Profile)
+	}
+	if _, err := check.Validate(storage.Bytes); err == nil {
+		t.Fatal("scalar checker admitted the storage-backed copy")
 	}
 }
 

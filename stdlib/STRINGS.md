@@ -91,7 +91,7 @@ and single-scalar decoding are bounded constant work.
 | `text_equal_fold(a, b)` | Streaming Unicode default full case-fold equality |
 | `text_has_prefix`, `text_has_suffix`, `text_contains` | Valid UTF-8 substring matching |
 | `text_index`, `text_last_index` | First/last byte offset as `Option[u32]` |
-| `text_index_byte(src, value)` | Raw byte offset; it can point inside a multibyte scalar |
+| `text_index_byte(src, value)`, `text_last_index_byte(src, value)` | First or last matching byte offset in valid UTF-8. Either can point inside a multibyte scalar |
 | `text_index_rune(src, value)` | **Scalar index**, not byte offset; invalid scalar traps |
 | `text_contains_rune(src, value)` | Scalar membership |
 | `text_slice_range(src, start, end)` | Checks UTF-8 validity, bounds and scalar boundaries |

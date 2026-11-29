@@ -225,7 +225,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 				v.pop(I32)
 			case 12:
 				v.push(V128)
-			case 13, 14, 78, 80, 81, 113, 115:
+			case 13, 14, 35, 78, 80, 81, 113, 115:
 				v.pop(V128)
 				v.pop(V128)
 				v.push(V128)

@@ -57,3 +57,47 @@ func TestShiftCountTrapsAtTheOperandWidth(t *testing.T) {
 		t.Fatalf("ok = %s (%s), want decided: no shift reaches the width", r.Status, r.Detail)
 	}
 }
+
+// TestProjectionRequiresTotalityCoversViewsAndCallbacks checks that
+// projectionRequiresTotality catches all totalized operations from
+// prove-engine F3 as well as trapping callbacks passed to higher-order
+// helpers (which codegen/lean specializes), while keeping pure callbacks total.
+func TestProjectionRequiresTotalityCoversViewsAndCallbacks(t *testing.T) {
+	model := check(t, `
+div0: (x: u8): u8 = x / u8(0)
+add1: (x: u8): u8 = x + u8(1)
+apply_cb: (f: (u8) -> u8, x: u8): u8 = f(x)
+forward_cb: (g: (u8) -> u8, x: u8): u8 = apply_cb(g, x)
+
+idx_only: theorem (xs: []u8) { xs[u32(0)] == xs[u32(0)] }
+idx_div: theorem (xs: []u8, d: u8) { xs[u32(0)] / d <= xs[u32(0)] }
+shift_view: theorem (xs: []u8, n: u8) { (xs[u32(0)] >> n) <= xs[u32(0)] }
+len_div: theorem (xs: []u8) { u32(1000) / len(xs) <= u32(1000) }
+cb_div: theorem (xs: []u8, x: u8) { apply_cb(div0, x) == u8(0) }
+cb_fwd_div: theorem (xs: []u8, x: u8) { forward_cb(div0, x) == u8(0) }
+cb_pure: theorem (xs: []u8, x: u8) { apply_cb(add1, x) == x + u8(1) }
+cb_fwd_pure: theorem (xs: []u8, x: u8) { forward_cb(add1, x) == x + u8(1) }
+
+main: (): i32 = 0
+`)
+	functions, err := proofFunctions(model.Tree.Root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"idx_only":    "array or view indexing",
+		"idx_div":     "division or remainder",
+		"shift_view":  "a shift count",
+		"len_div":     "division or remainder",
+		"cb_div":      "division or remainder",
+		"cb_fwd_div":  "division or remainder",
+		"cb_pure":     "",
+		"cb_fwd_pure": "",
+	}
+	for name, expected := range want {
+		got := projectionRequiresTotality(functions[name], functions, model)
+		if got != expected {
+			t.Errorf("projectionRequiresTotality(%s) = %q, want %q", name, got, expected)
+		}
+	}
+}

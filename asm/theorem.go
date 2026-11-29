@@ -280,13 +280,15 @@ func unsignedDivisionFacts(roots []*term) *term {
 	return truncate(facts, 1)
 }
 
-// decideLowered settles the lowered theorem: the witness inputs first, then
+// decideLowered settles the lowered theorem: the witness inputs first,
+// equality-hypothesis propagation and word-level normalization next, then
 // the diagrams under every variable order at once.
 func decideLowered(lowered *loweredTheorem) Decision {
-	t, traps, names := lowered.claim, lowered.traps, lowered.names
 	if refuted, isRefuted := lowered.witnessRefutation(); isRefuted {
 		return refuted
 	}
+	simplified := simplifyLowered(lowered)
+	t, traps, names := simplified.claim, simplified.traps, simplified.names
 	if holdsWordLevel(t) {
 		// The claim's sides reduce to one normal form (asm/wordlevel.go):
 		// it holds for every input, and the diagrams are left only the
@@ -295,12 +297,13 @@ func decideLowered(lowered *loweredTheorem) Decision {
 			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
 		}
 		t = constTerm(1, 1)
+		simplified = &loweredTheorem{claim: t, traps: traps, names: names, widths: simplified.widths}
 	}
 	// The variable orders run together over the same terms, and the first
 	// to decide within the node budget stops the others: a proof does not
 	// depend on the order, and a theorem that is small under some order is
 	// decided in that order's time rather than after the others' failures.
-	blasters := lowered.blasters()
+	blasters := simplified.blasters()
 	var stop atomic.Bool
 	type attempt struct {
 		decision Decision
@@ -448,12 +451,13 @@ func DecideWithOrder(sig *ast.FunctionStatement, functions map[string]*ast.Funct
 	if undecided != nil {
 		return *undecided
 	}
-	for _, bl := range lowered.blasters() {
+	simplified := simplifyLowered(lowered)
+	for _, bl := range simplified.blasters() {
 		if orderNames[bl.label] != order {
 			continue
 		}
-		evaluator := newTermEvaluator(append([]*term{lowered.claim}, lowered.traps...)...)
-		decision, exceeded := decideBlasted(bl, lowered.traps, lowered.claim, lowered.names, evaluator)
+		evaluator := newTermEvaluator(append([]*term{simplified.claim}, simplified.traps...)...)
+		decision, exceeded := decideBlasted(bl, simplified.traps, simplified.claim, simplified.names, evaluator)
 		if exceeded {
 			return Decision{Kind: DecisionUndecided, Message: "the bit-level decision exceeded its node budget under the " + order + " order"}
 		}

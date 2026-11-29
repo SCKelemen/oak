@@ -50,11 +50,15 @@ instance : Inhabited SatLayout := ⟨{ vars := (0 : UInt32), clause_cap := (0 : 
 
 def SAT_NONE : UInt32 := (4294967295 : UInt32)
 
+def ST_CLAUSES : UInt32 := (0 : UInt32)
+
 def ST_TRAIL_LEN : UInt32 := (3 : UInt32)
 
 def ST_QHEAD : UInt32 := (4 : UInt32)
 
 def ST_LEVEL : UInt32 := (5 : UInt32)
+
+def ST_INITIAL : UInt32 := (17 : UInt32)
 
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
@@ -370,6 +374,99 @@ def sat_remap_reasons_pass.loop1 (l : SatLayout) (mem : Array UInt32) (n : UInt3
 def sat_remap_reasons_pass (l : SatLayout) (mem : Array UInt32) (n : UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
   let i : UInt32 := (0 : UInt32)
   let (mem, i) ← sat_remap_reasons_pass.loop1 l mem n i fuel
+  pure ((), mem)
+
+def sat_reduce_marks.loop1 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let mem := mem.setIfInBounds (l.lock_at + c).toNat (0 : UInt32)
+      let c := (c + (1 : UInt32))
+      sat_reduce_marks.loop1 l mem clauses c fuel
+    else pure (mem, c)
+
+def sat_reduce_marks.loop2 (l : SatLayout) (mem : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < n)) then do
+      let reason : UInt32 := (mem.getD (l.reason_at + ((mem.getD (l.trail_at + i).toNat (0 : UInt32)) / (2 : UInt32))).toNat (0 : UInt32))
+      let mem ← (if (reason != SAT_NONE) then (do
+          let mem := mem.setIfInBounds (l.lock_at + reason).toNat (1 : UInt32)
+          pure mem)
+        else (do
+          pure mem))
+      let i := (i + (1 : UInt32))
+      sat_reduce_marks.loop2 l mem n i fuel
+    else pure (mem, i)
+
+def sat_reduce_marks.loop3 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) (candidates : UInt32) (total_activity : UInt64) : Nat → Option (UInt32 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let (candidates, total_activity) ← (if (((mem.getD (l.lock_at + c).toNat (0 : UInt32)) == (0 : UInt32)) && (decide ((mem.getD (l.lengths_at + c).toNat (0 : UInt32)) > (2 : UInt32)))) then (do
+          let candidates := (candidates + (1 : UInt32))
+          let total_activity := (total_activity + ((mem.getD (l.cact_at + c).toNat (0 : UInt32)).toUInt64))
+          pure (candidates, total_activity))
+        else (do
+          pure (candidates, total_activity)))
+      let c := (c + (1 : UInt32))
+      sat_reduce_marks.loop3 l mem clauses c candidates total_activity fuel
+    else pure (c, candidates, total_activity)
+
+def sat_reduce_marks.loop4 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) (mean : UInt32) (dropped : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let (mem, dropped) ← (if ((((mem.getD (l.lock_at + c).toNat (0 : UInt32)) == (0 : UInt32)) && (decide ((mem.getD (l.lengths_at + c).toNat (0 : UInt32)) > (2 : UInt32)))) && (decide ((mem.getD (l.cact_at + c).toNat (0 : UInt32)) < mean))) then (do
+          let mem := mem.setIfInBounds (l.lock_at + c).toNat (2 : UInt32)
+          let dropped := (dropped + (1 : UInt32))
+          pure (mem, dropped))
+        else (do
+          pure (mem, dropped)))
+      let c := (c + (1 : UInt32))
+      sat_reduce_marks.loop4 l mem clauses c mean dropped fuel
+    else pure (mem, c, dropped)
+
+def sat_reduce_marks.loop5 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) (dropped : UInt32) (drop : UInt32) : Nat → Option (Array UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (c < clauses)) && (decide (dropped < drop))) then do
+      let (mem, dropped) ← (if (((mem.getD (l.lock_at + c).toNat (0 : UInt32)) == (0 : UInt32)) && (decide ((mem.getD (l.lengths_at + c).toNat (0 : UInt32)) > (2 : UInt32)))) then (do
+          let mem := mem.setIfInBounds (l.lock_at + c).toNat (2 : UInt32)
+          let dropped := (dropped + (1 : UInt32))
+          pure (mem, dropped))
+        else (do
+          pure (mem, dropped)))
+      let c := (c + (1 : UInt32))
+      sat_reduce_marks.loop5 l mem clauses c dropped drop fuel
+    else pure (mem, c, dropped)
+
+def sat_reduce_marks (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (Unit × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_CLAUSES fuel
+  let clauses : UInt32 := r1
+  let (r2, mem) ← sat_state l mem ST_INITIAL fuel
+  let initial : UInt32 := r2
+  let c : UInt32 := (0 : UInt32)
+  let (mem, c) ← sat_reduce_marks.loop1 l mem clauses c fuel
+  let (r3, mem) ← sat_state l mem ST_TRAIL_LEN fuel
+  let n : UInt32 := r3
+  let i : UInt32 := (0 : UInt32)
+  let (mem, i) ← sat_reduce_marks.loop2 l mem n i fuel
+  let candidates : UInt32 := (0 : UInt32)
+  let total_activity : UInt64 := (0 : UInt64)
+  let c := initial
+  let (c, candidates, total_activity) ← sat_reduce_marks.loop3 l mem clauses c candidates total_activity fuel
+  let mean : UInt32 := (if (decide (candidates > (0 : UInt32))) then ((total_activity / (candidates.toUInt64)).toUInt32) else (0 : UInt32))
+  let dropped : UInt32 := (0 : UInt32)
+  let c := initial
+  let (mem, c, dropped) ← sat_reduce_marks.loop4 l mem clauses c mean dropped fuel
+  let (mem, c, dropped) ← (if (dropped == (0 : UInt32)) then (do
+      let drop : UInt32 := (candidates / (2 : UInt32))
+      let c := initial
+      let (mem, c, dropped) ← sat_reduce_marks.loop5 l mem clauses c dropped drop fuel
+      pure (mem, c, dropped))
+    else (do
+      pure (mem, c, dropped)))
   pure ((), mem)
 
 end Oak.SATPropagation
