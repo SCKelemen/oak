@@ -42,10 +42,18 @@ example (s : State) : heldDown (satBefore (fun _ => 4)) 6 3 s = s := by rfl
 example : heldDown (satBefore (fun v => if v = 9 then 8 else 4)) 6 0 downStart = downStart := by
   rfl
 
+-- The low lane fills the entire gap between consecutive activity values.
+example : packedRank 0 0xffffffff = 0 ∧ packedRank 0xffffffff 0 = 0xffffffffffffffff ∧
+    packedRank 1 0xffffffff > packedRank 0 0 := by decide +kernel
+
+example : packedRank 7 0xfffffffe > packedRank 7 0xffffffff ∧
+    ¬ packedRank 7 0 > packedRank 7 0 := by decide +kernel
+
 run_cmd do
   for name in [``sift_agrees, ``sat_sift_agrees, ``heldUp_positions, ``parent_word, ``position_word,
       ``siftDown_agrees, ``sat_siftDown_agrees, ``swapDown_positions, ``heldDown_positions, ``children_word,
-      ``swapDown_repairs, ``heldDown_repairs, ``swapDown_frame, ``heldDown_frame] do
+      ``packedRank_gt_iff, ``packedRank_satBefore, ``swapDown_repairs, ``heldDown_repairs,
+      ``swapDown_frame, ``heldDown_frame] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

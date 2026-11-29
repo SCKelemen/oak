@@ -14,21 +14,8 @@ import (
 // parent that is already first. Check the inverse map on both paths.
 func TestNativeSATHeapUpProof(t *testing.T) {
 	requireArm64Host(t)
-	source, err := os.ReadFile(filepath.Join("..", "prove", "solver", "sat.oak"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	section := func(start, end string) string {
-		t.Helper()
-		_, after, ok := strings.Cut(string(source), "\n"+start)
-		section, _, closed := strings.Cut(after, end)
-		if !ok || !closed {
-			t.Fatalf("cannot locate production declarations starting at %s", start)
-		}
-		return start + section
-	}
-	layout := section("SatLayout: type = struct {", "\n}") + "\n}\n"
-	sift := section("sat_heap_up:", "\nsat_heap_down:")
+	layout := satHeapProofRegion(t, "SatLayout: type = struct {", "\n}") + "\n}\n"
+	sift := satHeapProofRegion(t, "sat_heap_up:", "\nsat_heap_down:")
 	main := `
 main: (): i32 {
   l: SatLayout
@@ -47,14 +34,62 @@ main: (): i32 {
     words[9] == u32(1) && words[13] == u32(2) && words[12] == u32(4) ? 42 | 1
 }
 `
-	t.Setenv("OAK_NATIVE_ONLY", "sat_heap_up")
+	checkNativeSATHeapSift(t, "sat_heap_up", layout+sift+main)
+}
+
+// Two maximal activities tie across the children. The smaller right child
+// moves first, then its lone left child moves. The next sift stops at its
+// starting position. Check a zero-size heap with unusable offsets as well.
+func TestNativeSATHeapDownProof(t *testing.T) {
+	requireArm64Host(t)
+	source := satHeapProofRegion(t, "sat_heap_rank:", "\nsat_heap_insert:") + `
+main: (): i32 {
+  words: [24]u32
+  words[0] = u32(5)
+  words[1] = u32(4)
+  words[2] = u32(1)
+  words[3] = u32(3)
+  words[4] = u32(0)
+  words[5] = u32(2)
+  i: u32 = 0
+  while i < u32(6) { words[u32(8) + words[i]] = i + u32(1); i = i + u32(1) }
+  words[20] = u32(4294967295)
+  words[17] = u32(4294967295)
+  words[18] = u32(2147483648)
+  sat_heap_down(span(&words), u32(99), u32(99), u32(99), u32(0), u32(0))
+  sat_heap_down(span(&words), u32(0), u32(8), u32(16), u32(6), u32(0))
+  sat_heap_down(span(&words), u32(0), u32(8), u32(16), u32(6), u32(0))
+  words[0] == u32(1) && words[2] == u32(2) && words[5] == u32(5) &&
+    words[9] == u32(1) && words[10] == u32(3) && words[13] == u32(6) ? 42 | 1
+}
+`
+	checkNativeSATHeapSift(t, "sat_heap_down", source)
+}
+
+func satHeapProofRegion(t *testing.T, start, end string) string {
+	t.Helper()
+	source, err := os.ReadFile(filepath.Join("..", "prove", "solver", "sat.oak"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, ok := strings.Cut(string(source), "\n"+start)
+	section, _, closed := strings.Cut(after, end)
+	if !ok || !closed {
+		t.Fatalf("cannot locate production declarations starting at %s", start)
+	}
+	return start + section
+}
+
+func checkNativeSATHeapSift(t *testing.T, name, source string) {
+	t.Helper()
+	t.Setenv("OAK_NATIVE_ONLY", name)
 	var verdict string
-	comp := New().WithSource("heap.oak", layout+sift+main).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
-		if d.Source == "native" && strings.Contains(d.Message, "asm unit sat_heap_up:") {
+	comp := New().WithSource("heap.oak", source).WithNativeBodies().WithNativeAsm().WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+		if d.Source == "native" && strings.Contains(d.Message, "asm unit "+name+":") {
 			verdict = d.Message
 		}
 	})
-	_, code, abnormal := buildAndRunFrom(t, "sat_heap_up", comp)
+	_, code, abnormal := buildAndRunFrom(t, name, comp)
 	if abnormal || code != 42 {
 		t.Fatalf("heap and inverse map: exit %d, abnormal=%v", code, abnormal)
 	}
