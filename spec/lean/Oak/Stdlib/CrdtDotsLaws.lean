@@ -8,10 +8,12 @@ behind the add-wins observed-remove set, the multi-value register and the
 flags — following Almeida, Shoker and Baquero, "Delta State Replicated Data
 Types" (2018), section 7 (dot stores with a causal context), and Bieniusa
 et al., "An optimized conflict-free replicated set" (2012), section 4.
-Nothing here mentions the extracted loops. The Oak code is related to this
-model by `compiler/e2e_stdlib_crdt_test.go`, whose Go model is this file's
-definitions (`join`, `assign`, `clear`, the delta states) run over generated
-traces and compared with the compiled package after every operation.
+Nothing here mentions the extracted loops. `CrdtMergeRefinement.lean`
+proves that the extracted `dots_merge` computes this model's `join`, for
+every input. The mutators (`assign`, `clear`, the delta states) are related
+to the model by `compiler/e2e_stdlib_crdt_test.go`, whose Go model is this
+file's definitions run over generated traces and compared with the compiled
+package after every operation.
 
 A state is a set of entries `(key, dot)` and a causal context, the set of
 dots observed. Proved here, for every state:
