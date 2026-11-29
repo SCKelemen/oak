@@ -503,6 +503,17 @@ functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
 demand explicit instantiation; unmangleable arguments fail closed.
 
+A type argument may itself be an instance of a generic type, a record's as
+well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one
+specialization, `keep_Box_u8`, whose parameter has the type `Box[u8]`: the
+argument is substituted as its application, never as an identifier spelled
+with the instance's symbol, which would name another type. The same holds
+where a generic record is instantiated at an instance, so the field of a
+`Box[Box[u8]]` has the type `Box[u8]`. A parameter that applies a generic
+record binds its type parameters from the types the argument's instance
+was built from: `unbox[T]: (b: Box[T]): T` at a `Box[Box[u8]]` binds
+`T := Box[u8]`.
+
 Constraint-carrying generics (`fn [T: Position] sum_xy(p: T)`,
 constraints being record shapes, interfaces, or intersections) take the
 same road with one addition: **the contract is checked at the
