@@ -19,21 +19,21 @@ local notation "H1" => Bytes16.load table_high1 0
 local notation "L1" => Bytes16.load table_low1 0
 local notation "H2" => Bytes16.load table_high2 0
 
-private theorem pack_any (v : V) : Bytes16.any (pack v) = vany v := by
+theorem pack_any (v : V) : Bytes16.any (pack v) = vany v := by
   apply Bool.eq_iff_iff.mpr
   simp [Bytes16.any, pack, vany, Vector.any_eq_true, List.any_eq_true]
   simp only [← UInt8.toBitVec_inj, UInt8.toBitVec_zero]
 
-private theorem load_block (src : Array UInt8) (off : UInt32) (b : Nat) (pos : off.toNat = 16*b) :
+theorem load_block (src : Array UInt8) (off : UInt32) (b : Nat) (pos : off.toNat = 16*b) :
     Bytes16.load src off = pack (blockOf (vectorBytes src) b) := by
   ext i hi
   simp [Bytes16.load, pack, blockOf, pos, byteAt, vectorBytes, Array.getD, List.getD_eq_getElem?_getD]
   split <;> simp_all
 
-private theorem add_offset (off : UInt32) (k : UInt32) (fits : off.toNat + k.toNat < 2 ^ 32) :
+theorem add_offset (off : UInt32) (k : UInt32) (fits : off.toNat + k.toNat < 2 ^ 32) :
     (off + k).toNat = off.toNat + k.toNat := by rw [UInt32.toNat_add, Nat.mod_eq_of_lt fits]
 
-private theorem full_guard (n off width : UInt32) :
+theorem full_guard (n off width : UInt32) :
     (decide (n ≥ width) && decide (off ≤ n - width)) = decide (off.toNat + width.toNat ≤ n.toNat) := by
   by_cases h : width ≤ n
   · have hw := UInt32.le_iff_toNat_le.mp h
@@ -128,7 +128,7 @@ private theorem blocks_run (src : Array UInt8) (sizeFits : src.size < 2 ^ 32)
           pure, Pure.pure, pack_or, pack_sub, incomplete] using rest
 
 /-- The first `copied` bytes have been copied to the scratch array. -/
-private def tailImage (src : Array UInt8) (b copied : Nat) : Array UInt8 :=
+def tailImage (src : Array UInt8) (b copied : Nat) : Array UInt8 :=
   (Vector.ofFn (n := 16) fun j =>
     if j.val < copied then src.getD (16 * b + j.val) 0 else 0).toArray
 
@@ -145,7 +145,7 @@ private theorem tail_write (src : Array UInt8) (b i : Nat) :
       simp
     · by_cases h : j < i <;> simp [e, h, show (j < i+1) ↔ (j < i) by omega]
 
-private theorem tail_run (src : Array UInt8) (sizeFits : src.size < 2 ^ 32)
+theorem tail_run (src : Array UInt8) (sizeFits : src.size < 2 ^ 32)
     (b : Nat) (off i : UInt32) (fuel : Nat) (pos : off.toNat = 16*b)
     (bound : 16*b+i.toNat ≤ src.size)
     (enough : src.size-(16*b+i.toNat) < fuel) :
@@ -168,7 +168,7 @@ private theorem tail_run (src : Array UInt8) (sizeFits : src.size < 2 ^ 32)
       have done_ : src.size-16*b = i.toNat := by omega
       simp [guard, done_]
 
-private theorem tail_block (src : Array UInt8) (b : Nat) :
+theorem tail_block (src : Array UInt8) (b : Nat) :
     Bytes16.load (tailImage src b (src.size-16*b)) 0 = pack (blockOf (vectorBytes src) b) := by
   ext j hj
   simp only [Bytes16.load, pack, blockOf, Vector.getElem_ofFn, UInt32.toNat_zero,

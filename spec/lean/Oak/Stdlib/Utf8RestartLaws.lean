@@ -63,6 +63,11 @@ private theorem offset_longest (src : Array UInt8) {r : Nat} (atR : ErrorOffset 
     (show xs.take r ++ xs.drop r = xs.take k ++ xs.drop k by simp)
   simpa [List.length_take, Nat.min_eq_left fits, Nat.min_eq_left bound] using h
 
+theorem ErrorOffset.unique {src : Array UInt8} {r q : Nat} (a : ErrorOffset src 0 r)
+    (b : ErrorOffset src 0 q) : r = q :=
+  Nat.le_antisymm (offset_longest src b a.2.1 (by simpa using a.2.2.1))
+    (offset_longest src a b.2.1 (by simpa using b.2.2.1))
+
 /-- Starting after a valid prefix preserves the absolute error offset. -/
 theorem first_error_at_of_valid_prefix (src : Array UInt8) (start : UInt32) (fuel : Nat)
     (sizeFits : src.size < 2 ^ 32) (enough : src.size + 1 < fuel) (within : start.toNat ≤ src.size)
@@ -76,9 +81,7 @@ theorem first_error_at_of_valid_prefix (src : Array UInt8) (start : UInt32) (fue
     rw [show r.toNat = start.toNat + (r.toNat - start.toNat) by omega, List.take_add]
     exact valid_append good tail
   have atR : ErrorOffset src 0 r.toNat := ⟨by simp, right, by simpa using valid, stop⟩
-  have a := offset_longest src all right valid
-  have b := offset_longest src atR all.2.1 (by simpa using all.2.2.1)
-  rw [ran, full, UInt32.toNat_inj.mp (Nat.le_antisymm a b)]
+  rw [ran, full, UInt32.toNat_inj.mp (atR.unique all)]
 
 /-- The byte representation shared with the block validator. -/
 def vectorBytes (src : Array UInt8) : List (BitVec 8) := src.toList.map UInt8.toBitVec

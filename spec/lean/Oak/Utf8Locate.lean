@@ -15,10 +15,10 @@ namespace Oak.Utf8Locate
 open Oak.Utf8Blocks Oak.Utf8Flat
 open Oak.Stdlib.Utf8 (vectorBytes utf8_pkg_locate_from utf8_pkg_first_error)
 
-private def groupStep (bs : List (BitVec 8)) (b : Nat) (s : St) : St :=
+def groupStep (bs : List (BitVec 8)) (b : Nat) (s : St) : St :=
   step64 s (blockOf bs b) (blockOf bs (b + 1)) (blockOf bs (b + 2)) (blockOf bs (b + 3))
 
-private def blockStep (bs : List (BitVec 8)) (b : Nat) (s : St) : St := step s (blockOf bs b)
+def blockStep (bs : List (BitVec 8)) (b : Nat) (s : St) : St := step s (blockOf bs b)
 
 /-- All earlier steps passed, so testing the accumulated error after this
 step tests precisely its newly raised lanes. Return the byte offset of the
@@ -43,10 +43,10 @@ def failingStep (bs : List (BitVec 8)) : Option Nat :=
       let last := blockStep bs blocks t
       if vany (vor last.error last.incomplete) then some (16 * blocks) else none
 
-private def Clean (bs : List (BitVec 8)) (b : Nat) (s : St) : Prop :=
+def Clean (bs : List (BitVec 8)) (b : Nat) (s : St) : Prop :=
   Inv s ∧ Equiv s (ref bs b) ∧ vany s.error = false
 
-private def CanRestart (bs : List (BitVec 8)) (off : Nat) : Prop :=
+def CanRestart (bs : List (BitVec 8)) (off : Nat) : Prop :=
   off ≤ bs.length ∧ ∀ k < off, flatError bs k = 0
 
 private theorem invalid_of_error {bs : List (BitVec 8)} {b : Nat} {s : St}
@@ -58,7 +58,7 @@ private theorem invalid_of_error {bs : List (BitVec 8)} {b : Nat} {s : St}
   rw [checkBlock_lane bs j i hi] at raised
   exact raised ((flat_valid bs).mpr valid _)
 
-private theorem clean_prefix {bs : List (BitVec 8)} {b : Nat} {s : St} (clean : Clean bs b s)
+theorem clean_prefix {bs : List (BitVec 8)} {b : Nat} {s : St} (clean : Clean bs b s)
     (bound : 16 * b ≤ bs.length) : CanRestart bs (16 * b) := by
   refine ⟨bound, fun k hk => ?_⟩
   apply Decidable.byContradiction
@@ -70,11 +70,11 @@ private theorem clean_prefix {bs : List (BitVec 8)} {b : Nat} {s : St} (clean : 
   have := clean.2.1.1.mpr raised
   simp [clean.2.2] at this
 
-private theorem group_preserves (bs : List (BitVec 8)) (b : Nat) (s : St) (clean : Clean bs b s) :
+theorem group_preserves (bs : List (BitVec 8)) (b : Nat) (s : St) (clean : Clean bs b s) :
     Inv (groupStep bs b s) ∧ Equiv (groupStep bs b s) (ref bs (b + 4)) := by
   simpa [runSteps, groupStep] using runSteps_equiv bs 1 s b clean.1 clean.2.1
 
-private theorem block_preserves (bs : List (BitVec 8)) (b : Nat) (s : St) (clean : Clean bs b s) :
+theorem block_preserves (bs : List (BitVec 8)) (b : Nat) (s : St) (clean : Clean bs b s) :
     Inv (blockStep bs b s) ∧ Equiv (blockStep bs b s) (ref bs (b + 1)) := by
   simpa [runBlocks, blockStep] using runBlocks_equiv bs 1 s b clean.1 clean.2.1
 
