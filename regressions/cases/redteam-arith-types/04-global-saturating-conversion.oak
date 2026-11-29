@@ -1,0 +1,12 @@
+// A conversion in a global initializer is folded at the width of its source:
+// i32_saturating_i64 of a large negative i64 is the least i32. The review
+// found the fold wrapping the argument at 32 bits first.
+// finding: redteam-arith-types F4
+// roadmap: A4
+// probe: redteam-arith-types/repro/r14_sat_global.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+sat: i32 = i32_saturating_i64(i64(-82671577842171468))
+
+main: (): i32 = sat == i32(-2147483647) - i32(1) ? 0 | 1

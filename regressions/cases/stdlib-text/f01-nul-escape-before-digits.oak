@@ -1,0 +1,21 @@
+// `\0` is one NUL byte and the digits after it are text: the literal is the
+// four bytes 00 30 30 31, printed here in hex. The review found the literal
+// spelled as a C hex escape that swallowed the digits, leaving two bytes under
+// a stated length of four.
+// finding: stdlib-text F1; c-backend F3
+// roadmap: A4
+// probe: verify-stdlib/text/f1/oob.oak
+// frontend: accept
+// build: exit 0 stdout "00303031\n"
+// sanitize: clean
+import("host")
+import("encoding")
+
+main: (): i32 {
+  s: []u8 = str_bytes("\0001")
+  out: [16]u8
+  n: u32 = encoding.encoding_value(encoding.hex_encode(span(&out), s, false))
+  _ = host.host_write_all(host.host_stdout(), out[0:n])
+  _ = host.host_write_all(host.host_stdout(), str_bytes("\n"))
+  0
+}
