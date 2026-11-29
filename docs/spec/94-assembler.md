@@ -2704,7 +2704,18 @@ element access is bounds-checked (out of range traps, as the C backend's
 index-fact rule admits the access rather than trusting it. A self-call in
 result position lowers to a loop: the arguments into the parameter slots,
 then a jump to the header after the prologue — constant stack depth, as
-the discipline requires. The verifier now drops a path that ends in `brk`
+the discipline requires. The AArch64 backend also emits a direct sibling jump
+for a result-position call to another member of a recursive group when its
+arguments fit in up to eight integer registers and its integer or Boolean
+result matches the caller's. The caller evaluates arguments in order, restores
+its frame and transfers control with `b`. A member whose only calls are such
+jumps can keep the incoming register homes and omit the frame. Both the system
+linker and the Oak linker accept the jump relocation. When the discipline
+requires constant stack and a recursive call still needs a new frame, the
+mixed native build uses the portable C trampoline. Native translation
+verification of these recursive transfers remains open.
+
+The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:
 a failed bounds check, division by zero, an overflowing shift), so the
 guarded element load `at: (v: []u32, i: u32) -> u32 = v[i]` is proven and
@@ -8278,10 +8289,11 @@ calls (the summaries inline them), the program's type, global, and
 constant declarations, the record layouts and addressed globals of the
 unit, the lane and its stack convention, and the compiler executable
 itself — and `compiler/verdict_cache.go` keys a verdict on all of it and
-keeps it under `$TMPDIR/oak-verify-cache`. A rebuild of an unchanged
+keeps it in the proof-cache directory (`115-tooling.md` §3.2; under the
+temporary directory until 2026-11). A rebuild of an unchanged
 program takes every verdict from the cache; an edit re-verifies the
 edited function and the functions that reach it, no other; a changed
-compiler (its size and modification time, as the solver caches key)
+compiler (the SHA-256 of its executable's contents)
 invalidates everything. The build reports `N of M verdicts from the
 verdict cache`; `oak build --verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
 it for the full check. `TestVerdictCache` pins the cold build, the warm
@@ -8830,7 +8842,7 @@ rebuilt every node of a term they walked, changed or not, so each inner
 loop event of each inlined callee copied the whole graph once more.
 Both now return the node itself when no child changed; `add_carry`
 verifies in a second a candidate. Two pitfalls from the same afternoon:
-the tests read the verdict cache (`$TMPDIR/oak-verify-cache`) unless
+the tests read the verdict cache (then `$TMPDIR/oak-verify-cache`) unless
 `OAK_VERIFY_CACHE=0`, so a proof cached by an earlier verifier can hide
 a regression until the cache is bypassed — the vectorized maps of
 `TestE2ENativeVectorMap` are witnessed, not proven, since 63a6a47b

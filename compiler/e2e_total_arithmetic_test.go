@@ -96,11 +96,13 @@ main: (): i32 {
 	}
 }
 
-// Constant contexts keep plain C arithmetic: file-scope initializers must
-// remain integer constant expressions, and literal-only operands never need
-// a helper. A static_assert is no longer one of those contexts: Oak decides
-// the claim (compiler/static_assert.go), so none of its arithmetic reaches
-// the emitted C.
+// Constant contexts keep plain C: file-scope initializers must remain
+// integer constant expressions, and literal-only operands never need a
+// helper. A literal-only global initializer folds to its value in the
+// declared width (docs/spec/20-types.md section 11.1). A static_assert is
+// no longer one of those contexts: Oak decides the claim
+// (compiler/static_assert.go), so none of its arithmetic reaches the
+// emitted C.
 func TestTotalArithmeticKeepsConstantContexts(t *testing.T) {
 	output, err := New().WithSource("consts.oak", `
 base: u32 = 8 + 2
@@ -120,7 +122,7 @@ main: (): i32 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"static const u32 base = ( 8 + 2 )", "static const i32 ratio = ( 100 / 7 )", "oak_add_u32( oak_mul_u32( n, 2 ), 1 )"} {
+	for _, want := range []string{"static const u32 base = ((u32)(10));", "static const i32 ratio = ((i32)(14));", "oak_add_u32( oak_mul_u32( n, 2 ), 1 )"} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("generated C lacks %q:\n%s", want, output)
 		}
