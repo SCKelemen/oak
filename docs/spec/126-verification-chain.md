@@ -21,6 +21,10 @@ weakest hop below it is worth, and that hop differs by target.
   or excluded by name with a reason).
 - **differential**: two or more realizations execute the same program and
   must agree bit for bit (interpreter, compiled C, extracted Lean, silicon).
+  One class of result is compared more coarsely because the language leaves
+  it open: the NaN an operation produces is some NaN (`20-types.md`
+  §11.3.3), so realizations must agree that it is a NaN and need not agree
+  on its sign, quiet bit, or payload.
 - **trusted**: an assumption the chain rests on without a check of its own,
   named as such (the constitution's visible unsafe boundary).
 
