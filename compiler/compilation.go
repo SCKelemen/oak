@@ -41,8 +41,12 @@ type Options struct {
 	PackageName string
 	// EntryFunction is the optional zero-argument i32 process entry.
 	EntryFunction string
-	IntSize       int
-	PtrSize       int
+	// IntSize and PtrSize are the widths of the machine-sized types (`int`
+	// and `uint`, `ptr` and `uptr`): the data model of Target
+	// (docs/spec/90-backend.md §2a), which New and WithTarget set with it.
+	// Only WithPlatformSizes sets them apart from the target.
+	IntSize int
+	PtrSize int
 	// Profile selects the discipline profile (docs/spec/85-discipline.md):
 	// "default" gates on error-severity diagnostics only; "strict" promotes
 	// every warning (recorded unsafe assumptions, tail-recursion
@@ -70,8 +74,9 @@ type Options struct {
 	// text the C toolchain assembles (docs/spec/94-assembler.md §9).
 	NativeAsm bool
 	// Target is the platform the build is for (package target): it selects
-	// the assembler lane whose units apply, the companion object's format,
-	// and whether the native body backend (AArch64) runs. Default: the host.
+	// the data model (IntSize, PtrSize), the assembler lane whose units
+	// apply, the companion object's format, and whether the native body
+	// backend (AArch64) runs. Default: the host.
 	Target target.Target
 	// CPU is the processor the build is for (`--cpu`, `OAKCPU`): the asm
 	// lane reads its extensions — an rv64 unit that uses the vector file
@@ -433,9 +438,12 @@ func (comp Compilation) WithPackageName(packageName string) Compilation {
 	return comp
 }
 
-// WithPlatformSizes returns a compilation configured for machine-sized integer
-// and pointer widths. The type checker remains the authority for validating
-// supported widths.
+// WithPlatformSizes returns a compilation whose machine-sized integer and
+// pointer widths are the given ones instead of its target's: the REPL's
+// `:intsize` and `:ptrsize`. Nothing that is built, proved, or documented
+// calls it, since those widths are the target's (WithTarget); a later
+// WithTarget replaces them. The type checker remains the authority for
+// validating supported widths.
 func (comp Compilation) WithPlatformSizes(intSize, ptrSize int) Compilation {
 	comp.options.IntSize = intSize
 	comp.options.PtrSize = ptrSize
