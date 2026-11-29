@@ -65,7 +65,7 @@ committed or not, plus untracked files. Rules, from sound to heuristic:
    imports, falls back to rule 1.
 4. **Other files** (docs, examples, golden files). The tests selected are
    those whose source names the file's path or one of its parent
-   directories. A file no test names is reported as such.
+   directories (top-level directories excepted: too many tests name them). A file no test names is reported as such.
 5. **Lean.** A changed `.lean` file adds `lake build`.
 
 Rules 3 and 4 read test source, not what a test executes: a test that

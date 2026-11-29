@@ -204,10 +204,11 @@ func selectAffected(root string, packages []*goPackage, files []string) (*affect
 }
 
 // pathNeedles are the strings a test names a file by: its path and each
-// parent directory below the repository root.
+// parent directory of at least two components. A top-level directory
+// ("docs", "tools") is named by too many unrelated tests to select on.
 func pathNeedles(file string) []string {
 	needles := []string{file}
-	for dir := filepath.Dir(file); dir != "." && dir != "/"; dir = filepath.Dir(dir) {
+	for dir := filepath.Dir(file); strings.Contains(dir, "/"); dir = filepath.Dir(dir) {
 		needles = append(needles, dir)
 	}
 	return needles

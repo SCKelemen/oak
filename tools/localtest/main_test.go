@@ -83,7 +83,7 @@ func TestContainsPath(t *testing.T) {
 
 func TestPathNeedles(t *testing.T) {
 	got := pathNeedles("docs/spec/106-crdt.md")
-	want := []string{"docs/spec/106-crdt.md", "docs/spec", "docs"}
+	want := []string{"docs/spec/106-crdt.md", "docs/spec"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("pathNeedles = %v", got)
 	}
