@@ -176,7 +176,8 @@ func (tc *TypeChecker) checkAtomicInvocation(name string, expr *ast.InvocationEx
 	}
 
 	switch spec.Kind {
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		if !tc.checkAtomicValueArgument(name, expr.Arguments[1], cell.Element) {
 			return nil, true
 		}

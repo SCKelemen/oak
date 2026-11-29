@@ -20,7 +20,9 @@ to either side has to visit the other.
 
 The catalogue here includes the five `atomic_exchange_*` builtins the Go
 side defines (`65-machine-memory.md` §4), which `Oak.MemoryOrder.Builtin`
-predates; exchange is an RMW and shares the RMW row. -/
+predates; exchange is an RMW and shares the RMW row. So do the twenty
+`atomic_fetch_{sub,and,or,xor}_*` builtins (`89-atomic.md` §3): the rest of
+C11's fetch family, each an RMW at one of the five orders. -/
 
 namespace Oak.MemoryOrderRefinement
 
@@ -99,6 +101,26 @@ def catalogue : List Entry :=
     ⟨"atomic_compare_exchange_seq_cst_relaxed", .compareExchange, .seqCst, some .relaxed⟩,
     ⟨"atomic_compare_exchange_seq_cst_acquire", .compareExchange, .seqCst, some .acquire⟩,
     ⟨"atomic_compare_exchange_seq_cst_seq_cst", .compareExchange, .seqCst, some .seqCst⟩,
+    ⟨"atomic_fetch_sub_relaxed", .rmw, .relaxed, none⟩,
+    ⟨"atomic_fetch_sub_acquire", .rmw, .acquire, none⟩,
+    ⟨"atomic_fetch_sub_release", .rmw, .release, none⟩,
+    ⟨"atomic_fetch_sub_acq_rel", .rmw, .acqRel, none⟩,
+    ⟨"atomic_fetch_sub_seq_cst", .rmw, .seqCst, none⟩,
+    ⟨"atomic_fetch_and_relaxed", .rmw, .relaxed, none⟩,
+    ⟨"atomic_fetch_and_acquire", .rmw, .acquire, none⟩,
+    ⟨"atomic_fetch_and_release", .rmw, .release, none⟩,
+    ⟨"atomic_fetch_and_acq_rel", .rmw, .acqRel, none⟩,
+    ⟨"atomic_fetch_and_seq_cst", .rmw, .seqCst, none⟩,
+    ⟨"atomic_fetch_or_relaxed", .rmw, .relaxed, none⟩,
+    ⟨"atomic_fetch_or_acquire", .rmw, .acquire, none⟩,
+    ⟨"atomic_fetch_or_release", .rmw, .release, none⟩,
+    ⟨"atomic_fetch_or_acq_rel", .rmw, .acqRel, none⟩,
+    ⟨"atomic_fetch_or_seq_cst", .rmw, .seqCst, none⟩,
+    ⟨"atomic_fetch_xor_relaxed", .rmw, .relaxed, none⟩,
+    ⟨"atomic_fetch_xor_acquire", .rmw, .acquire, none⟩,
+    ⟨"atomic_fetch_xor_release", .rmw, .release, none⟩,
+    ⟨"atomic_fetch_xor_acq_rel", .rmw, .acqRel, none⟩,
+    ⟨"atomic_fetch_xor_seq_cst", .rmw, .seqCst, none⟩,
     ⟨"atomic_fence_acquire", .fence, .acquire, none⟩,
     ⟨"atomic_fence_release", .fence, .release, none⟩,
     ⟨"atomic_fence_acq_rel", .fence, .acqRel, none⟩,
@@ -115,9 +137,9 @@ def entryLegal (e : Entry) : Bool :=
 /-- Every catalogued builtin is legal. -/
 theorem catalogue_legal : catalogue.all entryLegal = true := by decide
 
-/-- The catalogue has twenty-nine entries, each name once — the count the Go
+/-- The catalogue has forty-nine entries, each name once — the count the Go
     pin checks against `LookupAtomicBuiltin`. -/
-theorem catalogue_size : catalogue.length = 29 := by decide
+theorem catalogue_size : catalogue.length = 49 := by decide
 
 theorem catalogue_names_distinct : (catalogue.map Entry.name).Nodup := by decide
 

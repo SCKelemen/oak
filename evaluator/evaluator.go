@@ -1451,7 +1451,7 @@ func evalVariableDeclaration(vd *ast.VariableDeclaration, env *object.Environmen
 		if vd.Value != nil {
 			return newError("Atomic[T] cells are zero-initialized in v1; initialize with atomic_store_*")
 		}
-		cell := &object.AtomicCell{}
+		cell := newAtomicCell(vd.Type)
 		env.Set(vd.Name.Value, cell)
 		return cell
 	}

@@ -19,6 +19,33 @@ func isAtomicTypeExpression(expr ast.Expression) bool {
 	return ok && semir.AtomicCarrierAllowed(carrier.Value)
 }
 
+// newAtomicCell is the zero cell of an `Atomic[T]` type expression, carrying
+// the carrier's width and signedness so read-modify-writes wrap as the
+// fixed-width cell does.
+func newAtomicCell(typeExpr ast.Expression) *object.AtomicCell {
+	cell := &object.AtomicCell{}
+	index, ok := typeExpr.(*ast.IndexExpression)
+	if !ok || index == nil {
+		return cell
+	}
+	carrier, ok := index.Index.(*ast.Identifier)
+	if !ok {
+		return cell
+	}
+	switch carrier.Value {
+	case "u8", "i8":
+		cell.Bits = 8
+	case "u16", "i16":
+		cell.Bits = 16
+	case "u32", "i32":
+		cell.Bits = 32
+	case "u64", "i64":
+		cell.Bits = 64
+	}
+	cell.Signed = len(carrier.Value) > 0 && carrier.Value[0] == 'i'
+	return cell
+}
+
 func evalAtomicInteger(name string, expr ast.Expression, env *object.Environment) (*object.Integer, object.Object) {
 	value := Eval(expr, env)
 	if isError(value) {
@@ -72,19 +99,40 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 	case semir.AtomicBuiltinLoad:
 		return &object.Integer{Value: cell.Value.Load()}, true
 
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		integer, errObj := evalAtomicInteger(name, args[1], env)
 		if errObj != nil {
 			return errObj, true
+		}
+		if operator, fetch := spec.Kind.FetchOperator(); fetch {
+			// The fetch family: the prior value, and the cell replaced by
+			// `prior op value` wrapped to the carrier's width.
+			for {
+				prior := cell.Value.Load()
+				next := prior
+				switch operator {
+				case "add":
+					next = prior + integer.Value
+				case "sub":
+					next = prior - integer.Value
+				case "and":
+					next = prior & integer.Value
+				case "or":
+					next = prior | integer.Value
+				case "xor":
+					next = prior ^ integer.Value
+				}
+				if cell.Value.CompareAndSwap(prior, cell.Wrap(next)) {
+					return &object.Integer{Value: prior}, true
+				}
+			}
 		}
 		if spec.Kind == semir.AtomicBuiltinStore {
 			cell.Value.Store(integer.Value)
 			return NULL, true
 		}
-		if spec.Kind == semir.AtomicBuiltinExchange {
-			return &object.Integer{Value: cell.Value.Swap(integer.Value)}, true
-		}
-		return &object.Integer{Value: cell.Value.Add(integer.Value) - integer.Value}, true
+		return &object.Integer{Value: cell.Value.Swap(integer.Value)}, true
 
 	case semir.AtomicBuiltinCompareExchange:
 		expected, errObj := evalAtomicInteger(name+" expected", args[1], env)
@@ -139,7 +187,7 @@ func zeroAtomicStorage(typeExpr ast.Expression, env *object.Environment) (object
 		}
 		elements := make([]object.Object, length.Value)
 		for i := range elements {
-			elements[i] = &object.AtomicCell{}
+			elements[i] = newAtomicCell(t.Left)
 		}
 		return &object.Array{Elements: elements}, true
 	case *ast.Identifier:
@@ -151,7 +199,7 @@ func zeroAtomicStorage(typeExpr ast.Expression, env *object.Environment) (object
 		fields := make(map[string]object.Object, len(recordDecl.FieldOrder))
 		for _, field := range recordDecl.FieldOrder {
 			if isAtomicTypeExpression(field.Value) {
-				fields[field.Name] = &object.AtomicCell{}
+				fields[field.Name] = newAtomicCell(field.Value)
 				hasAtomic = true
 				continue
 			}
