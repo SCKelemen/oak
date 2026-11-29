@@ -90,6 +90,33 @@ A future owning `Ring[T,N]` wrapper can bind storage and cursor once borrowing o
 aggregate storage is fully supported. The current API exposes both borrows rather
 than accidentally passing a whole fixed-size ring by value.
 
+## Atomics (`import("atomic")`)
+
+`atomic` is the qualified spelling of the language's atomic builtins and the
+home of the read-modify-writes that are compositions. The cell type is the
+language's `Atomic[T]` and a cell is named by storage path, so nothing is
+wrapped: `atomic.load_acquire(cursor[0].tail)` *is*
+`atomic_load_acquire(cursor[0].tail)`, substituted by the module loader, and
+emits the same instructions.
+
+- `atomic.load_<order>`, `atomic.store_<order>`, `atomic.exchange_<order>`,
+  `atomic.compare_exchange_<success>_<failure>`, `atomic.fence_<order>`, and
+  the fetch family `atomic.fetch_add_`, `fetch_sub_`, `fetch_and_`,
+  `fetch_or_`, `fetch_xor_<order>`: the builtins, at exactly the orders the
+  language defines. Fetch operations and exchange return the prior value;
+  compare-exchange returns the observed value.
+- `atomic.fetch_max_u32_relaxed(cells, index, value)` and the `_acq_rel` and
+  `_seq_cst` forms, with `fetch_min_u32`, `fetch_max_u64`, `fetch_min_u64`:
+  the cell `cells[index]` becomes the unsigned maximum (minimum) of its value
+  and `value`; the prior value is returned. Lock-free compare-exchange
+  loops. The `_relaxed` form writes nothing when the cell already holds the
+  result; the other two complete a compare-exchange on every call, so every
+  call is a publication point.
+
+No allocation, no blocking, no dependency. Which carriers a target admits,
+and which operations are wait-free there, is the table in
+`docs/spec/89-atomic.md` §6.
+
 ## Concurrent rings (`import("rings")`)
 
 `rings` holds the two queue shapes a storage engine runs between threads,

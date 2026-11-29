@@ -78,6 +78,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Core `Ordering` and qualified `cmp`: three-way comparison, `minimum`/`maximum`/`clamp`, the `Ordering` algebra, total and partial float orders": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_cmp_package_test.go"},
 	},
+	"Qualified `atomic`: the builtin namespace, `fetch_sub`/`fetch_and`/`fetch_or`/`fetch_xor`, and fetch-max/fetch-min compositions": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_atomic_package_test.go"},
+	},
 	"Derived declarations (`derive.equal/hash/compare/format`)": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_derived_json_test.go", "compiler/e2e_modules_test.go"},
 	},

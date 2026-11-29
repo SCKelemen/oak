@@ -772,6 +772,16 @@ of `75-standard-library.md` §6 are held by `stdlib/layering_test.go`. A program
 from `strings.utf8_decode` and one from the flat `utf8_decode` have the same
 `Result` type.
 
+**Builtin namespaces.** One standard library package names language
+builtins: with `import("atomic")`, a reference `atomic.M` to a name the
+package does not declare, where `atomic_M` is an atomic builtin
+(`65-machine-memory.md`, `89-atomic.md` §3), elaborates to that builtin's
+identifier rather than to a mangled member. Nothing is wrapped: the
+elaborated program is the one the flat spelling produces. A name that is
+neither a member nor a builtin is `OAK-M0105` as for any package; a sealed
+import exposes only its signature; the rule applies to the embedded standard
+library package and to no user package of the same name.
+
 **Library sugar on package spellings.** Derived JSON codecs
 (`encode[T, Json]`, `from[T](v).to[Json](dst)`), typed text literals
 (`text_literal("...")`), fluent builder calls (`b.append_text(dst, s)`), and

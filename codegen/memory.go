@@ -353,8 +353,11 @@ func (cg *CodeGenerator) emitAtomicInvocation(call *ast.InvocationExpression, tc
 		cg.output.WriteString(", ")
 		cg.output.WriteString(order)
 		cg.output.WriteString(")")
-	case semir.AtomicBuiltinFetchAdd:
-		cg.output.WriteString("atomic_fetch_add_explicit(")
+	case semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
+		// C11 spells the fetch family with the operator names Oak uses:
+		// atomic_fetch_{add,sub,and,or,xor}_explicit.
+		operator, _ := spec.Kind.FetchOperator()
+		cg.output.WriteString("atomic_fetch_" + operator + "_explicit(")
 		emitAddress()
 		cg.output.WriteString(", ")
 		cg.emitExpressionFragment(call.Arguments[1], tc)

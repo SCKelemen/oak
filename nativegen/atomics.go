@@ -200,7 +200,14 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		g.release(value)
 		g.releaseTemps(temps)
 		return -1, nil
-	case semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+	case semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
+		// The fetch family differs only in the instruction between the
+		// exclusive load and the exclusive store.
+		fetch := ""
+		if operator, isFetch := spec.Kind.FetchOperator(); isFetch {
+			fetch = map[string]string{"add": "add", "sub": "sub", "and": "and", "or": "orr", "xor": "eor"}[operator]
+		}
 		value, err := g.expr(e.Arguments[1], &elem)
 		if err != nil {
 			return -1, err
@@ -214,7 +221,7 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 			return -1, err
 		}
 		next := value
-		if spec.Kind == semir.AtomicBuiltinFetchAdd {
+		if fetch != "" {
 			if next, err = g.alloc(elem); err != nil {
 				return -1, err
 			}
@@ -229,8 +236,8 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		retry := g.newLabel("atomic")
 		g.label(retry)
 		g.emit(load+sfx, reg(prior, elem), mem)
-		if spec.Kind == semir.AtomicBuiltinFetchAdd {
-			g.emit("add", reg(next, elem), reg(prior, elem), reg(value, elem))
+		if fetch != "" {
+			g.emit(fetch, reg(next, elem), reg(prior, elem), reg(value, elem))
 		}
 		g.emit(store+sfx, wr(status), reg(next, elem), mem)
 		g.emit("cbnz", wr(status), asm.Symbol{Name: retry})

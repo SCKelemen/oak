@@ -74,6 +74,7 @@ Use these terms precisely:
 - `82-package-semver.md` — checked public API snapshots and automatic SemVer
 - `83-modules.md` — packages, modules (`oak.mod`), imports, `pub`/`pub(opaque)` visibility, sealed imports, injective internal naming
 - `84-cmp.md` — the core `Ordering` type and the `cmp` package: three-way comparison, minimum, maximum, and clamp over machine integers, the `Ordering` algebra, and the explicit total and partial floating-point orders
+- `89-atomic.md` — the `atomic` package: the qualified namespace of the atomic builtins, the fetch family, fetch-max/fetch-min compositions, and the per-target admission and progress table
 - `71-codecs.md` — phantom-typed producer/consumer codecs: formats, encodings, policies, and validation state as erased type parameters (normative design)
 - `90-backend.md` — executable lowering and C-backend requirements
 - `91-wasm.md` — experimental Core Wasm scalar profile and explicit verification boundary

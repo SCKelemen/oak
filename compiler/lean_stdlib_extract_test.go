@@ -138,6 +138,15 @@ drive_clamp_i64: (x: i64, low: i64, high: i64): i64 = clamp[i64](x, low, high)
 	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian"},
 	{name: "bits", file: "BitsExtracted.lean", namespace: "Oak.Stdlib.Bits"},
 	{name: "strconv", file: "StrconvExtracted.lean", namespace: "Oak.Stdlib.Strconv"},
+	// atomic: the pure step functions of fetch-max and fetch-min. The twelve
+	// compositions themselves are compare-exchange loops over cells, and the
+	// extraction fails closed on atomics (docs/spec/89-atomic.md section 8).
+	{name: "atomic", file: "AtomicExtracted.lean", namespace: "Oak.Stdlib.Atomic", rootsFile: "atomic.oak", excludeRoots: []string{
+		"fetch_max_u32_relaxed", "fetch_max_u32_acq_rel", "fetch_max_u32_seq_cst",
+		"fetch_min_u32_relaxed", "fetch_min_u32_acq_rel", "fetch_min_u32_seq_cst",
+		"fetch_max_u64_relaxed", "fetch_max_u64_acq_rel", "fetch_max_u64_seq_cst",
+		"fetch_min_u64_relaxed", "fetch_min_u64_acq_rel", "fetch_min_u64_seq_cst",
+	}},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},

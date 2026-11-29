@@ -179,7 +179,7 @@ boundaries and dependency direction are normative.
 | Layer | Responsibilities and likely packages | May depend on |
 | --- | --- | --- |
 | Core | `std`: `Optional`, `Result`, `Ordering`, `Overflow` | language primitives only |
-| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, `strconv`, `utf8`, portable `math` | core |
+| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, `strconv`, `utf8`, portable `math`, `atomic` (the builtin namespace and its compositions, `89-atomic.md`) | core |
 | Storage and algorithms | `buffer`, array lists, rings, deques, heaps, bitsets, intrusive structures, slabs, arenas, `sort`, deterministic hashes | pure foundation and caller-provided storage |
 | Text and data | `strings`, `unicode`, normalization, graphemes, `encoding`, `json`, `url`, `path`, `uuid`, pure calendar/time values | pure foundation and storage algorithms |
 | Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |

@@ -195,6 +195,7 @@ import Oak.Stdlib.BitsetExtracted
 import Oak.Stdlib.EndianExtracted
 import Oak.Stdlib.BitsExtracted
 import Oak.Stdlib.StrconvExtracted
+import Oak.Stdlib.AtomicExtracted
 import Oak.Stdlib.BufferExtracted
 import Oak.Stdlib.ArrayListExtracted
 import Oak.Stdlib.ArrayListLaws
@@ -227,6 +228,7 @@ import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BitsLaws
 import Oak.Stdlib.StrconvEntryLaws
+import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
