@@ -3274,6 +3274,11 @@ func (lo *oakLowering) recordSpanAtRoot(root string) (recordSpanArg, string, boo
 // loopEvent summarizes the Oak `while` whose condition did not fold, then
 // leaves the locals at their fresh symbols for the code after the loop.
 func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
+	// A symbolic short-circuit operand can unroll a counted loop and
+	// merge its local writes. An induction summary would outlive that path.
+	if lo.conditionalOperand {
+		return "a loop requiring an induction summary under a short-circuit guard", false
+	}
 	if lo.concrete != nil {
 		return "a loop that a witness run could not decide", false
 	}
