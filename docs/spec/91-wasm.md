@@ -86,8 +86,8 @@ scalar operations keep their existing profiles.
 The direct emitter selects `oak.wasm.storage.v1` for programs that borrow
 fixed arrays, slice views, write spans, or use the supported byte-vector
 operations. The module owns one growable, unshared wasm32 memory. Its active
-data segment contains folded integer tables, and its immutable `__heap_base`
-export gives the first byte available to the host.
+data segment holds folded integer tables and shared byte-array initializers.
+Its immutable `__heap_base` export gives the first byte available to the host.
 
 Hosts place inputs and outputs at or above `__heap_base.value`. A slice or
 span takes two i32 arguments, the byte offset and the **element count**.
@@ -104,7 +104,9 @@ Arrays are contiguous. Named structs use declaration order, natural alignment,
 and trailing padding. The supported elements are fixed-width integers up to
 64 bits, fixed arrays, and nested structs of these types. Local objects occupy
 fixed per-function slots. Declarations initialize their storage on each
-execution. The emitter rejects call cycles that would reenter a function
+execution. Large constant byte-array declarations copy from a shared template
+or fill an all-zero array in place. Each declaration owns its writable bytes.
+The emitter rejects call cycles that would reenter a function
 with live slots. Each object is limited to 1 MiB and total reserved storage
 to 16 MiB. Explicit layout attributes and storage-backed variant payloads
 are outside this profile.

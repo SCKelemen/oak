@@ -13,8 +13,8 @@ import (
 	"github.com/SCKelemen/oak/wasm/check"
 )
 
-// v16 lowers cross-block byte classification for the UTF-8 validator.
-const wasmEncodeRevision = "oak.wasm.encode.v16/" + wasm.StorageProfile
+// v17 uses bulk initialization for constant local byte arrays.
+const wasmEncodeRevision = "oak.wasm.encode.v17/" + wasm.StorageProfile
 
 const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.StorageValidator + "/" + check.CoreSpecRevision
 

@@ -226,6 +226,68 @@ func (l *optIRLowerer) linearPlace(idx *ast.IndexExpression, r *optir.Region) (o
 	return addr, elem, nil
 }
 
+// Only literal bytes and checked u8 literal constructors are free of effects.
+func literalByte(e ast.Expression) (byte, bool) {
+	if call, ok := e.(*ast.InvocationExpression); ok {
+		id, named := call.Function.(*ast.Identifier)
+		if !named || id.Value != "u8" || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
+			return 0, false
+		}
+		e = call.Arguments[0]
+	}
+	b, ok := e.(*ast.IntegerLiteral)
+	if !ok || b.Magnitude() > 255 {
+		return 0, false
+	}
+	return byte(b.Magnitude()), true
+}
+
+// Long byte initializers can replace their per-word stores with a bulk fill.
+// For a declaration, a shared template can also replace the temporary array
+// that would otherwise be copied to the local. An expression still needs its
+// owned result slot, so keep its nonzero bytes inline to bound reserved memory.
+func (l *optIRLowerer) initConstantBytes(r *optir.Region, dst optir.Value, n *ast.ArrayLiteral, obj *linearLayout, allowPool bool) bool {
+	if obj.elem == nil || obj.elem.scalar != "u8" || obj.count < 32 || len(n.Elements) != obj.count {
+		return false
+	}
+	var data []byte
+	for i, e := range n.Elements {
+		b, ok := literalByte(e)
+		if !ok {
+			return false
+		}
+		if b != 0 && data == nil {
+			if !allowPool {
+				return false
+			}
+			data = make([]byte, obj.count)
+		}
+		if data != nil {
+			data[i] = b
+		}
+	}
+	if data == nil {
+		l.linearOp(r, optir.OpLinearZero, "()", n.Token, []optir.ValueID{dst.ID}, obj.size)
+	} else {
+		src := l.linearData(r, n.Token, "bytes", data)
+		l.linearOp(r, optir.OpLinearCopy, "()", n.Token, []optir.ValueID{dst.ID, src.ID}, obj.size)
+	}
+	return true
+}
+
+func (l *optIRLowerer) initLocalBytes(r *optir.Region, dst optir.Value, e ast.Expression, s *optIRShape) bool {
+	lit, ok := e.(*ast.ArrayLiteral)
+	if !ok {
+		return false
+	}
+	t, _, checked := l.checkedAggregateType(lit)
+	return checked && t.String() == s.name && l.initConstantBytes(r, dst, lit, s.object, true)
+}
+
+func (l *optIRLowerer) linearData(r *optir.Region, tok token.Token, name string, data []byte) optir.Value {
+	return l.emitPlain(r, optir.OpLinearData, "u32", name, tok, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: hex.EncodeToString(data)}})
+}
+
 func (l *optIRLowerer) linearAggregate(e ast.Expression, s *optIRShape, r *optir.Region) (optIRValue, bool, error) {
 	tok, _ := ast.ExpressionToken(e)
 	bad := func(err error) (optIRValue, bool, error) { return optIRValue{}, true, err }
@@ -255,7 +317,7 @@ func (l *optIRLowerer) linearAggregate(e ast.Expression, s *optIRShape, r *optir
 				v >>= 8
 			}
 		}
-		addr = l.emitPlain(r, optir.OpLinearData, "u32", n.Value, tok, nil, nil, []optir.Attribute{{Name: optir.AttributeValue, Value: hex.EncodeToString(data)}})
+		addr = l.linearData(r, tok, n.Value, data)
 	case *ast.ArrayLiteral:
 		if s.object == nil {
 			return optIRValue{}, false, nil
@@ -264,6 +326,9 @@ func (l *optIRLowerer) linearAggregate(e ast.Expression, s *optIRShape, r *optir
 			return bad(refuseOptIR(tok, "linear array initializer has wrong length"))
 		}
 		addr = l.slot(r, tok, s.object.size)
+		if l.initConstantBytes(r, addr, n, s.object, false) {
+			break
+		}
 		for i := 0; i < len(n.Elements); {
 			if s.object.elem.scalar == "u8" {
 				if word, ok := n.PackedByteWord(i); ok {
@@ -382,7 +447,7 @@ func (l *optIRLowerer) linearStatement(st ast.Statement, r *optir.Region) (bool,
 		addr := l.slot(r, n.Token, s.object.size)
 		if n.Value == nil {
 			l.linearOp(r, optir.OpLinearZero, "()", n.Token, []optir.ValueID{addr.ID}, s.object.size)
-		} else {
+		} else if !l.initLocalBytes(r, addr, n.Value, s) {
 			v, err := l.lowerValueAs(n.Value, s, r)
 			if err != nil {
 				return true, err
