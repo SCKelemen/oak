@@ -1,8 +1,8 @@
 # Regression corpus of the v1 readiness review
 
 This directory holds reproductions of the findings of the v1 readiness review
-(`docs/notes/v1-review-2026-11/`), one small Oak program per case, and a
-ledger of the cases that still fail. It is row A18 of the road map
+(`docs/notes/v1-review-2026-11/`) and of defects found since, one small Oak
+program per case, and a ledger of the cases that still fail. It is row A18 of the road map
 (`docs/notes/v1-roadmap-2026-11.md`): "the review's probe sets committed as
 regression suites". The road map closes a finding "when its reproduction is in
 a regression suite and passes on `specification`"; this is that suite.
@@ -10,6 +10,7 @@ a regression suite and passes on `specification`"; this is that suite.
 | File | Content |
 | --- | --- |
 | `cases/<report>/<finding>-<what>.oak` | One program. Its header states the **correct** behavior on each lane. |
+| `cases/post-review/<label>-<what>.oak` | The same, for a defect found after the review. |
 | `ledger.txt` | The lanes of cases that fail today, with the finding and the pull request that fixes it when one is known, and the date and commit of the last full run. |
 | `corpus.go` | Reads the two formats. |
 | `regressions_test.go` | `TestCorpus`: runs every case through the `oak` command. |
@@ -31,14 +32,16 @@ go test ./regressions -run TestCorpusFiles         # headers and ledger only, no
 parallel (`-parallel N` bounds it), and gives every command a private build
 cache and temporary directory, so nothing reads or writes your caches. No
 `OAK*` variable of your environment reaches the compiler. The first
-`oak prove` builds the prover's solver, about 25 CPU seconds.
+`oak prove` builds the prover's solver, about 25 CPU seconds. A native build
+verifies every body it lowers, which is why few cases state the `native`
+lane.
 
 | Variable | Effect |
 | --- | --- |
 | `OAK_REGRESSIONS_OAK=path` | Test this `oak` executable instead of building one. |
 | `OAK_REGRESSIONS_STRICT=1` | A ledger entry that passes fails the test. For the release gate. |
 | `OAK_REGRESSIONS_EMPTY_LEDGER=1` | The ledger must have no entries. For the release that claims gate G3. |
-| `OAK_REQUIRE_REGRESSION_LANES=1` | A lane that cannot run because a tool is missing fails the test instead of being skipped. CI sets it. |
+| `OAK_REQUIRE_REGRESSION_LANES=1` | A lane that cannot run because a tool is missing fails the test instead of being skipped. CI sets it. It does not apply to the `native` lane on a host that is not AArch64: no tool is missing there. |
 | `OAK_REGRESSIONS_TIMEOUT=90s` | The time limit of one case (default 5 minutes). |
 | `OAK_REGRESSIONS_KEEP=dir` | Keep every case's files there: the copied source, the emitted C, the binaries. |
 
@@ -52,6 +55,7 @@ A release gate that checks a built archive runs
 | `frontend` | `oak vet` | `accept`: exit status 0. `reject`: exit status 1; with a code, that diagnostic is among the errors. A panic or any other exit status is neither. |
 | `build` | `oak build` at its defaults, then the program | The build succeeds and the program gives the stated exit status (and standard output, when the header states one), or stops in Oak's trap. |
 | `sanitize` | `oak build --emit-c`, then clang at `-O0` with AddressSanitizer and UndefinedBehaviorSanitizer, then the program | No sanitizer reports, and the program gives the result of the `build` line. |
+| `native` | `oak build --native`, then the program | The build succeeds and the program gives the result of the `native` line, judged like `build`. A build the native backend refuses fails the lane with its own message. |
 | `prove` | `oak prove` with its default solver | The row of each named theorem has one of the stated statuses. |
 
 The sanitizer flags are the review's recipe (`sanitizerFlags` in
@@ -64,10 +68,23 @@ lanes need `cc`.
 A trap is a process ended by `SIGTRAP` or `SIGILL`, which is how
 `__builtin_trap` ends one on AArch64 and on x86.
 
-Not yet lanes: `--native`, `--link oak` and `--verified`, WebAssembly, other
-optimization levels, the other solver modes, and a differential between the
-interpreter and the build. The header format has room for them: a new lane is
-a new key.
+The `native` lane runs only for a case that states a `native:` line. The
+native backend checks each body it lowers against the Oak body and fails the
+build when the two disagree or when it cannot lower one; the lane reports
+that as `the native build refused the program: <reason>`, apart from a wrong
+exit status and apart from an error of the front end or the C compiler. A
+body the backend leaves to the C backend does not fail the build. The lane
+runs on AArch64 hosts. On x86-64 `--native` lowers nothing and builds through
+C alone, so the lane would only repeat `build` there: it is skipped with a
+message instead, which is what happens on CI's x86-64 shards. The cases that
+state it are the lane-agreement findings where the native result is the point
+(mixed widths and the `u8` complement in `redteam-arith-types`, the signed
+atomic loads in `post-review`) and one control,
+`optimizer/f02-byte-pack-offset-wraps`.
+
+Not yet lanes: `--link oak` and `--verified`, WebAssembly, other optimization
+levels, the other solver modes, and a differential between the interpreter
+and the build. The header format has room for them: a new lane is a new key.
 
 ## The header
 
@@ -91,12 +108,13 @@ not run.
 
 | Key | Value |
 | --- | --- |
-| `finding` | The report and the finding, `<report> F<n>`, with `;` between several. `<report>` is the file name under `docs/notes/v1-review-2026-11/` without `.md`; `F<n>` is finding *n* of that report. The red-team memory-safety report labels its findings `MS-<n>`, and they are cited that way. Required. |
+| `finding` | The report and the finding, `<report> F<n>`, with `;` between several. `<report>` is the file name under `docs/notes/v1-review-2026-11/` without `.md`; `F<n>` is finding *n* of that report. The red-team memory-safety report labels its findings `MS-<n>`, and they are cited that way. A defect found after the review cites the note that records it, by its file name under `docs/notes/` and its label there: `library-language-requests-2026-11 D7`. Required. |
 | `roadmap` | The row of the road map: `A5`, or `A5, A6`. Required. |
-| `probe` | The reviewer's program the case was reduced from, as a path under the review's `probes/` directory. The probes are kept outside the repository; the line is provenance. Optional, repeatable. |
+| `probe` | The program the case was reduced from, as a path in the review's working files, which are kept outside the repository: under their `probes/` directory for a reviewer's program, and with the directory spelled out (`language-asks/...`) for one written after the review. The line is provenance. Optional, repeatable. |
 | `frontend` | `accept`, `reject`, or `reject OAK-<code>`. Name the code when the specification does. Required. |
 | `build` | `exit N`, `exit N stdout "text"` (a Go string literal), or `trap`. |
 | `sanitize` | `clean`. Needs a `build` line. |
+| `native` | The same values as `build`, for the program built with `--native`. State it only where the native result is the point. |
 | `prove` | `<status> <theorem>`, one line per theorem. The status is `decided`, `proved`, `refuted` or `open`, or several joined by a bar. A false theorem, or one whose body traps, is `refuted|open`: it must never be reported settled. |
 
 A program the front end must reject has only the `frontend` line.
@@ -111,8 +129,9 @@ A program the front end must reject has only the `frontend` line.
 
 A pull request, or a branch that has no number yet, is named on a line only
 after a compiler built from it passed that lane with the header unchanged.
-The file's header gives the date and the commit of the last full run, so a
-reader can tell how fresh the ledger is.
+A line that says `owner:` names the branch where the fix is being written,
+before there is one to run. The file's header gives the date and the commit
+of the last full run, so a reader can tell how fresh the ledger is.
 
 `TestCorpus` applies two rules.
 
@@ -151,7 +170,10 @@ by accident elsewhere; in the default mode that is one report line. The
    happens to be right. Leave the case out if the specification does not
    settle it; say so in the pull request instead.
 3. Name the file `cases/<report>/<finding>-<what-must-hold>.oak` and write the
-   header.
+   header. A defect found after the review goes in `cases/post-review/`, named
+   by its label in the note that records it (`d07-...` for D7), and its
+   description says "found after the review" where the others say "the
+   review found".
 4. Run it: `go test ./regressions -run 'TestCorpus/<report>/<name>' -v`. For
    each lane that fails, the message prints the ledger line to add. Check
    that it fails for the reason the finding gives, then add the lines.

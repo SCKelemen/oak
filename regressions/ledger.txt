@@ -11,9 +11,11 @@
 # that used to pass. README.md has the details.
 #
 # A pull request or branch is named on a line only after a compiler built
-# from it passed that lane with the case's header unchanged.
+# from it passed that lane with the case's header unchanged. A line that
+# says `owner:` names the branch where the fix is being written, before
+# there is one to run.
 #
-# Last full run: 2026-11-29, `specification` @ b991ce49, darwin/arm64,
+# Last full run: 2026-11-29, `specification` @ 4342a352, darwin/arm64,
 # Apple clang 21.
 
 adt-patterns-records/f01-nested-literal-payload-declaration              build     adt-patterns-records F1; prove-engine F5  #833
@@ -78,11 +80,19 @@ effects-discipline-memory/f01-global-index-fact-span-store               sanitiz
 effects-discipline-memory/f02-forbidden-effect-through-inferred-binding  frontend  effects-discipline-memory F2
 effects-discipline-memory/f03-forbids-on-generic-function                frontend  effects-discipline-memory F3
 
+post-review/d07-signed-atomic-i16-division                               native    library-language-requests-2026-11 D7  owner: branch sam/signed-atomic-loads (no fix to run yet)
+post-review/d07-signed-atomic-i16-ordering                               native    library-language-requests-2026-11 D7  owner: branch sam/signed-atomic-loads (no fix to run yet)
+post-review/d07-signed-atomic-i32-ordering                               native    library-language-requests-2026-11 D7  owner: branch sam/signed-atomic-loads (no fix to run yet)
+post-review/d07-signed-atomic-i8-widening                                native    library-language-requests-2026-11 D7  owner: branch sam/signed-atomic-loads (no fix to run yet)
+
 prove-engine/f05-match-theorems-hold-in-the-build                        build     prove-engine F5; adt-patterns-records F1; adt-patterns-records F2  #833
 prove-engine/f05-match-theorems-hold-in-the-build                        sanitize  prove-engine F5; adt-patterns-records F1; adt-patterns-records F2  #833
 
+redteam-arith-types/01-mixed-width-compare-theorems                      native    redteam-arith-types F1  #841
 redteam-arith-types/01-mixed-width-compare-theorems                      prove     redteam-arith-types F1  #841
+redteam-arith-types/01-mixed-width-signed-add-theorem                    native    redteam-arith-types F1  #841
 redteam-arith-types/01-mixed-width-signed-add-theorem                    prove     redteam-arith-types F1  #841
+redteam-arith-types/01-widened-sum-wraps-first-theorem                   native    redteam-arith-types F1  #841
 redteam-arith-types/01-widened-sum-wraps-first-theorem                   prove     redteam-arith-types F1  #841
 redteam-arith-types/02-complement-theorem-false                          build     redteam-arith-types F2  #841
 redteam-arith-types/02-complement-theorem-false                          sanitize  redteam-arith-types F2  #841

@@ -1,12 +1,14 @@
 // `^x` on a u8 is a u8, so widening it never exceeds 255: the theorem is true
-// and the program exits 0. The review found the complement untruncated in the
-// interpreter behind the exhaustive rung and on the C lane.
+// and the program exits 0 on every lane. The review found the complement
+// untruncated in the interpreter behind the exhaustive rung and on the C lane.
+// The native lane computed 255.
 // finding: redteam-arith-types F2; c-backend F5
 // roadmap: A4, B4
 // probe: redteam-arith-types/repro/r02_not.oak
 // frontend: accept
 // build: exit 0
 // sanitize: clean
+// native: exit 0
 // prove: decided not_small
 wide_not: (x: u8): u64 = u64(^x)
 

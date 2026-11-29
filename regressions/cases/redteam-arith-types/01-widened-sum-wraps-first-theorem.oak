@@ -1,12 +1,15 @@
 // `x + 1` on a u32 wraps at 32 bits before the result widens to u64, so
-// wid32(4294967295) is 0 and `never_zero` is false there. The review found the
-// bit-level decider modeling the addition at 64 bits and deciding the theorem.
+// wid32(4294967295) is 0, `never_zero` is false there, and the program exits 0
+// on every lane. The review found the bit-level decider modeling the addition
+// at 64 bits and deciding the theorem, and the native build refusing the
+// program because its validator used the same model.
 // finding: redteam-arith-types F1
 // roadmap: B4
 // probe: redteam-arith-types/repro/r01_widen.oak
 // frontend: accept
 // build: exit 0
 // sanitize: clean
+// native: exit 0
 // prove: refuted|open never_zero
 wid32: (x: u32): u64 = x + 1
 

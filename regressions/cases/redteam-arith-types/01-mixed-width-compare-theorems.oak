@@ -1,14 +1,17 @@
 // A comparison of a u32 with a u64 is made at 64 bits: every u32 is below
-// 4294967296 and none equals it, so `never_less` and `same` are false and
-// `always_less` is true. The review found the bit-level decider comparing at
-// the width of the left operand: it decided the two false theorems and refuted
-// the true one.
+// 4294967296 and none equals it, so `never_less` and `same` are false,
+// `always_less` is true, and the program exits 0 on every lane. The review
+// found the term lowering shared by the bit-level decider and the native lane
+// comparing at the width of the left operand: the decider settled the two
+// false theorems and refuted the true one, and `--native` compared the same
+// way.
 // finding: redteam-arith-types F1
 // roadmap: B4
 // probe: redteam-arith-types/repro/r25_mixed_compare.oak
 // frontend: accept
 // build: exit 0
 // sanitize: clean
+// native: exit 0
 // prove: refuted|open never_less
 // prove: decided always_less
 // prove: refuted|open same
