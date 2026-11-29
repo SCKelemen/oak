@@ -2716,18 +2716,22 @@ linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
 mixed native build uses the portable C trampoline.
 
-For frameless scalar bodies, the native verifier can prove an unconditional
+For scalar AArch64 bodies, the native verifier can prove an unconditional
 transfer to one named peer, or a Boolean choice between a return and that
 transfer. The supported signatures use Bool and 32- or 64-bit integers. The
 guard, return and arguments must be total scalar expressions. On every path
-through the forward, register-only machine code the verifier proves the
+through the forward machine code the verifier proves the
 choice of exit, the full ABI return word or every outgoing argument in order.
 It models the upper 32 bits of incoming word registers as unspecified and
-checks Boolean results and arguments across the entire low word. The verdict
-records the peer as a dependency. Closing those dependencies in the verified
-profile proves each successive transition, including in a cycle, without a
-termination assumption. Framed transfers and ordinary calls into recursion
-remain outside this rule.
+checks Boolean results and arguments across the entire low word. A body can
+allocate one 16-byte-aligned frame and access its private slots at fixed
+offsets. At each return and tail transfer the verifier checks the entry stack
+pointer, the full values of x19–x29 and the caller's return address in x30.
+An ordinary call inside the frame can invoke a scalar integer helper whose
+Oak body is a single total expression over its parameters and constants.
+The verdict records the peer and each summarized helper as dependencies.
+Closing these dependencies in the verified profile proves each successive
+transition, including in a cycle, without a termination assumption.
 
 The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:

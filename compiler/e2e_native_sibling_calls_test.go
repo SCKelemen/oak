@@ -113,3 +113,38 @@ func TestVerifiedScalarTailEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedFramedScalarTailEntry(t *testing.T) {
+	source, err := os.ReadFile("testdata/syntax/functions/verified_framed_tail_entry.exit42.oak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, osName := range []string{target.OSDarwin, target.OSLinux} {
+		t.Run(osName, func(t *testing.T) {
+			comp := New().WithTarget(target.Target{OS: osName, Arch: target.ArchArm64}).
+				WithSource("entry.oak", string(source)).WithVerifiedProfile()
+			model, err := comp.Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for member, deps := range map[string][]string{
+				"main": {"right"}, "right": {"left"}, "left": {"right", "step"}, "step": {},
+			} {
+				v := model.NativeVerdicts[member]
+				if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, deps) {
+					t.Fatalf("%s: got %+v, want a proof depending on %v", member, v, deps)
+				}
+			}
+			if _, err := comp.EmitExecutable().Get(); err != nil {
+				t.Fatal(err)
+			}
+			// The machine call to step is an independent obligation. Losing
+			// its proof must also hold back the cycle and its entry point.
+			model.NativeVerdicts["step"] = asm.Verdict{Kind: asm.VerdictTrusted}
+			err = comp.verifiedProfile(&LoweredProgram{Model: model})
+			if err == nil || !strings.Contains(err.Error(), "left (via step)") || !strings.Contains(err.Error(), "main (via right)") {
+				t.Fatalf("missing transitive refusal after removing the helper proof: %v", err)
+			}
+		})
+	}
+}
