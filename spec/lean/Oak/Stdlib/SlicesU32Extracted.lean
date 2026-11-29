@@ -8,6 +8,12 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.SlicesU32
 
+inductive Ordering where
+  | Less
+  | Equal
+  | Greater
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive RangeError where
   | OutOfBounds
   deriving Repr, Inhabited, BEq, DecidableEq
@@ -25,6 +31,9 @@ inductive Result_u32_RangeError where
 def mismatch_position (matched : UInt32) (left_len : UInt32) (right_len : UInt32) (fuel : Nat) : Option (Option_u32) := do
   pure (if ((matched == left_len) && (matched == right_len)) then Option_u32.None else (Option_u32.Some matched))
 
+def length_order (left : UInt32) (right : UInt32) (fuel : Nat) : Option (Ordering) := do
+  pure (if (decide (left < right)) then Ordering.Less else (if (left == right) then Ordering.Equal else Ordering.Greater))
+
 def matching_prefix_len_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -38,6 +47,48 @@ def matching_prefix_len_u32 (left : Array UInt32) (right : Array UInt32) (fuel :
   let i : UInt32 := (0 : UInt32)
   let i ← matching_prefix_len_u32.loop1 left right n i fuel
   pure i
+
+def order_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let zero : UInt32 := (0 : UInt32)
+  let r1 ← matching_prefix_len_u32 left right fuel
+  let i : UInt32 := r1
+  let r2 ← (
+    if ((decide (i < (left.size.toUInt32))) && (decide (i < (right.size.toUInt32)))) then (do
+      pure (if (decide ((left.getD i.toNat (0 : UInt32)) < (right.getD i.toNat (0 : UInt32)))) then Ordering.Less else Ordering.Greater))
+    else (do
+      let r3 ← length_order (left.size.toUInt32) (right.size.toUInt32) fuel
+      pure r3))
+  pure r2
+
+def slices_order (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← order_u32 a b fuel
+  pure r1
+
+def oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 (left : Array UInt32) (right : Array UInt32) (i : UInt32) (result : Ordering) : Nat → Option (UInt32 × Ordering)
+  | 0 => none
+  | fuel + 1 => do
+    if (((result == Ordering.Equal) && (decide (i < (left.size.toUInt32)))) && (decide (i < (right.size.toUInt32)))) then do
+      let r1 ← length_order (left.getD i.toNat (0 : UInt32)) (right.getD i.toNat (0 : UInt32)) fuel
+      let result := r1
+      let i := (i + (1 : UInt32))
+      oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+    else pure (i, result)
+
+def oak_apply__order_uby_uu32_uu32__compare__length_uorder (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let i : UInt32 := (0 : UInt32)
+  let result : Ordering := Ordering.Equal
+  let (i, result) ← oak_apply__order_uby_uu32_uu32__compare__length_uorder.loop1 left right i result fuel
+  let r2 ← (
+    if (result == Ordering.Equal) then (do
+      let r3 ← length_order (left.size.toUInt32) (right.size.toUInt32) fuel
+      pure r3)
+    else (do
+      pure result))
+  pure r2
+
+def slices_order_by_word (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← oak_apply__order_uby_uu32_uu32__compare__length_uorder a b fuel
+  pure r1
 
 def first_mismatch_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Option_u32) := do
   let r1 ← matching_prefix_len_u32 left right fuel

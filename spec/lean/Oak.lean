@@ -268,6 +268,7 @@ import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
 import Oak.Stdlib.SlicesLaws
+import Oak.Stdlib.SlicesOrderLaws
 import Oak.Stdlib.SlicesCopyLaws
 import Oak.Stdlib.SlicesFillLaws
 import Oak.Stdlib.SlicesMoveLaws

@@ -848,6 +848,20 @@ offset. Use `first_mismatch_by` for a custom comparison or different
 element types, including distinct phantom tags. Comparing two UTF-8 byte
 views gives a byte offset. Comparing two `[]rune` views gives a rune index.
 
+Use `slices.order(left, right)` to order integer keys lexicographically.
+For example, `[2]` sorts before `[2, 0]` and `[2, 9]` sorts before
+`[10]`. The result is `.Less`, `.Equal`, or `.Greater`. For floats or
+tagged records, pass a comparator to `order_by`. It stops at the first
+pair the comparator distinguishes. Both operations allocate nothing.
+
+```oak
+import("slices")
+import("cmp")
+
+sample_order: (a: [*]f32, b: []f32): Ordering =
+  slices.order_by(view(a), b, cmp.total_f32)
+```
+
 `has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
 compare elements in place. An offset counts elements from the start of the
 supplied view. An empty pattern matches at the end. Any offset past the end
@@ -934,12 +948,12 @@ mark_run: (pixels: [*]u32, at: u32): Result[u32, slices.RangeError] =
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Matching tests](../examples/slices/match_test.oak), [chunked output comparison](../examples/slices/mismatch_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), [streaming copies](../examples/slices/copy_test.oak), and [expanding runs into a fixed buffer](../examples/slices/fill_test.oak).
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [chunked output comparison](../examples/slices/mismatch_test.oak), [lexicographic ordering](../examples/slices/order_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), [streaming copies](../examples/slices/copy_test.oak), and [expanding runs into a fixed buffer](../examples/slices/fill_test.oak).
 
 ```sh
-oak test ./examples/slices --run '^(Property|Test)Slice(Match|Mismatch|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSlice(Match|Mismatch|Search|Move|Copy|Fill)$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSlice(Match|Mismatch|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Mismatch|Order|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)

@@ -7,7 +7,7 @@ enum { width = 40, pattern_len = 32 };
 static uint32_t pattern[pattern_len], *records;
 static size_t count;
 
-enum { match_job, equal_job, mismatch_job, first_job, last_job, move_job, copy_job, fill_job };
+enum { match_job, equal_job, mismatch_job, order_job, first_job, last_job, move_job, copy_job, fill_job };
 
 static void setup_records(double scale, int job) {
   count = bench_scaled(scale, 32768);
@@ -30,6 +30,7 @@ static void setup_records(double scale, int job) {
 static void setup_match(double scale) { setup_records(scale, match_job); }
 static void setup_equal(double scale) { setup_records(scale, equal_job); }
 static void setup_mismatch(double scale) { setup_records(scale, mismatch_job); }
+static void setup_order(double scale) { setup_records(scale, order_job); }
 
 static uint64_t run(int backend) {
   uint64_t sum = 0;
@@ -80,6 +81,26 @@ static uint64_t run_mismatch(int backend) {
       position = j == n && j == m ? 0 : j + 1;
     }
     sum = 31 * sum + position;
+  }
+  return sum;
+}
+
+static uint64_t run_order(int backend) {
+  uint64_t sum = 0;
+  for (size_t i = 0; i < count; ++i) {
+    const u32 *row = records + i * width + i % 9;
+    u32 n = (u32)(i % (pattern_len + 1));
+    u32 m = i % 5 == 0 ? (n + 1) % (pattern_len + 1) : n;
+    oak_view_u32 a = {row, n}, b = {pattern, m};
+    int sign;
+    if (backend == 0) sign = oak_order_words(a, b);
+    else if (backend == 1) sign = oak_order_words_by(a, b);
+    else {
+      u32 j = 0, limit = n < m ? n : m;
+      while (j < limit && row[j] == pattern[j]) ++j;
+      sign = j < limit ? (row[j] < pattern[j] ? -1 : 1) : (n > m) - (n < m);
+    }
+    sum = 31 * sum + (uint64_t)(sign + 1);
   }
   return sum;
 }
@@ -230,6 +251,7 @@ BenchWorkload bench_workloads[] = {
   [match_job] = {"slices/match_u32", {"oak", "oak_span", "c_memcmp"}, 3, setup_match, run, teardown, 0, 0},
   [equal_job] = {"slices/equal_u32", {"oak", "oak_span", "c_memcmp"}, 3, setup_equal, run_equal, teardown, 0, 0},
   [mismatch_job] = {"slices/mismatch_u32", {"oak", "oak_by", "c_loop"}, 3, setup_mismatch, run_mismatch, teardown, 0, 0},
+  [order_job] = {"slices/order_u32", {"oak", "oak_by", "c_loop"}, 3, setup_order, run_order, teardown, 0, 0},
   [first_job] = {"slices/find_u32", {"oak", "oak_by", "c_scalar"}, 3, setup_search, run_first, teardown, 0, 0},
   [last_job] = {"slices/find_last_u32", {"oak", "oak_by", "c_scalar"}, 3, setup_search, run_last, teardown, 0, 0},
   [move_job] = {"slices/move_u32", {"oak", "c_memmove"}, 2, setup_moves, run_moves, teardown_moves, 0, 0},

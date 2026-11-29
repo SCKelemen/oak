@@ -19,6 +19,7 @@ func slicesPackage(t *testing.T, source string) Compilation {
 
 func TestStdlibPrimitiveSliceMatches(t *testing.T) {
 	var program, main strings.Builder
+	program.WriteString("import(\"cmp\")\n")
 	program.WriteString(sliceSearchPosition)
 	program.WriteString(sliceMoveOK)
 	main.WriteString("main: (): i32 {\n")
@@ -61,9 +62,19 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
 }
 `, typ, a, b)
 		fmt.Fprintf(&main, "  check_%s()\n", typ)
+		if typ != "Bool" && typ != "ptr" && typ != "f32" && typ != "f64" {
+			fmt.Fprintf(&program, `order_%[1]s: (): () {
+  a: [2]%[1]s = [2]%[1]s{%[2]s,%[3]s}
+  v: []%[1]s = view(&a)
+  assert(slices.order(v[0:1],v[1:2]) == cmp.compare(v[0],v[1]))
+}
+`, typ, a, b)
+			fmt.Fprintf(&main, "  order_%s()\n", typ)
+		}
 	}
 	for _, typ := range strings.Fields("f16 bf16 f8e4m3 f8e5m2") {
 		fmt.Fprintf(&program, `eq_%[1]s: (x: %[1]s, y: %[1]s): Bool = f32(x) == f32(y)
+order_%[1]s: (x: %[1]s, y: %[1]s): Ordering = cmp.total_f32(f32(x), f32(y))
 check_%[1]s: (): () {
   a: [3]%[1]s
   a[0] = %[1]s_round_f32(1.0)
@@ -80,6 +91,7 @@ check_%[1]s: (): () {
     assert(pos(slices.find_by(v,p[0],eq_%[1]s)) == u32(2))
     assert(pos(slices.find_last_by(v,p[0],eq_%[1]s)) == u32(3) && slices.contains_by(v,p[0],eq_%[1]s))
     assert(slices.equal_by(v[1:2],p,eq_%[1]s))
+    assert(slices.order_by(v[1:2],p,order_%[1]s) == Ordering.Less)
     assert(pos(slices.first_mismatch_by(v[1:3],p,eq_%[1]s)) == u32(2))
     assert(!slices.has_prefix_by(v,p,eq_%[1]s) && slices.has_suffix_by(v,p,eq_%[1]s))
     assert(slices.match_at_by(v,p,u32(1),eq_%[1]s) && !slices.match_at_by(v,p,u32(3),eq_%[1]s))
@@ -112,6 +124,9 @@ check_%[1]s: (): () {
     assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
     assert(pos(slices.first_mismatch(v,v)) == u32(3))
     assert(pos(slices.first_mismatch(v[0:1],v[1:2])) == u32(0))
+    assert(slices.order_by(v[0:1],v[1:2],cmp.total_f%[1]d) == Ordering.Less)
+    assert(slices.order_by(v,v,cmp.total_f%[1]d) == Ordering.Equal)
+    assert(slices.order_by(v[2:3],v[1:2],cmp.total_f%[1]d) == Ordering.Greater)
     assert(slices.match_at(v, v[u32(0):u32(1)], u32(1)))
     assert(!slices.has_suffix(v, v[u32(2):u32(3)]) && !slices.has_prefix(v,v))
   }
@@ -141,6 +156,12 @@ const sliceWindows = sliceSearchPosition + sliceMoveOK + `
 Tagged[Unit]: type = struct { raw: u32 }
 same_tag: (a: Tagged[u8], b: Tagged[u8]): Bool = a.raw == b.raw
 same_raw: (a: Tagged[u8], b: Tagged[u16]): Bool = a.raw == b.raw
+raw_order: (a: Tagged[u8], b: Tagged[u16]): Ordering =
+  a.raw < b.raw ? .Less | (a.raw == b.raw ? .Equal | .Greater)
+wide_order: (a: u16, b: u32): Ordering {
+  assert(a != u16(65535))
+  u32(a) < b ? .Less | (u32(a) == b ? .Equal | .Greater)
+}
 aligned: (values: [align 64]u8): u32 = len(values)
 aligned_window: (s: [* align 64]u8): u32 = aligned(view(s))
 lent[R]: (s: Span[u16, R]): View[u16, R] = view(s)
@@ -154,6 +175,13 @@ check_equality: (): () {
   wide: [3]u32 = [512,257,65535]
   a: []u16 = view(&samples)
   b: []u32 = view(&wide)
+  assert(slices.order_by(a,b,wide_order) == Ordering.Less)
+  assert(slices.order_by(a,b[0:1],wide_order) == Ordering.Greater)
+  assert(slices.order_by(a[2:3],b[0:0],wide_order) == Ordering.Greater)
+  assert(slices.order(a[0:2],a[0:1]) == Ordering.Greater && slices.order(a[0:1],a[0:2]) == Ordering.Less)
+  assert(slices.order(a[0:1],a[1:3]) == Ordering.Greater && slices.order(a,a) == Ordering.Equal)
+  signed: [2]i32 = [-1,1]
+  assert(slices.order(view(&signed)[0:1],view(&signed)[1:2]) == Ordering.Less)
   assert(pos(slices.first_mismatch_by(a,b,same_wide)) == u32(2))
   assert(pos(slices.first_mismatch_by(a,b[0:1],same_wide)) == u32(2))
   assert(pos(slices.first_mismatch_by(a[2:3],b[0:0],same_wide)) == u32(1))
@@ -206,6 +234,8 @@ main: (): i32 {
     assert(pos(slices.find_by(r,other[0],same_raw)) == u32(2))
     assert(slices.equal_by(r[1:2],view(&other),same_raw))
     assert(pos(slices.first_mismatch_by(r,view(&other),same_raw)) == u32(1))
+    assert(slices.order_by(r,view(&other),raw_order) == Ordering.Less)
+    assert(slices.order_by(r[1:2],view(&other),raw_order) == Ordering.Equal)
     assert(slices.has_prefix_by(r, r[0:1], same_tag))
   }
   assert(moved(slices.move_within(span(&tags),u32(1),u32(0),u32(1)),u32(1)))
@@ -249,6 +279,9 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"length_guard", "len(left) != n ? { return false }", "len(left) < n ? { return false }", 2},
 		{"mismatch_prefix", "matched == left_len && matched == right_len", "matched == left_len || matched == right_len", 1},
 		{"mismatch_index", ".Some(matched)", ".Some(matched + u32(1))", 1},
+		{"order_elements", "left[i] < right[i] ? .Less | .Greater", "left[i] < right[i] ? .Greater | .Less", 1},
+		{"order_prefix", "left < right ? .Less", "left > right ? .Less", 1},
+		{"order_callback_stop", "while result == Ordering.Equal && i < len(left)", "while i < len(left)", 1},
 		{"mismatch_by_left_length", "matching_prefix_len_by(left, right, same), len(left), len(right)", "matching_prefix_len_by(left, right, same), len(right), len(right)", 1},
 		{"search_skip_matches", "src[i] != value", "src[i] == value", 1},
 		{"search_reverse_position", ".Some(end - u32(1))", ".Some(end)", 2},
@@ -311,6 +344,7 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"equal mismatch", "b: [2]u32\nslices.equal(view(s),view(&b)) ? 1 | 0", "type"},
 		{"equal comparator mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.equal_by(view(&b), view(&c), same_tag) ? 1 | 0", "type"},
 		{"mismatch tag mismatch", "b: [1]Tagged[u8]\nc: [1]Tagged[u16]\n_ = slices.first_mismatch(view(&b),view(&c))\n0", "type"},
+		{"order requires integer", "b: [1]f64\n_ = slices.order(view(&b),view(&b))\n0", "floating-point"},
 		{"search key tag mismatch", "b: [2]Tagged[u8]\nc: [1]Tagged[u16]\nslices.contains_by(view(&b), c[0], same_tag) ? 1 | 0", "type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -338,6 +372,7 @@ func TestWasmProjectedSliceMatch(t *testing.T) {
 	comp := slicesPackage(t, `
 matches: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src), pat, at)
 eq: (src: [*]u32, other: []u32): Bool = slices.equal(view(src), other)
+order: (a: []u32, b: []u32): i32 = slices.order(a,b) ? | .Less => -1 | .Equal => 0 | .Greater => 1
 mismatch: (a: []u32, b: []u32): u32 =
   slices.first_mismatch(a,b) ? | .Some(i) => i+u32(1) | .None => u32(0)
 has: (src: [*]u32, value: u32): Bool = slices.contains(view(src), value)
@@ -354,7 +389,7 @@ fill_at: (dst: [*]u32, off: u32, n: u32, value: u32): Bool =
   slices.fill_at(dst,off,n,value) ? | .Ok(k) => k == n | .Err(e) => false
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "mismatch", "has", "first", "last", "shift", "copy_some", "copy_all_at", "fill_at"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "order", "mismatch", "has", "first", "last", "shift", "copy_some", "copy_all_at", "fill_at"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -364,6 +399,9 @@ if (!e.matches(base, 3, base+16, 0, 3) || e.matches(base, 3, base, 0, -1))
 if (words.join() !== "1,257,2,257") throw Error("match changed the span");
 if (!e.eq(base+4, 1, base+12, 1) || e.eq(base, 2, base, 1))
   throw Error("wrong whole-view equality");
+if (e.order(base, 1, base+4, 1) !== -1 || e.order(base+4, 1, base+8, 2) !== 1 ||
+    e.order(base+4, 1, base+12, 1) !== 0 || e.order(base, 1, base, 2) !== -1 ||
+    e.order(base+16, 0, base+16, 0) !== 0) throw Error("wrong lexicographic order");
 if (e.mismatch(base+4, 2, base+12, 1) !== 2 || e.mismatch(base+12, 1, base+4, 2) !== 2 ||
     e.mismatch(base+4, 1, base+12, 1) !== 0 || e.mismatch(base, 2, base+8, 2) !== 1 ||
     e.mismatch(base, 4, base+16, 0) !== 1)

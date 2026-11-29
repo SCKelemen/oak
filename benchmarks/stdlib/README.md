@@ -16,6 +16,11 @@ element position or the first missing element of a shorter view. Oak runs
 both the default comparison and an explicit equality predicate. C and Go
 scan the shared prefix in ascending index order.
 
+`slices/order_u32` compares the same views lexicographically and checksums
+the three possible orderings. It runs the default Oak order, an explicit
+numeric Oak comparator, a C loop comparing unsigned words, and Go
+`slices.Compare`.
+
 `slices/find_u32` and `slices/find_last_u32` search views of zero through 40
 elements. Rows cycle through misses, hits at the front or back, and duplicate
 hits. The checksum includes each returned position. Oak also runs a widening
