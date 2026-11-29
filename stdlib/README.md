@@ -959,7 +959,7 @@ or safe mode will look at the hook again.
 | Counted list | the same `Link` | `Counted { sentinel, size }` | `counted_init`, `counted_size`, `counted_push_front/back`, `counted_insert_before/after`, `counted_erase`, `counted_pop_front/back`, `counted_splice` |
 | Singly linked list | one `u32` | a sentinel hook | `forward_links_init`, `forward_init`, `forward_push_front`, `forward_insert_after`, `forward_erase_after`, `forward_pop_front`, `forward_erase`, `forward_previous`, `forward_reverse`, `forward_splice_after`, `forward_front`, `forward_next`, `forward_size`, `forward_validate`, `forward_try_*` |
 | FIFO queue | one `u32` | `Queue { head, tail }` | `queue_init`, `queue_push_back`, `queue_push_front`, `queue_pop_front`, `queue_append`, `queue_front/back`, `queue_size`, `queue_validate`, `queue_try_*` |
-| Red-black tree | `TreeNode { key, parent, left, right, meta }`, 24 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
+| Red-black tree (order-statistic) | `TreeNode { key, parent, left, right, meta, count, weight }`, 32 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`, `rb_link_before`, `tree_select`, `tree_rank`, `tree_weight`, `tree_set_weight`, `tree_total_weight`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
 | Hash set / multiset | `HashNode { hash, next, prev }`, 16 bytes | a `[*]u32` bucket array | `hash_buckets_init`, `hash_node_init`, `hash_mix`, `hash_insert`, `hash_insert_unique`, `hash_erase`, `hash_find`, `hash_find_next`, `hash_count`, `hash_rehash_step`, `hash_rehash_all`, `hash_split_find/insert/insert_unique/erase`, `hash_validate`, `hash_try_*` |
 | Timer wheel | the same `Link`, plus `deadlines: [*]u64` | `Wheel { now, base }` and 257 sentinel hooks | `wheel_init`, `wheel_add`, `wheel_cancel`, `wheel_tick`, `wheel_now` |
 | Addressable min-heap | one `u32` position | `[*]HeapSlot { key, node }`, slot 0 the header | `heap_init`, `heap_push`, `heap_pop`, `heap_top`, `heap_key`, `heap_erase`, `heap_update`, `heap_decrease_key`, `heap_build`, `heap_contains`, `heap_size`, `heap_validate`, `heap_try_*` |
@@ -983,6 +983,22 @@ missing child, so the color of a missing child reads as black with no test.
 Erase is by index with no search and never moves another element, so
 handles stay valid. In-order iteration uses the parent links: no recursion,
 no stack. Height is at most `2 * log2(n + 1)`.
+
+The tree is an order-statistic tree. Every hook has a weight (1 unless
+set) and the tree keeps the total weight of each subtree in the hook,
+updated on every link, unlink and rotation and checked by `tree_validate`.
+`tree_select(nodes, h, rank)` is the element covering a position and
+`tree_rank(nodes, h, i)` the total weight before an element, both
+O(log n); with unit weights these are index-to-element and
+element-to-index in the in-order sequence. `tree_set_weight` changes one
+hook's weight and fixes its ancestors, so a client that needs positions
+over a subset (the visible elements of an edit sequence) gives the others
+weight 0; one field and one sum serve both, where a "visible" flag would
+need a second count. A tree can also be ordered by position alone: give
+every hook the same key and insert with `rb_link_after(nodes, h, finger,
+i)` (`NIL`: at the front) or `rb_link_before(nodes, h, pos, i)` (`NIL`: at
+the back), which compare no keys. That is a sequence with O(log n) insert,
+erase, select and rank and stable element handles.
 
 The hash set stores the 64-bit hash in the hook and compares hashes only.
 For `u64` keys that makes it an exact map with no comparison step:
@@ -1052,10 +1068,11 @@ ns for a pointer `list_head` in C; erase by handle 19.3 ns against 57.4
 map at 1M (30.7 ns) while insert plus erase is 12 times faster than the
 map; a timer wheel event 16.5 ns against 37.5 ns through the heap. The
 red-black tree is the exception: a pointer-linked C tree of the same
-algorithm is 1.9 times faster in L1 (find 9.8 against 18.9 ns) and 1.3 to
-1.5 times at 1M, from the multiply by the 24-byte hook size on each link
-and one bounds check per level (`benchmarks/stdlib/RESULTS.md`, "Intrusive
-containers", has every row and the experiments).
+algorithm (with no subtree counts) is 1.6 times faster in L1 (find 9.3
+against 15.0 ns, insert 13.5 against 25.5 ns) and about 1.2 to 1.5 times
+at 1M, from one bounds check per level and the count maintenance
+(`benchmarks/stdlib/RESULTS.md`, "Intrusive containers" and "Order-statistic
+tree", has every row and the experiments).
 
 `ring_push`/`ring_pop` (and `rings` between threads) remain the tool for a
 bounded FIFO of small copyable values: they store the values themselves and
@@ -1091,18 +1108,24 @@ Both examples are compiled, interpreted and run by
 | --- | --- | --- | --- | --- |
 | `Link` | 8 | 4 | next 0, prev 4 | 16 |
 | forward list / queue hook, heap position | 4 | 4 | — | 32 |
-| `TreeNode` | 24 | 8 | key 0, parent 8, left 12, right 16, meta 20 | 5.3 |
+| `TreeNode` | 32 | 8 | key 0, parent 8, left 12, right 16, meta 20, count 24, weight 28 | 4 |
 | `HashNode` | 16 | 8 | hash 0, next 8, prev 12 | 8 |
 | `HeapSlot` | 16 | 8 | key 0, node 8 | 8 |
 
 `TestE2EStdlibIntrusiveLayout` pins these with `static_assert` over
 `size_of`, `align_of` and `offset_of`. Overhead per element against the
 pointer designs on a 64-bit target: list 8 bytes (Linux `list_head` and
-Boost `list_member_hook` 16), singly linked 4 (8), tree links and color 16
-(Linux `rb_node` 24, Boost `set_member_hook` 24 or 32), hash chain 8 plus
+Boost `list_member_hook` 16), singly linked 4 (8), tree links, color, subtree count and weight 24
+(Linux `rb_node` 24 and Boost `set_member_hook` 24 or 32, neither with a
+count), hash chain 8 plus
 the cached 8-byte hash (`hlist_node` 16), heap handle 4. The tree hook
 keeps the color in its own word: the `u64` key aligns the hook to 8 bytes,
-so packing the color into a link bit would not shrink it. A tree descent
+so packing the color into a link bit would not shrink it. At 32 bytes a
+link is scaled by a shift instead of a multiply, which is why the hook
+grew from 24 bytes to carry the count and the weight: in L1 the
+order-statistic tree is faster than the 24-byte tree without counts was
+(find 15.0 against 17.8 ns, insert 25.5 against 29.0 ns), and it uses a
+third more memory. A tree descent
 reads one hook per level and nothing else; with the key beside the links a
 level is one cache line at most. Keep payload that is not needed during
 traversal in the element array, and split rarely used payload fields into
