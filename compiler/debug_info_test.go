@@ -1,10 +1,12 @@
 package compiler
 
 import (
+	"fmt"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf16"
 )
 
 // TestDebugInfoLineDirectives checks the C a debug build compiles
@@ -43,5 +45,22 @@ func TestDebugInfoLineDirectives(t *testing.T) {
 	}
 	if !strings.Contains(plain, "#line 4 \"prog.oak\"\n") || strings.Contains(plain, abs) {
 		t.Fatalf("--lines keeps the source name as given:\n%s", plain)
+	}
+}
+
+func TestSourceCommentUsesImportedFileUTF16Range(t *testing.T) {
+	const line = `pub answer: (): i32 { _ = "🌲"; 42 }`
+	root := writeModule(t, map[string]string{
+		"oak.mod":        "module example.com/positions\noak 0.1.0\n",
+		"main.oak":       "package main\nimport(\"example.com/positions/lib\")\nmain: (): i32 = lib.answer()\n",
+		"lib/answer.oak": "package lib\n" + line + "\n",
+	})
+	code, err := New().WithPackageDir(root).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("// @source: lib/answer.oak:1:4-1:%d\n", len(utf16.Encode([]rune(line))))
+	if !strings.Contains(code, want) {
+		t.Fatalf("missing source range %q", want)
 	}
 }

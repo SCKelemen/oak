@@ -1,6 +1,7 @@
 package compiler
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -106,5 +107,62 @@ main: (): i32 = 0
 	twice := "f: (): () forbids { A.B } forbids { A.C } = {}\nmain: (): i32 = 0"
 	if _, err := New().WithSource("twice.oak", twice).Parse().Get(); err == nil {
 		t.Fatalf("two forbids clauses must be rejected")
+	}
+}
+
+func TestGenericEffectClausesSurviveSpecialization(t *testing.T) {
+	for _, test := range []struct {
+		name, source, path string
+	}{
+		{"declared", `
+grow[T]: (x: T): T effects { Memory.Allocate } = x
+hot: (x: u32): u32 forbids { Memory.Allocate } = grow(x)
+main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot -> grow_u32"},
+		{"forbidden", `
+grow[T]: (x: T): T effects { Memory.Allocate } = x
+hot[T]: (x: T): T forbids { Memory.Allocate } = grow(x)
+main: (): i32 = i32_bits_u32(hot(u32(1)))`, "hot_u32 -> grow_u32"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			msg := effectError(t, "generic_"+test.name, test.source, CodeEffectForbidden)
+			if !strings.Contains(msg, test.path) {
+				t.Fatalf("missing specialization path %q in %s", test.path, msg)
+			}
+		})
+	}
+}
+
+func BenchmarkEffectCheckDeepChain(b *testing.B) {
+	var source strings.Builder
+	source.WriteString("hot: (): u32 forbids { Memory.Allocate, Host.Read, Thread.Block } = step0()\n")
+	for i := 0; i < 255; i++ {
+		fmt.Fprintf(&source, "step%d: (): u32 = step%d()\n", i, i+1)
+	}
+	source.WriteString("step255: (): u32 = u32(1)\n")
+	tree, err := New().WithSource("chain.oak", source.String()).Parse().Get()
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if diags := analyzeEffects(tree.Root, nil, nil); len(diags) != 0 {
+			b.Fatal(diags)
+		}
+	}
+}
+
+func TestForbidsReportsKnownAndUnknownPaths(t *testing.T) {
+	const source = `
+read: (x: u32): u32 effects { Host.Read } = x
+via: (x: u32): u32 = read(x)
+foreign: (x: c.UInt32): c.UInt32 = c.extern("external_input")
+hot: (x: u32): u32 forbids { Host.Read } = via(x) + read(x) + u32(foreign(c.UInt32(x)))
+main: (): i32 = 0
+`
+	message := effectError(t, "mixed_effect_paths", source, CodeEffectForbidden)
+	for _, want := range []string{"hot -> read", CodeEffectUnknown, "hot -> foreign"} {
+		if !strings.Contains(message, want) {
+			t.Fatalf("missing %q in %s", want, message)
+		}
 	}
 }

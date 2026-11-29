@@ -70,7 +70,7 @@ func analyzeKernels(program *ast.Program, tc *typechecker.TypeChecker) []*diagno
 	// loop and effect rules are reported even when the emitter rejects.
 	facts := map[string]*effectFacts{}
 	for _, name := range order {
-		facts[name] = collectEffectFacts(functions[name], functions)
+		facts[name] = collectEffectFacts(functions[name], functions, tc)
 	}
 	reach := map[string]string{} // function -> kernel that reaches it
 	for _, fn := range kernels {
