@@ -2711,8 +2711,10 @@ result matches the caller's. The caller evaluates arguments in order, restores
 its frame and transfers control with `b`. A function outside the group whose
 entire result is a direct call to a member can enter the group the same way.
 A function whose only calls are such jumps can keep its incoming register
-homes and omit the frame. Both the system
-linker and the Oak linker accept the jump relocation. When the discipline
+homes and omit the frame. When all arguments live in integer registers, the
+backend leaves matching arguments in place and captures values that an
+earlier outgoing move could overwrite. An identity forwarding function
+therefore consists of one branch. Both the system linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
 mixed native build uses the portable C trampoline.
 
