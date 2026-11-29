@@ -1,0 +1,283 @@
+{
+  "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5 Max",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "flags": [
+    "-O2"
+  ],
+  "versions": {
+    "base-clean": {
+      "commit": "e72ea75a2dbf6b97f73905290d4fe144b984b4a9",
+      "generated_c_sha256": "8b39f2dfc16e22db1211befecd73e79cc06b3ab20328757f6a56c7c7ac3e8571"
+    },
+    "after": {
+      "commit": "968c84dc05fa55bea5fd5d6863b40658bb9012a2",
+      "generated_c_sha256": "811413bfa7bd60f6d70b9c3a5c87dccc53e8e15c2b20b0d4d3e8aa2ab7126523"
+    }
+  },
+  "clock": "process CPU time",
+  "items_per_run": 16384,
+  "runs_per_batch": 32,
+  "warmup_pairs": 4,
+  "timed_pairs": 31,
+  "samples": {
+    "strings/order_short": {
+      "checksum": 18349254582649622528,
+      "batch_cpu_ns": [
+        {
+          "base-clean": 3435000,
+          "after": 1064000
+        },
+        {
+          "after": 1058000,
+          "base-clean": 3399000
+        },
+        {
+          "base-clean": 3400000,
+          "after": 1009000
+        },
+        {
+          "after": 1108000,
+          "base-clean": 3380000
+        },
+        {
+          "base-clean": 3434000,
+          "after": 1067000
+        },
+        {
+          "after": 990000,
+          "base-clean": 3394000
+        },
+        {
+          "base-clean": 3492000,
+          "after": 1117000
+        },
+        {
+          "after": 1068000,
+          "base-clean": 3464000
+        },
+        {
+          "base-clean": 3279000,
+          "after": 1002000
+        },
+        {
+          "after": 1102000,
+          "base-clean": 3420000
+        },
+        {
+          "base-clean": 3405000,
+          "after": 1095000
+        },
+        {
+          "after": 1096000,
+          "base-clean": 3392000
+        },
+        {
+          "base-clean": 3545000,
+          "after": 1049000
+        },
+        {
+          "after": 1012000,
+          "base-clean": 3394000
+        },
+        {
+          "base-clean": 3447000,
+          "after": 1004000
+        },
+        {
+          "after": 1082000,
+          "base-clean": 3536000
+        },
+        {
+          "base-clean": 3576000,
+          "after": 1080000
+        },
+        {
+          "after": 1075000,
+          "base-clean": 3411000
+        },
+        {
+          "base-clean": 3442000,
+          "after": 963000
+        },
+        {
+          "after": 962000,
+          "base-clean": 3504000
+        },
+        {
+          "base-clean": 3485000,
+          "after": 1013000
+        },
+        {
+          "after": 1103000,
+          "base-clean": 3388000
+        },
+        {
+          "base-clean": 3382000,
+          "after": 1081000
+        },
+        {
+          "after": 1101000,
+          "base-clean": 3684000
+        },
+        {
+          "base-clean": 3669000,
+          "after": 1094000
+        },
+        {
+          "after": 1090000,
+          "base-clean": 3543000
+        },
+        {
+          "base-clean": 3396000,
+          "after": 1095000
+        },
+        {
+          "after": 1077000,
+          "base-clean": 3478000
+        },
+        {
+          "base-clean": 3555000,
+          "after": 1057000
+        },
+        {
+          "after": 1060000,
+          "base-clean": 3429000
+        },
+        {
+          "base-clean": 3674000,
+          "after": 1085000
+        }
+      ]
+    },
+    "strings/order_long": {
+      "checksum": 18349254582649622528,
+      "batch_cpu_ns": [
+        {
+          "base-clean": 5386000,
+          "after": 4756000
+        },
+        {
+          "after": 4425000,
+          "base-clean": 5701000
+        },
+        {
+          "base-clean": 4895000,
+          "after": 4286000
+        },
+        {
+          "after": 5023000,
+          "base-clean": 5136000
+        },
+        {
+          "base-clean": 4761000,
+          "after": 4413000
+        },
+        {
+          "after": 4448000,
+          "base-clean": 4897000
+        },
+        {
+          "base-clean": 5359000,
+          "after": 5548000
+        },
+        {
+          "after": 4840000,
+          "base-clean": 5618000
+        },
+        {
+          "base-clean": 5113000,
+          "after": 4426000
+        },
+        {
+          "after": 4493000,
+          "base-clean": 5761000
+        },
+        {
+          "base-clean": 5036000,
+          "after": 4425000
+        },
+        {
+          "after": 4424000,
+          "base-clean": 4953000
+        },
+        {
+          "base-clean": 5456000,
+          "after": 4557000
+        },
+        {
+          "after": 4581000,
+          "base-clean": 5238000
+        },
+        {
+          "base-clean": 5225000,
+          "after": 4552000
+        },
+        {
+          "after": 4467000,
+          "base-clean": 5205000
+        },
+        {
+          "base-clean": 5341000,
+          "after": 4565000
+        },
+        {
+          "after": 4458000,
+          "base-clean": 5646000
+        },
+        {
+          "base-clean": 5392000,
+          "after": 4558000
+        },
+        {
+          "after": 4425000,
+          "base-clean": 4907000
+        },
+        {
+          "base-clean": 4898000,
+          "after": 4445000
+        },
+        {
+          "after": 4420000,
+          "base-clean": 5157000
+        },
+        {
+          "base-clean": 5177000,
+          "after": 4425000
+        },
+        {
+          "after": 4416000,
+          "base-clean": 5261000
+        },
+        {
+          "base-clean": 5755000,
+          "after": 4561000
+        },
+        {
+          "after": 4635000,
+          "base-clean": 5563000
+        },
+        {
+          "base-clean": 5134000,
+          "after": 4572000
+        },
+        {
+          "after": 4810000,
+          "base-clean": 5348000
+        },
+        {
+          "base-clean": 5699000,
+          "after": 4581000
+        },
+        {
+          "after": 4918000,
+          "base-clean": 5549000
+        },
+        {
+          "base-clean": 5793000,
+          "after": 5235000
+        }
+      ]
+    }
+  }
+}

@@ -27,8 +27,8 @@ private theorem lead_fields : ∀ i : Fin 256,
     let info := (UTF8_LEAD.getD i.val 0).toUInt32
     let w := info &&& 7
     let k := ((info >>> 4) &&& 7).toNat
-    (info == 0) = decide (leadWidth i.val = 0) ∧
-    (info == 1) = decide (leadWidth i.val = 1) ∧
+    decide (info ≤ 1) = decide (leadWidth i.val ≤ 1) ∧
+    (leadWidth i.val ≤ 1 → info = (leadWidth i.val).toUInt32) ∧
     (w == 2) = decide (leadWidth i.val = 2) ∧
     (w == 3) = decide (leadWidth i.val = 3) ∧
     (UTF8_SECOND_LO.getD k 0).toNat = (secondRange i.val).1 ∧
@@ -40,16 +40,26 @@ private theorem continuation_mask (b : UInt8) :
       decide (¬continuation i.val) := by decide +kernel
   simpa using h ⟨b.toNat, b.toNat_lt⟩
 
+theorem lead_index_mask (a : UInt8) : a.toUInt32 &&& 255 = a.toUInt32 := by
+  have mask : ∀ i : Fin 256, i.val.toUInt8.toUInt32 &&& 255 = i.val.toUInt8.toUInt32 := by
+    decide +kernel
+  simpa using mask ⟨a.toNat, a.toNat_lt⟩
+
 private theorem kernel_row (a b c d : UInt8) (fuel : Nat) :
     utf8_sequence_width a.toUInt32 b.toUInt32 c.toUInt32 d.toUInt32 fuel =
       some (rowWidth a.toNat b.toNat c.toNat d.toNat).toUInt32 := by
-  have mask : ∀ i : Fin 256, i.val.toUInt8.toUInt32 &&& 255 = i.val.toUInt8.toUInt32 := by
-    decide +kernel
-  have masked : a.toUInt32 &&& 255 = a.toUInt32 := by simpa using mask ⟨a.toNat, a.toNat_lt⟩
-  obtain ⟨zero, one, two, three, lo, hi⟩ := lead_fields ⟨a.toNat, a.toNat_lt⟩
-  simp only [utf8_sequence_width, masked, UInt8.toNat_toUInt32, zero, one, two, three,
-    UInt32.lt_iff_toNat_lt, gt_iff_lt, lo, hi, continuation_mask, Bool.or_eq_true,
-    decide_eq_true_eq, pure, rowWidth, apply_ite Nat.toUInt32]
+  obtain ⟨small, value, two, three, lo, hi⟩ := lead_fields ⟨a.toNat, a.toNat_lt⟩
+  simp only [utf8_sequence_width, lead_index_mask, UInt8.toNat_toUInt32, small, decide_eq_true_eq]
+  by_cases direct : leadWidth a.toNat ≤ 1
+  · rw [if_pos direct, value direct]
+    rcases (show leadWidth a.toNat = 0 ∨ leadWidth a.toNat = 1 by omega) with h | h <;>
+      simp [rowWidth, h]
+  rw [if_neg direct]
+  have z : leadWidth a.toNat ≠ 0 := by omega
+  have o : leadWidth a.toNat ≠ 1 := by omega
+  simp only [utf8_multibyte_width, two, three, UInt32.lt_iff_toNat_lt, UInt8.toNat_toUInt32,
+    gt_iff_lt, lo, hi, continuation_mask, Bool.or_eq_true, decide_eq_true_eq,
+    pure, rowWidth, z, o, apply_ite Nat.toUInt32]
   rfl
 
 private theorem rowWidth_le (a b c d : Nat) : rowWidth a b c d ≤ 4 := by

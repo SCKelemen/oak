@@ -483,11 +483,20 @@ def text_decode_ok (result : Result_TextScalar_TextError) (fuel : Nat) : Option 
 def text_decoded (result : Result_TextScalar_TextError) (fuel : Nat) : Option (TextScalar) := do
   pure (match result with | (.Ok value) => value | (.Err reason) => ({ value := (4294967295 : UInt32), next := (4294967295 : UInt32) } : TextScalar))
 
-def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+def utf8_multibyte_width (info : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let width : UInt32 := (info &&& (7 : UInt32))
   let kind : UInt32 := ((info >>> (4 : UInt32)) &&& (7 : UInt32))
-  pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
+  pure (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))
+
+def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+  let r1 ← (
+    if (decide (info <= (1 : UInt32))) then (do
+      pure info)
+    else (do
+      let r2 ← utf8_multibyte_width info second third fourth fuel
+      pure r2))
+  pure r1
 
 def utf8_value2 (first : UInt32) (second : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (((first <<< (6 : UInt32)) + second) - (12416 : UInt32))

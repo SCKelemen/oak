@@ -894,8 +894,7 @@ func constantGlobals(root *ast.Program, tc *typechecker.TypeChecker) map[string]
 // visitFoldedGlobals evaluates static initializers in declaration order at
 // their checked widths. Each consumer selects the storage it can represent.
 func visitFoldedGlobals(root *ast.Program, tc *typechecker.TypeChecker, visit func(*ast.VariableDeclaration, object.Object)) {
-	env := object.NewEnvironment()
-	env.SetCheckedTypes(tc)
+	env := evaluator.NewConstantEnvironment(root, tc)
 	folded := map[string]bool{}
 	for _, stmt := range root.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)

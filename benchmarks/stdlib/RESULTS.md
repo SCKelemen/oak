@@ -2316,3 +2316,58 @@ On this shared Apple M5 Max, Apple Clang 21 at `-O2` inlined the explicit
 comparator into the Oak benchmark entry point. The Go reference used
 1.27.3. The measurements cover short keys in resident memory.
 [Raw samples and build metadata](slices-order-u32-2026-11-29-m5max.json).
+
+## Ordering validated UTF-8 strings, 2026-11-29
+
+Each sample compares 16,384 strings against one 15-byte or 257-byte key.
+Both operands contain multibyte UTF-8. The cases alternate among equal
+strings, a one-byte-shorter prefix, a first-byte difference, and a
+last-byte difference. Setup validates the strings before timing. All four
+implementations produced the same checksum on each corpus.
+
+| Implementation | 15-byte key, ns/pair | 257-byte key, ns/pair |
+| --- | ---: | ---: |
+| Oak `strings.order` | 7.39 (7.26–9.95) | 10.13 (10.07–10.25) |
+| Scalar Oak baseline | 7.32 (6.77–9.19) | 107.06 (106.69–107.76) |
+| C `memcmp` with length tie-break | 3.05 (2.81–3.36) | 6.53 (6.47–6.71) |
+| Go `strings.Compare` | 2.33 (2.33–2.54) | 8.24 (6.85–11.42) |
+
+Values are medians with the middle 50% of 31 samples in parentheses.
+On the shared Apple M5 Max, the 16-byte scan brought the long-key
+comparison down from 107.06 to 10.13 ns per pair. The short keys fit
+entirely in the scalar tail. Oak and C used Apple Clang 21 at `-O2`,
+and Go used 1.27.3. [Raw samples and build metadata](strings-order-2026-11-29-m5max.json).
+
+## Short byte and string comparisons, 2026-11-30
+
+On the Apple M5 Max, comparing validated strings against a 15-byte key
+took 69.2% less CPU time after specializing `bytes.order` for common lengths
+of 8 through 16 bytes. Apple Clang 21 at `-O2` compiled each bounded
+eight-byte read to one unaligned load and a byte reversal. The long scan
+computes the last valid block start once. The 257-byte workload used 12.9%
+less CPU time across the same pairs of revisions.
+
+| Key | Before, ns/pair | After, ns/pair | Median paired time reduction |
+| --- | ---: | ---: | ---: |
+| 15 bytes | 6.55 | 2.05 | 69.2% |
+| 257 bytes | 10.04 | 8.68 | 12.9% |
+
+Both revisions used the existing string ordering corpus. The generated
+libraries from `e72ea75a` and `968c84dc` ran in one process, alternating
+which revision ran first. After four warm-up pairs, each of 31 timed pairs
+ran 32 batches of 16,384 comparisons per revision. Each batch used the
+same mix of equal keys, proper prefixes, and early and late differences.
+[Paired CPU times and build identifiers](strings-order-paired-2026-11-30-m5max.json).
+
+The standard runner also measured Oak, C, and Go on the same inputs.
+These are median elapsed nanoseconds per comparison over 31 samples,
+with Go 1.27.3 and Apple Clang 21. [Raw samples and build metadata](strings-order-2026-11-30-m5max.json).
+
+| Key | Oak `strings.order` | C `memcmp` with length tie-break | Go `strings.Compare` |
+| --- | ---: | ---: | ---: |
+| 15 bytes | 1.40 | 2.14 | 1.51 |
+| 257 bytes | 8.12 | 5.31 | 5.74 |
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/order_ --samples 31 --output /tmp/oak-order.json
+```

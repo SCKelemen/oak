@@ -332,7 +332,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   non-AArch64 hosts and the Oak body is the portable semantics the asm
   must agree with — the differential-witness convention of `93-simd.md`
   extended to hand-written assembly. Without a fallback, a non-AArch64
-  target still fails closed with `#error`.
+  target still fails closed with `#error`. If the body or one of its callees constructs
+  a declared refinement with a native primitive name, the compiler keeps
+  the Oak body on both native lanes to preserve the predicate and carrier
+  width. Primitive type annotations retain their ordinary ABI.
 - **`address_of(f)`** yields the `u64` code address of an asm-backed
   function and nothing else — the `VBAR_EL2` install path
   (`arm64.write_vbar_el2(address_of(vectors))`). Ordinary Oak functions
@@ -5259,12 +5262,13 @@ declared layout without emitting code, so the same read repeated, inside
 a comparison, or in nested `?` arms costs one element address per read
 and no scratch register between reads (the OS pilot's N4). Through a
 view the field is readable and a store into it is refused.
-When the index or the stored value calls a program function, the call is
-evaluated before the place: a `bl` clobbers the scratch registers and,
-to the checker, every fact about them, so an element address computed
-first would return from its spill slot without provenance (the OS
-pilot's N8, `s[dom].pages[cell(i, j)]`); the guard and the region
-bounds are unchanged.
+For a scalar store into an array field, the generator evaluates and
+checks the enclosing record selection before a later index or value can
+call a function. When it needs that address after the call, it rebuilds
+it from the stable receiver and index. An effectful row index is evaluated
+once and retained as a scalar across the call. This keeps the checked
+span base available to the machine verifier. The final array bounds check
+and store follow evaluation of the value (`10-syntax.md` §3d).
 
 **Spans of records, verified.** A parameter `[*]T` or `[]T` with `T` a
 record binds in the verifier as a span of `T`'s size whose element

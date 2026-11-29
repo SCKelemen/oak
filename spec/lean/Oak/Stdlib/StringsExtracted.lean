@@ -238,11 +238,20 @@ def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat)
 def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (((((first <<< (18 : UInt32)) + (second <<< (12 : UInt32))) + (third <<< (6 : UInt32))) + fourth) - (63447168 : UInt32))
 
-def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+def utf8_multibyte_width (info : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let width : UInt32 := (info &&& (7 : UInt32))
   let kind : UInt32 := ((info >>> (4 : UInt32)) &&& (7 : UInt32))
-  pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
+  pure (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))
+
+def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)
+  let r1 ← (
+    if (decide (info <= (1 : UInt32))) then (do
+      pure info)
+    else (do
+      let r2 ← utf8_multibyte_width info second third fourth fuel
+      pure r2))
+  pure r1
 
 def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← utf8_sequence_width first second third fourth fuel
@@ -504,34 +513,32 @@ def utf8_pkg_ascii_end (src : Array UInt8) (start : UInt32) (fuel : Nat) : Optio
       pure at_))
   pure at_
 
-def utf8_pkg_step_tail (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+def utf8_pkg_step_tail (src : Array UInt8) (at_ : UInt32) (info : UInt32) (fuel : Nat) : Option (UInt32) := do
   let remaining : UInt32 := ((src.size.toUInt32) - at_)
   let second : UInt32 := (if (decide (remaining > (1 : UInt32))) then ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
   let third : UInt32 := (if (decide (remaining > (2 : UInt32))) then ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
   let fourth : UInt32 := (if (decide (remaining > (3 : UInt32))) then ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32) else (0 : UInt32))
-  let r1 ← utf8_sequence_width ((src.getD at_.toNat (0 : UInt8)).toUInt32) second third fourth fuel
+  let r1 ← utf8_multibyte_width info second third fourth fuel
   let width : UInt32 := r1
   pure (if (decide (width > remaining)) then at_ else (at_ + width))
 
 def utf8_pkg_step (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let info : UInt32 := ((UTF8_LEAD.getD ((src.getD at_.toNat (0 : UInt8)).toUInt32).toNat (0 : UInt8)).toUInt32)
   let r1 ← (
-    if (decide ((src.size.toUInt32) >= (4 : UInt32))) then (do
+    if (decide (info <= (1 : UInt32))) then (do
+      pure (at_ + info))
+    else (do
       let r2 ← (
-        if (decide (at_ < ((src.size.toUInt32) - (4 : UInt32)))) then (do
-          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+        if ((decide ((src.size.toUInt32) >= (4 : UInt32))) && (decide (at_ <= ((src.size.toUInt32) - (4 : UInt32))))) then (do
           let second : UInt32 := ((src.getD (at_ + (1 : UInt32)).toNat (0 : UInt8)).toUInt32)
           let third : UInt32 := ((src.getD (at_ + (2 : UInt32)).toNat (0 : UInt8)).toUInt32)
           let fourth : UInt32 := ((src.getD (at_ + (3 : UInt32)).toNat (0 : UInt8)).toUInt32)
-          let r3 ← utf8_sequence_width lead second third fourth fuel
-          let width : UInt32 := r3
-          pure (at_ + width))
+          let r3 ← utf8_multibyte_width info second third fourth fuel
+          pure (at_ + r3))
         else (do
-          let r4 ← utf8_pkg_step_tail src at_ fuel
+          let r4 ← utf8_pkg_step_tail src at_ info fuel
           pure r4))
-      pure r2)
-    else (do
-      let r5 ← utf8_pkg_step_tail src at_ fuel
-      pure r5))
+      pure r2))
   pure r1
 
 def utf8_pkg_scalar_error_at.loop1 (src : Array UInt8) (at_ : UInt32) (found : UInt32) (stop : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
@@ -1165,36 +1172,40 @@ def utf32_to_utf16 (dst : Array UInt16) (src : Array UInt32) (fuel : Nat) : Opti
 def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
 
-def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def prefix_len.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    let r2 ← (
-      if (decide ((n - i) >= (16 : UInt32))) then (do
-        let r3 ← block_equal left right i fuel
-        pure r3)
+    let r1 ← (
+      if ((decide (n >= (16 : UInt32))) && (decide (i <= (n - (16 : UInt32))))) then (do
+        let r2 ← block_equal left right i fuel
+        pure r2)
       else (do
         pure false))
-    if r2 then do
+    if r1 then do
       let i := (i + (16 : UInt32))
-      equal.loop1 left right n i fuel
+      prefix_len.loop1 left right n i fuel
     else pure i
 
-def equal.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+def prefix_len.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop2 left right n i fuel
+      prefix_len.loop2 left right n i fuel
     else pure i
+
+def prefix_len (left : Array UInt8) (right : Array UInt8) (n : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let i : UInt32 := (0 : UInt32)
+  let i ← prefix_len.loop1 left right n i fuel
+  let i ← prefix_len.loop2 left right n i fuel
+  pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (left.size.toUInt32)
   let r1 ← (
     if (n == (right.size.toUInt32)) then (do
-      let i : UInt32 := (0 : UInt32)
-      let i ← equal.loop1 left right n i fuel
-      let i ← equal.loop2 left right n i fuel
-      pure (i == n))
+      let r2 ← prefix_len left right n fuel
+      pure (r2 == n))
     else (do
       pure false))
   pure r1
@@ -1234,6 +1245,37 @@ def strings_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32
   let r1 ← match_at src needle offset fuel
   pure r1
 
+def order_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let w : Array UInt8 := (src.extract at_.toNat (at_.toNat + (8 : UInt32).toNat))
+  pure ((((((((((w.getD 0 (0 : UInt8)).toUInt64) <<< (56 : UInt64)) ||| (((w.getD 1 (0 : UInt8)).toUInt64) <<< (48 : UInt64))) ||| (((w.getD 2 (0 : UInt8)).toUInt64) <<< (40 : UInt64))) ||| (((w.getD 3 (0 : UInt8)).toUInt64) <<< (32 : UInt64))) ||| (((w.getD 4 (0 : UInt8)).toUInt64) <<< (24 : UInt64))) ||| (((w.getD 5 (0 : UInt8)).toUInt64) <<< (16 : UInt64))) ||| (((w.getD 6 (0 : UInt8)).toUInt64) <<< (8 : UInt64))) ||| ((w.getD 7 (0 : UInt8)).toUInt64))
+
+def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
+  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
+  let r1 ← (
+    if ((decide (limit >= (8 : UInt32))) && (decide (limit <= (16 : UInt32)))) then (do
+      let r2 ← order_word left (0 : UInt32) fuel
+      let a : UInt64 := r2
+      let r3 ← order_word right (0 : UInt32) fuel
+      let b : UInt64 := r3
+      let (a, b) ← (if (a == b) then (do
+          let r4 ← order_word left (limit - (8 : UInt32)) fuel
+          let a := r4
+          let r5 ← order_word right (limit - (8 : UInt32)) fuel
+          let b := r5
+          pure (a, b))
+        else (do
+          pure (a, b)))
+      pure (if (a != b) then (if (decide (a < b)) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater))))
+    else (do
+      let r6 ← prefix_len left right limit fuel
+      let i : UInt32 := r6
+      pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))))
+  pure r1
+
+def strings_order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
+  let r1 ← order left right fuel
+  pure r1
+
 def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
   let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
   pure ()
@@ -1243,20 +1285,6 @@ def text_equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option 
   let r2 ← text_require right fuel
   let r3 ← equal left right fuel
   pure r3
-
-def order.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (i : UInt32) : Nat → Option (UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < limit)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
-      let i := (i + (1 : UInt32))
-      order.loop1 left right limit i fuel
-    else pure i
-
-def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
-  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
-  let i : UInt32 := (0 : UInt32)
-  let i ← order.loop1 left right limit i fuel
-  pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))
 
 def compare (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Int32) := do
   let r1 ← order left right fuel
