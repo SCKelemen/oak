@@ -29,7 +29,33 @@ count_upload: (req: http.Request): status.Code {
 }
 
 handle: (req: http.Request): status.Code {
-  http.matches(req, "POST", "/mirror") ? {
+  http.matches(req, "HEAD", "/asset") || http.matches(req, "GET", "/asset") ? {
+    _ = http.add_response_header(req, "Set-Cookie", "a=1")
+    _ = http.add_response_header(req, "Set-Cookie", "b=2")
+    data: [8192]u8
+    http.respond(req, u32(200), "application/octet-stream", view(&data))
+  } | http.matches(req, "HEAD", "/known-size") ? {
+    _ = http.response_header(req, "Content-Length", "1234567")
+    http.text(req, u32(200), "")
+  } | http.matches(req, "HEAD", "/unknown-size") ? {
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(200), "")
+  } |
+  http.matches(req, "GET", "/no-content") ? {
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(204), "")
+  } |
+  http.matches(req, "GET", "/reset") ? {
+    refused: status.Code = http.text(req, u32(205), "unexpected")
+    status.number(refused) == u32(3) ? http.text(req, u32(205), "") | http.text(req, u32(500), "expected InvalidArgument")
+  } | http.matches(req, "GET", "/not-modified") ? {
+    _ = http.response_header(req, "ETag", "\"v1\"")
+    _ = http.response_header(req, "Trailer", "X-End")
+    _ = http.response_header(req, "X-End", "complete")
+    http.text(req, u32(304), "")
+  } | http.matches(req, "POST", "/mirror") ? {
     buffer: [256]u8
     http.read_body(req, span(&buffer)) ?
       | .Err(e) => e

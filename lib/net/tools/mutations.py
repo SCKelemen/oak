@@ -56,22 +56,32 @@ def main():
             print(f"killed Oak mutant at {old}")
 
         native = ROOT / "native"
-        original = native / "transport.go"
-        source = original.read_text()
-        overlay = scratch / "overlay.json"
-        mutant = scratch / "transport.go"
-        overlay.write_text(json.dumps({"Replace": {str(original): str(mutant)}}))
-        go = ["go", "test", "-count=1", "-run", "^TestUnaryCardinality$"]
-        check(go, cwd=native)
-        for old, new, case in [
-            ("len(msg) > len(into)", "len(msg) >= len(into)", "exact_fit"),
-            ('return 0, status.Error(codes.InvalidArgument, "multiple unary requests")',
-             'return copy(into, msg), nil', "second_message"),
+        for filename, test, changes in [
+            ("transport.go", "TestUnaryCardinality", [
+                ("len(msg) > len(into)", "len(msg) >= len(into)", "/exact_fit"),
+                ('return 0, status.Error(codes.InvalidArgument, "multiple unary requests")',
+                 'return copy(into, msg), nil', "/second_message"),
+            ]),
+            ("http_reply.go", "TestHTTPReplyContent", [
+                ("if r.method == http.MethodHead || len(body) == 0",
+                 "if len(body) == 0", "/head"),
+            ]),
+            ("http_reply.go", "TestHTTPHeaderValues", [
+                ("value := values[index]", "value := values[0]", ""),
+            ]),
         ]:
-            mutant.write_text(replace_once(source, old, new))
-            check(go + ["-overlay", str(overlay)], cwd=native,
-                  failure="--- FAIL: TestUnaryCardinality/" + case)
-            print(f"killed Go mutant at {old}")
+            original = native / filename
+            source = original.read_text()
+            mutant = scratch / filename
+            overlay = scratch / "overlay.json"
+            overlay.write_text(json.dumps({"Replace": {str(original): str(mutant)}}))
+            go = ["go", "test", "-count=1", "-run", "^" + test + "$"]
+            check(go, cwd=native)
+            for old, new, case in changes:
+                mutant.write_text(replace_once(source, old, new))
+                check(go + ["-overlay", str(overlay)], cwd=native,
+                      failure="--- FAIL: " + test + case)
+                print(f"killed Go mutant at {old}")
 
 
 if __name__ == "__main__":

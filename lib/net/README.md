@@ -178,7 +178,8 @@ post_reply: http.Response = try http.post(agent, url, "application/json", str_by
 first `reply.size` bytes before reusing the buffer. For a hot loop where the
 caller can discard partial output on error, `http.fetch_into(agent, method,
 url, media, body, dst, timeout_ms)` reads directly into `dst`. Its response
-limit is the size of that destination. A buffered POST can borrow its input
+limit is the size of that destination. For ordinary responses whose declared length exceeds the limit, the client
+can return `.ResourceExhausted` before reading the body. A buffered POST can borrow its input
 during the call. A replay or an early response can require an owned copy.
 
 For larger or unknown-length POSTs, call `http.start_upload`, then
@@ -190,6 +191,28 @@ can interrupt a write; finish to retrieve its status, or call
 the caller. On the server, `http.read_body_chunk` fills a reusable buffer
 and returns zero at EOF. One deadline covers upload and response reads.
 [Oak upload client](native/testdata/client.oak) · [Oak receiving handler](native/testdata/server.oak)
+
+## HEAD and response fields
+
+A handler can pass the same representation to `http.respond` for GET and
+HEAD. An ordinary buffered GET announces the byte count. HEAD sends the
+metadata and skips the body write, even for representations above 4 MiB.
+A HEAD handler that already knows the size can set `Content-Length` with
+`http.response_header` and pass an empty body. A nonempty body for 204, 205,
+or 304 returns `.InvalidArgument` before the response is committed. The
+handler can still send a valid reply. HEAD, 204, and 304 replies omit declared
+trailers. [HTTP HEAD](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.3.2) · [Content-Length rules](https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6)
+
+`http.response_header` replaces the values for a field.
+`http.add_response_header` appends a value to a repeatable field such as
+`Set-Cookie`. After `http.open_response` or `http.finish_upload`, look up
+a field directly using `http.read_response_header(reply.body, name, index, dst)`.
+Names are case-insensitive and the first value has index zero. An empty value
+returns `.Ok(0)`, an absent value returns `.NotFound`, and a short
+destination returns `.ResourceExhausted` with the buffer intact. Invalid field
+names return `.InvalidArgument`.
+`httptest.response_header_at` provides the same lookup for handler tests.
+[Oak example](../../examples/networking/handler_test.oak)
 
 ## Request and stream lifetimes
 
@@ -247,13 +270,14 @@ make -C lib/net bench-http
 ```
 
 The HTTP campaigns vary GET and POST payloads, query strings, buffer capacities,
-read boundaries, final read errors, replayed POST bodies, and upload chunks.
+read boundaries, final read errors, replayed POST bodies, upload chunks, and
+serialized response headers checked against Go.
 The loopback benchmark measures compiled Oak applications against four other
 clients. [Benchmark and results](../../benchmarks/http/README.md)
 
 The target builds the archive and CLI, runs race-checked Go unit tests,
 executes Go coverage-guided fuzzing and Oak property and fuzz campaigns,
-then seeds four implementation faults and requires the tests to detect
+then seeds six implementation faults and requires the tests to detect
 each one. A virtual-time simulation drives the production request dispatcher
 through cancellation, expiry, shutdown, and completion. Loopback tests build
 Oak programs, issue a temporary test certificate, and exercise both directions

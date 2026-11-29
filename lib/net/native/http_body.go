@@ -9,10 +9,12 @@ import "C"
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"net/http"
+	"net/textproto"
 	"sync"
 	"unsafe"
+
+	"golang.org/x/net/http/httpguts"
 )
 
 type clientResponse struct {
@@ -69,22 +71,56 @@ func (r *clientResponse) read(dst []byte) (int, error) {
 	return readHTTPChunk(r.response.Body, dst, &r.readErr)
 }
 
+//export oak_http_read_response_header
+func oak_http_read_response_header(id C.int64_t, k unsafe.Pointer, kn C.size_t, index C.uint32_t, dst unsafe.Pointer, n C.size_t) C.int64_t {
+	r, ok := responseBodies.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	size, err := copyHTTPHeader(r.response.Header, textAt(k, kn), uint32(index), bytesAt(dst, n))
+	return result(int64(size), err)
+}
+
 //export oak_http_response_head
 func oak_http_response_head(id C.int64_t, dst unsafe.Pointer, cap C.size_t) C.int64_t {
 	r, ok := responseBodies.get(int64(id))
 	if !ok {
 		return result(0, expired)
 	}
-	var head bytes.Buffer
-	fmt.Fprintf(&head, "%s %s\r\n", r.response.Proto, r.response.Status)
-	if err := r.response.Header.Write(&head); err != nil {
-		return result(0, networkError(err))
+	n, err := r.copyHead(bytesAt(dst, cap))
+	return result(int64(n), err)
+}
+
+func (r *clientResponse) copyHead(dst []byte) (int, error) {
+	resp := r.response
+	// Header.Write skips invalid names, turns CR/LF into single spaces,
+	// and trims surrounding whitespace. Replacement preserves byte length.
+	// Measure first so a short destination remains untouched.
+	size := len(resp.Proto) + len(resp.Status) + len(" \r\n\r\n")
+	if size > len(dst) {
+		return 0, tooLarge
+	}
+	for name, values := range resp.Header {
+		if !httpguts.ValidHeaderFieldName(name) {
+			continue
+		}
+		for _, value := range values {
+			size += len(name) + len(": \r\n") + len(textproto.TrimString(value))
+			if size > len(dst) {
+				return 0, tooLarge
+			}
+		}
+	}
+	head := bytes.NewBuffer(dst[:0:size])
+	head.WriteString(resp.Proto)
+	head.WriteByte(' ')
+	head.WriteString(resp.Status)
+	head.WriteString("\r\n")
+	if err := resp.Header.Write(head); err != nil {
+		return 0, networkError(err)
 	}
 	head.WriteString("\r\n")
-	if head.Len() > int(cap) {
-		return result(0, tooLarge)
-	}
-	return C.int64_t(copy(bytesAt(dst, cap), head.Bytes()))
+	return head.Len(), nil
 }
 
 //export oak_http_close_response
