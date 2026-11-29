@@ -487,6 +487,13 @@ func bitLevel(deferred bool, tc *typechecker.TypeChecker, decls asm.Declarations
 	if reason != "" {
 		return Result{Name: open.Name, Status: Open, Detail: open.Detail + " (bit-level: " + reason + ")"}
 	}
+	// A claim whose sides reduce to one normal form, with no trap
+	// obligation, is decided here (asm/wordlevel.go): the solver processes
+	// would only spend their node budgets on it. `x * y == x * y` over u64
+	// exceeded every one.
+	if decision, ok := asm.WordLevelDecision(stated, callees, guards, decls); ok {
+		return Result{Name: open.Name, Status: Decided, Detail: decision.Message}
+	}
 	// The source goes to the parser, serializer, and lowering written in
 	// Oak, which run the witness pass themselves; the Go decider's witness
 	// pass runs (ResolvePending) only for a theorem the Oak side declines.

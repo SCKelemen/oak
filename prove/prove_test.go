@@ -66,7 +66,9 @@ main: (): i32 = 0
 				t.Errorf("add_commutes: detail %q", r.Detail)
 			}
 		case "wide":
-			if !strings.Contains(r.Detail, "bit level") {
+			// The word-level layer decides `x + 1 - 1 == x` before the
+			// diagrams (asm/wordlevel.go); either is a bit-level-rung proof.
+			if !strings.Contains(r.Detail, "bit level") && !strings.Contains(r.Detail, "word-level normalization") {
 				t.Errorf("wide: detail %q", r.Detail)
 			}
 		}
@@ -125,8 +127,10 @@ main: (): i32 = 0
 		t.Fatalf("got %d results, want 3: %+v", len(results), results)
 	}
 	for _, result := range results {
-		if result.Status != Decided || (!strings.Contains(result.Detail, "bit level") && result.Detail != "all 256 cases") {
-			t.Errorf("%s: got %s (%s), want a bit-level decision or exhaustive u8 decision", result.Name, result.Status, result.Detail)
+		// The word-level forms read the same lowered terms: a lost target
+		// would make the sides differ and fall through to the diagrams.
+		if result.Status != Decided || (!strings.Contains(result.Detail, "bit level") && !strings.Contains(result.Detail, "word-level normalization") && result.Detail != "all 256 cases") {
+			t.Errorf("%s: got %s (%s), want a bit-level, word-level or exhaustive u8 decision", result.Name, result.Status, result.Detail)
 		}
 	}
 }

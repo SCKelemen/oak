@@ -281,6 +281,15 @@ func decideLowered(lowered *loweredTheorem) Decision {
 	if refuted, isRefuted := lowered.witnessRefutation(); isRefuted {
 		return refuted
 	}
+	if holdsWordLevel(t) {
+		// The claim's sides reduce to one normal form (asm/wordlevel.go):
+		// it holds for every input, and the diagrams are left only the
+		// trap obligations, if any.
+		if len(traps) == 0 {
+			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
+		}
+		t = constTerm(1, 1)
+	}
 	// The variable orders run together over the same terms, and the first
 	// to decide within the node budget stops the others: a proof does not
 	// depend on the order, and a theorem that is small under some order is
