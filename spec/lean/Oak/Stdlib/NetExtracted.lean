@@ -32,6 +32,15 @@ inductive net_sstatus__Code where
   | Unauthenticated
   deriving Repr, Inhabited, BEq, DecidableEq
 
+structure net__IP where
+  version : UInt32
+  a : UInt32
+  b : UInt32
+  c_word : UInt32
+  d : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited net__IP := ⟨{ version := (0 : UInt32), a := (0 : UInt32), b := (0 : UInt32), c_word := (0 : UInt32), d := (0 : UInt32) }⟩
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
@@ -46,6 +55,66 @@ inductive Result_u32_net_sstatus__Code where
   | Ok (payload : UInt32)
   | Err (payload : net_sstatus__Code)
   deriving Repr, Inhabited, BEq, DecidableEq
+
+def net__is_uipv4 (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  pure (ip.version == (4 : UInt32))
+
+def net__is_uipv6 (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  pure (ip.version == (6 : UInt32))
+
+def net__has_uipv4_ubits (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__is_uipv4 ip fuel
+  let r2 ← net__is_uipv6 ip fuel
+  pure (r1 || (((r2 && (ip.a == (0 : UInt32))) && (ip.b == (0 : UInt32))) && (ip.c_word == (65535 : UInt32))))
+
+def net__is_uloopback (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__has_uipv4_ubits ip fuel
+  let r2 ← (
+    if r1 then (do
+      pure ((ip.d >>> (24 : UInt32)) == (127 : UInt32)))
+    else (do
+      let r3 ← net__is_uipv6 ip fuel
+      pure ((((r3 && (ip.a == (0 : UInt32))) && (ip.b == (0 : UInt32))) && (ip.c_word == (0 : UInt32))) && (ip.d == (1 : UInt32)))))
+  pure r2
+
+def net__is_uprivate (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__has_uipv4_ubits ip fuel
+  let r2 ← (
+    if r1 then (do
+      pure ((((ip.d >>> (24 : UInt32)) == (10 : UInt32)) || ((ip.d >>> (20 : UInt32)) == (2753 : UInt32))) || ((ip.d >>> (16 : UInt32)) == (49320 : UInt32))))
+    else (do
+      let r3 ← net__is_uipv6 ip fuel
+      pure (r3 && ((ip.a >>> (25 : UInt32)) == (126 : UInt32)))))
+  pure r2
+
+def net__is_ulink_ulocal_uunicast (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__has_uipv4_ubits ip fuel
+  let r2 ← (
+    if r1 then (do
+      pure ((ip.d >>> (16 : UInt32)) == (43518 : UInt32)))
+    else (do
+      let r3 ← net__is_uipv6 ip fuel
+      pure (r3 && ((ip.a >>> (22 : UInt32)) == (1018 : UInt32)))))
+  pure r2
+
+def net__is_ulink_ulocal_umulticast (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__has_uipv4_ubits ip fuel
+  let r2 ← (
+    if r1 then (do
+      pure ((ip.d >>> (8 : UInt32)) == (14680064 : UInt32)))
+    else (do
+      let r3 ← net__is_uipv6 ip fuel
+      pure (r3 && ((ip.a &&& (4279173120 : UInt32)) == (4278321152 : UInt32)))))
+  pure r2
+
+def net__is_uinterface_ulocal_umulticast (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__is_uipv6 ip fuel
+  pure (r1 && ((ip.a &&& (4279173120 : UInt32)) == (4278255616 : UInt32)))
+
+def net__is_uunspecified (ip : net__IP) (fuel : Nat) : Option (Bool) := do
+  let r1 ← net__is_uipv4 ip fuel
+  let r2 ← net__is_uipv6 ip fuel
+  pure ((r1 || r2) && ((((ip.a ||| ip.b) ||| ip.c_word) ||| ip.d) == (0 : UInt32)))
 
 def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))

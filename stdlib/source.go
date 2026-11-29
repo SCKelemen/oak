@@ -143,6 +143,9 @@ var regexSource string
 //go:embed net.oak
 var netSource string
 
+//go:embed net/mail.oak
+var netMailSource string
+
 //go:embed net/http.oak
 var httpSource string
 
@@ -182,8 +185,9 @@ var protobufSource string
 //go:embed random.oak
 var randomSource string
 
-// uuid: RFC 9562 version 4 and 7 values over the random and encoding
-// packages (stdlib/README.md); a library package and part of the flat prelude.
+// uuid: RFC 9562 values (versions 1, 3, 4, 5, 6, 7, 8 and a monotonic
+// version 7 generator) over the random and encoding packages
+// (stdlib/README.md); a library package and part of the flat prelude.
 //
 // AsmUnit is an AArch64 `.oakasm` translation unit beside a library
 // package (docs/spec/94-assembler.md section 7): the loader attaches it when
@@ -211,6 +215,18 @@ var AsmUnits = map[string][]AsmUnit{
 //go:embed uuid.oak
 var uuidSource string
 
+// uuidsecure is a library package only (import("uuidsecure")): version 4 and
+// 7 UUIDs whose random bits come from a crypto/drbg generator.
+//
+//go:embed uuidsecure.oak
+var uuidsecureSource string
+
+// uuidsimd is a library package only (import("uuidsimd")): the hyphenated
+// text of a buffer of UUIDs over the portable 128-bit vectors.
+//
+//go:embed uuidsimd.oak
+var uuidsimdSource string
+
 // path: slash-separated paths and glob patterns with Go's path semantics
 // (stdlib/README.md); a library package and part of the flat prelude.
 //
@@ -232,6 +248,30 @@ var tensorSource string
 //
 //go:embed shape.oak
 var shapeSource string
+
+// strided is a library package only (import("strided")): the strided view
+// algebra, rank 1 through 4, as plain values (named strided because view
+// is a builtin);
+// lifted from the ml tensor compiler (ml RFC 0006 item 1).
+//
+//go:embed strided.oak
+var stridedSource string
+
+// canon is a library package only (import("canon")): the canonical
+// order's rules (lane counts, tiling, split-K) with their measured
+// constants, and canonical_sum over reduce.lanes; lifted from the ml
+// tensor compiler (ml RFC 0006 item 3).
+//
+//go:embed canon.oak
+var canonSource string
+
+// kernels is a library package only (import("kernels")): the canonical
+// matvec, the wide row sum and the layer norm as kernel declarations, the
+// specification faster kernels are checked against; lifted from the ml
+// tensor compiler (ml RFC 0006 item 2).
+//
+//go:embed kernels.oak
+var kernelsSource string
 
 // grapheme: UAX #29 extended grapheme cluster segmentation over UTF-8 views
 // (stdlib/README.md); a library package and part of the flat prelude.
@@ -417,12 +457,55 @@ var pagesnativeSource string
 //go:embed slab.oak
 var slabSource string
 
+// intrusive is a library package only (import("intrusive")): index-linked
+// intrusive lists, ordered trees, a chained hash set, an addressable heap
+// and a timer wheel over caller-owned hook arrays (stdlib/README.md,
+// "Intrusive containers"); the legacy prelude's slist_*/dlist_* stay as
+// they are.
+//
+//go:embed intrusive.oak
+var intrusiveBaseSource string
+
+//go:embed intrusive_list.oak
+var intrusiveListSource string
+
+//go:embed intrusive_tree.oak
+var intrusiveTreeSource string
+
+//go:embed intrusive_hash.oak
+var intrusiveHashSource string
+
+//go:embed intrusive_bulk.oak
+var intrusiveBulkSource string
+
+var intrusiveSource = intrusiveBaseSource + "\n" + intrusiveListSource + "\n" + intrusiveTreeSource + "\n" + intrusiveHashSource + "\n" + intrusiveBulkSource
+
 // rings is a library package only (import("rings")): SPSC and MPSC rings
 // over caller-owned storage as consumers of the memory model
 // (docs/spec/65-machine-memory.md section 1; dbs ask 8).
 //
 //go:embed rings.oak
 var ringsSource string
+
+// sync is a library package only (import("sync")): mutex, semaphore,
+// reader-writer mutex, once, wait group, event, spin lock, sequence lock
+// and atomic helpers over caller-owned storage, as consumers of the memory
+// model (docs/spec/65-machine-memory.md section 1). The waiting operations
+// are step machines; syncnative drives them on operating-system threads
+// through a parking shim (stdlib/native/oak_sync_host.c), syncsim under
+// the deterministic scheduler of the testing module.
+//
+//go:embed sync.oak
+var syncSource string
+
+//go:embed syncnative.oak
+var syncnativeSource string
+
+//go:embed syncsim.oak
+var syncsimSource string
+
+//go:embed native/oak_sync_host.c
+var syncHostShimSource string
 
 // arena is a library package only (import("arena")): bump reservations of
 // element ranges over an owner such as a Buffer[T]
@@ -458,6 +541,47 @@ var ionativeSource string
 //go:embed objsim.oak
 var objsimSource string
 
+// crdt is a library package only (import("crdt")): state-based replicated
+// data types with delta mutators over caller-owned storage, built on
+// causal_frontier's version vectors (stdlib/README.md).
+//
+//go:embed crdt.oak
+var crdtBaseSource string
+
+//go:embed crdt_dots.oak
+var crdtDotsSource string
+
+//go:embed crdt_seq.oak
+var crdtSeqSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
+
+// probabilistic/filters is a library package only
+// (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
+// cuckoo, quotient, xor and binary fuse filters over caller-owned storage
+// (stdlib/README.md). It is the designed successor of the flat `filters`
+// package and is composed from six files, as `time` is.
+//
+//go:embed probabilistic/filters.oak
+var probabilisticFiltersBaseSource string
+
+//go:embed probabilistic/filters_cuckoo.oak
+var probabilisticFiltersCuckooSource string
+
+//go:embed probabilistic/filters_quotient.oak
+var probabilisticFiltersQuotientSource string
+
+//go:embed probabilistic/filters_xor.oak
+var probabilisticFiltersXorSource string
+
+//go:embed probabilistic/filters_fuse.oak
+var probabilisticFiltersFuseSource string
+
+//go:embed probabilistic/filters_batch.oak
+var probabilisticFiltersBatchSource string
+
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
 // (stdlib/native/oak_io_host.c). `oak build` and `oak test` link the shim
@@ -475,7 +599,8 @@ var ioHostShimSource string
 
 // NativeShims maps a library package to the shim its realization links.
 var NativeShims = map[string]NativeShim{
-	"ionative": {File: "oak_io_host.c", Source: ioHostShimSource},
+	"ionative":   {File: "oak_io_host.c", Source: ioHostShimSource},
+	"syncnative": {File: "oak_sync_host.c", Source: syncHostShimSource},
 }
 
 // Prelude is the bootstrap core (std.oak): Option, Result, Ordering, Overflow, and the
@@ -752,6 +877,53 @@ var simStorageSource string
 //go:embed sim_sched.oak
 var simSchedSource string
 
+// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
+// packages"): library packages over the choice tape, imported by quoted
+// path beside the bootstrap import(testing).
+//
+//go:embed testing/property.oak
+var testingPropertySource string
+
+//go:embed testing/differential.oak
+var testingDifferentialSource string
+
+// testing/simulation is one package in three files: the simulated network,
+// schedule exploration, and histories with the linearizability checker.
+//
+//go:embed testing/simulation.oak
+var testingSimulationNetSource string
+
+//go:embed testing/simulation_sched.oak
+var testingSimulationSchedSource string
+
+//go:embed testing/simulation_history.oak
+var testingSimulationHistorySource string
+
+//go:embed testing/emulation.oak
+var testingEmulationToolkitSource string
+
+//go:embed testing/emulation_queue.oak
+var testingEmulationQueueSource string
+
+// testing/emulation is the emulator toolkit and the message queue built
+// with it.
+var testingEmulationSource = testingEmulationToolkitSource + "\n" + testingEmulationQueueSource
+
+//go:embed testing/hypothesis.oak
+var testingHypothesisSource string
+
+//go:embed testing/fuzz.oak
+var testingFuzzSource string
+
+// testing/stress is the Oak side of a real-thread stress harness: a start
+// barrier, per-thread history logs on their own cache lines, and jitter.
+// It uses atomics, so simulation packages cannot import it.
+//
+//go:embed testing/stress.oak
+var testingStressSource string
+
+var testingSimulationSource = testingSimulationNetSource + "\n" + testingSimulationSchedSource + "\n" + testingSimulationHistorySource
+
 // TestingSource is the opt-in import(testing) module. Its reporting boundary
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
@@ -764,6 +936,7 @@ var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
 	"net":                  netSource,
+	"net/mail":             netMailSource,
 	"net/http":             httpSource,
 	"net/grpc":             grpcSource,
 	"net/tcp":              tcpSource,
@@ -801,10 +974,15 @@ var Packages = map[string]string{
 	"protobuf":        protobufSource,
 	"random":          randomSource,
 	"uuid":            uuidSource,
+	"uuidsecure":      uuidsecureSource,
+	"uuidsimd":        uuidsimdSource,
 	"path":            pathSource,
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
 	"shape":           shapeSource,
+	"strided":         stridedSource,
+	"canon":           canonSource,
+	"kernels":         kernelsSource,
 	"grapheme":        graphemeSource,
 	"normalize":       normalizeSource,
 	"float":           floatSource,
@@ -836,7 +1014,23 @@ var Packages = map[string]string{
 	"slab":            slabSource,
 	"rings":           ringsSource,
 	"atomic":          atomicSource,
-	"objc":            objcSource,
+	"sync":            syncSource,
+	"syncnative":      syncnativeSource,
+	"syncsim":         syncsimSource,
+
+	"intrusive": intrusiveSource,
+	"objc":      objcSource,
+	"crdt":      crdtSource,
+
+	"probabilistic/filters": probabilisticFiltersSource,
+
+	"testing/property":     testingPropertySource,
+	"testing/differential": testingDifferentialSource,
+	"testing/simulation":   testingSimulationSource,
+	"testing/emulation":    testingEmulationSource,
+	"testing/hypothesis":   testingHypothesisSource,
+	"testing/fuzz":         testingFuzzSource,
+	"testing/stress":       testingStressSource,
 }
 
 // BuiltinNamespaces maps a standard library package to the prefix of the

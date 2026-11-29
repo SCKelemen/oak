@@ -1,0 +1,9 @@
+// The planted-bug switch for this directory (see
+// examples/testing/simulation/plant.oak). Zero selects the correct twins.
+//
+//   12 sort: an element equal to its predecessor is dropped (the output is
+//      padded with zeros)
+//   13 batch: the batch form skips the last element of a ragged tail
+package main
+
+PLANT: u32 = 0

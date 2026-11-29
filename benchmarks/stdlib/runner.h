@@ -84,9 +84,20 @@ static inline void bench_fill_u32(uint32_t *dst, size_t count, uint64_t seed) {
   for (size_t i = 0; i < count; ++i) dst[i] = (uint32_t)bench_next(&state);
 }
 
+/* Intrusive corpora: uniform u64 keys, and a uniform permutation of
+   0..count-1 by Fisher-Yates from the top. */
 static inline void bench_fill_u64(uint64_t *dst, size_t count, uint64_t seed) {
   uint64_t state = seed;
   for (size_t i = 0; i < count; ++i) dst[i] = bench_next(&state);
+}
+
+static inline void bench_fill_perm(uint32_t *dst, size_t count, uint64_t seed) {
+  uint64_t state = seed;
+  for (size_t i = 0; i < count; ++i) dst[i] = (uint32_t)i;
+  for (size_t i = count; i > 1; --i) {
+    size_t j = (size_t)(bench_next(&state) % i);
+    uint32_t t = dst[i - 1]; dst[i - 1] = dst[j]; dst[j] = t;
+  }
 }
 
 /* Varint corpus: a length 1..10 bytes chosen uniformly, then a value that

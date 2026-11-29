@@ -124,6 +124,11 @@ var packagePlacements = map[string]placement{
 	"crypto/hmac":     {layerStorage, freestanding},
 	"crypto/hkdf":     {layerStorage, freestanding},
 	"crypto/drbg":     {layerStorage, freestanding},
+	// intrusive structures, approximate-membership filters, and replicated
+	// data types over causal_frontier's version vectors.
+	"intrusive":             {layerStorage, freestanding},
+	"probabilistic/filters": {layerStorage, freestanding},
+	"crdt":                  {layerStorage, freestanding},
 
 	// Text and data: encoded text, Unicode, codecs and data formats, pure
 	// time values.
@@ -142,19 +147,31 @@ var packagePlacements = map[string]placement{
 	"path":      {layerText, freestanding},
 	"glob":      {layerText, freestanding},
 	"uuid":      {layerText, freestanding},
-	"time":      {layerText, freestanding},
+	// uuidsecure draws from crypto/drbg and uuidsimd formats in vectors;
+	// both build on uuid.
+	"uuidsecure": {layerText, freestanding},
+	"uuidsimd":   {layerText, freestanding},
+	"time":       {layerText, freestanding},
 
 	// Parallel and machine-portable.
 	"reduce": {layerParallel, freestanding},
-	"tensor": {layerParallel, freestanding},
-	"shape":  {layerParallel, freestanding},
-	"rings":  {layerParallel, freestanding},
+	// strided is the view arithmetic under shape and tensor; canon and
+	// kernels build on reduce.
+	"strided": {layerParallel, freestanding},
+	"canon":   {layerParallel, freestanding},
+	"kernels": {layerParallel, freestanding},
+	"tensor":  {layerParallel, freestanding},
+	"shape":   {layerParallel, freestanding},
+	"rings":   {layerParallel, freestanding},
 
 	// Service contracts: the pure halves of services. `io` and `objstore`
 	// are contracts too, but they are port paths without a package
 	// (portPaths below).
-	"process":    {layerService, freestanding},
-	"stream":     {layerService, freestanding},
+	"process": {layerService, freestanding},
+	"stream":  {layerService, freestanding},
+	// sync is the pure step machine of the blocking primitives, over the
+	// atomic builtins; syncnative and syncsim park and wake for it.
+	"sync":       {layerService, freestanding},
 	"net/status": {layerService, freestanding},
 	"net/tls":    {layerService, freestanding},
 
@@ -167,6 +184,8 @@ var packagePlacements = map[string]placement{
 	"ionative":      {layerRealization, target},
 	"processnative": {layerRealization, target},
 	"streamnative":  {layerRealization, target},
+	"syncnative":    {layerRealization, target},
+	"net/mail":      {layerRealization, target},
 	"entropynative": {layerRealization, target},
 	"pagesnative":   {layerRealization, target},
 	// regex binds the host's regular-expression engine (oak_regex_*) and
@@ -190,6 +209,14 @@ var packagePlacements = map[string]placement{
 	"objsim":               {layerVerification, capability},
 	"processsim":           {layerVerification, capability},
 	"streamsim":            {layerVerification, capability},
+	"syncsim":              {layerVerification, capability},
+	"testing/property":     {layerVerification, capability},
+	"testing/differential": {layerVerification, capability},
+	"testing/simulation":   {layerVerification, capability},
+	"testing/emulation":    {layerVerification, capability},
+	"testing/hypothesis":   {layerVerification, capability},
+	"testing/fuzz":         {layerVerification, capability},
+	"testing/stress":       {layerVerification, capability},
 	"entropysim":           {layerVerification, capability},
 	"net/internal/nettest": {layerVerification, target},
 	"net/http/httptest":    {layerVerification, target},
@@ -212,6 +239,7 @@ var foundationLeaves = []string{"bytes", "endian", "utf8", "bits", "cmp", "strco
 // streamsim realize it.
 var contractLeaves = map[string][]string{
 	"stream": {"streamnative", "streamsim"},
+	"sync":   {"syncnative", "syncsim"},
 }
 
 // portPaths are import paths a program names for a service whose

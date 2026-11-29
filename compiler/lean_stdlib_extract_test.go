@@ -3,6 +3,7 @@ package compiler
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -99,6 +100,10 @@ var leanStdlibPackages = []struct {
 	// a function parameter is one, and is extracted through the driver's
 	// calls that bind the parameter instead.
 	excludeRoots []string
+	// floats selects how f32 arithmetic is rendered: "bits" for
+	// Oak.FloatOps' bit-level operations (docs/spec/95-extraction.md
+	// section 3), empty for Lean's Float32.
+	floats string
 }{
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
@@ -194,11 +199,21 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 `},
 	{name: "time", file: "TimeCalendarExtracted.lean", namespace: "Oak.Stdlib.Time", rootsFile: "time_calendar.oak", excludeRoots: []string{"offset_datetime_to_instant"}},
 	{name: "uuid", file: "UuidExtracted.lean", namespace: "Oak.Stdlib.Uuid", deps: []string{"random", "encoding"}},
+	{name: "probabilistic/filters", file: "ProbabilisticFiltersExtracted.lean", namespace: "Oak.Stdlib.ProbabilisticFilters"},
 	{name: "float", file: "FloatExtracted.lean", namespace: "Oak.Stdlib.Float"},
 	// Tensors as records over views (docs/spec/56-kernels.md section 8):
 	// the shape and stride arithmetic, transposition, and the row-major
 	// reductions with their named grouping.
-	{name: "tensor", file: "TensorExtracted.lean", namespace: "Oak.Stdlib.Tensor"},
+	{name: "tensor", file: "TensorExtracted.lean", namespace: "Oak.Stdlib.Tensor", deps: []string{"strided"}},
+	// Strided views lifted from ml (ml RFC 0006 item 1): the value algebra
+	// is straight-line u32/u64 arithmetic, reshape and the caller-owned
+	// arena are the only loops and state.
+	{name: "strided", file: "StridedExtracted.lean", namespace: "Oak.Stdlib.Strided"},
+	// The canonical order's rules lifted from ml (ml RFC 0006 item 3),
+	// twice: with Lean's opaque Float32 for the integer rules, and at the
+	// bit level so canonical_sum is a grouping of Oak.FloatOps.add32.
+	{name: "canon", file: "CanonExtracted.lean", namespace: "Oak.Stdlib.Canon", deps: []string{"reduce"}},
+	{name: "canon", file: "CanonBitsExtracted.lean", namespace: "Oak.Stdlib.CanonBits", deps: []string{"reduce"}, floats: "bits"},
 	{name: "math", file: "MathExtracted.lean", namespace: "Oak.Stdlib.Math"},
 	// The ml shape (docs/notes/ml-feedback-2026-09.md, roadmap E4): fixed
 	// reductions over f32 and f64 in the stated sequential order, an axpy
@@ -214,6 +229,11 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
 	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
 	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
+	// crdt: replicated data types over causal_frontier's version vectors;
+	// the laws are in Oak/Stdlib/Crdt*Laws.lean.
+	{name: "crdt", file: "CrdtExtracted.lean", namespace: "Oak.Stdlib.Crdt", deps: []string{"causal_frontier"}},
+
+	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
@@ -224,6 +244,10 @@ sort_u32_lower_bound: (items: []u32, key: u32): u32 = sort_lower_bound[u32](item
 sort_u32_dedup: (items: [*]u32): u32 = sort_dedup[u32](items)
 sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 `},
+	// The testing/* hierarchy (docs/spec/110-testing.md, "The testing
+	// packages"). The packages keep their import(testing) line when
+	// flattened, so the extraction closes over the choice-tape draws.
+	{name: "testing/property", file: "TestingPropertyExtracted.lean", namespace: "Oak.Stdlib.TestingProperty", deps: []string{"sort"}, rootsFile: "testing/property.oak", excludeRoots: []string{"classify"}},
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.
@@ -248,6 +272,7 @@ func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_
 		}
 		packageText = text
 	}
+	packageText = dequalifyDeps(packageText, deps)
 	source.WriteString(packageText)
 	source.WriteString("\n")
 	source.WriteString(driver)
@@ -255,6 +280,48 @@ func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_
 	roots = append(roots, topLevelNames(t, driver)...)
 	sort.Strings(roots)
 	return source.String(), roots
+}
+
+// dequalifyDeps drops the qualifier of each dependency the shared flatten
+// step does not know (stdlib.Flatten covers the foundation packages): a
+// package that imports `strided` or `reduce` refers to their members as
+// `strided.checked` and `reduce.lanes`, and in the one-namespace extraction
+// program those are `checked` and `lanes`. A qualifier is dropped only
+// where a member name follows it and nothing but a non-identifier
+// character precedes it, so a field access (`t.reduce.x`), a longer name
+// (`tree_reduce.x`) and a sentence that ends in the package's name
+// ("...read strided. Next") are left alone. It applies only to the text of
+// the package being extracted, never to the dependencies' own texts or to
+// any other package.
+func dequalifyDeps(text string, deps []string) string {
+	for _, dep := range deps {
+		qualifier := regexp.MustCompile(`(^|[^.\w])` + regexp.QuoteMeta(dep) + `\.([A-Za-z_])`)
+		text = qualifier.ReplaceAllString(text, "$1$2")
+	}
+	return text
+}
+
+// TestLeanStdlibDequalifyDeps pins what dequalifyDeps rewrites and what it
+// leaves alone.
+func TestLeanStdlibDequalifyDeps(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"x: strided.Strided = strided.checked(v, n)", "x: Strided = checked(v, n)"},
+		{"reduce.lanes(values, zero, plus, count, run)", "lanes(values, zero, plus, count, run)"},
+		{"(reduce.lane_of(i, run, count))", "(lane_of(i, run, count))"},
+		{"// outputs read strided. Next sentence.", "// outputs read strided. Next sentence."},
+		{"// see reduce.", "// see reduce."},
+		{"t.reduce.field", "t.reduce.field"},
+		{"tree_reduce.x", "tree_reduce.x"},
+		{"data: View[f32, R]", "data: View[f32, R]"},
+		{"tensor.Tensor2", "tensor.Tensor2"},
+	} {
+		if got := dequalifyDeps(c.in, []string{"strided", "reduce"}); got != c.want {
+			t.Errorf("dequalifyDeps(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := dequalifyDeps("strided.checked(v, n)", nil); got != "strided.checked(v, n)" {
+		t.Errorf("no dependencies must rewrite nothing, got %q", got)
+	}
 }
 
 // topLevelNames lists the functions and types a source text declares.
@@ -288,7 +355,7 @@ func topLevelNames(t *testing.T, text string) []string {
 // compared byte for byte; OAK_LEAN_EXTRACT_UPDATE=1 rewrites them.
 func TestLeanStdlibExtract(t *testing.T) {
 	for _, pkg := range leanStdlibPackages {
-		t.Run(pkg.name, func(t *testing.T) {
+		t.Run(strings.TrimSuffix(pkg.name+"_"+pkg.floats, "_"), func(t *testing.T) {
 			source, roots := leanStdlibProgram(t, pkg.name, pkg.deps, pkg.driver, pkg.source)
 			if pkg.rootsFile != "" {
 				fragment, err := os.ReadFile(filepath.Join("..", "stdlib", pkg.rootsFile))
@@ -315,6 +382,9 @@ func TestLeanStdlibExtract(t *testing.T) {
 				for _, unit := range stdlib.AsmUnits[p] {
 					comp = comp.WithAsmUnit(unit.Path, unit.Text)
 				}
+			}
+			if pkg.floats != "" {
+				comp = comp.WithLeanFloats(pkg.floats)
 			}
 			extracted, err := comp.EmitLeanRoots(pkg.namespace, roots).Get()
 			if err != nil {

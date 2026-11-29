@@ -32,15 +32,27 @@ pub bitset_combine: (dst: [*]u8, src: []u8, bits: u32, operation: BitSetOperatio
 }
 
 pub bitset_find_next: (storage: []u8, bits: u32, start: u32, value: Bool): Result[Option[u32], bitset.Error] {
-  len(storage) < bitset.storage_bytes(bits) ? { .Err(.StorageTooSmall) } | {
-    index: u32 = start
-    found: Bool = false
-    while index < bits && !found {
-      mask: u8 = u8(1) << u8_trunc_u32(index % u32(8))
-      found = ((storage[index / u32(8)] & mask) != u8(0)) == value
-      !found ? { index = index + u32(1) }
+  n: u32 = bitset.storage_bytes(bits)
+  len(storage) < n ? { .Err(.StorageTooSmall) } | start >= bits ? { .Ok(.None) } | {
+    // Turn clear-bit searches into set-bit searches and discard positions before start.
+    invert: u8 = value ? u8(0) | u8(255)
+    pattern: simd.U8x16 = simd.splat_u8x16(invert)
+    i: u32 = start / u32(8)
+    mask: u8 = u8(255) << u8_trunc_u32(start % u32(8))
+    candidates: u8 = (storage[i] ^ invert) & mask
+    while candidates == u8(0) && i + u32(1) < n {
+      i = i + u32(1)
+      // The next iteration starts after the block when all 16 bytes are empty.
+      n - i >= u32(16) && !simd.any_u8x16(simd.xor_u8x16(simd.load_u8x16(storage, i), pattern)) ? {
+        i = i + u32(15)
+      } | {
+        candidates = storage[i] ^ invert
+      }
     }
-    found ? { .Ok(.Some(index)) } | { .Ok(.None) }
+    candidates == u8(0) ? { .Ok(.None) } | {
+      index: u32 = i * u32(8) + simd.ctz_u32(u32(candidates))
+      index < bits ? { .Ok(.Some(index)) } | { .Ok(.None) }
+    }
   }
 }
 

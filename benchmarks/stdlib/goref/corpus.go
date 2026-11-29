@@ -85,6 +85,19 @@ func fillU64(count int, seed uint64) []uint64 {
 	return out
 }
 
+func fillPerm(count int, seed uint64) []uint32 {
+	s := splitMix{seed}
+	out := make([]uint32, count)
+	for i := range out {
+		out[i] = uint32(i)
+	}
+	for i := count; i > 1; i-- {
+		j := int(s.next() % uint64(i))
+		out[i-1], out[j] = out[j], out[i-1]
+	}
+	return out
+}
+
 func fillVarints(count int, seed uint64) []uint64 {
 	s := splitMix{seed}
 	out := make([]uint64, count)

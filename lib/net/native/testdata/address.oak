@@ -9,6 +9,14 @@ check: (host: string, port: string, expected: string): Bool {
   data: []u8 = view(&dst)
   bytes.equal(subslice(data, u32(0), n), str_bytes(expected))
 }
+scopes: (host: string, loop: Bool, private_ip: Bool, link: Bool, multi: Bool, iface: Bool, any_ip: Bool): Bool {
+  result: Bool = net.parse_ip(host) ? | .Err(e) => false | .Ok(ip) => {
+    net.is_loopback(ip) == loop && net.is_private(ip) == private_ip &&
+    net.is_link_local_unicast(ip) == link && net.is_link_local_multicast(ip) == multi &&
+    net.is_interface_local_multicast(ip) == iface && net.is_unspecified(ip) == any_ip
+  }
+  result
+}
 main: (): i32 {
   ok: Bool = true
   // GO_JOIN_CASES

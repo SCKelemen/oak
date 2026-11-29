@@ -1,0 +1,32 @@
+package mail
+
+pub Error: type = InvalidAddress | InvalidMailto | DestinationTooSmall
+pub Range: type = struct { start: u32, end: u32 }
+pub Address: type = struct { name: Range, address: Range }
+
+native_parse: (single: c.UInt32, text: c.Ptr, size: c.Size, rows: c.Ptr, count: c.Size, dst: c.Ptr, capacity: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_mail_parse")
+native_mailto: (text: c.Ptr, size: c.Size): c.Int64 effects { Memory.Allocate } = c.extern("oak_mail_validate_mailto")
+
+parse_into: (single: u32, text: string, rows: [*]Address, dst: [*]u8): Result[u32, Error] {
+  src: []u8 = str_bytes(text)
+  n: i64 = i64(native_parse(c.UInt32(single), c.span_of(src), c.span_mut_of(rows), c.span_mut_of(dst)))
+  n == i64(0) - i64(2) ? { .Err(.DestinationTooSmall) } | n < i64(0) ? { .Err(.InvalidAddress) } | { .Ok(u32_trunc_u64(u64_bits_i64(n))) }
+}
+
+// Ranges select the decoded display name and mailbox from dst.
+pub parse_address: (text: string, dst: [*]u8): Result[Address, Error] {
+  rows: [1]Address
+  _ = try parse_into(u32(1), text, span(&rows), dst)
+  .Ok(rows[0])
+}
+
+// Groups are flattened in input order. Neither destination changes on failure.
+pub parse_address_list: (text: string, rows: [*]Address, dst: [*]u8): Result[u32, Error] =
+  parse_into(u32(0), text, rows, dst)
+
+// Count recipients from the path and To/Cc/Bcc fields of a mailto URI.
+pub validate_mailto: (uri: string): Result[u32, Error] {
+  src: []u8 = str_bytes(uri)
+  n: i64 = i64(native_mailto(c.span_of(src)))
+  n < i64(0) ? { .Err(.InvalidMailto) } | { .Ok(u32_trunc_u64(u64_bits_i64(n))) }
+}

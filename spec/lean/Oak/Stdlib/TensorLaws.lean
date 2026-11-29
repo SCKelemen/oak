@@ -508,4 +508,48 @@ theorem col_major_tensor_at (m : ColMajor2) (i j : UInt32) (fuel : Nat) :
   simp only [col_major_tensor, tensor_at, tensor_index, col_major_at, col_major_index, bind, Option.bind, pure]
   by_cases hi : i < m.rows <;> by_cases hj : j < m.cols <;> simp [hi, hj]
 
+/-! ## The view bridge
+
+`tensor_view` and `tensor_of_view` (stdlib/tensor.oak) convert between a
+`Tensor2` and the rank-2 strided view of `stdlib/strided.oak`, so the two
+packages share one stride model. The extraction of this package carries its
+own copy of the view definitions it calls (`Strided`, `checked`); the laws of the view algebra itself are in
+`Oak.Stdlib.StridedLaws`. -/
+
+/-- A tensor made from a rank-2 view keeps the storage and has the view's
+layout: element `(i, j)` is at `offset + i * t0 + j * t1`, which is the
+view package's `address` at `(i, j, 0, 0)`, under the same shape check. -/
+theorem at_of_view (data : Array Float32) (v : Strided) (i j : UInt32) (fuel : Nat) (t : Tensor2)
+    (h : tensor_of_view data v fuel = some t) :
+    t.data = data ∧
+      tensor_index t.rows t.cols t.row_stride t.col_stride t.offset i j fuel =
+        (if i < v.s0 ∧ j < v.s1 then some ((v.offset + i * v.t0) + j * v.t1) else none) := by
+  simp only [tensor_of_view, required_len, bind, Option.bind, pure] at h
+  split at h
+  · simp at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    refine ⟨rfl, ?_⟩
+    by_cases hi : i < v.s0 <;> by_cases hj : j < v.s1 <;> simp [tensor_index, hi, hj]
+
+/-- The round trip: the view of a tensor made from a view is that view's
+rank-2 description, checked against the same storage. -/
+theorem view_of_view (data : Array Float32) (v : Strided) (fuel : Nat) (t : Tensor2)
+    (h : tensor_of_view data v fuel = some t) :
+    tensor_view t fuel =
+      checked ({ rank := 2, s0 := v.s0, s1 := v.s1, s2 := 1, s3 := 1, t0 := v.t0, t1 := v.t1, t2 := 0, t3 := 0, offset := v.offset } : Strided) data.size.toUInt32 fuel := by
+  simp only [tensor_of_view, required_len, bind, Option.bind, pure] at h
+  split at h
+  · simp at h
+  · simp only [Option.some.injEq] at h
+    subst h
+    simp [tensor_view]
+
+/-- Transposition is the view's permutation of its two axes: the view of
+the transpose is the description with shape and stride swapped together. -/
+theorem view_transpose (t : Tensor2) (fuel : Nat) :
+    (do let tt ← tensor_transpose t fuel; tensor_view tt fuel) =
+      checked ({ rank := 2, s0 := t.cols, s1 := t.rows, s2 := 1, s3 := 1, t0 := t.col_stride, t1 := t.row_stride, t2 := 0, t3 := 0, offset := t.offset } : Strided) t.data.size.toUInt32 fuel := by
+  simp [tensor_transpose, tensor_view]
+
 end Oak.Stdlib.Tensor
