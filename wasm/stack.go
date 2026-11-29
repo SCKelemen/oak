@@ -55,7 +55,7 @@ func (f *function) planStackExpressions() {
 			valueUses[0].consumer == optir.OpIntDiv || valueUses[0].consumer == optir.OpIntRem ||
 			// Shift guards and saturation read their operands more than once.
 			valueUses[0].consumer == optir.OpIntShl || valueUses[0].consumer == optir.OpIntShr ||
-			valueUses[0].consumer == optir.OpIntSaturate {
+			valueUses[0].consumer == optir.OpIntSaturate || valueUses[0].consumer == optir.OpViewRead8 {
 			continue
 		}
 		f.stackDefinitions[id] = operation

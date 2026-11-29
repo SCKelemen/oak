@@ -37,6 +37,7 @@ type optIRShape struct {
 	name     string     // the declared aggregate name, for diagnostics
 	fields   []optIRShapeField
 	variants []optIRShapeVariant
+	byteView bool
 	sum      bool
 }
 
@@ -142,6 +143,10 @@ func (lowerer *optIRLowerer) shapeWithin(typ typechecker.Type, tok token.Token, 
 	}
 	switch current := typ.(type) {
 	case *typechecker.ArrayType:
+		if current.IsSlice && !current.IsSpan && current.ElementType.String() == "u8" {
+			word := &optIRShape{leaf: "u32"}
+			return &optIRShape{name: current.String(), byteView: true, fields: []optIRShapeField{{"base", word}, {"length", word}}}, nil
+		}
 		if current.IsSpan || current.IsSlice {
 			break
 		}
@@ -556,6 +561,19 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 	}
 	if !expression.Dot {
 		array, ok := baseType.(*typechecker.ArrayType)
+		if baseShape.byteView {
+			view, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
+			if err != nil {
+				return optIRValue{}, err
+			}
+			index, err := lowerer.arrayIndex(expression, region)
+			if err != nil {
+				return optIRValue{}, err
+			}
+			result := lowerer.emitPlain(region, optir.OpViewRead8, "u8", "byte", expression.Token,
+				[]optir.ValueID{view.leaves[0].ID, view.leaves[1].ID, index.ID}, []optir.Effect{optir.EffectReadMemory, optir.EffectTrap}, nil)
+			return scalarOptIRValue(result), nil
+		}
 		if !ok || array.IsSlice || array.IsSpan {
 			return optIRValue{}, refuseOptIR(expression.Token, "index requires an owned fixed array")
 		}
@@ -1031,6 +1049,10 @@ func (lowerer *optIRLowerer) emitTagGuards(region *optir.Region, name string, sh
 	var guard func(prefix string, s *optIRShape)
 	guard = func(prefix string, s *optIRShape) {
 		switch {
+		case s.byteView:
+			base := lowerer.env[name+prefix+"#base"]
+			length := lowerer.env[name+prefix+"#length"]
+			lowerer.emitPlain(region, optir.OpViewCheck, "()", "view.guard", tok, []optir.ValueID{base.ID, length.ID}, []optir.Effect{optir.EffectTrap}, nil)
 		case s.leaf != "":
 		case s.sum:
 			tag := lowerer.env[name+prefix+"#tag"]
