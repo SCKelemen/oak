@@ -320,6 +320,31 @@ if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
 `)
 }
 
+func TestWasmLocalByteArrayInitializer(t *testing.T) {
+	const source = `
+take: (s: [*]u8): u8 {
+  value: u8 = s[0]
+  s[0] = value + u8(1)
+  value
+}
+make: (s: [*]u8): [19]u8 {
+  a: [19]u8 = [take(s), 0, 1, 32, 63, 127, 128, 254, 255, 255, 254, 253, 252, 3, 2, 1, 128, take(s), 61]
+  a
+}
+`
+	runStorageModule(t, source, `
+const mem=new Uint8Array(e.memory.buffer);
+mem[base]=19;
+for(const n of [19,21]) {
+  const addr=e.make(base,1);
+  const want=[n,0,1,32,63,127,128,254,255,255,254,253,252,3,2,1,128,n+1,61];
+  if(!want.every((v,i)=>mem[addr+i]===v) || mem[base]!==n+2) throw Error("byte initializer");
+  mem.fill(0,addr,addr+want.length);
+}
+trap(()=>e.make(base,0));
+`)
+}
+
 func TestWasmVectorCallPreservesEvaluation(t *testing.T) {
 	const source = `
 combine: (x: simd.U8x16, y: simd.U8x16, unused: simd.U8x16): simd.U8x16 =

@@ -4910,13 +4910,27 @@ func (g *generator) lowerArrayDeclaration(s *ast.VariableDeclaration, elem scala
 	// The elements evaluate one at a time into storage reserved before the
 	// name is bound (an initializer never sees the array it fills).
 	arr := g.arrayDeclarationStorage(s.Name.Value, elem, length)
-	for i, element := range literal.Elements {
-		r, err := g.expr(element, &elem)
+	for i := 0; i < len(literal.Elements); {
+		if !g.rvLane && elem.name == "u8" && i%8 == 0 {
+			if word, ok := literal.PackedByteWord(i); ok {
+				r, err := g.alloc(scalars["u64"])
+				if err != nil {
+					return err
+				}
+				g.constant(r, word, scalars["u64"])
+				g.emit("str", xr(r), g.memOf(arr.loc().plus(int64(i))))
+				g.release(r)
+				i += 8
+				continue
+			}
+		}
+		r, err := g.expr(literal.Elements[i], &elem)
 		if err != nil {
 			return err
 		}
 		g.emit(storeOf(elem), reg(r, elem), g.memOf(arr.loc().plus(int64(i)*int64(elem.bits/8))))
 		g.release(r)
+		i++
 	}
 	g.bindArray(s.Name.Value, arr)
 	return nil
