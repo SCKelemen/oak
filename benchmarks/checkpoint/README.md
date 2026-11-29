@@ -64,3 +64,16 @@ The comparison checked the on-disk header and payload against an independent
 bit-by-bit Castagnoli checksum and read the record back at 225 payload sizes.
 The runtime tests also compare the ARM64 hardware path with the portable path.
 The Wasmtime release check limits a verified 4 KiB read to 70,000 fuel.
+
+## Opening a Wasmtime handle in a running Python worker
+
+Reusing compiled module bytes reduced the median CPU cost of opening a
+handle, reading and checking a three-byte record, and closing the handle.
+Each group opened ten handles and alternated between two directories with
+different contents. Sixteen paired groups followed one warmup group.
+Compilation on the first open is outside these warm measurements.
+
+| Wasmtime 51 host | Compile each open | Reuse compiled code |
+| --- | ---: | ---: |
+| macOS ARM64 | 10.30 ms | 0.46 ms |
+| Linux ARM64 | 10.06 ms | 1.10 ms |
