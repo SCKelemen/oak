@@ -124,6 +124,7 @@ func TestOakNetworking(t *testing.T) {
 		}
 		emitScopes := func(a netip.Addr) {
 			fmt.Fprintf(&cases, "  ok = scopes(%q, %t, %t, %t, %t, %t, %t) && ok\n", a.String(), a.IsLoopback(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(), a.IsUnspecified())
+			fmt.Fprintf(&cases, "  ok = (wire(%q, \"%x\") ? | .Ok(v) => v | .Err(e) => false) && ok\n", a.String(), a.AsSlice())
 		}
 		// Both sides of each CIDR boundary, including mapped IPv4 spellings.
 		for _, raw := range []string{

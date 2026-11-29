@@ -1,5 +1,5 @@
 import Std.Tactic.BVDecide
-import Oak.Stdlib.NetExtracted
+import Oak.Stdlib.NetAddressByteLaws
 import Oak.Stdlib.PathGlobLaws
 import Oak.Stdlib.UrlIPLiteralLaws
 import Oak.Stdlib.RegexRangeExtracted
