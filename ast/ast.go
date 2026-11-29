@@ -87,10 +87,20 @@ func (p *Program) SetTrailingTrivia(trivia []token.Token) {
 	p.TrailingTriviaTokens = trivia
 }
 
+// IdentifierOrigin records how a lowered identifier obtained its spelling.
+type IdentifierOrigin uint8
+
+const (
+	OriginalIdentifier IdentifierOrigin = iota
+	GeneratedIdentifier
+	RenamedSourceIdentifier
+)
+
 type Identifier struct {
 	BaseNode
-	Token token.Token // 'ident' token
-	Value string
+	Token  token.Token // 'ident' token
+	Value  string
+	Origin IdentifierOrigin
 	// Cache is the interpreter's resolution cache for this occurrence: the
 	// scope distance and slot where the name was last found, packed as
 	// hops<<16 | slot+1, zero when unknown. It is read and written with
@@ -101,6 +111,19 @@ type Identifier struct {
 	// as of type-declaration generation NotType-1 (zero: unknown), read
 	// and written with sync/atomic (object.ADTGeneration).
 	NotType uint32
+}
+
+// SourceSpelling is the name subject to source-level reservations. A generated
+// identifier has no source spelling. A renamed binding retains its source token.
+func (i *Identifier) SourceSpelling() string {
+	switch i.Origin {
+	case GeneratedIdentifier:
+		return ""
+	case RenamedSourceIdentifier:
+		return i.Token.Literal
+	default:
+		return i.Value
+	}
 }
 
 func (i *Identifier) expressionNode()      {}

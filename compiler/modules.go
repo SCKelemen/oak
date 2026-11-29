@@ -128,15 +128,16 @@ func nativeABISuffixDiagnostics(root *ast.Program) []*diagnostic.Diagnostic {
 	}
 	var diagnostics []*diagnostic.Diagnostic
 	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-		if label || strings.Contains(id.Value, ".") {
+		name := id.SourceSpelling()
+		if label || name == "" || strings.Contains(name, ".") {
 			return
 		}
-		if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
+		if suffix := reservedNativeABISuffix(name); suffix != "" {
 			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(
 				id,
 				"compiler",
 				CodeReservedIdentifier,
-				fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", id.Value, suffix),
+				fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", name, suffix),
 			))
 		}
 	}}).walk(reflect.ValueOf(root), false)
@@ -1554,16 +1555,18 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 // elaborate renames a dependency's declarations and resolves the package's
 // qualified references. Dependencies are elaborated before importers.
 func (l *moduleLoader) elaborate(pkg *loadedPackage) {
-	// Reserved identifiers are checked before any renaming introduces __.
+	// Return lowering can already have renamed locals. Check source spellings
+	// before package elaboration mangles exported names.
 	for _, file := range pkg.Files {
 		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-			if label || strings.Contains(id.Value, ".") {
+			name := id.SourceSpelling()
+			if label || name == "" || strings.Contains(name, ".") {
 				return
 			}
-			if modules.Reserved(id.Value) {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q contains the reserved sequence __", id.Value)
-			} else if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q ends in reserved native ABI suffix %q", id.Value, suffix)
+			if modules.Reserved(name) {
+				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q contains the reserved sequence __", name)
+			} else if suffix := reservedNativeABISuffix(name); suffix != "" {
+				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q ends in reserved native ABI suffix %q", name, suffix)
 			}
 		}}).walk(reflect.ValueOf(file.Root), false)
 	}

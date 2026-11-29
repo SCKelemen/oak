@@ -507,7 +507,11 @@ func (lr *returnLowering) ident(name string, tok token.Token) *ast.Identifier {
 		name += lr.cellSuffix
 	}
 	name = lr.p.freshReturnName(name)
-	return &ast.Identifier{Token: token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column}, Value: name}
+	return &ast.Identifier{
+		Token:  token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column},
+		Value:  name,
+		Origin: ast.GeneratedIdentifier,
+	}
 }
 
 // conditional is `cond ? { whenTrue } | { whenFalse }` in the parser's own
