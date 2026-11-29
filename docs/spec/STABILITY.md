@@ -60,6 +60,7 @@ compiler's internals, which move freely.
 | `view_as[U]` / `span_as[U]` scalar views of record views | `50-borrowing.md` §8d | stabilizing | |
 | `Launch` test targets and `test_launch` | `110-testing.md` | direction | first increment 2026-09-12; the sidecar format is the runner's own |
 | IO port: caller-owned completion rings, `open`/`close`/`pread`/`pwrite`/`fsync`/`fdatasync`/`fsyncdir`, `replace io => iosim\|ionative` | `120-io.md` §8 increments 2–3 | stabilizing | `#106`; `iosim` and the portable `ionative` landed 2026-09-11 with `Oak.IoPort`; the ring shape is fixed by the io_uring increment to come |
+| Qualified `stream`: byte-stream transfers, in-memory reader and writer, `read_full`/`write_all`, progress and copy machines | `122-stream.md` | direction | First increment (2026-11-29): the status set, the in-memory state as one `u32`, and the helper spellings may change; a library `copy` call and record state wait on a span-to-view reborrow and on record-span captures (§8) |
 | IO surface beyond the port (io_uring realization, registered buffers, sockets) | `120-io.md` §8 increment 4 | direction | `#106`; designed, no realization yet |
 | Floating point beyond `f32`/`f64` arithmetic and the two float vectors | `20-types.md` §11.3 | stabilizing | |
 

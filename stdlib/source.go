@@ -363,6 +363,14 @@ var processnativeSource string
 //go:embed processsim.oak
 var processsimSource string
 
+// stream is a library package only (import("stream")): the byte-stream
+// contract — what one read or write reports, the in-memory realization,
+// and the bounded read_full, write_all and copy machines
+// (docs/spec/122-stream.md). Freestanding; the edges below depend on it.
+//
+//go:embed stream.oak
+var streamSource string
+
 // streamnative is a library package only (import("streamnative")): the
 // platform layer's byte-stream edge, filling and draining buffer cursors
 // from and to descriptors (Host.Read, Host.Write).
@@ -818,6 +826,7 @@ var Packages = map[string]string{
 	"process":         processSource,
 	"processnative":   processnativeSource,
 	"processsim":      processsimSource,
+	"stream":          streamSource,
 	"streamnative":    streamnativeSource,
 	"streamsim":       streamsimSource,
 	"crypto/drbg":     cryptoDRBGSource,
