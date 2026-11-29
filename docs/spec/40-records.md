@@ -403,7 +403,9 @@ static_assert(align_of[Line]() == u32(64))
     where nothing gives the literal a type: it is an `int`, 32 bits in a
     build, and wraps to 1, and the emitted C computes -4294967295.
     `-(-128)` and `-(127 + 1)` beside an `i8`: -128 in Oak, 128 in the
-    emitted C. A negation of anything but zero at an unsigned type.
+    emitted C. A negation of anything but zero at an unsigned type, as
+    the checker already rejects `u8(-1)`: `-(1 - 127)` beside a `u8` is
+    126 in Oak and -130 in the emitted C.
   - A complement at `u32` in a claim that writes a literal above
     2147483647, outside a constructor and outside arithmetic. The literal
     makes the emitted C compute in a `long`, where the complement is a
