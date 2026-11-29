@@ -3179,6 +3179,14 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
   kind == RAW_VARDECL ? {
     phase == u32(0) ? {
       typ: u32 = b != NONE ? { lean_type(le, ew, rx, raw, b) } | { xtype(le, ew, rx, raw, c) }
+      // A local span (`s: [*]u8 = span(&local)`) aliases its owner: a write
+      // through it must land in the owner, and the shell does not write
+      // the owner back from an arm or loop that writes through the alias.
+      // Projected anyway, the arm returned the owner unchanged, and a
+      // theorem about the unwritten value would hold in Lean while false
+      // in Oak. It is refused until the write-backs exist (codegen/lean
+      // statement/writeBack are the model).
+      (b != NONE && is_threaded_texpr(rx, raw, b)) ? { le_fail(le, ew, u32(992)) } | {
       typ == NONE ? { le_fail(le, ew, u32(975)) } | {
         ew[at + u32(3)] = typ
         c == NONE ? {
@@ -3189,7 +3197,7 @@ step_stmt_l: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, at: u32): () {
           ew[at + u32(2)] = u32(1)
           lx_push_expr(le, ew, c, typ)
         }
-      }
+      } }
     } | {
       line_push(le, ew, let_line(le, ew, ident(le, ew, rx, raw, a), ew[at + u32(3)], ret))
       declare_raw(le, ew, rx, raw, a, ew[at + u32(3)])
