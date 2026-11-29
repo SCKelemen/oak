@@ -189,6 +189,12 @@ bytes and can be copied by value. Use `net.is_ipv4` and `net.is_ipv6`
 to inspect it. The longest formatted value fits in 39 bytes. Family filtering
 applies to the unmapped DNS answers before checking caller capacity.
 
+`net.ip_from_bytes(src)` decodes exactly 4 or 16 octets in network byte order.
+`net.ip_to_bytes(ip, dst)` writes the same representation and returns the byte
+count. Both operations use caller storage and preserve IPv4-mapped IPv6 as 16
+bytes. A short write returns `.ResourceExhausted` with the destination intact.
+[Binary address tests](../../examples/networking/ip_bytes_test.oak)
+
 `net.is_loopback`, `net.is_private`, `net.is_link_local_unicast`,
 `net.is_link_local_multicast`, `net.is_interface_local_multicast`, and
 `net.is_unspecified` classify an IP by value without allocating. For example,

@@ -75,6 +75,11 @@ def main():
             ("bits >= offset + u32(32) ? word", "bits >= offset + u32(32) ? u32(0)", "355"),
             ("n > u32(1) && digits[0] == u8(48)", "n > u32(3) && digits[0] == u8(48)", "359"),
         ])
+        check_oak_mutations(args.oak, scratch / "wire", "net", "examples/networking/ip_bytes_test.oak",
+                            "TestIPBytes", [
+            ("c_word: u32 = try ip_word(src, u32(8))", "c_word: u32 = try ip_word(src, u32(4))", "375"),
+            ("n > len(dst) ? { .Err(.ResourceExhausted) }", "false ? { .Err(.ResourceExhausted) }", "371"),
+        ])
 
         native = ROOT / "native"
         for filename, test, changes in [

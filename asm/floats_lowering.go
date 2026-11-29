@@ -46,8 +46,16 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			return lo.floatWidthOf(e.Right)
 		}
 	case *ast.BlockExpression:
-		return lo.blockFloatWidth(e)
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.float
+		}
+		if result := e.Result(); result != nil {
+			return lo.blockTypeScope(e).floatWidthOf(result)
+		}
 	case *ast.MatchExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.float
+		}
 		if yes, no, isBool := boolConditional(e); isBool {
 			w, floating := lo.floatWidthOf(yes)
 			if w != 0 {
@@ -139,15 +147,9 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 	return 0, false
 }
 
-// blockFloatWidth reads the lexical types visible at the trailing
-// expression. Looking up a shadowed name in the enclosing float map can
-// mistake integer arithmetic for floating-point arithmetic or vice versa.
-// This inspection does not execute the preceding statements.
-func (lo *oakLowering) blockFloatWidth(block *ast.BlockExpression) (int, bool) {
-	result := block.Result()
-	if result == nil {
-		return 0, false
-	}
+// blockTypeScope reads the declared types visible at the trailing
+// expression without executing the preceding statements.
+func (lo *oakLowering) blockTypeScope(block *ast.BlockExpression) *oakLowering {
 	scope := lo
 	for _, stmt := range block.Block.Statements {
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
@@ -168,14 +170,17 @@ func (lo *oakLowering) blockFloatWidth(block *ast.BlockExpression) (int, bool) {
 		delete(scope.locals, name)
 		delete(scope.spans, name)
 		if typ, ok := scope.oakTypeOf(decl.Type); ok {
-			if typ.float {
-				scope.floats[name] = typ.width
-			} else if typ.kind != oakScalar {
+			if typ.kind == oakScalar {
+				scope.locals[name] = &oakLocal{width: typ.width, signed: typ.signed}
+				if typ.float {
+					scope.floats[name] = typ.width
+				}
+			} else {
 				scope.locals[name] = &oakLocal{agg: &oakValue{typ: typ}}
 			}
 		}
 	}
-	return scope.floatWidthOf(result)
+	return scope
 }
 
 func floatMasks(w int) (sign, magnitude, exponent, mantissa uint64) {

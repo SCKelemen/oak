@@ -9,7 +9,7 @@ FUZZTIME ?= 3s
 fuzz-net: native cli
 	cd native && go test -run '^$$' -fuzz '^FuzzNetAddress$$' -fuzztime=$(FUZZTIME) -parallel=3
 	"$(OAK)" test --fuzz '^FuzzEndpointJoin$$' --seed 42 --runs 1000 ../../examples/networking
-	"$(OAK)" test --fuzz '^FuzzCidrPrefix$$' --seed 42 --runs 1000 ../../examples/networking
+	"$(OAK)" test --fuzz '^Fuzz(CidrPrefix|IPBytes)$$' --seed 42 --runs 1000 ../../examples/networking
 
 bench-net: native cli
 	python3 ../../benchmarks/net/run.py "$(OAK)"
