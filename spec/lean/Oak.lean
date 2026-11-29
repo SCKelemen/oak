@@ -22,6 +22,7 @@ import Oak.NativeBitwiseEnvelopeCorrectness
 import Oak.BitwiseSourceObjectParity
 import Oak.RiscVBitwiseELF
 import Oak.AArch64MinimalStartup
+import Oak.AArch64NestedCall
 import Oak.RiscVFramedBitwise
 import Oak.WasmControl
 import Oak.WasmCalls
