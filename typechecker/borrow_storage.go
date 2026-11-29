@@ -79,40 +79,38 @@ func (e *TypeEnvironment) ContainsBorrowStorage(typ Type) bool {
 
 func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]bool) bool {
 	info := e.borrowMetadata()
-	type status uint8
-	const (
-		unknown status = iota
-		visiting
-		owned
-		borrowed
-	)
-	// A back edge can hide a descriptor reachable through an ancestor's
-	// other fields. Only memoize absence after a complete traversal.
-	var backEdges uint64
-	finished := func(start uint64, found bool) status {
-		if found {
-			return borrowed
-		}
-		if start == backEdges {
-			return owned
-		}
-		return unknown
-	}
-	known := func(s status) (bool, bool) {
-		if s == visiting {
-			backEdges++
-		}
-		return s == borrowed, s != unknown
-	}
-	nominals := make(map[string]status)
+	// Probe each reachable state once per pass. A recursive back edge starts
+	// at false. Newly discovered positive facts persist across passes, so an
+	// earlier provisional false (including one used as a type argument) is
+	// reconsidered until the root is true or every reachable fact is stable.
+	// Storage is monotone: fields and variants combine by OR, and replacing
+	// an owned type argument by a borrowed one cannot remove stored borrows.
 	type storageNode struct {
-		typ     Type
-		context string
+		typ     Type   // nil for a nominal instance
+		context string // nominal name and its arguments' borrow-presence bits
 	}
-	structural := make(map[storageNode]status)
-	context := ""
-	var visit func(Type, map[string]bool) bool
-	visit = func(typ Type, bindings map[string]bool) (found bool) {
+	type presence struct {
+		borrowed bool
+		pass     int
+	}
+	facts := make(map[storageNode]presence)
+	pass := 1
+	var changed bool
+	resolve := func(node storageNode, compute func() bool) bool {
+		fact := facts[node]
+		if fact.borrowed || fact.pass == pass {
+			return fact.borrowed
+		}
+		facts[node] = presence{pass: pass}
+		if compute() {
+			facts[node] = presence{borrowed: true}
+			changed = true
+			return true
+		}
+		return false
+	}
+	var visit func(Type, map[string]bool, string) bool
+	visit = func(typ Type, bindings map[string]bool, context string) bool {
 		if typ == nil {
 			return false
 		}
@@ -130,72 +128,71 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 				return borrowed
 			}
 		}
-		if name, _, args, nominal := adtInstantiation(typ); nominal && info != nil {
-			def := info.adts[name]
-			if def == nil {
-				return false
-			}
-			// Abstract arguments to borrow presence. This finite state space
-			// terminates even for expanding recursion such as F[F[T]].
-			next := make(map[string]bool)
-			key := name + ":"
-			for i, parameter := range def.TypeParams {
-				borrowed := i < len(args) && visit(args[i], bindings)
-				next[parameter] = borrowed
-				if borrowed {
-					key += "1"
-				} else {
-					key += "0"
+		// Cache the expression before evaluating its arguments. In a DAG the
+		// same application can occur many times under the same bindings.
+		return resolve(storageNode{typ, context}, func() bool {
+			if name, _, args, nominal := adtInstantiation(typ); nominal && info != nil {
+				def := info.adts[name]
+				if def == nil {
+					return false
 				}
+				// Key payloads by argument presence. The number of such keys is
+				// finite even for expanding definitions such as F[F[T]].
+				next := make(map[string]bool, len(def.TypeParams))
+				key := name + ":"
+				for i, parameter := range def.TypeParams {
+					borrowed := i < len(args) && visit(args[i], bindings, context)
+					next[parameter] = borrowed
+					if borrowed {
+						key += "1"
+					} else {
+						key += "0"
+					}
+				}
+				return resolve(storageNode{context: key}, func() bool {
+					for _, variant := range def.Variants {
+						if visit(info.payloads[name][variant.Name], next, key) {
+							return true
+						}
+					}
+					return false
+				})
 			}
-			if result, ok := known(nominals[key]); ok {
-				return result
-			}
-			start := backEdges
-			nominals[key] = visiting
-			defer func() { nominals[key] = finished(start, found) }()
-			previous := context
-			context = key
-			defer func() { context = previous }()
-			for _, variant := range def.Variants {
-				if visit(info.payloads[name][variant.Name], next) {
-					return true
+			switch t := typ.(type) {
+			case *ArrayType:
+				return visit(t.ElementType, bindings, context)
+			case *RecordType:
+				for _, field := range t.Fields {
+					if visit(field, bindings, context) {
+						return true
+					}
+				}
+			case *UnionType:
+				for _, member := range t.Types {
+					if visit(member, bindings, context) {
+						return true
+					}
+				}
+			case *IntersectionType:
+				for _, member := range t.Types {
+					if visit(member, bindings, context) {
+						return true
+					}
 				}
 			}
 			return false
-		}
-		node := storageNode{typ, context}
-		if result, ok := known(structural[node]); ok {
-			return result
-		}
-		start := backEdges
-		structural[node] = visiting
-		defer func() { structural[node] = finished(start, found) }()
-		switch t := typ.(type) {
-		case *ArrayType:
-			return visit(t.ElementType, bindings)
-		case *RecordType:
-			for _, field := range t.Fields {
-				if visit(field, bindings) {
-					return true
-				}
-			}
-		case *UnionType:
-			for _, member := range t.Types {
-				if visit(member, bindings) {
-					return true
-				}
-			}
-		case *IntersectionType:
-			for _, member := range t.Types {
-				if visit(member, bindings) {
-					return true
-				}
-			}
-		}
-		return false
+		})
 	}
-	return visit(typ, parameters)
+	for {
+		changed = false
+		if visit(typ, parameters, "") {
+			return true
+		}
+		if !changed {
+			return false
+		}
+		pass++
+	}
 }
 
 // CheckedSIMDOperation identifies a resolved builtin, never a shadowing field.
@@ -356,6 +353,9 @@ func (e *TypeEnvironment) BorrowPaths(typ Type) ([]BorrowPath, bool) {
 		return true
 	}
 	if !visit(typ, nil, nil) {
+		if remaining == 0 && !e.ContainsBorrowStorage(typ) {
+			return nil, true
+		}
 		return nil, false
 	}
 	return paths, true

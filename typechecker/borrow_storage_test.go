@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -182,5 +183,130 @@ func TestBorrowStorageGraphOracle(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func cyclicBorrowStorageDiamond(backToRoot bool) (*TypeEnvironment, *RecordType) {
+	tc := New(object.NewEnvironment())
+	u8 := &PrimitiveType{Name: "u8"}
+	tc.adtTypes["Scalar"] = &object.ADTType{
+		Name: "Scalar", TypeParams: []string{"T"},
+		Variants: []*object.ADTVariantDef{{Name: "Item"}},
+	}
+	tc.adtPayloadTypes["Scalar"] = map[string]Type{"Item": &ADTType{Name: "T"}}
+	scalar := &GenericType{Name: "Scalar", TypeArgs: []Type{u8}}
+	leaf := &RecordType{Fields: map[string]Type{}}
+	root := leaf
+	for range 14 {
+		root = &RecordType{Fields: map[string]Type{"left": root, "right": root, "value": scalar}}
+	}
+	leaf.Fields["back"] = leaf
+	if backToRoot {
+		leaf.Fields["back"] = root
+	}
+	return tc.Env(), root
+}
+
+func BenchmarkBorrowStorageCyclicDiamond(b *testing.B) {
+	for _, backToRoot := range []bool{false, true} {
+		b.Run("backToRoot="+strconv.FormatBool(backToRoot), func(b *testing.B) {
+			env, root := cyclicBorrowStorageDiamond(backToRoot)
+			b.ReportAllocs()
+			for b.Loop() {
+				if env.ContainsBorrowStorage(root) {
+					b.Fatal("unexpected borrowed storage")
+				}
+			}
+		})
+	}
+}
+
+func TestBorrowStorageCyclicDiamonds(t *testing.T) {
+	for _, backToRoot := range []bool{false, true} {
+		env, root := cyclicBorrowStorageDiamond(backToRoot)
+		// A fixed array delegates its element to the storage-presence query.
+		array := &ArrayType{Length: 1, ElementType: root}
+		allocs := testing.AllocsPerRun(1, func() {
+			paths, complete := env.BorrowPaths(array)
+			if !complete || len(paths) != 0 {
+				t.Fatalf("borrow-free cyclic diamond, backToRoot=%t: %v, %t", backToRoot, paths, complete)
+			}
+		})
+		// One generic application per unfolded branch would allocate at least
+		// 2^14 times. The graph has only 15 distinct record nodes.
+		if allocs > 500 {
+			t.Errorf("backToRoot=%t: %.0f allocations on 15 record nodes", backToRoot, allocs)
+		}
+		root.Fields["data"] = &ArrayType{IsSpan: true, ElementType: &PrimitiveType{Name: "u8"}}
+		if paths, complete := env.BorrowPaths(array); complete || len(paths) != 0 {
+			t.Fatalf("borrowed cyclic diamond, backToRoot=%t: %v, %t", backToRoot, paths, complete)
+		}
+	}
+}
+
+// The phantom argument evaluates a parent before a sibling query of its
+// child. The child's initial back edge cannot establish permanent absence.
+func TestBorrowStorageProvisionalGenericArgument(t *testing.T) {
+	tc := New(object.NewEnvironment())
+	tc.adtTypes["Phantom"] = &object.ADTType{
+		Name: "Phantom", TypeParams: []string{"T"},
+		Variants: []*object.ADTVariantDef{{Name: "Empty"}},
+	}
+	parent := &UnionType{}
+	child := &ArrayType{Length: 1, ElementType: parent}
+	parent.Types = []Type{child, &ArrayType{IsSlice: true, ElementType: &PrimitiveType{Name: "u8"}}}
+	masked := &GenericType{Name: "Phantom", TypeArgs: []Type{parent}}
+	if tc.Env().ContainsBorrowStorage(masked) {
+		t.Fatal("the borrow in a phantom argument is not stored")
+	}
+	root := &UnionType{Types: []Type{masked, child}}
+	if !tc.Env().ContainsBorrowStorage(root) {
+		t.Fatal("the sibling stores the borrow reached through its parent")
+	}
+}
+
+func TestBorrowPathsBudgetOnOwnedGenericDiamond(t *testing.T) {
+	tc := New(object.NewEnvironment())
+	parameter := &ADTType{Name: "T"}
+	name := "Leaf"
+	tc.adtTypes[name] = &object.ADTType{Name: name, TypeParams: []string{"T"}, Variants: []*object.ADTVariantDef{{Name: "Value"}}}
+	tc.adtPayloadTypes[name] = map[string]Type{"Value": parameter}
+	for i := range 17 {
+		child := name
+		name = "Layer" + strconv.Itoa(i)
+		tc.adtTypes[name] = &object.ADTType{Name: name, TypeParams: []string{"T"}, Variants: []*object.ADTVariantDef{{Name: "Left"}, {Name: "Right"}}}
+		tc.adtPayloadTypes[name] = map[string]Type{
+			"Left":  &GenericType{Name: child, TypeArgs: []Type{parameter}},
+			"Right": &GenericType{Name: child, TypeArgs: []Type{parameter}},
+		}
+	}
+	root := func(arg Type) Type { return &GenericType{Name: name, TypeArgs: []Type{arg}} }
+	u8 := &PrimitiveType{Name: "u8"}
+	if paths, complete := tc.Env().BorrowPaths(root(u8)); !complete || len(paths) != 0 {
+		t.Fatal("a borrow-free shape has a complete empty list regardless of its unfolded size")
+	}
+	if paths, complete := tc.Env().BorrowPaths(root(&ArrayType{IsSlice: true, ElementType: u8})); complete || len(paths) != 0 {
+		t.Fatal("an over-budget shape containing a borrow must discard its partial list")
+	}
+}
+
+func TestBorrowStorageSharedGenericArguments(t *testing.T) {
+	tc := New(object.NewEnvironment())
+	tc.adtTypes["Pair"] = &object.ADTType{
+		Name: "Pair", TypeParams: []string{"T", "U"},
+		Variants: []*object.ADTVariantDef{{Name: "Left"}, {Name: "Right"}},
+	}
+	tc.adtPayloadTypes["Pair"] = map[string]Type{"Left": &ADTType{Name: "T"}, "Right": &ADTType{Name: "U"}}
+	var typ Type = &PrimitiveType{Name: "u8"}
+	for range 14 {
+		typ = &GenericType{Name: "Pair", TypeArgs: []Type{typ, typ}}
+	}
+	allocs := testing.AllocsPerRun(1, func() {
+		if tc.Env().ContainsBorrowStorage(typ) {
+			t.Fatal("shared scalar generic arguments were classified as borrowed")
+		}
+	})
+	if allocs > 500 {
+		t.Fatalf("%.0f allocations on 14 shared generic applications", allocs)
 	}
 }
