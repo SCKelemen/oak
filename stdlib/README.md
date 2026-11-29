@@ -182,6 +182,154 @@ exclusive or LSE forms on AArch64 and the fences and `lr`/`sc`/`amoswap.aqrl`
 forms on RISC-V (`compiler/e2e_rings_targets_test.go`), and the threaded
 harness cross-builds for both Linux targets.
 
+## Synchronization (`import("sync")`, `syncnative`, `syncsim`)
+
+`sync` is Go's `sync` and `sync/atomic` in Oak's terms: a mutex, a counting
+semaphore, a reader-writer mutex, a once cell, a wait group, a manual-reset
+event, a spin lock, a sequence lock and a striped counter, written — like
+the rings — as consumers of the language's atomics over storage the caller
+owns. A primitive is a record of `Atomic[T]` cells borrowed as a span; the
+primitive is element 0 of the span, its zero value is ready to use, nothing
+allocates. Library package only (qualified import), three packages:
+
+| Package | What it is | Needs |
+| --- | --- | --- |
+| `sync` | the portable core: every non-blocking operation, and every waiting operation as a *step machine* | atomics only — interpreter, `oak test`, freestanding |
+| `syncnative` | drives the step machines on operating-system threads; the blocking calls (`mutex_lock`, `sem_acquire`, …) | the parking shim `stdlib/native/oak_sync_host.c`, linked automatically (`Thread.Block`, `Os.Syscall`) |
+| `syncsim` | drives them one instruction at a time under the testing module's choice tape | `import(testing)` |
+
+```oak
+import("sync")
+import("syncnative")
+
+// record is what each thread runs; the caller owns the lock and the count.
+pub record: (m: [*]sync.Mutex, hits: [*]u64): () {
+  syncnative.mutex_lock(m)
+  hits[0] = hits[0] + u64(1)
+  syncnative.mutex_unlock(m)
+}
+
+main: (): i32 {
+  lock: [1]sync.Mutex
+  count: [1]u64
+  record(span(&lock), span(&count))
+  i32_bits_u32(u32_trunc_u64(count[0]))
+}
+```
+
+Oak has no way to start a thread: the platform layer (C, today) creates
+the threads and usually owns the primitives, handing them in as spans, as
+the test and benchmark harnesses do. A primitive declared in a function
+and lent down works as above. A primitive in a *top-level* array cannot
+currently be lent to these functions: the borrow checker treats every
+function that performs an atomic operation as touching every global owner
+(`OAK-B0102`, `borrowchecker/global_effects.go`), the same limit the rings
+have. The fix is pending upstream (`sam/atomic-global-effects`); this
+paragraph goes when it lands.
+
+**The split.** An operation that cannot wait is a plain function of `sync`.
+An operation that may wait is a step machine: `mutex_lock_step(m, w)` and
+its siblings take a thread-private `[*]Waiter`, perform at most one
+read-modify-write of the state word, and answer a `Step` — `Done`, `Again`
+(spin), `Prepare` (take a parking ticket), `Commit` (park with it), `Wake`.
+A release answers what its caller must wake. `syncnative` and `syncsim` are
+the two drivers of the same machines, so the code whose interleavings the
+simulation explores is the code that runs on threads. This is the port and
+realization pattern of `time`/`timenative`/`timesim` rather than `replace
+io => …`: a simulated park cannot have a blocking signature in a
+single-threaded simulator without coroutines (`120-io.md` section 6), so
+the shared surface is the step protocol, not a function that blocks.
+
+**Parking is an event count, not a futex**, and the reason is the FFI:
+`futex(2)` and `__ulock_wait` compare a word at an address, and
+`92-ffi.md` section 2.5.1 admits no span of `Atomic[T]` at the boundary, so
+the state word's address cannot reach a system call. The port is three
+operations on a 64-bit key — `prepare(key)` reads the key's wake epoch,
+`commit(key, ticket)` sleeps unless a wake came after the prepare,
+`wake(key, n)` advances the epoch and wakes up to `n` sleepers — which is
+Drepper's futex contract ("Futexes Are Tricky", sections 2–3) with the
+kernel's compare replaced by the epoch comparison. A waiter re-reads the
+state between `prepare` and `commit`; a waker changes the state before
+`wake`. A key is drawn once per primitive, at its first contended
+operation, so an uncontended primitive never calls the shim. The shim is
+256 buckets of a pthread mutex and an intrusive, doubly linked queue of
+sleepers — each node is the sleeping thread's own thread-local record, so
+parking allocates nothing and unlinking is O(1) — with one condition
+variable per thread (one file for Linux, macOS and the BSDs); a wake that
+finds nobody queued takes no lock. If the FFI later admits cell addresses, a futex realization can
+replace the shim without touching `sync`.
+
+| Primitive | Operations (`sync`) | Blocking (`syncnative`) | Notes |
+| --- | --- | --- | --- |
+| `Mutex` (16 bytes) | `mutex_try_lock`, `mutex_unlock` → wake one?, `mutex_is_locked`, `mutex_lock_step` | `mutex_lock`, `mutex_unlock` | Drepper's three-state lock: 0 free, 1 locked, 2 locked with a possible sleeper. Uncontended lock is one compare-exchange, unlock one exchange |
+| `Semaphore` (16) | `sem_init`, `sem_try_acquire(s, n)`, `sem_release(s, n)` → wake all?, `sem_available`, `sem_acquire_step` | `sem_acquire(s, n)`, `sem_release(s, n)` | permits and the waiter count in one 64-bit word, so registering and releasing cannot miss each other; n permits move in one atomic step; a release wakes every registered waiter (waking only n is unsound with mixed wants — model-checked) |
+| `RwMutex` (128, its own line) | `rw_try_read`, `rw_read_enter`, `rw_read_unlock` → wake a writer?, `rw_try_write`, `rw_write_unlock` → flags to wake, `rw_readers`, `rw_is_write_locked`, `rw_read_lock_step`, `rw_write_lock_step` | `rw_read_lock`/`rw_read_unlock`, `rw_write_lock`/`rw_write_unlock` | **writer-preferring**: once a writer waits, arriving readers queue behind it (no reader enters while a writer holds or waits); a writer's unlock wakes one writer and every reader. Readers cannot starve a writer; a steady stream of writers can starve readers. The read fast path is one fetch-add (Go's shape); `rw_read_enter` is that fast path, for the drivers |
+| `Once` (16) | `once_is_done`, `once_try_begin` → `Run`/`Ready`/`Busy`, `once_complete`, `once_wait_step` | `once_enter` (true to exactly one caller, which runs the initializer and calls `once_leave`) | Oak has no closure to pass, so the initializer sits between two calls |
+| `WaitGroup` (16) | `wg_add`, `wg_done` → wake all?, `wg_count`, `wg_wait_step` | `wg_done`, `wg_wait` | as in Go, an add from zero must be ordered before the wait it holds back |
+| `Event` (16) | `event_set` → wake all?, `event_reset`, `event_is_set`, `event_wait_step` | `event_set`, `event_wait` | manual reset (Zig's `ResetEvent`); shipped in place of a condition variable |
+| `SpinLock` (4) | `spin_try_lock`, `spin_lock`, `spin_unlock` | — | test-and-test-and-set, backoff doubling to 64 reads; the lock for a target with no parking realization. It never yields, and collapses when holders can be preempted (measured) |
+| `SeqLock` (4) | `seq_write_begin`/`seq_write_end`, `seq_read_begin`/`seq_read_valid` | — | readers never write; the payload must be `Atomic[T]` cells (release stores, relaxed loads), writers serialized by the caller |
+| `Counter` (128 per stripe) | `counter_add(c, stripe, n)`, `counter_sum(c)` | — | a striped statistics counter (LongAdder's shape): one cache line per stripe; the sum is a reduction, not a snapshot |
+| — | — | `relax`, `yield` | the spin hint and `sched_yield`, for a caller's own retry loop (a sequence-lock reader) |
+
+There is one way to do each thing: the non-blocking operations live in
+`sync` only (`syncnative` does not repeat them), and `syncnative` adds only
+what blocks. Sizes, alignments and offsets are listed in `sync.oak` and
+pinned by the tests. The small records are deliberately unpadded; the two
+whose word every participant writes (`RwMutex`, `Counter`) sit on a line of
+their own, 128 bytes because Apple's arm64 cores report a 128-byte line
+and Oak has no target constant for it.
+
+**Misuse.** The locks are not recursive, a primitive must not be copied
+(the language refuses), and unlocking is not checked against the locking
+thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
+or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
+count below zero, completing a once that is not running, an unbalanced
+sequence write. There is no poisoning.
+
+**Under contention.** No primitive is fair: a running thread may take a
+lock ahead of the waiter that was just woken, so progress is guaranteed
+for the group (some waiter always gets the lock — model-checked) and not
+for each thread (a waiter can starve — TLC prints the run). Nothing
+donates priority to a holder, as `os_unfair_lock` does: the port knows
+keys, not owners. There are no timeouts and no cancellation. Waiters spin
+briefly on a mutex (a mutex is held for a few instructions) and not at all
+on a semaphore or a reader-writer mutex, then park, so an oversubscribed
+machine does not burn its cores in spin loops.
+
+**Orderings.** The acquiring read-modify-write is `acquire`, the releasing
+one `release` (`acq_rel` where it must also see a key a waiter installed),
+advisory loads that only choose between retrying and spinning are
+`relaxed`; each non-`seq_cst` ordering is justified where it is used in
+`sync.oak`. No operation in `sync` needs `seq_cst`; the one store/load pair
+that does is inside the shim.
+
+**Evidence**, in four layers that are not interchangeable
+(`stdlib/VERIFICATION.md` has the detail). Tests of the compiled code:
+`compiler/e2e_stdlib_sync_test.go` walks every state machine through its
+transitions on one thread, checks the misuse traps and the layouts, and
+stresses every primitive on pthreads — a plain counter under the mutex,
+the spin lock and a binary semaphore; a counting semaphore's bound;
+readers never seeing a torn pair; 2000 once cells raced by eight threads;
+a wait group's and an event's waiters reading plain data written before
+the release; sequence-lock snapshots — plain and under ThreadSanitizer.
+Simulation of the Oak code: `examples/sync` (`oak test`) runs the same
+machines under `syncsim`, the tape choosing the thread at every step,
+checking exclusion, no lost wakeup and completion; seventeen seeded
+defects in `sync.oak` each fail it (`examples/sync/mutate.py`). Model
+checking of the algorithms: `spec/tla/sync`, one TLA+ module per
+primitive — TLC for safety and for liveness under fairness at two to four
+threads, Apalache for inductive invariants, and seeded defects TLC must
+refute; it found a lost wakeup in an earlier semaphore release that the
+tests had not. Proof: `Oak.Sync` (Lean, a hand model) proves mutual
+exclusion and no lost wakeup for the mutex, exclusion for the
+reader-writer mutex, conservation for the semaphore, at-most-once for the
+once cell and the wait group's count, for any number of threads, and the
+publication facts under the chosen orderings. None of the last three is a
+proof about the compiled code, and the parking shim is covered by the
+stress tests only. Costs are measured in
+[`benchmarks/sync/`](../benchmarks/sync/RESULTS.md).
+
 ## Reductions (`import("reduce")`)
 
 Reductions whose grouping is a language fact (`docs/spec/55-parallelism.md`

@@ -87,6 +87,59 @@ DH/ACME models under `spec/tamarin/crypto` do not prove those implementations.
 | `tensor` (rank-2 tensors over views: strides, transpose, row, matmul, relu, sum) | `e2e_stdlib_tensor_test.go` (`TestE2EStdlibTensor`, `TestStdlibTensorShapeTraps`) | — | expected matrices computed by hand in the test | `TensorExtracted.lean` | `TensorLaws.lean`: `at_transpose` (reading the transpose is reading the original with the indices swapped), `transpose_transpose`, `at_row`, `flat_index` (in a contiguous tensor the element `(gid / cols, gid % cols)` sits at `gid`, the kernel store idiom), `tensor_sum_spec` (the extracted loops compute the row-major left fold from zero, `tensorFold`, given fuel for the rows and columns) , `set_get` (read after write through a record's span field, now threaded by the extractor) | — | the matmul specification against the inner-product definition over a contiguous output | no | — |
 | `arena` (reservations over an owner) | `e2e_buffers_test.go` (`TestE2EOwnedBuffers`, `TestOwnedBufferRejections`), `e2e_ffi_inbound_test.go` | — | — | — | — | — | no laws | no | — |
 | `objc` (Objective-C runtime lookups; `c.msg_send`) | `e2e_ffi_objc_test.go` (`TestE2EMessageSendFoundation`, `TestMessageSendEmission`, `TestMessageSendRejections`, `TestMessageSendForbidsFailsClosed`, `TestMessageSendRecordsAssumptionAndStrictAdmits`, `TestMessageSendInterpreterRejects`) | — | Foundation (`NSString`, `NSNumber`, `NSValue`) on an arm64 Darwin host | — | — | — | no laws: each send is a recorded `OAK-B0122` assumption about the selector's signature; the `_stret`/`_fpret` targets are not supported | no | — |
+| `sync`, `syncnative`, `syncsim` (mutex, semaphore, reader-writer mutex, once, wait group, event, spin lock, sequence lock, striped counter; the parking port and its two realizations) | `e2e_stdlib_sync_test.go` (`TestE2EStdlibSyncSequential`, `…NativeSingleThread`, `…MisuseTraps`, `…LockArraySlice`, `…Threaded`, `…ThreadSanitizer`, `TestStdlibSyncRejectedUnderSimProfile`; the threaded harness also pins every record's size, alignment and offsets); `testrunner/sync_example_test.go` (`TestSyncExample`) | `sync/sync_test.oak`: `TestMutexParkAndWake`, `TestMutexWakeBeforeCommit`, `TestSemaphoreWideWaiterDoesNotAbsorbWake`, `PropertyMutexInterleavings`, `PropertySemaphoreInterleavings`, `PropertyRwMutexInterleavings`, `PropertyOnceInterleavings`, `PropertyWaitGroupInterleavings`, `PropertyEventInterleavings` (the Oak step machines under `syncsim`, the tape choosing the thread at every step: exclusion, no lost wakeup, completion under the fair schedule) | invariants written in the tests; ThreadSanitizer on the pthread harness; seeded defects: 17 of 17 in `sync.oak` fail the simulations (`examples/sync/mutate.py`, by hand); TLA+ model checking — see "Sync: three layers of model evidence" below | — (atomic operations are outside the extracted subset: `call to atomic_compare_exchange_acquire_relaxed is outside the extracted subset`) | hand model `Oak/Sync.lean`, counted transition systems, any number of threads: `Mutex.mutual_exclusion`, `Mutex.no_lost_wakeup`, `Mutex.sleeper_has_waker`, `Mutex.held_iff_word`, `Mutex.contended_unlock_enabled`, `Mutex.can_acquire` (possibility, not inevitability); `Rw.writer_excludes_all`, `Rw.readers_exclude_writers`, `Rw.count_accounts`; `Sem.conservation`, `Sem.held_le_initial`, `Sem.permits_field`, `Sem.waiters_field`, `Sem.release_keeps_waiters`; `Once.at_most_once`, `Once.returns_observe_done`; `Wg.counter_invariant`, `Wg.zero_means_all_done`, `Wg.count_field`; publication under the chosen orderings over `Oak.HappensBefore`: `mutex_data_race_free`, `rw_reader_data_race_free`, `rw_writer_data_race_free`, `once_init_data_race_free`, `wg_task_data_race_free`, `event_data_race_free`, `seq_validation_ordered` | — | no proof of liveness (model-checked only, at 2 to 4 threads); no primitive is starvation-free and the models show the starving runs; the Lean model has no parking for the semaphore, the reader-writer mutex, the wait group or the event (TLC and the simulations cover those); the spin lock, the sequence lock and the counter have tests only; the parking shim `native/oak_sync_host.c` is unproved and unmodeled; nothing relates the compiled code to any model but the tests; untested on Linux | no | separate harness `benchmarks/sync/RESULTS.md` (threads; against `pthread_mutex`, `os_unfair_lock`, a `__ulock` futex mutex, `pthread_rwlock`, Go `sync`) |
+
+## Sync: three layers of model evidence, 2026-11-29
+
+The lock algorithms of `sync` are checked three ways. They are different
+kinds of evidence about hand-written models of one algorithm
+(`spec/tla/sync/README.md` maps each Oak function to its TLA+ action and
+its Lean transition); none of them is a proof about the compiled code.
+
+**Lean** (`spec/lean/Oak/Sync.lean`): the theorems in the table above,
+for every number of threads, on a counted abstraction. Safety and one
+possibility result; no liveness.
+
+**TLC** (`spec/tla/sync`, `sh check.sh tlc`; TLC 1.8.0 pinned by
+`experiments/verification-poc`): every reachable state at the sizes
+listed; liveness under weak fairness of each thread's own steps. Each run
+finished in under a minute on the machine of the footer.
+
+| Module | Sizes (distinct states) | Invariants | Liveness | Shown not to hold |
+| --- | --- | --- | --- | --- |
+| `SyncMutex` | N=2 (120), N=3 (1,930) | `MutualExclusion`, `NoLostWakeup`, `IndInv` | `DeadlockFree` | `StarvationFree` (N=2 lasso) |
+| `SyncSemaphore` | N=2 (122), N=3 (2,300), N=4 (36,551) | `Conservation`, `SleepersRegistered`, `NoLostWakeup`, `IndInv` | `DeadlockFree` | `StarvationFree` (N=3) |
+| `SyncRwMutex` | N=2,W=1 (536), N=3,W=1 (15,244), N=3,W=2 (27,033) | `WriterExcludesAll`, `ReadersExcludeWriters`, `CountAccounts`, `NoLostWriterWakeup`, `NoLostReaderWakeup`, `IndInv`; action property `WriterPreference` | `DeadlockFree`; `WriterNotStarved` at W=1 | `ReaderNotStarved` (N=2, W=1) |
+| `SyncOnce` | N=2 (43), N=3 (465) | `AtMostOnce`, `ReturnsAfterDone`, `NoLostWakeup`, `IndInv` | `EveryCallReturns` | — |
+| `SyncWaitGroup` | N=2 (18), N=3 (35) | `CountInvariant`, `ReturnsAfterAll`, `NoLostWakeup`, `IndInv` | `WaitReturns` | `ReturnsAfterAll` under the documented misuse (N=3) |
+| `SyncEvent` | N=2 (18), N=3 (122) | `ReturnsAfterSet`, `NoLostWakeup`, `IndInv` | `WaitersReturn` | — |
+
+**Apalache** 0.63.0 (`sh check.sh apalache`): for each module and each
+size, `Init => IndInv`, `IndInv /\ Next => IndInv'` from any state
+satisfying `IndInv`, and `IndInv => Safety` — the safety property for all
+reachable states at that size by induction. Checked at N = 2, 3, 4 for
+`SyncMutex` (`MutualExclusion`, `NoLostWakeup`), `SyncSemaphore`
+(`Conservation`, `SleepersRegistered`), `SyncOnce` (`AtMostOnce`,
+`ReturnsAfterDone`, `NoLostWakeup`), `SyncWaitGroup` (`CountInvariant`,
+`ReturnsAfterAll`, `NoLostWakeup`) and `SyncEvent` (`ReturnsAfterSet`,
+`NoLostWakeup`), and at (N, W) = (2,1), (3,1), (3,2), (4,2) for
+`SyncRwMutex` (`WriterExcludesAll`, `ReadersExcludeWriters`,
+`CountAccounts`). Not parameterized over N. The semaphore's and the
+reader-writer mutex's no-lost-wakeup invariants are checked by TLC only.
+
+**Mutations** (`sh check.sh mutations`): 21 seeded defects, each refuted
+by TLC with the named property — the mutex's dropped wake, locked stored
+for contended, a woken waiter taking the lock as uncontended, a commit
+that ignores its ticket, a fast path that ignores the word; the
+semaphore's wake-n (the defect TLC found in the shipped code, since
+fixed), a release that never wakes, a waiter that does not register, a
+take without the check; the reader-writer mutex's missing wakes (last
+reader, phantom, forgotten readers, dropped flag), a reader that ignores a
+waiting writer, a writer that ignores readers; the once cell's missing
+wake and double win; the wait group's missing wake and early return; the
+event's missing wake and missing mark. Memory orderings are not in the
+models; a weakened ordering is caught by ThreadSanitizer instead (checked
+by hand: the mutex's unlock at `relaxed` is reported as a race).
 
 ## Scoped BLAKE3 additions, 2026-09-17
 
