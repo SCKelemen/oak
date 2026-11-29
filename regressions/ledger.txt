@@ -34,8 +34,6 @@ compiler-pipeline/f03-generic-function-at-generic-type                   fronten
 compiler-pipeline/f03-generic-function-at-generic-type                   build     compiler-pipeline F3
 compiler-pipeline/f03-generic-function-at-generic-type                   sanitize  compiler-pipeline F3
 
-diagnostics/f02-inline-unit-helper-assignment                            build     diagnostics F2
-diagnostics/f02-inline-unit-helper-assignment                            sanitize  diagnostics F2
 
 
 
