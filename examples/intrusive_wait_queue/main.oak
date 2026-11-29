@@ -1,0 +1,79 @@
+package main
+
+import("intrusive")
+
+// A wait queue with timeouts built on package intrusive: waiters queue in
+// FIFO order on a doubly linked list and, when they have a deadline, in an
+// addressable min-heap keyed by it. A waiter leaves either structure
+// knowing only its own index: a wake removes its timeout from the heap by
+// handle, a timeout or a cancel unlinks it from the middle of the queue in
+// O(1). Nothing is searched and nothing is allocated.
+
+WAITERS: u32 = 6
+QUEUE: u32 = 6
+
+// wait enqueues waiter w, with a timeout when deadline is not zero.
+wait: (queue: [*]intrusive.Link, slots: [*]intrusive.HeapSlot, pos: [*]u32, w: u32, deadline: u64): () {
+  intrusive.list_push_back(queue, QUEUE, w)
+  deadline != u64(0) ? { intrusive.heap_push(slots, pos, w, deadline) }
+}
+
+// wake_one wakes the longest-waiting waiter, or returns NIL.
+wake_one: (queue: [*]intrusive.Link, slots: [*]intrusive.HeapSlot, pos: [*]u32): u32 {
+  w: u32 = intrusive.list_pop_front(queue, QUEUE)
+  w != intrusive.NIL && intrusive.heap_contains(pos, w) ? { intrusive.heap_erase(slots, pos, w) }
+  w
+}
+
+// cancel removes waiter w wherever it is; a no-op when it is not waiting.
+cancel: (queue: [*]intrusive.Link, slots: [*]intrusive.HeapSlot, pos: [*]u32, w: u32): () {
+  intrusive.list_unlink(queue, w)
+  intrusive.heap_contains(pos, w) ? { intrusive.heap_erase(slots, pos, w) }
+}
+
+// expire times out the waiter with the earliest deadline if that deadline
+// is at or before now, and returns it, or NIL.
+expire: (queue: [*]intrusive.Link, slots: [*]intrusive.HeapSlot, pos: [*]u32, now: u64): u32 {
+  w: u32 = intrusive.heap_top(slots)
+  w != intrusive.NIL && intrusive.heap_key(slots, pos, w) <= now ? {
+    _ = intrusive.heap_pop(slots, pos)
+    intrusive.list_unlink(queue, w)
+    w
+  } | intrusive.NIL
+}
+
+main: (): i32 {
+  link_data: [7]intrusive.Link
+  slot_data: [7]intrusive.HeapSlot
+  pos_data: [6]u32
+  queue: [*]intrusive.Link = span(&link_data)
+  slots: [*]intrusive.HeapSlot = span(&slot_data)
+  pos: [*]u32 = span(&pos_data)
+  intrusive.links_init(queue)
+  intrusive.heap_init(slots)
+
+  wait(queue, slots, pos, u32(0), u64(0))
+  wait(queue, slots, pos, u32(1), u64(50))
+  wait(queue, slots, pos, u32(2), u64(20))
+  wait(queue, slots, pos, u32(3), u64(0))
+  wait(queue, slots, pos, u32(4), u64(30))
+
+  // Nothing is due at time 10.
+  assert(expire(queue, slots, pos, u64(10)) == intrusive.NIL)
+  // Waiter 2 times out at 20, from the middle of the queue.
+  assert(expire(queue, slots, pos, u64(25)) == u32(2))
+  assert(expire(queue, slots, pos, u64(25)) == intrusive.NIL)
+  // Waiter 3 gives up; cancelling twice is harmless.
+  cancel(queue, slots, pos, u32(3))
+  cancel(queue, slots, pos, u32(3))
+  // Wakes are FIFO over who is left: 0, then 1 (its timeout is disarmed).
+  assert(wake_one(queue, slots, pos) == u32(0))
+  assert(wake_one(queue, slots, pos) == u32(1))
+  assert(!intrusive.heap_contains(pos, u32(1)))
+  // Waiter 4 times out at 30; the queue and the heap are both empty.
+  assert(expire(queue, slots, pos, u64(100)) == u32(4))
+  assert(wake_one(queue, slots, pos) == intrusive.NIL)
+  assert(intrusive.list_is_empty(queue, QUEUE) && intrusive.heap_is_empty(slots))
+  assert(intrusive.list_validate(queue, QUEUE) && intrusive.heap_validate(slots, pos))
+  42
+}

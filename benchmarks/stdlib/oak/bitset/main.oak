@@ -1,10 +1,28 @@
 package main
 
 import("bitset")
+import("bitset_algebra")
 
 pub bench_count: (data: []u8, bits: u32): u32 {
   result: Result[u32, bitset.Error] = bitset.count_ones(data, bits)
   result ? | .Ok(count) => count | .Err(e) => u32(4294967295)
+}
+
+// Sum one-based positions so a missing or out-of-domain match changes the result.
+pub bench_find_sum: (data: []u8, bits: u32, value: Bool): u64 {
+  start: u32 = u32(0)
+  sum: u64 = u64(0)
+  while start < bits {
+    result: Result[Option[u32], bitset.Error] = bitset_algebra.bitset_find_next(data, bits, start, value)
+    result ?
+      | .Ok(item) => {
+        item ?
+          | .Some(index) => { start = index + u32(1); sum = sum + u64(start) }
+          | .None => { start = bits }
+      }
+      | .Err(e) => { start = bits; sum = u64(0) }
+  }
+  sum
 }
 
 main: (): i32 = 0

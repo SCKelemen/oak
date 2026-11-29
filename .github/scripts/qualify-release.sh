@@ -24,6 +24,30 @@ tar -C "$work" -xzf "$name.tar.gz"
 oak="$work/$name/oak"
 test "$("$oak" --version)" = "oak version $version"
 
+# The archive carries the notices of the third-party code in its binaries.
+# THIRD-PARTY-NOTICES.txt lists each binary, and names the Go that built the
+# extracted compiler and every module it records, each with its license files.
+notices="$work/$name/THIRD-PARTY-NOTICES.txt"
+test -s "$notices"
+test -s "$work/$name/UNICODE-LICENSE.txt"
+for file in oak "oak-libs/${host%-*}/${host#*-}/liboaknet.a" solver.wasm; do
+    test -f "$work/$name/$file"
+    grep -Fqx "$file" "$notices"
+done
+toolchain=$(go version "$oak" | awk '{ print $NF }')
+grep -Fqx "Go runtime and standard library $toolchain" "$notices"
+test -s "$work/$name/licenses/go@$toolchain/LICENSE"
+go version -m "$oak" | awk '$1 == "dep" { print $2, $3 }' > "$work/modules"
+test -s "$work/modules"
+while read -r module version; do
+    if ! grep -Fqx "$module $version" "$notices" ||
+        test -z "$(find "$work/$name/licenses/$module@$version" -type f -size +0)"; then
+        echo "the archive lacks the notices of $module $version" >&2
+        exit 1
+    fi
+done < "$work/modules"
+echo "the archive carries the notices of $(wc -l < "$work/modules" | tr -d ' ') compiler modules and $toolchain"
+
 mkdir "$work/app"
 cd "$work/app"
 cp "$root/examples/stdlib_ring.oak" "$root/examples/verification_quantum.oak" \
