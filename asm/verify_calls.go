@@ -509,6 +509,13 @@ func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, 
 			if lo.spanAlias == nil {
 				lo.spanAlias = map[string]string{}
 			}
+			// Preserve the length read from the ABI alongside the whole base.
+			// A table has a fixed extent even when the callee names it as a
+			// span and forwards it through another call.
+			if lo.spanLen == nil {
+				lo.spanOffset, lo.spanLen = map[string]*term{}, map[string]*term{}
+			}
+			lo.spanLen[param.Name.Value] = truncate(length, 32)
 			if recordArg, isRecordSpan := x.recordSpans[owner]; isRecordSpan {
 				// A span of records passed on: the callee's parameter is an
 				// alias of the caller's, its leaf memories the caller's.

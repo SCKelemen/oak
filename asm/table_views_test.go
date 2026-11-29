@@ -1,6 +1,7 @@
 package asm
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
@@ -82,6 +83,50 @@ func TestVerifyConstantTableViews(t *testing.T) {
 		"  clobber x9\n  adrl x9, data_S\n  ldrsb x0, [x9]\n  ret", map[string]Table{"data_S": {Size: 4, Elem: 1, Signed: true}})
 	if v.Kind != VerdictProven {
 		t.Fatalf("signed table view: %s: %s", v.Kind, v.Message)
+	}
+}
+
+// The callee's fourth element is in bounds only if the call passes the full
+// table. A shorter length changes the trap outcome even at the same base.
+func TestVerifyWholeTableViewCall(t *testing.T) {
+	const decl = "get: () -> u32"
+	source, err := parseSignatureWithBody(decl + " = {\n t: []u32 = view(&T)\n read(t)\n}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	read, err := parseSignatureWithBody("read: (v: []u32) -> u32 = v[3]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		length int
+		want   VerdictKind
+	}{{4, VerdictProven}, {3, VerdictMismatch}} {
+		body := fmt.Sprintf(` = {
+  clobber x0, x1, x30
+  frame 16
+  sub sp, sp, #16
+  str x30, [sp]
+  adrl x0, data_T
+  mov w1, #%d
+  bl read
+  ldr x30, [sp]
+  add sp, sp, #16
+  ret
+}`, tc.length)
+		unit, errs := ParseUnit("call.oakasm", decl+body)
+		if len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		fn := unit.Functions[0]
+		fn.Tables = map[string]Table{"data_T": {Size: 16, Elem: 4}}
+		fn.Callees = map[string]*ast.FunctionStatement{"read": read}
+		if findings := Check(fn, source, map[string]bool{"read": true}); len(findings) != 0 {
+			t.Fatalf("length %d: %v", tc.length, findings)
+		}
+		if v := Verify(fn, source, source.Body); v.Kind != tc.want {
+			t.Errorf("length %d: %s, want %s", tc.length, v.Message, tc.want)
+		}
 	}
 }
 
