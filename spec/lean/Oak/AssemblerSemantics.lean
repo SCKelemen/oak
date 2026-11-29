@@ -368,26 +368,63 @@ theorem ge_holds_eq_not_slt_w4 : ∀ l r : BitVec 4, condHolds .ge l r = !(l.slt
 theorem gt_holds_eq_slt_w4 : ∀ l r : BitVec 4, condHolds .gt l r = r.slt l := by decide
 theorem le_holds_eq_not_slt_w4 : ∀ l r : BitVec 4, condHolds .le l r = !(r.slt l) := by decide
 
-/-- At the contract widths the signed codes are proved by bit-blasting
-    (`bv_decide`: a SAT certificate checked by the kernel) — the same
-    decision the Go verifier makes, now as a theorem about the flag
-    definitions for every 32- and 64-bit operand pair. -/
-theorem lt_holds_eq_slt_w32 (l r : BitVec 32) : condHolds .lt l r = l.slt r := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem ge_holds_eq_not_slt_w32 (l r : BitVec 32) : condHolds .ge l r = !(l.slt r) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem gt_holds_eq_slt_w32 (l r : BitVec 32) : condHolds .gt l r = r.slt l := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem le_holds_eq_not_slt_w32 (l r : BitVec 32) : condHolds .le l r = !(r.slt l) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem lt_holds_eq_slt_w64 (l r : BitVec 64) : condHolds .lt l r = l.slt r := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem ge_holds_eq_not_slt_w64 (l r : BitVec 64) : condHolds .ge l r = !(l.slt r) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem gt_holds_eq_slt_w64 (l r : BitVec 64) : condHolds .gt l r = r.slt l := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem le_holds_eq_not_slt_w64 (l r : BitVec 64) : condHolds .le l r = !(r.slt l) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
+/-- Signed condition codes agree with two's-complement ordering at every
+width. Equal-sign operands have an exact mathematical difference. With
+opposite signs their ordering follows immediately from the two sign bits. -/
+theorem signed_lt_flags {w : Nat} (l r : BitVec w) : condHolds .lt l r = l.slt r := by
+  by_cases same : l.msb = r.msb
+  · have noOverflow : ¬ l.ssubOverflow r := by
+      rw [BitVec.ssubOverflow_eq, same]
+      cases r.msb <;> simp
+    have exactSub := BitVec.toInt_sub_of_not_ssubOverflow noOverflow
+    have sign : (l - r).msb = l.slt r := by
+      rw [← BitVec.slt_zero_eq_msb]
+      simp only [BitVec.slt, BitVec.toInt_zero, exactSub, decide_eq_decide]
+      omega
+    simp [condHolds, Cond.holds, flagsOf, same, sign]
+  · rw [BitVec.slt_eq_not_ult_of_msb_neq same, BitVec.ult_eq_msb_of_msb_neq same]
+    cases hl : l.msb <;> cases hr : r.msb <;> cases hd : (l - r).msb <;>
+      simp_all [condHolds, Cond.holds, flagsOf]
+
+theorem signed_ge_flags {w : Nat} (l r : BitVec w) : condHolds .ge l r = !(l.slt r) := by
+  rw [← signed_lt_flags]
+  change ((flagsOf l r).n == (flagsOf l r).v) = !((flagsOf l r).n != (flagsOf l r).v)
+  cases (flagsOf l r).n <;> cases (flagsOf l r).v <;> rfl
+
+theorem signed_gt_flags {w : Nat} (l r : BitVec w) : condHolds .gt l r = r.slt l := by
+  have z : (flagsOf l r).z = decide (l = r) :=
+    Bool.eq_iff_iff.mpr ((eq_holds_iff l r).trans (by simp))
+  change (!(flagsOf l r).z && condHolds .ge l r) = r.slt l
+  rw [z, signed_ge_flags]
+  by_cases e : l = r
+  · subst r; simp [BitVec.slt]
+  · have diff : l.toInt ≠ r.toInt := fun h => e (BitVec.toInt_inj.mp h)
+    have h : (¬ l.toInt < r.toInt) ↔ r.toInt < l.toInt := by omega
+    simp only [e, decide_false, Bool.not_false, Bool.true_and, BitVec.slt, ← decide_not, h]
+
+theorem signed_le_flags {w : Nat} (l r : BitVec w) : condHolds .le l r = !(r.slt l) := by
+  rw [← signed_gt_flags]
+  change ((flagsOf l r).z || ((flagsOf l r).n != (flagsOf l r).v)) =
+    !(!(flagsOf l r).z && ((flagsOf l r).n == (flagsOf l r).v))
+  cases (flagsOf l r).z <;> cases (flagsOf l r).n <;> cases (flagsOf l r).v <;> rfl
+
+/-- Named machine-width instances of the general condition-code proof. -/
+theorem lt_holds_eq_slt_w32 (l r : BitVec 32) : condHolds .lt l r = l.slt r :=
+  signed_lt_flags l r
+theorem ge_holds_eq_not_slt_w32 (l r : BitVec 32) : condHolds .ge l r = !(l.slt r) :=
+  signed_ge_flags l r
+theorem gt_holds_eq_slt_w32 (l r : BitVec 32) : condHolds .gt l r = r.slt l :=
+  signed_gt_flags l r
+theorem le_holds_eq_not_slt_w32 (l r : BitVec 32) : condHolds .le l r = !(r.slt l) :=
+  signed_le_flags l r
+theorem lt_holds_eq_slt_w64 (l r : BitVec 64) : condHolds .lt l r = l.slt r :=
+  signed_lt_flags l r
+theorem ge_holds_eq_not_slt_w64 (l r : BitVec 64) : condHolds .ge l r = !(l.slt r) :=
+  signed_ge_flags l r
+theorem gt_holds_eq_slt_w64 (l r : BitVec 64) : condHolds .gt l r = r.slt l :=
+  signed_gt_flags l r
+theorem le_holds_eq_not_slt_w64 (l r : BitVec 64) : condHolds .le l r = !(r.slt l) :=
+  signed_le_flags l r
 
 /-- `csel d, n, m, cond`: the first operand when the condition holds. -/
 def csel {w : Nat} (c : Cond) (f : Flags) (a b : BitVec w) : BitVec w :=

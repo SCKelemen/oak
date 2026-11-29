@@ -224,7 +224,7 @@ jobs:
       - name: Check parsed scalar expressions against the typed core
         env:
           OAK_REQUIRE_SCALAR_ELABORATION_LEAN: '1'
-        run: go test ./compiler -run '^TestScalarFrontendElaboration$' -count=1 -timeout=15m -v
+        run: go test ./compiler -run '^(TestScalarFrontendElaboration|TestGenericProjectionUsesSpecializationSymbols)$' -count=1 -timeout=15m -v
 
       - name: Require generated Lean namespace imports
         run: python3 .github/scripts/required_backend_tests.py lean-cli

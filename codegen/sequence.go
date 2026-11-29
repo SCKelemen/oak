@@ -165,13 +165,6 @@ func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 		if cg.custodyTransitionOperand(e) != nil {
 			return true
 		}
-	case *ast.MatchExpression:
-		// An ADT match has no expression-position lowering to hoist into.
-		if len(e.Arms) > 0 {
-			if _, isVariant := e.Arms[0].Pattern.(*ast.VariantPattern); isVariant {
-				return true
-			}
-		}
 	}
 	return false
 }
@@ -435,11 +428,8 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
 		}
 	case *ast.MatchExpression:
-		if cg.needsSequencing(e.Scrutinee, tc) {
+		if !cg.scalarMatch(e) || cg.captureMatchScrutinee(e) || cg.needsSequencing(e.Scrutinee, tc) {
 			return true
-		}
-		if cg.unhoistable(e) {
-			return false
 		}
 		for _, arm := range e.Arms {
 			if cg.needsSequencing(arm.Body, tc) {
@@ -662,12 +652,17 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		scrutinee := cg.sequence(e.Scrutinee, tc)
 		rebuilt := *e
 		rebuilt.Scrutinee = scrutinee
-		if !cg.unhoistable(e) {
-			for _, arm := range e.Arms {
-				if cg.needsSequencing(arm.Body, tc) {
-					return cg.hoistStatementForm(&rebuilt, e, tc)
-				}
+		if !cg.scalarMatch(e) {
+			return cg.hoistStatementForm(&rebuilt, e, tc)
+		}
+		for _, arm := range e.Arms {
+			if cg.needsSequencing(arm.Body, tc) {
+				return cg.hoistStatementForm(&rebuilt, e, tc)
 			}
+		}
+		if cg.captureMatchScrutinee(&rebuilt) {
+			rebuilt.Scrutinee = cg.hoist(scrutinee, e.Scrutinee, tc)
+			return &rebuilt
 		}
 		if scrutinee == e.Scrutinee {
 			return e
@@ -820,57 +815,10 @@ func (cg *CodeGenerator) hoistStatementForm(value, original ast.Expression, tc *
 func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.MatchExpression:
-		if trueBody, falseBody, isBool := boolMatchBranches(e); isBool {
-			condition := cg.sequence(e.Scrutinee, tc)
-			cg.write("  if ( ")
-			cg.emitCondition(condition, tc)
-			cg.output.WriteString(" ) {\n")
-			cg.indentLevel++
-			cg.assignTo(name, trueBody, tc)
-			cg.indentLevel--
-			cg.write("  } else {\n")
-			cg.indentLevel++
-			cg.assignTo(name, falseBody, tc)
-			cg.indentLevel--
-			cg.write("  }\n")
-			return
-		}
-		if cg.scalarMatch(e) {
-			scrutinee := cg.sequence(e.Scrutinee, tc)
-			if _, isIdent := scrutinee.(*ast.Identifier); !isIdent {
-				// Evaluated once, whatever the arms compare it with.
-				scrutinee = cg.hoist(scrutinee, e.Scrutinee, tc)
-			}
-			for i, arm := range e.Arms {
-				last := i == len(e.Arms)-1
-				literal, isLiteral := arm.Pattern.(*ast.LiteralPattern)
-				if last || !isLiteral {
-					if i > 0 {
-						cg.write("  else {\n")
-					} else {
-						cg.write("  {\n")
-					}
-				} else {
-					if i > 0 {
-						cg.write("  else if ( ")
-					} else {
-						cg.write("  if ( ")
-					}
-					cg.emitExpressionFragment(scrutinee, tc)
-					cg.output.WriteString(" == ")
-					cg.emitExpressionFragment(literal.Value, tc)
-					cg.output.WriteString(" ) {\n")
-				}
-				cg.indentLevel++
-				cg.assignTo(name, arm.Body, tc)
-				cg.indentLevel--
-				cg.write("  }\n")
-				if last || !isLiteral {
-					break
-				}
-			}
-			return
-		}
+		cg.emitMatchBranches(e, tc, func(body ast.Expression) {
+			cg.assignTo(name, body, tc)
+		})
+		return
 	case *ast.InfixExpression:
 		if e.Operator == "&&" || e.Operator == "||" {
 			left := cg.sequence(e.Left, tc)
@@ -924,6 +872,19 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 	cg.write(fmt.Sprintf("  %s = ", name))
 	cg.emitExpressionFragment(value, tc)
 	cg.output.WriteString(";\n")
+}
+
+// Tag and literal guards can read the scrutinee several times, or skip it
+// for a wildcard. A Boolean conditional already evaluates it exactly once.
+func (cg *CodeGenerator) captureMatchScrutinee(match *ast.MatchExpression) bool {
+	if _, _, conditional := boolMatchBranches(match); conditional {
+		return false
+	}
+	switch match.Scrutinee.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral, *ast.Boolean:
+		return false
+	}
+	return true
 }
 
 // scalarMatch reports a match whose arms are literal or wildcard patterns —

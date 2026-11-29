@@ -171,3 +171,30 @@ func TestOakLeanAgrees(t *testing.T) {
 		})
 	}
 }
+
+// The source solver must preserve the membership predicate or decline the
+// file before emitting verdicts from unconstrained base values.
+func TestSolverRefinementMembership(t *testing.T) {
+	const source = `Empty: type = u8 where value < u8(0)
+empty_first: theorem (e: Empty, x: u32) = false
+empty_last: theorem (x: u32, e: Empty) = false
+`
+	file := filepath.Join(t.TempDir(), "empty.oak")
+	if err := os.WriteFile(file, []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"go", "oak", "self"} {
+		t.Run(solver, func(t *testing.T) {
+			code, output := oak(t, "prove", "--solver", solver, "--cross", "go", file)
+			if strings.Contains(output, "refuted   ") || strings.Contains(output, "counterexample") {
+				t.Fatal(output)
+			}
+			if solver == "self" && code != 0 && strings.Contains(output, "outside the Oak parser's subset") && !strings.Contains(output, "decided   ") {
+				return
+			}
+			if code != 0 || !strings.Contains(output, "decided   empty_first:") || !strings.Contains(output, "decided   empty_last:") {
+				t.Fatalf("exit %d: %s", code, output)
+			}
+		})
+	}
+}
