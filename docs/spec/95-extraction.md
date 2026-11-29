@@ -1162,10 +1162,14 @@ the compiler compiles, up to the extractor and the compiler being correct:
   quotient filter has bounds, failure frames, the empty-slot path and
   kernel-decided traces in `…QuotientLaws.lean`; `…QuotientInvariant.lean`
   states its structural invariant and the abstraction to a multiset of
-  fingerprints (`Layout`, `QfRep`), shows the empty table satisfies it, and
+  fingerprints (`Layout`, `QfRep`), shows the empty table satisfies it,
   proves a lookup exact on every state that does
-  (`quotient_contains_correct`). That insert and delete preserve the
-  invariant is not proved.
+  (`quotient_contains_correct`), and proves that a successful insert
+  preserves it and adds exactly the key's fingerprint
+  (`quotient_add_correct`), which gives no false negatives and persistence
+  for the quotient filter too (`quotient_add_then_contains`,
+  `quotient_add_preserves_contains`). That delete preserves the invariant
+  and removes one copy is not proved.
   False-positive rates are not theorems. The bit-level facts are
   `bv_decide` facts and carry its native-checker axioms.
   `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped

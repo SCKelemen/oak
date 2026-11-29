@@ -3348,9 +3348,12 @@ Lookups walk a cluster with data-dependent branches and are the slowest of
 the family; merge, resize, and the rank-and-select layout are not provided.
 The structural invariant (runs sorted, contiguous and in quotient order,
 metadata bits consistent, count cells exact) is stated over the Lean
-extraction, and a lookup is proved exact on every table that satisfies it;
-that `quotient_add` and `quotient_remove` preserve it is tested against the
-canonical layout after every operation, not proved.
+extraction; a lookup is proved exact on every table that satisfies it, and
+a successful `quotient_add` is proved to preserve it and add exactly the
+key's fingerprint, so an added key is found whatever was added before or
+after it. That `quotient_remove` preserves the invariant and removes one
+copy is tested against the canonical layout after every operation, not
+proved.
 
 **Xor.** Static: built once from a view of pairwise-distinct key hashes over
 caller scratch (`xor_scratch_words` words), queried with three reads and no
