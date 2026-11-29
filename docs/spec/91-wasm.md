@@ -84,13 +84,21 @@ needs no code. A binding whose initializer is not a compile-time constant
 (`OAK-T0501`, which the C backend also rejects) or that is placed in a linker
 section refuses the whole module, even when no function reads it.
 
-A read lowers to a constant exactly for a typed scalar binding that no statement
+A scalar read lowers to a constant for a typed scalar binding that no statement
 assigns, index-assigns, borrows or addresses, whose constant initializer folds
 at its checked width ([constant globals](90-backend.md#8a-constant-globals)), or
-which is declared without an initializer (zero, or `false`). Every other read
-refuses at that read with its reason: a written global (no mutable static
+which is declared without an initializer (zero, or `false`). Other scalar reads
+refuse with the corresponding reason: a written global (no mutable static
 storage), a measured constant (its value is the load's, and there is no hook), a
 target constant (a foreign header's), or storage of a type that needs memory.
+
+An initialized, immutable fixed array of 1–64 scalar integers or booleans
+can also be read as a lookup table. Its initializer may use earlier immutable
+scalar constants. The compiler evaluates each element at its declared width,
+emits the values as SSA constants and applies the ordinary full-width bounds
+check to dynamic indexes. Copying the table into a local produces an owned
+array. Taking the address of the global, borrowing it or writing an element
+requires storage outside this profile.
 
 ### 2.2 Statements, break and assert
 

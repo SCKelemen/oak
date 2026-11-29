@@ -735,13 +735,13 @@ func evalBangOperatorExpression(right object.Object) object.Object {
 	}
 }
 
-// evalUnsignedInfix evaluates division, modulo, and ordering in the
+// evalUnsignedInfix evaluates division, modulo, shifts, and ordering in the
 // unsigned width the checker recorded for the operator, so u64 values above
 // 2^63 divide and compare as the compiled code does; it returns nil when the
 // operator or the recorded width does not call for it.
 func evalUnsignedInfix(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
 	switch operator {
-	case "/", "%", "<", ">", "<=", ">=":
+	case "/", "%", "<", ">", "<=", ">=", "<<", ">>":
 	default:
 		return nil
 	}
@@ -760,6 +760,17 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 	}
 	a, b := uint64(l.Value)&widthMask(bits), uint64(r.Value)&widthMask(bits)
 	switch operator {
+	case "<<", ">>":
+		// The count retains its own checked value. Narrowing it to the
+		// left operand's width before testing would hide oversized counts.
+		count := uint64(r.Value)
+		if count >= uint64(bits) {
+			return newError("shift count out of range: %s", r.Inspect())
+		}
+		if operator == "<<" {
+			return &object.Integer{Value: int64((a << count) & widthMask(bits))}
+		}
+		return &object.Integer{Value: int64(a >> count)}
 	case "/":
 		if b == 0 {
 			return newError("division by zero")
