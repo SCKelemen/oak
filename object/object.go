@@ -315,6 +315,12 @@ type Environment struct {
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
 	variantResolution func(*ast.VariantExpression) (string, bool)
+	// layoutValues, when set, reports the number the compiler's layout
+	// model gave the size_of/align_of/offset_of query recorded at a callee
+	// token (docs/spec/40-records.md section 6b). Only the scope it was
+	// installed on holds it: LayoutValue reads through the chain, so
+	// opening a scope copies nothing.
+	layoutValues func(token.Token) (uint32, bool)
 }
 
 func NewEnvironment() *Environment {
@@ -718,13 +724,28 @@ func (e *Environment) SetArithmeticWidths(oracle func(token.Token) (string, bool
 }
 
 // SetCheckedTypes installs the source checker's arithmetic and constructor
-// decisions. Enclosed scopes carry these read-only queries into calls.
+// decisions, and the layout numbers recorded with it. Enclosed scopes carry
+// these read-only queries into calls.
 func (e *Environment) SetCheckedTypes(checker interface {
 	ArithmeticType(token.Token) (string, bool)
 	VariantResolution(*ast.VariantExpression) (string, bool)
+	LayoutValue(token.Token) (uint32, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
 	e.variantResolution = checker.VariantResolution
+	e.layoutValues = checker.LayoutValue
+}
+
+// LayoutValue reports the layout model's answer to the query recorded at
+// tok, if a checker is installed in this environment or an enclosing one
+// and the model placed the queried type.
+func (e *Environment) LayoutValue(tok token.Token) (uint32, bool) {
+	for env := e; env != nil; env = env.outer {
+		if env.layoutValues != nil {
+			return env.layoutValues(tok)
+		}
+	}
+	return 0, false
 }
 
 func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {

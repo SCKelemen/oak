@@ -400,6 +400,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	cg.emittingBodies = true
 	cg.emitFunctionPrototypes(program)
 	cg.emitStaticAsserts(program, tc)
+	cg.emitLayoutAgreement(tc)
 	cg.emitAsmUnits()
 	cg.liftedOffset = cg.output.Len()
 
@@ -2058,6 +2059,14 @@ func programReturnsNever(program *ast.Program) bool {
 // compile-time check (a negative array size in a sizeof type is a C
 // constraint violation, so a false condition fails the build). Reports
 // whether the invocation was one of these.
+//
+// Oak decides every static_assert before this backend runs
+// (compiler/static_assert.go, docs/spec/40-records.md section 6b). A claim
+// that holds is removed, or left as `static_assert(true)` where its
+// statement yields its block's value, so the C compiler never evaluates a
+// claim's arithmetic; the numbers the claim read are asserted separately
+// (emitLayoutAgreement). Only a pipeline that runs this emitter without
+// that stage hands the C compiler a claim to check.
 func (cg *CodeGenerator) emitLayoutBuiltin(ident *ast.Identifier, e *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
 	switch ident.Value {
 	case "address_of":
@@ -2111,7 +2120,9 @@ func (cg *CodeGenerator) emitConstantExpression(expr ast.Expression, tc *typeche
 }
 
 // emitStaticAsserts emits top-level static_assert statements as typedef
-// assertions once every type and global they may mention exists.
+// assertions once every type and global they may mention exists. The Check
+// stage removes every top-level claim it decided (compiler/static_assert.go),
+// so none reaches here through it.
 func (cg *CodeGenerator) emitStaticAsserts(program *ast.Program, tc *typechecker.TypeChecker) {
 	count := 0
 	for _, stmt := range program.Statements {

@@ -1,0 +1,378 @@
+package compiler
+
+// Oak's layout model for the layout builtins (docs/spec/40-records.md
+// sections 6, 6a and 6b): `size_of[T]()`, `align_of[T]()` and
+// `offset_of[T](field)` are numbers Oak computes. A static_assert is decided
+// with them on every lane (compiler/static_assert.go) and the interpreter
+// evaluates the builtins to them. The checker records each query by
+// position (typechecker/layout_builtins.go); this file answers them from
+// the placement policies both backends already read: the primitive table
+// semir.FieldRepresentations and semir.RecordLayoutWithSpec (the
+// transliterations of Oak.RecordLayout and Oak.LayoutSpec), and
+// semir.TaggedUnionLayout for a tagged union.
+//
+// The C compiler is no longer the authority on the numbers. It is a second
+// opinion: wherever C is emitted, the backend asserts that `sizeof`,
+// `_Alignof` and `offsetof` over the emitted type equal each answer given
+// here (codegen/layout_agreement.go), so a disagreement between the two
+// models stops the C build instead of becoming two programs.
+//
+// What a field may be is the C emitter's rule (codegen/records.go,
+// naturalFieldRepresentation), restated over the same table so the answers
+// are the numbers the emitted assertions ratify: a type the table cannot
+// place leaves its record without a layout, and a query over it without an
+// answer.
+
+import (
+	"fmt"
+
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/semir"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// layoutPointerBytes is the size and alignment of a pointer on the recorded
+// LP64 target model (docs/spec/92-ffi.md section 2.4): a function-typed
+// field (docs/spec/90-backend.md section 9) and the base of a view or span.
+const layoutPointerBytes = 8
+
+// layoutModel places the program's concrete types on demand.
+type layoutModel struct {
+	tc *typechecker.TypeChecker
+	// records, unions and refinements are the concrete type declarations:
+	// the declared ones and every instantiation of a template the checker
+	// recorded, the set the native lane places (lowerNativeBodies) and the
+	// C backend emits. A refinement maps to its base type.
+	records     map[string]*ast.RecordLiteral
+	unions      map[string]*ast.ADTType
+	refinements map[string]ast.Expression
+	placed      map[string]layoutPlacement
+	placing     map[string]bool
+}
+
+// layoutPlacement is one type's placement, or why it has none.
+type layoutPlacement struct {
+	layout semir.Representation
+	err    error
+}
+
+// newLayoutModel reads the type declarations of a checked program.
+func newLayoutModel(root *ast.Program, tc *typechecker.TypeChecker) *layoutModel {
+	model := &layoutModel{
+		tc:          tc,
+		records:     map[string]*ast.RecordLiteral{},
+		unions:      map[string]*ast.ADTType{},
+		refinements: map[string]ast.Expression{},
+		placed:      map[string]layoutPlacement{},
+		placing:     map[string]bool{},
+	}
+	if root == nil || tc == nil {
+		return model
+	}
+	templates := map[string]*ast.ADTType{}
+	declare := func(declaration *ast.ADTType) {
+		name := declaration.Name.Value
+		if declaration.Refinement != nil {
+			// A refinement has its base's representation
+			// (docs/spec/20-types.md section 12).
+			if len(declaration.Variants) == 1 && declaration.Variants[0].Payload != nil {
+				model.refinements[name] = declaration.Variants[0].Payload
+			}
+			return
+		}
+		if literal, isRecord := recordShape(declaration); isRecord {
+			model.records[name] = literal
+			return
+		}
+		model.unions[name] = declaration
+	}
+	for _, statement := range root.Statements {
+		declaration, isADT := statement.(*ast.ADTType)
+		if !isADT || declaration.Name == nil {
+			continue
+		}
+		if len(declaration.TypeParams) > 0 {
+			templates[declaration.Name.Value] = declaration
+			continue
+		}
+		declare(declaration)
+	}
+	for _, specialized := range specializedInstantiationDeclarations(tc, templates) {
+		name := specialized.Name.Value
+		_, isRecord := model.records[name]
+		_, isUnion := model.unions[name]
+		_, isRefinement := model.refinements[name]
+		if isRecord || isUnion || isRefinement {
+			// A declared type owns the name; the C backend refuses the
+			// collision itself.
+			continue
+		}
+		declare(specialized)
+	}
+	return model
+}
+
+// answer is the number of one recorded query, or why the model has none.
+func (m *layoutModel) answer(query typechecker.LayoutQuery) (uint32, error) {
+	if !query.Record {
+		rep, err := m.primitive(query.TypeName)
+		if err != nil {
+			return 0, err
+		}
+		switch query.Kind {
+		case "size_of":
+			return rep.Size, nil
+		case "align_of":
+			return rep.Alignment, nil
+		}
+		return 0, fmt.Errorf("%s has no fields", query.TypeName)
+	}
+	layout, err := m.named(query.TypeName)
+	if err != nil {
+		return 0, err
+	}
+	switch query.Kind {
+	case "size_of":
+		return layout.Size, nil
+	case "align_of":
+		return layout.Alignment, nil
+	case "offset_of":
+		for _, field := range layout.Fields {
+			if field.Name == query.Field {
+				return field.Offset, nil
+			}
+		}
+		if layout.Kind == semir.RepresentationTaggedUnion && query.Field == "payload" {
+			return 0, fmt.Errorf("tagged union %s has no payload: none of its variants carries one", query.TypeName)
+		}
+		return 0, fmt.Errorf("%s has no field %s", query.TypeName, query.Field)
+	}
+	return 0, fmt.Errorf("%s is not a layout query", query.Kind)
+}
+
+// primitive places a primitive type by name. The machine-sized names take
+// the width the target's data model gives them (docs/spec/20-types.md
+// section 11; typechecker.FixedWidthName) and then the table's placement.
+func (m *layoutModel) primitive(name string) (semir.RecordFieldRepresentation, error) {
+	if rep, ok := semir.FieldRepresentations[name]; ok {
+		return rep, nil
+	}
+	if m.tc != nil {
+		if fixed := m.tc.FixedWidthName(name); fixed != "" {
+			if rep, ok := semir.FieldRepresentations[fixed]; ok {
+				return rep, nil
+			}
+		}
+	}
+	return semir.RecordFieldRepresentation{}, fmt.Errorf("%s has no placement in the layout model (semir.FieldRepresentations)", name)
+}
+
+// named places a declared record or tagged union once.
+func (m *layoutModel) named(name string) (semir.Representation, error) {
+	if done, ok := m.placed[name]; ok {
+		return done.layout, done.err
+	}
+	if m.placing[name] {
+		return semir.Representation{}, fmt.Errorf("%s contains itself by value", name)
+	}
+	m.placing[name] = true
+	var placement layoutPlacement
+	if record, isRecord := m.records[name]; isRecord {
+		placement.layout, placement.err = m.placeRecord(name, record)
+	} else if union, isUnion := m.unions[name]; isUnion {
+		placement.layout, placement.err = m.placeUnion(name, union)
+	} else {
+		placement.err = fmt.Errorf("%s is not a declared record or tagged union of this program", name)
+	}
+	delete(m.placing, name)
+	m.placed[name] = placement
+	return placement.layout, placement.err
+}
+
+// placeRecord is the placement of a declared record under its layout spec
+// (docs/spec/40-records.md sections 6 and 6a), as the C backend emits and
+// asserts it (codegen/records.go, emitRecordTypeDef).
+func (m *layoutModel) placeRecord(name string, record *ast.RecordLiteral) (semir.Representation, error) {
+	if len(record.FieldOrder) == 0 {
+		return semir.Representation{}, fmt.Errorf("record %s has no fields, and so no layout", name)
+	}
+	spec := semir.RecordLayoutSpec{}
+	if record.Layout != nil {
+		spec.Packed = record.Layout.Packed
+		spec.Align = record.Layout.Align
+		spec.NoPadding = record.Layout.NoPadding
+	}
+	fields := make([]semir.RecordFieldRepresentation, 0, len(record.FieldOrder))
+	for _, field := range record.FieldOrder {
+		rep, err := m.member(field.Value)
+		if err != nil {
+			return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s: %w", name, field.Name, err)
+		}
+		if spec.Packed {
+			// Dense placement can land an atomic cell unaligned, and a
+			// raised member alignment contradicts it (section 6a).
+			if _, isAtomic := atomicCarrierOf(field.Value); isAtomic {
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot hold the atomic field %s", name, field.Name)
+			}
+			if field.Align != 0 {
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: a packed record cannot raise the alignment of field %s", name, field.Name)
+			}
+		}
+		if field.Align != 0 {
+			if field.Align < rep.Alignment {
+				return semir.Representation{}, fmt.Errorf("record %s has no layout: field %s declares alignment %d, below its natural alignment %d", name, field.Name, field.Align, rep.Alignment)
+			}
+			rep.Alignment = field.Align
+		}
+		rep.Name = field.Name
+		fields = append(fields, rep)
+	}
+	layout, err := semir.RecordLayoutWithSpec(fields, spec)
+	if err != nil {
+		return semir.Representation{}, fmt.Errorf("record %s has no layout: %w", name, err)
+	}
+	return layout, nil
+}
+
+// placeUnion is the placement of a tagged union as the C backend emits it
+// (docs/spec/92-ffi.md section 2.6): the u32 tag, then the union of every
+// payload. Its fields are `tag` and, when a variant carries one, `payload`.
+func (m *layoutModel) placeUnion(name string, union *ast.ADTType) (semir.Representation, error) {
+	payloads := []semir.RecordFieldRepresentation{}
+	for _, variant := range union.Variants {
+		if variant == nil || variant.Name == nil || variant.Payload == nil || unitPayload(variant.Payload) {
+			continue
+		}
+		rep, err := m.member(variant.Payload)
+		if err != nil {
+			return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: variant %s: %w", name, variant.Name.Value, err)
+		}
+		rep.Name = variant.Name.Value
+		payloads = append(payloads, rep)
+	}
+	layout, err := semir.TaggedUnionLayout(payloads)
+	if err != nil {
+		return semir.Representation{}, fmt.Errorf("tagged union %s has no layout: %w", name, err)
+	}
+	return layout, nil
+}
+
+// member is the size and natural alignment of one field or payload type.
+func (m *layoutModel) member(typeExpr ast.Expression) (semir.RecordFieldRepresentation, error) {
+	unplaced := func() (semir.RecordFieldRepresentation, error) {
+		return semir.RecordFieldRepresentation{}, fmt.Errorf("the type %s has no established placement", typeExpr.String())
+	}
+	of := func(layout semir.Representation, err error) (semir.RecordFieldRepresentation, error) {
+		if err != nil {
+			return semir.RecordFieldRepresentation{}, err
+		}
+		return semir.RecordFieldRepresentation{Size: layout.Size, Alignment: layout.Alignment}, nil
+	}
+	// An atomic cell is placed as its carrier (docs/spec/65-machine-memory.md
+	// section 1).
+	if carrier, isAtomic := atomicCarrierOf(typeExpr); isAtomic {
+		if rep, ok := semir.FieldRepresentations[carrier]; ok {
+			return rep, nil
+		}
+		return unplaced()
+	}
+	// An application of a record or union template (Idx[Thread],
+	// Ring[u8, 4]) is the instantiation the checker recorded for it.
+	if mangled, isApplication := m.tc.ADTApplicationName(typeExpr); isApplication {
+		return of(m.named(mangled))
+	}
+	// A function-typed field is a plain function pointer.
+	if _, isFunction := typeExpr.(*ast.FunctionTypeExpression); isFunction {
+		return semir.RecordFieldRepresentation{Size: layoutPointerBytes, Alignment: layoutPointerBytes}, nil
+	}
+	if index, isIndex := typeExpr.(*ast.IndexExpression); isIndex {
+		if index.Dot {
+			return unplaced()
+		}
+		// A generic refinement applied to literals is its specialization
+		// (docs/spec/20-types.md section 12.1).
+		if name, isRefinement := m.tc.RefinementApplicationName(index); isRefinement {
+			return m.member(&ast.Identifier{Token: index.Token, Value: name})
+		}
+		// A view, a span, and a Buffer (docs/spec/92-ffi.md sections 2.4
+		// and 2.8.6) are the {base, len} struct: a pointer and a u32.
+		marker, isMarker := index.Index.(*ast.Identifier)
+		if isBufferType(index) || (isMarker && (marker.Value == "" || marker.Value == "*")) {
+			return of(semir.NaturalRecordLayout([]semir.RecordFieldRepresentation{
+				{Name: "base", Size: layoutPointerBytes, Alignment: layoutPointerBytes},
+				{Name: "len", Size: 4, Alignment: 4},
+			}))
+		}
+		// An owned array [N]T is N contiguous elements at the element's
+		// alignment.
+		if length, isFixed := index.Index.(*ast.IntegerLiteral); isFixed && length.Value > 0 {
+			element, err := m.member(index.Left)
+			if err != nil {
+				return semir.RecordFieldRepresentation{}, err
+			}
+			total := uint64(element.Size) * uint64(length.Value)
+			if total > uint64(^uint32(0)) {
+				return semir.RecordFieldRepresentation{}, fmt.Errorf("the array %s is larger than a u32 can count", typeExpr.String())
+			}
+			return semir.RecordFieldRepresentation{Size: uint32(total), Alignment: element.Alignment}, nil
+		}
+		return unplaced()
+	}
+	name, isName := typeExpr.(*ast.Identifier)
+	if !isName {
+		return unplaced()
+	}
+	if base, isRefinement := m.refinements[name.Value]; isRefinement {
+		if m.placing[name.Value] {
+			return semir.RecordFieldRepresentation{}, fmt.Errorf("the refinement %s is its own base", name.Value)
+		}
+		m.placing[name.Value] = true
+		rep, err := m.member(base)
+		delete(m.placing, name.Value)
+		return rep, err
+	}
+	// A scalar, or a fixed vector under its library name (simd.F32x4).
+	if rep, ok := semir.FieldRepresentations[name.Value]; ok {
+		return rep, nil
+	}
+	_, isRecord := m.records[name.Value]
+	_, isUnion := m.unions[name.Value]
+	if isRecord || isUnion {
+		return of(m.named(name.Value))
+	}
+	return unplaced()
+}
+
+// atomicCarrierOf reads the carrier of an `Atomic[T]` cell type.
+func atomicCarrierOf(typeExpr ast.Expression) (string, bool) {
+	index, isIndex := typeExpr.(*ast.IndexExpression)
+	if !isIndex || index.Dot {
+		return "", false
+	}
+	base, isBase := index.Left.(*ast.Identifier)
+	carrier, isCarrier := index.Index.(*ast.Identifier)
+	if !isBase || !isCarrier || base.Value != "Atomic" || !semir.AtomicCarrierAllowed(carrier.Value) {
+		return "", false
+	}
+	return carrier.Value, true
+}
+
+// isBufferType recognizes the type syntax Buffer[T] and Buffer[T, S]
+// (docs/spec/92-ffi.md section 2.8).
+func isBufferType(index *ast.IndexExpression) bool {
+	if base, isBase := index.Left.(*ast.Identifier); isBase && base.Value == "Buffer" {
+		return true
+	}
+	if inner, isInner := index.Left.(*ast.IndexExpression); isInner {
+		base, isBase := inner.Left.(*ast.Identifier)
+		return isBase && base.Value == "Buffer"
+	}
+	return false
+}
+
+// unitPayload reports a variant's explicitly declared unit payload, which
+// contributes no bytes to the union.
+func unitPayload(payload ast.Expression) bool {
+	name, isName := payload.(*ast.Identifier)
+	return isName && name.Value == "()"
+}

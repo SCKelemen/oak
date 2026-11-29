@@ -96,9 +96,11 @@ main: (): i32 {
 	}
 }
 
-// Constant contexts keep plain C arithmetic: file-scope initializers and
-// static_assert must remain integer constant expressions, and literal-only
-// operands never need a helper.
+// Constant contexts keep plain C arithmetic: file-scope initializers must
+// remain integer constant expressions, and literal-only operands never need
+// a helper. A static_assert is no longer one of those contexts: Oak decides
+// the claim (compiler/static_assert.go), so none of its arithmetic reaches
+// the emitted C.
 func TestTotalArithmeticKeepsConstantContexts(t *testing.T) {
 	output, err := New().WithSource("consts.oak", `
 base: u32 = 8 + 2
@@ -123,8 +125,8 @@ main: (): i32 {
 			t.Fatalf("generated C lacks %q:\n%s", want, output)
 		}
 	}
-	if strings.Contains(output, "oak_static_assert_0[ ( ( oak_") || strings.Contains(output, "char[ ( ( oak_") {
-		t.Fatalf("static_assert used an arithmetic helper:\n%s", output)
+	if strings.Contains(output, "oak_static_assert_") || strings.Contains(output, "sizeof(char[") {
+		t.Fatalf("a decided static_assert reached the emitted C:\n%s", output)
 	}
 	code, abnormal := buildAndRun(t, "consts_run", `
 base: u32 = 8 + 2

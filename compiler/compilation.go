@@ -603,6 +603,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// lowering, codegen, and the interpreter never see an operator.
 		rewriteOperatorCalls(tree.Root, tc)
 
+		// static_assert (compiler/static_assert.go): Oak decides every claim
+		// here, with its own arithmetic and layout model, before the first
+		// backend runs, so a false claim is the same diagnostic on every
+		// lane and a claim that holds reaches none of them.
+		if err := comp.gate("static_assert", decideStaticAsserts(tree.Root, tc), tree.Modules); err != nil {
+			return nil, err
+		}
+
 		// The native backend lowers the ordinary functions it reaches into
 		// checked, verified asm functions beside the units
 		// (docs/spec/94-assembler.md §9).

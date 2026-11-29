@@ -76,7 +76,10 @@ multi-result direct calls.
 
 Type, record and tag declarations are compile-time declarations with no code; a
 type the profile cannot represent refuses where a signature or expression needs
-it. A top-level binding is static storage initialized before any code runs
+it. A `static_assert` is decided before the module is lowered and leaves no
+declaration and no code ([layout introspection](40-records.md#6b-layout-introspection-and-static_assert)):
+a false claim is `OAK-R0302`, as on every lane. A top-level binding is static
+storage initialized before any code runs
 ([static storage](60-effects-allocation.md#10a-static-storage-initializers)).
 The import-free module has no linear memory, global section, load-time
 initializer or measurement hook, so a binding is admitted only when its storage

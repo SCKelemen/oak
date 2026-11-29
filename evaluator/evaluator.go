@@ -165,6 +165,13 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			}
 		}
 		if ident, ok := node.Function.(*ast.Identifier); ok {
+			// Layout introspection (docs/spec/40-records.md section 6b):
+			// the checker recorded the query at the callee and the
+			// compiler's layout model answered it. Nothing is evaluated;
+			// offset_of's argument is a field name.
+			if value, answered := evalLayoutQuery(ident, env); answered {
+				return value
+			}
 			if result, recognized := evalAtomicInvocation(ident.Value, node.Arguments, env); recognized {
 				return result
 			}
@@ -476,19 +483,35 @@ func getBuiltin(name string) (*object.Builtin, bool) {
 	return builtin, ok
 }
 
+// evalLayoutQuery answers size_of, align_of and offset_of from the layout
+// numbers installed with the checker (object.Environment.SetCheckedTypes):
+// one layout model for every lane, so the interpreter reads what a
+// static_assert was decided with. It reports false for any other callee
+// and for a query without an answer, which then reaches the builtin below.
+func evalLayoutQuery(callee *ast.Identifier, env *object.Environment) (object.Object, bool) {
+	switch callee.Value {
+	case "size_of", "align_of", "offset_of":
+		if value, answered := env.LayoutValue(callee.Token); answered {
+			return &object.Integer{Value: int64(value)}, true
+		}
+	}
+	return nil, false
+}
+
 func builtinFunctions() map[string]object.BuiltinFunction {
 	return map[string]object.BuiltinFunction{
-		// Layout introspection and code addresses exist only in the
-		// compiled backend, where the C compiler is the authority; the
-		// interpreter has no struct layout or code symbols to report.
+		// Layout introspection is answered before a call reaches here
+		// (evalLayoutQuery). These remain for a program evaluated without
+		// its checker, and for a type the layout model cannot place. Code
+		// addresses exist only in a compiled backend.
 		"size_of": func(args ...object.Object) object.Object {
-			return newError("size_of is compile-time layout introspection; unavailable in the interpreter")
+			return newError("size_of has no answer in the interpreter: the layout model answers the queries of a checked program, for a type it can place")
 		},
 		"align_of": func(args ...object.Object) object.Object {
-			return newError("align_of is compile-time layout introspection; unavailable in the interpreter")
+			return newError("align_of has no answer in the interpreter: the layout model answers the queries of a checked program, for a type it can place")
 		},
 		"offset_of": func(args ...object.Object) object.Object {
-			return newError("offset_of is compile-time layout introspection; unavailable in the interpreter")
+			return newError("offset_of has no answer in the interpreter: the layout model answers the queries of a checked program, for a type it can place")
 		},
 		"address_of": func(args ...object.Object) object.Object {
 			return newError("address_of names a compiled code symbol; unavailable in the interpreter")

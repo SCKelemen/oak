@@ -343,19 +343,63 @@ static_assert(offset_of[Ring](tail) == u32(4))
 static_assert(align_of[Line]() == u32(64))
 ```
 
-- `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32` and
-  lower to `sizeof`/`_Alignof`/`offsetof` over the **emitted** type — the C
-  compiler is the authority on the numbers, not a second model of them.
+- `size_of[T]()`, `align_of[T]()`, `offset_of[T](field)` type as `u32`.
   `T` is a declared record (or instantiation), a declared tagged union
   (whose fields are `tag` and `payload`, `92-ffi.md` §2.6), or a primitive;
   `field` is a declared field name.
+- **The numbers are Oak's.** The layout model of §6 and §6a answers every
+  query once the program is checked (`compiler/layout_queries.go`): the
+  primitive table `semir.FieldRepresentations`, the placement of
+  `semir.RecordLayoutWithSpec` under the record's layout spec, and
+  `semir.TaggedUnionLayout` for a tagged union. A machine-sized primitive
+  (`int`, `uint`, `ptr`, `uptr`) has the width the target's data model
+  gives it (`20-types.md` §11). A type the model cannot place (§6: a
+  record holding a `string`) has no answer. The answer is what a
+  `static_assert` is decided with on every lane, what the C backend holds
+  the C compiler to (below), and what the interpreter evaluates the
+  builtin to, so `oak prove` and the REPL load a package that asks a
+  layout question and a theorem may read a size. The native and
+  WebAssembly lanes do not lower a builtin that runs: a function that
+  calls one stays with the C backend (`94-assembler.md` §9), and the
+  WebAssembly profile refuses it.
 - `static_assert(cond)` requires `cond` to be a compile-time constant over
   those builtins, literals, primitive constructors, and operators (a
-  runtime condition is an error: use `assert`). It lowers to a C99
-  compile-time assertion, so a false claim fails the build. Legal at top
-  level and inside functions.
-- In the interpreter the builtins are unavailable (no struct layout exists
-  there); they are compiled-backend facts by construction.
+  runtime condition is an error: use `assert`). Legal at top level and
+  inside functions.
+- **Oak decides the claim**, in the Check stage, after type checking and
+  before any backend runs (`compiler/static_assert.go`). The claim is
+  evaluated as the program would evaluate it: each operator wraps at its
+  checked width (`20-types.md` §11.1), and a layout builtin is the layout
+  model's number. So `static_assert(u8(255) + u8(1) == u8(0))` holds, and
+  `static_assert(u8(200) + u8(100) > u8(250))` does not: the sum is 44.
+  A false claim fails the build with `OAK-R0302` at the claim, which says
+  what each side of the comparison is. `oak vet`, every build lane (the C
+  backend, `--native`, `--link oak`, `--verified`, WebAssembly),
+  `oak test` and `oak prove` report that one diagnostic.
+- A claim Oak cannot evaluate is the same error, and says why: an
+  operation in it traps (a division by zero), or it reads the layout of a
+  type the model cannot place. No claim is handed to the C compiler to
+  decide.
+- A claim that holds is not part of the program. Its statement is removed
+  once it is decided, so no lane has to know the form: the native lanes
+  lower a function that states a claim, and the WebAssembly profile
+  admits a module that states one (`91-wasm.md` §2.1). A claim that ends
+  a block yields that block's unit value; its statement stays, with the
+  literal `true` as its argument.
+- **The C compiler agrees, or the C build stops.** On the C lane a layout
+  builtin still lowers to `sizeof`/`_Alignof`/`offsetof` over the emitted
+  type. The emitted C asserts that each equals the number the layout
+  model gave, once per distinct query, whether a claim or other code
+  asked it (`codegen/layout_agreement.go`):
+
+  ```c
+  typedef char oak_layout_models_disagree_size_of_Ring[ (((u32)sizeof(oak_Ring)) == 16u) ? 1 : -1 ];
+  ```
+
+  A negative array size there is never a false claim, since the claim was
+  decided against Oak's number. It says that the layout model and the C
+  compiler disagree about the type on this target, and the name of the
+  typedef, which is what a C compiler prints, says which number.
 
 ## 7. Explicit representation variants
 
