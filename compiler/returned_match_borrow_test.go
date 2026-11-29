@@ -194,14 +194,19 @@ func TestLeanReturnedMatchBorrowCorrespondence(t *testing.T) {
 			}
 		}
 	}
+	checkBorrowCorrespondence(t, lake, "Oak.ReturnedMatchBorrow", driver.String())
+}
+
+func checkBorrowCorrespondence(t *testing.T, lake, module, source string) {
+	t.Helper()
 	dir := filepath.Join("..", "spec", "lean")
-	build := exec.Command(lake, "build", "Oak.ReturnedMatchBorrow")
+	build := exec.Command(lake, "build", module)
 	build.Dir = dir
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("Lean build: %v\n%s", err, out)
 	}
-	path := filepath.Join(t.TempDir(), "ReturnedMatchCorrespondence.lean")
-	if err := os.WriteFile(path, []byte(driver.String()), 0600); err != nil {
+	path := filepath.Join(t.TempDir(), "BorrowCorrespondence.lean")
+	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
 	}
 	check := exec.Command(lake, "env", "lean", path)

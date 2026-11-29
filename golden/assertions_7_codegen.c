@@ -476,7 +476,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
 OAK_INLINE i32 oak_checked_double( i32 n );
 i32 oak_main( void );
 
-// @source: unknown.oak:1:0-4:0
+// @source: unknown.oak:1:0-4:1
 // @package: main
 // @kind: function
 // @identifier: checked_double
@@ -486,7 +486,7 @@ oak_assert( ( n < 100 ), "unknown.oak", 3 )  ;
     return oak_mul_i32( n, 2 )  ;
 }
 
-// @source: unknown.oak:6:0-9:0
+// @source: unknown.oak:6:0-9:1
 // @package: main
 // @kind: function
 // @identifier: main

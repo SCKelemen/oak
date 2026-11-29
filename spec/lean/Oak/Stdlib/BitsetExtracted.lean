@@ -65,19 +65,19 @@ def set (storage : Array UInt8) (bits : UInt32) (index : UInt32) (value : Bool) 
       pure (r3, storage)))
   pure (r2, storage)
 
-def count_ones.loop1 (storage : Array UInt8) (bits : UInt32) (total : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
+def bitset_popcount_byte (value : UInt8) (fuel : Nat) : Option (UInt32) := do
+  let pairs : UInt8 := (value - ((value >>> (1 : UInt8)) &&& (85 : UInt8)))
+  let nibbles : UInt8 := ((pairs &&& (51 : UInt8)) + ((pairs >>> (2 : UInt8)) &&& (51 : UInt8)))
+  pure (((nibbles + (nibbles >>> (4 : UInt8))) &&& (15 : UInt8)).toUInt32)
+
+def count_ones.loop1 (storage : Array UInt8) (whole : UInt32) (total : UInt32) (i : UInt32) : Nat → Option (UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (decide (i < bits)) then do
-      let mask : UInt8 := ((1 : UInt8) <<< ((i % (8 : UInt32)).toUInt8))
-      let present : Bool := (((storage.getD (i / (8 : UInt32)).toNat (0 : UInt8)) &&& mask) != (0 : UInt8))
-      let total ← (if present then (do
-          let total := (total + (1 : UInt32))
-          pure total)
-        else (do
-          pure total))
+    if (decide (i < whole)) then do
+      let r3 ← bitset_popcount_byte (storage.getD i.toNat (0 : UInt8)) fuel
+      let total := (total + r3)
       let i := (i + (1 : UInt32))
-      count_ones.loop1 storage bits total i fuel
+      count_ones.loop1 storage whole total i fuel
     else pure (total, i)
 
 def count_ones (storage : Array UInt8) (bits : UInt32) (fuel : Nat) : Option (Result_u32_Error) := do
@@ -86,9 +86,18 @@ def count_ones (storage : Array UInt8) (bits : UInt32) (fuel : Nat) : Option (Re
     if (decide ((storage.size.toUInt32) < r1)) then (do
       pure (Result_u32_Error.Err Error.StorageTooSmall))
     else (do
+      let whole : UInt32 := (bits / (8 : UInt32))
+      let tail : UInt32 := (bits % (8 : UInt32))
       let total : UInt32 := (0 : UInt32)
       let i : UInt32 := (0 : UInt32)
-      let (total, i) ← count_ones.loop1 storage bits total i fuel
+      let (total, i) ← count_ones.loop1 storage whole total i fuel
+      let total ← (if (tail != (0 : UInt32)) then (do
+          let mask : UInt8 := ((255 : UInt8) >>> (((8 : UInt32) - tail).toUInt8))
+          let r4 ← bitset_popcount_byte ((storage.getD whole.toNat (0 : UInt8)) &&& mask) fuel
+          let total := (total + r4)
+          pure total)
+        else (do
+          pure total))
       pure (Result_u32_Error.Ok total)))
   pure r2
 

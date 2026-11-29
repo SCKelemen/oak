@@ -135,6 +135,11 @@ func classifyArguments(params []*ast.FunctionParameter, composites map[string]Co
 		text := typeText(param.Type)
 		if comp, isComposite := composites[text]; isComposite {
 			arg.kind, arg.comp = argRecord, comp
+			if comp.OverAligned {
+				arg.problem = fmt.Sprintf("parameter %s: over-aligned record %s requires the platform aggregate ABI", param.Name.Value, text)
+				out = append(out, arg)
+				continue
+			}
 			if comp.HFA {
 				arg.problem = fmt.Sprintf("parameter %s: %s is a homogeneous floating-point aggregate (v registers); v1 leaves it to the C backend", param.Name.Value, text)
 				out = append(out, arg)

@@ -14,9 +14,15 @@ import (
 )
 
 type Parser struct {
-	source       token.Source
-	currentToken token.Token
-	peekToken    token.Token
+	parsingProgram        bool
+	pendingReturns        []pendingReturnBody
+	globalReturnValues    map[string]bool
+	staticReturnFunctions map[string]bool
+	functionDepth         int
+	sawReturn             bool // Avoid scanning return-free files for nested function exits.
+	source                token.LookaheadSource
+	currentToken          token.Token
+	peekToken             token.Token
 	// blockDepth counts open statement blocks, so `defer` can be rejected
 	// outside one; deferCounter names the temporaries that hold a block's
 	// value while its deferred statements run.
@@ -43,8 +49,12 @@ type Parser struct {
 }
 
 func New(source token.Source) *Parser {
+	buffered, ok := source.(token.LookaheadSource)
+	if !ok {
+		buffered = token.NewCursor(source)
+	}
 	p := &Parser{
-		source:        token.NewCursor(source),
+		source:        buffered,
 		diagnostics:   diagnostic.NewDiagnosticCollector(),
 		pendingTrivia: []token.Token{},
 	}
@@ -912,6 +922,8 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 			return nil
 		}
 	}
+	leaveReturnScope := p.enterReturnScope()
+	defer leaveReturnScope()
 	switch {
 	case p.peekTokenIs(token.LBRACE):
 		p.nextToken()
@@ -936,7 +948,7 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 	if lit.Body == nil {
 		return nil
 	}
-	p.lowerReturns(lit.Body, lit.ReturnType, lit.ReturnType != nil)
+	p.lowerReturns(lit.Body, lit.ReturnType, lit.ReturnType != nil, lit.Arguments, lit.Parameters)
 	return lit
 }
 
@@ -1064,10 +1076,10 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 	}
 
 	// Comma-separated explicit type arguments normalize to the existing
-	// nested application AST. In expression position they must be called;
+	// nested application AST. The list is a type application in a call or a nested argument;
 	// ordinary subscripts and slices keep their existing grammar.
 	if p.peekTokenIs(token.COMMA) {
-		var application ast.Expression = &ast.IndexExpression{Token: tok, Left: left, Index: first}
+		var application ast.Expression = &ast.IndexExpression{Token: tok, TypeForm: ast.IndexGenericType, Left: left, Index: first}
 		for p.peekTokenIs(token.COMMA) {
 			p.nextToken()
 			p.nextToken()
@@ -1079,12 +1091,12 @@ func (p *Parser) parseIndexOrSliceExpression(left ast.Expression) ast.Expression
 			if arg == nil {
 				return nil
 			}
-			application = &ast.IndexExpression{Token: tok, Left: application, Index: arg}
+			application = &ast.IndexExpression{Token: tok, TypeForm: ast.IndexGenericType, Left: application, Index: arg}
 		}
 		if !p.expectPeek(token.RBRACK) {
 			return nil
 		}
-		if !p.peekTokenIs(token.LPAREN) {
+		if !p.peekTokenIs(token.LPAREN) && !p.peekTokenIs(token.RBRACK) && !p.peekTokenIs(token.COMMA) {
 			p.peekError(token.LPAREN)
 			return nil
 		}
@@ -1137,10 +1149,7 @@ func (p *Parser) parseBoolean() ast.Expression {
 // functionTypeAhead reports whether the parenthesized group at currentToken
 // is followed by `->`, i.e. spells a function type `(T1, T2) -> R`.
 func (p *Parser) functionTypeAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 1
 	next := func(i int) token.Token {
 		if i == 0 {
@@ -1167,7 +1176,7 @@ func (p *Parser) functionTypeAhead() bool {
 
 // significantAt returns the first non-trivia kind at or after a raw offset.
 // EOF is itself significant and terminates the scan.
-func significantAt(cursor *token.Cursor, offset int) token.TokenKind {
+func significantAt(cursor token.LookaheadSource, offset int) token.TokenKind {
 	for ; ; offset++ {
 		kind := cursor.Peek(offset).TokenKind
 		if kind != token.TRIVIA && kind != token.COMMENT {
@@ -1210,6 +1219,7 @@ func (p *Parser) foldImportBinding(stmt ast.Statement) ast.Statement {
 }
 
 func (p *Parser) ParseProgram() *ast.Program {
+	p.parsingProgram = true
 	program := &ast.Program{}
 	program.Statements = []ast.Statement{}
 
@@ -1266,6 +1276,25 @@ func (p *Parser) ParseProgram() *ast.Program {
 		// so we don't call p.nextToken() - we'll parse it in the next iteration
 	}
 
+	p.parsingProgram = false
+	if len(p.pendingReturns) > 0 {
+		p.globalReturnValues = make(map[string]bool)
+		p.staticReturnFunctions = make(map[string]bool)
+		for _, stmt := range program.Statements {
+			if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Receiver == nil && fn.Name != nil {
+				p.staticReturnFunctions[fn.Name.Value] = true
+			}
+			if d, ok := stmt.(*ast.VariableDeclaration); ok && d.Name != nil {
+				p.globalReturnValues[d.Name.Value] = true
+			}
+		}
+		for _, pending := range p.pendingReturns {
+			p.lowerReturnBody(pending)
+		}
+		p.pendingReturns = nil
+		p.globalReturnValues = nil
+		p.staticReturnFunctions = nil
+	}
 	return program
 }
 
@@ -1623,10 +1652,7 @@ func (p *Parser) parseImportPath() (*ast.Identifier, []ast.Expression, bool) {
 // selectiveImportAhead reports whether currentToken `{` opens
 // `{ name, name } := import(...)` (docs/spec/83-modules.md section 3.2).
 func (p *Parser) selectiveImportAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	next := func(i int) token.Token {
 		if i == 0 {
 			return p.peekToken
@@ -3111,10 +3137,7 @@ func (p *Parser) recordLiteralAhead() bool {
 	if second.TokenKind != token.COLON {
 		return false
 	}
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 0
 	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
@@ -4289,7 +4312,7 @@ func (p *Parser) parseMatchExpression(left ast.Expression) ast.Expression {
 func (p *Parser) positionalArmsAhead() bool {
 	depth := 0
 	leading := true
-	cursor := p.source.(*token.Cursor) // New always buffers its source.
+	cursor := p.source
 	// Walk raw tokens once. A long expression before the separator is
 	// still a positional arm, regardless of its length or trivia.
 	for offset, tok := 0, p.peekToken; ; offset, tok = offset+1, cursor.Peek(offset) {
@@ -4609,11 +4632,7 @@ func (p *Parser) parseVariantPattern() ast.Pattern {
 // the shape of a generic type definition head (Name[E, Unit]: ...) as opposed
 // to an index or slice expression statement (buf[0:8]).
 func (p *Parser) bracketGroupPrecedesColon() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		// No lookahead available: preserve the historical routing.
-		return true
-	}
+	cursor := p.source
 	depth := 1 // the '[' already sitting in peekToken
 	for offset := 0; ; offset++ {
 		tok := cursor.Peek(offset)
@@ -4636,10 +4655,7 @@ func (p *Parser) bracketGroupPrecedesColon() bool {
 // parameter list — a top-level colon before the matching ')', or an empty
 // group whose ')' is followed by a return annotation (':' or '->').
 func (p *Parser) parameterListAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	// The token stream position: currentToken is '(', peekToken is the first
 	// token inside; cursor.Peek(0) is the token after peekToken.
 	if p.peekTokenIs(token.RPAREN) {
@@ -4703,10 +4719,7 @@ func (p *Parser) parameterListAhead() bool {
 // empty list, and a return annotation, '=', or block after the closing
 // parenthesis. currentToken is the IDENT; peekToken is '('.
 func (p *Parser) callableDefinitionAhead() bool {
-	cursor, ok := p.source.(*token.Cursor)
-	if !ok {
-		return false
-	}
+	cursor := p.source
 	depth := 1
 	braceDepth, bracketDepth := 0, 0
 	sawAnnotation := false
@@ -4972,6 +4985,8 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 		}
 	}
 
+	leaveReturnScope := p.enterReturnScope()
+	defer leaveReturnScope()
 	// Body: '= expr', '= { block }', or a brace block.
 	if p.peekTokenIs(token.ASSIGN) {
 		p.nextToken() // '='
@@ -5003,7 +5018,11 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 	stmt.EndToken = p.currentToken
 	if block, isBlock := stmt.Body.(*ast.BlockExpression); isBlock {
 		// A missing annotation is the unit type here (`main: () { … }`).
-		p.lowerReturns(block.Block, stmt.ReturnType, true)
+		p.lowerReturns(block.Block, stmt.ReturnType, true, nil, stmt.Parameters)
+	} else if p.sawReturn {
+		body := &ast.BlockStatement{Token: stmt.Token, Statements: []ast.Statement{returnExprStmt(stmt.Body)}}
+		p.lowerReturns(body, stmt.ReturnType, true, nil, stmt.Parameters)
+		stmt.Body = &ast.BlockExpression{Token: stmt.Token, Block: body}
 	}
 	if symbol, ok := externBindingSymbol(stmt.Body); ok {
 		stmt.ExternSymbol = symbol

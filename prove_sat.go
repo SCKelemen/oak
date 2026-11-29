@@ -53,12 +53,8 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 	// An invariant candidate's own row summarizes its generated base and
 	// step obligations (prove/protocols.go); the predicate alone is not a
 	// theorem over every state, so the rung reads the obligations instead.
-	named := map[string]bool{}
-	for _, r := range results {
-		named[r.Name] = true
-	}
 	for i, r := range results {
-		if r.Advisory || named[r.Name+"__base"] || named[r.Name+"__step"] {
+		if r.Advisory || r.Invariant {
 			continue
 		}
 		cnf, reason, err := prove.CNFFor(model, r.Name)
@@ -119,8 +115,9 @@ func certificateRung(model *compiler.SemanticModel, results []prove.Result, run 
 				results[i].Detail = "at the bit level (" + note + ")"
 			}
 		case outcome.Satisfiable:
+			holds, err := prove.ModelSatisfies(cnf.Text, outcome.Model)
 			params := cnf.ModelParams(outcome.Model)
-			if !cnf.Evaluate(params) {
+			if err != nil || !holds || !cnf.Evaluate(params) {
 				results[i].Detail += "; the SAT solver's model is not a counterexample under the clause engine's evaluation, so its verdict does not count"
 				continue
 			}

@@ -231,7 +231,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 	referenced := make(map[string]bool)
 	var walkExpr func(ast.Expression)
 	var walkStmt func(ast.Statement)
-	var walkBlock func(*ast.BlockStatement)
+	var walkBlock func(*ast.BlockStatement, ...*ast.FunctionParameter)
 	walkExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.Identifier:
@@ -279,6 +279,10 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkExpr(e.Function)
 			for _, argument := range e.Arguments {
 				walkExpr(argument)
+			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				walkBlock(e.Body.Block, e.Binders...)
 			}
 		case *ast.BlockExpression:
 			walkBlock(e.Block)
@@ -359,7 +363,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			walkBlock(s.Body)
 		}
 	}
-	walkBlock = func(block *ast.BlockStatement) {
+	walkBlock = func(block *ast.BlockStatement, binders ...*ast.FunctionParameter) {
 		if block == nil {
 			return
 		}
@@ -370,6 +374,14 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			bound[name] = isBound
 		}
 		env = NewEnclosedTypeEnvironment(outerEnv)
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				bound[binder.Name.Value] = true
+				if typ := generalizationDeclaredType(binder.Type, outerEnv); typ != nil {
+					env.SetType(binder.Name.Value, typ)
+				}
+			}
+		}
 		for _, statement := range block.Statements {
 			walkStmt(statement)
 		}
@@ -607,7 +619,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 	var statementBindingFacts func(ast.Statement) GeneralizationFacts
 	var visitExpr func(ast.Expression)
 	var visitStmt func(ast.Statement)
-	var visitBlock func(*ast.BlockStatement)
+	var visitBlock func(*ast.BlockStatement, ...*ast.FunctionParameter)
 
 	captureScope = func() (*TypeEnvironment, map[string]bool) {
 		scopedEnv := NewEnclosedTypeEnvironment(env)
@@ -862,6 +874,10 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			for _, field := range e.OrderedFields() {
 				visitExpr(field.Value)
 			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				visitBlock(e.Body.Block, e.Binders...)
+			}
 		case *ast.BlockExpression:
 			visitBlock(e.Block)
 		case *ast.MatchExpression:
@@ -964,7 +980,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			}
 		}
 	}
-	visitBlock = func(block *ast.BlockStatement) {
+	visitBlock = func(block *ast.BlockStatement, binders ...*ast.FunctionParameter) {
 		if block == nil {
 			return
 		}
@@ -978,8 +994,20 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 		for name, local := range outerFacts {
 			localFacts[name] = local
 		}
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				metadataBound[binder.Name.Value] = true
+				delete(localFacts, binder.Name.Value)
+			}
+		}
 		for _, statement := range block.Statements {
 			visitStmt(statement)
+		}
+		for _, binder := range binders {
+			if binder != nil && binder.Name != nil {
+				// A quantifier binder can shadow an inherited local.
+				delete(localFacts, binder.Name.Value)
+			}
 		}
 		// New nested declarations leave with the block, but authority updates
 		// to inherited locals are monotone dataflow facts and survive scope exit.

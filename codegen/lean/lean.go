@@ -866,7 +866,7 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 	out.WriteString(strings.Join(lines, "\n"))
 	out.WriteString("\n")
 	if fn.Theorem {
-		out.WriteString(em.theoremStatement(fn, params))
+		out.WriteString(em.theoremStatement(fn, params, len(resultTypes) > 1))
 	}
 	return out.String(), nil
 }
@@ -880,6 +880,10 @@ func (em *emitter) predicateTerm(predicate ast.Expression, binding string) (stri
 	return em.expr(predicate, "Bool")
 }
 
+// TheoremDeclarationName is the Lean constant carrying a source theorem's
+// universal claim. Proof admission uses the same escaping as emission.
+func TheoremDeclarationName(oakName string) string { return ident(oakName) + "_holds" }
+
 // theoremStatement states a theorem's universal claim over its extracted
 // definition (docs/spec/125-verification.md section 5): for every
 // argument and every fuel, the definition returns `some true`. The proof
@@ -888,7 +892,7 @@ func (em *emitter) predicateTerm(predicate ast.Expression, binding string) (stri
 // `toNat` views expose, `bv_decide` for fixed-width bit-vector claims —
 // and a statement none of them settles is left for a hand-written proof
 // in a module of its own; the build reports it open.
-func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) string {
+func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string, returnsState bool) string {
 	var out strings.Builder
 	name := ident(fn.Name.Value)
 	// A parameter of a refinement type carries its predicate as a
@@ -907,12 +911,23 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) 
 		}
 	}
 	out.WriteString("set_option linter.unusedSimpArgs false in\n")
-	fmt.Fprintf(&out, "theorem %s_holds %s %s(fuel : Nat) : %s", name, strings.Join(params, " "),
-		strings.Join(append(hypotheses, ""), " "), name)
+	fmt.Fprintf(&out, "theorem %s %s %s(fuel : Nat) : ", TheoremDeclarationName(fn.Name.Value), strings.Join(params, " "),
+		strings.Join(append(hypotheses, ""), " "))
+	if returnsState {
+		out.WriteByte('(')
+	}
+	out.WriteString(name)
 	for _, p := range fn.Parameters {
 		out.WriteString(" " + ident(p.Name.Value))
 	}
-	out.WriteString(" fuel = some true := by\n")
+	for _, g := range em.touched[functionKey(fn)] {
+		out.WriteString(" " + ident(g))
+	}
+	out.WriteString(" fuel")
+	if returnsState {
+		out.WriteString(").map Prod.fst")
+	}
+	out.WriteString(" = some true := by\n")
 	// The theorem and every extracted function it reaches are unfolded, so
 	// the deciders see one term.
 	unfolds := []string{name}
@@ -935,7 +950,15 @@ func (em *emitter) theoremStatement(fn *ast.FunctionStatement, params []string) 
 	out.WriteString("  simp only [pure, bind, Option.bind_some, Option.bind_none, oak_bind_ite, Option.ite_none_right_eq_some, Option.some.injEq, decide_eq_true_eq] at *\n")
 	// A statement over a sum type or under a guard splits on its matches
 	// and conditionals first, then each case goes to the same deciders.
-	out.WriteString("  first | rfl | decide | omega | bv_decide | ((repeat' split) <;> (try simp_all) <;> first | rfl | decide | omega | bv_decide)\n")
+	// Normalizing unsigned arithmetic before omega gives a kernel proof of
+	// modular linear bounds. Pinned Lean's bv_decide can use native
+	// certificate evaluation, whose extra axiom cannot advance a proof row.
+	out.WriteString("  first | rfl | decide | omega | (simp [" +
+		"UInt8.lt_iff_toNat_lt, UInt8.le_iff_toNat_le, UInt8.toNat_sub, " +
+		"UInt16.lt_iff_toNat_lt, UInt16.le_iff_toNat_le, UInt16.toNat_sub, " +
+		"UInt32.lt_iff_toNat_lt, UInt32.le_iff_toNat_le, UInt32.toNat_sub, " +
+		"UInt64.lt_iff_toNat_lt, UInt64.le_iff_toNat_le, UInt64.toNat_sub] at * <;> omega) | " +
+		"((repeat' split) <;> (try simp_all) <;> first | rfl | decide | omega) | bv_decide | ((repeat' split) <;> (try simp_all) <;> bv_decide)\n")
 	return out.String()
 }
 
@@ -1911,6 +1934,22 @@ func (em *emitter) armValue(body ast.Expression, want string) (string, error) {
 func (em *emitter) infix(e *ast.InfixExpression, want string) (string, error) {
 	switch e.Operator {
 	case "&&", "||":
+		if em.needsDoIn(e.Right, true) {
+			// Hoisted writes, calls and failed assertions in the right
+			// operand belong only to the branch that evaluates it.
+			yes, no := &ast.Boolean{Value: true}, &ast.Boolean{Value: false}
+			var whenTrue, whenFalse ast.Expression = e.Right, no
+			if e.Operator == "||" {
+				whenTrue, whenFalse = yes, e.Right
+			}
+			return em.doValue(&ast.MatchExpression{
+				Token: e.Token, Scrutinee: e.Left,
+				Arms: []*ast.MatchArm{
+					{Pattern: &ast.LiteralPattern{Value: yes}, Body: whenTrue},
+					{Pattern: &ast.LiteralPattern{Value: no}, Body: whenFalse},
+				},
+			}, "Bool")
+		}
 		left, err := em.expr(e.Left, "Bool")
 		if err != nil {
 			return "", err
@@ -2510,7 +2549,7 @@ func (em *emitter) conversion(name string, call *ast.InvocationExpression) (stri
 		// A checked conversion builds Result[target, Overflow]: Ok with the
 		// wrapped value when the source lies within the target's range,
 		// Err(Overflow) otherwise (docs/spec/20-types.md section 11.1).
-		resultName := typechecker.Instantiation{ADT: "Result", Args: []string{target, "Overflow"}}.MangledName()
+		resultName, _ := em.tc.ADTInstantiationName("Result", []typechecker.Type{&typechecker.PrimitiveType{Name: target}, &typechecker.ADTType{Name: "Overflow"}})
 		result, known := em.adtLeanName(resultName)
 		overflow, knownOverflow := em.adtLeanName("Overflow")
 		if !known || !knownOverflow {

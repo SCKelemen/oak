@@ -74,7 +74,8 @@ theorem valid_date_fields (d : Date) (fuel : Nat)
     0 ≤ d.year ∧ d.year ≤ 9999 ∧ 1 ≤ d.month ∧ d.month ≤ 12 ∧
       1 ≤ d.day ∧ d.day ≤ 31 := by
   simp [date_valid, days_in_month, is_leap_year] at h
-  split at h <;> simp_all <;> bv_decide
+  repeat' (split at h <;> simp_all)
+  all_goals bv_decide
 
 /-- Every valid date converts within the supported day range and back to itself. -/
 theorem date_epoch_roundtrip (d : Date) (fuel : Nat)

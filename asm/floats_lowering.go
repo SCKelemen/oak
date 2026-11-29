@@ -2,6 +2,7 @@ package asm
 
 import (
 	"fmt"
+	"maps"
 	"math"
 
 	"github.com/SCKelemen/oak/ast"
@@ -44,9 +45,18 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 			}
 			return lo.floatWidthOf(e.Right)
 		}
+	case *ast.BlockExpression:
+		return lo.blockFloatWidth(e)
 	case *ast.MatchExpression:
-		if whenTrue, _, isBool := boolConditional(e); isBool {
-			return lo.floatWidthOf(whenTrue)
+		if yes, no, isBool := boolConditional(e); isBool {
+			w, floating := lo.floatWidthOf(yes)
+			if w != 0 {
+				return w, floating
+			}
+			if other, ok := lo.floatWidthOf(no); ok {
+				return other, true
+			}
+			return w, floating
 		}
 	case *ast.IndexExpression:
 		// An element of a float span is a float of the element width; so
@@ -127,6 +137,45 @@ func (lo *oakLowering) floatWidthOf(expr ast.Expression) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+// blockFloatWidth reads the lexical types visible at the trailing
+// expression. Looking up a shadowed name in the enclosing float map can
+// mistake integer arithmetic for floating-point arithmetic or vice versa.
+// This inspection does not execute the preceding statements.
+func (lo *oakLowering) blockFloatWidth(block *ast.BlockExpression) (int, bool) {
+	result := block.Result()
+	if result == nil {
+		return 0, false
+	}
+	scope := lo
+	for _, stmt := range block.Block.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil {
+			continue
+		}
+		if scope == lo {
+			child := *lo
+			child.floats = make(map[string]int, len(lo.floats))
+			maps.Copy(child.floats, lo.floats)
+			child.locals = make(map[string]*oakLocal, len(lo.locals))
+			maps.Copy(child.locals, lo.locals)
+			child.spans = maps.Clone(lo.spans)
+			scope = &child
+		}
+		name := decl.Name.Value
+		delete(scope.floats, name)
+		delete(scope.locals, name)
+		delete(scope.spans, name)
+		if typ, ok := scope.oakTypeOf(decl.Type); ok {
+			if typ.float {
+				scope.floats[name] = typ.width
+			} else if typ.kind != oakScalar {
+				scope.locals[name] = &oakLocal{agg: &oakValue{typ: typ}}
+			}
+		}
+	}
+	return scope.floatWidthOf(result)
 }
 
 func floatMasks(w int) (sign, magnitude, exponent, mantissa uint64) {

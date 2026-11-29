@@ -595,6 +595,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				// with the query recorded by position; the validating checker
 				// reads the same positions.
 				checked.AdoptLayoutQueries(tc)
+				checked.AdoptSpecializationNames(tc)
 				checkTypes(checked, candidate)
 				if errors := diagnosticErrors(checked.Diagnostics()); len(errors) != 0 {
 					if err := comp.gate("optimizer", errors, tree.Modules); err != nil {

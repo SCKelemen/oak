@@ -1,0 +1,11 @@
+package main
+
+import("url")
+
+pub bench_url_parse: (src: []u8): u32 {
+  result: Result[url.Url, url.UrlError] = url.url_parse(src)
+  result ? | .Ok(parsed) => u32(1) + url.url_range_len(parsed.host) + url.url_range_len(parsed.path)
+           | .Err(reason) => u32(0)
+}
+
+main: (): i32 = 0
