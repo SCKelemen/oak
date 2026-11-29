@@ -59,7 +59,7 @@ theorem allocated {vars clauses store record : UInt32} {fuel : Nat} {l : SatLayo
   exact ⟨⟨⟨store,heads,links,blocks,by omega⟩,starts,lengths,scratch,⟨by omega,by omega⟩⟩,
     assign,ts,tl,state,by omega⟩
 
-private theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
+theorem Layout.of_size {l m out} (layout : Layout l m) (size : out.size = m.size) : Layout l out := by
   obtain ⟨⟨⟨s,h,n,b,allocated⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
   exact ⟨⟨⟨s,h,n,b,size ▸ allocated⟩,st,len,sc,⟨size ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,size ▸ room⟩
 
