@@ -258,6 +258,35 @@ less CPU overall, with mixed results between batches. The short alignment
 proof used 1.06% more CPU. Hosted C emitted identical bytes for both functions.
 [Paired CPU samples and artifact hashes](conflict-index-arm64-2026-11-29.json).
 
+### Complete proof runs with literal masks and SAT word decoding
+
+The baseline is `5b0e00f7` and the final revision is `1d5ab0d9`. The
+mixed ARM64 build uses the four native
+SAT workers above. Each timed process lowered a production obligation,
+solved it, checked its LRAT record, and wrote the record to disk.
+Every output and every certificate byte matched the baseline. On the
+Apple M5 Max, the final column counts faster runs across two independent batches of 48 and 32
+alternating pairs per proof. The timing statistic is the median CPU reduction within
+each pair.
+
+| Specification proof | Baseline CPU (median ms) | Final CPU (median ms) | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 6.07 | 5.93 | 3.8% | 66/80 |
+| Subtype completeness | 38.52 | 35.46 | 9.4% | 80/80 |
+| Subtype soundness | 46.48 | 42.20 | 8.4% | 79/80 |
+| Subtraction under bounds | 154.64 | 142.33 | 8.2% | 78/80 |
+| Offset under bound | 136.37 | 122.67 | 8.2% | 79/80 |
+
+The mask fold and propagation changes alone used 6.1–7.7% less CPU on
+subtype completeness and 6.4–6.6% less on subtype soundness over two
+earlier batches. The final build also decodes literal indices during
+conflict analysis and counts learned clauses from the end of the
+preprocessed formula. The final hosted C build used 6.4–14.3% less CPU
+than the mixed build in 22 direct pairs per proof. Search-heavy pigeonhole
+controls used 8.4–9.7% less CPU with the final mixed build. In 200 pairs
+per short control, planted 3-SAT used 0.25% less CPU and the unit chain
+used 1.25% more. [Paired CPU samples, backend comparisons, SAT controls and executable hashes](clause-proofs-and-watch-decoding-arm64-2026-11-29.json).
+
 ### Gate table growth on ARM64
 
 The clause engine starts with at most 8,192 active hash slots and doubles
