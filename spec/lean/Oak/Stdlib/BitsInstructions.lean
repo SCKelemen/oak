@@ -67,7 +67,7 @@ theorem rotate_right_u32_is_rorv (x count : UInt32) (fuel : Nat) :
 theorem rotate_left_u32_is_rorv (x count : UInt32) (fuel : Nat) :
     rotate_left_u32 x count fuel = some (rorv32 x (0 - count)) := by
   rw [← rotate_right_u32_is_rorv x (0 - count) fuel, rotate_right_u32_eq_left_neg]
-  have h : (0 : UInt32) - (0 - count) = count := by bv_decide
+  have h : (0 : UInt32) - (0 - count) = count := by bv_decide (config := { timeout := 120 })
   rw [h]
 
 /-- `rotate_right_u64` is `RORV`: the `u32` count widens without changing its
@@ -81,7 +81,7 @@ theorem rotate_right_u64_is_rorv (x : UInt64) (count : UInt32) (fuel : Nat) :
 theorem rotate_left_u64_is_rorv (x : UInt64) (count : UInt32) (fuel : Nat) :
     rotate_left_u64 x count fuel = some (rorv64 x (0 - count).toUInt64) := by
   rw [← rotate_right_u64_is_rorv x (0 - count) fuel, rotate_right_u64_eq_left_neg]
-  have h : (0 : UInt32) - (0 - count) = count := by bv_decide
+  have h : (0 : UInt32) - (0 - count) = count := by bv_decide (config := { timeout := 120 })
   rw [h]
 
 end Oak.Stdlib.Bits
