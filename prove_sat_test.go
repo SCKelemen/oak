@@ -10,9 +10,14 @@ import (
 	"testing"
 )
 
+// satRungSource's align_down is the theorem the certificate rung decides:
+// the word-level layer does not open a right shift, so only the bit level
+// takes it. A word-level rule that decides it moves its row off the rung,
+// as `(x & m) <= m` moved when the layer learned bitwise bounds; replace it
+// then with another bit-level-only theorem.
 const satRungSource = `
 shift_is_double: theorem (x: u32) { x << u32(1) == x + x }
-mask_bound: theorem (x: u64, m: u64) { (x & m) <= m }
+align_down: theorem (x: u64) { ((x >> u64(3)) << u64(3)) <= x }
 overflow: theorem (x: u32) { x + u32(1) > x }
 main: (): i32 = 0
 `
@@ -32,7 +37,7 @@ func TestCertificateRungSkipsWithoutSolver(t *testing.T) {
 	var out, errOut bytes.Buffer
 	oakCLI(&out, &errOut, "prove", "--solver", "sat", writeSatRungFile(t))
 	text := out.String()
-	for _, want := range []string{"the certificate rung was skipped", "decided   mask_bound: at the bit level", "refuted   overflow: counterexample"} {
+	for _, want := range []string{"the certificate rung was skipped", "decided   align_down: at the bit level", "refuted   overflow: counterexample"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("output lacks %q:\n%s%s", want, text, errOut.String())
 		}
@@ -44,7 +49,7 @@ func TestCertificateRungWritesClauses(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "cnf")
 	var out, errOut bytes.Buffer
 	oakCLI(&out, &errOut, "prove", "--solver", "go", "--cnf", dir, writeSatRungFile(t))
-	for _, name := range []string{"mask_bound", "overflow"} {
+	for _, name := range []string{"align_down", "overflow"} {
 		text, err := os.ReadFile(filepath.Join(dir, name+".cnf"))
 		if err != nil {
 			t.Fatalf("%s: %v\n%s", name, err, out.String())
@@ -73,7 +78,7 @@ func TestCertificateRungTrustsOnlyCheckedAnswers(t *testing.T) {
 	t.Setenv("OAK_SAT_SOLVER", fake("model", "echo 's SATISFIABLE'\necho 'v 1 0'\nexit 10\n"))
 	var out, errOut bytes.Buffer
 	oakCLI(&out, &errOut, "prove", "--solver", "sat", writeSatRungFile(t))
-	if text := out.String(); !strings.Contains(text, "decided   mask_bound: at the bit level") || !strings.Contains(text, "model is not a counterexample") {
+	if text := out.String(); !strings.Contains(text, "decided   align_down: at the bit level") || !strings.Contains(text, "model is not a counterexample") {
 		t.Fatalf("a bogus model must change no row:\n%s%s", text, errOut.String())
 	}
 	// An "unsatisfiable" verdict with a certificate that proves nothing.
