@@ -65,13 +65,8 @@ ascii_end: (src: []u8, start: u32): u32 {
   at
 }
 
-// first_error_at: the offset of the first ill-formed byte at or after
-// `start` — the lead of a sequence that is truncated, overlong, a
-// surrogate, too large, or a stray continuation — or len(src) when the
-// bytes from `start` on are well-formed (a `start` past the end included).
-// Total; one bounds-checked step per sequence. `locate` is its vector twin
-// and must agree with it byte for byte.
-pub first_error_at: (src: []u8, start: u32): u32 {
+// Scan a suffix one Unicode sequence at a time, stopping at the first error.
+scalar_error_at: (src: []u8, start: u32): u32 {
   at: u32 = start
   found: u32 = len(src)
   stop: Bool = at >= len(src)
@@ -87,6 +82,14 @@ pub first_error_at: (src: []u8, start: u32): u32 {
   }
   found
 }
+
+// first_error_at: the offset of the first ill-formed byte at or after
+// `start` — the lead of a sequence that is truncated, overlong, a
+// surrogate, too large, or a stray continuation — or len(src) when the
+// bytes from `start` on are well-formed (a `start` past the end included).
+// Skip the initial ASCII run before decoding the remaining scalars.
+// `locate` is its vector twin and must agree with it byte for byte.
+pub first_error_at: (src: []u8, start: u32): u32 = scalar_error_at(src, ascii_end(src, start))
 
 pub first_error: (src: []u8): u32 = first_error_at(src, u32(0))
 

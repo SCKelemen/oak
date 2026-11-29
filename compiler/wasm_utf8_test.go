@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -15,12 +16,14 @@ import("utf8")
 valid_bytes: (v: []u8): Bool = utf8.valid(v)
 valid_builtin: (v: []u8): Bool = is_valid_utf8(v)
 locate_byte: (v: []u8): u32 = utf8.locate(v)
+locate_at: (v: []u8, start: u32): u32 = utf8.first_error_at(v, start)
 count_bytes: (v: []u8): u32 = utf8.count(v) ? | .Ok(n) => n | .Err(reason) => u32(4294967295)
 `
 	var script strings.Builder
 	script.WriteString(`
 const mem = new Uint8Array(e.memory.buffer);
-function check(encoded, firstError, scalarCount) {
+function check(encoded, errors, scalarCount) {
+  const firstError = errors[0];
   const data = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
   // Move every sequence through the 16-byte and 64-byte block boundaries.
   // A nonempty suffix also exercises resumption after a bad block.
@@ -30,17 +33,29 @@ function check(encoded, firstError, scalarCount) {
     mem.fill(0x41, at);
     mem.set(data, at + prefix);
     const valid = firstError === data.length;
+    for (let i = 0; i < errors.length; i++) {
+      const expected = errors[i] === data.length ? length : prefix + errors[i];
+      const actual = e.locate_at(at, length, prefix + i);
+      if (actual !== expected) throw Error("UTF-8 offset " + [encoded, prefix, suffix, i, actual, expected]);
+    }
+    for (const start of [length, length + 1, 0xffffffff]) {
+      if (e.locate_at(at, length, start) !== length) throw Error("past-end start " + start);
+    }
     const wantCount = valid ? prefix + scalarCount + suffix : 0xffffffff;
     const want = valid ? length : prefix + firstError;
     if (e.valid_bytes(at, length) !== Number(valid) || e.valid_builtin(at, length) !== Number(valid) ||
-        e.locate_byte(at, length) !== want || (e.count_bytes(at, length) >>> 0) !== wantCount) {
+        e.locate_byte(at, length) !== want || e.locate_at(at, length, 0) !== want || (e.count_bytes(at, length) >>> 0) !== wantCount) {
       throw Error("UTF-8 disagreement " + [encoded, prefix, suffix, want, wantCount]);
     }
   }
 }
 `)
 	for _, data := range utf8PackageCases {
-		fmt.Fprintf(&script, "check(%q,%d,%d);\n", base64.StdEncoding.EncodeToString(data), utf8OracleFirstError(data, 0), utf8.RuneCount(data))
+		errors := make([]string, len(data)+1)
+		for start := range errors {
+			errors[start] = strconv.Itoa(utf8OracleFirstError(data, start))
+		}
+		fmt.Fprintf(&script, "check(%q,[%s],%d);\n", base64.StdEncoding.EncodeToString(data), strings.Join(errors, ","), utf8.RuneCount(data))
 	}
 	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
 	runStorageCompilation(t, New().WithPackageDir(root), script.String())
