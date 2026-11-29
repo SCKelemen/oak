@@ -868,6 +868,18 @@ func (tc *TypeChecker) Diagnostics() []*diagnostic.Diagnostic {
 	return tc.diagnostics.Diagnostics()
 }
 
+// A checking transaction only needs to know whether it added an error.
+// Keep the starting position in the append-only diagnostics list so older
+// diagnostics, including earlier errors in the same file, cost nothing here.
+func (tc *TypeChecker) hasErrorsSince(start int) bool {
+	for _, d := range tc.Diagnostics()[start:] {
+		if d.Severity == diagnostic.SeverityError {
+			return true
+		}
+	}
+	return false
+}
+
 // AddDiagnostic adds a diagnostic to the typechecker
 func (tc *TypeChecker) AddDiagnostic(d *diagnostic.Diagnostic) {
 	tc.diagnostics.AddDiagnostic(d)
@@ -1036,7 +1048,7 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		}
 		// Top-level bindings are static storage: constant initializers only
 		// (typechecker/globals.go).
-		before := len(tc.Errors())
+		before := len(tc.Diagnostics())
 		decl, isDecl := stmt.(*ast.VariableDeclaration)
 		if isDecl {
 			tc.checkMeasured(decl)
@@ -1044,10 +1056,10 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 		}
 		tc.checkStatement(stmt)
 		if isDecl {
-			if len(tc.Errors()) == before {
+			if !tc.hasErrorsSince(before) {
 				tc.recordExtentIntegerGlobal(decl)
 			}
-			tc.finishScalarGlobalDeclaration(decl, len(tc.Errors()) == before)
+			tc.finishScalarGlobalDeclaration(decl, !tc.hasErrorsSince(before))
 		}
 	}
 
@@ -1742,10 +1754,10 @@ func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
 // CheckExpression type checks a single expression and returns its type
 // This is useful for REPL inspection commands like :typeof()
 func (tc *TypeChecker) CheckExpression(expr ast.Expression) (result Type) {
-	before := len(tc.Errors())
+	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(result != nil && len(tc.Errors()) == before)
+		tc.finishMonomorphicTransaction(result != nil && !tc.hasErrorsSince(before))
 	}()
 	return tc.checkExpression(expr)
 }
@@ -1758,10 +1770,10 @@ func (tc *TypeChecker) ParseTypeExpression(expr ast.Expression) Type {
 
 // checkStatement type checks a statement
 func (tc *TypeChecker) checkStatement(stmt ast.Statement) {
-	before := len(tc.Errors())
+	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(len(tc.Errors()) == before)
+		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(before))
 	}()
 
 	switch s := stmt.(type) {
@@ -2732,10 +2744,10 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		// Generic and uniform-call rewrites re-enter with the resolved callee.
 		expr.CheckedBinding = ast.CallIntrinsic
 	}
-	beforeInvocation := len(tc.Errors())
+	beforeInvocation := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(result != nil && len(tc.Errors()) == beforeInvocation)
+		tc.finishMonomorphicTransaction(result != nil && !tc.hasErrorsSince(beforeInvocation))
 	}()
 	if accessor, ok := expr.Function.(*ast.FieldAccessorExpression); ok {
 		return tc.checkFieldAccessorInvocation(accessor.Field.Value, expr)
@@ -2982,7 +2994,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 	}
 
-	beforeCall := len(tc.Errors())
+	beforeCall := len(tc.Diagnostics())
 	var funcType Type
 	if signature, isSend := MessageSendCallee(expr.Function); isSend {
 		// An Objective-C message send (docs/spec/92-ffi.md section 2.12):
@@ -3124,8 +3136,8 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	argTypes := make([]Type, len(expr.Arguments))
 	bindings := make(Substitution)
 	unifier := NewUnifier()
-	validCall := len(tc.Errors()) == beforeCall
-	beforeArguments := len(tc.Errors())
+	validCall := !tc.hasErrorsSince(beforeCall)
+	beforeArguments := len(tc.Diagnostics())
 	for i, arg := range expr.Arguments {
 		if _, _, isSpan := tc.BoundarySpanArgument(arg); isSpan {
 			// Validated in the pre-pass above; it stands for the pair.
@@ -3203,14 +3215,14 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 			tc.addCodedError(expr.Arguments[i], CodeTypeMismatch, "argument %d: expected %s, got %s", i+1, expectedType, argType)
 		}
 	}
-	if len(tc.Errors()) != beforeArguments {
+	if tc.hasErrorsSince(beforeArguments) {
 		validCall = false
 	}
 
 	if funcScheme != nil && len(funcScheme.Constraints) > 0 {
-		before := len(tc.Errors())
+		before := len(tc.Diagnostics())
 		tc.checkFunctionConstraintBindings(funcScheme, bindings, expr)
-		if len(tc.Errors()) != before {
+		if tc.hasErrorsSince(before) {
 			validCall = false
 		}
 	}
@@ -3373,19 +3385,12 @@ func (tc *TypeChecker) ReinterpretationAt(tok token.Token) (Reinterpretation, bo
 // checkPrimitiveConstructor checks if an invocation is a primitive type constructor
 // (e.g., u32(x), u64(y)) and returns the target type if valid
 func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Expression, call *ast.InvocationExpression) Type {
-	// Check if it's a primitive type name (including aliases and platform types)
-	primitiveTypes := map[string]bool{
-		"u8": true, "u16": true, "u32": true, "u64": true,
-		"u128": true, // widens from every unsigned type (docs/spec/20-types.md section 11)
-		"i8":   true, "i16": true, "i32": true, "i64": true,
-		"int": true, "uint": true, "ptr": true, "uptr": true, // platform types
-		"byte": true,              // alias of u8
-		"rune": true,              // alias of u32 (docs/spec/70-strings.md section 9)
-		"f32":  true, "f64": true, // floating point (docs/spec/20-types.md section 11.3)
-		"f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true, // storage formats: rejected with the spelling to use
-	}
-	if !primitiveTypes[typeName] {
-		return nil // Not a primitive constructor
+	switch typeName {
+	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
+		"int", "uint", "ptr", "uptr", "byte", "rune", "f32", "f64",
+		"f16", "bf16", "f8e4m3", "f8e5m2":
+	default:
+		return nil
 	}
 
 	// Constructors take exactly one argument
@@ -4869,10 +4874,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 		}
 	}()
-	beforeDeclaration := len(tc.Errors())
+	beforeDeclaration := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(len(tc.Errors()) == beforeDeclaration)
+		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(beforeDeclaration))
 	}()
 
 	if stmt == nil || stmt.Name == nil {
@@ -4992,7 +4997,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 		// If there's an initializer, check that it matches the type (with coercion)
 		// Pass expected type for context-based inference (e.g., for integer literals)
 		var initializerBindings Substitution
-		beforeInitializer := len(tc.Errors())
+		beforeInitializer := len(tc.Diagnostics())
 		if stmt.Value != nil {
 			valueType := tc.checkExpression(stmt.Value, varType)
 			if valueType != nil {
@@ -5021,7 +5026,7 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			}
 		}
 
-		if initializerBindings != nil && len(tc.Errors()) == beforeInitializer {
+		if initializerBindings != nil && !tc.hasErrorsSince(beforeInitializer) {
 			tc.stageMonomorphicBindings(initializerBindings)
 		}
 
@@ -5075,46 +5080,31 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
-	// Exact atoms and the explicitly directional, representation-preserving
-	// case/shape/alignment/function relations need no runtime conversion.
-	if tc.representationPreservingAssignable(valueType, varType) {
+	switch value := valueType.(type) {
+	case *NeverType:
+		// Bottom flows to every target (Oak.TypeLattice.bottom_le).
 		return true
-	}
-
-	// Exact identity was checked above. Bottom is the only remaining
-	// representation-free lattice rule (Oak.TypeLattice.bottom_le).
-	if _, bottom := valueType.(*NeverType); bottom {
-		return true
-	}
-
-	// Numeric widening conversions
-	if tc.isNumericType(valueType) && tc.isNumericType(varType) {
-		valuePrim := valueType.(*PrimitiveType)
-		varPrim := varType.(*PrimitiveType)
-
-		// A refined target takes only its own values: a base value gets
-		// there through the checked construction (typechecker/refinements.go).
-		if varPrim.Refinement != "" && valuePrim.Refinement != varPrim.Refinement {
+	case *PrimitiveType:
+		target, ok := varType.(*PrimitiveType)
+		if !ok {
 			return false
 		}
-
-		// Same sign family
-		if (valuePrim.Name[0] == 'i') == (varPrim.Name[0] == 'i') {
-			valueWidth := tc.getBitWidth(valuePrim.Name)
-			varWidth := tc.getBitWidth(varPrim.Name)
-			// Only fixed widths widen: the untyped literal type `int` and
-			// the platform-width integers have no width here, and an `int`
-			// that flowed into a fixed type would reach the emitter as a
-			// type it does not have (`identity(7)` with no type argument).
-			if valueWidth == 0 || varWidth == 0 {
-				return false
-			}
-			// Widening is allowed (value can be narrower)
-			return valueWidth <= varWidth
+		if value == nil || target == nil {
+			return value == target
 		}
+		if value.Equals(target) {
+			return true
+		}
+		// A refined target requires its own predicate. Only fixed-width
+		// integers of the same signedness support implicit widening.
+		if target.Refinement != "" && value.Refinement != target.Refinement {
+			return false
+		}
+		from, to := tc.getBitWidth(value.Name), tc.getBitWidth(target.Name)
+		return from != 0 && from <= to && value.Name[0] == target.Name[0]
+	default:
+		return tc.representationPreservingAssignable(valueType, varType)
 	}
-
-	return false
 }
 
 // representationPreservingAssignable contains the static compatibility
@@ -5195,10 +5185,10 @@ func sameTypeModuloAlignment(left, right Type) bool {
 }
 
 func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
-	before := len(tc.Errors())
+	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(len(tc.Errors()) == before)
+		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(before))
 	}()
 
 	// Assignment: x = expr
@@ -5262,7 +5252,7 @@ func (tc *TypeChecker) checkAssignmentStatement(stmt *ast.AssignmentStatement) {
 			tc.addError(stmt, "assignment: variable %s has type %s, cannot assign %s", stmt.Name.Value, varType, valueType)
 		}
 	}
-	if valueType != nil && len(tc.Errors()) == before {
+	if valueType != nil && !tc.hasErrorsSince(before) {
 		tc.recordScalarGlobalWrite(stmt, valueType)
 	}
 }
@@ -5272,10 +5262,10 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		tc.addError(stmt.Name, "%s is a reserved string-view builtin", stmt.Name.Value)
 		return
 	}
-	before := len(tc.Errors())
+	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(len(tc.Errors()) == before)
+		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(before))
 	}()
 
 	// Check for nil function statement
@@ -5855,10 +5845,10 @@ func (tc *TypeChecker) checkIfStatement(stmt *ast.IfStatement) {
 }
 
 func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
-	before := len(tc.Errors())
+	before := len(tc.Diagnostics())
 	tc.beginMonomorphicTransaction()
 	defer func() {
-		tc.finishMonomorphicTransaction(len(tc.Errors()) == before)
+		tc.finishMonomorphicTransaction(!tc.hasErrorsSince(before))
 	}()
 
 	// The condition's facts are derived with the bindings as they are on
@@ -6066,7 +6056,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 		}
 		return &UnitType{}
 	}
-	errorsBefore := len(tc.Errors())
+	errorsBefore := len(tc.Diagnostics())
 	var tailType Type
 	tc.killGlobalIndexFacts(tail)
 	if expected != nil {
@@ -6079,7 +6069,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	case *UnitType, *NeverType:
 		unitLike = true
 	}
-	if unitLike || len(tc.Errors()) != errorsBefore {
+	if unitLike || tc.hasErrorsSince(errorsBefore) {
 		for i := tailIndex + 1; i < len(block.Statements); i++ {
 			checkAsStatement(i)
 		}
