@@ -70,7 +70,10 @@ selection is a preprocessor fact: the atomics prelude defines
 `OAK_ORDER_LOAD_ACQUIRE`, `OAK_ORDER_RMW_ACQUIRE`, `OAK_ORDER_CAS_ACQUIRE`,
 and `OAK_ORDER_CAS_ACQ_REL` as `memory_order_seq_cst`,
 `memory_order_acq_rel`, `memory_order_seq_cst`, `memory_order_seq_cst`
-under `__riscv`, and as the plain C11 orders elsewhere. Acquire loads and
+under `__riscv`. Under `__aarch64__` only the load macro is strengthened,
+to `memory_order_seq_cst`, so that an acquire load is `LDAR` and never
+`LDAPR` (`69-aarch64-memory-refinement.md` §2, §3a); elsewhere all four are
+the plain C11 orders. Acquire loads and
 RMWs are spelled through these macros; release, relaxed, and seq_cst
 orders are spelled literally.
 

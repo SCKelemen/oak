@@ -253,13 +253,14 @@ compositions are ordinary functions; the C backend inlines them at `-O2`
 (`fetch_max_u64_seq_cst` is `ldr; cmp; csel; casal; cmp; b.ne` with LSE),
 and the native backend calls them.
 
-An acquire **load** on a processor with FEAT_LRCPC — the default for Apple
-silicon builds — is emitted by clang as `ldapr`, not `ldar`. That is correct
-for C11 acquire and for the memory model of chapters 66–67, but
-`69-aarch64-memory-refinement.md` §2 does not admit `ldapr` for the OS
-profile; the C backend does nothing to prevent it outside the baseline
-build that chapter gates. This is recorded in §9 and is not introduced by
-this package.
+An acquire **load** is `ldar` on every AArch64 processor, as the seq_cst
+load is. A C compiler would implement a C11 acquire load as `ldapr` on a
+processor with FEAT_LRCPC — the default for Apple silicon builds — and
+`69-aarch64-memory-refinement.md` §2 does not admit `ldapr`, so the C
+backend spells an Oak acquire load as the seq_cst load on AArch64
+(`OAK_ORDER_LOAD_ACQUIRE`). That chapter's §3a gates it on the processors
+that have the instruction and on the build path, and §3b records the
+measured cost (none visible on an Apple M4 Max).
 
 ## 8. Evidence
 
@@ -338,10 +339,6 @@ of a multi-field record element.
   `generic_rv32+m` lack the A extension, so every program with a cell fails
   its C build on the default freestanding RISC-V processor until `--cpu`
   names `+a`.
-- **`ldapr` on processors with FEAT_LRCPC** (§7): either chapter 69 §2's
-  requirement is scoped to the freestanding baseline it gates, or the C
-  backend should select the seq_cst load for an acquire load on AArch64 as
-  it does on RISC-V.
 - **Weak compare-exchange.** Only strong exists. On exclusive-pair targets a
   loop around a strong compare-exchange nests two loops; a weak form would
   let the compositions and the rings be one.
