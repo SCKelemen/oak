@@ -132,7 +132,7 @@ private theorem past {l m w i j} (h : i<j) (k : keptAt l m i) :
   have h' := mono (l := l) (m := m) (w := w) (Nat.succ_le_of_lt h)
   simpa only [sumKept, if_pos k] using h'
 
-private theorem rank_le (l m i) : rank l m i ≤ i := by
+theorem rank_le (l m i) : rank l m i ≤ i := by
   induction i with
   | zero => exact Nat.le_refl _
   | succ i ih => unfold rank at *; rw [sumKept]; split <;> omega
@@ -533,6 +533,23 @@ theorem Compacted.count_nat {l m out n} (done : Compacted l m out n) :
   apply Nat.mod_eq_of_lt
   have := rank_le l m n.toNat
   have := n.toNat_lt
+  omega
+
+/-- Every surviving reason maps into the newly published live prefix. -/
+theorem Compacted.live_rank {l m out n} (done : Compacted l m out n) {c : UInt32}
+    (live : c.toNat < n.toNat) (kept : keptAt l m c.toNat) :
+    (ReasonRemap.mapped l out c).toNat < (state l out 0).toNat := by
+  have last := n.toNat_lt
+  have valid : c ≠ SAT_NONE := by intro eq; rw [eq] at live; change 4294967295 < n.toNat at live; omega
+  have bound := past (w := fun _ => 1) live kept
+  change rank l m c.toNat + 1 ≤ rank l m n.toNat at bound
+  have small := rank_le l m n.toNat
+  have mapped := done.mapping c.toNat live
+  rw [if_pos kept] at mapped
+  change out.getD (l.remap_at.toNat+c.toNat) 0 = _ at mapped
+  rw [ReasonRemap.mapped,if_neg valid,mapped,done.count_nat]
+  change rank l m c.toNat % 2^32 < _
+  rw [Nat.mod_eq_of_lt (by omega)]
   omega
 
 /-- The surviving row's literals, width and packed start all refer to the

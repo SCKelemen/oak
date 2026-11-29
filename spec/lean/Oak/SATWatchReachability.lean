@@ -61,11 +61,7 @@ theorem watched_eq {l m n circ} (p : Physical l m n circ) (db : ActiveDB.Represe
     literal l m (readWatch l m circ n).start (n &&& 1) = opposite l m (n ^^^ 1) := by
   have side := parity n
   rw [literal_eq p db live _ (by have := live.2; omega)]
-  unfold opposite
-  rw [sibling_owner,otherIndex,UInt32.toNat_xor,UInt32.toNat_one,side]
-  have flip : ((n.toNat ^^^ 1)%2 = 1) ↔ n.toNat%2 ≠ 1 := by simp
-  have k : 1 - ((n.toNat ^^^ 1)%2) = n.toNat%2 := by omega
-  rw [k]
+  exact (WatchInstallLists.watched_at l m n).symm
 
 /-- All semantic premises of one watch visit follow from its membership in
 a bucket for the actual watched literal and the installed cache and cursor. -/

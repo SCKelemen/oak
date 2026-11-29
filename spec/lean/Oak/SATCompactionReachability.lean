@@ -1,4 +1,5 @@
 import Oak.SATWatchReachability
+import Oak.SATWatchRebuild
 
 /-! Ordinary descriptors and literal words across the contiguous compaction
 and reason-remap phases, before the old watch lists are discarded. -/
@@ -76,5 +77,54 @@ theorem Rows.remap {l m out n} (rows : Rows l m) (r : ReasonRemap.Ready l m n)
       unfold ReasonRemap.slot; omega)
     exact ⟨valid,by unfold value; rw [eq]; exact rows.codes c hc j hj⟩
   exact ⟨hdr.transport rows.db,fun c hc i hi => (each c hc i hi).1,fun c hc i hi => (each c hc i hi).2⟩
+
+theorem Rows.rebuildReady {l m} (rows : Rows l m) (lay : ActiveDB.Layout l m) : WatchRebuild.Ready l m := by
+  refine ⟨lay,rows.db,?_⟩
+  intro n live
+  have side := WatchCache.parity n
+  have wide := live.2
+  have valid := rows.bounded _ live.1 (n &&& 1).toNat (by omega)
+  rw [WatchInstallLists.watched_at]
+  change (word l m (WatchCache.owner n) (n &&& 1).toNat).toNat < 2*(l.vars.toNat+1)
+  unfold SATEnqueue.varIndex at valid
+  omega
+
+theorem Rows.rebuildFrame {l m out} (rows : Rows l m) (lay : ActiveDB.Layout l m) (fr : WatchRebuild.Frame l m out) :
+    Rows l out := by
+  have hdr := fr.headers lay rows.db
+  have store := lay.regions.store
+  have assign := lay.assignments
+  have each (c : UInt32) (hc : c.toNat < ActiveDB.count l out) (j : Nat) (hj : j < ActiveDB.width l out c) :
+      SATEnqueue.varIndex (word l out c j) < l.vars.toNat ∧ (value l out (SATEnqueue.varIndex (word l out c j))).toNat ≤ 2 := by
+    rw [hdr.count_eq] at hc
+    rw [hdr.widths _ hc] at hj
+    have span := rows.db.store c hc
+    have same : word l out c j = word l m c j := by
+      unfold word
+      rw [hdr.starts _ hc]
+      exact fr.read _ (.inl (by omega))
+    rw [same]
+    have valid := rows.bounded c hc j hj
+    exact ⟨valid,by unfold value; rw [fr.read _ (.inl (by omega))]; exact rows.codes c hc j hj⟩
+  exact ⟨hdr.transport rows.db,fun c hc j hj => (each c hc j hj).1,fun c hc j hj => (each c hc j hj).2⟩
+
+/-- The forest, cached opposite words and cursors required by the propagator
+are all produced by the rebuild, even when the incoming watch words are stale. -/
+structure Installed (l : SatLayout) (m : Array UInt32) : Prop extends Rows l m where
+  forest : ∃ lists, WatchInstallLists.State l m (WatchCache.Watched l m) lists
+  cache : WatchCache.Exact l m
+  cursors : Cursors l m
+
+theorem Rows.rebuilt {l m kept fuel} (rows : Rows l m) (lay : ActiveDB.Layout l m)
+    (count : kept.toNat = ActiveDB.count l m) (heads : WatchRebuild.headCount l < fuel) (clauses : kept.toNat < fuel) :
+    ∃ out, sat_rebuild_watches_pass l m kept fuel = some ((),out) ∧ WatchRebuild.Frame l m out ∧ Installed l out := by
+  obtain ⟨out,ran,fr,re⟩ := WatchRebuild.rebuilt (rows.rebuildReady lay) count heads clauses
+  refine ⟨out,ran,fr,rows.rebuildFrame lay fr,re.lists,re.cache,?_⟩
+  intro c hc wide
+  have reset := re.cursors c hc (by omega)
+  change 2 ≤ out.getD (l.remap_at.toNat+c.toNat) 0 ∧ _
+  unfold WatchRebuild.cursorAt at reset
+  rw [reset]
+  exact ⟨by decide,wide⟩
 
 end Oak.SATPropagation.WatchReachability
