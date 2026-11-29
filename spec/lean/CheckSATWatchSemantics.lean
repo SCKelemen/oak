@@ -95,10 +95,41 @@ example : ¬ Represented arena (input 9) (watch 9) 0 := fun h => by
   have impossible := (h.active 1 (by decide)).2
   exact (by decide +kernel : ¬ (value arena (input 9) 2).toNat ≤ 2) impossible
 
+-- The four-literal clause has three earlier falsified antecedents, deliberately
+-- placed in a different order on the trail from their order in the clause.
+private def chronological : Array UInt32 :=
+  ((((input 0).setIfInBounds 24 6).setIfInBounds 25 1).setIfInBounds 26 2).setIfInBounds 63 3
+
+private def chronologicalOut : Array UInt32 := Id.run do
+  let m := ((chronological.setIfInBounds 2 2).setIfInBounds 10 4).setIfInBounds 18 0
+  return (m.setIfInBounds 27 5).setIfInBounds 63 4
+
+example : TrailCovers arena chronological := by
+  intro v hv live
+  change v < 6 at hv
+  have : v = 0 ∨ v = 1 ∨ v = 2 ∨ v = 3 ∨ v = 4 ∨ v = 5 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl
+  · exact ⟨1, by decide +kernel, by decide +kernel⟩
+  · exact ⟨2, by decide +kernel, by decide +kernel⟩
+  · exact False.elim ((by decide +kernel : ¬ (value arena chronological 2 = 1 ∨ value arena chronological 2 = 2)) live)
+  · exact ⟨0, by decide +kernel, by decide +kernel⟩
+  · exact False.elim ((by decide +kernel : ¬ (value arena chronological 4 = 1 ∨ value arena chronological 4 = 2)) live)
+  · exact False.elim ((by decide +kernel : ¬ (value arena chronological 5 = 1 ∨ value arena chronological 5 = 2)) live)
+
+example : sat_propagate.loop2 arena chronological SAT_NONE 5 2 true 0 SAT_NONE 0 5 =
+    some (chronologicalOut, SAT_NONE, 6, 2, 0, SAT_NONE) := by decide +kernel
+example : (SATEnqueue.trail arena chronologicalOut).map SATModel.literal =
+    [RupCheck.negate (SATModel.literal 7), RupCheck.negate (SATModel.literal 0),
+     RupCheck.negate (SATModel.literal 3), SATModel.literal 5] := by decide +kernel
+example : ¬ TrailCovers arena (input 0) := by
+  intro covered
+  obtain ⟨i, hi, _⟩ := covered 0 (by decide) (Or.inr (by decide +kernel))
+  exact Nat.not_lt_zero i hi
+
 end Checks
 
 run_cmd do
-  for name in [``extension_exists, ``watch_words, ``slot_present, ``mem_clauseAt, ``opposite_false, ``clause_iff_other, ``enqueue_extends, ``unit_sound, ``conflict_sound] do
+  for name in [``extension_exists, ``watch_words, ``slot_present, ``mem_clauseAt, ``opposite_false, ``other_slots_false, ``TrailCovers.enqueue, ``unit_reason_order, ``unit_chronological, ``clause_iff_other, ``enqueue_extends, ``unit_sound, ``conflict_sound] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
