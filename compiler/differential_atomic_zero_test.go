@@ -149,3 +149,48 @@ func TestDifferentialAtomicRecordZeroValues(t *testing.T) {
 	report("compiled C", int64(compiled))
 	report("interpreter", interpretChecked(t, src))
 }
+
+// The standard library's sums, under both spellings of the optional type
+// (`Optional[T]` is `Option[T]`, stdlib/std.oak): a field of one starts at
+// the first variant with a zero payload — `.Some(0)`, `.Ok(0)` — with or
+// without a cell beside it, in both realizations. The interpreter had no
+// zero value for an instantiation of a generic sum, so a record holding one
+// could not be declared without an initializer there.
+func TestDifferentialOptionalFieldBesideCell(t *testing.T) {
+	src := `
+import(std)
+
+Plain: type = struct {
+  maybe: Option[u32]
+  other: Optional[Bool]
+  outcome: Result[u8, Bool]
+}
+
+Celled: type = struct {
+  hits: Atomic[u8]
+  maybe: Option[u32]
+  other: Optional[Bool]
+  outcome: Result[u8, Bool]
+}
+
+main: (): i32 {
+  plain: Plain
+  celled: Celled
+  a: Bool = plain.maybe ? | .Some(v) => v == u32(0) | .None => false
+  b: Bool = plain.other ? | .Some(v) => !v | .None => false
+  c: Bool = plain.outcome ? | .Ok(v) => v == u8(0) | .Err(e) => false
+  d: Bool = celled.maybe ? | .Some(v) => v == u32(0) | .None => false
+  e: Bool = celled.other ? | .Some(v) => !v | .None => false
+  f: Bool = celled.outcome ? | .Ok(v) => v == u8(0) | .Err(e) => false
+  atomic_store_relaxed(celled.hits, u8(36))
+  ok: Bool = a && b && c && d && e && f
+  ok ? i32(atomic_load_relaxed(celled.hits)) + 6 | 7
+}
+`
+	if code, abnormal := buildAndRun(t, "optional_field_beside_cell", src); abnormal || code != 42 {
+		t.Errorf("compiled: exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+	if got := interpretChecked(t, src); got != 42 {
+		t.Errorf("interpreter: %d, want 42", got)
+	}
+}
