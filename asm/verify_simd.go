@@ -413,6 +413,9 @@ func (lo *oakLowering) simdStore(call *ast.InvocationExpression) (handled bool, 
 	if !isOp || op != "store" {
 		return false, "", false
 	}
+	if lo.quantifierTrap != nil {
+		return true, "a memory store in a quantifier body", false
+	}
 	if len(call.Arguments) != 3 {
 		return true, fmt.Sprintf("simd.%s with %d operands", member, len(call.Arguments)), false
 	}

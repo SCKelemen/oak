@@ -210,6 +210,7 @@ LS_RET_TYPE: u32 = 12
 LS_RET_BLOCK: u32 = 13
 LS_LEAF_SP: u32 = 14
 LS_STMTS: u32 = 16
+LS_QUANT_DEPTH: u32 = 17
 
 lower_layout: (max_terms: u32, leaves: u32): Lower {
   sym_at: u32 = 0
@@ -961,7 +962,9 @@ add_trap: (lw: Lower, w: [*]u32, b: [*]u32, t: u32): () {
   n >= MAX_TRAPS ? { fail_at(lw, w, u32(4)) } | {
     c: u32 = t_truncate(lw, w, b, t, u32(1))
     p: u32 = current_path(lw, w)
-    w[lw.traps_at + n] = p == NONE ? { c } | { t_binary(lw, w, b, BOP_AND, p, c) }
+    trap: u32 = p == NONE ? { c } | { t_binary(lw, w, b, BOP_AND, p, c) }
+    (state(lw, w, LS_QUANT_DEPTH) > u32(0) && (!is_const(lw, w, b, trap) || tvalue(lw, w, b, trap) != u64(0))) ? { fail_at(lw, w, u32(55)) } | { }
+    w[lw.traps_at + n] = trap
     set_state(lw, w, LS_TRAPS, n + u32(1))
   }
 }
@@ -1720,10 +1723,12 @@ step_expr: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
         param: u32 = t_param(lw, w, b, leaf, qw)
         bind_scalar(lw, w, node_a(sx, node), param, node_vhi(sx, node))
         w[f + u32(4)] = param
+        set_state(lw, w, LS_QUANT_DEPTH, state(lw, w, LS_QUANT_DEPTH) + u32(1))
         w[f + u32(3)] = u32(1)
         push_frame_l(lw, w, F_EXPR, node_b(sx, node), u32(1))
       }
     } | {
+      set_state(lw, w, LS_QUANT_DEPTH, state(lw, w, LS_QUANT_DEPTH) - u32(1))
       qop: u32 = node_c(sx, node) != u32(0) ? { u32(0) } | { u32(1) }
       q: u32 = term_new(lw, w, b, KIND_QUANT, qop, u32(1), t_bit(lw, w, b, ret), w[f + u32(4)], NONE, leaf, u32(0))
       set_state(lw, w, LS_RET, t_adapt(lw, w, b, q, width))
@@ -2236,6 +2241,7 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   } | {
     stmt: u32 = list_item(sx, start, index)
     kind: u32 = node_kind(sx, stmt)
+    ((kind == SYN_ASSIGN || kind == SYN_ASSIGNPLACE || kind == SYN_WHILE) && state(lw, w, LS_QUANT_DEPTH) != u32(0)) ? { fail_at(lw, w, u32(55)) } | { }
     last: Bool = index + u32(1) == count
     kind == SYN_VARDECL ? {
       typ: u32 = node_b(sx, stmt)
