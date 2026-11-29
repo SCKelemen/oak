@@ -17,7 +17,8 @@ ARM64/RV64 implementation and side-channel proof obligations.
 
 ## Networking
 
-Use `import("net/http")` for HTTP clients and servers and
+Use `import("net")` for IP values, host/port formatting, and name resolution,
+`import("net/http")` for HTTP clients and servers, and
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
 `net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.

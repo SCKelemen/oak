@@ -113,6 +113,15 @@ func TestOakNetworking(t *testing.T) {
 		}
 	}
 	cert, key, roots := testIdentity(t, dir)
+	t.Run("address_join", func(t *testing.T) {
+		var cases strings.Builder
+		for _, host := range []string{"", "127.0.0.1", "host.test", "::", "2001:db8::1", "fe80::1%lo0", "café.test", "[::1]", ":misc:", strings.Repeat("a", 128)} {
+			for _, port := range []string{"", "0", "65535", "https", "a:b"} {
+				fmt.Fprintf(&cases, "  ok = check(%q, %q, %q) && ok\n", host, port, net.JoinHostPort(host, port))
+			}
+		}
+		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))
+	})
 	t.Run("tcp_udp_quic", func(t *testing.T) {
 		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))
 	})

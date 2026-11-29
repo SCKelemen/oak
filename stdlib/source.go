@@ -85,6 +85,9 @@ var sortSource string
 //go:embed varint.oak
 var varintSource string
 
+//go:embed net.oak
+var netSource string
+
 //go:embed net/http.oak
 var httpSource string
 
@@ -603,6 +606,7 @@ var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSou
 // declarations of strings.oak as `strings.member`. The views share the flat
 // bootstrap prelude, which the loader splices in alongside them.
 var Packages = map[string]string{
+	"net":                  netSource,
 	"net/http":             httpSource,
 	"net/grpc":             grpcSource,
 	"net/tcp":              tcpSource,

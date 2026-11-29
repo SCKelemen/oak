@@ -2,9 +2,17 @@
 OAK ?= $(abspath ../../build/oak)
 SDK := $(dir $(abspath $(OAK)))oak-libs/$(shell go env GOOS)/$(shell go env GOARCH)
 
-.PHONY: native cli oakcurl generate test fuzz-http bench-http
+.PHONY: native cli oakcurl generate test fuzz-http bench-http fuzz-net bench-net
 
 FUZZTIME ?= 3s
+
+fuzz-net: native cli
+	cd native && go test -run '^$$' -fuzz '^FuzzNetAddress$$' -fuzztime=$(FUZZTIME) -parallel=3
+	"$(OAK)" test --fuzz '^FuzzEndpointJoin$$' --seed 42 --runs 1000 ../../examples/networking
+
+bench-net: native cli
+	python3 ../../benchmarks/net/run.py "$(OAK)"
+	cd native && go test -run '^$$' -bench '^BenchmarkNetAddress$$' -benchmem -count=5
 
 fuzz-http:
 	cd native && for target in FuzzHTTPGetPost FuzzHTTPPostLifetime FuzzHTTPUploadChunks FuzzHTTPResponseHead; do \
@@ -28,7 +36,7 @@ oakcurl: native cli
 generate:
 	cd native && go run ./cmd/oak-rpc-gen -I ../../../examples/networking -out ../../../examples/networking echo.proto
 
-test: oakcurl fuzz-http
+test: oakcurl fuzz-http fuzz-net
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
