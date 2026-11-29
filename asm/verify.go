@@ -2661,7 +2661,8 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
-	checkTailFrame  bool // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
+	tailJumps       []tailJump // non-nil only after tailStepLabels has checked every nonlocal branch
+	checkTailFrame  bool       // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
 	spanReader      spanReader
 	wordOnlyChecked bool
 	wordOnlyRegs    uint32 // GPRs for which only the low word is observable throughout this body
@@ -3926,8 +3927,13 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			state.write(dest, paramTerm(spanBaseName(TableName(sym.Name)), 64))
 			continue
 		case "b", "j":
-			target, ok := x.labels[instr.Operands[0].(Symbol).Name]
+			name := instr.Operands[0].(Symbol).Name
+			target, ok := x.labels[name]
 			if !ok {
+				if x.tailJumps != nil {
+					x.tailJumps = append(x.tailJumps, tailJump{target: name, state: state})
+					return nil, nil, "", true
+				}
 				return nil, nil, "a branch to an unknown label", false
 			}
 			pc = target - 1 // backward: a loop, bounded by the budgets
