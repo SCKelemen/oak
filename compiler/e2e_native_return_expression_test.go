@@ -85,3 +85,30 @@ func TestDarwinMixedReturnInSkippedOperand(t *testing.T) {
 		t.Fatalf("mixed compilation exited %d, abnormal %t", code, abnormal)
 	}
 }
+
+func TestDarwinVerifiedAggregateExpressionReturns(t *testing.T) {
+	requireDarwinArm64Host(t)
+	requireOperandOrder(t, `
+Pair: type = struct { left: i32, right: i32 }
+Maybe: type = None | Some: i32
+record: (b: Bool): i32 {
+  p: Pair = Pair { right: 1, left: b ? { return 41 } | 3 }
+  p.left * 10 + p.right
+}
+variant: (b: Bool): i32 {
+  m: Maybe = .Some(b ? { return 40 } | 3)
+  m ? .None => 0 | .Some(x) => x
+}
+field: (b: Bool): i32 {
+  p: Pair = Pair { left: 1, right: 5 }
+  p.left = b ? { return 36 } | 3
+  p.left
+}
+main: (): i32 {
+  assert(field(true) == 36 && field(false) == 3)
+  assert(record(true) == 41 && record(false) == 31)
+  assert(variant(true) == 40 && variant(false) == 3)
+  42
+}
+`, 42)
+}
