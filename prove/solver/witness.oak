@@ -73,10 +73,17 @@ enum_count: (rx: []u32, raw: Raw, texpr: u32): u32 {
 // is named; a bit-level one is passed over quietly, as the Go rewrite
 // does). Returns the covered count.
 witness_plan: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32): u32 {
+  // Folding has consumed the generated proof roles. This pass uses the
+  // ordinary rows' flag word for its own one-based witness indices.
+  row: u32 = 0
+  while row < lst(le, ew, LN_NROWS) {
+    (row_flags(le, ew, row) & ROWF_ADVISORY) == u32(0) ? { set_row_flags(le, ew, row, u32(0)) } | { }
+    row = row + u32(1)
+  }
   covered: u32 = 0
   fi: u32 = 0
   while fi < raw.nfuncs {
-    fn_is_theorem(rx, raw, fi) ? {
+    fn_is_theorem(rx, raw, fi) && candidate_proto(rx, raw, fi) == NONE ? {
       ri: u32 = row_named(le, ew, rstr(le, ew, rx, raw, rf_word(rx, raw, fi, u32(0))))
       (ri != NONE && row_kind(le, ew, ri) == ROW_DECIDED) ? {
         pstart: u32 = rf_word(rx, raw, fi, u32(1))
@@ -121,7 +128,7 @@ tb_spaces: (out: [*]u8, at: u32, depth: u32): u32 {
 // driver_text writes the driver's `main` (prove/witness.go theoremDriver
 // for every covered theorem, in row order, with its indentation): the new
 // length, or NONE.
-driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw): u32 {
+driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, start: u32, batch_size: u32): u32 {
   at: u32 = at0
   at = tb_lit(out, at, u64(0x2928203A6E69616D), u64(0xA7B20323369203A), u32(16))
   at = tb_lit(out, at, u64(0x73656E7469772020), u64(0x6E696C6961665F73), u32(16))
@@ -131,8 +138,8 @@ driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw): u
     fn_is_theorem(rx, raw, fi) ? {
       ri: u32 = row_named(le, ew, rstr(le, ew, rx, raw, rf_word(rx, raw, fi, u32(0))))
       flags: u32 = ri == NONE ? { u32(0) } | { row_flags(le, ew, ri) }
-      (flags != u32(0) && (flags & WIT_SKIP) == u32(0)) ? {
-        index: u32 = flags - u32(1)
+      (flags > start + u32(1) && flags <= start + batch_size + u32(1) && (flags & WIT_SKIP) == u32(0)) ? {
+        index: u32 = flags - u32(1) - start
         pstart: u32 = rf_word(rx, raw, fi, u32(1))
         nparams: u32 = rf_word(rx, raw, fi, u32(2))
         d: u32 = 1
@@ -309,26 +316,30 @@ spawn_wait: (argv: []u8, path: []u8, env: []u8, actions_raw: c.Ptr): u32 {
   env_storage: [16]c.Ptr
   env_slots: [*]c.Ptr = span(&env_storage)
   pid: c.Int = c.Int(i32(0))
-  inited: c.Int = spawn_actions_init(actions_raw)
-  // The child's output is silenced: the compiler announces its build and
-  // the C compiler may warn; a failed build is reported by its status.
-  opened: c.Int = spawn_actions_addopen(actions_raw, c.Int(i32(1)), c.cstr("/dev/null\0"), c.Int(i32(1)), c.Int(i32(0)))
-  opened2: c.Int = spawn_actions_addopen(actions_raw, c.Int(i32(2)), c.cstr("/dev/null\0"), c.Int(i32(1)), c.Int(i32(0)))
-  write_flush()
-  r: c.Int = posix_spawn(c.out(pid), c.cstr(path), actions_raw, c.null(), c.argv_of(argv, slots), c.argv_of(env, env_slots))
-  destroyed: c.Int = spawn_actions_destroy(actions_raw)
   out: u32 = NONE
-  u32_bits_i32(i32(r)) == u32(0) ? {
-    status: c.Int = c.Int(i32(0))
-    waited: c.Int = waitpid(pid, c.out(status), c.Int(i32(0)))
-    out = (u32_bits_i32(i32(status)) >> u32(8)) & u32(255)
+  inited: c.Int = spawn_actions_init(actions_raw)
+  i32(inited) == i32(0) ? {
+    opened: c.Int = spawn_actions_addopen(actions_raw, c.Int(i32(1)), c.cstr("/dev/null\0"), c.Int(i32(1)), c.Int(i32(0)))
+    opened2: c.Int = spawn_actions_addopen(actions_raw, c.Int(i32(2)), c.cstr("/dev/null\0"), c.Int(i32(1)), c.Int(i32(0)))
+    (i32(opened) == i32(0) && i32(opened2) == i32(0)) ? {
+      write_flush()
+      spawned: c.Int = posix_spawn(c.out(pid), c.cstr(path), actions_raw, c.null(), c.argv_of(argv, slots), c.argv_of(env, env_slots))
+      i32(spawned) == i32(0) ? {
+        status: c.Int = c.Int(i32(0))
+        waited: c.Int = waitpid(pid, c.out(status), c.Int(i32(0)))
+        raw_status: u32 = u32_bits_i32(i32(status))
+        // POSIX WIFEXITED: a signal or wait failure carries no row evidence.
+        (i32(waited) == i32(pid) && (raw_status & u32(127)) == u32(0)) ? { out = (raw_status >> u32(8)) & u32(255) } | { }
+      } | { }
+    } | { }
+    destroyed: c.Int = spawn_actions_destroy(actions_raw)
   } | { }
   out
 }
 
 // witness_run builds and runs the driver: its exit status, NONE when the
 // driver did not compile or could not be run.
-witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32, compiler: []u8, src_path: []u8, bin_path: []u8, drv_raw: c.Ptr, actions_raw: c.Ptr): u32 {
+witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32, compiler: []u8, src_path: []u8, bin_path: []u8, drv_raw: c.Ptr, actions_raw: c.Ptr, start: u32, count: u32): u32 {
   // main's span.
   main_start: u32 = 0
   main_end: u32 = 0
@@ -342,7 +353,7 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
   status: u32 = NONE
   unsafe {
     drv_buf: Buffer[u8] = c.own[u8](drv_raw, GEN_MAX)
-    n: u32 = driver_text(le, ew, span(&drv_buf), u32(0), rx, raw)
+    n: u32 = driver_text(le, ew, span(&drv_buf), u32(0), rx, raw, start, count)
     written: Bool = n != NONE && main_end <= total && write_driver(src_path, source, total, main_start, main_end, view(&drv_buf), n)
     released_drv: c.Ptr = c.disown(drv_buf)
     written ? {
@@ -381,13 +392,13 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
 
 // witness_fold folds the run into the rows (prove/witness.go ApplyWitness):
 // the failing theorem refuted, the covered rows annotated.
-witness_fold: (le: Lem, ew: [*]u32, exit: u32): () {
+witness_fold: (le: Lem, ew: [*]u32, start: u32, count: u32, exit: u32): () {
   n: u32 = lst(le, ew, LN_NROWS)
   i: u32 = 0
   while i < n {
     flags: u32 = row_flags(le, ew, i)
-    (flags != u32(0) && (flags & (WIT_SKIP | ROWF_ADVISORY)) == u32(0)) ? {
-      index: u32 = flags - u32(1)
+    (flags > start + u32(1) && flags <= start + count + u32(1) && (flags & (WIT_SKIP | ROWF_ADVISORY)) == u32(0)) ? {
+      index: u32 = flags - u32(1) - start
       prior: u32 = row_detail(le, ew, i)
       index == exit ? {
         sb_begin(le, ew)
@@ -398,14 +409,14 @@ witness_fold: (le: Lem, ew: [*]u32, exit: u32): () {
         sb_str(le, ew, prior)
         sb_byte(le, ew, u32(41))
         set_row(le, ew, i, ROW_REFUTED, sb_end(le, ew))
-      } | {
+      } | { (exit == u32(0) || index < exit) ? {
         sb_begin(le, ew)
         sb_str(le, ew, prior)
         ap_lits(le, ew, u64(0x73656E746977203B), u64(0x74206E6920646573), u32(16))  // ; witnessed in the compiled program
         ap_lits(le, ew, u64(0x69706D6F63206568), u64(0x676F72702064656C), u32(16))
         ap_lits(le, ew, u64(0x6D6172), u64(0x0), u32(3))
         set_row(le, ew, i, row_kind(le, ew, i), sb_end(le, ew))
-      }
+      } | { } }
     } | { }
     i = i + u32(1)
   }
@@ -513,12 +524,19 @@ witness_all: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32, source: []u8
   covered: u32 = witness_plan(le, ew, rx, raw, cases)
   drv_raw: c.Ptr = malloc(c.Size(GEN_MAX))
   actions_raw: c.Ptr = malloc(c.Size(u32(256)))
-  exit: u32 = witness_run(le, ew, rx, raw, source, total, compiler, src_path, bin_path, drv_raw, actions_raw)
+  ok: Bool = drv_raw != c.null() && actions_raw != c.null()
+  start: u32 = 0
+  while start < covered && ok {
+    remaining: u32 = covered - start
+    count: u32 = remaining > u32(255) ? u32(255) | remaining
+    exit: u32 = witness_run(le, ew, rx, raw, source, total, compiler, src_path, bin_path, drv_raw, actions_raw, start, count)
+    exit > count ? { ok = false } | {
+      witness_fold(le, ew, start, count, exit)
+      start = start + (exit == u32(0) ? count | exit)
+    }
+  }
   free(actions_raw)
   free(drv_raw)
-  exit == NONE ? { } | {
-    witness_fold(le, ew, exit)
-    witness_skips(le, ew, rx, raw, cases)
-  }
-  exit != NONE
+  ok ? { witness_skips(le, ew, rx, raw, cases) } | { }
+  ok
 }

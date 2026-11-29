@@ -114,3 +114,77 @@ func TestNativeShapesAggregateInline(t *testing.T) {
 		}
 	}
 }
+
+// The by-value record is read before the following argument mutates its
+// source. Exercise both a small inlined helper and a real ABI call.
+func TestE2ENativeByValueArgumentOrder(t *testing.T) {
+	requireDarwinArm64Host(t)
+	const program = `
+Big: type = struct { a: u64, b: u64, c: u64 }
+small: (v: Big, n: u64): u64 {
+  value: u64 = v.a
+  value = value ^ u64(0)
+  value + n
+}
+looping: (v: Big, n: u64): u64 {
+  value: u64 = v.a + n
+  i: u32 = 0
+  while i < 1 { value = value ^ u64(0); i = i + 1 }
+  value
+}
+expanded: (x: u64): u64 {
+  temp: Big = Big { a: x, b: 0, c: 0 }
+  small(temp, true ? { temp.a = x + 1; temp.a } | u64(0))
+}
+out_of_line: (x: u64): u64 {
+  temp: Big = Big { a: x, b: 0, c: 0 }
+  looping(temp, true ? { temp.a = x + 1; temp.a } | u64(0))
+}
+fresh: (inl1_value: u64): u64 {
+  temp: Big = Big { a: 2, b: 0, c: 0 }
+  small(temp, inl1_value)
+}
+main: (): i32 {
+  assert(expanded(5) == u64(11))
+  assert(out_of_line(5) == u64(11))
+  assert(fresh(8) == u64(10))
+  42
+}
+`
+	comp := New().WithSource("arguments.oak", program)
+	model, err := comp.WithNativeBodies().Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		name, callee string
+		calls        bool
+	}{
+		{"expanded", "small", false}, {"out_of_line", "looping", true},
+	} {
+		var found, calls bool
+		for _, fn := range model.AsmFunctions {
+			if fn.Name != check.name {
+				continue
+			}
+			found = true
+			for _, item := range fn.Items {
+				if ins, ok := item.(asm.Instruction); ok && ins.Mnemonic == "bl" && len(ins.Operands) == 1 {
+					if sym, ok := ins.Operands[0].(asm.Symbol); ok && sym.Name == check.callee {
+						calls = true
+					}
+				}
+			}
+		}
+		if !found || calls != check.calls {
+			t.Fatalf("%s lowered %t, calls %s %t; want lowered and calls %t", check.name, found, check.callee, calls, check.calls)
+		}
+	}
+	image, err := comp.WithVerifiedProfile().EmitExecutable().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, abnormal := runOakMachO(t, "arguments", image); abnormal || code != 42 {
+		t.Fatalf("native by-value argument order: exit %d, abnormal %v", code, abnormal)
+	}
+}
