@@ -48,11 +48,7 @@ func verifyScalarTailStep(fn *Function, sig *ast.FunctionStatement, body ast.Exp
 		width := lo.params[key]
 		v := paramTerm(key, width)
 		if width < 64 {
-			// Bool occupies a canonical 32-bit word. The upper half of
-			// every W argument register is unspecified at entry.
-			hi := key + "#upper32"
-			lo.fresh[hi] = 32
-			v = binaryTerm("or", zeroExtend(v, 64), binaryTerm("shl", zeroExtend(paramTerm(hi, 32), 64), constTerm(32, 64)))
+			v = arm64EntryWord(key, v, lo.fresh, paramTerm)
 		}
 		state.regs[i] = v
 	}
@@ -241,9 +237,10 @@ func tailStepLabels(fn *Function, peer string) (map[string]int, bool) {
 			if len(ins.Operands) != 0 {
 				return nil, false
 			}
-		case "mov", "movz", "movn", "movk", "add", "sub", "mul", "and", "orr", "eor", "cmp", "cset", "csel":
 		default:
-			return nil, false
+			if !arm64RegisterArithmetic(ins.Mnemonic) {
+				return nil, false
+			}
 		}
 		for _, op := range ins.Operands {
 			if r, reg := operandRegister(op); reg && ((r.Class != ClassX && r.Class != ClassW) || (r.Num > 17 && !r.ZeroRegister())) {
