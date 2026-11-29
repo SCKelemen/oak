@@ -370,13 +370,25 @@ func sourceTrapOnPath(path, oak *term) bool {
 // `c and X` and `not c and Y`, each of which must reach a source trap.
 const sourceTrapSplitDepth = 8
 
+// The original eight binary splits can visit 511 paths. Sharing that
+// allowance across conditional and disjunctive splits bounds their product.
+const sourceTrapPathLimit = 1<<(sourceTrapSplitDepth+1) - 1
+
 // All machine ends at this scope refer to the same Oak trap expression.
 type sourceTrapProof struct {
 	source     *term
+	pathsLeft  int
 	normalized [sourceTrapSplitDepth + 1]*term
 }
 
 func (p *sourceTrapProof) onPath(path *term, depth int) bool {
+	if depth == 0 {
+		p.pathsLeft = sourceTrapPathLimit
+	}
+	if p.pathsLeft == 0 {
+		return false
+	}
+	p.pathsLeft--
 	// Respelled before pruning: the machine's index masks and the Oak
 	// side's meet only once both are in the one spelling, and the facts
 	// are read from the respelled path.
@@ -466,6 +478,26 @@ func (p *sourceTrapProof) onPath(path *term, depth int) bool {
 		if holds {
 			return true
 		}
+	}
+	// A callee may group its own trapping ends in a disjunction guarded
+	// by the call's entry path. Each possible end must reach a source
+	// trap under the same entry facts.
+	for i, fact := range facts {
+		if fact.kind != termBinary || fact.op != "or" || depth >= sourceTrapSplitDepth {
+			continue
+		}
+		parts := disjunctsOf(fact)
+		if len(parts) < 2 || len(parts) > p.pathsLeft {
+			continue
+		}
+		alternative := append([]*term{}, facts...)
+		for _, part := range parts {
+			alternative[i] = truncate(part, 1)
+			if !p.onPath(conjoinAll(alternative), depth+1) {
+				return false
+			}
+		}
+		return true
 	}
 	if os.Getenv("OAK_VERIFY_TRACE_TRAPS") != "" {
 		// The respelled source traps and path facts of an undecided end.

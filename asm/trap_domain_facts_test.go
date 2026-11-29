@@ -51,6 +51,24 @@ func TestSourceTrapOnPath(t *testing.T) {
 	}
 }
 
+// The callee may trap for any of its ends on the caller's path. Both
+// sides of the implication preserve the outer call guard.
+func TestCalleeTrapAlternativesOnPath(t *testing.T) {
+	outer := paramTerm("outer", 1)
+	a, b := paramTerm("a", 1), paramTerm("b", 1)
+	path := conjoin(outer, binaryTerm("or", a, b))
+	source := binaryTerm("or", conjoin(outer, a), conjoin(outer, b))
+	if !sourceTrapOnPath(path, source) {
+		t.Fatal("each callee alternative reaches a source trap")
+	}
+	if sourceTrapOnPath(path, conjoin(outer, a)) {
+		t.Fatal("b alone reaches the machine trap without reaching the source trap")
+	}
+	if sourceTrapOnPath(binaryTerm("or", a, b), source) {
+		t.Fatal("callee alternatives outside the caller's guard do not establish the source domain")
+	}
+}
+
 // sameUnderFacts: a call summary's conditional result under the premise
 // that holds its branch is the Oak side's plain value.
 func TestSameUnderFacts(t *testing.T) {
