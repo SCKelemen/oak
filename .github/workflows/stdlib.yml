@@ -56,7 +56,7 @@ jobs:
         run: |
           go test ./compiler -run '^TestE2EStdlibStream(Copy|Package)' -count=1
           go test . -run '^TestStreamWriteWindowMutations$' -count=1
-          go run . test --run '^(Test|Property)Stream(Copy|Write)' --seed 42 examples/io/streamcopy/tests
+          go run . test --sanitize --run '^(Test|Property)Stream(Copy|Write)' --seed 42 examples/io/streamcopy/tests
           go run . test --sim '^SimStream(CopyStops|WriteChunks)$' --seed 42 --runs 500 examples/io/streamcopy/tests
           go run . test --sanitize --fuzz '^FuzzStream(Copy|WriteWindow)$' --seed 42 --runs 1000 examples/io/streamcopy/tests
       - name: Check limited readers across adjacent frames and source stops

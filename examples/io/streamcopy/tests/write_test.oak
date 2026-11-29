@@ -68,3 +68,18 @@ FuzzStreamWriteWindow: (data: []u8): () {
   split: u32 = u32(3) + u32(data[2]) % (len(data) - u32(2))
   check_write_window(data[split:len(data)], data[u32(3):split], capacity, start)
 }
+
+// Zero-initialized descriptors have a null base in the C representation.
+TestStreamWriteEmptyDescriptors: (): () {
+  input: []u8
+  output: [*]u8
+  empty_in: []u8 = subslice(input, u32(0), u32(0))
+  empty_out: [*]u8 = subslice(output, u32(0), u32(0))
+  pos: [1]u32
+  r: stream.Transfer = stream.read(span(&pos), empty_in, empty_out)
+  w: stream.Transfer = stream.write(span(&pos), empty_out, empty_in)
+  test_check(stream.is_ready(r.status) && r.count == u32(0) && stream.is_ready(w.status) && w.count == u32(0), u32(532))
+  t: stream.Transfer = stream.write(span(&pos), empty_out, str_bytes("x"))
+  ended: Bool = t.status ? | .End => true | _ => false
+  test_check(ended && t.count == u32(0) && pos[0] == u32(0), u32(533))
+}
