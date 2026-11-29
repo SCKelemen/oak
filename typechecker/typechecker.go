@@ -580,7 +580,7 @@ type TypeChecker struct {
 	// Monomorphization records (typechecker/mono.go): the concrete
 	// generic-ADT instantiations the program uses and the instantiation
 	// each variant expression / match scrutinee was checked against.
-	adtInstantiations map[string]Instantiation
+	adtInstantiations map[string]bool
 	// loopDepth counts the while bodies enclosing the statement being
 	// checked; a function body starts a fresh count.
 	loopDepth          int
@@ -684,10 +684,9 @@ type TypeChecker struct {
 	asmBackedFunctions       map[string]bool
 	functionTemplates        map[string]*ast.FunctionStatement
 	functionInstantiations   map[string]*ast.FunctionStatement
-	// instantiationTemplates maps each specialization's mangled name back
-	// to its template, so resource contracts declared for a template apply
-	// to every specialization (docs/spec/50-borrowing.md section 9).
-	instantiationTemplates     map[string]Instantiation
+	// All emitted type and function specializations share the symbol table.
+	specializationNames        map[string]Instantiation
+	specializationReserved     map[string]bool
 	functionInstantiationOrder []string
 	// rowFunctionTemplates marks source functions whose extensible-record
 	// parameters are representation-polymorphic. They share the ordinary
@@ -1679,6 +1678,7 @@ func CallableBindingName(fn *ast.FunctionStatement) string {
 func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
 	seen := make(map[string]bool, len(program.Statements))
 	valid := true
+	hasTemplate := false
 	for _, stmt := range program.Statements {
 		var id *ast.Identifier
 		var name string
@@ -1686,10 +1686,12 @@ func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
 		switch decl := stmt.(type) {
 		case *ast.FunctionStatement:
 			id, name, callable = decl.Name, CallableBindingName(decl), true
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
 		case *ast.VariableDeclaration:
 			id = decl.Name
 		case *ast.ADTType:
 			id = decl.Name
+			hasTemplate = hasTemplate || len(decl.TypeParams) != 0
 		case *ast.InterfaceType:
 			id = decl.Name
 		default:
@@ -1707,6 +1709,9 @@ func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
 			continue
 		}
 		seen[name] = callable
+	}
+	if hasTemplate {
+		tc.specializationReserved = seen
 	}
 	return valid
 }
@@ -4516,6 +4521,10 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 }
 
 func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
+	if expr.TypeForm == ast.IndexGenericType {
+		tc.addError(expr, "type application %s cannot be used as a value", expr)
+		return nil
+	}
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
 	// We check this BEFORE checking leftType because type names aren't in the value environment

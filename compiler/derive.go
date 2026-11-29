@@ -67,6 +67,7 @@ type deriver struct {
 	// applications to the application syntax generated signatures rebuild.
 	spellings    map[string]string
 	applications map[string]ast.Expression
+	instances    map[string]typechecker.Instantiation
 }
 
 // lowerDerived replaces every `derive.<kind>` definition with a call to a
@@ -780,8 +781,13 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 		}
 		atoms = append(atoms, atom)
 	}
-	mangled := typechecker.Instantiation{ADT: base, Args: atoms}.MangledName()
-	if _, exists := d.types[mangled]; exists {
+	inst := typechecker.Instantiation{ADT: base, Args: atoms}
+	_, reserved := d.types[inst.MangledName()]
+	mangled, cached := inst.ChooseName(d.instances, reserved)
+	if mangled == "" {
+		return "", false
+	}
+	if cached {
 		return mangled, true
 	}
 	bindings := map[string]ast.Expression{}
@@ -816,6 +822,10 @@ func (d *deriver) instantiate(expr ast.Expression) (string, bool) {
 			}
 		}
 	}
+	if d.instances == nil {
+		d.instances = make(map[string]typechecker.Instantiation)
+	}
+	d.instances[mangled] = inst
 	d.types[mangled] = clone
 	spelled := make([]string, 0, len(args))
 	for _, arg := range args {

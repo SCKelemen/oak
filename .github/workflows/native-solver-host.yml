@@ -83,11 +83,6 @@ jobs:
         shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
                 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: solver-test-${{ inputs.runner }}
-          path: ${{ runner.temp }}
       - name: Restore this shard's completed or interrupted verification
         id: shard-cache
         uses: actions/cache/restore@v4
@@ -95,7 +90,25 @@ jobs:
           path: ${{ runner.temp }}/shard/oak-verify-cache
           key: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-complete
           restore-keys: ${{ needs.prepare.outputs.cache-key }}-32-${{ matrix.shard }}-partial-
+      - name: Check for a previously completed shard
+        id: restored
+        env:
+          CACHE_HIT: ${{ steps.shard-cache.outputs.cache-hit }}
+        run: |
+          ready=false
+          if [[ "$CACHE_HIT" == true ]] && compgen -G "$RUNNER_TEMP/shard/oak-verify-cache/*.verdict" >/dev/null; then
+            ready=true
+          fi
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.restored.outputs.ready != 'true'
+      - uses: actions/download-artifact@v4
+        if: steps.restored.outputs.ready != 'true'
+        with:
+          name: solver-test-${{ inputs.runner }}
+          path: ${{ runner.temp }}
       - name: Verify this shard of native solver functions
+        if: steps.restored.outputs.ready != 'true'
         id: check
         env:
           OAK_CI_PREPARE_NATIVE_SOLVER: '1'

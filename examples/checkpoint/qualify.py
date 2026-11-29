@@ -40,10 +40,10 @@ def record(payload):
     return b"OAK1" + struct.pack("<II", len(payload), crc ^ 0xffffffff) + payload
 
 
-def invoke(app, cwd, action, data=b"", status=0, expected=b"", extra_env=None):
+def invoke(app, cwd, action, data=b"", status=0, expected=b"", extra_env=None, *, timeout=30):
     env = {k: v for k, v in os.environ.items() if not k.startswith("CHECKPOINT_")}
     proc = subprocess.run(app + [action], cwd=cwd, input=data, capture_output=True,
-                          env=env | (extra_env or {}), timeout=30)
+                          env=env | (extra_env or {}), timeout=timeout)
     if proc.returncode != status or proc.stdout != expected or (status and not proc.stderr):
         raise RuntimeError(f"{action}: exit {proc.returncode}, stdout {proc.stdout[:32]!r}, "
                            f"stderr {proc.stderr[:512]!r} (expected exit {status})")
@@ -126,21 +126,21 @@ def check_recovery(app, probe, directory):
     invoke(app, directory, "put", b"production", extra_env={"CHECKPOINT_FAIL_AT": "rename"})
 
 
-def check_concurrency(app, directory):
+def check_concurrency(app, directory, timeout):
     starting = b"first"
     invoke(app, directory, "put", starting)
     payloads = [bytes([i]) * LIMIT for i in range(1, 17)]
     allowed = set(payloads) | {starting}
 
     def reader():
-        proc = subprocess.run(app + ["get"], cwd=directory, capture_output=True, timeout=30)
+        proc = subprocess.run(app + ["get"], cwd=directory, capture_output=True, timeout=timeout)
         if proc.returncode or proc.stdout not in allowed:
             raise RuntimeError("concurrent reader observed an incomplete or unrecognised record")
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         jobs = []
         for data in payloads:
-            jobs.append(pool.submit(invoke, app, directory, "put", data))
+            jobs.append(pool.submit(invoke, app, directory, "put", data, timeout=timeout))
             jobs.append(pool.submit(reader))
         for job in jobs:
             job.result()
@@ -259,7 +259,11 @@ def main():
     parser.add_argument("--samples", type=int, default=0, help="fresh 4 KiB put/get pairs")
     parser.add_argument("--check-native-cpu", action="store_true", help="compare native CPU medians against the upgrade peer")
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--concurrency-timeout", type=int, default=os.environ.get("CHECKPOINT_CONCURRENCY_TIMEOUT", "30"),
+                        help="seconds allowed per process during the concurrent durability check")
     args = parser.parse_args()
+    if args.concurrency_timeout <= 0:
+        parser.error("--concurrency-timeout must be positive")
     if args.samples < 0:
         parser.error("--samples must be nonnegative")
     if args.check_native_cpu and (not args.samples or not args.previous or
@@ -270,13 +274,14 @@ def main():
         directory = Path(work)
         check_format(app, directory)
         check_recovery(app, command(args.probe, args.wasmtime), directory)
-        check_concurrency(app, directory)
+        check_concurrency(app, directory, args.concurrency_timeout)
         if args.wasmtime:
             check_wasmtime_sync_error(app, directory)
         if args.previous:
             check_upgrade(app, command(args.previous, args.wasmtime), directory)
         result = {"host": platform.platform(), "arch": platform.machine(), "artifact": args.app.name,
                   "sha256": hashlib.sha256(args.app.read_bytes()).hexdigest(), "payload_bytes": LIMIT,
+                  "concurrency_timeout_seconds": args.concurrency_timeout,
                   "samples_per_operation": args.samples, "format_recovery_concurrency": "passed"}
         if args.wasmtime:
             from importlib.metadata import version

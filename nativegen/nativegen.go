@@ -354,6 +354,7 @@ type recordLayout struct {
 	// returned by value on the native lane (AAPCS64 flattens the lane
 	// array into the composite's members, an HFA question v1 leaves to C).
 	hasVec bool
+	hfa    homogeneousFloats
 	fields map[string]recordField
 	order  []string
 	// A tagged union (ADT) is a synthetic record: the u32 field "tag" at
@@ -434,49 +435,42 @@ type recordParam struct {
 // isHFA reports a homogeneous floating-point aggregate (all fields one
 // float type, at most four): AAPCS64 passes it in v registers, which v1
 // leaves to the C backend.
-func (l *recordLayout) isHFA() bool {
-	if len(l.order) == 0 {
-		return false
-	}
-	first, _ := hfaMember(l.fields[l.order[0]])
-	if !first.isFloat {
-		return false
-	}
-	// An array field's elements are members in their own right (AAPCS64
-	// §5.9.5.3 counts the fundamental data types of the composite), so
-	// `[4]f32` is an HFA and `[8]f32` a 32-byte composite by reference.
-	members := int64(0)
-	for _, name := range l.order {
-		field := l.fields[name]
-		member, count := hfaMember(field)
-		if field.kind == fieldRecord || member != first {
-			return false
-		}
-		members += count
-	}
-	return members <= 4
+func (l *recordLayout) isHFA() bool { return l.hfa.members != 0 }
+
+// AAPCS64 counts the fundamental floats of the full composite. Nested
+// records already have their classification when their parent is placed.
+type homogeneousFloats struct {
+	bits    uint8
+	members uint8
 }
 
-// hfaMember is a field's fundamental data type and member count for the
-// HFA rule: a float vector field is its lanes — the C backend's lane array
-// `struct { f32 lanes[4]; }` flattens into four float members (a lone
-// `simd.F32x4` field makes an HFA; two are eight members, a 32-byte
-// composite by reference); an array is its elements.
-func hfaMember(field recordField) (scalar, int64) {
-	if field.typ.isVec {
-		if !field.typ.laneFloat {
-			return field.typ, 1
+func (l *recordLayout) classifyFloats() homogeneousFloats {
+	var aggregate homogeneousFloats
+	for _, name := range l.order {
+		field := l.fields[name]
+		var element homogeneousFloats
+		switch {
+		case field.layout != nil:
+			element = field.layout.hfa
+		case field.typ.isVec && field.typ.laneFloat:
+			element = homogeneousFloats{uint8(field.typ.laneBits), uint8(field.typ.lanes)}
+		case field.typ.isFloat:
+			element = homogeneousFloats{uint8(field.typ.bits), 1}
+		default:
+			return homogeneousFloats{}
 		}
-		lane := scalars["f32"]
-		if field.typ.laneBits == 64 {
-			lane = scalars["f64"]
+		count := int64(1)
+		if field.kind == fieldArray {
+			count = field.length
 		}
-		return lane, int64(field.typ.lanes)
+		if element.members == 0 || count > int64((4-aggregate.members)/element.members) ||
+			(aggregate.members != 0 && element.bits != aggregate.bits) {
+			return homogeneousFloats{}
+		}
+		aggregate.bits = element.bits
+		aggregate.members += uint8(count) * element.members
 	}
-	if field.kind == fieldArray {
-		return field.typ, field.length
-	}
-	return field.typ, 1
+	return aggregate
 }
 
 // arrayLayout is an owned array of scalars `[N]T` seen as a value: the
@@ -493,6 +487,7 @@ func (g *generator) arrayLayout(elem scalar, length int64) *recordLayout {
 	rep := fieldRepresentations[elem.name]
 	size := int64(rep.Size) * length
 	layout := &recordLayout{name: key, size: size, align: int64(rep.Alignment), hasFloat: elem.isFloat, fields: map[string]recordField{"": {kind: fieldArray, typ: elem, length: length, size: size}}, order: []string{""}}
+	layout.hfa = layout.classifyFloats()
 	g.layouts[key] = layout
 	return layout
 }
@@ -516,6 +511,9 @@ func (g *generator) arrayLayoutOf(expr ast.Expression) (*recordLayout, bool) {
 func (g *generator) valueLayoutOf(typ ast.Expression) (layout *recordLayout, isValue bool, err error) {
 	if name, isRecord := g.recordTypeName(typ); isRecord {
 		layout, err = g.layoutOf(name)
+		if err == nil && layout.align > 8 && !layout.hasVec {
+			return nil, true, unsupported("over-aligned record %s requires the platform aggregate ABI", name)
+		}
 		return layout, true, err
 	}
 	if layout, isArray := g.arrayLayoutOf(typ); isArray {
@@ -575,7 +573,7 @@ func Composites(records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTT
 
 // composite is the layout as the checker and verifier see it.
 func (l *recordLayout) composite() asm.Composite {
-	out := asm.Composite{Size: l.size, HFA: l.isHFA()}
+	out := asm.Composite{Size: l.size, HFA: l.isHFA(), OverAligned: l.align > 8}
 	for _, name := range l.order {
 		field := l.fields[name]
 		placed := asm.CompositeField{Name: name, Offset: field.offset, Size: field.size}
@@ -732,6 +730,7 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	}
 	layout.size = int64(placed.Size)
 	layout.align = int64(placed.Alignment)
+	layout.hfa = layout.classifyFloats()
 	g.layouts[name] = layout
 	return layout, nil
 }
@@ -2455,7 +2454,10 @@ func compileArm64Pass(fn *ast.FunctionStatement, scalarEligibilityReference ast.
 	if g.hasCalls {
 		g.lv = analyzeLiveness(fn)
 	}
-	parkSpans := g.hasCalls || returnsValue(fn)
+	// A leaf returning in v0 keeps its integer span registers intact on
+	// every return path. Integer and composite results can occupy x0/x1.
+	result, _ := scalarOf(fn.ReturnType)
+	parkSpans := g.hasCalls || (returnsValue(fn) && !result.isFloat && !result.isVec)
 	if hasVariables(fn) || parkSpans {
 		g.saveArea = 8 * (calleeHigh - calleeLow + 1)
 	}

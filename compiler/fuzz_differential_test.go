@@ -7,15 +7,17 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/SCKelemen/oak/internal/wasmtest"
 )
 
 // Generated-program differential witness: seeded, type-directed random Oak
 // programs — fixed-width wrapping arithmetic on u8/u32/u64/i32 locals,
 // comparison-driven value and statement conditionals, counted loops with a
-// dedicated counter, owned arrays with constant in-bounds indices, a record
-// with field reads and writes — run through the compiled C and the
-// interpreter, and the exit codes must agree. Agreement is the oracle. A
-// divergence prints the seed and the whole program for reproduction.
+// dedicated counter, owned arrays with constant and bounded dynamic indices and
+// records with field reads and writes. The checked interpreter supplies the
+// full 32-bit result for both the hosted C backend and direct Core Wasm.
+// A divergence prints the seed and program for reproduction.
 //
 // OAK_FUZZ_PROGRAMS scales the run (default 24); OAK_FUZZ_SEED offsets the
 // seeds so a longer campaign explores new programs.
@@ -105,6 +107,16 @@ func (g *fuzzGen) literal(typ fuzzType) string {
 }
 
 // expr is a well-typed expression of typ with bounded depth.
+// Keep dynamic indices in bounds while exercising reads and writes in loops.
+func (g *fuzzGen) arrayIndex() string {
+	if g.r.Intn(2) == 0 {
+		if v, ok := g.pick(g.vars, tU32); ok {
+			return fmt.Sprintf("(%s & u32(3))", v.name)
+		}
+	}
+	return strconv.Itoa(g.r.Intn(4))
+}
+
 func (g *fuzzGen) expr(typ fuzzType, depth int) string {
 	if depth <= 0 || g.r.Intn(4) == 0 {
 		if v, ok := g.pick(g.vars, typ); ok && g.r.Intn(3) != 0 {
@@ -113,7 +125,7 @@ func (g *fuzzGen) expr(typ fuzzType, depth int) string {
 		if typ == tU32 && len(g.arrays) > 0 && g.r.Intn(4) == 0 {
 			arr := g.arrays[g.r.Intn(len(g.arrays))]
 			if arr.typ == tU32 {
-				return fmt.Sprintf("%s[%d]", arr.name, g.r.Intn(4))
+				return fmt.Sprintf("%s[%s]", arr.name, g.arrayIndex())
 			}
 		}
 		if typ == tU32 && len(g.records) > 0 && g.r.Intn(4) == 0 {
@@ -210,7 +222,7 @@ func (g *fuzzGen) statement(indent int, inLoop bool) {
 	case 5:
 		if len(g.arrays) > 0 {
 			arr := g.arrays[g.r.Intn(len(g.arrays))]
-			g.line(indent, "%s[%d] = %s", arr.name, g.r.Intn(4), g.expr(arr.typ, 2))
+			g.line(indent, "%s[%s] = %s", arr.name, g.arrayIndex(), g.expr(arr.typ, 2))
 		}
 	case 6:
 		if len(g.records) > 0 {
@@ -243,8 +255,10 @@ func (g *fuzzGen) statement(indent int, inLoop bool) {
 	}
 }
 
-// program generates one complete program whose main returns a 7-bit digest
-// of every scalar local.
+const generatedMain = "main: (): i32 = generated_result()\n"
+
+// fuzzProgram generates the body shared by all three executions. Mixing
+// both halves of u64 locals also exercises values above the host exit range.
 func fuzzProgram(seed int64) string {
 	g := &fuzzGen{r: rand.New(rand.NewSource(seed)), counters: map[string]bool{}}
 	g.line(0, "P: type = struct {")
@@ -252,7 +266,7 @@ func fuzzProgram(seed int64) string {
 	g.line(1, "b: u32")
 	g.line(0, "}")
 	g.line(0, "")
-	g.line(0, "main: (): i32 {")
+	g.line(0, "generated_result: (): i32 {")
 	for _, typ := range fuzzTypes {
 		name := g.fresh("v")
 		g.line(1, "%s: %s = %s", name, typ, g.literal(typ))
@@ -265,7 +279,7 @@ func fuzzProgram(seed int64) string {
 	for n := 4 + g.r.Intn(8); n > 0; n-- {
 		g.statement(1, false)
 	}
-	// The digest: every scalar folded into a u32, masked to the exit range.
+	// Fold initialized record fields, every array element and every scalar.
 	parts := []string{"p.a", "p.b", "arr[0]", "arr[1]", "arr[2]", "arr[3]"}
 	for _, v := range g.vars {
 		switch v.typ {
@@ -274,19 +288,18 @@ func fuzzProgram(seed int64) string {
 		case tU8:
 			parts = append(parts, "u32("+v.name+")")
 		case tU64:
-			parts = append(parts, "u32_trunc_u64("+v.name+")")
+			parts = append(parts, "u32_trunc_u64("+v.name+")", "u32_trunc_u64("+v.name+" >> u64(32))")
 		case tI32:
 			parts = append(parts, "u32_bits_i32("+v.name+")")
 		}
 	}
 	g.line(1, "digest: u32 = %s", strings.Join(parts, " ^ "))
-	g.line(1, "i32_bits_u32((digest ^ (digest >> u32(16)) ^ (digest >> u32(8))) & u32(0x7F))")
+	g.line(1, "i32_bits_u32(digest)")
 	g.line(0, "}")
 	return g.out.String()
 }
 
-func TestDifferentialGeneratedPrograms(t *testing.T) {
-	skipInShort(t)
+func generatedProgramRange() (int64, int) {
 	count := 24
 	if env := os.Getenv("OAK_FUZZ_PROGRAMS"); env != "" {
 		if n, err := strconv.Atoi(env); err == nil && n > 0 {
@@ -299,20 +312,49 @@ func TestDifferentialGeneratedPrograms(t *testing.T) {
 			base = n
 		}
 	}
+	return base, count
+}
+
+func TestWasmGeneratedPrograms(t *testing.T) {
+	skipInShort(t)
+	engine := wasmtest.Require(t)
+	base, count := generatedProgramRange()
 	for i := 0; i < count; i++ {
 		seed := base + int64(i)
-		src := fuzzProgram(seed)
 		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
-			if _, err := New().WithSource("fuzz.oak", src).Check().Get(); err != nil {
-				t.Fatalf("generated program does not typecheck (generator bug):\n%v\n--- program (seed %d) ---\n%s", err, seed, src)
-			}
-			code, abnormal := buildAndRun(t, fmt.Sprintf("fuzz_%d", seed), src)
-			if abnormal {
-				t.Fatalf("compiled program exited abnormally (code %d)\n--- program (seed %d) ---\n%s", code, seed, src)
-			}
-			got := interpretChecked(t, src)
-			if int(got&0xFF) != code&0xFF {
-				t.Fatalf("interpreter %d, compiled exit %d\n--- program (seed %d) ---\n%s", got, code, seed, src)
+			src := fuzzProgram(seed) + generatedMain
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Log(src)
+				}
+			})
+			want := interpretChecked(t, src)
+			module := emitWasmSource(t, "generated.oak", src)
+			runWasmCases(t, engine, module, []wasmCase{{Export: "main", Args: []string{}, Want: fmt.Sprint(want)}})
+		})
+	}
+}
+
+func TestDifferentialGeneratedPrograms(t *testing.T) {
+	skipInShort(t)
+	base, count := generatedProgramRange()
+	for i := 0; i < count; i++ {
+		seed := base + int64(i)
+		body := fuzzProgram(seed)
+		src := body + generatedMain
+		t.Run(fmt.Sprintf("seed_%d", seed), func(t *testing.T) {
+			t.Cleanup(func() {
+				if t.Failed() {
+					t.Log(src)
+				}
+			})
+			want := interpretChecked(t, src)
+			// A process exit carries only eight bits. Compare the entire
+			// result inside the compiled program and return its pass/fail.
+			entry := fmt.Sprintf("main: (): i32 = u32_bits_i32(generated_result()) == u32(%d) ? i32(0) | i32(1)\n", uint32(want))
+			code, abnormal := buildAndRun(t, fmt.Sprintf("fuzz_%d", seed), body+entry)
+			if abnormal || code != 0 {
+				t.Fatalf("compiled comparison against 0x%08x failed (exit %d, abnormal %v)", uint32(want), code, abnormal)
 			}
 		})
 	}
