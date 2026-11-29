@@ -730,14 +730,12 @@ call stands as a statement: an expression statement, or an arm of a match
 that is one. The helper's statements take the statement's place and
 nothing takes the call's, because nothing reads it; an expression body
 that was only the call (`caller: (n: i32): () = bump(n)`) becomes the
-block of those statements. Where the call's value is read — a
-declaration's initializer, an assignment's value, a discard (`_ = f()`,
-which `85-discipline.md` §6 rejects for a unit value), an operand — the
-call stays a call and nothing is spliced, so the checker judges the
-statement as written. A helper that declares a result and ends in a
-statement is not a candidate: the checker rejects it where it is declared
-(its block's value is unit), and its callers stay as written so that this
-is the only error reported.
+block of those statements. Where the call's value is stored — a
+declaration's initializer, an assignment's value — the call stays a call
+and nothing is spliced. An operand is never a unit helper's call, and a
+discard of one (`_ = f()`) is an error of the original program
+(`85-discipline.md` §6), which the check of the original calls reports
+before any expansion.
 
 ### 9.1 Optimization remarks, candidates, and admission
 

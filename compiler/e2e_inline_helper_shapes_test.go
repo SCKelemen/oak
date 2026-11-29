@@ -13,18 +13,19 @@ import (
 )
 
 // The source inliner (compiler/inline.go; docs/spec/90-backend.md section
-// 9, "Inlining as a source transformation") runs before the type checker
-// on every program a code-emitting stage compiles, so it meets every shape
-// a helper's body and a call site can take, not only the accessor shapes
-// it was written for. The v1 review found it panicking on one of them
+// 9, "Inlining as a source transformation") runs on every program a
+// code-emitting stage compiles, so it meets every shape a helper's body
+// and a call site can take, not only the accessor shapes it was written
+// for. The v1 review found it panicking on one of them
 // (docs/notes/v1-review-2026-11/diagnostics.md finding 2): an expression
 // body that calls a unit helper whose body ends in an assignment.
 //
 // The tests in this file hold the pass to the class. Each shape is either
 // handled, and the inlined program then computes what the interpreter
 // computes from the program as written, or the call stays a call. `oak
-// vet` judges the program as written and `oak build` the inlined one, so
-// each test also asks both for their verdict and requires the same one.
+// vet` judges the program as written and `oak build` the inlined one as
+// well, so each test also asks both for their verdict and requires the
+// same one.
 
 // shapeModel is the checked program: as written, which is what `oak vet`
 // and the interpreter see, or after the source inliner, which is what the
@@ -940,14 +941,15 @@ func TestInlineValueHelperShapes(t *testing.T) {
 	}
 }
 
-// The pass runs on programs the checker has not seen, so it must leave a
-// wrong program wrong in the way it was written: the checker reports the
-// same errors for the inlined tree as for the program. Two shapes used to
-// change the verdict. A discarded call to a unit helper (`_ = bump(3)`,
-// an error: docs/spec/85-discipline.md section 6) was replaced by the
-// helper's statements, so `oak build` accepted what `oak vet` rejects. A
-// helper that declares a result and ends in a statement was spliced into
-// its callers, which then lacked a result too (the review's
+// A wrong program is wrong in the way it was written: a build reports the
+// errors `oak vet` reports, text and positions. The original calls are
+// checked before any expansion is accepted (compiler/inline_validation.go),
+// and these are the shapes of this file that once got past the pass
+// instead. A discarded call to a unit helper (`_ = bump(3)`, an error:
+// docs/spec/85-discipline.md section 6) was replaced by the helper's
+// statements, so `oak build` accepted what `oak vet` rejects. A helper
+// that declares a result and ends in a statement was spliced into its
+// callers, which then lacked a result too (the review's
 // probes/c06_missing_result.oak, a panic at the time).
 func TestInlineKeepsTheCheckersVerdict(t *testing.T) {
 	const unit = `total: i32 = 0

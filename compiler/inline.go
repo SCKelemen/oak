@@ -68,8 +68,9 @@ type inlineCandidate struct {
 	types map[string]ast.Expression
 	// valued: the body ends in an expression, which takes a call's place.
 	// A body that ends in a statement (an assignment, a declaration, an
-	// element write, a nested block, a discard) is a unit helper's, and a
-	// call to it can only be replaced where nothing reads the call.
+	// element write, a nested block, a discard) is a unit helper's in a
+	// program the source check accepts, and only a call that stands as a
+	// statement can be replaced by it.
 	valued bool
 }
 
@@ -336,17 +337,6 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if !inlinableBody(reflect.ValueOf(body)) {
 		return nil
 	}
-	// A block's value is its trailing expression statement, and a block
-	// that ends in anything else is unit (docs/spec/10-syntax.md section
-	// 2e; typechecker.checkBlockExpressionContext). A helper that declares
-	// a result and ends in a statement is therefore one the checker rejects
-	// where it is declared. It stays a call, so that is the only error:
-	// spliced into `main: (): i32 = twice(2)` it would leave main without
-	// a result as well, an error the program as written does not have.
-	valued := body.Result() != nil
-	if !valued && !unitResultSyntax(fn.ReturnType) {
-		return nil
-	}
 	scalarLocals := true
 	walkSyntax(reflect.ValueOf(body), func(node any) bool {
 		switch n := node.(type) {
@@ -362,7 +352,7 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	if !scalarLocals {
 		return nil
 	}
-	cand := &inlineCandidate{fn: fn, body: body, valued: valued, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
+	cand := &inlineCandidate{fn: fn, body: body, valued: body.Result() != nil, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
 	params := map[string]bool{}
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
@@ -399,17 +389,6 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 func functionTypedSyntax(expr ast.Expression) bool {
 	_, ok := expr.(*ast.FunctionTypeExpression)
 	return ok
-}
-
-// unitResultSyntax reports whether a function's result annotation is the
-// unit type: `()`, or no annotation at all (`log: (n: i32) { ... }`,
-// parser.parseFunctionStatement).
-func unitResultSyntax(expr ast.Expression) bool {
-	if expr == nil {
-		return true
-	}
-	ident, ok := expr.(*ast.Identifier)
-	return ok && ident.Value == "()"
 }
 
 // scalarTypeSyntax reports whether a type expression names a builtin
@@ -602,13 +581,13 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 			return []ast.Statement{s}
 		}
 		// A stored slot is never dropped (rewriteSlot): the statement stays.
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, slotStored)
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
 		return append(hoisted, s)
 	case *ast.AssignmentStatement:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		hoisted, _ := in.rewriteSlot(&s.Value, scope, slotStored)
+		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
 		return append(hoisted, s)
 	case *ast.IndexAssignmentStatement:
 		if s.Value == nil {
@@ -635,11 +614,7 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		if s.Expression == nil {
 			return []ast.Statement{s}
 		}
-		use := slotStatement
-		if s.Discard {
-			use = slotDiscarded
-		}
-		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, use)
+		hoisted, dropped := in.rewriteSlot(&s.Expression, scope, true)
 		if dropped {
 			return hoisted
 		}
@@ -666,32 +641,17 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 	return []ast.Statement{stmt}
 }
 
-// slotUse is what the statement holding a slot does with the slot's value.
-// It decides what may stand in for a call that fills the slot.
-type slotUse int
-
-const (
-	// slotStored is a declaration's initializer or an assignment's value.
-	// The value is read, and the backends emit the slot as an expression.
-	slotStored slotUse = iota
-	// slotDiscarded is the expression of `_ = expr` (docs/spec/10-syntax.md
-	// section 2b). The statement is lowered as a statement, and the value
-	// it drops must exist: discarding a unit value is an error.
-	slotDiscarded
-	// slotStatement is an expression statement, or an arm of a match that
-	// is one. Nothing reads the value.
-	slotStatement
-)
-
 // rewriteSlot rewrites the whole value of a statement slot. A candidate
 // call filling the slot is expanded in place: its tail expression becomes
 // the slot's value. A helper whose body ends in a statement has no tail
-// expression, and its call is expanded only where nothing reads the call
-// (slotStatement): the helper's statements then stand in for the whole
-// statement, which dropped reports. Where the value is read (a stored or a
-// discarded slot) there is nothing to put in its place, so the call stays
-// a call: `u: () = bump(3)` keeps its initializer and `_ = bump(3)` keeps
-// the error the checker gives it, with nothing spliced in front of either.
+// expression, and its call is expanded only in statement position: the
+// helper's statements then stand in for the whole statement, which dropped
+// reports. A stored slot (a declaration's initializer, an assignment's
+// value) reads the call's value and there is nothing to put in its place,
+// so the call stays a call with nothing spliced in front of it: `u: () =
+// bump(3)` keeps its initializer. (The one other statement that reads its
+// slot is the discard, and `_ = bump(3)` is an error the source check
+// reports before any expansion is accepted.)
 // A match filling the slot has its arms rewritten as
 // slots of their own — in statement position every arm, since the backends
 // lower a statement-position match to branches of statements; in a value
@@ -701,8 +661,7 @@ const (
 // complete arm opaque preserves its conditional evaluation and the C99
 // expression/statement boundary.
 // Anything else is walked for calls in operand position.
-func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, use slotUse) (hoisted []ast.Statement, dropped bool) {
-	statement := use != slotStored
+func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, statement bool) (hoisted []ast.Statement, dropped bool) {
 	switch e := (*slot).(type) {
 	case *ast.InvocationExpression:
 		if cand := in.candidateOf(e); cand != nil {
@@ -711,7 +670,7 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, use slo
 				h.walk(&e.Arguments[i])
 			}
 			hoisted = h.hoisted
-			if !cand.valued && use != slotStatement {
+			if !cand.valued && !statement {
 				return hoisted, false
 			}
 			stmts, tail, ok := in.expand(e, cand, scope, true)
@@ -740,7 +699,7 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, use slo
 			if !statement {
 				continue
 			}
-			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, use)
+			armHoisted, armDropped := in.rewriteSlot(&arm.Body, scope, true)
 			if len(armHoisted) == 0 {
 				continue
 			}
