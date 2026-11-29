@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -2348,6 +2349,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 			declared[upperBitsName(param.Name.Value)] = 32 - bits
 		}
 	}
+	entryWord := func(name string, low *term) *term {
+		return arm64EntryWord(name, low, declared, input)
+	}
 	for _, binding := range fn.Bindings {
 		if fn.Arch == ArchRV64 {
 			break
@@ -2425,7 +2429,8 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 				return nil, nil, "span binding of a non-span parameter", false
 			}
 			state.regs[binding.Register.Num] = paramTerm(spanBaseName(binding.Param), 64)
-			state.regs[binding.Length.Num] = zeroExtend(input(spanLenName(binding.Param), 32), 64)
+			length := spanLenName(binding.Param)
+			state.regs[binding.Length.Num] = entryWord(length, input(length, 32))
 			continue
 		}
 		if shape, isVector := vectors[binding.Param]; isVector {
@@ -2446,14 +2451,14 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		case class == ClassX:
 			state.regs[binding.Register.Num] = input(binding.Param, 64)
 		case boolParams[binding.Param]:
-			state.regs[binding.Register.Num] = zeroExtend(input(binding.Param, 1), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, input(binding.Param, 1))
 		case bits < 32:
 			// The narrow value in the low bits, unspecified bits above it.
 			low := zeroExtend(input(binding.Param, bits), 32)
 			high := binaryTerm("shl", zeroExtend(input(upperBitsName(binding.Param), 32-bits), 32), constTerm(uint64(bits), 32))
-			state.regs[binding.Register.Num] = zeroExtend(binaryTerm("or", high, low), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, binaryTerm("or", high, low))
 		default:
-			state.regs[binding.Register.Num] = zeroExtend(input(binding.Param, 32), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, input(binding.Param, 32))
 		}
 	}
 	// The program's constant tables read as spans named by their Oak
@@ -2656,7 +2661,10 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
-	spanReader spanReader
+	checkTailFrame  bool // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
+	spanReader      spanReader
+	wordOnlyChecked bool
+	wordOnlyRegs    uint32 // GPRs for which only the low word is observable throughout this body
 	// appliedCallees records opaque calls in the machine execution, including
 	// calls encountered while expanding another callee's Oak body.
 	appliedCallees map[string]bool
@@ -3841,6 +3849,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 		}
 		switch instr.Mnemonic {
 		case "ret":
+			if x.checkTailFrame && !tailFrameRestored(state) {
+				return nil, nil, "caller frame or saved register not restored", false
+			}
 			if !x.hasResult {
 				return x.end(unitResult, state)
 			}
@@ -5392,11 +5403,23 @@ func bindZeroTest(instr Instruction, state *symbolicState, taken bool) {
 		return
 	}
 	width := widthOf(reg.Class)
-	if taken == zeroWhenTaken {
-		state.write(reg, constTerm(0, width))
-	} else if significantBits(value) == 1 {
-		state.write(reg, constTerm(1, width))
+	var known uint64
+	if taken != zeroWhenTaken {
+		if significantBits(value) != 1 {
+			return
+		}
+		known = 1
 	}
+	refined := constTerm(known, width)
+	if reg.Class == ClassW {
+		// CBZ/CBNZ observes Wn without writing it. The decision says
+		// nothing about bits 63:32 of Xn, which survive both edges.
+		reg.Class = ClassX
+		whole, _ := state.read(reg)
+		upper := binaryTerm("and", whole, constTerm(0xffffffff00000000, 64))
+		refined = binaryTerm("or", upper, constTerm(known, 64))
+	}
+	state.write(reg, refined)
 }
 
 // branchCondition is the taken-condition of a conditional branch: b.cond
@@ -5535,6 +5558,7 @@ var oakComparisons = map[string][2]string{
 // signedness (i8/i16/i32/i64 compare signed, everything else unsigned),
 // and the span/view parameters with their element widths.
 type oakLowering struct {
+	checkedTypes      *typechecker.TypeEnvironment
 	spanReader        spanReader
 	primitiveScope    map[string]ast.Expression // exact lexical source types, inference only
 	inferredLocalSeen bool
@@ -6504,11 +6528,11 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			if !ok {
 				return nil, reason, false
 			}
-			index, reason, ok := lo.lower(e.Index, 32)
+			index, reason, ok := lo.rawElementIndex(e.Index)
 			if !ok {
 				return nil, reason, false
 			}
-			return lo.elementUnderIndexTerm(owner, viewIndex(view, index), view.length, false)
+			return lo.elementUnderIndexTerm(owner, index, &view, false)
 		}
 		base, reason, ok := lo.placeIn(e.Left, read)
 		if !ok {
@@ -6532,7 +6556,7 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			if !read {
 				return nil, "an element of a span-backed array as a place", false
 			}
-			index, reason, ok := lo.lower(e.Index, 32)
+			index, reason, ok := lo.elementIndex(e.Index)
 			if !ok {
 				return nil, reason, false
 			}
@@ -6609,7 +6633,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		}
 		typ = next
 	}
-	idx, reason, okIdx := lo.lower(at.Index, 32)
+	idx, reason, okIdx := lo.elementIndex(at.Index)
 	if !okIdx {
 		return "", "", nil, nil, reason, true, false
 	}
@@ -6624,7 +6648,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		if typ.kind != oakArray || typ.elem == nil {
 			return "", "", nil, nil, "", false, false
 		}
-		j, reason, okJ := lo.lower(arrayIndex, 32)
+		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
 		}
@@ -6703,29 +6727,65 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 	return true, "", true
 }
 
+// rawElementIndex retains significant high bits until the final bounds check.
+// Memory terms use a 32-bit element number only after the high word is zero.
+func (lo *oakLowering) rawElementIndex(expr ast.Expression) (*term, string, bool) {
+	if literal, ok := expr.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < 1<<32 {
+		return constTerm(uint64(literal.Value), 32), "", true
+	}
+	if width, signed, ok := lo.operandContract(expr); ok && !signed && width <= 32 {
+		return lo.lower(expr, 32)
+	}
+	return lo.lower(expr, 64)
+}
+
+func (lo *oakLowering) narrowElementIndex(index *term) *term {
+	if index.width > 32 {
+		lo.addTrap(cmpTerm("hs", index, constTerm(1<<32, index.width)))
+	}
+	return truncate(index, 32)
+}
+
+func (lo *oakLowering) elementIndex(expr ast.Expression) (*term, string, bool) {
+	index, reason, ok := lo.rawElementIndex(expr)
+	if !ok {
+		return nil, reason, false
+	}
+	return lo.narrowElementIndex(index), "", true
+}
+
+// Bounds use the index relative to the view. Only an admitted index is
+// translated into its owner's element number. Adding the offset before the
+// guard would reject the last valid elements and could wrap a large index.
+func (lo *oakLowering) checkedOwnerIndex(index *term, length int64, view *aggView) *term {
+	index = lo.narrowElementIndex(index)
+	if view == nil {
+		lo.addTrap(cmpTerm("hs", index, constTerm(uint64(length), 32)))
+		return index
+	}
+	lo.addTrap(cmpTerm("hs", index, view.length))
+	return viewIndex(*view, index)
+}
+
 // elementUnderIndex reads an array element at a symbolic index: the
 // elements merged leaf by leaf under `index == k`, and the index at or past
 // the length recorded as a trap obligation (the bounds check Oak keeps).
 func (lo *oakLowering) elementUnderIndex(base *oakValue, indexExpr ast.Expression, paramField bool) (*oakValue, string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return nil, reason, false
 	}
 	return lo.elementUnderIndexTerm(base, index, nil, paramField)
 }
 
-// elementUnderIndexTerm is elementUnderIndex at an index term; bound, when
-// given, is a view's length, the index checked against it as the view's
-// own bounds check (the owner's is the view's construction guard);
+// elementUnderIndexTerm is elementUnderIndex at an index term. A view carries
+// the relative bound and owner offset;
 // paramField marks an array that is a parameter's own field.
-func (lo *oakLowering) elementUnderIndexTerm(base *oakValue, index *term, bound *term, paramField bool) (*oakValue, string, bool) {
+func (lo *oakLowering) elementUnderIndexTerm(base *oakValue, index *term, view *aggView, paramField bool) (*oakValue, string, bool) {
 	if len(base.elems) == 0 {
 		return nil, "an element of an empty array", false
 	}
-	if bound == nil {
-		bound = constTerm(uint64(base.typ.length), 32)
-	}
-	lo.addTrap(cmpTerm("hs", index, bound))
+	index = lo.checkedOwnerIndex(index, base.typ.length, view)
 	if lo.witnessTrapped {
 		return nil, "an index past the array's length on this input", false
 	}
@@ -6822,29 +6882,26 @@ func (x *pathExecutor) recordArrayMemory(leaves []compositeLeaf, memory string, 
 // assignUnderIndex executes `arr[i] = e` at a symbolic index: the value is
 // lowered once, and every element takes it under `i == k`.
 func (lo *oakLowering) assignUnderIndex(base *oakValue, indexExpr ast.Expression, value ast.Expression) (string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return reason, false
 	}
 	return lo.assignUnderIndexTerm(base, index, nil, value)
 }
 
-// assignUnderIndexTerm is assignUnderIndex at an index term; bound as in
+// assignUnderIndexTerm is assignUnderIndex at an index term; view as in
 // elementUnderIndexTerm.
-func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, bound *term, value ast.Expression) (string, bool) {
+func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, view *aggView, value ast.Expression) (string, bool) {
 	if len(base.elems) == 0 {
 		return "an element of an empty array", false
-	}
-	if bound == nil {
-		bound = constTerm(uint64(base.typ.length), 32)
-	}
-	lo.addTrap(cmpTerm("hs", index, bound))
-	if lo.witnessTrapped {
-		return "an index past the array's length on this input", false
 	}
 	fresh := base.elems[0].copy()
 	if reason, ok := lo.assignPlace(fresh, value); !ok {
 		return reason, false
+	}
+	index = lo.checkedOwnerIndex(index, base.typ.length, view)
+	if lo.witnessTrapped {
+		return "an index past the array's length on this input", false
 	}
 	for k, element := range base.elems {
 		cond := cmpTerm("eq", index, constTerm(uint64(k), 32))
@@ -7334,22 +7391,25 @@ type matchArm struct {
 // folds decides statically through the same chain.
 func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index int, body ast.Expression, bind func()) (string, bool)) (cases []matchArm, fallback int, reason string, ok bool) {
 	fallback = -1
-	place, _, isAggregate := lo.readPlace(match.Scrutinee)
+	var place *oakValue
 	var tag, scrutinee *term
-	var width int
-	if isAggregate && place.typ.kind == oakADT {
-		tag = place.fields["tag"].scalar
-	} else {
-		w, _, isScalar := lo.operandContract(match.Scrutinee)
-		if !isScalar {
-			return nil, -1, "a match scrutinee outside the subset", false
-		}
-		width = w
+	width, _, scalar := lo.operandContract(match.Scrutinee)
+	if scalar && width > 0 {
 		value, reason, ok := lo.lower(match.Scrutinee, width)
 		if !ok {
 			return nil, -1, reason, false
 		}
 		scrutinee = value
+	} else {
+		value, reason, ok := lo.readPlace(match.Scrutinee)
+		if !ok {
+			return nil, -1, reason, false
+		}
+		if value.typ.kind != oakADT {
+			return nil, -1, "a match scrutinee outside the subset", false
+		}
+		place = value
+		tag = place.fields["tag"].scalar
 	}
 	// bindArm installs the arm's pattern binding where the caller asks for
 	// it — after the caller has restored the locals the arms fork from —
@@ -7470,13 +7530,16 @@ func (lo *oakLowering) matchArms(match *ast.MatchExpression, visit func(index in
 // condition, merged leaf-wise into the fallback.
 func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Expression) (*oakValue, string, bool)) (*oakValue, string, bool) {
 	values := map[int]*oakValue{}
-	// Every arm runs on a copy of the locals before the match, and the
-	// locals after are the arms' outcomes selected by the arms' conditions
-	// (as lowerMatchStatement merges them): an arm's block may assign.
-	before := lo.snapshotLocals()
+	// The scrutinee runs before every arm. Its writes belong to the
+	// starting state for all arms, including an arm that binds a pattern.
+	var before map[string]localSnapshot
 	outcomes := map[int]map[string]localSnapshot{}
 	cases, fallback, reason, ok := lo.matchArms(match, func(index int, armBody ast.Expression, bind func()) (string, bool) {
-		lo.restoreLocals(before)
+		if index == 0 {
+			before = lo.snapshotLocals()
+		} else {
+			lo.restoreLocals(before)
+		}
 		bind()
 		value, reason, ok := body(armBody)
 		if !ok {
@@ -7511,6 +7574,9 @@ func (lo *oakLowering) selectMatch(match *ast.MatchExpression, body func(ast.Exp
 		local.value = merged
 	}
 	result := values[fallback]
+	if result == nil {
+		return nil, "", true // a statement match has only the merged locals
+	}
 	for i := len(cases) - 1; i >= 0; i-- {
 		result = mergeValues(cases[i].cond, values[cases[i].index], result)
 	}
@@ -7568,6 +7634,36 @@ func (lo *oakLowering) aggregateRoot(expr ast.Expression) (*oakType, bool) {
 			return nil, false
 		}
 		return lo.namedType(e.TypeName.Value)
+	}
+	return nil, false
+}
+
+// aggregatePlaceType follows the declared shape of a field or element without
+// lowering its index or materializing its base. Both can execute source effects.
+func (lo *oakLowering) aggregatePlaceType(expr ast.Expression) (*oakType, bool) {
+	switch e := expr.(type) {
+	case *ast.Identifier:
+		if view, ok := lo.views[e.Value]; ok {
+			if owner, _, ok := lo.viewOwner(view); ok {
+				return owner.typ, true
+			}
+		}
+		if local := lo.locals[e.Value]; local != nil && local.agg != nil {
+			return local.agg.typ, true
+		}
+	case *ast.IndexExpression:
+		base, ok := lo.aggregatePlaceType(e.Left)
+		if !ok {
+			return nil, false
+		}
+		if !e.Dot && base.kind == oakArray {
+			return base.elem, true
+		}
+		if field, named := e.Index.(*ast.Identifier); e.Dot && named {
+			return base.field(field.Value)
+		}
+	default:
+		return lo.aggregateRoot(expr)
 	}
 	return nil, false
 }
@@ -7873,18 +7969,19 @@ func (lo *oakLowering) spanEntry(span string, index *term, width int) *term {
 // the index trap, then a write of the value at the element width under
 // the path.
 func (lo *oakLowering) assignSpanBackedElement(base *oakValue, indexExpr, value ast.Expression) (string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return reason, false
-	}
-	lo.addTrap(cmpTerm("hs", index, constTerm(uint64(base.typ.length), 32)))
-	if lo.witnessTrapped {
-		return "an index past the array's length on this input", false
 	}
 	width := base.typ.elem.width
 	v, reason, ok := lo.lower(value, width)
 	if !ok {
 		return reason, false
+	}
+	index = lo.narrowElementIndex(index)
+	lo.addTrap(cmpTerm("hs", index, constTerm(uint64(base.typ.length), 32)))
+	if lo.witnessTrapped {
+		return "an index past the array's length on this input", false
 	}
 	lo.writes = appendWrite(lo.writes, base.span, index, truncate(v, width), lo.path)
 	return "", true
@@ -7920,7 +8017,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 		if int(elem)*8 != field.first.width {
 			return fmt.Sprintf("the span local %s over %s with %d-bit elements where %d-bit ones are declared", name, path, field.first.width, elem*8), false
 		}
-		index, reason, ok := lo.lower(indexExpr, 32)
+		index, reason, ok := lo.elementIndex(indexExpr)
 		if !ok {
 			return reason, false
 		}
@@ -7932,7 +8029,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 		}
 		delete(lo.locals, name)
 		delete(lo.views, name)
-		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(typeText(s.Type.(*ast.IndexExpression).Left), "i")}
+		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(cellValueType(typeText(s.Type.(*ast.IndexExpression).Left)), "i")}
 		if lo.spanAlias == nil {
 			lo.spanAlias = map[string]string{}
 		}
@@ -8239,11 +8336,11 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 			if !ok {
 				return reason, false
 			}
-			idx, reason, ok := lo.lower(index.Index, 32)
+			idx, reason, ok := lo.rawElementIndex(index.Index)
 			if !ok {
 				return reason, false
 			}
-			return lo.assignUnderIndexTerm(owner, viewIndex(view, idx), view.length, s.Value)
+			return lo.assignUnderIndexTerm(owner, idx, &view, s.Value)
 		}
 	}
 	if index := s.Target; index != nil && !index.Dot {
@@ -8593,42 +8690,11 @@ func (lo *oakLowering) mergeLocals(cond *term, afterTrue map[string]localSnapsho
 // the arms' outcomes selected by the arms' conditions, the fallback arm
 // standing for every remaining value.
 func (lo *oakLowering) lowerMatchStatement(match *ast.MatchExpression) (string, bool) {
-	before := lo.snapshotLocals()
-	outcomes := map[int]map[string]localSnapshot{}
-	cases, fallback, reason, ok := lo.matchArms(match, func(index int, body ast.Expression, bind func()) (string, bool) {
-		lo.restoreLocals(before)
-		bind()
-		if reason, ok := lo.lowerArm(body); !ok {
-			return reason, false
-		}
-		outcomes[index] = lo.snapshotLocals()
-		return "", true
+	_, reason, ok := lo.selectMatch(match, func(body ast.Expression) (*oakValue, string, bool) {
+		reason, ok := lo.lowerArm(body)
+		return nil, reason, ok
 	})
-	if !ok {
-		return reason, false
-	}
-	lo.restoreLocals(before)
-	for name, local := range lo.locals {
-		if _, existed := before[name]; !existed {
-			continue
-		}
-		if local.agg != nil {
-			merged := outcomes[fallback][name].agg
-			for i := len(cases) - 1; i >= 0; i-- {
-				merged = mergeValues(cases[i].cond, outcomes[cases[i].index][name].agg, merged)
-			}
-			overwriteValue(local.agg, merged)
-			continue
-		}
-		merged := outcomes[fallback][name].value
-		for i := len(cases) - 1; i >= 0; i-- {
-			if v := outcomes[cases[i].index][name].value; v != merged {
-				merged = iteTerm(cases[i].cond, v, merged)
-			}
-		}
-		local.value = merged
-	}
-	return "", true
+	return reason, ok
 }
 
 // statementConditional recognizes a Bool conditional with a true arm and an
@@ -8734,7 +8800,7 @@ func (lo *oakLowering) spanElement(expr ast.Expression) (name string, contract s
 		return "", spanContract{}, false
 	}
 	k, isConst := lo.constantIndexValue(index.Index)
-	if !isConst || k < 0 {
+	if !isConst || k < 0 || k >= 1<<32 {
 		return "", spanContract{}, false
 	}
 	return spanElemName(lo.spanRoot(ident.Value), k), contract, true
@@ -8779,7 +8845,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 	if !isSpan {
 		return nil, spanContract{}, fmt.Sprintf("an index into %s (not a span parameter)", ident.Value), false
 	}
-	idx, reason, ok := lo.lower(index.Index, 32)
+	idx, reason, ok := lo.elementIndex(index.Index)
 	if !ok {
 		return nil, spanContract{}, reason, false
 	}
@@ -9209,7 +9275,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 						if int(elem)*8 != width {
 							return nil, fmt.Sprintf("a call to %s: the span argument %s has %d-bit elements where %d-bit ones are expected", name, arg.String(), width, elem*8), false
 						}
-						idx, reason, ok := lo.lower(indexExpr, 32)
+						idx, reason, ok := lo.elementIndex(indexExpr)
 						if !ok {
 							return nil, reason, false
 						}
@@ -10254,7 +10320,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 		// signedness (docs/spec/20-types.md section 11.1). At the context
 		// width it never wrapped: a theorem false at x = 4294967295 was
 		// decided, and a certificate agreed.
-		if w, signed, scalar := lo.operandContract(e); scalar && w > 1 && w < width {
+		w, signed, scalar := lo.operandContract(e)
+		if !scalar && (typedComposite(e.Left) || typedComposite(e.Right)) {
+			return nil, "an arithmetic operand with unknown result width", false
+		}
+		if scalar && w > 1 && w < width {
 			narrow, reason, ok := lo.lower(e, w)
 			if !ok {
 				return nil, reason, false
@@ -10284,9 +10354,9 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			}
 			return lo.lowerVariableShift(e, op, left, right, width)
 		}
-		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.concrete != nil || lo.trapDomainTracked) {
-			// Oak traps at the width: on a witness input the constant
-			// count says so if the path is live; a dead arm's count (the
+		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.trapsTracked || lo.concrete != nil || lo.trapDomainTracked) {
+			// A folded out-of-range count still contributes a theorem trap.
+			// On a witness input it traps if the path is live; a dead arm's count (the
 			// other arm's arithmetic, `(k - 8) * 8` under `k < 8`) traps
 			// nothing, and its value is discarded by the merge. A
 			// symbolic run keeps the machine's wrapped shift: the
@@ -10566,6 +10636,18 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 	return cmpTerm(code, left, right), "", true
 }
 
+// cellValueType is the value type a span element holds: T for an atomic
+// cell `Atomic[T]` (docs/spec/65-machine-memory.md section 7a), the type
+// itself otherwise. The element's signedness is T's: an `Atomic[i16]`
+// holding -16 loads as -16, and read as unsigned by its spelling it
+// compared as 65520, the zero-extended reading the native load had too.
+func cellValueType(elemType string) string {
+	if strings.HasPrefix(elemType, "Atomic[") && strings.HasSuffix(elemType, "]") {
+		return elemType[len("Atomic[") : len(elemType)-1]
+	}
+	return elemType
+}
+
 // signExtendBits sign-extends the low w bits of v to 64 bits.
 func signExtendBits(v uint64, w int) uint64 {
 	if w <= 0 || w >= 64 {
@@ -10595,11 +10677,105 @@ func (lo *oakLowering) constantValue(name string, width int) (uint64, int, bool)
 	return value & mask(width), cw, true
 }
 
-// operandContract finds the width and signedness of a comparison from the
-// parameters it mentions (Oak's type checker has already made both sides
-// one type; the verifier only needs to read it off a parameter).
+// Context-dependent literals may take the width of their peer. A compound
+// expression without a known type cannot silently take a narrower peer's.
+func contextualScalar(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		return contextualScalar(e.Result())
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if !contextualScalar(arm.Body) {
+				return false
+			}
+		}
+		return len(e.Arms) > 0
+	default:
+		return typechecker.IsLiteralOnlyExpression(expr)
+	}
+}
+
+func typedComposite(expr ast.Expression) bool {
+	switch expr.(type) {
+	case *ast.BlockExpression, *ast.MatchExpression:
+		return !contextualScalar(expr)
+	}
+	return false
+}
+
+// checkedScalar gives the representation the checker chose for this exact
+// expression, including the result of a match with local pattern bindings.
+func (lo *oakLowering) checkedScalar(expr ast.Expression) (oakType, bool) {
+	switch typ := lo.checkedTypes.CheckedExpressionType(expr).(type) {
+	case *typechecker.PrimitiveType:
+		width, signed, ok := contractBits(&ast.Identifier{Value: typ.Name})
+		return oakType{kind: oakScalar, width: width, signed: signed, float: typ.Name == "f32" || typ.Name == "f64"}, ok
+	case *typechecker.BoolType:
+		return oakType{kind: oakScalar, width: 1}, true
+	}
+	return oakType{}, false
+}
+
+// valueContract reads a value's representation. A comparison expression
+// produces Bool even though its own two operands are compared more widely.
+func (lo *oakLowering) valueContract(expr ast.Expression) (int, bool, bool) {
+	if lo.checkedTypes != nil {
+		if typ, ok := lo.checkedScalar(expr); ok {
+			return typ.width, typ.signed, true
+		}
+	}
+	if infix, ok := expr.(*ast.InfixExpression); ok {
+		if _, compare := oakComparisons[infix.Operator]; compare || infix.Operator == "&&" || infix.Operator == "||" {
+			return 1, false, true
+		}
+	}
+	return lo.operandContract(expr)
+}
+
+// operandContract reads an operation's promoted operand type. Type
+// discovery inspects declarations and checker results without executing
+// the expressions in the operation.
 func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 	switch e := expr.(type) {
+	case *ast.Boolean, *ast.QuantifierExpression:
+		return 1, false, true
+	case *ast.BlockExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.signed, true
+		}
+		if result := e.Result(); result != nil {
+			return lo.blockTypeScope(e).valueContract(result)
+		}
+	case *ast.MatchExpression:
+		if typ, ok := lo.checkedScalar(e); ok {
+			return typ.width, typ.signed, true
+		}
+		// Raw assembler fixtures have no checker table. Read the common
+		// arm type only when each typed arm agrees and has no bindings.
+		var width int
+		var signed bool
+		for _, arm := range e.Arms {
+			switch pat := arm.Pattern.(type) {
+			case *ast.BindingPattern:
+				return 0, false, false
+			case *ast.VariantPattern:
+				if _, bound := pat.Payload.(*ast.BindingPattern); bound {
+					return 0, false, false
+				}
+			}
+			w, sign, known := lo.valueContract(arm.Body)
+			if !known {
+				if contextualScalar(arm.Body) {
+					continue
+				}
+				return 0, false, false
+			}
+			if width != 0 && (width != w || signed != sign) {
+				return 0, false, false
+			}
+			width, signed = w, sign
+		}
+		return width, signed, width != 0
 	case *ast.Identifier:
 		if local, isLocal := lo.locals[e.Value]; isLocal {
 			return local.width, local.signed, true
@@ -10614,8 +10790,8 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		}
 	case *ast.IndexExpression:
 		if lo.aggregateChain(e) {
-			if leaf, _, ok := lo.readPlace(e); ok && leaf.typ.kind == oakScalar {
-				return leaf.typ.width, leaf.typ.signed, true
+			if typ, ok := lo.aggregatePlaceType(e); ok && typ.kind == oakScalar {
+				return typ.width, typ.signed, true
 			}
 			return 0, false, false
 		}
@@ -10636,14 +10812,20 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		// that width: `a < b` over i32 and i64 compares 64-bit values. The
 		// left operand's contract alone compared at 32 bits. A shift keeps
 		// its left operand's type; the count's width does not widen it.
-		lw, ls, lok := lo.operandContract(e.Left)
+		lw, ls, lok := lo.valueContract(e.Left)
+		if !lok && typedComposite(e.Left) {
+			return 0, false, false
+		}
 		if e.Operator == "<<" || e.Operator == ">>" {
 			if lok {
 				return lw, ls, true
 			}
-			return lo.operandContract(e.Right)
+			return lo.valueContract(e.Right)
 		}
-		rw, rs, rok := lo.operandContract(e.Right)
+		rw, rs, rok := lo.valueContract(e.Right)
+		if !rok && typedComposite(e.Right) {
+			return 0, false, false
+		}
 		switch {
 		case lok && rok && rw > lw:
 			return rw, rs, true
@@ -10658,7 +10840,7 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		if e.Operator == "!" {
 			return 1, false, true
 		}
-		return lo.operandContract(e.Right)
+		return lo.valueContract(e.Right)
 	case *ast.InvocationExpression:
 		if _, isLen := lo.spanLength(e); isLen {
 			return 32, false, true
@@ -10679,27 +10861,25 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		// its target's; a float intrinsic its operands' (Bool for the
 		// classifiers and total_order).
 		if ident, isIdent := e.Function.(*ast.Identifier); isIdent {
-			if callee, known := lo.functions[ident.Value]; known && callee.ReturnType != nil {
-				if w, signed, ok := contractBits(callee.ReturnType); ok {
+			if callee, known := lo.functions[ident.Value]; known {
+				// An aggregate or unit result has no scalar contract, even
+				// when this call has exactly one scalar argument.
+				return contractBits(callee.ReturnType)
+			}
+			if target, _, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
+				if w, signed, ok := contractBits(&ast.Identifier{Value: target}); ok {
 					return w, signed, true
 				}
 			}
-			if _, known := lo.functions[ident.Value]; !known {
-				if target, _, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
-					if w, signed, ok := contractBits(&ast.Identifier{Value: target}); ok {
-						return w, signed, true
-					}
+			if w, signed, ok := contractBits(ident); ok && len(e.Arguments) == 1 {
+				return w, signed, true
+			}
+			if typechecker.FloatIntrinsicName(ident.Value) {
+				switch ident.Value {
+				case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
+					return 1, false, true
 				}
-				if w, signed, ok := contractBits(ident); ok && len(e.Arguments) == 1 {
-					return w, signed, true
-				}
-				if typechecker.FloatIntrinsicName(ident.Value) {
-					switch ident.Value {
-					case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
-						return 1, false, true
-					}
-					return lo.floatArgumentWidth(e, 0), false, true
-				}
+				return lo.floatArgumentWidth(e, 0), false, true
 			}
 		}
 		if _, w, isInstruction := instructionFunction(e); isInstruction {
@@ -10822,6 +11002,9 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 		defer func() {
 			fmt.Fprintf(os.Stderr, "verify %s: %s\n", fn.Name, time.Since(started).Round(time.Millisecond))
 		}()
+	}
+	if verdict, ok := verifyScalarTailStep(fn, sig, oakBody); ok {
+		return verdict
 	}
 	if shape, isVector := vectorShape(sig.ReturnType); isVector {
 		return verifyVectorResult(fn, sig, oakBody, shape)
@@ -11334,7 +11517,7 @@ func (lo *oakLowering) recordSpanPlaceOf(e *ast.IndexExpression) (place recordSp
 	if _, isLocal := lo.locals[root.Value]; isLocal {
 		return recordSpanPlace{}, false, "", false
 	}
-	idx, reason, okIdx := lo.lower(cur.Index, 32)
+	idx, reason, okIdx := lo.elementIndex(cur.Index)
 	if !okIdx {
 		return recordSpanPlace{}, true, reason, false
 	}
@@ -11348,7 +11531,7 @@ func (lo *oakLowering) recordSpanPlaceOf(e *ast.IndexExpression) (place recordSp
 		}
 	}
 	if arrayIndex != nil {
-		j, reason, okJ := lo.lower(arrayIndex, 32)
+		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return recordSpanPlace{}, true, reason, false
 		}
@@ -11766,7 +11949,7 @@ func newLowering(sig *ast.FunctionStatement) *oakLowering {
 				lowering.writableSpans[param.Name.Value] = true
 				lowering.rootContracts[param.Name.Value] = lowering.spans[param.Name.Value]
 			}
-			elemType := typeText(param.Type.(*ast.IndexExpression).Left)
+			elemType := cellValueType(typeText(param.Type.(*ast.IndexExpression).Left))
 			lowering.spans[param.Name.Value] = spanContract{elemWidth: int(elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 			continue
 		}
@@ -11813,6 +11996,16 @@ func contractBits(expr ast.Expression) (bits int, signed bool, ok bool) {
 		return 64, false, true
 	}
 	return 0, false, false
+}
+
+// AAPCS64 assigns the low word of a scalar or span length. Reading Xn
+// before a real Wn write also observes 32 independent bits of padding.
+const arm64UpperWordSuffix = "#upper32"
+
+func arm64EntryWord(name string, low *term, widths map[string]int, input func(string, int) *term) *term {
+	high := name + arm64UpperWordSuffix
+	widths[high] = 32
+	return binaryTerm("or", zeroExtend(low, 64), binaryTerm("shl", zeroExtend(input(high, 32), 64), constTerm(32, 64)))
 }
 
 // upperBitsName names the unspecified register bits above a narrow
@@ -12313,9 +12506,16 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		exceeded bool
 	}
 	results := make(chan attempt, len(blasters))
+	// A racer that panics, here or under the escalated budget below, answers
+	// as an order that did not decide, and its panic continues on this
+	// goroutine when the function returns, where a command reports it
+	// (internal/ice).
+	var crash ice.Relay
+	defer crash.Rethrow()
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{exceeded: true} })
 			verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
 			results <- attempt{verdict, exceeded}
 		}(bl)
@@ -12360,6 +12560,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
 			go func(bl *blaster) {
+				defer crash.Catch(func() { escalatedResults <- attempt{exceeded: true} })
 				processors <- struct{}{}
 				defer func() { <-processors }()
 				if stopEscalated.Load() {
@@ -12555,6 +12756,9 @@ func collectParamsVisited(t *term, into map[string]bool, visited map[*term]bool)
 func (lo *oakLowering) declaredWidth(name string) int {
 	if w, isScalar := lo.params[name]; isScalar {
 		return w
+	}
+	if strings.HasSuffix(name, arm64UpperWordSuffix) {
+		return 32
 	}
 	if strings.HasPrefix(name, globalParamPrefix) {
 		if global, isGlobal := lo.globals[name[len(globalParamPrefix):]]; isGlobal {

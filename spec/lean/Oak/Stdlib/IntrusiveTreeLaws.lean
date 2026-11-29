@@ -22,7 +22,20 @@ Three kinds of statement, kept apart because they are different evidence.
    multiset model after every single operation; and the O(n) build agrees
    with the fold of inserts for every size up to twelve.
 
-Not proved: that the extracted insert and erase preserve the search-tree
+Order statistics (`CTree` in the hand model): a rotation with the code's
+count update preserves the count invariant and the in-order weights
+(`counted_rotateLeft/Right`, `weights_rotateLeft/Right`); linking a leaf
+while adding its weight along the path preserves it (`counted_insertAt`);
+select by stored counts is select on the in-order weights
+(`select_eq_selectList`), and select and rank are inverse on a sequence of
+weights (`selectList_sound`, `selectList_rank`). On the extraction the
+count invariant is part of `rb_validate`, so the decided theorems below
+cover it, together with `tree_select` and `tree_rank` against the in-order
+walk, for every order of up to five elements with unit weights.
+
+Not proved: the count invariant for the extracted unlink and for every
+tree (no refinement), `tree_rank`'s walk to the root, `tree_set_weight`,
+weights other than one on the extraction (tested only); that the extracted insert and erase preserve the search-tree
 order and the balance invariant for every tree (no refinement from the
 extraction to the hand model), and the correctness of find, lower_bound
 and upper_bound for every tree.
@@ -133,6 +146,230 @@ theorem rb_height_bound {t : Tree} {n : Nat} (h : RB t .black n) :
   have h2 := (Nat.le_log2 (by omega)).mpr h.size_ge
   omega
 
+/-! ## Order statistics: the count invariant and select
+
+The extracted tree keeps in every hook the total weight of its subtree
+(`count`) and uses it in `tree_select`. This is the hand model of that
+augmentation: a tree of weights with a stored count per node. -/
+
+/-- A binary tree of weights with a stored subtree count per node. -/
+inductive CTree where
+  | nil : CTree
+  | node (l : CTree) (w c : Nat) (r : CTree) : CTree
+
+namespace CTree
+
+/-- The stored count; a missing child reads as 0, as the header does. -/
+def cnt : CTree → Nat
+  | nil => 0
+  | node _ _ c _ => c
+
+/-- The total weight, computed from the weights alone. -/
+def total : CTree → Nat
+  | nil => 0
+  | node l w _ r => total l + w + total r
+
+/-- The weights in order. -/
+def weights : CTree → List Nat
+  | nil => []
+  | node l w _ r => weights l ++ w :: weights r
+
+/-- The count invariant `tree_validate` checks: every stored count is the
+node's weight plus its children's stored counts. -/
+def Counted : CTree → Prop
+  | nil => True
+  | node l w c r => c = w + cnt l + cnt r ∧ Counted l ∧ Counted r
+
+theorem cnt_eq_total {t : CTree} (h : Counted t) : cnt t = total t := by
+  induction t with
+  | nil => rfl
+  | node l w c r ihl ihr =>
+    obtain ⟨hc, hl, hr⟩ := h
+    simp only [cnt, total]
+    rw [hc, ihl hl, ihr hr]
+    omega
+
+theorem total_eq_sum (t : CTree) : total t = (weights t).sum := by
+  induction t with
+  | nil => rfl
+  | node l w c r ihl ihr =>
+    simp only [total, weights, List.sum_append, List.sum_cons, ihl, ihr]
+    omega
+
+/-- Left rotation with the count update of `tree_rotate_left`: the new
+root takes the old root's count, and the old root is recomputed from its
+weight and its two new children. -/
+def rotateLeft : CTree → CTree
+  | node a wx cx (node b wy _ g) => node (node a wx (wx + cnt a + cnt b) b) wy cx g
+  | t => t
+
+/-- Right rotation with the count update of `tree_rotate_right`. -/
+def rotateRight : CTree → CTree
+  | node (node a wx _ b) wy cy g => node a wx cy (node b wy (wy + cnt b + cnt g) g)
+  | t => t
+
+/-- A rotation preserves the count invariant. -/
+theorem counted_rotateLeft {t : CTree} (h : Counted t) : Counted (rotateLeft t) := by
+  unfold rotateLeft
+  split
+  · rename_i a wx cx b wy cy g
+    obtain ⟨hx, ha, hy, hb, hg⟩ := h
+    change cx = wx + cnt a + cy at hx
+    refine ⟨?_, ⟨rfl, ha, hb⟩, hg⟩
+    show cx = wy + (wx + cnt a + cnt b) + cnt g
+    omega
+  · exact h
+
+theorem counted_rotateRight {t : CTree} (h : Counted t) : Counted (rotateRight t) := by
+  unfold rotateRight
+  split
+  · rename_i a wx cx b wy cy g
+    obtain ⟨hy, ⟨hx, ha, hb⟩, hg⟩ := h
+    change cy = wy + cx + cnt g at hy
+    refine ⟨?_, ha, rfl, hb, hg⟩
+    show cy = wx + cnt a + (wy + cnt b + cnt g)
+    omega
+  · exact h
+
+/-- A rotation preserves the weights in order. -/
+theorem weights_rotateLeft (t : CTree) : weights (rotateLeft t) = weights t := by
+  unfold rotateLeft
+  split <;> simp [weights]
+
+theorem weights_rotateRight (t : CTree) : weights (rotateRight t) = weights t := by
+  unfold rotateRight
+  split <;> simp [weights]
+
+/-- Linking a leaf of weight `w` at in-order position `p`, adding `w` to
+the count of every node on the path: what `tree_attach` does with its
+walk to the root. -/
+def insertAt : CTree → Nat → Nat → CTree
+  | nil, _, w => node nil w w nil
+  | node l x c r, p, w =>
+    if p ≤ (weights l).length then node (insertAt l p w) x (c + w) r
+    else node l x (c + w) (insertAt r (p - (weights l).length - 1) w)
+
+theorem cnt_insertAt (t : CTree) (p w : Nat) : cnt (insertAt t p w) = cnt t + w := by
+  cases t with
+  | nil => simp [insertAt, cnt]
+  | node l x c r =>
+    simp only [insertAt]
+    split <;> rfl
+
+/-- Linking a leaf preserves the count invariant (the link frame: only
+the counts on the path change, each by the new weight). -/
+theorem counted_insertAt {t : CTree} (h : Counted t) (p w : Nat) : Counted (insertAt t p w) := by
+  induction t generalizing p with
+  | nil => exact ⟨by simp [cnt], trivial, trivial⟩
+  | node l x c r ihl ihr =>
+    obtain ⟨hc, hl, hr⟩ := h
+    simp only [insertAt]
+    split
+    · refine ⟨?_, ihl hl p, hr⟩
+      rw [cnt_insertAt]
+      omega
+    · refine ⟨?_, hl, ihr hr _⟩
+      rw [cnt_insertAt]
+      omega
+
+/-- Select by stored counts, as `tree_select` descends; the result is the
+selected node's index in the in-order sequence. -/
+def select : CTree → Nat → Option Nat
+  | nil, _ => none
+  | node l w _ r, k =>
+    if k < cnt l then select l k
+    else if k - cnt l < w then some (weights l).length
+    else (select r (k - cnt l - w)).map (· + ((weights l).length + 1))
+
+/-- Select on a sequence of weights: the first index whose weight covers
+position `k`. -/
+def selectList : List Nat → Nat → Option Nat
+  | [], _ => none
+  | w :: ws, k => if k < w then some 0 else (selectList ws (k - w)).map (· + 1)
+
+/-- The total weight before index `i`: the abstract rank. -/
+def rankList (ws : List Nat) (i : Nat) : Nat := (ws.take i).sum
+
+theorem selectList_append (xs ys : List Nat) (k : Nat) :
+    selectList (xs ++ ys) k =
+      if k < xs.sum then selectList xs k else (selectList ys (k - xs.sum)).map (· + xs.length) := by
+  induction xs generalizing k with
+  | nil => simp
+  | cons x xs ih =>
+    simp only [List.cons_append, selectList, List.sum_cons, List.length_cons]
+    by_cases h1 : k < x
+    · have : k < x + xs.sum := by omega
+      simp [h1, this]
+    · rw [if_neg h1, ih (k - x)]
+      by_cases h2 : k - x < xs.sum
+      · have : k < x + xs.sum := by omega
+        simp [h1, h2, this]
+      · have : ¬ k < x + xs.sum := by omega
+        have e : k - x - xs.sum = k - (x + xs.sum) := by omega
+        simp only [h1, h2, this, if_false, e, Option.map_map]
+        congr 1
+
+/-- On a tree whose counts are right, select by counts is select on the
+in-order weights. -/
+theorem select_eq_selectList {t : CTree} (h : Counted t) (k : Nat) :
+    select t k = selectList (weights t) k := by
+  induction t generalizing k with
+  | nil => rfl
+  | node l w c r ihl ihr =>
+    obtain ⟨_, hl, hr⟩ := h
+    have hsum : (weights l).sum = cnt l := by rw [← total_eq_sum, cnt_eq_total hl]
+    simp only [select, weights, selectList_append, hsum]
+    by_cases h1 : k < cnt l
+    · simp [h1, ihl hl]
+    · simp only [h1, if_false, selectList]
+      by_cases h2 : k - cnt l < w
+      · simp [h2]
+      · simp only [h2, if_false, ihr hr, Option.map_map]
+        congr 1
+        funext n
+        simp only [Function.comp]
+        omega
+
+/-- Select and rank are inverse on the model: the selected index `i` has
+`rank i <= k < rank i + weight i`. -/
+theorem selectList_sound (ws : List Nat) (k i : Nat) (h : selectList ws k = some i) :
+    rankList ws i ≤ k ∧ k < rankList ws i + ws.getD i 0 := by
+  induction ws generalizing k i with
+  | nil => simp [selectList] at h
+  | cons w ws ih =>
+    simp only [selectList] at h
+    by_cases h1 : k < w
+    · simp only [h1, if_true, Option.some.injEq] at h
+      subst h
+      simp [rankList]
+      exact h1
+    · simp only [h1, if_false, Option.map_eq_some_iff] at h
+      obtain ⟨j, hj, rfl⟩ := h
+      have := ih (k - w) j hj
+      simp only [rankList, List.take_succ_cons, List.sum_cons, List.getD_cons_succ] at *
+      omega
+
+/-- An index of nonzero weight is selected by its own rank. -/
+theorem selectList_rank (ws : List Nat) (i : Nat) (hi : i < ws.length) (hw : 0 < ws.getD i 0) :
+    selectList ws (rankList ws i) = some i := by
+  induction ws generalizing i with
+  | nil => simp at hi
+  | cons w ws ih =>
+    cases i with
+    | zero =>
+      simp only [List.getD_cons_zero] at hw
+      simp [rankList, selectList, hw]
+    | succ j =>
+      simp only [List.getD_cons_succ] at hw
+      have hj : j < ws.length := by simpa using hi
+      have := ih j hj hw
+      simp only [rankList, List.take_succ_cons, List.sum_cons, selectList] at *
+      have h1 : ¬ w + (ws.take j).sum < w := by omega
+      have e : w + (ws.take j).sum - w = (ws.take j).sum := by omega
+      simp [h1, e, this]
+
+end CTree
+
 end Oak.Stdlib.IntrusiveTree
 
 namespace Oak.Stdlib.Intrusive
@@ -233,7 +470,7 @@ theorem rb_try_erase_not_linked {nodes : Array TreeNode} (hsz : nodes.size < 429
 
 /-! ## Decided on the extraction: every order of up to five elements -/
 
-namespace Decided
+namespace DecidedTree
 
 def fuel : Nat := 100000
 
@@ -258,6 +495,17 @@ def walk (nodes : Array TreeNode) (h : UInt32) : Nat → UInt32 → List UInt32 
 def inorderOf (nodes : Array TreeNode) (h : UInt32) : Option (List UInt32) := do
   let (first, _) ← tree_first nodes h fuel
   walk nodes h 64 first []
+
+/-- `tree_select` and `tree_rank` agree with positions in the in-order
+walk (unit weights), and select past the end is NIL. -/
+def ranksOk (nodes : Array TreeNode) (h : UInt32) (order : List UInt32) : Bool :=
+  ((List.range order.length).all fun k =>
+    match tree_select nodes h k.toUInt32 fuel, tree_rank nodes h (order.getD k 0) fuel with
+    | some (s, _), some (r, _) => s == order.getD k 0 && r == k.toUInt32
+    | _, _ => false) &&
+  (match tree_select nodes h order.length.toUInt32 fuel with
+    | some (s, _) => s == NIL
+    | none => false)
 
 /-- The sorted-multiset model: insertion after every key not greater. -/
 def modelInsert (m : List (UInt64 × UInt32)) (k : UInt64) (i : UInt32) : List (UInt64 × UInt32) :=
@@ -287,14 +535,14 @@ def checkSeq (K : Kind) (keyOf : UInt32 → UInt64) (ins del : List UInt32) : Bo
       let (ok, _) ← K.validate nodes 7 fuel
       let order ← inorderOf nodes 7
       let model := modelInsert acc.2 (keyOf x) x
-      if ok && order == model.map (fun (e : UInt64 × UInt32) => e.2) then pure (nodes, model) else none) (nodes, [])
+      if ok && order == model.map (fun (e : UInt64 × UInt32) => e.2) && ranksOk nodes 7 order then pure (nodes, model) else none) (nodes, [])
     let _ ← del.foldlM (fun (acc : Array TreeNode × List (UInt64 × UInt32)) x => do
       let (_, nodes) ← K.erase acc.1 7 x fuel
       let (ok, _) ← K.validate nodes 7 fuel
       let (linked, _) ← tree_is_linked nodes x fuel
       let order ← inorderOf nodes 7
       let model := acc.2.filter (fun (e : UInt64 × UInt32) => e.2 != x)
-      if ok && !linked && order == model.map (fun (e : UInt64 × UInt32) => e.2) then pure (nodes, model) else none) (nodes, model)
+      if ok && !linked && order == model.map (fun (e : UInt64 × UInt32) => e.2) && ranksOk nodes 7 order then pure (nodes, model) else none) (nodes, model)
     pure true).getD false
 
 def range32 (n : Nat) : List UInt32 := (List.range n).map (·.toUInt32)
@@ -321,7 +569,7 @@ def checkBuild (K : Kind) (keyOf : UInt32 → UInt64) (n : Nat) : Bool :=
     let (ok, _) ← K.validate built 15 fuel
     let a ← inorderOf built 15
     let b ← inorderOf folded 15
-    pure (ok && a == b && a == range32 n)).getD false
+    pure (ok && a == b && a == range32 n && ranksOk built 15 a)).getD false
 
 theorem rb_insert_erase_all_orders_distinct :
     (List.range 6).all (checkAll rbKind distinct) = true := by native_decide
@@ -336,6 +584,6 @@ theorem rb_build_sorted_agrees_with_fold :
     (List.range 13).all (fun n => checkBuild rbKind distinct n && checkBuild rbKind paired n) = true := by
   native_decide
 
-end Decided
+end DecidedTree
 
 end Oak.Stdlib.Intrusive

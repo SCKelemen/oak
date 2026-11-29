@@ -1,0 +1,30 @@
+// A match on a call evaluates the call once (docs/spec/30-adts-patterns.md
+// section 5). `next` returns 1 the first time, so the second arm is chosen and
+// `calls` is 1: 20 + 1. The review found the call made once per arm: the
+// default arm ran after two calls, 30 + 2.
+// finding: c-backend F6; redteam-memory-safety MS-2
+// roadmap: A1, A2
+// probe: verify-backends/cb/f6.oak
+// frontend: accept
+// build: exit 21
+// sanitize: clean
+calls: u32 = 0
+
+next: (): u32 {
+  i: u32 = 0
+  while i < u32(1) {
+    calls = calls + u32(1)
+    i = i + u32(1)
+  }
+  calls
+}
+
+pick: (): u32 = next() ?
+  | 0 => u32(10)
+  | 1 => u32(20)
+  | _ => u32(30)
+
+main: (): i32 {
+  r: u32 = pick()
+  i32_bits_u32(r + calls)
+}

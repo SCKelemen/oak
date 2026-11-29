@@ -62,11 +62,23 @@ func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
 // LoweredDeclarationAnnotation carries the checked representation across
 // the AST copy made by lowering. Distinct instantiations and shadowed
 // bindings can share a spelling or source location.
+//
+// A binding whose checked type is `int`, the type of an integer literal
+// with no context (`x := 5`; docs/spec/25-type-inference.md section 3a),
+// stays unannotated. The C backend has no spelling for `int`: which C type
+// the platform names lower to is undecided (docs/notes/v1-roadmap-2026-11.md
+// section 6, Q4), and the annotation would reach the C compiler as the
+// undeclared `oak_int`. Without one the backend declares a local by its own
+// default and refuses a global.
 func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaration) ast.Expression {
 	if stmt.Type != nil || tc == nil {
 		return stmt.Type
 	}
-	return typeExpressionFor(tc.env.CheckedDeclarationType(stmt), stmt.Token)
+	checked := tc.env.CheckedDeclarationType(stmt)
+	if primitive, ok := checked.(*PrimitiveType); ok && primitive.Name == "int" {
+		return nil
+	}
+	return typeExpressionFor(checked, stmt.Token)
 }
 
 // ContainsBorrowStorage examines storage, including instantiated ADT payloads.
@@ -85,9 +97,18 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 	// reconsidered until the root is true or every reachable fact is stable.
 	// Storage is monotone: fields and variants combine by OR, and replacing
 	// an owned type argument by a borrowed one cannot remove stored borrows.
+	// A stored descriptor has a finite witness: it is introduced in a
+	// payload or comes from one particular type argument. Check the empty
+	// binding and singleton bindings on demand. A declaration of arity k
+	// therefore has at most k+1 cache contexts, even through permutations
+	// and expanding recursion. See Oak.BorrowSources.
+	type storageContext struct {
+		definition *object.ADTType
+		borrowed   *string // points into definition.TypeParams; nil means all are owned
+	}
 	type storageNode struct {
-		typ     Type   // nil for a nominal instance
-		context string // nominal name and its arguments' borrow-presence bits
+		typ Type // nil for a nominal payload
+		storageContext
 	}
 	type presence struct {
 		borrowed bool
@@ -109,8 +130,19 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 		}
 		return false
 	}
-	var visit func(Type, map[string]bool, string) bool
-	visit = func(typ Type, bindings map[string]bool, context string) bool {
+	var visit func(Type, storageContext) bool
+	payload := func(name string, def *object.ADTType, borrowed *string) bool {
+		context := storageContext{definition: def, borrowed: borrowed}
+		return resolve(storageNode{storageContext: context}, func() bool {
+			for _, variant := range def.Variants {
+				if visit(info.payloads[name][variant.Name], context) {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	visit = func(typ Type, context storageContext) bool {
 		if typ == nil {
 			return false
 		}
@@ -124,8 +156,19 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 				return true
 			}
 		case *ADTType:
-			if borrowed, parameter := bindings[t.Name]; parameter {
-				return borrowed
+			if context.definition == nil {
+				if borrowed, parameter := parameters[t.Name]; parameter {
+					return borrowed
+				}
+			} else {
+				if context.borrowed != nil && *context.borrowed == t.Name {
+					return true
+				}
+				// An unmarked parameter is owned, even when its spelling
+				// shadows a global sum. Ordinary parameter reads need no scan.
+				if info.adts[t.Name] == nil || slices.Contains(context.definition.TypeParams, t.Name) {
+					return false
+				}
 			}
 		}
 		// Cache the expression before evaluating its arguments. In a DAG the
@@ -136,46 +179,34 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 				if def == nil {
 					return false
 				}
-				// Key payloads by argument presence. The number of such keys is
-				// finite even for expanding definitions such as F[F[T]].
-				next := make(map[string]bool, len(def.TypeParams))
-				key := name + ":"
-				for i, parameter := range def.TypeParams {
-					borrowed := i < len(args) && visit(args[i], bindings, context)
-					next[parameter] = borrowed
-					if borrowed {
-						key += "1"
-					} else {
-						key += "0"
+				if payload(name, def, nil) {
+					return true
+				}
+				for i, arg := range args[:min(len(args), len(def.TypeParams))] {
+					if visit(arg, context) && payload(name, def, &def.TypeParams[i]) {
+						return true
 					}
 				}
-				return resolve(storageNode{context: key}, func() bool {
-					for _, variant := range def.Variants {
-						if visit(info.payloads[name][variant.Name], next, key) {
-							return true
-						}
-					}
-					return false
-				})
+				return false
 			}
 			switch t := typ.(type) {
 			case *ArrayType:
-				return visit(t.ElementType, bindings, context)
+				return visit(t.ElementType, context)
 			case *RecordType:
 				for _, field := range t.Fields {
-					if visit(field, bindings, context) {
+					if visit(field, context) {
 						return true
 					}
 				}
 			case *UnionType:
 				for _, member := range t.Types {
-					if visit(member, bindings, context) {
+					if visit(member, context) {
 						return true
 					}
 				}
 			case *IntersectionType:
 				for _, member := range t.Types {
-					if visit(member, bindings, context) {
+					if visit(member, context) {
 						return true
 					}
 				}
@@ -185,7 +216,7 @@ func (e *TypeEnvironment) containsBorrowStorage(typ Type, parameters map[string]
 	}
 	for {
 		changed = false
-		if visit(typ, parameters, "") {
+		if visit(typ, storageContext{}) {
 			return true
 		}
 		if !changed {

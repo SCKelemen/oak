@@ -1,5 +1,7 @@
 package check
 
+import "slices"
+
 type frame struct {
 	kind        byte
 	height      int
@@ -64,7 +66,7 @@ func (v *bodyValidator) finishFrame() frame {
 	return f
 }
 
-func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int) error {
+func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int, tailCalls bool) error {
 	if len(sig.parameters) > maxTotalLocals-*totalLocals {
 		r.fail("module local count limit exceeded")
 		return r.err
@@ -96,7 +98,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			r.fail("instruction limit exceeded")
 			break
 		}
-		ins := r.instruction()
+		ins := r.instruction(tailCalls)
 		if r.err != nil {
 			break
 		}
@@ -164,18 +166,23 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 		case 0x0f: // return
 			v.popAll(sig.results)
 			v.unreachable()
-		case 0x10: // call, including forward and recursive references
+		case 0x10, 0x12: // call and return_call, including forward and recursive references
 			idx := uint32(ins.Immediate)
 			if uint64(idx) >= uint64(len(functions)) {
 				r.fail("unknown call index %d", idx)
 				break
 			}
 			callee := functions[idx]
-			for i := len(callee.parameters) - 1; i >= 0; i-- {
-				v.pop(callee.parameters[i])
-			}
-			for _, t := range callee.results {
-				v.push(t)
+			v.popAll(callee.parameters)
+			if op == 0x12 {
+				if !slices.Equal(callee.results, sig.results) {
+					r.fail("return_call results disagree with caller")
+				}
+				v.unreachable()
+			} else {
+				for _, t := range callee.results {
+					v.push(t)
+				}
 			}
 		case 0x1a:
 			v.pop("") // drop

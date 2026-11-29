@@ -1,0 +1,28 @@
+// `span_as[u16]` over records whose fields are a refinement of u16 is
+// rejected: a write through the u16 span would put any value in a Slot, and
+// nothing but the checked construction produces a refined value
+// (docs/spec/20-types.md section 12). The review found the program accepted
+// and TABLE[999] read unchecked.
+// finding: redteam-memory-safety MS-10
+// roadmap: A6
+// probe: redteam-memory-safety/p/r08.oak
+// frontend: reject
+BIG: u16 = 999
+
+Slot: type = u16 where value < u16(4)
+
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+
+get: (i: Slot): u8 = TABLE[i]
+
+Rec: type = struct { p: Slot, q: Slot }
+
+main: (): i32 {
+  recs: [1]Rec = [1]Rec{ Rec { p: Slot(1), q: Slot(2) } }
+  true ? {
+    sp: [*]Rec = span(&recs)
+    s: [*]u16 = span_as[u16](sp)
+    s[0] = BIG
+  }
+  i32(get(recs[0].p))
+}

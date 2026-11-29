@@ -1,0 +1,14 @@
+// `^x` on a u8 stays a u8: ^u8(0) is 255, and widening it gives 255. The
+// review found the complement emitted as C `~( x )`, which promotes the
+// operand to int, so the widened value had every upper bit set.
+// finding: c-backend F5; redteam-arith-types F2
+// roadmap: A4
+// probe: verify-backends/cb/f5.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+wide: (a: u8): u64 = u64(^a)
+
+main: (): i32 {
+  wide(u8(0)) == u64(255) ? 0 | 1
+}

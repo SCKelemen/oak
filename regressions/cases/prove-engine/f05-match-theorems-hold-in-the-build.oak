@@ -1,0 +1,44 @@
+// Two theorems about matches are true, and the built program agrees with the
+// prover: it exits 0. The review found both theorems false in the executable,
+// because the C lane ran two arms of the unit-function match and took the
+// first arm of the nested payload pattern.
+// finding: prove-engine F5; adt-patterns-records F1; adt-patterns-records F2
+// roadmap: A2, B4
+// probe: prove-engine/m/m2run.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+// prove: decided t_m_bump
+// prove: decided t_m_nested
+bump: (n: u32, out: [*]i32): () {
+  n ?
+    | 0 => { out[0] = out[0] + 1 }
+    | 1 => { out[0] = out[0] + 10 }
+    | _ => { out[0] = out[0] + 100 }
+}
+
+t_m_bump: theorem (n: u8) {
+  acc: [1]i32 = [0]
+  bump(u32(n), span(&acc))
+  acc[0] == (n == u8(0) ? 1 | (n == u8(1) ? 10 | 100))
+}
+
+OptBool: type =
+  | Some: Bool
+  | None
+
+classify: (w: OptBool): u8 {
+  r: u8 = w ?
+    | .Some(true) -> u8(1)
+    | .Some(false) -> u8(2)
+    | .None -> u8(3)
+  r
+}
+
+t_m_nested: theorem (b: Bool) { classify(.Some(b)) == (b ? u8(1) | u8(2)) }
+
+main: (): i32 {
+  a: i32 = t_m_bump(u8(0)) ? 0 | 1
+  b: i32 = t_m_nested(false) ? 0 | 2
+  a + b
+}

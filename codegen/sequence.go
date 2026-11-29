@@ -884,7 +884,7 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 // Tag and literal guards can read the scrutinee several times, or skip it
 // for a wildcard. A Boolean conditional already evaluates it exactly once.
 func (cg *CodeGenerator) captureMatchScrutinee(match *ast.MatchExpression) bool {
-	if _, _, conditional := boolMatchBranches(match); conditional {
+	if _, _, conditional := match.BoolBranches(); conditional {
 		return false
 	}
 	switch match.Scrutinee.(type) {
@@ -929,9 +929,29 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 			checked = tc.Env().CheckedExpressionType(original)
 		}
 	}
+	// `int` has no C spelling: which C type the platform names lower to is
+	// undecided (docs/notes/v1-roadmap-2026-11.md section 6, Q4). A member
+	// of that type takes the fallback below (docs/spec/90-backend.md
+	// section 15): the temporary has the C type of the member's own
+	// expression, the type the member has where it stays inline.
+	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive && primitive.Name == "int" {
+		checked = nil
+	}
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)
 		return cg.parseTypeExpression(typeExpr)
+	}
+	// A match that takes the statement form has no C expression for
+	// __typeof__ to read. When its value is a generic instantiation the
+	// temporary takes the monomorphized name (typechecker/mono.go), the
+	// name its C typedef carries. Every other value keeps __typeof__.
+	if match, isMatch := value.(*ast.MatchExpression); isMatch && !cg.scalarMatch(match) {
+		if generic, isGeneric := checked.(*typechecker.GenericType); isGeneric {
+			if typeExpr, ok := typechecker.ArgumentSpelling(generic); ok {
+				cg.localTypes[name] = cg.classifyContainer(typeExpr)
+				return cg.parseTypeExpression(typeExpr)
+			}
+		}
 	}
 	cg.seqTypeofFallbacks++
 	cg.localTypes[name] = localContainer{kind: containerUnknown}
