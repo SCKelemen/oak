@@ -26,7 +26,7 @@ declaration of the same ordering type.
 
 ## Networking
 
-Use `import("net")` for IP values, host/port formatting, and name resolution,
+Use `import("net")` for IP values, CIDR prefixes, host/port formatting, and name resolution,
 `import("net/http")` for HTTP clients and servers, and
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
