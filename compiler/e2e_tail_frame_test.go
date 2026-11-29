@@ -210,6 +210,61 @@ main: (): i32 {
   i32_bits_u32(walk(view(&start), u32(3), u32(0)) - u32(20))
 }
 `},
+	{name: "reborrow_of_a_local_span_bound_by_a_pattern", kept: []string{"walk"}, source: `
+// view(s) lends the span's window for reading (docs/spec/50-borrowing.md
+// §2): the reader borrows what the span does, this step's local
+walk: (v: []u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc + v[u32(0)] | {
+    next: [1]u32 = [1]u32{ n * u32(10) }
+    s: [*]u32 = span(&next)
+    seen: u32 = v[u32(0)]
+    view(s) ? | m => walk(m, n - u32(1), acc + seen)
+  }
+}
+
+main: (): i32 {
+  start: [1]u32 = [1]u32{ u32(2) }
+  i32_bits_u32(walk(view(&start), u32(3), u32(0)) - u32(20))
+}
+`},
+	{name: "reborrow_of_a_local_span_in_the_argument", kept: []string{"walk"}, source: `
+walk: (v: []u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc + v[u32(0)] | {
+    next: [1]u32 = [1]u32{ n * u32(10) }
+    s: [*]u32 = span(&next)
+    seen: u32 = v[u32(0)]
+    walk(view(s), n - u32(1), acc + seen)
+  }
+}
+
+main: (): i32 {
+  start: [1]u32 = [1]u32{ u32(2) }
+  i32_bits_u32(walk(view(&start), u32(3), u32(0)) - u32(20))
+}
+`},
+	{name: "reborrow_of_a_span_parameter", looped: []string{"sum"}, source: `
+// The reader of a span parameter is the caller's storage, and the loop it
+// is handed to passes it along. The call that hands it over cannot be a
+// function's own tail call today: the span is lent for that call, and
+// nothing else the function may pass in the span's place outlives its
+// frame (a part of the parameter has no known region, OAK-B0108; a span of
+// a top-level array meets the function's own use of that array, OAK-B0102).
+// borrowchecker/frame_borrow_test.go pins what is recorded on such a call.
+sum: (v: []u32, n: u32, acc: u32): u32 {
+  n == u32(0) ? acc | sum(v, n - u32(1), acc + v[u32(0)])
+}
+
+enter: (s: [*]u32, n: u32): u32 {
+  s[u32(0)] = s[u32(0)] + u32(1)
+  view(s) ? | m => sum(m, n, u32(0))
+}
+
+main: (): i32 {
+  cells: [1]u32 = [1]u32{ u32(5) }
+  // 6, seven times
+  i32_bits_u32(enter(span(&cells), u32(7)))
+}
+`},
 	{name: "instance_of_a_generic_function", kept: []string{"walk_u32"}, looped: []string{"keep_u32"}, source: `
 // one instance passes a span of its local, the other its span parameter
 walk[T]: (seed: T, s: [*]u32, n: u32, acc: u32): u32 {

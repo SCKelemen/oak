@@ -199,8 +199,10 @@ func TestBorrowCheckerFactDecidesTheLowering(t *testing.T) {
 // spelling it; the same forms over a parameter are the caller's storage.
 func TestSyntaxScanFollowsFieldsAndBinders(t *testing.T) {
 	for name, input := range map[string]string{
-		"field of a local record":  "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\nc: Cursor = open(view(&buf))\nwalk(c.data, n) }",
-		"binder over a local view": "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\nw: []u8 = view(&buf)\nw ? | m => walk(m, n) }",
+		"field of a local record":                "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\nc: Cursor = open(view(&buf))\nwalk(c.data, n) }",
+		"binder over a local view":               "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\nw: []u8 = view(&buf)\nw ? | m => walk(m, n) }",
+		"binder over a reborrow of a local span": "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\ns: [*]u8 = span(&buf)\nview(s) ? | m => walk(m, n) }",
+		"reborrow of a local span":               "fn walk(v: []u8, n: u32) -> u32 { buf: [2]u8\ns: [*]u8 = span(&buf)\nwalk(view(s), n) }",
 	} {
 		t.Run(name, func(t *testing.T) {
 			program := parseForAnalysis(t, input)
@@ -214,8 +216,9 @@ func TestSyntaxScanFollowsFieldsAndBinders(t *testing.T) {
 		})
 	}
 	for name, input := range map[string]string{
-		"field of a record parameter":  "fn walk(c: Cursor, v: []u8, n: u32) -> u32 { walk(c, c.data, n) }",
-		"binder over a view parameter": "fn walk(v: []u8, n: u32) -> u32 { v ? | m => walk(m, n) }",
+		"field of a record parameter":                "fn walk(c: Cursor, v: []u8, n: u32) -> u32 { walk(c, c.data, n) }",
+		"binder over a view parameter":               "fn walk(v: []u8, n: u32) -> u32 { v ? | m => walk(m, n) }",
+		"binder over a reborrow of a span parameter": "fn walk(s: [*]u8, v: []u8, n: u32) -> u32 { view(s) ? | m => walk(s, m, n) }",
 	} {
 		t.Run(name, func(t *testing.T) {
 			program := parseForAnalysis(t, input)

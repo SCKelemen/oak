@@ -105,7 +105,8 @@ Current enforcement:
   borrow of that frame. A tail call **stays a call** when an argument
   carries a view or span of storage the calling function owns: a local, a
   parameter it received by value, or the unnamed array behind a literal.
-  The borrow may be the argument itself, a slice, a field of a record, a
+  The borrow may be the argument itself, a slice, a read-only reborrow of
+  a span (`view(s)`, `50-borrowing.md` §2), a field of a record, a
   pattern's binder, a local bound to any of these, or the result of a call
   that was given one. An ordinary call keeps the caller's frame under the
   callee for as long as the borrow is used (`50-borrowing.md` §5); a loop
