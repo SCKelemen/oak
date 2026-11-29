@@ -15,7 +15,7 @@ determines its laws.
 Ownership is the load-bearing axis: the borrow checker's aliasing laws
 (`docs/spec/50-borrowing.md`, proven in `Oak.Borrowing`/`Oak.Reborrow`)
 are stated over it, and every element access — read or write — is
-bounds-checked in the emitted C (`oak_index`, `oak_span_store_*`,
+bounds-checked in the emitted C (`oak_0index`, `oak_span_store_*`,
 `oak_lv_idx`; executed trap tests in `compiler/e2e_test.go`).
 
 ## Axis 2 — shape

@@ -1336,31 +1336,45 @@ trailing_zeros: (v: u64): u32 {
 // indexes): the root symbol, the leaf offset, the type at the place.
 Place: type = struct { sym: u32, offset: u32, typ: u32, ok: Bool }
 
-// constant_index reads a constant index node: a literal, a conversion of
-// one, or a local whose term is a constant.
+// A constant place index must fit the array's 32-bit address space at
+// every conversion. A signed value must also be nonnegative.
+index_limit: (width: u32, signed: Bool): u64 = mask64(width - (signed ? u32(1) | u32(0)))
+
 constant_index: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32): u32 {
   n: u32 = node
   out: u32 = NONE
+  limit: u64 = u64(0xFFFFFFFF)
   going: Bool = true
   while going {
     kind: u32 = node_kind(sx, n)
-    kind == SYN_INTLIT ? {
-      out = node_vlo(sx, n)
-      going = false
+    kind == SYN_CONV ? {
+      bound: u64 = index_limit(node_a(sx, n), node_b(sx, n) != u32(0))
+      bound < limit ? { limit = bound } | { }
+      n = node_c(sx, n)
     } | {
-    kind == SYN_CONV ? { n = node_c(sx, n) } | {
-    kind == SYN_SYM ? {
-      t: u32 = sym_value(lw, w, node_a(sx, n))
-      (t != NONE && t != AGG && is_const(lw, w, b, t)) ? { out = u32_trunc_u64(tvalue(lw, w, b, t)) } | { }
       going = false
-    } | { going = false } } }
+      kind == SYN_INTLIT ? {
+        value: u64 = (u64(node_vhi(sx, n)) << u64(32)) | u64(node_vlo(sx, n))
+        value <= limit ? { out = u32_trunc_u64(value) } | { }
+      } | {
+        kind == SYN_SYM ? {
+          sym: u32 = node_a(sx, n)
+          t: u32 = sym_value(lw, w, sym)
+          (t != NONE && t != AGG && is_const(lw, w, b, t)) ? {
+            typ: u32 = sym_type(lw, w, sym)
+            value: u64 = tvalue(lw, w, b, t)
+            (is_scalar_type(sx, typ) && value <= limit && value <= index_limit(scalar_width(sx, typ), scalar_signed(sx, typ))) ? { out = u32_trunc_u64(value) } | { }
+          } | { }
+        } | { }
+      }
+    }
   }
   out
 }
 
 resolve_place: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32): Place {
   n: u32 = node
-  offset: u32 = 0
+  offset: u64 = 0
   ok: Bool = true
   going: Bool = true
   while going && ok {
@@ -1368,19 +1382,24 @@ resolve_place: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32): Place {
     kind == SYN_SYM ? { going = false } | {
     kind == SYN_FIELD ? {
       base_type: u32 = node_type(sx, node_a(sx, n))
-      offset = offset + field_offset(sx, base_type, node_b(sx, n))
+      offset = offset + u64(field_offset(sx, base_type, node_b(sx, n)))
       n = node_a(sx, n)
     } | {
     kind == SYN_INDEX ? {
-      base_type: u32 = node_type(sx, node_a(sx, n))
+      base: u32 = node_a(sx, n)
+      base_type: u32 = node_type(sx, base)
       k: u32 = constant_index(lw, w, b, sx, node_b(sx, n))
-      // A store through a view reaches an owner it aliases (a span
-      // parameter bound to span(&array)); a view without one is refused.
-      (k == NONE || (k >= type_length(sx, base_type) && !is_view_type(sx, base_type))) ? { ok = false } | {
-        offset = offset + k * type_leaves(sx, type_elem(sx, base_type))
+      // A view symbol carries its concrete length at the call or borrow.
+      // Check the element position before computing any flat leaf offset,
+      // including for an element that occupies no scalar leaves.
+      seq_type: u32 = (is_view_type(sx, base_type) && node_kind(sx, base) == SYN_SYM) ? { sym_type(lw, w, node_a(sx, base)) } | { base_type }
+      length: u32 = type_length(sx, seq_type)
+      (k == NONE || length == NONE || k >= length) ? { ok = false } | {
+        offset = offset + u64(k) * u64(type_leaves(sx, type_elem(sx, base_type)))
         n = node_a(sx, n)
       }
     } | { ok = false } } }
+    offset > u64(0xFFFFFFFF) ? { ok = false } | { }
   }
   ok ? {
     sym: u32 = node_a(sx, n)
@@ -1389,11 +1408,11 @@ resolve_place: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, node: u32): Place {
     // past the aliased array, 44 a symbol that is no aggregate.
     is_view_type(sx, styp) ? {
       sym_owner(lw, w, sym) == NONE ? { fail_at(lw, w, u32(42)) } | {
-        (type_length(sx, styp) == NONE || offset + type_leaves(sx, node_type(sx, node)) > type_length(sx, styp) * type_leaves(sx, type_elem(sx, styp))) ? { fail_at(lw, w, u32(43)) } | { }
+        (type_length(sx, styp) == NONE || offset + u64(type_leaves(sx, node_type(sx, node))) > u64(type_length(sx, styp)) * u64(type_leaves(sx, type_elem(sx, styp)))) ? { fail_at(lw, w, u32(43)) } | { }
       }
     } | { }
     sym_value(lw, w, sym) != AGG ? { fail_at(lw, w, u32(44)) } | { }
-    Place { sym: sym, offset: offset, typ: node_type(sx, node), ok: !failed(lw, w) }
+    Place { sym: sym, offset: u32_trunc_u64(offset), typ: node_type(sx, node), ok: !failed(lw, w) }
   } | { Place { sym: NONE, offset: u32(0), typ: NONE, ok: false } }
 }
 
@@ -1582,6 +1601,34 @@ step_infix: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, widt
   } } }
 }
 
+// Checked source indices may be wider than the address in the leaf arena.
+// Generate the high-word trap before the existing element bounds check.
+push_index: (lw: Lower, w: [*]u32, sx: []u32, node: u32): () {
+  typ: u32 = node_type(sx, node)
+  narrow: Bool = (node_kind(sx, node) == SYN_INTLIT && node_vhi(sx, node) == u32(0)) || (is_scalar_type(sx, typ) && !scalar_signed(sx, typ) && scalar_width(sx, typ) <= u32(32))
+  push_frame_l(lw, w, F_EXPR, node, narrow ? u32(32) | u32(64))
+}
+
+indexed_block: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, block: u32, seq_type: u32, raw: u32, reason: u32): u32 {
+  length: u32 = type_length(sx, seq_type)
+  length == NONE ? { fail_at(lw, w, u32(31)); NONE } | {
+    idx: u32 = raw
+    twidth(lw, w, b, raw) > u32(32) ? {
+      // An in-range constant needs no trap slot or comparison formula.
+      (!is_const(lw, w, b, raw) || tvalue(lw, w, b, raw) >= u64(0x100000000)) ? {
+        add_trap(lw, w, b, t_cmp(lw, w, b, CC_HS, raw, t_const64(lw, w, b, u64(0x100000000), u32(64))))
+      } | { }
+      idx = t_truncate(lw, w, b, raw, u32(32))
+    } | { }
+    length == u32(0) ? { fail_at(lw, w, reason); NONE } | {
+      is_const(lw, w, b, idx) ? {
+        k: u32 = tvlo(lw, w, b, idx)
+        k >= length ? { fail_at(lw, w, reason); NONE } | { block + k * type_leaves(sx, type_elem(sx, seq_type)) }
+      } | { element_under_index(lw, w, b, sx, block, seq_type, idx) }
+    }
+  }
+}
+
 // step_access advances a field or element read in scalar position
 // (F_EXPR): the base as an aggregate, then the leaf (a constant element
 // index) or the elements merged under the index.
@@ -1602,24 +1649,14 @@ step_access: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32, node: u32, wid
       w[f + u32(4)] = block
       w[f + u32(5)] = state(lw, w, LS_RET_TYPE)
       w[f + u32(3)] = u32(2)
-      push_frame_l(lw, w, F_EXPR, node_b(sx, node), u32(32))
+      push_index(lw, w, sx, node_b(sx, node))
     }
   } | {
     block: u32 = w[f + u32(4)]
     // The base's concrete type: a view's length is the aliased array's.
     seq_type: u32 = is_view_type(sx, base_type) ? { w[f + u32(5)] } | { base_type }
-    elem_leaves: u32 = type_leaves(sx, type_elem(sx, seq_type))
-    type_length(sx, seq_type) == NONE ? { fail_at(lw, w, u32(31)) } | {
-      is_const(lw, w, b, ret) ? {
-        k: u32 = u32_trunc_u64(tvalue(lw, w, b, ret))
-        k >= type_length(sx, seq_type) ? { fail_at(lw, w, u32(10)) } | {
-          set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, block, k * elem_leaves), node_type(sx, node), width))
-        }
-      } | {
-        merged: u32 = element_under_index(lw, w, b, sx, block, seq_type, ret)
-        merged == NONE ? { } | { set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, merged, u32(0)), node_type(sx, node), width)) }
-      }
-    }
+    element: u32 = indexed_block(lw, w, b, sx, block, seq_type, ret, u32(10))
+    element != NONE ? { set_state(lw, w, LS_RET, adapt_typed(lw, w, b, sx, leaf_at(lw, w, element, u32(0)), node_type(sx, node), width)) } | { }
     pop_frame_l(lw, w)
   } }
 }
@@ -2038,20 +2075,13 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       w[f + u32(4)] = state(lw, w, LS_RET_BLOCK)
       w[f + u32(5)] = state(lw, w, LS_RET_TYPE)
       w[f + u32(3)] = u32(2)
-      push_frame_l(lw, w, F_EXPR, node_b(sx, node), u32(32))
+      push_index(lw, w, sx, node_b(sx, node))
     } | {
       idx: u32 = state(lw, w, LS_RET)
       block: u32 = w[f + u32(4)]
       seq_type: u32 = is_view_type(sx, base_type) ? { w[f + u32(5)] } | { base_type }
-      elem_leaves: u32 = type_leaves(sx, type_elem(sx, seq_type))
-      type_length(sx, seq_type) == NONE ? { fail_at(lw, w, u32(31)) } | {
-        is_const(lw, w, b, idx) ? {
-          k: u32 = u32_trunc_u64(tvalue(lw, w, b, idx))
-          k >= type_length(sx, seq_type) ? { fail_at(lw, w, u32(14)) } | { set_ret_agg(lw, w, typ, block + k * elem_leaves) }
-        } | {
-          set_ret_agg(lw, w, typ, element_under_index(lw, w, b, sx, block, seq_type, idx))
-        }
-      }
+      element: u32 = indexed_block(lw, w, b, sx, block, seq_type, idx, u32(14))
+      element != NONE ? { set_ret_agg(lw, w, typ, element) } | { }
       pop_frame_l(lw, w)
     } }
   } | {

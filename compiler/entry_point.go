@@ -2,7 +2,7 @@ package compiler
 
 // The entry point of an executable (docs/spec/90-backend.md §3a).
 //
-// A build that links an executable starts the program at the root package's
+// By default a build that links an executable starts at the root package's
 // main, and one of two pieces of code calls it. The C entry wrapper, which
 // the C backend emits for a parameterless main (codegen.emitEntryPoint), is
 // `int main(...) { return (int)oak_main(); }`. An executable the Oak
@@ -94,17 +94,29 @@ func (comp Compilation) entryPoint() entryCode {
 	return entryNone
 }
 
-// checkEntryPoint holds the root package's main to what the build's entry
-// code can serve (docs/spec/90-backend.md §3a). source is the root package
-// as written, before the standard library was spliced in. A build without
-// entry code is not checked.
+// checkEntryPoint checks the function the build actually starts. A driver
+// selected explicitly or appended by a syntax rewrite always has the
+// portable (): i32 contract. With the default main, the contract depends
+// on the entry code. source is the root package before stdlib loading.
 func (comp Compilation) checkEntryPoint(tree *SyntaxTree, source *ast.Program, tc *typechecker.TypeChecker) error {
+	if tree == nil || tree.Root == nil {
+		return nil
+	}
+	if name := tree.EntryFunction; name != "" {
+		entry := entryFunction(tree.Root, name)
+		if entry != nil && entry.ExternSymbol == "" && len(entry.TypeParams) == 0 && len(entry.Parameters) == 0 {
+			if result := entryResult(entry, tc); result != nil && (&typechecker.PrimitiveType{Name: "i32"}).Equals(result) {
+				return nil
+			}
+		}
+		return fmt.Errorf("entry: %q must name a top-level function of type (): i32", name)
+	}
 	code := comp.entryPoint()
-	if code == entryNone || tree == nil || tree.Root == nil {
+	if code == entryNone {
 		return nil
 	}
 	check := entryCheck{comp: comp, tree: tree, code: code}
-	switch entry := entryFunction(tree.Root); {
+	switch entry := entryFunction(tree.Root, "main"); {
 	case entry != nil:
 		check.signature(entry, tc)
 	case code != entryWrapperCompiled:
@@ -113,14 +125,14 @@ func (comp Compilation) checkEntryPoint(tree *SyntaxTree, source *ast.Program, t
 	return comp.gate("entry", check.diagnostics, tree.Modules)
 }
 
-// entryFunction is the function the entry code calls: the top-level main
-// without a receiver, as the C backend looks it up. A dependency cannot
+// entryFunction finds a top-level function without a receiver, as the
+// C backend looks it up. A dependency cannot
 // supply it, because the declarations of every package but the root carry
 // package-qualified internal names (docs/spec/83-modules.md section 7).
-func entryFunction(root *ast.Program) *ast.FunctionStatement {
+func entryFunction(root *ast.Program, name string) *ast.FunctionStatement {
 	var entry *ast.FunctionStatement
 	for _, statement := range root.Statements {
-		if fn, ok := statement.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == "main" && fn.Receiver == nil {
+		if fn, ok := statement.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == name && fn.Receiver == nil {
 			entry = fn
 		}
 	}
@@ -307,7 +319,7 @@ func (c *entryCheck) signature(entry *ast.FunctionStatement, tc *typechecker.Typ
 		AddHelp("main returns `()` (the exit status is 0), `Bool`, or a fixed-width integer: `i8` to `i64`, `u8` to `u64`, `u128`, or an integer type of the `c` library (docs/spec/90-backend.md section 3a)")
 }
 
-// entryResult is the checked result type of main; nil when the checker
+// entryResult is the checked result type of the entry, or nil when the checker
 // recorded no function type for it, in which case the result is not judged.
 func entryResult(entry *ast.FunctionStatement, tc *typechecker.TypeChecker) typechecker.Type {
 	if tc == nil || entry.Name == nil {

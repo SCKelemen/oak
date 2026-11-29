@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/typechecker"
 )
 
 // The prover's baselines (docs/notes/formal-methods-performance-2026-09.md
@@ -61,6 +62,24 @@ func BenchmarkFiniteRefinementMembership(b *testing.B) {
 		rows, err := Theorems(model, 16)
 		if err != nil || len(rows) != 1 || rows[0].Detail != "all 16 cases" {
 			b.Fatalf("rows %+v, err %v", rows, err)
+		}
+	}
+}
+
+// Includes domain construction but excludes evaluating individual theorems.
+func BenchmarkFiniteRecordDomain(b *testing.B) {
+	const src = "Flags: type = struct { a: Bool, b: Bool, c: Bool, d: Bool, e: Bool, f: Bool, g: Bool, h: Bool }\nflags: theorem (x: Flags) = x == x"
+	model, err := compiler.New().WithSource("flags.oak", src).Check().Get()
+	if err != nil {
+		b.Fatal(err)
+	}
+	space := newFiniteDomains(model.TypeChecker, nil)
+	typ := model.TypeChecker.ParseTypeExpression(typechecker.Theorems(model.Tree.Root)[0].Parameters[0].Type)
+	b.ReportAllocs()
+	for b.Loop() {
+		values, reason := space.values(typ)
+		if len(values) != 256 || reason != "" {
+			b.Fatalf("got %d values: %s", len(values), reason)
 		}
 	}
 }

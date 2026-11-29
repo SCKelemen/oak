@@ -520,7 +520,8 @@ func (t *FunctionType) Equals(other Type) bool {
 
 // TypeChecker performs type checking on AST nodes
 type TypeChecker struct {
-	returnPlaces map[*TypeScheme]ast.Expression
+	hasWideSequenceBound bool
+	returnPlaces         map[*TypeScheme]ast.Expression
 	// indexDecisionHook, when set (tests), observes every extent decision
 	// indexUnder makes: the live facts, the index, the container, its
 	// type, and the verdict — what typechecker/extents_refinement_test.go
@@ -1858,6 +1859,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
+		e.CheckedU128 = false
 		// Integer literals take the expected integer type from their context:
 		// declarations, assignments, arguments, returns, indices, and the peer
 		// operand of an arithmetic, comparison, or bitwise operator. A literal
@@ -1873,6 +1875,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.literalFits(e, primType.Name) {
+					e.CheckedU128 = primType.Name == "u128"
 					// Where a refined type is expected the literal must
 					// also satisfy the predicate, decided here
 					// (docs/spec/20-types.md section 12).
@@ -2568,7 +2571,7 @@ func (tc *TypeChecker) checkSubsliceBuiltin(expr *ast.InvocationExpression) Type
 		if boundType == nil {
 			continue
 		}
-		if prim, ok := boundType.(*PrimitiveType); !ok || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(boundType) {
 			tc.addError(bound, "subslice bounds must be integers, got %s", boundType)
 		}
 	}
@@ -2723,6 +2726,12 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 }
 
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
+	expr.CheckedBinding = ast.CallUnresolved
+	if _, named := expr.Function.(*ast.Identifier); named {
+		// Named intrinsics are handled before ordinary value lookup below.
+		// Generic and uniform-call rewrites re-enter with the resolved callee.
+		expr.CheckedBinding = ast.CallIntrinsic
+	}
 	beforeInvocation := len(tc.Errors())
 	tc.beginMonomorphicTransaction()
 	defer func() {
@@ -2964,6 +2973,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 
 	// Regular function call
+	expr.CheckedBinding = ast.CallValue
 	// Get the function identifier to retrieve the scheme for constraint checking
 	var funcScheme *TypeScheme
 	if funcIdent, ok := expr.Function.(*ast.Identifier); ok {
@@ -3001,6 +3011,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	if !ok {
 		tc.addCodedError(expr, CodeNotCallable, "attempting to call non-function type: %s", funcType)
 		return nil
+	}
+
+	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
+		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
 	}
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an
@@ -3229,8 +3245,6 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	return result
 }
 
-// checkReinterpretCast checks view_as[U](src: []T) and span_as[U](src: [*]T) calls
-// These functions reinterpret views/spans to different element types
 // reinterpretScalars are the element types a scalar view may have.
 var reinterpretScalars = map[string]bool{
 	"u8": true, "u16": true, "u32": true, "u64": true,
@@ -3238,14 +3252,10 @@ var reinterpretScalars = map[string]bool{
 	"f32": true, "f64": true,
 }
 
-// checkReinterpretCast types view_as[U](v) and span_as[U](s)
-// (docs/spec/50-borrowing.md section 8d): the source is a view (or span)
-// of a declared record whose fields are all U — scalars or fixed arrays of
-// U — so the record's natural layout is contiguous scalars and the result
-// is the same storage as a []U (or [*]U) of len(v) * K elements, K the
-// scalars per record. The call site is rewritten to the plain builtin name
-// (the callee shape the later phases dispatch on) and K is recorded for
-// the backend, position-keyed.
+// checkReinterpretCast checks the declared layout before reinterpreting a
+// record view or span as scalars (docs/spec/50-borrowing.md section 8d).
+// Density includes the stride between consecutive records. The declared
+// alignment or an explicit borrow alignment must support the target scalar.
 func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax ast.Expression, expr *ast.InvocationExpression) Type {
 	name := callee.Value
 	if len(expr.Arguments) != 1 {
@@ -3282,50 +3292,75 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(expr.Arguments[0], "%s reinterprets a view of records, got a view of %s", name, arr.ElementType)
 		return nil
 	}
-	count := int64(0)
-	for _, field := range record.Order {
-		switch ft := record.Fields[field].(type) {
-		case *PrimitiveType:
-			if ft.Name == prim.Name {
-				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, ft) {
-					return nil
-				}
-				count++
-				continue
-			}
-		case *ArrayType:
-			if element, ok := ft.ElementType.(*PrimitiveType); ok && ft.Length > 0 && !ft.IsSlice && !ft.IsSpan && element.Name == prim.Name {
-				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, element) {
-					return nil
-				}
-				count += ft.Length
-				continue
-			}
+	if !tc.checkOpaqueProjection(expr.Token, record.Name, expr, "reinterpret") {
+		return nil
+	}
+	shape, declared := tc.recordDeclaration(record.Name)
+	if !declared || len(shape.FieldOrder) == 0 {
+		tc.addError(expr.Arguments[0], "%s[%s] requires a declared record with fields", name, prim.Name)
+		return nil
+	}
+	scalar := semir.FieldRepresentations[prim.Name]
+	fields := make([]semir.RecordFieldRepresentation, 0, len(shape.FieldOrder))
+	for _, field := range shape.FieldOrder {
+		typ := record.Fields[field.Name]
+		elements := int64(1)
+		if array, ok := typ.(*ArrayType); ok && !array.IsSlice && !array.IsSpan && array.Length > 0 {
+			typ = array.ElementType
+			elements = array.Length
 		}
-		tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s, so the record's layout is contiguous %ss", name, prim.Name, field, record.Name, record.Fields[field], prim.Name, prim.Name, prim.Name)
+		element, ok := typ.(*PrimitiveType)
+		if !ok || normalizePrimitiveName(element.Name) != normalizePrimitiveName(prim.Name) {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s", name, prim.Name, field.Name, record.Name, record.Fields[field.Name], prim.Name, prim.Name)
+			return nil
+		}
+		if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field.Name, element) {
+			return nil
+		}
+		if elements > int64(^uint32(0)/scalar.Size) {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s exceeds the record layout size limit", name, prim.Name, field.Name, record.Name)
+			return nil
+		}
+		if field.Align != 0 && field.Align < scalar.Alignment {
+			tc.addError(expr.Arguments[0], "%s[%s]: alignment of field %s is below the scalar alignment %d", name, prim.Name, field.Name, scalar.Alignment)
+			return nil
+		}
+		fields = append(fields, semir.RecordFieldRepresentation{
+			Name: field.Name, Size: uint32(elements) * scalar.Size, Alignment: max(scalar.Alignment, field.Align),
+		})
+	}
+	spec := semir.RecordLayoutSpec{}
+	if shape.Layout != nil {
+		spec = semir.RecordLayoutSpec(*shape.Layout)
+	}
+	layout, err := semir.RecordLayoutWithSpec(fields, spec)
+	if err != nil {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s requires contiguous scalar storage: %v", name, prim.Name, record.Name, err)
 		return nil
 	}
-	if count == 0 {
-		tc.addError(expr.Arguments[0], "%s[%s]: %s has no fields", name, prim.Name, record.Name)
+	if err := semir.CheckNoPadding(layout); err != nil {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s is %d bytes under its declared layout, %d more than its %s scalars: %v", name, prim.Name, record.Name, layout.Size, scalarViewPadding(layout), prim.Name, err)
 		return nil
 	}
-	if size, padding := tc.scalarViewPadding(record, prim.Name, count); padding != 0 {
-		tc.addError(expr.Arguments[0], "%s[%s]: %s is %d bytes under its declared layout, %d more than its %s scalars; a scalar view is the record's storage as contiguous %ss, so the record must be its scalars and nothing else", name, prim.Name, record.Name, size, padding, prim.Name, prim.Name)
+	if max(layout.Alignment, arr.Align) < scalar.Alignment {
+		tc.addError(expr.Arguments[0], "%s[%s]: %s does not guarantee scalar alignment %d", name, prim.Name, record.Name, scalar.Alignment)
 		return nil
 	}
+	count := int64(layout.Size / scalar.Size)
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
 
 // Reinterpretation is what the backend needs of a view_as/span_as call:
-// the scalars per record and the scalar element type.
+// the nominal source record, target scalar and scalar count per record.
 type Reinterpretation struct {
 	Factor  int64
-	Element string
+	Element string // underlying Oak scalar name
+	Record  string
 }
 
 // ReinterpretationAt reports the reinterpretation recorded for the
@@ -4109,7 +4144,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		tc.recordRefinedIndexProof(stmt.Target, arr, indexType)
 	}
 	if indexType != nil {
-		if prim, isPrim := indexType.(*PrimitiveType); !isPrim || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(stmt.Target.Index, "index must be an integer, got %s", indexType)
 		}
 	}
@@ -4310,7 +4345,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 				if tc.literalFits(intLit, prim.Name) {
 					return expectedType
 				}
-				tc.addError(p.Value, "pattern literal %d does not fit in scrutinee type %s", intLit.Value, expectedType)
+				tc.addCodedError(p.Value, CodeLiteralRange, "pattern literal %s does not fit in scrutinee type %s", intLit.Token.Literal, expectedType)
 				return nil
 			}
 		}
@@ -4716,7 +4751,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		// Index must be an integer type
-		if !tc.isNumericType(indexType) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(expr.Index, "array index must be numeric type, got %s", indexType)
 			return nil
 		}
@@ -4733,6 +4768,26 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	return nil
 }
 
+// isSequenceInteger records whether this program has any bounds wider than
+// a machine word. Ordinary programs need no expression type lookups during
+// index and slice lowering.
+func (tc *TypeChecker) isSequenceInteger(typ Type) bool {
+	if prim, ok := typ.(*PrimitiveType); ok && prim.Name == "u128" {
+		tc.hasWideSequenceBound = true
+	}
+	return tc.isNumericType(typ)
+}
+
+// WideSequenceBound tests the checked source operand by AST identity, including
+// generic instantiations which may share a source position.
+func (tc *TypeChecker) WideSequenceBound(bound ast.Expression) bool {
+	if tc == nil || !tc.hasWideSequenceBound {
+		return false
+	}
+	typ, ok := tc.env.CheckedExpressionType(bound).(*PrimitiveType)
+	return ok && typ.Name == "u128"
+}
+
 func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 	expr.Seq = tc.resolveReturnPlace(expr.Seq)
 	seqType := tc.checkExpression(expr.Seq)
@@ -4746,7 +4801,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if lowType == nil {
 			return nil
 		}
-		if !tc.isNumericType(lowType) {
+		if !tc.isSequenceInteger(lowType) {
 			tc.addError(expr.Low, "slice low bound must be numeric type, got %s", lowType)
 			return nil
 		}
@@ -4757,7 +4812,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if highType == nil {
 			return nil
 		}
-		if !tc.isNumericType(highType) {
+		if !tc.isSequenceInteger(highType) {
 			tc.addError(expr.High, "slice high bound must be numeric type, got %s", highType)
 			return nil
 		}
@@ -6116,7 +6171,7 @@ func (tc *TypeChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock) {
 func typeExpressionFor(t Type, tok token.Token) ast.Expression {
 	switch t := t.(type) {
 	case *PrimitiveType:
-		return &ast.Identifier{Token: tok, Value: t.Name}
+		return &ast.Identifier{Token: tok, Value: t.String()}
 	case *BoolType:
 		return &ast.Identifier{Token: tok, Value: "Bool"}
 	case *RecordType:

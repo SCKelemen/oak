@@ -234,7 +234,7 @@ Known slice/subslice bounds are translated into the same absolute owner coordina
 
 Bounds must be proved statically or checked dynamically in safe code. Out-of-range access is never undefined behavior. This is enforced in the C backend: view/span indexing lowers to trapping bounds-checked helpers, owned-array indexing to a static-length guard, and unknown containers fail closed at compile time. Stores are symmetric: `s[i] = value` writes through spans and owners via bounds-checked trapping stores, and writing through a read-only view is rejected by the type checker.
 
-Exact index-normalization policy (including whether negative indices remain in Oak) is a separate sequence/indexing decision; it does not alter the ownership model.
+Bracket indices and slice endpoints, and the start and count in `subslice`, accept integer operands. Bounds checks use the full mathematical value of the operand, including both words of a `u128`. A negative signed operand is out of range. Bracket slices accept `0 <= lo <= hi <= len`, including an empty slice at the end. The named form accepts `0 <= start <= len` and `0 <= count <= len - start`.
 
 ## 8. Symbolic extents
 
@@ -678,40 +678,52 @@ flat: []f32 = view_as[f32](view(&cache))          // 18 f32, the same storage
 ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no copy
 ```
 
-- **Rule.** The source is a view `[]R` of a declared record `R` whose
-  every field is `U` or a fixed array `[N]U`, `U` a fixed-width integer or
-  floating-point type; the result is `[]U` over the same storage with
-  `len(rows) * K` elements, `K` the scalars per record (fields in
-  declaration order, fixed arrays spliced). Any other field type, a
-  non-record element, a missing target (`view_as(v)`), or a target that is
-  not a scalar is a type error naming the field. `span_as[U](s)` is the
-  writable form over a span; the interpreter has no aliasing storage for
-  it and rejects it, so it is a native-backend form until it does.
-- **Refinements.** A scalar view never yields or stores a refined value
-  that no construction checked (`20-types.md` §12; `OAK-T0604`). The
-  target `U` is a base type, never a refinement: `view_as[Slot]` would
-  read `u16` storage as `Slot`. `span_as[U]` takes fields of exactly `U`:
-  over a field of a refinement of `U`, a store through the span would put
-  any `U` into it. `view_as[U]` only reads, so its fields may also be
-  refinements of `U`, each read at its base as a refined value flows to
-  its base. A record with refined fields is written through its own span,
-  where `rows[i].p` is a `Slot`.
-- **Layout.** The record is exactly its `K` scalars. A declared layout
-  that pads it (`40-records.md` §6a), such as `struct(align: 16) { a: u8 }`
-  or a field `align` that leaves a gap, is a type error: the scalar view
-  would read and write padding as elements. An alignment the scalars fill,
-  as in `struct(align: 16) { v: [4]f32 }`, is admitted.
+- **Rule.** The source is a view `[]R` of a declared record. Each
+  field must be a scalar of type `U` or a nonempty fixed array `[N]U`,
+  where `U` is a fixed-width integer or floating-point scalar supported
+  by the cast. In declaration order, the fields must occupy a contiguous
+  sequence of `K` scalars including across adjacent records. The checker
+  applies the record and field layout attributes and rejects interior or
+  tail padding. The record alignment or the source view's explicit
+  alignment must guarantee the natural alignment of `U`. For example,
+  two `u32` fields in `struct(align: 8)` are dense and aligned. Raising
+  that record to alignment 16 introduces eight bytes of tail padding.
+  A packed record of two `u32` fields needs an alignment guarantee of
+  at least four bytes.
+- **Access and refinements.** The record's fields must be visible to
+  the package performing the cast. The target `U` must be a base scalar
+  type. A refined target is rejected even when every field holds that
+  refinement (`OAK-T0604`, `20-types.md` §12). A read-only view can
+  expose a refined field or fixed-array element at its base type.
+  A writable span requires every field element to have exactly the base
+  type `U`. A record's own span can write refined fields through their
+  declared types.
+- **Length and evaluation.** The source expression runs once. The cast
+  yields a `[]U` over the same storage when `len(rows) * K` fits in a
+  `u32`. A larger length traps at the cast. A zero-length view stays
+  empty. A nonempty view with a misaligned base traps before any scalar
+  access. This can occur when an outer packed record embeds the source
+  array at an unaligned offset. The writable form `span_as[U](s)` applies
+  the same rules to a span `[*]R` and yields `[*]U`. A direct
+  `span_as[U](span(&owner))` holds the exclusive loan of `owner` until
+  the scalar span leaves scope. The interpreter rejects this writable
+  form because it does not represent its aliased storage.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
   the same rules as `view(&owner)`: the owner cannot be written while it
   lives, and it ends with its block. Region records take it as any view
   (`tensor_strided`, `tensor_of`).
-- **Lowering.** `{ (const U *) rows.base, rows.len * K }`: a cast of the
-  base and a multiplication of the length, nothing else; the record's
-  layout assertions (`40-records.md`) are what make the cast exact. The
-  interpreter reads the fields of every record in declaration order into
-  the view; the extraction is `(rows.toList.flatMap (fun r => [r.f1] ++
-  r.f2.toList ++ …)).toArray` (`95-extraction.md`).
+- **Lowering.** The generated C passes the descriptor by value, checks
+  `rows.len <= UINT32_MAX / K` and the base alignment, casts the base to
+  the scalar pointer and multiplies its length by `K`. An empty descriptor
+  with an unaligned base uses a null scalar pointer. The layout assertions in
+  `40-records.md` check the chosen C layout. The interpreter reads the
+  fields in declaration order. The Lean extraction checks the maximum
+  source length before flattening the fields into an array. The interpreter
+  and the extraction represent arrays as values and model aligned storage
+  (`95-extraction.md`). `Oak.ViewRefinement.scalar_flat_fits` and
+  `scalar_flat_get` prove the length guard and the row/lane indexing rule
+  for a fixed number of scalars per row.
 
 This is the ml pilot's F6 — the `[q | k | v]` cache row as a record, `k`
 across positions as a column view of a field — with the stride arithmetic
@@ -1508,7 +1520,7 @@ bound: `free_stack[u32(i)]` under `i < max_pages` for `i: u16` is proven
 (widenedIndex; the widening is the identity on the value).
 
 In the emitted C a proven access is `( v ).base[ i ]` or `regs[ i ]`; an
-unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_index`, or
+unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_0index`, or
 `oak_store` — asserted by tests on both sides, with an out-of-range
 unproven access still trapping. This is roadmap milestone 8's first
 increment (`docs/notes/roadmap-authority-resources.md`) and the seed of
@@ -1524,7 +1536,7 @@ bounds. A loop `while i < limit` then proves `v[i]` (the OS pilot's resync
 loop over a fixed table with a caller-supplied count; Zig's `for` over a
 bounded slice, spelled in Oak). Pinned with the guarded, folded,
 saturated, and doubly read shapes in `compiler/e2e_bounded_loops_test.go`:
-none carries `oak_index`.
+none carries `oak_0index`.
 
 Each operand must be one value: a literal or a top-level integer that no
 statement writes, a local binding or a field path rooted at one, or `len`

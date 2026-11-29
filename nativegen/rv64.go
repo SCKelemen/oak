@@ -2667,7 +2667,7 @@ func rvStoreOf(s scalar) string {
 // (docs/spec/94-assembler.md §9), returning the register that holds the
 // element's address: the index zero-extended (a canonical u32 is
 // sign-extended; the guard compares 64-bit values), `bgeu idx, norm, trap`
-// so an index at or past the length traps as the C backend's oak_index
+// so an index at or past the length traps as the C backend's oak_0index
 // does, `slli` by the element size's log, then `add` to the bound base —
 // the fall-through path carries the facts the checker admits the access
 // under.

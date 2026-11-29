@@ -34,6 +34,14 @@ theorem shl16_in_32 (x n : BitVec 16) (h : n < 16) :
     (x.setWidth 32 <<< n.setWidth 32).setWidth 16 = x <<< n := by
   bv_decide
 
+/-- A logical right shift in a zero-extended register leaves the result
+    zero-extended. The AArch64 emitter may return this register directly;
+    the independent width guard still determines whether execution traps. -/
+theorem shr_zero_extend {w W : Nat} (h : w ≤ W) (x : BitVec w) (n : Nat) :
+    x.setWidth W >>> n = (x >>> n).setWidth W := by
+  apply BitVec.eq_of_toNat_eq
+  simp [BitVec.toNat_setWidth_of_le h]
+
 /-- The right shift of a byte in a 32-bit register: zero-extended, the high
     bits are zero, so the shift is the byte's. -/
 theorem shr8_in_32 (x n : BitVec 8) (h : n < 8) :

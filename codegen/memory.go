@@ -101,8 +101,7 @@ func atomicPathShape(expr ast.Expression) bool {
 	case *ast.IndexExpression:
 		return atomicPathShape(e.Left)
 	case *ast.InvocationExpression:
-		ident, isIdent := e.Function.(*ast.Identifier)
-		return isIdent && ident.Value == "core_index" && len(e.Arguments) == 2 && atomicPathShape(e.Arguments[0])
+		return isCoreIndex(e) && atomicPathShape(e.Arguments[0])
 	default:
 		return false
 	}

@@ -35,7 +35,7 @@ main: (): i32 {
 	if !strings.Contains(output, "typedef u16 oak_Slot;") || !strings.Contains(output, "oak_refine_oak_Slot(") {
 		t.Fatalf("refinement not emitted:\n%s", output)
 	}
-	if strings.Contains(output, "oak_index( ") {
+	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("the refined index should be proven:\n%s", output)
 	}
 	// 7 + 7 + 7 + 3 = 24
@@ -99,7 +99,7 @@ main: (): i32 = i32_bits_u32(sum(u16(9), u16(1)) - u32(36))
 	if got := strings.Count(output, "oak_refine_oak_Slot( ") - 1; got != 1 {
 		t.Fatalf("expected one guarded construction (the unproven n) besides the definition, found %d:\n%s", got, output)
 	}
-	if strings.Contains(output, "oak_index( ") {
+	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("every table access should be proven:\n%s", output)
 	}
 	// 36 + 2 + 3 + 2 - 36 = 7
@@ -124,7 +124,7 @@ main: (): i32 = i32_bits_u32(u32(TABLE[low(u16(13))]) + u32(TABLE[low(u16(2))]))
 	if err != nil {
 		t.Fatalf("compilation failed: %v", err)
 	}
-	if strings.Contains(output, "oak_index( ") || strings.Count(output, "oak_refine_oak_Slot( ")-1 != 0 {
+	if strings.Contains(output, "oak_0index( ") || strings.Count(output, "oak_refine_oak_Slot( ")-1 != 0 {
 		t.Fatalf("expected proven accesses and a discharged construction:\n%s", output)
 	}
 	// TABLE[5] + TABLE[2] = 6 + 3
@@ -189,7 +189,7 @@ main: (): i32 {
 	if got := strings.Count(output, "oak_refine_oak_IrqId_"); got != 3 {
 		t.Fatalf("expected two guard definitions and one guarded construction, found %d:\n%s", got, output)
 	}
-	if strings.Contains(output, "oak_index( ") {
+	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("refined indices should be proven:\n%s", output)
 	}
 	// 10 + 3 + 30 + 2 - 1 = 44
@@ -263,7 +263,7 @@ main: (): i32 {
 			t.Fatalf("%s: expected %d guard occurrences, found %d:\n%s", name, want, got, output)
 		}
 	}
-	if strings.Contains(output, "oak_index( ") {
+	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("the slot indices should be proven through the conjunction's bound:\n%s", output)
 	}
 	// 2 + 1 + 1 + (28 + 7) + 6 + 4 = 49
@@ -304,7 +304,7 @@ main: (): i32 {
 			t.Fatalf("missing %q:\n%s", want, output)
 		}
 	}
-	if strings.Contains(output, "oak_index( ") {
+	if strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("the refined field index should be proven:\n%s", output)
 	}
 	code, abnormal := buildAndRun(t, "refinetpl2", src)

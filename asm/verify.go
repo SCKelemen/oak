@@ -2592,6 +2592,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		exec.joins = joinPoints(fn.Items, labels)
 	}
 	result, effects, reason, ok := exec.runAll(state)
+	if exec.concreteCallTrapped {
+		return trapPath, exec, "", true
+	}
 	if effects != nil {
 		exec.cells, exec.writes, exec.trap = effects.cells, effects.writes, effects.trap
 	}
@@ -2774,8 +2777,10 @@ type pathExecutor struct {
 	freshSyms  map[string]int
 	// trap is the condition under which the machine traps (pathEffects.trap
 	// of the whole body): the equivalence is decided outside it.
-	trap      *term
-	callSites int
+	trap                *term
+	callTraps           *term
+	concreteCallTrapped bool
+	callSites           int
 	// notes is the record every path shares (pathNotes): the shift
 	// count guards, read by the verdict's lowering.
 	notes *pathNotes
@@ -4276,7 +4281,7 @@ func (x *pathExecutor) runAll(state *symbolicState) (*term, *pathEffects, string
 	}
 	chains := make([][]*pathNode, len(x.ends))
 	all := make([]int, len(x.ends))
-	var trap *term
+	trap := x.callTraps
 	for k, e := range x.ends {
 		all[k] = k
 		var chain []*pathNode
@@ -5707,6 +5712,13 @@ type oakLowering struct {
 	// machine-trap admission checks. Unlike trapsTracked, it
 	// retains the assembler lowering's loop and value policies.
 	trapDomainTracked bool
+	// importingMachineLoops retains each summarized native callee's header and
+	// body traps in its own induction event. First-iteration projections are
+	// additional source evidence for hoisted guards, not new machine guards.
+	importingMachineLoops bool
+	// projectedTraps records optional first-iteration evidence in a source
+	// scope. Direct guards usually suffice for an unhoisted machine check.
+	projectedTraps map[*term]bool
 	// witnessTrapped: in a witness run (concrete), a trap condition held
 	// on the input — Oak traps there (addTrap). The witness comparisons
 	// skip such an input, and the machine trapping on an input without it
@@ -12499,6 +12511,13 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			fmt.Fprintf(os.Stderr, "verify %s: the same term on both sides (%d nodes)\n", fn.Name, termSize(asmTerm, map[*term]int{}))
 		}
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+
+	// The values read at shared symbolic addresses can be universally
+	// quantified. Equality for all values also holds when those values
+	// are the actual loads from memory.
+	if escalatedNodeBudget() > 0 && decideAbstractingShared(constTerm(1, 1), asmTerm, oakTerm, lowering.declaredWidth, false) {
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body for all shared subexpression values%s", fn.Name, note)}
 	}
 
 	// Beyond the linear form: bit-blast both sides. Equal canonical nodes

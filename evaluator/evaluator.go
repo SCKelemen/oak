@@ -46,6 +46,9 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		return Eval(node.Expression, env)
 
 	case *ast.IntegerLiteral:
+		if node.CheckedU128 {
+			return &object.U128{Lo: node.Magnitude()}
+		}
 		return &object.Integer{Value: node.Value}
 
 	case *ast.FloatLiteral:
@@ -77,7 +80,14 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(right) {
 			return right
 		}
-		return wrapToWidth(evalPrefixExpression(node.Operator, right), node.Token, env)
+		if n, ok := right.(*object.Integer); ok {
+			width, _ := env.ArithmeticWidth(node.Token)
+			if width == "u128" {
+				right = &object.U128{Lo: uint64(n.Value)}
+			}
+			return wrapToWidth(evalPrefixExpression(node.Operator, right), width)
+		}
+		return evalPrefixExpression(node.Operator, right)
 
 	case *ast.InfixExpression:
 		left := Eval(node.Left, env)
@@ -118,13 +128,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(right) {
 			return right
 		}
-		if unsigned := evalUnsignedInfix(node.Operator, left, right, node.Token, env); unsigned != nil {
-			return unsigned
-		}
-		if trap := shiftCountTrap(node.Operator, right, node.Token, env); trap != nil {
-			return trap
-		}
-		return wrapToWidth(evalInfixExpression(node.Operator, left, right), node.Token, env)
+		return evalInfixExpression(node.Operator, left, right, node.Token, env)
 
 	case *ast.IndexAssignmentStatement:
 		return evalIndexAssignmentStatement(node, env)
@@ -137,7 +141,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 	case *ast.BlockExpression:
 		if node.Block == nil {
-			return nil
+			return NULL
 		}
 		return evalBlockStatement(node.Block, env)
 
@@ -162,7 +166,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		// reaches here with the index form.
 		if idx, ok := node.Function.(*ast.IndexExpression); ok {
 			if ident, isIdent := idx.Left.(*ast.Identifier); isIdent && (ident.Value == "view_as" || ident.Value == "span_as") {
-				if result, recognized := evalBorrowInvocation(ident.Value, node.Arguments, env); recognized {
+				if result, recognized := evalBorrowInvocation(ident.Value, node, env); recognized {
 					return result
 				}
 			}
@@ -173,7 +177,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			}
 			// Borrow construction and derivation (docs/spec/50-borrowing.md):
 			// view(&owner), span(&owner), subslice(v, start, n).
-			if result, recognized := evalBorrowInvocation(ident.Value, node.Arguments, env); recognized {
+			if result, recognized := evalBorrowInvocation(ident.Value, node, env); recognized {
 				return result
 			}
 			// Sealed-boundary coercions (docs/spec/83-modules.md section
@@ -240,8 +244,17 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env)
 			}
 		}
-		// Regular function call
-		function := Eval(node.Function, env)
+		// The checker selects some intrinsics (such as len) before lexical
+		// value lookup. A first-class identifier still follows evalIdentifier.
+		var function object.Object
+		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic {
+			if builtin, found := getBuiltin(id.Value); found {
+				function = builtin
+			}
+		}
+		if function == nil {
+			function = Eval(node.Function, env)
+		}
 		if isAbrupt(function) {
 			return function
 		}
@@ -356,29 +369,24 @@ func patternBinds(pattern ast.Pattern) bool {
 }
 
 func evalBlockStatement(block *ast.BlockStatement, env *object.Environment) object.Object {
-	var result object.Object
-
-	// A brace block is a scope (docs/spec/10-syntax.md section 4c): its
-	// declarations live in an enclosed environment; assignments reach the
-	// declaring scope through Environment.Assign. A block that declares
-	// nothing binds nothing, so it evaluates in the enclosing scope and
-	// allocates none.
-	scoped := blockDeclares(block)
-	if scoped {
+	// A block that declares nothing binds nothing and needs no new scope.
+	if blockDeclares(block) {
 		env = object.NewEnclosedEnvironment(env)
+		defer object.ReleaseEnvironment(env)
 	}
+	var result object.Object = NULL
 	for _, statement := range block.Statements {
 		result = Eval(statement, env)
-
-		if result != nil {
-			rt := result.Type()
-			if rt == object.RETURN_VALUE_OBJ || rt == object.ERROR_OBJ || rt == object.BREAK_OBJ {
-				break
-			}
+		if isAbrupt(result) {
+			return result
 		}
 	}
-	if scoped {
-		object.ReleaseEnvironment(env)
+	// A declaration, assignment or loop can produce an internal value for
+	// the REPL. Only a tail expression supplies the block's Oak value.
+	if len(block.Statements) > 0 {
+		if _, expr := block.Statements[len(block.Statements)-1].(*ast.ExpressionStatement); !expr {
+			return NULL
+		}
 	}
 	return result
 }
@@ -742,19 +750,13 @@ func evalBangOperatorExpression(right object.Object) object.Object {
 // unsigned width the checker recorded for the operator, so u64 values above
 // 2^63 divide and compare as the compiled code does; it returns nil when the
 // operator or the recorded width does not call for it.
-func evalUnsignedInfix(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
+func evalUnsignedInfix(operator string, l, r *object.Integer, width string) object.Object {
 	switch operator {
 	case "/", "%", "<", ">", "<=", ">=", "<<", ">>":
 	default:
 		return nil
 	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known || len(width) == 0 || width[0] != 'u' {
-		return nil
-	}
-	l, lok := left.(*object.Integer)
-	r, rok := right.(*object.Integer)
-	if !lok || !rok {
+	if len(width) == 0 || width[0] != 'u' {
 		return nil
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -802,16 +804,8 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 // that traps when compiled evaluated to a value here, and the prover's
 // exhaustive rung, which runs this evaluator, decided a theorem the program
 // refutes by trapping.
-func shiftCountTrap(operator string, right object.Object, tok token.Token, env *object.Environment) object.Object {
+func shiftCountTrap(operator string, count *object.Integer, width string) object.Object {
 	if operator != "<<" && operator != ">>" {
-		return nil
-	}
-	count, isInt := right.(*object.Integer)
-	if !isInt {
-		return nil
-	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known {
 		return nil
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -828,13 +822,12 @@ func shiftCountTrap(operator string, right object.Object, tok token.Token, env *
 // recorded for this operator token (docs/spec/20-types.md section 11.1):
 // unsigned by masking, signed by masking and sign extension. Without a
 // record, or without an oracle, the value stays as computed.
-func wrapToWidth(result object.Object, tok token.Token, env *object.Environment) object.Object {
+func wrapToWidth(result object.Object, width string) object.Object {
 	integer, isInt := result.(*object.Integer)
 	if !isInt {
 		return result
 	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known || len(width) < 2 {
+	if len(width) < 2 {
 		return result
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -880,7 +873,7 @@ func evalMinusPrefixOperatorExpression(right object.Object) object.Object {
 	return &object.Integer{Value: -value}
 }
 
-func evalInfixExpression(operator string, left, right object.Object) object.Object {
+func evalInfixExpression(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
 	// A u128 operand: the other side is a u128 too, or the literal the
 	// checker typed as one (evaluator/u128.go).
 	if wide, isWide := left.(*object.U128); isWide {
@@ -894,7 +887,21 @@ func evalInfixExpression(operator string, left, right object.Object) object.Obje
 	}
 	switch {
 	case left.Type() == object.INTEGER_OBJ && right.Type() == object.INTEGER_OBJ:
-		return evalIntegerInfixExpression(operator, left, right)
+		l, r := left.(*object.Integer), right.(*object.Integer)
+		width, _ := env.ArithmeticWidth(tok)
+		// A value may widen implicitly on assignment or parameter binding.
+		// Use the operation's checked width even when both incoming carriers
+		// still contain only the low word.
+		if width == "u128" {
+			return evalU128Infix(operator, &object.U128{Lo: uint64(l.Value)}, &object.U128{Lo: uint64(r.Value)})
+		}
+		if unsigned := evalUnsignedInfix(operator, l, r, width); unsigned != nil {
+			return unsigned
+		}
+		if trap := shiftCountTrap(operator, r, width); trap != nil {
+			return trap
+		}
+		return wrapToWidth(evalIntegerInfixExpression(operator, l.Value, r.Value), width)
 	case left.Type() == object.FLOAT_OBJ && right.Type() == object.FLOAT_OBJ:
 		// Before the identity fallbacks below: float equality is IEEE
 		// (NaN != NaN, +0.0 == -0.0), never object identity.
@@ -912,10 +919,7 @@ func evalInfixExpression(operator string, left, right object.Object) object.Obje
 	}
 }
 
-func evalIntegerInfixExpression(operator string, left, right object.Object) object.Object {
-	leftVal := left.(*object.Integer).Value
-	rightVal := right.(*object.Integer).Value
-
+func evalIntegerInfixExpression(operator string, leftVal, rightVal int64) object.Object {
 	switch operator {
 	case "+":
 		return &object.Integer{Value: leftVal + rightVal}
@@ -965,7 +969,7 @@ func evalIntegerInfixExpression(operator string, left, right object.Object) obje
 	case "!=":
 		return nativeBoolToBooleanObject(leftVal != rightVal)
 	default:
-		return newError("unknown operator: %s %s %s", left.Type(), operator, right.Type())
+		return newError("unknown operator: %s %s %s", object.INTEGER_OBJ, operator, object.INTEGER_OBJ)
 	}
 }
 
@@ -997,10 +1001,15 @@ func valuesEqual(left, right object.Object) bool {
 		r, ok := right.(*object.Boolean)
 		return ok && l.Value == r.Value
 	case *object.Integer:
-		r, ok := right.(*object.Integer)
-		return ok && l.Value == r.Value
+		switch r := right.(type) {
+		case *object.Integer:
+			return l.Value == r.Value
+		case *object.U128:
+			return r.Hi == 0 && r.Lo == uint64(l.Value)
+		}
+		return false
 	case *object.U128:
-		r, ok := right.(*object.U128)
+		r, ok := asU128(right)
 		return ok && l.Equal(r)
 	case *object.Float:
 		r, ok := right.(*object.Float)
@@ -1197,8 +1206,12 @@ func matchesPattern(obj object.Object, pattern ast.Pattern) bool {
 func matchesLiteral(obj object.Object, literal ast.Expression) bool {
 	switch lit := literal.(type) {
 	case *ast.IntegerLiteral:
-		if intObj, ok := obj.(*object.Integer); ok {
-			return intObj.Value == lit.Value
+		switch n := obj.(type) {
+		case *object.Integer:
+			return n.Value == lit.Value
+		case *object.U128:
+			// Source integer literals cover at most the low 64 bits.
+			return n.Hi == 0 && n.Lo == lit.Magnitude()
 		}
 	case *ast.Boolean:
 		if boolObj, ok := obj.(*object.Boolean); ok {
@@ -1637,15 +1650,6 @@ func findADTTypeForVariant(variantName string, env *object.Environment) string {
 func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Object {
 	fields := make(map[string]object.Object)
 
-	// Type-qualified literals are handled the same way as regular record literals
-	// The typechecker ensures the types match, the evaluator just creates the record
-	// If TypeName is set, we ignore it during evaluation - it's only for type checking
-	// We must NOT look up the type name in the environment here, as that would
-	// interfere with variable evaluation
-
-	// For type-qualified literals, we just evaluate the fields normally
-	// The TypeName is only used by the typechecker, not the evaluator
-
 	// Fields evaluate in source order (docs/spec/10-syntax.md section 3d:
 	// left to right, the order the C backend sequences), never in the Go
 	// map's order: a side-effecting field expression must see the effects
@@ -1673,8 +1677,20 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 		fields[fieldName] = copyValue(fieldValue)
 	}
 
-	order := make([]string, 0, len(rl.FieldOrder))
-	for _, field := range rl.FieldOrder {
+	// Evaluation follows the written order. Storage follows the declared
+	// layout even when a literal initializes the last field first.
+	name := rl.CheckedTypeName
+	if name == "" && rl.TypeName != nil {
+		name = rl.TypeName.Value
+	}
+	layout := rl.FieldOrder
+	if name != "" {
+		if decl, known := env.GetRecordDecl(name); known {
+			layout = decl.FieldOrder
+		}
+	}
+	order := make([]string, 0, len(layout))
+	for _, field := range layout {
 		if _, present := fields[field.Name]; present {
 			order = append(order, field.Name)
 		}
@@ -1716,7 +1732,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if isAbrupt(value) {
 		return value
 	}
-	idx, ok := index.(*object.Integer)
+	idx, ok := sequenceBound(index)
 	if !ok {
 		return newError("index must be an integer, got %s", index.Type())
 	}
@@ -1724,20 +1740,20 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if !view.Writable {
 			return newError("cannot store through a read-only view")
 		}
-		if idx.Value < 0 || idx.Value >= int64(view.Len) {
-			return newError("span index out of bounds: %d (length: %d)", idx.Value, view.Len)
+		if idx >= uint64(view.Len) {
+			return newError("span index out of bounds: %s (length: %d)", index.Inspect(), view.Len)
 		}
-		view.Array.Elements[view.Start+int(idx.Value)] = copyValue(value)
+		view.Array.Elements[view.Start+int(idx)] = copyValue(value)
 		return NULL
 	}
 	array, ok := seq.(*object.Array)
 	if !ok {
 		return newError("cannot index-assign into %s", seq.Type())
 	}
-	if idx.Value < 0 || idx.Value >= int64(len(array.Elements)) {
-		return newError("array index out of bounds: %d (length: %d)", idx.Value, len(array.Elements))
+	if idx >= uint64(len(array.Elements)) {
+		return newError("array index out of bounds: %s (length: %d)", index.Inspect(), len(array.Elements))
 	}
-	array.Elements[idx.Value] = copyValue(value)
+	array.Elements[idx] = copyValue(value)
 	return NULL
 }
 
@@ -1811,29 +1827,28 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 
 	if array, ok := left.(*object.Array); ok {
 		// Check if index is an integer
-		index, ok := indexObj.(*object.Integer)
+		idx, ok := sequenceBound(indexObj)
 		if !ok {
 			return newError("array index must be integer, got %s", indexObj.Type())
 		}
 
 		// Bounds check
-		idx := index.Value
-		if idx < 0 || int64(len(array.Elements)) <= idx {
-			return newError("array index out of bounds: %d (length: %d)", idx, len(array.Elements))
+		if idx >= uint64(len(array.Elements)) {
+			return newError("array index out of bounds: %s (length: %d)", indexObj.Inspect(), len(array.Elements))
 		}
 
 		return array.Elements[idx]
 	}
 
 	if view, ok := left.(*object.View); ok {
-		idx, isInt := indexObj.(*object.Integer)
+		idx, isInt := sequenceBound(indexObj)
 		if !isInt {
 			return newError("view index must be integer, got %s", indexObj.Type())
 		}
-		if idx.Value < 0 || idx.Value >= int64(view.Len) {
-			return newError("view index out of bounds: %d (length: %d)", idx.Value, view.Len)
+		if idx >= uint64(view.Len) {
+			return newError("view index out of bounds: %s (length: %d)", indexObj.Inspect(), view.Len)
 		}
-		return view.Array.Elements[view.Start+int(idx.Value)]
+		return view.Array.Elements[view.Start+int(idx)]
 	}
 
 	return newError("index operator not supported for type %s", left.Type())
