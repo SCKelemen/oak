@@ -125,147 +125,124 @@ tb_spaces: (out: [*]u8, at: u32, depth: u32): u32 {
   m
 }
 
-// driver_text writes the driver's `main` (prove/witness.go theoremDriver
-// for every covered theorem, in row order, with its indentation): the new
-// length, or NONE.
-driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, start: u32, batch_size: u32): u32 {
+// A fragment of generated source. Match tb_rs and tb_dec's capacity sentinel.
+witness_text: (out: [*]u8, at: u32, text: string): u32 {
+  bytes: []u8 = str_bytes(text)
+  (at > len(out) || len(bytes) > len(out) - at) ? { NONE } | {
+    i: u32 = 0
+    while i < len(bytes) {
+      out[at + i] = bytes[i]
+      i = i + u32(1)
+    }
+    at + len(bytes)
+  }
+}
+
+// Convert the source parameter's rank to the value the theorem receives.
+witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
+  pname: u32 = rp_word(rx, raw, param, u32(0))
+  tname: u32 = rt_a(rx, raw, rp_word(rx, raw, param, u32(1)))
+  nm: Name16 = rs_name(rx, raw, tname)
   at: u32 = at0
-  at = tb_lit(out, at, u64(0x2928203A6E69616D), u64(0xA7B20323369203A), u32(16))
-  at = tb_lit(out, at, u64(0x73656E7469772020), u64(0x6E696C6961665F73), u32(16))
-  at = tb_lit(out, at, u64(0x3D20323375203A67), u64(0xA3020), u32(11))
+  is_name(nm, u64(0x6C6F6F42), u64(0), u32(4)) ? {
+    at = tb_rs(out, at, rx, raw, pname)
+    at = witness_text(out, at, " == u32(1)")
+  } | {
+    small: Bool = is_name(nm, u64(0x3875), u64(0), u32(2)) || is_name(nm, u64(0x3869), u64(0), u32(2))
+    wide: Bool = is_name(nm, u64(0x363175), u64(0), u32(3)) || is_name(nm, u64(0x363169), u64(0), u32(3))
+    (small || wide) ? {
+      signed_value: Bool = rs_byte(rx, raw, tname, u32(0)) == u32(105)
+      signed_value ? {
+        at = small ? witness_text(out, at, "i8_bits_u8(") | witness_text(out, at, "i16_bits_u16(")
+      } | { }
+      at = small ? witness_text(out, at, "u8_trunc_u32(") | witness_text(out, at, "u16_trunc_u32(")
+      at = tb_rs(out, at, rx, raw, pname)
+      at = signed_value ? witness_text(out, at, "))") | witness_text(out, at, ")")
+    } | {
+      adt: u32 = raw_find_adt(rx, raw, tname)
+      vstart: u32 = radt_word(rx, raw, adt, u32(1))
+      n: u32 = radt_word(rx, raw, adt, u32(2))
+      v: u32 = 0
+      while v < n && at != NONE {
+        v + u32(1) < n ? {
+          at = tb_rs(out, at, rx, raw, pname)
+          at = witness_text(out, at, " == u32(")
+          at = tb_dec(out, at, v)
+          at = witness_text(out, at, ") ? ")
+        } | { }
+        at = tb_rs(out, at, rx, raw, tname)
+        at = witness_text(out, at, ".")
+        at = tb_rs(out, at, rx, raw, rvar_word(rx, raw, vstart + v, u32(0)))
+        v + u32(1) < n ? { at = witness_text(out, at, " | ") } | { }
+        v = v + u32(1)
+      }
+    }
+  }
+  at
+}
+
+// The witness driver (prove/witness.go theoremDriver). Each nonempty
+// parameter list uses a one-iteration outer loop for its local scope.
+// A failed valuation returns the row index before any later call.
+driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, start: u32, batch_size: u32): u32 {
+  at: u32 = witness_text(out, at0, "main: (): i32 {\n")
   fi: u32 = 0
   while fi < raw.nfuncs && at != NONE {
     fn_is_theorem(rx, raw, fi) ? {
       ri: u32 = row_named(le, ew, rstr(le, ew, rx, raw, rf_word(rx, raw, fi, u32(0))))
       flags: u32 = ri == NONE ? { u32(0) } | { row_flags(le, ew, ri) }
       (flags > start + u32(1) && flags <= start + batch_size + u32(1) && (flags & WIT_SKIP) == u32(0)) ? {
-        index: u32 = flags - u32(1) - start
         pstart: u32 = rf_word(rx, raw, fi, u32(1))
         nparams: u32 = rf_word(rx, raw, fi, u32(2))
         d: u32 = 1
-        at = tb_spaces(out, at, d)
-        at = tb_lit(out, at, u64(0xA7B), u64(0x0), u32(2))
-        d = u32(2)
+        nparams > u32(0) ? { at = witness_text(out, at, "  while true {\n"); d = u32(2) } | { }
         i: u32 = 0
         while i < nparams && at != NONE {
-          texpr: u32 = rp_word(rx, raw, pstart + i, u32(1))
-          tname: u32 = rt_a(rx, raw, texpr)
-          nm: Name16 = rs_name(rx, raw, tname)
           pname: u32 = rp_word(rx, raw, pstart + i, u32(0))
-          count: u32 = enum_count(rx, raw, texpr)
-          at = tb_spaces(out, at, d)
-          at = tb_lit(out, at, u64(0x5F7373656E746977), u64(0x6B), u32(9))
-          at = tb_dec(out, at, i)
-          at = tb_lit(out, at, u64(0x203D20323375203A), u64(0xA30), u32(10))
-          at = tb_spaces(out, at, d)
-          at = tb_lit(out, at, u64(0x697720656C696877), u64(0x6B5F7373656E74), u32(15))
-          at = tb_dec(out, at, i)
-          at = tb_lit(out, at, u64(0x28323375203C20), u64(0x0), u32(7))
-          at = tb_dec(out, at, count)
-          at = tb_lit(out, at, u64(0xA7B2029), u64(0x0), u32(4))
-          d = d + u32(1)
+          count: u32 = enum_count(rx, raw, rp_word(rx, raw, pstart + i, u32(1)))
           at = tb_spaces(out, at, d)
           at = tb_rs(out, at, rx, raw, pname)
-          at = tb_lit(out, at, u64(0x203A), u64(0x0), u32(2))
-          at = tb_rs(out, at, rx, raw, tname)
-          at = tb_lit(out, at, u64(0x203D20), u64(0x0), u32(3))
-          is_name(nm, u64(0x3875), u64(0x0), u32(2)) ? {
-            at = tb_lit(out, at, u64(0x636E7572745F3875), u64(0x746977283233755F), u32(16))
-            at = tb_lit(out, at, u64(0x6B5F7373656E), u64(0x0), u32(6))
-            at = tb_dec(out, at, i)
-            at = tb_lit(out, at, u64(0x29), u64(0x0), u32(1))
-          } | {
-          is_name(nm, u64(0x363175), u64(0x0), u32(3)) ? {
-            at = tb_lit(out, at, u64(0x6E7572745F363175), u64(0x6977283233755F63), u32(16))
-            at = tb_lit(out, at, u64(0x6B5F7373656E74), u64(0x0), u32(7))
-            at = tb_dec(out, at, i)
-            at = tb_lit(out, at, u64(0x29), u64(0x0), u32(1))
-          } | {
-          is_name(nm, u64(0x3869), u64(0x0), u32(2)) ? {
-            at = tb_lit(out, at, u64(0x5F737469625F3869), u64(0x72745F3875283875), u32(16))
-            at = tb_lit(out, at, u64(0x283233755F636E75), u64(0x5F7373656E746977), u32(16))
-            at = tb_lit(out, at, u64(0x6B), u64(0x0), u32(1))
-            at = tb_dec(out, at, i)
-            at = tb_lit(out, at, u64(0x2929), u64(0x0), u32(2))
-          } | {
-          is_name(nm, u64(0x363169), u64(0x0), u32(3)) ? {
-            at = tb_lit(out, at, u64(0x737469625F363169), u64(0x363175283631755F), u32(16))
-            at = tb_lit(out, at, u64(0x755F636E7572745F), u64(0x656E746977283233), u32(16))
-            at = tb_lit(out, at, u64(0x6B5F7373), u64(0x0), u32(4))
-            at = tb_dec(out, at, i)
-            at = tb_lit(out, at, u64(0x2929), u64(0x0), u32(2))
-          } | {
-          is_name(nm, u64(0x6C6F6F42), u64(0x0), u32(4)) ? {
-            at = tb_lit(out, at, u64(0x5F7373656E746977), u64(0x6B), u32(9))
-            at = tb_dec(out, at, i)
-            at = tb_lit(out, at, u64(0x28323375203D3D20), u64(0x2931), u32(10))
-          } | {
-            adt: u32 = raw_find_adt(rx, raw, tname)
-            vstart: u32 = radt_word(rx, raw, adt, u32(1))
-            n: u32 = radt_word(rx, raw, adt, u32(2))
-            v: u32 = 0
-            while v < n && at != NONE {
-              v + u32(1) < n ? {
-                at = tb_lit(out, at, u64(0x5F7373656E746977), u64(0x6B), u32(9))
-                at = tb_dec(out, at, i)
-                at = tb_lit(out, at, u64(0x28323375203D3D20), u64(0x0), u32(8))
-                at = tb_dec(out, at, v)
-                at = tb_lit(out, at, u64(0x203F2029), u64(0x0), u32(4))
-                at = tb_rs(out, at, rx, raw, tname)
-                at = tb_lit(out, at, u64(0x2E), u64(0x0), u32(1))
-                at = tb_rs(out, at, rx, raw, rvar_word(rx, raw, vstart + v, u32(0)))
-                at = tb_lit(out, at, u64(0x207C20), u64(0x0), u32(3))
-              } | {
-                at = tb_rs(out, at, rx, raw, tname)
-                at = tb_lit(out, at, u64(0x2E), u64(0x0), u32(1))
-                at = tb_rs(out, at, rx, raw, rvar_word(rx, raw, vstart + v, u32(0)))
-              }
-              v = v + u32(1)
-            }
-          } } } } }
-          at = tb_lit(out, at, u64(0xA), u64(0x0), u32(1))
+          at = witness_text(out, at, ": u32 = 0\n")
+          at = tb_spaces(out, at, d)
+          at = witness_text(out, at, "while ")
+          at = tb_rs(out, at, rx, raw, pname)
+          at = witness_text(out, at, " < u32(")
+          at = tb_dec(out, at, count)
+          at = witness_text(out, at, ") {\n")
+          d = d + u32(1)
           i = i + u32(1)
         }
         at = tb_spaces(out, at, d)
         at = tb_rs(out, at, rx, raw, rf_word(rx, raw, fi, u32(0)))
-        at = tb_lit(out, at, u64(0x28), u64(0x0), u32(1))
+        at = witness_text(out, at, "(")
         i = u32(0)
         while i < nparams && at != NONE {
-          i > u32(0) ? { at = tb_lit(out, at, u64(0x202C), u64(0x0), u32(2)) } | { }
-          at = tb_rs(out, at, rx, raw, rp_word(rx, raw, pstart + i, u32(0)))
+          i > u32(0) ? { at = witness_text(out, at, ", ") } | { }
+          at = witness_argument(out, at, rx, raw, pstart + i)
           i = i + u32(1)
         }
-        at = tb_lit(out, at, u64(0x207D207B203F2029), u64(0x6E746977207B207C), u32(16))
-        at = tb_lit(out, at, u64(0x6C6961665F737365), u64(0x6977203D20676E69), u32(16))
-        at = tb_lit(out, at, u64(0x61665F7373656E74), u64(0x3D3D20676E696C69), u32(16))
-        at = tb_lit(out, at, u64(0x2029302832337520), u64(0x28323375203F), u32(14))
-        at = tb_dec(out, at, index)
-        at = tb_lit(out, at, u64(0x6E746977207C2029), u64(0x6C6961665F737365), u32(16))
-        at = tb_lit(out, at, u64(0xA7D20676E69), u64(0x0), u32(6))
+        at = witness_text(out, at, ") ? { } | { return i32(")
+        at = tb_dec(out, at, flags - u32(1) - start)
+        at = witness_text(out, at, ") }\n")
         i = nparams
         while i > u32(0) && at != NONE {
           i = i - u32(1)
+          pname: u32 = rp_word(rx, raw, pstart + i, u32(0))
           at = tb_spaces(out, at, d)
-          at = tb_lit(out, at, u64(0x5F7373656E746977), u64(0x6B), u32(9))
-          at = tb_dec(out, at, i)
-          at = tb_lit(out, at, u64(0x656E746977203D20), u64(0x6B5F7373), u32(12))
-          at = tb_dec(out, at, i)
-          at = tb_lit(out, at, u64(0x3128323375202B20), u64(0xA29), u32(10))
+          at = tb_rs(out, at, rx, raw, pname)
+          at = witness_text(out, at, " = ")
+          at = tb_rs(out, at, rx, raw, pname)
+          at = witness_text(out, at, " + u32(1)\n")
           d = d - u32(1)
           at = tb_spaces(out, at, d)
-          at = tb_lit(out, at, u64(0xA7D), u64(0x0), u32(2))
+          at = witness_text(out, at, "}\n")
         }
-        d = d - u32(1)
-        at = tb_spaces(out, at, d)
-        at = tb_lit(out, at, u64(0xA7D), u64(0x0), u32(2))
+        nparams > u32(0) ? { at = witness_text(out, at, "    break\n  }\n") } | { }
       } | { }
     } | { }
     fi = fi + u32(1)
   }
-  at = tb_lit(out, at, u64(0x69625F3233692020), u64(0x77283233755F7374), u32(16))
-  at = tb_lit(out, at, u64(0x665F7373656E7469), u64(0xA29676E696C6961), u32(16))
-  at = tb_lit(out, at, u64(0xA7D), u64(0x0), u32(2))
-  at
+  witness_text(out, at, "  0\n}\n")
 }
 
 // write_driver writes the driver's source: the file without `main`, then

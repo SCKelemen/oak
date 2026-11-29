@@ -101,3 +101,33 @@ chmod +x "$3"`, 2},
 		})
 	}
 }
+
+func TestWitnessDriverUsesSourceParameterNames(t *testing.T) {
+	const src = `witness_failing: theorem (flag: Bool) = flag || !flag
+other: theorem (witness_k0: Bool) = !witness_k0 || witness_k0
+main: (): i32 = 0
+`
+	path := filepath.Join(t.TempDir(), "names.oak")
+	if err := os.WriteFile(path, []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, solver := range []string{"go", "self"} {
+		code, out := oak(t, "prove", "--solver", solver, "--witness", path)
+		if code != 0 || strings.Count(out, "witnessed in the compiled program") != 2 {
+			t.Errorf("%s exit %d: %s", solver, code, out)
+		}
+	}
+}
+
+func TestWitnessReturnsBeforeLaterTrappingValuation(t *testing.T) {
+	const src = `bad: theorem (flag: Bool) = flag ? { assert(false); true } | false
+main: (): i32 = 0`
+	rows := []prove.Result{{Name: "bad", Status: prove.Decided, Detail: "all 2 cases"}}
+	comp := compiler.New().WithSource("short.oak", src)
+	if _, err := compiledWitnesses(comp, rows, 2, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if rows[0].Status != prove.Refuted {
+		t.Fatalf("the first valuation is false: %+v", rows)
+	}
+}

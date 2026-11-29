@@ -67,7 +67,7 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 		plan.Skipped = map[string]string{}
 		enums := enumDomains(tree)
 		var driver strings.Builder
-		driver.WriteString("main: (): i32 {\n  witness_failing: u32 = 0\n")
+		driver.WriteString("main: (): i32 {\n")
 		index := 0
 		kept := make([]ast.Statement, 0, len(tree.Root.Statements))
 		for _, stmt := range tree.Root.Statements {
@@ -93,7 +93,7 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 			plan.Covered = append(plan.Covered, fn.Name.Value)
 			driver.WriteString(body)
 		}
-		driver.WriteString("  i32_bits_u32(witness_failing)\n}\n")
+		driver.WriteString("  0\n}\n")
 		p := parser.New(layout.New(scanner.New(driver.String())))
 		program := p.ParseProgram()
 		if errs := p.Errors(); len(errs) != 0 {
@@ -154,45 +154,53 @@ func enumDomains(tree *compiler.SyntaxTree) map[string][]string {
 func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index int, cases int) (string, string) {
 	var out strings.Builder
 	indent := "  "
-	out.WriteString(indent + "{\n")
-	indent += "  "
 	var args []string
 	total := 1
-	for i, param := range fn.Parameters {
+	if len(fn.Parameters) > 0 {
+		// A single-iteration loop gives these counters their own lexical
+		// scope and propagates an early return from any inner loop.
+		out.WriteString(indent + "while true {\n")
+		indent += "  "
+	}
+	for _, param := range fn.Parameters {
 		typeName, isIdent := param.Type.(*ast.Identifier)
 		if !isIdent || param.Variadic {
 			return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", param.Name.Value, param.Type.String())
 		}
-		counter := fmt.Sprintf("witness_k%d", i)
-		name := param.Name.Value
+		// Source parameter names already coexist with all visible globals.
+		// Use them as rank counters and convert at the call, so the driver
+		// needs no additional value bindings or private counter names.
+		counter := param.Name.Value
 		var count int
-		var binding string
+		var value string
 		switch typeName.Value {
 		case "u8":
-			count, binding = 256, fmt.Sprintf("%s: u8 = u8_trunc_u32(%s)", name, counter)
+			count, value = 256, "u8_trunc_u32("+counter+")"
 		case "u16":
-			count, binding = 65536, fmt.Sprintf("%s: u16 = u16_trunc_u32(%s)", name, counter)
+			count, value = 65536, "u16_trunc_u32("+counter+")"
 		case "i8":
-			count, binding = 256, fmt.Sprintf("%s: i8 = i8_bits_u8(u8_trunc_u32(%s))", name, counter)
+			count, value = 256, "i8_bits_u8(u8_trunc_u32("+counter+"))"
 		case "i16":
-			count, binding = 65536, fmt.Sprintf("%s: i16 = i16_bits_u16(u16_trunc_u32(%s))", name, counter)
+			count, value = 65536, "i16_bits_u16(u16_trunc_u32("+counter+"))"
 		case "Bool":
-			count, binding = 2, fmt.Sprintf("%s: Bool = %s == u32(1)", name, counter)
+			count, value = 2, counter+" == u32(1)"
 		default:
 			variants, isEnum := enums[typeName.Value]
 			if !isEnum {
-				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", name, typeName.Value)
+				return "", fmt.Sprintf("parameter %s: %s is not enumerable by the driver", counter, typeName.Value)
 			}
 			count = len(variants)
 			var chain strings.Builder
 			for k, variant := range variants {
-				if k == len(variants)-1 {
-					fmt.Fprintf(&chain, "%s.%s", typeName.Value, variant)
-				} else {
-					fmt.Fprintf(&chain, "%s == u32(%d) ? %s.%s | ", counter, k, typeName.Value, variant)
+				if k < count-1 {
+					fmt.Fprintf(&chain, "%s == u32(%d) ? ", counter, k)
+				}
+				fmt.Fprintf(&chain, "%s.%s", typeName.Value, variant)
+				if k < count-1 {
+					chain.WriteString(" | ")
 				}
 			}
-			binding = fmt.Sprintf("%s: %s = %s", name, typeName.Value, chain.String())
+			value = chain.String()
 		}
 		if count == 0 || total > cases/count {
 			return "", fmt.Sprintf("the domain exceeds %d cases", cases)
@@ -200,19 +208,18 @@ func theoremDriver(fn *ast.FunctionStatement, enums map[string][]string, index i
 		total *= count
 		fmt.Fprintf(&out, "%s%s: u32 = 0\n%swhile %s < u32(%d) {\n", indent, counter, indent, counter, count)
 		indent += "  "
-		fmt.Fprintf(&out, "%s%s\n", indent, binding)
-		args = append(args, name)
+		args = append(args, value)
 	}
-	fmt.Fprintf(&out, "%s%s(%s) ? { } | { witness_failing = witness_failing == u32(0) ? u32(%d) | witness_failing }\n",
-		indent, fn.Name.Value, strings.Join(args, ", "), index)
+	fmt.Fprintf(&out, "%s%s(%s) ? { } | { return i32(%d) }\n", indent, fn.Name.Value, strings.Join(args, ", "), index)
 	for i := len(fn.Parameters) - 1; i >= 0; i-- {
-		counter := fmt.Sprintf("witness_k%d", i)
+		counter := fn.Parameters[i].Name.Value
 		fmt.Fprintf(&out, "%s%s = %s + u32(1)\n", indent, counter, counter)
 		indent = indent[:len(indent)-2]
 		out.WriteString(indent + "}\n")
 	}
-	indent = indent[:len(indent)-2]
-	out.WriteString(indent + "}\n")
+	if len(fn.Parameters) > 0 {
+		out.WriteString(indent + "break\n  }\n")
+	}
 	return out.String(), ""
 }
 
