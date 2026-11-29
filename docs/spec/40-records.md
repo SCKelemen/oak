@@ -263,7 +263,12 @@ Semantics (`semir.RecordLayoutWithSpec`, the transliteration of
   such records, and through any nesting of records around or inside it
   (`50-borrowing.md` §2a). Reading or writing the field through the record
   (`p.field[i]`, `p.field[i] = x`, copying it into a local) is always
-  legal: the emitted C accesses the member of the packed struct.
+  legal: the emitted C accesses the member of the packed struct. Where a
+  store holds its destination's address while its later operands run
+  (`90-backend.md` §15), and the destination is inside a packed record,
+  the pointer's target is the destination's type at alignment 1
+  (`codegen/packed_places.go`), so the store is defined wherever the
+  record put the field.
 - The spec is part of a record template and carries to every
   instantiation (`Slot[T]: type = struct(align: 16) { value: T }`).
 - Nesting composes through the ordinary representation registry: a packed

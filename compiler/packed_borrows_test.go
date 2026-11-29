@@ -622,3 +622,74 @@ main: (): i32 {
 		t.Fatalf("want one refusal naming the layout model, got:\n%v", err)
 	}
 }
+
+// A store whose destination is inside a packed record, and whose later
+// operands have effects, holds the destination's address while they run
+// (docs/spec/90-backend.md section 15). That pointer was typed as the
+// destination: `oak_arr_u64_4 *` to offset 1 of a packed element, and the
+// store through it was a misaligned access with no borrow in the program.
+// Its target is now the destination's type at alignment 1
+// (codegen/packed_places.go); a destination in a natural record keeps the
+// plain pointer. The stores land where the source says, in source order.
+func TestPackedFieldStoreThroughCapturedPlace(t *testing.T) {
+	const src = `
+Inner: type = struct { a: u64, ws: [2]u64 }
+P: type = struct(packed) { tag: u8, words: [4]u64, inner: Inner }
+N: type = struct { tag: u8, words: [4]u64 }
+calls: u32 = 0
+next: (): u32 {
+  i: u32 = 0
+  while i < u32(1) {
+    calls = calls + u32(1)
+    i = i + u32(1)
+  }
+  calls
+}
+each: (ps: [*]P, k: u32, j: u32): () {
+  ps[k].words[j] = u64(next())
+  ps[k].inner.a = u64(next())
+  ps[k].inner.ws[j - u32(1)] = u64(next())
+}
+main: (): i32 {
+  arr: [3]P
+  each(span(&arr), u32(2), u32(1))
+  arr[next() - u32(3)].words[next() - u32(2)] = u64(next())
+  ns: [2]N
+  ns[next() - u32(6)].words[next() - u32(7)] = u64(next())
+  ok: Bool = arr[2].words[1] == u64(1) && arr[2].inner.a == u64(2) && arr[2].inner.ws[0] == u64(3) && arr[1].words[3] == u64(6) && ns[1].words[1] == u64(9)
+  ok ? 42 | 1
+}
+`
+	emitted, err := New().WithSource("packed_store.oak", src).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	packed, natural := 0, 0
+	for _, line := range strings.Split(emitted, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, "*oak__place_") || !strings.Contains(line, " = &(") {
+			continue
+		}
+		switch {
+		case strings.Contains(line, "&(ns."):
+			natural++
+			if strings.HasPrefix(line, "oak__unaligned_") {
+				t.Errorf("a place in a natural record is held through an unaligned pointer: %s", line)
+			}
+		default:
+			packed++
+			if !strings.HasPrefix(line, "oak__unaligned_") {
+				t.Errorf("a place in a packed record is held through a pointer of its own type: %s", line)
+			}
+		}
+	}
+	if packed == 0 || natural == 0 {
+		t.Fatalf("captured %d packed and %d natural places, want some of each:\n%s", packed, natural, emitted)
+	}
+	if typedefs := strings.Count(emitted, "__attribute__((aligned(1)));"); typedefs != packed {
+		t.Errorf("%d alignment-1 typedefs for %d captured packed places", typedefs, packed)
+	}
+	if code, abnormal := buildAndRun(t, "packed_store", src); abnormal || code != 42 {
+		t.Fatalf("exit = (%d, abnormal=%v), want 42", code, abnormal)
+	}
+}
