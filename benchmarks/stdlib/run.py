@@ -15,7 +15,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
-PACKAGES = ("bitset", "sort", "varint", "encoding", "hash", "random", "uuid", "strings", "time", "normalize", "url")
+PACKAGES = ("bitset", "sort", "varint", "encoding", "hash", "random", "uuid", "strings", "time", "normalize", "url", "crdt")
 
 
 def capture(args, cwd=None):
