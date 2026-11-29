@@ -97,6 +97,10 @@ jobs:
       - name: Check package shard runner
         run: python3 -m unittest discover -s .github/scripts -p 'test_package_shards.py' -v
       - name: Test non-compiler packages under the race detector
+        env:
+          # As in ci.yml: the regression corpus (regressions/README.md) runs
+          # in packages-rest, and a lane that cannot run must fail, not skip.
+          OAK_REQUIRE_REGRESSION_LANES: ${{ matrix.shard == 'packages-rest' && '1' || '' }}
         run: python3 .github/scripts/package_shards.py "${{ matrix.shard }}"
 
   # Retain the original required check name; an always() aggregate must
