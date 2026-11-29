@@ -2100,7 +2100,11 @@ agg_eq: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, typ: u32, blk_l: u32, blk_r
     kind: u32 = type_kind(sx, t)
     // A sum's first leaf is its tag. Compare it once, on entry.
     (kind == TY_SCALAR || (kind == TY_SUM && k == u32(0))) ? {
-      eq: u32 = t_cmp(lw, w, b, CC_EQ, leaf_at(lw, w, ol, u32(0)), leaf_at(lw, w, orr, u32(0)))
+      left: u32 = leaf_at(lw, w, ol, u32(0))
+      right: u32 = leaf_at(lw, w, orr, u32(0))
+      eq: u32 = (kind == TY_SCALAR && is_float_type(sx, t)) ? {
+        float_compare(lw, w, b, IOP_EQ, left, right, scalar_width(sx, t))
+      } | { t_cmp(lw, w, b, CC_EQ, left, right) }
       guard == NONE ? { } | { eq = t_orbit(lw, w, b, t_not1(lw, w, b, guard), eq) }
       acc = t_andbit(lw, w, b, acc, eq)
     } | { }
