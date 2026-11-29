@@ -499,7 +499,7 @@ static inline i32 oak_conv_i32_bits_u32( u32 x ) {
 OAK_INLINE void oak_push( u8 v );
 i32 oak_main( void );
 
-// @source: unknown.oak:9:0-12:0
+// @source: unknown.oak:9:0-12:1
 // @package: main
 // @kind: function
 // @identifier: push
@@ -509,7 +509,7 @@ OAK_INLINE void oak_push( u8 v ) {
     events.count = oak_add_u32( events.count, 1 );
 }
 
-// @source: unknown.oak:14:0-17:0
+// @source: unknown.oak:14:0-17:1
 // @package: main
 // @kind: function
 // @identifier: main

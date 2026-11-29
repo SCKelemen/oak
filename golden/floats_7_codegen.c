@@ -638,7 +638,7 @@ static inline u32 oak_conv_u32_bits_f32( f32 x ) { union { f32 from; u32 to; } p
 OAK_INLINE f32 oak_norm( f32 x, f32 y );
 i32 oak_main( void );
 
-// @source: unknown.oak:1:0-3:0
+// @source: unknown.oak:1:0-3:1
 // @package: main
 // @kind: function
 // @identifier: norm
@@ -647,7 +647,7 @@ OAK_INLINE f32 oak_norm( f32 x, f32 y ) {
     return sqrtf( (f32)( ( ( x * x ) + ( y * y ) ) ) )  ;
 }
 
-// @source: unknown.oak:5:0-10:0
+// @source: unknown.oak:5:0-10:1
 // @package: main
 // @kind: function
 // @identifier: main

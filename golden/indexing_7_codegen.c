@@ -502,7 +502,7 @@ static inline u64 oak_arr_slice_low(u64 low, u64 high, u64 len) {
 #define OAK_INLINE extern inline __attribute__((always_inline))
 u32 oak_sum( oak_arr_u8_8 buf );
 
-// @source: unknown.oak:1:0-11:0
+// @source: unknown.oak:1:0-11:1
 // @package: main
 // @kind: function
 // @identifier: sum

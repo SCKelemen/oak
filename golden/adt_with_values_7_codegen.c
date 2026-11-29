@@ -469,7 +469,7 @@ static Bool oak_is_valid_utf8(oak_view_u8 v) {
   return oak_Bool_True;
 }
 
-// @source: unknown.oak:2:0-5:4
+// @source: unknown.oak:2:0-5:16
 // @package: main
 // @kind: ADT
 // @identifier: Status
@@ -485,7 +485,7 @@ typedef struct oak_Status {
 
 typedef char oak_union_layout_Status[ (sizeof(oak_Status) == 4u && _Alignof(oak_Status) == 4u && offsetof(oak_Status, tag) == 0u) ? 1 : -1 ];
 
-// @source: unknown.oak:3:4
+// @source: unknown.oak:3:4-3:6
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::Ok
@@ -495,7 +495,7 @@ static inline oak_Status oak_Status_Ok(  ) {
     return res;
 }
 
-// @source: unknown.oak:4:4
+// @source: unknown.oak:4:4-4:12
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::NotFound
@@ -505,7 +505,7 @@ static inline oak_Status oak_Status_NotFound(  ) {
     return res;
 }
 
-// @source: unknown.oak:5:4
+// @source: unknown.oak:5:4-5:16
 // @package: main
 // @kind: constructor
 // @identifier: oak_Status::Unauthorized
