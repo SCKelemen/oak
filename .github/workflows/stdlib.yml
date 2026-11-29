@@ -46,6 +46,10 @@ jobs:
         run: go test ./serialize -run TestGoldenCorpusMatches -count=1
       - name: Test runtime string views
         run: go test ./compiler -run '(TestE2EStringViews|TestStringViews)' -count=1
+      - name: Explore the interleavings of the sync mutex and the rings
+        # Concurrent tests (docs/spec/110-testing.md): every schedule
+        # within the default preemption bound, each checked for data races.
+        run: go run . test --run '^(MutexExcludes|SpscDelivers|MpscDeliversPerProducer)$' examples/sync
       - name: Check buffered I/O against Go and replay short transfers
         run: |
           go test ./compiler -run '^TestE2EStdlibBufio' -count=1

@@ -1,0 +1,96 @@
+// Concurrent tests of the lock-free paths of `sync` and `rings`, run with
+// `oak test examples/sync` (docs/spec/110-testing.md, "Concurrent tests").
+// Unlike the step-machine simulations in sync_test.oak, these run the
+// library's own functions, atomics included, under every schedule within
+// the preemption bound, and check each execution for data races against
+// the memory model (docs/spec/66-memory-model.md): the orderings the
+// library documents are what keep its plain data race-free.
+package main
+
+import("sync")
+import("rings")
+import(testing)
+
+cs_lock: [1]sync.Mutex
+cs_count: [1]u32
+
+// bump_twice increments the counter twice, each time inside the critical
+// section of a lock taken by try-lock and released by unlock. The counter
+// is plain memory: only the mutex's acquire and release order the two
+// threads' increments.
+bump_twice: (m: [*]sync.Mutex, c: [*]u32): () {
+  i: u32 = 0
+  while i < u32(2) {
+    sync.mutex_try_lock(m) ? {
+      c[0] = c[0] + u32(1)
+      wake: Bool = sync.mutex_unlock(m)
+      i = i + 1
+    }
+  }
+}
+
+MutexExcludes: concurrent {
+  thread { bump_twice(span(&cs_lock), span(&cs_count)) }
+  thread { bump_twice(span(&cs_lock), span(&cs_count)) }
+  check { cs_count[0] == u32(4) && !sync.mutex_is_locked(span(&cs_lock)) }
+}
+
+spsc_cursor: [1]rings.SpscCursor
+spsc_storage: [2]u32
+
+spsc_produce: (c: [*]rings.SpscCursor, s: [*]u32, n: u32): () {
+  i: u32 = 0
+  while i < n {
+    rings.spsc_push[u32](c, s, i + u32(1)) ? { i = i + 1 }
+  }
+}
+
+spsc_consume: (c: [*]rings.SpscCursor, s: [*]u32, n: u32): () {
+  expect: u32 = 1
+  while expect <= n {
+    v: u32 = option_or[u32](rings.spsc_pop[u32](c, s), u32(0))
+    v == u32(0) ? { expect = expect } | {
+      assert(v == expect)
+      expect = expect + 1
+    }
+  }
+}
+
+SpscDelivers: concurrent {
+  thread { spsc_produce(span(&spsc_cursor), span(&spsc_storage), u32(3)) }
+  thread { spsc_consume(span(&spsc_cursor), span(&spsc_storage), u32(3)) }
+}
+
+mpsc_cursor: [1]rings.MpscCursor
+mpsc_seqs: [2]rings.SeqCell
+mpsc_storage: [2]u32
+
+mpsc_produce: (c: [*]rings.MpscCursor, q: [*]rings.SeqCell, s: [*]u32, id: u32, n: u32): () {
+  k: u32 = 1
+  while k <= n {
+    rings.mpsc_push[u32](c, q, s, (id << u32(8)) | k) ? { k = k + 1 }
+  }
+}
+
+// Each producer's items arrive in its own order.
+mpsc_consume: (c: [*]rings.MpscCursor, q: [*]rings.SeqCell, s: [*]u32, total: u32): () {
+  last: [4]u32
+  taken: u32 = 0
+  while taken < total {
+    v: u32 = option_or[u32](rings.mpsc_pop[u32](c, q, s), u32(0))
+    v == u32(0) ? { taken = taken } | {
+      id: u32 = v >> u32(8)
+      k: u32 = v & u32(255)
+      assert(k == last[id] + u32(1))
+      last[id] = k
+      taken = taken + 1
+    }
+  }
+}
+
+MpscDeliversPerProducer: concurrent {
+  setup { rings.mpsc_init(span(&mpsc_cursor), span(&mpsc_seqs)) }
+  thread { mpsc_produce(span(&mpsc_cursor), span(&mpsc_seqs), span(&mpsc_storage), u32(1), u32(2)) }
+  thread { mpsc_produce(span(&mpsc_cursor), span(&mpsc_seqs), span(&mpsc_storage), u32(2), u32(2)) }
+  thread { mpsc_consume(span(&mpsc_cursor), span(&mpsc_seqs), span(&mpsc_storage), u32(4)) }
+}
