@@ -286,4 +286,36 @@ def copy_pending (dst : Array UInt8) (src : Array UInt8) (s : ReaderState) (fuel
   let (r1, dst) ← copy_into dst (src.extract s.start.toNat s.end_.toNat) fuel
   pure ((), dst)
 
+def stage_bytes (data : Array UInt8) (at_ : UInt32) (src : Array UInt8) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let tail : Array UInt8 := (data.extract at_.toNat (data.size.toUInt32).toNat)
+  let tail_lo : Nat := at_.toNat
+  let n : UInt32 := (if (decide ((src.size.toUInt32) < (tail.size.toUInt32))) then (src.size.toUInt32) else (tail.size.toUInt32))
+  let (r1, tail) ← copy_into tail (src.extract (0 : UInt32).toNat n.toNat) fuel
+  let data := ((data.extract 0 tail_lo) ++ tail ++ (data.extract (tail_lo + tail.size) data.size))
+  pure (n, data)
+
+def checked_write (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
+  let r1 ← (
+    if (decide (t.count > offered)) then (do
+      let r2 ← failed (0 : UInt32) (0 : Int32) fuel
+      pure r2)
+    else (do
+      let r3 ← (
+        if ((decide (offered > (0 : UInt32))) && (t.count == (0 : UInt32))) then (do
+          let r4 ← is_ready t.status fuel
+          pure r4)
+        else (do
+          pure false))
+      let r5 ← (
+        if r3 then (do
+          let r6 ← stalled  fuel
+          pure r6)
+        else (do
+          pure t))
+      pure r5))
+  pure r1
+
+def after_drain (q : Range) (n : UInt32) (fuel : Nat) : Option (Range) := do
+  pure (if (n == (q.end_ - q.start)) then ({ start := (0 : UInt32), end_ := (0 : UInt32) } : Range) else ({ start := (q.start + n), end_ := q.end_ } : Range))
+
 end Oak.Stdlib.Bufio
