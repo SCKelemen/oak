@@ -98,6 +98,7 @@ import Oak.ReturnedMatchBorrow
 import Oak.RegionResultOrigins
 import Oak.BorrowPathCoverage
 import Oak.BorrowPresence
+import Oak.AggregateEquality
 import Oak.BorrowSources
 import Oak.Unsafe
 import Oak.Discipline

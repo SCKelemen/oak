@@ -2081,6 +2081,7 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
 // Compare one child at a time. Stack space depends on nesting depth, so a
 // wide array or record cannot lose its trailing comparisons. Each frame
 // holds its type, the two leaf offsets, enclosing tag guard, and next child.
+// Oak.AggregateEquality.root_exact checks the pending-sibling invariant.
 agg_eq: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, typ: u32, blk_l: u32, blk_r: u32): u32 {
   stack: [320]u32
   depth: u32 = 1
@@ -2112,7 +2113,8 @@ agg_eq: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, typ: u32, blk_l: u32, blk_r
     (kind == TY_RECORD || kind == TY_ARRAY || kind == TY_SUM) ? {
       n: u32 = kind == TY_ARRAY ? { type_length(sx, t) } | { type_field_count(sx, t) }
       k == n ? { depth = depth - u32(1) } | {
-        stack[frame + u32(4)] = k + u32(1)
+        // The last child can reuse this frame, including a chain of wrappers.
+        k + u32(1) == n ? { depth = depth - u32(1) } | { stack[frame + u32(4)] = k + u32(1) }
         child: u32 = NONE
         offset: u32 = 0
         child_guard: u32 = guard
