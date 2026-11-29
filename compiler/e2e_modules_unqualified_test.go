@@ -343,11 +343,11 @@ import("bitset")
 import("buffer")
 
 bit_code: (e: bitset.Error): u32 = e ? | .StorageTooSmall => u32(1) | .BitOutOfRange => u32(20)
-queue_code: (e: buffer.Error): u32 = e ? | .Full => u32(22) | .InsufficientData => u32(2)
+queue_code: (e: buffer.Error): u32 = e ? | .Full => u32(2) | .InsufficientData => u32(22)
 
 main: (): i32 {
   a: bitset.Error = .BitOutOfRange
-  b: buffer.Error = .Full
+  b: buffer.Error = .InsufficientData
   bit_code(a) + queue_code(b) == u32(42) ? 42 | 1
 }
 `}, 42)
@@ -359,7 +359,7 @@ code: (e: Error): u32 = u32(1)
 
 main: (): i32 {
   a: bitset.Error = .BitOutOfRange
-  b: buffer.Error = .Full
+  b: buffer.Error = .InsufficientData
   42
 }
 `}, "modules", 5, 11, "packages bitset and buffer export it", "write bitset.Error or buffer.Error")
