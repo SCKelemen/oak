@@ -8,29 +8,9 @@ import (
 	"github.com/SCKelemen/oak/target"
 )
 
-// A compilation that names no target is one for the host
-// (docs/spec/90-backend.md §2a), so it carries the host's data model: the
-// widths `oak build` gives the machine-sized types. New defaulted them to 64
-// bits, which no target has, and every command that omitted the target —
-// oak prove, oak vet, oak doc, oak mod api, the REPL — checked `int` at a
-// width the built program does not have.
-func TestNewTakesTheHostDataModel(t *testing.T) {
-	host := target.Host()
-	intBits, ptrBits := host.DataModel()
-	options := New().Options()
-	if options.Target != host {
-		t.Fatalf("New targets %s, want the host %s", options.Target, host)
-	}
-	if options.IntSize != intBits || options.PtrSize != ptrBits {
-		t.Fatalf("New has int %d and ptr %d bits; the host target %s has %d and %d", options.IntSize, options.PtrSize, host, intBits, ptrBits)
-	}
-	if named := New().WithTarget(host).Options(); named.IntSize != options.IntSize || named.PtrSize != options.PtrSize {
-		t.Fatalf("naming the host changed the data model: %d/%d against %d/%d", named.IntSize, named.PtrSize, options.IntSize, options.PtrSize)
-	}
-}
-
-// WithTarget is the one place that assigns the data model, for every target
-// of the supported set.
+// WithTarget gives a compilation the data model of its target
+// (docs/spec/90-backend.md §2a), for every target of the supported set.
+// TestDefaultCompilationMatchesHostDataModel holds New to the host's.
 func TestWithTargetCarriesTheTargetDataModel(t *testing.T) {
 	for _, tgt := range target.Supported() {
 		intBits, ptrBits := tgt.DataModel()
@@ -41,9 +21,13 @@ func TestWithTargetCarriesTheTargetDataModel(t *testing.T) {
 	}
 }
 
-// The literal range of `int` is the same whether or not the compilation
-// names the host: the first value past the type is rejected and the last
-// value in it accepted, by both.
+// A compilation that names no target is one for the host
+// (docs/spec/90-backend.md §2a), so the literal range of `int` is the same
+// whether or not the compilation names the host: the first value past the
+// type is rejected and the last value in it accepted, by both. New defaulted
+// the widths to 64 bits, which no target has, and every command that omitted
+// the target — oak prove, oak vet, oak doc, oak mod api, the REPL — checked
+// `int` at a width the built program does not have.
 func TestCompilationWithoutATargetChecksIntAtTheHostWidth(t *testing.T) {
 	host := target.Host()
 	intBits, _ := host.DataModel()

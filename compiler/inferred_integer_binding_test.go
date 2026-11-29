@@ -163,8 +163,9 @@ main: (): i32 {
 //
 // The programs are compiled as `oak build` compiles them, for a target: its
 // data model gives `int` its width (docs/spec/90-backend.md section 2a).
-// New takes the host's data model itself (TestNewTakesTheHostDataModel), so
-// the conversion `i32(x)` is accepted with or without WithTarget.
+// New takes the host's data model itself
+// (TestDefaultCompilationMatchesHostDataModel), so the conversion `i32(x)` is
+// accepted with or without WithTarget.
 func TestInferredIntegerBindingsBuildOnEveryLane(t *testing.T) {
 	runInferredBindings(t, inferredIntegerBindings)
 }
