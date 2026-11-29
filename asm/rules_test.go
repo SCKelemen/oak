@@ -1,9 +1,11 @@
 package asm
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -77,5 +79,80 @@ func TestVerdictNamesItsRules(t *testing.T) {
 	after := verifyCase(t, "add_asm: (left, right: u32) -> u32", "left + right", "  bind w0 = left\n  bind w1 = right\n  add w0, w0, w1\n  ret")
 	if len(after.Rules) != 0 {
 		t.Errorf("rules leaked into a later verdict: %v", after.Rules)
+	}
+}
+
+// ruleCases are verifications that use different rules, or none, one of
+// them decided by diagrams the verifier builds on goroutines of its own.
+var ruleCases = [][3]string{
+	{"add_asm: (left, right: u32) -> u32", "left + right", "  bind w0 = left\n  bind w1 = right\n  add w0, w0, w1\n  ret"},
+	{"hi: (p, q: u64) -> u64", "((p >> 32) * (q >> 32)) + ((((p >> 32) * (q & 0xFFFFFFFF)) + (((p & 0xFFFFFFFF) * (q & 0xFFFFFFFF)) >> 32)) >> 32) + ((((((p >> 32) * (q & 0xFFFFFFFF)) + (((p & 0xFFFFFFFF) * (q & 0xFFFFFFFF)) >> 32)) & 0xFFFFFFFF) + ((p & 0xFFFFFFFF) * (q >> 32))) >> 32)", "  bind x0 = p\n  bind x1 = q\n  umulh x0, x0, x1\n  ret"},
+	{"f: (x: u32) -> u32", "arm64.cnt32(x)", "  bind w0 = x\n  clobber x0, v16\n  fmov s16, w0\n  cnt v16.8b, v16.8b\n  addv b16, v16.8b\n  umov w0, v16.b[0]\n  ret"},
+	{"x: (a, b: u32) -> u32", "(a | b) - (a & b)", "  bind w0 = a\n  bind w1 = b\n  eor w0, w0, w1\n  ret"},
+	{"r: (a: u32) -> u32", "(a >> 7) | (a << 25)", "  bind w0 = a\n  ror w0, w0, #7\n  ret"},
+}
+
+// A verdict names the rules its own run used, whatever verifications run
+// beside it: the native lane verifies bodies on several workers
+// (compiler/native_bodies.go), and a verdict that took a rule from a
+// neighbor, or lost one to it, would depend on the schedule.
+func TestVerdictRulesAreItsOwnUnderConcurrency(t *testing.T) {
+	alone := make([]Verdict, len(ruleCases))
+	distinct := map[string]bool{}
+	for i, c := range ruleCases {
+		alone[i] = verifyCase(t, c[0], c[1], c[2])
+		if alone[i].Kind != VerdictProven {
+			t.Fatalf("case %d: %s", i, alone[i].Message)
+		}
+		distinct[strings.Join(alone[i].Rules, ",")] = true
+	}
+	if len(distinct) < 4 {
+		t.Fatalf("the cases use %d distinct rule sets, want at least 4: %v", len(distinct), distinct)
+	}
+	var wg sync.WaitGroup
+	failures := make(chan string, 8*40)
+	for worker := 0; worker < 8; worker++ {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for round := 0; round < 40; round++ {
+				i := (worker*3 + round) % len(ruleCases)
+				c := ruleCases[i]
+				got := verifyCase(t, c[0], c[1], c[2])
+				// The rest of a message may name the diagram order that
+				// finished first, which is the verifier's race to run.
+				if got.Kind != alone[i].Kind || strings.Join(got.Rules, ",") != strings.Join(alone[i].Rules, ",") || !strings.HasSuffix(got.Message, rulesNote(alone[i].Rules)) || strings.Contains(got.Message, "spelling rules") != (len(alone[i].Rules) > 0) {
+					failures <- fmt.Sprintf("case %d beside others: rules %v, %s; alone: rules %v, %s", i, got.Rules, got.Message, alone[i].Rules, alone[i].Message)
+				}
+			}
+		}(worker)
+	}
+	wg.Wait()
+	close(failures)
+	for failure := range failures {
+		t.Error(failure)
+	}
+}
+
+// Every rule fires on the goroutine that called Verify, the identity the
+// record of a run is kept under (ruleRuns): none is fired from the
+// goroutines the verifier starts for its diagram orders.
+func TestRulesFireOnTheVerifyingGoroutine(t *testing.T) {
+	before := ruleStrays.Load()
+	for i, c := range ruleCases {
+		if verdict := verifyCase(t, c[0], c[1], c[2]); verdict.Kind != VerdictProven {
+			t.Fatalf("case %d: %s", i, verdict.Message)
+		}
+	}
+	if strays := ruleStrays.Load() - before; strays != 0 {
+		t.Errorf("%d rule(s) fired outside the verifying goroutine", strays)
+	}
+	if _, left := ruleRuns.Load(goroutineNumber()); left {
+		t.Error("a finished verification left its record behind")
+	}
+	// Outside a verification a rule has no record to enter.
+	canonical(binaryTerm("and", binaryTerm("and", paramTerm("a", 32), constTerm(0xff, 32)), constTerm(0xff, 32)))
+	if ruleStrays.Load() == before {
+		t.Error("a rule fired outside any verification was not counted")
 	}
 }

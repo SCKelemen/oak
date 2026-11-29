@@ -1,6 +1,7 @@
 package asm
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -66,30 +67,79 @@ var Rules = [ruleCount]Rule{
 	ruleHighProduct:    {Name: "high_product", Statement: "aH*bH + (middle >> 32) + (cross >> 32) = floor(a*b / 2^64), with middle = aH*bL + ((aL*bL) >> 32) and cross = (middle & (2^32 - 1)) + aL*bH over the 32-bit halves of two 64-bit words", Theorem: "Oak.Stdlib.Bits.by_parts_high_is_umulh", Beyond: true},
 }
 
-// ruleUse records the rules that fire while one verification runs. Verify
-// holds verifyMu for its whole run, so the bits belong to that run alone:
-// the verifier's own goroutines (the diagram orders) are joined before a
-// verdict is returned and fire no rule.
-var (
-	verifyMu sync.Mutex
-	ruleUse  atomic.Uint32
-)
+// ruleRuns holds, for each goroutine with a verification in progress, the
+// rules that have fired in it. Verifications run concurrently (the native
+// lane verifies its bodies on several workers), and a verdict must name
+// exactly the rules its own run used, whatever else is running: a record
+// shared between runs would make a verdict's rules depend on the schedule.
+// Every rule fires on the goroutine that called Verify — the verifier's
+// own goroutines only build diagrams of terms already spelled, and
+// TestRulesFireOnTheVerifyingGoroutine holds them to that — so the calling
+// goroutine identifies the run. Go has no goroutine-local storage; the
+// identity is the number the runtime prints at the head of a stack trace.
+var ruleRuns sync.Map // goroutine number (uint64) -> *ruleRun
 
-// noteRule records that a rule fired.
-func noteRule(rule int) { ruleUse.Or(1 << uint(rule)) }
+// ruleRun is one verification's record, written only by its goroutine.
+type ruleRun struct{ bits uint32 }
 
-// firedRules lists the rules recorded since the last reset, in catalog
-// order.
-func firedRules() []string {
-	bits := ruleUse.Load()
+// goroutineNumber reads the calling goroutine's number from the first line
+// of its stack trace, "goroutine N [running]:".
+func goroutineNumber() uint64 {
+	var buf [40]byte
+	n := runtime.Stack(buf[:], false)
+	const prefix = "goroutine "
+	var id uint64
+	for _, c := range buf[len(prefix):n] {
+		if c < '0' || c > '9' {
+			break
+		}
+		id = id*10 + uint64(c-'0')
+	}
+	return id
+}
+
+// recordRules runs one verification with a fresh record and returns the
+// rules that fired in it, in catalog order. A verification begun inside
+// another on the same goroutine has its own record, and what it used
+// counts for the outer one as well.
+func recordRules(verify func()) []string {
+	id := goroutineNumber()
+	run := &ruleRun{}
+	outer, nested := ruleRuns.Swap(id, run)
+	defer func() {
+		if nested {
+			outer.(*ruleRun).bits |= run.bits
+			ruleRuns.Store(id, outer)
+		} else {
+			ruleRuns.Delete(id)
+		}
+	}()
+	verify()
 	var names []string
 	for rule := range Rules {
-		if bits&(1<<uint(rule)) != 0 {
+		if run.bits&(1<<uint(rule)) != 0 {
 			names = append(names, Rules[rule].Name)
 		}
 	}
 	return names
 }
+
+// noteRule records that a rule fired, in the calling goroutine's
+// verification. Outside one (a test that spells a term directly) there is
+// nothing to record it in.
+func noteRule(rule int) {
+	bit := uint32(1) << uint(rule)
+	if run, running := ruleRuns.Load(goroutineNumber()); running {
+		run.(*ruleRun).bits |= bit
+		return
+	}
+	ruleStrays.Add(1)
+}
+
+// ruleStrays counts rules fired on a goroutine with no verification in
+// progress: none while only Verify is running, which is what makes the
+// calling goroutine the run's identity.
+var ruleStrays atomic.Uint64
 
 // RuleNamed finds a rule of the catalog.
 func RuleNamed(name string) (Rule, bool) {

@@ -11112,13 +11112,11 @@ func witnessInputs(params []string, widths map[string]int) []map[string]uint64 {
 // verdict is proof only when both are proven, otherwise the first that
 // is not.
 func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Verdict {
-	// One verification at a time: the spelling rules that fire are recorded
-	// for this run alone (asm/rules.go).
-	verifyMu.Lock()
-	defer verifyMu.Unlock()
-	ruleUse.Store(0)
-	verdict := verifyUnit(fn, sig, oakBody)
-	verdict.Rules = firedRules()
+	// The spelling rules that fire are recorded for this run alone, among
+	// whatever verifications run beside it (asm/rules.go).
+	var verdict Verdict
+	rules := recordRules(func() { verdict = verifyUnit(fn, sig, oakBody) })
+	verdict.Rules = rules
 	if verdict.Kind == VerdictProven {
 		verdict.Message += rulesNote(verdict.Rules)
 	}
