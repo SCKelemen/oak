@@ -320,6 +320,11 @@ type Environment struct {
 	arithmeticWidths  func(token.Token) (string, bool)
 	variantResolution func(*ast.VariantExpression) (string, string, bool)
 	scalarViewLayout  func(*ast.InvocationExpression) ([]string, int64)
+	// observer, when set, receives the memory operations evaluated in this
+	// scope (evaluator.MemoryObserver). Inherited through enclosures, and
+	// passed from a caller to its callee rather than taken from the
+	// callee's closure: what a call observes depends on who calls it.
+	observer any
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -348,9 +353,22 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 		env.arithmeticWidths = outer.arithmeticWidths
 		env.variantResolution = outer.variantResolution
 		env.scalarViewLayout = outer.scalarViewLayout
+		env.observer = outer.observer
 	}
 	return env
 }
+
+// Observer returns the scope's memory observer, or nil.
+func (e *Environment) Observer() any {
+	if e == nil {
+		return nil
+	}
+	return e.observer
+}
+
+// SetObserver makes observer receive the memory operations evaluated in the
+// scope, in the scopes opened inside it and in the calls made from them.
+func (e *Environment) SetObserver(observer any) { e.observer = observer }
 
 // envPool holds scopes whose bodies have ended uncaptured, so a block, a
 // call or a match arm reuses a frame instead of allocating one.
