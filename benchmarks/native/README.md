@@ -2747,3 +2747,15 @@ macOS and 0.62% in the Linux ARM64 VM. The comparison includes process startup.
 Build with `oak build --verified --entry bench -o ./guarded-utf8 ./benchmarks/native/guarded_utf8`.
 The measurements include both compiler revisions, build commands and executable
 hashes. [Workload](guarded_utf8/main.oak) · [Paired CPU samples](results/guarded-utf8-arm64-2026-11-29.json)
+
+The scalar decoder now looks up the lead byte before reading continuation
+bytes. Its table entry gives the answer for both ASCII and invalid leads.
+On the same million-call workload, median paired CPU time fell 16.08% on
+macOS ARM64 and 13.99% in the Linux ARM64 VM over 64 pairs per host.
+
+For the direct Wasm locator in Wasmtime, a 96 KiB input of repeating
+`aaλ` used 33.01% less fuel. Text made entirely of four-byte scalars used
+3.69% less fuel, and the ASCII-only input used the same fuel as before.
+The report includes the byte patterns, compiler revisions, executable
+hashes, and paired CPU samples for each host.
+[UTF-8 lead classification measurements](results/utf8-lead-classification-arm64-2026-11-30.json)
