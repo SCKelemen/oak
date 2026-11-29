@@ -164,7 +164,12 @@ func (g *CallGraph) Reachable() map[string]bool {
 // realization, or a callee of a body left to the C backend is reached all
 // the same.
 func (g *CallGraph) EntryReachable() map[string]bool {
-	entry := g.Nodes["main"]
+	return g.ReachableFromEntry("main")
+}
+
+// ReachableFromEntry includes the selected process entry and every kernel.
+func (g *CallGraph) ReachableFromEntry(name string) map[string]bool {
+	entry := g.Nodes[name]
 	if entry == nil {
 		return nil
 	}

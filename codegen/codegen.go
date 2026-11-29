@@ -59,6 +59,7 @@ type CodeGenerator struct {
 	constantContext bool
 	// inlineHelpers names the functions emitted as forced-inline helpers
 	// (OAK_INLINE): private, leaf, loop-free, and short.
+	entryFunction   string // Oak function called by the process entry wrapper
 	inlineHelpers   map[string]bool
 	asmFunctions    []*asm.Function
 	nativeAsm       bool // asm units go to a companion object, not inline __asm__
@@ -222,6 +223,7 @@ const (
 func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 	return &CodeGenerator{
 		packageName:      packageName,
+		entryFunction:    "main",
 		sourceFile:       "unknown.oak", // Default, can be set via SetSourceFile
 		types:            make(map[string]bool),
 		typeChecker:      tc,
@@ -232,6 +234,9 @@ func New(packageName string, tc *typechecker.TypeChecker) *CodeGenerator {
 		fieldAccessors:   make(map[string]*ast.FieldAccessorExpression),
 	}
 }
+
+// SetEntryFunction selects the checked Oak function called by C main.
+func (cg *CodeGenerator) SetEntryFunction(name string) { cg.entryFunction = name }
 
 // SetSourceFile sets the source file path for source location comments
 func (cg *CodeGenerator) SetSourceFile(file string) {
@@ -437,13 +442,16 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 	return output, nil
 }
 
-// emitEntryPoint emits the real C entry point when the program defines a
-// top-level main: pure delegation to oak_main, nothing else. Programs
-// without main stay library-style.
+// emitEntryPoint emits the process wrapper for the selected Oak function.
+// Without an explicit selection, a program with no main stays library-style.
 func (cg *CodeGenerator) emitEntryPoint() {
-	mainFn, ok := cg.programFunctions["main"]
+	mainFn, ok := cg.programFunctions[cg.entryFunction]
 	if !ok || mainFn == nil || mainFn.Receiver != nil || len(mainFn.Parameters) != 0 {
 		return
+	}
+	entry := cg.cFunctionName(cg.entryFunction)
+	if mainFn.ExternSymbol != "" && typechecker.ValidCSymbol(mainFn.ExternSymbol) {
+		entry = mainFn.ExternSymbol
 	}
 	returnType := cg.parseTypeExpression(mainFn.ReturnType)
 	if cg.usesHostArgs {
@@ -465,10 +473,10 @@ func (cg *CodeGenerator) emitEntryPoint() {
 		cg.write("  oak_cpu_init();\n")
 	}
 	if returnType == "void" {
-		cg.write(fmt.Sprintf("  %s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  %s();", entry) + "\n")
 		cg.write("  return 0;" + "\n")
 	} else {
-		cg.write(fmt.Sprintf("  return (int)%s();", cg.cFunctionName("main")) + "\n")
+		cg.write(fmt.Sprintf("  return (int)%s();", entry) + "\n")
 	}
 	cg.write("}" + "\n")
 }
@@ -2196,7 +2204,7 @@ func (cg *CodeGenerator) computeInlineHelpers(program *ast.Program) {
 	}
 	for name, fn := range functions {
 		if fn.Receiver != nil || fn.ExternSymbol != "" || fn.AsmBacked || fn.NativeBacked || fn.Body == nil ||
-			fn.Exported || len(fn.TypeParams) > 0 || name == "main" || valueUses[name] {
+			fn.Exported || len(fn.TypeParams) > 0 || name == cg.entryFunction || valueUses[name] {
 			continue
 		}
 		if fn.EndToken.Line <= 0 || fn.EndToken.Line-fn.Token.Line > inlineHelperLines {

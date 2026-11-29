@@ -39,8 +39,10 @@ func (s SourceText) File(id source.ID) *source.File {
 // semantic options can be added without widening every compiler phase API.
 type Options struct {
 	PackageName string
-	IntSize     int
-	PtrSize     int
+	// EntryFunction is the optional zero-argument i32 process entry.
+	EntryFunction string
+	IntSize       int
+	PtrSize       int
 	// Profile selects the discipline profile (docs/spec/85-discipline.md):
 	// "default" gates on error-severity diagnostics only; "strict" promotes
 	// every warning (recorded unsafe assumptions, tail-recursion
@@ -156,6 +158,13 @@ func (comp Compilation) WithSyntaxRewrite(rewrite func(*SyntaxTree) error) Compi
 	return comp
 }
 
+// WithEntryFunction selects a zero-argument i32 function as the process entry.
+// An empty name keeps the conventional main entry and library behavior.
+func (comp Compilation) WithEntryFunction(name string) Compilation {
+	comp.options.EntryFunction = name
+	return comp
+}
+
 // WithDiagnosticSink returns a compilation that reports every diagnostic
 // (including informational ones that never reject) to sink.
 func (comp Compilation) WithDiagnosticSink(sink func(*diagnostic.Diagnostic)) Compilation {
@@ -181,9 +190,12 @@ func (comp Compilation) LinkInputs() ([]LinkInput, error) {
 
 // SyntaxTree is a parsed Oak source file.
 type SyntaxTree struct {
-	Source SourceText
-	File   *source.File
-	Root   *ast.Program
+	// EntryFunction is the explicitly selected process entry. Rewrites that append
+	// a driver set it without changing any Oak binding in the source program.
+	EntryFunction string
+	Source        SourceText
+	File          *source.File
+	Root          *ast.Program
 	// Modules carries the elaborator's facts for a package build; nil for a
 	// single-source compilation.
 	Modules *ModuleInfo
@@ -202,6 +214,43 @@ type SyntaxTree struct {
 
 	// Keep semantic diagnostics from source inspection separate from parse errors.
 	returnSourceDiagnostics []*diagnostic.Diagnostic
+}
+
+func (tree *SyntaxTree) entryName() string {
+	if tree.EntryFunction != "" {
+		return tree.EntryFunction
+	}
+	return "main"
+}
+
+func (tree *SyntaxTree) validateEntry(tc *typechecker.TypeChecker) error {
+	name := tree.EntryFunction
+	if name == "" {
+		return nil
+	}
+	for _, stmt := range tree.Root.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Receiver != nil || fn.Name == nil || fn.Name.Value != name {
+			continue
+		}
+		// A global holding a function value does not declare an entry symbol.
+		typ, _ := tc.Env().GetType(name)
+		sig, ok := typ.(*typechecker.FunctionType)
+		if len(fn.TypeParams) == 0 && ok && len(sig.Parameters) == 0 && (&typechecker.PrimitiveType{Name: "i32"}).Equals(sig.ReturnType) {
+			return nil
+		}
+		break
+	}
+	return fmt.Errorf("entry: %q must name a top-level function of type (): i32", name)
+}
+
+// AppendEntry adds a generated driver and selects its entry name. Its tokens
+// occupy a different semantic context from the source file, including when
+// the generated driver's arithmetic and calls share its line and column.
+func (tree *SyntaxTree) AppendEntry(name string, generated *ast.Program) {
+	stampSemanticContext(reflect.ValueOf(generated), "<generated-entry>#"+name)
+	tree.Root.Statements = append(tree.Root.Statements, generated.Statements...)
+	tree.EntryFunction = name
 }
 
 // SemanticModel owns type information for a syntax tree.
@@ -456,6 +505,7 @@ func (comp Compilation) Check() Stage[*SemanticModel] {
 
 func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDeclaration) Stage[*SemanticModel] {
 	return comp.Parse().Then(func(tree *SyntaxTree) (*SemanticModel, error) {
+		tree.EntryFunction = comp.options.EntryFunction
 		for _, rewrite := range comp.syntaxRewrites {
 			if err := rewrite(tree); err != nil {
 				return nil, err
@@ -621,6 +671,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// the plain call it denotes, so the borrow checker, discipline,
 		// lowering, codegen, and the interpreter never see an operator.
 		rewriteOperatorCalls(tree.Root, tc)
+		if err := tree.validateEntry(tc); err != nil {
+			return nil, err
+		}
 
 		// The native backend lowers the ordinary functions it reaches into
 		// checked, verified asm functions beside the units
@@ -629,7 +682,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The native body backend has an AArch64 and an RV64 lane
 			// (nativegen): on a target without a lane every body stays with
 			// the C backend.
-			native = comp.lowerNativeBodies(tree.Root, tc)
+			native = comp.lowerNativeBodies(tree.Root, tc, tree.entryName())
 			if err := comp.gate("native", native.Diagnostics, tree.Modules); err != nil {
 				return nil, err
 			}
@@ -821,6 +874,7 @@ func (comp Compilation) EmitC() Stage[string] {
 			return "", err
 		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
+		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(comp.options.NativeAsm)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
@@ -876,6 +930,7 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 			return NativeOutput{}, err
 		}
 		generator := codegen.New(comp.options.PackageName, lowered.Model.TypeChecker)
+		generator.SetEntryFunction(lowered.Model.Tree.entryName())
 		generator.SetAsmFunctions(lowered.Model.AsmFunctions)
 		generator.SetNativeAsm(true)
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
@@ -924,7 +979,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.InlineHelpers = true
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
-	comp.options.EntryReachable = true // an executable: main is the entry point
+	comp.options.EntryReachable = true // lower the selected entry and its callees
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64
@@ -943,7 +998,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 		if err != nil {
 			return nil, fmt.Errorf("asm: %w", err)
 		}
-		return asm.WriteExecutable(encoded, asm.ExecutableOptions{OS: tgt.OS, Arch: tgt.AsmArch(), Entry: generator.CFunctionName("main"), RV64FloatABI: comp.objectOptions(nil).RV64FloatABI, Data: nativeData(lowered.Model.NativeData, generator.CFunctionName)})
+		return asm.WriteExecutable(encoded, asm.ExecutableOptions{OS: tgt.OS, Arch: tgt.AsmArch(), Entry: generator.CFunctionName(lowered.Model.Tree.entryName()), RV64FloatABI: comp.objectOptions(nil).RV64FloatABI, Data: nativeData(lowered.Model.NativeData, generator.CFunctionName)})
 	})
 }
 
@@ -1087,9 +1142,9 @@ func verdictReason(verdict asm.Verdict) string {
 // allNative checks that a lowered program can be realized by the Oak
 // assembler alone: every function with a body lowered natively (or an asm
 // unit), no globals, no extern bindings, and — when required — a main.
-func (comp Compilation) allNative(lowered *LoweredProgram, requireMain bool) error {
+func (comp Compilation) allNative(lowered *LoweredProgram, requireEntry bool) error {
 	var left []string
-	hasMain := false
+	hasEntry := false
 	// A constant table lives in the object's read-only data
 	// (SemanticModel.NativeData); a constant scalar is folded into every
 	// body that reads it (constantGlobals). Neither needs the C backend.
@@ -1106,8 +1161,8 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireMain bool) err
 			if d.Name == nil {
 				continue
 			}
-			if d.Name.Value == "main" && d.Receiver == nil {
-				hasMain = true
+			if d.Name.Value == lowered.Model.Tree.entryName() && d.Receiver == nil {
+				hasEntry = true
 			}
 			if lowered.Model.NativeUnreachable[d.Name.Value] {
 				// No entry point reaches it, so the image does not hold it;
@@ -1128,8 +1183,8 @@ func (comp Compilation) allNative(lowered *LoweredProgram, requireMain bool) err
 			return fmt.Errorf("link: the global %s needs the C backend; a natively linked program has none", d.Name.Value)
 		}
 	}
-	if requireMain && !hasMain {
-		return fmt.Errorf("link: the program declares no main")
+	if requireEntry && !hasEntry {
+		return fmt.Errorf("link: the program declares no %s", lowered.Model.Tree.entryName())
 	}
 	if len(left) != 0 {
 		sort.Strings(left)

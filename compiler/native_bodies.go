@@ -31,7 +31,7 @@ import (
 // are reported), and its Oak body stays as the portable realization. A
 // function outside the backend's subset is left to the C backend, with the
 // reason reported as information.
-func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker) nativeLowering {
+func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
@@ -120,7 +120,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// verdict, fallback, or verifier time is spent on code no path runs.
 	var live map[string]bool
 	if comp.options.EntryReachable {
-		live = graph.EntryReachable()
+		live = graph.ReachableFromEntry(entryName)
 	}
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)

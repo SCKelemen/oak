@@ -18,8 +18,8 @@ import (
 // prove --witness` evaluates it in the compiled program as well, so a law
 // about the backend's own lowering (a protocol's table, an intrinsic's
 // portable form) is checked where it runs. The witness is a syntax
-// rewrite: `main` is replaced by a driver that loops over the same domains
-// through the width-conversion rows, calls each theorem, and exits with
+// rewrite that preserves the original `main`. A fresh process entry loops over
+// the same domains through the width-conversion rows, calls each theorem, and exits with
 // the 1-based index of the first theorem that fails, zero when all hold.
 // Parameters the driver can enumerate are u8, u16, i8, i16, Bool, and
 // payload-free sum types (declared, or a protocol's state type); a theorem
@@ -67,15 +67,11 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 		plan.Skipped = map[string]string{}
 		enums := enumDomains(tree)
 		var driver strings.Builder
-		driver.WriteString("main: (): i32 {\n")
+		entry := witnessEntryName(tree.Root)
+		fmt.Fprintf(&driver, "%s: (): i32 {\n", entry)
 		index := 0
-		kept := make([]ast.Statement, 0, len(tree.Root.Statements))
 		for _, stmt := range tree.Root.Statements {
 			fn, isFn := stmt.(*ast.FunctionStatement)
-			if isFn && fn.Name != nil && fn.Name.Value == "main" && fn.Receiver == nil {
-				continue // the driver is the program's main
-			}
-			kept = append(kept, stmt)
 			if !isFn || !fn.Theorem || fn.Name == nil || !decided[fn.Name.Value] {
 				continue
 			}
@@ -99,8 +95,25 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 		if errs := p.Errors(); len(errs) != 0 {
 			return fmt.Errorf("prove: witness driver: %s", strings.Join(errs, "; "))
 		}
-		tree.Root.Statements = append(kept, program.Statements...)
+		tree.AppendEntry(entry, program)
 		return nil
+	}
+}
+
+// witnessEntryName chooses an unused identifier in the already elaborated tree.
+func witnessEntryName(root *ast.Program) string {
+	const prefix = "wit_entry"
+	used := map[string]bool{}
+	walkAST(root, func(n ast.Node) {
+		if id, ok := n.(*ast.Identifier); ok && strings.HasPrefix(id.Value, prefix) {
+			used[id.Value] = true
+		}
+	})
+	for suffix := 0; ; suffix++ {
+		name := fmt.Sprintf("%s%d", prefix, suffix)
+		if !used[name] {
+			return name
+		}
 	}
 }
 

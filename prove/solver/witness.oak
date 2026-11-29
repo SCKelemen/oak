@@ -3,9 +3,9 @@
 // parameters the driver enumerates — u8, u16, i8, i16, Bool, and the
 // payload-free sum types the source declares or a protocol's state type,
 // their product within --cases — is called on every element of its domains
-// by a generated `main` that replaces the file's own; the driver exits
+// by a fresh driver selected as the process entry; the driver exits
 // with the 1-based index of the first theorem that fails, zero when all
-// hold. The shell writes the driver's source (the file without `main`,
+// hold. The shell writes the driver's source (the original file,
 // the generated obligations and probes, the driver), has the compiler
 // build it and runs the binary through posix_spawn, and folds the exit
 // status into the rows: `witnessed in the compiled program`, or the
@@ -114,6 +114,40 @@ witness_plan: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32): u32 {
   covered
 }
 
+// A candidate is wit_entry followed by a decimal number. At most total / 10
+// such spellings fit in the source; marking that interval always leaves a
+// free number. Include raw source outside the solver's serialized subset.
+witness_entry_suffix: (source: []u8, total: u32, used: [*]u8): u32 {
+  prefix: []u8 = str_bytes("wit_entry")
+  limit: u32 = total / (len(prefix) + u32(1))
+  i: u32 = 0
+  while i <= limit {
+    used[i] = u8(0)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < total {
+    j: u32 = 0
+    while j < len(prefix) && j < total - i && source[i + j] == prefix[j] { j = j + u32(1) }
+    j == len(prefix) ? {
+      i = i + j
+      begin: u32 = i
+      value: u32 = 0
+      while i < total && source[i] >= u8(48) && source[i] <= u8(57) {
+        value <= limit ? { value = value * u32(10) + u32(source[i] - u8(48)) } | { }
+        i = i + u32(1)
+      }
+      (i > begin && value <= limit) ? { used[value] = u8(1) } | { }
+    } | { i = i + u32(1) }
+  }
+  i = u32(0)
+  while i <= limit && used[i] != u8(0) { i = i + u32(1) }
+  i
+}
+
+witness_entry_text: (out: [*]u8, at: u32, entry: u32): u32 =
+  tb_dec(out, witness_text(out, at, "wit_entry"), entry)
+
 // tb_spaces appends 2 * depth spaces.
 tb_spaces: (out: [*]u8, at: u32, depth: u32): u32 {
   m: u32 = at
@@ -184,8 +218,9 @@ witness_argument: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, param: u32): u32 {
 // The witness driver (prove/witness.go theoremDriver). Each nonempty
 // parameter list uses a one-iteration outer loop for its local scope.
 // A failed valuation returns the row index before any later call.
-driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, start: u32, batch_size: u32): u32 {
-  at: u32 = witness_text(out, at0, "main: (): i32 {\n")
+driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, start: u32, batch_size: u32, entry: u32): u32 {
+  at: u32 = witness_entry_text(out, at0, entry)
+  at = witness_text(out, at, ": (): i32 {\n")
   fi: u32 = 0
   while fi < raw.nfuncs && at != NONE {
     fn_is_theorem(rx, raw, fi) ? {
@@ -245,17 +280,17 @@ driver_text: (le: Lem, ew: [*]u32, out: [*]u8, at0: u32, rx: []u32, raw: Raw, st
   witness_text(out, at, "  0\n}\n")
 }
 
-// write_driver writes the driver's source: the file without `main`, then
-// the driver text (drv, n bytes). False when the file cannot be written.
-write_driver: (path: []u8, source: []u8, total: u32, main_start: u32, main_end: u32, drv: []u8, n: u32): Bool {
+// Keep the original program byte-for-byte. A newline also separates a final
+// source comment or an expression body from the generated declaration.
+write_driver: (path: []u8, source: []u8, total: u32, drv: []u8, n: u32): Bool {
   fd_word: u32 = u32_trunc_u64(u64(c_creat(c.cstr(path), c.Int(420))))
   fd: c.Int = c.Int(i32_bits_u32(fd_word))
   ok: Bool = fd_word != NONE
   ok ? {
-    head: []u8 = subslice(source, u32(0), main_start)
-    ok = u64(c_write(fd, c.span_of(head))) == u64(main_start)
-    tail: []u8 = subslice(source, main_end, total - main_end)
-    ok = ok && u64(c_write(fd, c.span_of(tail))) == u64(total - main_end)
+    head: []u8 = subslice(source, u32(0), total)
+    ok = u64(c_write(fd, c.span_of(head))) == u64(total)
+    newline: []u8 = str_bytes("\n")
+    ok = ok && u64(c_write(fd, c.span_of(newline))) == u64(1)
     body: []u8 = subslice(drv, u32(0), n)
     ok = ok && u64(c_write(fd, c.span_of(body))) == u64(n)
     closed: c.Int = c_close(fd)
@@ -316,22 +351,12 @@ spawn_wait: (argv: []u8, path: []u8, env: []u8, actions_raw: c.Ptr): u32 {
 
 // witness_run builds and runs the driver: its exit status, NONE when the
 // driver did not compile or could not be run.
-witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32, compiler: []u8, src_path: []u8, bin_path: []u8, drv_raw: c.Ptr, actions_raw: c.Ptr, start: u32, count: u32): u32 {
-  // main's span.
-  main_start: u32 = 0
-  main_end: u32 = 0
-  mname: [4]u32 = [4]u32{ u32(0x6E69616D), u32(0), u32(0), u32(0) }
-  mview: []u32 = view(&mname)
-  mfi: u32 = raw_find_function_named(rx, mview, u32(4))
-  (mfi != NONE && rf_word(rx, raw, mfi, u32(7)) > rf_word(rx, raw, mfi, u32(6))) ? {
-    main_start = rf_word(rx, raw, mfi, u32(6))
-    main_end = rf_word(rx, raw, mfi, u32(7))
-  } | { }
+witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32, compiler: []u8, src_path: []u8, bin_path: []u8, drv_raw: c.Ptr, actions_raw: c.Ptr, start: u32, count: u32, entry: u32): u32 {
   status: u32 = NONE
   unsafe {
     drv_buf: Buffer[u8] = c.own[u8](drv_raw, GEN_MAX)
-    n: u32 = driver_text(le, ew, span(&drv_buf), u32(0), rx, raw, start, count)
-    written: Bool = n != NONE && main_end <= total && write_driver(src_path, source, total, main_start, main_end, view(&drv_buf), n)
+    n: u32 = driver_text(le, ew, span(&drv_buf), u32(0), rx, raw, start, count, entry)
+    written: Bool = n != NONE && write_driver(src_path, source, total, view(&drv_buf), n)
     released_drv: c.Ptr = c.disown(drv_buf)
     written ? {
       // The environment: PATH, HOME, TMPDIR when set.
@@ -339,7 +364,7 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
       e: u32 = env_entry(span(&envb), u32(0), u64(0x48544150), u64(0x0), u32(4), c_getenv(c.cstr("PATH\0")))
       e = e == NONE ? { NONE } | { env_entry(span(&envb), e, u64(0x454D4F48), u64(0x0), u32(4), c_getenv(c.cstr("HOME\0"))) }
       e = e == NONE ? { NONE } | { env_entry(span(&envb), e, u64(0x524944504D54), u64(0x0), u32(6), c_getenv(c.cstr("TMPDIR\0"))) }
-      // oak build -o BIN SRC
+      // oak build -o BIN --entry NAME SRC
       argb: [4096]u8
       a: u32 = tb_lit(span(&argb), u32(0), u64(0x6C697562006B616F), u64(0x6F2D0064), u32(13))
       k: u32 = 0
@@ -347,6 +372,9 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
         a = tb_lit(span(&argb), a, u64(bin_path[k]), u64(0), u32(1))
         k = k + u32(1)
       }
+      a = witness_text(span(&argb), a, "--entry\0")
+      a = witness_entry_text(span(&argb), a, entry)
+      a = tb_lit(span(&argb), a, u64(0), u64(0), u32(1))
       k = u32(0)
       while k < len(src_path) && a != NONE {
         a = tb_lit(span(&argb), a, u64(src_path[k]), u64(0), u32(1))
@@ -509,14 +537,24 @@ raw_find_function_named_str: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, s: u32):
 // before the rows. Returns false when the driver did not compile.
 witness_all: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32, source: []u8, total: u32, compiler: []u8, src_path: []u8, bin_path: []u8): Bool {
   covered: u32 = witness_plan(le, ew, rx, raw, cases)
-  drv_raw: c.Ptr = malloc(c.Size(GEN_MAX))
+  scratch: u32 = total / u32(10) + u32(1)
+  capacity: u32 = scratch > GEN_MAX ? scratch | GEN_MAX
+  drv_raw: c.Ptr = malloc(c.Size(capacity))
   actions_raw: c.Ptr = malloc(c.Size(u32(256)))
   ok: Bool = drv_raw != c.null() && actions_raw != c.null()
+  entry: u32 = 0
+  covered > u32(0) && ok ? {
+    unsafe {
+      buf: Buffer[u8] = c.own[u8](drv_raw, capacity)
+      entry = witness_entry_suffix(source, total, span(&buf))
+      released: c.Ptr = c.disown(buf)
+    }
+  } | { }
   start: u32 = 0
   while start < covered && ok {
     remaining: u32 = covered - start
     count: u32 = remaining > u32(255) ? u32(255) | remaining
-    exit: u32 = witness_run(le, ew, rx, raw, source, total, compiler, src_path, bin_path, drv_raw, actions_raw, start, count)
+    exit: u32 = witness_run(le, ew, rx, raw, source, total, compiler, src_path, bin_path, drv_raw, actions_raw, start, count, entry)
     exit > count ? { ok = false } | {
       witness_fold(le, ew, start, count, exit)
       start = start + (exit == u32(0) ? count | exit)

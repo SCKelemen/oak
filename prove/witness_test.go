@@ -35,7 +35,7 @@ main: (): i32 = 0
 	}
 	text := ""
 	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == "main" {
+		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == model.Tree.EntryFunction {
 			text = fn.String()
 		}
 	}

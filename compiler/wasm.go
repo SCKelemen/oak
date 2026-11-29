@@ -49,6 +49,9 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		return Failure[WasmEmission](err)
 	}
 	return comp.Check().Then(func(model *SemanticModel) (WasmEmission, error) {
+		if model.Tree.EntryFunction != "" {
+			return WasmEmission{}, fmt.Errorf("wasm: a core Wasm module has no process entry")
+		}
 		if len(model.AsmFunctions) != 0 {
 			return WasmEmission{}, fmt.Errorf("wasm: assembler units are unsupported")
 		}

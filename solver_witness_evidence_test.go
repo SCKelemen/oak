@@ -60,8 +60,8 @@ func TestSelfHostedWitnessEvidence(t *testing.T) {
 		compiler string
 		exit     int
 	}{
-		{"multiple failures", 260, `sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$4" > "$4.test.oak"
-exec "$(dirname "$0")/real-oak" build -o "$3" "$4.test.oak"`, 1},
+		{"multiple failures", 260, `sed 's/^r256: theorem () = true/r256: theorem () = false/;s/^r259: theorem () = true/r259: theorem () = false/' "$6" > "$6.test.oak"
+exec "$(dirname "$0")/real-oak" build -o "$3" --entry "$5" "$6.test.oak"`, 1},
 		{"signaled child", 2, `printf '%s\n' '#!/bin/sh' 'kill -TERM $$' > "$3"
 chmod +x "$3"`, 2},
 		{"unassigned exit code", 2, `printf '%s\n' '#!/bin/sh' 'exit 17' > "$3"
