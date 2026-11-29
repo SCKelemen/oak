@@ -209,8 +209,37 @@ func (r *Result) classifyComponent(component []string, functions map[string]*ast
 		fmt.Sprintf("tail recursion through %v relies on tail-call elimination the backend does not guarantee yet", sorted))
 	d.Severity = diagnostic.SeverityWarning
 	d.AddNote("every call in this cycle is a tail call, so the cycle is eliminable; direct self tail recursion in result position already compiles to a loop")
-	d.AddHelp("restructure into direct self tail recursion or an explicit loop until mutual tail-call lowering lands")
+	help := "restructure into direct self tail recursion or an explicit loop until mutual tail-call lowering lands"
+	for _, name := range sorted {
+		if variadicParameter(functions[name]) {
+			d.AddNote(fmt.Sprintf("%s takes a variadic parameter: its trailing arguments are a stack array of the calling frame, which a loop that reuses the frame cannot hold, so a tail call to it stays a call", name))
+			help = fmt.Sprintf("write the iteration as an explicit loop, or give %s a fixed parameter list", name)
+			break
+		}
+	}
+	d.AddHelp(help)
 	r.diagnostics = append(r.diagnostics, d)
+}
+
+// variadicParameter reports whether fn takes a variadic tail (`rest: ...T`).
+// The backend lowers a tail call by copying each argument into a temporary
+// of the parameter's type and rebinding the parameters in the frame it
+// reuses. A variadic parameter is a view of a stack array that belongs to the
+// calling frame (docs/spec/10-syntax.md §3, "Variadic trailing parameters"):
+// a temporary would copy the view and not the array, and the array of one
+// iteration would be gone when the next reads it. So a cycle through such a
+// function is not lowered; its calls stay calls
+// (docs/spec/85-discipline.md §2).
+func variadicParameter(fn *ast.FunctionStatement) bool {
+	if fn == nil {
+		return false
+	}
+	for _, param := range fn.Parameters {
+		if param != nil && param.Variadic {
+			return true
+		}
+	}
+	return false
 }
 
 // InlineHelperShape reports whether fn is a leaf without loops: it calls no
@@ -233,7 +262,8 @@ func InlineHelperShape(fn *ast.FunctionStatement, functions map[string]*ast.Func
 // SelfTailLoop reports whether fn recurses exactly through self tail calls in
 // loop-lowerable (body result) position. The C backend compiles such a
 // function's body to a loop, reusing the frame (Oak.Discipline: tail steps
-// consume no stack depth).
+// consume no stack depth). A function with a variadic parameter is not
+// lowered (variadicParameter).
 func SelfTailLoop(fn *ast.FunctionStatement) bool {
 	return selfTailLoop(fn)
 }
@@ -241,7 +271,8 @@ func SelfTailLoop(fn *ast.FunctionStatement) bool {
 // TrampolineLowerable reports whether a group of mutually tail-recursive
 // functions can be merged into one state-machine loop by the backend: every
 // member exists, all signatures are syntactically identical (equal syntax
-// implies equal type), and each member's calls to group members are exactly
+// implies equal type), none takes a variadic parameter (variadicParameter),
+// and each member's calls to group members are exactly
 // one invocation in its body's result position. This is the single decision
 // procedure shared by the analyzer and the backend, so no cycle is accepted
 // as lowered without actually being lowered.
@@ -259,7 +290,7 @@ func TrampolineLowerable(members []string, functions map[string]*ast.FunctionSta
 	reference := functions[members[0]]
 	for _, name := range members {
 		fn := functions[name]
-		if fn.Receiver != nil || len(fn.TypeParams) > 0 {
+		if fn.Receiver != nil || len(fn.TypeParams) > 0 || variadicParameter(fn) {
 			return false
 		}
 		if !sameSignature(reference, fn) {
@@ -333,7 +364,7 @@ func resultInvocationOfAny(body ast.Expression, members map[string]bool) *ast.In
 }
 
 func selfTailLoop(fn *ast.FunctionStatement) bool {
-	if fn == nil || fn.Name == nil || fn.Body == nil {
+	if fn == nil || fn.Name == nil || fn.Body == nil || variadicParameter(fn) {
 		return false
 	}
 	name := fn.Name.Value
