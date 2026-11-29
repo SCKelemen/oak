@@ -47,6 +47,42 @@ and encodes into a reusable destination of the same capacity.
 python3 benchmarks/stdlib/run.py --only strings/utf16 --samples 11 --output /tmp/oak-utf16.json
 ```
 
+## Four-byte UTF-8 input on ARM64 and Wasm, 2026-11-29
+
+For valid UTF-8, a scalar count equal to the byte length divided by four
+implies that every scalar takes four bytes. The UTF-32 writer in
+`f28ed40f` uses fixed-width reads in this case. The UTF-16 sizer in
+`c3de0c60` doubles the count, saving a second scan for surrogate pairs.
+
+The table gives the reduction from `c3d59803` for 128 KiB of repeated
+🙂🚀🧭🌍. Each native trial alternated the two generated libraries in one
+process, with 32 conversions per batch, four warm-up pairs and 31 timed
+pairs. Each cell reports the median of three trials' median paired
+reductions in process CPU time. Both builds used `-O2` on an Apple M5 Max.
+Linux ran in an ARM64 container with the benchmark pinned to one virtual
+CPU. The Wasm column measures fuel consumed by one complete conversion in
+Wasmtime.
+
+| Output | macOS Clang 21 | Linux GCC 12 | Direct Wasm fuel |
+| --- | ---: | ---: | ---: |
+| UTF-16 units | 8.5% | 20.6% | 16.5% |
+| UTF-32 units | 9.5% | 55.6% | 22.5% |
+| UTF-16 big-endian bytes | 7.1% | 18.9% | 14.3% |
+
+Across the three trials, the Linux UTF-32 reduction ranged from 51% to 58%.
+For mixed ASCII, Greek, CJK and emoji text, median native time changes for
+the three outputs ranged from 1.0% faster to 1.7% slower across the two
+platforms. The mixed Wasm path used 14–16 additional fuel per conversion.
+ASCII fuel was identical. The three-export Wasm module grew from 6,581 to
+6,935 bytes.
+
+The standard runner verifies every output unit before measuring these workloads.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_supplementary --samples 11 --output /tmp/oak-wide-utf16.json
+python3 benchmarks/stdlib/run.py --only strings/utf32_supplementary --samples 11 --output /tmp/oak-wide-utf32.json
+```
+
 ## Short stream copies on ARM64, 2026-11-29
 
 The original limited-write result used one C reference, a call to the system
