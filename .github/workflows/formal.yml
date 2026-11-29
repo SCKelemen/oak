@@ -43,7 +43,8 @@ jobs:
       - name: Check the production SAT model, enqueue, watch search and propagation queue
         working-directory: spec/lean
         run: |
-          lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists
+          lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATRecordCopy
+          lake env lean CheckSATRecordCopy.lean
           lake env lean CheckSATWatchSearch.lean
           lake env lean CheckSATWatchSemantics.lean
           lake env lean CheckSATPropagationQueue.lean
