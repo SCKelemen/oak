@@ -6,6 +6,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/callgraph"
 )
 
 // The program's call graph (docs/notes/optimizer-search-2026-09.md "An
@@ -207,55 +208,15 @@ func (g *CallGraph) Unreachable() []string {
 // sorted; a component of more than one member, or one calling itself, is
 // recursion.
 func (g *CallGraph) Components() [][]string {
-	// Tarjan's algorithm over the function nodes; the root is left out.
-	index := map[string]int{}
-	low := map[string]int{}
-	onStack := map[string]bool{}
-	var stack []string
-	var components [][]string
-	next := 0
-	var strong func(name string)
-	strong = func(name string) {
-		index[name] = next
-		low[name] = next
-		next++
-		stack = append(stack, name)
-		onStack[name] = true
-		for _, e := range g.Nodes[name].Out {
-			callee := e.Callee.Name
-			if _, visited := index[callee]; !visited {
-				strong(callee)
-				if low[callee] < low[name] {
-					low[name] = low[callee]
-				}
-			} else if onStack[callee] && index[callee] < low[name] {
-				low[name] = index[callee]
-			}
-		}
-		if low[name] == index[name] {
-			var component []string
-			for {
-				top := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				onStack[top] = false
-				component = append(component, top)
-				if top == name {
-					break
-				}
-			}
-			sort.Strings(component)
-			components = append(components, component)
-		}
-	}
 	names := make([]string, 0, len(g.Nodes))
 	for name := range g.Nodes {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	for _, name := range names {
-		if _, visited := index[name]; !visited {
-			strong(name)
-		}
+	components := callgraph.Components(names, func(name string) []*CallEdge { return g.Nodes[name].Out },
+		func(edge *CallEdge) string { return edge.Callee.Name })
+	for _, members := range components {
+		sort.Strings(members)
 	}
 	return components
 }
