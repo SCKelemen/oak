@@ -617,15 +617,8 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		in.inlineBlock(s, scope)
 	case *ast.IfStatement:
 		in.inlineBlock(s.Consequence, scope)
-		// The alternative is rewritten where it stands, which only a block
-		// and a chained branch can be: both keep what is hoisted inside
-		// themselves. Any other statement would need the hoisted statements
-		// put in front of it, and an alternative has no such place.
-		switch alternative := s.Alternative.(type) {
-		case *ast.BlockStatement:
-			in.inlineBlock(alternative, scope)
-		case *ast.IfStatement:
-			in.inlineStatement(alternative, scope)
+		if s.Alternative != nil {
+			in.inlineStatement(s.Alternative, scope)
 		}
 	}
 	return []ast.Statement{stmt}

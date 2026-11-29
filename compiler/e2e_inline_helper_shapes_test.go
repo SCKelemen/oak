@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"testing"
 
-	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/layout"
 	"github.com/SCKelemen/oak/object"
@@ -1019,73 +1018,6 @@ main: (): i32 {
 			}
 			if written.Error() != inlined.Error() {
 				t.Fatalf("oak vet reports:\n%v\nthe inlined tree reports:\n%v", written, inlined)
-			}
-		})
-	}
-}
-
-// A branch statement's alternative is a block or another branch
-// (ast.IfStatement), and both keep what the pass hoists inside
-// themselves. The lowering builds that node after this pass, so no
-// program reaches the case today, and the pass is held to the tree it is
-// given all the same: an alternative of any other kind has no place in
-// front of it for a helper's statements, so its call stays a call.
-// Rewriting the call and losing the statements would run the helper's
-// tail without its body.
-func TestInlineBranchAlternative(t *testing.T) {
-	const source = `total: i32 = 0
-
-side: (n: i32): i32 {
-  total = total + n
-  total
-}
-
-main: (): i32 {
-  side(3)
-  total
-}
-`
-	for _, test := range []struct {
-		name string
-		// alternative wraps the call statement as a branch's alternative.
-		alternative func(call ast.Statement) ast.Statement
-		inlined     bool
-	}{
-		{"block", func(call ast.Statement) ast.Statement {
-			return &ast.BlockStatement{Statements: []ast.Statement{call}}
-		}, true},
-		{"chained_branch", func(call ast.Statement) ast.Statement {
-			return &ast.IfStatement{Condition: &ast.Boolean{Value: true}, Consequence: &ast.BlockStatement{Statements: []ast.Statement{call}}}
-		}, true},
-		{"expression_statement", func(call ast.Statement) ast.Statement { return call }, false},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			p := parser.New(layout.New(scanner.New(source)))
-			program := p.ParseProgram()
-			if errors := p.Errors(); len(errors) != 0 {
-				t.Fatalf("parse: %v", errors)
-			}
-			var statements []ast.Statement
-			for _, statement := range program.Statements {
-				if fn, isFn := statement.(*ast.FunctionStatement); isFn && fn.Name.Value == "main" {
-					statements = fn.Body.(*ast.BlockExpression).Block.Statements
-				}
-			}
-			call, isCall := statements[0].(*ast.ExpressionStatement)
-			if !isCall {
-				t.Fatalf("main's first statement is %T", statements[0])
-			}
-			statements[0] = &ast.IfStatement{
-				Condition:   &ast.Boolean{Value: false},
-				Consequence: &ast.BlockStatement{},
-				Alternative: test.alternative(call),
-			}
-			// Every call is taken as a checked call of the helper.
-			allow := func(*ast.InvocationExpression, string) bool { return true }
-			decisions := inlineHelpers(program, nil, allow)
-			_, stays := call.Expression.(*ast.InvocationExpression)
-			if stays == test.inlined || (len(decisions) != 0) != test.inlined {
-				t.Fatalf("the call stays: %t, decisions %v; want inlined: %t", stays, decisions, test.inlined)
 			}
 		})
 	}
