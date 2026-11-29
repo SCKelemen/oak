@@ -111,3 +111,31 @@ TestClientUsesGeneratedMethod: (): () {
   denied: Bool = check_client(.PermissionDenied) ? | .Ok(value) => value | .Err(e) => false
   test_check(success && denied, u32(205))
 }
+
+head_handler: (req: http.Request): status.Code {
+  _ = http.response_header(req, "Set-Cookie", "discarded")
+  _ = http.response_header(req, "Set-Cookie", "a=1")
+  _ = http.add_response_header(req, "Set-Cookie", "b=2")
+  http.text(req, u32(200), "hello")
+}
+
+recorded_head: (ex: httptest.Exchange): Result[Bool, status.Code] {
+  out: [3]u8
+  response: httptest.Response = try httptest.response(ex, span(&out))
+  first: u32 = try httptest.response_header(ex, "set-cookie", span(&out))
+  first_ok: Bool = first == u32(3) && bytes.equal(view(&out), str_bytes("a=1"))
+  second: u32 = try httptest.response_header_at(ex, "SET-COOKIE", u32(1), span(&out))
+  second_ok: Bool = second == u32(3) && bytes.equal(view(&out), str_bytes("b=2"))
+  absent: Bool = httptest.response_header_at(ex, "Set-Cookie", u32(2), span(&out)) ? | .Ok(n) => false | .Err(e) => status.number(e) == u32(5)
+  length: u32 = try httptest.response_header(ex, "Content-Length", span(&out))
+  .Ok(response.status == u32(200) && response.size == u32(0) && first_ok && second_ok && absent && length == u32(1) && out[0] == u8(53))
+}
+
+TestHeadAndRepeatedHeaders: (): () {
+  httptest.request("HEAD", "/item", str_bytes("")) ? | .Err(e) => { test_check(false, u32(207)) } | .Ok(ex) => {
+    ran: status.Code = httptest.run(ex, head_handler)
+    ok: Bool = recorded_head(ex) ? | .Ok(value) => value | .Err(e) => false
+    httptest.close(ex)
+    test_check(status.number(ran) == u32(0) && ok, u32(208))
+  }
+}

@@ -55,7 +55,7 @@ translation-verification authority. See the
 
 Global writes, mutable or measured globals read at run time, linker-section
 placement, load-time initializers, external bodies, dispatch, methods, function
-values, memory, arrays, spans, strings, recursive or indexed (GADT) sums,
+values, linear memory, spans, strings, recursive or indexed (GADT) sums,
 aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
 operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
@@ -161,6 +161,18 @@ aggregate's zero value: tag 0 with zero payloads. Constructor literals are
 metadata, never discriminants ([metadata separation](30-adts-patterns.md#11-metadata-separation)).
 At most 64 leaves fit one value. Open, refined, Unit-carrying, recursive and
 indexed (GADT) aggregates refuse.
+
+Fixed-size owned arrays with 1 to 64 scalar leaves flatten in increasing
+index order. Literal elements evaluate from left to right. Reading by an
+integer index checks the full index width and traps outside the array.
+In-range literal indices select the element directly. A variable read uses
+a balanced decision tree over the scalar leaves. Stores check the full index width as well. They update only the selected
+element of an owned local, including a field or fixed array nested inside it.
+Each index evaluates once in source order. The final bounds check follows
+evaluation of the stored value. `len` evaluates its owned-array argument
+once before returning its declared element count. Array parameters
+and results use the scalar ABI; narrow leaves receive the same entry checks
+as scalar arguments.
 
 Record literals evaluate their initializers in source order. Field reads,
 field assignment through a local path and whole-value assignment rebind leaves;
@@ -431,8 +443,8 @@ adjacent edges fall through. Conditional edges keep lazy `if/else` transfers;
 all incoming phi values are captured before any destination local is written.
 Calls, dead-result traps, signed division overflow behavior, and all entry Bool
 guards remain. A 127-block cap reserves the byte validator's 128 control frames
-for forward labels, the function, and an internal `if`. Larger accepted CFGs and
-unmatched loops keep dispatch. Existing direct/loop/diamond fixtures are unchanged.
+for forward labels, the function, and an internal `if`. The emitter admits up to 256 CFG blocks per function. Larger
+forward graphs within this limit and unmatched loops use dispatch. Existing direct/loop/diamond fixtures are unchanged.
 
 This is generic bounded lowering, not a new optimization candidate or DAG node
 per block. The raw compatibility API consumes checked CFGs; production
@@ -449,8 +461,8 @@ formal translation verification.
 Tests execute retained pre-change bytes and current output against reference
 results. Another 64 generated graphs exercise 2,304 input pairs with shared
 joins, edge arguments, early returns, inverted polarity and shuffled blocks.
-Depth-boundary tests execute both the 127-block forward path and 128-block
-fallback, including unused trapping signed division at maximum nesting.
+Boundary tests execute the 127-block forward path and the 128- and
+256-block dispatcher paths, including unused trapping signed division at maximum nesting.
 Nested Unit calls also exposed a shared projection bug: structured DFS collected
 memory metadata in a different order from CFG scanning. The projector now sorts
 metadata by exact operation site before the unchanged authority comparison; it

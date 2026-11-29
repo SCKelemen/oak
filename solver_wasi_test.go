@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
 )
 
@@ -28,6 +31,82 @@ func TestWASISolver(t *testing.T) {
 		}
 		return string(out)
 	}
+	t.Run("cancellation bitmap", func(t *testing.T) {
+		cmd := exec.CommandContext(t.Context(), "node", "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, "bdd", "--worker", "0")
+		checkOakCancellationBitmap(t, cmd)
+	})
+	t.Run("CLI", func(t *testing.T) {
+		source := filepath.Join("prove", "testdata", "solver-backends.oak")
+		code, out := oak(t, "prove", "--solver", "wasm", "--solver-module", module, "--cross", "go", source)
+		if code != 0 || !strings.Contains(out, "the Go lowering and decider agree") || !strings.Contains(out, "1 decided") {
+			t.Fatalf("proof exited %d: %s", code, out)
+		}
+		missing := filepath.Join(t.TempDir(), "missing.wasm")
+		code, out = oak(t, "prove", "--solver", "wasm", "--solver-module", missing, source)
+		if code != 2 || !strings.Contains(out, "unavailable") {
+			t.Fatalf("missing solver exited %d: %s", code, out)
+		}
+	})
+	t.Run("source and problem frames", func(t *testing.T) {
+		src := []byte("twice: (x: u32): u32 = x + x\neven: theorem (x: u32) { twice(x) == x * u32(2) }\nwrong: theorem (x: u32) { x != x }\n")
+		names := []oakTheorem{{Name: "even"}, {Name: "wrong"}}
+		lines := strings.Split(strings.TrimSpace(run("bdd", encodeProblems(names, [][]byte{src}, 0, 4096))), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("source verdicts: %q", lines)
+		}
+		for i, line := range lines {
+			verdict, index, err := parseOakVerdict(line)
+			if err != nil || index != i || int(verdict.Status) != i || !verdict.Lowered {
+				t.Fatalf("source theorem %s: %q, %v", names[i].Name, line, err)
+			}
+		}
+		p := cnfParameterFrame()
+		parameter := asm.Problem{Words: p[4:], Terms: 1, Leaves: 1}
+		line := run("bdd", encodeProblems([]oakTheorem{{Problems: []asm.Problem{parameter}}}, nil, 0, 64))
+		verdict, index, err := parseOakVerdict(line)
+		if err != nil || index != 0 || verdict.Status != 1 || verdict.Lowered {
+			t.Fatalf("serialized false parameter: %q, %v", line, err)
+		}
+		cnf := encodeSolverTestWords(p)
+		output := run("cnf", cnf)
+		answer, err := prove.ParseSolverOutput(output, true)
+		if err != nil || !answer.Satisfiable || !satisfies([][]int{{-1}}, answer.Model) {
+			t.Fatalf("WASI CNF model: %q, %v", output, err)
+		}
+		if invalid := run("cnf", append(cnf, 0)); invalid != "s UNKNOWN 7\n" {
+			t.Fatalf("overlong CNF frame: %q", invalid)
+		}
+	})
+	t.Run("CNF proof", func(t *testing.T) {
+		src, err := os.ReadFile(filepath.Join("prove", "testdata", "solver-backends.oak"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		model, err := compiler.New().WithSource("claim.oak", string(src)).SemanticModel().Get()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, reason, err := prove.ProblemFor(model, "advance_step", "interleaved", asm.NodeBudget)
+		if err != nil || reason != "" {
+			t.Fatalf("lower theorem: %s, %v", reason, err)
+		}
+		frame := append([]uint32{uint32(len(p.Words)), asm.NodeBudget, uint32(p.Terms)*6144 + 65536, OakSATBudget}, p.Words...)
+		output := run("cnf", encodeSolverTestWords(frame))
+		answer, err := prove.ParseSolverOutput(output, true)
+		if err != nil || !answer.Unsatisfiable {
+			t.Fatalf("missing UNSAT verdict: %v", err)
+		}
+		var formula strings.Builder
+		for _, line := range strings.Split(output, "\n") {
+			if strings.HasPrefix(line, "p cnf ") || strings.HasPrefix(line, "f ") {
+				formula.WriteString(strings.TrimPrefix(line, "f "))
+				formula.WriteByte('\n')
+			}
+		}
+		if _, err := prove.CheckLRAT(formula.String(), answer.Certificate); err != nil {
+			t.Fatal(err)
+		}
+	})
 	chain := unitChain(1025)
 	sat, err := encodeOakSATInput(cnfOf(len(chain), chain), OakSATBudget)
 	if err != nil {

@@ -3,6 +3,7 @@
 # a stray `go build` output once committed by mistake
 /state
 *.test
+/.zig-cache/
 verify_golden
 spec/lean/.lake/
 spec/lean/lake-manifest.json

@@ -58,6 +58,11 @@ type Options struct {
 	// (docs/spec/90-backend.md section 10). Off by default: the generated C
 	// then stands on its own lines for backend inspection.
 	LineDirectives bool
+	// DebugInfo makes the #line directives' files absolute, for the DWARF
+	// line tables a C compiler writes from them under -g: a debugger
+	// resolves a relative name against the directory the build ran in
+	// (docs/spec/90-backend.md section 10). It implies LineDirectives.
+	DebugInfo bool
 	// NativeAsm realizes asm units through the Oak assembler's own encoder
 	// into a companion object (EmitAsmObject) instead of inline __asm__
 	// text the C toolchain assembles (docs/spec/94-assembler.md §9).
@@ -277,6 +282,15 @@ func (comp Compilation) WithAsmUnit(path, text string) Compilation {
 // directives mapping functions and statements to their Oak source lines.
 func (comp Compilation) WithLineDirectives() Compilation {
 	comp.options.LineDirectives = true
+	return comp
+}
+
+// WithDebugInfo returns a compilation whose generated C carries #line
+// directives with absolute file paths, from which a C compiler run with -g
+// writes DWARF line tables that name the Oak sources.
+func (comp Compilation) WithDebugInfo() Compilation {
+	comp.options.LineDirectives = true
+	comp.options.DebugInfo = true
 	return comp
 }
 
@@ -795,6 +809,7 @@ func (comp Compilation) EmitC() Stage[string] {
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)
+		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}
@@ -849,6 +864,7 @@ func (comp Compilation) EmitNative(format asm.ObjectFormat) Stage[NativeOutput] 
 		generator.SetStrictAdmission(comp.options.Profile == "strict")
 		generator.SetSourceFile(lowered.Model.Tree.Source.Path)
 		generator.SetLineDirectives(comp.options.LineDirectives)
+		generator.SetAbsoluteLinePaths(comp.options.DebugInfo)
 		if lowered.Model.Tree.Modules != nil {
 			generator.SetAbstractAliases(lowered.Model.Tree.Modules.Abstract)
 		}

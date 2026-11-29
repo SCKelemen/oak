@@ -401,3 +401,70 @@ go test ./compiler -run '^$' -bench '^BenchmarkCompileWithSyntaxWalk$' -benchmem
    absent to read to write. Measure nested parser lookahead, dense recursive
    graphs, memory peaks and incremental
    latency on a representative corpus before setting a frontend budget.
+
+### Follow-up on returned match payloads
+
+At `40d236d3`, a function could match a variant carrying a view of a local
+array in one arm and a variant carrying a parameter view in another. When
+both arms called their payload `v`, the checker attributed both returns
+to the last scrutinee it visited. Renaming one binding changed the verdict.
+A later, unused local payload could also cause a valid return to fail.
+Separately, slicing an owned array copied into a payload binding could
+return a view of the callee's stack.
+
+The return checker now resolves each payload use in its lexical scope and
+follows the selected variant and record fields. It distinguishes a copied
+array from an array field reached through a caller's descriptor. Eight of
+the 15 return-origin regressions had the wrong verdict on the baseline,
+including a return from the wrong one of two caller regions at the same depth.
+
+Shadowing could also erase a live outer loan. Once the arm ended, the
+checker admitted a write to an array that an outer view still observed.
+The checker now keeps shadowed descriptors and their reborrow edges live
+under private names until the arm ends. When a payload binds the scrutinee's
+own name, the type checker preserves the payload's type and the C emitter
+captures the scrutinee before declaring the payload. All 23 source cases
+pass. The C executable and interpreter each select bytes 17 and 25 from
+the two arms of a match over `Boxed[Packet[R]]` and recover the original
+view after an inner binding of the same name ends.
+
+In `spec/lean/Oak/ReturnedMatchBorrow.lean`, `eval_origin` proves the
+computed set includes every owner that evaluation can select in the modeled
+fragment. `admitted_owner` proves each selected owner belongs to the
+signature's allowed set. Given that these owners outlive the callee,
+`accepted_return_wf` proves returning the descriptor preserves the existing
+escape model's live-loan invariant. `rename_owners`, `rename_child` and
+`restore_renamed_loans` establish that renaming live descriptors preserves
+their owners, preserves suspension under injective renaming and restores
+the original loan graph on applying the inverse. The compiler and the executable
+Lean rule agree on 32 generated return-origin programs. A proof that arbitrary Oak syntax,
+types and match projections lower to this model remains open.
+
+The following medians cover five alternating baseline and revised samples
+on an Apple M5 Max, with four logical CPUs and 200 ms per benchmark.
+Both revisions checked the same pretyped trees. Times vary on this shared
+host. The 128-arm case allocated 15,257 additional bytes per check and
+made 111 fewer allocations. Functions without region returns skip the
+return-origin traversal.
+
+| Borrow-check workload | Time per check, baseline → revised | Bytes per check, baseline → revised | Allocations, baseline → revised |
+| --- | ---: | ---: | ---: |
+| 2 sibling match arms | 9.9 → 9.2 µs | 9,640 → 9,400 | 100 → 102 |
+| 32 sibling match arms | 54.1 → 58.0 µs | 37,960 → 41,376 | 430 → 411 |
+| 128 sibling match arms | 214.9 → 237.0 µs | 128,584 → 143,841 | 1,486 → 1,375 |
+| 128-function scalar chain, local | 239.3 → 219.2 µs | 226,561 → 213,889 | 2,006 → 1,747 |
+| 128-function scalar chain, store | 222.0 → 209.2 µs | 227,556 → 214,880 | 2,024 → 1,765 |
+
+A separate 128-arm case that shadows a live outer view on every arm
+took 282.3 µs, 149,144 bytes and 1,760 allocations on the revised checker.
+The baseline loses the outer loan on the first arm.
+
+Run `go test ./borrowchecker -run '^$' -bench 'Benchmark(ReturnedMatchBorrow|BorrowCheckCallChain)$' -cpu=4 -benchmem -benchtime=200ms -count=5`
+with the same benchmark on both revisions to repeat the comparison.
+
+One backend gap remains reproducible on both revisions. A generic variant
+carrying a view directly, such as `Boxed[View[u8,R]]`, passes source
+checking. The C backend cannot specialize this argument shape and emits
+`OAK_UNRESOLVED_VARIANT`, which Clang rejects. The runtime test uses a
+named region-carrying record as its generic argument. Direct-view cases
+exercise source checking and the Lean correspondence.

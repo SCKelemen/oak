@@ -1,3 +1,5 @@
+import Oak.Modules
+
 namespace Oak.Monomorphization
 
 /-! # Generic-ADT monomorphization
@@ -13,8 +15,45 @@ every payload while touching nothing else. Laws proven:
   lowering of `Oak.ADTSemantics` transfers to every instantiation);
 - payloads are substituted exactly, and payload-less variants stay
   payload-less;
-- instantiation identity is the argument list: mangling two instantiations
-  of one template collides only when their argument atoms collide. -/
+- agreement on instantiated variants forces agreement on the arguments they use;
+- the fallback symbol preserves the template and all argument atoms, even
+  when underscores make their customary flat spelling ambiguous. -/
+
+open Oak.Modules.Mangle
+
+/-- Components in a disambiguated specialization symbol (after its fixed
+compiler prefix). This follows the Go escape and trailing separator for
+each component. The template name is the first component. -/
+def encodeArgs : List (List Nat) → List Nat
+  | [] => []
+  | component :: rest => escape component ++ 95 :: 95 :: encodeArgs rest
+
+/-- A collision in the escaped form identifies the entire ordered tuple. -/
+theorem encodeArgs_injective (xs ys : List (List Nat))
+    (hx : ∀ x ∈ xs, Runes x) (hy : ∀ y ∈ ys, Runes y)
+    (heq : encodeArgs xs = encodeArgs ys) : xs = ys := by
+  induction xs generalizing ys with
+  | nil =>
+    cases ys with
+    | nil => rfl
+    | cons y ys =>
+      have h := congrArg List.length heq
+      simp [encodeArgs] at h
+  | cons x xs ih =>
+    cases ys with
+    | nil =>
+      have h := congrArg List.length heq
+      simp [encodeArgs] at h
+    | cons y ys =>
+      have hx' := hx x (by simp)
+      have hy' := hy y (by simp)
+      have h := congrArg splitDouble heq
+      simp only [encodeArgs, splitDouble_append _ _ (escape_noDouble x hx') (escape_lastNe95 x hx'),
+        splitDouble_append _ _ (escape_noDouble y hy') (escape_lastNe95 y hy'), Option.some.injEq,
+        Prod.mk.injEq] at h
+      have head := escape_injective x y hx' hy' h.1
+      have tail := ih ys (fun z hz => hx z (by simp [hz])) (fun z hz => hy z (by simp [hz])) h.2
+      rw [head, tail]
 
 /-- A payload type over parameters: a parameter reference or a ground type. -/
 inductive PayloadType (α : Type)

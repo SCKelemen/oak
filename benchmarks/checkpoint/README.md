@@ -35,3 +35,15 @@ Each release build measures the cold and repeated Node paths on the same host. T
 The two builds produced byte-identical command modules and byte-identical reactors. Each of the six native and reactor interfaces wrote a record that all six could read, using unchanged committed bytes copied between the hosts' local filesystems. A separate experiment with both operating systems accessing a single live Lima VirtioFS directory encountered a stale guest lookup after a host rename. Use local stores and transfer committed records between hosts.
 
 A second qualification at `868b678f` produced identical bytes for each native executable, the WASI command, and the reactor. Both installed archives passed again on each host, including upgrades from `59a78ba8` and all 36 writer/reader combinations. Under heavier concurrent host load, repeated Node reads measured 0.147 ms p50 and 5.52 ms p99 on macOS and 0.066 ms p50 and 0.27 ms p99 on Linux. One-shot Node reads on the same runs measured 367.42 ms and 149.59 ms p50 respectively. Each release's checksummed JSON reports retain every sample.
+
+## Native upgrade performance
+
+When the qualification has a previous native binary, it runs both installed
+commands on the same store with the same 4 KiB payloads. The two binaries
+alternate first position over 100 put/get pairs each. The report includes
+every child-process CPU observation, including process startup, and the
+candidate-to-previous ratio for each operation. The gate permits each CPU
+median to increase by up to 40%. Wall times and peak RSS are recorded
+separately. In same-binary controls on an Apple M5 Max, ten macOS rounds
+ranged from 0.97× to 1.03× and sixteen Debian ARM64 VM rounds ranged
+from 0.91× to 1.11× across the two operations.

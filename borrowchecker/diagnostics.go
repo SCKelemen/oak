@@ -3,6 +3,7 @@ package borrowchecker
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
@@ -99,6 +100,15 @@ func (bc *BorrowChecker) reportBorrow(node ast.Node, code diagnostic.Code, title
 	return d
 }
 
+// A joined custody state keeps a source site from a path reaching the use.
+func (bc *BorrowChecker) reportConsumed(node ast.Node, owner, message string) *diagnostic.Diagnostic {
+	d := bc.reportBorrow(node, CodeResourceUsedAfterConsume, message)
+	if site := bc.consumedOwners[owner]; site != nil {
+		d.AddSecondary(diagnostic.NodeToRange(site), "this operation moved or handed back the buffer")
+	}
+	return d
+}
+
 // RegionFact is a region as the borrow checker knew it when it recorded an
 // assumption: the half-open element range [Lo, Hi) when Known, otherwise a
 // symbolic region.
@@ -186,7 +196,14 @@ func (bc *BorrowChecker) firstActiveBorrow(owner string, kind borrowKind) (strin
 		return "", borrowInfo{}, false
 	}
 	name := names[0]
-	return name, bc.activeBorrows[name], true
+	return borrowDisplayName(name), bc.activeBorrows[name], true
+}
+
+func borrowDisplayName(name string) string {
+	if key, hidden := strings.CutPrefix(name, "$arm:"); hidden {
+		_, name, _ = strings.Cut(key, ":")
+	}
+	return name
 }
 
 func (bc *BorrowChecker) addBorrowContext(d *diagnostic.Diagnostic, borrowName string, info borrowInfo, message string) {

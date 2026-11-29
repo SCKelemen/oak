@@ -7,9 +7,11 @@ package main
 import "C"
 
 import (
+	"context"
 	"crypto/tls"
 	"net"
 	"net/netip"
+	"sync"
 	"time"
 	"unsafe"
 
@@ -29,8 +31,34 @@ func oak_http_client(protocol, version C.uint32_t, roots unsafe.Pointer, n C.siz
 	return addHandle(&webClients, c, err)
 }
 
+type fetchResult struct {
+	info responseInfo
+	err  error
+}
+
+var httpCompletions = sync.Pool{New: func() any { return make(chan fetchResult, 1) }}
+
+// An exported C call runs on the Oak caller's locked OS thread. Let Go's
+// network poller resume the exchange on any worker. Joining here also bounds
+// every access to the caller's spans by the lifetime of this ABI call.
+func fetchFromOak(c *httpClient, ctx context.Context, method, url, media string, body, dst []byte, direct bool) (responseInfo, error) {
+	done := httpCompletions.Get().(chan fetchResult)
+	go func() {
+		info, err := c.fetchBody(ctx, method, url, media, body, dst, direct)
+		done <- fetchResult{info, err}
+	}()
+	res := <-done
+	httpCompletions.Put(done)
+	return res.info, res.err
+}
+
 //export oak_http_fetch
 func oak_http_fetch(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsafe.Pointer, un C.size_t, ct unsafe.Pointer, cn C.size_t, p unsafe.Pointer, n C.size_t, out unsafe.Pointer, cap C.size_t, meta unsafe.Pointer, count C.size_t, ms C.uint32_t) C.int64_t {
+	return oak_http_fetch_mode(id, m, mn, u, un, ct, cn, p, n, out, cap, meta, count, ms, 0)
+}
+
+//export oak_http_fetch_mode
+func oak_http_fetch_mode(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsafe.Pointer, un C.size_t, ct unsafe.Pointer, cn C.size_t, p unsafe.Pointer, n C.size_t, out unsafe.Pointer, cap C.size_t, meta unsafe.Pointer, count C.size_t, ms, direct C.uint32_t) C.int64_t {
 	c, ok := webClients.get(int64(id))
 	if !ok {
 		return result(0, expired)
@@ -40,7 +68,7 @@ func oak_http_fetch(id C.int64_t, m unsafe.Pointer, mn C.size_t, u unsafe.Pointe
 	}
 	ctx, cancel := deadline(uint32(ms))
 	defer cancel()
-	info, err := c.fetch(ctx, textAt(m, mn), textAt(u, un), textAt(ct, cn), bytesAt(p, n), bytesAt(out, cap))
+	info, err := fetchFromOak(c, ctx, textAt(m, mn), textAt(u, un), textAt(ct, cn), bytesAt(p, n), bytesAt(out, cap), direct != 0)
 	if err != nil {
 		return result(0, err)
 	}

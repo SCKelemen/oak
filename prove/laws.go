@@ -120,14 +120,16 @@ func LawObligations(tree *compiler.SyntaxTree) error {
 	if errs := p.Errors(); len(errs) != 0 {
 		return fmt.Errorf("prove: law obligations: %s", strings.Join(errs, "; "))
 	}
-	tree.Root.Statements = append(tree.Root.Statements, program.Statements...)
-	return nil
+	return appendGeneratedTheorems(tree, program.Statements)
 }
 
 // Obligations is every generated theorem the prover adds before checking:
 // the protocol invariants' base and step obligations, then the operator
 // laws.
 func Obligations(tree *compiler.SyntaxTree) error {
+	if _, err := proofFunctions(tree.Root); err != nil {
+		return err
+	}
 	if err := ProtocolObligations(tree); err != nil {
 		return err
 	}
@@ -135,6 +137,31 @@ func Obligations(tree *compiler.SyntaxTree) error {
 	// from one state (compiler.ProtocolGuardExclusivity), so a protocol
 	// learns whether its first-line reading and the model checker's
 	// every-line reading coincide.
-	tree.Root.Statements = append(tree.Root.Statements, compiler.ProtocolGuardExclusivity(tree)...)
+	if err := appendGeneratedTheorems(tree, compiler.ProtocolGuardExclusivity(tree)); err != nil {
+		return err
+	}
 	return LawObligations(tree)
+}
+
+// Check the shared function namespace before adding proof obligations. Each
+// generated name must denote exactly the body the generator constructed.
+func appendGeneratedTheorems(tree *compiler.SyntaxTree, generated []ast.Statement) error {
+	if len(generated) == 0 {
+		return nil
+	}
+	names := make(map[string]bool)
+	for _, stmt := range tree.Root.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Receiver == nil {
+			names[fn.Name.Value] = true
+		}
+	}
+	for _, stmt := range generated {
+		name := stmt.(*ast.FunctionStatement).Name.Value
+		if names[name] {
+			return fmt.Errorf("prove: generated theorem %s conflicts with an existing declaration", name)
+		}
+		names[name] = true
+	}
+	tree.Root.Statements = append(tree.Root.Statements, generated...)
+	return nil
 }

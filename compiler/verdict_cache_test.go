@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -202,6 +203,45 @@ func TestVerdictCacheRejectsMalformedDependencyRecords(t *testing.T) {
 	}
 	if verdict, ok := cachedVerdict(dir, "../escape", functions); ok {
 		t.Fatalf("unsafe cache key was accepted: %#v", verdict)
+	}
+}
+
+// A copied compiler on another runner must be able to reuse the same
+// candidate evidence, even when its extraction timestamp differs.
+func TestVerdictCacheKeySurvivesExecutableCopy(t *testing.T) {
+	p := parser.New(layout.New(scanner.New("root: (x: u32): u32 = x\n")))
+	root := p.ParseProgram().Statements[0].(*ast.FunctionStatement)
+	machine := &asm.Function{Name: "root", Arch: asm.ArchArm64, Signature: root}
+	key := verdictCacheKey(machine, root, map[string]*ast.FunctionStatement{"root": root}, "")
+	if !validVerdictCacheKey(key) {
+		t.Fatalf("missing compiler identity in key %q", key)
+	}
+	if expected := os.Getenv("OAK_TEST_COPIED_VERDICT_KEY"); expected != "" {
+		if key != expected {
+			t.Fatalf("copied compiler produced key %s, want %s", key, expected)
+		}
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyPath := filepath.Join(t.TempDir(), filepath.Base(exe))
+	if err := os.WriteFile(copyPath, image, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stamp := time.Unix(123456789, 0)
+	if err := os.Chtimes(copyPath, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), copyPath, "-test.run", "^TestVerdictCacheKeySurvivesExecutableCopy$")
+	cmd.Env = append(os.Environ(), "OAK_TEST_COPIED_VERDICT_KEY="+key)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("copied executable: %v\n%s", err, output)
 	}
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -112,8 +111,20 @@ func (c *httpClient) open(ctx context.Context, method, url, media string, body [
 	if len(body) > messageLimit {
 		return nil, tooLarge
 	}
-	// RoundTrippers may finish consuming a body after Do returns.
-	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(bytes.Clone(body)))
+	req, err := c.request(ctx, method, url, media)
+	if err != nil {
+		return nil, err
+	}
+	if len(body) != 0 {
+		data := &requestBytes{original: body, unread: body}
+		req.Body, req.GetBody, req.ContentLength = data, data.replay, int64(len(body))
+		defer data.detach()
+	}
+	return c.send(req, follow)
+}
+
+func (c *httpClient) request(ctx context.Context, method, url, media string) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, nil)
 	if err != nil {
 		return nil, invalid
 	}
@@ -121,7 +132,9 @@ func (c *httpClient) open(ctx context.Context, method, url, media string, body [
 		return nil, invalid
 	}
 	c.mu.RLock()
-	req.Header = c.headers.Clone()
+	if len(c.headers) > 0 {
+		req.Header = c.headers.Clone()
+	}
 	c.mu.RUnlock()
 	if host := req.Header.Get("Host"); host != "" {
 		req.Host = host
@@ -130,8 +143,14 @@ func (c *httpClient) open(ctx context.Context, method, url, media string, body [
 	if media != "" && req.Header.Get("Content-Type") == "" {
 		req.Header.Set("Content-Type", media)
 	}
-	client := c.client
+	return req, nil
+}
+
+func (c *httpClient) send(req *http.Request, follow bool) (*http.Response, error) {
+	client := &c.client
 	if follow {
+		redirecting := c.client
+		client = &redirecting
 		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
 			if len(via) >= 11 {
 				return status.Error(codes.OutOfRange, "redirect limit exceeded")
@@ -167,20 +186,35 @@ func responseMetadata(resp *http.Response) responseInfo {
 }
 
 func (c *httpClient) fetch(ctx context.Context, method, url, media string, body, dst []byte) (responseInfo, error) {
+	return c.fetchBody(ctx, method, url, media, body, dst, false)
+}
+
+func (c *httpClient) fetchBody(ctx context.Context, method, url, media string, body, dst []byte, direct bool) (responseInfo, error) {
 	resp, err := c.open(ctx, method, url, media, body, false)
 	if err != nil {
 		return responseInfo{}, err
 	}
 	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(min(len(dst), messageLimit))+1))
+	limit := len(dst)
+	if !direct {
+		limit = min(limit, messageLimit)
+	}
+	// HEAD and 304 can advertise the size of a different response's body.
+	// Even when the advertised length fits, read to EOF and enforce bounds.
+	if method != http.MethodHead && !noResponseContent(resp.StatusCode) && resp.ContentLength > int64(limit) {
+		return responseInfo{}, tooLarge
+	}
+	var n int
+	if direct {
+		n, err = readHTTPInto(resp.Body, dst)
+	} else {
+		n, err = readBoundedHTTPBody(resp.Body, dst)
+	}
 	if err != nil {
 		return responseInfo{}, networkError(err)
 	}
-	if len(data) > len(dst) || len(data) > messageLimit {
-		return responseInfo{}, tooLarge
-	}
 	info := responseMetadata(resp)
-	info.size = uint32(copy(dst, data))
+	info.size = uint32(n)
 	return info, nil
 }
 

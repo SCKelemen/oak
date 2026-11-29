@@ -21,7 +21,7 @@ trap 'rm -rf "$work"' EXIT
 CGO_ENABLED=0 go build -buildvcs=true -trimpath -o "$work/oak" .
 info=$(go version -m "$work/oak")
 version=$(echo "$info" | awk '$1 == "mod" && $2 == "github.com/SCKelemen/oak" {print $3}')
-case "$version" in v*+dirty) echo "dirty compiler build" >&2; exit 1 ;; v*) ;; *) exit 1 ;; esac
+case "$version" in v*+dirty) echo "dirty compiler build" >&2; git status --short >&2; exit 1 ;; v*) ;; *) exit 1 ;; esac
 test -z "$tag" || test "$version" = "$tag"
 revision=$(echo "$info" | awk -F'vcs.revision=' 'NF == 2 {print $2}')
 test "$revision" = "$commit"
@@ -30,6 +30,7 @@ name="oak-$version-$host"
 mkdir "$work/$name"
 mv "$work/oak" "$work/$name/oak"
 CGO_ENABLED=1 make -C lib/net native OAK="$work/$name/oak"
+OAK="$work/$name/oak" sh tools/solver-wasi/build.sh "$work/$name/solver.wasm"
 cp README.md stdlib/UNICODE-LICENSE.txt "$work/$name/"
 COPYFILE_DISABLE=1 tar -C "$work" -czf "$dist/$name.tar.gz" "$name"
 (cd "$dist" && shasum -a 256 "$name.tar.gz" > SHA256SUMS)

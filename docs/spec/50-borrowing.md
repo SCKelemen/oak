@@ -478,16 +478,24 @@ they landed and the shape each admits.
    the region argument once per path, and a match arm's payload binding
    (`r ? | .Ok(f) => ...`) reborrows the scrutinee's paths under that
    variant for the arm only — `f.payload` is a borrow inside the arm, and
-   the owner is writable again after the match (the `Result` binding
-   itself stays lexical). A returned variant traces its payload; a bare
+   the arm releases that reborrow on exit. Any other live loans still
+   protect the owner. A returned variant traces its payload; a bare
    variant carries nothing. Provenance is traced statically when the
    lexical borrows have already dropped: a value assembled inside nested
    conditionals is followed through the locals' declarations, record
    literals, and payload bindings back to the region's owners, always as
-   a superset of what the value can hold, so the trace can only reject
-   more. Strings and unions of borrows are outside the path form and fail
-   closed. This is what a derived decoder needs to hand back views
-   (`71-codecs.md` §13a); executed there in both realizations.
+   a superset of what the value can hold. Separate match arms may reuse
+   a payload name. Each use traces to the scrutinee and variant of its
+   own arm. A payload may also bind the name of the scrutinee or an
+   enclosing descriptor. Within the arm that name denotes the payload.
+   The enclosing loan still protects its owner and is visible under its
+   original name after the arm ends. A slice of an inline array copied
+   into a payload binding borrows the local copy and cannot escape. A slice of an array field
+   reached by indexing a caller's view or span borrows the caller's
+   storage. Strings and unions of borrows are outside the path form and fail
+   closed. The derived decoder returns views through named records in
+   both realizations (`71-codecs.md` §13a). The C backend currently lacks
+   specialization for direct view type arguments such as `Boxed[View[u8,R]]`.
 
 5. A view result from a span region, including an array field of one of
    the span's elements (2026-10-05). `run[R]: (s: Span[Ring, R], dom:
