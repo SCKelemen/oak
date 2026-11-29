@@ -816,7 +816,11 @@ naming the import to add (`encode` needs `import("json")`, text needs
   tree-walking evaluator over the elaborated program. `pub`, sealed imports,
   fresh abstract types, generic packages, and derived declarations behave as
   in a build; the only session-specific rule is that an import may be
-  submitted before it is used. `:obligations` lists the recorded assumptions
+  submitted before it is used. The session's machine-sized types have the
+  host target's data model (`90-backend.md` §2a), so an expression
+  evaluates to what the built program computes; `:intsize` and `:ptrsize`
+  report the widths and override them for the session.
+  `:obligations` lists the recorded assumptions
   the pipeline left standing for the session program — unsafe admissions,
   unbounded loops, unlowered tail cycles, runtime-initialized globals — the
   exact inputs a proof step would take; `:strict` judges declarations under

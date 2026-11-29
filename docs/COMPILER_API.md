@@ -20,7 +20,7 @@ Go 1.27 permits concrete methods to declare their own type parameters. Oak uses 
 c := compiler.New().
     WithSource("main.oak", source).
     WithPackageName("main").
-    WithPlatformSizes(64, 64)
+    WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchRiscv64})
 
 syntax, err := c.SyntaxTree().Get()
 model, err := c.SemanticModel().Get()
@@ -28,6 +28,8 @@ cSource, err := c.EmitC().Get()
 ```
 
 `Compilation` is a value. `With...` methods return modified copies rather than mutating a shared compiler object.
+
+`New` is a compilation for the host target. `WithTarget` names another platform and, with it, the data model of the machine-sized types `int`, `uint`, `ptr` and `uptr` (docs/spec/90-backend.md section 2a): a compilation checks, evaluates and documents a program at the widths it is built with. `WithPlatformSizes` sets those widths apart from the target; it exists for the REPL's `:intsize` and `:ptrsize`, and nothing that is built or proved calls it.
 
 A whole-package build (docs/spec/83-modules.md) replaces `WithSource` with a
 package directory; the module loader resolves `oak.mod`, every imported

@@ -74,7 +74,11 @@ the two C data models `92-ffi.md` §2.4 admits — and the target's data
 model decides Oak's machine-sized `int`, `uint`, `ptr`, `uptr`
 (`Oak.Target.dataModel_lp64_or_ilp32`, `int_bits_32`, `ptr_bits`). The
 target comes from `--target`, else `OAKOS`/`OAKARCH` (each defaulting to the
-host's component, as `GOOS`/`GOARCH` do), else the host. A **processor**
+host's component, as `GOOS`/`GOARCH` do), else the host. A command without
+`--target` (`oak vet`, `oak prove`, `oak doc`, `oak mod api`, the REPL, the
+language server) checks, evaluates and documents the program for the host
+under that same data model, never under one of its own (`compiler.New`;
+`115-tooling.md` §1). A **processor**
 (`--cpu`, else `OAKCPU`, else the target's default) is passed to the C
 compiler as `-mcpu`: `cortex_m0`, `cortex_m3`, `cortex_m7`, `cortex_m33`,
 … for Cortex-M (default `cortex_m4`); `generic_rv32+m`/`generic_rv64+m` — soft

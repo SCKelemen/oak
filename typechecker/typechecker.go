@@ -12,6 +12,7 @@ import (
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/token"
 )
 
@@ -572,8 +573,8 @@ type TypeChecker struct {
 	// struct(align: N) and per-field align (borrowAlignment).
 	recordDecls  map[string]*ast.RecordLiteral
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
-	intSize      int // Platform size for int/uint (default: 64)
-	ptrSize      int // Platform size for ptr/uptr (default: 64)
+	intSize      int // Width of int/uint: the target's data model (New: the host's)
+	ptrSize      int // Width of ptr/uptr: the target's data model (New: the host's)
 	// checkedExterns marks extern bindings already validated, so the
 	// predeclare pass and the statement pass never double-report.
 	checkedExterns map[*ast.FunctionStatement]bool
@@ -777,8 +778,12 @@ func (e *TypeEnvironment) SetType(name string, typ Type) {
 	}
 }
 
+// New returns a checker for the host target's data model, the one a build
+// that names no target uses (docs/spec/90-backend.md §2a): a checker made
+// without sizes gives the machine-sized types the widths a build gives them.
 func New(env *object.Environment) *TypeChecker {
-	return NewWithPlatformSizes(env, 64, 64) // Default to 64-bit
+	intBits, ptrBits := target.Host().DataModel()
+	return NewWithPlatformSizes(env, intBits, ptrBits)
 }
 
 func NewWithPlatformSizes(env *object.Environment, intSize, ptrSize int) *TypeChecker {
@@ -1979,6 +1984,15 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral {
 			if prim, ok := expected.(*PrimitiveType); ok && tc.isNumericType(prim) {
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
+					// The constant is of the expected type and nothing is
+					// negated in any width. A check of the same expression
+					// without a context comes first for a constructor's
+					// argument (checkPrimitiveConstructor) and records an
+					// `int` negation; kept, it wraps `i64(-5000000000)` to
+					// 32 bits in the interpreter and in the constants the
+					// backend folds with it (docs/spec/25-type-inference.md
+					// section 3a).
+					delete(tc.arithmeticTypes, positionKey(expr.Token))
 					return prim
 				}
 				tc.addCodedError(expr, CodeLiteralRange, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
