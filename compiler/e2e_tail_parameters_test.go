@@ -22,7 +22,9 @@ import "testing"
 // `void`; TestE2ECapturingClosureShapesCompiled and
 // TestMutualTailCallSwapsFunctions cover the clone of a capturing literal
 // and the trampoline, and the program here runs the loop itself through the
-// pointer. The last program has every kind that was always copied
+// pointer. TestE2ELeanFunctionArguments runs that loop too, but its name
+// puts it among the Lean-backed tests, and a run that skips those never
+// builds its C. The last program has every kind that was always copied
 // correctly, so a change to how a temporary is declared meets them too.
 var tailParameterPrograms = []struct{ name, source string }{
 	{"variadic_no_trailing_argument", `
