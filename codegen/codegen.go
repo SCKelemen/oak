@@ -1405,6 +1405,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitBitsRealizationOpen(bitsBuiltin, returnType)
 	}
 
+	cg.emitShortStreamCopy(fn)
+
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.

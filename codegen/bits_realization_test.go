@@ -126,7 +126,7 @@ func TestBitsRealizationIsKeyedToTheEmbeddedPackage(t *testing.T) {
 	forged := function(internal, bitsRealizationContext)
 	forged.Name.Token = token.Token{ByteStart: start, ByteEnd: start + len("count_ones_u32")}
 	forged.EndToken = token.Token{ByteStart: end - 1, ByteEnd: end}
-	if text, ok := bitsDeclarationText(source, forged, "count_ones_u32"); !ok || !strings.HasPrefix(text, "count_ones_u32: (x: u32): u32 { pairs: u32 =") {
+	if text, ok := stdlibDeclarationText(source, forged, "count_ones_u32"); !ok || !strings.HasPrefix(text, "count_ones_u32: (x: u32): u32 { pairs: u32 =") {
 		t.Fatalf("the forged range does not cover the declaration: %q", text)
 	}
 	shifted := function(internal, bitsRealizationContext)

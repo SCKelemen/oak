@@ -648,6 +648,43 @@ private theorem copy_prefix_spec (dst src : Array UInt8) (fuel : Nat)
     rfl
   · simpa using hget
 
+/-- Offsets covered by the constant-width stores in the C short-copy path.
+For one to three bytes it stores the first, middle and last byte. For four
+to 64 it stores a block at each end. -/
+def shortCopyStores (n k : Nat) : Prop :=
+  if n < 4 then k = 0 ∨ k = n / 2 ∨ k = n - 1
+  else
+    let width := if 32 ≤ n then 32 else if 16 ≤ n then 16 else if 8 ≤ n then 8 else 4
+    k < width ∨ (n - width ≤ k ∧ k < n - width + width)
+
+instance (n k : Nat) : Decidable (shortCopyStores n k) := by
+  unfold shortCopyStores
+  split <;> infer_instance
+
+theorem shortCopyStores_iff (n k : Nat) (pos : 0 < n) (small : n ≤ 64) :
+    shortCopyStores n k ↔ k < n := by
+  unfold shortCopyStores
+  split
+  · omega
+  · dsimp only
+    split <;> (try split) <;> (try split) <;> omega
+
+/-- On separate source and destination storage, each store puts the
+corresponding source byte at that offset. Repeated stores agree. The model
+of the optimized stores gives exactly the extracted kernel's result,
+including the untouched suffix and the count returned. -/
+theorem shortCopy_refines_prefix (dst src : Array UInt8) (fuel : Nat)
+    (hd : dst.size < 2 ^ 32) (hs : src.size < 2 ^ 32)
+    (pos : 0 < min dst.size src.size) (small : min dst.size src.size ≤ 64)
+    (hf : min dst.size src.size < fuel) :
+    ∃ n out, copy_prefix dst src fuel = some (n, out) ∧
+      n.toNat = min dst.size src.size ∧ out.size = dst.size ∧
+      ∀ k, out.getD k 0 =
+        (if shortCopyStores n.toNat k then src.getD k 0 else dst.getD k 0) := by
+  obtain ⟨n, out, run, count, size, bytes⟩ := copy_prefix_spec dst src fuel hd hs hf
+  refine ⟨n, out, run, count, size, fun k => ?_⟩
+  simpa only [shortCopyStores_iff n.toNat k (by omega) (by omega)] using bytes k
+
 /-- One in-memory read moves exactly `min(len(dst), unread)` bytes: the
 count, the status (`Ready` when the request was met, `End` when the view
 ran out first), the advanced position, the copied prefix in order, and the

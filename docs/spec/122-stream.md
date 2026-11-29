@@ -441,12 +441,15 @@ no dynamic dispatch from a static constraint):
   the `write_all` clone inlined the literal, `write` and the machine into
   one function with no call in the loop; the `read_full` clone kept one
   direct call to `stream.read` per request.
-- `read` and `write` use the same bounded copy loop. The C emitter proves
-  both byte indices in range. With Apple Clang 21 at `-O2`, the standalone
-  writer checks its cursor and window before copying in 64-byte vector
-  blocks, 8-byte steps, and a scalar tail. The earlier offset-indexed
-  writer emitted a checked store per byte in C. This Clang version already
-  hoisted its check outside the loop.
+- The memory operations share the bounds-proven `copy_prefix` kernel.
+  For a variable length of 1 to 64 bytes, C compilers with
+  `__builtin_memcpy_inline` can copy disjoint regions of four or more
+  bytes using two constant-width blocks, one at each end. For one to three
+  bytes the kernel copies the first, middle and last byte. Repeated stores
+  write the same value. The original forward loop handles overlap, large
+  transfers and constant lengths. The elision audit and
+  `-DOAK_PORTABLE_INTRINSICS` use the Oak body. A source and syntax-tree
+  fingerprint limits this realization to the verified kernel.
 - The contract is not free and is not the same code as `bytes.copy_into`:
   each request pays the two assertions, the `min`, the store of the state
   word, and the machine's status selection, and `bytes.copy_into` has a
@@ -546,6 +549,12 @@ no dynamic dispatch from a static constraint):
   the in-memory one (the machine laws are what bound them), the copy loop
   as a whole over arbitrary callbacks, anything about `streamsim` or
   `streamnative`, and substitution, which is tested.
+- **Short memory copies.** `shortCopyStores_iff` proves that the two
+  blocks or individual stores cover exactly the requested range.
+  `shortCopy_refines_prefix` relates those stores on disjoint storage to
+  the extracted loop's count and every output byte. The compiled kernel
+  is checked against a forward-copy reference across short lengths,
+  unaligned offsets, overlapping spans and exact allocation boundaries.
 - **Positioned memory transfers.** `read_at_spec` and `write_at_spec` prove
   the count, status, cause and all destination bytes for every unsigned
   64-bit offset. Native conformance tests compare nonempty reads at

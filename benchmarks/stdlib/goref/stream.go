@@ -8,11 +8,22 @@ import (
 
 func init() {
 	var input []byte
-	var w, headers *workload
+	var w, headers, limited *workload
 	var headerSrc, headerDst []byte
 	var checkedHeaders bool
 	writers := []writeBench{{width: 17}, {width: 4096}}
+	var src, dst []byte
+	var checked bool
 	setup := func(scale float64) {
+		limitedFrames := scaled(scale, 65536)
+		src = fillBytes(limitedFrames*64, 42)
+		dst = bytes.Repeat([]byte{0xa5}, len(src))
+		limited.items, limited.bytes = uint64(limitedFrames), 0
+		for at := 0; at < len(src); at += 64 {
+			limited.bytes += uint64(src[at] % 65)
+		}
+		checked = false
+
 		for i := range writers {
 			writers[i].setup(scale)
 		}
@@ -77,19 +88,7 @@ func init() {
 		return sum
 	})
 
-	var limited *workload
-	var src, dst []byte
-	var checked bool
-	limited = register("stream/limited_writes", "go", func(scale float64) {
-		frames := scaled(scale, 65536)
-		src = fillBytes(frames*64, 42)
-		dst = bytes.Repeat([]byte{0xa5}, len(src))
-		limited.items, limited.bytes = uint64(frames), 0
-		for at := 0; at < len(src); at += 64 {
-			limited.bytes += uint64(src[at] % 65)
-		}
-		checked = false
-	}, func() uint64 {
+	limited = register("stream/limited_writes", "go", setup, func() uint64 {
 		var sum uint64
 		for at := 0; at < len(src); at += 64 {
 			n := copy(dst[at:at+int(src[at]%65)], src[at:at+64])
