@@ -786,7 +786,45 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    entries the mutator recorded in `dead`, returns `Ok` and leaves the
    same live entries, the same vector and the same cloud as the mutator.
    The proof goes through the model (`assign_eq_join_delta`,
-   `clear_eq_join_delta`) and canonicity (`dotsOf_inj`). The
+   `clear_eq_join_delta`) and canonicity (`dotsOf_inj`). **The public
+   wrappers**, classified by reading the extraction. Direct compositions
+   — a shape check, range searches that do not write, and one call of
+   `dots_assign` or `dots_clear`: `mvreg_write_delta`, `mvreg_write`;
+   `awset_add_delta`, `awset_add`, `awset_remove_delta`, `awset_remove`;
+   the flags (`ewflag_enable` and `dwflag_disable` are `mvreg_write` at
+   key 0, `ewflag_disable` and `dwflag_enable` are `awset_remove` at key
+   0); `ormap_set_add_delta`, `ormap_set_add`, `ormap_set_remove_delta`,
+   `ormap_set_remove` (the `awset` functions at the packed key);
+   `rwset_event` with `rwset_add_delta`, `rwset_add`,
+   `rwset_remove_delta`, `rwset_remove`; `ormap_put_event` with
+   `ormap_put_delta`, `ormap_put`; `ormap_remove_delta`, `ormap_remove`.
+   Not a direct composition: `ormap_counter_event` with
+   `ormap_counter_inc_delta` and `ormap_counter_inc`, which searches the
+   key's range for the actor's entry and then calls `dots_assign` once,
+   or `dots_clear` and then `dots_assign` on the intermediate state, and
+   assembles the delta itself. Corollaries are proved for the register,
+   the add-wins set, the flags and the set-valued map. `key_range`: on a
+   sorted store `dots_lower` and `dots_upper` return the range `[lo, hi)`
+   of the entries of a key, with smaller keys below it and greater keys
+   from `hi` on, and write nothing. `awset_add_delta_refines` and
+   `awset_add_refines`: on a state that satisfies `DotsChecked`, with an
+   actor of the vector that has a sequence number left, a cloud without
+   a dot of the actor and room (`AssignFull` fails for that range; the
+   form without a delta passes a one-entry scratch span and does not
+   record), the call returns `Ok` and the state after satisfies
+   `DotsChecked` and denotes `DotStore.add`. `awset_remove_delta_refines`
+   (when `dead` holds the range) and `awset_remove_refines` (always):
+   `Ok` and `DotStore.remove`. `mvreg_write_delta_refines` and
+   `mvreg_write_refines`: `Ok` and `DotStore.assign` dropping every
+   sibling, the write of `register_write`. The flags and the set-valued
+   map are equal to those functions as extracted
+   (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
+   `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
+   `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`), so their
+   corollaries are those theorems at key 0 and at `ormapKey k e`. No
+   corollary is stated for the remove-wins set, `ormap_put` and
+   `ormap_remove`: their ranges come from the key packing
+   (`2e + polarity`, `k << 32`), which is not proved. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -842,12 +880,14 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: that the public wrappers of `dots_assign` and `dots_clear`
-(`awset_add`, `awset_remove`, `rwset_add`, `mvreg_write`, `ormap_put`,
-`ormap_remove` and the rest) pass them a range and a key that meet the
-hypotheses of `dots_assign_refines` and `dots_clear_refines`, and so the
-delta-mutator law for the types built on them (it is proved for
-`dots_assign` and `dots_clear` themselves); that the states a replica
+Not proved: that `rwset_event`, `ormap_put_event`, `ormap_remove_delta`
+and `ormap_remove` pass `dots_assign` and `dots_clear` a range and a key
+that meet the hypotheses of `dots_assign_refines` and
+`dots_clear_refines` (their key packing and `ormap_span`), and anything
+about `ormap_counter_event` over the extraction; the delta-mutator law
+stated for the wrappers (it is proved for `dots_assign` and `dots_clear`,
+which the direct wrappers call with the range their searches return);
+that the states a replica
 reaches attach each dot to one key; `dots_apply_delta` on a
 `dead` span of `2^32 - 1` entries; the
 remove-wins set's key packing, range search

@@ -1125,8 +1125,19 @@ the compiler compiles, up to the extractor and the compiler being correct:
   attached to one key, `dots_apply_delta` given the state the mutator
   started from and the delta it returned leaves the same entries, vector
   and cloud as the mutator.
-  Not over the extraction: the public wrappers of
-  `dots_assign` and `dots_clear`, and the bounded counter's invariant
+  The wrappers that are one `dots_assign` or `dots_clear` after searches
+  that do not write (`key_range` for `dots_lower` and `dots_upper`):
+  `awset_add_delta_refines`, `awset_add_refines` (`DotStore.add`),
+  `awset_remove_delta_refines`, `awset_remove_refines`
+  (`DotStore.remove`), `mvreg_write_delta_refines`, `mvreg_write_refines`
+  (`DotStore.assign` dropping every sibling), and the equalities that
+  make the flags and the set-valued map instances of them
+  (`ewflag_enable_eq`, `dwflag_disable_eq`, `ewflag_disable_eq`,
+  `dwflag_enable_eq`, `ormap_set_add_delta_eq`, `ormap_set_add_eq`,
+  `ormap_set_remove_delta_eq`, `ormap_set_remove_eq`).
+  Not over the extraction: the wrappers of the remove-wins set,
+  `ormap_put`, `ormap_remove` and `ormap_counter_inc`, and the bounded
+  counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,

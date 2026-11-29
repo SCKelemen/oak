@@ -12,7 +12,9 @@ Nothing here mentions the extracted loops. `CrdtMergeRefinement.lean`
 proves that the extracted `dots_merge` computes this model's `join`, for
 every input, and `CrdtDotsAssignRefinement.lean` that the extracted
 `dots_assign` and `dots_clear` compute this model's `assign` and `clear`
-and `dots_apply_delta` its `join` with a delta state.
+and `dots_apply_delta` its `join` with a delta state, and that
+`awset_add`, `awset_remove` and `mvreg_write` are this file's `add`,
+`remove` and the write of `register_write`.
 `compiler/e2e_stdlib_crdt_test.go` runs this file's definitions as a Go
 model over generated traces and compares them with the compiled package
 after every operation.

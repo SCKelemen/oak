@@ -82,7 +82,24 @@ every input, by induction over the fuel of each extracted loop.
   mutator recorded in `dead`, returns `Ok` and leaves the same entries,
   vector and cloud as the mutator.
 
-Not here: the public wrappers.
+* **The public wrappers.** Direct compositions of one `dots_assign` or
+  `dots_clear` with a shape check and range searches that do not write
+  (`key_range`: `dots_lower` and `dots_upper` return the range of a key):
+  the register (`mvreg_write_delta_refines`, `mvreg_write_refines`:
+  `DotStore.assign` dropping every sibling), the add-wins set
+  (`awset_add_delta_refines`, `awset_add_refines`: `DotStore.add`;
+  `awset_remove_delta_refines`, `awset_remove_refines`:
+  `DotStore.remove`), the flags (`ewflag_enable_eq`, `dwflag_disable_eq`,
+  `ewflag_disable_eq`, `dwflag_enable_eq`: `mvreg_write` and
+  `awset_remove` at key 0) and the set-valued map
+  (`ormap_set_add_delta_eq` and the three others: the `awset` functions
+  at the packed key `ormapKey`). Also direct, with no corollary stated
+  here because they need the key packing: `rwset_event` and its four
+  wrappers, `ormap_put_event` and its two, `ormap_remove_delta`,
+  `ormap_remove`. Not direct: `ormap_counter_event` and its two wrappers.
+
+Not here: the remove-wins set's and the map's wrappers against the model,
+and `ormap_counter_inc`.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsAssignRefinement
@@ -2692,5 +2709,443 @@ theorem dots_clear_eq_apply_delta (entries : Array Dotted) (count : UInt32) (vv 
       rw [hR]
       exact removed_ctx (liveOf entries count vv (cloud.toList.take cc.toNat)) lo.toNat hi.toNat drop
         hlo hkeep₁ hdrop hkeep₂ d
+
+/-! ## The range searches of the wrappers -/
+
+/-- The binary search of `dots_lower` over a prefix whose keys do not
+decrease. -/
+theorem dots_lower_loop (entries : Array Dotted) (n : Nat)
+    (hs : ∀ p q, p < q → q < n → (entries.getD p default).key ≤ (entries.getD q default).key)
+    (key : UInt64) (fuel : Nat) :
+    ∀ (lo hi : UInt32), lo.toNat ≤ hi.toNat → hi.toNat ≤ n →
+    (∀ p, p < lo.toNat → (entries.getD p default).key < key) →
+    (∀ p, hi.toNat ≤ p → p < n → ¬ (entries.getD p default).key < key) →
+    hi.toNat - lo.toNat < fuel →
+    ∃ lo' hi', dots_lower.loop1 entries key lo hi fuel = some (lo', hi') ∧ lo'.toNat ≤ n ∧
+      (∀ p, p < lo'.toNat → (entries.getD p default).key < key) ∧
+      (∀ p, lo'.toNat ≤ p → p < n → ¬ (entries.getD p default).key < key) := by
+  induction fuel with
+  | zero => intro lo hi _ _ _ _ hf; omega
+  | succ fuel ih =>
+    intro lo hi hle hhi hbelow habove hf
+    unfold dots_lower.loop1
+    by_cases hlt : lo.toNat < hi.toNat
+    · have hc : decide (lo < hi) = true := decide_eq_true (UInt32.lt_iff_toNat_lt.mpr hlt)
+      simp only [hc, ↓reduceIte, Option.bind_eq_bind]
+      have hsub : (hi - lo).toNat = hi.toNat - lo.toNat :=
+        UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr hle)
+      have hmid : (lo + (hi - lo) / 2).toNat = lo.toNat + (hi.toNat - lo.toNat) / 2 := by
+        rw [UInt32.toNat_add, UInt32.toNat_div, hsub, show (2 : UInt32).toNat = 2 by decide]
+        exact Nat.mod_eq_of_lt (by have := hi.toNat_lt; omega)
+      have hm1 : lo.toNat ≤ (lo + (hi - lo) / 2).toNat := by omega
+      have hm2 : (lo + (hi - lo) / 2).toNat < hi.toNat := by omega
+      by_cases hk : (entries.getD (lo + (hi - lo) / 2).toNat default).key < key
+      · simp only [decide_eq_true hk, ↓reduceIte, Option.pure_def, Option.bind_some]
+        have hs1 := toNat_succ (lo + (hi - lo) / 2) (by have := hi.toNat_lt; omega)
+        refine ih _ _ (by omega) hhi ?_ habove (by omega)
+        intro p hp
+        by_cases hpm : p = (lo + (hi - lo) / 2).toNat
+        · rw [hpm]; exact hk
+        · exact UInt64.lt_of_le_of_lt (hs p _ (by omega) (by omega)) hk
+      · simp only [decide_eq_false hk, Bool.false_eq_true, ↓reduceIte, Option.pure_def,
+          Option.bind_some]
+        refine ih _ _ hm1 (by omega) hbelow ?_ (by omega)
+        intro p hp hps
+        by_cases hpm : p = (lo + (hi - lo) / 2).toNat
+        · rw [hpm]; exact hk
+        · exact fun h => hk (UInt64.lt_of_le_of_lt (hs _ p (by omega) hps) h)
+    · have hc : decide (lo < hi) = false :=
+        decide_eq_false (fun h => hlt (UInt32.lt_iff_toNat_lt.mp h))
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨lo, hi, rfl, by omega, hbelow, ?_⟩
+      intro p hp hps
+      exact habove p (by omega) hps
+
+/-- The scan of `dots_upper`: it stops at the first entry from `hi` on
+whose key is not `key`. -/
+theorem dots_upper_loop (entries : Array Dotted) (count : UInt32) (key : UInt64) (fuel : Nat) :
+    ∀ (hi : UInt32), hi.toNat ≤ count.toNat → count.toNat - hi.toNat < fuel →
+    ∃ hi', dots_upper.loop1 entries count key hi fuel = some hi' ∧ hi.toNat ≤ hi'.toNat ∧
+      hi'.toNat ≤ count.toNat ∧
+      (∀ p, hi.toNat ≤ p → p < hi'.toNat → (entries.getD p default).key = key) ∧
+      (hi'.toNat < count.toNat → (entries.getD hi'.toNat default).key ≠ key) := by
+  induction fuel with
+  | zero => intro hi _ hf; omega
+  | succ fuel ih =>
+    intro hi hle hf
+    unfold dots_upper.loop1
+    by_cases hc : hi.toNat < count.toNat ∧ (entries.getD hi.toNat default).key = key
+    · have hb : (decide (hi < count) && ((entries.getD hi.toNat default).key == key)) = true := by
+        rw [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, UInt32.lt_iff_toNat_lt]; exact hc
+      simp only [hb, ↓reduceIte]
+      have h1 := toNat_succ hi (by have := count.toNat_lt; omega)
+      obtain ⟨hi', heq, h2, h3, h4, h5⟩ := ih (hi + 1) (by omega) (by omega)
+      refine ⟨hi', heq, by omega, h3, fun p hp1 hp2 => ?_, h5⟩
+      by_cases hp : p = hi.toNat
+      · rw [hp]; exact hc.2
+      · exact h4 p (by omega) hp2
+    · have hb : (decide (hi < count) && ((entries.getD hi.toNat default).key == key)) = false := by
+        rw [Bool.eq_false_iff]
+        intro h
+        rw [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, UInt32.lt_iff_toNat_lt] at h
+        exact hc h
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨hi, rfl, Nat.le_refl _, hle, fun p hp1 hp2 => by omega, fun h hk => hc ⟨h, hk⟩⟩
+
+/-- **The range of a key**: `dots_lower` and `dots_upper` return the range
+`[lo, hi)` of the live entries with key `key` in a sorted store; the
+entries below it have smaller keys and the entries from `hi` on greater
+ones. Neither search writes. -/
+theorem key_range (entries : Array Dotted) (count : UInt32) (key : UInt64)
+    (hcount : count.toNat ≤ entries.size) (hs : EntriesSorted (entries.toList.take count.toNat))
+    (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, dots_lower entries count key fuel = some (lo, entries) ∧
+      dots_upper entries count lo key fuel = some (hi, entries) ∧
+      lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key < key) ∧
+      (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+        e.key = key) ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → key < e.key) := by
+  have hsorted := take_pairwise_getD _ entries default count.toNat hcount hs
+  have hmono : ∀ p q, p < q → q < count.toNat →
+      (entries.getD p default).key ≤ (entries.getD q default).key := by
+    intro p q hpq hq
+    have := (dottedLess_iff _ _).mp (hsorted p q hpq hq)
+    rw [UInt64.le_iff_toNat_le]; omega
+  obtain ⟨lo, hi0, hlow, hlo, hbelow, habove⟩ := dots_lower_loop entries count.toNat hmono key fuel 0
+    count (by simp) (Nat.le_refl _) (by simp) (by intro p hp hps; omega) (by simp; omega)
+  obtain ⟨hi, hup, h1, h2, h3, h4⟩ := dots_upper_loop entries count key fuel lo hlo (by omega)
+  refine ⟨lo, hi, ?_, ?_, h1, h2, ?_, ?_, ?_⟩
+  · unfold dots_lower
+    simp only [Option.bind_eq_bind, hlow, Option.bind_some]
+    rfl
+  · unfold dots_upper
+    simp only [Option.bind_eq_bind, hup, Option.bind_some]
+    rfl
+  · intro e he
+    rw [List.take_take, Nat.min_eq_left hlo] at he
+    obtain ⟨p, hp, rfl⟩ := (mem_take_iff entries default lo.toNat (by omega) e).mp he
+    exact hbelow p hp
+  · intro e he
+    rw [← removed_eq _ _ _ count.toNat h2] at he
+    obtain ⟨p, hp1, hp2, rfl⟩ := (mem_slice_iff entries default lo.toNat hi.toNat (by omega) e).mp he
+    exact h3 p hp1 hp2
+  · intro e he
+    rw [List.drop_take] at he
+    obtain ⟨p, hp1, hp2, rfl⟩ :=
+      (mem_slice_iff entries default hi.toNat count.toNat hcount e).mp he
+    have hhi : hi.toNat < count.toNat := by omega
+    have hne := h4 hhi
+    have hge := habove hi.toNat h1 hhi
+    have hle : (entries.getD hi.toNat default).key ≤ (entries.getD p default).key := by
+      by_cases hph : p = hi.toNat
+      · rw [hph]; exact UInt64.le_refl _
+      · exact hmono _ _ (by omega) hp2
+    rw [UInt64.lt_iff_toNat_lt] at hge ⊢
+    rw [UInt64.le_iff_toNat_le] at hle
+    have : (entries.getD hi.toNat default).key.toNat ≠ key.toNat := fun h => hne (UInt64.toNat.inj h)
+    omega
+
+/-! ## The public wrappers that are one `dots_assign` or `dots_clear`
+
+Direct compositions — a shape check, range searches that do not write, and
+one call of `dots_assign` or `dots_clear`: `mvreg_write_delta`,
+`mvreg_write`; `awset_add_delta`, `awset_add`, `awset_remove_delta`,
+`awset_remove`; the flags, which are `mvreg_write` and `awset_remove` at
+key 0; `ormap_set_add_delta`, `ormap_set_add`, `ormap_set_remove_delta`,
+`ormap_set_remove`, which are the `awset` functions at the packed key;
+`rwset_event` and its four wrappers (`dots_lower` and two `dots_upper`);
+`ormap_put_event` and its two wrappers and `ormap_remove_delta`,
+`ormap_remove` (`ormap_span`). Corollaries are stated here for the
+register, the add-wins set, the flags and the set-valued map; those of the
+remove-wins set and of `ormap_put` and `ormap_remove` need the key packing
+and are not stated.
+
+Not a direct composition: `ormap_counter_event` (and its two wrappers),
+which searches the key's range for the actor's entry and then calls either
+`dots_assign` once, or `dots_clear` and then `dots_assign` on the
+intermediate state, and returns a delta it assembles itself. -/
+
+theorem shape_ok (entries : Array Dotted) (count : UInt32) (he : entries.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) : decide (count > entries.size.toUInt32) = false := by
+  apply decide_eq_false
+  show ¬ entries.size.toUInt32 < count
+  rw [UInt32.lt_iff_toNat_lt, size_toUInt32 entries he]; omega
+
+theorem take_drop_self (entries : Array Dotted) (n : Nat) :
+    (entries.toList.take n).drop n = [] := by
+  rw [List.drop_eq_nil_iff, List.length_take]
+  exact Nat.min_le_left _ _
+
+/-- **`mvreg_write_delta` is `assign` dropping every sibling.** On a state
+`dots_valid` accepts, with the hypotheses of `dots_assign_refines` for the
+range `[0, count)`: `Ok`, and the state after denotes
+`DotStore.assign … (fun _ => True)` (the write of `register_write`). -/
+theorem mvreg_write_delta_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor : UInt32) (value : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hroom : ¬ AssignFull entries dead count 0 count true)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ out out_dead,
+      mvreg_write_delta entries count vv actor value dead fuel =
+        some (.Ok ⟨count + 1 - (count - 0), ⟨value, nextDot vv actor⟩, true, count - 0⟩,
+          out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+      liveOf out (count + 1 - (count - 0)) (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+        assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value ∧
+      DotsChecked (assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value) ∧
+      dotsOf (assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value) =
+        DotStore.assign (dotsOf (liveOf entries count vv cl)) (fun _ => True) value
+          (dotOf (nextDot vv actor)) := by
+  have hz : (0 : UInt32).toNat = 0 := rfl
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ :=
+    dots_assign_refines entries count vv cl actor value 0 count dead true (fun _ => True) he hd
+      (by rw [hz]; omega) (Nat.le_refl _) hcount c ha hv hroom
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun _ _ => trivial)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      hcloud fuel hf
+  unfold mvreg_write_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    heq, Option.bind_some, Option.pure_def]
+  exact ⟨out, out_dead, rfl, hlive, hchk, hmodel⟩
+
+/-- **`mvreg_write`**, the form without a delta: the same state, and the
+new count as the result. -/
+theorem mvreg_write_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor : UInt32) (value : UInt64)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hroom : ¬ AssignFull entries (Array.replicate 1 default) count 0 count false)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ out,
+      mvreg_write entries count vv actor value fuel =
+        some (.Ok (count + 1 - (count - 0)), out,
+          vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) ∧
+      liveOf out (count + 1 - (count - 0)) (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+        assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value ∧
+      DotsChecked (assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value) ∧
+      dotsOf (assignState (liveOf entries count vv cl) (0 : UInt32).toNat count.toNat actor value) =
+        DotStore.assign (dotsOf (liveOf entries count vv cl)) (fun _ => True) value
+          (dotOf (nextDot vv actor)) := by
+  have hz : (0 : UInt32).toNat = 0 := rfl
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ :=
+    dots_assign_refines entries count vv cl actor value 0 count (Array.replicate 1 default) false
+      (fun _ => True) he (by simp) (by rw [hz]; omega) (Nat.le_refl _) hcount c ha hv hroom
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      (fun e h => by rw [hz, List.take_zero] at h; cases h)
+      (fun _ _ => trivial)
+      (fun e h => by rw [take_drop_self] at h; cases h)
+      hcloud fuel hf
+  unfold mvreg_write
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    heq, Option.bind_some, Option.pure_def, delta_count]
+  exact ⟨out, rfl, hlive, hchk, hmodel⟩
+
+/-- **`awset_add_delta` is the model's `add`.** On a state `dots_valid`
+accepts, the searches return the range `[lo, hi)` of the entries of `key`;
+with room, an actor of the vector with a sequence number left and a cloud
+without a dot of `actor`: `Ok`, and the state after denotes
+`DotStore.add`. -/
+theorem awset_add_delta_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor : UInt32) (key : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key < key) ∧
+      (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+        e.key = key) ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → key < e.key) ∧
+      (¬ AssignFull entries dead count lo hi true →
+        ∃ out out_dead,
+          awset_add_delta entries count vv actor key dead fuel =
+            some (.Ok ⟨count + 1 - (hi - lo), ⟨key, nextDot vv actor⟩, true, hi - lo⟩,
+              out, vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1), out_dead) ∧
+          liveOf out (count + 1 - (hi - lo)) (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+            assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key ∧
+          DotsChecked (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key) ∧
+          dotsOf (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key) =
+            DotStore.add (dotsOf (liveOf entries count vv cl)) key (dotOf (nextDot vv actor))) := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel hf
+  refine ⟨lo, hi, h1, h2, r1, r2, r3, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ :=
+    dots_assign_refines entries count vv cl actor key lo hi dead true (· = key) he hd h1 h2 hcount c ha
+      hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r1 e h))))
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r3 e h))))
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) hcloud fuel hf
+  unfold awset_add_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def]
+  exact ⟨out, out_dead, rfl, hlive, hchk, hmodel⟩
+
+/-- **`awset_add`**, the form without a delta. -/
+theorem awset_add_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (actor : UInt32) (key : UInt64)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl))
+    (ha : actor.toNat < vv.size) (hv : vv.getD actor.toNat 0 < DOT_SEQ_MAX)
+    (hcloud : ∀ d, d ∈ cl → dotActor d ≠ actor) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key < key) ∧
+      (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+        e.key = key) ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → key < e.key) ∧
+      (¬ AssignFull entries (Array.replicate 1 default) count lo hi false →
+        ∃ out,
+          awset_add entries count vv actor key fuel =
+            some (.Ok (count + 1 - (hi - lo)), out,
+              vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) ∧
+          liveOf out (count + 1 - (hi - lo)) (vv.setIfInBounds actor.toNat (vv.getD actor.toNat 0 + 1)) cl =
+            assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key ∧
+          DotsChecked (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key) ∧
+          dotsOf (assignState (liveOf entries count vv cl) lo.toNat hi.toNat actor key) =
+            DotStore.add (dotsOf (liveOf entries count vv cl)) key (dotOf (nextDot vv actor))) := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel hf
+  refine ⟨lo, hi, h1, h2, r1, r2, r3, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel, _⟩ :=
+    dots_assign_refines entries count vv cl actor key lo hi (Array.replicate 1 default) false
+      (· = key) he (by simp) h1 h2 hcount c ha hv hroom
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r1 e h))))
+      (fun e h => (dottedLess_iff _ _).mpr (Or.inl (UInt64.lt_iff_toNat_lt.mp (r3 e h))))
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) hcloud fuel hf
+  unfold awset_add
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def, delta_count]
+  exact ⟨out, rfl, hlive, hchk, hmodel⟩
+
+/-- **`awset_remove_delta` is the model's `remove`.** With room in `dead`
+for the entries of `key`: `Ok`, and the state after denotes
+`DotStore.remove`. -/
+theorem awset_remove_delta_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (key : UInt64) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl)) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key < key) ∧
+      (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+        e.key = key) ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → key < e.key) ∧
+      (¬ dead.size < hi.toNat - lo.toNat →
+        ∃ out out_dead,
+          awset_remove_delta entries count key dead fuel =
+            some (.Ok ⟨count - (hi - lo), ⟨0, 0⟩, false, hi - lo⟩, out, out_dead) ∧
+          liveOf out (count - (hi - lo)) vv cl =
+            clearState (liveOf entries count vv cl) lo.toNat hi.toNat ∧
+          DotsChecked (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) ∧
+          dotsOf (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) =
+            DotStore.remove (dotsOf (liveOf entries count vv cl)) key) := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel hf
+  refine ⟨lo, hi, h1, h2, r1, r2, r3, fun hroom => ?_⟩
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel⟩ :=
+    dots_clear_refines entries count vv cl lo hi dead true (· = key) he hd h1 h2 hcount c
+      (fun h => hroom h.2) (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) fuel hf
+  unfold awset_remove_delta
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def]
+  exact ⟨out, out_dead, rfl, hlive, hchk, hmodel⟩
+
+/-- **`awset_remove`**, the form without a delta: it always succeeds on a
+state `dots_valid` accepts. -/
+theorem awset_remove_refines (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (cl : List UInt64) (key : UInt64)
+    (he : entries.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size)
+    (c : DotsChecked (liveOf entries count vv cl)) (fuel : Nat) (hf : count.toNat + 1 < fuel) :
+    ∃ lo hi out, lo.toNat ≤ hi.toNat ∧ hi.toNat ≤ count.toNat ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).take lo.toNat → e.key < key) ∧
+      (∀ e, e ∈ ((entries.toList.take count.toNat).drop lo.toNat).take (hi.toNat - lo.toNat) →
+        e.key = key) ∧
+      (∀ e, e ∈ (entries.toList.take count.toNat).drop hi.toNat → key < e.key) ∧
+      awset_remove entries count key fuel = some (.Ok (count - (hi - lo)), out) ∧
+      liveOf out (count - (hi - lo)) vv cl = clearState (liveOf entries count vv cl) lo.toNat hi.toNat ∧
+      DotsChecked (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) ∧
+      dotsOf (clearState (liveOf entries count vv cl) lo.toNat hi.toNat) =
+        DotStore.remove (dotsOf (liveOf entries count vv cl)) key := by
+  obtain ⟨lo, hi, hlow, hup, h1, h2, r1, r2, r3⟩ := key_range entries count key hcount
+    c.1.entries_sorted fuel hf
+  obtain ⟨out, out_dead, heq, _, _, hlive, hchk, hmodel⟩ :=
+    dots_clear_refines entries count vv cl lo hi (Array.replicate 1 default) false (· = key) he
+      (by simp) h1 h2 hcount c (fun h => Bool.noConfusion h.1)
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r1 e h)) r2
+      (fun e h hk => UInt64.lt_irrefl key (hk ▸ r3 e h)) fuel hf
+  refine ⟨lo, hi, out, h1, h2, r1, r2, r3, ?_, hlive, hchk, hmodel⟩
+  unfold awset_remove
+  simp only [shape_ok entries count he hcount, Bool.false_eq_true, ↓reduceIte, Option.bind_eq_bind,
+    hlow, hup, heq, Option.bind_some, Option.pure_def, delta_count]
+
+/-! ### Aliases: the flags and the set-valued map -/
+
+theorem ewflag_enable_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor : UInt32) (fuel : Nat) :
+    ewflag_enable entries count vv actor fuel = mvreg_write entries count vv actor 0 fuel := by
+  unfold ewflag_enable
+  simp only [Option.bind_eq_bind, Option.pure_def]
+  cases mvreg_write entries count vv actor 0 fuel <;> rfl
+
+theorem dwflag_disable_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor : UInt32) (fuel : Nat) :
+    dwflag_disable entries count vv actor fuel = mvreg_write entries count vv actor 0 fuel := by
+  unfold dwflag_disable
+  simp only [Option.bind_eq_bind, Option.pure_def]
+  cases mvreg_write entries count vv actor 0 fuel <;> rfl
+
+theorem ewflag_disable_eq (entries : Array Dotted) (count : UInt32) (fuel : Nat) :
+    ewflag_disable entries count fuel = awset_remove entries count 0 fuel := by
+  unfold ewflag_disable
+  simp only [Option.bind_eq_bind, Option.pure_def]
+  cases awset_remove entries count 0 fuel <;> rfl
+
+theorem dwflag_enable_eq (entries : Array Dotted) (count : UInt32) (fuel : Nat) :
+    dwflag_enable entries count fuel = awset_remove entries count 0 fuel := by
+  unfold dwflag_enable
+  simp only [Option.bind_eq_bind, Option.pure_def]
+  cases awset_remove entries count 0 fuel <;> rfl
+
+/-- The packed key of the set-valued map: the map key in the high 32 bits,
+the element in the low 32. -/
+def ormapKey (k e : UInt32) : UInt64 := (k.toUInt64 <<< (32 : UInt64)) ||| e.toUInt64
+
+theorem ormap_set_add_delta_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k e : UInt32) (dead : Array Dotted) (fuel : Nat) :
+    ormap_set_add_delta entries count vv actor k e dead fuel =
+      awset_add_delta entries count vv actor (ormapKey k e) dead fuel := by
+  unfold ormap_set_add_delta ormap_key ormapKey
+  simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+  cases awset_add_delta entries count vv actor (k.toUInt64 <<< 32 ||| e.toUInt64) dead fuel <;> rfl
+
+theorem ormap_set_add_eq (entries : Array Dotted) (count : UInt32) (vv : Array UInt64)
+    (actor k e : UInt32) (fuel : Nat) :
+    ormap_set_add entries count vv actor k e fuel =
+      awset_add entries count vv actor (ormapKey k e) fuel := by
+  unfold ormap_set_add ormap_key ormapKey
+  simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+  cases awset_add entries count vv actor (k.toUInt64 <<< 32 ||| e.toUInt64) fuel <;> rfl
+
+theorem ormap_set_remove_delta_eq (entries : Array Dotted) (count : UInt32) (k e : UInt32)
+    (dead : Array Dotted) (fuel : Nat) :
+    ormap_set_remove_delta entries count k e dead fuel =
+      awset_remove_delta entries count (ormapKey k e) dead fuel := by
+  unfold ormap_set_remove_delta ormap_key ormapKey
+  simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+  cases awset_remove_delta entries count (k.toUInt64 <<< 32 ||| e.toUInt64) dead fuel <;> rfl
+
+theorem ormap_set_remove_eq (entries : Array Dotted) (count : UInt32) (k e : UInt32) (fuel : Nat) :
+    ormap_set_remove entries count k e fuel = awset_remove entries count (ormapKey k e) fuel := by
+  unfold ormap_set_remove ormap_key ormapKey
+  simp only [Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+  cases awset_remove entries count (k.toUInt64 <<< 32 ||| e.toUInt64) fuel <;> rfl
 
 end Oak.Stdlib.Crdt.DotsAssignRefinement
