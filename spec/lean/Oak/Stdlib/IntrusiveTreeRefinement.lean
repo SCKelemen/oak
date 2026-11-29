@@ -70,11 +70,11 @@ every path from the root to a missing child passes the same number of
 black hooks), and with it the height bound `rb_height_bound` of the hand
 model for the extracted insert, is proved in `IntrusiveTreeColoring.lean`,
 which also restates the theorems of this file with fuel in the number of
-elements. Not proved: `tree_link_unique` and `rb_insert_unique`, the hint
-check of `rb_insert_after`, all of erase (`tree_unlink`, `rb_erase_fixup`,
-`rb_erase`), the frame of the fix-up outside the tree, the bulk
-operations, and that `tree_validate` and `rb_validate` decide `Tree`,
-`Sorted` and `Counted`.
+elements. `tree_link_unique`, `rb_insert_unique` and the hinted
+`rb_insert_after` are in `IntrusiveTreeUnique.lean`. Not proved: all of
+erase (`tree_unlink`, `rb_erase_fixup`, `rb_erase`), the frame of the
+fix-up outside the tree, the bulk operations, and that `tree_validate` and
+`rb_validate` decide `Tree`, `Sorted` and `Counted`.
 
 The count invariant here is stronger than the one `tree_validate` checks:
 the code adds counts modulo `2 ^ 32`, and a tree whose total weight

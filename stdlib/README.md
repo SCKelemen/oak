@@ -1604,9 +1604,17 @@ tree with the coloring has height at most `2 * log2 (n + 1)` for `n`
 elements. The theorems above are therefore restated with fuel above
 `2 * log2 (n + 1)` (plus one for an insert) in place of the height.
 
-Not proved for every tree: `rb_insert_unique` and the hinted
-`rb_insert_after`; and erase (`tree_unlink`, the erase fix-up), which is
-decided for every order of up to five elements and tested beyond. The
+`IntrusiveTreeUnique.lean` proves, on a search tree with the red-black
+coloring: `rb_insert_unique` either inserts the hook between the smaller
+and the greater keys and returns it, keeping the search order and the
+coloring, or returns an element with the same key and leaves the hook
+array unchanged; and `rb_insert_after`, for a finger that is an element or
+`NIL`, inserts the hook after every element whose key is not greater and
+before every element whose key is greater, whether or not the hint fits,
+keeping the search order and the coloring.
+
+Not proved for every tree: erase (`tree_unlink`, the erase fix-up), which
+is decided for every order of up to five elements and tested beyond. The
 checkers `tree_validate` and `rb_validate` are not related to the Lean
 predicates.
 

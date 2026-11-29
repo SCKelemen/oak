@@ -1245,9 +1245,20 @@ most; the kernel-decided facts use no axioms.
   `_spec` forms state); `tree_init_spec`; `RedBlack.height_le` (height at
   most `2 * log2 (n + 1)`, by `rb_height_bound` of the hand model through
   `toModel`); and the query, link and weight theorems restated with fuel
-  above `2 * log2 (n + 1)` (`tree_*_balanced`). Not proved:
-  `rb_insert_unique`, the hinted `rb_insert_after`, and all of erase; for
-  those the decided theorems above are the evidence.
+  above `2 * log2 (n + 1)` (`tree_*_balanced`).
+- `Oak/Stdlib/IntrusiveTreeUnique.lean`: the unique and the hinted
+  insert, for every hook array spelling a search tree.
+  `tree_link_unique_spec` and `rb_insert_unique_spec`: either no element
+  has the key and the hook is linked between the smaller and the greater
+  keys and returned (a search tree; `Fixed` and `RedBlack` after the
+  fix-up), or an element with the key is returned and the hook array is
+  unchanged (`tree_count_path` undoes the counts the descent raised).
+  `tree_link_after_spec` and `rb_insert_after_spec` (and `_nil` forms):
+  the hint is used exactly when the key fits directly after the finger,
+  and in either case the hook ends after every element whose key is not
+  greater and before every element whose key is greater, in a search tree
+  with the red-black coloring. Not proved: all of erase; for it the
+  decided theorems above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of
