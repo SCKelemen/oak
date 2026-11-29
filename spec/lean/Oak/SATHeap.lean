@@ -60,12 +60,12 @@ def heldUp (before : Nat → Nat → Bool) (at_ : Nat) (s : State) (arity : Nat 
     let p := i / arity
     if before held (s.heap p) then holeUp before held p (slide s (i+1) p) arity else s
 
-private theorem winning_distinct {before : Nat → Nat → Bool} (strict : ∀ v, before v v = false)
+theorem winning_distinct {before : Nat → Nat → Bool} (strict : ∀ v, before v v = false)
     {a b : Nat} (win : before a b = true) : a ≠ b := by
   rintro rfl
   simp [strict] at win
 
-private theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p) :
+theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p) :
     swap s i p = fill (slide s i p) p (s.heap i) := by
   apply State.ext
   · rfl
@@ -73,7 +73,7 @@ private theorem swap_first (s : State) (i p : Nat) (diff : s.heap i ≠ s.heap p
     by_cases hx : v = s.heap i <;> by_cases hy : v = s.heap p <;>
       simp_all [swap, slide, fill, put]
 
-private theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
+theorem swap_hole (s : State) (i p held : Nat) (other : p ≠ i)
     (diff : held ≠ s.heap p) :
     swap (fill s i held) i p = fill (slide s i p) p held := by
   apply State.ext
@@ -129,6 +129,11 @@ theorem position_word (i : UInt32) (within : i.toNat + 1 < 2^32) :
     (i + 1).toNat = i.toNat + 1 := by
   rw [UInt32.toNat_add, UInt32.toNat_one, Nat.mod_eq_of_lt within]
 
+theorem fill_heap_eq (s : State) (at_ held : Nat) : (fill s at_ held).heap at_ = held := by simp [fill,put]
+
+theorem fill_heap_ne (s : State) (at_ held k : Nat) (other : k ≠ at_) :
+    (fill s at_ held).heap k = s.heap k := by simp [fill,put,other]
+
 /-- The production activity ordering breaks ties in favor of the lower variable ID. -/
 def satBefore (activity : Nat → Nat) (a b : Nat) : Bool :=
   decide (activity a > activity b ∨ (activity a = activity b ∧ a < b))
@@ -177,7 +182,7 @@ theorem sat_sift_agrees (activity : Nat → Nat) (at_ : Nat) (s : State) (arity 
 def Positions (size : Nat) (s : State) : Prop :=
   ∀ v j, s.pos v = j+1 ↔ j < size ∧ s.heap j = v
 
-private theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
+theorem swap_positions (size : Nat) (s : State) (inv : Positions size s)
     (i p : Nat) (hi : i < size) (hp : p < size) (diff : s.heap i ≠ s.heap p) :
     Positions size (swap s i p) := by
   intro v j
@@ -362,15 +367,15 @@ private theorem below_child {r p : Nat} (h : Below r p) (ne : p ≠ r) :
 /-- Higher activity dominates lower activity, with lower IDs winning ties. -/
 def Dominates (activity : Nat → Nat) (a b : Nat) : Prop := satBefore activity b a = false
 
-private theorem dominates_refl (activity : Nat → Nat) (v : Nat) : Dominates activity v v := by
+theorem dominates_refl (activity : Nat → Nat) (v : Nat) : Dominates activity v v := by
   simp [Dominates, satBefore]
 
-private theorem dominates_trans {activity : Nat → Nat} {a b c : Nat}
+theorem dominates_trans {activity : Nat → Nat} {a b c : Nat}
     (ab : Dominates activity a b) (bc : Dominates activity b c) : Dominates activity a c := by
   simp [Dominates, satBefore] at *
   omega
 
-private theorem dominates_of_win {activity : Nat → Nat} {a b : Nat}
+theorem dominates_of_win {activity : Nat → Nat} {a b : Nat}
     (h : satBefore activity a b = true) : Dominates activity a b := by
   simp [Dominates, satBefore] at *
   omega
@@ -395,13 +400,13 @@ private theorem best_dominates (activity : Nat → Nat) (size i : Nat) (s : Stat
     · simpa [Dominates] using (show ¬ satBefore activity (s.heap (2*i+2)) (s.heap (2*i+1)) = true
         from fun wins => left ⟨lk, wins⟩)
 
-private theorem swap_here (s : State) {i c : Nat} (ne : i ≠ c) :
+theorem swap_here (s : State) {i c : Nat} (ne : i ≠ c) :
     (swap s i c).heap i = s.heap c := by simp [swap, put, ne]
 
-private theorem swap_there (s : State) (i c : Nat) : (swap s i c).heap c = s.heap i := by
+theorem swap_there (s : State) (i c : Nat) : (swap s i c).heap c = s.heap i := by
   simp [swap, put]
 
-private theorem swap_else (s : State) {i c k : Nat} (hi : k ≠ i) (hc : k ≠ c) :
+theorem swap_else (s : State) {i c k : Nat} (hi : k ≠ i) (hc : k ≠ c) :
     (swap s i c).heap k = s.heap k := by simp [swap, put, hi, hc]
 
 def OrderedChildren (activity : Nat → Nat) (size : Nat) (s : State) (p : Nat) : Prop :=
