@@ -1,0 +1,94 @@
+package main
+
+import(testing)
+import("bytes")
+import("cmp")
+import("slices")
+import("strings")
+import("testing/property")
+
+// Compare Unicode scalar values directly. The standard library orders the
+// UTF-8 bytes, so this oracle follows a different path through the data.
+scalar_order: (a: []u8, b: []u8): Ordering {
+  i: u32 = 0
+  j: u32 = 0
+  while i < len(a) && j < len(b) {
+    x: strings.TextScalar = strings.text_decoded(strings.utf8_decode(a, i))
+    y: strings.TextScalar = strings.text_decoded(strings.utf8_decode(b, j))
+    x.value != y.value ? { return cmp.compare(x.value, y.value) }
+    i = x.next
+    j = y.next
+  }
+  cmp.compare(len(a) - i, len(b) - j)
+}
+
+check_strings: (a: []u8, b: []u8): () {
+  x: string = str_from_utf8(a)
+  y: string = str_from_utf8(b)
+  expected: Ordering = scalar_order(a, b)
+  test_check(strings.order(x, y) == expected, u32(7560))
+  test_check(strings.order(y, x) == cmp.reverse(expected), u32(7561))
+  test_check((x == y) == cmp.is_equal(expected), u32(7562))
+}
+
+TestStringOrder: (): () {
+  test_check(strings.order("", "") == Ordering.Equal, u32(7563))
+  test_check(strings.order("a", "a\0") == Ordering.Less, u32(7564))
+  test_check(strings.order("é", "é") == Ordering.Greater, u32(7565))
+  test_check(strings.order("京", "🦫") == Ordering.Less, u32(7566))
+  a: [65]u8
+  b: [66]u8
+  i: u32 = 0
+  while i < len(a) {
+    b[i+u32(1)] = u8(1)
+    check_strings(view(&a), view(&b)[1:66])
+    b[i+u32(1)] = u8(0)
+    i = i + u32(1)
+  }
+  check_strings(view(&a), view(&b)[1:66])
+}
+
+PropertyStringOrder: (tape: []u8): () {
+  choices: [1]TestChoices
+  a: [96]u8
+  b: [96]u8
+  shared: u32 = property.utf8(span(&choices), tape, span(&a)[0:48])
+  _ = slices.copy_into(span(&b)[0:shared], view(&a)[0:shared])
+  x: u32 = property.utf8(span(&choices), tape, span(&a)[shared:96])
+  y: u32 = property.utf8(span(&choices), tape, span(&b)[shared:96])
+  check_strings(view(&a)[0:shared+x], view(&b)[0:shared+y])
+}
+
+FuzzStringOrder: (tape: []u8): () {
+  choices: [1]TestChoices
+  cut: u32 = test_range(span(&choices), tape, u32(0), len(tape))
+  a: []u8 = tape[0:cut]
+  b: []u8 = tape[cut:len(tape)]
+  test_check(bytes.order(a, b) == slices.order(a, b), u32(7567))
+  is_valid_utf8(a) && is_valid_utf8(b) ? { check_strings(a, b) }
+}
+
+// Compare a received key a chunk at a time, even if a chunk ends inside a
+// scalar. Keep the first decision until the complete strings are available.
+SimStringOrder: (tape: []u8): () {
+  choices: [1]TestChoices
+  x: [64]u8
+  y: [64]u8
+  shared: u32 = property.utf8(span(&choices), tape, span(&x)[0:48])
+  _ = slices.copy_into(span(&y)[0:shared], view(&x)[0:shared])
+  n: u32 = shared + property.utf8(span(&choices), tape, span(&x)[shared:64])
+  m: u32 = shared + property.utf8(span(&choices), tape, span(&y)[shared:64])
+  a: []u8 = view(&x)[0:n]
+  b: []u8 = view(&y)[0:m]
+  limit: u32 = cmp.min(n, m)
+  i: u32 = 0
+  result: Ordering = .Equal
+  while i < limit && result == Ordering.Equal {
+    end: u32 = i + test_range(span(&choices), tape, u32(1), limit-i)
+    result = bytes.order(a[i:end], b[i:end])
+    i = end
+  }
+  left: string = str_from_utf8(a)
+  right: string = str_from_utf8(b)
+  test_check(cmp.then(result, cmp.compare(n, m)) == strings.order(left, right), u32(7568))
+}

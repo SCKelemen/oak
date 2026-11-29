@@ -45,6 +45,8 @@ main: (): i32 {
     src: []u8 = view(&backing)[start:end]
     pattern: []u8 = view(&candidate)[other:stop]
     out[0] = (bytes.has_prefix(src, pattern) ? u8(1) | u8(0)) + (bytes.has_suffix(src, pattern) ? u8(2) | u8(0)) + (bytes.match_at(src, pattern, off) ? u8(4) | u8(0))
+    rank: u8 = bytes.order(src, pattern) ? | .Less => u8(0) | .Equal => u8(8) | .Greater => u8(16)
+    out[0] = out[0] + rank
     !host.host_write_all(host.host_stdout(), view(&out)) ? { return i32(4) }
   }
   0
@@ -67,7 +69,7 @@ func TestE2EStdlibBytesMatch(t *testing.T) {
 		if uint64(off) <= uint64(len(src)) && bytes.HasPrefix(src[off:], pattern) {
 			mask |= 4
 		}
-		want.WriteByte(mask)
+		want.WriteByte(mask + byte(bytes.Compare(src, pattern)+1)*8)
 	}
 	rng := rand.New(rand.NewSource(6341))
 	for _, n := range []int{0, 1, 2, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 255} {
@@ -90,6 +92,7 @@ func TestE2EStdlibBytesMatch(t *testing.T) {
 	for _, tc := range []struct{ name, old, replacement string }{
 		{name: "c"}, {name: "portable"}, {name: "arm64"},
 		{"skip_differing_block", "!simd.any_u8x16(simd.xor_u8x16(", "simd.any_u8x16(simd.xor_u8x16("},
+		{"order_reversed_bytes", "left[i] < right[i] ? .Less | .Greater", "left[i] < right[i] ? .Greater | .Less"},
 		{"empty_at_end", "range_fits(len(src), offset, len(needle)) ?", "offset < len(src) && range_fits(len(src), offset, len(needle)) ?"},
 		{"prefix_from_end", "match_at(src, prefix, u32(0))", "has_suffix(src, prefix)"},
 		{"suffix_from_start", "subslice(src, len(src) - len(suffix), len(suffix))", "subslice(src, u32(0), len(suffix))"},
@@ -113,7 +116,7 @@ func TestE2EStdlibBytesMatch(t *testing.T) {
 				// Verify and execute the byte functions. The stream driver supplies
 				// the same input and output to every implementation.
 				var symbols []string
-				for _, name := range []string{"block_equal", "equal", "range_fits", "match_at", "has_prefix", "has_suffix"} {
+				for _, name := range []string{"block_equal", "prefix_len", "equal", "range_fits", "match_at", "has_prefix", "has_suffix"} {
 					symbols = append(symbols, modules.Mangle("bytes", name))
 				}
 				t.Setenv("OAK_NATIVE_ONLY", strings.Join(symbols, ","))

@@ -539,6 +539,7 @@ import("bytes")
 pub matches: (src: []u8, pattern: []u8, offset: u32): Bool = bytes.match_at(src, pattern, offset)
 pub prefix: (src: []u8, pattern: []u8): Bool = bytes.has_prefix(src, pattern)
 pub suffix: (src: []u8, pattern: []u8): Bool = bytes.has_suffix(src, pattern)
+pub order_bytes: (a: []u8, b: []u8): i32 = bytes.compare(a, b)
 main: (): i32 = 0
 `
 	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/bytematch\n", "main.oak": source})
@@ -558,11 +559,15 @@ for (let size = 0; size <= 65; size++) {
     }
     if (!!e.prefix(start, size, pattern, len) !== equalAt(0)) throw Error("prefix");
     if (!e.suffix(start, size, pattern, len)) throw Error("suffix");
+    if (e.order_bytes(start, size, start, len) !== (size > len ? 1 : 0)) throw Error("prefix order");
     if (len) {
       // Mismatch in an independent copy, including in the final short tail.
       mem.set(mem.subarray(pattern), base);
       const lane = size % len;
       mem[base + lane] ^= 255;
+      const sign = mem[base + lane] < mem[pattern + lane] ? -1 : 1;
+      if (e.order_bytes(base, len, pattern, len) !== sign ||
+          e.order_bytes(pattern, len, base, len) !== -sign) throw Error("order at " + [size, len, lane]);
       if (e.suffix(start, size, base, len) || e.matches(start, size, base, len, size-len))
         throw Error("differing byte at " + [size, len, lane]);
     }

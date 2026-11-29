@@ -2351,6 +2351,13 @@ These take `string` arguments directly, including literals. A buffer read
 through a named byte view can be validated once with `str_from_utf8` and
 matched repeatedly without another UTF-8 scan.
 
+Use `strings.order(left, right)` for lexicographic ordering of two strings.
+For example, `strings.order("oak", "oak/")` returns `.Less`. Case,
+embedded NULs, and differences in Unicode normalization are significant.
+The [ordering tests](../examples/text/string_order_test.oak) show how to
+check a comparison against a scalar-by-scalar oracle and replay chunked
+input with `oak test ./examples/text --sim '^SimStringOrder$' --seed 42`.
+
 The [strings API](STRINGS.md) is executable through `import(std)`: strict
 UTF-8/16/32 codecs, ASCII validation, Unicode 17 full casing and case folding,
 searching, trimming, split/fields iteration, range-based joining, replacement,
