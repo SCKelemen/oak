@@ -223,9 +223,37 @@ type ModuleInfo struct {
 	// Imports maps every loaded package to the packages it imports (sorted),
 	// the edges of the import graph, for `oak list` and `oak mod why`.
 	Imports map[string][]string
+	// Qualifiers lists, per loaded package, the qualified imports it binds
+	// (alias order), so a diagnostic about an unqualified use of an imported
+	// member can name the spelling that is in scope (OAK-M0117).
+	Qualifiers map[string][]ImportQualifier
 	// StandardLibrary marks the loaded standard library packages, which have
 	// no module and are judged under the default profile.
 	StandardLibrary map[string]bool
+}
+
+// ImportQualifier is one qualified import of a package: the alias it binds
+// and the package behind it. Sealed is the signature's member set when the
+// import is sealed (nil otherwise): only those members are visible through
+// the alias.
+type ImportQualifier struct {
+	Alias string
+	// Package is the loaded package's identity (an instance path for a
+	// generic package); Display is the import path as written.
+	Package string
+	Display string
+	Sealed  map[string]bool
+}
+
+// sugarPackage reports whether compiler-generated library sugar names the
+// package's exported members by their own spelling (stdlib.SugarPackages).
+func sugarPackage(path string) bool {
+	for _, sugar := range stdlib.SugarPackages {
+		if sugar == path {
+			return true
+		}
+	}
+	return false
 }
 
 // bootstrapImports are the prelude-style imports the standard-library
@@ -1085,7 +1113,8 @@ func (l *moduleLoader) finishPackage(pkg *loadedPackage, arguments []ast.Express
 		if !found {
 			d := l.reportAt(CodeImportUnresolvable, binding.File, binding.Statement, "cannot resolve import %q", binding.Path)
 			if modules.IsStandardLibraryPath(binding.Path) {
-				d.AddNote("only the bootstrap standard library imports std and testing exist today")
+				d.AddNote(fmt.Sprintf("the standard library has no package %q; a path whose first segment has no dot names a standard library package (docs/spec/83-modules.md section 3.1)", binding.Path))
+				d.AddHelp("a port such as io is provided by a realization selected in oak.mod (`replace io => iosim`, docs/spec/120-io.md section 1); otherwise check the spelling")
 			} else if l.root == nil {
 				d.AddNote("the package is not inside a module: add an oak.mod with a module directive to import packages")
 			} else {
@@ -2142,15 +2171,22 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	}
 	program.Statements = append(program.Statements, root.Statements...)
 	public := &ast.Program{Statements: append([]ast.Statement(nil), root.Statements...)}
+	// The library sugar's route to package members (section 9): the exported
+	// members of the sugar packages under their own spelling, and the
+	// compatibility spellings of the others. Nothing else is in the table,
+	// and only compiler-generated syntax is resolved through it, so importing
+	// a package never binds an unqualified name in the importer.
 	libraryNames := map[string]string{}
 	for _, path := range order {
 		pkg := l.packages[path]
 		if pkg.Dir != "<stdlib>" {
 			continue
 		}
-		for name, member := range pkg.Exports {
-			if member.Exported {
-				libraryNames[name] = modules.Mangle(path, name)
+		if sugarPackage(path) {
+			for name, member := range pkg.Exports {
+				if member.Exported {
+					libraryNames[name] = modules.Mangle(path, name)
+				}
 			}
 		}
 		for _, compatibility := range stdlib.CompatibilityNames[path] {
@@ -2185,8 +2221,27 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		}
 	}
 	imports := map[string][]string{}
+	qualifiers := map[string][]ImportQualifier{}
 	for _, path := range order {
-		imports[path] = append([]string(nil), l.packages[path].Edges...)
+		pkg := l.packages[path]
+		imports[path] = append([]string(nil), pkg.Edges...)
+		for _, alias := range sortedAliases(pkg.Imports) {
+			binding := pkg.Imports[alias]
+			if bootstrapImports[binding.Path] || l.packages[binding.Path] == nil {
+				continue
+			}
+			qualifier := ImportQualifier{Alias: alias, Package: binding.Path, Display: binding.Template}
+			if qualifier.Display == "" {
+				qualifier.Display = binding.Path
+			}
+			if binding.sig != nil {
+				qualifier.Sealed = map[string]bool{}
+				for member := range binding.sig.Members {
+					qualifier.Sealed[member] = true
+				}
+			}
+			qualifiers[path] = append(qualifiers[path], qualifier)
+		}
 	}
 	nestedDeclarations := map[string][]ast.Statement{}
 	for _, path := range l.nested {
@@ -2227,7 +2282,7 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		exports[path] = pkg.Exports
 	}
 	links := l.collectLinks(moduleOf)
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,

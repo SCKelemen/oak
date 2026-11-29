@@ -161,6 +161,33 @@ geo.Point { x: 1, y: 2 }        // typed record literal (transparent types only)
 s: geo.Shape = .Line(3)         // variant construction with expected type
 ```
 
+A qualified import binds the alias and **nothing else**. The members of an
+imported package are never in scope unqualified — not its exports, not its
+private declarations, not the exports of the packages it imports in turn —
+whether the package belongs to a module or to the standard library. So an
+unqualified identifier in a package means, in this order of *existence* and
+never of precedence (Oak has no shadowing): a local binding or parameter, a
+declaration of the package itself, a name bound by a selective or open
+import, a name of the core prelude when the build splices it (section 9), or
+a compiler builtin. Consequently:
+
+- a package may declare, or bind locally, a name that an imported package
+  also exports; the two never meet, because the import's is spelled
+  `alias.name`;
+- two imported packages may export the same name;
+- a compiler builtin (`min`, `len`, the conversion families, ...) keeps its
+  meaning whatever any imported package exports;
+- adding an export to a package cannot change the meaning of, or break, a
+  program that imports it qualified.
+
+An unqualified use of a name that only an imported package declares is
+rejected with `OAK-M0117`, which names the package and the spelling to
+write (`range_fits` → `bytes.range_fits`, or `b.range_fits` under the alias
+`b`). When the name is exported only by a standard library package the
+package does not import, the unbound-name diagnostic names the import to
+add. The diagnostic is advice about an unbound name, never a resolution: it
+is produced only where the name has no meaning.
+
 `alias.Type.Variant(payload)` and `alias.Type.Variant` construct variants of
 an imported ADT exactly like the unqualified `Type.Variant(payload)` form:
 after elaboration a pass rewrites both into variant expressions
@@ -720,6 +747,9 @@ Family `M` (`15-diagnostics.md`). Structural tests assert each code.
 | `OAK-M0112` | manifest error: malformed `oak.mod`, dependency module not locatable, module path disagreement |
 | `OAK-M0113` | sealed import: member type differs from the signature |
 | `OAK-M0114` | method declared outside the package of its receiver type |
+| `OAK-M0115` | `open import` binds a name that is already bound (section 3.2) |
+| `OAK-M0116` | ill-formed nested module (section 3.5) |
+| `OAK-M0117` | unqualified use of a name that is in scope only as `alias.member` of an imported package; the diagnostic names the package and the qualified spelling (section 3.4) |
 | `OAK-M0201` | `derive.<kind>`: unknown kind |
 | `OAK-M0202` | derived declaration: signature does not match the kind |
 | `OAK-M0203` | derivation over an unsupported type or member |
@@ -775,6 +805,28 @@ names to the imported packages' internal names; a name belonging to a
 library package the program did not import fails closed with a diagnostic
 naming the import to add (`encode` needs `import("json")`, text needs
 `import("strings")`). The flat prelude keeps the flat names.
+
+This resolution is the **compiler's internal route** and applies only to
+syntax the compiler generated. Its table is closed: the exported members of
+the sugar packages (`json`, `strings`), whose names carry their package's
+prefix, and the listed compatibility spellings of other packages' members
+(`bytes_range_fits` for `bytes.range_fits`; `append_bytes` and `append_byte`
+for the fluent byte builder of `buffer`). An identifier written in source
+text is never resolved through it: with `import("bytes")`, neither
+`range_fits` nor `bytes_range_fits` names anything in the importer
+(`OAK-M0117`, section 3.4). Only `import(std)` provides flat names.
+
+**What the core prelude reserves.** The core prelude is spliced unqualified
+into any program that loads a library package, so its declarations are in
+scope unqualified in every package of that program and, because Oak has no
+shadowing, a package-level declaration of the root package that repeats one
+of its names is rejected, exactly as for `import(std)`. A library
+*package's* exports reserve nothing: they are qualified. The reserved set is
+therefore the declarations of `std.oak`, which today is larger than the v1
+core of `75-standard-library.md` section 5 (it still carries bootstrap
+helpers not yet cut into packages); shrinking it to the v1 core is the
+recorded migration of that section, and each name moved out of the prelude
+into a package stops being reserved.
 
 ## 10. Interaction with other chapters
 

@@ -607,10 +607,11 @@ var simSchedSource string
 // is supplied by oak test; generated target helpers use caller-owned storage.
 var TestingSource = testingSource + "\n" + simStorageSource + "\n" + simSchedSource
 
-// Packages are the standard library files importable as qualified package
-// views (docs/spec/83-modules.md section 9): `import("strings")` exposes the
-// declarations of strings.oak as `strings.member`. The views share the flat
-// bootstrap prelude, which the loader splices in alongside them.
+// Packages are the standard library files importable as qualified packages
+// (docs/spec/83-modules.md section 9): `import("strings")` exposes the
+// exported declarations of strings.oak as `strings.member` and binds nothing
+// else in the importer. The packages build on the core prelude (Prelude),
+// which the loader splices in alongside them.
 var Packages = map[string]string{
 	"glob":                 globSource,
 	"regex":                regexSource,
@@ -695,10 +696,27 @@ type CompatibilityName struct {
 }
 
 // CompatibilityNames are the flat spellings compiler-generated library sugar
-// may still use while the bootstrap prelude is being split into packages.
+// uses for members of packages whose own names are short: derived codecs
+// call bytes.range_fits as bytes_range_fits, and the fluent builder forms
+// `b.append_bytes(...)` and `b.append_byte(...)` name buffer's members. Only
+// compiler-generated syntax resolves through this table (compiler/stdlib.go);
+// a program never reaches a package member by a flat spelling.
 var CompatibilityNames = map[string][]CompatibilityName{
 	"bytes": {{Name: "bytes_range_fits", Member: "range_fits"}},
+	"buffer": {
+		{Name: "append_bytes", Member: "append_bytes"},
+		{Name: "append_byte", Member: "append_byte"},
+	},
 }
+
+// SugarPackages are the library packages whose exported members
+// compiler-generated sugar names by their own spelling: derived JSON codecs
+// (json), and typed text literals, derived formatting and the fluent text
+// builder (strings). Their member names carry the package's prefix
+// (`json_token`, `text_builder`), so the flat spelling the generators emit
+// is the member name. Members of every other package are reached only
+// through CompatibilityNames.
+var SugarPackages = []string{"json", "strings"}
 
 // Flatten derives the prelude spelling of one library package's text: no
 // package clause, no imports, qualified cross-references de-qualified. The

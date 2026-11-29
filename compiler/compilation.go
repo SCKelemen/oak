@@ -502,6 +502,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := lowerLibrarySugar(tree); err != nil {
 			return nil, err
 		}
+		// A qualified import binds only its alias (docs/spec/83-modules.md
+		// section 3.2): a type position naming an imported package's type
+		// without the qualifier names nothing (compiler/unqualified.go).
+		if err := comp.gate("modules", unqualifiedTypeDiagnostics(tree), tree.Modules); err != nil {
+			return nil, err
+		}
 		if err := lowerQualifiedVariants(tree.Root); err != nil {
 			return nil, err
 		}
@@ -563,6 +569,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		}
 		tc := newTypeChecker()
 		checkTypes(tc, tree.Root)
+		// An unbound name that an imported package exports is restated with
+		// the qualified spelling (OAK-M0117, compiler/unqualified.go).
+		explainUnqualifiedNames(tree, tc.Diagnostics())
 		if err := comp.gate("typecheck", tc.Diagnostics(), tree.Modules); err != nil {
 			return nil, err
 		}
