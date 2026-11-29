@@ -69,7 +69,10 @@ func stepConsts(state registerConsts, ins asm.Instruction) {
 			}
 		}
 	case "mov":
-		if dst, ok := generalReg(ins.Operands[0]); ok && len(ins.Operands) == 2 {
+		if len(ins.Operands) != 2 {
+			break
+		}
+		if dst, ok := generalReg(ins.Operands[0]); ok {
 			if n, ok := ins.Operands[1].(asm.Immediate); ok && n.Shift == 0 {
 				value := uint64(n.Value)
 				if dst.Class == asm.ClassW {

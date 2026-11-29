@@ -6,6 +6,18 @@ import (
 	"github.com/SCKelemen/oak/asm"
 )
 
+func TestStepConstsIncompleteMov(t *testing.T) {
+	state := registerConsts{7: 42}
+	stepConsts(state, asm.Instruction{Mnemonic: "mov"})
+	if state[7] != 42 {
+		t.Fatal("an instruction without a destination changed a register")
+	}
+	stepConsts(state, asm.Instruction{Mnemonic: "mov", Operands: []asm.Operand{asm.Register{Class: asm.ClassX, Num: 7}}})
+	if _, known := state[7]; known {
+		t.Fatal("move without a source retained a destination constant")
+	}
+}
+
 func TestMaterializeAllOnes(t *testing.T) {
 	for _, tc := range []struct {
 		name, typ string
