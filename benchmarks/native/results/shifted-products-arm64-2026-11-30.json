@@ -3,7 +3,7 @@
   "baseline_revision": "e72ea75a2dbf6b97f73905290d4fe144b984b4a9",
   "candidate_revision": "0652864e2e2bdabccf45278cc76fd8dc58b33fed",
   "change": "Use a shifted add for a scalar integer product whose constant operand is 1 + 2^k on the AArch64 strength-reduction lane.",
-  "build": "Build each revision with go build -o oak . Copy one workload to an empty package directory as main.oak. Run OAKCACHE=off OAK_NATIVE_ONLY=FUNCTION oak build --native -o EXECUTABLE PACKAGE.",
+  "build": "Build each revision with go build -o oak . The candidate compiler change is in PR #1038. Copy one workload to an empty package directory as main.oak. Run OAKCACHE=off OAK_NATIVE_ONLY=FUNCTION oak build --native -o EXECUTABLE PACKAGE. For the recorded Mach-O hashes use the output basename records for walk, rolling for roll, and solver for the nine-worker control. The linker embeds this name in the code signature.",
   "method": "Each pair executes both complete programs as separate processes. Child user plus system CPU time includes process startup. Two batches of 48 pairs alternate binary order, reverse the initial order in the second batch and exclude three warmup pairs per batch. Each invocation checks its result, exits zero and emits nothing. Negative paired changes indicate lower process CPU use.",
   "cpu_unit": "microseconds",
   "kernels": {
