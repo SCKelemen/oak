@@ -128,8 +128,15 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	realizations, written := realizer.realize(func(fn *ast.FunctionStatement) bool {
 		return fn.Body != nil && !fn.AsmBacked && len(fn.Dispatch) == 0 && (live == nil || live[fn.Name.Value]) && (selected == nil || selected(fn.Name.Value))
 	})
+	asWritten := functions
 	functions = written
 	programKey := nativeMaterializationProgramKey(functions, records, adts, constants)
+	// The functions as written, a call to an instruction helper left a
+	// call: the map a body is lowered under again when the verifier does
+	// not follow it with realizations in place. Built the first time a body
+	// needs it (nativegen.KeepInstructionCalls).
+	var keptCalls map[string]*ast.FunctionStatement
+	keptCallsKey := ""
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
 		if !ok || fn.Name == nil || fn.Body == nil || fn.AsmBacked || fn.ExternSymbol != "" || fn.Receiver != nil || len(fn.TypeParams) > 0 {
@@ -205,7 +212,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// the seam checker and the verifier judge each, and the cheapest
 		// proven body is kept, else the strongest verdict, the plain lowering
 		// last. A refused or weaker form is reported as set aside.
-		driver := &nativeDriver{source: source, reference: fn, functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: programKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
+		driver := &nativeDriver{source: source, reference: fn, realized: realization != nil, functions: functions, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: programKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
 		facts := nativegen.FunctionFacts(source, tc)
 		selection, err := search.Run(fn.Name.Value, opt.Identity(nativegen.PlainLane(lane)), facts, driver)
 		if stats := driver.compileSession.ReallocationStats(); os.Getenv("OAK_NATIVE_TIMING") != "" && stats.Requests > 0 {
@@ -220,6 +227,30 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 			}
 			diagnostics = append(diagnostics, diagnostic.NewDiagnostic(lsp.Range{}, "native", fmt.Sprintf("native backend: %s: %v", fn.Name.Value, err)))
 			continue
+		}
+		if weak := selection.Verdict.Outcome; realization == nil && (weak == opt.Witnessed || weak == opt.Trusted) && nativegen.CallsInstructionHelper(source, functions) {
+			// The body holds the instructions of the functions it calls and
+			// the verifier did not follow it. It is lowered again as it
+			// would be with no realization in the program: its callees at
+			// their bodies as written, and a call to an instruction helper
+			// left a call, which the verifier summarizes at the callee's
+			// written body on both sides, as it does any call. That form
+			// is kept when it is proven, so a realization never costs a
+			// caller its proof; the callee's own body is its instruction
+			// either way.
+			if keptCalls == nil {
+				keptCalls = nativegen.KeepInstructionCalls(asWritten)
+				keptCallsKey = nativeMaterializationProgramKey(keptCalls, records, adts, constants)
+			}
+			// A copy of the declaration: the lane remembers a body's
+			// expansion by its declaration (nativegen's stage memo), and
+			// this lowering must not be handed the one just judged.
+			again := *source
+			kept := &nativeDriver{source: &again, reference: fn, functions: keptCalls, externs: externs, records: records, adts: adts, constants: constants, tc: tc, tcFingerprint: tcFingerprint, programKey: keptCallsKey, symbols: symbols, declarations: declarations, cacheDir: cacheDir, verdicts: map[*asm.Function]asm.Verdict{}, verified: &verified, fromCache: &fromCache}
+			if second, err := search.Run(fn.Name.Value, opt.Identity(nativegen.PlainLane(lane)), facts, kept); err == nil && second.Verdict.Outcome == opt.Proven {
+				diagnostics = append(diagnostics, diagnostic.NewInformation(lsp.Range{}, "native", fmt.Sprintf("native backend: %s keeps its calls (with its callees' instructions in place it was judged %s: %s)", fn.Name.Value, weak, selection.Verdict.Message)))
+				selection, driver = second, kept
+			}
 		}
 		asmFn := selection.Candidate.Body.(*asm.Function)
 		asmFn.Signature = fn // a realized function's declaration is the one as written

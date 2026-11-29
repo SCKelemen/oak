@@ -219,6 +219,50 @@ func RealizationTemplates(fn *ast.FunctionStatement, fields []string) []string {
 	return nil
 }
 
+// CallsInstructionHelper reports a body with a call the lane would expand
+// as an instruction helper (inline.go).
+func CallsInstructionHelper(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) bool {
+	if fn == nil || fn.Body == nil {
+		return false
+	}
+	found := false
+	walk(fn.Body, func(n ast.Node) {
+		if call, ok := n.(*ast.InvocationExpression); ok && !found {
+			if ident, isIdent := call.Function.(*ast.Identifier); isIdent {
+				found = instructionHelper(functions[ident.Value], functions)
+			}
+		}
+	})
+	return found
+}
+
+// KeepInstructionCalls is the function map under which the lane leaves a
+// call to an instruction helper a call: each helper's one-expression body
+// stands inside a block, which is the same function and no longer the
+// shape the lane expands. A caller the verifier cannot follow with the
+// helper's instructions in it is lowered again under this map
+// (compiler/native_bodies.go): the call is then summarized at the helper's
+// body on both sides, as any call is, and the caller's verdict is what it
+// was before the helper was expanded.
+func KeepInstructionCalls(functions map[string]*ast.FunctionStatement) map[string]*ast.FunctionStatement {
+	kept := make(map[string]*ast.FunctionStatement, len(functions))
+	for name, fn := range functions {
+		kept[name] = fn
+	}
+	for name, fn := range functions {
+		if !instructionHelper(fn, functions) {
+			continue
+		}
+		call := *fn
+		tok := fn.Token
+		call.Body = &ast.BlockExpression{Token: tok, Block: &ast.BlockStatement{Token: tok, Statements: []ast.Statement{
+			&ast.ExpressionStatement{Token: tok, Expression: fn.Body},
+		}}}
+		kept[name] = &call
+	}
+	return kept
+}
+
 // RealizationSource is the Oak source of a function with fn's signature
 // and the template as its body, for the compiler to parse.
 func RealizationSource(fn *ast.FunctionStatement, template string) string {

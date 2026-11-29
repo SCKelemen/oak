@@ -417,6 +417,88 @@ func TestNativeShapesIdiomsAndNearMisses(t *testing.T) {
 	}
 }
 
+// nativeBesideProductProgram puts a realized operation beside a product of
+// two unknown words, which no diagram decides: the caller is proven only
+// when its two sides are one term.
+const nativeBesideProductProgram = `
+import("bits")
+
+pub wide: (a: u64, b: u64): u64 = (a * b) + u64(bits.count_ones_u64(a ^ b)) + u64(bits.leading_zeros_u64(b))
+
+pub narrow: (a: u64, b: u64): u64 = (a * b) + u64(bits.count_ones_u8(u8_trunc_u64(a ^ b)))
+
+main: (): i32 {
+  assert(wide(u64(3), u64(5)) == u64(15 + 2 + 61))
+  assert(narrow(u64(3), u64(5)) == u64(15 + 2))
+  42
+}
+`
+
+// A realization never costs a caller its proof. Where the caller with the
+// instruction in place is one term with its Oak body, it holds the
+// instruction; where the verifier does not follow that form (a narrow
+// operand's masks are spelled differently on the two sides, and the product
+// keeps the diagrams from settling it), the caller is lowered again with
+// its callees as written and the call left a call, and is proven as it was
+// before any realization.
+func TestNativeRealizationKeepsCallersProven(t *testing.T) {
+	root := writeModule(t, map[string]string{
+		"oak.mod":  "module example.com/bits-beside-product\noak 0.1.0\n",
+		"main.oak": "package main\n" + nativeBesideProductProgram,
+	})
+	var infos []string
+	comp := New().WithPackageDir(root).WithTarget(target.Target{OS: target.OSDarwin, Arch: target.ArchArm64}).WithNativeBodies().WithNativeAsm().
+		WithDiagnosticSink(func(d *diagnostic.Diagnostic) {
+			if d.Source == "native" {
+				infos = append(infos, d.Message)
+			}
+		})
+	model, err := comp.SemanticModel().Get()
+	if err != nil {
+		t.Fatalf("native lowering: %v\n%s", err, strings.Join(infos, "\n"))
+	}
+	joined := strings.Join(infos, "\n")
+	units := map[string]*asm.Function{}
+	for _, fn := range model.AsmFunctions {
+		units[fn.Name] = fn
+	}
+	for _, name := range []string{"wide", "narrow"} {
+		if units[name] == nil {
+			t.Fatalf("%s was not lowered natively\n%s", name, joined)
+		}
+		if verdict := model.NativeVerdicts[name]; verdict.Kind != asm.VerdictProven {
+			t.Errorf("%s is not proven: %s", name, verdict.Message)
+		}
+	}
+	count := func(name, mnemonic string) int {
+		n := 0
+		for _, got := range nativeMnemonics(units[name]) {
+			if got == mnemonic {
+				n++
+			}
+		}
+		return n
+	}
+	if count("wide", "cnt") != 1 || count("wide", "clz") != 1 || count("wide", "bl") != 0 {
+		t.Errorf("wide must hold its callees' instructions and no call: %v", nativeMnemonics(units["wide"]))
+	}
+	if count("narrow", "bl") != 1 || count("narrow", "cnt") != 0 {
+		t.Errorf("narrow must keep its call: %v", nativeMnemonics(units["narrow"]))
+	}
+	if !strings.Contains(joined, "native backend: narrow keeps its calls (with its callees' instructions in place it was judged witnessed") {
+		t.Errorf("narrow's fallback is not reported\n%s", joined)
+	}
+	if strings.Contains(joined, "native backend: wide keeps its calls") {
+		t.Errorf("wide fell back")
+	}
+	if runtime.GOARCH != "arm64" {
+		return
+	}
+	if _, code, abnormal := buildAndRunFrom(t, "native_beside_product", New().WithPackageDir(root).WithNativeBodies().WithNativeAsm()); abnormal || code != 42 {
+		t.Fatalf("natively lowered program exited (%d, abnormal=%v)", code, abnormal)
+	}
+}
+
 // The boundary assertions, every u8 and u16 operand at every rotation
 // count, and the random stream of the differential tests, with the bits
 // bodies and their callers lowered natively: the checksums are still the Go

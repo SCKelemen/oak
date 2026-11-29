@@ -32,9 +32,11 @@ type nativeDriver struct {
 	compileSession nativegen.CompileSession
 	source         *ast.FunctionStatement
 	// reference is the function as written, whose body the verifier holds
-	// the lowering to. It is source itself except for a realized function
-	// (compiler/native_realize.go), which lowers from its realization.
+	// the lowering to; nil means source. realized marks a function lowered
+	// from its realization (compiler/native_realize.go): source is then
+	// the realization, and only reference is the definition.
 	reference    *ast.FunctionStatement
+	realized     bool
 	functions    map[string]*ast.FunctionStatement
 	externs      map[string]*ast.FunctionStatement // the program's extern bindings (asm.Function.Externs)
 	records      map[string]*ast.RecordLiteral
@@ -155,8 +157,8 @@ func (d *nativeDriver) Validate(c *opt.Candidate) opt.Verdict {
 // compare it with the realization and not with the definition: such a
 // lowering is not judged at all.
 func (d *nativeDriver) verify(fn *asm.Function) asm.Verdict {
-	if d.written() == d.source {
-		return asm.Verify(fn, d.source, verifiedBody(fn, d.source))
+	if !d.realized {
+		return asm.Verify(fn, d.written(), verifiedBody(fn, d.written()))
 	}
 	if fn.Body != nil {
 		return asm.Verdict{Kind: asm.VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified — trusted (its realization was lowered through a rewrite, which leaves no comparison with the Oak body as written)", fn.Name)}
