@@ -219,7 +219,7 @@ import Oak.Stdlib.BytesLaws
 import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
-import Oak.Stdlib.StrconvSignedRoundtripLaws
+import Oak.Stdlib.StrconvHexLaws
 import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
