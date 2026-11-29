@@ -46,9 +46,12 @@ Rules, checked after specialization over the concrete call graph
 (compiler/effects.go):
 
 - The effects reachable from a function are its own `effects` clause and,
-  transitively, those of every function it calls by name. Each specialization
-  inherits the generic declaration’s `effects` and `forbids` clauses. Builtins and width
-  conversions carry none.
+  transitively, those of every named function or receiver method it calls.
+  A method has its own clauses, and calls use the receiver type selected by
+  type checking. Callback arguments to methods obey the same row checks as
+  arguments to free functions. Each specialization inherits the generic
+  declaration’s `effects` and `forbids` clauses. Builtins and width conversions
+  carry none.
 - `forbids { E }` rejects the program when `E` is reachable (`OAK-E0101`,
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).

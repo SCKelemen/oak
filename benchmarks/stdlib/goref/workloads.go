@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -528,6 +529,22 @@ func parseIPv6URLs(urls []string) uint64 {
 	return checksum
 }
 
+// Independent reference for the search workload, summing positions directly from each byte.
+func sumBitPositions(data []byte, invert byte) uint64 {
+	var sum uint64
+	for i, b := range data {
+		b ^= invert
+		if i == len(data)-1 {
+			b &= 0x1f
+		}
+		for b != 0 {
+			sum += uint64(i*8 + bits.TrailingZeros8(b) + 1)
+			b &= b - 1
+		}
+	}
+	return sum
+}
+
 func init() {
 	var urls []string
 	var parseURLs *workload
@@ -540,14 +557,28 @@ func init() {
 		}
 	}, func() uint64 { return parseIPv6URLs(urls) })
 
-	var bitsetData []byte
-	var count *workload
-	count = register("bitset/count", "go", func(scale float64) {
-		bitsetData = fillBytes(scaled(scale, 1<<20), 42)
-		bitsetData[len(bitsetData)-1] |= 0xe0
-		count.bytes = uint64(len(bitsetData))
-		count.items = count.bytes*8 - 3
-	}, func() uint64 {
+	var bitsetData, sparseSet, sparseClear []byte
+	bitsetSetup := func(scale float64) {
+		n := scaled(scale, 1<<20)
+		bitsetData = fillBytes(n, 42)
+		bitsetData[n-1] |= 0xe0
+		sparseSet = make([]byte, n)
+		for i := 0; i < n; i += 4096 {
+			sparseSet[i] = 1 << ((i / 4096) % 8)
+		}
+		sparseSet[n-1] ^= 0xe0
+		sparseClear = make([]byte, n)
+		for i, b := range sparseSet {
+			sparseClear[i] = ^b
+		}
+		for _, w := range workloads {
+			if strings.HasPrefix(w.name, "bitset/") {
+				w.bytes = uint64(n)
+				w.items = w.bytes*8 - 3
+			}
+		}
+	}
+	register("bitset/count", "go", bitsetSetup, func() uint64 {
 		last := len(bitsetData) - 1
 		total := bits.OnesCount8(bitsetData[last] & 0x1f)
 		for _, b := range bitsetData[:last] {
@@ -555,6 +586,8 @@ func init() {
 		}
 		return uint64(total)
 	})
+	register("bitset/find_set", "go", bitsetSetup, func() uint64 { return sumBitPositions(sparseSet, 0) })
+	register("bitset/find_clear", "go", bitsetSetup, func() uint64 { return sumBitPositions(sparseClear, 255) })
 	register("sort/random", "go", sortSetup, func() uint64 { return sortRun(sortRandom) })
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })

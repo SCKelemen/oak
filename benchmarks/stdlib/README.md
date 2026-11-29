@@ -38,6 +38,7 @@ of Oak's median time to Go's.
 | --- | --- | --- | --- | --- |
 | `url/parse_ipv6` | `url_parse` with IPv6 validation | `net/url.Parse` + `netip.ParseAddr` | — | 65,536 references, one quarter each compressed, IPv4-embedded, expanded, and invalid double compression |
 | `bitset/count` | `bitset.count_ones` | `math/bits.OnesCount8` | — | 1 MiB of bytes with three high padding bits set in the final byte |
+| `bitset/find_set`, `bitset/find_clear` | Repeated `bitset_find_next` | Sum matching positions with `math/bits.TrailingZeros8` | — | 1 MiB with one match per 4 KiB and three matching padding bits outside the logical width |
 | `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
 | `varint/encode`, `varint/decode` | `varint_encode`/`varint_decode` (canonical LEB128) | `encoding/binary` `PutUvarint`/`Uvarint` | plain LEB128 loop | 1,000,000 u64, lengths 1..10 bytes uniform |
 | `encoding/base64_encode`, `encoding/base64_decode` | `base64_encode`/`base64_decode` (strict, padded) | `encoding/base64` `StdEncoding` | — | 16 MiB random bytes |
@@ -63,6 +64,8 @@ of Oak's median time to Go's.
 | `crdt/seq_type_{1k,100k}` | `seq_insert` at the end of an empty document, by actor 0 | the same layout (`goref/crdt_seq.go`): slices, `slices.Insert` | — | 1,000,000 inserts: 1,000 documents of 1,000 elements (10 of 100,000) |
 | `crdt/seq_random_{1k,100k}` | `seq_insert` and `seq_delete` (one in four) at uniformly random visible positions, by actor 1 | the same | — | 100,000 (2,000) edits on a document of 1,000 (100,000) elements typed in runs of 64 by actors 0 and 2, so the editor's nodes go to the middle of the id-sorted array |
 | `crdt/seq_merge_{1k,100k}` | `seq_merge` of two divergent replicas, then `seq_index` of the result | the same two-pointer union and threaded walk | — | 2,000 (20) merges of two replicas of the document above that made 40 (4,000) random edits each |
+
+| `probabilistic_filters/{bloom,blocked,counting,cuckoo,quotient}_{add,hit,miss}`, `…/{counting,cuckoo,quotient}_remove`, `…/xor{8,16}_{build,hit,miss}`, `…/fuse8_{build,hit,miss}`, `…/cuckoo_{hit,miss}_batch`, each `_l2` and `_mem`; `…/legacy_{bloom,blocked}_{add,hit,miss}` | `probabilistic/filters` at 12 bits per key and 8 probes (Bloom family), 71.5% load (cuckoo, quotient), 1.23 n + 32 cells (xor); the `legacy_` rows run the flat `filters` package at the same bits and probes | the same algorithms written over Go slices in `goref/probabilistic_filters.go` (identical counts required); no twin for the `legacy_`, `fuse8_` and `_batch` rows | — | 750,000 keys (`_l2`, every filter inside a 16 MiB L2) and 24,000,000 keys (`_mem`, every filter beyond the last-level cache); SplitMix64 keys, a disjoint stream for the misses |
 
 The Oak side of each workload is a small `package main` under `oak/<pkg>/`
 exposing `bench_*` wrappers that take views and spans and return counts or

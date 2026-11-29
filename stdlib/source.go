@@ -380,6 +380,26 @@ var slabSource string
 //go:embed rings.oak
 var ringsSource string
 
+// sync is a library package only (import("sync")): mutex, semaphore,
+// reader-writer mutex, once, wait group, event, spin lock, sequence lock
+// and atomic helpers over caller-owned storage, as consumers of the memory
+// model (docs/spec/65-machine-memory.md section 1). The waiting operations
+// are step machines; syncnative drives them on operating-system threads
+// through a parking shim (stdlib/native/oak_sync_host.c), syncsim under
+// the deterministic scheduler of the testing module.
+//
+//go:embed sync.oak
+var syncSource string
+
+//go:embed syncnative.oak
+var syncnativeSource string
+
+//go:embed syncsim.oak
+var syncsimSource string
+
+//go:embed native/oak_sync_host.c
+var syncHostShimSource string
+
 // arena is a library package only (import("arena")): bump reservations of
 // element ranges over an owner such as a Buffer[T]
 // (docs/spec/60-effects-allocation.md section 6).
@@ -421,6 +441,32 @@ var crdtSeqSource string
 
 var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
 
+// probabilistic/filters is a library package only
+// (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
+// cuckoo, quotient, xor and binary fuse filters over caller-owned storage
+// (stdlib/README.md). It is the designed successor of the flat `filters`
+// package and is composed from six files, as `time` is.
+//
+//go:embed probabilistic/filters.oak
+var probabilisticFiltersBaseSource string
+
+//go:embed probabilistic/filters_cuckoo.oak
+var probabilisticFiltersCuckooSource string
+
+//go:embed probabilistic/filters_quotient.oak
+var probabilisticFiltersQuotientSource string
+
+//go:embed probabilistic/filters_xor.oak
+var probabilisticFiltersXorSource string
+
+//go:embed probabilistic/filters_fuse.oak
+var probabilisticFiltersFuseSource string
+
+//go:embed probabilistic/filters_batch.oak
+var probabilisticFiltersBatchSource string
+
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
 // (stdlib/native/oak_io_host.c). `oak build` and `oak test` link the shim
@@ -438,7 +484,8 @@ var ioHostShimSource string
 
 // NativeShims maps a library package to the shim its realization links.
 var NativeShims = map[string]NativeShim{
-	"ionative": {File: "oak_io_host.c", Source: ioHostShimSource},
+	"ionative":   {File: "oak_io_host.c", Source: ioHostShimSource},
+	"syncnative": {File: "oak_sync_host.c", Source: syncHostShimSource},
 }
 
 // Prelude is the bootstrap core (std.oak): Option, Result, Overflow, and the
@@ -712,8 +759,13 @@ var Packages = map[string]string{
 	"pagesnative":     pagesnativeSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
+	"sync":            syncSource,
+	"syncnative":      syncnativeSource,
+	"syncsim":         syncsimSource,
 	"objc":            objcSource,
 	"crdt":            crdtSource,
+
+	"probabilistic/filters": probabilisticFiltersSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real

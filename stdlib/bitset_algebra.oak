@@ -31,16 +31,36 @@ pub bitset_combine: (dst: [*]u8, src: []u8, bits: u32, operation: BitSetOperatio
   }
 }
 
+// Skip complete blocks of empty bytes, then locate the first nonempty byte or n.
+bitset_find_byte: (storage: []u8, start: u32, n: u32, empty: u8): u32 {
+  i: u32 = start
+  pattern: simd.U8x16 = simd.splat_u8x16(empty)
+  while n - i >= u32(16) {
+    chunk: simd.U8x16 = simd.load_u8x16(storage, i)
+    simd.any_u8x16(simd.xor_u8x16(chunk, pattern)) ? { break }
+    i = i + u32(16)
+  }
+  while i < n && storage[i] == empty { i = i + u32(1) }
+  i
+}
+
 pub bitset_find_next: (storage: []u8, bits: u32, start: u32, value: Bool): Result[Option[u32], bitset.Error] {
-  len(storage) < bitset.storage_bytes(bits) ? { .Err(.StorageTooSmall) } | {
-    index: u32 = start
-    found: Bool = false
-    while index < bits && !found {
-      mask: u8 = u8(1) << u8_trunc_u32(index % u32(8))
-      found = ((storage[index / u32(8)] & mask) != u8(0)) == value
-      !found ? { index = index + u32(1) }
+  n: u32 = bitset.storage_bytes(bits)
+  len(storage) < n ? { .Err(.StorageTooSmall) } | start >= bits ? { .Ok(.None) } | {
+    // Turn clear-bit searches into set-bit searches and discard positions before start.
+    invert: u8 = value ? u8(0) | u8(255)
+    i: u32 = start / u32(8)
+    mask: u8 = u8(255) << u8_trunc_u32(start % u32(8))
+    candidates: u8 = (storage[i] ^ invert) & mask
+    candidates == u8(0) ? {
+      i = i + u32(1)
+      i < n && storage[i] == invert ? { i = bitset_find_byte(storage, i + u32(1), n, invert) }
+      i < n ? { candidates = storage[i] ^ invert }
     }
-    found ? { .Ok(.Some(index)) } | { .Ok(.None) }
+    candidates == u8(0) ? { .Ok(.None) } | {
+      index: u32 = i * u32(8) + simd.ctz_u32(u32(candidates))
+      index < bits ? { .Ok(.Some(index)) } | { .Ok(.None) }
+    }
   }
 }
 

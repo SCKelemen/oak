@@ -1662,16 +1662,7 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 // authority analysis, and finalization. Imported receiver type names have
 // already been qualified by the package loader.
 func CallableBindingName(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil {
-		return ""
-	}
-	if fn.Receiver == nil {
-		return fn.Name.Value
-	}
-	if fn.Receiver.Type == nil {
-		return ""
-	}
-	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+	return fn.BindingName()
 }
 
 // Diagnose ambiguous callables before templates, signatures, or flow facts

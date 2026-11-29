@@ -534,6 +534,18 @@ laws are proved universally, which are decided, what the faithfulness
 harness covers, and the benchmark ratios — is kept as one table in
 `stdlib/VERIFICATION.md`; this section holds the theorems themselves.
 
+`sync` does not extract: its operations are atomic read-modify-writes, and
+the extractor fails closed on the first one (`call to
+atomic_compare_exchange_acquire_relaxed is outside the extracted subset`).
+`Oak/Sync.lean` is therefore a hand model of the algorithms, in the manner
+of `Oak/Rings.lean`: transition systems whose steps are the package's
+atomic steps, with mutual exclusion and no lost wakeup for the mutex,
+exclusion for the reader-writer mutex, conservation for the semaphore,
+at-most-once for the once cell and the wait group's count proved as
+invariants of every reachable state, and the publication each primitive
+relies on stated over `Oak.HappensBefore`. Nothing relates the compiled
+code to the model but the tests (`stdlib/VERIFICATION.md`, the `sync` row).
+
 `Oak/Stdlib/BytesLaws.lean` proves `copy_into_spec` and `copy_at_spec`:
 for representable array lengths, a source that fits, and fuel above its length,
 each extracted copy returns its length, preserves destination size, and gives
@@ -936,6 +948,30 @@ the compiler compiles, up to the extractor and the compiler being correct:
   and the bounded counter's invariant are proved as hand models
   (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
   over the extraction.
+
+- `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
+  `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the
+  extracted `probabilistic/filters` package. No false negatives after a
+  successful insert for the Bloom, blocked Bloom, counting Bloom and cuckoo
+  filters (`bloom_add_contains`, `blocked_add_contains`,
+  `counting_add_contains`, `cuckoo_add_then_contains`, the last through a
+  kick-loop invariant), persistence under further inserts
+  (`bloom_add_persist`, `blocked_add_persist`, `counting_add_persist`,
+  `cuckoo_add_preserves_contains`), insert monotonicity, the union as the
+  filter of the union (`bloom_union_add_comm`), the alternate-bucket
+  involution, SWAR lane-match exactness, the exact rollback of a failed
+  counting removal, the batch query as the map of the single-key query
+  (`cuckoo_contains_batch_spec`), and for the xor filters that a build which
+  returns `.Ok` contains every key (`xor8_build_sound`, by the build's own
+  re-check; `fuse8_build_sound` likewise for binary fuse, with
+  `fuse_index_bounds` placing a key's three cells in three consecutive
+  segments) and that every failed call returns its storage unchanged. The
+  quotient filter has bounds, failure frames, the empty-slot path and
+  kernel-decided traces only; its structural invariant is not proved.
+  False-positive rates are not theorems. The bit-level facts are
+  `bv_decide` facts and carry its native-checker axioms.
+  `compiler/lean_stdlib_probabilistic_filters_test.go` is the scoped
+  faithfulness check for this extraction.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.

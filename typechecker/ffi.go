@@ -1263,7 +1263,7 @@ func foreignBorrowAccess(fn ast.Expression) (member string, element ast.Expressi
 // ForeignBorrowCall recognizes a call of `c.borrow[T](ptr, count)` or
 // `c.borrow_mut[T](ptr, count)`, for the backends and the borrow checker.
 func ForeignBorrowCall(call *ast.InvocationExpression) (member string, element ast.Expression, ok bool) {
-	if call == nil {
+	if call == nil || call.ResolvedMethod != "" {
 		return "", nil, false
 	}
 	// `c.borrow_string(p)` (docs/spec/92-ffi.md section 2.7.1) names no
