@@ -1798,10 +1798,14 @@ step_adt_p: (p: Par, w: [*]u32, src: []u32, at: u32): () {
       }
     }
   } | {
-    // AP_ALIAS_TYPED: one variant carrying the aliased type.
-    px_add_variant(p, w, w[at + u32(2)], u32(0), ret)
-    px_add_adt(p, w, w[at + u32(2)], w[at + u32(3)], u32(1))
-    px_deliver(p, w, NONE)
+    // A refinement excludes base values. Until its predicate can be
+    // lowered, the source solver must decline this declaration.
+    peek_is_word(p, w, src, u64(0x6572656877), u64(0), u32(5)) ? { px_fail(p, w, u32(378)) } | {
+      // AP_ALIAS_TYPED: one variant carrying the aliased type.
+      px_add_variant(p, w, w[at + u32(2)], u32(0), ret)
+      px_add_adt(p, w, w[at + u32(2)], w[at + u32(3)], u32(1))
+      px_deliver(p, w, NONE)
+    }
   } } }
 }
 

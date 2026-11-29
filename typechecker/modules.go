@@ -108,6 +108,9 @@ func (tc *TypeChecker) registerAbstractTypes() {
 		underlying := tc.abstractTypes[fresh]
 		if def, isADT := tc.adtTypes[underlying]; isADT {
 			tc.adtTypes[fresh] = def
+			// Sealing changes which constructors the importer may name. The
+			// represented payloads still carry the same borrows as the source.
+			tc.adtPayloadTypes[fresh] = tc.adtPayloadTypes[underlying]
 			continue
 		}
 		if named, ok := tc.env.GetType(underlying); ok {
@@ -203,7 +206,8 @@ func (tc *TypeChecker) opaqueOwner(typeName string) (string, bool) {
 	if owner, ok := tc.opaqueTypes[typeName]; ok {
 		return owner, true
 	}
-	if inst, ok := tc.adtInstantiations[typeName]; ok {
+	if tc.adtInstantiations[typeName] {
+		inst := tc.specializationNames[typeName]
 		if owner, ok := tc.opaqueTypes[inst.ADT]; ok {
 			return owner, true
 		}

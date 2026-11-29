@@ -31,3 +31,52 @@ func TestCanonicalMaskIdentities(t *testing.T) {
 		t.Fatalf("the high word of a packed pair must be the high operand: %s", got)
 	}
 }
+
+// Different paths often compare the same conditional under separate copies of
+// a mask. Rebuilding that conditional on each path makes the proof tree grow.
+func TestCanonicalMaskSharesConditionalArms(t *testing.T) {
+	table := newCanonicalTable()
+	booleans := map[*term]bool{}
+	choose := paramTerm("choose", 1)
+	a, b := paramTerm("a", 32), paramTerm("b", 32)
+	shared := iteTerm(choose, a, b)
+	left := iteTerm(paramTerm("left", 1), shared, a)
+	right := iteTerm(paramTerm("right", 1), b, shared)
+	masked := func(x *term, bits uint64) *term {
+		return canonicalMemo(binaryTerm("and", x, constTerm(bits, 32)), table, booleans)
+	}
+	first, second := masked(left, 0xff), masked(right, 0xff)
+	if first.kind != termIte || second.kind != termIte || first.left != second.right {
+		t.Fatal("equivalent masks duplicated the common conditional")
+	}
+	for _, bits := range []uint64{1, 0xff, 0xffff, 0xffffffff} {
+		result := masked(shared, bits)
+		for _, condition := range []uint64{0, 1} {
+			env := map[string]uint64{"choose": condition, "a": 0x98761234, "b": 0xfedcba98}
+			if got, want := result.eval(env), shared.eval(env)&bits; got != want {
+				t.Fatalf("mask %#x, choice %d: got %#x, want %#x", bits, condition, got, want)
+			}
+		}
+	}
+}
+
+func TestConditionalMaskWidths(t *testing.T) {
+	table := newCanonicalTable()
+	for _, inputWidth := range []int{8, 16, 32, 64} {
+		a, b := paramTerm("a", inputWidth), paramTerm("b", inputWidth)
+		x := iteTerm(paramTerm("select", 1), a, b)
+		for _, resultWidth := range []int{8, 16, 32, 64} {
+			for _, maskWidth := range []int{8, 32, 64} {
+				m := constTerm(0xffff, maskWidth)
+				got := table.maskConditional(x, m, resultWidth)
+				for _, pick := range []uint64{0, 1} {
+					env := map[string]uint64{"a": 0x35c0ffe5 & mask(inputWidth), "b": 0x3210fedc & mask(inputWidth), "select": pick}
+					want := x.eval(env) & mask(inputWidth) & m.value & mask(resultWidth)
+					if got.width != resultWidth || got.eval(env) != want {
+						t.Fatalf("mask %d bits with %#x at width %d into %d: got %#x (%d bits), want %#x", inputWidth, m.value, maskWidth, resultWidth, got.eval(env), got.width, want)
+					}
+				}
+			}
+		}
+	}
+}

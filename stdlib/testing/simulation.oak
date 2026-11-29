@@ -1,0 +1,402 @@
+// Deterministic simulation testing (docs/spec/110-testing.md, "Simulated
+// network", "Schedule exploration", "Linearizability"; stdlib/README.md,
+// "testing/simulation"). A library package (import("testing/simulation"))
+// beside import(testing), which already holds the event queue, the
+// simulated disk, process crashes and the fair scheduler; this package adds
+// the three pieces a distributed or concurrent test needs on top of them:
+//
+//   - `Net`: a simulated network of N nodes with tape-driven delay,
+//     reordering, duplication, loss, symmetric and asymmetric partitions
+//     that heal, node crash and restart, and timers (this file);
+//   - `Sched`: schedule exploration for logical threads written as step
+//     machines — bounded preemption, PCT priorities, exhaustive enumeration
+//     (simulation_sched.oak);
+//   - `History` and `linearizable`: a recorded concurrent history checked
+//     against a sequential model (simulation_history.oak).
+//
+// The models are FoundationDB's simulator, TigerBeetle's VOPR, and Jepsen's
+// nemeses. Everything is a function of the choice tape: a run replays from
+// its tape, an exhausted tape injects no fault, so a shrunk tape is a run
+// with fewer faults. Nothing allocates: a `Net[N, CAP, W]` is one value the
+// test owns, holding N nodes, at most CAP messages and timers in flight,
+// and W bytes per message.
+package simulation
+
+import(testing)
+
+// Fault kinds for `net_init` (draw the mix with test_swarm_mask(choices,
+// data, NET_KINDS), so the configuration shrinks with the tape).
+pub NET_LOSS: u32 = 1
+pub NET_DUPLICATE: u32 = 2
+pub NET_REORDER: u32 = 4
+pub NET_PARTITION: u32 = 8
+pub NET_CRASH: u32 = 16
+pub NET_ALL: u32 = 31
+pub NET_KINDS: u32 = 5
+
+// Event kinds returned by `net_step`.
+pub IDLE: u32 = 0
+pub DELIVER: u32 = 1
+pub TIMER: u32 = 2
+pub CRASH: u32 = 3
+pub RESTART: u32 = 4
+pub PARTITION: u32 = 5
+pub HEAL: u32 = 6
+
+NEVER: u64 = 18446744073709551615
+NONE: u32 = 4294967295
+
+// One message or timer in flight. `next` links the free slots.
+pub Message: type = struct { src: u32, dst: u32, len: u32, tag: u32, epoch: u32, next: u32 }
+
+// What happened in one step: a delivery (`node` receives `len` bytes from
+// `from`), a timer (`node`, `tag`), a crash or restart of `node`, a
+// partition change, or nothing left to do.
+pub Event: type = struct { kind: u32, node: u32, from: u32, len: u32, tag: u32 }
+
+// The simulated network. Layout: the delivery times are one dense array, so
+// the scan for the next event reads timestamps only (a free slot holds
+// NEVER); message headers and bodies are touched for the chosen slot alone;
+// free slots are index-linked through `Message.next`. Size in bytes, for
+// the memory a simulation needs: 32 * CAP + CAP * W + N * (2 * N + 5) + 64,
+// rounded to the alignment of u64.
+//
+// The ledger: `sent` counts sends, `delivered` deliveries, `lost` messages
+// dropped by a loss draw or addressed to a node that was down, `severed`
+// messages dropped at a cut link, `duplicated` extra copies, `overflowed`
+// messages refused because CAP were in flight (size CAP so it stays zero).
+pub Net[N: u32, CAP: u32, W: u32]: type = struct {
+  now: u64
+  faults: u32
+  in_flight: u32
+  free: u32
+  high: u32
+  down: u32
+  sent: u32
+  delivered: u32
+  lost: u32
+  severed: u32
+  duplicated: u32
+  overflowed: u32
+  crashes: u32
+  up: [N]Bool
+  epoch: [N]u32
+  loss: [N][N]u8
+  cut: [N][N]Bool
+  at: [CAP]u64
+  msgs: [CAP]Message
+  body: [CAP][W]u8
+}
+
+// net_init: every node up, every link whole, nothing in flight, time zero.
+// With NET_LOSS every link loses one message in eight; `net_set_loss` gives
+// one link its own rate.
+pub net_init[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], faults: u32): () {
+  assert(len(net) == u32(1) && N > u32(0) && CAP > u32(0))
+  net[0].now = u64(0)
+  net[0].faults = faults
+  net[0].in_flight = u32(0)
+  net[0].free = u32(0)
+  net[0].high = u32(0)
+  net[0].down = u32(0)
+  net[0].sent = u32(0)
+  net[0].delivered = u32(0)
+  net[0].lost = u32(0)
+  net[0].severed = u32(0)
+  net[0].duplicated = u32(0)
+  net[0].overflowed = u32(0)
+  net[0].crashes = u32(0)
+  rate: u8 = (faults & NET_LOSS) != u32(0) ? u8(32) | u8(0)
+  i: u32 = u32(0)
+  while i < N {
+    net[0].up[i] = true
+    net[0].epoch[i] = u32(0)
+    j: u32 = u32(0)
+    while j < N {
+      net[0].loss[i][j] = rate
+      net[0].cut[i][j] = false
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < CAP {
+    net[0].at[i] = NEVER
+    net[0].msgs[i].next = i + u32(1) < CAP ? i + u32(1) | NONE
+    i = i + u32(1)
+  }
+}
+
+// net_set_loss: the link src -> dst loses `rate` messages in 256.
+pub net_set_loss[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, dst: u32, rate: u8): () {
+  net[0].loss[src][dst] = rate
+}
+
+enqueue[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, dst: u32, tag: u32, payload: []u8, at: u64): Bool {
+  slot: u32 = net[0].free
+  slot == NONE ? {
+    net[0].overflowed = net[0].overflowed + u32(1)
+    false
+  } | {
+    net[0].free = net[0].msgs[slot].next
+    net[0].msgs[slot] = Message { src: src, dst: dst, len: len(payload), tag: tag, epoch: net[0].epoch[dst], next: NONE }
+    i: u32 = u32(0)
+    while i < len(payload) {
+      net[0].body[slot][i] = payload[i]
+      i = i + u32(1)
+    }
+    net[0].at[slot] = at
+    net[0].in_flight = net[0].in_flight + u32(1)
+    slot >= net[0].high ? { net[0].high = slot + u32(1) }
+    true
+  }
+}
+
+release[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], slot: u32): () {
+  net[0].at[slot] = NEVER
+  net[0].msgs[slot].next = net[0].free
+  net[0].free = slot
+  net[0].in_flight = net[0].in_flight - u32(1)
+  while net[0].high > u32(0) && net[0].at[net[0].high - u32(1)] == NEVER {
+    net[0].high = net[0].high - u32(1)
+  }
+}
+
+// One tick, plus a heavy tail of up to 32 more under NET_REORDER, so
+// messages sent in one order arrive in another.
+delay[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], choices: [*]TestChoices, data: []u8): u64 =
+  (net[0].faults & NET_REORDER) != u32(0) ? u64(test_delay(choices, data, u32(1), u32(1), u32(32))) | u64(1)
+
+// net_send: node `src` sends `payload` (at most W bytes) to `dst`. The
+// message is dropped at a cut link, lost by the link's loss rate, delayed,
+// and under NET_DUPLICATE sent twice one time in eight; it is delivered by
+// a later `net_step`, or never. A node that is down sends nothing.
+pub net_send[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], choices: [*]TestChoices, data: []u8, src: u32, dst: u32, payload: []u8): () {
+  assert(src < N && dst < N && src != dst && len(payload) <= W)
+  net[0].sent = net[0].sent + u32(1)
+  rate: u32 = u32(net[0].loss[src][dst])
+  !net[0].up[src] ? { net[0].lost = net[0].lost + u32(1) } | {
+    net[0].cut[src][dst] ? { net[0].severed = net[0].severed + u32(1) } | {
+      roll: u32 = rate > u32(0) ? u32(test_byte(choices, data)) | u32(0)
+      roll + rate >= u32(256) ? { net[0].lost = net[0].lost + u32(1) } | {
+        first: Bool = enqueue(net, src, dst, u32(0), payload, net[0].now + delay(net, choices, data))
+        first && (net[0].faults & NET_DUPLICATE) != u32(0) && test_byte(choices, data) >= u8(224) ? {
+          second: Bool = enqueue(net, src, dst, u32(0), payload, net[0].now + delay(net, choices, data))
+          second ? { net[0].duplicated = net[0].duplicated + u32(1) }
+        }
+      }
+    }
+  }
+}
+
+// net_timer: `node` is woken with `tag` after `ticks`. A timer is never
+// lost, duplicated or delayed; it dies with its node's crash, as volatile
+// state does.
+pub net_timer[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], node: u32, ticks: u32, tag: u32): () {
+  assert(node < N)
+  none: [1]u8
+  whole: []u8 = view(&none)
+  empty: []u8 = subslice(whole, u32(0), u32(0))
+  queued: Bool = enqueue(net, node, node, tag, empty, net[0].now + u64(ticks))
+}
+
+// net_cut severs the link src -> dst only (an asymmetric partition);
+// net_heal restores every link.
+pub net_cut[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, dst: u32): () {
+  net[0].cut[src][dst] = true
+}
+
+pub net_heal[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W]): () {
+  i: u32 = u32(0)
+  while i < N {
+    j: u32 = u32(0)
+    while j < N {
+      net[0].cut[i][j] = false
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+}
+
+// net_crash takes a node down: it receives nothing, its timers die, and its
+// epoch advances. net_restart brings it back; the test's own code resets
+// the node's volatile state and runs its recovery on the RESTART event.
+pub net_crash[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], node: u32): () {
+  assert(net[0].up[node])
+  net[0].up[node] = false
+  net[0].epoch[node] = net[0].epoch[node] + u32(1)
+  net[0].down = net[0].down + u32(1)
+  net[0].crashes = net[0].crashes + u32(1)
+}
+
+pub net_restart[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], node: u32): () {
+  assert(!net[0].up[node])
+  net[0].up[node] = true
+  net[0].down = net[0].down - u32(1)
+}
+
+// net_quiesce ends the fault phase: no kind stays enabled, every link is
+// whole and lossless. Later steps restart the nodes that are down, then
+// deliver what is in flight, then report IDLE. This is the fairness
+// assumption a liveness check declares (110-testing.md, "Failure classes"):
+// after quiescence every message sent is delivered once and every timer
+// fires, so `test_liveness(converged, id)` after the IDLE step is a claim
+// about the protocol, not about luck.
+pub net_quiesce[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W]): () {
+  net[0].faults = u32(0)
+  i: u32 = u32(0)
+  while i < N {
+    j: u32 = u32(0)
+    while j < N {
+      net[0].loss[i][j] = u8(0)
+      net[0].cut[i][j] = false
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+}
+
+// The index of the k-th node whose `up` flag equals `want`.
+nth_node[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], want: Bool, k: u32): u32 {
+  seen: u32 = u32(0)
+  found: u32 = N
+  i: u32 = u32(0)
+  while i < N && found == N {
+    net[0].up[i] == want ? {
+      seen == k ? { found = i }
+      seen = seen + u32(1)
+    }
+    i = i + u32(1)
+  }
+  found
+}
+
+// One nemesis action in sixteen steps, among the enabled kinds: a random
+// two-sided partition, a one-way cut, a heal (NET_PARTITION); a crash while
+// fewer than half the nodes (at least one) are down, a restart (NET_CRASH).
+// A zero roll does nothing.
+nemesis[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], choices: [*]TestChoices, data: []u8): Event {
+  event: Event = Event { kind: IDLE, node: u32(0), from: u32(0), len: u32(0), tag: u32(0) }
+  partitions: Bool = (net[0].faults & NET_PARTITION) != u32(0) && N > u32(1)
+  crashes: Bool = (net[0].faults & NET_CRASH) != u32(0)
+  (partitions || crashes) && test_byte(choices, data) >= u8(240) ? {
+    limit: u32 = N / u32(2) > u32(1) ? (N - u32(1)) / u32(2) | u32(1)
+    can_crash: Bool = crashes && net[0].down < limit && net[0].down < N
+    can_restart: Bool = crashes && net[0].down > u32(0)
+    count: u32 = (partitions ? u32(3) | u32(0)) + (can_crash ? u32(1) | u32(0)) + (can_restart ? u32(1) | u32(0))
+    count > u32(0) ? {
+      pick: u32 = test_range(choices, data, u32(0), count - u32(1))
+      !partitions ? { pick = pick + u32(3) }
+      pick >= u32(3) && !can_crash ? { pick = pick + u32(1) }
+      pick == u32(0) ? {
+        side: [N]Bool
+        i: u32 = u32(0)
+        while i < N {
+          side[i] = test_bool(choices, data)
+          i = i + u32(1)
+        }
+        i = u32(0)
+        while i < N {
+          j: u32 = u32(0)
+          while j < N {
+            side[i] != side[j] ? { net[0].cut[i][j] = true }
+            j = j + u32(1)
+          }
+          i = i + u32(1)
+        }
+        event.kind = PARTITION
+      } | {
+        pick == u32(1) ? {
+          src: u32 = test_range(choices, data, u32(0), N - u32(1))
+          dst: u32 = test_range(choices, data, u32(0), N - u32(1))
+          src != dst ? { net[0].cut[src][dst] = true }
+          event = Event { kind: PARTITION, node: dst, from: src, len: u32(0), tag: u32(0) }
+        } | {
+          pick == u32(2) ? {
+            net_heal(net)
+            event.kind = HEAL
+          } | {
+            pick == u32(3) ? {
+              node: u32 = nth_node(net, true, test_range(choices, data, u32(0), N - net[0].down - u32(1)))
+              net_crash(net, node)
+              event = Event { kind: CRASH, node: node, from: u32(0), len: u32(0), tag: u32(0) }
+            } | {
+              node: u32 = nth_node(net, false, test_range(choices, data, u32(0), net[0].down - u32(1)))
+              net_restart(net, node)
+              event = Event { kind: RESTART, node: node, from: u32(0), len: u32(0), tag: u32(0) }
+            }
+          }
+        }
+      }
+    }
+  }
+  event
+}
+
+// net_step advances the simulation by one event and reports it:
+//   - once quiesced, a node that is down is restarted (RESTART);
+//   - otherwise the nemesis may act (CRASH, RESTART, PARTITION, HEAL);
+//   - otherwise the earliest message or timer in flight is taken — the
+//     tape chooses among those due at the same time — the clock moves to
+//     it, and it is delivered (DELIVER with the body copied to `out`, or
+//     TIMER), unless the receiver is down or the link is cut, in which case
+//     it is dropped and the next one is taken;
+//   - IDLE when nothing is in flight.
+// The test's loop handles each event (running the receiving node's handler,
+// resetting a crashed node's volatile state) and calls net_step again, up
+// to its own step budget.
+pub net_step[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], choices: [*]TestChoices, data: []u8, out: [*]u8): Event {
+  assert(len(net) == u32(1))
+  event: Event = Event { kind: IDLE, node: u32(0), from: u32(0), len: u32(0), tag: u32(0) }
+  net[0].faults == u32(0) && net[0].down > u32(0) ? {
+    node: u32 = nth_node(net, false, u32(0))
+    net_restart(net, node)
+    event = Event { kind: RESTART, node: node, from: u32(0), len: u32(0), tag: u32(0) }
+  } | {
+    event = nemesis(net, choices, data)
+  }
+  while event.kind == IDLE && net[0].in_flight > u32(0) {
+    earliest: u64 = NEVER
+    ties: u32 = u32(0)
+    slot: u32 = u32(0)
+    i: u32 = u32(0)
+    while i < net[0].high {
+      t: u64 = net[0].at[i]
+      t < earliest ? {
+        earliest = t
+        ties = u32(1)
+        slot = i
+      } | { t == earliest ? { ties = ties + u32(1) } }
+      i = i + u32(1)
+    }
+    ties > u32(1) ? {
+      skip: u32 = test_range(choices, data, u32(0), ties - u32(1))
+      while skip > u32(0) {
+        slot = slot + u32(1)
+        net[0].at[slot] == earliest ? { skip = skip - u32(1) }
+      }
+    }
+    net[0].now = earliest
+    m: Message = net[0].msgs[slot]
+    m.src == m.dst ? {
+      net[0].up[m.dst] && net[0].epoch[m.dst] == m.epoch ? {
+        event = Event { kind: TIMER, node: m.dst, from: m.src, len: u32(0), tag: m.tag }
+      }
+    } | {
+      !net[0].up[m.dst] ? { net[0].lost = net[0].lost + u32(1) } | {
+        net[0].cut[m.src][m.dst] ? { net[0].severed = net[0].severed + u32(1) } | {
+          assert(len(out) >= m.len)
+          k: u32 = u32(0)
+          while k < m.len {
+            out[k] = net[0].body[slot][k]
+            k = k + u32(1)
+          }
+          net[0].delivered = net[0].delivered + u32(1)
+          event = Event { kind: DELIVER, node: m.dst, from: m.src, len: m.len, tag: u32(0) }
+        }
+      }
+    }
+    release(net, slot)
+  }
+  event
+}

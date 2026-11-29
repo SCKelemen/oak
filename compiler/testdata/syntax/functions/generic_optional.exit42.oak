@@ -1,0 +1,24 @@
+import(std)
+
+id[T]: (x: T): T = x
+Box: type = struct { Optional: i32 }
+
+forward: (x: Optional[i32]): Option[i32] {
+  v: i32 = try x
+  Option.Some(v)
+}
+value: (x: Option[i32]): i32 = x ?
+  | Optional.Some(v) => v
+  | Optional.None => 0
+unpack: (x: Result[Optional[i32], i32]): i32 = x ?
+  | .Ok(v) => value(v)
+  | .Err(e) => e
+
+lookup: (Optional: [2]i32, box: Box): i32 {
+  input: Optional[i32] = .Some(Optional[1])
+  held: Option[i32] = id[Optional[i32]](input)
+  wrapped: Result[Optional[i32], i32] = .Ok(forward(held))
+  result: Result[Option[i32], i32] = id[Result[Optional[i32], i32]](wrapped)
+  unpack(result) + box.Optional
+}
+main: (): i32 = lookup([0, 40], Box { Optional: 2 }) + value(forward(Optional.None))

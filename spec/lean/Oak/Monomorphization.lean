@@ -55,6 +55,33 @@ theorem encodeArgs_injective (xs ys : List (List Nat))
       have tail := ih ys (fun z hz => hx z (by simp [hz])) (fun z hz => hy z (by simp [hz])) h.2
       rw [head, tail]
 
+/-- Selecting a short or disambiguated symbol follows the checker's two
+lookups. A prior selection remains usable when validating a rewritten tree
+that now contains a generated declaration with the same spelling. -/
+def chooseSymbol {α β : Type} [DecidableEq α] (owner : β → Option α)
+    (inst : α) (short fallback : β) (reserved : Bool) : Option (β × Bool) :=
+  match owner short with
+  | some previous => if previous = inst then some (short, true) else chooseFallback
+  | none => if reserved then chooseFallback else some (short, false)
+where
+  chooseFallback :=
+    match owner fallback with
+    | none => some (fallback, false)
+    | some previous => if previous = inst then some (fallback, true) else none
+
+/-- A cache hit always names exactly the requested tuple. A new entry
+always occupies a previously unused name. This holds even if the caller
+supplies a poor short spelling or the two candidate symbols coincide. -/
+theorem chooseSymbol_owner {α β : Type} [DecidableEq α] (owner : β → Option α)
+    (inst : α) (short fallback symbol : β) (reserved cached : Bool)
+    (selected : chooseSymbol owner inst short fallback reserved = some (symbol, cached)) :
+    owner symbol = (if cached then some inst else none) := by
+  unfold chooseSymbol chooseSymbol.chooseFallback at selected
+  split at selected <;> split at selected
+  all_goals first
+    | split at selected <;> first | split at selected <;> simp_all | simp_all
+    | simp_all
+
 /-- A payload type over parameters: a parameter reference or a ground type. -/
 inductive PayloadType (α : Type)
   | param (index : Nat)

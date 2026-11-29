@@ -132,6 +132,9 @@ func FileDigest(path string) (string, error) {
 
 // Lookup returns only an executable whose digest matches the key's manifest.
 // Content names avoid mixed binary/manifest pairs during concurrent Store calls.
+// An entry that is not a regular, non-empty file is removed, whatever its
+// digest, so the program is compiled again (docs/spec/115-tooling.md
+// section 3.1).
 func Lookup(key string) (string, bool) {
 	path, err := entryPath(key)
 	if err != nil {
@@ -150,6 +153,12 @@ func Lookup(key string) (string, bool) {
 		return "", false
 	}
 	binary := path + "-" + entry.Digest
+	if err := CheckArtifact(binary); errors.Is(err, ErrNotRegular) || errors.Is(err, ErrEmpty) {
+		// os.Remove does not follow a symbolic link.
+		os.Remove(path + ".json")
+		os.Remove(binary)
+		return "", false
+	}
 	info, err = os.Lstat(binary)
 	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", false
@@ -164,6 +173,8 @@ func Lookup(key string) (string, bool) {
 // Store publishes a complete binary before atomically publishing its manifest.
 // A failed or concurrent publication may cause a miss but cannot return a
 // partially copied binary. Old content objects are retained until Clean.
+// The source is a regular, non-empty file, or nothing is stored
+// (ErrNotRegular, ErrEmpty): a build's staging file, never a device.
 func Store(key, source string) error {
 	path, err := entryPath(key)
 	if err != nil {
@@ -201,7 +212,8 @@ func Store(key, source string) error {
 }
 
 // Copy copies an executable to destination (mode 0755), through a temporary
-// file in the destination's directory.
+// file in the destination's directory. It serves destinations the build
+// owns; Deliver writes an output path a user named.
 func Copy(source, destination string) error {
 	temp, err := os.CreateTemp(filepath.Dir(destination), "."+filepath.Base(destination)+".*")
 	if err != nil {
@@ -229,7 +241,7 @@ func Copy(source, destination string) error {
 }
 
 func copyInto(source string, destination *os.File) error {
-	in, err := os.Open(source)
+	in, err := openArtifact(source)
 	if err != nil {
 		return err
 	}

@@ -1,10 +1,15 @@
 package udp
 
+import("net")
 import("net/status")
 
 pub(opaque) Socket: type = struct { id: i64 }
 pub Packet: type = struct { size: u32, peer_size: u32 }
 
+pub PeerPacket: type = struct { size: u32, peer: net.AddrPort, zone_size: u32 }
+
+native_udp_send_addr_port: (id: c.Int64, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_addr_port")
+native_udp_receive_addr_port: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_addr_port")
 native_udp_bind: (address: c.Ptr, address_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_bind")
 native_udp_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_close")
 native_udp_receive: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive")
@@ -25,6 +30,24 @@ pub receive_from: (socket: Socket, dst: [*]u8, peer: [*]u8, timeout_ms: u32): Re
   value < i64(0) ? { .Err(status.from_native(value)) } | {
     packed: u64 = u64_bits_i64(value)
     .Ok(Packet { size: u32_trunc_u64(packed), peer_size: u32_trunc_u64(packed >> u64(32)) })
+  }
+}
+pub send_to_scoped_addr_port: (socket: Socket, peer: net.AddrPort, zone: string, data: []u8, timeout_ms: u32): Result[u32, status.Code] {
+  peers: [1]net.AddrPort = [peer]
+  src: []net.AddrPort = view(&peers)
+  name: []u8 = str_bytes(zone)
+  status.count(i64(native_udp_send_addr_port(c.Int64(socket.id), c.span_of(src), c.span_of(name), c.span_of(data), c.UInt32(timeout_ms))))
+}
+pub send_to_addr_port: (socket: Socket, peer: net.AddrPort, data: []u8, timeout_ms: u32): Result[u32, status.Code] =
+  send_to_scoped_addr_port(socket, peer, "", data, timeout_ms)
+
+pub receive_from_addr_port: (socket: Socket, dst: [*]u8, zone: [*]u8, timeout_ms: u32): Result[PeerPacket, status.Code] {
+  peers: [1]net.AddrPort
+  out: [*]net.AddrPort = span(&peers)
+  value: i64 = i64(native_udp_receive_addr_port(c.Int64(socket.id), c.span_mut_of(dst), c.span_mut_of(out), c.span_mut_of(zone), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | {
+    packed: u64 = u64_bits_i64(value)
+    .Ok(PeerPacket { size: u32_trunc_u64(packed), peer: out[0], zone_size: u32_trunc_u64(packed >> u64(32)) })
   }
 }
 pub port: (socket: Socket): Result[u32, status.Code] = status.count(i64(native_net_port(c.Int64(socket.id))))

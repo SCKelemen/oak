@@ -84,13 +84,21 @@ needs no code. A binding whose initializer is not a compile-time constant
 (`OAK-T0501`, which the C backend also rejects) or that is placed in a linker
 section refuses the whole module, even when no function reads it.
 
-A read lowers to a constant exactly for a typed scalar binding that no statement
+A scalar read lowers to a constant for a typed scalar binding that no statement
 assigns, index-assigns, borrows or addresses, whose constant initializer folds
 at its checked width ([constant globals](90-backend.md#8a-constant-globals)), or
-which is declared without an initializer (zero, or `false`). Every other read
-refuses at that read with its reason: a written global (no mutable static
+which is declared without an initializer (zero, or `false`). Other scalar reads
+refuse with the corresponding reason: a written global (no mutable static
 storage), a measured constant (its value is the load's, and there is no hook), a
 target constant (a foreign header's), or storage of a type that needs memory.
+
+An initialized, immutable fixed array of 1–64 scalar integers or booleans
+can also be read as a lookup table. Its initializer may use earlier immutable
+scalar constants. The compiler evaluates each element at its declared width,
+emits the values as SSA constants and applies the ordinary full-width bounds
+check to dynamic indexes. Copying the table into a local produces an owned
+array. Taking the address of the global, borrowing it or writing an element
+requires storage outside this profile.
 
 ### 2.2 Statements, break and assert
 
@@ -209,12 +217,22 @@ zero-trip loops retain their source trap domain. No proof fact or SCCP result
 is used to erase a trap or select an optimized CFG in this increment.
 
 The division increment's vocabulary was `oak.wasm.scalar.v1`, paired with
-`oak.wasm.check.v1`. The current vocabulary of §2.1–§2.4 is
-`oak.wasm.scalar.v2`, paired with `oak.wasm.check.v2` (§4) and encoding recipe
-`oak.wasm.encode.v11`. Older profile manifests are refused, even when their
-bytes happen to fit the new subset. Reports are still diagnostic, not formal
-translation certificates. This is an Oak profile revision, not a change to the
-Core Wasm binary-version header.
+`oak.wasm.check.v1`. The vocabulary of §2.1–§2.4 is
+`oak.wasm.scalar.v2`, paired with `oak.wasm.check.v2` (§4). The encoder uses
+`oak.wasm.scalar.v3` and `oak.wasm.check.v3` for modules that use direct
+`return_call`. Both profiles use the same Core Wasm binary-version header.
+
+### Recursive tail calls
+
+When checked source returns a direct call's result, the compiler follows the
+returned scalar leaves through final conditional arms and copies. If the call
+can lead back to the caller through other tail calls, encoding recipe
+`oak.wasm.encode.v12` emits `return_call`. The engine evaluates the arguments
+and then replaces the caller's frame. Self recursion and mutual recursion
+therefore use bounded call stack on these edges, including calls returning
+Unit or multiple leaves. A call with a pending assertion, computation or
+result rearrangement keeps its continuation. Programs without these cycles
+retain the v2 vocabulary and bytes. The raw CFG entry point uses v2.
 
 ## 3. Implementation and verification status
 
@@ -252,8 +270,8 @@ function's final `end` returns its declared result.
 Through the stack-expression recipe `oak.wasm.encode.v9`, scalar/check profiles
 remained v1 because neither the accepted vocabulary nor the byte-validation
 rules changed. Recipe `oak.wasm.encode.v10` extended stack expressions to nested
-structured regions. Recipe `oak.wasm.encode.v11`, used by both structured and
-raw-CFG materialization, adds the v2 vocabulary of §2; programs inside the v1
+structured regions. Recipe `oak.wasm.encode.v11` added the v2 vocabulary of §2 to structured and
+raw-CFG materialization; programs inside the v1
 subset keep their v10 bytes. Independent final-byte admission is unchanged, and
 translation verification remains false.
 
@@ -443,8 +461,8 @@ adjacent edges fall through. Conditional edges keep lazy `if/else` transfers;
 all incoming phi values are captured before any destination local is written.
 Calls, dead-result traps, signed division overflow behavior, and all entry Bool
 guards remain. A 127-block cap reserves the byte validator's 128 control frames
-for forward labels, the function, and an internal `if`. Larger accepted CFGs and
-unmatched loops keep dispatch. Existing direct/loop/diamond fixtures are unchanged.
+for forward labels, the function, and an internal `if`. The emitter admits up to 256 CFG blocks per function. Larger
+forward graphs within this limit and unmatched loops use dispatch. Existing direct/loop/diamond fixtures are unchanged.
 
 This is generic bounded lowering, not a new optimization candidate or DAG node
 per block. The raw compatibility API consumes checked CFGs; production
@@ -461,8 +479,8 @@ formal translation verification.
 Tests execute retained pre-change bytes and current output against reference
 results. Another 64 generated graphs exercise 2,304 input pairs with shared
 joins, edge arguments, early returns, inverted polarity and shuffled blocks.
-Depth-boundary tests execute both the 127-block forward path and 128-block
-fallback, including unused trapping signed division at maximum nesting.
+Boundary tests execute the 127-block forward path and the 128- and
+256-block dispatcher paths, including unused trapping signed division at maximum nesting.
 Nested Unit calls also exposed a shared projection bug: structured DFS collected
 memory metadata in a different order from CFG scanning. The projector now sorts
 metadata by exact operation site before the unchanged authority comparison; it
@@ -518,8 +536,8 @@ Malformed bytes are also checked by the runtime. These are implementations and
 tests, not universal proofs or an independently **verified** Oak decoder.
 
 Formal coverage includes LEB grammar/encoding laws and complete scalar-v1
-instruction/sequence encode-decode model theorems; the seven v2 opcodes are not
-yet modeled. The
+instruction/sequence encode-decode model theorems. The seven v2 opcodes and
+v3 direct tail call remain outside that model. The
 [assembler proof contract](91-wasm-assembler-proofs.md) describes the production
 Go decoder/encoder, bootstrap Oak assembler, universal model claims and finite
 correspondence gates. `Oak.Target` includes Core Wasm registration, data-model
@@ -529,8 +547,9 @@ authoritative certificates and a verified browser runtime remain open.
 ## 4. Independent byte-validation boundary
 
 `wasm/check.Validate(bytes)` depends only on Go's standard library, not OptIR or
-the emitter. Its version is `oak.wasm.check.v2`. It snapshots input, consumes the
-entire file and returns the exact byte hash, decoded exports, function count and
+the emitter. It validates scalar v2. `wasm/check.ValidateProfile(bytes, profile)`
+selects the corresponding v2 or v3 rules for a module manifest. Both snapshot input, consume the
+entire file and return the exact byte hash, decoded exports, function count and
 instruction count. Callers must not mutate input concurrently with snapshotting.
 No external runtime or guest code is invoked by validation.
 
@@ -593,6 +612,12 @@ engine acceptance on every case, and the two agree exactly on the profile cases.
 These opcodes are emitted directly; the `wasm/encoding` assembler, its Oak twin
 and the Lean instruction model still describe the v1 vocabulary
 ([assembler proof boundary](91-wasm-assembler-proofs.md)).
+
+The sole v3 addition is direct `return_call` (opcode `0x12`). Admission checks
+the target index, argument types and exact ordered result types of the caller
+and callee, including in unreachable code. A successful transfer makes the
+following instructions unreachable. These rules follow the [Core tail-call
+validation rule](https://webassembly.github.io/spec/core/valid/instructions.html#valid-return-call).
 
 Operational limits: 1 MiB module, 16,449 locals and local declaration groups per
 function (locals include parameters), 65,536 locals across the module, 262,144

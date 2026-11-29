@@ -58,8 +58,10 @@ installation/checking is added to object requests. The source proposal regular
 expression is initialized lazily.
 
 Image proof package: `c9452b2c3772ccf9367be36735063855b0cef5d1`.
-Image closure SHA-256: `9060359c9cdba07e6fa81bd1058b8453614861e01ad2b0eb33b3eb0916405208`.
-Object closure SHA-256: `ab2af11d0ae904b63fa3fba54cd2ade4d16f85c52649c851ddae6ac99c09f659`.
+Image closure SHA-256: `6069d25f9460670a1000d619bbadcf2000ba55c61e57cc3a2f4dcc80b2cfa9b7`.
+Object closure SHA-256: `1b590b4f9bf5404a2b08980702a2a1a8ed9da9f5ad7e8d7225d0a00fc1e38b25`.
+Both identities include the signed-comparison and AArch64 branch-field proofs
+revised in `297d02fd`.
 Both identities intentionally roll over with the reviewed shared
 `Oak.ControlFlowPlan` dependency and compatible ARM64 plan aliases; the image
 roots and separate object/image admission contracts are unchanged.

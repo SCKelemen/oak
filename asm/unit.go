@@ -171,10 +171,11 @@ func TableName(symbol string) string { return strings.TrimPrefix(symbol, "data_"
 // union's Variants map each variant to its tag; its payload fields are
 // named after their variants.
 type Composite struct {
-	Size     int64
-	HFA      bool
-	Fields   []CompositeField
-	Variants map[string]int64
+	Size        int64
+	HFA         bool
+	OverAligned bool // a record requiring more than the integer ABI model's eight-byte alignment
+	Fields      []CompositeField
+	Variants    map[string]int64
 }
 
 // TypeApplicationName maps a type application expression (F[A][B]…, as the

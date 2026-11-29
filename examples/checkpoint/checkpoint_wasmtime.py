@@ -1,4 +1,5 @@
 """Synchronous access to a Checkpoint WASI reactor, scoped to a store directory."""
+from functools import lru_cache
 import os
 from pathlib import Path
 from threading import Lock
@@ -23,12 +24,18 @@ def complete_put(status, directory_fd):
         raise CheckpointError(status)
 
 
+@lru_cache(maxsize=1)
+def _compiled_module(data):
+    engine = wasmtime.Engine()
+    return engine, wasmtime.Module(engine, data)
+
+
 class Checkpoint:
     def __init__(self, directory, module_path=None):
-        engine = wasmtime.Engine()
         if module_path is None:
             module_path = Path(__file__).with_name("checkpoint-reactor.wasm")
-        module = wasmtime.Module.from_file(engine, module_path)
+        with open(module_path, "rb") as source:
+            engine, module = _compiled_module(source.read())
         linker = wasmtime.Linker(engine)
         linker.define_wasi()
         self._path = os.path.abspath(directory)

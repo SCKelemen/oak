@@ -275,7 +275,7 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 		// arguments positionally from the recorded instantiation.
 		if rec, isRec := argType.(*RecordType); isRec {
 			name, argExprs, ok := lenientFlattenApplication(t)
-			inst, known := tc.adtInstantiations[rec.Name]
+			inst, known := tc.specializationNames[rec.Name]
 			if ok && known {
 				// A region record's region parameters were erased before
 				// its instantiation was named (regions.go), so Mat[R, N, K]
@@ -416,18 +416,25 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	atoms := make([]string, 0, len(args))
 	for _, arg := range args {
-		atom, ok := typeAtom(arg)
+		atom, ok := tc.argumentAtom(arg, true)
 		if !ok {
 			return "", false
 		}
 		atoms = append(atoms, atom)
 	}
 	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
-	mangled, cached := inst.chosenName(tc.instantiationTemplates)
+	short := inst.MangledName()
+	_, reserved := tc.specializationReserved[short]
+	if reserved {
+		if _, generated := tc.specializationNames[short]; !generated {
+			return "", false
+		}
+	}
+	mangled, allocated := inst.chooseName(short, tc.specializationNames, reserved)
 	if mangled == "" {
 		return "", false
 	}
-	if cached {
+	if tc.functionInstantiations[mangled] != nil {
 		return mangled, true
 	}
 	// The mangled name must be free: a user declaration spelled like an
@@ -466,10 +473,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		tc.functionInstantiations = make(map[string]*ast.FunctionStatement)
 	}
 	tc.functionInstantiations[mangled] = specialized
-	if tc.instantiationTemplates == nil {
-		tc.instantiationTemplates = make(map[string]Instantiation)
+	if !allocated {
+		tc.registerSpecialization(mangled, inst)
 	}
-	tc.instantiationTemplates[mangled] = inst
 	tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
 	tc.copyRegionSignature(template.Name.Value, mangled)
 
@@ -507,9 +513,12 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // non-instantiation, never a silently unsubstituted body.
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
 	specialized := &ast.FunctionStatement{
-		Token:    template.Token,
-		EndToken: template.EndToken,
-		Name:     &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Token:           template.Token,
+		EndToken:        template.EndToken,
+		Name:            &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Effects:         template.Effects,
+		EffectsDeclared: template.EffectsDeclared,
+		Forbids:         template.Forbids,
 	}
 	for _, param := range template.Parameters {
 		if param.Name != nil {
