@@ -2275,3 +2275,25 @@ reference. The main vector loop in Oak's generated assembly fills 16 words
 per iteration. Go 1.27.3 emitted one 32-bit store per loop iteration.
 These measurements cover successful short fills in resident storage.
 [Raw samples and build metadata](slices-fill-u32-2026-11-29-m5max.json).
+
+## Finding the first differing element, 2026-11-29
+
+Each sample compares 32,768 pairs of resident views of 0–32 `u32` elements.
+Every fifth pair differs in length. The other cases include agreement and
+differences at the first or last element. The checksum incorporates the
+index on each call, including the first missing element when one view ends.
+
+| Operation | Median ns/pair | Middle 50% of samples, ns/pair |
+| --- | ---: | ---: |
+| Oak `slices.first_mismatch` | 6.84 | 6.62–7.89 |
+| Oak `slices.first_mismatch_by` with an equality predicate | 6.38 | 6.26–6.65 |
+| C loop | 5.89 | 5.80–6.70 |
+| Go loop | 8.08 | 8.07–8.13 |
+
+All four checksums agreed across 31 samples each on a shared Apple M5 Max.
+Apple Clang 21 at `-O2` emitted the same ARM64 instructions for the two Oak
+benchmark entry points, including conversion of the optional index for the
+checksum. The existing `equal_view`, `equal_span`, `match_view`, and
+`match_span` entry points also emitted identical instructions before and
+after sharing the prefix scan. The Go reference used 1.27.3.
+[Raw samples and build metadata](slices-mismatch-u32-2026-11-29-m5max.json).
