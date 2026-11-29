@@ -9206,6 +9206,12 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 	return asm.Memory{Base: xr(state.addressReg), Offset: info.offset * int64(state.elementBytes)}, release, true, nil
 }
 
+// The checker's fallback is keyed by the emitted instruction's line.
+func (g *generator) spanIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] &&
+		(g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // guardedIndexAt is guardedIndex for the access at tok: when the checker
 // proved the index in range (IndexProven) and the lowering elides, the
 // guard is left out and the index is read from the variable's own
@@ -9213,9 +9219,7 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 // test compared, so the checker's fact from that test admits the access
 // without a second compare.
 func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Token) (int, error) {
-	// GuardLines is keyed by the line the emitted instructions carry (the
-	// statement's, g.line), the line a checker finding names.
-	if g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok)) {
+	if g.spanIndexProven(tok) {
 		// A constant index the typechecker proved (`state[0]` under
 		// `assert(len(state) == u32(1))`, `src[3]` under `len(src) >= 4`):
 		// the constant in a register with no guard; the checker knows the
@@ -10072,7 +10076,13 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if err := g.checkIndexRange(r, idxType, sp.frameLen); err != nil {
 			return err
 		}
-		g.guardSpanIndex(sp, r)
+		// Capturing a field's value in a scratch register preserves its
+		// source bound. The machine checker must still admit the access.
+		if !idxType.signed && !idxType.wide() && g.spanIndexProven(&s.Target.Token) {
+			g.elided++
+		} else {
+			g.guardSpanIndex(sp, r)
+		}
 	}
 	fixed := r < -1
 	if fixed {
