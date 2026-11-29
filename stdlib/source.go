@@ -603,6 +603,21 @@ var simStorageSource string
 //go:embed sim_sched.oak
 var simSchedSource string
 
+// VENDORED from the unlanded branch sam/stdlib-crdt (snapshot of
+// 2026-11-29 11:01 CET): state-based replicated data types over
+// caller-owned storage. Drop this block when that branch lands.
+//
+//go:embed crdt.oak
+var crdtBaseSource string
+
+//go:embed crdt_dots.oak
+var crdtDotsSource string
+
+//go:embed crdt_seq.oak
+var crdtSeqSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
+
 // VENDORED from the unlanded branch sam/stdlib-testing (snapshot of
 // 2026-11-29 11:01 CET): the testing/simulation package — simulated
 // network, schedule exploration, and concurrent histories with the
@@ -684,6 +699,7 @@ var Packages = map[string]string{
 	"time":               timeSource,
 	"timesim":            timesimSource,
 	"testing/simulation": testingSimulationSource,
+	"crdt":               crdtSource,
 	"timenative":         timenativeSource,
 	"timehost":           timehostSource,
 	"arena":              arenaSource,
