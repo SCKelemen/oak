@@ -2730,3 +2730,20 @@ to a named receiver with a scalar arithmetic index. With this rule, the hosted
 and mixed native solver executables matched their reference binaries byte for byte.
 [Workload](indexed_store_value.oak)
 and [paired timings, compiler revisions and executable hashes](results/indexed-store-value-arm64-2026-11-29.json).
+
+## Short-circuit UTF-8 calls
+
+This workload calls `utf8.count` and `utf8.first_error_at` on 37 valid bytes
+and 20 bytes ending in a truncated sequence. It checks the results through
+short-circuit expressions and returns a nonzero status on disagreement.
+The `bench` entry runs those checks one million times per process.
+
+On both ARM64 targets, the verifier proved all ten reachable bodies, including
+the timing loop. The generated `main` shrank from 74 to 58 instructions, and
+its stack loads and stores fell from 14 to 8. Across 64 alternating pairs per
+OS on an Apple M5 Max, median paired process CPU time increased 1.38% on
+macOS and 0.62% in the Linux ARM64 VM. The comparison includes process startup.
+
+Build with `oak build --verified --entry bench -o ./guarded-utf8 ./benchmarks/native/guarded_utf8`.
+The measurements include both compiler revisions, build commands and executable
+hashes. [Workload](guarded_utf8/main.oak) · [Paired CPU samples](results/guarded-utf8-arm64-2026-11-29.json)
