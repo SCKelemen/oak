@@ -2,37 +2,119 @@ package main
 
 import "slices"
 
-func init() {
-	const width = 40
-	var pattern [32]uint32
-	var rows []uint32
-	var job *workload
-	job = register("slices/match_u32", "go", func(scale float64) {
-		count := scaled(scale, 32768)
-		rows = make([]uint32, count*width)
-		rng := splitMix{42}
-		for j := range pattern {
-			pattern[j] = uint32(rng.next())
+const sliceRowWidth = 40
+const slicePatternLen = 32
+
+func setupSliceRows(scale float64, varying bool, pattern *[slicePatternLen]uint32, job *workload) []uint32 {
+	count := scaled(scale, 32768)
+	rows := make([]uint32, count*sliceRowWidth)
+	rng := splitMix{42}
+	for j := range pattern {
+		pattern[j] = uint32(rng.next())
+	}
+	elements := 0
+	for i := range count {
+		at := i*sliceRowWidth + i%9
+		copy(rows[at:], pattern[:])
+		n := len(pattern)
+		if varying {
+			n = i % (len(pattern) + 1)
 		}
-		for i := range count {
-			at := i*width + i%9
-			copy(rows[at:], pattern[:])
+		if n > 0 {
 			switch i % 4 {
 			case 2:
 				rows[at] ^= 0x10000
 			case 3:
-				rows[at+len(pattern)-1] ^= 0x10000
+				rows[at+n-1] ^= 0x10000
 			}
 		}
-		job.items, job.bytes = uint64(count), uint64(count*len(pattern)*4)
-	}, func() uint64 {
+		elements += n
+	}
+	job.items, job.bytes = uint64(count), uint64(elements*4)
+	return rows
+}
+
+func init() {
+	var pattern [slicePatternLen]uint32
+	var rows, equalRows, searchRows []uint32
+	var matchJob, equalJob, firstJob, lastJob *workload
+	setup := func(scale float64) {
+		rows = setupSliceRows(scale, false, &pattern, matchJob)
+		equalRows = setupSliceRows(scale, true, &pattern, equalJob)
+		count := scaled(scale, 32768)
+		searchRows = make([]uint32, count*sliceRowWidth)
+		elements := 0
+		for i := range count {
+			n := i % (sliceRowWidth + 1)
+			row := searchRows[i*sliceRowWidth : i*sliceRowWidth+n]
+			key := 0x80000000 + uint32(i)
+			for j := range row {
+				row[j] = key ^ uint32(j+1)
+			}
+			if n > 0 {
+				switch i % 4 {
+				case 1:
+					row[0] = key
+				case 2:
+					row[n-1] = key
+				case 3:
+					row[n/4], row[n-1-n/4] = key, key
+				}
+			}
+			elements += n
+		}
+		firstJob.items, firstJob.bytes = uint64(count), uint64(elements*4)
+		lastJob.items, lastJob.bytes = firstJob.items, firstJob.bytes
+	}
+	matchJob = register("slices/match_u32", "go", setup, func() uint64 {
 		var sum uint64
-		for i, pos := 0, 0; pos < len(rows); i, pos = i+1, pos+width {
-			row := rows[pos : pos+width]
+		for i, pos := 0, 0; pos < len(rows); i, pos = i+1, pos+sliceRowWidth {
+			row := rows[pos : pos+sliceRowWidth]
 			at := i % 9
 			sum *= 31
 			if slices.Equal(row[at:at+len(pattern)], pattern[:]) {
 				sum++
+			}
+		}
+		return sum
+	})
+	equalJob = register("slices/equal_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(equalRows); i, pos = i+1, pos+sliceRowWidth {
+			at := pos + i%9
+			n := i % (len(pattern) + 1)
+			m := n
+			if i%5 == 0 {
+				m = (n + 1) % (len(pattern) + 1)
+			}
+			sum *= 31
+			if slices.Equal(equalRows[at:at+n], pattern[:m]) {
+				sum++
+			}
+		}
+		return sum
+	})
+	firstJob = register("slices/find_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(searchRows); i, pos = i+1, pos+sliceRowWidth {
+			n := i % (sliceRowWidth + 1)
+			at := slices.Index(searchRows[pos:pos+n], 0x80000000+uint32(i))
+			sum = 31*sum + uint64(at+1)
+		}
+		return sum
+	})
+	lastJob = register("slices/find_last_u32", "go", setup, func() uint64 {
+		var sum uint64
+		for i, pos := 0, 0; pos < len(searchRows); i, pos = i+1, pos+sliceRowWidth {
+			n := i % (sliceRowWidth + 1)
+			row := searchRows[pos : pos+n]
+			key := 0x80000000 + uint32(i)
+			sum *= 31
+			for j := len(row); j > 0; j-- {
+				if row[j-1] == key {
+					sum += uint64(j)
+					break
+				}
 			}
 		}
 		return sum

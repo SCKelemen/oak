@@ -200,12 +200,17 @@ pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] = utf8_count(src) ?
   | .Ok(count) => {
     total: u32 = count
     len(src) - count >= u32(3) ? {
-      // A valid four-byte sequence starts at least four bytes before the end.
-      limit: u32 = len(src) - u32(3)
-      at: u32 = 0
-      while at < limit {
-        total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
-        at = at + u32(1)
+      count == len(src) / u32(4) ? {
+        // Every scalar occupies four input bytes and needs a surrogate pair.
+        total = count + count
+      } | {
+        // A valid four-byte sequence starts at least four bytes before the end.
+        limit: u32 = len(src) - u32(3)
+        at: u32 = 0
+        while at < limit {
+          total = total + (src[at] >= u8(240) ? u32(1) | u32(0))
+          at = at + u32(1)
+        }
       }
     }
     .Ok(total)
@@ -271,6 +276,16 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
         while at < len(src) {
           dst[at] = u32(src[at])
           at = at + u32(1)
+        }
+      } | needed == len(src) / u32(4) ? {
+        // Each scalar uses at most four bytes. Equality here requires all four
+        // for every scalar, so the source offset follows from the output index.
+        out: u32 = 0
+        while out < needed {
+          at: u32 = out * u32(4)
+          dst[out] = utf8_value4(u32(src[at]), u32(src[at + u32(1)]),
+            u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+          out = out + u32(1)
         }
       } | {
         at: u32 = 0

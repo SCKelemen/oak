@@ -1,16 +1,32 @@
 package slices
 
-// Match a complete pattern at an element offset, relative to the supplied view.
-// Validate the offset once, then compare in the two bounded windows.
-pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
-  n: u32 = len(needle)
-  !index_range_fits(len(src), offset, n) ? { return false }
-  window: []T = subslice(src, offset, n)
+// Compare complete views in order. A length mismatch needs no element reads.
+pub equal[T]: (left: []T, right: []T): Bool {
+  n: u32 = len(right)
+  len(left) != n ? { return false }
   i: u32 = 0
-  while i < len(window) && i < n && window[i] == needle[i] {
+  while i < len(left) && i < n && left[i] == right[i] {
     i = i + u32(1)
   }
   i == n
+}
+
+// Each operand keeps its own element type, including any phantom tags.
+pub equal_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Bool {
+  n: u32 = len(right)
+  len(left) != n ? { return false }
+  i: u32 = 0
+  while i < len(left) && i < n && same(left[i], right[i]) {
+    i = i + u32(1)
+  }
+  i == n
+}
+
+// Match a complete pattern at an element offset, relative to the supplied view.
+pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
+  n: u32 = len(needle)
+  !index_range_fits(len(src), offset, n) ? { return false }
+  equal(subslice(src, offset, n), needle)
 }
 
 pub has_prefix[T]: (src: []T, prefix: []T): Bool = match_at(src, prefix, u32(0))
@@ -23,12 +39,7 @@ pub has_suffix[T]: (src: []T, suffix: []T): Bool =
 pub match_at_by[T]: (src: []T, needle: []T, offset: u32, same: (T, T) -> Bool effects { }): Bool {
   n: u32 = len(needle)
   !index_range_fits(len(src), offset, n) ? { return false }
-  window: []T = subslice(src, offset, n)
-  i: u32 = 0
-  while i < len(window) && i < n && same(window[i], needle[i]) {
-    i = i + u32(1)
-  }
-  i == n
+  equal_by(subslice(src, offset, n), needle, same)
 }
 
 pub has_prefix_by[T]: (src: []T, prefix: []T, same: (T, T) -> Bool effects { }): Bool =
@@ -36,3 +47,52 @@ pub has_prefix_by[T]: (src: []T, prefix: []T, same: (T, T) -> Bool effects { }):
 
 pub has_suffix_by[T]: (src: []T, suffix: []T, same: (T, T) -> Bool effects { }): Bool =
   len(suffix) <= len(src) && match_at_by(src, suffix, len(src) - len(suffix), same)
+
+// Internally the view length marks a miss. It is outside the index range
+// even when the view has the maximum u32 length.
+first_offset[T]: (src: []T, value: T): u32 {
+  i: u32 = 0
+  while i < len(src) && src[i] != value {
+    i = i + u32(1)
+  }
+  i
+}
+
+pub find[T]: (src: []T, value: T): Option[u32] {
+  i: u32 = first_offset(src, value)
+  i == len(src) ? .None | .Some(i)
+}
+
+pub contains[T]: (src: []T, value: T): Bool = first_offset(src, value) < len(src)
+
+pub find_last[T]: (src: []T, value: T): Option[u32] {
+  end: u32 = len(src)
+  while end > u32(0) && src[end - u32(1)] != value {
+    end = end - u32(1)
+  }
+  end == u32(0) ? .None | .Some(end - u32(1))
+}
+
+first_offset_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): u32 {
+  i: u32 = 0
+  while i < len(src) && !same(src[i], key) {
+    i = i + u32(1)
+  }
+  i
+}
+
+pub find_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Option[u32] {
+  i: u32 = first_offset_by(src, key, same)
+  i == len(src) ? .None | .Some(i)
+}
+
+pub contains_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Bool =
+  first_offset_by(src, key, same) < len(src)
+
+pub find_last_by[T, K]: (src: []T, key: K, same: (T, K) -> Bool effects { }): Option[u32] {
+  end: u32 = len(src)
+  while end > u32(0) && !same(src[end - u32(1)], key) {
+    end = end - u32(1)
+  }
+  end == u32(0) ? .None | .Some(end - u32(1))
+}

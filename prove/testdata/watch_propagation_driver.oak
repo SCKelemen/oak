@@ -1,0 +1,102 @@
+// The Go test sends one clause set and batches of initially true literals.
+// Backtrack to level zero between batches while retaining all installed watches.
+read_char: (): c.Int = c.extern("getchar")
+send_char: (v: c.Int): c.Int = c.extern("putchar")
+read_test_word: (): u32 = u32_bits_i32(i32(read_char()))
+// All live indices, counts and encoded literals fit in a byte. Reserve 255
+// for SAT_NONE and catch any unexpectedly large field before transmitting it.
+send_test_word: (v: u32): () {
+  assert(v < u32(255) || v == SAT_NONE)
+  _ = send_char(c.Int(i32_bits_u32(v & u32(255))))
+}
+
+main: (): i32 {
+  l := sat_layout(u32(8), u32(12), u32(96), u32(0))
+  m: [672]u32
+  assert(l.total <= len(m))
+  i: u32 = 0
+  while i < l.vars {
+    m[l.reason_at + i] = SAT_NONE
+    m[l.heap_at + i] = i
+    m[l.heap_pos_at + i] = i + u32(1)
+    i = i + u32(1)
+  }
+  sat_set(l, span(&m), ST_HEAP_LEN, l.vars)
+  i = u32(0)
+  while i < u32(16) {
+    m[l.watch_head_at + i] = SAT_NONE
+    i = i + u32(1)
+  }
+  sat_set(l, span(&m), ST_WIDE_INPUT, read_test_word())
+  n: u32 = read_test_word()
+  c: u32 = 0
+  while c < n {
+    width: u32 = read_test_word()
+    j: u32 = 0
+    while j < width {
+      m[l.learnt_at + j] = read_test_word()
+      j = j + u32(1)
+    }
+    assert(sat_add_learnt(l, span(&m), width, c + u32(1)) == c)
+    c = c + u32(1)
+  }
+  steps: u32 = read_test_word()
+  step: u32 = 0
+  while step < steps {
+    sat_backtrack(l, span(&m), u32(0))
+    sat_set(l, span(&m), ST_LEVEL, u32(1))
+    assigned: u32 = read_test_word()
+    i = u32(0)
+    while i < assigned {
+      sat_enqueue(l, span(&m), read_test_word(), SAT_NONE)
+      i = i + u32(1)
+    }
+    send_test_word(sat_propagate(l, span(&m)))
+    send_test_word(sat_state(l, span(&m), ST_QHEAD))
+    send_test_word(sat_state(l, span(&m), ST_WATCH_VISITS))
+    send_test_word(sat_state(l, span(&m), ST_BLOCK_HITS))
+    count: u32 = sat_state(l, span(&m), ST_TRAIL_LEN)
+    send_test_word(count)
+    i = u32(0)
+    while i < count {
+      lit: u32 = m[l.trail_at + i]
+      send_test_word(lit)
+      send_test_word(m[l.reason_at + lit / u32(2)])
+      i = i + u32(1)
+    }
+    i = u32(0)
+    while i < u32(8) {
+      send_test_word(m[l.assign_at + i])
+      i = i + u32(1)
+    }
+    c = u32(0)
+    while c < n {
+      send_test_word(m[l.remap_at + c])
+      j: u32 = 0
+      while j < m[l.lengths_at + c] {
+        send_test_word(m[l.store_at + m[l.starts_at + c] + j])
+        j = j + u32(1)
+      }
+      // Check both cached blockers, including watches not visited this time.
+      assert(m[l.watch_block_at + u32(2) * c] == m[l.store_at + m[l.starts_at + c] + u32(1)])
+      assert(m[l.watch_block_at + u32(2) * c + u32(1)] == m[l.store_at + m[l.starts_at + c]])
+      c = c + u32(1)
+    }
+    i = u32(0)
+    while i < u32(16) {
+      node: u32 = m[l.watch_head_at + i]
+      seen: u32 = 0
+      while node != SAT_NONE {
+        assert(node < u32(2) * n && seen < u32(2) * n)
+        assert(m[l.store_at + m[l.starts_at + node / u32(2)] + node % u32(2)] == i)
+        send_test_word(node)
+        node = m[l.watch_next_at + node]
+        seen = seen + u32(1)
+      }
+      send_test_word(SAT_NONE)
+      i = i + u32(1)
+    }
+    step = step + u32(1)
+  }
+  0
+}

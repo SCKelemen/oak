@@ -267,6 +267,7 @@ import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
 import Oak.Stdlib.SlicesLaws
+import Oak.Stdlib.SlicesSearchLaws
 import Oak.Stdlib.BufioLaws
 import Oak.Stdlib.CmpLaws
 import Oak.StatefulCopy
@@ -395,6 +396,7 @@ import Oak.SATWatchLists
 import Oak.SATWatchVisit
 import Oak.SATWatchSemantics
 import Oak.SATPropagationQueue
+import Oak.SATBlockedWatchList
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF

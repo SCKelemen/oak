@@ -289,7 +289,9 @@ namespace `Oak.Stdlib.Strings`) connect these results to the checked view
 functions and to the byte predicates.
 
 For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
-UTF-16 unit count and the byte-size overflow boundary. `StringsValidatedScalarLaws`
+UTF-16 unit count and the byte-size overflow boundary. When the valid scalar
+count equals the byte length divided by four, each scalar needs a surrogate
+pair. Sizing then doubles the count and skips a second scan. `StringsValidatedScalarLaws`
 proves each read at a validated scalar boundary returns the Unicode value
 and the next offset. It also proves that a failed size or capacity check
 preserves the complete destination.
@@ -302,5 +304,7 @@ inputs they write one unit or a surrogate pair per scalar.
 output and return count, including preservation of the destination suffix.
 `utf16_store_bytes_spec` proves the byte order and extent of each serialized
 unit. The UTF-32 converter widens bytes directly when the validated scalar
-count equals the byte length. `utf8_to_utf32_write_spec` proves its complete
-output, count, and preserved suffix on both conversion paths.
+count equals the byte length. When the validated count equals the byte length
+divided by four with integer division, every scalar occupies four bytes and
+the writer decodes at a fixed stride. `utf8_to_utf32_write_spec` proves its complete
+output, count, and preserved suffix on all three conversion paths.

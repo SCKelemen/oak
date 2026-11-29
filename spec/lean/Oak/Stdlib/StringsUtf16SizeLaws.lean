@@ -14,14 +14,16 @@ private def wideLeads (xs : List Nat) : Nat := xs.countP (fun b => 240 ≤ b)
 contributes one more. The model counts their starts in the UTF-8 input. -/
 def utf16Size (xs : List Nat) : Nat := scalarStarts xs + wideLeads xs
 
+private theorem seq_wide_leads {xs : List Nat} {u : Nat} (s : Seq xs u) :
+    wideLeads xs = (if xs.length = 4 then 1 else 0) := by
+  cases s <;> simp [wideLeads, List.countP_cons] <;> (repeat' split) <;> omega
+
 private theorem seq_wide {xs : List Nat} {u : Nat} (s : Seq xs u) :
     1 + wideLeads xs = utf16Width u ∧ 1 + 3 * wideLeads xs ≤ xs.length := by
-  have leads : wideLeads xs = (if xs.length = 4 then 1 else 0) := by
-    cases s <;> simp [wideLeads, List.countP_cons] <;> (repeat' split) <;> omega
   have canonical := Oak.Utf8Validity.seq_length_canonical s
   have positive := (Oak.Utf8Validity.seq_length_bounds s).1
   unfold Oak.SourcePosition.utf8Width at canonical
-  rw [leads]
+  rw [seq_wide_leads s]
   unfold utf16Width
   (repeat' split at canonical) <;> (repeat' split) <;> omega
 
@@ -50,6 +52,19 @@ private theorem size_bound {xs : List Nat} (valid : Valid xs) :
     have h := (seq_wide seq).2
     unfold scalarStarts wideLeads at *
     simp only [List.countP_append, List.length_append]
+    omega
+
+private theorem size_upper {xs : List Nat} (valid : Valid xs) :
+    xs.length ≤ 3 * scalarStarts xs + wideLeads xs ∧ wideLeads xs ≤ scalarStarts xs := by
+  induction valid with
+  | nil => decide
+  | @app head rest u seq _ ih =>
+    have one := Utf8.scalarStarts_seq seq
+    have maxWidth := (Oak.Utf8Validity.seq_length_bounds seq).2
+    have headBound : head.length ≤ 3 + wideLeads head ∧ wideLeads head ≤ 1 := by
+      rw [seq_wide_leads seq]; split <;> omega
+    unfold scalarStarts wideLeads at *
+    simp only [List.length_append, List.countP_append]
     omega
 
 private theorem seq_wide_fits {xs : List Nat} {u i : Nat} (s : Seq xs u)
@@ -139,15 +154,22 @@ theorem utf8_to_utf16_size_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src
     by_cases scan : src.size.toUInt32 - count ≥ 3
     · have room := UInt32.le_iff_toNat_le.mp scan
       change 3 ≤ (src.size.toUInt32 - (scalarStarts xs).toUInt32).toNat at room
-      have limit := UInt32.toNat_sub_of_le src.size.toUInt32 3
-        (UInt32.le_iff_toNat_le.mpr (by change 3 ≤ src.size.toUInt32.toNat; omega))
-      change (src.size.toUInt32-3).toNat = src.size.toUInt32.toNat-3 at limit
-      have tail := final_three (xs := xs) valid
-      have run_ := wide_loop src sizeFits count (src.size.toUInt32-3) 0 fuel (by simp)
-        (by omega) (by rw [limit, lenFits, ←length_]; exact tail)
-        (by change (src.size.toUInt32-3).toNat-0 < fuel; omega)
-      simp only [scan, decide_true, if_true, run_, UInt32.toNat_zero, List.drop_zero]
-      simp [utf16Size, count, xs, Nat.toUInt32, UInt32.ofNat_add]
+      by_cases four : count = src.size.toUInt32 / 4
+      · have div_ := congrArg UInt32.toNat four
+        rw [UInt32.toNat_div, lenFits] at div_
+        change (scalarStarts xs).toUInt32.toNat = src.size / 4 at div_
+        have upper := size_upper (xs := xs) valid
+        have allWide : wideLeads xs = scalarStarts xs := by omega
+        simp [scan, ←four, utf16Size, count, allWide, Nat.toUInt32, UInt32.ofNat_add]
+      · have limit := UInt32.toNat_sub_of_le src.size.toUInt32 3
+          (UInt32.le_iff_toNat_le.mpr (by change 3 ≤ src.size.toUInt32.toNat; omega))
+        change (src.size.toUInt32-3).toNat = src.size.toUInt32.toNat-3 at limit
+        have tail := final_three (xs := xs) valid
+        have run_ := wide_loop src sizeFits count (src.size.toUInt32-3) 0 fuel (by simp)
+          (by omega) (by rw [limit, lenFits, ←length_]; exact tail)
+          (by change (src.size.toUInt32-3).toNat-0 < fuel; omega)
+        simp only [scan, four, beq_iff_eq, decide_true, if_true, run_, UInt32.toNat_zero, List.drop_zero]
+        simp [utf16Size, count, xs, Nat.toUInt32, UInt32.ofNat_add]
     · have room : ¬3 ≤ (src.size.toUInt32 - (scalarStarts xs).toUInt32).toNat :=
         fun h => scan (UInt32.le_iff_toNat_le.mpr h)
       have none_ : wideLeads xs = 0 := by omega
