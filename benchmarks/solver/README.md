@@ -148,3 +148,28 @@ pinned Wasmtime binding.
 python -m pip install wasmtime==51.0.0
 python benchmarks/solver/wasmtime_gate.py build/solver.wasm build/solver-fixtures
 ```
+
+## Root assignments in conflict analysis
+
+Conflict analysis now records whether the initial clause, resolution, or
+minimization marked a level-zero assignment. If none did, the backward closure
+has no seed and the forward pass has no root hint to emit. The solver proceeds
+directly to the first non-root assignment. Lean checks both properties in
+`Oak.SolverLaws`. The executable regression exercises an independent root
+chain and a chain required by the proof, with both the Oak and Go LRAT checkers.
+
+| Workload on Apple M5 Max | ARM64 lowering | Before (CPU ms) | After (CPU ms) | Median paired CPU change |
+| --- | --- | ---: | ---: | ---: |
+| 8 pigeons, 7 holes, 4,096 additional fixed variables | Hosted C | 107.06 | 58.33 | −45.7% |
+| Same formula | Oak native conflict analysis and propagation | 145.63 | 71.29 | −50.2% |
+| 8 pigeons, 7 holes, no additional fixed variables | Oak native conflict analysis and propagation | 45.33 | 43.50 | −0.3% |
+| `is_subtype_complete` from `spec/oak/lattice.oak` | Oak native conflict analysis and propagation | 27.99 | 27.24 | −2.7% |
+| `is_subtype_sound` from the same file | Oak native conflict analysis and propagation | 36.48 | 36.13 | −2.9% |
+| `subtraction_under_bounds` from `spec/oak/extents.oak` | Oak native conflict analysis and propagation | 132.23 | 131.81 | −0.1% |
+
+Before and after columns are separate medians. The last column compares the
+two runs within each alternating pair on a shared host. There were 12 pairs
+for hosted C and 16 for Oak native. Each prebuilt solver produced identical
+output on every timed input. The 4,096-root workload improved in all pairs.
+The two subtype obligations improved in 15 and 14 of their 16 pairs.
+[All six SAT workloads, five specification obligations, timings and hashes](root-hints-arm64-2026-11-29.json).
