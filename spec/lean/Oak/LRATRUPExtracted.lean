@@ -97,38 +97,42 @@ def lrat_rup.loop3 (store : Array UInt32) (assign : Array UInt8) (status : UInt3
 def lrat_rup.loop2 (words : Array UInt32) (hints_at : UInt32) (hints_n : UInt32) (starts : Array UInt32) (lengths : Array UInt32) (alive : Array UInt8) (store : Array UInt32) (assign : Array UInt8) (trail : Array UInt32) (max_id : UInt32) (status : UInt32) (settled : Bool) (used : UInt32) (h : UInt32) : Nat → Option (Array UInt8 × Array UInt32 × UInt32 × Bool × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (((decide (h < hints_n)) && (status == LRAT_ACCEPTED)) && (!settled)) then do
+    if ((decide (h < hints_n)) && (status == LRAT_ACCEPTED)) then do
       let id_ : UInt32 := (words.getD (hints_at + h).toNat (0 : UInt32))
       let live : Bool := (((decide (id_ <= max_id)) && (decide (id_ > (0 : UInt32)))) && ((alive.getD id_.toNat (0 : UInt8)) != (0 : UInt8)))
       let (assign, trail, status, settled, used) ← (if live then (do
-          let start : UInt32 := (starts.getD id_.toNat (0 : UInt32))
-          let count : UInt32 := (lengths.getD id_.toNat (0 : UInt32))
-          let remaining : UInt32 := (0 : UInt32)
-          let unit : UInt32 := (0 : UInt32)
-          let j : UInt32 := (0 : UInt32)
-          let (status, remaining, unit, j) ← lrat_rup.loop3 store assign status start count remaining unit j fuel
-          let (assign, trail, status, settled, used) ← (if (status == LRAT_ACCEPTED) then (do
-              let (assign, trail, status, settled, used) ← (if (remaining == (0 : UInt32)) then (do
-                  let (status, settled) ← (if ((h + (1 : UInt32)) == hints_n) then (do
-                      let settled := true
-                      pure (status, settled))
-                    else (do
-                      let status := LRAT_MALFORMED
-                      pure (status, settled)))
-                  pure (assign, trail, status, settled, used))
-                else (do
-                  let (assign, trail, status, used) ← (if (remaining == (1 : UInt32)) then (do
-                      let r3 ← lrat_true_value unit fuel
-                      let assign := assign.setIfInBounds (unit / (2 : UInt32)).toNat r3
-                      let trail := trail.setIfInBounds used.toNat (unit / (2 : UInt32))
-                      let used := (used + (1 : UInt32))
-                      pure (assign, trail, status, used))
-                    else (do
-                      let status := LRAT_NOT_UNIT
-                      pure (assign, trail, status, used)))
-                  pure (assign, trail, status, settled, used)))
+          let (assign, trail, status, settled, used) ← (if settled then (do
               pure (assign, trail, status, settled, used))
             else (do
+              let start : UInt32 := (starts.getD id_.toNat (0 : UInt32))
+              let count : UInt32 := (lengths.getD id_.toNat (0 : UInt32))
+              let remaining : UInt32 := (0 : UInt32)
+              let unit : UInt32 := (0 : UInt32)
+              let j : UInt32 := (0 : UInt32)
+              let (status, remaining, unit, j) ← lrat_rup.loop3 store assign status start count remaining unit j fuel
+              let (assign, trail, status, settled, used) ← (if (status == LRAT_ACCEPTED) then (do
+                  let (assign, trail, status, settled, used) ← (if (remaining == (0 : UInt32)) then (do
+                      let (status, settled) ← (if ((h + (1 : UInt32)) == hints_n) then (do
+                          let settled := true
+                          pure (status, settled))
+                        else (do
+                          let status := LRAT_MALFORMED
+                          pure (status, settled)))
+                      pure (assign, trail, status, settled, used))
+                    else (do
+                      let (assign, trail, status, used) ← (if (remaining == (1 : UInt32)) then (do
+                          let r3 ← lrat_true_value unit fuel
+                          let assign := assign.setIfInBounds (unit / (2 : UInt32)).toNat r3
+                          let trail := trail.setIfInBounds used.toNat (unit / (2 : UInt32))
+                          let used := (used + (1 : UInt32))
+                          pure (assign, trail, status, used))
+                        else (do
+                          let status := LRAT_NOT_UNIT
+                          pure (assign, trail, status, used)))
+                      pure (assign, trail, status, settled, used)))
+                  pure (assign, trail, status, settled, used))
+                else (do
+                  pure (assign, trail, status, settled, used)))
               pure (assign, trail, status, settled, used)))
           pure (assign, trail, status, settled, used))
         else (do

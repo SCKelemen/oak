@@ -1,4 +1,4 @@
-"""Check network dispatch and regex handle models, including negative controls."""
+"""Check network dispatch, UDP deadline and regex handle models, including negative controls."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,4 +43,9 @@ if __name__ == "__main__":
     check_model("RegexHandles", [
         ("[table EXCEPT ![New] = New]", "[table EXCEPT ![Old] = New]", "RegistryIdentity"),
         ("![r] = retained[r]", "![r] = table[requested[r]]", "LookupOutcome"),
+    ])
+    check_model("UDPDeadlines", [
+        ("owner[Dir(i)] = Idle", "TRUE", "Exclusive"),
+        (r"UNCHANGED <<owner, deadline>>",
+         r"UNCHANGED owner /\ deadline' = [deadline EXCEPT ![Dir(i)] = i]", "DeadlineIsolation"),
     ])

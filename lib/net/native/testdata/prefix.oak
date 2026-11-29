@@ -1,0 +1,33 @@
+package main
+
+import("bytes")
+import("net")
+import("net/status")
+
+renders: (p: net.Prefix, expected: string): Result[Bool, status.Code] {
+  dst: [43]u8
+  size: u32 = try net.format_prefix(p, span(&dst))
+  src: []u8 = view(&dst)
+  .Ok(bytes.equal(src[u32(0):size], str_bytes(expected)))
+}
+
+compare: (raw: string, bits: u32, network: string, inside: string, second: string, contains: Bool, overlaps: Bool): Result[Bool, status.Code] {
+  p: net.Prefix = try net.parse_prefix(raw)
+  q: net.Prefix = try net.parse_prefix(second)
+  ip: net.IP = try net.parse_ip(inside)
+  built: net.Prefix = try net.prefix_from(net.prefix_addr(p), bits)
+  original: Bool = try renders(built, raw)
+  masked: Bool = try renders(net.prefix_masked(p), network)
+  .Ok(original && masked && net.prefix_bits(p) == bits && net.prefix_contains(p, ip) &&
+    net.prefix_contains(p, net.prefix_addr(q)) == contains && net.prefix_overlaps(p, q) == overlaps &&
+    net.prefix_overlaps(q, p) == overlaps)
+}
+
+check: (raw: string, bits: u32, network: string, inside: string, second: string, contains: Bool, overlaps: Bool): Bool =
+  compare(raw, bits, network, inside, second, contains, overlaps) ? | .Ok(ok) => ok | .Err(e) => false
+
+main: (): i32 {
+  ok: Bool = true
+  // GO_CIDR_CASES
+  ok ? i32(0) | i32(1)
+}
