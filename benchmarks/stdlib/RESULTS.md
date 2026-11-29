@@ -2297,3 +2297,22 @@ checksum. The existing `equal_view`, `equal_span`, `match_view`, and
 `match_span` entry points also emitted identical instructions before and
 after sharing the prefix scan. The Go reference used 1.27.3.
 [Raw samples and build metadata](slices-mismatch-u32-2026-11-29-m5max.json).
+
+## Ordering typed slices, 2026-11-29
+
+Each sample orders 32,768 pairs of resident views containing 0–32 `u32`
+elements. The pairs include proper prefixes, equal views, and differences
+at the first and last elements. Every comparison contributes its sign to a
+rolling checksum. All four implementations agreed across 31 samples each.
+
+| Operation | Median ns/pair | Middle 50% of samples, ns/pair |
+| --- | ---: | ---: |
+| Oak `slices.order` | 7.32 | 7.22–7.49 |
+| Oak `slices.order_by` with a numeric comparator | 7.54 | 7.45–7.71 |
+| C loop comparing unsigned words | 6.29 | 6.20–6.32 |
+| Go `slices.Compare` | 14.18 | 14.18–14.19 |
+
+On this shared Apple M5 Max, Apple Clang 21 at `-O2` inlined the explicit
+comparator into the Oak benchmark entry point. The Go reference used
+1.27.3. The measurements cover short keys in resident memory.
+[Raw samples and build metadata](slices-order-u32-2026-11-29-m5max.json).
