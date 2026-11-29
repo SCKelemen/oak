@@ -160,8 +160,8 @@ main: (): i32 {
 //
 // The programs are compiled as `oak build` compiles them, for a target: its
 // data model gives `int` its width (docs/spec/90-backend.md section 2a).
-// Under the 64-bit `int` of New's defaults the conversion `i32(x)` is a
-// type error.
+// New takes the host's data model itself (TestNewTakesTheHostDataModel), so
+// the conversion `i32(x)` is accepted with or without WithTarget.
 func TestInferredIntegerBindingsBuildOnEveryLane(t *testing.T) {
 	for _, tc := range inferredIntegerBindings {
 		t.Run(tc.name, func(t *testing.T) {
