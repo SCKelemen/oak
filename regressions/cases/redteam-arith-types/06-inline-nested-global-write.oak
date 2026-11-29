@@ -1,0 +1,26 @@
+// An argument is passed by value when the helper writes the global it names
+// through another call: `keep(g)` receives 1 and returns 1 although `touch`
+// adds 100 to g first. The review found the source inliner substituting the
+// global by name, so the helper read its own write.
+// finding: redteam-arith-types F6; optimizer F1
+// roadmap: A3
+// probe: redteam-arith-types/repro/r19_inline_shapes.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+g: u64
+
+touch: (): () {
+  g = g + u64(100)
+}
+
+keep: (x: u64): u64 {
+  touch()
+  x
+}
+
+main: (): i32 {
+  g = u64(1)
+  c: u64 = keep(g)
+  c == u64(1) && g == u64(101) ? 42 | 1
+}

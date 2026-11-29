@@ -360,20 +360,12 @@ func syncModule(t *testing.T, program string) string {
 	})
 }
 
-// The compiled program runs every check (nine, exit 42). The interpreter
-// runs all but the reader-writer mutex's (eight, 38): its atomic cells are
-// 64-bit whatever the carrier (object.AtomicCell), so the fetch-add of
-// 2^32 - 8 that drops a reader from the u32 state word does not wrap there
-// as it does in the compiled program and on every target. The fix is
-// pending upstream (#863, sam/interp-atomic-width); restore check_rw
-// here when it lands.
+// The compiled program and the interpreter run every check (nine, exit 42).
+// The reader-writer check depends on an atomic cell wrapping at its carrier
+// width: dropping a reader is a fetch-add of 2^32 - 8 on the u32 state word.
 func TestE2EStdlibSyncSequential(t *testing.T) {
-	interpreted := strings.Replace(syncSequentialProgram, "check_rw() + ", "", 1)
-	if interpreted == syncSequentialProgram {
-		t.Fatal("the sequential program no longer calls check_rw from main")
-	}
-	if got := interpretModule(t, syncModule(t, interpreted)); got != 38 {
-		t.Fatalf("interpreter %d, want 38", got)
+	if got := interpretModule(t, syncModule(t, syncSequentialProgram)); got != 42 {
+		t.Fatalf("interpreter %d, want 42", got)
 	}
 	exit, abnormal := buildPackageAndRun(t, New().WithPackageDir(syncModule(t, syncSequentialProgram)))
 	if abnormal || exit != 42 {

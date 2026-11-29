@@ -10,17 +10,17 @@ import (
 
 // The compiler supplies its existing program-wide call graph. Standalone
 // lowering APIs can also operate on a single function and its declarations.
-func standaloneRecursiveGroup(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []string {
+func standaloneSiblingTargets(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement) []string {
 	if len(functions) < 2 || fn.Name == nil {
 		return nil
 	}
-	return BuildCallGraph(functions).MutualGroups()[fn.Name.Value]
+	return BuildCallGraph(functions).SiblingTargets()[fn.Name.Value]
 }
 
 // Honor the discipline's constant-stack guarantee if this candidate still
 // uses a framed call within a group the portable backend can trampoline.
 func checkSiblingCalls(fn *asm.Function, group []string, functions map[string]*ast.FunctionStatement) error {
-	if len(group) == 0 {
+	if len(group) < 2 {
 		return nil
 	}
 	for _, item := range fn.Items {
@@ -75,6 +75,23 @@ func (g *generator) siblingTailCall(call *ast.InvocationExpression) bool {
 	for _, param := range callee.Parameters {
 		s, ok := scalarOf(param.Type)
 		if !ok || param.Variadic || s.isVec || s.isFloat {
+			return false
+		}
+	}
+	return true
+}
+
+// registerSiblingArgs reports whether every actual is a read of a GPR home.
+// Outgoing registers are written in increasing order. A home below the
+// destination must be captured before those writes (including in a cycle).
+func (g *generator) registerSiblingArgs(args []ast.Expression) bool {
+	for _, arg := range args {
+		id, ok := arg.(*ast.Identifier)
+		if !ok {
+			return false
+		}
+		r, ok := g.regs[id.Value]
+		if !ok || r < 0 || r >= vecBase {
 			return false
 		}
 	}

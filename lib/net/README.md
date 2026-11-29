@@ -218,6 +218,45 @@ The example substitutes a resolver that supplies a fixed address or a
 `.NotFound` result. The live socket tests use `net.join_port` with the port
 assigned by the OS. [Oak application tests](../../examples/networking/address_test.oak) · [TCP, UDP and QUIC example](native/testdata/sockets.oak)
 
+### Numeric socket endpoints
+
+`net.AddrPort` holds a `net.IP` and a `u16` port. Parse a numeric peer once,
+then pass it directly to UDP on every send. This example uses a bound socket.
+
+```oak
+peer: net.AddrPort = try net.parse_addr_port("127.0.0.1:9000")
+sent: u32 = try udp.send_to_addr_port(socket, peer, str_bytes("ping"), u32(1000))
+```
+
+IPv6 requires brackets, as in `[::1]:9000`. Ports accept decimal digits
+from 0 to 65535, including leading zeros. Hostnames and service names use
+the resolution functions above. `net.format_addr_port(peer, dst)` writes
+canonical text into caller storage. A 47-byte buffer covers every unscoped peer.
+[Go numeric socket address syntax](https://pkg.go.dev/net/netip#ParseAddrPort)
+
+For scoped IPv6 such as `[fe80::1%en0]:9000`, use `net.parse_scoped_addr_port(text)`.
+The result holds the peer and a half-open byte range into the original string.
+The range is empty for unscoped peers. The plain parser returns `.InvalidArgument`
+when the text includes a zone. This echo works with either kind of sender.
+
+```oak
+payload: [1200]u8
+zone: [64]u8
+packet: udp.PeerPacket = try udp.receive_from_addr_port(socket, span(&payload), span(&zone), u32(1000))
+data: []u8 = view(&payload)
+name: []u8 = view(&zone)
+scope_bytes: []u8 = name[u32(0):packet.zone_size]
+scope: string = str_from_utf8(scope_bytes)
+sent: u32 = try udp.send_to_scoped_addr_port(socket, packet.peer, scope, data[u32(0):packet.size], u32(1000))
+```
+
+Choose the payload and zone capacities for the application. An undersized
+buffer consumes that datagram and returns `.ResourceExhausted` with both
+buffers intact. `net.format_scoped_addr_port(peer, zone, dst)` adds a percent
+sign and the UTF-8 zone bytes to the formatted IPv6 peer. Run
+`build/oak test --fuzz '^FuzzAddrPort$' --seed 73 --runs 3000 examples/networking`
+to replay the address and port round-trip test. [Oak tests](../../examples/networking/addr_port_test.oak) · [UDP loopback example](native/testdata/sockets.oak)
+
 ### CIDR prefixes
 
 ```oak
@@ -350,6 +389,7 @@ make -C lib/net fuzz-http FUZZTIME=30s
 make -C lib/net bench-http
 make -C lib/net fuzz-net FUZZTIME=30s
 make -C lib/net bench-net
+make -C lib/net bench-udp
 ```
 
 The HTTP campaigns vary GET and POST payloads, query strings, buffer capacities,
@@ -360,8 +400,8 @@ clients. [Benchmark and results](../../benchmarks/http/README.md)
 
 The target builds the archive and CLI, runs race-checked Go unit tests,
 executes Go coverage-guided fuzzing and Oak property and fuzz campaigns,
-then seeds eight implementation faults and requires the tests to detect
-each one. A virtual-time simulation drives the production request dispatcher
+then seeds faults in the Oak and native implementations and requires the
+tests to detect each one. A virtual-time simulation drives the production request dispatcher
 through cancellation, expiry, shutdown, and completion. Loopback tests build
 Oak programs, issue a temporary test certificate, and exercise both directions
 of gRPC interoperability, the HTTP/TLS combinations, stream half-close,
@@ -372,8 +412,13 @@ Compiled Oak join results are checked against Go and fuzzed with varied
 hosts and ports. The native fuzzer compares split, IP parsing, and IP
 formatting with Go's `net` and `net/netip`. A loopback DNS peer supplies A, AAAA, and NXDOMAIN
 responses. A virtual clock exercises resolver deadlines. The address
-benchmarks time a compiled Oak program joining one million endpoints, then
-measure native helpers and report Go heap allocations per call.
+benchmarks time one million Oak endpoint joins and compare compiled Oak with
+Go on CIDR membership. `bench-udp` compares Oak and Go on 20,000 four-byte
+UDP exchanges per sample and includes a C reference on POSIX. It measures individual sends
+and receives on one socket, 16-packet bursts, and requests to a separate Go
+echo server. Each sample includes process startup. The clients rotate order
+over five timed samples. The native
+benchmark also reports Go heap allocations per exchange.
 
 ## API influences
 
@@ -404,8 +449,17 @@ substituting a resolver function. [Rust ToSocketAddrs](https://doc.rust-lang.org
 
 ## Checking endpoint and request guarantees
 
-Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the HTTP/gRPC request handoff and the regex handle registry. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
+Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on HTTP/gRPC request handoff, UDP deadlines, and the regex handle registry. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
 
 The model covers one request with a reader and two competing terminal operations. It checks that accepted operations retain their borrow through acknowledgement, at most one terminal operation finishes, and shutdown drains callers when accepted operations finish and enabled goroutines run. Two deliberately broken handoffs must produce counterexamples. The native `TestDispatchAcknowledgesAcceptedOperationDuringShutdown` exercises the corresponding cancellation and listener-stop orderings against the dispatcher.
+
+The UDP model has two readers and two writers sharing a socket. TLC checks
+exclusive access in each direction and verifies that an active operation keeps
+its deadline when a queued caller expires and when a readiness check ends. On Darwin the reader uses the socket's queued datagram
+count to drain a burst. When the queue is empty and at least a millisecond
+remains, it can wait up to one millisecond in the kernel before continuing
+through Go's network poller. The Go tests cover the remaining time budget,
+late arrival, an idle socket closing, and queued empty and oversized packets.
+[Darwin socket options](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/socket.h) · [Darwin receive tests](native/udp_wait_darwin_test.go) · [UDP deadline model](formal/UDPDeadlines.tla) · [Native UDP tests](native/udp_test.go)
 
 The regex model starts with one compiled pattern and permits a second compilation, repeated closes and two readers. Each lookup retains the identity it observed, and each reader eventually finishes under weak fairness. The native race test pauses readers after the registry lookup, closes the original handle, and checks the retained expressions and subsequent public ABI calls. The mutation suite checks that deleting the close operation or returning the wrong match offset fails these tests. [Handle model](formal/RegexHandles.tla) · [Native simulation](native/regex_test.go)

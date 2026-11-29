@@ -3,13 +3,17 @@
 // ---------------------------------------------------------------------------
 // Ordered tree: a red-black tree (Boost.Intrusive `set`/`multiset`, Linux
 // lib/rbtree.c) over a binary-search-tree core. The hook is a TreeNode: a
-// u64 key, three u32 links and a u32 `meta` word holding the color. 24
-// bytes, no padding, and a comparison never leaves the hook: the key is in
-// the node the descent is already reading. (An AVL tree and a treap over
-// the same core were written, measured and removed: neither was faster
-// than the red-black tree on insert or erase, benchmarks/stdlib/RESULTS.md.) Keeping the color in its own
-// word instead of a spare link bit costs nothing here, because the u64 key
-// aligns the hook to 8 bytes and 20 bytes would round up to 24 anyway.
+// u64 key, three u32 links, a u32 `meta` word holding the color, and two
+// u32 words for order statistics: `weight` (1 unless set) and `count`, the
+// total weight of the hook's subtree, which the tree maintains on every
+// link, unlink and rotation (tree_select, tree_rank in intrusive_bulk.oak).
+// 32 bytes, no padding, so a link is scaled by a shift and four hooks fill
+// a 128-byte line; a comparison never leaves the hook, because the key is
+// in the node the descent is already reading. (An AVL tree and a treap
+// over the same core were written, measured and removed: neither was
+// faster than the red-black tree on insert or erase,
+// benchmarks/stdlib/RESULTS.md.) The color has its own word: a spare link
+// bit would not shrink a hook that the u64 key aligns to 8 bytes.
 //
 // Ordering is by the u64 key, ascending. Oak passes no comparison function
 // into these loops (a function-typed parameter cannot capture the caller's
@@ -39,17 +43,17 @@
 // modes.
 // ---------------------------------------------------------------------------
 
-pub TreeNode: type = struct { key: u64, parent: u32, left: u32, right: u32, meta: u32 }
+pub TreeNode: type = struct { key: u64, parent: u32, left: u32, right: u32, meta: u32, count: u32, weight: u32 }
 
 // tree_init makes hook h the header of an empty tree.
 pub tree_init: (nodes: [*]TreeNode, h: u32): () {
-  nodes[h] = TreeNode { key: u64(0), parent: h, left: h, right: h, meta: u32(0) }
+  nodes[h] = TreeNode { key: u64(0), parent: h, left: h, right: h, meta: u32(0), count: u32(0), weight: u32(0) }
 }
 
 // tree_node_init sets hook i's key and puts it in the unlinked state.
 // Precondition: i is in no tree. A key changes only while unlinked.
 pub tree_node_init: (nodes: [*]TreeNode, i: u32, key: u64): () {
-  nodes[i] = TreeNode { key: key, parent: i, left: i, right: i, meta: u32(0) }
+  nodes[i] = TreeNode { key: key, parent: i, left: i, right: i, meta: u32(0), count: u32(1), weight: u32(1) }
 }
 
 pub tree_is_linked: (nodes: [*]TreeNode, i: u32): Bool = nodes[i].parent != i
@@ -175,14 +179,28 @@ pub tree_upper_bound: (nodes: [*]TreeNode, h: u32, key: u64): u32 {
 }
 
 // tree_attach links unlinked hook i below p on the chosen side as a leaf.
+// The caller accounts for i's weight in the counts of p and its ancestors:
+// the key-ordered inserts do it on the way down, where the hooks are
+// already being read; the positional ones with tree_count_path.
 tree_attach: (nodes: [*]TreeNode, h: u32, p: u32, go_left: Bool, leftmost: Bool, i: u32, meta: u32): () {
   nodes[i].parent = p
   nodes[i].left = h
   nodes[i].right = h
   nodes[i].meta = meta
+  nodes[i].count = nodes[i].weight
   go_left ? { nodes[p].left = i } | { nodes[p].right = i }
   leftmost ? { nodes[h].right = i }
   nodes[h].key = nodes[h].key + u64(1)
+}
+
+// tree_count_path adds `delta` (wrapping, so a negative change is its two's
+// complement) to the count of hook `from` and of every ancestor.
+tree_count_path: (nodes: [*]TreeNode, h: u32, from: u32, delta: u32): () {
+  a: u32 = from
+  while a != h {
+    nodes[a].count = nodes[a].count + delta
+    a = nodes[a].parent
+  }
 }
 
 // tree_link_equal descends to the leaf position after every element whose
@@ -193,8 +211,10 @@ tree_link_equal: (nodes: [*]TreeNode, h: u32, i: u32, meta: u32): () {
   x: u32 = nodes[h].left
   go_left: Bool = true
   leftmost: Bool = true
+  weight: u32 = nodes[i].weight
   while x != h {
     p = x
+    nodes[x].count = nodes[x].count + weight
     go_left = key < nodes[x].key
     go_left ? { x = nodes[x].left } | {
       x = nodes[x].right
@@ -213,10 +233,12 @@ tree_link_unique: (nodes: [*]TreeNode, h: u32, i: u32, meta: u32): u32 {
   go_left: Bool = true
   leftmost: Bool = true
   existing: u32 = NIL
+  weight: u32 = nodes[i].weight
   while x != h && existing == NIL {
     k: u64 = nodes[x].key
     key == k ? { existing = x } | {
       p = x
+      nodes[x].count = nodes[x].count + weight
       go_left = key < k
       go_left ? { x = nodes[x].left } | {
         x = nodes[x].right
@@ -224,7 +246,11 @@ tree_link_unique: (nodes: [*]TreeNode, h: u32, i: u32, meta: u32): u32 {
       }
     }
   }
-  existing != NIL ? existing | {
+  existing != NIL ? {
+    // Nothing is inserted: take the weight back off the path walked.
+    tree_count_path(nodes, h, p, u32(0) - weight)
+    existing
+  } | {
     tree_attach(nodes, h, p, go_left, leftmost, i, meta)
     i
   }
@@ -245,6 +271,9 @@ tree_rotate_left: (nodes: [*]TreeNode, x: u32): () {
   nodes[p].left == x ? { nodes[p].left = y } | { nodes[p].right = y }
   nodes[y].left = x
   nodes[x].parent = y
+  // y now roots the subtree x rooted; x keeps its left subtree and `inner`.
+  nodes[y].count = nodes[x].count
+  nodes[x].count = nodes[x].weight + nodes[nodes[x].left].count + nodes[inner].count
 }
 tree_rotate_right: (nodes: [*]TreeNode, x: u32): () {
   y: u32 = nodes[x].left
@@ -256,6 +285,8 @@ tree_rotate_right: (nodes: [*]TreeNode, x: u32): () {
   nodes[p].left == x ? { nodes[p].left = y } | { nodes[p].right = y }
   nodes[y].right = x
   nodes[x].parent = y
+  nodes[y].count = nodes[x].count
+  nodes[x].count = nodes[x].weight + nodes[inner].count + nodes[nodes[x].right].count
 }
 
 // Unlinked reports what tree_unlink removed from the shape: `child` took
@@ -299,14 +330,27 @@ tree_unlink: (nodes: [*]TreeNode, h: u32, z: u32): Unlinked {
       nodes[child].parent = yp
       nodes[y].right = zr
       nodes[zr].parent = y
+      // The hooks between y's old position and z's lose y from below.
+      yw: u32 = nodes[y].weight
+      b: u32 = yp
+      while b != y {
+        nodes[b].count = nodes[b].count - yw
+        b = nodes[b].parent
+      }
     }
     nodes[zp].left == z ? { nodes[zp].left = y } | { nodes[zp].right = y }
     nodes[y].parent = zp
     nodes[y].left = zl
     nodes[zl].parent = y
     nodes[y].meta = nodes[z].meta
+    // y roots what z rooted, less z itself.
+    nodes[y].count = nodes[z].count - nodes[z].weight
   }
   nodes[h].key = nodes[h].key - u64(1)
+  // Every ancestor of z's position lost z's weight.
+  zw: u32 = nodes[z].weight
+  tree_count_path(nodes, h, zp, u32(0) - zw)
+  nodes[z].count = zw
   nodes[z].parent = z
   Unlinked { child: child, parent: parent, meta: meta }
 }
@@ -356,6 +400,7 @@ pub tree_validate: (nodes: [*]TreeNode, h: u32): Bool {
               }
             }
           } | {
+            node.count != node.weight + nodes[node.left].count + nodes[node.right].count ? { ok = false }
             up: u32 = node.parent
             up == h ? { cur = h } | {
               up >= n ? { ok = false } | {
@@ -367,7 +412,7 @@ pub tree_validate: (nodes: [*]TreeNode, h: u32): Bool {
         }
       }
     }
-    ok && count == nodes[h].key && nodes[h].right == first && nodes[h].meta == u32(0)
+    ok && count == nodes[h].key && nodes[h].right == first && nodes[h].meta == u32(0) && nodes[h].count == u32(0)
   }
 }
 

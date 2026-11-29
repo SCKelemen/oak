@@ -1,0 +1,558 @@
+// Consistency-model and isolation checkers over recorded histories
+// (docs/spec/111-test-properties.md sections 5 to 7). A library package
+// (import("testing/consistency")) over the History and Op of
+// testing/simulation, which records histories and decides
+// linearizability; this package adds the other orders a history can be
+// held to — sequential consistency, serializability, strict
+// serializability — and, for the set-observation workload, the session
+// guarantees, consistent prefix and causal consistency.
+//
+// Every checker returns a Verdict whose result is HOLDS, VIOLATION (with
+// witness operations) or UNKNOWN (the step budget ran out, or the history
+// is not of the checker's workload). The three values are those of
+// simulation.LINEARIZABLE, VIOLATION and UNKNOWN. UNKNOWN is never a
+// pass: `check` fails the test on it as on a violation.
+//
+// An operation that never responded (done == simulation.PENDING) is
+// indeterminate: it may have taken effect at any time after its
+// invocation, or never. A model must not constrain the `ret` of one.
+//
+// Nothing here allocates. The order search's memo table is a caller-owned
+// span of u64, two words a configuration. Its size changes the cost of a
+// search and never its verdict: a table that is too small forgets
+// configurations and the search revisits them, and zero words disables
+// memoization. Size it for the configurations a violation must visit
+// (docs/spec/111-test-properties.md section 11).
+package consistency
+
+import("testing/simulation")
+import(testing)
+
+pub HOLDS: u32 = 0
+pub VIOLATION: u32 = 1
+pub UNKNOWN: u32 = 2
+
+// "No operation" as a witness index.
+pub NONE: u32 = 4294967295
+
+// Reasons: for VIOLATION, the property that does not hold; for UNKNOWN,
+// why no verdict was reached.
+pub LINEARIZABLE: u32 = 1
+pub SEQUENTIAL: u32 = 2
+pub SERIALIZABLE: u32 = 3
+pub STRICT_SERIALIZABLE: u32 = 4
+pub JUSTIFIED: u32 = 5
+pub READ_YOUR_WRITES: u32 = 6
+pub MONOTONIC_READS: u32 = 7
+pub MONOTONIC_WRITES: u32 = 8
+pub WRITES_FOLLOW_READS: u32 = 9
+pub CONSISTENT_PREFIX: u32 = 10
+pub CAUSAL: u32 = 11
+pub CAUSAL_CYCLE: u32 = 12
+pub BUDGET: u32 = 32
+pub MALFORMED: u32 = 33
+
+// op and other are indices into the history: the witness of a violation.
+// Order checkers under real-time order: op is the operation whose
+// response first makes the history violate (every earlier prefix holds)
+// and other the first operation the deepest search could not place.
+// Order checkers without real-time order: both are the operation the
+// deepest search could not place. Observation checkers: op is the
+// offending read and other the operation it contradicts. steps counts
+// model steps of the deciding search.
+pub Verdict: type = struct { result: u32, reason: u32, op: u32, other: u32, steps: u32 }
+
+verdict: (result: u32, reason: u32, op: u32, other: u32, steps: u32): Verdict =
+  Verdict { result: result, reason: reason, op: op, other: other, steps: steps }
+
+// Trace event id of a verdict that does not hold: the bytes "CONS".
+// Payload a is the result in bits 32..39 and the reason in the low word;
+// payload b is op in the low word and other in the high word.
+pub TRACE: u32 = 1129270867
+
+pub holds: (v: Verdict): Bool = v.result == HOLDS
+
+// check fails the test with `id` unless the property holds, recording the
+// verdict and its witness. An undecided history fails too: it is not a
+// pass (as simulation.check_linearizable).
+pub check: (v: Verdict, id: u32): () {
+  v.result != HOLDS ? {
+    testing_trace(TRACE, (u64(v.result) << u64(32)) | u64(v.reason), u64(v.op) | (u64(v.other) << u64(32)))
+    testing_fail(id)
+  }
+}
+
+// ---------------------------------------------------------------------
+// Order checkers: is there a total order of the operations that the
+// sequential model accepts and that respects the required precedence?
+// The model is that of simulation.linearizable: given a state and an
+// operation it returns the next state when the operation with its
+// recorded result is allowed there, and None otherwise.
+// ---------------------------------------------------------------------
+
+// Which precedence the total order must respect.
+pub REAL_TIME: u32 = 0    // a responded before b was invoked
+pub PER_THREAD: u32 = 1   // a was invoked before b by the same thread
+pub UNORDERED: u32 = 2    // none
+
+ALL: u64 = 18446744073709551615
+
+// The memo table is open-addressed, two words a slot; a recorded mask is
+// never zero, so zero marks an empty slot. Only a prefix of the caller's
+// span is in use: table[0] slots, of which table[1] are filled. The prefix
+// starts small and doubles when half full, so a short search does not pay
+// to clear a large span. A full neighborhood is overwritten and a
+// displaced entry may be lost when the table grows: the table may forget,
+// in which case the search repeats work; it never reports a configuration
+// it has not recorded, so no configuration is ever skipped.
+memo_reset: (memo: [*]u64, table: [*]u32, slots: u32): () {
+  i: u32 = u32(0)
+  while i < slots * u32(2) {
+    memo[i] = u64(0)
+    i = i + u32(1)
+  }
+  table[0] = slots
+  table[1] = u32(0)
+}
+
+// memo_put records (mask, state) in the table as it is and answers
+// whether it was new.
+memo_put: (memo: [*]u64, table: [*]u32, mask: u64, state: u64): Bool {
+  slots: u32 = table[0]
+  // Placed sets differ mostly in their high bits (the early operations
+  // are all placed), and a product's low bits depend only on its
+  // operands' low bits, so the hash is folded and multiplied twice before
+  // its low bits pick a slot.
+  h: u64 = (mask * u64(11400714819323198485)) ^ ((state + u64(1)) * u64(14029467366897019727))
+  h = (h ^ (h >> u64(32))) * u64(15485863200563896723)
+  h = (h ^ (h >> u64(32))) * u64(15485863200563896723)
+  h = h ^ (h >> u64(32))
+  home: u32 = u32_trunc_u64(h % u64(slots))
+  slot: u32 = home
+  tries: u32 = u32(0)
+  fresh: Bool = true
+  done: Bool = false
+  while tries < u32(8) && tries < slots && !done {
+    at: u32 = slot * u32(2)
+    memo[at] == u64(0) ? {
+      memo[at] = mask
+      memo[at + u32(1)] = state
+      table[1] = table[1] + u32(1)
+      done = true
+    } | {
+      memo[at] == mask && memo[at + u32(1)] == state ? {
+        fresh = false
+        done = true
+      } | {
+        slot = slot + u32(1)
+        slot == slots ? { slot = u32(0) }
+        tries = tries + u32(1)
+      }
+    }
+  }
+  !done ? {
+    memo[home * u32(2)] = mask
+    memo[home * u32(2) + u32(1)] = state
+  }
+  fresh
+}
+
+// memo_add records (mask, state), doubling the table first when it is
+// half full and the span has room: the new half is cleared and every
+// entry of the old half is taken out and put back under the new size.
+memo_add: (memo: [*]u64, table: [*]u32, mask: u64, state: u64): Bool {
+  table[0] == u32(0) ? { true } | {
+    table[1] * u32(2) > table[0] && table[0] * u32(4) <= len(memo) ? {
+      old: u32 = table[0]
+      i: u32 = old * u32(2)
+      while i < old * u32(4) {
+        memo[i] = u64(0)
+        i = i + u32(1)
+      }
+      table[0] = old * u32(2)
+      table[1] = u32(0)
+      i = u32(0)
+      while i < old {
+        moved_mask: u64 = memo[i * u32(2)]
+        moved_state: u64 = memo[i * u32(2) + u32(1)]
+        moved_mask != u64(0) ? {
+          memo[i * u32(2)] = u64(0)
+          memo_put(memo, table, moved_mask, moved_state)
+        }
+        i = i + u32(1)
+      }
+    }
+    memo_put(memo, table, mask, state)
+  }
+}
+
+// search decides the history as it stood at time `cutoff`: operations
+// invoked after the cutoff are absent and those responding after it are
+// pending. Depth-first search over (set of placed operations, model
+// state) with memoization (Wing and Gong 1993; Lowe 2017), the
+// precedence relation precomputed as one mask per operation.
+search: (h: [*]simulation.History, order: u32, cutoff: u64, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32, reason: u32): Verdict {
+  n: u32 = h[0].count
+  assert(n <= u32(64))
+  table_store: [2]u32
+  table: [*]u32 = span(&table_store)
+  memo_reset(memo, table, len(memo) / u32(2) < u32(64) ? len(memo) / u32(2) | u32(64))
+  // live: present at the cutoff. required: responded by it, must be placed.
+  live: u64 = u64(0)
+  required: u64 = u64(0)
+  k: u32 = u32(0)
+  while k < n {
+    h[0].ops[k].call <= cutoff ? {
+      live = live | (u64(1) << u64(k))
+      h[0].ops[k].done != simulation.PENDING && h[0].ops[k].done <= cutoff ? { required = required | (u64(1) << u64(k)) }
+    }
+    k = k + u32(1)
+  }
+  // before[k]: the required operations that must be placed before k.
+  before: [64]u64
+  k = u32(0)
+  while k < n {
+    set: u64 = u64(0)
+    j: u32 = u32(0)
+    while j < n {
+      j != k && ((required >> u64(j)) & u64(1)) == u64(1) ? {
+        order == REAL_TIME && h[0].ops[j].done < h[0].ops[k].call ? { set = set | (u64(1) << u64(j)) }
+        order == PER_THREAD && h[0].ops[j].thread == h[0].ops[k].thread && h[0].ops[j].call < h[0].ops[k].call ? { set = set | (u64(1) << u64(j)) }
+      }
+      j = j + u32(1)
+    }
+    before[k] = set
+    k = k + u32(1)
+  }
+  stack_mask: [65]u64
+  stack_state: [65]u64
+  stack_next: [65]u32
+  stack_placed: [65]u32
+  depth: u32 = u32(0)
+  stack_mask[0] = u64(0)
+  stack_state[0] = init
+  stack_next[0] = u32(0)
+  stack_placed[0] = u32(0)
+  steps: u32 = u32(0)
+  best: u32 = u32(0)
+  best_mask: u64 = u64(0)
+  best_set: Bool = false
+  result: u32 = required == u64(0) ? HOLDS | UNKNOWN
+  while result == UNKNOWN && steps < budget {
+    mask: u64 = stack_mask[depth]
+    k = stack_next[depth]
+    pushed: Bool = false
+    while k < n && !pushed && result == UNKNOWN && steps < budget {
+      bit: u64 = u64(1) << u64(k)
+      (live & bit) != u64(0) && (mask & bit) == u64(0) && (before[k] & mask) == before[k] ? {
+        steps = steps + u32(1)
+        op: simulation.Op = h[0].ops[k]
+        (required & bit) == u64(0) ? { op.done = simulation.PENDING }
+        accepted: Bool = false
+        next: u64 = u64(0)
+        model(stack_state[depth], op) ? | .Some(state) => {
+          accepted = true
+          next = state
+        } | .None => { accepted = false }
+        accepted ? {
+          placed: u64 = mask | bit
+          (placed & required) == required ? { result = HOLDS } | {
+            memo_add(memo, table, placed, next) ? {
+              stack_next[depth] = k + u32(1)
+              count: u32 = stack_placed[depth]
+              (required & bit) != u64(0) ? { count = count + u32(1) }
+              depth = depth + u32(1)
+              stack_mask[depth] = placed
+              stack_state[depth] = next
+              stack_next[depth] = u32(0)
+              stack_placed[depth] = count
+              pushed = true
+            }
+          }
+        }
+      }
+      k = k + u32(1)
+    }
+    !pushed && result == UNKNOWN && k >= n ? {
+      // Every extension of this configuration was refused.
+      !best_set || stack_placed[depth] > best ? {
+        best = stack_placed[depth]
+        best_mask = mask
+        best_set = true
+      }
+      depth == u32(0) ? { result = VIOLATION } | { depth = depth - u32(1) }
+    }
+  }
+  stuck: u32 = NONE
+  result == VIOLATION ? {
+    k = u32(0)
+    while k < n && stuck == NONE {
+      ((required >> u64(k)) & u64(1)) == u64(1) && ((best_mask >> u64(k)) & u64(1)) == u64(0) ? { stuck = k }
+      k = k + u32(1)
+    }
+  }
+  result == HOLDS ? verdict(HOLDS, u32(0), NONE, NONE, steps) |
+  (result == VIOLATION ? verdict(VIOLATION, reason, stuck, stuck, steps) | verdict(UNKNOWN, BUDGET, NONE, NONE, steps))
+}
+
+// check_order is the general form of the order checkers below. Under
+// real-time order a violation is narrowed to the earliest response at
+// which the history stops satisfying the property: the property is
+// prefix-closed in time, so a binary search over response times finds
+// it. Each probe has its own budget of `budget` steps (at most seven
+// probes); a probe that cannot decide leaves the witness of the full
+// search.
+pub check_order: (h: [*]simulation.History, order: u32, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32, reason: u32): Verdict {
+  assert(len(h) == u32(1) && h[0].count <= u32(64))
+  n: u32 = h[0].count
+  full: Verdict = search(h, order, simulation.PENDING, init, model, memo, budget, reason)
+  full.result == VIOLATION && order == REAL_TIME ? {
+    // Sorted response times of the completed operations.
+    times: [64]u64
+    m: u32 = u32(0)
+    k: u32 = u32(0)
+    while k < n {
+      h[0].ops[k].done != simulation.PENDING ? {
+        at: u32 = m
+        while at > u32(0) && times[at - u32(1)] > h[0].ops[k].done {
+          times[at] = times[at - u32(1)]
+          at = at - u32(1)
+        }
+        times[at] = h[0].ops[k].done
+        m = m + u32(1)
+      }
+      k = k + u32(1)
+    }
+    // Invariant: the prefix at times[hi] violates; below times[lo] it holds.
+    lo: u32 = u32(0)
+    hi: u32 = m - u32(1)
+    decided: Bool = true
+    while lo < hi && decided {
+      mid: u32 = lo + (hi - lo) / u32(2)
+      probe: Verdict = search(h, order, times[mid], init, model, memo, budget, reason)
+      probe.result == UNKNOWN ? { decided = false } | {
+        probe.result == VIOLATION ? { hi = mid } | { lo = mid + u32(1) }
+      }
+    }
+    first: u32 = NONE
+    decided ? {
+      k = u32(0)
+      while k < n && first == NONE {
+        h[0].ops[k].done == times[hi] ? { first = k }
+        k = k + u32(1)
+      }
+    }
+    first == NONE ? full | verdict(VIOLATION, reason, first, full.other, full.steps)
+  } | { full }
+}
+
+// Linearizable (Herlihy and Wing 1990): the verdict of
+// simulation.linearizable, with the earliest violating response as the
+// witness. Use simulation.linearizable for the linearization itself.
+pub linearizable: (h: [*]simulation.History, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32): Verdict =
+  check_order(h, REAL_TIME, init, model, memo, budget, LINEARIZABLE)
+
+// Sequentially consistent (Lamport 1979): some total order is accepted by
+// the model and keeps each thread's operations in the order it issued
+// them. Real time between threads is not respected.
+pub sequential: (h: [*]simulation.History, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32): Verdict =
+  check_order(h, PER_THREAD, init, model, memo, budget, SEQUENTIAL)
+
+// Serializable (Papadimitriou 1979): each operation is one transaction,
+// and some total order of the transactions is accepted by the model.
+pub serializable: (h: [*]simulation.History, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32): Verdict =
+  check_order(h, UNORDERED, init, model, memo, budget, SERIALIZABLE)
+
+// Strict serializable: serializable in an order that also respects real
+// time — linearizability with transactions for operations.
+pub strict_serializable: (h: [*]simulation.History, init: u64, model: (u64, simulation.Op) -> Option[u64] effects { }, memo: [*]u64, budget: u32): Verdict =
+  check_order(h, REAL_TIME, init, model, memo, budget, STRICT_SERIALIZABLE)
+
+// ---------------------------------------------------------------------
+// Observation checkers: session guarantees, consistent prefix and causal
+// consistency over the set-observation workload. A write is an operation
+// of kind ADD whose arg is a write id in 0..63, unique in the history; a
+// read is an operation of kind READ whose ret is the set of write ids
+// whose effects it observed, as a bit mask. A thread is a session, its
+// operations ordered by invocation time. Other kinds are ignored. Each
+// check is a polynomial scan with no model and no budget; a history that
+// is not of this workload (a write id out of range or repeated) is
+// UNKNOWN with reason MALFORMED.
+// ---------------------------------------------------------------------
+
+pub ADD: u32 = 1
+pub READ: u32 = 2
+
+// The write ids (writes) and read masks (reads) of the session's
+// completed operations invoked before operation i.
+session_past: (h: [*]simulation.History, i: u32, writes: Bool, reads: Bool): u64 {
+  past: u64 = u64(0)
+  j: u32 = u32(0)
+  while j < h[0].count {
+    h[0].ops[j].thread == h[0].ops[i].thread && h[0].ops[j].call < h[0].ops[i].call && h[0].ops[j].done != simulation.PENDING ? {
+      writes && h[0].ops[j].kind == ADD ? { past = past | (u64(1) << h[0].ops[j].arg) }
+      reads && h[0].ops[j].kind == READ ? { past = past | h[0].ops[j].ret }
+    }
+    j = j + u32(1)
+  }
+  past
+}
+
+// The write operation of the lowest write id in `missing`.
+first_owner: (owner: []u32, missing: u64): u32 {
+  id: u32 = u32(0)
+  found: u32 = NONE
+  while id < u32(64) && found == NONE {
+    ((missing >> u64(id)) & u64(1)) == u64(1) ? { found = owner[id] }
+    id = id + u32(1)
+  }
+  found
+}
+
+// observe is the common scan; `which` selects the guarantee.
+observe: (h: [*]simulation.History, which: u32): Verdict {
+  assert(len(h) == u32(1) && h[0].count <= u32(64))
+  count: u32 = h[0].count
+  // owner[id]: the write operation with that id. dep[id]: what a read
+  // that observes the write must also observe under `which`.
+  owner: [64]u32
+  dep: [64]u64
+  id: u32 = u32(0)
+  while id < u32(64) {
+    owner[id] = NONE
+    dep[id] = u64(0)
+    id = id + u32(1)
+  }
+  result: Verdict = verdict(HOLDS, u32(0), NONE, NONE, u32(0))
+  written: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < count && result.result == HOLDS {
+    h[0].ops[i].kind == ADD ? {
+      h[0].ops[i].arg >= u64(64) ? { result = verdict(UNKNOWN, MALFORMED, i, NONE, u32(0)) } | {
+        w: u32 = u32_trunc_u64(h[0].ops[i].arg)
+        owner[w] != NONE ? { result = verdict(UNKNOWN, MALFORMED, i, owner[w], u32(0)) } | {
+          owner[w] = i
+          written = written | (u64(1) << u64(w))
+        }
+      }
+    }
+    i = i + u32(1)
+  }
+  // Dependencies, once every write id is known to be in range.
+  i = u32(0)
+  while i < count && result.result == HOLDS {
+    h[0].ops[i].kind == ADD ? {
+      w: u32 = u32_trunc_u64(h[0].ops[i].arg)
+      which == MONOTONIC_WRITES || which == CAUSAL ? { dep[w] = dep[w] | session_past(h, i, true, false) }
+      which == WRITES_FOLLOW_READS || which == CAUSAL ? { dep[w] = dep[w] | session_past(h, i, false, true) }
+    }
+    i = i + u32(1)
+  }
+  // Causal: close the dependencies transitively; a write in its own
+  // causal past is a cycle.
+  which == CAUSAL && result.result == HOLDS ? {
+    round: u32 = u32(0)
+    changed: Bool = true
+    while changed && round < u32(64) {
+      changed = false
+      id = u32(0)
+      while id < u32(64) {
+        other: u32 = u32(0)
+        while other < u32(64) {
+          ((dep[id] >> u64(other)) & u64(1)) == u64(1) && (dep[other] & dep[id]) != dep[other] ? {
+            dep[id] = dep[id] | dep[other]
+            changed = true
+          }
+          other = other + u32(1)
+        }
+        id = id + u32(1)
+      }
+      round = round + u32(1)
+    }
+    id = u32(0)
+    while id < u32(64) && result.result == HOLDS {
+      ((dep[id] >> u64(id)) & u64(1)) == u64(1) ? { result = verdict(VIOLATION, CAUSAL_CYCLE, owner[id], owner[id], u32(0)) }
+      id = id + u32(1)
+    }
+  }
+  i = u32(0)
+  while i < count && result.result == HOLDS {
+    h[0].ops[i].kind == READ && h[0].ops[i].done != simulation.PENDING ? {
+      mask: u64 = h[0].ops[i].ret
+      which == JUSTIFIED ? {
+        // Every observed write was issued, and before this read responded.
+        (mask & written) != mask ? { result = verdict(VIOLATION, JUSTIFIED, i, NONE, u32(0)) } | {
+          id = u32(0)
+          while id < u32(64) && result.result == HOLDS {
+            ((mask >> u64(id)) & u64(1)) == u64(1) ? {
+              h[0].ops[owner[id]].call > h[0].ops[i].done ? { result = verdict(VIOLATION, JUSTIFIED, i, owner[id], u32(0)) }
+            }
+            id = id + u32(1)
+          }
+        }
+      }
+      // What the session itself must still see.
+      need: u64 = u64(0)
+      which == READ_YOUR_WRITES || which == CAUSAL ? { need = need | session_past(h, i, true, false) }
+      which == MONOTONIC_READS || which == CAUSAL ? { need = need | session_past(h, i, false, true) }
+      // What the writes it observes bring with them.
+      id = u32(0)
+      while id < u32(64) {
+        ((mask >> u64(id)) & u64(1)) == u64(1) ? { need = need | dep[id] }
+        id = id + u32(1)
+      }
+      which != JUSTIFIED && which != CONSISTENT_PREFIX && (need & mask) != need ? {
+        result = verdict(VIOLATION, which, i, first_owner(view(&owner), need & (mask ^ ALL)), u32(0))
+      }
+      which == CONSISTENT_PREFIX ? {
+        // Reads are prefixes of one write order iff their sets form a chain.
+        j: u32 = u32(0)
+        while j < i && result.result == HOLDS {
+          h[0].ops[j].kind == READ && h[0].ops[j].done != simulation.PENDING ? {
+            both: u64 = mask & h[0].ops[j].ret
+            both != mask && both != h[0].ops[j].ret ? { result = verdict(VIOLATION, CONSISTENT_PREFIX, i, j, u32(0)) }
+          }
+          j = j + u32(1)
+        }
+      }
+    }
+    i = i + u32(1)
+  }
+  result
+}
+
+// Every write a read observes was issued, and issued before the read
+// responded: no read of a write that never happened (an aborted or
+// phantom write is one that is not in the history) or of the future.
+pub reads_justified: (h: [*]simulation.History): Verdict = observe(h, JUSTIFIED)
+
+// Session guarantees (Terry et al. 1994). Read your writes: a read
+// observes every write its session completed before it.
+pub read_your_writes: (h: [*]simulation.History): Verdict = observe(h, READ_YOUR_WRITES)
+
+// Monotonic reads: a read observes everything its session's earlier
+// reads observed.
+pub monotonic_reads: (h: [*]simulation.History): Verdict = observe(h, MONOTONIC_READS)
+
+// Monotonic writes: any read, by any session, that observes a write also
+// observes the writes the writing session completed before it.
+pub monotonic_writes: (h: [*]simulation.History): Verdict = observe(h, MONOTONIC_WRITES)
+
+// Writes follow reads: any read that observes a write also observes what
+// the writing session had read before issuing it.
+pub writes_follow_reads: (h: [*]simulation.History): Verdict = observe(h, WRITES_FOLLOW_READS)
+
+// Consistent prefix: there is one order of the writes of which every read
+// observes a prefix — equivalently, the reads' sets form a chain under
+// inclusion. The witness is two reads, each observing a write the other
+// lacks.
+pub consistent_prefix: (h: [*]simulation.History): Verdict = observe(h, CONSISTENT_PREFIX)
+
+// Causal consistency of visibility: a write depends on everything its
+// session wrote or read before it, transitively; every read observes the
+// causal past of its session and of every write it observes, and no write
+// is in its own causal past. This is the four session guarantees taken
+// over all sessions and closed transitively. It does not examine how
+// concurrent writes are arbitrated: set observations carry no order among
+// writes.
+pub causal: (h: [*]simulation.History): Verdict = observe(h, CAUSAL)

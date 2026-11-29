@@ -58,6 +58,17 @@ theorem join_least {n : Nat} {a b upper : Frontier n}
   intro i
   exact (Nat.max_le).2 ⟨ha i, hb i⟩
 
+/-- The order is the one the join induces: `a` is below `b` exactly when
+    joining `a` into `b` changes nothing. -/
+theorem le_iff_join_eq {n : Nat} (a b : Frontier n) : LE a b ↔ join a b = b := by
+  constructor
+  · intro h
+    exact le_antisymm (join_least h (le_refl b)) (le_join_right a b)
+  · intro h
+    have hle : LE a (join a b) := le_join_left a b
+    rw [h] at hle
+    exact hle
+
 theorem join_idempotent {n : Nat} (a : Frontier n) : join a a = a := by
   funext i
   exact Nat.max_self _

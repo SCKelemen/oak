@@ -1,0 +1,30 @@
+// Control for MS-4: in a statement block the bound on a global index dies at
+// the call, and the access traps. This shape was sound at the reviewed commit
+// and stays so.
+// finding: redteam-memory-safety MS-4
+// roadmap: A5
+// probe: redteam-memory-safety/p/h06.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+CURSOR: u32 = 0
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+bump: (): u32 {
+  CURSOR = u32(6) + spin(u32(2))
+  u32(0)
+}
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  r: i32 = 0
+  n: u32 = 0
+  while n < u32(1) {
+    assert(CURSOR < u32(4))
+    x: u32 = bump()
+    r = i32(a[CURSOR]) + i32_bits_u32(x)
+    n = n + u32(1)
+  }
+  r
+}
