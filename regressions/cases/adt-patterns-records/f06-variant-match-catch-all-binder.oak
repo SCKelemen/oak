@@ -1,0 +1,21 @@
+// A catch-all binder after a variant arm compiles: a Square takes the second
+// arm. The review found `( /* match expression */ )` emitted in its place.
+// finding: adt-patterns-records F6; c-backend F12
+// roadmap: A2
+// probe: adt-patterns-records/p/b2.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+Shape: type =
+  | Circle: i32
+  | Square: i32
+  | Empty
+
+side: (s: Shape): i32 = s ?
+  | .Circle(r) -> r
+  | other -> 7
+
+main: (): i32 {
+  s: Shape = .Square(3)
+  side(s)
+}

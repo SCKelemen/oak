@@ -1,0 +1,21 @@
+// A refinement over a signed base that bounds the value only from above is not
+// an index proof: S(-3) satisfies `value < 4`, and TABLE[i] with i = -3 traps.
+// The review found the access emitted unchecked.
+// finding: redteam-memory-safety MS-5
+// roadmap: A5, A6
+// probe: redteam-memory-safety/p/g04.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: i32 = -3
+
+S: type = i32 where value < 4
+
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+
+get: (i: S): u8 = TABLE[i]
+
+main: (): i32 {
+  k: i32 = IDX
+  i32(get(S(k)))
+}
