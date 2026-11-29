@@ -59,6 +59,26 @@ section 2), and the memory-model facts they rely on are stated over the
 happens-before relation of chapter 66 (`Oak.Rings`, and
 `stdlib/README.md` for the contracts).
 
+**What an atomic operation accesses.** Under the borrow rules
+(`50-borrowing.md` §2) an atomic operation is an access of the cell its
+operand names and of no other storage; a fence names no cell and accesses
+nothing. The storage path decides whose access it is. Through a span
+(`cursor[0].tail`) the operation uses that span, so the storage is the
+lender's and may be a global as well as a local: `state: [1]SpscCursor` at
+package level is lent as `span(&state)` to the ring operations exactly as
+a local array is. Through an owner the body names (`cells[0]`, `slot.seq`)
+the operation is a use of that owner, rejected while a writable span of
+the owner is live (`OAK-B0102`). Where that owner is a global, the access
+belongs to the function that names it and to every function that reaches
+it through calls, and is held to the loans their callers keep: a load
+reads the owner, and a store, an exchange, a compare-exchange and a
+fetch-add count as writes of it, so these are also rejected while a view
+of the owner's other storage is live (`OAK-B0103`). A global scalar cell
+(`counter: Atomic[u64]`) owns no array storage and cannot be borrowed, so
+an operation on it conflicts with no loan
+(`borrowchecker/global_effects.go`,
+`compiler/e2e_atomic_global_effects_test.go`).
+
 The canonical consumers are the 1024cores queue family: the intrusive
 MPSC's atomic next links and the bounded MPMC's per-slot sequence cells.
 

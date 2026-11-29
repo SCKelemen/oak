@@ -70,6 +70,9 @@ callee's writable arguments must be simultaneously available. The same
 span cannot fill two writable parameters. A scalar argument may first
 be computed using that span. A callee's access to global storage also
 respects the loans held by its caller, including argument temporaries.
+An atomic operation is such an access only of the owner its cell operand
+names, and of none where it reaches the cell through a span
+(`65-machine-memory.md` §1).
 
 ## 2a. Alignment facts on views and spans
 
