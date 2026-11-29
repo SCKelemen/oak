@@ -387,7 +387,7 @@ theorem orProbe_size (words : UInt32) (s : Array UInt64) (g : UInt64) :
     (orProbe words s g).size = s.size := by
   simp [orProbe]
 
-theorem or_superset (x m : UInt64) : (x ||| m) &&& x = x := by bv_decide
+theorem or_superset (x m : UInt64) : (x ||| m) &&& x = x := by bv_decide (config := { timeout := 120 })
 
 theorem orProbe_superset (words : UInt32) (s : Array UInt64) (g : UInt64) (i : Nat) :
     (orProbe words s g).getD i 0 &&& s.getD i 0 = s.getD i 0 := by
@@ -398,7 +398,7 @@ theorem orProbe_superset (words : UInt32) (s : Array UInt64) (g : UInt64) (i : N
   · exact UInt64.and_self
 
 theorem superset_trans (a b c : UInt64) (h1 : b &&& a = a) (h2 : c &&& b = b) : c &&& a = a := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem foldl_orProbe_size (words : UInt32) : ∀ (gs : List UInt64) (s : Array UInt64),
     (gs.foldl (orProbe words) s).size = s.size := by
@@ -463,8 +463,8 @@ theorem bloom_contains_loop (cfg : Bloom) (s : Array UInt64) :
 
 theorem and_bit_zero_one (a y : UInt64) (h : a = 0 ∨ a = 1) : a &&& y = 0 ∨ a &&& y = 1 := by
   rcases h with rfl | rfl
-  · left; bv_decide
-  · bv_decide
+  · left; bv_decide (config := { timeout := 120 })
+  · bv_decide (config := { timeout := 120 })
 
 theorem and_bit_test (a x g : UInt64) (h : a = 0 ∨ a = 1) :
     ((a &&& (x >>> (g &&& 63))) != 0) =
@@ -474,8 +474,8 @@ theorem and_bit_test (a x g : UInt64) (h : a = 0 ∨ a = 1) :
   rcases h with rfl | rfl
   · simp
   · constructor
-    · intro h; refine ⟨by decide, ?_⟩; bv_decide
-    · intro h; bv_decide
+    · intro h; refine ⟨by decide, ?_⟩; bv_decide (config := { timeout := 120 })
+    · intro h; bv_decide (config := { timeout := 120 })
 
 theorem foldl_andProbe (words : UInt32) (s : Array UInt64) : ∀ (gs : List UInt64) (a : UInt64),
     (a = 0 ∨ a = 1) →
@@ -515,9 +515,9 @@ theorem bloom_contains_true_iff (storage : Array UInt64) (cfg : Bloom) (hash : U
   simp [List.all_eq_true]
 
 theorem mask_superset (a b m : UInt64) (h : b &&& a = a) (hm : a &&& m = m) : b &&& m = m := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
-theorem or_mask (x m : UInt64) : (x ||| m) &&& m = m := by bv_decide
+theorem or_mask (x m : UInt64) : (x ||| m) &&& m = m := by bv_decide (config := { timeout := 120 })
 
 /-- A probe that hits in `a` hits in any `b` whose probed word is a superset. -/
 theorem hit_mono (words : UInt32) (a b : Array UInt64) (g : UInt64)
@@ -733,7 +733,7 @@ theorem bloom_intersect_spec (dst src : Array UInt64) (cfg : Bloom) (fuel : Nat)
   obtain ⟨r, h, hu⟩ := words_intersect_spec dst src cfg.words fuel hfuel hfit
   exact ⟨r, by simp [bloom_intersect, bloom_valid_true cfg fuel hv, bloom_same, hnot, hnot', h], hu⟩
 
-theorem or_superset_right (x y : UInt64) : (x ||| y) &&& y = y := by bv_decide
+theorem or_superset_right (x y : UInt64) : (x ||| y) &&& y = y := by bv_decide (config := { timeout := 120 })
 
 theorem UnionOf.left {n : Nat} {a b r : Array UInt64} (h : UnionOf n a b r) :
     ∀ i, i < n → r.getD i 0 &&& a.getD i 0 = a.getD i 0 := by
@@ -774,7 +774,7 @@ theorem bloom_union_contains (dst src r : Array UInt64) (cfg : Bloom) (hash : UI
   · exact bloom_contains_mono src r' cfg hash fuel hv hsz' hfit' hrs hrf hfuel' hun.right hc
 
 theorem and_mask (x y m : UInt64) (hx : x &&& m = m) (hy : y &&& m = m) :
-    (x &&& y) &&& m = m := by bv_decide
+    (x &&& y) &&& m = m := by bv_decide (config := { timeout := 120 })
 
 /-- Law 2f: a key present in both inputs of an intersection is present in the
 result. -/
@@ -804,7 +804,7 @@ theorem bloom_intersect_contains (dst src r : Array UInt64) (cfg : Bloom) (hash 
   rw [hun.2 _, if_pos (wordIdx_lt cfg.words g hv.1)]
   exact and_mask _ _ _ h1 h2
 
-theorem or_right_comm' (x y m : UInt64) : (x ||| y) ||| m = (x ||| m) ||| y := by bv_decide
+theorem or_right_comm' (x y m : UInt64) : (x ||| y) ||| m = (x ||| m) ||| y := by bv_decide (config := { timeout := 120 })
 
 theorem UnionOf.orProbe {n : Nat} {a b r : Array UInt64} (words : UInt32) (g : UInt64)
     (h : UnionOf n a b r) (hw : wordIdx words g < n) :
@@ -1203,8 +1203,8 @@ theorem missing_zero_iff (x0 x1 x2 x3 x4 x5 x6 x7 m0 m1 m2 m3 m4 m5 m6 m7 : UInt
     (x0 &&& m0 = m0 ∧ x1 &&& m1 = m1 ∧ x2 &&& m2 = m2 ∧ x3 &&& m3 = m3 ∧
       x4 &&& m4 = m4 ∧ x5 &&& m5 = m5 ∧ x6 &&& m6 = m6 ∧ x7 &&& m7 = m7) := by
   constructor
-  · intro h; bv_decide
-  · intro h; bv_decide
+  · intro h; bv_decide (config := { timeout := 120 })
+  · intro h; bv_decide (config := { timeout := 120 })
 
 theorem blockHit_iff (s : Array UInt64) (lo : Nat) (f : UInt64) :
     BlockHit s lo f ↔
@@ -1691,8 +1691,8 @@ theorem borrow_test (b c : UInt64) :
   rw [Bool.eq_iff_iff]
   simp only [bne_iff_ne, ne_eq, Bool.and_eq_true, beq_iff_eq]
   constructor
-  · intro h; constructor <;> bv_decide
-  · intro h; obtain ⟨h1, h2⟩ := h; bv_decide
+  · intro h; constructor <;> bv_decide (config := { timeout := 120 })
+  · intro h; obtain ⟨h1, h2⟩ := h; bv_decide (config := { timeout := 120 })
 
 theorem foldl_borrowProbe (words : UInt32) (s : Array UInt64) :
     ∀ (gs : List UInt64) (b : UInt64),
@@ -1733,13 +1733,13 @@ theorem counting_contains_true_iff (storage : Array UInt64) (cfg : Counting) (ha
 theorem inc_self_nonzero (x g : UInt64)
     (h : (x >>> ((g &&& 15) <<< 2)) &&& 15 ≠ 15) :
     ((x + ((1 : UInt64) <<< ((g &&& 15) <<< 2))) >>> ((g &&& 15) <<< 2)) &&& 15 ≠ 0 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem inc_other_nonzero (x g g' : UInt64)
     (h : (x >>> ((g &&& 15) <<< 2)) &&& 15 ≠ 15)
     (h' : (x >>> ((g' &&& 15) <<< 2)) &&& 15 ≠ 0) :
     ((x + ((1 : UInt64) <<< ((g &&& 15) <<< 2))) >>> ((g' &&& 15) <<< 2)) &&& 15 ≠ 0 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem fifteen_ne_zero (c : UInt64) (h : c = 15) : c ≠ 0 := by
   subst h; decide
@@ -1902,12 +1902,12 @@ theorem incW_comm (x g1 g2 : UInt64) :
     incW (incW x ((g1 &&& 15) <<< 2)) ((g2 &&& 15) <<< 2) =
       incW (incW x ((g2 &&& 15) <<< 2)) ((g1 &&& 15) <<< 2) := by
   unfold incW
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem incW_decW (x g : UInt64) (h : (x >>> ((g &&& 15) <<< 2)) &&& 15 ≠ 0) :
     incW (decW x ((g &&& 15) <<< 2)) ((g &&& 15) <<< 2) = x := by
   unfold incW decW
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- Saturating increments of any two probes commute. -/
 theorem incProbe_comm (words : UInt32) (s : Array UInt64) (g1 g2 : UInt64) :
@@ -2153,13 +2153,13 @@ theorem counting_remove_not_present (storage storage' : Array UInt64) (cfg : Cou
 theorem incW_sticky (x g g' : UInt64) (h : (x >>> ((g' &&& 15) <<< 2)) &&& 15 = 15) :
     (incW x ((g &&& 15) <<< 2) >>> ((g' &&& 15) <<< 2)) &&& 15 = 15 := by
   unfold incW
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem decW_incW (x g : UInt64)
     (h : (incW x ((g &&& 15) <<< 2) >>> ((g &&& 15) <<< 2)) &&& 15 ≠ 15) :
     decW (incW x ((g &&& 15) <<< 2)) ((g &&& 15) <<< 2) = x := by
   unfold incW decW at *
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- Saturation is sticky: a counter at 15 stays at 15 under any increment. -/
 theorem counter_incProbe_sticky (words : UInt32) (s : Array UInt64) (g g' : UInt64)

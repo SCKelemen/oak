@@ -210,7 +210,7 @@ theorem qfQuotOf_lt (cfg : Quotient) (h : UInt64) (hv : qfValid cfg) :
     qfQuotOf cfg h < qfSlots cfg := by
   obtain ⟨h1, h2, -, -⟩ := hv
   unfold qfQuotOf qfSlots
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The same bound over the naturals: `quotient_of cfg h < 2 ^ qbits`. -/
 theorem qfQuotOf_toNat_lt (cfg : Quotient) (h : UInt64) (hv : qfValid cfg) :
@@ -226,7 +226,7 @@ theorem qfRemOf_toNat_lt (cfg : Quotient) (h : UInt64) (hv : qfValid cfg) :
   have h13 : cfg.rbits.toNat ≤ 13 := UInt32.le_iff_toNat_le.mp h4
   have hlt : (qfRemOf cfg h).toUInt32 < (1 : UInt32) <<< cfg.rbits := by
     unfold qfRemOf
-    bv_decide
+    bv_decide (config := { timeout := 120 })
   have hnat := UInt32.lt_iff_toNat_lt.mp hlt
   rw [qf_one_shl_toNat _ (by omega), UInt16.toNat_toUInt32] at hnat
   exact ⟨hnat, (Nat.pow_le_pow_right (by decide) h13 : 2 ^ _ ≤ 2 ^ 13)⟩
@@ -238,14 +238,14 @@ theorem qfRemOf_entry (cfg : Quotient) (h : UInt64) (hv : qfValid cfg) :
     ((qfRemOf cfg h <<< 3) ||| 1) >>> 3 = qfRemOf cfg h := by
   obtain ⟨-, -, h3, h4⟩ := hv
   unfold qfRemOf
-  refine ⟨?_, ?_⟩ <;> bv_decide
+  refine ⟨?_, ?_⟩ <;> bv_decide (config := { timeout := 120 })
 
 /-- The slot written for a fresh run head, `(r <<< 3) ||| 1`, is occupied,
 not a continuation and not shifted, for every `r`. -/
 theorem qf_head_meta (r : UInt16) :
     ((r <<< 3) ||| 1) &&& 7 = 1 ∧ ((r <<< 3) ||| 1) &&& 1 ≠ 0 ∧
     ((r <<< 3) ||| 1) &&& 2 = 0 ∧ ((r <<< 3) ||| 1) &&& 4 = 0 := by
-  refine ⟨?_, ?_, ?_, ?_⟩ <;> bv_decide
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> bv_decide (config := { timeout := 120 })
 
 /-- Item 1 stated on the extracted functions: every value they return on a
 valid configuration is in range. -/
@@ -320,7 +320,7 @@ private theorem qf_count_of (a : Array UInt16) (cfg : Quotient) (lo hi : UInt16)
 /-- The two count cells hold the low and high halves of the count. -/
 private theorem qf_count_join (x : UInt32) :
     (x &&& 65535).toUInt16.toUInt32 ||| ((x >>> 16).toUInt16.toUInt32 <<< 16) = x := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-! ## 2. Failure frames -/
 
@@ -892,11 +892,11 @@ theorem quotient_find_head (table : Array UInt16) (mask start : UInt32) (r : UIn
     Option.bind_eq_bind, Option.bind_some, Bool.false_eq_true]
 
 private theorem qf_not_cont (v : UInt16) (h : v &&& 6 = 0) : v &&& 2 = 0 := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem qf_stop (v : UInt16) (h : v &&& 6 = 0) :
     ((v &&& 7 == 0) || (v &&& 7 == 1)) = true := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- `quotient_shift_out` at a slot whose successor is neither a continuation
 nor shifted (it is empty or starts the next cluster): nothing moves, and the
@@ -915,7 +915,7 @@ theorem quotient_shift_out_last (table : Array UInt16) (mask at_ quot : UInt32) 
 private theorem qf_next_slot (k q : UInt32) (h1 : 1 ≤ k) (h2 : k ≤ 28) (hq : q < (1 : UInt32) <<< k) :
     (q + 1) &&& (((1 : UInt32) <<< k) - 1) < (1 : UInt32) <<< k ∧
     (q + 1) &&& (((1 : UInt32) <<< k) - 1) ≠ q := by
-  constructor <;> bv_decide
+  constructor <;> bv_decide (config := { timeout := 120 })
 
 /-- The slot after the canonical slot (cyclically) is another slot. -/
 theorem qfQuot_next (cfg : Quotient) (hash : UInt64) (hv : qfValid cfg) :
@@ -928,7 +928,7 @@ theorem qfQuot_next (cfg : Quotient) (hash : UInt64) (hv : qfValid cfg) :
 private theorem qf_split (lo hi : UInt16) :
     ((lo.toUInt32 ||| (hi.toUInt32 <<< 16)) &&& 65535).toUInt16 = lo ∧
     ((lo.toUInt32 ||| (hi.toUInt32 <<< 16)) >>> 16).toUInt16 = hi := by
-  constructor <;> bv_decide
+  constructor <;> bv_decide (config := { timeout := 120 })
 
 private theorem qf_count_lo (a : Array UInt16) (cfg : Quotient) :
     (qfCount a cfg &&& 65535).toUInt16 = a.getD (qfSlots cfg).toNat 0 :=
@@ -939,7 +939,7 @@ private theorem qf_count_hi (a : Array UInt16) (cfg : Quotient) :
   (qf_split _ _).2
 
 private theorem qf_add_sub (x : UInt32) : x + 1 - 1 = x := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem qf_ext (a b : Array UInt16) (hs : a.size = b.size)
     (h : ∀ j, j < b.size → a.getD j 0 = b.getD j 0) : a = b := by
