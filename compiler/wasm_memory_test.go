@@ -91,6 +91,9 @@ function trap(f) {
 func TestWasmDirectLiteralsScanner(t *testing.T) {
 	runStorageModule(t, "package main\n"+literalsProgram, `
 if (e.main() !== 0) throw Error("count/find/stream disagreement in Oak fixture");
+for (const n of [0,1,15,16,17,0xfffffff0,0xfffffff1,0xffffffff]) {
+  if(e.literals_teddy_groups_of(n)!==Math.ceil(n/16)) throw Error("group count "+n);
+}
 const text = "x".repeat(63) + "GET POST PUT DELETE Host: User-Agent Content-Length Content-Type " +
   "Accept: Cookie: HTTP/1.1 Connection Referer: Location: Set-Cookie X-Forwarded";
 const patterns = ["GET ", "POST ", "PUT ", "DELETE ", "Host: ", "User-Agent", "Content-Length",
@@ -110,7 +113,15 @@ for (let chunk of [1,15,16,17,63,64,65]) {
   const empty=e.http_carry();
   bytes.copyWithin(base,empty,empty+68);
   let total=0;
-  for(let i=0;i<text.length;i+=chunk) total+=e.http_feed(base,1,at+i,Math.min(chunk,text.length-i));
+  for(let i=0;i<text.length;i+=chunk) {
+    const n=Math.min(chunk,text.length-i);
+    total+=e.http_feed(base,1,at+i,n);
+    const suffix=text.slice(Math.max(0,i+n-13),i+n);
+    if(new DataView(bytes.buffer).getUint32(base+64,true)!==suffix.length) throw Error("carry length");
+    for(let j=0;j<64;j++) {
+      if(bytes[base+j] !== (suffix.charCodeAt(j)||0)) throw Error("carry contents");
+    }
+  }
   if(total!==patterns.length) throw Error("streaming chunks of "+chunk);
 }
 trap(()=>e.http_count(base-1,2));
