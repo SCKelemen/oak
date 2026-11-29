@@ -108,7 +108,14 @@ over storage the caller owns and borrows as spans — a cursor record whose
 atomic cells are named through the span, plus an element array. Capacity is
 the storage span's length and must be a power of two no larger than 2^31;
 positions are monotone `u32` counters that wrap, and the slot is the
-position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`).
+position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`). The SPSC
+ring admits a single slot. The MPSC and MPMC rings need at least two, in
+both claim styles: a sequence cell that reads `pos + 1` holds an item, and
+with one slot that is also `pos + capacity`, the value that means free for
+the next round, so a full ring would accept a push over the item it holds.
+Their checks refuse a one-slot ring instead
+(`docs/spec/65-machine-memory.md` §1; the laws are in
+`spec/oak/stdlib_rings`).
 
 ```oak
 package main
@@ -133,7 +140,7 @@ produce: (n: u32): () {
 | `spsc_push[T](cursor, storage, item)` | producer only; `true` appends, `false` leaves a full ring unchanged; the slot write is released by the store of `tail` |
 | `spsc_pop[T](cursor, storage)` | consumer only; `Some(T)` removes the oldest item, `None` leaves an empty ring unchanged; the slot read precedes the release of `head` |
 | `spsc_count(cursor)` | items between the indices as this thread sees them |
-| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line |
+| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line, `N` at least two |
 | `mpsc_push[T](cursor, seqs, storage, item)` | any producer, concurrently; claims a position by compare-exchange on `tail`, publishes with a release of the slot's sequence; `false` when full |
 | `mpsc_pop[T](cursor, seqs, storage)` | the single consumer; `Some(T)` for the oldest published item, `None` otherwise; recycles the slot with a release of `seq = pos + capacity` |
 
@@ -1786,3 +1793,139 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
   a failed linked request cancels exactly the rest of its chain, a
   completed fsync covers every write completed before its submission and
   claims nothing else, and a read of a written range sees the write.
+
+## `crdt`: replicated data types (`import("crdt")`)
+
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak` and `stdlib/crdt_seq.oak` (one
+package; qualified import only) are state-based replicated data types: values that replicas change
+independently and reconcile with a `merge` that is the join of a
+semilattice, so replicas that have seen the same updates hold the same
+bytes whatever the order or duplication of deliveries. The semantics, the
+layouts and the security notes are in
+[docs/spec/106-crdt.md](../docs/spec/106-crdt.md); this is the API.
+
+The replica universe is fixed, `n` actors indexed `0 .. n-1`, and the
+package builds on `causal_frontier`: a frontier is its version vector.
+State lives in arrays the caller owns; the sorted types keep a live prefix
+whose length the caller holds and each operation returns. Errors are
+`Error = ShapeMismatch | ActorOutOfRange | Overflow | Full | Invalid`, and a
+call that returns one has written nothing.
+
+- **Version vectors**: `vv_merge(dst, src)` (in-place pointwise maximum),
+  `vv_join(dst, left, right)`, `vv_le`, `vv_sum` (saturating).
+- **G-Counter** over `[n]u64`: `gcounter_inc(state, actor, amount)` (checked:
+  `Overflow` instead of a wrap; returns the actor's new word),
+  `gcounter_value` (the sum, saturated at `2^64 - 1`), `gcounter_merge`,
+  `gcounter_apply_delta(state, actor, word)`.
+- **PN-Counter** over `[2n]u64` (increments, then decrements):
+  `pncounter_inc`, `pncounter_dec`, `pncounter_value` (`P - N` clamped to
+  `i64`), `pncounter_merge`, `pncounter_apply_delta`, `pncounter_actors`.
+- **Bounded (escrow) counter** over `[n*n + n]u64` (a rights matrix, then
+  the consumed vector), which keeps `value >= 0` without coordination:
+  `bcounter_inc(state, actor, amount)`, `bcounter_dec(state, actor,
+  amount)` (`Insufficient` beyond the actor's local rights),
+  `bcounter_transfer(state, from, to, amount)`, `bcounter_local(state,
+  actor)`, `bcounter_value` (checked, not saturating), `bcounter_merge`,
+  `bcounter_actors`. A delta is the changed word, applied with
+  `gcounter_apply_delta` at its index.
+- **LWW-Register** as the record `Lww { ts, actor, value }`: `lww_merge`
+  keeps the greater under `(ts, actor, value)`, so ties on the timestamp go
+  to the higher actor; `lww_set`, `lww_less`, `lww_new`.
+- **Hybrid logical clock** in one `u64` (48-bit physical time above a 16-bit
+  counter): `hlc_now(state, physical)`, `hlc_recv(state, remote, physical)`,
+  `hlc_pack`, `hlc_physical`, `hlc_logical`. The physical time is an
+  argument; the package reads no clock.
+- **Max/min registers**: `max_merge`, `min_merge`.
+- **G-Set** of `u64`, strictly increasing: `gset_add(items, count, key)`,
+  `gset_contains`, `gset_merge(dst, a, b)`,
+  `gset_valid`. **2P-Set** as two G-Sets: `twopset_contains(added, removed,
+  key)`, `twopset_remove`.
+- **LWW-Element-Set** of `LwwElem { key, add, rm }` sorted by key:
+  `lwwset_add(items, count, key, ts)`, `lwwset_remove`, `lwwset_contains`
+  (add wins a tie), `lwwset_merge`, `lwwset_valid`.
+- **Dot store** — entries `Dotted { key, dot }` sorted by key then dot, with
+  a causal context (a version vector plus a sorted cloud of dots beyond
+  it): `dots_merge(dst, dst_vv, dst_cloud, a, a_vv, a_cloud, b, b_vv,
+  b_cloud)` returns `DotSize { count, cloud }`; `dots_apply_delta(entries,
+  size, vv, cloud, has_live, live, dead)` merges one delta in place;
+  `dots_valid`, `ctx_contains`, `dot_pack`, `dot_actor`, `dot_seq`.
+  - **Add-wins observed-remove set**, without tombstones: `awset_add`,
+    `awset_remove`, `awset_contains`, `awset_cardinality`, and
+    `awset_add_delta` / `awset_remove_delta`, which also return the
+    `Delta { count, live, has_live, dead }` to ship.
+  - **Remove-wins observed-remove set**: `rwset_add`, `rwset_remove`,
+    `rwset_contains`, and `rwset_add_delta` / `rwset_remove_delta`. A
+    remove concurrent with an add wins; an add that has observed the remove
+    restores the element. Elements are below `2^63` (`Invalid` otherwise):
+    an element `e` owns the keys `2e` (removes) and `2e + 1` (adds) of the
+    same dot store. A remove is an entry, so an element ever touched keeps
+    at least one entry (16 bytes).
+  - **Multi-value register**: `mvreg_write`, `mvreg_write_delta`; the
+    siblings are the live entries, sorted by value.
+  - **Flags**: `ewflag_enable`, `ewflag_disable`, `ewflag_value`,
+    `dwflag_disable`, `dwflag_enable`, `dwflag_value`.
+  - **Observed-remove map**, one causal context for the map and its
+    values: a `u32` map key `k` is the high 32 bits of an entry's key and
+    the embedded value the low 32, so the entries of `k` are one range of
+    the same dot store. `ormap_contains`, `ormap_range` (the `Range { lo,
+    hi }` of a key's entries), `ormap_remove` / `ormap_remove_delta`: a
+    removal clears what it has observed, so an update of the key concurrent
+    with it survives, alone. One map holds one kind of value:
+    - registers: `ormap_put` / `ormap_put_delta`; concurrent puts are
+      siblings, the entries of the key's range;
+    - add-wins sets: `ormap_set_add` / `ormap_set_add_delta`,
+      `ormap_set_remove` / `ormap_set_remove_delta`; membership is
+      `awset_contains` on the key `(k << 32) + e`;
+    - causal counters: `ormap_counter_inc` / `ormap_counter_inc_delta`
+      (`Overflow` past `2^32 - 1` per actor and key), `ormap_counter_value`.
+      A removal resets the contributions it observed; an increment
+      concurrent with it survives as the incrementing actor's accumulated
+      count, not only the concurrent amount.
+- **Sequence** (list, text) — Fugue: nodes `SeqNode { id, parent, right,
+  value, flags }` sorted by id, with a version vector; the id is a dot, the
+  value a `u64`, and a deleted node stays as a tombstone (40 bytes per
+  element ever inserted). Concurrent runs typed at one place do not
+  interleave. The document order is kept in a derived index, a `[*]u32` of
+  `seq_index_words(capacity)` words that the caller owns and that
+  `seq_index(nodes, index, scratch)` rebuilds from the nodes
+  (`seq_scratch_words(count)` words of scratch).
+  `seq_insert(nodes, count, vv, index, actor, position, value)` inserts at
+  a visible position and returns the new node, which is its delta;
+  `seq_delete(nodes, count, index, position)` returns the deleted id, its
+  delta; `seq_len(nodes, index)`, `seq_read(nodes, index, out)`;
+  `seq_merge(dst, dst_vv, a, a_vv, b, b_vv)` joins two states, after which
+  the caller rebuilds the destination's index;
+  `seq_apply_insert(nodes, count, vv, index, node)` and
+  `seq_apply_delete(nodes, count, index, id)` apply deltas in any order
+  and any number of times, except that a delta whose parent, right origin
+  or target node has not arrived is `Invalid` and must be delivered again;
+  `seq_valid(nodes, vv)`. Inserts and delta applications move O(n) words
+  in this version (dense arrays); typing at the end by the actor whose ids
+  sort last moves none.
+
+Elements and register values are `u64`, map keys and the values embedded
+in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
+generic in its record type); larger values are kept in a table of the
+caller's and referred to by identifier or digest. Not provided: a map
+generic in its value type (Oak's templates are first-order), a G- or
+PN-Counter embedded in a map (a key removal cannot cover a state without
+dots, so old counts would return: the reset anomaly); for the sequence, an
+order-statistic tree (positions in O(log n)), the FugueMax order,
+tombstone reclamation, a run-length wire format, rich-text marks, a move
+operation and a JSON document type.
+
+Security: a merge accepts any well-formed state, so a replica that can
+submit states can inflate a counter, forge another actor's dots, or pin an
+LWW register with the maximum timestamp. The library checks shapes, actor
+ranges, and overflow, and `gset_valid`, `lwwset_valid`, `dots_valid` and
+`seq_valid` check structure on request; authenticating the sender, binding it to its
+actor index, and bounding timestamps are the caller's
+([106-crdt.md](../docs/spec/106-crdt.md) section 8).
+
+Evidence: differential tests against Go models over generated traces
+(`compiler/e2e_stdlib_crdt*_test.go`), choice-tape properties and a gossip
+simulation (`examples/crdt`), and Lean proofs — over the extraction for the
+counters, registers and clocks, as hand models for the sorted sets, the
+dot store and the sequence's state (the sequence's order is tested and
+model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
+not proved.

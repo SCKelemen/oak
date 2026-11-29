@@ -393,6 +393,21 @@ var ionativeSource string
 //go:embed objsim.oak
 var objsimSource string
 
+// crdt is a library package only (import("crdt")): state-based replicated
+// data types with delta mutators over caller-owned storage, built on
+// causal_frontier's version vectors (stdlib/README.md).
+//
+//go:embed crdt.oak
+var crdtBaseSource string
+
+//go:embed crdt_dots.oak
+var crdtDotsSource string
+
+//go:embed crdt_seq.oak
+var crdtSeqSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
+
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
 // (stdlib/native/oak_io_host.c). `oak build` and `oak test` link the shim
@@ -683,6 +698,7 @@ var Packages = map[string]string{
 	"slab":            slabSource,
 	"rings":           ringsSource,
 	"objc":            objcSource,
+	"crdt":            crdtSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real

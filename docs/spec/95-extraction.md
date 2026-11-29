@@ -675,9 +675,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   two-byte tails; `unpadded_length_spec` shows the decoder's padding strip
   counts exactly the pads written; `b64_scan_spec` shows the validation
   scan's accumulated `|||` stays below 64 on symbols; `decoded_size_spec`
-  and the group loop with its tails close the decode. The 24-bit word
-  identities are bit-vector facts (`bv_decide`); the symbol tables are read
-  in the kernel.
+  and the group loop with its tails close the decode. The kernel checks the
+  24-bit word identities at each bit position and evaluates the symbol tables directly.
 - `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every source
   below the size limit and every keep set that holds no `%` (and no `+`
   when `+` decodes as a space), `percent_encode` reports the length of the
@@ -779,6 +778,29 @@ the compiler compiles, up to the extractor and the compiler being correct:
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
   successful draw lies in `[low, high]`, including the full-range case.
+
+- `Oak/Stdlib/CrdtCounterLaws.lean`, `CrdtRegisterLaws.lean`,
+  `CrdtLaws.lean` (the `crdt` package, [106-crdt.md](106-crdt.md)):
+  `vv_merge_spec` — the extracted merge loop of version vectors, G-Counters
+  and PN-Counters returns the pointwise maximum `vvJoin`, by induction over
+  the loop, and `vvJoin_refines` — read as frontiers it is
+  `Oak.CausalFrontier.join`; `vvJoin_comm`, `vvJoin_assoc`, `vvJoin_idem`;
+  `gcounter_inc_spec` (checked, adds exactly the amount, stores nothing on
+  error), `vv_sum_spec` (the saturating sum of the words),
+  `gcounter_apply_delta_spec` (the delta is merged as a state),
+  `pnDiff_toInt` (the clamped difference); `lwwLess_total`,
+  `lwwJoin_comm`, `lwwJoin_assoc`, `lwwJoin_idem`, `lww_apply_max` (the
+  register holds the maximum of the total order, tie-break included);
+  `hlc_now_increases`, `hlc_recv_dominates`, `hlc_recv_total`; and
+  `gset_merge_failure_frame`, `lwwset_merge_failure_frame`,
+  `dots_merge_failure_frame` (a merge that reports an error returns its
+  destination unchanged, for every input and fuel), with
+  `bcounter_inc_failure_frame`, `bcounter_dec_failure_frame` and
+  `bcounter_transfer_failure_frame` for the bounded counter
+  (`CrdtBoundedLaws.lean`). The package's sorted merge loops, the dot store
+  and the bounded counter's invariant are proved as hand models
+  (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
+  over the extraction.
 
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.

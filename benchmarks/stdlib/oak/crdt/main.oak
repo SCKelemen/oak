@@ -1,0 +1,206 @@
+// Benchmark entry points for the crdt package. Each wrapper runs one
+// operation over a corpus the bridge built and returns a count the bridge
+// folds into the checksum with the resulting storage; 0 or a count of
+// failures marks a run that must not be timed.
+package main
+
+import("crdt")
+
+merged: (r: Result[u32, crdt.Error]): Bool = r ? | .Ok(n) => true | .Err(e) => false
+
+// G-Counter and PN-Counter merge: `reps` in-place joins of `dst` with the
+// source vectors of `srcs` (len(dst) words each) taken round-robin.
+pub bench_gcounter_merge: (dst: [*]u64, srcs: []u64, reps: u32): u32 {
+  n: u32 = len(dst)
+  sources: u32 = len(srcs) / n
+  done: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    at: u32 = (r % sources) * n
+    merged(crdt.gcounter_merge(dst, srcs[at:at + n])) ? { done = done + u32(1) }
+    r = r + u32(1)
+  }
+  done
+}
+
+pub bench_pncounter_merge: (dst: [*]u64, srcs: []u64, reps: u32): u32 {
+  n: u32 = len(dst)
+  sources: u32 = len(srcs) / n
+  done: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    at: u32 = (r % sources) * n
+    merged(crdt.pncounter_merge(dst, srcs[at:at + n])) ? { done = done + u32(1) }
+    r = r + u32(1)
+  }
+  done
+}
+
+// LWW-Register merge: the fold of lww_merge over the records, as three
+// parallel arrays of timestamps, actors and values. The winner's fields are
+// written to `out`.
+pub bench_lww_merge: (ts: []u64, actor: []u64, value: []u64, out: [*]u64): u32 {
+  acc: crdt.Lww = crdt.lww_new()
+  i: u32 = 0
+  while i < len(ts) {
+    acc = crdt.lww_merge(acc, crdt.Lww { ts: ts[i], actor: actor[i], value: value[i] })
+    i = i + u32(1)
+  }
+  out[0] = acc.ts
+  out[1] = acc.actor
+  out[2] = acc.value
+  len(ts)
+}
+
+size_count: (r: Result[crdt.DotSize, crdt.Error]): u32 = r ? | .Ok(s) => s.count | .Err(e) => u32(4294967295)
+count_of: (r: Result[u32, crdt.Error], fallback: u32): u32 = r ? | .Ok(n) => n | .Err(e) => fallback
+
+// Dot-store merge (observed-remove set, multi-value register): `reps` joins
+// of states A and B into the destination. Both contexts are contiguous, as
+// after full-state exchange, so the clouds are empty. Returns the entry
+// count of the join.
+pub bench_dots_merge: (dst: [*]crdt.Dotted, dst_vv: [*]u64, a: []crdt.Dotted, a_vv: []u64, b: []crdt.Dotted, b_vv: []u64, reps: u32): u32 {
+  none: [1]u64
+  count: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    true ? {
+      cloud: [*]u64 = span(&none)
+      count = size_count(crdt.dots_merge(dst, dst_vv, cloud[u32(0):u32(0)], a, a_vv, a_vv[u32(0):u32(0)], b, b_vv, b_vv[u32(0):u32(0)]))
+    }
+    r = r + u32(1)
+  }
+  count
+}
+
+// Observed-remove set mutation: for each word of `ops`, the low bit picks
+// add (1) or remove (0) of the element `word >> 1`, by `actor`. Returns the
+// final entry count.
+pub bench_awset_ops: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, ops: []u64): u32 {
+  n: u32 = count
+  i: u32 = 0
+  while i < len(ops) {
+    key: u64 = ops[i] >> u64(1)
+    (ops[i] & u64(1)) != u64(0) ? {
+      n = count_of(crdt.awset_add(entries, n, vv, actor, key), n)
+    } | {
+      n = count_of(crdt.awset_remove(entries, n, key), n)
+    }
+    i = i + u32(1)
+  }
+  n
+}
+
+// The same mutations through the delta mutators: delta i is `lives[i]`
+// (has[i] != 0 when present) and dead[offsets[i]:offsets[i + 1]].
+// `offsets` has len(ops) + 1 words. Returns the final entry count.
+pub bench_awset_deltas: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, ops: []u64, lives: [*]crdt.Dotted, has: [*]u8, dead: [*]crdt.Dotted, offsets: [*]u32): u32 {
+  n: u32 = count
+  at: u32 = 0
+  i: u32 = 0
+  failed: Bool = false
+  while i < len(ops) && !failed {
+    key: u64 = ops[i] >> u64(1)
+    offsets[i] = at
+    room: [*]crdt.Dotted = dead[at:len(dead)]
+    result: Result[crdt.Delta, crdt.Error] = (ops[i] & u64(1)) != u64(0) ? crdt.awset_add_delta(entries, n, vv, actor, key, room) | crdt.awset_remove_delta(entries, n, key, room)
+    result ?
+      | .Ok(d) => {
+        n = d.count
+        lives[i] = d.live
+        has[i] = d.has_live ? u8(1) | u8(0)
+        at = at + d.dead
+      }
+      | .Err(e) => { failed = true }
+    i = i + u32(1)
+  }
+  offsets[len(ops)] = at
+  failed ? u32(4294967295) | n
+}
+
+// Delta application: every delta of the arrays above merged into a state in
+// place, in order. Returns the final entry count, or 2^32 - 1 on failure.
+pub bench_apply_deltas: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, cloud: [*]u64, lives: []crdt.Dotted, has: []u8, dead: []crdt.Dotted, offsets: []u32): u32 {
+  size: crdt.DotSize = crdt.DotSize { count: count, cloud: u32(0) }
+  failed: Bool = false
+  i: u32 = 0
+  while i < len(lives) && !failed {
+    crdt.dots_apply_delta(entries, size, vv, cloud, has[i] != u8(0), lives[i], dead[offsets[i]:offsets[i + u32(1)]]) ?
+      | .Ok(s) => { size = s }
+      | .Err(e) => { failed = true }
+    i = i + u32(1)
+  }
+  failed || size.cloud != u32(0) ? u32(4294967295) | size.count
+}
+
+// G-Set merge: `reps` unions of two sorted sets into the destination.
+pub bench_gset_merge: (dst: [*]u64, a: []u64, b: []u64, reps: u32): u32 {
+  count: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    count = count_of(crdt.gset_merge(dst, a, b), u32(4294967295))
+    r = r + u32(1)
+  }
+  count
+}
+
+// Sequence typing: `n` elements inserted one after another from visible
+// position `at` by `actor`, with values value, value + 1, ... Returns the
+// new node count, or 2^32 - 1 on failure.
+pub bench_seq_type: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, actor: u32, at: u32, n: u32, value: u64): u32 {
+  c: u32 = count
+  failed: Bool = false
+  i: u32 = 0
+  while i < n && !failed {
+    crdt.seq_insert(nodes, c, vv, index, actor, at + i, value + u64(i)) ?
+      | .Ok(node) => { c = c + u32(1) }
+      | .Err(e) => { failed = true }
+    i = i + u32(1)
+  }
+  failed ? u32(4294967295) | c
+}
+
+// Sequence editing at random positions: for each word of `ops`, the low
+// bit picks a delete (when the document is not empty) or an insert, and the
+// rest picks the position among the `shown` visible elements. Returns the
+// new node count, or 2^32 - 1 on failure.
+pub bench_seq_edit: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, actor: u32, shown: u32, ops: []u64): u32 {
+  c: u32 = count
+  visible: u32 = shown
+  failed: Bool = false
+  i: u32 = 0
+  while i < len(ops) && !failed {
+    pick: u64 = ops[i] >> u64(1)
+    (ops[i] & u64(1)) != u64(0) && visible != u32(0) ? {
+      crdt.seq_delete(nodes, c, index, u32_trunc_u64(pick % u64(visible))) ?
+        | .Ok(id) => { visible = visible - u32(1) }
+        | .Err(e) => { failed = true }
+    } | {
+      crdt.seq_insert(nodes, c, vv, index, actor, u32_trunc_u64(pick % (u64(visible) + u64(1))), ops[i]) ?
+        | .Ok(node) => {
+          c = c + u32(1)
+          visible = visible + u32(1)
+        }
+        | .Err(e) => { failed = true }
+    }
+    i = i + u32(1)
+  }
+  failed ? u32(4294967295) | c
+}
+
+// Sequence merge, index rebuild and read, one call each: the bridge holds
+// the destination and passes it as a span to merge into and as a view to
+// index and read.
+pub bench_seq_merge: (dst: [*]crdt.SeqNode, dst_vv: [*]u64, a: []crdt.SeqNode, a_vv: []u64, b: []crdt.SeqNode, b_vv: []u64): u32 {
+  count_of(crdt.seq_merge(dst, dst_vv, a, a_vv, b, b_vv), u32(4294967295))
+}
+
+pub bench_seq_index: (nodes: []crdt.SeqNode, index: [*]u32, scratch: [*]u32): u32 {
+  count_of(crdt.seq_index(nodes, index, scratch), u32(4294967295))
+}
+
+pub bench_seq_read: (nodes: []crdt.SeqNode, index: []u32, out: [*]u64): u32 {
+  count_of(crdt.seq_read(nodes, index, out), u32(4294967295))
+}
+
+main: (): i32 = 0
