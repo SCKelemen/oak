@@ -177,11 +177,34 @@ step_count: (bytes: []u8, off: u32, patterns: []u8, starts: []u32, total: u32, t
   found
 }
 
+// A short tail has too few bytes for the next four SIMD blocks. At each
+// possible start, test the same three nibble pairs across the groups.
+tail_possible: (bytes: []u8, off: u32, tables: []u8, groups: u32): Bool {
+  possible: Bool = false
+  len(bytes) >= u32(3) && off <= len(bytes) - u32(3) ? {
+    a: u8 = bytes[off]
+    b: u8 = bytes[off + u32(1)]
+    c: u8 = bytes[off + u32(2)]
+    g: u32 = u32(0)
+    while !possible && g < groups {
+      base: u32 = g * u32(96)
+      m0: u8 = tables[base + u32(a & u8(15))] & tables[base + u32(16) + u32(a >> u8(4))]
+      m0 != u8(0) ? {
+        m1: u8 = tables[base + u32(32) + u32(b & u8(15))] & tables[base + u32(48) + u32(b >> u8(4))]
+        m2: u8 = tables[base + u32(64) + u32(c & u8(15))] & tables[base + u32(80) + u32(c >> u8(4))]
+        possible = (m0 & m1 & m2) != u8(0)
+      } | { }
+      g = g + u32(1)
+    }
+  } | { }
+  possible
+}
+
 // count: the number of occurrences of every literal in bytes. Sixty-four
 // bytes a step under the wrap-free guard: twelve loads, every group's
 // tables and lookups, and one test. Positive steps reuse the masks for
 // a single group or recompute each group's masks for a larger set.
-// The last bytes are tried literal by literal.
+// The tail compares full literals only at possible starts.
 pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8): u32 {
   groups: u32 = groups_of(total)
   assert(groups <= len(tables) / u32(96))
@@ -261,7 +284,8 @@ pub count: (bytes: []u8, patterns: []u8, starts: []u32, total: u32, tables: []u8
     }
   }
   while off < len(bytes) {
-    j: u32 = u32(0)
+    // Comparing a single literal costs less than probing its tables.
+    j: u32 = total == u32(1) || tail_possible(bytes, off, tables, groups) ? u32(0) | total
     while j < total {
       literal_at(bytes, off, patterns, starts, j) ? { found = found + u32(1) } | { }
       j = j + u32(1)
@@ -388,7 +412,7 @@ pub find_from: (bytes: []u8, start: u32, patterns: []u8, starts: []u32, total: u
     }
   }
   while found == n && off < n {
-    which_at(bytes, off, patterns, starts, total) < total ? { found = off } | { }
+    (total == u32(1) || tail_possible(bytes, off, tables, groups)) && which_at(bytes, off, patterns, starts, total) < total ? { found = off } | { }
     off = off + u32(1)
   }
   found
