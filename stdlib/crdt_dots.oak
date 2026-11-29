@@ -1,0 +1,862 @@
+// Dots, causal contexts, and the dot store behind the observed-remove set,
+// the multi-value register and the flags. Composed into package crdt by
+// source.go; see crdt.oak for the package contract and the cited papers.
+
+// ---------------------------------------------------------------------------
+// Dots and causal contexts [ASB18 section 7.1; BZPBDB12 section 4].
+//
+// A dot names one event: (actor, seq) with seq >= 1, packed into a u64 as
+// the actor in the high 16 bits and the sequence number in the low 48, so
+// dots compare as integers in (actor, seq) order. The replica universe is
+// therefore at most 65536 actors and 2^48 - 1 events per actor; the next
+// dot past that is Err(.Overflow), never a wrapped sequence number.
+//
+// A causal context is the set of dots a replica has observed: a version
+// vector `vv` holding the contiguous prefix per actor (causal_frontier's
+// representation) plus a "cloud" of the remaining dots, a strictly
+// increasing u64 array. The context is compact when no cloud dot is covered
+// by or adjacent to the vector; compact contexts are canonical, and every
+// operation here returns a compact context [ASB18 section 7.2].
+// ---------------------------------------------------------------------------
+
+DOT_SEQ_MAX: u64 = 281474976710655
+DOT_ACTOR_LIMIT: u32 = 65536
+
+pub dot_pack: (actor: u32, seq: u64): u64 = (u64(actor) << u64(48)) | (seq & DOT_SEQ_MAX)
+
+pub dot_actor: (dot: u64): u32 = u32_trunc_u64(dot >> u64(48))
+
+pub dot_seq: (dot: u64): u64 = dot & DOT_SEQ_MAX
+
+// ctx_contains: the dot is covered by the vector or listed in the cloud.
+// The cloud is searched only when the vector does not cover the dot, and a
+// context with an empty cloud never searches.
+pub ctx_contains: (vv: []u64, cloud: []u64, dot: u64): Bool {
+  actor: u32 = dot_actor(dot)
+  actor < len(vv) && dot_seq(dot) <= vv[actor] ? { true } | { len(cloud) != u32(0) && gset_contains(cloud, dot) }
+}
+
+ctx_contains_span: (vv: [*]u64, cloud: [*]u64, cloud_count: u32, dot: u64): Bool {
+  actor: u32 = dot_actor(dot)
+  actor < len(vv) && dot_seq(dot) <= vv[actor] ? { true } | {
+    at: u32 = gset_lower_span(cloud, cloud_count, dot)
+    at < cloud_count && cloud[at] == dot
+  }
+}
+
+// ctx_compact moves every cloud dot that the vector covers or directly
+// extends into the vector, in one pass over the sorted cloud, and returns
+// the new cloud count. Dots of one actor are visited in increasing order,
+// so a chain of adjacent dots is absorbed whole.
+ctx_compact: (vv: [*]u64, cloud: [*]u64, count: u32): u32 {
+  r: u32 = 0
+  w: u32 = 0
+  while r < count {
+    d: u64 = cloud[r]
+    actor: u32 = dot_actor(d)
+    seq: u64 = dot_seq(d)
+    absorbed: Bool = false
+    actor < len(vv) ? {
+      seq <= vv[actor] ? { absorbed = true } | {
+        seq - vv[actor] == u64(1) ? {
+          vv[actor] = seq
+          absorbed = true
+        }
+      }
+    }
+    !absorbed ? {
+      cloud[w] = d
+      w = w + u32(1)
+    }
+    r = r + u32(1)
+  }
+  w
+}
+
+// ctx_add inserts one dot whose actor is in range into a compact context
+// with room for it, keeping it compact, and returns the new cloud count.
+ctx_add: (vv: [*]u64, cloud: [*]u64, count: u32, dot: u64): u32 {
+  actor: u32 = dot_actor(dot)
+  seq: u64 = dot_seq(dot)
+  seq <= vv[actor] ? { count } | {
+    at: u32 = gset_lower_span(cloud, count, dot)
+    seq - vv[actor] == u64(1) ? {
+      // The dot extends the vector; cloud dots of this actor that are now
+      // adjacent follow it.
+      vv[actor] = seq
+      end: u32 = at
+      more: Bool = true
+      while more && end < count {
+        d: u64 = cloud[end]
+        dot_actor(d) == actor && dot_seq(d) <= vv[actor] + u64(1) ? {
+          vv[actor] = max_merge(vv[actor], dot_seq(d))
+          end = end + u32(1)
+        } | { more = false }
+      }
+      words_shift_down(cloud, end, count, end - at)
+      count - (end - at)
+    } | {
+      at < count && cloud[at] == dot ? { count } | {
+        words_shift_up(cloud, at, count)
+        cloud[at] = dot
+        count + u32(1)
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The dot store shared by the observed-remove set, the multi-value register
+// and the flags: entries (key, dot) strictly increasing by key then dot in
+// the live prefix of caller storage, with a causal context. An entry is one
+// add (or write, or enable) event that no observed remove has cancelled; the
+// context remembers every event seen, so no tombstones are kept
+// [BZPBDB12 section 4; ASB18 section 7.2, DotFun/DotSet with a context].
+//
+// Join [ASB18 section 7.2]: an entry survives when both sides hold it, or
+// one side holds it and the other side's context has not seen its dot; the
+// contexts are united. The result depends only on the two abstract states,
+// so replicas that have seen the same events hold the same bytes.
+// ---------------------------------------------------------------------------
+
+pub Dotted: type = struct { key: u64, dot: u64 }
+
+// DotSize: the live entry count and the live cloud count of one state.
+pub DotSize: type = struct { count: u32, cloud: u32 }
+
+// Delta: what one mutator changed [ASB18 section 7.3]. `count` is the new
+// entry count of the mutated state. The delta itself is the state whose
+// entries are `live` (when `has_live`) and whose context is the dots of
+// `live` and of the first `dead` entries of the caller's dead buffer: the
+// entries the mutator removed. dots_apply_delta merges it elsewhere.
+pub Delta: type = struct { count: u32, live: Dotted, has_live: Bool, dead: u32 }
+
+dotted_less: (x: Dotted, y: Dotted): Bool = x.key < y.key || (x.key == y.key && x.dot < y.dot)
+
+// dots_shift_up opens one slot at `at` by moving entries[at:count) up by one;
+// dots_shift_down closes `gap` slots by moving entries[from:count) down.
+// Both restate their callers' preconditions as guards and walk a window
+// whose length bounds every index, so the element accesses carry no
+// run-time check: the one-slot close compiles to a block move and the open
+// to a check-free loop. In the open loop k counts down and the decrement
+// past zero wraps, which ends the loop.
+dots_shift_up: (entries: [*]Dotted, at: u32, count: u32): () {
+  at < count && count < len(entries) ? {
+    w: [*]Dotted = entries[at:count + u32(1)]
+    len(w) >= u32(2) ? {
+      k: u32 = len(w) - u32(2)
+      while k < len(w) - u32(1) {
+        w[k + u32(1)] = w[k]
+        k = k - u32(1)
+      }
+    }
+  }
+}
+
+dots_shift_down: (entries: [*]Dotted, from: u32, count: u32, gap: u32): () {
+  gap != u32(0) && gap <= from && from < count && count <= len(entries) ? {
+    gap == u32(1) ? {
+      w: [*]Dotted = entries[from - u32(1):count]
+      len(w) >= u32(1) ? {
+        i: u32 = 0
+        while i < len(w) - u32(1) {
+          w[i] = w[i + u32(1)]
+          i = i + u32(1)
+        }
+      }
+    } | {
+      i: u32 = from
+      while i < count {
+        entries[i - gap] = entries[i]
+        i = i + u32(1)
+      }
+    }
+  }
+}
+
+// dots_lower: the first live index whose key is not below `key`.
+dots_lower: (entries: [*]Dotted, count: u32, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = count
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    entries[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// dots_upper: the end of the run of `key` that starts at `from`.
+dots_upper: (entries: [*]Dotted, count: u32, from: u32, key: u64): u32 {
+  hi: u32 = from
+  while hi < count && entries[hi].key == key {
+    hi = hi + u32(1)
+  }
+  hi
+}
+
+// dots_seek: the first live index whose entry is not below `entry`.
+dots_seek: (entries: [*]Dotted, count: u32, entry: Dotted): u32 {
+  lo: u32 = 0
+  hi: u32 = count
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    dotted_less(entries[mid], entry) ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// dots_find: the live index of exactly `entry`, or `count`.
+dots_find: (entries: [*]Dotted, count: u32, entry: Dotted): u32 {
+  at: u32 = dots_seek(entries, count, entry)
+  at < count && entries[at].key == entry.key && entries[at].dot == entry.dot ? at | count
+}
+
+// dots_valid: entries strictly increasing by (key, dot), every entry's dot
+// a real event (actor in range, seq >= 1) inside the context, and the
+// context compact: the cloud strictly increasing, its actors in range, and
+// no cloud dot covered by or adjacent to the vector. Run it on any state
+// that arrives from a replica you do not trust to be correct.
+pub dots_valid: (entries: []Dotted, vv: []u64, cloud: []u64): Bool {
+  ok: Bool = len(vv) <= DOT_ACTOR_LIMIT
+  i: u32 = 0
+  while ok && i < len(vv) {
+    ok = vv[i] <= DOT_SEQ_MAX
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while ok && i < len(cloud) {
+    actor: u32 = dot_actor(cloud[i])
+    ok = actor < len(vv) && (i == u32(0) || cloud[i - u32(1)] < cloud[i])
+    ok = ok && dot_seq(cloud[i]) > vv[actor] + u64(1)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while ok && i < len(entries) {
+    ok = dot_seq(entries[i].dot) != u64(0) && dot_actor(entries[i].dot) < len(vv) && ctx_contains(vv, cloud, entries[i].dot)
+    ok = ok && (i == u32(0) || dotted_less(entries[i - u32(1)], entries[i]))
+    i = i + u32(1)
+  }
+  ok
+}
+
+// dots_join_count is the entry count of the join, computed without a
+// destination.
+dots_join_count: (a: []Dotted, a_vv: []u64, a_cloud: []u64, b: []Dotted, b_vv: []u64, b_cloud: []u64): u64 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u64 = 0
+  while i < len(a) && j < len(b) {
+    x: Dotted = a[i]
+    y: Dotted = b[j]
+    dotted_less(x, y) ? {
+      !ctx_contains(b_vv, b_cloud, x.dot) ? { k = k + u64(1) }
+      i = i + u32(1)
+    } | {
+      dotted_less(y, x) ? {
+        !ctx_contains(a_vv, a_cloud, y.dot) ? { k = k + u64(1) }
+        j = j + u32(1)
+      } | {
+        k = k + u64(1)
+        i = i + u32(1)
+        j = j + u32(1)
+      }
+    }
+  }
+  while i < len(a) {
+    !ctx_contains(b_vv, b_cloud, a[i].dot) ? { k = k + u64(1) }
+    i = i + u32(1)
+  }
+  while j < len(b) {
+    !ctx_contains(a_vv, a_cloud, b[j].dot) ? { k = k + u64(1) }
+    j = j + u32(1)
+  }
+  k
+}
+
+// The join pass: one walk over both sorted entry arrays. An entry held by
+// both sides is kept; an entry held by one side is kept unless the other
+// side's context has seen its dot (that side observed and removed it).
+dots_join_into: (dst: [*]Dotted, a: []Dotted, a_vv: []u64, a_cloud: []u64, b: []Dotted, b_vv: []u64, b_cloud: []u64): u32 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u32 = 0
+  while i < len(a) && j < len(b) {
+    x: Dotted = a[i]
+    y: Dotted = b[j]
+    dotted_less(x, y) ? {
+      !ctx_contains(b_vv, b_cloud, x.dot) ? {
+        dst[k] = x
+        k = k + u32(1)
+      }
+      i = i + u32(1)
+    } | {
+      dotted_less(y, x) ? {
+        !ctx_contains(a_vv, a_cloud, y.dot) ? {
+          dst[k] = y
+          k = k + u32(1)
+        }
+        j = j + u32(1)
+      } | {
+        dst[k] = x
+        k = k + u32(1)
+        i = i + u32(1)
+        j = j + u32(1)
+      }
+    }
+  }
+  while i < len(a) {
+    !ctx_contains(b_vv, b_cloud, a[i].dot) ? {
+      dst[k] = a[i]
+      k = k + u32(1)
+    }
+    i = i + u32(1)
+  }
+  while j < len(b) {
+    !ctx_contains(a_vv, a_cloud, b[j].dot) ? {
+      dst[k] = b[j]
+      k = k + u32(1)
+    }
+    j = j + u32(1)
+  }
+  k
+}
+
+// dots_merge writes the join of states A and B into the destination
+// (entries, vector, cloud) and returns its sizes. All three destinations
+// are distinct from the sources. Err(.ShapeMismatch) when the three vectors
+// disagree in length; Err(.Full) when the joined entries or the union of
+// the two clouds does not fit. Every check precedes the first store, so a
+// failed merge leaves the destination untouched. The entry and cloud sizes
+// are counted first only when the sum of the source sizes exceeds the
+// capacity. Linear in the entries; the only search is a cloud lookup for an
+// entry one side lacks and the other side's vector does not cover.
+pub dots_merge: (dst: [*]Dotted, dst_vv: [*]u64, dst_cloud: [*]u64, a: []Dotted, a_vv: []u64, a_cloud: []u64, b: []Dotted, b_vv: []u64, b_cloud: []u64): Result[DotSize, Error] {
+  len(a_vv) != len(dst_vv) || len(b_vv) != len(dst_vv) ? { .Err(.ShapeMismatch) } | {
+    entries_fit: Bool = u64(len(a)) + u64(len(b)) <= u64(len(dst)) || dots_join_count(a, a_vv, a_cloud, b, b_vv, b_cloud) <= u64(len(dst))
+    cloud_fit: Bool = u64(len(a_cloud)) + u64(len(b_cloud)) <= u64(len(dst_cloud)) || gset_union_count(a_cloud, b_cloud) <= u64(len(dst_cloud))
+    entries_fit && cloud_fit ? {
+      count: u32 = dots_join_into(dst, a, a_vv, a_cloud, b, b_vv, b_cloud)
+      _ = causal_frontier.causal_frontier_join_into(dst_vv, a_vv, b_vv)
+      united: u32 = gset_union_into(dst_cloud, a_cloud, b_cloud)
+      .Ok(DotSize { count: count, cloud: ctx_compact(dst_vv, dst_cloud, united) })
+    } | {
+      .Err(.Full)
+    }
+  }
+}
+
+// dots_assign replaces the live range [lo, hi) with one new entry
+// (key, next dot of `actor`), which the callers guarantee sorts at `lo`,
+// and advances the actor's vector word. With `record`, the removed entries
+// are copied to `dead` first.
+dots_assign: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, key: u64, lo: u32, hi: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
+  actor >= len(vv) || actor >= DOT_ACTOR_LIMIT ? { .Err(.ActorOutOfRange) } | {
+    vv[actor] >= DOT_SEQ_MAX ? { .Err(.Overflow) } | {
+      removed: u32 = hi - lo
+      (removed == u32(0) && count == len(entries)) || (record && removed > len(dead)) ? { .Err(.Full) } | {
+        i: u32 = u32(0)
+        while record && i < removed {
+          dead[i] = entries[lo + i]
+          i = i + u32(1)
+        }
+        entry: Dotted = Dotted { key: key, dot: dot_pack(actor, vv[actor] + u64(1)) }
+        removed == u32(0) ? { dots_shift_up(entries, lo, count) } | { dots_shift_down(entries, hi, count, removed - u32(1)) }
+        entries[lo] = entry
+        vv[actor] = vv[actor] + u64(1)
+        .Ok(Delta { count: count + u32(1) - removed, live: entry, has_live: true, dead: record ? removed | u32(0) })
+      }
+    }
+  }
+}
+
+// dots_clear removes the live range [lo, hi), copying it to `dead` first
+// when `record` is set.
+dots_clear: (entries: [*]Dotted, count: u32, lo: u32, hi: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
+  removed: u32 = hi - lo
+  record && removed > len(dead) ? { .Err(.Full) } | {
+    i: u32 = u32(0)
+    while record && i < removed {
+      dead[i] = entries[lo + i]
+      i = i + u32(1)
+    }
+    dots_shift_down(entries, hi, count, removed)
+    .Ok(Delta { count: count - removed, live: Dotted { key: u64(0), dot: u64(0) }, has_live: false, dead: record ? removed | u32(0) })
+  }
+}
+
+delta_count: (delta: Result[Delta, Error]): Result[u32, Error] {
+  delta ?
+    | .Ok(d) => .Ok(d.count)
+    | .Err(e) => .Err(e)
+}
+
+// dots_apply_delta merges one delta into a state in place: the join of the
+// state with the delta-state described at `Delta`, computed in
+// O((1 + dead) log n) comparisons plus the element moves, instead of a pass
+// over the whole state. It removes each `dead` entry the state still holds,
+// inserts `live` unless the state's context has already seen its dot, and
+// adds every delta dot to the context. Deltas may arrive in any order and
+// any number of times; a delta already applied changes nothing.
+//
+// Err(.ShapeMismatch) when a size exceeds its storage; Err(.ActorOutOfRange)
+// when a delta dot names an actor outside the vector; Err(.Full) when the
+// new entry does not fit or the cloud lacks room for every delta dot the
+// context neither contains nor directly extends. Nothing is written on
+// error.
+//
+// The in-place form relies on a dot naming one event: a correct delta never
+// lists the same dot under two keys. dots_merge is the reference join.
+pub dots_apply_delta: (entries: [*]Dotted, size: DotSize, vv: [*]u64, cloud: [*]u64, has_live: Bool, live: Dotted, dead: []Dotted): Result[DotSize, Error] {
+  size.count > len(entries) || size.cloud > len(cloud) ? { .Err(.ShapeMismatch) } | {
+    // Checks, before any store: actors in range, cloud room, entry room.
+    in_range: Bool = !has_live || dot_actor(live.dot) < len(vv)
+    fresh: Bool = has_live && in_range && !ctx_contains_span(vv, cloud, size.cloud, live.dot)
+    need: u32 = fresh && dot_seq(live.dot) - vv[dot_actor(live.dot)] != u64(1) ? u32(1) | u32(0)
+    // A new entry in a full store needs one of the dead entries to leave.
+    tight: Bool = fresh && size.count == len(entries)
+    frees: Bool = false
+    i: u32 = 0
+    while in_range && i < len(dead) {
+      d: u64 = dead[i].dot
+      dot_actor(d) >= len(vv) ? { in_range = false } | {
+        !ctx_contains_span(vv, cloud, size.cloud, d) && dot_seq(d) - vv[dot_actor(d)] != u64(1) ? { need = need + u32(1) }
+        frees = frees || (tight && dots_find(entries, size.count, dead[i]) < size.count)
+      }
+      i = i + u32(1)
+    }
+    !in_range ? { .Err(.ActorOutOfRange) } | {
+      need > len(cloud) - size.cloud || (tight && !frees) ? { .Err(.Full) } | {
+        count: u32 = size.count
+        cloud_count: u32 = size.cloud
+        i = u32(0)
+        while i < len(dead) {
+          at: u32 = dots_find(entries, count, dead[i])
+          at < count ? {
+            dots_shift_down(entries, at + u32(1), count, u32(1))
+            count = count - u32(1)
+          }
+          cloud_count = ctx_add(vv, cloud, cloud_count, dead[i].dot)
+          i = i + u32(1)
+        }
+        fresh ? {
+          at: u32 = dots_seek(entries, count, live)
+          dots_shift_up(entries, at, count)
+          entries[at] = live
+          count = count + u32(1)
+          cloud_count = ctx_add(vv, cloud, cloud_count, live.dot)
+        }
+        .Ok(DotSize { count: count, cloud: cloud_count })
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Add-wins observed-remove set without tombstones [BZPBDB12 section 4,
+// "optimized OR-Set"; ASB18 section 7.4, AWORSet]. Elements are u64; the
+// state is a dot store keyed by element. A remove cancels exactly the adds
+// it has observed, so an add concurrent with a remove survives the merge.
+// Merge with dots_merge; ship deltas with the `_delta` forms and
+// dots_apply_delta.
+// ---------------------------------------------------------------------------
+
+pub awset_contains: (entries: []Dotted, key: u64): Bool {
+  lo: u32 = 0
+  hi: u32 = len(entries)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    entries[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo < len(entries) && entries[lo].key == key
+}
+
+// awset_cardinality counts the distinct elements (an element added
+// concurrently by several actors holds one entry per surviving add).
+pub awset_cardinality: (entries: []Dotted): u32 {
+  n: u32 = 0
+  i: u32 = 0
+  while i < len(entries) {
+    n = n + (i == u32(0) || entries[i - u32(1)].key != entries[i].key ? u32(1) | u32(0))
+    i = i + u32(1)
+  }
+  n
+}
+
+// awset_add_delta adds `key` as the next event of `actor`: the element's
+// observed entries are replaced by one entry under a fresh dot. Returns the
+// delta (the removed entries are written to `dead`). Err(.Full) when the
+// element is new and the store is full, or `dead` is too short for the
+// replaced entries; Err(.Overflow) when the actor's sequence is exhausted.
+pub awset_add_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, key: u64, dead: [*]Dotted): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    lo: u32 = dots_lower(entries, count, key)
+    dots_assign(entries, count, vv, actor, key, lo, dots_upper(entries, count, lo, key), dead, true)
+  }
+}
+
+// awset_add is awset_add_delta without the delta; returns the new count.
+pub awset_add: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, key: u64): Result[u32, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    scratch: [1]Dotted
+    lo: u32 = dots_lower(entries, count, key)
+    delta_count(dots_assign(entries, count, vv, actor, key, lo, dots_upper(entries, count, lo, key), span(&scratch), false))
+  }
+}
+
+// awset_remove_delta removes every observed entry of `key`. The context is
+// unchanged: it already holds the removed dots, which is what makes the
+// removal stick at other replicas. Err(.Full) when `dead` is too short.
+pub awset_remove_delta: (entries: [*]Dotted, count: u32, key: u64, dead: [*]Dotted): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    lo: u32 = dots_lower(entries, count, key)
+    dots_clear(entries, count, lo, dots_upper(entries, count, lo, key), dead, true)
+  }
+}
+
+// awset_remove is awset_remove_delta without the delta; returns the new
+// count.
+pub awset_remove: (entries: [*]Dotted, count: u32, key: u64): Result[u32, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    scratch: [1]Dotted
+    lo: u32 = dots_lower(entries, count, key)
+    delta_count(dots_clear(entries, count, lo, dots_upper(entries, count, lo, key), span(&scratch), false))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Remove-wins observed-remove set [ASB18 section 7, figure 16, "RWSet":
+// Causal<DotMap<E, DotMap<B, DotSet>>>], flattened onto the dot store as in
+// Baquero's reference implementation (one dot kernel of (element, polarity)
+// pairs). An element `elem` below 2^63 owns two adjacent keys: 2*elem for
+// its remove events and 2*elem + 1 for its add events. An add and a remove
+// are both events with a dot of their own; each replaces every entry of the
+// element it has observed, of either polarity, by its one entry. The
+// element is present when an add entry survives and no remove entry does,
+// so a remove concurrent with an add wins the merge, and an add that has
+// observed the remove restores the element.
+//
+// The cost against the add-wins set: a remove is an entry, not an absence.
+// An element that was ever added or removed holds at least one entry (16
+// bytes) from then on, and at most one per actor; the store grows with the
+// elements ever touched, not with the live ones.
+// Merge with dots_merge; ship deltas with the `_delta` forms and
+// dots_apply_delta. Elements at or above 2^63 are Err(.Invalid).
+// ---------------------------------------------------------------------------
+
+// rwset_contains: an add entry of `elem` is live and no remove entry is.
+// The remove key sorts directly below the add key, so one lower-bound
+// search decides both. False for an element outside the domain.
+pub rwset_contains: (entries: []Dotted, elem: u64): Bool {
+  elem > I64_MAX_U64 ? { false } | {
+    key: u64 = elem << u64(1)
+    lo: u32 = 0
+    hi: u32 = len(entries)
+    while lo < hi {
+      mid: u32 = lo + (hi - lo) / u32(2)
+      entries[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+    }
+    lo < len(entries) && entries[lo].key == (key | u64(1))
+  }
+}
+
+// rwset_event replaces the observed entries of both keys of `elem`, one
+// contiguous range, by one entry under key 2*elem + polarity and the next
+// dot of `actor`.
+rwset_event: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, elem: u64, polarity: u64, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    elem > I64_MAX_U64 ? { .Err(.Invalid) } | {
+      key: u64 = elem << u64(1)
+      lo: u32 = dots_lower(entries, count, key)
+      mid: u32 = dots_upper(entries, count, lo, key)
+      dots_assign(entries, count, vv, actor, key | polarity, lo, dots_upper(entries, count, mid, key | u64(1)), dead, record)
+    }
+  }
+}
+
+// rwset_add_delta adds `elem` as the next event of `actor`: the element's
+// observed add and remove entries are replaced by one add entry under a
+// fresh dot. Returns the delta (the replaced entries are written to
+// `dead`). Err(.Invalid) when `elem` is 2^63 or more; Err(.Full) when the
+// element holds no entry and the store is full, or `dead` is too short for
+// the replaced entries; Err(.Overflow) when the actor's sequence is
+// exhausted.
+pub rwset_add_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, elem: u64, dead: [*]Dotted): Result[Delta, Error] = rwset_event(entries, count, vv, actor, elem, u64(1), dead, true)
+
+// rwset_add is rwset_add_delta without the delta; returns the new count.
+pub rwset_add: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, elem: u64): Result[u32, Error] {
+  scratch: [1]Dotted
+  delta_count(rwset_event(entries, count, vv, actor, elem, u64(1), span(&scratch), false))
+}
+
+// rwset_remove_delta removes `elem` as the next event of `actor`: the
+// element's observed entries are replaced by one remove entry under a fresh
+// dot, which also defeats every add of the element concurrent with it.
+// Unlike awset_remove_delta it consumes a dot and may need a free slot (an
+// element never seen before is recorded as removed). Errors as
+// rwset_add_delta.
+pub rwset_remove_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, elem: u64, dead: [*]Dotted): Result[Delta, Error] = rwset_event(entries, count, vv, actor, elem, u64(0), dead, true)
+
+// rwset_remove is rwset_remove_delta without the delta; returns the new
+// count.
+pub rwset_remove: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, elem: u64): Result[u32, Error] {
+  scratch: [1]Dotted
+  delta_count(rwset_event(entries, count, vv, actor, elem, u64(0), span(&scratch), false))
+}
+
+// ---------------------------------------------------------------------------
+// Multi-value register [SPBZ11 section 3.2.2; ASB18 section 7.4, MVRegister]:
+// a dot store keyed by value. A write replaces every sibling the writer has
+// observed; concurrent writes survive the merge as siblings, sorted by
+// value. The siblings are `entries[0:count]`, at most one per actor, so a
+// capacity of the replica count is never exceeded by merges of valid
+// states. Two actors writing the same value concurrently yield two adjacent
+// entries with that value.
+// ---------------------------------------------------------------------------
+
+pub mvreg_write_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, value: u64, dead: [*]Dotted): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    dots_assign(entries, count, vv, actor, value, u32(0), count, dead, true)
+  }
+}
+
+pub mvreg_write: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, value: u64): Result[u32, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    scratch: [1]Dotted
+    delta_count(dots_assign(entries, count, vv, actor, value, u32(0), count, span(&scratch), false))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Flags [ASB18 section 7.4, EWFlag and DWFlag]: a dot store whose entries
+// all carry key 0. Enable-wins: enabled while an enable event survives, so
+// an enable concurrent with a disable wins. Disable-wins is the dual: the
+// entries are disable events and the flag is enabled while none survives.
+// The delta forms are mvreg_write_delta and awset_remove_delta at key 0.
+// ---------------------------------------------------------------------------
+
+pub ewflag_enable: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32): Result[u32, Error] = mvreg_write(entries, count, vv, actor, u64(0))
+
+pub ewflag_disable: (entries: [*]Dotted, count: u32): Result[u32, Error] = awset_remove(entries, count, u64(0))
+
+pub ewflag_value: (count: u32): Bool = count != u32(0)
+
+pub dwflag_disable: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32): Result[u32, Error] = mvreg_write(entries, count, vv, actor, u64(0))
+
+pub dwflag_enable: (entries: [*]Dotted, count: u32): Result[u32, Error] = awset_remove(entries, count, u64(0))
+
+pub dwflag_value: (count: u32): Bool = count == u32(0)
+
+// ---------------------------------------------------------------------------
+// Observed-remove map [ASB18 section 7, figure 17, "ORMap":
+// Causal<DotMap<K, V>> with ONE causal context shared by the map and every
+// embedded value], flattened onto the dot store. A map key `k` is a u32 and
+// occupies the high 32 bits of `Dotted.key`; the low 32 bits belong to the
+// embedded value. All entries of map key `k` are therefore one contiguous
+// range [k << 32, (k + 1) << 32) of the sorted store, and the join is
+// dots_merge, unchanged: the DotMap join is the dot-store join key by key
+// [ASB18 section 7.2, figure 12].
+//
+// A key is present while an entry of its range survives. ormap_remove
+// clears the entries of the range the replica has observed and leaves the
+// context alone, so a removal cancels exactly what it observed: an update
+// of `k` concurrent with the removal survives the merge (update-wins), and
+// the key then holds only what the remover had not observed. Because the
+// context is shared and never reset, a key that is removed and created
+// again cannot be confused with its earlier incarnation.
+//
+// Only values that are themselves dot stores embed soundly, because a
+// removal works by covering dots. Three are provided. One map holds one
+// kind of value: the caller keeps to one family of mutators per store.
+//
+//   register  ormap_put: a multi-value register per key. The low 32 bits
+//             are the value; the siblings of `k` are the entries of its
+//             range (ormap_range), at most one per actor.
+//   set       ormap_set_add, ormap_set_remove: an add-wins set per key. The
+//             low 32 bits are the element; membership of `e` under `k` is
+//             awset_contains(entries, (u64(k) << u64(32)) | u64(e)). A key
+//             whose set is empty is absent.
+//   counter   ormap_counter_inc: the causal counter, a DotFun [ASB18
+//             section 7.2] from dots to counts as in the `ccounter` of the
+//             authors' reference implementation (Baquero,
+//             delta-enabled-crdts, delta-crdts.cc). One entry per actor;
+//             the low 32 bits are that actor's accumulated count; the value
+//             is the sum over the range (ormap_counter_value).
+//
+// Why the counter is this one and not a G- or PN-Counter under a key: those
+// have no dots, so a key removal cannot cover them. Removing the key would
+// drop the vector, and the next merge with a replica that still holds it
+// would bring every old count back (the reset anomaly of counters embedded
+// in maps, documented in the module comment of riak_dt's riak_dt_map.erl).
+// Here a removal covers the dots of the contributions it observed, and they
+// stay removed at every replica. What survives a removal is exactly the
+// entries the remover had not observed, and an entry is an actor's
+// accumulated count: when actor A increments concurrently with a removal,
+// A's new entry carries A's whole count since A last observed a removal,
+// not only the concurrent amount, while every other actor's observed
+// contribution is reset. Resetting A's earlier part as well needs one
+// retained dot per increment; that is not provided.
+//
+// Keys and embedded values are u32 because an entry is 16 bytes: 64 bits of
+// key and 64 of dot. Merge with dots_merge; ship deltas with the `_delta`
+// forms and dots_apply_delta.
+// ---------------------------------------------------------------------------
+
+ORMAP_LOW: u64 = 4294967295
+
+// Range: the live indices [lo, hi) of the entries of one map key.
+pub Range: type = struct { lo: u32, hi: u32 }
+
+ormap_key: (k: u32, low: u32): u64 = (u64(k) << u64(32)) | u64(low)
+
+dots_lower_view: (entries: []Dotted, key: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = len(entries)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    entries[mid].key < key ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo
+}
+
+// ormap_span: the range of `k` in the live prefix of a store, by two
+// lower-bound searches. The range of the greatest key ends at `count`.
+ormap_span: (entries: [*]Dotted, count: u32, k: u32): Range {
+  hi: u32 = count
+  u64(k) != ORMAP_LOW ? { hi = dots_lower(entries, count, (u64(k) + u64(1)) << u64(32)) }
+  Range { lo: dots_lower(entries, count, ormap_key(k, u32(0))), hi: hi }
+}
+
+// ormap_range: the indices of the entries of `k`: the siblings of a
+// register-valued key, the elements of a set-valued one, the contributions
+// of a counter-valued one. The embedded value of an entry is the low 32
+// bits of its key.
+pub ormap_range: (entries: []Dotted, k: u32): Range {
+  hi: u32 = len(entries)
+  u64(k) != ORMAP_LOW ? { hi = dots_lower_view(entries, (u64(k) + u64(1)) << u64(32)) }
+  Range { lo: dots_lower_view(entries, ormap_key(k, u32(0))), hi: hi }
+}
+
+// ormap_contains: some entry of `k` is live.
+pub ormap_contains: (entries: []Dotted, k: u32): Bool {
+  lo: u32 = dots_lower_view(entries, ormap_key(k, u32(0)))
+  lo < len(entries) && (entries[lo].key >> u64(32)) == u64(k)
+}
+
+// ormap_remove_delta removes key `k`: every observed entry of its range is
+// cleared. The context is unchanged and no dot is consumed. Returns the
+// delta (the removed entries are written to `dead`). Err(.Full) when `dead`
+// is too short for them.
+pub ormap_remove_delta: (entries: [*]Dotted, count: u32, k: u32, dead: [*]Dotted): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    r: Range = ormap_span(entries, count, k)
+    dots_clear(entries, count, r.lo, r.hi, dead, true)
+  }
+}
+
+// ormap_remove is ormap_remove_delta without the delta; returns the new
+// count.
+pub ormap_remove: (entries: [*]Dotted, count: u32, k: u32): Result[u32, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    scratch: [1]Dotted
+    r: Range = ormap_span(entries, count, k)
+    delta_count(dots_clear(entries, count, r.lo, r.hi, span(&scratch), false))
+  }
+}
+
+ormap_put_event: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, value: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    r: Range = ormap_span(entries, count, k)
+    dots_assign(entries, count, vv, actor, ormap_key(k, value), r.lo, r.hi, dead, record)
+  }
+}
+
+// ormap_put_delta writes `value` under `k` as the next event of `actor`:
+// the observed entries of the key's range are replaced by one entry under a
+// fresh dot. Concurrent puts of one key survive the merge as siblings.
+// Returns the delta. Err(.Full) when the key is new and the store is full,
+// or `dead` is too short for the replaced entries; Err(.Overflow) when the
+// actor's sequence is exhausted.
+pub ormap_put_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, value: u32, dead: [*]Dotted): Result[Delta, Error] = ormap_put_event(entries, count, vv, actor, k, value, dead, true)
+
+// ormap_put is ormap_put_delta without the delta; returns the new count.
+pub ormap_put: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, value: u32): Result[u32, Error] {
+  scratch: [1]Dotted
+  delta_count(ormap_put_event(entries, count, vv, actor, k, value, span(&scratch), false))
+}
+
+// The set-valued map is the add-wins set over the packed keys (k, e): an
+// add replaces the observed entries of exactly that key, a remove clears
+// them. Results and errors as awset_add_delta, awset_add,
+// awset_remove_delta and awset_remove.
+pub ormap_set_add_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, e: u32, dead: [*]Dotted): Result[Delta, Error] = awset_add_delta(entries, count, vv, actor, ormap_key(k, e), dead)
+
+pub ormap_set_add: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, e: u32): Result[u32, Error] = awset_add(entries, count, vv, actor, ormap_key(k, e))
+
+pub ormap_set_remove_delta: (entries: [*]Dotted, count: u32, k: u32, e: u32, dead: [*]Dotted): Result[Delta, Error] = awset_remove_delta(entries, count, ormap_key(k, e), dead)
+
+pub ormap_set_remove: (entries: [*]Dotted, count: u32, k: u32, e: u32): Result[u32, Error] = awset_remove(entries, count, ormap_key(k, e))
+
+// ormap_counter_event is the increment of the causal counter (`inc` of the
+// reference `ccounter`): the actor's own observed entry of the key, if any,
+// is replaced by one entry holding its count plus `amount` under the
+// actor's next dot. The new entry's key differs from the old one's, so it
+// need not sort where the old one was: the old entry is cleared and the new
+// one inserted at its own place. Every check precedes the first store, so
+// neither inner call can fail.
+ormap_counter_event: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, amount: u32, dead: [*]Dotted, record: Bool): Result[Delta, Error] {
+  count > len(entries) ? { .Err(.ShapeMismatch) } | {
+    actor >= len(vv) || actor >= DOT_ACTOR_LIMIT ? { .Err(.ActorOutOfRange) } | {
+      r: Range = ormap_span(entries, count, k)
+      at: u32 = r.lo
+      while at < r.hi && dot_actor(entries[at].dot) != actor {
+        at = at + u32(1)
+      }
+      total: u64 = u64(amount)
+      at < r.hi ? { total = total + (entries[at].key & ORMAP_LOW) }
+      vv[actor] >= DOT_SEQ_MAX || total > ORMAP_LOW ? { .Err(.Overflow) } | {
+        entry: Dotted = Dotted { key: (u64(k) << u64(32)) | total, dot: dot_pack(actor, vv[actor] + u64(1)) }
+        at == r.hi ? {
+          to: u32 = dots_seek(entries, count, entry)
+          dots_assign(entries, count, vv, actor, entry.key, to, to, dead, record)
+        } | {
+          record && len(dead) == u32(0) ? { .Err(.Full) } | {
+            _ = dots_clear(entries, count, at, at + u32(1), dead, record)
+            to: u32 = dots_seek(entries, count - u32(1), entry)
+            dots_assign(entries, count - u32(1), vv, actor, entry.key, to, to, dead, false) ?
+              | .Ok(d) => .Ok(Delta { count: d.count, live: d.live, has_live: true, dead: record ? u32(1) | u32(0) })
+              | .Err(e) => .Err(e)
+          }
+        }
+      }
+    }
+  }
+}
+
+// ormap_counter_inc_delta adds `amount` to the counter under `k` as the
+// next event of `actor`. Returns one delta: the new entry, and in `dead`
+// the actor's entry it replaced, if any. Err(.Overflow) when the actor's
+// 32-bit count for this key would pass 2^32 - 1 or its sequence is
+// exhausted; Err(.Full) when the actor holds no entry of the key and the
+// store is full, or `dead` is empty and an entry is replaced. Nothing is
+// written on error. An increment by zero makes the key present.
+pub ormap_counter_inc_delta: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, amount: u32, dead: [*]Dotted): Result[Delta, Error] = ormap_counter_event(entries, count, vv, actor, k, amount, dead, true)
+
+// ormap_counter_inc is ormap_counter_inc_delta without the delta; returns
+// the new count.
+pub ormap_counter_inc: (entries: [*]Dotted, count: u32, vv: [*]u64, actor: u32, k: u32, amount: u32): Result[u32, Error] {
+  scratch: [1]Dotted
+  delta_count(ormap_counter_event(entries, count, vv, actor, k, amount, span(&scratch), false))
+}
+
+// ormap_counter_value: the sum of the surviving contributions of `k`; zero
+// for an absent key. A sum of fewer than 2^32 counts below 2^32 cannot
+// wrap.
+pub ormap_counter_value: (entries: []Dotted, k: u32): u64 {
+  i: u32 = dots_lower_view(entries, ormap_key(k, u32(0)))
+  sum: u64 = 0
+  while i < len(entries) && (entries[i].key >> u64(32)) == u64(k) {
+    sum = sum + (entries[i].key & ORMAP_LOW)
+    i = i + u32(1)
+  }
+  sum
+}

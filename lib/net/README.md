@@ -186,7 +186,20 @@ size: u32 = try net.format_ip(answers[0], span(&text))
 IPv4-mapped addresses as IPv4. `parse_ip` preserves a literal's family,
 including IPv4-mapped IPv6. A `net.IP` holds an unscoped address in 20
 bytes and can be copied by value. Use `net.is_ipv4` and `net.is_ipv6`
-to inspect it. The longest formatted value fits in 39 bytes.
+to inspect it. The longest formatted value fits in 39 bytes. Family filtering
+applies to the unmapped DNS answers before checking caller capacity.
+
+`net.is_loopback`, `net.is_private`, `net.is_link_local_unicast`,
+`net.is_link_local_multicast`, `net.is_interface_local_multicast`, and
+`net.is_unspecified` classify an IP by value without allocating. For example,
+`::ffff:127.0.0.7` is both IPv6 and loopback. The two unspecified addresses
+are `0.0.0.0` and `::`. [Go address classification](https://pkg.go.dev/net/netip#Addr.IsLoopback)
+
+Localhost and single-label names use the Go resolver in the SDK. A `.local`
+hostname can be parsed in a URL. The SDK uses the `netgo` build tag, so names
+available only through the system mDNS service may require a custom resolver. IPv6 socket endpoints retain their interface zone, while
+`url.url_parse` follows the generic URI grammar and rejects a zone in a
+bracketed host. [IPv6 zone identifiers](https://www.rfc-editor.org/rfc/rfc9844.html#section-3)
 
 `net.lookup_port(.Tcp, "https", timeout_ms)` looks up a service port, and
 `.Udp` selects the UDP service table. Lookups return `.NotFound` for a
@@ -359,6 +372,8 @@ substituting a resolver function. [Rust ToSocketAddrs](https://doc.rust-lang.org
 
 ## Checking endpoint and request guarantees
 
-Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the request handoff used by the HTTP and gRPC server. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
+Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the HTTP/gRPC request handoff and the regex handle registry. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
 
 The model covers one request with a reader and two competing terminal operations. It checks that accepted operations retain their borrow through acknowledgement, at most one terminal operation finishes, and shutdown drains callers when accepted operations finish and enabled goroutines run. Two deliberately broken handoffs must produce counterexamples. The native `TestDispatchAcknowledgesAcceptedOperationDuringShutdown` exercises the corresponding cancellation and listener-stop orderings against the dispatcher.
+
+The regex model starts with one compiled pattern and permits a second compilation, repeated closes and two readers. Each lookup retains the identity it observed, and each reader eventually finishes under weak fairness. The native race test pauses readers after the registry lookup, closes the original handle, and checks the retained expressions and subsequent public ABI calls. The mutation suite checks that deleting the close operation or returning the wrong match offset fails these tests. [Handle model](formal/RegexHandles.tla) · [Native simulation](native/regex_test.go)

@@ -1,0 +1,240 @@
+// testing/emulation on its own emulator, the at-least-once message queue,
+// run with `oak test examples/testing/emulation`: the conformance check
+// against a reference realization written for the test, a consumer that
+// must be idempotent, exhaustive single-fault injection, call assertions
+// after the fact, and replay from a recorded log.
+package main
+
+import(std)
+import(testing)
+import("testing/emulation")
+
+// The reference realization: the same port as arrays kept in arrival
+// order, every operation a linear scan with nothing shared with the
+// emulator's linked slots.
+Reference: type = struct {
+  count: u32
+  last_id: u32
+  ids: [8]u32
+  visible_at: [8]u64
+  deliveries: [8]u32
+}
+
+reference_send: (r: [*]Reference, log: [*]emulation.Log[64], size: u32): u32 {
+  id: u32 = u32(0)
+  r[0].count < u32(8) ? {
+    r[0].last_id = r[0].last_id + u32(1)
+    id = r[0].last_id
+    r[0].ids[r[0].count] = id
+    r[0].visible_at[r[0].count] = u64(0)
+    r[0].deliveries[r[0].count] = u32(0)
+    r[0].count = r[0].count + u32(1)
+  }
+  u32_trunc_u64(emulation.record(log, emulation.QUEUE_SEND, u64(size), u64(0), u64(id)))
+}
+
+reference_receive: (r: [*]Reference, log: [*]emulation.Log[64], now: u64, timeout: u64): u32 {
+  id: u32 = u32(0)
+  deliveries: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < r[0].count && id == u32(0) {
+    r[0].visible_at[i] <= now ? {
+      r[0].visible_at[i] = now + timeout + u64(1)
+      r[0].deliveries[i] = r[0].deliveries[i] + u32(1)
+      id = r[0].ids[i]
+      deliveries = r[0].deliveries[i]
+    }
+    i = i + u32(1)
+  }
+  u32_trunc_u64(emulation.record(log, emulation.QUEUE_RECEIVE, now, u64(0), (u64(deliveries) << u64(32)) | u64(id)) & u64(4294967295))
+}
+
+reference_ack: (r: [*]Reference, log: [*]emulation.Log[64], id: u32): () {
+  found: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < r[0].count {
+    found == u64(0) && r[0].ids[i] == id && id != u32(0) ? { found = u64(1) }
+    found == u64(1) && i + u32(1) < r[0].count ? {
+      r[0].ids[i] = r[0].ids[i + u32(1)]
+      r[0].visible_at[i] = r[0].visible_at[i + u32(1)]
+      r[0].deliveries[i] = r[0].deliveries[i + u32(1)]
+    }
+    i = i + u32(1)
+  }
+  found == u64(1) ? { r[0].count = r[0].count - u32(1) }
+  recorded: u64 = emulation.record(log, emulation.QUEUE_ACK, u64(id), u64(0), found)
+}
+
+// 8500 conformance: one tape-drawn script of sends, receives,
+// acknowledgements and clock steps drives the emulator and the reference;
+// they answer every call alike. The emulator side under PLANT 8 hides a
+// received message one tick too long.
+PropertyQueueConformsToReference: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  queue_store: [1]emulation.Queue[8, 4]
+  queue: [*]emulation.Queue[8, 4] = span(&queue_store)
+  emulation.queue_init(queue, PLANT == u32(8) ? u64(4) | u64(3), false)
+  reference_store: [1]Reference
+  reference: [*]Reference = span(&reference_store)
+  got_store: [1]emulation.Log[64]
+  got: [*]emulation.Log[64] = span(&got_store)
+  want_store: [1]emulation.Log[64]
+  want: [*]emulation.Log[64] = span(&want_store)
+  emulation.log_init(got)
+  emulation.log_init(want)
+  plan_store: [1]emulation.Faults
+  plan: [*]emulation.Faults = span(&plan_store)
+  plan[0] = emulation.faults_none()
+  payload: [4]u8
+  out: [4]u8
+  now: u64 = u64(0)
+  seen: u32 = u32(0)
+  steps: u32 = u32(0)
+  while steps < u32(60) {
+    op: u32 = test_range(choices, data, u32(0), u32(3))
+    op == u32(0) ? {
+      payload[0] = test_byte(choices, data)
+      id: u32 = emulation.queue_send(queue, got, plan, choices, data, view(&payload))
+      twin: u32 = reference_send(reference, want, u32(4))
+    }
+    op == u32(1) ? {
+      receipt: emulation.Receipt = emulation.queue_receive(queue, got, choices, data, now, span(&out))
+      twin: u32 = reference_receive(reference, want, now, u64(3))
+      receipt.id != u32(0) ? { seen = receipt.id }
+    }
+    op == u32(2) ? {
+      id: u32 = test_bool(choices, data) ? seen | test_range(choices, data, u32(0), u32(12))
+      acked: Bool = emulation.queue_ack(queue, got, id)
+      reference_ack(reference, want, id)
+    }
+    op == u32(3) ? { now = now + u64(test_range(choices, data, u32(1), u32(3))) }
+    steps = steps + u32(1)
+  }
+  emulation.check_conforms(got, want, u32(8500))
+  testing_classify(emulation.count_of(got, emulation.QUEUE_RECEIVE) > u32(4) ? u32(1) | u32(0))
+}
+
+// 8510 a consumer under at-least-once delivery with early redelivery from
+// the tape: six messages are sent and every one is applied exactly once.
+// The correct consumer remembers the ids it applied; the planted one
+// (PLANT 9) applies whatever arrives. 8511 nothing is left in the queue.
+PropertyConsumerIsIdempotent: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  queue_store: [1]emulation.Queue[8, 4]
+  queue: [*]emulation.Queue[8, 4] = span(&queue_store)
+  emulation.queue_init(queue, u64(2), true)
+  log_store: [1]emulation.Log[64]
+  log: [*]emulation.Log[64] = span(&log_store)
+  emulation.log_init(log)
+  plan_store: [1]emulation.Faults
+  plan: [*]emulation.Faults = span(&plan_store)
+  plan[0] = emulation.faults_none()
+  payload: [4]u8
+  out: [4]u8
+  sent: u32 = u32(0)
+  total: u32 = u32(0)
+  while sent < u32(6) {
+    payload[0] = u8_trunc_u32(sent + u32(1))
+    emulation.queue_send(queue, log, plan, choices, data, view(&payload)) != u32(0) ? { total = total + sent + u32(1) }
+    sent = sent + u32(1)
+  }
+  applied: [8]Bool
+  sum: u32 = u32(0)
+  held: u32 = u32(0)
+  now: u64 = u64(0)
+  steps: u32 = u32(0)
+  while steps < u32(80) && queue[0].count > u32(0) {
+    // Acknowledgement lags one receive behind, as a consumer that crashes
+    // or batches would: the message it holds may be delivered again first.
+    receipt: emulation.Receipt = emulation.queue_receive(queue, log, choices, data, now, span(&out))
+    receipt.id != u32(0) ? {
+      PLANT == u32(9) || !applied[receipt.id] ? { sum = sum + u32(out[0]) }
+      applied[receipt.id] = true
+    }
+    held != u32(0) ? { acked: Bool = emulation.queue_ack(queue, log, held) }
+    held = receipt.id
+    receipt.id == u32(0) ? { now = now + u64(1) }
+    steps = steps + u32(1)
+  }
+  test_check_eq_u32(sum, total, u32(8510))
+  test_check_eq_u32(queue[0].count, u32(0), u32(8511))
+  testing_classify(emulation.count_of(log, emulation.QUEUE_RECEIVE) > u32(8) ? u32(1) | u32(0))
+}
+
+// A producer that retries a failed send until it succeeds, at most
+// `budget` attempts; returns how many sends succeeded.
+produce: (queue: [*]emulation.Queue[8, 4], log: [*]emulation.Log[64], plan: [*]emulation.Faults, choices: [*]TestChoices, data: []u8, messages: u32, budget: u32): u32 {
+  payload: [4]u8
+  done: u32 = u32(0)
+  attempts: u32 = u32(0)
+  while done < messages && attempts < budget {
+    payload[0] = u8_trunc_u32(done)
+    emulation.queue_send(queue, log, plan, choices, data, view(&payload)) != u32(0) ? { done = done + u32(1) }
+    attempts = attempts + u32(1)
+  }
+  done
+}
+
+// 8520 exhaustive single-fault injection: the producer is run once for
+// each call that can fail, with that call failing, until a run reaches no
+// further call; in every run all five messages are enqueued and the log
+// shows exactly one more send than messages. 8521 the loop visited each of
+// the five sends.
+TestProducerSurvivesEverySingleFault: (): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u8
+  whole: []u8 = view(&none)
+  data: []u8 = subslice(whole, u32(0), u32(0))
+  queue_store: [1]emulation.Queue[8, 4]
+  queue: [*]emulation.Queue[8, 4] = span(&queue_store)
+  log_store: [1]emulation.Log[64]
+  log: [*]emulation.Log[64] = span(&log_store)
+  plan_store: [1]emulation.Faults
+  plan: [*]emulation.Faults = span(&plan_store)
+  k: u32 = u32(0)
+  reached: Bool = true
+  while reached {
+    emulation.queue_init(queue, u64(2), false)
+    emulation.log_init(log)
+    plan[0] = emulation.faults_at(k, u32(1))
+    test_check_eq_u32(produce(queue, log, plan, choices, data, u32(5), u32(8)), u32(5), u32(8520))
+    reached = plan[0].injected > u32(0)
+    reached ? { test_check_eq_u32(emulation.count_of(log, emulation.QUEUE_SEND), u32(6), u32(8520)) }
+    k = k + u32(1)
+  }
+  test_check_eq_u32(k, u32(6), u32(8521))
+}
+
+// 8530 replay: a log recorded from the emulator answers the same calls
+// with the same results, refuses a call that was not recorded next, and
+// refuses everything once exhausted.
+TestReplayFromRecordedLog: (): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u8
+  whole: []u8 = view(&none)
+  data: []u8 = subslice(whole, u32(0), u32(0))
+  queue_store: [1]emulation.Queue[8, 4]
+  queue: [*]emulation.Queue[8, 4] = span(&queue_store)
+  emulation.queue_init(queue, u64(2), false)
+  log_store: [1]emulation.Log[64]
+  log: [*]emulation.Log[64] = span(&log_store)
+  emulation.log_init(log)
+  plan_store: [1]emulation.Faults
+  plan: [*]emulation.Faults = span(&plan_store)
+  plan[0] = emulation.faults_none()
+  test_check_eq_u32(produce(queue, log, plan, choices, data, u32(2), u32(2)), u32(2), u32(8530))
+  acked: Bool = emulation.queue_ack(queue, log, u32(2))
+  first: u64 = option_or[u64](emulation.replay(log, emulation.QUEUE_SEND, u64(4), u64(0)), u64(99))
+  test_check_eq_u64(first, u64(1), u32(8530))
+  wrong: u64 = option_or[u64](emulation.replay(log, emulation.QUEUE_ACK, u64(2), u64(0)), u64(99))
+  test_check_eq_u64(wrong, u64(99), u32(8530))
+  second: u64 = option_or[u64](emulation.replay(log, emulation.QUEUE_SEND, u64(4), u64(0)), u64(99))
+  third: u64 = option_or[u64](emulation.replay(log, emulation.QUEUE_ACK, u64(2), u64(0)), u64(99))
+  test_check(second == u64(2) && third == u64(1), u32(8530))
+  after: u64 = option_or[u64](emulation.replay(log, emulation.QUEUE_ACK, u64(2), u64(0)), u64(99))
+  test_check_eq_u64(after, u64(99), u32(8530))
+}
