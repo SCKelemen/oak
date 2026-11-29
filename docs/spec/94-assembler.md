@@ -10614,6 +10614,13 @@ carries only the leaves under one (`assignedFieldPaths`,
 value, as the machine's unwritten slot or register does, and the event
 fails closed if the body left it changed after all.
 
+A literal subscript selects the assigned element, including in a nested
+field. A dynamic subscript carries the entire indexed array. In the tail
+of a lane-wise reduction, only `acc[0]` changes. Its floating-point type
+allows the induction to pair an `f32` element with the low 32 bits of a
+SIMD register and prove that a scalar write clears the upper bits. The
+other elements retain the values established by the packed loop.
+
 **The bound a conditional gives (2026-09-17).** A store into a frame
 array at a data-dependent index stays a write to the array's slots only
 under a bound on the index: the checker's trap guard (`cmp wI, #K; b.hs
