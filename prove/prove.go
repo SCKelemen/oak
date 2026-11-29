@@ -744,6 +744,12 @@ func blastOr(tc *typechecker.TypeChecker, decls asm.Declarations, theorem *ast.F
 // is handed over as a guard so a construction in a body is a trap
 // obligation. reason is set when a predicate cannot be restated.
 func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, decls asm.Declarations) (*ast.FunctionStatement, map[string]*ast.FunctionStatement, map[string]asm.Guard, string) {
+	refinements := tc.Refinements()
+	if len(refinements) == 0 {
+		// With no refinement annotations, the original checked declarations
+		// already have the representation used by all read-only lowerings.
+		return theorem, functions, nil, ""
+	}
 	baseOf := func(typ ast.Expression) (ast.Expression, string, bool) {
 		ident, isIdent := typ.(*ast.Identifier)
 		if !isIdent {
@@ -795,7 +801,7 @@ func forDecider(tc *typechecker.TypeChecker, theorem *ast.FunctionStatement, fun
 		callees[name], _ = retype(fn)
 	}
 	guards := map[string]asm.Guard{}
-	for _, name := range tc.Refinements() {
+	for _, name := range refinements {
 		base, predicate, _ := tc.Refinement(name)
 		guards[name] = asm.Guard{Base: &ast.Identifier{Value: base}, Predicate: predicate}
 	}
