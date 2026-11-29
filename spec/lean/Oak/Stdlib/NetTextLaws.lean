@@ -55,6 +55,74 @@ theorem ipv6_scope_ranges (a b c d : UInt32) (fuel : Nat)
     net__is_ulink_ulocal_umulticast, net__is_uinterface_ulocal_umulticast, net__is_uunspecified,
     noMap, net__is_uipv4, net__is_uipv6] <;> bv_decide
 
+/-- Compare only the high bits of a word, using right shifts to discard
+    host bits. The word starts at offset 0, 32, 64 or 96 in the address. -/
+def highBitsAgree (x y bits offset : UInt32) : Bool :=
+  if bits ≤ offset then true else if offset + 32 ≤ bits then x == y
+  else (x >>> (offset + 32 - bits)) == (y >>> (offset + 32 - bits))
+
+private theorem prefix_word_agrees (x y bits offset : UInt32) (fuel : Nat) :
+    (net__prefix_uword (x ^^^ y) bits offset fuel).map (· == 0) =
+      some (highBitsAgree x y bits offset) := by
+  simp [net__prefix_uword, highBitsAgree, pure, Pure.pure] <;> bv_decide
+
+theorem ipv4_prefix_membership (x y bits : UInt32) (fuel : Nat) :
+    net__prefix_ucontains ⟨⟨4, 0, 0, 0, x⟩, bits⟩ ⟨4, 0, 0, 0, y⟩ fuel =
+      some (highBitsAgree x y bits 0) := by
+  simpa [net__prefix_ucontains, net__is_uipv4, net__prefix_uword, bind, Option.bind,
+    pure, Pure.pure] using prefix_word_agrees x y bits 0 fuel
+
+theorem ipv6_prefix_membership (a b c d w x y z bits : UInt32) (fuel : Nat) :
+    net__prefix_ucontains ⟨⟨6, a, b, c, d⟩, bits⟩ ⟨6, w, x, y, z⟩ fuel =
+      some (highBitsAgree a w bits 0 && highBitsAgree b x bits 32 &&
+        highBitsAgree c y bits 64 && highBitsAgree d z bits 96) := by
+  have h0 := prefix_word_agrees a w bits 0 fuel
+  have h32 := prefix_word_agrees b x bits 32 fuel
+  have h64 := prefix_word_agrees c y bits 64 fuel
+  have h96 := prefix_word_agrees d z bits 96 fuel
+  simp [net__prefix_uword, pure, Pure.pure] at h0 h32 h64 h96
+  simp [net__prefix_ucontains, net__is_uipv4, net__is_uipv6, net__prefix_uword,
+    bind, Option.bind, pure, Pure.pure, h0, h32, h64, h96]
+
+theorem prefix_other_family (p : net__Prefix) (ip : net__IP) (fuel : Nat)
+    (h : p.address.version ≠ ip.version) :
+    net__prefix_ucontains p ip fuel = some false := by
+  simp [net__prefix_ucontains, h]
+
+private def wordMask (bits offset : UInt32) : UInt32 :=
+  if bits ≤ offset then 0 else if offset + 32 ≤ bits then 0xffffffff
+  else 0xffffffff <<< (offset + 32 - bits)
+
+private theorem prefix_word_mask (word bits offset : UInt32) (fuel : Nat) :
+    net__prefix_uword word bits offset fuel = some (word &&& wordMask bits offset) := by
+  simp [net__prefix_uword, wordMask, pure, Pure.pure]
+  bv_decide
+
+theorem prefix_masked_idempotent (p : net__Prefix) (fuel : Nat) :
+    (net__prefix_umasked p fuel >>= fun m => net__prefix_umasked m fuel) =
+      net__prefix_umasked p fuel := by
+  simp [net__prefix_umasked, net__is_uipv4, prefix_word_mask, bind, Option.bind,
+    pure, Pure.pure, UInt32.and_assoc]
+
+private theorem prefix_equal_width_symmetric (x y : net__IP) (bits : UInt32) (fuel : Nat) :
+    net__prefix_ucontains ⟨x, bits⟩ y fuel = net__prefix_ucontains ⟨y, bits⟩ x fuel := by
+  by_cases h : x.version = y.version
+  · simp [net__prefix_ucontains, net__is_uipv4, net__is_uipv6, h, UInt32.xor_comm]
+  · simp [net__prefix_ucontains, h, Ne.symm h]
+
+theorem prefix_overlaps_symmetric (a b : net__Prefix) (fuel : Nat) :
+    net__prefix_uoverlaps a b fuel = net__prefix_uoverlaps b a fuel := by
+  rcases a with ⟨x, m⟩
+  rcases b with ⟨y, n⟩
+  by_cases h : m ≤ n
+  · by_cases k : n ≤ m
+    · have eq : m = n := by bv_decide
+      subst n
+      simp [net__prefix_uoverlaps, prefix_equal_width_symmetric x y]
+    · simp [net__prefix_uoverlaps, h, k]
+  · have k : n ≤ m := by bv_decide
+    simp [net__prefix_uoverlaps, h, k]
+
 end Oak.Stdlib.Net
 
 namespace Oak.Stdlib.Path

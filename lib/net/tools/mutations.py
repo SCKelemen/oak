@@ -36,8 +36,12 @@ def check_oak_mutations(oak, scratch, name, tests_path, test, changes):
     oak_file = dep / f"{name}.oak"
     oak_file.write_text(source)
     tests = (repo / tests_path).read_text()
-    (package / "subject_test.oak").write_text(replace_once(
-        tests, f'import("{name}")', f'{name} := import("{module}/subject")'))
+    imports = f'{name} := import("{module}/subject")'
+    if name == "net":
+        # The local copy calls the same IP parser as the SDK package.
+        imports += '\nsdk := import("net")'
+        tests += "\nSDKAddress: type = sdk.IP\n"
+    (package / "subject_test.oak").write_text(replace_once(tests, f'import("{name}")', imports))
     cli = [oak, "test", "--run", f"^{test}$", str(package)]
     check(cli, cwd=scratch)
     for old, new, assertion in changes:
@@ -63,6 +67,13 @@ def main():
             ("valid = !compressed", "valid = true", "274"),
             ("c <= u8(53)", "c <= u8(54)", "275"),
             ("a == u8(48) || !url_is_digit(octet[1])", "!url_is_digit(octet[1])", "276"),
+        ])
+
+        check_oak_mutations(args.oak, scratch, "net", "examples/networking/prefix_test.oak",
+                            "TestCidrPrefix", [
+            ("base.version != ip.version ? false", "base.version != ip.version ? true", "354"),
+            ("bits >= offset + u32(32) ? word", "bits >= offset + u32(32) ? u32(0)", "355"),
+            ("n > u32(1) && digits[0] == u8(48)", "n > u32(3) && digits[0] == u8(48)", "359"),
         ])
 
         native = ROOT / "native"
