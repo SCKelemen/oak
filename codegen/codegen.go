@@ -1106,6 +1106,9 @@ func (cg *CodeGenerator) emitArrayEqualities(tc *typechecker.TypeChecker) {
 // (typechecker/equality.go records which). False for scalar operands,
 // which the C operator compares.
 func (cg *CodeGenerator) equalityHelper(expr *ast.InfixExpression, tc *typechecker.TypeChecker) (string, bool) {
+	if tc == nil {
+		return "", false
+	}
 	if name, isAggregate := tc.EqualityType(expr.Token); isAggregate {
 		if name == "string" {
 			return "oak_eq_string", true

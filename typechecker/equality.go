@@ -9,7 +9,7 @@ import (
 )
 
 // Equality (docs/spec/30-adts-patterns.md §14, docs/spec/40-records.md §16).
-// `==` and `!=` are defined on the types that section lists and on no
+// `==` and `!=` are defined on the operand types §14.1 lists and on no
 // other. Machine integers and floats are compared by the operator itself
 // (checkInfixExpression); every other operand type comes here.
 //
