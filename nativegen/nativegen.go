@@ -7369,7 +7369,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 				op = "lsr"
 			}
 			g.emit(op, reg(l, typ), reg(l, typ), imm(count))
-			g.normalize(l, typ)
+			if e.Operator == "<<" {
+				g.normalize(l, typ)
+			}
 			return l, nil
 		}
 		r, err := g.expr(e.Right, &typ)
@@ -7386,7 +7388,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		}
 		g.emit(op, reg(l, typ), reg(l, typ), reg(r, typ))
 		g.release(r)
-		g.normalize(l, typ)
+		if e.Operator == "<<" {
+			g.normalize(l, typ)
+		}
 		return l, nil
 	}
 	// Strength reduction (Lane.Strength, docs/spec/90-backend.md §16): a
@@ -7602,9 +7606,10 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 	if left.Operator != ">>" || right.Operator != "<<" {
 		return nil, 0, false
 	}
-	rightCount, rightConst := constantValue(left.Right)
-	leftCount, leftConst := constantValue(right.Right)
-	if !rightConst || !leftConst || rightCount <= 0 || rightCount >= int64(typ.bits) || rightCount+leftCount != int64(typ.bits) {
+	rightCount, rightConst := g.constantOperand(left.Right, typ)
+	leftCount, leftConst := g.constantOperand(right.Right, typ)
+	width := uint64(typ.bits)
+	if !rightConst || !leftConst || rightCount == 0 || rightCount >= width || leftCount != width-rightCount {
 		return nil, 0, false
 	}
 	x := left.Left
@@ -7616,7 +7621,7 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 			return nil, 0, false
 		}
 	}
-	return x, rightCount, true
+	return x, int64(rightCount), true
 }
 
 func (g *generator) operand(expr ast.Expression, typ scalar, following ...ast.Expression) (int, bool, error) {
