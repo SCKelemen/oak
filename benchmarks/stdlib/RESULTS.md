@@ -92,6 +92,27 @@ shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
 
 Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
 
+## Matching prevalidated UTF-8 strings, 2026-11-29
+
+Each run alternates prefix and suffix checks across 16,384 resident 1,024-byte
+UTF-8 records. The six-byte pattern is `é/oak`. Half of each kind match.
+The program knows the input is valid before timing begins. The checked view
+APIs validate the record and pattern on each call. The typed APIs reuse the
+validity established during setup and compare only the pattern bytes.
+
+| Median time per lookup over 31 runs | ns |
+| --- | ---: |
+| Oak `strings.has_prefix` / `has_suffix` | 4.70 |
+| Oak `strings.text_has_prefix` / `text_has_suffix` | 101.99 |
+| Go `strings.HasPrefix` / `HasSuffix` | 3.56 |
+
+All three produced the same checksum on a shared Apple M5 Max with Apple
+Clang 21 at `-O2` and Go 1.27.3. On this corpus, the checked view API took
+21.7 times as long per lookup. Callers receiving raw bytes still pay for
+initial validation before they can reuse a `string`. [Raw samples and checksums](strings-match-ends-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only strings/match_ends --samples 31 --output /tmp/typed-ends.json`.
+
 ## Binary pattern matching, 2026-11-29
 
 The benchmark rotates through prefix, interior (offset 3) and suffix matches
