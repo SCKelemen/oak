@@ -237,8 +237,7 @@ theorem scan_fresh (fuel : Nat) (store : Array UInt32) (assign : Array UInt8)
       subst status
       generalize wordAt : store.getD (start + j).toNat 0 = lit at *
       have inside : lit / 2 < variables := by simpa only [wordAt] using valid j hj
-      simp only [lrat_rup.loop3, hj, decide_true, beq_self_eq_true, Bool.and_self,
-        ite_true, wordAt, true_value_spec, bind, Option.bind, Option.pure_def] at run
+      simp only [scan_literal fuel store assign start count remaining unit j hj, wordAt] at run
       by_cases satisfied : assign.getD (lit / 2).toNat 0 = trueValue lit
       · simp only [beq_iff_eq, satisfied, ite_true] at run
         exact ih LRAT_SATISFIED remaining unit (j + 1) _ _ _ _ initial run
