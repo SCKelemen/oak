@@ -51,13 +51,25 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 			out.WriteString(fmt.Sprintf("/* quantifier over %s: not a finite domain */ ", typeName))
 			continue
 		}
-		values := make([]string, 0, len(adt.Variants))
-		for _, variant := range adt.Variants {
-			values = append(values, fmt.Sprintf("%s_%s( )", cType, variant.Name.Value))
+		// A finite sum contributes one value per constructor. Its tag is
+		// sufficient even for an explicit unit argument. The usual tags
+		// are the declaration indices. Noncontiguous tag representations
+		// use a static lookup in declaration order.
+		tag := "(u32)" + counter
+		if len(adt.TagValues) > 0 && len(adt.Variants) > 0 {
+			domain := fmt.Sprintf("_oak_q%d_d%d", id, i)
+			fmt.Fprintf(&out, "static const u32 %s[] = { ", domain)
+			for j, variant := range adt.Variants {
+				if j > 0 {
+					out.WriteString(", ")
+				}
+				fmt.Fprintf(&out, "%s_tag_%s", cType, variant.Name.Value)
+			}
+			out.WriteString(" }; ")
+			tag = domain + "[" + counter + "]"
 		}
-		domain := fmt.Sprintf("_oak_q%d_d%d", id, i)
-		out.WriteString(fmt.Sprintf("%s %s[%d] = { %s }; for (int64_t %s = 0; %s < %d && %s == %s; %s++) { %s %s = %s[%s]; ",
-			cType, domain, len(values), strings.Join(values, ", "), counter, counter, len(values), result, initial, counter, cType, name, domain, counter))
+		fmt.Fprintf(&out, "for (int64_t %s = 0; %s < %d && %s == %s; %s++) { %s %s = { .tag = %s }; ",
+			counter, counter, len(adt.Variants), result, initial, counter, cType, name, tag)
 		closers++
 	}
 	cg.output.WriteString(out.String())

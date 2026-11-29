@@ -109,6 +109,9 @@ func argumentExpression(atom string) ast.Expression {
 // [4]Option[i32] flattens to Option with two arguments, matches no
 // two-parameter template, and stays an array.
 func (cg *CodeGenerator) genericAnnotationName(typeExpr ast.Expression) (string, bool) {
+	if cg.typeChecker != nil {
+		return cg.typeChecker.ADTApplicationName(typeExpr)
+	}
 	name, args, ok := flattenAnnotationApplication(typeExpr)
 	if !ok || len(args) == 0 {
 		return "", false

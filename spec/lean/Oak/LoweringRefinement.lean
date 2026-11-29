@@ -1483,22 +1483,22 @@ theorem ls_holds_iff {w : Nat} (l r : BitVec w) : condHolds .ls l r = true ↔ l
     · left; omega
     · right; exact he.mpr (BitVec.eq_of_toNat_eq heq)
 
-theorem lt_holds_eq_slt_w8 (l r : BitVec 8) : condHolds .lt l r = l.slt r := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem ge_holds_eq_not_slt_w8 (l r : BitVec 8) : condHolds .ge l r = !(l.slt r) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem gt_holds_eq_slt_w8 (l r : BitVec 8) : condHolds .gt l r = r.slt l := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem le_holds_eq_not_slt_w8 (l r : BitVec 8) : condHolds .le l r = !(r.slt l) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem lt_holds_eq_slt_w16 (l r : BitVec 16) : condHolds .lt l r = l.slt r := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem ge_holds_eq_not_slt_w16 (l r : BitVec 16) : condHolds .ge l r = !(l.slt r) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem gt_holds_eq_slt_w16 (l r : BitVec 16) : condHolds .gt l r = r.slt l := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
-theorem le_holds_eq_not_slt_w16 (l r : BitVec 16) : condHolds .le l r = !(r.slt l) := by
-  simp only [condHolds, Cond.holds, flagsOf]; bv_decide
+theorem lt_holds_eq_slt_w8 (l r : BitVec 8) : condHolds .lt l r = l.slt r :=
+  signed_lt_flags l r
+theorem ge_holds_eq_not_slt_w8 (l r : BitVec 8) : condHolds .ge l r = !(l.slt r) :=
+  signed_ge_flags l r
+theorem gt_holds_eq_slt_w8 (l r : BitVec 8) : condHolds .gt l r = r.slt l :=
+  signed_gt_flags l r
+theorem le_holds_eq_not_slt_w8 (l r : BitVec 8) : condHolds .le l r = !(r.slt l) :=
+  signed_le_flags l r
+theorem lt_holds_eq_slt_w16 (l r : BitVec 16) : condHolds .lt l r = l.slt r :=
+  signed_lt_flags l r
+theorem ge_holds_eq_not_slt_w16 (l r : BitVec 16) : condHolds .ge l r = !(l.slt r) :=
+  signed_ge_flags l r
+theorem gt_holds_eq_slt_w16 (l r : BitVec 16) : condHolds .gt l r = r.slt l :=
+  signed_gt_flags l r
+theorem le_holds_eq_not_slt_w16 (l r : BitVec 16) : condHolds .le l r = !(r.slt l) :=
+  signed_le_flags l r
 
 /-- The unsigned codes decide the extraction's unsigned comparisons. -/
 theorem codeOf_holds_unsigned (op : CmpOp) {w : Nat} (l r : BitVec w) :

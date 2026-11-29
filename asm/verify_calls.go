@@ -215,6 +215,9 @@ func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (s
 	// they fit, then the caller's outgoing area — slots of this path's
 	// frame at the call's sp, which the executor holds as the caller
 	// stored them.
+	if comp := x.fn.Composites[typeText(callee.ReturnType)]; comp.OverAligned {
+		return fmt.Sprintf("a call to %s returns an over-aligned record requiring the platform aggregate ABI", name), false
+	}
 	args := classifyArguments(callee.Parameters, x.fn.Composites)
 	classes := make([]ArgClass, 0, len(args))
 	ints := make([]int, 0, len(args)) // the index into places of each integer-class argument

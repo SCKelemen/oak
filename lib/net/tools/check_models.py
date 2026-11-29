@@ -1,4 +1,4 @@
-"""Check dispatch safety and liveness, then confirm two broken handoffs fail."""
+"""Check network dispatch and regex handle models, including negative controls."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -7,14 +7,14 @@ FORMAL = Path(__file__).resolve().parents[1] / "formal"
 JAR = FORMAL.parents[2] / "experiments/verification-poc/tools/tla2tools.jar"
 
 
-def check(model, violation=None):
+def check(module, model, violation=None):
     with tempfile.TemporaryDirectory() as work:
         directory = Path(work)
-        (directory / "Dispatch.tla").write_text(model)
-        (directory / "Dispatch.cfg").write_bytes((FORMAL / "Dispatch.cfg").read_bytes())
+        (directory / f"{module}.tla").write_text(model)
+        (directory / f"{module}.cfg").write_bytes((FORMAL / f"{module}.cfg").read_bytes())
         result = subprocess.run(
             ["java", "-Xms32m", "-Xmx512m", "-XX:+UseSerialGC", "-cp", str(JAR),
-             "tlc2.TLC", "-workers", "1", "Dispatch"],
+             "tlc2.TLC", "-workers", "1", module],
             cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
         )
     if violation is None:
@@ -26,13 +26,21 @@ def check(model, violation=None):
         print(f"TLC found the expected {violation} counterexample")
 
 
-if __name__ == "__main__":
-    model = (FORMAL / "Dispatch.tla").read_text()
-    check(model)
-    for before, after, invariant in [
-        (r'Refuse(i) == /\ caller[i] = "ready"', r'Refuse(i) == /\ caller[i] \in {"ready","waiting"}', "BorrowLifetime"),
-        (r'IF owner \in Terminal THEN "closing" ELSE "open"', '"open"', "TerminalOnce"),
-    ]:
+def check_model(module, mutations):
+    model = (FORMAL / f"{module}.tla").read_text()
+    check(module, model)
+    for before, after, invariant in mutations:
         if model.count(before) != 1:
             raise SystemExit(f"Mutation site changed: {before}")
-        check(model.replace(before, after), invariant)
+        check(module, model.replace(before, after), invariant)
+
+
+if __name__ == "__main__":
+    check_model("Dispatch", [
+        (r'Refuse(i) == /\ caller[i] = "ready"', r'Refuse(i) == /\ caller[i] \in {"ready","waiting"}', "BorrowLifetime"),
+        (r'IF owner \in Terminal THEN "closing" ELSE "open"', '"open"', "TerminalOnce"),
+    ])
+    check_model("RegexHandles", [
+        ("[table EXCEPT ![New] = New]", "[table EXCEPT ![Old] = New]", "RegistryIdentity"),
+        ("![r] = retained[r]", "![r] = table[requested[r]]", "LookupOutcome"),
+    ])

@@ -186,7 +186,26 @@ size: u32 = try net.format_ip(answers[0], span(&text))
 IPv4-mapped addresses as IPv4. `parse_ip` preserves a literal's family,
 including IPv4-mapped IPv6. A `net.IP` holds an unscoped address in 20
 bytes and can be copied by value. Use `net.is_ipv4` and `net.is_ipv6`
-to inspect it. The longest formatted value fits in 39 bytes.
+to inspect it. The longest formatted value fits in 39 bytes. Family filtering
+applies to the unmapped DNS answers before checking caller capacity.
+
+`net.ip_from_bytes(src)` decodes exactly 4 or 16 octets in network byte order.
+`net.ip_to_bytes(ip, dst)` writes the same representation and returns the byte
+count. Both operations use caller storage and preserve IPv4-mapped IPv6 as 16
+bytes. A short write returns `.ResourceExhausted` with the destination intact.
+[Binary address tests](../../examples/networking/ip_bytes_test.oak)
+
+`net.is_loopback`, `net.is_private`, `net.is_link_local_unicast`,
+`net.is_link_local_multicast`, `net.is_interface_local_multicast`, and
+`net.is_unspecified` classify an IP by value without allocating. For example,
+`::ffff:127.0.0.7` is both IPv6 and loopback. The two unspecified addresses
+are `0.0.0.0` and `::`. [Go address classification](https://pkg.go.dev/net/netip#Addr.IsLoopback)
+
+Localhost and single-label names use the Go resolver in the SDK. A `.local`
+hostname can be parsed in a URL. The SDK uses the `netgo` build tag, so names
+available only through the system mDNS service may require a custom resolver. IPv6 socket endpoints retain their interface zone, while
+`url.url_parse` follows the generic URI grammar and rejects a zone in a
+bracketed host. [IPv6 zone identifiers](https://www.rfc-editor.org/rfc/rfc9844.html#section-3)
 
 `net.lookup_port(.Tcp, "https", timeout_ms)` looks up a service port, and
 `.Udp` selects the UDP service table. Lookups return `.NotFound` for a
@@ -198,6 +217,32 @@ To test code that resolves names, pass `net.lookup_ip` as a function.
 The example substitutes a resolver that supplies a fixed address or a
 `.NotFound` result. The live socket tests use `net.join_port` with the port
 assigned by the OS. [Oak application tests](../../examples/networking/address_test.oak) · [TCP, UDP and QUIC example](native/testdata/sockets.oak)
+
+### CIDR prefixes
+
+```oak
+lan: net.Prefix = try net.parse_prefix("192.168.1.199/24")
+peer: net.IP = try net.parse_ip("192.168.1.7")
+on_lan: Bool = net.prefix_contains(lan, peer)
+text: [43]u8
+n: u32 = try net.format_prefix(net.prefix_masked(lan), span(&text))
+// text[0:n] holds "192.168.1.0/24".
+```
+
+`net.prefix_from(ip, bits)` constructs a prefix from an existing IP. Both constructors
+preserve host bits. Read them back with `net.prefix_addr` and `net.prefix_bits`.
+`net.prefix_masked` clears the host bits, and `net.prefix_overlaps(a, b)` checks whether
+two prefixes share any address. Membership and overlap use fixed-size values.
+An IPv4-mapped IPv6 address belongs to the IPv6 family for both operations.
+Each family's `/0` covers that entire family. A zero-initialized `Prefix` is invalid
+and matches nothing. [Go prefix semantics](https://pkg.go.dev/net/netip#Prefix)
+
+Prefix text requires an unscoped IP and a decimal width from 0 to 32 for IPv4
+or 0 to 128 for IPv6. Leading zeros, signs and out-of-range widths return
+`.InvalidArgument`. An undersized output returns `.ResourceExhausted` and
+preserves the whole buffer. To replay a client choosing the longest matching
+route as entries change, run `build/oak test --run '^PropertyCidrRouteEdits$' --seed 42 --runs 200 examples/networking`.
+[CIDR tests](../../examples/networking/prefix_test.oak)
 
 ## GET, POST, and fixed-size buffers
 
@@ -359,6 +404,8 @@ substituting a resolver function. [Rust ToSocketAddrs](https://doc.rust-lang.org
 
 ## Checking endpoint and request guarantees
 
-Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the request handoff used by the HTTP and gRPC server. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
+Run `make -C lib/net formal` from the repository root with Go, the pinned Lean toolchain, Java and Python available. The target compares the checked-in Lean definitions with fresh compiler output, checks the endpoint and text laws, and runs TLC on the HTTP/gRPC request handoff and the regex handle registry. [Lean contracts](../../spec/lean/Oak/Stdlib/NetTextLaws.lean) · [Dispatch model](formal/Dispatch.tla)
 
 The model covers one request with a reader and two competing terminal operations. It checks that accepted operations retain their borrow through acknowledgement, at most one terminal operation finishes, and shutdown drains callers when accepted operations finish and enabled goroutines run. Two deliberately broken handoffs must produce counterexamples. The native `TestDispatchAcknowledgesAcceptedOperationDuringShutdown` exercises the corresponding cancellation and listener-stop orderings against the dispatcher.
+
+The regex model starts with one compiled pattern and permits a second compilation, repeated closes and two readers. Each lookup retains the identity it observed, and each reader eventually finishes under weak fairness. The native race test pauses readers after the registry lookup, closes the original handle, and checks the retained expressions and subsequent public ABI calls. The mutation suite checks that deleting the close operation or returning the wrong match offset fails these tests. [Handle model](formal/RegexHandles.tla) · [Native simulation](native/regex_test.go)

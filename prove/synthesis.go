@@ -455,13 +455,14 @@ func synthesisDecide(model *compiler.SemanticModel, names []string, cases int) (
 		return nil, err
 	}
 	decls := declarationsOf(model.Tree.Root, model.TypeChecker)
+	space := newFiniteDomains(model.TypeChecker, env)
 	checks := make([]SynthesisCheck, 0, len(names))
 	for _, name := range names {
 		fn := functions[name]
 		if fn == nil || !fn.Theorem {
 			return nil, fmt.Errorf("synthesis: missing theorem %q", name)
 		}
-		r := decide(env, model.TypeChecker, functions, decls, fn, cases, false)
+		r := prepare(space, functions, fn, cases, false).run(model.TypeChecker, decls, functions)
 		checks = append(checks, SynthesisCheck{Name: name, Status: r.Status, Detail: r.Detail})
 	}
 	return checks, nil

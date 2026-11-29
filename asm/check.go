@@ -1290,6 +1290,8 @@ func (c *checker) bindContract() {
 	default:
 		if comp, isComposite := c.fn.Composites[ret]; isComposite {
 			switch {
+			case comp.OverAligned:
+				c.errorf(c.fn.Line, "return type %s is an over-aligned record requiring the platform aggregate ABI", ret)
 			case comp.HFA:
 				c.errorf(c.fn.Line, "return type %s is a homogeneous floating-point aggregate (v registers); v1 leaves it to the C backend", ret)
 			case comp.Size > 16:
@@ -4032,6 +4034,9 @@ func (c *checker) branch(instr Instruction, unconditional bool) bool {
 			c.pendingDisp[target] = c.disp
 		}
 	} else if c.symbols[target] {
+		if !c.never {
+			c.checkRestoredRegisters(instr)
+		}
 		if c.disp != 0 {
 			c.errorf(instr.Line, "branch to function %s with sp displacement %d: restore the frame first", target, c.disp)
 		}
@@ -4113,6 +4118,19 @@ func (c *checker) call(instr Instruction) {
 	c.restoreGuards(parkedIdx, parkedSlack, parkedMins)
 }
 
+func (c *checker) checkRestoredRegisters(instr Instruction) {
+	for num := 19; num <= 30; num++ {
+		if state := c.calleeSaved[num]; state.written && !state.restored {
+			c.errorf(instr.Line, "%s without restoring callee-saved x%d from its frame slot (ldr/ldp it from the slot it was saved to)", instr.Mnemonic, num)
+		}
+	}
+	for num := 8; num <= 15; num++ {
+		if state := c.calleeSavedV[num]; state.written && !state.restored {
+			c.errorf(instr.Line, "%s without restoring callee-saved d%d from its frame slot (ldr/ldp its d view from the slot it was saved to)", instr.Mnemonic, num)
+		}
+	}
+}
+
 func (c *checker) ret(instr Instruction) bool {
 	if c.never {
 		c.errorf(instr.Line, "ret from a function declared never to return")
@@ -4120,16 +4138,7 @@ func (c *checker) ret(instr Instruction) bool {
 	if c.disp != 0 {
 		c.errorf(instr.Line, "ret with sp displacement %d: the frame must be fully released", c.disp)
 	}
-	for num := 19; num <= 30; num++ {
-		if state := c.calleeSaved[num]; state.written && !state.restored {
-			c.errorf(instr.Line, "ret without restoring callee-saved x%d from its frame slot (ldr/ldp it from the slot it was saved to)", num)
-		}
-	}
-	for num := 8; num <= 15; num++ {
-		if state := c.calleeSavedV[num]; state.written && !state.restored {
-			c.errorf(instr.Line, "ret without restoring callee-saved d%d from its frame slot (ldr/ldp its d view from the slot it was saved to)", num)
-		}
-	}
+	c.checkRestoredRegisters(instr)
 	if c.hasResult {
 		if c.resultClass == ClassV {
 			if !c.writtenV[0] && (!c.boundVector(0) || c.vZeroed) {

@@ -20,7 +20,7 @@ func TestSpecializationSymbolRecoversTuple(t *testing.T) {
 				want := Instantiation{ADT: base, Args: []string{first, second}}
 				short := want.MangledName()
 				owners[short] = Instantiation{ADT: "occupied"}
-				name, cached := want.chosenName(owners)
+				name, cached := want.ChooseName(owners, false)
 				if name == "" || cached {
 					t.Fatalf("%v: unexpected existing symbol %q", want, name)
 				}
@@ -41,7 +41,7 @@ func TestSpecializationSymbolRecoversTuple(t *testing.T) {
 					t.Fatalf("%s decoded as %q", name, got)
 				}
 				owners[name] = want
-				if again, hit := want.chosenName(owners); !hit || again != name {
+				if again, hit := want.ChooseName(owners, false); !hit || again != name {
 					t.Fatalf("cached %q as %q", name, again)
 				}
 			}

@@ -390,6 +390,15 @@ witness_run: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, source: []u8, total: u32
   status
 }
 
+// The generated driver stops at its first failure. Each 1-based case
+// before that index ran successfully, and later cases did not run.
+WIT_UNREACHED: u32 = 0
+WIT_PASSED: u32 = 1
+WIT_FAILED: u32 = 2
+
+witness_result: (index: u32, exit: u32): u32 =
+  index == exit ? WIT_FAILED | (exit == u32(0) || index < exit ? WIT_PASSED | WIT_UNREACHED)
+
 // witness_fold folds the run into the rows (prove/witness.go ApplyWitness):
 // the failing theorem refuted, the covered rows annotated.
 witness_fold: (le: Lem, ew: [*]u32, start: u32, count: u32, exit: u32): () {
@@ -400,7 +409,8 @@ witness_fold: (le: Lem, ew: [*]u32, start: u32, count: u32, exit: u32): () {
     (flags > start + u32(1) && flags <= start + count + u32(1) && (flags & (WIT_SKIP | ROWF_ADVISORY)) == u32(0)) ? {
       index: u32 = flags - u32(1) - start
       prior: u32 = row_detail(le, ew, i)
-      index == exit ? {
+      result: u32 = witness_result(index, exit)
+      result == WIT_FAILED ? {
         sb_begin(le, ew)
         ap_lits(le, ew, u64(0x706D6F6320656874), u64(0x6F72702064656C69), u32(16))  // the compiled program disagrees with the interpreter (
         ap_lits(le, ew, u64(0x736964206D617267), u64(0x7720736565726761), u32(16))
@@ -409,7 +419,7 @@ witness_fold: (le: Lem, ew: [*]u32, start: u32, count: u32, exit: u32): () {
         sb_str(le, ew, prior)
         sb_byte(le, ew, u32(41))
         set_row(le, ew, i, ROW_REFUTED, sb_end(le, ew))
-      } | { (exit == u32(0) || index < exit) ? {
+      } | { (result == WIT_PASSED) ? {
         sb_begin(le, ew)
         sb_str(le, ew, prior)
         ap_lits(le, ew, u64(0x73656E746977203B), u64(0x74206E6920646573), u32(16))  // ; witnessed in the compiled program

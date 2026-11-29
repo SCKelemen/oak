@@ -47,3 +47,33 @@ median to increase by up to 40%. Wall times and peak RSS are recorded
 separately. In same-binary controls on an Apple M5 Max, ten macOS rounds
 ranged from 0.97× to 1.03× and sixteen Debian ARM64 VM rounds ranged
 from 0.91× to 1.11× across the two operations.
+
+## Portable CRC-32C in the WASI reactor
+
+The portable checksum processes four bytes per table lookup group. The
+Checkpoint reactor grew from 14,771 to 17,248 bytes. Wasmtime 51 measured
+the following instruction fuel for a read through the same open handle on
+both macOS ARM64 and Linux ARM64.
+
+| Payload bytes | Byte-table fuel | Four-byte-table fuel |
+| ---: | ---: | ---: |
+| 512 | 15,663 | 12,207 |
+| 4,096 | 81,906 | 53,874 |
+
+The comparison checked the on-disk header and payload against an independent
+bit-by-bit Castagnoli checksum and read the record back at 225 payload sizes.
+The runtime tests also compare the ARM64 hardware path with the portable path.
+The Wasmtime release check limits a verified 4 KiB read to 70,000 fuel.
+
+## Opening a Wasmtime handle in a running Python worker
+
+Reusing compiled module bytes reduced the median CPU cost of opening a
+handle, reading and checking a three-byte record, and closing the handle.
+Each group opened ten handles and alternated between two directories with
+different contents. Sixteen paired groups followed one warmup group.
+Compilation on the first open is outside these warm measurements.
+
+| Wasmtime 51 host | Compile each open | Reuse compiled code |
+| --- | ---: | ---: |
+| macOS ARM64 | 10.30 ms | 0.46 ms |
+| Linux ARM64 | 10.06 ms | 1.10 ms |

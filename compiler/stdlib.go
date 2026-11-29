@@ -3,6 +3,7 @@ package compiler
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"sync"
 
 	"github.com/SCKelemen/oak/ast"
@@ -80,6 +81,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		// and must not reserve names in an importing package (ml F23).
 		exports["text_literal"] = true
 	}
+	declarations := lib.Root.Statements[:0]
 	for _, stmt := range lib.Root.Statements {
 		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.ExternSymbol != "" && testingImported {
 			fn.Token.SemanticContext = "testing-host"
@@ -87,19 +89,112 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		if name := declarationName(stmt); name != "" {
 			exports[name] = true
 		}
+		// Keep the established representation and ABI for Option. The
+		// prelude's public Optional spelling resolves to that declaration.
+		if adt, ok := stmt.(*ast.ADTType); ok && adt.Name.Value == "Optional" {
+			continue
+		}
+		declarations = append(declarations, stmt)
 	}
 	for _, stmt := range user {
 		if name := declarationName(stmt); exports[name] {
 			return fmt.Errorf("import: declaration %q conflicts with a standard library export", name)
 		}
 	}
-	tree.Root.Statements = append(lib.Root.Statements, user...)
+	tree.Root.Statements = append(declarations, user...)
+	if imported || coreOnly {
+		templates := make(map[string]bool)
+		for _, stmt := range tree.Root.Statements {
+			switch decl := stmt.(type) {
+			case *ast.FunctionStatement:
+				if len(decl.TypeParams) > 0 {
+					templates[decl.Name.Value] = true
+				}
+			case *ast.ADTType:
+				if len(decl.TypeParams) > 0 {
+					templates[decl.Name.Value] = true
+				}
+			}
+		}
+		for _, stmt := range user {
+			resolvePreludeOptional(stmt, templates)
+		}
+	}
 	if imported {
 		tree.Prelude = "full"
 	} else if coreOnly {
 		tree.Prelude = "core"
 	}
 	return nil
+}
+
+// Resolve the core type spelling while type annotations, constructor
+// qualifiers and value indexing still have their original syntax. Programs
+// outside the prelude keep their own nominal declarations.
+func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
+	rename := func(id *ast.Identifier) {
+		if id != nil && id.Value == "Optional" {
+			id.Value = "Option"
+		}
+	}
+	var ambiguous []*ast.Identifier
+	walkSyntax(reflect.ValueOf(stmt), func(node any) bool {
+		switch n := node.(type) {
+		case *ast.IndexExpression:
+			base, ok := n.Left.(*ast.Identifier)
+			if !ok || base.Value != "Optional" {
+				break
+			}
+			if n.TypeForm == ast.IndexGenericType {
+				rename(base)
+			} else if n.TypeForm == ast.IndexValue {
+				// A constructor qualifier or an explicit type argument
+				// can occur in expression syntax. Preserve value binders.
+				ambiguous = append(ambiguous, base)
+			}
+		case *ast.VariantExpression:
+			rename(n.TypeName)
+		case *ast.VariantPattern:
+			rename(n.TypeName)
+		}
+		return true
+	})
+	if len(ambiguous) != 0 {
+		bound := map[string]bool{}
+		collectDeclaredNames(reflect.ValueOf(stmt), bound)
+		if !bound["Optional"] {
+			for _, id := range ambiguous {
+				rename(id)
+			}
+			return
+		}
+		// A value named Optional can be indexed. In a generic callee's
+		// explicit type arguments, the same spelling still names the type.
+		walkSyntax(reflect.ValueOf(stmt), func(node any) bool {
+			call, ok := node.(*ast.InvocationExpression)
+			if !ok {
+				return true
+			}
+			index, ok := call.Function.(*ast.IndexExpression)
+			if !ok || index.Dot {
+				return true
+			}
+			name, args, ok := flattenGenericApplication(index)
+			if ok && templates[name] && !bound[name] {
+				for _, arg := range args {
+					walkSyntax(reflect.ValueOf(arg), func(node any) bool {
+						if nested, ok := node.(*ast.IndexExpression); ok && !nested.Dot {
+							if id, ok := nested.Left.(*ast.Identifier); ok {
+								rename(id)
+							}
+						}
+						return true
+					})
+				}
+			}
+			return true
+		})
+	}
 }
 
 // lowerLibrarySugar runs the standard library's static sugar — derived JSON
@@ -110,12 +205,18 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 // name whose package is not imported fails closed with a diagnostic naming
 // the import to add. It runs after module elaboration and derivation, so
 // derived bodies may use the same sugar.
+//
+// Only compiler-generated syntax is resolved this way. A qualified import
+// binds its alias and nothing else (section 3.2), so an identifier the
+// program wrote is never rewritten to a package member: it means what the
+// program's own scope, the core prelude, and the compiler's builtins say.
 func lowerLibrarySugar(tree *SyntaxTree) error {
 	names := libraryNames{}
 	if tree.Modules != nil {
 		names.internal = tree.Modules.LibraryNames
+		names.packages = tree.Modules.PreludeCore
 	}
-	if tree.Prelude != "full" && len(names.internal) == 0 {
+	if tree.Prelude != "full" && !names.packages {
 		// No library in scope: the sugar's entry points are ordinary
 		// undefined names for the checker to report.
 		return nil
@@ -131,36 +232,44 @@ func lowerLibrarySugar(tree *SyntaxTree) error {
 	if err := lowerStdlibFluent(tree.Root, names); err != nil {
 		return err
 	}
-	if len(names.internal) == 0 {
+	if !names.packages {
 		return nil
 	}
 	return names.apply(tree.Root)
 }
 
-// libraryNames resolves flat library names in generated sugar to the loaded
-// packages' internal names. An empty map is the flat prelude: identity.
+// libraryNames resolves the flat library names of generated sugar to the
+// loaded packages' internal names. The table holds exactly the sugar's route
+// (ModuleInfo.LibraryNames): the sugar packages' exported members and the
+// compatibility spellings. Without library packages (the flat prelude)
+// resolution is the identity.
 type libraryNames struct {
 	internal map[string]string
+	packages bool
 }
 
 // resolve maps a flat library name. It fails when the name belongs to a
 // standard library package the program did not import.
 func (n libraryNames) resolve(flat string) (string, error) {
-	if len(n.internal) == 0 {
+	if !n.packages {
 		return flat, nil
 	}
 	if internal, loaded := n.internal[flat]; loaded {
 		return internal, nil
 	}
-	if owner, isLibrary := stdlibOwner(flat); isLibrary {
+	if owner, isLibrary := sugarOwner(flat); isLibrary {
 		return "", fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", flat, owner, owner)
 	}
 	return flat, nil
 }
 
-// apply renames flat library names throughout the program (generated sugar
-// and derived bodies use flat spellings). Root declarations shadow nothing:
-// a name the root package declares itself is never rewritten.
+// apply resolves the flat library names of compiler-generated syntax (derived
+// codecs, derived formatting) to internal names. Generated nodes carry
+// synthetic tokens (compiler/synth.go); an identifier that came from source
+// text is left exactly as written, whatever any loaded package exports.
+// Generated code also spells the program's own names — the derived type, its
+// field types, generated locals — so a name the program declares or binds is
+// never rewritten.
 func (n libraryNames) apply(program *ast.Program) error {
 	rootDeclared := map[string]bool{}
 	for _, stmt := range program.Statements {
@@ -171,14 +280,14 @@ func (n libraryNames) apply(program *ast.Program) error {
 	bound := boundNames(program)
 	var failure error
 	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-		if label || rootDeclared[id.Value] || bound[id.Value] || failure != nil {
+		if label || !id.Token.Synthetic || rootDeclared[id.Value] || bound[id.Value] || failure != nil {
 			return
 		}
 		if internal, loaded := n.internal[id.Value]; loaded {
 			id.Value = internal
 			return
 		}
-		if owner, isLibrary := stdlibOwner(id.Value); isLibrary {
+		if owner, isLibrary := sugarOwner(id.Value); isLibrary {
 			failure = fmt.Errorf("%s belongs to the standard library package %q; add import(%q)", id.Value, owner, owner)
 		}
 	}}).walk(reflect.ValueOf(program), false)
@@ -237,30 +346,67 @@ func boundNames(program *ast.Program) map[string]bool {
 	return names
 }
 
+// stdlibExport is one exported member of a standard library package.
+type stdlibExport struct {
+	Package string
+	Kind    modules.MemberKind
+}
+
 var (
-	stdlibOwnersOnce sync.Once
-	stdlibOwners     map[string]string
+	stdlibExportsOnce sync.Once
+	// stdlibExportIndex maps a member name to the packages exporting it,
+	// sorted by package path.
+	stdlibExportIndex map[string][]stdlibExport
+	// sugarOwners maps a flat sugar name to the package it resolves into.
+	sugarOwners map[string]string
 )
 
-// stdlibOwner reports which standard library package declares a flat name.
-// The core prelude's names are not owned by any package.
-func stdlibOwner(flat string) (string, bool) {
-	stdlibOwnersOnce.Do(func() {
-		stdlibOwners = map[string]string{}
-		for path, text := range stdlib.Packages {
-			tree, err := New().WithSource(path+".oak", text).Parse().Get()
+func loadStdlibExports() {
+	stdlibExportsOnce.Do(func() {
+		stdlibExportIndex = map[string][]stdlibExport{}
+		sugarOwners = map[string]string{}
+		paths := make([]string, 0, len(stdlib.Packages))
+		for path := range stdlib.Packages {
+			paths = append(paths, path)
+		}
+		sort.Strings(paths)
+		for _, path := range paths {
+			tree, err := New().WithSource(path+".oak", stdlib.Packages[path]).Parse().Get()
 			if err != nil {
 				continue
 			}
 			for _, stmt := range tree.Root.Statements {
-				if name := declarationName(stmt); name != "" {
-					stdlibOwners[name] = path
+				name, kind, exported, _, _ := declarationMember(stmt)
+				if name == "" || !exported {
+					continue
 				}
+				stdlibExportIndex[name] = append(stdlibExportIndex[name], stdlibExport{Package: path, Kind: kind})
+				if sugarPackage(path) {
+					sugarOwners[name] = path
+				}
+			}
+			for _, compatibility := range stdlib.CompatibilityNames[path] {
+				sugarOwners[compatibility.Name] = path
 			}
 		}
 	})
-	owner, ok := stdlibOwners[flat]
+}
+
+// sugarOwner reports which standard library package a flat name of the
+// library sugar resolves into (stdlib.SugarPackages and
+// stdlib.CompatibilityNames). No other name is owned: the core prelude's
+// names and every other package's members are not flat names.
+func sugarOwner(flat string) (string, bool) {
+	loadStdlibExports()
+	owner, ok := sugarOwners[flat]
 	return owner, ok
+}
+
+// stdlibExporters lists the standard library packages that export a member
+// of the given name, sorted by package path.
+func stdlibExporters(name string) []stdlibExport {
+	loadStdlibExports()
+	return stdlibExportIndex[name]
 }
 
 func declarationName(stmt ast.Statement) string {

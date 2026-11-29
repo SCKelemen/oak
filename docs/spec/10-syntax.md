@@ -256,6 +256,14 @@ find: (v: [*]u32, want: u32): u32 {
   `c ? { e } | { rest; tail }` (the `try` lowering's move, §2d). A guard
   clause therefore costs one branch, no flag. Statements after a return in
   its own block are unreachable and dropped.
+- Expression operands evaluate in source order. If an operand returns, the
+  function exits with its value. Earlier operand effects are visible and
+  later operands are skipped. This applies to calls, aggregate elements and
+  fields, indexed expressions, and assignment targets and values. A store
+  takes effect only after its destination and value finish evaluating.
+  A short-circuited operand can contain a return without taking it.
+- A `while` condition is evaluated on each visit. A return from the condition
+  exits the function before that iteration's body runs.
 - A return inside a `while` sets two function-scoped locals the lowering
   declares first — the value cell `return__value: T` (T the declared
   return type; a scalar starts at zero) and the flag `return__done: Bool`
@@ -271,14 +279,20 @@ find: (v: [*]u32, want: u32): u32 {
   by the deferred statements of the blocks it leaves, as a written `break`
   is.
 
+In the scalar trace model, `Oak.ReturnValues.lowerOperands_correct` proves
+that lowering preserves the operand values, exit value and effects visible
+to the enclosing operation. `lowerWhile_correct` proves agreement for
+every finite unrolling, including an exit from the loop condition.
+
 The rules: `return` is legal only inside a function body (a function
 literal owns its returns); a value in a unit function, or none in a valued
 one, is a diagnostic at the `return`; a value returned from inside a loop
 of a function literal without a return annotation needs the annotation
 (the cell needs a type; a guard clause does not). Type errors surface
 through the ordinary checker on the lowered form. The names
-`return__value` and `return__done` are the lowering's; a program that
-declares them itself collides with it.
+The lowering chooses fresh names for its temporaries. In single-file
+programs these spellings keep their source meaning. Package sources follow
+the identifier rules in `83-modules.md`.
 
 ## 3. Functions
 
@@ -583,7 +597,9 @@ a `Bool` block. `forall` is the conjunction
 of the body over every assignment of the binders, `exists` the
 disjunction. Every binder type must be finite and small enough to
 enumerate: `Bool`, `u8`, `i8`, `u16`, `i16`, or a sum type whose variants
-carry no payload (at most 65536 values per binder); a refined integer is
+carry no data (at most 65536 values per binder). A constructor declared
+with an explicit `()` argument contributes one value with that argument
+set to unit; a refined integer is
 stated by its base with the refinement in the body, and anything else is
 a type error naming the binder.
 
