@@ -191,7 +191,7 @@ func TestE2ENativeDarwinExecutableRefusals(t *testing.T) {
 		{"global", "counter: i32 = 0\n\nbump: () -> i32 {\n  counter = counter + 1\n  counter\n}\n\nmain: (): i32 {\n  bump() - 1\n}\n", false, darwinArm64,
 			[]string{"link: the global counter needs the C backend"}},
 		{"no main", "helper: (x: i32): i32 = x + 1\n", false, darwinArm64,
-			[]string{"link: the program declares no main"}},
+			[]string{"error[OAK-C0201]: refused.oak:1:1: ", "refused.oak declares none"}},
 		{"verified: trusted body", verifiedProfileHeldProgram, true, darwinArm64,
 			[]string{"verified profile: 1 bodies are not proven", "trusted: every path traps (1): held"}},
 		{"verified: C body", "main: (): i32 {\n  text: string = \"oak\"\n  assert(len(text) == u32(3))\n  42\n}\n", true, darwinArm64,

@@ -915,7 +915,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	comp.options.EntryReachable = true // an executable: main is the entry point
-	comp.entry = entryStart            // called by the Oak linker's start code, not a C wrapper
+	comp.entry = entryOakStart         // called by the Oak linker's start code, not a C wrapper
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64

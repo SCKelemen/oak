@@ -172,3 +172,33 @@ func TestEntryPointAcceptedProgramsRun(t *testing.T) {
 		}
 	}
 }
+
+// The cross targets, which need Zig's toolchain. A WASI command module's
+// _start calls the C entry wrapper, so a program with an entry point builds
+// and exits with main's status. A freestanding target's output is a
+// relocatable object for the user's own startup code, which needs no main.
+func TestEntryPointOnCrossTargets(t *testing.T) {
+	requireWASIZig(t)
+	dir := writeTree(t, entryPrograms)
+	out := t.TempDir()
+	for program, want := range map[string]int{"status.oak": 7, "unit.oak": 0} {
+		module := filepath.Join(out, strings.TrimSuffix(program, ".oak")+".wasm")
+		if status, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, filepath.Join(dir, program)); status != 0 || !strings.Contains(log, "Built") {
+			t.Fatalf("oak build --target wasip1/wasm32 %s: exit %d\n%s", program, status, log)
+		}
+		if status := runWASIModule(t, module); status != want {
+			t.Errorf("%s as a WASI module exited %d, want %d", program, status, want)
+		}
+	}
+	for _, program := range []string{"nomain.oak", "empty.oak", "mainarg.oak", "status.oak"} {
+		object := filepath.Join(out, strings.TrimSuffix(program, ".oak")+"_freestanding.o")
+		if status, log := oak(t, "build", "--target", "freestanding/arm64", "-o", object, filepath.Join(dir, program)); status != 0 || !strings.Contains(log, "Built") {
+			t.Errorf("oak build --target freestanding/arm64 %s: exit %d\n%s", program, status, log)
+		}
+	}
+	// The wrapper of a parameterless main is compiled into that object too.
+	status, log := oak(t, "build", "--target", "freestanding/arm64", "-o", filepath.Join(out, "record.o"), filepath.Join(dir, "record.oak"))
+	if status != 1 || !strings.Contains(log, "error[OAK-C0203]: ") || strings.Contains(log, "program.c") {
+		t.Errorf("a freestanding object with a record result: exit %d\n%s", status, log)
+	}
+}

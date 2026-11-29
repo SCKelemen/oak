@@ -51,16 +51,16 @@ const (
 	// a Wasm core module and an object of the Oak assembler's code alone
 	// treat main as any other function.
 	entryNone entryCode = iota
-	// entryCompiled: the C entry wrapper is compiled, but something else
+	// entryWrapperCompiled: the C entry wrapper is compiled, but something else
 	// starts the program: the startup code a user links an object with, or
 	// the harness of a test binary. main is optional.
-	entryCompiled
-	// entryWrapper: the C entry wrapper starts an executable that the
+	entryWrapperCompiled
+	// entryWrapperLinked: the C entry wrapper starts an executable that the
 	// target's C toolchain links.
-	entryWrapper
-	// entryStart: the start code of an executable the Oak assembler links
+	entryWrapperLinked
+	// entryOakStart: the start code of an executable the Oak assembler links
 	// calls main.
-	entryStart
+	entryOakStart
 )
 
 // WithEntryWrapper returns a compilation whose C is compiled, but not into
@@ -71,7 +71,7 @@ const (
 // (docs/spec/90-backend.md §3a).
 func (comp Compilation) WithEntryWrapper() Compilation {
 	if comp.entry == entryNone {
-		comp.entry = entryCompiled
+		comp.entry = entryWrapperCompiled
 	}
 	return comp
 }
@@ -84,12 +84,12 @@ func (comp Compilation) WithEntryWrapper() Compilation {
 // same marker means a compiled wrapper there and not an executable.
 func (comp Compilation) entryPoint() entryCode {
 	switch {
-	case comp.entry == entryStart:
-		return entryStart
+	case comp.entry == entryOakStart:
+		return entryOakStart
 	case comp.options.EntryReachable && !comp.options.Target.Freestanding():
-		return entryWrapper
-	case comp.options.EntryReachable || comp.entry == entryCompiled:
-		return entryCompiled
+		return entryWrapperLinked
+	case comp.options.EntryReachable || comp.entry == entryWrapperCompiled:
+		return entryWrapperCompiled
 	}
 	return entryNone
 }
@@ -107,7 +107,7 @@ func (comp Compilation) checkEntryPoint(tree *SyntaxTree, source *ast.Program, t
 	switch entry := entryFunction(tree.Root); {
 	case entry != nil:
 		check.signature(entry, tc)
-	case code != entryCompiled:
+	case code != entryWrapperCompiled:
 		check.missing(source)
 	}
 	return comp.gate("entry", check.diagnostics, tree.Modules)
@@ -258,10 +258,10 @@ func (c *entryCheck) typeParameters(name *ast.Identifier) {
 }
 
 // signature holds a declared main to the entry code. Where the wrapper is
-// compiled without being the entry (entryCompiled) only a main the C
+// compiled without being the entry (entryWrapperCompiled) only a main the C
 // backend wraps is checked: one without parameters or type parameters.
 func (c *entryCheck) signature(entry *ast.FunctionStatement, tc *typechecker.TypeChecker) {
-	required := c.code != entryCompiled
+	required := c.code != entryWrapperCompiled
 	if len(entry.TypeParams) != 0 {
 		if required {
 			c.typeParameters(entry.Name)
@@ -298,7 +298,7 @@ func (c *entryCheck) signature(entry *ast.FunctionStatement, tc *typechecker.Typ
 	if name, isName := entry.ReturnType.(*ast.Identifier); isName && name.Value != "" {
 		spelled = name.Value
 	}
-	if c.code == entryStart {
+	if c.code == entryOakStart {
 		c.report(CodeEntryPointResult, at, fmt.Sprintf("main returns %s, which the start code of an executable linked by the Oak assembler cannot return as the exit status", spelled)).
 			AddHelp("in such an executable main returns `Bool` or a fixed-width integer of at most 64 bits (`i8` to `i64`, `u8` to `u64`): the start code hands the integer result register to the exit call (docs/spec/90-backend.md section 3a)")
 		return
@@ -346,18 +346,18 @@ func entryServes(code entryCode, result typechecker.Type) bool {
 	case *typechecker.NeverType, *typechecker.BoolType:
 		return true
 	case *typechecker.UnitType:
-		return code != entryStart
+		return code != entryOakStart
 	case *typechecker.PrimitiveType:
 		switch t.Name {
 		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
 			return true
 		case "u128":
-			return code != entryStart
+			return code != entryOakStart
 		}
 	case *typechecker.CType:
 		switch t.Name {
 		case "Char", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Int", "UInt", "Long", "ULong", "Size", "Bool":
-			return code != entryStart
+			return code != entryOakStart
 		}
 	}
 	return false

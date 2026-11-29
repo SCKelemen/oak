@@ -251,8 +251,9 @@ code that calls it:
 
 Neither passes `main` an argument. A build that links an executable
 therefore holds `main` to three rules, checked after type checking and
-before any backend runs, in `oak build`, `oak run`, `oak install` and the
-prover's compiled witness alike:
+before any backend runs, in `oak build`, `oak run` and `oak install` alike
+(and in the prover's compiled witness, whose driver replaces the program's
+`main`):
 
 | Code | Rule |
 | --- | --- |
@@ -278,30 +279,33 @@ is refused:
   a status;
 - `int`, `uint`, `ptr` and `uptr`: the C backend does not lower the
   machine-sized names in a signature (`20-types.md` §11; road map decision
-  Q4).
+  Q4). The aliases `byte` and `rune` are `u8` and `u32` and pass this rule,
+  but their spelling in any signature still fails in the C compiler, which
+  is part of the same decision.
 
 The Oak linker's start code returns what the integer result register holds,
 so `main` returns `Bool` or a fixed-width integer of at most 64 bits there.
-`()` is refused: nothing would set the status. (Before the check such a
-program exited with whatever the register held: 1 on darwin/arm64, where the
-C lane exits 0.)
+`()` is refused: no code would set the status, and on darwin/arm64 the
+register would still hold `argc`.
 
 The status a host reports is its own reduction of the value. A POSIX host
 reports the low 8 bits, so `i32(256)` exits 0 and `i32(0) - i32(1)` exits
 255. A WASI module passes the 32-bit value to `proc_exit` unreduced.
 
-**Builds without an executable.** `oak vet`, `oak prove`, the language
-server, `--emit-c`, a `core/wasm32` module (no start function, every
-function exported: `91-wasm.md` §1) and an object of the Oak assembler's
-code (`--link oak` for a freestanding target) carry no entry code. There
-`main` is an ordinary function with any signature, and may be absent.
+**Builds without an executable.** `oak vet`, `oak prove` and the language
+server only check. `--emit-c` writes C text and compiles nothing. A
+`core/wasm32` module has no start function and exports every function
+(`91-wasm.md` §1). An object of the Oak assembler's code (`--link oak` for a
+freestanding target) is linked by its user. None of them checks `main`: it
+is an ordinary function there, with any signature, and may be absent.
 
-An object the C toolchain compiles (`-o name.o`, every freestanding target)
-and a test binary (`110-testing.md`) need no `main` either. The C backend
-still emits the wrapper for a parameterless `main`, and it is compiled into
-them. In those builds a `main` declared without parameters is therefore held
-to `OAK-C0203` and to the Oak body of `OAK-C0202`; a `main` with parameters
-or type parameters gets no wrapper and is not judged.
+An object the C toolchain compiles (`-o name.o` on a hosted target, the C
+link for a freestanding target) and a test binary (`110-testing.md`) need no
+`main` either. The C backend still emits the wrapper for a parameterless
+`main`, and it is compiled into them. In those builds a `main` declared
+without parameters is therefore held to `OAK-C0203` and to the Oak body of
+`OAK-C0202`; a `main` with parameters or type parameters gets no wrapper and
+is not judged.
 
 ## 4. Generics
 

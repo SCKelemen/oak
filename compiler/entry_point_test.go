@@ -217,10 +217,39 @@ func TestEntryPointServedResultTypes(t *testing.T) {
 		{&typechecker.ArrayType{Length: 2, ElementType: primitive("i32")}, false, false},
 		{&typechecker.FunctionType{ReturnType: primitive("i32")}, false, false},
 	} {
-		for code, want := range map[entryCode]bool{entryWrapper: tc.wrapper, entryCompiled: tc.wrapper, entryStart: tc.start} {
+		for code, want := range map[entryCode]bool{entryWrapperLinked: tc.wrapper, entryWrapperCompiled: tc.wrapper, entryOakStart: tc.start} {
 			if got := entryServes(code, tc.result); got != want {
 				t.Errorf("entry code %d serves %s = %v, want %v", code, tc.result, got, want)
 			}
+		}
+	}
+}
+
+// Which entry code a build carries follows from what its driver says:
+// WithEntryReachable marks an executable (docs/spec/90-backend.md §3a), and
+// the same marker on a freestanding target means the relocatable object its
+// C toolchain writes, where the wrapper is compiled but nothing must call
+// it.
+func TestEntryPointCodeOfABuild(t *testing.T) {
+	source := New().WithSource("probe.oak", "main: (): i32 = 0\n")
+	freestanding := target.Target{OS: target.OSFreestanding, Arch: target.ArchArm64}
+	wasi := target.Target{OS: target.OSWasip1, Arch: target.ArchWasm32}
+	linux := target.Target{OS: target.OSLinux, Arch: target.ArchRiscv64}
+	for name, tc := range map[string]struct {
+		comp Compilation
+		want entryCode
+	}{
+		"a check, emitted C, a Wasm core module":     {source, entryNone},
+		"oak build, oak run, oak install":            {source.WithEntryReachable(), entryWrapperLinked},
+		"the same for a foreign hosted target":       {source.WithTarget(linux).WithEntryReachable(), entryWrapperLinked},
+		"a WASI command module":                      {source.WithTarget(wasi).WithEntryReachable(), entryWrapperLinked},
+		"the native backend through the C link":      {source.WithNativeBodies().WithEntryReachable(), entryWrapperLinked},
+		"a freestanding object through C":            {source.WithTarget(freestanding).WithEntryReachable(), entryWrapperCompiled},
+		"a hosted object, a test binary":             {source.WithEntryWrapper(), entryWrapperCompiled},
+		"an executable, whatever else a driver says": {source.WithEntryWrapper().WithEntryReachable(), entryWrapperLinked},
+	} {
+		if got := tc.comp.entryPoint(); got != tc.want {
+			t.Errorf("%s: entry code %d, want %d", name, got, tc.want)
 		}
 	}
 }
@@ -271,9 +300,15 @@ func TestEntryPointOfAnOakLinkedExecutable(t *testing.T) {
 		})
 	}
 	for _, source := range []string{"main: (): i32 = 7\n", "main: (): Bool = true\n", "main: (): u8 = u8(7)\n"} {
-		image, err := New().WithSource("probe.oak", source).WithTarget(linux).EmitExecutable().Get()
+		comp, lowered := nativeWork(New().WithSource("probe.oak", source).WithTarget(linux))
+		image, err := comp.EmitExecutable().Get()
 		if err != nil || !bytes.HasPrefix(image, []byte("\x7fELF")) {
 			t.Fatalf("%q did not link: %v", source, err)
+		}
+		// The control for the refusals above: when the native backend runs,
+		// the sink sees it.
+		if !*lowered {
+			t.Fatalf("%q linked, but the sink saw no native lowering", source)
 		}
 	}
 }
@@ -282,14 +317,25 @@ func TestEntryPointOfAnOakLinkedExecutable(t *testing.T) {
 // wrapper's rule applies, and the native backend lowers nothing for a
 // program the check refuses.
 func TestEntryPointBeforeNativeLowering(t *testing.T) {
-	comp, lowered := nativeWork(executable("helper: (): i32 = 1\n").WithNativeBodies())
-	native, err := comp.EmitNative(HostObjectFormat()).Get()
+	// A target with a native lane on every host.
+	linux := target.Target{OS: target.OSLinux, Arch: target.ArchArm64}
+	build := func(source string) (NativeOutput, bool, error) {
+		comp, lowered := nativeWork(executable(source).WithTarget(linux).WithNativeBodies())
+		native, err := comp.EmitNative(ObjectFormat(linux)).Get()
+		return native, *lowered, err
+	}
+	native, lowered, err := build("helper: (): i32 = 1\n")
 	if native.C != "" || len(native.Object) != 0 {
 		t.Fatal("a backend ran")
 	}
 	entryRejection(t, err, "probe.oak", entryWant{CodeEntryPointMissing, 1, 1, "probe.oak declares none", "main: (): i32 = 0"})
-	if *lowered {
+	if lowered {
 		t.Fatal("the native backend ran before the entry point was checked")
+	}
+	// The control: the same build of a program with an entry point lowers
+	// natively, and the sink sees it.
+	if native, lowered, err := build("main: (): i32 = 7\n"); err != nil || native.C == "" || !lowered {
+		t.Fatalf("a program with an entry point: lowered=%v, %v", lowered, err)
 	}
 }
 
@@ -414,6 +460,26 @@ func TestEntryPointOfAPackageDirectory(t *testing.T) {
 	}
 	if status, abnormal := buildPackageAndRun(t, New().WithPackageDir(root).WithEntryReachable()); abnormal || status != 42 {
 		t.Fatalf("exit = (%d, abnormal=%v), want 42", status, abnormal)
+	}
+}
+
+// A file that imports a package by path compiles as a one-file root package
+// (internal/pkgargs.Compilation): the diagnostic names the file, not the
+// package path the loader gives it.
+func TestEntryPointOfAOneFilePackage(t *testing.T) {
+	const write = "  _ = host.host_write_all(host.host_stdout(), text_literal(\"hi\\n\"))\n"
+	build := func(source string) (string, error) {
+		return New().WithSessionSources(t.TempDir(), map[string]string{"hello.oak": source}).WithEntryReachable().EmitC().Get()
+	}
+	generated, err := build("import(\"host\")\n\nsay: (): () {\n" + write + "}\n")
+	if generated != "" {
+		t.Fatal("the C backend ran")
+	}
+	entryRejection(t, err, "hello.oak", entryWant{CodeEntryPointMissing, 1, 1, "hello.oak declares none", "main: (): i32 = 0"})
+	_, err = build("import(\"host\")\n\nmain: (count: i32): i32 {\n" + write + "  count\n}\n")
+	entryRejection(t, err, "hello.oak", entryWant{CodeEntryPointSignature, 3, 8, "main cannot take parameters", "main: (): i32"})
+	if _, err := build("import(\"host\")\n\nmain: (): () {\n" + write + "}\n"); err != nil {
+		t.Fatalf("a one-file package with an entry point: %v", err)
 	}
 }
 
