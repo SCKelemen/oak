@@ -2823,6 +2823,24 @@ loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `write_all`, a function literal can capture local state and specialize to
 a direct call.
 
+For a header or an indexed record in memory, use `read_at(src, dst, offset)`
+and `write_at(dst, src, offset)`. Each accepts a `u64` byte offset, leaves
+the sequential cursor alone, and returns the number of bytes transferred.
+With `import("endian")`, a writer can backfill a frame length.
+
+```oak
+frame: [8]u8
+cursor: [1]u32 = [4]
+body: stream.Transfer = stream.write(span(&cursor), span(&frame), str_bytes("data"))
+length_be: [4]u8
+_ = endian.write_u32_be(span(&length_be), u32(0), body.count)
+patch: stream.Transfer = stream.write_at(span(&frame), view(&length_be), u64(0))
+```
+
+To exercise overlapping patches, short reads and large offsets, run
+`oak test --sim '^SimStreamPositioned$' --seed 42 --runs 500 examples/io/streamcopy/tests`.
+[Runnable positioned-transfer tests](../examples/io/streamcopy/tests/positioned_test.oak)
+
 Use `stream.read_limited` to read one length-prefixed message from a
 connection. Set `remaining[0]` to its length and reuse the counter with each
 read. The source sees at most that many bytes across all calls. A nonempty

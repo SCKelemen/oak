@@ -1,0 +1,121 @@
+package main
+
+import(testing)
+import("stream")
+
+// The first and last bytes guard the backing window. The reference visits
+// every backing index so even an offset of 2^64-1 needs no end calculation.
+PositionedStore: type = struct { actual: [66]u8, model: [66]u8 }
+
+positioned_step: (s: [*]PositionedStore, cap: u32, data: []u8, offset: u64, writing: Bool): () {
+  output: [66]u8
+  expected: [66]u8
+  i: u32 = 0
+  while i < len(output) {
+    output[i] = u8(173)
+    expected[i] = u8(173)
+    i = i + u32(1)
+  }
+  count: u32 = 0
+  i = u32(0)
+  while i < cap {
+    u64(i) >= offset && u64(i) - offset < u64(len(data)) ? {
+      j: u32 = u32_trunc_u64(u64(i) - offset)
+      writing ? { s[0].model[i + u32(1)] = data[j] } | { expected[j + u32(1)] = s[0].model[i + u32(1)] }
+      count = count + u32(1)
+    }
+    i = i + u32(1)
+  }
+  t: stream.Transfer = writing ? {
+    target: [*]u8 = span(&s[0].actual)
+    stream.write_at(target[u32(1):cap + u32(1)], data, offset)
+  } | {
+    backing: []u8 = view(&s[0].actual)
+    stream.read_at(backing[u32(1):cap + u32(1)], span(&output)[u32(1):len(data) + u32(1)], offset)
+  }
+  ok: Bool = t.status ? | .Ready => count == len(data) | .End => count < len(data) | _ => false
+  test_check(ok && t.count == count && t.cause == i32(0), u32(571))
+  i = u32(0)
+  while i < len(output) {
+    test_check(s[0].actual[i] == s[0].model[i] && output[i] == expected[i], u32(572))
+    i = i + u32(1)
+  }
+}
+
+TestStreamPositioned: (): () {
+  store: [1]PositionedStore
+  data: []u8 = str_bytes("a\x00cd")
+  offsets: [8]u64 = [0, 1, 3, 4, 5, 4294967295, 4294967296, 18446744073709551615]
+  i: u32 = 0
+  while i < len(offsets) {
+    j: u32 = 0
+    while j <= len(data) {
+      part: []u8 = data[u32(0):j]
+      positioned_step(span(&store), u32(4), part, offsets[i], true)
+      positioned_step(span(&store), u32(4), part, offsets[i], false)
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  // Patch a header and inspect it between two sequential operations.
+  frame: [4]u8
+  cursor: [1]u32
+  stream.write(span(&cursor), span(&frame), str_bytes("xx"))
+  stream.write_at(span(&frame), str_bytes("H"), u64(0))
+  out: [1]u8
+  stream.read_at(view(&frame), span(&out), u64(0))
+  stream.write(span(&cursor), span(&frame), str_bytes("yz"))
+  test_check(cursor[0] == u32(4) && out[0] == u8(72) && frame[2] == u8(121) && frame[3] == u8(122), u32(573))
+  cursor[0] = u32(1)
+  stream.read_at(view(&frame), span(&out), u64(3))
+  stream.read(span(&cursor), view(&frame), span(&out))
+  test_check(cursor[0] == u32(2) && out[0] == u8(120), u32(574))
+  empty: [*]u8
+  absent: []u8
+  empty_read: stream.Transfer = stream.read_at(absent, empty, u64(18446744073709551615))
+  empty_write: stream.Transfer = stream.write_at(empty, absent, u64(18446744073709551615))
+  test_check(stream.is_ready(empty_read.status) && stream.is_ready(empty_write.status) && empty_read.count == u32(0) && empty_write.count == u32(0), u32(575))
+}
+
+PropertyStreamPositioned: (data: []u8): () {
+  n: u32 = len(data) < u32(64) ? len(data) | u32(64)
+  store: [1]PositionedStore
+  part: []u8 = data[u32(0):n]
+  // Slide the same request across every possible offset of a 16-byte window.
+  i: u32 = 0
+  while i <= u32(17) {
+    positioned_step(span(&store), u32(16), part, u64(i), true)
+    positioned_step(span(&store), u32(16), part, u64(i), false)
+    i = i + u32(1)
+  }
+}
+
+SimStreamPositioned: (tape: []u8): () {
+  store: [1]PositionedStore
+  i: u32 = 0
+  while len(tape) - i >= u32(2) {
+    command: u8 = tape[i]
+    offset: u64 = u64(tape[i + u32(1)] % u8(48))
+    (command & u8(2)) != u8(0) ? { offset = offset + u64(4294967296) }
+    i = i + u32(2)
+    width: u32 = u32(command >> u8(2))
+    n: u32 = width < len(tape) - i ? width | len(tape) - i
+    positioned_step(span(&store), u32(37), tape[i:i + n], offset, (command & u8(1)) == u8(0))
+    i = i + n
+  }
+}
+
+FuzzStreamPositioned: (data: []u8): () {
+  len(data) < u32(10) ? { return }
+  offset: u64 = u64(0)
+  i: u32 = 0
+  while i < u32(8) { offset = (offset << u64(8)) | u64(data[i]); i = i + u32(1) }
+  (data[8] & u8(1)) == u8(0) ? { offset = u64(data[7] % u8(65)) }
+  cap: u32 = u32(data[9] % u8(65))
+  size: u32 = len(data) - u32(10)
+  n: u32 = size < u32(64) ? size | u32(64)
+  part: []u8 = data[u32(10):u32(10) + n]
+  store: [1]PositionedStore
+  positioned_step(span(&store), cap, part, offset, true)
+  positioned_step(span(&store), cap, part, offset, false)
+}
