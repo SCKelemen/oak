@@ -12,10 +12,10 @@ import (
 	"github.com/SCKelemen/oak/compiler"
 )
 
-// Propagation, backtracking and both record writers share SatLayout and state accessors.
+// Extract the production layout constructor alongside propagation, backtracking and the record writers.
 func TestOakSATPropagationExtraction(t *testing.T) {
 	got, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate", "sat_record_word", "sat_record_words", "sat_backtrack"}).Get()
+		EmitLeanRoots("Oak.SATPropagation", []string{"sat_propagate", "sat_record_word", "sat_record_words", "sat_backtrack", "sat_layout"}).Get()
 	if err != nil {
 		t.Fatal(err)
 	}

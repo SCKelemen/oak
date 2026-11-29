@@ -44,7 +44,8 @@ jobs:
         working-directory: spec/lean
         run: |
           lake build Oak.SATModelSoundness Oak.SATEnqueue Oak.SATWatchSearch Oak.SATWatchVisit Oak.SATWatchRelocation Oak.SATPropagationQueue Oak.SATWatchSemantics Oak.SATWatchLists Oak.SATRecordCopy Oak.SATHeap
-          lake build Oak.SATBacktrack
+          lake build Oak.SATBacktrack Oak.SATBacktrackLayout
+          lake env lean CheckSATBacktrackLayout.lean
           lake env lean CheckSATBacktrack.lean
           lake env lean CheckSATRecordCopy.lean
           lake env lean CheckSATHeap.lean
