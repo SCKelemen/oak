@@ -211,6 +211,7 @@ LS_RET_BLOCK: u32 = 13
 LS_LEAF_SP: u32 = 14
 LS_STMTS: u32 = 16
 LS_QUANT_DEPTH: u32 = 17
+LS_CONDITIONAL_DEPTH: u32 = 18
 
 lower_layout: (max_terms: u32, leaves: u32): Lower {
   sym_at: u32 = 0
@@ -2081,11 +2082,22 @@ step_cond: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
       push_frame_l(lw, w, F_COND, node_b(sx, node), u32(1))
     } | {
     phase == u32(1) ? {
-      w[f + u32(4)] = ret
-      w[f + u32(3)] = u32(2)
-      push_path(lw, w, b, node_a(sx, node) == IOP_OROR ? { t_not1(lw, w, b, ret) } | { ret })
-      push_frame_l(lw, w, F_COND, node_c(sx, node), u32(1))
+      guard: u32 = node_a(sx, node) == IOP_OROR ? t_not1(lw, w, b, ret) | ret
+      (is_const(lw, w, b, guard) && tvalue(lw, w, b, guard) == u64(0)) ? {
+        // The left operand decided; the right operand cannot write or trap.
+        pop_frame_l(lw, w)
+      } | {
+        w[f + u32(4)] = ret
+        w[f + u32(5)] = state(lw, w, LS_CONDITIONAL_DEPTH)
+        !is_const(lw, w, b, guard) ? {
+          set_state(lw, w, LS_CONDITIONAL_DEPTH, w[f + u32(5)] + u32(1))
+        } | { }
+        w[f + u32(3)] = u32(2)
+        push_path(lw, w, b, guard)
+        push_frame_l(lw, w, F_COND, node_c(sx, node), u32(1))
+      }
     } | {
+      set_state(lw, w, LS_CONDITIONAL_DEPTH, w[f + u32(5)])
       pop_path(lw, w)
       bop: u32 = node_a(sx, node) == IOP_OROR ? { BOP_OR } | { BOP_AND }
       set_state(lw, w, LS_RET, t_binary(lw, w, b, bop, t_truncate(lw, w, b, w[f + u32(4)], u32(1)), t_truncate(lw, w, b, ret, u32(1))))
@@ -2241,7 +2253,7 @@ step_stmts: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   } | {
     stmt: u32 = list_item(sx, start, index)
     kind: u32 = node_kind(sx, stmt)
-    ((kind == SYN_ASSIGN || kind == SYN_ASSIGNPLACE || kind == SYN_WHILE) && state(lw, w, LS_QUANT_DEPTH) != u32(0)) ? { fail_at(lw, w, u32(55)) } | { }
+    ((kind == SYN_ASSIGN || kind == SYN_ASSIGNPLACE || kind == SYN_WHILE) && (state(lw, w, LS_QUANT_DEPTH) != u32(0) || state(lw, w, LS_CONDITIONAL_DEPTH) != u32(0))) ? { fail_at(lw, w, u32(55)) } | { }
     last: Bool = index + u32(1) == count
     kind == SYN_VARDECL ? {
       typ: u32 = node_b(sx, stmt)

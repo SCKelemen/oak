@@ -8,7 +8,9 @@ reuses unchanged, and on [STABILITY](../spec/STABILITY.md) (what will stay),
 [STATUS](../spec/STATUS.md) (what exists) and [RELEASING](../RELEASING.md).
 The review's findings by area are summarized in
 [v1-review-2026-11.md](v1-review-2026-11.md), and its full reports are in
-[v1-review-2026-11/](v1-review-2026-11/README.md).
+[v1-review-2026-11/](v1-review-2026-11/README.md). Requests and defects that
+library work raised after the review are in
+[library-language-requests-2026-11.md](library-language-requests-2026-11.md).
 
 Sizes: **S** is up to two days, **M** up to two weeks, **L** up to two
 months, **XL** more. A work item cites the review report and item it comes
@@ -134,7 +136,7 @@ the release commit.
 | --- | --- | --- |
 | G10 One semantics | The interpreter, the C lane at every optimization level, the native lane and the WASI lane agree on values and output over the corpus and over generated programs, checked on every commit. A verdict names the source body it judged. | No such gate. The lane harness compares exit status only, drops a program whose C reference fails, and runs 2 of 8 lanes in CI. Confirmed disagreements in §2, one of them inside `--verified`. |
 | G11 Safe subset | No known way for safe code to reach undefined behavior. Emitted C is clean under AddressSanitizer and UndefinedBehaviorSanitizer over the corpus and the committed probe sets. A removed check is a discharged obligation. | Twelve distinct bounds and refinement defects and four open borrow holes on the C lane; bounds elision rests on pattern matching. |
-| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | Raw C and linker errors for duplicate definitions, a missing `main`, platform integer types, reserved names; a recursive record type overflows the compiler's stack; statements need no separator. |
+| G12 Fail-closed front end | No program the front end accepts fails in the C compiler; no input makes the compiler panic, hang or drop source text silently. | Raw C and linker errors for a missing `main`, platform integer types, reserved names; a recursive record type overflows the compiler's stack; statements need no separator. |
 | G13 True verdicts | A false or trapping theorem is never reported settled, in any solver mode or file form. A corpus of false theorems is a release gate. Everything stated is checked: theorems in test files, laws, `static_assert`. | Five unsound paths. Theorems in `*_test.oak` are checked by no tool. `static_assert` is decided by the C compiler. |
 | G14 Certified verdicts | Every settled row carries a certificate a kernel written in Oak checked. Caches hold certificates or are bound to the compiler's content hash, live in an owner-checked directory, and are never the only basis of a `--verified` build. | SAT verdicts are certified by two kernels. Diagram and enumeration verdicts are not. Verdict and solver caches are plain files in the temporary directory. |
 | G15 Lean replaced | No claim in the v1 evidence statement cites Lean. `oak prove` and its statuses name no external tool. See Q1 for how much of `spec/lean` must be gone. | 96 of 104 proved rows in `STATUS.md` cite Lean. The native corpus is 264 finite-domain theorems. |
@@ -187,6 +189,7 @@ this note's; the Sources column gives the reports' IDs.
 | A16 | Memory model: coherence and an irreflexive happens-before; one `acquire` mapping across the spec and both lanes. | CS-01, CS-02 | M, S |
 | A17 | Library and target defects the review confirmed: one-slot rings, `host_write` reporting success on failure, the WASI page shim, `SimWalRecovery`, `float_parse`, slice helpers of imported records, the linux/riscv64 dispatch probe, tail calls in Core Wasm, a WASI link that fails closed. | SC-07, SC-08, hosted H1, H5, H10, TXT-10, targets T3, WASM-03, WASM-04, DS-08, AR-08 | S each |
 | A18 | The standing gates: emitted C under both sanitizers at `-O0` and `-O2`; a lane differential on values and output over the corpus and generated programs; a build mode that keeps and asserts every elided check; the review's probe sets committed as regression suites; a lane harness that compares output and keeps every program. | CB-11, MS-W11, MS-W12, BO-7, BO-8, BO-10, APR-5, optimizer W3, N-03, SH-08, TS-16, AR-14 | M each |
+| A19 | Defects found after the review: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given, so a global array of cells can be lent; an unannotated integer binding on the C lane, broken by #835. | [requests](library-language-requests-2026-11.md) D1–D3, SC-20 | S each |
 
 A18 is what keeps the rest fixed. Without it the same classes of defect
 return with the next hundred commits.
@@ -291,6 +294,7 @@ memory-model litmus tests are 1.x (Q11).
 | L8 | The execution model stated as single-threaded; atomics in a compiler-known library. | CS-03, CS-04 | S |
 | L9 | The entry point, traps and exit status specified. | LDF-13, hosted H2, WASM-06 | S |
 | L10 | `STABILITY.md` rewritten with a row per surface; undecided text removed from chapters to be frozen; a change log with a CI rule; committed API snapshots and release notes as a compatibility gate; a written change process for 1.x. | LDF-11, LDF-12, DOC-06, APR-15, BO-11, PE-11, TP-09, CIR-13, RH-14 | S |
+| L11 | The requests from library work that shape signatures, decided before the library cut: a span reborrowed as a view, a mutable borrow of one record, function values that read the caller's storage, an index type bound to its array. Field parameters, a prefetch hint and const-length spans follow 1.0. | [requests](library-language-requests-2026-11.md) R1–R10, SC-04, SC-15, NET-02, BO-2 | M |
 
 ### S. The standard library cut (G7)
 
@@ -305,6 +309,7 @@ memory-model litmus tests are 1.x (Q11).
 | S7 | Crypto and randomness: opaque state, failures that cannot be dropped, `uuid` decoupled from the non-cryptographic generator, a wipe that survives optimization, official vectors in CI. | crypto C2–C5, C7, C9, TXT-07 | M |
 | S8 | Callback effect contracts decided before any callback-taking signature freezes. | NET-02 | M |
 | S9 | Documentation comments and a generated reference; a law file per v1 package. | SC-11, SC-12, CLI-10, DOC-10 | L |
+| S10 | Target constants the library needs, the cache-line size first: `rings` pads to 64 bytes and an Apple M4 has 128-byte lines. | [requests](library-language-requests-2026-11.md) R5 | S |
 
 ### T. Tools and contracts (G8, G5)
 
@@ -406,6 +411,26 @@ review holds about 340 more, each with a recommended answer.
 
 ## 8. How this note is kept
 
-Update the State column of §3 and the item tables as work lands, citing the
-commit or pull request. A finding is closed when its reproduction is in a
-regression suite and passes on `specification`.
+Work that lands is recorded in the table below, one line per review item, with
+the pull request and how it was checked. Update the State column of §3 when a
+gate's sentence stops being true. A finding is closed when its reproduction is
+in a regression suite and passes on `specification`. Until the review's probe
+sets are committed (A18), "re-run" means the reviewer's program was run again
+by hand with a compiler built from the named commit, which shows one shape and
+not the whole item.
+
+### Landed since the review
+
+| Row | Review item | What changed | By | Checked |
+| --- | --- | --- | --- | --- |
+| A1 | CB-01, a store whose index is a global | The index is read once, before the value. An index that is a call is still evaluated twice. | #835 | re-run at `1086c07e` |
+| A3 | optimizer W1, a global passed to an inlined callee that writes it | The argument is evaluated before the callee's write. | #835 | re-run at `1086c07e` |
+| A4 | CB-05, inferred declarations | The C lane takes the declared type from the checker. That broke unannotated integer bindings (A19). | #835 | re-run at `1086c07e` |
+| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | #835 | re-run at `1086c07e` |
+| A12 | CP-01, instance names | `pick[u8, u16]` and `pick_u8[u16]` no longer collide. | #835 | re-run at `1086c07e` |
+| A13 | CP-04 and DG-04, duplicate top-level names | A coded error, `OAK-T1003`, without a file name. A missing or ill-shaped `main` still reaches the linker. | #835 | re-run at `1086c07e` |
+| B3 | PE-01, obligations folded by name | A false theorem beside `<name>__base` and `<name>__step` is `refuted`. | #835 | re-run at `1086c07e` |
+| B3 | PE-04, theorems that read package state | The verdict no longer depends on evaluation order: the row is `open`. | #835 | re-run at `1086c07e` |
+| A5 | TP-01, bound arithmetic that wraps | The reviewer's program traps. | #835 | reported at `82645c09`, not re-run |
+| B1 | PE-03, traps under a quantifier binder | The Oak enumerator refuses such bodies, so guarded ones (`x == 0 \|\| y / x <= y`) are `open` on that path. | #835 | reported at `82645c09`, not re-run |
+| B5 | PE-07, a Lean binary that checks nothing | `--lean-binary /usr/bin/true` gives `open`. | #835 | reported at `82645c09`, not re-run |
