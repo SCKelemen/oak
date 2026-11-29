@@ -9466,6 +9466,10 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 	return scalar{}, nil, 0, false
 }
 
+func (g *generator) arrayIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // arrayAddress lowers `buf[i]` to a memory operand: a literal index inside
 // the array addresses its slot directly through sp; any other index goes
 // through the frame address of the array under the constant guard
@@ -9474,7 +9478,7 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 // load's destination, so it is returned separately).
 func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *token.Token) (address asm.Memory, indexReg, baseReg int, err error) {
 	size := int64(arr.elem.bits / 8)
-	elide := g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+	elide := g.arrayIndexProven(tok)
 	if k, isConst := constantValue(index); isConst && k >= 0 && k < arr.length {
 		// A constant element: its place — rebased through a temporary when
 		// the offset is past the load's immediate (a field far into a large
@@ -9525,12 +9529,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 	// checker admits the access from the facts on the path (the mask's
 	// bound, Oak.Assembler.masked_index_bound) or the compiler keeps this
 	// line's guards.
-	guard := true
-	if elide {
-		guard = false
-		g.elided++
-	}
-	return g.arrayAddressAt(arr, r, guard)
+	return g.arrayAddressAt(arr, r, !elide)
 }
 
 // indexHome is the register a 32-bit unsigned (or i32) index already lives
@@ -9590,6 +9589,8 @@ func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address 
 		if err := g.constantGuard(r, arr.length); err != nil {
 			return asm.Memory{}, 0, 0, err
 		}
+	} else {
+		g.elided++
 	}
 	idx := wr(r)
 	return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, r, releaseBase, nil
@@ -10072,7 +10073,10 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			if err := g.checkIndexRange(idxReg, idxType, arr.length); err != nil {
 				return err
 			}
-			address, idx, base, err = g.arrayAddressReg(arr, idxReg)
+			// A captured unsigned word is the same source index. Keep the
+			// machine checker's veto at this line, just as for a direct load.
+			elide := !idxType.signed && !idxType.wide() && g.arrayIndexProven(&s.Target.Token)
+			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
 		}
