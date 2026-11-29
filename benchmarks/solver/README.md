@@ -223,6 +223,32 @@ solver before timing. The `solver-cpu-ns/op` column measures the child process.
 go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
 ```
 
+### Decoding watch words in the native propagation loop
+
+Oak stores the variable or clause index above bit zero. The low bit selects
+the literal polarity or watch slot. Reading those bits directly removed four
+unsigned divisions from the ARM64 `sat_propagate` body and reduced it from
+362 to 350 instructions. The hosted C build emitted identical bytes for this
+function before and after the change.
+
+On an Apple M5 Max, the complete native proof requests for subtype completeness,
+subtype soundness, subtraction and offset used 3.6–6.2% less CPU in two
+independent batches of 20 and 32 pairs. The short alignment proof improved by
+0.6% and 1.1%. Hosted changes were within 0.6%. All five proof records and
+outputs matched across all four executables. The Lean checks in
+`spec/lean/CheckStrengthReduction.lean` establish the quotient and remainder
+identities for every unsigned 32-bit word. Verification of the complete native
+propagation loop compared its behavior on 92 inputs.
+[Paired CPU samples and binary, function and proof hashes](watch-word-decoding-arm64-2026-11-29.json).
+
+To run the same obligations on either revision, use the clause-engine
+benchmark above with this native function selection.
+
+```sh
+OAK_SOLVER_NATIVE=1 OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from \
+  go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=1x -count=20
+```
+
 ### Gate table growth on ARM64
 
 The clause engine starts with at most 8,192 active hash slots and doubles
