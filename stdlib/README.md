@@ -1523,8 +1523,9 @@ hold `len(base) + len(reference) + 1` bytes). `url_query_next(query, begin)`
 iterates `&`-separated `key=value` pairs as ranges; keys and values stay
 percent-encoded — decode them with the `encoding` package's
 `percent_decode`. Properties in `examples/testing/url_test.oak`: a generated
-reference parses back to the ranges it was built from, and dot-segment
-removal is idempotent and leaves no `.` or `..` segment.
+reference parses back to the ranges it was built from, dot-segment
+removal is idempotent and leaves no `.` or `..` segment, and a generated
+IPv6 literal is a host while the same literal damaged is not.
 
 Bracketed hosts accept IPv6 and IPvFuture literals. For IPv6, a single
 `::` can supply one or more missing groups, and a final dotted IPv4 address
@@ -1732,8 +1733,8 @@ DestinationTooSmall` with `path_ok`, `path_written`, `path_failure`,
 f64 and f32 to and from decimal text exactly, with the algorithm Go's
 `strconv` uses on its slow path: an 800-digit decimal in caller storage,
 shifted by powers of two, so no floating-point arithmetic takes part and
-every backend agrees byte for byte with `strconv.FormatFloat` and
-`strconv.ParseFloat`.
+every backend agrees byte for byte with `strconv.FormatFloat`, and with
+`strconv.ParseFloat` wherever that is correctly rounded.
 
 - `float_format(dst, value)` writes the shortest digit string that parses
   back to the same f64, in Go's `'g'`/-1 spelling: the exponent form when
@@ -1756,7 +1757,10 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
   (`float_parse_saturating` returns the signed infinity instead); underflow
   rounds to zero or a subnormal without error. `float_parse_f32` rounds once
   from the decimal to f32 (never through an f64), with the same saturating
-  variant.
+  variant. The value is exact however long the text is: the decimal keeps
+  the first 800 significant digits and whether a later one is nonzero, and
+  the decimal point is placed by every digit read and by the whole exponent,
+  so `1` followed by 800 zeros and `e-800` is 1.
 - Errors are the closed `FloatError = InvalidSyntax | OutOfRange |
   DestinationTooSmall`; every format checks the destination before its
   first store. Unwrappers: `float_ok`/`float_written`/`float_failure` for
@@ -1768,11 +1772,20 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
 rounding to even, `1e23`, the exponent-form threshold, specials, the
 subnormal boundary midpoints, thousand-digit inputs) in every form against
 Go, compiled and interpreted, and a differential test formats and parses
-thousands of random bit patterns, random decimal spellings, and exact
-midpoints between adjacent doubles, comparing every line with `strconv`.
-`examples/testing/float_test.oak` states the round trips as properties.
+thousands of random bit patterns, random decimal spellings, exact midpoints
+between adjacent doubles, and integer parts of more than 800 digits with a
+negative exponent, comparing every line with `strconv`. Where `strconv` is
+no reference (below) the expectation is the exact rational value rounded by
+`math/big`, which the tests show equal to `strconv` everywhere else.
+`examples/testing/float_test.oak` states the round trips as properties, and
+that a decimal parses to the same value wherever its point is written.
 Deviations from Go: digit-separating underscores and hexadecimal floats are
-rejected rather than accepted.
+rejected rather than accepted, and two kinds of text that
+`strconv.ParseFloat` misreads (as of Go 1.27.1) are read exactly. Its slow
+path places the decimal point by the 800 digits it kept, so
+`10000000000000001048576` followed by 778 zeros and `e-778` parses there as
+1.0000000000000001e+21; and it stops reading an exponent at 10000, so `1`
+followed by 9999 zeros and `e-100000` (1e-90001) parses there as 0.1.
 
 ## Unicode normalization
 
@@ -2866,8 +2879,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak` and `stdlib/crdt_seq.oak` (one
-package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
+`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -2972,6 +2985,27 @@ call that returns one has written nothing.
   `seq_valid(nodes, vv)`. Inserts and delta applications move O(n) words
   in this version (dense arrays); typing at the end by the actor whose ids
   sort last moves none.
+- **Canonical encoding** — one byte format per state type, the same bytes
+  for equal states at every replica whatever their histories, with a
+  decoder that accepts exactly what an encoder writes, checks everything
+  before its first store and never traps
+  ([106-crdt.md](../docs/spec/106-crdt.md) section 14 has the format byte
+  by byte). For each type `T`: `T_encoded_size(state…)` (the exact
+  length), `T_encode(dst, state…)` (bytes written; `Invalid` for a state
+  that is not `T_valid`, `Full` for a short buffer) and `T_decode(state…,
+  src)` (`Invalid` when `src` is not an encoding of the type, then
+  `ShapeMismatch` for another replica count, then `Full`), with `T` one of
+  `gcounter` (also any version vector), `pncounter`, `bcounter`, `lww`
+  (`lww_decode(src)` returns the register), `reg` (a max or min register
+  or a clock: one `u64`), `gset` (a 2P-Set is two), `lwwset`, `dots`
+  (`dots_encode(dst, entries, vv, cloud)`, `dots_decode(entries, vv,
+  cloud, src)` returning `DotSize`: every dot-store type) and `seq`
+  (`seq_encode(dst, nodes, vv)`, `seq_decode(nodes, vv, src)`; the index
+  is rebuilt with `seq_index`). Integers are LEB128; sorted keys are
+  written as gaps. Measured: 1.0 byte per G-Set element with small gaps,
+  4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
+  sequence and 8.5 per node of one edited at random with 63-bit values
+  (40 in memory).
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -2981,23 +3015,29 @@ generic in its value type (Oak's templates are first-order), a G- or
 PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
-tombstone reclamation, a run-length wire format, rich-text marks, a move
-operation and a JSON document type.
+tombstone reclamation, run-length coding in the encoding, rich-text marks,
+a move operation and a JSON document type; and a sync handshake or a
+frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
 LWW register with the maximum timestamp. The library checks shapes, actor
 ranges, and overflow, and `gset_valid`, `lwwset_valid`, `dots_valid` and
-`seq_valid` check structure on request; authenticating the sender, binding it to its
+`seq_valid` check structure on request, and the decoders make the same
+checks on bytes before they store anything; authenticating the sender, binding it to its
 actor index, and bounding timestamps are the caller's
 ([106-crdt.md](../docs/spec/106-crdt.md) section 8).
 
 Evidence: differential tests against Go models over generated traces
-(`compiler/e2e_stdlib_crdt*_test.go`), choice-tape properties and a gossip
-simulation (`examples/crdt`), and Lean proofs — over the extraction for the
+(`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
+in both directions, with mutated bytes; choice-tape properties, a gossip
+simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
-model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
+model-checked, not proved), and for the encoding the failure frames over
+the extraction and the round trip of the counters, registers and G-Set on
+a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
 
 ## The `testing/*` packages

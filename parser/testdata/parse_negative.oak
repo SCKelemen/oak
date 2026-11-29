@@ -61,7 +61,7 @@ fn bad12(x: i32): string =
 
 // 13. Invalid slice syntax
 bad13: []u8 = arr[0::4]
-// EXPECT_PARSE_ERROR: expected value expression
+// EXPECT_PARSE_ERROR: expected a slice bound after ':'
 
 // 14. Unclosed string
 bad14: string = "hello

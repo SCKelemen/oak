@@ -477,8 +477,9 @@ var ionativeSource string
 var objsimSource string
 
 // crdt is a library package only (import("crdt")): state-based replicated
-// data types with delta mutators over caller-owned storage, built on
-// causal_frontier's version vectors (stdlib/README.md).
+// data types with delta mutators and a canonical binary encoding over
+// caller-owned storage, built on causal_frontier's version vectors and
+// varint's LEB128 (stdlib/README.md).
 //
 //go:embed crdt.oak
 var crdtBaseSource string
@@ -489,7 +490,10 @@ var crdtDotsSource string
 //go:embed crdt_seq.oak
 var crdtSeqSource string
 
-var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
+//go:embed crdt_codec.oak
+var crdtCodecSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource + "\n" + crdtCodecSource
 
 // probabilistic/filters is a library package only
 // (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,

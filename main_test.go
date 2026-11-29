@@ -672,8 +672,8 @@ func TestProveCommand(t *testing.T) {
 		"decided   add_commutes: all 65536 cases",
 		"decided   cycle: all 3 cases",
 		"refuted   wrong: counterexample x = 255",
-		"decided   wide: at the bit level",
-		"decided   via_call: at the bit level",
+		"decided   wide: by word-level normalization",
+		"decided   via_call: by word-level normalization",
 		"open      recursive:",
 		"oak prove: 4 decided, 1 open, 1 refuted",
 	} {
@@ -698,7 +698,7 @@ func TestProveCommand(t *testing.T) {
 }
 
 // The verification example decides every row: refined domains
-// exhaustively, a u32 claim at the bit level, the protocol's invariant
+// exhaustively, a u32 claim by its normal forms, the protocol's invariant
 // inductively at the bit level, and its liveness under the declared
 // fairness.
 func TestProveVerificationExample(t *testing.T) {
@@ -709,7 +709,7 @@ func TestProveVerificationExample(t *testing.T) {
 	for _, want := range []string{
 		"decided   lookup_nonzero: all 8 cases",
 		"decided   irq_low: all 4 cases",
-		"decided   add_commutes: at the bit level",
+		"decided   add_commutes: by word-level normalization",
 		"decided   budget_bounded: invariant: base all 1 cases, step at the bit level",
 		"decided   quantum_live1: eventually Yielded: holds on all 3 reachable states under fair tick, fair resume",
 		"decided   quantum_live2: eventually Running -> Yielded",

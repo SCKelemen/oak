@@ -6,8 +6,12 @@ from pathlib import Path
 import shlex
 from statistics import median
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
+
+if sys.platform.startswith("linux"):
+    import resource
 
 
 def benchmark(binary, label, operations):
@@ -22,20 +26,41 @@ def benchmark(binary, label, operations):
     print(f"median {median(samples):.2f} ns/op")
 
 
-def compare_udp(binaries, args, label):
-    # Alternate the order so one client is not always measured on a cold host.
-    timings = {name: [] for name in binaries}
-    names = list(binaries)
+def compare_udp(binaries, workloads):
+    commands = {(name, label): [binary, *args] for name, binary in binaries.items()
+                for label, args in workloads.items()}
+    timings = {key: [] for key in commands}
+    cpu_times = {key: [] for key in commands}
+    switches = {key: [] for key in commands}
+    linux = sys.platform.startswith("linux")
+    keys = list(commands)
     for sample in range(6):
-        offset = sample % len(names)
-        for name in names[offset:] + names[:offset]:
+        offset = sample % len(keys)
+        order = keys[offset:] + keys[:offset]
+        if sample % 2:
+            order.reverse()
+        for key in order:
+            if linux:
+                before = resource.getrusage(resource.RUSAGE_CHILDREN)
             start = perf_counter_ns()
-            subprocess.run([binaries[name], *args], check=True)
+            subprocess.run(commands[key], check=True)
+            elapsed = perf_counter_ns() - start
             if sample:  # one warm-up process for each client
-                timings[name].append((perf_counter_ns() - start) / 20_000 / 1000)
-    for name, samples in timings.items():
+                timings[key].append(elapsed / 20_000 / 1000)
+                if linux:
+                    # Only the client exited in this interval. The echo peer
+                    # stays alive until all of its clients have finished.
+                    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+                    cpu = (after.ru_utime - before.ru_utime) + (after.ru_stime - before.ru_stime)
+                    cpu_times[key].append(cpu * 1_000_000 / 20_000)
+                    switches[key].append((after.ru_nvcsw - before.ru_nvcsw) / 20_000)
+    for (name, label), samples in timings.items():
         values = "  ".join(f"{n:.2f}" for n in samples)
         print(f"{name} {label}, median {median(samples):.2f} us/exchange ({values})")
+        if linux:
+            key = (name, label)
+            print(f"  client CPU {median(cpu_times[key]):.2f} us/exchange, "
+                  f"voluntary context switches {median(switches[key]):.3f}/exchange (medians)")
 
 
 def bench_udp(oak, package, directory):
@@ -46,14 +71,14 @@ def bench_udp(oak, package, directory):
         clients["C"] = directory / "c-udp"
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O2", package / "udp/client.c",
                         "-o", clients["C"]], check=True)
-    compare_udp(clients, [], "UDP loopback")
-    compare_udp(clients, ["--burst"], "UDP loopback (16-packet bursts)")
+    compare_udp(clients, {"UDP loopback": [], "UDP loopback (16-packet bursts)": ["--burst"]})
     with subprocess.Popen([clients["Go"], "--echo"], stdout=subprocess.PIPE, text=True) as peer:
         try:
             address = peer.stdout.readline().strip()
             if not address:
                 raise RuntimeError("UDP echo peer did not publish its address")
-            compare_udp(clients, [address], "UDP echo")
+            compare_udp(clients, {"UDP echo": [address], "connected UDP echo": ["--connected", address],
+                                  "connected UDP echo (16-packet bursts)": ["--connected-burst", address]})
         finally:
             peer.terminate()
 

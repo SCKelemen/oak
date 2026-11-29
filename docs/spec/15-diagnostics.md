@@ -100,6 +100,22 @@ with and without layout by `parser/codes_test.go`; the constants live in
 | `OAK-P1005` | The scanner could not form a token, such as an unclosed string or an illegal character. |
 | `OAK-P1006` | A numeric literal does not parse or is out of range. |
 
+A syntax error reaches the user as the parser recorded it. `Compilation.Parse`
+and the package loader return the parser's diagnostics, each with its code,
+its range and the file it was found in, as a `DiagnosticError` of phase
+`syntax`; no stage reduces one to its message. So every command that compiles
+source (`oak build`, `vet`, `run`, `test`, `prove`) prints
+`error[<code>]: <path>:<line>:<column>: <message>`, for a single file and
+for a package directory. `<path>` is the path the source was given under for
+a single file and the file's absolute path in a package build, as for any
+other diagnostic of that build; `oak test` names the assembled source of a
+package without clauses (`110-testing.md`). An error from a parser site that
+has no specific code yet carries the fallback `OAK-P0000` and the same
+position. `compiler/syntax_codes_test.go` asserts the codes, positions and
+files on each route and `syntax_diagnostics_cli_test.go` the output of each
+command; each core syntax code also has a public-pipeline case in
+`compiler/testdata/diagnostics`.
+
 Two lowering-shape conditions carry the `M` prefix for stability although
 they are not module conditions: `OAK-M0301` (protocol declaration shape,
 `112-protocols.md` §1) and `OAK-M0401` (the propagation form, `10-syntax.md`
@@ -202,6 +218,25 @@ this operation requires N = M, but Oak cannot prove that relationship
 An expanded "explain" view may expose internal normalized propositions for
 compiler engineers and advanced users, but ordinary diagnostics lead with
 source-level semantics.
+
+A message that names two types says that they differ, so it never gives two
+different types one spelling. Two different types can be spelled alike: an
+instance of a generic record is spelled by its symbol (`Box[u8]` is
+`Box_u8`), and a type position that writes that symbol where nothing
+declares the name is another type. A type checker message that names such a
+pair follows each spelling with what tells it apart:
+
+```text
+argument 1: expected Box_u8 (a type name with no declaration), got Box_u8 (the instance Box[u8])
+```
+
+Where the name sits inside the type, the note names it
+(`[2]Box_u8 (Box_u8 is the instance Box[u8])`). Where nothing nameable
+tells the two apart, as with two type parameters called `T`, the message
+still says that they are different types
+(`T (type 1 of the 2 spelled this way)`). Types are told apart by the
+checker's identity judgment, never by comparing their spellings, and a
+message whose types are spelled apart is unchanged.
 
 ## 5. Inference diagnostics
 
@@ -412,6 +447,19 @@ All human-facing source locations should be able to project to:
 A renderer must not estimate a range from byte length when exact source spans are
 available.
 
+The parser never drops source text. A statement or an expression it cannot
+finish is a syntax error at the token where it stopped, never an absent
+node: `return ,` is `OAK-P1002` at the comma, not a block that lacks the
+`return` and builds as a different program. A source the parser accepts
+without a diagnostic is therefore whole in its tree: every statement is
+there, and no node lacks a child its grammar requires. Each production
+reports its own failure; a statement that parses to nothing without an
+error is reported by the statement list that holds it (`OAK-P1001`), and
+`;`, the empty statement, is the one statement without a node. A tree built
+beside a diagnostic is partial, but a tool can still walk and print it: a
+node whose required child did not parse is left out, not kept without the
+child (`parser/dropped_input_test.go`, and `FuzzParse` on arbitrary input).
+
 The parser owns the position of every syntax error. A token that cannot
 begin a statement — an extra `}` after a function body, a stray `)` — is
 reported at that token by the parser (`unexpected '}': no block is open
@@ -421,6 +469,13 @@ inconsistency (§13), never the first report of a syntax mistake. Found
 when an unbalanced brace in a standard-library module surfaced only as
 that positionless message in the lowering stage
 (`parser/unbalanced_brace_test.go`).
+
+Every syntax error names a place in its source. A token the grammar
+requires beyond the end of the input is reported at the end of the input,
+whatever the token source answers with there: no diagnostic names a line 0
+(`parser/truncated_input_test.go`; `compiler/syntax_codes_test.go` cuts every
+accepted-syntax case at every character and checks each error of each
+prefix).
 
 ## 11. Determinism
 

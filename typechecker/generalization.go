@@ -462,6 +462,13 @@ func isNonCapturingBuiltin(name string) bool {
 		"len", "is_valid_utf8", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
 		return true
 	}
+	// Layout introspection and static_assert are compile-time facts of a
+	// type (docs/spec/40-records.md §6b), not values a body captures
+	// (docs/spec/25-type-inference.md §7): a template that asks
+	// size_of[T]() stays generic and instantiates at a second type.
+	if layoutBuiltinNames[name] || name == "static_assert" {
+		return true
+	}
 	if FloatIntrinsicName(name) {
 		return true
 	}
@@ -483,6 +490,79 @@ func patternBindingNames(pattern ast.Pattern) []string {
 	}
 	visit(pattern)
 	return names
+}
+
+// resolveTemplateBarriers computes, for every package-level function, the
+// barriers that fix a generic function's own type parameters at their first
+// instantiation (docs/spec/25-type-inference.md section 7: generalization
+// may not duplicate or widen authority). They are the authority barriers
+// without the evidence package-level bindings contribute. A global's type
+// is declared or comes from its constant initializer, so reading or writing
+// it cannot reach state at a type that depends on a type parameter, and
+// each specialization's body is still checked at its concrete types. An
+// unsafe block, an unresolved name or a method of unknown authority still
+// binds, in the function and in every package-level function that reaches
+// it. Barriers only accumulate, so the iteration terminates over the finite
+// barrier bitset, as resolvePredeclaredFunctionBarriers does.
+func (tc *TypeChecker) resolveTemplateBarriers(program *ast.Program) {
+	tc.templateBarriers = make(map[string]GeneralizationBarrier)
+	globals := make(map[string]bool)
+	var functions []*ast.FunctionStatement
+	for _, statement := range program.Statements {
+		switch s := statement.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				globals[s.Name.Value] = true
+			}
+		case *ast.FunctionStatement:
+			if s != nil && s.Name != nil && s.Receiver == nil {
+				if _, ok := tc.env.Get(s.Name.Value); ok {
+					functions = append(functions, s)
+					tc.templateBarriers[s.Name.Value] = 0
+				}
+			}
+		}
+	}
+	for {
+		// Callees are read at their template barriers, not their full ones.
+		overlay := NewEnclosedTypeEnvironment(tc.env)
+		for _, fn := range functions {
+			if scheme, ok := tc.env.Get(fn.Name.Value); ok && scheme != nil {
+				copied := *scheme
+				copied.GeneralizationBarriers = tc.templateBarriers[fn.Name.Value]
+				overlay.Set(fn.Name.Value, &copied)
+			}
+		}
+		changed := false
+		for _, fn := range functions {
+			scheme, ok := overlay.Get(fn.Name.Value)
+			if !ok || scheme == nil {
+				continue
+			}
+			facts := functionStatementCaptureFactsWithBound(fn, functionFactsEnv(fn, scheme, overlay), globals)
+			if joined := tc.templateBarriers[fn.Name.Value] | facts.Barriers; joined != tc.templateBarriers[fn.Name.Value] {
+				tc.templateBarriers[fn.Name.Value] = joined
+				changed = true
+			}
+		}
+		if !changed {
+			return
+		}
+	}
+}
+
+// functionFactsEnv scopes fn's parameters, at the types of its signature,
+// over env for capture analysis.
+func functionFactsEnv(fn *ast.FunctionStatement, scheme *TypeScheme, env *TypeEnvironment) *TypeEnvironment {
+	factsEnv := NewEnclosedTypeEnvironment(env)
+	if signature, ok := scheme.Type.(*FunctionType); ok && len(signature.Parameters) == len(fn.Parameters) {
+		for i, parameter := range fn.Parameters {
+			if parameter != nil && parameter.Name != nil {
+				factsEnv.SetType(parameter.Name.Value, signature.Parameters[i])
+			}
+		}
+	}
+	return factsEnv
 }
 
 // functionStatementCaptureFacts treats a named function declaration as the

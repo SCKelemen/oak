@@ -162,3 +162,69 @@ next:
 		})
 	}
 }
+
+func TestScalarTailDispatch(t *testing.T) {
+	const decl = "route: (n: u32, x: u64) -> u64"
+	const dispatch = "n == u32(0) ? x | (n == u32(1) ? first(n, x) | second(x))"
+	const code = `  bind w0 = n
+  bind x1 = x
+  cbnz w0, choose
+  mov x0, x1
+  ret
+choose:
+  cmp w0, #1
+  b.ne other
+  b first
+other:
+  mov x0, x1
+  b second`
+	const same = `  bind w0 = n
+  bind x1 = x
+  cbz w0, next
+  add x1, x1, #1
+next:
+  b first`
+	framed := strings.NewReplacer(
+		"  cbnz", "  frame 16\n  sub sp, sp, #16\n  cbnz",
+		"  ret", "  add sp, sp, #16\n  ret",
+		"  b first", "  add sp, sp, #16\n  b first",
+		"  b second", "  add sp, sp, #16\n  b second",
+	).Replace(code)
+	first, err := parseSignatureWithBody("first: (n: u32, x: u64) -> u64 = route(n,x)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := parseSignatureWithBody("second: (x: u64) -> u64 = route(u32(0),x)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, source, code, wantDeps string
+	}{
+		{"three exits", dispatch, code, "first,second"},
+		{"framed exits", dispatch, framed, "first,second"},
+		{"second peer keeps frame", dispatch, strings.Replace(framed, "add sp, sp, #16\n  b second", "b second", 1), ""},
+		{"wrong guard", dispatch, strings.Replace(code, "b.ne", "b.eq", 1), ""},
+		{"wrong destination", dispatch, strings.Replace(code, "b first", "b second", 1), ""},
+		{"wrong payload", dispatch, strings.Replace(code, "other:\n  mov x0, x1", "other:\n  mov w0, w1", 1), ""},
+		{"extra return", dispatch, strings.Replace(code, "b first", "ret", 1), ""},
+		{"falls off a leaf", dispatch, strings.TrimSuffix(code, "  b second"), ""},
+		{"undeclared target", dispatch, strings.Replace(code, "b second", "b third", 1), ""},
+		{"trapping sibling argument", strings.Replace(dispatch, "second(x)", "second(x / x)", 1), code, ""},
+		{"same destination with different words", "n == u32(0) ? first(n,x) | first(n,x+u64(1))", same, "first"},
+		{"same destination loses update", "n == u32(0) ? first(n,x) | first(n,x+u64(1))", strings.Replace(same, "#1", "#0", 1), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := tailTestFunction(t, decl, tc.code, first)
+			fn.Callees["second"] = second
+			sig, err := parseSignatureWithBody(decl + " = " + tc.source)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := Verify(fn, sig, sig.Body)
+			if tc.wantDeps == "" && v.Kind == VerdictProven || tc.wantDeps != "" && (v.Kind != VerdictProven || strings.Join(v.Callees, ",") != tc.wantDeps) {
+				t.Fatalf("unexpected verdict %+v", v)
+			}
+		})
+	}
+}

@@ -18,6 +18,7 @@ import (
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/callgraph"
 )
 
 const (
@@ -115,7 +116,8 @@ func AnalyzeProgram(program *ast.Program) *Result {
 		edges[name] = collectCallEdges(functions[name], functions)
 	}
 
-	components := stronglyConnectedComponents(names, edges)
+	components := callgraph.Components(names, func(name string) []callEdge { return edges[name] },
+		func(edge callEdge) string { return edge.callee })
 
 	// Tarjan emits components callees-first, which is exactly the certificate
 	// order: rank(callee SCC) < rank(caller SCC), equal ranks inside an SCC.
@@ -666,60 +668,4 @@ func countCalls(expr ast.Expression, name string) int {
 		walkExpr(expr)
 	}
 	return count
-}
-
-// stronglyConnectedComponents runs Tarjan's algorithm over the call graph.
-// Components are emitted callees-first (reverse topological order of the
-// condensation), which doubles as the rank certificate order.
-func stronglyConnectedComponents(names []string, edges map[string][]callEdge) [][]string {
-	index := make(map[string]int)
-	lowlink := make(map[string]int)
-	onStack := make(map[string]bool)
-	var stack []string
-	var components [][]string
-	next := 0
-
-	var strongConnect func(name string)
-	strongConnect = func(name string) {
-		index[name] = next
-		lowlink[name] = next
-		next++
-		stack = append(stack, name)
-		onStack[name] = true
-
-		for _, edge := range edges[name] {
-			callee := edge.callee
-			if _, visited := index[callee]; !visited {
-				strongConnect(callee)
-				if lowlink[callee] < lowlink[name] {
-					lowlink[name] = lowlink[callee]
-				}
-			} else if onStack[callee] {
-				if index[callee] < lowlink[name] {
-					lowlink[name] = index[callee]
-				}
-			}
-		}
-
-		if lowlink[name] == index[name] {
-			var component []string
-			for {
-				top := stack[len(stack)-1]
-				stack = stack[:len(stack)-1]
-				onStack[top] = false
-				component = append(component, top)
-				if top == name {
-					break
-				}
-			}
-			components = append(components, component)
-		}
-	}
-
-	for _, name := range names {
-		if _, visited := index[name]; !visited {
-			strongConnect(name)
-		}
-	}
-	return components
 }
