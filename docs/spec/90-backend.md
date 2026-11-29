@@ -352,9 +352,10 @@ span is read at the cost of the field, not the record
 (`50-borrowing.md` §8e). The same holds for an aggregate element of an
 owned array — a row of a `[N][M]T` grid, a record of a `[N]R` table: an
 unproven `a[i][j]` or `a[i].f` bounds-checks the index and selects the
-element by address (`a.v[ oak_lv_idx(i, N) ]`), never by value. The
-ternary form (`oak_index`), which yields an rvalue and would copy the
-whole element, is reserved for scalar elements.
+element in place (`a.v[ oak_lv_idx(i, N) ]`). Scalar elements use
+the private `oak_0index` macro, which checks the index once. Its
+digit-prefixed suffix keeps the C name `oak_index` available to an Oak
+function named `index`.
 
 ## 8a. Constant globals
 
@@ -667,7 +668,7 @@ specifies: a parameter is the callee's own copy (no copy-in prologue), a
 return is a copy, whole-array assignment and initializing a record field
 from an array binding are plain assignments, and a tagged-union payload of
 array type is stored and matched like any other. Element access spells
-`.v` before the index and keeps its bounds check (`oak_index`, `oak_store`,
+`.v` before the index and keeps its bounds check (`oak_0index`, `oak_store`,
 `oak_lv_idx` take the array member); `view(&a)` / `span(&a)` borrow `a.v`
 with the static length; `a[lo:hi]` over an owned array is a compound-literal
 view whose bounds are checked against the static length before the pointer

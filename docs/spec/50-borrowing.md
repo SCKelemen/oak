@@ -1408,7 +1408,7 @@ bound: `free_stack[u32(i)]` under `i < max_pages` for `i: u16` is proven
 (widenedIndex; the widening is the identity on the value).
 
 In the emitted C a proven access is `( v ).base[ i ]` or `regs[ i ]`; an
-unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_index`, or
+unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_0index`, or
 `oak_store` — asserted by tests on both sides, with an out-of-range
 unproven access still trapping. This is roadmap milestone 8's first
 increment (`docs/notes/roadmap-authority-resources.md`) and the seed of
@@ -1424,7 +1424,7 @@ bounds. A loop `while i < limit` then proves `v[i]` (the OS pilot's resync
 loop over a fixed table with a caller-supplied count; Zig's `for` over a
 bounded slice, spelled in Oak). Pinned with the guarded, folded,
 saturated, and doubly read shapes in `compiler/e2e_bounded_loops_test.go`:
-none carries `oak_index`.
+none carries `oak_0index`.
 
 **Proof through a helper.** Facts do not cross a call: `byte_at(buf, i)`
 inside a guarded loop is checked inside `byte_at`, whose parameter is

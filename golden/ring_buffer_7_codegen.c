@@ -370,7 +370,7 @@ static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) 
 
 /* bounds-checked owned-array indexing: out-of-range traps, never UB */
 static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }
-#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
+#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
 /* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */
 static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }
 
@@ -517,7 +517,7 @@ OAK_INLINE void oak_push( u8 v ) {
 // @signature: fn main() -> i32
 i32 oak_main(  ) {
 oak_push( ((u8)( 7 )) )  ;
-    return oak_add_i32( ((i32)( oak_index( events.buffer.v, 8, (u64)( events.head ) ) )), oak_conv_i32_bits_u32( events.count ) )  ;
+    return oak_add_i32( ((i32)( oak_0index( events.buffer.v, 8, (u64)( events.head ) ) )), oak_conv_i32_bits_u32( events.count ) )  ;
 }
 
 int main(void) {

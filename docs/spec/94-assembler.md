@@ -2700,7 +2700,7 @@ through the checker's own idiom — the index in a 32-bit scratch register,
 `cmp wI, wL` then `b.hs <trap>` immediately before the access, then
 `ldr`/`ldrb`/`ldrsh`/`str`/… `[xBase, wI, uxtw #log2(elem)]` — so every
 element access is bounds-checked (out of range traps, as the C backend's
-`oak_index` does), stores need a writable span, and the checker's
+`oak_0index` does), stores need a writable span, and the checker's
 index-fact rule admits the access rather than trusting it. A self-call in
 result position lowers to a loop: the arguments into the parameter slots,
 then a jump to the header after the prologue — constant stack depth, as
@@ -4425,7 +4425,7 @@ against a constant register (`li`) proves `idx < K`; the fall-through of
 element size makes `r` the address of one element — a region of `2^s`
 bytes, writable iff the span is; `r` may be the base register itself (the
 write forgets the span, the region takes its place). GCC's shape for the
-prelude's `oak_index` at `-O1` is admitted as well: `bgeu idx, len` on the
+prelude's `oak_0index` at `-O1` is admitted as well: `bgeu idx, len` on the
 *raw* pair, with both registers unmodified widened `u32` parameters (the
 index a scalar, the length a span's), proves the low halves' order
 (`index_guard_widened`: sign extension preserves the unsigned order of
@@ -4740,7 +4740,7 @@ guarded idiom right before the memory instruction: the index zero-extended
 (a canonical u32 is sign-extended; the guard compares 64-bit values), `bgeu
 idx, n, trap`, `slli` by the element's log, `add` to the bound base, then
 `lw`/`lh`/`lhu`/`lb`/`lbu`/`ld` (or `sw`/`sh`/`sb`/`sd` through a writable
-span) at offset 0 — so an index at or past the length traps as `oak_index`
+span) at offset 0 — so an index at or past the length traps as `oak_0index`
 does and the checker's own rule admits the access. `len(v)` is `sext.w` of
 the normalized length. A span kernel is a leaf on this lane for now: a
 call clobbers the bound pair and the checker keys the span's facts on it

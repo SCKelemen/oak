@@ -144,7 +144,7 @@ theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) 
 
 ```c
 static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }
-#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
+#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
 static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }
 #define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 ```
