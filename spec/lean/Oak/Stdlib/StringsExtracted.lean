@@ -230,13 +230,13 @@ def utf32_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (1 : UInt32)
 
 def utf8_value2 (first : UInt32) (second : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32)))
+  pure (((first <<< (6 : UInt32)) + second) - (12416 : UInt32))
 
 def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32)))
+  pure ((((first <<< (12 : UInt32)) + (second <<< (6 : UInt32))) + third) - (925824 : UInt32))
 
 def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32)))
+  pure (((((first <<< (18 : UInt32)) + (second <<< (12 : UInt32))) + (third <<< (6 : UInt32))) + fourth) - (63447168 : UInt32))
 
 def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
   let info : UInt32 := ((UTF8_LEAD.getD (first &&& (255 : UInt32)).toNat (0 : UInt8)).toUInt32)

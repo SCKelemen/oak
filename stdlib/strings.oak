@@ -36,9 +36,15 @@ pub utf32_width: (value: u32): u32 = u32(1)
 // read (UTF8_LEAD, utf8_sequence_width) is the leaf's stdlib/utf8_table.oak,
 // compiled into this package so it inlines into the loads below.
 
-utf8_value2: (first: u32, second: u32): u32 = ((first & u32(31)) << u32(6)) | (second & u32(63))
-utf8_value3: (first: u32, second: u32, third: u32): u32 = ((first & u32(15)) << u32(12)) | ((second & u32(63)) << u32(6)) | (third & u32(63))
-utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 = ((first & u32(7)) << u32(18)) | ((second & u32(63)) << u32(12)) | ((third & u32(63)) << u32(6)) | (fourth & u32(63))
+// Both callers have validated the lead and continuation prefixes. Weight the
+// whole bytes by powers of 64, then subtract the fixed prefix contribution.
+// For three bytes, for example, that bias is (0xe0 << 12) + (0x80 << 6) + 0x80.
+utf8_value2: (first: u32, second: u32): u32 =
+  (first << u32(6)) + second - u32(0x3080)
+utf8_value3: (first: u32, second: u32, third: u32): u32 =
+  (first << u32(12)) + (second << u32(6)) + third - u32(0xe2080)
+utf8_value4: (first: u32, second: u32, third: u32, fourth: u32): u32 =
+  (first << u32(18)) + (second << u32(12)) + (third << u32(6)) + fourth - u32(0x3c82080)
 
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.

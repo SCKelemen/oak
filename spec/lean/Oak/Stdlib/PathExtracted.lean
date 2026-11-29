@@ -505,13 +505,13 @@ def utf8_sequence_width (first : UInt32) (second : UInt32) (third : UInt32) (fou
   pure (if (info == (0 : UInt32)) then (0 : UInt32) else (if (info == (1 : UInt32)) then (1 : UInt32) else (if ((decide (second < ((UTF8_SECOND_LO.getD kind.toNat (0 : UInt8)).toUInt32))) || (decide (second > ((UTF8_SECOND_HI.getD kind.toNat (0 : UInt8)).toUInt32)))) then (0 : UInt32) else (if (width == (2 : UInt32)) then (2 : UInt32) else (if ((third &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (if (width == (3 : UInt32)) then (3 : UInt32) else (if ((fourth &&& (192 : UInt32)) != (128 : UInt32)) then (0 : UInt32) else (4 : UInt32))))))))
 
 def utf8_value2 (first : UInt32) (second : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (((first &&& (31 : UInt32)) <<< (6 : UInt32)) ||| (second &&& (63 : UInt32)))
+  pure (((first <<< (6 : UInt32)) + second) - (12416 : UInt32))
 
 def utf8_value3 (first : UInt32) (second : UInt32) (third : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure ((((first &&& (15 : UInt32)) <<< (12 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (third &&& (63 : UInt32)))
+  pure ((((first <<< (12 : UInt32)) + (second <<< (6 : UInt32))) + third) - (925824 : UInt32))
 
 def utf8_value4 (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (fuel : Nat) : Option (UInt32) := do
-  pure (((((first &&& (7 : UInt32)) <<< (18 : UInt32)) ||| ((second &&& (63 : UInt32)) <<< (12 : UInt32))) ||| ((third &&& (63 : UInt32)) <<< (6 : UInt32))) ||| (fourth &&& (63 : UInt32)))
+  pure (((((first <<< (18 : UInt32)) + (second <<< (12 : UInt32))) + (third <<< (6 : UInt32))) + fourth) - (63447168 : UInt32))
 
 def utf8_decode_bytes (first : UInt32) (second : UInt32) (third : UInt32) (fourth : UInt32) (remaining : UInt32) (offset : UInt32) (fuel : Nat) : Option (Result_TextScalar_TextError) := do
   let r1 ← utf8_sequence_width first second third fourth fuel

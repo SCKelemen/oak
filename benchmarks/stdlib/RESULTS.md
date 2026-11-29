@@ -25,6 +25,14 @@ Holding Linux fixed and changing only the compiler gave 34.5 µs with GCC
 and 8.5 µs with Zig 0.15.2's Clang on the optimized ASCII workload. On the
 mixed input the same builds took 272 and 303 µs respectively.
 
+A subsequent change to the shared UTF-8 decoder subtracts the contribution
+of the validated prefix bits after adding the shifted bytes. Apple Clang's
+`-Rpass=inline -Rpass-missed=inline` reports show that the helper's cost fell
+from 225 to 190 against a threshold of 225. At `-O2` the helper then inlines
+into all three writers. In a separate paired run, mixed UTF-16 unit conversion
+fell from 265 to 123 µs on macOS and measured 314 and 313 µs on Linux GCC.
+Direct Wasmtime fuel for this mixed conversion fell a further 0.6%.
+
 Reproduce the current ASCII and mixed workloads with the standard runner.
 Setup verifies every output code unit. The Go comparison validates UTF-8
 and encodes into a reusable destination of the same capacity.
