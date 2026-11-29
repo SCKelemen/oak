@@ -106,9 +106,30 @@ type IndexProof struct {
 	Dependencies []string
 }
 
-// IndexProven reports whether the element access at tok was proven in range.
+// IndexProven reports whether the element access at tok was proven in
+// range, which lets a backend elide its check. Under the elision audit
+// (SetElisionAudit; `--sanitize=elision`, docs/spec/115-tooling.md section
+// 1a) it reports false for every access, so every backend keeps every
+// check: a check that fails where the plain build elided it is an unsound
+// proof, a compiler bug. The proofs themselves are unchanged (IndexProof).
 func (tc *TypeChecker) IndexProven(tok token.Token) bool {
-	return tc.provenIndices[positionKey(tok)]
+	return !tc.auditElision && tc.provenIndices[positionKey(tok)]
+}
+
+// SetElisionAudit keeps every check the checker proved unnecessary
+// (IndexProven).
+func (tc *TypeChecker) SetElisionAudit(on bool) { tc.auditElision = on }
+
+// ProvenIndexCount is the number of element accesses proven in range: the
+// checks a build elides, and an elision audit keeps.
+func (tc *TypeChecker) ProvenIndexCount() int {
+	count := 0
+	for _, proven := range tc.provenIndices {
+		if proven {
+			count++
+		}
+	}
+	return count
 }
 
 // IndexProof returns the checked proposition for the element access at tok.

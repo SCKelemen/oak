@@ -163,3 +163,40 @@ func TestReportedBy(t *testing.T) {
 		}
 	}
 }
+
+// The elision audit is Oak's own sanitizer: compiled in, so it combines
+// with every runtime sanitizer, needs no C flag, and every target carries
+// it, core/wasm32 and foreign targets included.
+func TestElisionAudit(t *testing.T) {
+	set, err := ParseSanitizers("elision,address")
+	if err != nil || set.String() != "address,elision" {
+		t.Fatalf("got %q, %v", set, err)
+	}
+	if got := set.Runtime().String(); got != "address" {
+		t.Errorf("runtime subset %q", got)
+	}
+	host := target.Target{OS: target.OSDarwin, Arch: target.ArchArm64}
+	flags := set.compileFlags(host, host)
+	if !slices.Contains(flags, "-fsanitize=address") || slices.ContainsFunc(flags, func(f string) bool { return strings.Contains(f, "elision") }) {
+		t.Errorf("flags %q", flags)
+	}
+	alone := Sanitizers{Elision}
+	if flags := alone.compileFlags(host, host); flags != nil {
+		t.Errorf("the audit alone passes C flags: %q", flags)
+	}
+	for _, other := range []target.Target{
+		{OS: target.OSCore, Arch: target.ArchWasm32},
+		{OS: target.OSFreestanding, Arch: target.ArchRiscv64},
+		{OS: target.OSLinux, Arch: target.ArchAmd64},
+	} {
+		if err := alone.checkFor(other, host); err != nil {
+			t.Errorf("elision for %s: %v", other, err)
+		}
+		if alone.trappingFor(other, host) {
+			t.Errorf("elision alone traps for %s", other)
+		}
+	}
+	if env := alone.environment(host, host, nil); len(env) != 0 {
+		t.Errorf("the audit sets runtime options: %q", env)
+	}
+}

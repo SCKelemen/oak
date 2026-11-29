@@ -135,12 +135,19 @@ acquire (CS-12).
 
 ### Layer 2: checkers only Oak can build
 
-1. **Elision audit** (`--sanitize=elision`, size S). Every check the
-   compiler elided under a proof stays in the program. If one fires, the
-   program reports "elided check fired: proof <id> at file:line": that is a
-   compiler bug, not a program bug. It works on the C and native backends
-   alike, because both consult `IndexProven`. It targets the soundness bug
-   class the review found most often.
+1. **Elision audit** (`--sanitize=elision`, size S; first version landed
+   with this note's second PR). Every check the compiler elided under a proof
+   stays in the program: `IndexProven` answers false under the audit, so the
+   C, Metal and native backends all keep their checks through their ordinary
+   checked paths, and the index is evaluated exactly as in any build. A
+   check that fails where the plain build elided it is an unsound proof, a
+   compiler bug. It targets the soundness bug class the review found most
+   often.
+   - Next: give such a failure its own message ("an elided check failed at
+     file:line: the compiler proved it in range") rather than the ordinary
+     trap.
+   - Next: extend the audit to the native backend's own reduction rewrites
+     (`rewriteProvenIndex`).
 2. **Unsafe and FFI checker** (size M to L; the Miri analog). Tests run
    under the checked interpreter with ownership and provenance kept for
    `c.Ptr`, `Buffer` and `c.borrow`, and models for allocation and
