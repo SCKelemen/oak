@@ -105,12 +105,36 @@ func TestE2EStdlibNormalize(t *testing.T) {
   fail == u32(0) && normalize_written(normalize_nfc_size(view(&decomposed))) != u32(2) ? { fail = u32(203) }
   // MAYBE path: a base followed by a combining mark that does compose is not NFC.
   fail == u32(0) && normalize_is_nfc(view(&decomposed)) ? { fail = u32(204) }
-  // A short destination fails with DestinationTooSmall (code 2); invalid UTF-8 with InvalidEncoding (1).
-  tiny: [1]u8
+  // A short destination fails with DestinationTooSmall (code 2) and leaves dst untouched (atomic failure).
+  tiny: [1]u8 = [1]u8{ u8(0xAA) }
   true ? {
     d: [*]u8 = span(&tiny)
     fail == u32(0) && normalize_failure(normalize_nfd(d, view(&composed))) != u32(2) ? { fail = u32(205) }
   }
+  fail == u32(0) && tiny[0] != u8(0xAA) ? { fail = u32(208) }
+  // Multi-byte prefix followed by overflow or invalid UTF-8 must also leave dst untouched.
+  prefixed: [6]u8 = [6]u8{ 97, 98, 99, 100, 195, 169 }
+  short_buf: [5]u8 = [5]u8{ u8(0x55), u8(0x55), u8(0x55), u8(0x55), u8(0x55) }
+  true ? {
+    sb: [*]u8 = span(&short_buf)
+    fail == u32(0) && normalize_failure(normalize_nfd(sb, view(&prefixed))) != u32(2) ? { fail = u32(209) }
+  }
+  fail == u32(0) && (short_buf[0] != u8(0x55) || short_buf[4] != u8(0x55)) ? { fail = u32(210) }
+  prefixed_bad: [5]u8 = [5]u8{ 97, 98, 99, 195, 40 }
+  guard_buf: [8]u8 = [8]u8{ u8(0x77), u8(0x77), u8(0x77), u8(0x77), u8(0x77), u8(0x77), u8(0x77), u8(0x77) }
+  true ? {
+    gb: [*]u8 = span(&guard_buf)
+    fail == u32(0) && normalize_failure(normalize_nfc(gb, view(&prefixed_bad))) != u32(1) ? { fail = u32(211) }
+  }
+  fail == u32(0) && (guard_buf[0] != u8(0x77) || guard_buf[2] != u8(0x77)) ? { fail = u32(212) }
+  // ASCII DestinationTooSmall must also leave dst untouched.
+  ascii_in: [4]u8 = [4]u8{ 97, 98, 99, 100 }
+  ascii_short: [2]u8 = [2]u8{ u8(0x33), u8(0x33) }
+  true ? {
+    asb: [*]u8 = span(&ascii_short)
+    fail == u32(0) && normalize_failure(normalize_nfc(asb, view(&ascii_in))) != u32(2) ? { fail = u32(213) }
+  }
+  fail == u32(0) && (ascii_short[0] != u8(0x33) || ascii_short[1] != u8(0x33)) ? { fail = u32(214) }
   broken: [2]u8 = [2]u8{ 195, 40 }
   big: [8]u8
   true ? {

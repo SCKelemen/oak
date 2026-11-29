@@ -359,14 +359,44 @@ normalize_run: (dst: [*]u8, src: []u8, compat: Bool, compose: Bool, mode: u32): 
   { .Ok(state.out) }
 }
 
+// normalize_write ensures atomic failure (docs/spec/75-standard-library.md §8):
+// pure ASCII is already normalized in every form and is copied only after its
+// length fits in `dst`; non-ASCII runs a zero-write preflight pass first so
+// InvalidEncoding, RunTooLong, and DestinationTooSmall leave `dst` untouched.
+normalize_write: (dst: [*]u8, src: []u8, compat: Bool, compose: Bool): Result[u32, NormalizeError] {
+  n: u32 = len(src)
+  ascii: Bool = true
+  i: u32 = 0
+  while i < n && ascii {
+    src[i] >= u8(128) ? { ascii = false } | { i = i + u32(1) }
+  }
+  ascii ? {
+    n > len(dst) ? { .Err(.DestinationTooSmall) } | {
+      j: u32 = 0
+      while j < n {
+        dst[j] = src[j]
+        j = j + u32(1)
+      }
+      .Ok(n)
+    }
+  } | {
+    unused: [1]u8
+    sink: [*]u8 = span(&unused)
+    check: Result[u32, NormalizeError] = normalize_run(sink, src, compat, compose, u32(0))
+    !normalize_ok(check) ? { check } |
+    normalize_written(check) > len(dst) ? { .Err(.DestinationTooSmall) } |
+    { normalize_run(dst, src, compat, compose, u32(1)) }
+  }
+}
+
 // normalize_nfd: canonical decomposition in canonical order.
-pub normalize_nfd: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_run(dst, src, false, false, u32(1))
+pub normalize_nfd: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_write(dst, src, false, false)
 // normalize_nfkd: compatibility decomposition in canonical order.
-pub normalize_nfkd: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_run(dst, src, true, false, u32(1))
+pub normalize_nfkd: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_write(dst, src, true, false)
 // normalize_nfc: canonical decomposition followed by canonical composition.
-pub normalize_nfc: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_run(dst, src, false, true, u32(1))
+pub normalize_nfc: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_write(dst, src, false, true)
 // normalize_nfkc: compatibility decomposition followed by canonical composition.
-pub normalize_nfkc: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_run(dst, src, true, true, u32(1))
+pub normalize_nfkc: (dst: [*]u8, src: []u8): Result[u32, NormalizeError] = normalize_write(dst, src, true, true)
 
 // The exact output sizes, a counting pass over the same algorithm.
 pub normalize_nfd_size: (src: []u8): Result[u32, NormalizeError] {
@@ -392,7 +422,7 @@ pub normalize_nfkc_size: (src: []u8): Result[u32, NormalizeError] {
 
 // normalize_form: one entry for all four forms (NORMALIZE_NFD .. NORMALIZE_NFKC).
 pub normalize_form: (dst: [*]u8, src: []u8, form: u32): Result[u32, NormalizeError] =
-  normalize_run(dst, src, form == NORMALIZE_NFKD || form == NORMALIZE_NFKC, form == NORMALIZE_NFC || form == NORMALIZE_NFKC, u32(1))
+  normalize_write(dst, src, form == NORMALIZE_NFKD || form == NORMALIZE_NFKC, form == NORMALIZE_NFC || form == NORMALIZE_NFKC)
 
 // normalize_quick: the quick check of UAX #15 §9 for the `no` and `maybe`
 // flag bits: 0 when the text is certainly in the form, 1 when it certainly
