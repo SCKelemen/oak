@@ -22,6 +22,7 @@ var faithfulLeanModules = []string{
 	"Oak.Stdlib.FloatKernelsExtracted",
 	"Oak.Stdlib.MathExtracted",
 	"Oak.Stdlib.StringsExtracted",
+	"Oak.Stdlib.Utf8VectorExtracted",
 	"Oak.Stdlib.GraphemeExtracted",
 	"Oak.Stdlib.NormalizeExtracted",
 	"Oak.Stdlib.UrlExtracted",
@@ -279,6 +280,13 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 		}
 		c.textInputs = append(c.textInputs, b)
 	}
+	// Exercise a complete vector group, a carried sequence, and a truncated tail.
+	for _, boundary := range []int{16, 64} {
+		lead := strings.Repeat("€", (boundary-1)/3)
+		for _, tail := range []string{"🙂", "\xf0\x9f", "\xf0\x9fA", "A"} {
+			c.textInputs = append(c.textInputs, []byte(lead+tail))
+		}
+	}
 	graphemeRunes := [][]rune{
 		{'a', 'b', 'c'},
 		{'e', 0x301, 'x'}, // e + combining acute
@@ -342,7 +350,7 @@ func newFaithfulCorpus(seed int64) *faithfulCorpus {
 	// one line per reference; path: one line per path.
 	c.lines = 3*len(c.sortInputs) + 2*len(c.varintValues) + 4*len(c.bytesInputs) + len(c.seeds) + 2*len(c.hashInputs) +
 		13*len(c.f64Bits) + 3*len(c.f32Bits) + 2*len(c.floatTexts) + 7*len(c.kernelVecs) + 2*len(c.mathPairs) +
-		3*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
+		4*len(c.textInputs) + len(c.graphInputs) + 3*len(c.normInputs) + len(c.urlInputs) + len(c.pathInputs)
 	return c
 }
 
@@ -406,6 +414,7 @@ import("hash")
 import("float")
 import("math")
 import("strings")
+import("utf8")
 import("grapheme")
 import("normalize")
 import("url")
@@ -585,6 +594,7 @@ scan_text: (src: []u8): () {
 `)
 	for i, src := range c.textInputs {
 		fmt.Fprintf(&b, "text_case_%d: (): () {\n  src: [%d]u8 = %s\n  s: []u8 = view(&src)\n", i, len(src), oakU8Array(src))
+		fmt.Fprintf(&b, "  put_text(text_literal(\"vector_utf8 %d\")); put_sep(); put_u64(utf8.valid(s) ? u64(1) | u64(0)); put_sep(); put_u64(u64(utf8.locate(s))); put_nl()\n", i)
 		fmt.Fprintf(&b, "  put_text(text_literal(\"utf8_validate %d\")); put_sep(); put_u64(strings.utf8_validate(s) ? u64(1) | u64(0)); put_nl()\n", i)
 		fmt.Fprintf(&b, "  r: Result[u32, strings.TextError] = strings.utf8_count(s)\n")
 		fmt.Fprintf(&b, "  put_text(text_literal(\"utf8_count %d\")); put_sep(); put_u64(u64(text_ok(r))); put_sep(); put_u64(u64(text_count_value(r))); put_nl()\n", i)
@@ -849,6 +859,9 @@ def pairLines (i : Nat) (xb yb : UInt64) : IO Unit := do
   IO.println s!"math_atan2 {i}{showF64 (Oak.Stdlib.Math.atan2 y x fuel)}"
 
 def textLines (i : Nat) (src : Array UInt8) : IO Unit := do
+  match Oak.Stdlib.Utf8Vector.valid src fuel, Oak.Stdlib.Utf8Vector.locate src fuel with
+  | some ok, some off => IO.println s!"vector_utf8 {i} {if ok then 1 else 0} {off}"
+  | _, _ => IO.println s!"vector_utf8 {i} none"
   match Oak.Stdlib.Strings.utf8_validate src fuel with
   | none => IO.println s!"utf8_validate {i} none"
   | some ok => IO.println s!"utf8_validate {i} {if ok then 1 else 0}"

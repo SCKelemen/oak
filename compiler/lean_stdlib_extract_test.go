@@ -237,6 +237,8 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// scalar operations and the Table 3-7 kernel, under the flat spellings
 	// stdlib.FlatText gives them.
 	{name: "utf8", file: "Utf8Extracted.lean", namespace: "Oak.Stdlib.Utf8"},
+	{name: "utf8_vector", file: "Utf8VectorExtracted.lean", namespace: "Oak.Stdlib.Utf8Vector",
+		source: stdlib.Flatten(stdlib.Packages["utf8"])},
 	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "strconv", "unicode", "utf8"}},
 	{name: "url", file: "UrlExtracted.lean", namespace: "Oak.Stdlib.Url"},
 	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},

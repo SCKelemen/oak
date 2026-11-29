@@ -603,3 +603,40 @@ changed: (): Bool =
 		t.Fatalf("unmodeled vector operation: %v", err)
 	}
 }
+
+// A cross-block shift has three operands. A call in its count can change the
+// package state read by both vectors, and its failed bind must stay conditional.
+func TestExtractionCheckedByteShift(t *testing.T) {
+	out, err := extract(t, `
+BYTE: u8 = 1
+reset_amount: (): u32 { BYTE = u8(2)
+  u32(17)
+}
+shift_if: (enabled: Bool): Bool =
+  enabled && simd.any_u8x16(simd.prev_u8x16(simd.splat_u8x16(BYTE), simd.splat_u8x16(BYTE), reset_amount()))
+right_if: (enabled: Bool, v: simd.U8x16, n: u32): Bool =
+  enabled && simd.any_u8x16(simd.shr_u8x16(v, n))
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(out, "def shift_if")
+	end := strings.Index(out, "def right_if")
+	if start < 0 || end < start {
+		t.Fatalf("missing shift functions:\n%s", out)
+	}
+	prev := out[start:end]
+	branch := strings.Index(prev, "if enabled then (do")
+	reset := strings.Index(prev, "← reset_amount BYTE fuel")
+	shift := strings.Index(prev, "← (Oak.Simd.Bytes16.prev")
+	if branch < 0 || reset <= branch || shift <= reset ||
+		strings.Count(prev[branch:reset], ":= (Oak.Simd.Bytes16.splat BYTE)") != 2 {
+		t.Fatalf("shift operands must capture BYTE before the count changes it:\n%s", prev)
+	}
+	right := out[end:]
+	branch = strings.Index(right, "if enabled then (do")
+	shift = strings.Index(right, "← (Oak.Simd.Bytes16.shr v n)")
+	if branch < 0 || shift <= branch {
+		t.Fatalf("a failed shift must only affect the selected arm:\n%s", right)
+	}
+}

@@ -56,6 +56,8 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
+| `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
+| `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |
 | `arr[lo:hi]` | `arr.extract lo hi` |
 | `len(v)` | `v.size.toUInt32` |
@@ -406,7 +408,7 @@ UTF-8, generic templates
 themselves, mutual recursion, extern functions, function literals the
 closure pass does not lift, the writable aliases section 3a refuses, the storage
 float formats and the intrinsics named in section 3, the `checked`
-float rows, SIMD operations outside the five listed in section 2, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
+float rows, SIMD operations outside the byte-vector operations listed in section 2, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
 error naming the construct. Nothing is approximated. Assignment to a
 global is inside the subset: the global is package state, threaded
 through the functions that touch it (section 3).
