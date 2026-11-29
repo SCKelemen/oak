@@ -17,6 +17,13 @@ func canonicalBitwise(t, left, right *term) *term {
 	if left == nil || right == nil || left.width != t.width || right.width != t.width {
 		return nil
 	}
+	if t.op == "add" && t.width == 64 {
+		// The high word of a product by 32-bit halves is `umulh`
+		// (asm/high_product.go).
+		if high := foldHighProduct(left, right); high != nil {
+			return high
+		}
+	}
 	if t.op == "and" && right.kind == termConst && left.kind == termBinary && left.op == "and" && left.right != nil && left.right.width == t.width && left.right.kind == termConst && left.right.value == right.value {
 		return left // repeated masks at one width are idempotent
 	}
