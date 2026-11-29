@@ -189,7 +189,7 @@ main: (): i32 {
   while op != u32(255) {
     v: u32 = next_byte()
     op == u32(0) ? { sat_heap_insert(l, span(&m), v) } |
-    op == u32(1) ? { sat_bump(l, span(&m), v) } |
+    op == u32(1) ? { sat_bump(span(&m), l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, v) } |
     op == u32(2) ? { sat_set(l, span(&m), ST_ACTIVITY_INC, u32(1073741824)) } | {
       chosen: u32 = sat_heap_pop(l, span(&m))
       _ = send_char(c.Int(i32_bits_u32(chosen & u32(255))))

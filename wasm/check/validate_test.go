@@ -112,6 +112,7 @@ func controlFixtures() []struct {
 		{"recursion", 0x7f, []byte{0x10, 0, 0x0b}, true},
 		{"nonempty if condition", 0, []byte{0x42, 0, 4, 0x40, 0x0b, 0x0b}, false},
 		{"unsupported unreachable opcode", 0, []byte{0, 0xff, 0x0b}, false},
+		{"outside profile i32.ctz", 0x7f, []byte{0x41, 1, 0x68, 0x0b}, false},
 		{"outside profile i32.popcnt", 0x7f, []byte{0x41, 1, 0x69, 0x0b}, false},
 		{"unsupported memory", 0x7f, []byte{0x41, 0, 0x28, 2, 0, 0x0b}, false},
 		{"unsupported block index", 0, []byte{2, 0, 0x0b, 0x0b}, false},

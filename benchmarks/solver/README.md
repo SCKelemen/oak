@@ -453,6 +453,21 @@ All 2,775 timed processes reproduced the reference output and LRAT certificate
 byte for byte. Both the Oak and Go certificate checkers accepted the reference
 records. [CPU samples, build configuration and hashes](upward-sift-arm64-2026-11-29.json).
 
+### Activity updates during conflict analysis
+
+The Oak solver passes the arena offsets used for an activity update directly.
+On ARM64 this avoids copying the full layout for each marked variable or clause.
+The native conflict-analysis function shrank from 3,412 to 3,164 bytes.
+Across 84 paired executions per proof, CPU fell by 0.51% for subtype
+completeness, 1.30% for subtype soundness, 2.16% for alignment, 1.26% for
+subtraction and 2.03% for offset. Hosted changes ranged from a 0.89% reduction
+to a 0.20% increase across 72 pairs per proof. Every result and certificate
+matched byte for byte. [Paired samples](activity-arguments-arm64-2026-11-29.json).
+
+Lean checks that the old and new activity updates return identical arenas for
+every input and fuel in the extracted model, including when an update rescales
+all activities and rebuilds the heap. [Executable proof](activity-argument-equivalence.lean).
+
 ### Downward decision-heap sift on ARM64
 
 The downward sift packs the activity and inverted variable ID into one unsigned

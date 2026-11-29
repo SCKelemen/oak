@@ -730,26 +730,27 @@ sat_heap_pop: (l: SatLayout, mem: [*]u32): u32 {
 }
 
 // sat_bump raises a variable's activity, rescaling all when it grows large.
-sat_bump: (l: SatLayout, mem: [*]u32, v: u32): () {
-  inc: u32 = sat_state(l, mem, ST_ACTIVITY_INC)
-  a: u32 = mem[l.activity_at + v] + inc
-  mem[l.activity_at + v] = a
+// Pass the five layout fields used here so each marked variable avoids a layout copy.
+sat_bump: (mem: [*]u32, activity_at: u32, heap_at: u32, heap_pos_at: u32, state_at: u32, vars: u32, v: u32): () {
+  inc: u32 = mem[state_at + ST_ACTIVITY_INC]
+  a: u32 = mem[activity_at + v] + inc
+  mem[activity_at + v] = a
   a > u32(1073741824) ? {
     i: u32 = 0
-    while i < l.vars {
-      mem[l.activity_at + i] = mem[l.activity_at + i] >> u32(16)
+    while i < vars {
+      mem[activity_at + i] = mem[activity_at + i] >> u32(16)
       i = i + u32(1)
     }
     scaled: u32 = inc >> u32(16)
-    sat_set(l, mem, ST_ACTIVITY_INC, scaled == u32(0) ? { u32(1) } | { scaled })
-    n: u32 = (sat_state(l, mem, ST_HEAP_LEN) + u32(2)) / u32(4)
+    mem[state_at + ST_ACTIVITY_INC] = scaled == u32(0) ? { u32(1) } | { scaled }
+    n: u32 = (mem[state_at + ST_HEAP_LEN] + u32(2)) / u32(4)
     while n > u32(0) {
       n = n - u32(1)
-      sat_heap_down(mem, l.heap_at, l.heap_pos_at, l.activity_at, sat_state(l, mem, ST_HEAP_LEN), n)
+      sat_heap_down(mem, heap_at, heap_pos_at, activity_at, mem[state_at + ST_HEAP_LEN], n)
     }
   } | {
-    pos: u32 = mem[l.heap_pos_at + v]
-    pos > u32(0) ? { sat_heap_up(mem, l.heap_at, l.heap_pos_at, l.activity_at, pos - u32(1)) } | { }
+    pos: u32 = mem[heap_pos_at + v]
+    pos > u32(0) ? { sat_heap_up(mem, heap_at, heap_pos_at, activity_at, pos - u32(1)) } | { }
   }
 }
 
@@ -769,7 +770,7 @@ sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, pa
       lv: u32 = mem[l.level_at + v]
       lv > u32(0) ? {
         mem[l.seen_at + v] = u32(1)
-        sat_bump(l, mem, v)
+        sat_bump(mem, l.activity_at, l.heap_at, l.heap_pos_at, l.state_at, l.vars, v)
         lv >= current ? { count = count + u32(1) } | {
           k: u32 = sat_state(l, mem, ST_LEARNT_LEN)
           mem[l.learnt_at + k] = q
@@ -786,19 +787,19 @@ sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, pa
 }
 
 // sat_bump_clause raises a clause's activity for the reduction policy.
-sat_bump_clause: (l: SatLayout, mem: [*]u32, c: u32): () {
-  inc: u32 = sat_state(l, mem, ST_CLAUSE_INC)
-  a: u32 = mem[l.cact_at + c] + inc
-  mem[l.cact_at + c] = a
+sat_bump_clause: (mem: [*]u32, cact_at: u32, state_at: u32, c: u32): () {
+  inc: u32 = mem[state_at + ST_CLAUSE_INC]
+  a: u32 = mem[cact_at + c] + inc
+  mem[cact_at + c] = a
   a > u32(1073741824) ? {
     i: u32 = 0
-    n: u32 = sat_state(l, mem, ST_CLAUSES)
+    n: u32 = mem[state_at + ST_CLAUSES]
     while i < n {
-      mem[l.cact_at + i] = mem[l.cact_at + i] >> u32(16)
+      mem[cact_at + i] = mem[cact_at + i] >> u32(16)
       i = i + u32(1)
     }
     scaled: u32 = inc >> u32(16)
-    sat_set(l, mem, ST_CLAUSE_INC, scaled == u32(0) ? { u32(1) } | { scaled })
+    mem[state_at + ST_CLAUSE_INC] = scaled == u32(0) ? { u32(1) } | { scaled }
   } | { }
 }
 
@@ -828,7 +829,7 @@ sat_analyze: (l: SatLayout, mem: [*]u32, conflict: u32): u32 = sat_analyze_from(
 sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decision: Bool): u32 {
   current: u32 = sat_state(l, mem, ST_LEVEL)
   sat_set(l, mem, ST_LEARNT_LEN, current == u32(0) ? { u32(0) } | { u32(1) })
-  sat_bump_clause(l, mem, conflict)
+  sat_bump_clause(mem, l.cact_at, l.state_at, conflict)
   sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(0))
   path: u32 = sat_mark_clause(l, mem, conflict, skip, current, u32(0))
   index: u32 = sat_state(l, mem, ST_TRAIL_LEN)
@@ -852,7 +853,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
         mem[l.touched_at + resolved] = v
         resolved = resolved + u32(1)
         mem[l.seen_at + v] = u32(3)
-        sat_bump_clause(l, mem, reason)
+        sat_bump_clause(mem, l.cact_at, l.state_at, reason)
         path = sat_mark_clause(l, mem, reason, p, current, path)
       }
     } | { }

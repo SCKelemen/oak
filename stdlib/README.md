@@ -911,15 +911,26 @@ append_samples: (out: [*]u16, used: u32, samples: []u16): Result[u32, slices.Ran
 stage_samples: (scratch: [*]u16, pending: []u16): u32 = slices.copy_prefix(scratch, pending)
 ```
 
+Use `slices.fill(span, value)` to initialize or reset every element in a
+writable span. For a run described by an offset and a count,
+`slices.fill_at(span, offset, count, value)` returns `.Ok(count)` on success
+or `.Err(.OutOfBounds)` before writing. For example, the following run writes
+three complete `u32` values into a buffer owned by the caller.
+
+```oak
+mark_run: (pixels: [*]u32, at: u32): Result[u32, slices.RangeError] =
+  slices.fill_at(pixels, at, u32(3), u32(0xff804020))
+```
+
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. The example package checks equality against an elementwise model
 and replays chunked writes through a writable span. The same test entry
-points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), and [streaming through a fixed scratch buffer](../examples/slices/copy_test.oak).
+points work in application packages. [Matching tests](../examples/slices/match_test.oak), [search tests](../examples/slices/search_test.oak), [buffer compaction](../examples/slices/move_test.oak), [streaming copies](../examples/slices/copy_test.oak), and [expanding runs into a fixed buffer](../examples/slices/fill_test.oak).
 
 ```sh
-oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
-oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move|Copy)$' --runs 2000 --seed 42 --sanitize
-oak test ./examples/slices --sim '^SimSlice(Match|Search|Move|Copy)$' --runs 1000 --seed 42
+oak test ./examples/slices --run '^(Property|Test)Slice(Match|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
+oak test ./examples/slices --fuzz '^FuzzSlice(Match|Search|Move|Copy|Fill)$' --runs 2000 --seed 42 --sanitize
+oak test ./examples/slices --sim '^SimSlice(Match|Search|Move|Copy|Fill)$' --runs 1000 --seed 42
 ```
 
 ## Ordering and comparison (`import("cmp")`)
@@ -1211,7 +1222,9 @@ the links live in a hook array the caller also owns, indexed by the same
 element index. New code should prefer this package to the prelude's
 `slist_*`/`dlist_*`/`min_heap_*` (which stay as they are): it unlinks by
 handle in O(1) without a search, lets one element be in several containers,
-has a safe mode, and its lists are proved against the extraction.
+has a safe mode, and its lists and the tree's queries, links, rotations and
+insert are proved against the extraction (see "Verification" below for
+what is and is not).
 
 The package imports nothing beyond the core prelude, so any package can
 build on it. It keeps no global state.
@@ -1530,10 +1543,43 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode); the list loops, the tree and the heap are decided on the
-extraction for every order of up to five elements (not proved for every
-input); everything is tested
-against independent models with `validate` after every operation.
+safe mode); the list loops and the heap are decided on the extraction for
+every order of up to five elements (not proved for every input);
+everything is tested against independent models with `validate` after
+every operation.
+
+For the red-black tree, `IntrusiveTreeRefinement.lean` proves statements
+about the extracted functions for every well-formed hook array, by
+induction over a binary-tree abstraction of the links (indices in range,
+parent links consistent, no hook reachable twice), with fuel bounds in the
+tree height:
+
+- the queries: `tree_first`, `tree_last`, `tree_next` and `tree_prev`
+  return the first, last, next and previous hook of the in-order sequence;
+  on a search tree `tree_find` returns a hook with the key exactly when
+  one exists and `tree_lower_bound`/`tree_upper_bound` return the first
+  hook whose key is not less/greater; `tree_select` and `tree_rank` agree
+  with positions in the in-order weight sequence for arbitrary weights,
+  given the count invariant with a total below 2^32;
+- the rotations keep well-formedness, the in-order sequence and the count
+  invariant, and change exactly the fields they name;
+- the link steps `tree_attach_after`, `tree_attach_before` and
+  `tree_link_equal` add exactly one element at the stated position and
+  keep the count invariant and the cached first element, and
+  `tree_set_weight` changes one weight and keeps the count invariant;
+- `rb_insert_equal`, `rb_link_after` and `rb_link_before`, fix-up
+  included, add exactly one element at the stated position and keep
+  well-formedness, the search order (for the key-ordered insert) and the
+  count invariant, and leave the header and the root black.
+
+Not proved for every tree: that the insert fix-up restores the red-black
+coloring (no red hook with a red child, equal black counts on every path),
+so the balance of the tree after an insert, unlike its order and counts,
+is decided for every order of up to five elements and tested beyond;
+`rb_insert_unique` and the hinted `rb_insert_after`; and erase
+(`tree_unlink`, the erase fix-up), which is decided for every order of up
+to five elements and tested beyond. The checkers `tree_validate` and
+`rb_validate` are not related to the Lean predicates.
 
 ## Intrusive lists and queues
 

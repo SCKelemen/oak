@@ -244,7 +244,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			v.push(I32)
 		case 0x42:
 			v.push(I64)
-		case 0x45, 0x69: // i32.eqz, i32.popcnt
+		case 0x45, 0x68, 0x69: // i32.eqz, i32.ctz, i32.popcnt
 			v.pop(I32)
 			v.push(I32)
 		case 0x46, 0x47, 0x48, 0x49, 0x4a, 0x4b, 0x4c, 0x4d, 0x4e, 0x4f:

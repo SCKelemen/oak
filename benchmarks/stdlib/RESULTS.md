@@ -128,6 +128,48 @@ stayed identical. The module exporting the three converters grew by
 python3 benchmarks/stdlib/run.py --only strings/utf16_mixed --samples 66 --output /tmp/oak-mixed-utf16.json
 ```
 
+## ASCII runs in mixed UTF-8 on ARM64 and Wasm, 2026-11-29
+
+The scalar counter consumes one or two ASCII bytes inline. For longer
+runs it scans 16-byte blocks and uses the first set bit of the mixed
+block's lane mask to locate the first non-ASCII byte. UTF-16 conversion
+uses this counter to validate and size the input before writing.
+
+We compared against `bd1ccdcf` using the same 128 KiB inputs and standalone
+`-O2` benchmark bridge on an Apple M5 Max. Linux ran in an ARM64 container on
+the same machine. Each of three trials alternated the order of 11 pairs of
+process invocations. Each process warmed up for five conversions and timed
+61 more. The table shows the median reduction in elapsed time across trials,
+with the range in parentheses.
+
+| UTF-16 input | macOS, Apple Clang 21 | Linux, GCC 12 |
+| --- | ---: | ---: |
+| Repeated `aaλ` | 17.5% (17.4–22.4%) | 9.5% (8.5–10.9%) |
+| Repeated `hello λ世🙂!` | 6.7% (6.0–11.2%) | 5.0% (4.1–6.0%) |
+
+The ASCII control's median time changed by 0.0% on macOS and increased
+0.2% on Linux. All-supplementary text showed a 0.0% median change on macOS.
+On Linux the three trials ranged from 8.2% slower to 3.5% faster.
+
+For direct Wasm, Wasmtime fuel for UTF-16 units fell from 35,193,523 to
+30,999,276 for `aaλ` (11.9%) and from 26,911,472 to 25,707,277 for the
+mixed phrase (4.5%). The ASCII control used 47 additional fuel units per
+128 KiB conversion. All-supplementary fuel was identical. The module
+exporting the three converters grew by 186 bytes to 7,218 bytes.
+
+The single-export `bench_utf16` module was also timed in Wasmtime 51.0.0
+with fuel metering disabled. On the same M5 Max, the median CPU-time
+reduction for `aaλ` was 12.9% on macOS (11.9–14.1% across three trials)
+and 9.6% on Linux (4.5–11.2%). For the mixed phrase the medians were 0.1%
+and 1.7% respectively. Each trial alternated 17 pairs of 15 calls and
+included the Python-to-Wasm call overhead. The Linux process was pinned
+to one virtual CPU. Build and run commands are in the
+[benchmark README](README.md).
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16_short_ascii_runs --samples 66 --output /tmp/oak-short-ascii.json
+```
+
 ## Short stream copies on ARM64, 2026-11-29
 
 The original limited-write result used one C reference, a call to the system
@@ -2212,3 +2254,24 @@ to the checksum, which also includes the final destination contents.
 All four operations produced the same checksum across 31 samples each on a
 shared Apple M5 Max. Oak and C used Apple Clang 21 at `-O2`. Go used 1.27.3.
 The measured ranges fit in the destination on every call. [Raw samples and build metadata](slices-copy-u32-2026-11-29-m5max.json).
+
+## Filling typed spans, 2026-11-29
+
+Each sample fills 32,768 ranges of 1–128 `u32` elements in a resident
+256-word buffer. The fill value changes on each call. The checksum includes
+a word selected after every fill and the entire final buffer. All four
+implementations agreed on every sample.
+
+| Operation | Median ns/fill | Middle 50% of samples, ns/fill |
+| --- | ---: | ---: |
+| Oak `slices.fill_at` with a checked range | 17.36 | 17.21–17.70 |
+| Oak `slices.fill` on the requested span | 16.66 | 16.59–17.52 |
+| C loop with destination bounds check | 16.94 | 16.68–17.84 |
+| Go loop over a slice | 29.64 | 29.31–29.82 |
+
+Medians cover 31 samples per operation on a shared Apple M5 Max. At
+`-O2`, Apple Clang 21 vectorized both the generated Oak loop and the C
+reference. The main vector loop in Oak's generated assembly fills 16 words
+per iteration. Go 1.27.3 emitted one 32-bit store per loop iteration.
+These measurements cover successful short fills in resident storage.
+[Raw samples and build metadata](slices-fill-u32-2026-11-29-m5max.json).

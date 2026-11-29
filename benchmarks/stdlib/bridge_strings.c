@@ -137,6 +137,11 @@ static void mixed_utf16_setup(double scale) {
   transcode_setup(scale, "hello λ世🙂!", units, sizeof units / sizeof *units, &bench_workloads[6]);
 }
 
+static void short_ascii_utf16_setup(double scale) {
+  static const uint16_t units[] = {'a','a',0x03bb};
+  transcode_setup(scale, "aaλ", units, sizeof units / sizeof *units, &bench_workloads[9]);
+}
+
 static const char supplementary[] = "🙂🚀🧭🌍";
 
 static void supplementary_utf16_setup(double scale) {
@@ -185,5 +190,6 @@ BenchWorkload bench_workloads[] = {
   { "strings/utf16_mixed", { "oak" }, 1, mixed_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
   { "strings/utf16_supplementary", { "oak" }, 1, supplementary_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
   { "strings/utf32_supplementary", { "oak" }, 1, supplementary_utf32_setup, run_utf32, utf32_teardown, 0, 0 },
+  { "strings/utf16_short_ascii_runs", { "oak" }, 1, short_ascii_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

@@ -41,6 +41,8 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
     out: [3]%[1]s
     assert(moved(slices.copy_at(span(&out),u32(1),p),u32(2)))
     assert(out[1] == r[1] && out[2] == r[2])
+    slices.fill(span(&out), r[0])
+    assert(out[0] == r[0] && out[1] == r[0] && out[2] == r[0])
     assert(pos(slices.find(r,r[1])) == u32(2) && pos(slices.find_last(r,r[1])) == u32(4))
     assert(slices.contains(p,r[0]) && !slices.contains(p[0:0],r[0]))
     assert(slices.equal(p,r[1:3]) && !slices.equal(r[0:2],p))
@@ -71,6 +73,8 @@ check_%[1]s: (): () {
     out: [2]%[1]s
     assert(slices.copy_prefix(span(&out),v) == u32(2))
     assert(f32(out[0]) == 1.0 && u32_bits_f32(f32(out[1])) == u32(2147483648))
+    slices.fill(span(&out), v[1])
+    assert(u32_bits_f32(f32(out[0])) == u32(2147483648))
     assert(pos(slices.find_by(v,p[0],eq_%[1]s)) == u32(2))
     assert(pos(slices.find_last_by(v,p[0],eq_%[1]s)) == u32(3) && slices.contains_by(v,p[0],eq_%[1]s))
     assert(slices.equal_by(v[1:2],p,eq_%[1]s))
@@ -98,6 +102,8 @@ check_%[1]s: (): () {
     out: [3]f%[1]d
     assert(moved(slices.copy_into(span(&out),v),u32(3)))
     assert(u%[1]d_bits_f%[1]d(out[2]) == u%[1]d(%[2]s))
+    assert(moved(slices.fill_at(span(&out),u32(0),u32(2),v[2]),u32(2)))
+    assert(u%[1]d_bits_f%[1]d(out[0]) == u%[1]d(%[2]s) && u%[1]d_bits_f%[1]d(out[1]) == u%[1]d(%[2]s))
     assert(pos(slices.find(v,v[1])) == u32(1) && pos(slices.find_last(v,v[0])) == u32(2))
     assert(!slices.contains(v,v[2]) && pos(slices.find_last(v,v[2])) == u32(0))
     assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
@@ -180,6 +186,8 @@ main: (): i32 {
     saved: [2]Tagged[u8]
     assert(moved(slices.copy_into(span(&saved),r),u32(2)))
     assert(saved[0].raw == u32(1) && saved[1].raw == u32(2))
+    slices.fill(span(&saved), r[1])
+    assert(saved[0].raw == u32(2) && saved[1].raw == u32(2))
     other: [1]Tagged[u16]
     other[0].raw = u32(2)
     assert(pos(slices.find_by(r,other[0],same_raw)) == u32(2))
@@ -203,6 +211,12 @@ main: (): i32 {
   assert(b[1] == u16(99) && b[2] == u16(11))
   assert(moved(slices.copy_at(span(&b),u32(2),view(&a)[1:2]),u32(1)))
   assert(b[0] == u16(10) && b[2] == u16(42))
+  assert(moved(slices.fill_at(span(&a)[1:4],u32(1),u32(2),u16(8193)),u32(2)))
+  assert(a[0] == u16(99) && a[1] == u16(42) && a[2] == u16(8193) && a[3] == u16(8193) && a[4] == u16(99))
+  assert(moved(slices.fill_at(span(&a),u32(5),u32(0),u16(7)),u32(0)))
+  rejected: Bool = slices.fill_at(span(&a),u32(1),u32(4294967295),u16(7)) ?
+    | .Err(e) => e == slices.RangeError.OutOfBounds | .Ok(n) => false
+  assert(rejected && a[1] == u16(42))
   42
 }
 `
@@ -226,6 +240,9 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 		{"copy_offset", "write: u32 = offset", "write: u32 = 0", 1},
 		{"copy_rejection", "!index_range_fits(len(dst), offset, len(src))", "offset > len(dst)", 1},
 		{"copy_count", "  read\n}", "  len(src)\n}", 1},
+		{"fill_offset", "subslice(dst, offset, count)", "subslice(dst, u32(0), count)", 1},
+		{"fill_store", "dst[i] = value", "dst[i] = dst[i]", 1},
+		{"fill_empty_end", "!index_range_fits(len(dst), offset, count)", "offset == len(dst) || !index_range_fits(len(dst), offset, count)", 1},
 		{"move_source_range", "!index_range_fits(len(storage), src, count)", "!index_range_fits(len(storage), dst, count)", 1},
 		{"move_empty_range", "!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count)", "count != u32(0) && (!index_range_fits(len(storage), dst, count) || !index_range_fits(len(storage), src, count))", 1},
 	} {
@@ -264,6 +281,8 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"owner", "r: []i32 = view(s)\na[0] = 5\nr[0]", "borrow"},
 		{"through view", "r: []i32 = view(s)\nr[0] = 5\nr[0]", "read-only"},
 		{"move while borrowed", "r: []i32 = view(s)\n_ = slices.move_within(s,u32(0),u32(1),u32(1))\nr[0]", "OAK-B0107"},
+		{"fill while borrowed", "r: []i32 = view(s)\nslices.fill(s,i32(7))\nr[0]", "OAK-B0107"},
+		{"fill tag mismatch", "a1: [1]Tagged[u8]\na2: [1]Tagged[u16]\nslices.fill(span(&a1), a2[0])\n0", "type"},
 		{"read then write", "take(view(s), s)\n0", "OAK-B0107"},
 		{"write then read", "take_reversed(s, view(s))\n0", "OAK-B0107"},
 		{"returned alias", "r: []i32 = pass(view(s))\ns[0] = 5\nr[0]", "OAK-B0107"},
@@ -311,9 +330,11 @@ shift: (s: [*]u32, dst: u32, src: u32, count: u32): Bool =
 copy_some: (dst: [*]u32, src: []u32): u32 = slices.copy_prefix(dst,src)
 copy_all_at: (dst: [*]u32, off: u32, src: []u32): Bool =
   slices.copy_at(dst,off,src) ? | .Ok(n) => n == len(src) | .Err(e) => false
+fill_at: (dst: [*]u32, off: u32, n: u32, value: u32): Bool =
+  slices.fill_at(dst,off,n,value) ? | .Ok(k) => k == n | .Err(e) => false
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last", "shift", "copy_some", "copy_all_at"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq", "has", "first", "last", "shift", "copy_some", "copy_all_at", "fill_at"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -344,6 +365,11 @@ if (e.copy_all_at(base+16, 4, -1, base, 0) || e.copy_all_at(base+16, 4, 1, base,
   throw Error("strict copy range failure");
 if (!e.copy_all_at(base+16, 4, 2, base+4, 2) || dest.join() !== "17,1,257,2" ||
     words.join() !== "1,257,2,2") throw Error("wrong element offset or source mutation");
+if (!e.fill_at(base+20, 2, 0, 2, 0xfedcba98) || dest.join() !== "17,4275878552,4275878552,2")
+  throw Error("fill lost the word value or crossed the subspan");
+if (e.fill_at(base+16, 4, 1, -1, 7) || e.fill_at(base+16, 4, -1, 0, 7) ||
+    !e.fill_at(base+16, 4, 4, 0, 7) || dest.join() !== "17,4275878552,4275878552,2")
+  throw Error("fill range checks changed data or status");
 `)
 }
 

@@ -56,7 +56,7 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
-| `simd.movemask_u8x16`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Population count sums the set bits across all 32 positions. |
+| `simd.movemask_u8x16`, `simd.ctz_u32`, `simd.popcount_u32` | The high bit of lane `i` occupies bit `i` of a 16-bit mask returned in a `u32`. Trailing-zero count returns the first set bit index or 32 for zero. Population count sums the set bits across all 32 positions. |
 | `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
 | `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |
@@ -1204,8 +1204,36 @@ most; the kernel-decided facts use no axioms.
   walk. The order-statistic augmentation has a hand model (`CTree`):
   rotations and leaf insertion preserve the count invariant, select by
   counts is select on the in-order weights, and select and rank are
-  inverse on a weight sequence. There is no refinement from the extracted
-  insert and erase to the hand model.
+  inverse on a weight sequence.
+- `Oak/Stdlib/IntrusiveTreeRefinement.lean`: universal statements about
+  the extracted tree, by induction. `Tree ns h t` abstracts a hook array
+  and header to a binary tree `t` of hook indices (the shape reachable
+  from the header's root link through the left and right links; every
+  index in range and distinct from the header, parent links consistent,
+  no hook twice, array size below `2 ^ 32`); `Sorted` is the search order
+  of the in-order keys and `Counted` the count invariant without overflow
+  (every stored count is the total weight of its subtree). Descents are
+  proved by induction on `t`, walks to the root by induction on a context
+  (a tree with a hole, `plug`), with fuel above the height of `t`.
+  Proved: `tree_first_spec`, `tree_last_spec`, `tree_next_spec`,
+  `tree_prev_spec` (the first, last, next and previous hook in order);
+  `tree_find_spec`, `tree_lower_bound_spec`, `tree_upper_bound_spec` (on
+  a `Sorted` tree); `tree_select_spec` and `tree_rank_spec` (positions in
+  the in-order weight sequence, through the hand model's `selectList` and
+  `rankList`, for arbitrary weights); `tree_rotate_left_spec` and
+  `tree_rotate_right_spec` (well-formedness, in-order sequence and count
+  invariant kept, every changed field named); the link steps
+  `tree_attach_after_spec`, `tree_attach_before_spec` and their `_nil`
+  forms, `tree_link_equal_spec`, and `tree_set_weight_spec` (one element
+  added at the stated position, or one weight changed, with the count
+  invariant kept); and, for the whole insert, `rb_insert_fixup_spec`,
+  `rb_link_after_spec`, `rb_link_before_spec`, `rb_insert_equal_spec`:
+  well-formedness, search order and the count invariant are kept, exactly
+  one element is added, the header and the root end black. Not proved:
+  that the fix-up restores the red-black coloring invariant (so the
+  height bound of the hand model is not transferred to the extracted
+  insert), `rb_insert_unique`, the hinted `rb_insert_after`, and all of
+  erase; for those the decided theorems above are the evidence.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,
   decrease-key, pop order and `heap_build` decided on every push order of

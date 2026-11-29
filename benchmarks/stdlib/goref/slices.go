@@ -40,7 +40,7 @@ func init() {
 	const moveWidth = 256
 	type move struct{ dst, src, n uint32 }
 	var moves []move
-	var matchJob, equalJob, firstJob, lastJob, moveJob, copyJob *workload
+	var matchJob, equalJob, firstJob, lastJob, moveJob, copyJob, fillJob *workload
 	setup := func(scale float64) {
 		rows = setupSliceRows(scale, false, &pattern, matchJob)
 		equalRows = setupSliceRows(scale, true, &pattern, equalJob)
@@ -87,6 +87,7 @@ func init() {
 		}
 		moveJob.items, moveJob.bytes = uint64(count), uint64(elements*4)
 		copyJob.items, copyJob.bytes = moveJob.items, moveJob.bytes
+		fillJob.items, fillJob.bytes = moveJob.items, moveJob.bytes
 	}
 	matchJob = register("slices/match_u32", "go", setup, func() uint64 {
 		var sum uint64
@@ -169,6 +170,22 @@ func init() {
 			sum = 31*sum + uint64(n) + uint64(dst[m.dst+m.n-1])
 		}
 		for _, value := range dst {
+			sum = 31*sum + uint64(value)
+		}
+		return sum
+	})
+	fillJob = register("slices/fill_u32", "go", setup, func() uint64 {
+		var row [moveWidth]uint32
+		var sum uint64
+		for i, m := range moves {
+			value := uint32(i) * 0x9e3779b9
+			window := row[m.dst : m.dst+m.n]
+			for j := range window {
+				window[j] = value
+			}
+			sum = 31*sum + uint64(len(window)) + uint64(row[m.src])
+		}
+		for _, value := range row {
 			sum = 31*sum + uint64(value)
 		}
 		return sum

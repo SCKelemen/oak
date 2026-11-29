@@ -214,6 +214,15 @@ writing. An empty source fits at the end of the destination.
 require the same element type, including phantom tags, and use constant
 auxiliary space. Only the copied destination interval is written.
 
+`slices.fill(dst, value)` assigns `value` to every element of a writable span
+and returns `()`. An empty span accepts the operation. `slices.fill_at(dst,
+offset, count, value)` assigns the same value to exactly `count` elements
+starting at `offset` and returns `.Ok(count)`. The offset is relative to
+the supplied span. A range extending past the end returns
+`.Err(.OutOfBounds)` before the first store. A zero count is valid through
+offset `len(dst)` inclusive. Both functions take a value of the span's element
+type, including phantom tags, and use constant auxiliary space.
+
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the
 guard every range-checked foundation package states, so it sits below them
