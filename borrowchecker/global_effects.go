@@ -251,7 +251,7 @@ func (bc *BorrowChecker) checkCallGlobalAccesses(call *ast.InvocationExpression,
 	var names []string
 	for owner, write := range effects {
 		state := bc.ownerStates[owner]
-		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] {
+		if state == UniqueWrite || (state == SharedRead && write) || bc.consumedOwners[owner] != nil {
 			names = append(names, owner)
 		}
 	}

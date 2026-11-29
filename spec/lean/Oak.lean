@@ -44,6 +44,7 @@ import Oak.ObjectRelocation
 import Oak.RV64Relocation
 import Oak.Kernel
 import Oak.BufferCustody
+import Oak.BufferCustodyControl
 import Oak.AlignmentFact
 import Oak.AlignmentFactRefinement
 import Oak.MemoryOrder

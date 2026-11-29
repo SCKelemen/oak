@@ -114,7 +114,10 @@ type BorrowChecker struct {
 	bufferOwners map[string]bool
 	// consumedOwners names the Buffer bindings c.disown has handed back
 	// (docs/spec/92-ffi.md section 2.8); any later use is rejected.
-	consumedOwners map[string]bool
+	consumedOwners map[string]ast.Node
+	// A break transfers custody to its nearest loop's exit.
+	custodyLoop    *custodyLoop
+	custodyStopped bool
 }
 
 // New creates a new borrow checker
@@ -151,8 +154,10 @@ func (bc *BorrowChecker) CheckProgram(program *ast.Program, env *typechecker.Typ
 	bc.ownerOf = make(map[string]string)
 	bc.activeBorrows = make(map[string]borrowInfo)
 	bc.currentBlockDepth = 0
+	bc.custodyLoop = nil
+	bc.custodyStopped = false
 	bc.unsafeDepth = 0
-	bc.consumedOwners = make(map[string]bool)
+	bc.consumedOwners = nil
 	bc.staticStringFunctions = make(map[string]bool)
 	bc.collectGlobalAccesses(program, env)
 	for _, statement := range program.Statements {
@@ -179,6 +184,8 @@ func (bc *BorrowChecker) checkStatement(stmt ast.Statement, env *typechecker.Typ
 		bc.checkFunctionStatement(s, env)
 	case *ast.WhileStatement:
 		bc.checkWhileStatement(s, env)
+	case *ast.BreakStatement:
+		bc.breakCustody()
 	case *ast.IfStatement:
 		bc.checkIfStatement(s, env)
 	case *ast.AssignmentStatement:
@@ -214,9 +221,22 @@ func (bc *BorrowChecker) checkBlockStatement(block *ast.BlockStatement, env *typ
 		bc.currentBlockDepth--
 	}()
 
+	var bufferLocals []string
 	for _, stmt := range block.Statements {
+		if bc.custodyStopped {
+			break
+		}
 		bc.checkStatement(stmt, env)
+		if decl, ok := stmt.(*ast.VariableDeclaration); ok && bc.bufferOwners[decl.Name.Value] {
+			bufferLocals = append(bufferLocals, decl.Name.Value)
+		}
 	}
+	defer func() {
+		for _, name := range bufferLocals {
+			delete(bc.bufferOwners, name)
+			delete(bc.consumedOwners, name)
+		}
+	}()
 	// The function body block: its result's provenance is checked while the
 	// locals it may be bound through are still live.
 	if bc.pendingReturn != nil && block == bc.pendingReturn.bodyBlock && !bc.pendingReturn.checked {
@@ -268,10 +288,9 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	}
 	// Custody is per function too: a buffer handed back in one body says
 	// nothing about a same-named local of the next.
-	savedConsumedOwners := make(map[string]bool)
-	for k, v := range bc.consumedOwners {
-		savedConsumedOwners[k] = v
-	}
+	savedConsumedOwners := copyConsumed(bc.consumedOwners)
+	savedLoop, savedStopped := bc.custodyLoop, bc.custodyStopped
+	bc.custodyLoop, bc.custodyStopped = nil, false
 	savedBlockDepth := bc.currentBlockDepth
 	savedPendingReturn := bc.pendingReturn
 	savedBindings := bc.returnBindings
@@ -366,6 +385,7 @@ func (bc *BorrowChecker) checkFunctionStatement(stmt *ast.FunctionStatement, env
 	bc.ownerOf = savedOwnerOf
 	bc.bufferOwners = savedBufferOwners
 	bc.consumedOwners = savedConsumedOwners
+	bc.custodyLoop, bc.custodyStopped = savedLoop, savedStopped
 	bc.currentBlockDepth = savedBlockDepth
 	bc.pendingReturn = savedPendingReturn
 	bc.returnBindings = savedBindings
@@ -459,33 +479,6 @@ func (bc *BorrowChecker) parseTypeFromAST(typeExpr ast.Expression, env *typechec
 	}
 
 	return nil
-}
-
-// checkWhileStatement handles while loops
-func (bc *BorrowChecker) checkWhileStatement(stmt *ast.WhileStatement, env *typechecker.TypeEnvironment) {
-	// Check condition
-	bc.checkExpression(stmt.Condition, env)
-
-	// Check body (which is a BlockStatement)
-	bc.checkBlockStatement(stmt.Body, env)
-}
-
-// checkIfStatement checks the conditional's condition and both branches.
-// Branches are checked in sequence against the same incoming state: a
-// borrow created inside one branch is block-scoped and released at the
-// branch's end, and conservative sequential checking over-approximates
-// (never under-approximates) the set of live borrows.
-func (bc *BorrowChecker) checkIfStatement(stmt *ast.IfStatement, env *typechecker.TypeEnvironment) {
-	bc.checkExpression(stmt.Condition, env)
-	if stmt.Consequence != nil {
-		bc.checkBlockStatement(stmt.Consequence, env)
-	}
-	switch alternative := stmt.Alternative.(type) {
-	case *ast.IfStatement:
-		bc.checkIfStatement(alternative, env)
-	case *ast.BlockStatement:
-		bc.checkBlockStatement(alternative, env)
-	}
 }
 
 // checkAssignmentStatement handles assignments
@@ -796,9 +789,16 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 			}
 		}
 	case *ast.InfixExpression:
-		// Check both sides
 		bc.checkExpression(e.Left, env)
-		bc.checkExpression(e.Right, env)
+		if e.Operator == "&&" || e.Operator == "||" {
+			bc.checkCustodyChoices(2, func(i int) {
+				if i == 1 {
+					bc.checkExpression(e.Right, env)
+				}
+			})
+		} else {
+			bc.checkExpression(e.Right, env)
+		}
 	case *ast.PrefixExpression:
 		bc.checkExpression(e.Right, env)
 	case *ast.InvocationExpression:
@@ -806,7 +806,8 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 	case *ast.MatchExpression:
 		bc.checkExpression(e.Scrutinee, env)
 		scrutinee, _ := fieldPath(e.Scrutinee)
-		for _, arm := range e.Arms {
+		bc.checkCustodyChoices(len(e.Arms), func(i int) {
+			arm := e.Arms[i]
 			// A variant pattern's payload binding reborrows what the
 			// scrutinee carries under that variant, for the arm only
 			// (docs/spec/50-borrowing.md section 8c).
@@ -821,11 +822,11 @@ func (bc *BorrowChecker) checkExpression(expr ast.Expression, env *typechecker.T
 						bc.renameBorrows(func(name string) string { return strings.TrimPrefix(name, hiddenPrefix) })
 					}
 					bc.currentBlockDepth--
-					continue
+					return
 				}
 			}
 			bc.checkExpression(arm.Body, env)
-		}
+		})
 		if targetVar != "" && literalStringResult(e) {
 			bc.createViewBorrowWithRegion("$literal-match:"+targetVar, targetVar, nil, e)
 		}
@@ -1126,8 +1127,8 @@ func (bc *BorrowChecker) checkElementFieldBorrow(call *ast.InvocationExpression,
 // record is dead afterward, so the buffer keeps exactly one live name
 // (docs/spec/92-ffi.md section 2.8.6).
 func (bc *BorrowChecker) consumeBuffer(owner string, site ast.Node, action string) {
-	if bc.consumedOwners[owner] {
-		bc.reportBorrow(site, CodeResourceUsedAfterConsume,
+	if bc.consumedOwners[owner] != nil {
+		bc.reportConsumed(site, owner,
 			fmt.Sprintf("buffer %q was already moved or handed back", owner))
 		return
 	}
@@ -1140,7 +1141,7 @@ func (bc *BorrowChecker) consumeBuffer(owner string, site ast.Node, action strin
 			return
 		}
 	}
-	bc.consumedOwners[owner] = true
+	bc.markConsumed(owner, site)
 }
 
 // bufferPathOwner names the binding a Buffer operand belongs to: the
@@ -1403,8 +1404,8 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 	// 2.8): rejected while any view or span of it is live, and the binding
 	// is consumed afterward.
 	if owner, isDisown := foreignDisownOperand(call); isDisown {
-		if bc.consumedOwners[owner] {
-			bc.reportBorrow(call, CodeResourceUsedAfterConsume,
+		if bc.consumedOwners[owner] != nil {
+			bc.reportConsumed(call, owner,
 				fmt.Sprintf("buffer %q was already handed back by c.disown", owner))
 			return
 		}
@@ -1417,7 +1418,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 				return
 			}
 		}
-		bc.consumedOwners[owner] = true
+		bc.markConsumed(owner, call)
 		return
 	}
 	// A custody transition (docs/spec/92-ffi.md section 2.8.5) moves the
@@ -1760,8 +1761,8 @@ func (bc *BorrowChecker) checkSpanAsCall(call *ast.InvocationExpression, env *ty
 // This enforces that owners cannot be used directly while they have active borrows
 // isWrite indicates if this is a write operation (assignment target)
 func (bc *BorrowChecker) checkIdentifierUse(node ast.Node, name string, env *typechecker.TypeEnvironment, isWrite bool) {
-	if bc.consumedOwners[name] {
-		d := bc.reportBorrow(node, CodeResourceUsedAfterConsume,
+	if bc.consumedOwners[name] != nil {
+		d := bc.reportConsumed(node, name,
 			fmt.Sprintf("%q cannot be used after its buffer was handed back or moved", name))
 		d.AddHelp("create a new buffer with c.own, or move the use before c.disown, the transition, or the record literal")
 		return
@@ -1859,9 +1860,9 @@ func (bc *BorrowChecker) createViewBorrow(ownerName, borrowName string) {
 
 // createViewBorrowWithRegion creates a read-only borrow (view) from an owner with region information.
 func (bc *BorrowChecker) createViewBorrowWithRegion(ownerName, borrowName string, region *Region, origin ast.Node) {
-	if bc.consumedOwners[ownerName] {
-		bc.reportBorrow(origin, CodeResourceUsedAfterConsume,
-			fmt.Sprintf("buffer %q cannot be borrowed after c.disown handed its memory back", ownerName))
+	if bc.consumedOwners[ownerName] != nil {
+		bc.reportConsumed(origin, ownerName,
+			fmt.Sprintf("buffer %q cannot be borrowed after it was moved or handed back", ownerName))
 		return
 	}
 	state := bc.ownerStates[ownerName]
@@ -1898,9 +1899,9 @@ func (bc *BorrowChecker) createSpanBorrow(ownerName, borrowName string) {
 // createSpanBorrowWithRegion creates a unique writable borrow (span) from an owner with region information.
 // Multiple spans are allowed only when every active writable region is provably disjoint.
 func (bc *BorrowChecker) createSpanBorrowWithRegion(ownerName, borrowName string, region *Region, origin ast.Node) {
-	if bc.consumedOwners[ownerName] {
-		bc.reportBorrow(origin, CodeResourceUsedAfterConsume,
-			fmt.Sprintf("buffer %q cannot be borrowed after c.disown handed its memory back", ownerName))
+	if bc.consumedOwners[ownerName] != nil {
+		bc.reportConsumed(origin, ownerName,
+			fmt.Sprintf("buffer %q cannot be borrowed after it was moved or handed back", ownerName))
 		return
 	}
 	state := bc.ownerStates[ownerName]
