@@ -16,7 +16,8 @@ skipped_wrong: theorem(x:u32) { a:[1]u8=[1]u8{u8(0)}; b:Bool=true || write(span(
 skipped_right: theorem(x:u32) { a:[1]u8=[1]u8{u8(0)}; b:Bool=true || write(span(&a)); b && a[0]==u8(0) }
 taken: theorem(x:u32) { a:[1]u8=[1]u8{u8(0)}; b:Bool=true && write(span(&a)); b && a[0]==u8(1) }
 variable: theorem(x:u32) { a:[1]u8=[1]u8{u8(0)}; b:Bool=(x==u32(0)) || write(span(&a)); b && a[0]==(x==u32(0) ? u8(0) | u8(1)) }
-main: ():i32 = !skipped_wrong(u32(0)) && skipped_right(u32(0)) && taken(u32(0)) && variable(u32(0)) && variable(u32(1)) ? 0 | 1
+variable_wrong: theorem(x:u32) { a:[1]u8=[1]u8{u8(0)}; b:Bool=(x==u32(0)) || write(span(&a)); b && a[0]==u8(1) }
+main: ():i32 = !skipped_wrong(u32(0)) && skipped_right(u32(0)) && taken(u32(0)) && variable(u32(0)) && variable(u32(1)) && !variable_wrong(u32(0)) && variable_wrong(u32(1)) ? 0 | 1
 `
 	if err := os.WriteFile(path, []byte(source), 0600); err != nil {
 		t.Fatal(err)
@@ -30,7 +31,7 @@ main: ():i32 = !skipped_wrong(u32(0)) && skipped_right(u32(0)) && taken(u32(0)) 
 			if code != 1 {
 				t.Fatalf("status %d: %s", code, out)
 			}
-			for _, row := range []string{"refuted   skipped_wrong:", "decided   skipped_right:", "decided   taken:", "open      variable:"} {
+			for _, row := range []string{"refuted   skipped_wrong:", "decided   skipped_right:", "decided   taken:", "decided   variable:", "refuted   variable_wrong:"} {
 				if strings.Contains(out, row) {
 					continue
 				}
