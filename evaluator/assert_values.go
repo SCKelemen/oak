@@ -14,18 +14,13 @@ func evalAssertValues(name string, wantEqual bool, args []object.Object) object.
 	got, want := args[0], args[1]
 	var equal bool
 	switch g := got.(type) {
-	case *object.Integer:
-		w, ok := want.(*object.Integer)
-		if !ok {
+	case *object.Integer, *object.U128:
+		switch want.(type) {
+		case *object.Integer, *object.U128:
+			equal = valuesEqual(got, want)
+		default:
 			return newError("%s operands must have one type, got %s and %s", name, got.Type(), want.Type())
 		}
-		equal = g.Value == w.Value
-	case *object.U128:
-		w, ok := want.(*object.U128)
-		if !ok {
-			return newError("%s operands must have one type, got %s and %s", name, got.Type(), want.Type())
-		}
-		equal = g.Equal(w)
 	case *object.Boolean:
 		w, ok := want.(*object.Boolean)
 		if !ok {

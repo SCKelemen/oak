@@ -15,7 +15,7 @@ def byteRoundTrip (ip : net__IP) (size fuel : Nat) : Option net__IP := do
 local macro "reduce_byte_round_trip" : tactic => `(tactic|
   simp [byteRoundTrip, net__ip_uto_ubytes, net__ip_ufrom_ubytes, net__is_uipv4,
     net__is_uipv6, net__ip_uword, endian__write_uu32_ube, endian__read_uu32_ube,
-    bytes__range_ufits, bind, Option.bind, pure, Pure.pure, Array.setIfInBounds, Array.getD])
+    index_range_fits, bind, Option.bind, pure, Pure.pure, Array.setIfInBounds, Array.getD])
 
 theorem ipv4_bytes_round_trip (w : UInt32) (fuel : Nat) :
     byteRoundTrip ⟨4, 0, 0, 0, w⟩ 4 fuel = some ⟨4, 0, 0, 0, w⟩ := by
@@ -34,7 +34,7 @@ def networkOctets (w : UInt32) : Array UInt8 :=
 theorem ipv4_network_order (w : UInt32) (fuel : Nat) :
     net__ip_uto_ubytes ⟨4, 0, 0, 0, w⟩ (Array.replicate 4 0) fuel =
       some (.Ok 4, networkOctets w) := by
-  simp [net__ip_uto_ubytes, net__is_uipv4, endian__write_uu32_ube, bytes__range_ufits,
+  simp [net__ip_uto_ubytes, net__is_uipv4, endian__write_uu32_ube, index_range_fits,
     networkOctets, Array.setIfInBounds, bind, Option.bind, pure, Pure.pure]
   rfl
 
@@ -42,7 +42,7 @@ theorem ipv6_network_order (a b c d : UInt32) (fuel : Nat) :
     net__ip_uto_ubytes ⟨6, a, b, c, d⟩ (Array.replicate 16 0) fuel =
       some (.Ok 16, networkOctets a ++ networkOctets b ++ networkOctets c ++ networkOctets d) := by
   simp [net__ip_uto_ubytes, net__is_uipv4, net__is_uipv6, endian__write_uu32_ube,
-    bytes__range_ufits, networkOctets, Array.setIfInBounds, bind, Option.bind, pure, Pure.pure]
+    index_range_fits, networkOctets, Array.setIfInBounds, bind, Option.bind, pure, Pure.pure]
   rfl
 
 theorem ip_bytes_reject_wrong_size (src : Array UInt8) (fuel : Nat)

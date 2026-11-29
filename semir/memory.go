@@ -101,7 +101,36 @@ const (
 	AtomicBuiltinExchange
 	AtomicBuiltinCompareExchange
 	AtomicBuiltinFence
+	// The remaining C11 fetch family (docs/spec/89-atomic.md section 3):
+	// each returns the prior value and writes `prior op value` at the
+	// carrier's width, as fetch-add does.
+	AtomicBuiltinFetchSub
+	AtomicBuiltinFetchAnd
+	AtomicBuiltinFetchOr
+	AtomicBuiltinFetchXor
 )
+
+// FetchOperator names the two-operand operator a fetch-style read-modify-
+// write applies to the prior value and its operand — "add", "sub", "and",
+// "or", "xor" — and reports false for every other builtin kind. The
+// evaluator, the C backend, the native backend, and the assembly verifier
+// select their own spelling of the operator from this one name.
+func (k AtomicBuiltinKind) FetchOperator() (string, bool) {
+	switch k {
+	case AtomicBuiltinFetchAdd:
+		return "add", true
+	case AtomicBuiltinFetchSub:
+		return "sub", true
+	case AtomicBuiltinFetchAnd:
+		return "and", true
+	case AtomicBuiltinFetchOr:
+		return "or", true
+	case AtomicBuiltinFetchXor:
+		return "xor", true
+	default:
+		return "", false
+	}
+}
 
 // AtomicBuiltinSpec is the single semantic descriptor used by the checker,
 // evaluator, and backend. Order and FailureOrder are compile-time facts.
@@ -118,7 +147,10 @@ type AtomicBuiltinSpec struct {
 }
 
 func (s AtomicBuiltinSpec) ReturnsValue() bool {
-	return s.Kind == AtomicBuiltinLoad || s.Kind == AtomicBuiltinFetchAdd || s.Kind == AtomicBuiltinExchange || s.Kind == AtomicBuiltinCompareExchange
+	if _, fetch := s.Kind.FetchOperator(); fetch {
+		return true
+	}
+	return s.Kind == AtomicBuiltinLoad || s.Kind == AtomicBuiltinExchange || s.Kind == AtomicBuiltinCompareExchange
 }
 
 func (s AtomicBuiltinSpec) Legal() bool {
@@ -212,6 +244,52 @@ func LookupAtomicBuiltin(name string) (AtomicBuiltinSpec, bool) {
 		return compareExchangeBuiltin(name, MemoryOrderSeqCst, MemoryOrderAcquire), true
 	case "atomic_compare_exchange_seq_cst_seq_cst":
 		return compareExchangeBuiltin(name, MemoryOrderSeqCst, MemoryOrderSeqCst), true
+
+	// atomic_fetch_sub, _and, _or, _xor: the rest of C11's fetch family,
+	// legal at every RMW order like fetch-add and returning the prior value
+	// (docs/spec/89-atomic.md section 3). Subtraction wraps at the carrier's
+	// width; the bitwise forms are the flag-set, flag-clear, and toggle
+	// operations of a shared mask.
+	case "atomic_fetch_sub_relaxed":
+		return atomicBuiltin(name, AtomicBuiltinFetchSub, AtomicRMW, MemoryOrderRelaxed, 2), true
+	case "atomic_fetch_sub_acquire":
+		return atomicBuiltin(name, AtomicBuiltinFetchSub, AtomicRMW, MemoryOrderAcquire, 2), true
+	case "atomic_fetch_sub_release":
+		return atomicBuiltin(name, AtomicBuiltinFetchSub, AtomicRMW, MemoryOrderRelease, 2), true
+	case "atomic_fetch_sub_acq_rel":
+		return atomicBuiltin(name, AtomicBuiltinFetchSub, AtomicRMW, MemoryOrderAcqRel, 2), true
+	case "atomic_fetch_sub_seq_cst":
+		return atomicBuiltin(name, AtomicBuiltinFetchSub, AtomicRMW, MemoryOrderSeqCst, 2), true
+	case "atomic_fetch_and_relaxed":
+		return atomicBuiltin(name, AtomicBuiltinFetchAnd, AtomicRMW, MemoryOrderRelaxed, 2), true
+	case "atomic_fetch_and_acquire":
+		return atomicBuiltin(name, AtomicBuiltinFetchAnd, AtomicRMW, MemoryOrderAcquire, 2), true
+	case "atomic_fetch_and_release":
+		return atomicBuiltin(name, AtomicBuiltinFetchAnd, AtomicRMW, MemoryOrderRelease, 2), true
+	case "atomic_fetch_and_acq_rel":
+		return atomicBuiltin(name, AtomicBuiltinFetchAnd, AtomicRMW, MemoryOrderAcqRel, 2), true
+	case "atomic_fetch_and_seq_cst":
+		return atomicBuiltin(name, AtomicBuiltinFetchAnd, AtomicRMW, MemoryOrderSeqCst, 2), true
+	case "atomic_fetch_or_relaxed":
+		return atomicBuiltin(name, AtomicBuiltinFetchOr, AtomicRMW, MemoryOrderRelaxed, 2), true
+	case "atomic_fetch_or_acquire":
+		return atomicBuiltin(name, AtomicBuiltinFetchOr, AtomicRMW, MemoryOrderAcquire, 2), true
+	case "atomic_fetch_or_release":
+		return atomicBuiltin(name, AtomicBuiltinFetchOr, AtomicRMW, MemoryOrderRelease, 2), true
+	case "atomic_fetch_or_acq_rel":
+		return atomicBuiltin(name, AtomicBuiltinFetchOr, AtomicRMW, MemoryOrderAcqRel, 2), true
+	case "atomic_fetch_or_seq_cst":
+		return atomicBuiltin(name, AtomicBuiltinFetchOr, AtomicRMW, MemoryOrderSeqCst, 2), true
+	case "atomic_fetch_xor_relaxed":
+		return atomicBuiltin(name, AtomicBuiltinFetchXor, AtomicRMW, MemoryOrderRelaxed, 2), true
+	case "atomic_fetch_xor_acquire":
+		return atomicBuiltin(name, AtomicBuiltinFetchXor, AtomicRMW, MemoryOrderAcquire, 2), true
+	case "atomic_fetch_xor_release":
+		return atomicBuiltin(name, AtomicBuiltinFetchXor, AtomicRMW, MemoryOrderRelease, 2), true
+	case "atomic_fetch_xor_acq_rel":
+		return atomicBuiltin(name, AtomicBuiltinFetchXor, AtomicRMW, MemoryOrderAcqRel, 2), true
+	case "atomic_fetch_xor_seq_cst":
+		return atomicBuiltin(name, AtomicBuiltinFetchXor, AtomicRMW, MemoryOrderSeqCst, 2), true
 
 	case "atomic_fence_acquire":
 		return atomicBuiltin(name, AtomicBuiltinFence, AtomicFence, MemoryOrderAcquire, 0), true

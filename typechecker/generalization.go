@@ -155,12 +155,12 @@ func factsFromType(typ Type) GeneralizationFacts {
 // contained view/span/raw-pointer types add their more specific evidence.
 // Unsafe assumptions are lexically visible in the captured function body.
 func functionCaptureFacts(fn *ast.FunctionLiteral, env *TypeEnvironment) GeneralizationFacts {
-	return functionCaptureFactsWithBound(fn, env, nil)
+	return functionCaptureFactsWithBound(fn, env, nil, nil)
 }
 
 // methodSelectorFacts propagates authority carried by the method implementation
 // while keeping ordinary field selector names out of lexical binding lookup.
-func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment) GeneralizationFacts {
+func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment, observe func(*TypeScheme)) GeneralizationFacts {
 	if selector == nil || (!selector.Dot && selector.Token.Literal != ".") {
 		return GeneralizationFacts{}
 	}
@@ -176,6 +176,9 @@ func methodSelectorFacts(selector *ast.IndexExpression, env *TypeEnvironment) Ge
 	scheme, found := env.Get(adt.Name + "::" + method.Value)
 	if !found || scheme == nil {
 		return GeneralizationFacts{Barriers: GeneralizationUnknownAuthority}
+	}
+	if observe != nil {
+		observe(scheme)
 	}
 	return GeneralizationFacts{Barriers: scheme.GeneralizationBarriers}
 }
@@ -212,7 +215,9 @@ func generalizationExpressionType(expr ast.Expression, env *TypeEnvironment) Typ
 	return nil
 }
 
-func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment, outerBound map[string]bool) GeneralizationFacts {
+// observe records every scheme whose barrier can affect the result,
+// including a callee whose barrier is currently empty.
+func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment, outerBound map[string]bool, observe func(*TypeScheme)) GeneralizationFacts {
 	facts := GeneralizationFacts{}
 	if fn == nil || fn.Body == nil {
 		return facts
@@ -274,7 +279,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 					}
 					return
 				}
-				facts.Barriers |= methodSelectorFacts(selector, env).Barriers
+				facts.Barriers |= methodSelectorFacts(selector, env, observe).Barriers
 			}
 			walkExpr(e.Function)
 			for _, argument := range e.Arguments {
@@ -310,7 +315,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 		case *ast.VariantExpression:
 			walkExpr(e.Payload)
 		case *ast.FunctionLiteral:
-			nested := functionCaptureFactsWithBound(e, env, bound)
+			nested := functionCaptureFactsWithBound(e, env, bound, observe)
 			facts.Barriers |= nested.Barriers
 		}
 	}
@@ -356,7 +361,7 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			if s.Name != nil {
 				bound[s.Name.Value] = true
 			}
-			nested := functionStatementCaptureFactsWithBound(s, env, bound)
+			nested := functionStatementCaptureFactsWithBound(s, env, bound, observe)
 			facts.Barriers |= nested.Barriers
 		case *ast.UnsafeBlock:
 			facts = facts.With(GeneralizationUnsafeAssumption)
@@ -400,6 +405,9 @@ func functionCaptureFactsWithBound(fn *ast.FunctionLiteral, env *TypeEnvironment
 			}
 			facts = facts.With(GeneralizationUnknownAuthority)
 			continue
+		}
+		if observe != nil {
+			observe(scheme)
 		}
 		// An ordinary named function is a direct code pointer, not an
 		// environment capture. A blocked function scheme remains
@@ -462,6 +470,13 @@ func isNonCapturingBuiltin(name string) bool {
 		"len", "is_valid_utf8", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
 		return true
 	}
+	// Layout introspection and static_assert are compile-time facts of a
+	// type (docs/spec/40-records.md §6b), not values a body captures
+	// (docs/spec/25-type-inference.md §7): a template that asks
+	// size_of[T]() stays generic and instantiates at a second type.
+	if layoutBuiltinNames[name] || name == "static_assert" {
+		return true
+	}
 	if FloatIntrinsicName(name) {
 		return true
 	}
@@ -485,6 +500,69 @@ func patternBindingNames(pattern ast.Pattern) []string {
 	return names
 }
 
+type functionCaptureSummary struct {
+	fn     *ast.FunctionStatement
+	scheme *TypeScheme
+}
+
+// Resolve the same finite, monotone barrier equations in declaration order
+// initially. A later change can only affect functions that actually read
+// that scheme's barrier. Lexical and method resolution depend on names and
+// declared types, which are fixed throughout this pass.
+func resolveCaptureSummaries(functions []functionCaptureSummary, env *TypeEnvironment, globals map[string]bool) {
+	check := func(fn functionCaptureSummary, observe func(*TypeScheme)) bool {
+		factsEnv := functionFactsEnv(fn.fn, fn.scheme, env)
+		facts := functionStatementCaptureFactsWithBound(fn.fn, factsEnv, globals, observe)
+		if facts.Barriers&^fn.scheme.GeneralizationBarriers == 0 {
+			return false
+		}
+		fn.scheme.GeneralizationBarriers |= facts.Barriers
+		return true
+	}
+	// Most packages reach the fixed point in a single pass. Allocate the
+	// dependency graph only when at least one summary gained a barrier.
+	changed := false
+	for _, fn := range functions {
+		if check(fn, nil) {
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	callers := make(map[*TypeScheme][]int, len(functions))
+	for _, fn := range functions {
+		callers[fn.scheme] = nil
+	}
+	var queue []int
+	queued := make([]bool, len(functions))
+	update := func(i int, observe func(*TypeScheme)) {
+		fn := functions[i]
+		if !check(fn, observe) {
+			return
+		}
+		for _, caller := range callers[fn.scheme] {
+			if !queued[caller] {
+				queued[caller] = true
+				queue = append(queue, caller)
+			}
+		}
+	}
+	for i := range functions {
+		update(i, func(callee *TypeScheme) {
+			list, tracked := callers[callee]
+			if tracked && (len(list) == 0 || list[len(list)-1] != i) {
+				callers[callee] = append(list, i)
+			}
+		})
+	}
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		queued[i] = false
+		update(i, nil)
+	}
+}
+
 // resolveTemplateBarriers computes, for every package-level function, the
 // barriers that fix a generic function's own type parameters at their first
 // instantiation (docs/spec/25-type-inference.md section 7: generalization
@@ -500,7 +578,8 @@ func patternBindingNames(pattern ast.Pattern) []string {
 func (tc *TypeChecker) resolveTemplateBarriers(program *ast.Program) {
 	tc.templateBarriers = make(map[string]GeneralizationBarrier)
 	globals := make(map[string]bool)
-	var functions []*ast.FunctionStatement
+	overlay := NewEnclosedTypeEnvironment(tc.env)
+	var functions []functionCaptureSummary
 	for _, statement := range program.Statements {
 		switch s := statement.(type) {
 		case *ast.VariableDeclaration:
@@ -508,39 +587,27 @@ func (tc *TypeChecker) resolveTemplateBarriers(program *ast.Program) {
 				globals[s.Name.Value] = true
 			}
 		case *ast.FunctionStatement:
-			if s != nil && s.Name != nil && s.Receiver == nil {
-				if _, ok := tc.env.Get(s.Name.Value); ok {
-					functions = append(functions, s)
-					tc.templateBarriers[s.Name.Value] = 0
-				}
-			}
-		}
-	}
-	for {
-		// Callees are read at their template barriers, not their full ones.
-		overlay := NewEnclosedTypeEnvironment(tc.env)
-		for _, fn := range functions {
-			if scheme, ok := tc.env.Get(fn.Name.Value); ok && scheme != nil {
-				copied := *scheme
-				copied.GeneralizationBarriers = tc.templateBarriers[fn.Name.Value]
-				overlay.Set(fn.Name.Value, &copied)
-			}
-		}
-		changed := false
-		for _, fn := range functions {
-			scheme, ok := overlay.Get(fn.Name.Value)
-			if !ok || scheme == nil {
+			if s == nil || s.Name == nil || s.Receiver != nil {
 				continue
 			}
-			facts := functionStatementCaptureFactsWithBound(fn, functionFactsEnv(fn, scheme, overlay), globals)
-			if joined := tc.templateBarriers[fn.Name.Value] | facts.Barriers; joined != tc.templateBarriers[fn.Name.Value] {
-				tc.templateBarriers[fn.Name.Value] = joined
-				changed = true
+			scheme, found := tc.env.Get(s.Name.Value)
+			if !found {
+				continue
 			}
+			if scheme == nil {
+				tc.templateBarriers[s.Name.Value] = 0
+				continue
+			}
+			// Template summaries have their own fixed point, starting at zero.
+			copied := *scheme
+			copied.GeneralizationBarriers = 0
+			overlay.Set(s.Name.Value, &copied)
+			functions = append(functions, functionCaptureSummary{s, &copied})
 		}
-		if !changed {
-			return
-		}
+	}
+	resolveCaptureSummaries(functions, overlay, globals)
+	for _, fn := range functions {
+		tc.templateBarriers[fn.fn.Name.Value] = fn.scheme.GeneralizationBarriers
 	}
 }
 
@@ -555,6 +622,11 @@ func functionFactsEnv(fn *ast.FunctionStatement, scheme *TypeScheme, env *TypeEn
 			}
 		}
 	}
+	if fn.Receiver != nil && fn.Receiver.Name != nil {
+		if receiverName, ok := fn.Receiver.Type.(*ast.Identifier); ok {
+			factsEnv.SetType(fn.Receiver.Name.Value, &ADTType{Name: receiverName.Value})
+		}
+	}
 	return factsEnv
 }
 
@@ -562,10 +634,10 @@ func functionFactsEnv(fn *ast.FunctionStatement, scheme *TypeScheme, env *TypeEn
 // closure value it creates. Its name, receiver, and parameters are local binders;
 // references outside that set are captures from the surrounding environment.
 func functionStatementCaptureFacts(fn *ast.FunctionStatement, env *TypeEnvironment) GeneralizationFacts {
-	return functionStatementCaptureFactsWithBound(fn, env, nil)
+	return functionStatementCaptureFactsWithBound(fn, env, nil, nil)
 }
 
-func functionStatementCaptureFactsWithBound(fn *ast.FunctionStatement, env *TypeEnvironment, outerBound map[string]bool) GeneralizationFacts {
+func functionStatementCaptureFactsWithBound(fn *ast.FunctionStatement, env *TypeEnvironment, outerBound map[string]bool, observe func(*TypeScheme)) GeneralizationFacts {
 	if fn == nil {
 		return GeneralizationFacts{}
 	}
@@ -598,7 +670,7 @@ func functionStatementCaptureFactsWithBound(fn *ast.FunctionStatement, env *Type
 			&ast.ExpressionStatement{Expression: fn.Body},
 		}}
 	}
-	return functionCaptureFactsWithBound(&ast.FunctionLiteral{Arguments: arguments, Body: body}, env, outerBound)
+	return functionCaptureFactsWithBound(&ast.FunctionLiteral{Arguments: arguments, Body: body}, env, outerBound, observe)
 }
 
 func conservativePatternBindingFacts(pattern ast.Pattern) map[string]GeneralizationFacts {
@@ -836,7 +908,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			return result
 		case *ast.FunctionLiteral:
 			scopedEnv, bound := captureScope()
-			return functionCaptureFactsWithBound(e, scopedEnv, bound)
+			return functionCaptureFactsWithBound(e, scopedEnv, bound, nil)
 		case *ast.InvocationExpression:
 			return GeneralizationFacts{
 				Barriers: GeneralizationEffectfulCapture | GeneralizationUnknownAuthority,
@@ -895,7 +967,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			return result
 		case *ast.FunctionStatement:
 			scopedEnv, bound := captureScope()
-			return functionStatementCaptureFactsWithBound(s, scopedEnv, bound)
+			return functionStatementCaptureFactsWithBound(s, scopedEnv, bound, nil)
 		}
 		return GeneralizationFacts{}
 	}
@@ -916,7 +988,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			}
 		case *ast.FunctionLiteral:
 			scopedEnv, bound := captureScope()
-			facts.Barriers |= functionCaptureFactsWithBound(e, scopedEnv, bound).Barriers
+			facts.Barriers |= functionCaptureFactsWithBound(e, scopedEnv, bound, nil).Barriers
 		case *ast.InvocationExpression:
 			facts = facts.With(GeneralizationEffectfulCapture).With(GeneralizationUnknownAuthority)
 			visitExpr(e.Function)
@@ -1045,7 +1117,7 @@ func deriveGeneralizationFacts(typ Type, initializer ast.Expression, env *TypeEn
 			visitBlock(s.Body)
 		case *ast.FunctionStatement:
 			scopedEnv, bound := captureScope()
-			functionFacts := functionStatementCaptureFactsWithBound(s, scopedEnv, bound)
+			functionFacts := functionStatementCaptureFactsWithBound(s, scopedEnv, bound, nil)
 			facts.Barriers |= functionFacts.Barriers
 			if s.Name != nil {
 				metadataBound[s.Name.Value] = true

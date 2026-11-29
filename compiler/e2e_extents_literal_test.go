@@ -44,7 +44,7 @@ main: (): i32 {
 	}
 	// Every access in schedule and lookup is proven: no checked owned-array
 	// access remains, and the proven ones read the .v member directly.
-	if got := strings.Count(output, "oak_index( "); got != 0 {
+	if got := strings.Count(output, "oak_0index( "); got != 0 {
 		t.Fatalf("expected no checked owned-array reads, found %d:\n%s", got, output)
 	}
 	if got := strings.Count(output, "oak_store( "); got != 0 {
@@ -101,7 +101,7 @@ main: (): i32 = 0
 	}
 	// block[i*4+4], w[i-17], w[k-16] without the exit fact, TABLE[x & 256]:
 	// four checked reads; w[j+48] after the reset is a checked store.
-	if got := strings.Count(output, "oak_index( "); got != 4 {
+	if got := strings.Count(output, "oak_0index( "); got != 4 {
 		t.Fatalf("expected 4 checked owned-array reads, found %d:\n%s", got, output)
 	}
 	if got := strings.Count(output, "oak_store( "); got != 1 {

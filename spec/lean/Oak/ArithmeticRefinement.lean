@@ -241,4 +241,41 @@ theorem rem_eq (a b : Int64) (h : b ≠ 0) : rem a b h = a % b := by
 
 end I64
 
+/-! The checked evaluator represents `u128` by two unsigned 64-bit words.
+These lemmas use the specifications of Go's `bits.Add64` and `bits.Sub64`:
+addition returns the low word and a carry, subtraction returns the low word
+and a borrow. The high carry or borrow is discarded. -/
+namespace U128
+
+private abbrev radix : Nat := 2 ^ 64
+
+/-- The unsigned value represented by (high, low). -/
+def value (high low : Nat) : Nat := high * radix + low
+
+/-- Oak's integer literal pattern occupies one source word. This is the
+condition checked by the interpreter on a two-word scrutinee. -/
+theorem literal_match (high low literal : Nat) (bounded : literal < radix) :
+    (high = 0 ∧ low = literal) ↔ value high low = literal := by
+  simp only [value, radix] at *
+  omega
+
+/-- Carry from the low-word addition gives addition modulo 2^128. -/
+theorem add_words (ah al bh bl : Nat) :
+    value ((ah + bh + (al + bl) / radix) % radix) ((al + bl) % radix) =
+      (value ah al + value bh bl) % (radix * radix) := by
+  simp only [value, radix] at *
+  omega
+
+/-- Borrow from the low-word subtraction gives subtraction modulo 2^128.
+Adding the modulus before subtraction expresses unsigned wrapping over Nat. -/
+theorem sub_words (ah al bh bl : Nat) (hab : ah < radix) (hal : al < radix)
+    (hbb : bh < radix) (hbl : bl < radix) :
+    value ((ah + radix - bh - (if al < bl then 1 else 0)) % radix)
+        ((al + radix - bl) % radix) =
+      (value ah al + radix * radix - value bh bl) % (radix * radix) := by
+  simp only [value, radix] at *
+  split <;> omega
+
+end U128
+
 end Oak.ArithmeticRefinement

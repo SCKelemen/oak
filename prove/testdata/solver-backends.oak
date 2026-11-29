@@ -1,5 +1,7 @@
 advance: (i: u32): u32 = i * u32(37) + u32(15)
 advance_step: theorem (i: u32) { advance(i + u32(1)) == advance(i) + u32(37) }
+// A bitwise law for the solver after the polynomial normalizer decides advance_step.
+advance_flips_low_bit: theorem (i: u32) { ((advance(i) ^ i) & u32(1)) == u32(1) }
 gcd32: (a: u32, b: u32): u32 {
   x: u32 = a
   y: u32 = b

@@ -63,6 +63,74 @@ func sortRun(input []uint32) uint64 {
 	return fnvU32(sortWork)
 }
 
+// ---- bits ------------------------------------------------------------------
+
+var bitsValues []uint64
+
+func bitsSetup(scale float64) {
+	n := scaled(scale, 4000000)
+	bitsValues = fillVarints(n, 11)
+	for _, w := range workloads {
+		if len(w.name) > 5 && w.name[:5] == "bits/" {
+			w.items, w.bytes = uint64(n), uint64(n)*8
+		}
+	}
+}
+
+func bitsCountOnes() uint64 {
+	total := uint64(0)
+	for _, v := range bitsValues {
+		total += uint64(bits.OnesCount64(v))
+	}
+	return total
+}
+
+func bitsZeros() uint64 {
+	total := uint64(0)
+	for _, v := range bitsValues {
+		total += uint64(bits.LeadingZeros64(v)) + uint64(bits.TrailingZeros64(v))<<8 + uint64(bits.Len64(v))<<16
+	}
+	return total
+}
+
+func bitsReverse() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		acc = bits.Reverse64(acc^v) + bits.ReverseBytes64(acc)
+	}
+	return acc
+}
+
+func bitsRotate() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		count := uint32(v)
+		acc = bits.RotateLeft64(acc^v, int(count%64)) + uint64(bits.RotateLeft32(uint32(acc), -int((count>>7)%32)))
+	}
+	return acc
+}
+
+func bitsCarry() uint64 {
+	acc := uint64(fnvOffset)
+	carry, borrow := uint64(0), uint64(0)
+	for _, v := range bitsValues {
+		var sum, difference uint64
+		sum, carry = bits.Add64(acc, v, carry)
+		difference, borrow = bits.Sub64(v, sum, borrow)
+		acc = sum ^ (difference >> 1)
+	}
+	return acc + carry + 2*borrow
+}
+
+func bitsMulWide() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		high, low := bits.Mul64(acc|1, v^11400714819323198485)
+		acc = high ^ low
+	}
+	return acc
+}
+
 // ---- varint ----------------------------------------------------------------
 
 var varintValues, varintDecoded []uint64
@@ -470,6 +538,46 @@ func appendU64() uint64 {
 	return fnvBytes(decimalOut)
 }
 
+// ---- strconv ---------------------------------------------------------------
+
+// The strconv workloads read the corpus the strings decimal workloads use.
+func strconvSetup(scale float64) {
+	n := scaled(scale, 1000000)
+	decimalValues = fillDecimals(n, 9)
+	decimalText = writeDecimals(decimalValues)
+	decimalOut = make([]byte, 0, n*21)
+	for _, w := range workloads {
+		if strings.HasPrefix(w.name, "strconv/") {
+			w.items, w.bytes = uint64(n), uint64(len(decimalText))
+		}
+	}
+}
+
+func parseI64() uint64 {
+	acc := uint64(fnvOffset)
+	start := 0
+	for at := 0; at < len(decimalText); at++ {
+		if decimalText[at] == '\n' {
+			v, err := strconv.ParseInt(string(decimalText[start:at]), 10, 64)
+			if err != nil {
+				v = 0
+			}
+			acc = (acc ^ uint64(v)) * fnvPrime
+			start = at + 1
+		}
+	}
+	return acc
+}
+
+func appendI64() uint64 {
+	decimalOut = decimalOut[:0]
+	for _, v := range decimalValues {
+		decimalOut = strconv.AppendInt(decimalOut, int64(v), 10)
+		decimalOut = append(decimalOut, '\n')
+	}
+	return fnvBytes(decimalOut)
+}
+
 // ---- time ------------------------------------------------------------------
 
 const rfcLayout = "2006-01-02T15:04:05.000000000Z07:00"
@@ -591,6 +699,12 @@ func init() {
 	register("sort/random", "go", sortSetup, func() uint64 { return sortRun(sortRandom) })
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
+	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
+	register("bits/zeros", "go", bitsSetup, bitsZeros)
+	register("bits/reverse", "go", bitsSetup, bitsReverse)
+	register("bits/rotate", "go", bitsSetup, bitsRotate)
+	register("bits/carry", "go", bitsSetup, bitsCarry)
+	register("bits/mul_wide", "go", bitsSetup, bitsMulWide)
 	register("varint/encode", "go", varintSetup, varintEncode)
 	register("varint/decode", "go", varintSetup, varintDecode)
 	register("encoding/base64_encode", "go", encodingSetup, base64Encode)
@@ -616,9 +730,16 @@ func init() {
 	register("strings/utf8_scan", "go", stringsSetup, utf8Scan)
 	register("strings/parse_u64", "go", stringsSetup, parseU64)
 	register("strings/append_u64", "go", stringsSetup, appendU64)
+	register("strconv/parse_u64", "go", strconvSetup, parseU64)
+	register("strconv/parse_i64", "go", strconvSetup, parseI64)
+	register("strconv/format_u64", "go", strconvSetup, appendU64)
+	register("strconv/format_i64", "go", strconvSetup, appendI64)
 	register("time/format_rfc3339", "go", timeSetup, formatRFC3339)
 	register("time/parse_rfc3339", "go", timeSetup, parseRFC3339)
 	register("normalize/nfc", "go", normalizeSetup, normalizeNFC)
 	register("normalize/nfd", "go", normalizeSetup, normalizeNFD)
 	register("normalize/is_nfc_ascii", "go", normalizeSetup, normalizeIsNFCASCII)
+	register("cmp/sort_compare", "go", cmpSetup, cmpSortCompare)
+	register("cmp/sort_total_f64", "go", cmpSetup, cmpSortTotal)
+	register("cmp/clamp", "go", cmpSetup, cmpClamp)
 }

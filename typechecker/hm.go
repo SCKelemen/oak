@@ -23,6 +23,9 @@ type TypeScheme struct {
 	// GeneralizationBarriers preserves authority/effect evidence independently
 	// of whether this scheme has any locally free variables to specialize.
 	GeneralizationBarriers GeneralizationBarrier
+	// unsharedConstructors records that generalization saw a tree, allowing
+	// freshening against ordinary binder replacements to skip its graph cache.
+	unsharedConstructors bool
 	// Monomorphic is non-nil for a generalization-blocked scheme with locally
 	// free variables. Its substitution is shared by every use.
 	Monomorphic Substitution
@@ -104,52 +107,90 @@ func (tv *TypeVar) Equals(other Type) bool {
 // Substitution represents a type substitution: [α₁ ↦ τ₁, α₂ ↦ τ₂, ...]
 type Substitution map[*TypeVar]Type
 
-// Apply applies a substitution to a type, returning a new type
+// Apply applies a substitution to a type, returning a new type.
 func (sub Substitution) Apply(typ Type) Type {
-	switch t := typ.(type) {
-	case *TypeVar:
-		if replacement, ok := sub[t]; ok {
+	a := substitutionApplication{bindings: sub}
+	return a.applyChildren(typ)
+}
+
+// instantiate preserves sharing within one instance. Repeated calls get
+// separate graphs and separate fresh binders, even for the same scheme.
+func (sub Substitution) instantiate(typ Type) Type {
+	a := substitutionApplication{bindings: sub, share: true}
+	return a.applyChildren(typ)
+}
+
+type substitutionApplication struct {
+	bindings Substitution
+	share    bool
+	fresh    bool // Every replacement in bindings is a newly allocated, unsolved variable.
+	copies   map[Type]Type
+}
+
+func (a *substitutionApplication) apply(typ Type) Type {
+	if !a.share {
+		return a.applyChildren(typ)
+	}
+	if variable, ok := typ.(*TypeVar); ok && variable != nil && variable.Monomorphic == nil {
+		return a.applyVariable(variable)
+	}
+	if !typeVariableConstructor(typ) {
+		return typ
+	}
+	if previous, ok := a.copies[typ]; ok {
+		return previous
+	}
+	result := a.applyChildren(typ)
+	if a.copies == nil {
+		a.copies = make(map[Type]Type)
+	}
+	a.copies[typ] = result
+	return result
+}
+
+func (a *substitutionApplication) applyVariable(t *TypeVar) Type {
+	if replacement, ok := a.bindings[t]; ok {
+		if a.fresh || replacement == t {
+			return replacement
+		}
+		return a.apply(replacement)
+	}
+	if t.Monomorphic != nil {
+		if replacement, ok := t.Monomorphic[t]; ok {
 			if replacement == t {
 				return t
 			}
-			return sub.Apply(replacement)
-		}
-		if t.Monomorphic != nil {
-			if replacement, ok := t.Monomorphic[t]; ok {
-				if replacement == t {
-					return t
-				}
-				return t.Monomorphic.Apply(replacement)
+			// A persistent solution resolves children in its own substitution.
+			if a.share {
+				return t.Monomorphic.instantiate(replacement)
 			}
+			return t.Monomorphic.Apply(replacement)
 		}
-		return t
-	case *PrimitiveType:
-		return t // Primitives are unchanged
-	case *StringType:
-		return t
-	case *BoolType:
-		return t
-	case *UnitType:
-		return t
-	case *ADTType:
-		return t // ADT names are unchanged
+	}
+	return t
+}
+
+func (a *substitutionApplication) applyChildren(typ Type) Type {
+	switch t := typ.(type) {
+	case *TypeVar:
+		return a.applyVariable(t)
 	case *RecordType:
 		// Apply substitution to all field types; nominal name and
 		// declaration order survive (layout-significant metadata).
 		newFields := make(map[string]Type)
 		for name, fieldType := range t.Fields {
-			newFields[name] = sub.Apply(fieldType)
+			newFields[name] = a.apply(fieldType)
 		}
 		return &RecordType{Fields: newFields, Name: t.Name, Order: t.Order, Struct: t.Struct, Open: t.Open, Row: t.Row}
 	case *FunctionType:
 		// Apply substitution to parameter and return types
 		newParams := make([]Type, len(t.Parameters))
 		for i, param := range t.Parameters {
-			newParams[i] = sub.Apply(param)
+			newParams[i] = a.apply(param)
 		}
 		return &FunctionType{
 			Parameters: newParams,
-			ReturnType: sub.Apply(t.ReturnType),
+			ReturnType: a.apply(t.ReturnType),
 			Variadic:   t.Variadic,
 		}
 	case *ArrayType:
@@ -157,14 +198,14 @@ func (sub Substitution) Apply(typ Type) Type {
 			Length:      t.Length,
 			IsSlice:     t.IsSlice,
 			IsSpan:      t.IsSpan,
-			ElementType: sub.Apply(t.ElementType),
+			ElementType: a.apply(t.ElementType),
 			Align:       t.Align,
 		}
 	case *GenericType:
 		// Apply substitution to type arguments
 		newArgs := make([]Type, len(t.TypeArgs))
 		for i, arg := range t.TypeArgs {
-			newArgs[i] = sub.Apply(arg)
+			newArgs[i] = a.apply(arg)
 		}
 		return &GenericType{
 			Name:     t.Name,
@@ -172,28 +213,28 @@ func (sub Substitution) Apply(typ Type) Type {
 		}
 	case *UnionType:
 		result := *t
-		result.Types = sub.applyTypeList(t.Types)
+		result.Types = a.applyTypeList(t.Types)
 		return &result
 	case *IntersectionType:
 		result := *t
-		result.Types = sub.applyTypeList(t.Types)
+		result.Types = a.applyTypeList(t.Types)
 		return &result
 	case *NarrowedADTVariantType:
 		result := *t
-		result.TypeArgs = sub.applyTypeList(t.TypeArgs)
+		result.TypeArgs = a.applyTypeList(t.TypeArgs)
 		return &result
 	case *BufferType:
 		result := *t
-		result.Element = sub.Apply(t.Element)
+		result.Element = a.apply(t.Element)
 		return &result
 	case *AtomicType:
 		result := *t
-		result.Element = sub.Apply(t.Element)
+		result.Element = a.apply(t.Element)
 		return &result
 	case *CFnType:
 		result := *t
-		result.Parameters = sub.applyTypeList(t.Parameters)
-		result.ReturnType = sub.Apply(t.ReturnType)
+		result.Parameters = a.applyTypeList(t.Parameters)
+		result.ReturnType = a.apply(t.ReturnType)
 		return &result
 	default:
 		return t // Unknown type, return as-is
@@ -249,7 +290,8 @@ func (sub Substitution) Commit(bindings Substitution) {
 // This is used for let-bound variables in HM inference
 func Generalize(typ Type, env *TypeEnvironment) *TypeScheme {
 	// Aliasing a blocked value cannot re-generalize its persistent variables.
-	if persistent := findMonomorphicSubstitution(typ); persistent != nil {
+	var shared bool
+	if persistent := findMonomorphicSubstitution(typ, &shared); persistent != nil {
 		return makeMonomorphicScheme(typ, nil)
 	}
 
@@ -265,10 +307,11 @@ func Generalize(typ Type, env *TypeEnvironment) *TypeScheme {
 	constraints := []Constraint{}
 
 	return &TypeScheme{
-		TypeVars:          freeVars,
-		QuantifiedBinders: freeBinders,
-		Constraints:       constraints,
-		Type:              typ,
+		TypeVars:             freeVars,
+		QuantifiedBinders:    freeBinders,
+		unsharedConstructors: !shared,
+		Constraints:          constraints,
+		Type:                 typ,
 	}
 }
 
@@ -281,15 +324,15 @@ func typeVarsIn(typ Type) []*TypeVar {
 	return variables
 }
 
-func findMonomorphicSubstitution(typ Type) Substitution {
+func findMonomorphicSubstitution(typ Type, shared *bool) Substitution {
 	var found Substitution
-	walkTypeVariables(typ, func(variable *TypeVar) bool {
+	walkTypeVariableGraph(typ, func(variable *TypeVar) bool {
 		if variable.Monomorphic != nil {
 			found = variable.Monomorphic
 			return true
 		}
 		return false
-	})
+	}, shared)
 	return found
 }
 
@@ -480,22 +523,24 @@ func quantifiedSubstitution(typ Type, quantified []string, replacements map[stri
 	return sub
 }
 
-// instantiateSchemeSubstitution uses exact binder identities for inferred
-// schemes. Explicit generic declarations retain the legacy name-based path
-// until their scheme constructors carry explicit binder lists.
-func instantiateSchemeSubstitution(scheme *TypeScheme, replacements map[string]Type, unifier *Unifier) Substitution {
+// instantiateSchemeType uses exact binder identities for inferred schemes.
+// Explicit declarations without binder lists resolve their source names first.
+func instantiateSchemeType(scheme *TypeScheme, replacements map[string]Type, unifier *Unifier) Type {
 	if len(scheme.QuantifiedBinders) == 0 {
-		return quantifiedSubstitution(scheme.Type, scheme.TypeVars, replacements, unifier)
+		sub := quantifiedSubstitution(scheme.Type, scheme.TypeVars, replacements, unifier)
+		return sub.instantiate(scheme.Type)
 	}
-	out := make(Substitution, len(scheme.QuantifiedBinders))
+	sub := make(Substitution, len(scheme.QuantifiedBinders))
 	for _, binder := range scheme.QuantifiedBinders {
 		replacement, ok := replacements[binder.Name]
 		if !ok {
 			replacement = unifier.FreshTypeVar(binder.Name)
 		}
-		out[binder] = replacement
+		sub[binder] = replacement
 	}
-	return out
+	fresh := len(replacements) == 0
+	a := substitutionApplication{bindings: sub, fresh: fresh, share: !fresh || !scheme.unsharedConstructors}
+	return a.applyChildren(scheme.Type)
 }
 
 // Instantiate creates a fresh instance of a type scheme by replacing
@@ -504,15 +549,14 @@ func instantiateSchemeSubstitution(scheme *TypeScheme, replacements map[string]T
 // (They will be checked when the instantiated type is actually used)
 func Instantiate(scheme *TypeScheme, unifier *Unifier) Type {
 	if scheme.Monomorphic != nil {
-		return scheme.Monomorphic.Apply(scheme.Type)
+		return scheme.Monomorphic.instantiate(scheme.Type)
 	}
 	if len(scheme.TypeVars) == 0 && len(scheme.Constraints) == 0 {
 		return scheme.Type
 	}
 
 	// Bind the quantified variables by their actual binder identities.
-	sub := instantiateSchemeSubstitution(scheme, nil, unifier)
-	return sub.Apply(scheme.Type)
+	return instantiateSchemeType(scheme, nil, unifier)
 }
 
 // InstantiateWithConstraints instantiates a type scheme and checks interface constraints
@@ -536,6 +580,5 @@ func InstantiateWithConstraints(scheme *TypeScheme, typeArgs map[string]Type, un
 
 	// Bind provided arguments (and freshen any remaining quantified binders)
 	// using the scheme's actual TypeVar identities.
-	sub := instantiateSchemeSubstitution(scheme, typeArgs, unifier)
-	return sub.Apply(scheme.Type), true
+	return instantiateSchemeType(scheme, typeArgs, unifier), true
 }

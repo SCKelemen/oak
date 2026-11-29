@@ -103,8 +103,8 @@ func (tc *TypeChecker) variantPayloadType(parent Type, variant *object.ADTVarian
 	return tc.instantiatedVariantPayload(adtName, variant, bindings)
 }
 
-func literalMatchesCoverageType(typ Type, expr ast.Expression) bool {
-	switch typ.(type) {
+func (tc *TypeChecker) literalMatchesCoverageType(typ Type, expr ast.Expression) bool {
+	switch t := typ.(type) {
 	case *BoolType:
 		_, ok := expr.(*ast.Boolean)
 		return ok
@@ -112,8 +112,8 @@ func literalMatchesCoverageType(typ Type, expr ast.Expression) bool {
 		_, ok := expr.(*ast.StringLiteral)
 		return ok
 	case *PrimitiveType:
-		_, ok := expr.(*ast.IntegerLiteral)
-		return ok
+		lit, ok := expr.(*ast.IntegerLiteral)
+		return ok && tc.literalFits(lit, t.Name)
 	default:
 		return false
 	}
@@ -141,7 +141,7 @@ func (tc *TypeChecker) applyCoverage(node *coverageNode, pattern ast.Pattern) (c
 		if _, _, isADT := tc.adtNameForCoverage(node.typ); isADT {
 			return false, true, false
 		}
-		if !literalMatchesCoverageType(node.typ, p.Value) {
+		if !tc.literalMatchesCoverageType(node.typ, p.Value) {
 			return false, true, false
 		}
 		key, ok := patternLiteralKey(p.Value)

@@ -141,7 +141,7 @@ main: (): i32 = {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(output, "oak_index( ") {
+	if !strings.Contains(output, "oak_0index( ") {
 		t.Fatalf("the sum's index lost its bounds check:\n%s", output)
 	}
 	if code, abnormal := buildAndRun(t, "refinement_sum_index", src); !abnormal {

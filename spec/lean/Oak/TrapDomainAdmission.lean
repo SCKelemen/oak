@@ -101,6 +101,91 @@ theorem admit_loop_prefix {State : Type}
     have rest := safe.2 hc
     exact ⟨phase.2 hc rest.1, ih (next s) (reachStep s hr hc) rest.2⟩
 
+/-- A machine loop whose body runs on exactly the source iterations may
+still evaluate an extra header where the source skips the loop. Transfer
+of a safe prefix requires that this header is total at its entry state.
+No condition on a hypothetical later iteration is needed on that path. -/
+theorem admit_extra_machine_entry {State : Type}
+    (sourceReached machineReached continues machineHeader machineBody sourceHeader sourceBody : State → Prop)
+    (next : State → State)
+    (extraStops : ∀ s, machineReached s → ¬ sourceReached s → ¬ continues s)
+    (extraHeader : ∀ s, machineReached s → ¬ sourceReached s → ¬ machineHeader s)
+    (both : ∀ n s, machineReached s → sourceReached s →
+      LoopTrapFree sourceHeader sourceBody continues next n s →
+      LoopTrapFree machineHeader machineBody continues next n s) :
+    ∀ n s, machineReached s →
+      (sourceReached s → LoopTrapFree sourceHeader sourceBody continues next n s) →
+      LoopTrapFree machineHeader machineBody continues next n s := by
+  intro n s hm safe
+  by_cases hs : sourceReached s
+  · exact both n s hm hs (safe hs)
+  · cases n with
+    | zero => exact extraHeader s hm hs
+    | succ n => exact ⟨extraHeader s hm hs, fun h => False.elim (extraStops s hm hs h)⟩
+
+/-- The positive Boolean connectives distributed by the native trap checker.
+An atom denotes the low bit of an arbitrary machine term. -/
+inductive Guard (Atom : Type) where
+  | yes
+  | no
+  | atom (a : Atom)
+  | both (l r : Guard Atom)
+  | either (l r : Guard Atom)
+
+def Guard.holds {Atom : Type} (v : Atom → Prop) : Guard Atom → Prop
+  | .yes => True
+  | .no => False
+  | .atom a => v a
+  | .both l r => l.holds v ∧ r.holds v
+  | .either l r => l.holds v ∨ r.holds v
+
+def Guard.casesOf {Atom : Type} : Guard Atom → List (List Atom)
+  | .yes => [[]]
+  | .no => []
+  | .atom a => [[a]]
+  | .both l r => l.casesOf.flatMap (fun a => r.casesOf.map (fun b => a ++ b))
+  | .either l r => l.casesOf ++ r.casesOf
+
+/-- Distributing conjunction over alternatives preserves exactly the
+inputs where the original guarded trap fires. -/
+theorem guard_cases_exact {Atom : Type} (g : Guard Atom) (v : Atom → Prop) :
+    g.holds v ↔ ∃ row ∈ g.casesOf, ∀ a ∈ row, v a := by
+  induction g with
+  | yes => simp [Guard.holds, Guard.casesOf]
+  | no => simp [Guard.holds, Guard.casesOf]
+  | atom a => simp [Guard.holds, Guard.casesOf]
+  | either l r hl hr =>
+    simp only [Guard.holds, Guard.casesOf, List.mem_append, hl, hr]
+    constructor
+    · rintro (⟨row, h, hv⟩ | ⟨row, h, hv⟩)
+      · exact ⟨row, Or.inl h, hv⟩
+      · exact ⟨row, Or.inr h, hv⟩
+    · rintro ⟨row, h | h, hv⟩
+      · exact Or.inl ⟨row, h, hv⟩
+      · exact Or.inr ⟨row, h, hv⟩
+  | both l r hl hr =>
+    simp only [Guard.holds, Guard.casesOf, List.mem_flatMap, List.mem_map, hl, hr]
+    constructor
+    · rintro ⟨⟨a, ha, hva⟩, ⟨b, hb, hvb⟩⟩
+      refine ⟨a ++ b, ⟨a, ha, b, hb, rfl⟩, ?_⟩
+      intro x hx
+      exact (List.mem_append.mp hx).elim (hva x) (hvb x)
+    · rintro ⟨_, ⟨a, ha, b, hb, rfl⟩, hv⟩
+      exact ⟨⟨a, ha, fun x hx => hv x (List.mem_append_left b hx)⟩,
+        ⟨b, hb, fun x hx => hv x (List.mem_append_right a hx)⟩⟩
+
+/-- A source case can be chosen independently for each feasible machine
+case. Its atoms must follow from the machine case and the entry facts at
+the same state. Different cases may use different source checks. -/
+theorem guard_coverage {Atom : Type} (machine source : Guard Atom)
+    (v : Atom → Prop) (entry : Prop)
+    (covered : ∀ row ∈ machine.casesOf, entry → (∀ a ∈ row, v a) →
+      ∃ src ∈ source.casesOf, ∀ b ∈ src, v b) :
+    entry → machine.holds v → source.holds v := by
+  intro hentry hmachine
+  obtain ⟨row, hr, hv⟩ := (guard_cases_exact machine v).mp hmachine
+  exact (guard_cases_exact source v).mpr (covered row hr hentry hv)
+
 /-- An implication proved only after excluding the machine trap is
 vacuous: it cannot justify that exclusion. -/
 theorem circular_premise_is_vacuous {Input : Type}

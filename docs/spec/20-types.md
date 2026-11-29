@@ -503,6 +503,17 @@ functions terminate; generic functions calling generic functions
 re-resolve concretely inside the specialized body. Uninferable parameters
 demand explicit instantiation; unmangleable arguments fail closed.
 
+A type argument may itself be an instance of a generic type, a record's as
+well as a sum's. `keep(p)` with `p: Box[u8]` and `keep[Box[u8]](p)` are one
+specialization, `keep_Box_u8`, whose parameter has the type `Box[u8]`: the
+argument is substituted as its application, never as an identifier spelled
+with the instance's symbol, which would name another type. The same holds
+where a generic record is instantiated at an instance, so the field of a
+`Box[Box[u8]]` has the type `Box[u8]`. A parameter that applies a generic
+record binds its type parameters from the types the argument's instance
+was built from: `unbox[T]: (b: Box[T]): T` at a `Box[Box[u8]]` binds
+`T := Box[u8]`.
+
 Constraint-carrying generics (`fn [T: Position] sum_xy(p: T)`,
 constraints being record shapes, interfaces, or intersections) take the
 same road with one addition: **the contract is checked at the
@@ -743,6 +754,16 @@ would be exact for some widths and rounding for others; the program spells
 the rounding (`f32_round_i32`). `f64_round_i32` and `f64_round_u32` happen
 to be exact for every input and are still spelled `round`, so the reader
 never has to know which pairs are lossless.
+
+The reverse form `u8(x: f64)` is **not** provided either. An integer
+constructor takes an integer (§11.1), and a float outside the target's
+range has no value a constructor could give it, so the program spells what
+happens there: `u8_trunc_f64` traps, `u8_saturating_f64` clamps,
+`u8_checked_f64` returns `Result`. This holds for every integer
+constructor, the target-width types and the aliases included, for every
+floating-point type, and for a literal operand: `u64(1.5)` is an error at
+the literal (§11.3.2). The diagnostic (`OAK-T1101`) is at the operand and
+names the three conversions for the pair.
 
 `f32 ↔ c.Float` and `f64 ↔ c.Double` are the bit-preserving constructor
 rows already in `92-ffi.md` §2.2 and become implementable with this section.

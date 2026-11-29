@@ -147,6 +147,33 @@ theorem prefix_overlaps_symmetric (a b : net__Prefix) (fuel : Nat) :
 
 end Oak.Stdlib.Net
 
+namespace Oak.Stdlib.UDPBatch
+
+/-- With at most 32 slots, the native capacity check computes the exact footprint. -/
+theorem footprint_exact (width count : UInt32) (bounded : count.toNat ≤ 32) :
+    (width.toUInt64 * count.toUInt64).toNat = width.toNat * count.toNat := by
+  have hw := width.toNat_lt
+  have h := Nat.mul_le_mul (Nat.le_of_lt hw) bounded
+  simp only [UInt64.toNat_mul, UInt32.toNat_toUInt64]
+  exact Nat.mod_eq_of_lt (by omega)
+
+theorem slot_end_le (i count width used capacity : Nat) (slot : i < count)
+    (size : used ≤ width) (space : count * width ≤ capacity) :
+    i * width + used ≤ capacity := by
+  calc
+    i * width + used ≤ i * width + width := Nat.add_le_add_left size _
+    _ = (i + 1) * width := (Nat.succ_mul i width).symm
+    _ ≤ count * width := Nat.mul_le_mul_right width slot
+    _ ≤ capacity := space
+
+theorem retry_footprint (done count width capacity : Nat) (prefix_done : done ≤ count)
+    (fits : count * width ≤ capacity) : (count - done) * width ≤ capacity - done * width := by
+  have h : (count - done) * width + done * width = count * width := by
+    rw [← Nat.add_mul, Nat.sub_add_cancel prefix_done]
+  omega
+
+end Oak.Stdlib.UDPBatch
+
 namespace Oak.Stdlib.Path
 
 theorem split_adjacent (src : Array UInt8) (fuel : Nat) (parts : PathSplit)

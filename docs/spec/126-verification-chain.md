@@ -153,7 +153,7 @@ counterexample the diagrams raise for two applications of an
 uninterpreted quotient and the evaluation refutes is the abstraction's,
 not the terms' (`blastEqual`), and the machine's zero-divisor trap path
 leaves the input domain (`pathEffects.trap`); the guarded element read
-`oak_index` over a
+`oak_0index` over a
 `[]T` parameter is proven against `v[i]` on both lanes — clang's
 `cmp w2, w1; b.hs; ldr [x0, w2, uxtw #s]` is the arm64 checker's guarded
 element shape, and GCC's `bgeu i, len` on the psABI's widened `u32` pair,
@@ -1826,7 +1826,7 @@ for a workload):
 4. **Widen translation validation** (§2.4) on arm64: landed for the
    checked shift helpers under constant-count specializations (1, 3,
    width − 1 at every unsigned width; the verifier admits a constant
-   count, the helper's trap check folds away) and for `oak_index` against
+   count, the helper's trap check folds away) and for `oak_0index` against
    the guarded element read `v[i]` — proven on arm64 and, since the rv64
    checker admits GCC's shape (`bgeu i, len` on the raw widened `u32`
    pair, `slli 32; srli 32−s` zero-extending and scaling in one step, the

@@ -1,4 +1,4 @@
-# Experimental Core Wasm scalar profile
+# Experimental Core Wasm profiles
 
 Status: implemented experimental subset with execution tests; not formally
 verified. Design: [Wasm/WASI/browser roadmap](../notes/wasm-wasi-browser-2026-09.md).
@@ -8,8 +8,7 @@ Coverage: [target matrix](../targets.md).
 
 `core/wasm32` emits one import-free Core Wasm module directly from checked
 structured OptIR bound to its canonical CFG projection. The target uses 32-bit
-pointer/data-model metadata, but the profile does not admit
-pointer or memory operations. It has no C fallback, host imports, memory, start
+pointer/data-model metadata. The scalar profiles use no linear memory. The memory profiles below add checked views, storage, and byte SIMD. The target has no C fallback, host imports, start
 function, WASI ABI or Component Model output. All admitted functions are exported
 by their checked names; exports are not a stable public component ABI.
 
@@ -55,8 +54,8 @@ translation-verification authority. See the
 
 Global writes, mutable or measured globals read at run time, linker-section
 placement, load-time initializers, external bodies, dispatch, methods, function
-values, linear memory, spans, strings, recursive or indexed (GADT) sums,
-aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
+values, strings, recursive or indexed (GADT) sums,
+aggregate equality, unresolved generics, `u128`, float, and unknown
 operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
 and match exact Oak parameter/result types, not just erased Wasm carrier types.
@@ -72,15 +71,59 @@ not move. Every extended form lowers to the closed OptIR vocabulary, extended by
 `control.assert`, `integer.trunc`, `integer.saturate` and `integer.bits`, and
 multi-result direct calls.
 
+### Byte views in linear memory
+
+A module that only needs read-only byte access uses `oak.wasm.memory.v1`.
+The host writes bytes into the exported, initially one-page `memory` and
+passes the byte offset and length as consecutive i32 arguments. The host can
+grow the memory between calls. Entry checks use the exclusive end at 64 bits.
+Indexing checks the full Oak index against the view length before loading a
+byte. An empty view may start at the end of memory. Modules containing only
+scalar operations keep their existing profiles.
+
+### Checked storage and SIMD
+
+The direct emitter selects `oak.wasm.storage.v1` for programs that borrow
+fixed arrays, slice views, write spans, or use the supported byte-vector
+operations. The module owns one growable, unshared wasm32 memory. Its active
+data segment contains folded integer tables, and its immutable `__heap_base`
+export gives the first byte available to the host.
+
+Hosts place inputs and outputs at or above `__heap_base.value`. A slice or
+span takes two i32 arguments, the byte offset and the **element count**.
+The entry checks the entire extent at 64 bits. Nonempty external arguments
+that overlap reserved storage trap. The host must respect Oak's borrow rules
+for overlapping buffers and preserve the reserved bytes. A fixed array or
+naturally laid out named struct takes one address and has by-value semantics.
+An owned result is an address valid until the next call into the instance.
+Copy the result into host-owned storage before retaining it or passing it back.
+For example, `http_count(base, n)` scans `n` bytes of host input, and
+`http_feed(carry, 1, base, n)` updates one caller-owned carry struct.
+
+Arrays are contiguous. Named structs use declaration order, natural alignment,
+and trailing padding. The supported elements are fixed-width integers up to
+64 bits, fixed arrays, and nested structs of these types. Local objects occupy
+fixed per-function slots. Declarations initialize their storage on each
+execution. The emitter rejects call cycles that would reenter a function
+with live slots. Each object is limited to 1 MiB and total reserved storage
+to 16 MiB. Explicit layout attributes and storage-backed variant payloads
+are outside this profile.
+
+The byte scanner uses `simd.U8x16` load, store, splat, bitwise AND/OR, table
+lookup, logical right shift, and any-nonzero. Wasm swizzle zeroes lanes whose
+index exceeds 15. A vector load or store checks all 16 bytes before accessing
+memory. Shifts by 8 or more trap. Each module passes the independent
+`oak.wasm.check.storage.v1` byte validator. The full stdlib literal scanner
+is exercised against an independent host oracle and across streaming chunk
+boundaries by `TestWasmDirectLiteralsScanner`.
+
 ### 2.1 Top-level declarations
 
 Type, record and tag declarations are compile-time declarations with no code; a
 type the profile cannot represent refuses where a signature or expression needs
 it. A top-level binding is static storage initialized before any code runs
 ([static storage](60-effects-allocation.md#10a-static-storage-initializers)).
-The import-free module has no linear memory, global section, load-time
-initializer or measurement hook, so a binding is admitted only when its storage
-needs no code. A binding whose initializer is not a compile-time constant
+Initializers must fold at compile time. The storage profile may place immutable integer tables in its data segment. A binding whose initializer is not a compile-time constant
 (`OAK-T0501`, which the C backend also rejects) or that is placed in a linker
 section refuses the whole module, even when no function reads it.
 
@@ -98,7 +141,7 @@ scalar constants. The compiler evaluates each element at its declared width,
 emits the values as SSA constants and applies the ordinary full-width bounds
 check to dynamic indexes. Copying the table into a local produces an owned
 array. Taking the address of the global, borrowing it or writing an element
-requires storage outside this profile.
+requires the appropriate storage profile. Mutable globals remain unsupported.
 
 ### 2.2 Statements, break and assert
 

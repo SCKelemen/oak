@@ -64,7 +64,7 @@ func lowerStatement(stmt ast.Statement, tc *typechecker.TypeChecker) ast.Stateme
 		// field name is not an expression and is never index-lowered.
 		targetIndex := s.Target.Index
 		if !s.Target.Dot {
-			targetIndex = lowerExpression(s.Target.Index, tc)
+			targetIndex = lowerSequenceBound(s.Target.Index, tc)
 		}
 		return &ast.IndexAssignmentStatement{
 			BaseNode: s.BaseNode,
@@ -763,12 +763,13 @@ func lowerIndexExpression(expr *ast.IndexExpression, tc *typechecker.TypeChecker
 		Value: "core_index",
 	}
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreIndex,
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreIndex,
+		CheckedBinding: ast.CallIntrinsic,
 		Arguments: []ast.Expression{
 			lowerExpression(expr.Left, tc),
-			lowerExpression(expr.Index, tc),
+			lowerSequenceBound(expr.Index, tc),
 		},
 	}
 }
@@ -791,53 +792,56 @@ func lowerSliceExpression(expr *ast.SliceExpression, tc *typechecker.TypeChecker
 			Value: 0,
 		}
 	} else {
-		low = lowerExpression(low, tc)
+		low = lowerSequenceBound(low, tc)
 	}
 
-	high := expr.High
-	if high == nil {
-		// Default high bound is len(seq)
-		// We'll use a special intrinsic: core_len(seq)
-		coreLen := &ast.Identifier{
-			Token: expr.Token,
-			Value: "core_len",
-		}
-		high = &ast.InvocationExpression{
-			Token:    expr.Token,
-			Function: coreLen,
-			Arguments: []ast.Expression{
-				lowerExpression(expr.Seq, tc),
-			},
-		}
-	} else {
-		high = lowerExpression(high, tc)
+	// Omit the upper argument for a suffix. The backend takes the length
+	// from the already evaluated receiver, even when the receiver is a call.
+	args := []ast.Expression{lowerExpression(expr.Seq, tc), low}
+	if expr.High != nil {
+		args = append(args, lowerSequenceBound(expr.High, tc))
 	}
-
 	return &ast.InvocationExpression{
-		BaseNode: expr.BaseNode,
-		Token:    expr.Token,
-		Function: coreSlice,
-		Arguments: []ast.Expression{
-			lowerExpression(expr.Seq, tc),
-			low,
-			high,
-		},
+		BaseNode:       expr.BaseNode,
+		Token:          expr.Token,
+		Function:       coreSlice,
+		Arguments:      args,
+		CheckedBinding: ast.CallIntrinsic,
+	}
+}
+
+// lowerSequenceBound preserves a wide operand's range before the sequence
+// helper accepts it as a u64. UINT64_MAX exceeds every sequence length, so
+// saturation preserves both admissibility and the value of every valid bound.
+// It cannot trap early, including before a store RHS or a later slice bound.
+func lowerSequenceBound(bound ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
+	lowered := lowerExpression(bound, tc)
+	if !tc.WideSequenceBound(bound) {
+		return lowered
+	}
+	return &ast.InvocationExpression{
+		Function:       &ast.Identifier{Value: "u64_saturating_u128"},
+		Arguments:      []ast.Expression{lowered},
+		CheckedBinding: ast.CallIntrinsic,
 	}
 }
 
 // lowerInvocationExpression lowers invocation expressions (recursively)
 func lowerInvocationExpression(expr *ast.InvocationExpression, tc *typechecker.TypeChecker) *ast.InvocationExpression {
 	loweredArgs := make([]ast.Expression, 0, len(expr.Arguments))
-	for _, arg := range expr.Arguments {
-		loweredArgs = append(loweredArgs, lowerExpression(arg, tc))
+	id, named := expr.Function.(*ast.Identifier)
+	subslice := named && id.Value == "subslice" && expr.CheckedBinding == ast.CallIntrinsic && len(expr.Arguments) == 3
+	for i, arg := range expr.Arguments {
+		if subslice && i > 0 {
+			loweredArgs = append(loweredArgs, lowerSequenceBound(arg, tc))
+		} else {
+			loweredArgs = append(loweredArgs, lowerExpression(arg, tc))
+		}
 	}
-	return &ast.InvocationExpression{
-		BaseNode:       expr.BaseNode,
-		Token:          expr.Token,
-		Function:       lowerExpression(expr.Function, tc),
-		Arguments:      loweredArgs,
-		ResolvedMethod: expr.ResolvedMethod, // the checker's Type::method resolution rides along
-	}
+	lowered := *expr
+	lowered.Function = lowerExpression(expr.Function, tc)
+	lowered.Arguments = loweredArgs
+	return &lowered
 }
 
 // NormalizeSliceBounds normalizes slice bounds for negative indices

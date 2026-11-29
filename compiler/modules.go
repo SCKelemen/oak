@@ -34,6 +34,7 @@ import (
 	"github.com/SCKelemen/oak/packageapi"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/source"
 	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/token"
@@ -513,7 +514,7 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 			if len(loader.diagnostics) == 0 {
 				return nil, fmt.Errorf("modules failed")
 			}
-			return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+			return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 		}
 		return tree, nil
 	}
@@ -522,9 +523,22 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 		if len(loader.diagnostics) == 0 {
 			return nil, fmt.Errorf("modules failed")
 		}
-		return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+		return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 	}
 	return tree, nil
+}
+
+// failedPhase names the phase of a load the loader rejected: syntax errors
+// alone are the syntax phase, as they are for a single source
+// (Compilation.Parse), so a file and the directory that holds it report one
+// mistake the same way; anything else is the loader's own phase.
+func (l *moduleLoader) failedPhase() string {
+	for _, d := range l.diagnostics {
+		if d.Category != diagnostic.CategoryParser {
+			return "modules"
+		}
+	}
+	return syntaxPhase
 }
 
 func (l *moduleLoader) report(code string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
@@ -875,10 +889,8 @@ func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
 	root, original := parseWithSourceNameChecks(p, text, path, true)
-	if errors := p.Errors(); len(errors) != 0 {
-		for _, message := range errors {
-			l.report("OAK-P0000", nil, "%s: %s", path, message)
-		}
+	if errors := syntaxErrors(p, path); len(errors) != 0 {
+		l.diagnostics = append(l.diagnostics, errors...)
 		return nil, false
 	}
 	return &packageFile{Path: path, Text: text, Root: root, File: file, returnSourceDiagnostics: original}, true
@@ -1869,6 +1881,9 @@ func (l *moduleLoader) resolveMember(pkg *loadedPackage, file *packageFile, bind
 	if target == nil {
 		return internal
 	}
+	if builtin, ok := builtinNamespaceMember(target, binding, member); ok {
+		return builtin
+	}
 	found, outcome := modules.Lookup(target.Exports, binding.sig, member)
 	switch outcome {
 	case modules.Resolved:
@@ -1888,6 +1903,30 @@ func (l *moduleLoader) resolveMember(pkg *loadedPackage, file *packageFile, bind
 		d.AddHelp(fmt.Sprintf("mark the declaration pub in package %s to export it", binding.Template))
 	}
 	return internal
+}
+
+// builtinNamespaceMember resolves `atomic.<operation>_<order>` to the
+// language builtin `atomic_<operation>_<order>` when the importer binds the
+// standard library's atomic package unsealed and the package itself declares
+// no member of that name (docs/spec/89-atomic.md section 3). The qualified
+// spelling is the builtin: the substituted identifier is the one
+// semir.LookupAtomicBuiltin owns, so the checker, the interpreter, and every
+// backend see exactly the flat call and no wrapper exists to inline. A
+// package declaration of the same name wins, and a sealed import exposes
+// only its signature, so the namespace never widens what a signature admits.
+func builtinNamespaceMember(target *loadedPackage, binding *importBinding, member string) (string, bool) {
+	prefix, namespaced := stdlib.BuiltinNamespaces[binding.Path]
+	if !namespaced || target.Dir != "<stdlib>" || binding.sig != nil {
+		return "", false
+	}
+	if _, declared := target.Exports[member]; declared {
+		return "", false
+	}
+	builtin := prefix + member
+	if _, recognized := semir.LookupAtomicBuiltin(builtin); !recognized {
+		return "", false
+	}
+	return builtin, true
 }
 
 func fileName(file *packageFile, binding *importBinding) string {

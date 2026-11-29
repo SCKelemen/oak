@@ -30,7 +30,7 @@ func evalConversionCall(name string, args []ast.Expression, env *object.Environm
 		return evalFloatConversion(name, target, op, source, operandObject, env), true
 	}
 	if op == "checked" {
-		return evalCheckedConversion(name, target, args, env), true
+		return evalCheckedConversion(name, target, source, args, env), true
 	}
 	if len(args) != 1 {
 		return newError("%s takes exactly one argument", name), true
@@ -103,7 +103,7 @@ func evalConversionCall(name string, args []ast.Expression, env *object.Environm
 // evalCheckedConversion returns Result[target, Overflow]: Ok on in-range
 // values, Err(Overflow) otherwise — the same contract as the C helper.
 // Requires the program to declare Result (Ok/Err) and Overflow.
-func evalCheckedConversion(name, target string, args []ast.Expression, env *object.Environment) object.Object {
+func evalCheckedConversion(name, target, source string, args []ast.Expression, env *object.Environment) object.Object {
 	if len(args) != 1 {
 		return newError("%s takes exactly one argument", name)
 	}
@@ -117,7 +117,11 @@ func evalCheckedConversion(name, target string, args []ast.Expression, env *obje
 		return operandObject
 	}
 	targetBits := uint(typechecker.PrimitiveBits(target))
-	if wide, isWide := operandObject.(*object.U128); isWide {
+	if source == "u128" {
+		wide, ok := asU128(operandObject)
+		if !ok {
+			return newError("%s requires an integer operand, got %s", name, operandObject.Type())
+		}
 		// u64_checked_u128 and narrower: Ok carries the low bits.
 		if u128InRange(wide, targetBits) {
 			return &object.ADTValue{TypeName: "Result", Variant: resultADT.Variants[0].Name, Value: &object.Integer{Value: int64(wide.Lo)}}

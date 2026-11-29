@@ -316,6 +316,7 @@ type Environment struct {
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
 	variantResolution func(*ast.VariantExpression) (string, string, bool)
+	scalarViewLayout  func(*ast.InvocationExpression) ([]string, int64)
 }
 
 func NewEnvironment() *Environment {
@@ -337,6 +338,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	if outer != nil {
 		env.arithmeticWidths = outer.arithmeticWidths
 		env.variantResolution = outer.variantResolution
+		env.scalarViewLayout = outer.scalarViewLayout
 	}
 	return env
 }
@@ -725,6 +727,12 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	VariantResolution(*ast.VariantExpression) (string, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
+	e.scalarViewLayout = nil
+	if records, ok := checker.(interface {
+		ScalarViewLayout(*ast.InvocationExpression) ([]string, int64)
+	}); ok {
+		e.scalarViewLayout = records.ScalarViewLayout
+	}
 	if generics, ok := checker.(interface {
 		VariantNames(*ast.VariantExpression) (string, string, bool)
 	}); ok {
@@ -735,6 +743,14 @@ func (e *Environment) SetCheckedTypes(checker interface {
 			return name, "", ok
 		}
 	}
+}
+
+// ScalarViewLayout returns the checked field order and scalars per record.
+func (e *Environment) ScalarViewLayout(call *ast.InvocationExpression) ([]string, int64) {
+	if e.scalarViewLayout == nil {
+		return nil, 0
+	}
+	return e.scalarViewLayout(call)
 }
 
 func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {

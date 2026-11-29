@@ -120,6 +120,16 @@ func loopbackUDPSocket(t testing.TB) (*udpSocket, netip.AddrPort) {
 	return newUDPSocket(conn), netip.AddrPortFrom(local.Addr().Unmap(), local.Port())
 }
 
+func dialLoopbackUDP(t testing.TB, addr netip.AddrPort) *udpSocket {
+	t.Helper()
+	client, err := dialUDP(addr.String(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close() })
+	return client
+}
+
 func TestUDPExpiredReadKeepsDatagram(t *testing.T) {
 	s, addr := loopbackUDPSocket(t)
 	if _, err := s.WriteToUDPAddrPort([]byte("x"), addr); err != nil {
@@ -140,11 +150,7 @@ func TestUDPExpiredReadKeepsDatagram(t *testing.T) {
 
 func TestUDPConnectedPeer(t *testing.T) {
 	server, addr := loopbackUDPSocket(t)
-	client, err := dialUDP(addr.String(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
+	client := dialLoopbackUDP(t, addr)
 	other, _ := loopbackUDPSocket(t)
 	to := client.LocalAddr().(*net.UDPAddr).AddrPort()
 	if _, err := other.WriteToUDPAddrPort([]byte("x"), to); err != nil {
@@ -216,11 +222,7 @@ func FuzzUDPConnectedDelivery(f *testing.F) {
 			return
 		}
 		server, addr := loopbackUDPSocket(t)
-		client, err := dialUDP(addr.String(), 1000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer client.Close()
+		client := dialLoopbackUDP(t, addr)
 		to := client.LocalAddr().(*net.UDPAddr).AddrPort()
 		for _, packet := range [][]byte{data, []byte("!")} {
 			if _, err := server.WriteToUDPAddrPort(packet, to); err != nil {
@@ -274,11 +276,7 @@ func BenchmarkUDPTypedLoopback(b *testing.B) {
 func connectedUDPEcho(t testing.TB) func() {
 	t.Helper()
 	server, addr := loopbackUDPSocket(t)
-	client, err := dialUDP(addr.String(), 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { client.Close() })
+	client := dialLoopbackUDP(t, addr)
 	var request, reply [5]byte
 	payload := []byte("ping")
 	return func() {

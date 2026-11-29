@@ -35,11 +35,11 @@ main: (): i32 = 0
 	}
 	text := ""
 	for _, stmt := range model.Tree.Root.Statements {
-		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == "main" {
+		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil && fn.Name.Value == model.Tree.EntryFunction {
 			text = fn.String()
 		}
 	}
-	for _, want := range []string{"witness_k0 < u32(3)", ".Red", ".Blue", "u8_trunc_u32(witness_k1)", "add_commutes(x, y)"} {
+	for _, want := range []string{"c < u32(3)", ".Red", ".Blue", "add_commutes(u8_trunc_u32(x), u8_trunc_u32(y))"} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("driver lacks %q:\n%s", want, text)
 		}
