@@ -445,14 +445,267 @@ pub text_has_suffix: (src: []u8, suffix: []u8): Bool {
   text_require(suffix)
   len(suffix) > len(src) ? false | text_match_at(src, suffix, len(src) - len(suffix))
 }
-pub text_find_from: (src: []u8, needle: []u8, start: u32): Option[u32] {
-  found: Bool = false
-  at: u32 = start
-  while !found && bytes.range_fits(len(src), at, len(needle)) {
-    found = text_match_at(src, needle, at)
-    !found ? { at = at + u32(1) }
+TextTwoWaySplit: type = struct { split: u32, period: u32 }
+
+text_equal_slices: (src: []u8, a: u32, b: u32, count: u32): Bool {
+  same: Bool = bytes.range_fits(len(src), a, count) && bytes.range_fits(len(src), b, count)
+  i: u32 = 0
+  while i < count && same {
+    same = src[a + i] == src[b + i]
+    i = i + u32(1)
   }
-  found ? { .Some(at) } | { .None }
+  same
+}
+
+// Crochemore-Perrin maximal suffix in forward byte order (reversed == false)
+// or inverted byte order (reversed == true). Runs in O(len(needle)) time and
+// O(1) space without signed arithmetic.
+text_max_suffix: (needle: []u8, reversed: Bool): TextTwoWaySplit {
+  m: u32 = len(needle)
+  ms: u32 = 0
+  j: u32 = 0
+  k: u32 = 1
+  p: u32 = 1
+  while k < m - j {
+    a: u8 = needle[j + k]
+    b: u8 = needle[ms + (k - u32(1))]
+    less: Bool = reversed ? a > b | a < b
+    less ? {
+      j = j + k
+      k = u32(1)
+      p = (j - ms) + u32(1)
+    } | a == b ? {
+      k != p ? {
+        k = k + u32(1)
+      } | {
+        j = j + p
+        k = u32(1)
+      }
+    } | {
+      ms = j + u32(1)
+      j = ms
+      k = u32(1)
+      p = u32(1)
+    }
+  }
+  TextTwoWaySplit { split: ms, period: p }
+}
+
+// Crochemore-Perrin Two-Way substring search for 2 <= len(needle) <= len(hay).
+// O(len(hay) + len(needle)) worst-case time, O(1) space.
+text_find_two_way: (hay: []u8, needle: []u8): Option[u32] {
+  n: u32 = len(hay)
+  m: u32 = len(needle)
+  s1: TextTwoWaySplit = text_max_suffix(needle, false)
+  s2: TextTwoWaySplit = text_max_suffix(needle, true)
+  ell: u32 = s1.split >= s2.split ? s1.split | s2.split
+  period: u32 = s1.split >= s2.split ? s1.period | s2.period
+  limit: u32 = n - m
+  periodic: Bool = ell <= m / u32(2) && text_equal_slices(needle, u32(0), period, ell)
+  periodic ? {
+    pos: u32 = 0
+    memory: u32 = 0
+    found: Bool = false
+    done: Bool = false
+    while !found && !done {
+      i: u32 = ell > memory ? ell | memory
+      while i < m && needle[i] == hay[pos + i] {
+        i = i + u32(1)
+      }
+      i < m ? {
+        step: u32 = i - ell
+        step < limit - pos ? {
+          pos = pos + step + u32(1)
+          memory = u32(0)
+        } | {
+          done = true
+        }
+      } | {
+        j: u32 = ell
+        while j > memory && needle[j - u32(1)] == hay[pos + (j - u32(1))] {
+          j = j - u32(1)
+        }
+        j <= memory ? {
+          found = true
+        } | {
+          period <= limit - pos ? {
+            pos = pos + period
+            memory = m - period
+          } | {
+            done = true
+          }
+        }
+      }
+    }
+    found ? { .Some(pos) } | { .None }
+  } | {
+    q: u32 = ell > m - ell ? ell | m - ell
+    pos: u32 = 0
+    found: Bool = false
+    done: Bool = false
+    while !found && !done {
+      i: u32 = ell
+      while i < m && needle[i] == hay[pos + i] {
+        i = i + u32(1)
+      }
+      i < m ? {
+        step: u32 = i - ell
+        step < limit - pos ? {
+          pos = pos + step + u32(1)
+        } | {
+          done = true
+        }
+      } | {
+        j: u32 = ell
+        while j > u32(0) && needle[j - u32(1)] == hay[pos + (j - u32(1))] {
+          j = j - u32(1)
+        }
+        j == u32(0) ? {
+          found = true
+        } | {
+          q < limit - pos ? {
+            pos = pos + q + u32(1)
+          } | {
+            done = true
+          }
+        }
+      }
+    }
+    found ? { .Some(pos) } | { .None }
+  }
+}
+
+// Crochemore-Perrin maximal suffix on the reversed needle.
+text_max_suffix_rev: (needle: []u8, reversed: Bool): TextTwoWaySplit {
+  m: u32 = len(needle)
+  last: u32 = m - u32(1)
+  ms: u32 = 0
+  j: u32 = 0
+  k: u32 = 1
+  p: u32 = 1
+  while k < m - j {
+    a: u8 = needle[last - (j + k)]
+    b: u8 = needle[last - (ms + (k - u32(1)))]
+    less: Bool = reversed ? a > b | a < b
+    less ? {
+      j = j + k
+      k = u32(1)
+      p = (j - ms) + u32(1)
+    } | a == b ? {
+      k != p ? {
+        k = k + u32(1)
+      } | {
+        j = j + p
+        k = u32(1)
+      }
+    } | {
+      ms = j + u32(1)
+      j = ms
+      k = u32(1)
+      p = u32(1)
+    }
+  }
+  TextTwoWaySplit { split: ms, period: p }
+}
+
+// Reverse Crochemore-Perrin Two-Way search for the last occurrence of needle
+// in hay (2 <= len(needle) <= len(hay)). O(len(hay) + len(needle)), O(1) space.
+text_rfind_two_way: (hay: []u8, needle: []u8): Option[u32] {
+  n: u32 = len(hay)
+  m: u32 = len(needle)
+  nlast: u32 = n - u32(1)
+  mlast: u32 = m - u32(1)
+  s1: TextTwoWaySplit = text_max_suffix_rev(needle, false)
+  s2: TextTwoWaySplit = text_max_suffix_rev(needle, true)
+  ell: u32 = s1.split >= s2.split ? s1.split | s2.split
+  period: u32 = s1.split >= s2.split ? s1.period | s2.period
+  limit: u32 = n - m
+  periodic: Bool = ell <= m / u32(2) && text_equal_slices(needle, m - ell, m - period - ell, ell)
+  periodic ? {
+    rpos: u32 = 0
+    memory: u32 = 0
+    found: Bool = false
+    done: Bool = false
+    while !found && !done {
+      i: u32 = ell > memory ? ell | memory
+      while i < m && needle[mlast - i] == hay[nlast - (rpos + i)] {
+        i = i + u32(1)
+      }
+      i < m ? {
+        step: u32 = i - ell
+        step < limit - rpos ? {
+          rpos = rpos + step + u32(1)
+          memory = u32(0)
+        } | {
+          done = true
+        }
+      } | {
+        j: u32 = ell
+        while j > memory && needle[mlast - (j - u32(1))] == hay[nlast - (rpos + (j - u32(1)))] {
+          j = j - u32(1)
+        }
+        j <= memory ? {
+          found = true
+        } | {
+          period <= limit - rpos ? {
+            rpos = rpos + period
+            memory = m - period
+          } | {
+            done = true
+          }
+        }
+      }
+    }
+    found ? { .Some(limit - rpos) } | { .None }
+  } | {
+    q: u32 = ell > m - ell ? ell | m - ell
+    rpos: u32 = 0
+    found: Bool = false
+    done: Bool = false
+    while !found && !done {
+      i: u32 = ell
+      while i < m && needle[mlast - i] == hay[nlast - (rpos + i)] {
+        i = i + u32(1)
+      }
+      i < m ? {
+        step: u32 = i - ell
+        step < limit - rpos ? {
+          rpos = rpos + step + u32(1)
+        } | {
+          done = true
+        }
+      } | {
+        j: u32 = ell
+        while j > u32(0) && needle[mlast - (j - u32(1))] == hay[nlast - (rpos + (j - u32(1)))] {
+          j = j - u32(1)
+        }
+        j == u32(0) ? {
+          found = true
+        } | {
+          q < limit - rpos ? {
+            rpos = rpos + q + u32(1)
+          } | {
+            done = true
+          }
+        }
+      }
+    }
+    found ? { .Some(limit - rpos) } | { .None }
+  }
+}
+
+pub text_find_from: (src: []u8, needle: []u8, start: u32): Option[u32] {
+  !bytes.range_fits(len(src), start, len(needle)) ? { .None } |
+  len(needle) == u32(0) ? { .Some(start) } |
+  len(needle) == u32(1) ? {
+    bytes.find(src[start:len(src)], needle[0]) ?
+      | .Some(rel) => .Some(start + rel)
+      | .None => .None
+  } | {
+    text_find_two_way(src[start:len(src)], needle) ?
+      | .Some(rel) => .Some(start + rel)
+      | .None => .None
+  }
 }
 pub text_index: (src: []u8, needle: []u8): Option[u32] {
   text_require(src)
@@ -466,16 +719,19 @@ pub text_contains: (src: []u8, needle: []u8): Bool {
 pub text_last_index: (src: []u8, needle: []u8): Option[u32] {
   text_require(src)
   text_require(needle)
-  len(needle) > len(src) ? { .None } | {
-    at: u32 = len(src) - len(needle)
-    searching: Bool = true
+  len(needle) > len(src) ? { .None } |
+  len(needle) == u32(0) ? { .Some(len(src)) } |
+  len(needle) == u32(1) ? {
+    target: u8 = needle[0]
+    at: u32 = len(src)
     found: Bool = false
-    while searching {
-      found = text_match_at(src, needle, at)
-      searching = !found && at > u32(0)
-      searching ? { at = at - u32(1) }
+    while at > u32(0) && !found {
+      at = at - u32(1)
+      found = src[at] == target
     }
     found ? { .Some(at) } | { .None }
+  } | {
+    text_rfind_two_way(src, needle)
   }
 }
 pub text_index_byte: (src: []u8, value: u8): Option[u32] {
@@ -553,16 +809,21 @@ pub text_trim: (src: []u8, cutset: []u8): TextRange {
   TextRange { start: start, end: end }
 }
 // Empty separators are rejected. Empty input and a trailing separator emit empty fields.
+// Full UTF-8 validation runs once at cursor start; subsequent steps validate only the
+// emitted field so iterating all fields stays O(N) total while still rejecting invalid slices.
 pub text_split_next: (cursor: [*]TextSplitCursor, src: []u8, separator: []u8): Result[TextRange, TextError] {
   assert(len(cursor) == u32(1))
-  !is_valid_utf8(src) || !is_valid_utf8(separator) ? { .Err(.InvalidEncoding) } | len(separator) == u32(0) ? { .Err(.EmptySeparator) } | {
+  first_call: Bool = cursor[0].next == u32(0) && !cursor[0].done
+  (first_call && !is_valid_utf8(src)) || !is_valid_utf8(separator) ? { .Err(.InvalidEncoding) } | len(separator) == u32(0) ? { .Err(.EmptySeparator) } | {
     cursor[0].next > len(src) || !text_is_boundary(src, cursor[0].next) ? { .Err(.OutOfBounds) } | {
       cursor[0].done ? { .Err(.Empty) } | {
         start: u32 = cursor[0].next
         found: Option[u32] = text_find_from(src, separator, start)
         end: u32 = option_or(found, len(src))
-        end == len(src) ? { cursor[0].done = true } | { cursor[0].next = end + len(separator) }
-        .Ok(TextRange { start: start, end: end })
+        !first_call && !is_valid_utf8(src[start:end]) ? { .Err(.InvalidEncoding) } | {
+          end == len(src) ? { cursor[0].done = true } | { cursor[0].next = end + len(separator) }
+          .Ok(TextRange { start: start, end: end })
+        }
       }
     }
   }
@@ -747,27 +1008,33 @@ pub text_replace: (dst: [*]u8, src: []u8, old: []u8, replacement: []u8): Result[
     total: u64 = 0
     at: u32 = 0
     while at < len(src) {
-      text_match_at(src, old, at) ? {
+      found: u32 = option_or(text_find_from(src, old, at), len(src))
+      total = total + u64(found - at)
+      found < len(src) ? {
         total = total + u64(len(replacement))
-        at = at + len(old)
-      } | { total = total + u64(1)
-        at = at + u32(1)
+        at = found + len(old)
+      } | {
+        at = len(src)
       }
     }
     total > u64(4294967295) ? { .Err(.SizeOverflow) } | total > u64(len(dst)) ? { .Err(.DestinationTooSmall) } | {
       out: u32 = 0
       at = u32(0)
       while at < len(src) {
-        text_match_at(src, old, at) ? {
+        found: u32 = option_or(text_find_from(src, old, at), len(src))
+        while at < found {
+          dst[out] = src[at]
+          at = at + u32(1)
+          out = out + u32(1)
+        }
+        found < len(src) ? {
           i: u32 = 0
-          while i < len(replacement) { dst[out] = replacement[i]
+          while i < len(replacement) {
+            dst[out] = replacement[i]
             out = out + u32(1)
             i = i + u32(1)
           }
-          at = at + len(old)
-        } | { dst[out] = src[at]
-          at = at + u32(1)
-          out = out + u32(1)
+          at = found + len(old)
         }
       }
       .Ok(out)
@@ -886,24 +1153,32 @@ pub text_split: (dst: [*]TextRange, src: []u8, separator: []u8): Result[u32, Tex
 }
 pub text_fields_next: (cursor: [*]TextSplitCursor, src: []u8): Result[TextRange, TextError] {
   assert(len(cursor) == u32(1))
-  !is_valid_utf8(src) ? { .Err(.InvalidEncoding) } | !text_is_boundary(src, cursor[0].next) ? { .Err(.OutOfBounds) } | cursor[0].done ? { .Err(.Empty) } | {
+  first_call: Bool = cursor[0].next == u32(0) && !cursor[0].done
+  first_call && !is_valid_utf8(src) ? { .Err(.InvalidEncoding) } | !text_is_boundary(src, cursor[0].next) ? { .Err(.OutOfBounds) } | cursor[0].done ? { .Err(.Empty) } | {
     at: u32 = cursor[0].next
     start: u32 = len(src)
     end: u32 = len(src)
+    valid: Bool = true
     searching: Bool = true
-    while at < len(src) && searching {
-      item: TextScalar = text_decoded(utf8_decode(src, at))
-      unicode_is_space(item.value) ? {
-        start != len(src) ? { end = at
-          searching = false
-        }
-      } | { start == len(src) ? { start = at } }
-      at = item.next
+    while at < len(src) && searching && valid {
+      decoded: Result[TextScalar, TextError] = utf8_decode(src, at)
+      valid = text_decode_ok(decoded)
+      valid ? {
+        item: TextScalar = text_decoded(decoded)
+        unicode_is_space(item.value) ? {
+          start != len(src) ? { end = at
+            searching = false
+          }
+        } | { start == len(src) ? { start = at } }
+        at = item.next
+      }
     }
-    cursor[0].next = at
-    start == len(src) ? { cursor[0].done = true
-      .Err(.Empty)
-    } | { .Ok(TextRange { start: start, end: end }) }
+    !valid ? { .Err(.InvalidEncoding) } | {
+      cursor[0].next = at
+      start == len(src) ? { cursor[0].done = true
+        .Err(.Empty)
+      } | { .Ok(TextRange { start: start, end: end }) }
+    }
   }
 }
 

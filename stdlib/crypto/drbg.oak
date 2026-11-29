@@ -78,6 +78,9 @@ step: (k: [*]u8, v: [*]u8, separator: u8, provided: []u8): () {
   empty: []u8 = subslice(provided, u32(0), u32(0))
   _ = hmac.sum256_parts(view(&key), view(&value), empty, empty, span(&fresh))
   copy32(v, view(&fresh))
+  volatile_zero(span(&fresh))
+  volatile_zero(span(&key))
+  volatile_zero(span(&value))
 }
 
 // update is HMAC_DRBG_Update: one round, and a second when data was provided.
@@ -105,6 +108,8 @@ pub drbg_instantiate: (state: [*]Drbg, seed: []u8): Bool {
     }
     update(span(&k), span(&v), seed)
     store(state, view(&k), view(&v))
+    volatile_zero(span(&k))
+    volatile_zero(span(&v))
     state[0].reseed_counter = u64(1)
     state[0].instantiated = true
     true
@@ -122,6 +127,8 @@ pub drbg_reseed: (state: [*]Drbg, seed: []u8): Bool {
     load(state, span(&k), span(&v))
     update(span(&k), span(&v), seed)
     store(state, view(&k), view(&v))
+    volatile_zero(span(&k))
+    volatile_zero(span(&v))
     state[0].reseed_counter = u64(1)
     true
   }
@@ -154,22 +161,18 @@ pub drbg_generate: (state: [*]Drbg, out: [*]u8, additional: []u8): Bool {
     }
     update(span(&k), span(&v), additional)
     store(state, view(&k), view(&v))
+    volatile_zero(span(&fresh))
+    volatile_zero(span(&k))
+    volatile_zero(span(&v))
     state[0].reseed_counter = state[0].reseed_counter + u64(1)
   }
   ok
 }
 
-// drbg_uninstantiate clears the key and chain value and marks the state
-// unusable until the next instantiation (10.1.2.6, without a secure-erasure
-// claim: the compiler may keep copies).
+// drbg_uninstantiate erases the entire internal state (K, V, reseed_counter,
+// instantiated, and any struct padding) with optimization-resistant volatile
+// stores so dead-store elimination cannot remove the wipe (10.1.2.6).
 pub drbg_uninstantiate: (state: [*]Drbg): () {
   assert(len(state) == u32(1))
-  i: u32 = u32(0)
-  while i < u32(32) {
-    state[0].k[i] = u8(0)
-    state[0].v[i] = u8(0)
-    i = i + u32(1)
-  }
-  state[0].reseed_counter = u64(0)
-  state[0].instantiated = false
+  volatile_zero(state)
 }

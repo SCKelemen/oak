@@ -4082,6 +4082,40 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				cg.emitScalarCast(ident.Value, e, tc)
 				return
 			}
+			if ident.Value == "volatile_zero" && len(e.Arguments) == 1 {
+				info := cg.localContainerOf(e.Arguments[0])
+				if info.kind != containerSpan || info.element == "" {
+					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_SOURCE")
+					return
+				}
+				spanType := fmt.Sprintf("oak_span_%s", elementIdent(info.element))
+				if !cg.types[spanType] {
+					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_TYPE")
+					return
+				}
+				cg.sliceHelpers["00_oak_volatile_zero_bytes"] = `/* volatile_zero: optimization-resistant erasure of a writable span */
+static void oak_volatile_zero_bytes(void *ptr, size_t n) {
+  volatile u8 *p = (volatile u8 *)ptr;
+  for (size_t i = 0; i < n; i++) {
+    p[i] = 0;
+  }
+#if (defined(__GNUC__) || defined(__clang__)) && !defined(__wasm__)
+  __asm__ volatile("" : : "r"(p) : "memory");
+#endif
+}
+
+`
+				helper := fmt.Sprintf("oak_volatile_zero_%s", elementIdent(info.element))
+				cg.sliceHelpers[helper] = fmt.Sprintf(`static inline void %s(%s s) {
+  oak_volatile_zero_bytes((void *)s.base, (size_t)s.len * sizeof(*s.base));
+}
+
+`, helper, spanType)
+				cg.output.WriteString(helper + "( ")
+				cg.emitExpressionFragment(e.Arguments[0], tc)
+				cg.output.WriteString(" )")
+				return
+			}
 			if ident.Value == "subslice" && len(e.Arguments) == 3 {
 				// subslice(v, start, n) derives a view/span of the same kind
 				// (docs/spec/50-borrowing.md); the helper traps past the end.

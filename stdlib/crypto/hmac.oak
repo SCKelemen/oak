@@ -44,7 +44,12 @@ pub sum256_parts: (key: []u8, a: []u8, b: []u8, c: []u8, out: [*]u8): Bool {
     outer: hash.Sha256State = hash.sha256_init()
     outer = hash.sha256_update(outer, view(&outer_pad))
     outer = hash.sha256_update(outer, view(&digest))
-    hash.sha256_final(outer, out)
+    ok: Bool = hash.sha256_final(outer, out)
+    volatile_zero(span(&block))
+    volatile_zero(span(&inner_pad))
+    volatile_zero(span(&outer_pad))
+    volatile_zero(span(&digest))
+    ok
   }
 }
 
@@ -59,6 +64,8 @@ pub verify256: (key: []u8, message: []u8, tag: []u8): Bool {
   len(tag) != u32(32) ? { false } | {
     expected: [32]u8
     sum256(key, message, span(&expected))
-    subtle.equal(view(&expected), tag)
+    same: Bool = subtle.equal(view(&expected), tag)
+    volatile_zero(span(&expected))
+    same
   }
 }
