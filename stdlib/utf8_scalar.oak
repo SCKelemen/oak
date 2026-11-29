@@ -21,7 +21,7 @@ pub scalar_width: (value: u32): u32 = value < u32(128) ? u32(1) | value < u32(20
 // Missing continuation bytes read as zero, outside every accepted range.
 step_tail: (src: []u8, at: u32, info: u32): u32 {
   remaining: u32 = len(src) - at
-  second: u32 = remaining > u32(1) ? u32(src[at + u32(1)]) | u32(0)
+  second: u8 = remaining > u32(1) ? src[at + u32(1)] | u8(0)
   third: u32 = remaining > u32(2) ? u32(src[at + u32(2)]) | u32(0)
   fourth: u32 = remaining > u32(3) ? u32(src[at + u32(3)]) | u32(0)
   width: u32 = utf8_multibyte_width(info, second, third, fourth)
@@ -36,7 +36,7 @@ step: (src: []u8, at: u32): u32 {
   info: u32 = u32(UTF8_LEAD[u32(src[at])])
   info <= u32(1) ? at + info | {
     len(src) >= u32(4) && at <= len(src) - u32(4) ? {
-      second: u32 = u32(src[at + u32(1)])
+      second: u8 = src[at + u32(1)]
       third: u32 = u32(src[at + u32(2)])
       fourth: u32 = u32(src[at + u32(3)])
       at + utf8_multibyte_width(info, second, third, fourth)

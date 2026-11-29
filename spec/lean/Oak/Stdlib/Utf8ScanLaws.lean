@@ -36,8 +36,8 @@ private theorem offset_add (i : UInt32) (k : Nat) (fits : i.toNat + k < 2 ^ 32) 
 
 private theorem tail_byte (src : Array UInt8) (i : UInt32) (k : Nat)
     (sizeFits : src.size < 2 ^ 32) (within : i.toNat < src.size) (small : k < 2 ^ 32) :
-    (if k.toUInt32 < src.size.toUInt32 - i then (src.getD (i + k.toUInt32).toNat 0).toUInt32 else 0) =
-      (src.getD (i.toNat + k) 0).toUInt32 := by
+    (if k.toUInt32 < src.size.toUInt32 - i then src.getD (i + k.toUInt32).toNat 0 else 0) =
+      src.getD (i.toNat + k) 0 := by
   have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
   have kr : k.toUInt32.toNat = k := Nat.mod_eq_of_lt small
   have le : i ≤ src.size.toUInt32 := by rw [UInt32.le_iff_toNat_le, hs]; omega
@@ -50,7 +50,7 @@ private theorem tail_byte (src : Array UInt8) (i : UInt32) (k : Nat)
 
 private theorem step_width (src : Array UInt8) (i : UInt32) (fuel w : Nat)
     (sizeFits : src.size < 2 ^ 32) (within : i.toNat < src.size) (four : w ≤ 4)
-    (kernel : utf8_sequence_width (src.getD i.toNat 0).toUInt32 (src.getD (i.toNat + 1) 0).toUInt32
+    (kernel : utf8_sequence_width (src.getD i.toNat 0).toUInt32 (src.getD (i.toNat + 1) 0)
       (src.getD (i.toNat + 2) 0).toUInt32 (src.getD (i.toNat + 3) 0).toUInt32 fuel = some w.toUInt32) :
     utf8_pkg_step src i fuel = some (if i.toNat + w ≤ src.size then i + w.toUInt32 else i) := by
   have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
@@ -74,11 +74,11 @@ private theorem step_width (src : Array UInt8) (i : UInt32) (fuel w : Nat)
       some (if i.toNat + w ≤ src.size then i + w.toUInt32 else i) := by
     simp only [utf8_pkg_step_tail, decide_eq_true_eq, gt_iff_lt]
     have b1 := tail_byte src i 1 sizeFits within (by decide)
-    have b2 := tail_byte src i 2 sizeFits within (by decide)
-    have b3 := tail_byte src i 3 sizeFits within (by decide)
+    have b2 := congrArg UInt8.toUInt32 (tail_byte src i 2 sizeFits within (by decide))
+    have b3 := congrArg UInt8.toUInt32 (tail_byte src i 3 sizeFits within (by decide))
     simp only [one] at b1
-    simp only [two] at b2
-    simp only [three] at b3
+    simp only [two, apply_ite, show (0 : UInt8).toUInt32 = 0 by decide] at b2
+    simp only [three, apply_ite, show (0 : UInt8).toUInt32 = 0 by decide] at b3
     rw [b1, b2, b3, kernel]
     change some (if src.size.toUInt32 - i < w.toUInt32 then i else i + w.toUInt32) = _
     simp only [UInt32.lt_iff_toNat_lt, remaining, hs, wr]
