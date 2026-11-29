@@ -44,6 +44,8 @@ func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
 					return &result
 				}))
 			}
+		case *ast.IndexAssignmentStatement:
+			block.Statements[i] = lr.prepareReturnStore(s)
 		case *ast.ReturnStatement:
 			s.Value = lr.prepareReturnValue(s.Value)
 			if expressionReturns(s.Value, true) {
@@ -62,6 +64,18 @@ func (lr *returnLowering) prepareReturnBlock(block *ast.BlockStatement) {
 			}
 		case *ast.WhileStatement:
 			lr.prepareReturnBlock(s.Body)
+			condition := lr.prepareReturnValue(s.Condition)
+			if expressionReturns(condition, true) {
+				// Re-enter the original test on every iteration. Its false
+				// exit precedes the source body and its defer registrations.
+				guard := lr.withReturnValue(condition, func(value ast.Expression) ast.Statement {
+					return returnExprStmt(lr.conditional(value, nil, []ast.Statement{&ast.BreakStatement{Token: s.Token}}, s.Token))
+				})
+				s.Condition = returnBool(s.Token, true)
+				s.Body = &ast.BlockStatement{Token: s.Token, Statements: []ast.Statement{returnExprStmt(guard), s.Body}}
+			} else {
+				s.Condition = condition
+			}
 		case *ast.UnsafeBlock:
 			lr.prepareReturnBlock(s.Body)
 		}
@@ -104,6 +118,89 @@ func (lr *returnLowering) staticReturnTarget(name string) bool {
 
 func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expression {
 	switch e := value.(type) {
+	case *ast.IndexExpression:
+		if e.TypeForm != ast.IndexValue {
+			return e
+		}
+		e.Left = lr.prepareReturnValue(e.Left)
+		if e.Dot {
+			if expressionReturns(e.Left, true) {
+				return lr.withReturnValue(e.Left, func(value ast.Expression) ast.Statement {
+					result := *e
+					result.Left = value
+					return returnExprStmt(&result)
+				})
+			}
+			return e
+		}
+		e.Index = lr.prepareReturnValue(e.Index)
+		if expressionReturns(e.Left, true) || expressionReturns(e.Index, true) {
+			return lr.sequenceReturnGroup([]ast.Expression{e.Left, e.Index}, 0, e.Token, true, func(values []ast.Expression) ast.Statement {
+				result := *e
+				result.Left, result.Index = values[0], values[1]
+				return returnExprStmt(&result)
+			})
+		}
+	case *ast.SliceExpression:
+		e.Seq = lr.prepareReturnValue(e.Seq)
+		e.Low = lr.prepareReturnValue(e.Low)
+		e.High = lr.prepareReturnValue(e.High)
+		if expressionReturns(e.Seq, true) || expressionReturns(e.Low, true) || expressionReturns(e.High, true) {
+			return lr.sequenceReturnGroup([]ast.Expression{e.Seq, e.Low, e.High}, 0, e.Token, true, func(values []ast.Expression) ast.Statement {
+				result := *e
+				result.Seq, result.Low, result.High = values[0], values[1], values[2]
+				return returnExprStmt(&result)
+			})
+		}
+	case *ast.ArrayLiteral:
+		found := false
+		for i, v := range e.Elements {
+			e.Elements[i] = lr.prepareReturnValue(v)
+			found = found || expressionReturns(e.Elements[i], true)
+		}
+		if found {
+			return lr.sequenceReturnValues(e.Elements, 0, e.Token, func(values []ast.Expression) ast.Statement {
+				result := *e
+				result.Elements = values
+				return returnExprStmt(&result)
+			})
+		}
+	case *ast.RecordLiteral:
+		// Parsing supplies authoritative FieldOrder. Preserve both views
+		// of the literal and all field metadata when rebuilding a path.
+		fields := e.OrderedFields()
+		found := false
+		for i, field := range fields {
+			value := lr.prepareReturnValue(e.Fields[field.Name])
+			e.Fields[field.Name] = value
+			fields[i].Value = value
+			found = found || expressionReturns(value, true)
+		}
+		if found {
+			values := make([]ast.Expression, len(fields))
+			for i, field := range fields {
+				values[i] = field.Value
+			}
+			return lr.sequenceReturnValues(values, 0, e.Token, func(values []ast.Expression) ast.Statement {
+				result := *e
+				result.FieldOrder = slices.Clone(fields)
+				result.Fields = make(map[string]ast.Expression, len(fields))
+				for i, field := range fields {
+					result.Fields[field.Name] = values[i]
+					result.FieldOrder[i].Value = values[i]
+				}
+				return returnExprStmt(&result)
+			})
+		}
+	case *ast.VariantExpression:
+		e.Payload = lr.prepareReturnValue(e.Payload)
+		if expressionReturns(e.Payload, true) {
+			return lr.withReturnValue(e.Payload, func(value ast.Expression) ast.Statement {
+				result := *e
+				result.Payload = value
+				return returnExprStmt(&result)
+			})
+		}
 	case *ast.QuantifierExpression:
 		return lr.prepareReturnQuantifier(e)
 	case *ast.BlockExpression:
@@ -206,7 +303,12 @@ func (lr *returnLowering) withReturnValue(value ast.Expression, normal func(ast.
 	switch e := value.(type) {
 	case *ast.BlockExpression:
 		if e.Block != nil && expressionReturns(e, true) {
-			block := e.Block
+			// A later operand can be reached from multiple earlier arms.
+			// Rebuild its control spine without changing the source tree.
+			result := *e
+			block := *e.Block
+			block.Statements = slices.Clone(block.Statements)
+			result.Block = &block
 			end := len(block.Statements)
 			if block.DeferredFrom > 0 {
 				end = block.DeferredFrom
@@ -215,28 +317,30 @@ func (lr *returnLowering) withReturnValue(value ast.Expression, normal func(ast.
 				switch tail := block.Statements[end-1].(type) {
 				case *ast.ExpressionStatement:
 					block.Statements[end-1] = returnExprStmt(lr.withReturnValue(tail.Expression, normal))
-					return e
+					return &result
 				case *ast.ReturnStatement:
-					return e
+					return &result
 				}
-				// A statement-terminated block completes with unit.
-				unit := returnValueBlock(e.Token)
-				tail := append([]ast.Statement{normal(unit)}, block.Statements[end:]...)
+				tail := append([]ast.Statement{normal(returnValueBlock(e.Token))}, block.Statements[end:]...)
 				block.Statements = append(block.Statements[:end:end], tail...)
 				if block.DeferredFrom > 0 {
 					block.DeferredFrom++
 				}
-				return e
+				return &result
 			}
 		}
 	case *ast.MatchExpression:
 		if expressionReturns(e, true) {
-			for _, arm := range e.Arms {
+			result := *e
+			result.Arms = slices.Clone(e.Arms)
+			for i, arm := range e.Arms {
 				if arm != nil {
-					arm.Body = lr.withReturnValue(arm.Body, normal)
+					alternative := *arm
+					alternative.Body = lr.withReturnValue(arm.Body, normal)
+					result.Arms[i] = &alternative
 				}
 			}
-			return e
+			return &result
 		}
 	}
 	tok, _ := ast.ExpressionToken(value)
@@ -247,31 +351,51 @@ func (lr *returnLowering) withReturnValue(value ast.Expression, normal func(ast.
 // operand's effects. The continuation constructs the original operator or
 // call only on a path that completes every operand.
 func (lr *returnLowering) sequenceReturnValues(values []ast.Expression, start int, tok token.Token, normal func([]ast.Expression) ast.Statement) ast.Expression {
-	index := start
-	for index < len(values) && !expressionReturns(values[index], true) {
-		index++
-	}
-	if index == len(values) {
-		return returnValueBlock(tok, normal(values))
-	}
+	return lr.sequenceReturnGroup(values, start, tok, false, normal)
+}
+
+func (lr *returnLowering) sequenceReturnGroup(values []ast.Expression, start int, tok token.Token, capturePlace bool, normal func([]ast.Expression) ast.Statement) ast.Expression {
 	ready := slices.Clone(values)
-	var statements []ast.Statement
-	for i := start; i < index; i++ {
-		switch ready[i].(type) {
-		case *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean:
-			continue
+	var sequence func(int) ast.Expression
+	sequence = func(start int) ast.Expression {
+		index := start
+		for index < len(ready) && !expressionReturns(ready[index], true) {
+			index++
 		}
-		lr.nextValue++
-		name := fmt.Sprintf("return__operand_%d", lr.nextValue)
-		statements = append(statements, &ast.VariableDeclaration{Token: tok, Name: lr.ident(name, tok), Value: ready[i]})
-		ready[i] = lr.ident(name, tok)
+		if index == len(ready) {
+			return returnValueBlock(tok, normal(slices.Clone(ready)))
+		}
+
+		var captured []ast.Statement
+		var restore []struct {
+			index int
+			value ast.Expression
+		}
+		for i := start; i < index; i++ {
+			switch ready[i].(type) {
+			case nil, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.StringLiteral, *ast.Boolean:
+				continue
+			}
+			restore = append(restore, struct {
+				index int
+				value ast.Expression
+			}{i, ready[i]})
+			decl, id := lr.bindReturnOperand(tok, ready[i], capturePlace && i == 0)
+			captured = append(captured, decl)
+			ready[i] = id
+		}
+		operand := ready[index]
+		choice := lr.withReturnValue(operand, func(value ast.Expression) ast.Statement {
+			ready[index] = value
+			return returnExprStmt(sequence(index))
+		})
+		ready[index] = operand
+		for _, saved := range restore {
+			ready[saved.index] = saved.value
+		}
+		return returnValueBlock(tok, append(captured, returnExprStmt(choice))...)
 	}
-	choice := lr.withReturnValue(values[index], func(value ast.Expression) ast.Statement {
-		branch := slices.Clone(ready)
-		branch[index] = value
-		return returnExprStmt(lr.sequenceReturnValues(branch, index, tok, normal))
-	})
-	return returnValueBlock(tok, append(statements, returnExprStmt(choice))...)
+	return sequence(start)
 }
 
 // A quantifier stops on false under forall and true under exists. A

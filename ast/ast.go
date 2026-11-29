@@ -743,6 +743,11 @@ func (ie InvocationExpression) String() string {
 
 // Variable declaration: a: type = value or a: type
 type VariableDeclaration struct {
+	// ReturnPlace marks a compiler-created operand binding for a store or
+	// index receiver. Checking keeps an owned place in its original storage
+	// while a view or span binding snapshots the descriptor.
+	ReturnPlace bool `json:"-"`
+
 	BaseNode
 	Token token.Token
 	Name  *Identifier
