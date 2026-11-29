@@ -1,0 +1,94 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+)
+
+func TestScalarCastRefinementAccess(t *testing.T) {
+	const prefix = "Positive: type = u8 where value > u8(0)\nSmall: type = u8 where value < u8(4)\n"
+	for _, tc := range []struct {
+		name, field, target string
+		writable, ok        bool
+	}{
+		{"read base as positive", "u8", "Positive", false, false},
+		{"read different refinement", "[2]Small", "Positive", false, false},
+		{"write base to positive field", "[2]Positive", "u8", true, false},
+		{"read base through refined span", "u8", "Positive", true, false},
+		{"write different refinement", "Small", "Positive", true, false},
+		{"read refined as base", "[2]Positive", "u8", false, true},
+		{"read exact refinement", "Positive", "Positive", false, true},
+		{"write exact refinement", "[2]Positive", "Positive", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mode, op := "[]", "view_as"
+			if tc.writable {
+				mode, op = "[*]", "span_as"
+			}
+			src := prefix + fmt.Sprintf("Row: type = struct { cell: %s }\ncount: (rows: %sRow): u32 { flat: %s%s = %s[%s](rows); len(flat) }", tc.field, mode, mode, tc.target, op, tc.target)
+			_, err := New().WithSource("access.oak", src).Check().Get()
+			if tc.ok && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "field cell") || !strings.Contains(err.Error(), "refinement")) {
+				t.Fatalf("expected a field refinement diagnostic, got %v", err)
+			}
+		})
+	}
+}
+
+func TestScalarCastRespectsRecordVisibility(t *testing.T) {
+	for _, access := range []string{"transparent", "opaque", "sealed"} {
+		for _, writable := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/writable=%t", access, writable), func(t *testing.T) {
+				decl, binding, mode, op := "pub", "h := ", "[]", "view_as"
+				switch access {
+				case "opaque":
+					decl = "pub(opaque)"
+				case "sealed":
+					binding = "h: { Handle: type } = "
+				}
+				if writable {
+					mode, op = "[*]", "span_as"
+				}
+				read := "count: (rows: " + mode + "%s): u32 { flat: " + mode + "u8 = " + op + "[u8](rows); len(flat) }"
+				root := writeModule(t, map[string]string{
+					"oak.mod":            helloManifest,
+					"handles/handle.oak": "package handles\n" + decl + " Handle: type = struct { cell: u8 }\npub " + fmt.Sprintf(read, "Handle") + "\n",
+					"main.oak":           "package main\n" + binding + "import(\"example.com/hello/handles\")\n" + fmt.Sprintf(read, "h.Handle") + "\nmain: (): i32 = 42\n",
+				})
+				_, err := New().WithPackageDir(root).Check().Get()
+				if access == "transparent" && err != nil {
+					t.Fatal(err)
+				}
+				if access != "transparent" && (err == nil || !strings.Contains(err.Error(), "cannot reinterpret")) {
+					t.Fatalf("expected a hidden representation diagnostic, got %v", err)
+				}
+			})
+		}
+	}
+}
+
+func TestScalarCastRefinedCStorage(t *testing.T) {
+	const src = `
+Positive: type = u8 where value > u8(0)
+Row: type = struct { a: Positive, b: Positive }
+write: (rows: [*]Row): () {
+  flat: [*]Positive = span_as[Positive](rows)
+  flat[1] = Positive(u8(32))
+}
+read: (rows: []Row): u8 {
+  flat: []Positive = view_as[Positive](rows)
+  flat[0] + view_as[Positive](rows)[1]
+}
+main: (): i32 {
+  rows: [1]Row = [Row { a: Positive(u8(10)), b: Positive(u8(1)) }]
+  write(span(&rows))
+  i32(read(view(&rows)))
+}`
+	code, abnormal := buildAndRun(t, "refined_storage", src)
+	if abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%t), want 42", code, abnormal)
+	}
+}

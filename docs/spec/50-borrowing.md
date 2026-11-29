@@ -621,6 +621,12 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   that record to alignment 16 introduces eight bytes of tail padding.
   A packed record of two `u32` fields needs an alignment guarantee of
   at least four bytes.
+- **Access and refinements.** The record's fields must be visible to
+  the package performing the cast. A read-only view can expose a refined
+  scalar as its base type. A refined read target requires that exact
+  refinement on every field or fixed-array element. A writable span
+  requires the target and every field element to have the same refinement,
+  because writes through the span update the original record.
 - **Length and evaluation.** The source expression runs once. The cast
   yields a `[]U` over the same storage when `len(rows) * K` fits in a
   `u32`. A larger length traps at the cast. A zero-length view stays

@@ -200,4 +200,49 @@ theorem owned_checked_index_none_iff (len i : Nat) :
 theorem owned_is_view_at_zero (len i : Nat) : ownedIndexGuard len i = indexGuard ⟨0, len⟩ i := by
   rw [← owned_store_guard_iff]; rfl
 
+/-! ## Scalar record casts
+
+Each tag names a refinement on a common scalar carrier. An absent tag
+denotes the base type. Quantification over predicates makes the criterion
+independent of any particular refinement definition. -/
+
+private def accepts (p : String → Nat → Prop) : Option String → Nat → Prop
+  | none, _ => True
+  | some name, n => p name n
+
+def ScalarFlow (field target : Option String) : Prop :=
+  ∀ (p : String → Nat → Prop) (n : Nat), accepts p field n → accepts p target n
+
+/-- Reading can erase a refinement, or preserve its name. These are all
+    the read conversions valid for every interpretation of the names. -/
+theorem scalar_read_iff (field target : Option String) :
+    ScalarFlow field target ↔ target = none ∨ field = target := by
+  constructor
+  · intro flow
+    cases target with
+    | none => exact Or.inl rfl
+    | some t =>
+      right
+      cases field with
+      | none => exact False.elim (flow (fun _ _ => False) 0 trivial)
+      | some f =>
+        exact congrArg some (flow (fun name _ => f = name) 0 rfl)
+  · rintro (rfl | rfl)
+    · intro _ _ _; trivial
+    · intro _ _ h; exact h
+
+/-- Each accepted read and each write back to the underlying record is
+    valid for every interpretation exactly when the names agree. -/
+theorem scalar_span_iff (field target : Option String) :
+    ScalarFlow field target ∧ ScalarFlow target field ↔ field = target := by
+  rw [scalar_read_iff, scalar_read_iff]
+  constructor
+  · rintro ⟨ht | he, hf | he'⟩
+    · exact hf.trans ht.symm
+    · exact he'.symm
+    · exact he
+    · exact he
+  · rintro rfl
+    exact ⟨Or.inr rfl, Or.inr rfl⟩
+
 end Oak.ViewRefinement

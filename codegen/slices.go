@@ -83,6 +83,12 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 	return true
 }
 
+// Refined scalars have the carrier's layout, but their view and span
+// descriptors use the declared C typedef in the descriptor name.
+func (cg *CodeGenerator) scalarCastElement(cast typechecker.Reinterpretation) string {
+	return cg.parseTypeExpression(&ast.Identifier{Value: cast.Element})
+}
+
 // The checker has verified the record's stride, field offsets and alignment.
 // Pass the entire descriptor to a typed helper so its base and length come
 // from the same evaluation, including when computing the base has effects.
@@ -95,7 +101,7 @@ func (cg *CodeGenerator) emitScalarCast(kind string, call *ast.InvocationExpress
 		return
 	}
 	record := cg.cTypeName(cast.Record)
-	element := cast.Element
+	element := cg.scalarCastElement(cast)
 	var source, result, pointer string
 	if kind == "view_as" {
 		source, result = cg.emitViewType(record), cg.emitViewType(element)

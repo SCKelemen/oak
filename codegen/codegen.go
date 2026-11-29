@@ -1652,9 +1652,9 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 		}
 		if cast, found := cg.typeChecker.ReinterpretationAt(call.Token); found {
 			if id.Value == "view_as" {
-				cg.emitViewType(cast.Element)
+				cg.emitViewType(cg.scalarCastElement(cast))
 			} else {
-				cg.emitSpanType(cast.Element)
+				cg.emitSpanType(cg.scalarCastElement(cast))
 			}
 		}
 	})
@@ -1800,7 +1800,7 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 						if id.Value == "span_as" {
 							kind = containerSpan
 						}
-						return localContainer{kind: kind, element: cast.Element}
+						return localContainer{kind: kind, element: cg.scalarCastElement(cast)}
 					}
 				}
 			}

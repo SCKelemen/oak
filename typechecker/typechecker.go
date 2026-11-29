@@ -3241,6 +3241,9 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(expr.Arguments[0], "%s reinterprets a view of records, got a view of %s", name, arr.ElementType)
 		return nil
 	}
+	if !tc.checkOpaqueProjection(expr.Token, record.Name, expr, "reinterpret") {
+		return nil
+	}
 	shape, declared := tc.recordDeclaration(record.Name)
 	if !declared || len(shape.FieldOrder) == 0 {
 		tc.addError(expr.Arguments[0], "%s[%s] requires a declared record with fields", name, prim.Name)
@@ -3255,8 +3258,15 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 			typ = array.ElementType
 			elements = array.Length
 		}
-		if element, ok := typ.(*PrimitiveType); !ok || element.Name != prim.Name {
+		element, ok := typ.(*PrimitiveType)
+		if !ok || normalizePrimitiveName(element.Name) != normalizePrimitiveName(prim.Name) {
 			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s is %s; a scalar view needs every field to be %s or a fixed array of %s", name, prim.Name, field.Name, record.Name, record.Fields[field.Name], prim.Name, prim.Name)
+			return nil
+		}
+		// A read may forget a field's refinement. A span can write back
+		// through the same address, so its refinement must match exactly.
+		if element.Refinement != prim.Refinement && (arr.IsSpan || prim.Refinement != "") {
+			tc.addError(expr.Arguments[0], "%s[%s]: field %s of %s has type %s, incompatible with the target refinement for %s", name, prim, field.Name, record.Name, element, prim)
 			return nil
 		}
 		if elements > int64(^uint32(0)/scalar.Size) {
@@ -3291,7 +3301,7 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 	if tc.reinterpretFactors == nil {
 		tc.reinterpretFactors = make(map[tokenKey]Reinterpretation)
 	}
-	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.Name, Record: record.Name}
+	tc.reinterpretFactors[positionKey(expr.Token)] = Reinterpretation{Factor: count, Element: prim.String(), Record: record.Name}
 	expr.Function = &ast.Identifier{Token: callee.Token, Value: name}
 	return &ArrayType{Length: -1, IsSlice: name == "view_as", IsSpan: name == "span_as", ElementType: prim}
 }
@@ -3300,7 +3310,7 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 // the nominal source record, target scalar and scalar count per record.
 type Reinterpretation struct {
 	Factor  int64
-	Element string
+	Element string // Oak scalar name, including any refinement
 	Record  string
 }
 
