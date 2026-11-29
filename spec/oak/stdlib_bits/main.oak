@@ -1,0 +1,127 @@
+// The bits laws (spec/lean/Oak/Stdlib/BitsLaws.lean, docs/spec/74-bits.md)
+// as Oak theorems over the library itself, decided at the bit level.
+//
+// The first group is the refinement an optimizing backend relies on: each
+// portable body equals the AArch64 instruction it is recognized as, over
+// the instruction functions' own semantics (docs/spec/92-ffi.md section 3,
+// spec/oak/intrinsics.oak). The package does not call the instruction
+// functions; these theorems are why a backend may.
+package main
+import("bits")
+
+// ---- The portable bodies are the instructions ------------------------------
+
+count_ones_u32_is_cnt: theorem (x: u32) { bits.count_ones_u32(x) == arm64.cnt32(x) }
+count_ones_u64_is_cnt: theorem (x: u64) { u64(bits.count_ones_u64(x)) == arm64.cnt64(x) }
+leading_zeros_u32_is_clz: theorem (x: u32) { bits.leading_zeros_u32(x) == arm64.clz32(x) }
+leading_zeros_u64_is_clz: theorem (x: u64) { u64(bits.leading_zeros_u64(x)) == arm64.clz64(x) }
+trailing_zeros_u32_is_clz_rbit: theorem (x: u32) { bits.trailing_zeros_u32(x) == arm64.clz32(arm64.rbit32(x)) }
+trailing_zeros_u64_is_clz_rbit: theorem (x: u64) { u64(bits.trailing_zeros_u64(x)) == arm64.clz64(arm64.rbit64(x)) }
+reverse_bits_u32_is_rbit: theorem (x: u32) { bits.reverse_bits_u32(x) == arm64.rbit32(x) }
+reverse_bits_u64_is_rbit: theorem (x: u64) { bits.reverse_bits_u64(x) == arm64.rbit64(x) }
+reverse_bytes_u32_is_rev: theorem (x: u32) { bits.reverse_bytes_u32(x) == arm64.rev32(x) }
+reverse_bytes_u64_is_rev: theorem (x: u64) { bits.reverse_bytes_u64(x) == arm64.rev64(x) }
+
+// The narrow widths are the 32-bit instruction on the widened operand.
+count_ones_u8_is_cnt: theorem (x: u8) { bits.count_ones_u8(x) == arm64.cnt32(u32(x)) }
+count_ones_u16_is_cnt: theorem (x: u16) { bits.count_ones_u16(x) == arm64.cnt32(u32(x)) }
+leading_zeros_u8_is_clz: theorem (x: u8) { bits.leading_zeros_u8(x) + u32(24) == arm64.clz32(u32(x)) }
+leading_zeros_u16_is_clz: theorem (x: u16) { bits.leading_zeros_u16(x) + u32(16) == arm64.clz32(u32(x)) }
+reverse_bits_u8_is_rbit: theorem (x: u8) { u32(bits.reverse_bits_u8(x)) == arm64.rbit32(u32(x)) >> 24 }
+reverse_bits_u16_is_rbit: theorem (x: u16) { u32(bits.reverse_bits_u16(x)) == arm64.rbit32(u32(x)) >> 16 }
+reverse_bytes_u16_is_rev: theorem (x: u16) { u32(bits.reverse_bytes_u16(x)) == arm64.rev32(u32(x)) >> 16 }
+
+// ---- Zero, the width, and the bounds ----------------------------------------
+
+zeros_of_zero: theorem () {
+  bits.leading_zeros_u8(u8(0)) == u32(8) && bits.trailing_zeros_u8(u8(0)) == u32(8) &&
+    bits.leading_zeros_u16(u16(0)) == u32(16) && bits.trailing_zeros_u16(u16(0)) == u32(16) &&
+    bits.leading_zeros_u32(u32(0)) == u32(32) && bits.trailing_zeros_u32(u32(0)) == u32(32) &&
+    bits.leading_zeros_u64(u64(0)) == u32(64) && bits.trailing_zeros_u64(u64(0)) == u32(64)
+}
+bit_len_of_zero: theorem () {
+  bits.bit_len_u8(u8(0)) == u32(0) && bits.bit_len_u16(u16(0)) == u32(0) &&
+    bits.bit_len_u32(u32(0)) == u32(0) && bits.bit_len_u64(u64(0)) == u32(0)
+}
+
+count_ones_u8_complement: theorem (x: u8) { bits.count_ones_u8(x) + bits.count_ones_u8(x ^ u8(255)) == u32(8) }
+count_ones_u16_complement: theorem (x: u16) { bits.count_ones_u16(x) + bits.count_ones_u16(x ^ u16(65535)) == u32(16) }
+count_ones_u32_complement: theorem (x: u32) { bits.count_ones_u32(x) + bits.count_ones_u32(^x) == u32(32) }
+count_ones_u64_complement: theorem (x: u64) { bits.count_ones_u64(x) + bits.count_ones_u64(^x) == u32(64) }
+
+leading_zeros_u8_bound: theorem (x: u8) { bits.leading_zeros_u8(x) <= u32(8) && ((bits.leading_zeros_u8(x) == u32(8)) == (x == u8(0))) }
+trailing_zeros_u8_bound: theorem (x: u8) { bits.trailing_zeros_u8(x) <= u32(8) && ((bits.trailing_zeros_u8(x) == u32(8)) == (x == u8(0))) }
+leading_zeros_u16_bound: theorem (x: u16) { bits.leading_zeros_u16(x) <= u32(16) && ((bits.leading_zeros_u16(x) == u32(16)) == (x == u16(0))) }
+trailing_zeros_u16_bound: theorem (x: u16) { bits.trailing_zeros_u16(x) <= u32(16) && ((bits.trailing_zeros_u16(x) == u32(16)) == (x == u16(0))) }
+leading_zeros_u32_bound: theorem (x: u32) { bits.leading_zeros_u32(x) <= u32(32) && ((bits.leading_zeros_u32(x) == u32(32)) == (x == u32(0))) }
+trailing_zeros_u32_bound: theorem (x: u32) { bits.trailing_zeros_u32(x) <= u32(32) && ((bits.trailing_zeros_u32(x) == u32(32)) == (x == u32(0))) }
+leading_zeros_u64_bound: theorem (x: u64) { bits.leading_zeros_u64(x) <= u32(64) && ((bits.leading_zeros_u64(x) == u32(64)) == (x == u64(0))) }
+trailing_zeros_u64_bound: theorem (x: u64) { bits.trailing_zeros_u64(x) <= u32(64) && ((bits.trailing_zeros_u64(x) == u32(64)) == (x == u64(0))) }
+
+bit_len_u8_is_width_less_zeros: theorem (x: u8) { bits.bit_len_u8(x) + bits.leading_zeros_u8(x) == u32(8) }
+bit_len_u16_is_width_less_zeros: theorem (x: u16) { bits.bit_len_u16(x) + bits.leading_zeros_u16(x) == u32(16) }
+bit_len_u32_is_width_less_zeros: theorem (x: u32) { bits.bit_len_u32(x) + bits.leading_zeros_u32(x) == u32(32) }
+bit_len_u64_is_width_less_zeros: theorem (x: u64) { bits.bit_len_u64(x) + bits.leading_zeros_u64(x) == u32(64) }
+
+// ---- Rotation is total and invertible for every count ------------------------
+
+rotate_u8_round_trip: theorem (x: u8, count: u32) { bits.rotate_right_u8(bits.rotate_left_u8(x, count), count) == x }
+rotate_u16_round_trip: theorem (x: u16, count: u32) { bits.rotate_right_u16(bits.rotate_left_u16(x, count), count) == x }
+rotate_u32_round_trip: theorem (x: u32, count: u32) { bits.rotate_right_u32(bits.rotate_left_u32(x, count), count) == x }
+rotate_u64_round_trip: theorem (x: u64, count: u32) { bits.rotate_right_u64(bits.rotate_left_u64(x, count), count) == x }
+
+rotate_u8_by_width: theorem (x: u8) { bits.rotate_left_u8(x, u32(8)) == x && bits.rotate_right_u8(x, u32(8)) == x && bits.rotate_left_u8(x, u32(4294967295)) == bits.rotate_right_u8(x, u32(1)) }
+rotate_u16_by_width: theorem (x: u16) { bits.rotate_left_u16(x, u32(16)) == x && bits.rotate_right_u16(x, u32(16)) == x && bits.rotate_left_u16(x, u32(4294967295)) == bits.rotate_right_u16(x, u32(1)) }
+rotate_u32_by_width: theorem (x: u32) { bits.rotate_left_u32(x, u32(32)) == x && bits.rotate_right_u32(x, u32(32)) == x && bits.rotate_left_u32(x, u32(4294967295)) == bits.rotate_right_u32(x, u32(1)) }
+rotate_u64_by_width: theorem (x: u64) { bits.rotate_left_u64(x, u32(64)) == x && bits.rotate_right_u64(x, u32(64)) == x && bits.rotate_left_u64(x, u32(4294967295)) == bits.rotate_right_u64(x, u32(1)) }
+
+rotate_u32_right_is_left_negated: theorem (x: u32, count: u32) { bits.rotate_right_u32(x, count) == bits.rotate_left_u32(x, u32(0) - count) }
+rotate_u64_right_is_left_negated: theorem (x: u64, count: u32) { bits.rotate_right_u64(x, count) == bits.rotate_left_u64(x, u32(0) - count) }
+
+// ---- Reversal is an involution ----------------------------------------------
+
+reverse_bits_u8_involutive: theorem (x: u8) { bits.reverse_bits_u8(bits.reverse_bits_u8(x)) == x }
+reverse_bits_u16_involutive: theorem (x: u16) { bits.reverse_bits_u16(bits.reverse_bits_u16(x)) == x }
+reverse_bits_u32_involutive: theorem (x: u32) { bits.reverse_bits_u32(bits.reverse_bits_u32(x)) == x }
+reverse_bits_u64_involutive: theorem (x: u64) { bits.reverse_bits_u64(bits.reverse_bits_u64(x)) == x }
+reverse_bytes_u16_involutive: theorem (x: u16) { bits.reverse_bytes_u16(bits.reverse_bytes_u16(x)) == x }
+reverse_bytes_u32_involutive: theorem (x: u32) { bits.reverse_bytes_u32(bits.reverse_bytes_u32(x)) == x }
+reverse_bytes_u64_involutive: theorem (x: u64) { bits.reverse_bytes_u64(bits.reverse_bytes_u64(x)) == x }
+
+// ---- Powers of two ------------------------------------------------------------
+
+power_of_two_u8_is_one_bit: theorem (x: u8) { bits.is_power_of_two_u8(x) == (bits.count_ones_u8(x) == u32(1)) }
+power_of_two_u16_is_one_bit: theorem (x: u16) { bits.is_power_of_two_u16(x) == (bits.count_ones_u16(x) == u32(1)) }
+power_of_two_u32_is_one_bit: theorem (x: u32) { bits.is_power_of_two_u32(x) == (bits.count_ones_u32(x) == u32(1)) }
+power_of_two_u64_is_one_bit: theorem (x: u64) { bits.is_power_of_two_u64(x) == (bits.count_ones_u64(x) == u32(1)) }
+
+next_power_of_two_u8_least: theorem (x: u8) {
+  bits.next_power_of_two_u8(x) ?
+    | .Ok(p) => x <= u8(128) && bits.is_power_of_two_u8(p) && x <= p && (x == u8(0) || (p >> 1) < x)
+    | .Err(e) => x > u8(128)
+}
+next_power_of_two_u16_least: theorem (x: u16) {
+  bits.next_power_of_two_u16(x) ?
+    | .Ok(p) => x <= u16(32768) && bits.is_power_of_two_u16(p) && x <= p && (x == u16(0) || (p >> 1) < x)
+    | .Err(e) => x > u16(32768)
+}
+// The u32 and u64 statements quantify a match over more states than the
+// exhaustive decider enumerates; BitsLaws.lean proves them for every width.
+
+// ---- Multiword arithmetic -------------------------------------------------------
+
+add_carry_u32_exact: theorem (a: u32, b: u32, carry: Bool) {
+  r: bits.SumU32 = bits.add_carry_u32(a, b, carry)
+  u64(r.sum) + (r.carry ? u64(4294967296) | u64(0)) == u64(a) + u64(b) + (carry ? u64(1) | u64(0))
+}
+sub_borrow_u32_exact: theorem (a: u32, b: u32, borrow: Bool) {
+  r: bits.DifferenceU32 = bits.sub_borrow_u32(a, b, borrow)
+  u64(r.difference) + u64(b) + (borrow ? u64(1) | u64(0)) == u64(a) + (r.borrow ? u64(4294967296) | u64(0))
+}
+sub_borrow_u64_undoes_add_carry: theorem (a: u64, b: u64, carry: Bool) {
+  s: bits.SumU64 = bits.add_carry_u64(a, b, carry)
+  d: bits.DifferenceU64 = bits.sub_borrow_u64(s.sum, b, carry)
+  d.difference == a && d.borrow == s.carry
+}
+
+main: (): i32 = 0

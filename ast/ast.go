@@ -158,8 +158,11 @@ type IntegerLiteral struct {
 	Value int64
 	// Wide marks a literal above the signed 64-bit range (2^63 .. 2^64-1):
 	// Value then holds the unsigned magnitude's two's-complement bit
-	// pattern, and only u64/uint/uptr contexts admit the literal.
+	// pattern. Only unsigned contexts of at least 64 bits admit it.
 	Wide bool
+	// CheckedU128 requests the two-word carrier for a contextually typed
+	// literal, including values whose magnitude fits in a single byte.
+	CheckedU128 bool `json:"-"`
 }
 
 // Magnitude returns the literal's unsigned value (the full u64 range).
@@ -746,6 +749,17 @@ func (fl *FunctionLiteral) String() string {
 	return out.String()
 }
 
+// CallBinding identifies the dispatch path selected while checking an invocation.
+// The same identifier can be a compiler intrinsic or a value in scope.
+type CallBinding uint8
+
+const (
+	CallUnresolved CallBinding = iota
+	CallIntrinsic
+	CallPackageBinding
+	CallValue
+)
+
 type InvocationExpression struct {
 	BaseNode
 	Token     token.Token // ( token
@@ -757,7 +771,8 @@ type InvocationExpression struct {
 	// (it is not an argument, so explicit argument indices never shift);
 	// the backend lowers the call to the method's C function with the
 	// receiver as its first parameter (docs/spec/90-backend.md).
-	ResolvedMethod string `json:",omitempty"`
+	ResolvedMethod string      `json:",omitempty"`
+	CheckedBinding CallBinding `json:"-"`
 }
 
 func (ie InvocationExpression) expressionNode()      {}

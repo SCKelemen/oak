@@ -90,6 +90,20 @@ func (a *AtomicCell) FetchAdd(delta int64) int64 {
 	}
 }
 
+// FetchUpdate replaces the cell's value by next(prior), folded into the
+// carrier, and returns the value the cell held before. It is the one loop
+// under the fetch family beyond addition — subtract, and, or, xor
+// (docs/spec/89-atomic.md) — so each wraps at the carrier width exactly as
+// FetchAdd does.
+func (a *AtomicCell) FetchUpdate(next func(prior int64) int64) int64 {
+	for {
+		prior := a.value.Load()
+		if a.value.CompareAndSwap(prior, a.carrierValue(next(prior))) {
+			return prior
+		}
+	}
+}
+
 // CompareExchange is Oak's strong compare-exchange (section 3 of the
 // chapter): it compares the cell with expected as carrier values; when they
 // are equal it writes desired, folded into the carrier. Either way it returns

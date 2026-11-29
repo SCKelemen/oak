@@ -24,11 +24,36 @@ var bytesSource string
 //go:embed bitset.oak
 var bitsetSource string
 
+// cmp is three-way comparison over the core Ordering type: the Ordering
+// algebra, machine-integer compare/min/max/clamp, and the explicit total and
+// partial float orders. It is a library package only (import("cmp")), never
+// spliced into import(std): compare, reverse, and then stay behind the
+// qualifier.
+//
+//go:embed cmp.oak
+var cmpSource string
+
 // endian is the fixed-width integer codec over caller-owned byte storage.
 // The compatibility flat import is derived below.
 //
 //go:embed endian.oak
 var endianSource string
+
+// bits is the leaf of the library: counting, rotation, reversal, and
+// multiword arithmetic on fixed-width unsigned integers
+// (docs/spec/74-bits.md). It imports nothing and has no flat spelling:
+// import(std) never carried these names, so none is derived.
+//
+//go:embed bits.oak
+var bitsSource string
+
+// strconv converts machine integers to and from ASCII text in caller-owned
+// byte storage (docs/spec/73-strconv.md). It depends on the core only, so the
+// text packages above it share one digit engine. The compatibility flat
+// import is derived below.
+//
+//go:embed strconv.oak
+var strconvSource string
 
 // buffer is the allocation-free contiguous byte queue and value-state builder.
 // The compatibility flat import is derived below.
@@ -57,8 +82,32 @@ var unicodeSource string
 //go:embed json.oak
 var jsonSource string
 
+// utf8 is the UTF-8 leaf (docs/spec/72-utf8.md): one package in three
+// files, joined below as time's two are. utf8.oak holds the package clause
+// and the vector validator, utf8_scalar.oak the scalar operations the text
+// packages build on, and utf8_table.oak the Table 3-7 kernel both read.
+// Only the scalar file and the kernel enter the flat prelude: the vector
+// validator's names (valid, locate) stay qualified.
+//
 //go:embed utf8.oak
-var utf8Source string
+var utf8VectorSource string
+
+//go:embed utf8_scalar.oak
+var utf8ScalarSource string
+
+// utf8TableSource is the leaf's one shared fragment. It is part of package
+// utf8 and is also compiled into package strings (stringsPackageSource): the
+// forced inliner expands private helpers of the calling package only
+// (docs/spec/90-backend.md section 9), and strings.utf8_decode needs the
+// kernel inside its loads. One source text, a private instance in each of
+// the two packages, and exactly one in any flat view.
+//
+//go:embed utf8_table.oak
+var utf8TableSource string
+
+var utf8Source = utf8VectorSource + "\n" + utf8ScalarSource + "\n" + utf8TableSource
+
+var stringsPackageSource = stringsSource + "\n" + utf8TableSource
 
 //go:embed literals.oak
 var literalsSource string
@@ -354,6 +403,14 @@ var processnativeSource string
 //go:embed processsim.oak
 var processsimSource string
 
+// stream is a library package only (import("stream")): the byte-stream
+// contract — what one read or write reports, the in-memory realization,
+// and the bounded read_full, write_all and copy machines
+// (docs/spec/122-stream.md). Freestanding; the edges below depend on it.
+//
+//go:embed stream.oak
+var streamSource string
+
 // streamnative is a library package only (import("streamnative")): the
 // platform layer's byte-stream edge, filling and draining buffer cursors
 // from and to descriptors (Host.Read, Host.Write).
@@ -457,6 +514,14 @@ var syncHostShimSource string
 //go:embed arena.oak
 var arenaSource string
 
+// atomic is a library package only (import("atomic")): the qualified
+// namespace of the atomic builtins (BuiltinNamespaces) and the fetch-max and
+// fetch-min compositions over span-borrowed cells
+// (docs/spec/89-atomic.md). It depends on nothing but the language.
+//
+//go:embed atomic.oak
+var atomicSource string
+
 // iosim and ionative are the two realizations of the IO port
 // (docs/spec/120-io.md): completion rings over SimDisk for simulation,
 // and over host bindings (stdlib/native/oak_io_host.c) for the operating
@@ -542,7 +607,7 @@ var NativeShims = map[string]NativeShim{
 	"syncnative": {File: "oak_sync_host.c", Source: syncHostShimSource},
 }
 
-// Prelude is the bootstrap core (std.oak): Option, Result, Overflow, and the
+// Prelude is the bootstrap core (std.oak): Option, Result, Ordering, Overflow, and the
 // helpers not yet cut into qualified packages. Every standard library package
 // builds on it unqualified, and the loader splices it into any program that
 // imports a library package.
@@ -553,26 +618,55 @@ var Prelude = baseSource
 // cross-references de-qualified — in dependency order. Library sources are
 // written once as real packages (docs/spec/83-modules.md section 9); the
 // flat spelling is derived here so the two views cannot drift.
-var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
+var Source = baseSource + "\n" + flattenBytes(bytesSource) + "\n" + flattenBitset(bitsetSource) + "\n" + flattenEndian(endianSource) + "\n" + flattenUtf8() + "\n" + flattenStrconv(strconvSource) + "\n" + flattenBuffer(bufferSource) + "\n" + flattenArrayList(arrayListSource) + "\n" + flattenLegacy(causalFrontierSource) + "\n" + flattenLegacy(unicodeSource) + "\n" +
 	flattenLegacy(stringsSource) + "\n" + flattenLegacy(jsonSource) + "\n" + flattenLegacy(filtersSource) + "\n" +
 	flattenLegacy(hashTableSource) + "\n" + flattenLegacy(bitsetAlgebraSource) + "\n" + flattenLegacy(encodingSource) + "\n" +
 	flattenLegacy(sortSource) + "\n" + flattenLegacy(varintSource) + "\n" + flattenLegacy(randomSource) + "\n" + flattenLegacy(urlSource) + "\n" + flattenLegacy(uuidSource) + "\n" + flattenLegacy(pathSource) + "\n" + flattenLegacy(graphemeSource) + "\n" + flattenLegacy(floatSource) + "\n" + flattenLegacy(normalizeSource)
 
 var (
-	clauseLine = regexp.MustCompile(`(?m)^package [a-z_]+\n`)
-	importLine = regexp.MustCompile(`(?m)^import\("[a-z_]+"\)\n`)
+	clauseLine = regexp.MustCompile(`(?m)^package [a-z0-9_]+\n`)
+	importLine = regexp.MustCompile(`(?m)^import\("[a-z0-9_]+"\)\n`)
 	// A package qualifier is only a qualifier when nothing precedes it: after
 	// a `.` it is a field named like a package (the `Url` record's `path`), so
 	// the leading context is kept and only the qualifier is dropped.
-	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|compare)\b`)
+	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
+	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
 	bitsetFlatName    = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 	endianFlatName    = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 	bufferFlatType    = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
 	bufferFlatFunc    = regexp.MustCompile(`\b(check|live_len|tail_space|append|peek|peek_into|consume|read_into|compact|reset|finish)\b`)
 	arrayListFlatType = regexp.MustCompile(`\b(Cursor|Error)\b`)
 	arrayListFlatFunc = regexp.MustCompile(`\b(check|push|get|set|pop|insert|remove|swap_remove|clear)\b`)
+	// A qualified reference to the utf8 leaf from another package's text.
+	utf8Qualified = regexp.MustCompile(`(^|[^.\w])utf8\.([A-Za-z_]\w*)`)
+	// The types and functions utf8_scalar.oak declares at top level, read from
+	// the text itself so a new declaration cannot be missed.
+	utf8ScalarDecl     = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_]\w*): (?:type =|\()`)
+	utf8ScalarFlatName = func() *regexp.Regexp {
+		var names []string
+		for _, match := range utf8ScalarDecl.FindAllStringSubmatch(utf8ScalarSource, -1) {
+			names = append(names, regexp.QuoteMeta(match[1]))
+		}
+		return regexp.MustCompile(`\b(` + strings.Join(names, "|") + `)\b`)
+	}()
+	// Every top-level declaration of strconv, public or private: a function,
+	// a constant, a table, or a type, optionally generic.
+	strconvDeclaration = regexp.MustCompile(`(?m)^(?:pub )?([A-Za-z_][A-Za-z0-9_]*)(?:\[[A-Za-z, ]*\])?: `)
+	strconvQualified   = regexp.MustCompile(`\bstrconv\.([A-Za-z_][A-Za-z0-9_]*)`)
+	strconvFlatName    = strconvFlatNames(strconvSource)
 )
+
+// utf8FlatName is the flat spelling of one utf8 member. The natural
+// `utf8_<name>` spellings (utf8_count, utf8_first_error, ...) have belonged
+// to the strings package's operations since before the leaf existed and keep
+// that meaning, so the leaf's own declarations take `utf8_pkg_<name>` in a
+// flat view, and its error type `Utf8Error`.
+func utf8FlatName(member string) string {
+	if member == "Error" {
+		return "Utf8Error"
+	}
+	return "utf8_pkg_" + member
+}
 
 // flatten derives the prelude spelling of a library package: no clause, no
 // imports, unqualified references. Library identifiers are unique across
@@ -580,7 +674,20 @@ var (
 func flatten(text string) string {
 	text = clauseLine.ReplaceAllString(text, "")
 	text = importLine.ReplaceAllString(text, "")
+	text = utf8Qualified.ReplaceAllStringFunc(text, func(reference string) string {
+		parts := utf8Qualified.FindStringSubmatch(reference)
+		return parts[1] + utf8FlatName(parts[2])
+	})
 	return qualification.ReplaceAllString(text, "$1")
+}
+
+// flattenUtf8 derives the flat spelling of the utf8 leaf: the Table 3-7
+// kernel as written (its UTF8_ and utf8_sequence_width names are the ones
+// strings.oak reads), then the scalar file with every top-level type and
+// function it declares, and every use of one inside it, under its
+// utf8FlatName. The vector validator is not part of any flat view.
+func flattenUtf8() string {
+	return flatten(utf8TableSource) + "\n" + utf8ScalarFlatName.ReplaceAllStringFunc(flatten(utf8ScalarSource), utf8FlatName)
 }
 
 // flattenLegacy preserves collision-resistant foundation names when deriving
@@ -589,6 +696,9 @@ func flatten(text string) string {
 func flattenLegacy(text string) string {
 	// Qualified foundation packages deliberately use short Go-shaped names.
 	// Preserve the older collision-resistant spellings only in import(std).
+	text = strconvQualified.ReplaceAllStringFunc(text, func(name string) string {
+		return strconvFlat(strings.TrimPrefix(name, "strconv."))
+	})
 	text = strings.NewReplacer(
 		"bytes.RangeError", "ByteRangeError",
 		"bytes.range_fits", "bytes_range_fits",
@@ -598,6 +708,7 @@ func flattenLegacy(text string) string {
 		"bytes.fill", "bytes_fill",
 		"bytes.copy_at", "bytes_copy_at",
 		"bytes.move_within", "bytes_move_within",
+		"bytes.order", "bytes_order",
 		"bytes.compare", "bytes_compare",
 		"bitset.Error", "BitSetError",
 		"bitset.storage_bytes", "bitset_storage_bytes",
@@ -671,6 +782,44 @@ func flattenEndian(text string) string {
 			return "EndianError"
 		}
 		return "bytes_" + name
+	})
+}
+
+// strconvFlat is the import(std) spelling of one strconv declaration. The
+// package's names are short because its qualifier carries the context; the
+// flat prelude is one namespace, so each takes the package name as a prefix
+// in the casing of its kind: strconv_format_u64, StrconvParseError,
+// STRCONV_MAX_DECIMAL_U64.
+func strconvFlat(name string) string {
+	switch {
+	case name == strings.ToUpper(name):
+		return "STRCONV_" + name
+	case name[0] >= 'A' && name[0] <= 'Z':
+		return "Strconv" + name
+	default:
+		return "strconv_" + name
+	}
+}
+
+// strconvFlatNames matches every name strconv declares, so the derived flat
+// spelling covers the package's private helpers and tables as well and the
+// list cannot drift from the source.
+func strconvFlatNames(text string) *regexp.Regexp {
+	var names []string
+	for _, match := range strconvDeclaration.FindAllStringSubmatch(text, -1) {
+		names = append(names, regexp.QuoteMeta(match[1]))
+	}
+	return regexp.MustCompile(`(^|[^.\w])(` + strings.Join(names, "|") + `)\b`)
+}
+
+// flattenStrconv derives the prefixed flat declarations without reserving
+// format_u64, parse_u64, Scan, or any other short package name in
+// import(std).
+func flattenStrconv(text string) string {
+	text = flatten(text)
+	return strconvFlatName.ReplaceAllStringFunc(text, func(match string) string {
+		lead := strconvFlatName.FindStringSubmatch(match)[1]
+		return lead + strconvFlat(strings.TrimPrefix(match, lead))
 	})
 }
 
@@ -822,14 +971,17 @@ var Packages = map[string]string{
 	"net/grpc/grpctest":    grpcTestSource,
 
 	"bytes":           bytesSource,
+	"cmp":             cmpSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
+	"bits":            bitsSource,
+	"strconv":         strconvSource,
 	"buffer":          bufferSource,
 	"array_list":      arrayListSource,
 	"iosim":           iosimSource,
 	"ionative":        ionativeSource,
 	"objsim":          objsimSource,
-	"strings":         stringsSource,
+	"strings":         stringsPackageSource,
 	"unicode":         unicodeSource,
 	"json":            jsonSource,
 	"utf8":            utf8Source,
@@ -873,6 +1025,7 @@ var Packages = map[string]string{
 	"process":         processSource,
 	"processnative":   processnativeSource,
 	"processsim":      processsimSource,
+	"stream":          streamSource,
 	"streamnative":    streamnativeSource,
 	"streamsim":       streamsimSource,
 	"crypto/drbg":     cryptoDRBGSource,
@@ -881,6 +1034,7 @@ var Packages = map[string]string{
 	"pagesnative":     pagesnativeSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
+	"atomic":          atomicSource,
 	"sync":            syncSource,
 	"syncnative":      syncnativeSource,
 	"syncsim":         syncsimSource,
@@ -902,6 +1056,17 @@ var Packages = map[string]string{
 	"testing/hypothesis":   testingHypothesisSource,
 	"testing/fuzz":         testingFuzzSource,
 	"testing/stress":       testingStressSource,
+}
+
+// BuiltinNamespaces maps a standard library package to the prefix of the
+// language builtins its qualified spelling names: with `import("atomic")`,
+// `atomic.load_acquire(cell)` is the builtin `atomic_load_acquire(cell)`
+// (docs/spec/89-atomic.md section 3). The module loader substitutes the
+// builtin's identifier for the qualified reference, only for a name the
+// builtin catalogue (semir.LookupAtomicBuiltin) recognizes and the package
+// does not itself declare; nothing is wrapped and nothing is emitted.
+var BuiltinNamespaces = map[string]string{
+	"atomic": "atomic_",
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real
@@ -937,8 +1102,30 @@ var CompatibilityNames = map[string][]CompatibilityName{
 var SugarPackages = []string{"json", "strings"}
 
 // Flatten derives the prelude spelling of one library package's text: no
-// package clause, no imports, qualified cross-references de-qualified. The
-// Lean extraction of the standard library builds a package's program from
-// the core prelude plus the flattened texts of the package and its
-// dependencies (compiler/lean_stdlib_extract_test.go).
+// package clause, no imports, qualified cross-references de-qualified. A
+// program assembled from several packages takes each package's text from
+// FlatText instead, which knows the two packages Flatten alone is wrong for.
 func Flatten(text string) string { return flatten(text) }
+
+// FlatText is the text of one library package in a single-namespace program:
+// Flatten of the package, except for the two packages that share the Table
+// 3-7 kernel. utf8 contributes the kernel and its scalar file under the
+// `utf8_pkg_` spellings of the flat prelude (its short member names — count,
+// valid, step — would collide with ordinary locals once unqualified, and
+// its vector validator stays qualified); strings contributes strings.oak
+// alone and takes the kernel from utf8, which it imports. The Lean
+// extraction of the standard library assembles its programs from these
+// texts (compiler/lean_stdlib_extract_test.go).
+func FlatText(path string) (string, bool) {
+	switch path {
+	case "utf8":
+		return flattenUtf8(), true
+	case "strings":
+		return flatten(stringsSource), true
+	}
+	text, ok := Packages[path]
+	if !ok {
+		return "", false
+	}
+	return flatten(text), true
+}

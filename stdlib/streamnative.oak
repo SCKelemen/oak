@@ -17,6 +17,7 @@
 package streamnative
 
 import("buffer")
+import("stream")
 
 oak_host_read_call: (fd: c.Int64, data: c.Ptr, capacity: c.Size): c.Int64 effects { Host.Read } = c.extern("oak_host_read_call")
 oak_host_write_call: (fd: c.Int64, data: c.Ptr, count: c.Size): c.Int64 effects { Host.Write } = c.extern("oak_host_write_call")
@@ -65,3 +66,45 @@ pub streamnative_drain_all: (cursor: [*]buffer.Cursor, storage: []u8, fd: i64): 
   }
   ok
 }
+
+// The contract's two operations over a descriptor (docs/spec/122-stream.md
+// section 5): the same hooks as fill and drain, reported as a
+// stream.Transfer so a consumer of transfers needs no cursor and no host
+// convention. The hooks are unchanged.
+
+// streamnative_read reads into dst from descriptor fd. Ready with the count
+// when bytes arrived (possibly fewer than len(dst)), End with zero at the
+// end of the input, Failed with zero and the host's negative result as the
+// cause; dst is unchanged on End and Failed. An empty dst is Ready with
+// zero and does not cross the boundary. A result above len(dst) is a host
+// defect, reported as Failed with cause 0.
+pub streamnative_read: (fd: i64, dst: [*]u8): stream.Transfer effects { Host.Read } {
+  len(dst) == u32(0) ? stream.ready(u32(0)) | {
+    n: i64 = i64(oak_host_read_call(c.Int64(fd), c.span_mut_of(dst)))
+    n > i64(len(dst)) ? stream.failed(u32(0), i32(0)) | {
+      n > i64(0) ? stream.ready(u32_trunc_u64(u64_bits_i64(n))) | {
+        n == i64(0) ? stream.ended(u32(0)) | stream.failed(u32(0), streamnative_cause(n))
+      }
+    }
+  }
+}
+
+// streamnative_write writes src to descriptor fd. Ready with the count the
+// host took (a short write is Ready with fewer than len(src)), Stalled when
+// it took nothing — a host with no write hook takes nothing — and Failed
+// with the host's negative result as the cause. An empty src is Ready with
+// zero and does not cross the boundary.
+pub streamnative_write: (fd: i64, src: []u8): stream.Transfer effects { Host.Write } {
+  len(src) == u32(0) ? stream.ready(u32(0)) | {
+    n: i64 = i64(oak_host_write_call(c.Int64(fd), c.span_of(src)))
+    n > i64(len(src)) ? stream.failed(u32(0), i32(0)) | {
+      n > i64(0) ? stream.ready(u32_trunc_u64(u64_bits_i64(n))) | {
+        n == i64(0) ? stream.stalled() | stream.failed(u32(0), streamnative_cause(n))
+      }
+    }
+  }
+}
+
+// A negative host result as a cause: itself when it fits an i32, else the
+// most negative i32, so a cause is never zero for a failure.
+streamnative_cause: (n: i64): i32 = n < i64(0) - i64(2147483648) ? i32(0) - i32(2147483647) - i32(1) | i32_trunc_i64(n)

@@ -108,6 +108,14 @@ main: (): i32 {
   assert(bytes.compare(src, view(&other)) < 0)
   assert(bytes.compare(src, src) == 0)
   assert(bytes.compare(view(&prefix), src) < 0)
+  // order is the same comparison as the core Ordering; compare is its sign.
+  first_differs: i32 = bytes.order(src, view(&other)) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  reversed: i32 = bytes.order(view(&other), src) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  same: i32 = bytes.order(src, src) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  shorter: i32 = bytes.order(view(&prefix), src) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  empty_first: i32 = bytes.order(empty, src) ? | .Less => -1 | .Equal => 0 | .Greater => 1
+  assert(first_differs == -1 && reversed == 1 && same == 0 && shorter == -1 && empty_first == -1)
+  assert(bytes.compare(view(&other), src) == reversed && bytes.compare(empty, empty) == 0)
   42
 }
 `

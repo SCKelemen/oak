@@ -95,7 +95,10 @@ var leanStdlibPackages = []struct {
 	// program shape rather than of a package.
 	source string
 	// rootsFile selects a pure fragment; extraction still closes over its callees.
-	rootsFile    string
+	rootsFile string
+	// excludeRoots drops roots outside the extracted subset; a function with
+	// a function parameter is one, and is extracted through the driver's
+	// calls that bind the parameter instead.
 	excludeRoots []string
 	// floats selects how f32 arithmetic is rendered: "bits" for
 	// Oak.FloatOps' bit-level operations (docs/spec/95-extraction.md
@@ -103,11 +106,82 @@ var leanStdlibPackages = []struct {
 	floats string
 }{
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
+	// cmp's integer operations are templates; the driver instantiates each
+	// at every fixed-width integer the Lean carriers cover (u128 has none).
+	{name: "cmp", file: "CmpExtracted.lean", namespace: "Oak.Stdlib.Cmp", driver: `
+drive_compare_u8: (a: u8, b: u8): Ordering = compare[u8](a, b)
+drive_minimum_u8: (a: u8, b: u8): u8 = minimum[u8](a, b)
+drive_maximum_u8: (a: u8, b: u8): u8 = maximum[u8](a, b)
+drive_clamp_u8: (x: u8, low: u8, high: u8): u8 = clamp[u8](x, low, high)
+drive_compare_u16: (a: u16, b: u16): Ordering = compare[u16](a, b)
+drive_minimum_u16: (a: u16, b: u16): u16 = minimum[u16](a, b)
+drive_maximum_u16: (a: u16, b: u16): u16 = maximum[u16](a, b)
+drive_clamp_u16: (x: u16, low: u16, high: u16): u16 = clamp[u16](x, low, high)
+drive_compare_u32: (a: u32, b: u32): Ordering = compare[u32](a, b)
+drive_minimum_u32: (a: u32, b: u32): u32 = minimum[u32](a, b)
+drive_maximum_u32: (a: u32, b: u32): u32 = maximum[u32](a, b)
+drive_clamp_u32: (x: u32, low: u32, high: u32): u32 = clamp[u32](x, low, high)
+drive_compare_u64: (a: u64, b: u64): Ordering = compare[u64](a, b)
+drive_minimum_u64: (a: u64, b: u64): u64 = minimum[u64](a, b)
+drive_maximum_u64: (a: u64, b: u64): u64 = maximum[u64](a, b)
+drive_clamp_u64: (x: u64, low: u64, high: u64): u64 = clamp[u64](x, low, high)
+drive_compare_i8: (a: i8, b: i8): Ordering = compare[i8](a, b)
+drive_minimum_i8: (a: i8, b: i8): i8 = minimum[i8](a, b)
+drive_maximum_i8: (a: i8, b: i8): i8 = maximum[i8](a, b)
+drive_clamp_i8: (x: i8, low: i8, high: i8): i8 = clamp[i8](x, low, high)
+drive_compare_i16: (a: i16, b: i16): Ordering = compare[i16](a, b)
+drive_minimum_i16: (a: i16, b: i16): i16 = minimum[i16](a, b)
+drive_maximum_i16: (a: i16, b: i16): i16 = maximum[i16](a, b)
+drive_clamp_i16: (x: i16, low: i16, high: i16): i16 = clamp[i16](x, low, high)
+drive_compare_i32: (a: i32, b: i32): Ordering = compare[i32](a, b)
+drive_minimum_i32: (a: i32, b: i32): i32 = minimum[i32](a, b)
+drive_maximum_i32: (a: i32, b: i32): i32 = maximum[i32](a, b)
+drive_clamp_i32: (x: i32, low: i32, high: i32): i32 = clamp[i32](x, low, high)
+drive_compare_i64: (a: i64, b: i64): Ordering = compare[i64](a, b)
+drive_minimum_i64: (a: i64, b: i64): i64 = minimum[i64](a, b)
+drive_maximum_i64: (a: i64, b: i64): i64 = maximum[i64](a, b)
+drive_clamp_i64: (x: i64, low: i64, high: i64): i64 = clamp[i64](x, low, high)
+`},
 	{name: "bitset", file: "BitsetExtracted.lean", namespace: "Oak.Stdlib.Bitset"},
-	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian", deps: []string{"bytes"}},
+	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian"},
+	{name: "bits", file: "BitsExtracted.lean", namespace: "Oak.Stdlib.Bits"},
+	{name: "strconv", file: "StrconvExtracted.lean", namespace: "Oak.Stdlib.Strconv"},
+	// atomic: the pure step functions of fetch-max and fetch-min. The twelve
+	// compositions themselves are compare-exchange loops over cells, and the
+	// extraction fails closed on atomics (docs/spec/89-atomic.md section 8).
+	{name: "atomic", file: "AtomicExtracted.lean", namespace: "Oak.Stdlib.Atomic", rootsFile: "atomic.oak", excludeRoots: []string{
+		"fetch_max_u32_relaxed", "fetch_max_u32_acq_rel", "fetch_max_u32_seq_cst",
+		"fetch_min_u32_relaxed", "fetch_min_u32_acq_rel", "fetch_min_u32_seq_cst",
+		"fetch_max_u64_relaxed", "fetch_max_u64_acq_rel", "fetch_max_u64_seq_cst",
+		"fetch_min_u64_relaxed", "fetch_min_u64_acq_rel", "fetch_min_u64_seq_cst",
+	}},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
+	// The byte-stream contract (docs/spec/122-stream.md): the transfer and
+	// status values, the in-memory reader and writer, the progress and copy
+	// machines, and read_full and write_all bound to named operations — a
+	// source that reports Ready with nothing, one that fills every request,
+	// a sink that takes nothing and one that takes everything. The two
+	// helpers take function values, so they are extracted through these
+	// calls and are not roots themselves.
+	{name: "stream", file: "StreamExtracted.lean", namespace: "Oak.Stdlib.Stream", driver: `
+drive_stalls: (dst: [*]u8): Transfer = ready(u32(0))
+drive_fills: (dst: [*]u8): Transfer {
+  i: u32 = 0
+  while i < len(dst) {
+    dst[i] = u8(7)
+    i = i + u32(1)
+  }
+  ready(len(dst))
+}
+drive_refuses: (src: []u8): Transfer = ready(u32(0))
+drive_accepts: (src: []u8): Transfer = ready(len(src))
+drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
+drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
+drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
+drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
+`, excludeRoots: []string{"read_full", "write_all"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)
@@ -146,11 +220,15 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// into a span, and the f32/f64 rows of 20-types.md section 11.3.4.
 	{name: "floatkernels", file: "FloatKernelsExtracted.lean", namespace: "Oak.Stdlib.FloatKernels", source: leanFloatKernelsSource},
 	{name: "unicode", file: "UnicodeExtracted.lean", namespace: "Oak.Stdlib.Unicode"},
-	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "unicode"}},
+	// utf8 is the leaf under the text packages (docs/spec/72-utf8.md): its
+	// scalar operations and the Table 3-7 kernel, under the flat spellings
+	// stdlib.FlatText gives them.
+	{name: "utf8", file: "Utf8Extracted.lean", namespace: "Oak.Stdlib.Utf8"},
+	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "strconv", "unicode", "utf8"}},
 	{name: "url", file: "UrlExtracted.lean", namespace: "Oak.Stdlib.Url"},
-	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "unicode", "strings"}},
-	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "unicode", "strings"}},
-	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "unicode", "strings"}},
+	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
+	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
+	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "strconv", "unicode", "utf8", "strings"}},
 	// crdt: replicated data types over causal_frontier's version vectors,
 	// with a canonical encoding over varint's LEB128 (which reads bytes'
 	// range check); the laws are in Oak/Stdlib/Crdt*Laws.lean.
@@ -174,26 +252,41 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.
+// leanDepRenames gives a dependency's member a prefixed spelling in one
+// package's extraction program. The program is a single namespace and Oak
+// has no shadowing, so a dependency's top-level name that the extracted
+// package also uses for a local would be a redeclaration. The rename is
+// applied to the dependency's own text only, consistently, and the package
+// being extracted must not call the member.
+//
+// crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
+var leanDepRenames = map[string]map[string][]string{
+	"crdt": {"bytes": {"order"}},
+}
+
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {
 	t.Helper()
 	var source strings.Builder
 	source.WriteString(stdlib.Prelude)
 	source.WriteString("\n")
 	for _, dep := range deps {
-		text, ok := stdlib.Packages[dep]
+		text, ok := stdlib.FlatText(dep)
 		if !ok {
 			t.Fatalf("no standard library package %q", dep)
 		}
-		source.WriteString(stdlib.Flatten(text))
+		for _, member := range leanDepRenames[name][dep] {
+			text = regexp.MustCompile(`\b`+regexp.QuoteMeta(member)+`\b`).ReplaceAllString(text, dep+"_"+member)
+		}
+		source.WriteString(text)
 		source.WriteString("\n")
 	}
 	packageText := source_
 	if packageText == "" {
-		text, ok := stdlib.Packages[name]
+		text, ok := stdlib.FlatText(name)
 		if !ok {
 			t.Fatalf("no standard library package %q", name)
 		}
-		packageText = stdlib.Flatten(text)
+		packageText = text
 	}
 	packageText = dequalifyDeps(packageText, deps)
 	source.WriteString(packageText)
@@ -287,15 +380,15 @@ func TestLeanStdlibExtract(t *testing.T) {
 				}
 				roots = topLevelNames(t, string(fragment))
 				sort.Strings(roots)
-				for _, excluded := range pkg.excludeRoots {
-					kept := roots[:0]
-					for _, root := range roots {
-						if root != excluded {
-							kept = append(kept, root)
-						}
+			}
+			for _, excluded := range pkg.excludeRoots {
+				kept := roots[:0]
+				for _, root := range roots {
+					if root != excluded {
+						kept = append(kept, root)
 					}
-					roots = kept
 				}
+				roots = kept
 			}
 			comp := New().WithSource("stdlib_"+pkg.name+".oak", source)
 			// A package's asm units ride along as the loader attaches them

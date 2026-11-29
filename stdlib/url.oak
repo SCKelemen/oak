@@ -149,6 +149,11 @@ url_ipv4_tail_ok: (src: []u8, start: u32, end: u32): Bool {
   valid && at == end
 }
 
+// An IPv6address in the three text forms of RFC 4291 §2.2: eight groups of
+// one to four hexadecimal digits; one "::" in place of one or more groups;
+// and the last two groups optionally a dotted IPv4 address. A zone
+// identifier is not part of it.
+// RFC 4291 §2.2 https://datatracker.ietf.org/doc/html/rfc4291#section-2.2
 url_ipv6_ok: (src: []u8, start: u32, end: u32): Bool {
   // Six h16 groups and a dotted tail give the longest possible spelling.
   start >= end || end - start > u32(45) ? { false } | {

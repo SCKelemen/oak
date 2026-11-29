@@ -316,6 +316,7 @@ type Environment struct {
 	// wraps exactly as compiled code does. Inherited through enclosures.
 	arithmeticWidths  func(token.Token) (string, bool)
 	variantResolution func(*ast.VariantExpression) (string, string, bool)
+	scalarViewLayout  func(*ast.InvocationExpression) ([]string, int64)
 	// layoutValues, when set, reports the number the compiler's layout
 	// model gave the size_of/align_of/offset_of query recorded at a callee
 	// token (docs/spec/40-records.md section 6b). Only the scope it was
@@ -343,6 +344,7 @@ func NewEnclosedEnvironment(outer *Environment) *Environment {
 	if outer != nil {
 		env.arithmeticWidths = outer.arithmeticWidths
 		env.variantResolution = outer.variantResolution
+		env.scalarViewLayout = outer.scalarViewLayout
 	}
 	return env
 }
@@ -732,6 +734,12 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	VariantResolution(*ast.VariantExpression) (string, bool)
 }) {
 	e.arithmeticWidths = checker.ArithmeticType
+	e.scalarViewLayout = nil
+	if records, ok := checker.(interface {
+		ScalarViewLayout(*ast.InvocationExpression) ([]string, int64)
+	}); ok {
+		e.scalarViewLayout = records.ScalarViewLayout
+	}
 	if generics, ok := checker.(interface {
 		VariantNames(*ast.VariantExpression) (string, string, bool)
 	}); ok {
@@ -744,6 +752,7 @@ func (e *Environment) SetCheckedTypes(checker interface {
 	}
 	// A checker whose layout queries the compiler's layout model has
 	// answered carries the answers too (typechecker.LayoutValue).
+	e.layoutValues = nil
 	if layouts, ok := checker.(interface {
 		LayoutValue(token.Token) (uint32, bool)
 	}); ok {
@@ -761,6 +770,14 @@ func (e *Environment) LayoutValue(tok token.Token) (uint32, bool) {
 		}
 	}
 	return 0, false
+}
+
+// ScalarViewLayout returns the checked field order and scalars per record.
+func (e *Environment) ScalarViewLayout(call *ast.InvocationExpression) ([]string, int64) {
+	if e.scalarViewLayout == nil {
+		return nil, 0
+	}
+	return e.scalarViewLayout(call)
 }
 
 func (e *Environment) VariantResolution(expr *ast.VariantExpression) (string, bool) {

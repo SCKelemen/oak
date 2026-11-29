@@ -701,7 +701,7 @@ trap:
 	}
 }
 
-// GCC's guarded element read of `oak_index` at -O1 (docs/spec/94-assembler.md
+// GCC's guarded element read of `oak_0index` at -O1 (docs/spec/94-assembler.md
 // §9, span element memory): the psABI pair compared raw, the fused
 // zero-extend-and-scale, the address in the base register.
 const rv64IndexDecl = "index_rv: (v: []u32, i: u32) -> u32"
