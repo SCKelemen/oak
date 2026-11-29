@@ -1,7 +1,8 @@
 // URI references (RFC 3986) over caller-owned bytes: a reference is split
 // into scheme, authority (userinfo, host, port), path, query and fragment as
 // byte ranges into the source view, each component checked against its
-// character class; dot segments are removed and references resolved against
+// character class and a bracketed IP literal against the grammar of an
+// address; dot segments are removed and references resolved against
 // a base into caller storage; query pairs are iterated as ranges. Nothing is
 // allocated or copied while parsing: a `Url` holds ranges, and callers slice
 // the source themselves (`src[range.start:range.end]`), because a function
@@ -116,9 +117,83 @@ url_first_segment_has_colon: (src: []u8, start: u32, end: u32): Bool {
   found
 }
 
-// url_ip_literal_ok: the bytes between "[" and "]" are an IPv6address,
-// checked by character class (HEXDIG, ":" and "." with at least two ":"),
-// or an IPvFuture ("v" 1*HEXDIG "." 1*( unreserved / sub-delims / ":" )).
+// url_ipv4_ok: the bytes of [start, end) are an IPv4address: four decimal
+// octets joined by ".", each 0 to 255 and written without a leading zero
+// (dec-octet).
+// RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
+url_ipv4_ok: (src: []u8, start: u32, end: u32): Bool {
+  i: u32 = start
+  octets: u32 = u32(0)
+  ok: Bool = true
+  while ok && i < end {
+    first: u32 = i
+    value: u32 = u32(0)
+    while i < end && i - first < u32(4) && url_is_digit(src[i]) {
+      value = value * u32(10) + u32(src[i] - u8(48))
+      i = i + u32(1)
+    }
+    width: u32 = i - first
+    octets = octets + u32(1)
+    ok = width >= u32(1) && width <= u32(3) && value <= u32(255) && (width == u32(1) || src[first] != u8(48)) && octets <= u32(4)
+    // a "." joins two octets: one precedes it and another must follow
+    ok && i < end ? {
+      ok = src[i] == u8(46) && i + u32(1) < end
+      i = i + u32(1)
+    }
+  }
+  ok && octets == u32(4)
+}
+
+// url_ipv6_ok: the bytes of [start, end) are an IPv6address, in the three
+// text forms of RFC 4291 §2.2: eight groups of one to four hexadecimal
+// digits joined by ":" (form 1); one "::" in place of one or more groups of
+// zeros, at either end or between groups (form 2); and the last two groups
+// written as an IPv4address (form 3). That is the IPv6address rule of RFC
+// 3986 §3.2.2: a group is h16, the IPv4 tail is ls32, "::" appears at most
+// once and stands for at least one group, so a literal has eight groups, or
+// at most seven and a "::". A zone identifier ("%25eth0") is not part of it.
+// RFC 4291 §2.2 https://datatracker.ietf.org/doc/html/rfc4291#section-2.2
+// RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
+url_ipv6_ok: (src: []u8, start: u32, end: u32): Bool {
+  i: u32 = start
+  groups: u32 = u32(0)
+  elided: Bool = false
+  ok: Bool = true
+  i + u32(1) < end && src[i] == u8(58) && src[i + u32(1)] == u8(58) ? {
+    elided = true
+    i = i + u32(2)
+  }
+  while ok && i < end {
+    stop: u32 = i
+    while stop < end && url_is_hex(src[stop]) { stop = stop + u32(1) }
+    stop < end && src[stop] == u8(46) ? {
+      // the digits run into a ".": an IPv4address is the last two groups
+      ok = url_ipv4_ok(src, i, end)
+      groups = groups + u32(2)
+      i = end
+    } | {
+      ok = stop > i && stop - i <= u32(4)
+      groups = groups + u32(1)
+      i = stop
+      // after a group: the end, ":" and another group, or the one "::"
+      ok && i < end ? {
+        i + u32(1) < end && src[i] == u8(58) && src[i + u32(1)] == u8(58) ? {
+          ok = !elided
+          elided = true
+          i = i + u32(2)
+        } | {
+          ok = src[i] == u8(58) && i + u32(1) < end
+          i = i + u32(1)
+        }
+      }
+    }
+  }
+  ok && (elided ? groups <= u32(7) | groups == u32(8))
+}
+
+// url_ip_literal_ok: the bytes between "[" and "]" are an IPv6address
+// (url_ipv6_ok) or an IPvFuture ("v" 1*HEXDIG "." 1*( unreserved /
+// sub-delims / ":" )).
 // RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
 url_ip_literal_ok: (src: []u8, start: u32, end: u32): Bool {
   start >= end ? { false } |
@@ -130,15 +205,7 @@ url_ip_literal_ok: (src: []u8, start: u32, end: u32): Bool {
       while j < end && (url_is_unreserved(src[j]) || url_is_sub_delim(src[j]) || src[j] == u8(58)) { j = j + u32(1) }
       j == end
     } | { false }
-  } | {
-    k: u32 = start
-    colons: u32 = u32(0)
-    while k < end && (url_is_hex(src[k]) || src[k] == u8(58) || src[k] == u8(46)) {
-      src[k] == u8(58) ? { colons = colons + u32(1) }
-      k = k + u32(1)
-    }
-    k == end && colons >= u32(2)
-  }
+  } | { url_ipv6_ok(src, start, end) }
 }
 
 // url_with_authority: a Url carrying only the authority subcomponents, the

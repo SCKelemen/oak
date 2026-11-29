@@ -3,8 +3,9 @@ import(testing)
 
 // Properties for the url package: parsing a generated well-formed reference
 // recovers exactly the ranges it was assembled from (the components
-// partition the input in order), and dot-segment removal is idempotent and
-// leaves no "." or ".." segment.
+// partition the input in order), dot-segment removal is idempotent and
+// leaves no "." or ".." segment, and an IPv6 literal is a host exactly when
+// it is one of the text forms of an address.
 
 url_put_letters: (dst: [*]u8, at: u32, count: u32, choices: [*]TestChoices, data: []u8): u32 {
   i: u32 = u32(0)
@@ -195,4 +196,169 @@ PropertyDotSegmentsIdempotent: (data: []u8): () {
   test_check(url_no_dot_segments(first), u32(7212))
   n1 == u32(0) ? { testing_classify(u32(190)) }
   n1 < n ? { testing_classify(u32(191)) }
+}
+
+// url_put_group writes one group of an IPv6 address from a word of the tape:
+// one to four hexadecimal digits (the width from the top two bits, a digit
+// from each low nibble), the letters in upper case when bit 29 is set.
+url_put_group: (dst: [*]u8, at: u32, word: u32): u32 {
+  width: u32 = u32(1) + ((word >> u32(30)) & u32(3))
+  upper: Bool = ((word >> u32(29)) & u32(1)) == u32(1)
+  i: u32 = u32(0)
+  while i < width {
+    digit: u32 = (word >> (i * u32(4))) & u32(15)
+    dst[at + i] = digit < u32(10) ? u8(48) + u8_trunc_u32(digit) | upper ? u8(55) + u8_trunc_u32(digit) | u8(87) + u8_trunc_u32(digit)
+    i = i + u32(1)
+  }
+  at + width
+}
+
+// url_put_octet writes a decimal octet without a leading zero.
+url_put_octet: (dst: [*]u8, at: u32, value: u32): u32 {
+  n: u32 = at
+  value >= u32(100) ? {
+    dst[n] = u8(48) + u8_trunc_u32(value / u32(100))
+    n = n + u32(1)
+  }
+  value >= u32(10) ? {
+    dst[n] = u8(48) + u8_trunc_u32((value / u32(10)) % u32(10))
+    n = n + u32(1)
+  }
+  dst[n] = u8(48) + u8_trunc_u32(value % u32(10))
+  n + u32(1)
+}
+
+// url_bracket writes "http://[" and the literal, damaged as kind says (1 a
+// group of five digits appended, 2 a "::" appended, 3 its first byte
+// replaced by "g"), then "]:80/"; returns the length.
+url_bracket: (dst: [*]u8, literal: []u8, kind: u32): u32 {
+  dst[0] = u8(104)
+  dst[1] = u8(116)
+  dst[2] = u8(116)
+  dst[3] = u8(112)
+  dst[4] = u8(58)
+  dst[5] = u8(47)
+  dst[6] = u8(47)
+  dst[7] = u8(91)
+  n: u32 = u32(8)
+  i: u32 = u32(0)
+  while i < len(literal) {
+    dst[n] = literal[i]
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  kind == u32(1) ? {
+    dst[n] = u8(58)
+    dst[n + u32(1)] = u8(49)
+    dst[n + u32(2)] = u8(50)
+    dst[n + u32(3)] = u8(51)
+    dst[n + u32(4)] = u8(52)
+    dst[n + u32(5)] = u8(53)
+    n = n + u32(6)
+  }
+  kind == u32(2) ? {
+    dst[n] = u8(58)
+    dst[n + u32(1)] = u8(58)
+    n = n + u32(2)
+  }
+  kind == u32(3) ? { dst[8] = u8(103) }
+  dst[n] = u8(93)
+  dst[n + u32(1)] = u8(58)
+  dst[n + u32(2)] = u8(56)
+  dst[n + u32(3)] = u8(48)
+  dst[n + u32(4)] = u8(47)
+  n + u32(5)
+}
+
+// url_damaged_code: the failure code of url_parse for the literal damaged
+// as kind says.
+url_damaged_code: (literal: []u8, kind: u32): u32 {
+  damaged: [72]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&damaged)
+    n = url_bracket(dst, literal, kind)
+  }
+  whole: []u8 = view(&damaged)
+  url_failure(url_parse(whole[u32(0):n]))
+}
+
+// An IPv6 literal assembled from the text forms of RFC 4291 section 2.2:
+// eight groups, or six and an IPv4 address, with a "::" in place of one or
+// more of the groups half the time.
+// https://datatracker.ietf.org/doc/html/rfc4291#section-2.2
+// 7220 the reference parses, 7221 with the bracketed literal as its host
+// and the digits after it as its port; 7222 a group of five digits, 7223
+// another "::" and 7224 a byte that is no hexadecimal digit each make the
+// host invalid.
+PropertyUrlIpv6Literal: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  mixed: Bool = test_bool(choices, data)
+  elide: Bool = test_bool(choices, data)
+  slots: u32 = mixed ? u32(6) | u32(8)
+  left: u32 = elide ? test_range(choices, data, u32(0), slots - u32(1)) | slots
+  right: u32 = elide ? test_range(choices, data, u32(0), slots - u32(1) - left) | u32(0)
+  joined: Bool = !elide || right > u32(0)
+  literal: [48]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&literal)
+    g: u32 = u32(0)
+    while g < left {
+      n = url_put_group(dst, n, test_u32(choices, data))
+      g + u32(1) < left ? {
+        dst[n] = u8(58)
+        n = n + u32(1)
+      }
+      g = g + u32(1)
+    }
+    elide ? {
+      dst[n] = u8(58)
+      dst[n + u32(1)] = u8(58)
+      n = n + u32(2)
+    }
+    g = u32(0)
+    while g < right {
+      n = url_put_group(dst, n, test_u32(choices, data))
+      g + u32(1) < right ? {
+        dst[n] = u8(58)
+        n = n + u32(1)
+      }
+      g = g + u32(1)
+    }
+    mixed ? {
+      joined ? {
+        dst[n] = u8(58)
+        n = n + u32(1)
+      }
+      octets: u32 = test_u32(choices, data)
+      n = url_put_octet(dst, n, octets & u32(255))
+      dst[n] = u8(46)
+      n = url_put_octet(dst, n + u32(1), (octets >> u32(8)) & u32(255))
+      dst[n] = u8(46)
+      n = url_put_octet(dst, n + u32(1), (octets >> u32(16)) & u32(255))
+      dst[n] = u8(46)
+      n = url_put_octet(dst, n + u32(1), (octets >> u32(24)) & u32(255))
+    }
+  }
+  source: []u8 = view(&literal)
+  address: []u8 = source[u32(0):n]
+  buffer: [72]u8
+  m: u32 = u32(0)
+  true ? {
+    out: [*]u8 = span(&buffer)
+    m = url_bracket(out, address, u32(0))
+  }
+  whole: []u8 = view(&buffer)
+  text: []u8 = whole[u32(0):m]
+  result: Result[Url, UrlError] = url_parse(text)
+  test_check(url_ok(result), u32(7220))
+  parsed: Url = url_value(result)
+  test_check(parsed.host.present && parsed.host.start == u32(7) && parsed.host.end == n + u32(9) && option_or[u32](url_port_number(text, parsed), u32(0)) == u32(80), u32(7221))
+  test_check(url_damaged_code(address, u32(1)) == u32(2), u32(7222))
+  test_check(url_damaged_code(address, u32(2)) == u32(2), u32(7223))
+  test_check(url_damaged_code(address, u32(3)) == u32(2), u32(7224))
+  elide ? { testing_classify(u32(185)) }
+  mixed ? { testing_classify(u32(186)) }
 }

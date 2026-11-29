@@ -229,6 +229,103 @@ def url_first_segment_has_colon (src : Array UInt8) (start : UInt32) (end_ : UIn
   let (i, found) ← url_first_segment_has_colon.loop1 src end_ i found fuel
   pure found
 
+def url_ipv4_ok.loop2 (src : Array UInt8) (end_ : UInt32) (i : UInt32) (first : UInt32) (value : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← url_is_digit (src.getD i.toNat (0 : UInt8)) fuel
+    if (((decide (i < end_)) && (decide ((i - first) < (4 : UInt32)))) && r1) then do
+      let value := ((value * (10 : UInt32)) + (((src.getD i.toNat (0 : UInt8)) - (48 : UInt8)).toUInt32))
+      let i := (i + (1 : UInt32))
+      url_ipv4_ok.loop2 src end_ i first value fuel
+    else pure (i, value)
+
+def url_ipv4_ok.loop1 (src : Array UInt8) (end_ : UInt32) (i : UInt32) (octets : UInt32) (ok : Bool) : Nat → Option (UInt32 × UInt32 × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (i < end_))) then do
+      let first : UInt32 := i
+      let value : UInt32 := (0 : UInt32)
+      let (i, value) ← url_ipv4_ok.loop2 src end_ i first value fuel
+      let width : UInt32 := (i - first)
+      let octets := (octets + (1 : UInt32))
+      let ok := (((((decide (width >= (1 : UInt32))) && (decide (width <= (3 : UInt32)))) && (decide (value <= (255 : UInt32)))) && ((width == (1 : UInt32)) || ((src.getD first.toNat (0 : UInt8)) != (48 : UInt8)))) && (decide (octets <= (4 : UInt32))))
+      let (i, ok) ← (if (ok && (decide (i < end_))) then (do
+          let ok := (((src.getD i.toNat (0 : UInt8)) == (46 : UInt8)) && (decide ((i + (1 : UInt32)) < end_)))
+          let i := (i + (1 : UInt32))
+          pure (i, ok))
+        else (do
+          pure (i, ok)))
+      url_ipv4_ok.loop1 src end_ i octets ok fuel
+    else pure (i, octets, ok)
+
+def url_ipv4_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
+  let i : UInt32 := start
+  let octets : UInt32 := (0 : UInt32)
+  let ok : Bool := true
+  let (i, octets, ok) ← url_ipv4_ok.loop1 src end_ i octets ok fuel
+  pure (ok && (octets == (4 : UInt32)))
+
+def url_ipv6_ok.loop2 (src : Array UInt8) (end_ : UInt32) (stop : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide (stop < end_)) then (do
+        let r2 ← url_is_hex (src.getD stop.toNat (0 : UInt8)) fuel
+        pure r2)
+      else (do
+        pure false))
+    if r1 then do
+      let stop := (stop + (1 : UInt32))
+      url_ipv6_ok.loop2 src end_ stop fuel
+    else pure stop
+
+def url_ipv6_ok.loop1 (src : Array UInt8) (end_ : UInt32) (i : UInt32) (groups : UInt32) (elided : Bool) (ok : Bool) : Nat → Option (UInt32 × UInt32 × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (i < end_))) then do
+      let stop : UInt32 := i
+      let stop ← url_ipv6_ok.loop2 src end_ stop fuel
+      let (i, groups, elided, ok) ← (if ((decide (stop < end_)) && ((src.getD stop.toNat (0 : UInt8)) == (46 : UInt8))) then (do
+          let r3 ← url_ipv4_ok src i end_ fuel
+          let ok := r3
+          let groups := (groups + (2 : UInt32))
+          let i := end_
+          pure (i, groups, elided, ok))
+        else (do
+          let ok := ((decide (stop > i)) && (decide ((stop - i) <= (4 : UInt32))))
+          let groups := (groups + (1 : UInt32))
+          let i := stop
+          let (i, elided, ok) ← (if (ok && (decide (i < end_))) then (do
+              let (i, elided, ok) ← (if (((decide ((i + (1 : UInt32)) < end_)) && ((src.getD i.toNat (0 : UInt8)) == (58 : UInt8))) && ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)) == (58 : UInt8))) then (do
+                  let ok := (!elided)
+                  let elided := true
+                  let i := (i + (2 : UInt32))
+                  pure (i, elided, ok))
+                else (do
+                  let ok := (((src.getD i.toNat (0 : UInt8)) == (58 : UInt8)) && (decide ((i + (1 : UInt32)) < end_)))
+                  let i := (i + (1 : UInt32))
+                  pure (i, elided, ok)))
+              pure (i, elided, ok))
+            else (do
+              pure (i, elided, ok)))
+          pure (i, groups, elided, ok)))
+      url_ipv6_ok.loop1 src end_ i groups elided ok fuel
+    else pure (i, groups, elided, ok)
+
+def url_ipv6_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
+  let i : UInt32 := start
+  let groups : UInt32 := (0 : UInt32)
+  let elided : Bool := false
+  let ok : Bool := true
+  let (i, elided) ← (if (((decide ((i + (1 : UInt32)) < end_)) && ((src.getD i.toNat (0 : UInt8)) == (58 : UInt8))) && ((src.getD (i + (1 : UInt32)).toNat (0 : UInt8)) == (58 : UInt8))) then (do
+      let elided := true
+      let i := (i + (2 : UInt32))
+      pure (i, elided))
+    else (do
+      pure (i, elided)))
+  let (i, groups, elided, ok) ← url_ipv6_ok.loop1 src end_ i groups elided ok fuel
+  pure (ok && (if elided then (decide (groups <= (7 : UInt32))) else (groups == (8 : UInt32))))
+
 def url_ip_literal_ok.loop1 (src : Array UInt8) (end_ : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
@@ -258,25 +355,6 @@ def url_ip_literal_ok.loop2 (src : Array UInt8) (end_ : UInt32) (j : UInt32) : N
       url_ip_literal_ok.loop2 src end_ j fuel
     else pure j
 
-def url_ip_literal_ok.loop3 (src : Array UInt8) (end_ : UInt32) (k : UInt32) (colons : UInt32) : Nat → Option (UInt32 × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    let r9 ← (
-      if (decide (k < end_)) then (do
-        let r10 ← url_is_hex (src.getD k.toNat (0 : UInt8)) fuel
-        pure ((r10 || ((src.getD k.toNat (0 : UInt8)) == (58 : UInt8))) || ((src.getD k.toNat (0 : UInt8)) == (46 : UInt8))))
-      else (do
-        pure false))
-    if r9 then do
-      let colons ← (if ((src.getD k.toNat (0 : UInt8)) == (58 : UInt8)) then (do
-          let colons := (colons + (1 : UInt32))
-          pure colons)
-        else (do
-          pure colons))
-      let k := (k + (1 : UInt32))
-      url_ip_literal_ok.loop3 src end_ k colons fuel
-    else pure (k, colons)
-
 def url_ip_literal_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← (
     if (decide (start >= end_)) then (do
@@ -295,10 +373,8 @@ def url_ip_literal_ok (src : Array UInt8) (start : UInt32) (end_ : UInt32) (fuel
               pure false))
           pure r5)
         else (do
-          let k : UInt32 := start
-          let colons : UInt32 := (0 : UInt32)
-          let (k, colons) ← url_ip_literal_ok.loop3 src end_ k colons fuel
-          pure ((k == end_) && (decide (colons >= (2 : UInt32))))))
+          let r9 ← url_ipv6_ok src start end_ fuel
+          pure r9))
       pure r2))
   pure r1
 

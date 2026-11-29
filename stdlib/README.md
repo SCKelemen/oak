@@ -810,7 +810,12 @@ validates every component against its grammar: scheme characters (§3.1),
 userinfo, reg-name or bracketed IP-literal host, digits-only port (§3.2),
 path, query and fragment character classes with `%XX` escapes needing two hex
 digits (§3.3–§3.5), and no `:` in a relative reference's first segment
-(§4.2). Errors are the closed `UrlError` (`InvalidScheme`, `InvalidHost`,
+(§4.2). A bracketed host is an IPvFuture or an `IPv6address` in one of the
+three text forms of RFC 4291 §2.2: eight groups of one to four hexadecimal
+digits, one `::` in place of one or more groups, and the last two groups
+optionally as an IPv4 address whose octets are 0 to 255 without leading
+zeros; anything else, a zone identifier included, is `InvalidHost`. Errors
+are the closed `UrlError` (`InvalidScheme`, `InvalidHost`,
 `InvalidPort`, `InvalidCharacter`, `InvalidPercentEncoding`,
 `DestinationTooSmall`). Nothing is allocated or copied: callers slice the
 source themselves (`src[range.start:range.end]`), since a function may not
@@ -825,8 +830,9 @@ hold `len(base) + len(reference) + 1` bytes). `url_query_next(query, begin)`
 iterates `&`-separated `key=value` pairs as ranges; keys and values stay
 percent-encoded — decode them with the `encoding` package's
 `percent_decode`. Properties in `examples/testing/url_test.oak`: a generated
-reference parses back to the ranges it was built from, and dot-segment
-removal is idempotent and leaves no `.` or `..` segment.
+reference parses back to the ranges it was built from, dot-segment
+removal is idempotent and leaves no `.` or `..` segment, and a generated
+IPv6 literal is a host while the same literal damaged is not.
 
 ## UUIDs
 
