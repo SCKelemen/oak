@@ -66,7 +66,7 @@ func (v *bodyValidator) finishFrame() frame {
 	return f
 }
 
-func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int, tailCalls bool) error {
+func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int, tailCalls, memory bool) error {
 	if len(sig.parameters) > maxTotalLocals-*totalLocals {
 		r.fail("module local count limit exceeded")
 		return r.err
@@ -98,7 +98,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			r.fail("instruction limit exceeded")
 			break
 		}
-		ins := r.instruction(tailCalls)
+		ins := r.instruction(tailCalls, memory)
 		if r.err != nil {
 			break
 		}
@@ -198,6 +198,11 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			if op != 0x21 {
 				v.push(locals[idx])
 			}
+		case 0x3f:
+			v.push(I32)
+		case 0x2d:
+			v.pop(I32)
+			v.push(I32)
 		case 0x41:
 			v.push(I32)
 		case 0x42:

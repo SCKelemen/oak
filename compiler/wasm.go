@@ -14,9 +14,9 @@ import (
 )
 
 // v12 adds direct return_call for cycles in the structured lowering.
-const wasmEncodeRevision = "oak.wasm.encode.v12/" + wasm.TailCallProfile
+const wasmEncodeRevision = "oak.wasm.encode.v13/" + wasm.MemoryProfile
 
-const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.CoreSpecRevision
+const wasmAdmissionRevision = "oak.wasm.manifest-admission.v2/" + check.Validator + "/" + check.TailCallValidator + "/" + check.MemoryValidator + "/" + check.CoreSpecRevision
 
 // WasmEmission contains only an admitted module and diagnostic DAG provenance.
 // Pipeline is not a proof of source-to-Wasm correspondence.

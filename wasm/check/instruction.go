@@ -14,14 +14,14 @@ type Instruction struct {
 // are accepted, as required by the pinned Core binary grammar.
 func DecodeInstruction(data []byte) (Instruction, int, error) {
 	r := reader{data: data}
-	i := r.instruction(false)
+	i := r.instruction(false, false)
 	if r.err != nil {
 		return Instruction{}, 0, r.err
 	}
 	return i, r.pos, nil
 }
 
-func (r *reader) instruction(tailCalls bool) Instruction {
+func (r *reader) instruction(tailCalls, memory bool) Instruction {
 	i := Instruction{Opcode: r.byte()}
 	switch i.Opcode {
 	case 0x02, 0x03, 0x04:
@@ -36,6 +36,14 @@ func (r *reader) instruction(tailCalls bool) Instruction {
 			r.fail("unsupported opcode 0x12")
 		} else {
 			i.Immediate = int64(r.u32())
+		}
+	case 0x3f:
+		if !memory || r.byte() != 0 {
+			r.fail("invalid memory.size")
+		}
+	case 0x2d:
+		if !memory || r.u32() != 0 || r.u32() != 0 {
+			r.fail("invalid byte load")
 		}
 	case 0x41:
 		i.Immediate = int64(r.integer(32, true))

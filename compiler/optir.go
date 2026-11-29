@@ -147,6 +147,15 @@ func (planner *optIRCallEffectPlanner) lower(function *ast.FunctionStatement) (o
 	if err := optir.VerifyCFGCheckedFacts(cfg, facts); err != nil {
 		return optIRCheckedProjection{}, fmt.Errorf("compiler: OptIR checked facts for %s failed after projection: %w", name, err)
 	}
+	// A wasm32 view names a runtime range, outside the native backend's
+	// checked region summaries. Keep its calls opaque in the raw projection.
+	for _, block := range cfg.Blocks {
+		for _, op := range block.Operations {
+			if op.Code == optir.OpViewCheck || op.Code == optir.OpViewRead8 {
+				return optIRCheckedProjection{}, refuseOptIR(function.Token, "linear-memory view has no static region summary")
+			}
+		}
+	}
 	summary, err := optir.DeriveCheckedMemoryCallSummary(cfg, memory)
 	if err != nil {
 		return optIRCheckedProjection{}, fmt.Errorf("compiler: OptIR call-effect summary for %s: %w", name, err)
@@ -878,6 +887,13 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 		arg := call.Arguments[0]
 		typ, _, _ := lowerer.checkedAggregateType(arg)
 		array, owned := typ.(*typechecker.ArrayType)
+		if owned && array.IsSlice && !array.IsSpan && array.ElementType.String() == "u8" && resultType == "u32" {
+			value, err := lowerer.lowerValue(arg, region)
+			if err != nil {
+				return optir.Value{}, err
+			}
+			return value.leaves[1], nil
+		}
 		if owned && !array.IsSpan && !array.IsSlice && resultType == "u32" {
 			if _, err := lowerer.lowerValue(arg, region); err != nil {
 				return optir.Value{}, err
