@@ -38,7 +38,7 @@ func TestWordLevelLargeShiftHypothesis(t *testing.T) {
 		if claim.eval(env) != 0 {
 			t.Fatalf("expected a false input at x=2 for %s", op)
 		}
-		simplified := propagateHypothesesBool(claim, 32)
+		simplified := propagateHypotheses(claim)
 		if simplified.eval(env) != 0 || holdsWordLevel(simplified) {
 			t.Errorf("%s: lost x=2 counterexample: %s simplified to %s", op, claim, simplified)
 		}
