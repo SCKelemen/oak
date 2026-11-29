@@ -807,7 +807,7 @@ def url_resolve_checked (dst : Array UInt8) (base : Array UInt8) (reference : Ar
 
 def url_resolve (dst : Array UInt8) (base : Array UInt8) (reference : Array UInt8) (fuel : Nat) : Option (Result_u32_UrlError × Array UInt8) := do
   let (r1, dst) ← (
-    if (decide ((dst.size.toUInt32) < (((base.size.toUInt32) + (reference.size.toUInt32)) + (1 : UInt32)))) then (do
+    if (decide (((dst.size.toUInt32).toUInt64) < ((((base.size.toUInt32).toUInt64) + (1 : UInt64)) + ((reference.size.toUInt32).toUInt64)))) then (do
       pure ((Result_u32_UrlError.Err UrlError.DestinationTooSmall), dst))
     else (do
       let (r2, dst) ← url_resolve_checked dst base reference fuel
