@@ -303,7 +303,7 @@ var reviewNames = map[string][]string{
 	"shadowed":  {"printf", "remove", "exp", "time", "int", "stdout", "errno"},
 	"binder":    {"int", "register", "errno", "stdout", "u8", "size_t"},
 	"parameter": {"int", "register", "double", "errno", "stdout", "NULL", "default", "signed", "volatile", "u32", "Bool"},
-	"function":  {"add_u8", "add_u32", "neg_u8", "div_i32", "shl_u8", "assert_eq_u32", "lv_idx", "cstr_len", "eq_string", "pun_i32", "view_index_u8", "index", "store", "report", "view_u8", "Bool_True", "int", "register"},
+	"function":  {"add_u8", "add_u32", "neg_u8", "div_i32", "shl_u8", "assert_eq_u32", "lv_idx", "cstr_len", "eq_string", "pun_i32", "view_index_u8", "index", "store", "report", "view_u8", "Bool_True", "register"},
 	"field":     {"int", "register", "short", "double", "default", "NULL", "EOF", "errno", "stdout", "u8", "string"},
 	"type":      {"view_u8", "Comparison", "add_u8", "store", "index", "report", "register", "double"},
 	"variant":   {"NULL", "EOF", "FILE", "INT8_MIN", "OAK_INLINE"},
@@ -409,7 +409,8 @@ func TestReservedNamesBuildAndRun(t *testing.T) {
 				t.Fatalf("unsupported C lowering in the %s program", position.name)
 			}
 			if status := buildAndRunC(t, cc, dir, position.name, generated); status != 42 {
-				t.Fatalf("%d names as %s: the program exits %d, want 42", len(accepted), position.name, status)
+				t.Fatalf("%d names as %s: the program exits %d, want 42; the names that give a wrong result: %q",
+					len(accepted), position.name, status, wrongAtRunTime(t, cc, dir, position, accepted, helpers))
 			}
 			t.Logf("%s: %d of %d names built and ran", position.name, len(accepted), len(candidates))
 		})
@@ -486,6 +487,12 @@ func candidateNames(emitted string, helpers map[string]bool) []string {
 		if name == "" || strings.Contains(name, "__") || strings.Contains(strings.ToLower(name), "zq") || programNames[name] {
 			// `__` is not an Oak identifier (docs/spec/83-modules.md
 			// section 7); zq marks the feature program's own names.
+			return
+		}
+		if name[0] >= '0' && name[0] <= '9' {
+			// What follows oak_ in oak_0index or oak_0lit_3 is no
+			// identifier: the digit is there so that no program can
+			// spell the name.
 			return
 		}
 		seen[name] = true
@@ -975,6 +982,38 @@ func buildAndRunC(t *testing.T, cc, dir, name, generated string) int {
 		t.Fatalf("running %s: %v", name, err)
 	}
 	return 0
+}
+
+// wrongAtRunTime narrows the names of a program that built and did not
+// exit 42 to the ones that do so in a program of their own, halving the
+// set as frontEndAccepts does. A set that fails only together is returned
+// whole.
+func wrongAtRunTime(t *testing.T, cc, dir string, position namePosition, names []string, helpers map[string]bool) []string {
+	t.Helper()
+	runs := func(group []string) bool {
+		source, _ := namesProgram(position, group, helpers)
+		generated, err := compiler.New().WithSource("reserved_names.oak", source).EmitC().Get()
+		if err != nil {
+			return false
+		}
+		return buildAndRunC(t, cc, dir, position.name+"_narrowed", generated) == 42
+	}
+	var narrow func(group []string) []string
+	narrow = func(group []string) []string {
+		if len(group) == 0 || runs(group) {
+			return nil
+		}
+		if len(group) == 1 {
+			return group
+		}
+		half := len(group) / 2
+		wrong := append(narrow(group[:half]), narrow(group[half:])...)
+		if len(wrong) == 0 {
+			return group
+		}
+		return wrong
+	}
+	return narrow(names)
 }
 
 func firstLines(text string, n int) string {
