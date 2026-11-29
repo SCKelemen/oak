@@ -897,7 +897,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 	// Check if any variant has a payload
 	hasPayload := false
 	for _, variant := range adt.Variants {
-		if variant.Payload != nil {
+		if variant.Payload != nil && !unitVariantPayload(variant) {
 			hasPayload = true
 			break
 		}
@@ -915,7 +915,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 		cg.write("  union {\n")
 		cg.indentLevel++
 		for _, variant := range adt.Variants {
-			if variant.Payload != nil {
+			if variant.Payload != nil && !unitVariantPayload(variant) {
 				// Parse payload type
 				payloadType := cg.parsePayloadType(variant.Payload)
 				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, variant.Name.Value))
@@ -1057,6 +1057,13 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	cg.write("}\n\n")
 }
 
+// An explicitly declared unit argument must be evaluated, but contributes
+// no bytes to the variant representation.
+func unitVariantPayload(variant *ast.ADTVariant) bool {
+	id, ok := variant.Payload.(*ast.Identifier)
+	return ok && id.Value == "()"
+}
+
 // emitADTConstructor emits a constructor function for an ADT variant
 func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVariant, zeroInit bool) {
 	variantName := variant.Name.Value
@@ -1071,6 +1078,14 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 		Identifier: fmt.Sprintf("%s::%s", typeName, variantName),
 	}
 	cg.emitSourceLocationComment(metadata)
+
+	if unitVariantPayload(variant) {
+		// Unit-producing C calls have type void. A comma expression runs
+		// the argument once and constructs the tag-only value.
+		cg.write(fmt.Sprintf("#define %s(oak__unit_arg) ((void)(oak__unit_arg), (%s){ .tag = %s_tag_%s })\n\n",
+			funcName, typeName, typeName, variantName))
+		return
+	}
 
 	// C style: space inside parentheses
 	cg.write(fmt.Sprintf("static inline %s %s( ", typeName, funcName))
@@ -1391,9 +1406,13 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
 			restorePayload()
@@ -1551,9 +1570,13 @@ func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *type
 						restorePayload = cg.bindMatchContainer(binding.Name.Value, variant.Payload)
 					}
 				}
-				cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
-				cg.emitExpressionFragment(match.Scrutinee, tc)
-				cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				if payloadType == "void" {
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+				} else {
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.emitExpressionFragment(match.Scrutinee, tc)
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+				}
 			}
 			cg.indentLevel++
 			emitBody(arm.Body)
@@ -3877,7 +3900,11 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 					payloadName := cIdent(bindingPattern.Name.Value)
 					// Try to determine payload type from ADT definition
 					payloadType := cg.inferPayloadType(adtDef, variantName, tc)
-					cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					if payloadType == "void" {
+						cg.write(fmt.Sprintf("      u8 %s = 0;\n", payloadName))
+					} else {
+						cg.write(fmt.Sprintf("      %s %s = scrutinee.payload.%s;\n", payloadType, payloadName, variantName))
+					}
 				} else {
 					// Payload is not a binding - this shouldn't happen in valid code
 					cg.write("      /* payload extraction */\n")
