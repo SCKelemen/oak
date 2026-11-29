@@ -650,7 +650,9 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   fields in declaration order. The Lean extraction checks the maximum
   source length before flattening the fields into an array. The interpreter
   and the extraction represent arrays as values and model aligned storage
-  (`95-extraction.md`).
+  (`95-extraction.md`). `Oak.ViewRefinement.scalar_flat_fits` and
+  `scalar_flat_get` prove the length guard and the row/lane indexing rule
+  for a fixed number of scalars per row.
 
 This is the ml pilot's F6 — the `[q | k | v]` cache row as a record, `k`
 across positions as a column view of a field — with the stride arithmetic

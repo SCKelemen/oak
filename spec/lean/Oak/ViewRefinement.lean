@@ -245,6 +245,36 @@ theorem scalar_span_iff (field target : Option String) :
   · rintro rfl
     exact ⟨Or.inr rfl, Or.inr rfl⟩
 
+/-- Flattening each row in declaration order gives exactly the descriptor
+    length computed by the C helper, in unbounded arithmetic. -/
+theorem scalar_flat_length {R A : Type} (fields : R → List A) (k : Nat)
+    (shape : ∀ r, (fields r).length = k) (rows : List R) :
+    (rows.flatMap fields).length = rows.length * k := by
+  induction rows with
+  | nil => simp
+  | cons r rs ih =>
+    simp only [List.flatMap_cons, List.length_append, shape, ih, List.length_cons,
+      Nat.succ_mul, Nat.add_comm k]
+
+/-- The source length guard in generated C and Lean accepts exactly the
+    casts whose mathematical result is representable in Oak's u32 length. -/
+theorem scalar_flat_fits {R A : Type} (fields : R → List A) (k : Nat)
+    (pos : 0 < k) (shape : ∀ r, (fields r).length = k) (rows : List R) :
+    rows.length ≤ (2^32 - 1) / k ↔ (rows.flatMap fields).length ≤ 2^32 - 1 := by
+  rw [scalar_flat_length fields k shape, Nat.le_div_iff_mul_le pos]
+
+/-- The scalar at a row's base offset plus its lane is that row's own
+    lane, for any prefix and suffix of rows and any fixed positive width. -/
+theorem scalar_flat_get {R A : Type} (fields : R → List A) (k : Nat)
+    (shape : ∀ r, (fields r).length = k) (before after : List R) (row : R)
+    (i : Nat) (lane : i < k) :
+    ((before ++ row :: after).flatMap fields)[before.length * k + i]? =
+      (fields row)[i]? := by
+  rw [List.flatMap_append, List.flatMap_cons]
+  have offset := scalar_flat_length fields k shape before
+  rw [List.getElem?_append_right (by omega), offset, Nat.add_sub_cancel_left]
+  exact List.getElem?_append_left (by rw [shape]; exact lane)
+
 /-- A pack of positive length can check the whole range at once. Source
     lane indices wrap modulo the index word, and a view length is smaller
     than that modulus. If a run crosses the end, it reaches the invalid
