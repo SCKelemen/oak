@@ -915,6 +915,9 @@ func constParameterKind(param *ast.TypeParameter) string {
 }
 
 func (tc *TypeChecker) CheckProgram(program *ast.Program) {
+	if !tc.checkPackageCallableNames(program) {
+		return
+	}
 	// Bounds facts may use an exact global only when no statement anywhere in
 	// the program writes or addresses it. Collect that negative fact before
 	// declaration order starts checking function bodies (globals.go).
@@ -1060,7 +1063,7 @@ func (tc *TypeChecker) recordGlobalOwners(program *ast.Program) {
 	for _, stmt := range program.Statements {
 		switch s := stmt.(type) {
 		case *ast.FunctionStatement:
-			if s.Name != nil {
+			if s.Name != nil && s.Receiver == nil {
 				tc.globalOwners[s.Name.Value] = tc.packageOf(s.Name.Token)
 			}
 		case *ast.VariableDeclaration:
@@ -1529,7 +1532,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 		if !ok || fn == nil || fn.Name == nil || fn.Receiver == nil {
 			continue
 		}
-		if key := methodBarrierKey(fn); key != "" {
+		if key := callableBindingName(fn); key != "" {
 			if _, exists := tc.env.Get(key); !exists {
 				if scheme := tc.predeclaredMethodBarrierScheme(fn); scheme != nil {
 					tc.env.Set(key, scheme)
@@ -1544,10 +1547,7 @@ func (tc *TypeChecker) resolvePredeclaredFunctionBarriers(program *ast.Program) 
 			if !ok || fn == nil || fn.Name == nil {
 				continue
 			}
-			key := fn.Name.Value
-			if fn.Receiver != nil {
-				key = methodBarrierKey(fn)
-			}
+			key := callableBindingName(fn)
 			if key == "" {
 				continue
 			}
@@ -1658,15 +1658,57 @@ func (tc *TypeChecker) predeclaredMethodBarrierScheme(fn *ast.FunctionStatement)
 	}
 }
 
-func methodBarrierKey(fn *ast.FunctionStatement) string {
-	if fn == nil || fn.Name == nil || fn.Receiver == nil {
+// callableBindingName names the slot shared by signature predeclaration,
+// authority analysis, and finalization. Imported receiver type names have
+// already been qualified by the package loader.
+func callableBindingName(fn *ast.FunctionStatement) string {
+	if fn == nil || fn.Name == nil {
 		return ""
 	}
-	receiver, ok := fn.Receiver.Type.(*ast.Identifier)
-	if !ok || receiver.Value == "" {
+	if fn.Receiver == nil {
+		return fn.Name.Value
+	}
+	if fn.Receiver.Type == nil {
 		return ""
 	}
-	return receiver.Value + "::" + fn.Name.Value
+	return fn.Receiver.Type.String() + "::" + fn.Name.Value
+}
+
+// Diagnose ambiguous callables before templates, signatures, or flow facts
+// can retain either declaration as the meaning of the same source name.
+func (tc *TypeChecker) checkPackageCallableNames(program *ast.Program) bool {
+	seen := make(map[string]bool, len(program.Statements))
+	valid := true
+	for _, stmt := range program.Statements {
+		var id *ast.Identifier
+		var name string
+		callable := false
+		switch decl := stmt.(type) {
+		case *ast.FunctionStatement:
+			id, name, callable = decl.Name, callableBindingName(decl), true
+		case *ast.VariableDeclaration:
+			id = decl.Name
+		case *ast.ADTType:
+			id = decl.Name
+		case *ast.InterfaceType:
+			id = decl.Name
+		default:
+			continue
+		}
+		if id == nil {
+			continue
+		}
+		if !callable {
+			name = id.Value
+		}
+		if firstCallable, exists := seen[name]; exists && (callable || firstCallable) {
+			tc.addCodedError(id, CodeRedeclared, "%s already declared in this package", name)
+			valid = false
+			continue
+		}
+		seen[name] = callable
+	}
+	return valid
 }
 
 // CheckExpression type checks a single expression and returns its type
@@ -5259,7 +5301,8 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 
 	// Preserve any persistent state committed by callers that appeared before
 	// this declaration; finalization must not reopen a barred generic.
-	predeclared, _ := tc.env.Get(stmt.Name.Value)
+	key := callableBindingName(stmt)
+	predeclared, _ := tc.env.Get(key)
 
 	// Store function type in environment
 	funcType := &FunctionType{
@@ -5295,19 +5338,7 @@ func (tc *TypeChecker) checkFunctionStatement(stmt *ast.FunctionStatement) {
 		predeclared.GeneralizationBarriers |= funcScheme.GeneralizationBarriers
 		funcScheme = predeclared
 	}
-	tc.env.Set(stmt.Name.Value, funcScheme)
-
-	// If this is a method, also store it with TypeName::methodName key
-	if stmt.Receiver != nil {
-		receiverType := tc.parseTypeExpressionInEnv(stmt.Receiver.Type, funcEnv)
-		if receiverType != nil {
-			// For ADT types, use the type name
-			if adtType, ok := receiverType.(*ADTType); ok {
-				methodKey := fmt.Sprintf("%s::%s", adtType.Name, stmt.Name.Value)
-				tc.env.Set(methodKey, funcScheme)
-			}
-		}
-	}
+	tc.env.Set(key, funcScheme)
 }
 
 func (tc *TypeChecker) checkADTType(stmt *ast.ADTType) {
