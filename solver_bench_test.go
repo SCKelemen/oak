@@ -183,6 +183,13 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...stri
 	holes, pigeons := pigeonhole(6)
 	largerHoles, largerPigeons := pigeonhole(7)
 	largestHoles, largestPigeons := pigeonhole(8)
+	// An independent block of fixed variables makes the root trail long
+	// without adding any antecedents to conflicts in the pigeonhole core.
+	const fixed = 4096
+	fixedVars, fixedClauses := pigeonhole(7)
+	for v := fixedVars + 1; v <= fixedVars+fixed; v++ {
+		fixedClauses = append(fixedClauses, []int{v})
+	}
 	for _, tc := range []struct {
 		name    string
 		vars    int
@@ -194,6 +201,7 @@ func benchmarkSAT(b *testing.B, solver string, cadical bool, commandArgs ...stri
 		{"pigeonhole-7-into-6", holes, pigeons, false},
 		{"pigeonhole-8-into-7", largerHoles, largerPigeons, false},
 		{"pigeonhole-9-into-8", largestHoles, largestPigeons, false},
+		{"pigeonhole-8-into-7-fixed-roots", fixedVars + fixed, fixedClauses, false},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			cnf := cnfOf(tc.vars, tc.clauses)

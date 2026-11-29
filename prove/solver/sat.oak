@@ -121,6 +121,7 @@ ST_WATCH_VISITS: u32 = 36
 ST_BLOCK_HITS: u32 = 37
 // Input clauses with four or more literals have multiple replacement watches.
 ST_WIDE_INPUT: u32 = 38
+ST_ROOT_HINT_NEEDED: u32 = 39
 ST_WORDS: u32 = 40
 
 // sat_layout sizes the arena for a variable count, a clause capacity
@@ -729,7 +730,10 @@ sat_mark_clause: (l: SatLayout, mem: [*]u32, c: u32, skip: u32, current: u32, pa
           mem[l.learnt_at + k] = q
           sat_set(l, mem, ST_LEARNT_LEN, k + u32(1))
         }
-      } | { mem[l.seen_at + v] = u32(2) }
+      } | {
+        mem[l.seen_at + v] = u32(2)
+        sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))
+      }
     } | { }
     j = j + u32(1)
   }
@@ -780,6 +784,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   current: u32 = sat_state(l, mem, ST_LEVEL)
   sat_set(l, mem, ST_LEARNT_LEN, current == u32(0) ? { u32(0) } | { u32(1) })
   sat_bump_clause(l, mem, conflict)
+  sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(0))
   path: u32 = sat_mark_clause(l, mem, conflict, skip, current, u32(0))
   index: u32 = sat_state(l, mem, ST_TRAIL_LEN)
   done: Bool = current == u32(0)
@@ -832,7 +837,10 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
       j: u32 = 0
       while j < length {
         w: u32 = mem[l.store_at + start + j] / u32(2)
-        mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? { mem[l.seen_at + w] = u32(2) } | { }
+        mem[l.level_at + w] == u32(0) && mem[l.seen_at + w] == u32(0) ? {
+          mem[l.seen_at + w] = u32(2)
+          sat_set(l, mem, ST_ROOT_HINT_NEEDED, u32(1))
+        } | { }
         j = j + u32(1)
       }
     } | {
@@ -848,7 +856,9 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   // then emit their reasons forward.
   trail_len: u32 = sat_state(l, mem, ST_TRAIL_LEN)
   lim0: u32 = current == u32(0) ? { trail_len } | { mem[l.lim_at] }
-  i: u32 = lim0
+  // With no marked root, its closure is empty and neither pass emits a hint.
+  root_end: u32 = sat_state(l, mem, ST_ROOT_HINT_NEEDED) != u32(0) ? { lim0 } | { u32(0) }
+  i: u32 = root_end
   while i > u32(0) {
     i = i - u32(1)
     v: u32 = mem[l.trail_at + i] / u32(2)
@@ -868,7 +878,7 @@ sat_analyze_from: (l: SatLayout, mem: [*]u32, conflict: u32, skip: u32, to_decis
   }
   hints: u32 = 0
   i = u32(0)
-  while i < lim0 {
+  while i < root_end {
     v: u32 = mem[l.trail_at + i] / u32(2)
     mem[l.seen_at + v] == u32(2) ? {
       reason: u32 = mem[l.reason_at + v]
