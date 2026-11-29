@@ -118,14 +118,17 @@ A type that takes part in checking without a representation is not one:
 | An interface | It is a predicate over types (§8). | The constraint `[T: Reader]`. |
 | A record shape that no declaration names, `{ a: u8 }`, and an extensible record `{ r \| a: u8 }` anywhere but a function's parameter list | A shape has no layout until a declaration names it (`40-records.md` §1, §15). | A declared record; a constraint on a type parameter where any record with those fields will do. |
 | A composed record, `Point3: type = Point2 & { z: i32 }` | Composition defines members and selects no representation (§7, `40-records.md` §10). | A `struct` declared with those fields. The composed name remains a constraint. |
-| A record or struct with no fields | Its representation is zero bytes (`40-records.md` §11), and no backend represents a zero-sized value. | `()` for the unit value. The record remains a phantom type argument (§9). |
+| A record or struct with no fields | Its representation is zero bytes (`40-records.md` §11), and no backend represents a zero-sized value on its own. | `()` for the unit value. The record remains a phantom type argument (§9), and a field of that type is a zero-sized field (`40-records.md` §6, §11). |
 
 The checker decides this where the type is written: at each of those
-positions, for the annotated and for the inferred type of a binding, and at
-a construction `T { ... }`, which makes a value of `T`. It reports
-`OAK-T0901`, naming the component that is not a value type and what to write
-instead. Nothing that fails the rule reaches a backend, so `oak vet` and
-`oak build` agree on it.
+positions, for the annotated and for the inferred type of a binding, and
+where a record literal makes a value before any position types it: a
+construction `T { ... }`, and a literal whose field is read directly,
+`{ a: 1 }.a`. It reports `OAK-T0901`, naming the component that is not a
+value type and what to write instead. Nothing that fails the rule reaches a backend, so `oak vet` and
+`oak build` agree on it. One position admits one type of the table: a
+record's field may be a record with no fields, the zero-sized field of the
+layout model (`40-records.md` §6), which holds no data.
 
 A type argument is in a value position when the generic declaration writes
 its parameter in a field or a payload: directly, as an element, in a

@@ -86,6 +86,7 @@ func TestTypesWithoutRepresentationAreNotValueTypes(t *testing.T) {
 		{"anonymous shape field", "S: type = struct { p: { a: u8 }, n: u8 }\n", "record type S field p: the record shape { a: u8 } is not a value type"},
 		{"anonymous shape element", "main: (): i32 = { xs: [2]{ a: u8 }; 0 }\n", "variable xs: the record shape { a: u8 } (in [2]{ a: u8 }) is not a value type"},
 		{"anonymous shape payload", "T: type = | A: { a: u8 } | B\n", "ADT T variant A: payload: the record shape { a: u8 } is not a value type"},
+		{"anonymous shape temporary", "main: (): i32 = i32({ a: u8(5) }.a)\n", "record literal: the record shape { a: u8 } is not a value type"},
 		{"extensible record binding", "S: type = struct { a: u8 }\nmain: (): i32 = { s: S = S { a: 1 }; x: { r | a: u8 } = s; i32(x.a) }\n", "variable x: the extensible record { r | a: u8 } is not a value type"},
 
 		// A composed record: docs/spec/40-records.md section 10.
@@ -101,11 +102,11 @@ func TestTypesWithoutRepresentationAreNotValueTypes(t *testing.T) {
 		{"empty struct binding", marker + "main: (): i32 = { m: Marker; 0 }\n", "variable m: Marker is not a value type"},
 		{"empty struct parameter", marker + "f: (m: Marker): i32 = 1\n", "parameter m of f: Marker is not a value type"},
 		{"empty struct result", marker + "g: (): () = {}\nmk: (): Marker = g()\n", "function mk: result: Marker is not a value type"},
-		{"empty struct field", marker + "S: type = struct { m: Marker, n: u8 }\n", "record type S field m: Marker is not a value type"},
+		{"empty struct element field", marker + "S: type = struct { ms: [2]Marker, n: u8 }\n", "record type S field ms: Marker (in [2]Marker) is not a value type"},
 		{"empty struct element", marker + "main: (): i32 = { xs: [4]Marker; 7 }\n", "variable xs: Marker (in [4]Marker) is not a value type"},
 		{"empty struct payload", marker + "T: type = | A: Marker | B\n", "ADT T variant A: payload: Marker is not a value type"},
 		{"empty struct stored argument", marker + option + "main: (): i32 = { o: Option[Marker] = .None; 7 }\n", "variable o: Marker (in Option[Marker]) is not a value type"},
-		{"empty struct stored record argument", marker + "Box[T]: type = struct { v: T }\nmain: (): i32 = { b: Box[Marker]; 7 }\n", "type argument 1 of Box: Marker is not a value type"},
+		{"empty struct stored record argument", marker + "Row[T]: type = struct { vs: [2]T }\nmain: (): i32 = { r: Row[Marker]; 7 }\n", "record type Row field vs: Marker (in [2]Marker) is not a value type"},
 		{"empty struct construction", marker + "main: (): i32 = { Marker { }; 7 }\n", "record literal Marker: Marker is not a value type"},
 		{"empty shape binding", "E: type = { }\nmain: (): i32 = { e: E; 0 }\n", "variable e: E is not a value type"},
 	}
@@ -163,6 +164,9 @@ func TestValueTypesAdmitted(t *testing.T) {
 		{"phantom function argument", "Fresh: type = struct { }\nSegment[S]: type = struct { id: u32 }\nmake[S]: (id: u32): Segment[S] = Segment { id: id }\nmain: (): i32 = { s: Segment[Fresh] = make[Fresh](7); i32_bits_u32(s.id) }\n"},
 		{"phantom through a nested application", "Fresh: type = struct { }\nIdx[S]: type = struct { raw: u32 }\nOption[T]: type = | Some: T | None\nmain: (): i32 = { o: Option[Idx[Fresh]] = .None; 0 }\n"},
 		{"empty declaration alone", "Marker: type = struct { }\nE: type = { }\nmain: (): i32 = 7\n"},
+		// A zero-sized field (docs/spec/40-records.md section 6).
+		{"empty struct field", "Marker: type = struct { }\nS: type = struct { m: Marker, n: u8 }\nn_of: (s: S): u8 = s.n\n"},
+		{"empty struct field of a template", "Marker: type = struct { }\nBox[T]: type = struct { v: T, n: u8 }\nn_of: (b: Box[Marker]): u8 = b.n\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

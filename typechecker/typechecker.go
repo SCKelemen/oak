@@ -4832,6 +4832,12 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 		if recordType.Name != "" && !tc.checkOpaqueProjection(expr.Token, recordType.Name, expr, "read a field of") {
 			return nil
 		}
+		// A record literal that takes no type from its position is a value
+		// of an anonymous shape, and there is no representation to read
+		// the field from (docs/spec/20-types.md section 3.2).
+		if _, literal := expr.Left.(*ast.RecordLiteral); literal && !tc.requireValueType(expr.Left, "record literal", recordType, false) {
+			return nil
+		}
 		if ident, ok := expr.Index.(*ast.Identifier); ok {
 			fieldName := ident.Value
 			if fieldType, ok := recordType.Fields[fieldName]; ok {
@@ -5873,7 +5879,7 @@ func (tc *TypeChecker) checkRecordTypeDefinition(typeName string, recordLit *ast
 		// A field is stored in the record's value
 		// (docs/spec/20-types.md section 3.2).
 		if fieldType != nil {
-			tc.requireValueType(fieldExpr, fmt.Sprintf("record type %s field %s", typeName, fieldName), fieldType, false)
+			tc.requireFieldType(fieldExpr, fmt.Sprintf("record type %s field %s", typeName, fieldName), fieldType)
 		}
 		if fieldType == nil {
 			// fieldExpr might be an expression, try to use it as a node

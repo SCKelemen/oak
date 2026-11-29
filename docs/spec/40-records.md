@@ -537,15 +537,21 @@ The canonical procedure-like return spelling is `()`.
 
 Named empty marker types are useful as phantom tags even when a selected runtime representation is zero-sized.
 
-No backend represents a zero-sized value, so a record with no fields is not
-a value type (`20-types.md` §3.2): it is not the type of a binding, a
-parameter, a result, a field, an element or a payload, it is not
+No backend represents a zero-sized value on its own, so a record with no
+fields is not a value type (`20-types.md` §3.2): it is not the type of a
+binding, a parameter, a result, an element or a payload, it is not
 constructed, and `size_of`, `align_of` and `offset_of` have no storage to
 describe for it. Each of these is an error where it is written
 (`OAK-T0901`). As a phantom type argument it is what this section says:
 with `Fresh: type = struct { }` and `Sealed: type = struct { }`,
 `Segment[Fresh]` and `Segment[Sealed]` are distinct types with the layout of
 `Segment`'s own fields, and no backend emits anything for the two markers.
+
+A field whose type is a record with no fields is the zero-sized field of
+§6: it holds no data and takes no bytes. The interpreter and the prover
+carry a record that has one. The C backend has no placement for the field,
+so the record that holds it fails closed there, as §6 says of every field
+it cannot place.
 
 ## 12. Metadata: typed field tags
 

@@ -238,6 +238,18 @@ still says that they are different types
 checker's identity judgment, never by comparing their spellings, and a
 message whose types are spelled apart is unchanged.
 
+A declared semantic record is spelled by its shape, which another
+declaration with the same fields shares. A mismatch between two declared
+records, which no value flows across (`20-types.md` §5.1), names each by
+its declaration, says that they are separate declarations, and gives the
+form that is accepted:
+
+```text
+argument 1: expected u8_ab, got AB
+  = note: AB and u8_ab are separate declared records: a record value flows only to a position of its own type (docs/spec/20-types.md section 5)
+  = help: build the u8_ab from the fields, `u8_ab { ... }`, or accept every record with those fields through a constraint on a type parameter, [T: u8_ab]
+```
+
 ## 5. Inference diagnostics
 
 Because Oak intentionally minimizes routine annotations, inference failures are a

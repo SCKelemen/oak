@@ -297,6 +297,22 @@ func (tc *TypeChecker) reportValueTypeDefect(node ast.Node, subject string, typ 
 	tc.diagnostics.AddDiagnostic(d)
 }
 
+// requireFieldType is requireValueType for a record's field, with one
+// difference: a field may have a record type that has no fields. Such a
+// field is a zero-sized field, which the layout model places in no bytes
+// (docs/spec/40-records.md section 6), and the record that holds it is a
+// record of one fewer stored member. The interpreter and the prover carry
+// it; the C backend has no placement for it and fails the record closed,
+// as section 6 says of every field it cannot place.
+func (tc *TypeChecker) requireFieldType(node ast.Node, subject string, typ Type) bool {
+	defect := tc.valueTypeDefect(typ, false)
+	if defect == nil || (defect.kind == defectEmptyRecord && defect.whole) {
+		return true
+	}
+	tc.reportValueTypeDefect(node, subject, typ, defect)
+	return false
+}
+
 // requireFunctionTypeArgument checks a type argument of a generic function
 // where the call names or infers it. A function's type parameter becomes
 // the type of whatever the body declares with it, so an argument that is
@@ -315,15 +331,20 @@ func (tc *TypeChecker) requireFunctionTypeArgument(node ast.Node, function strin
 // requireValueTypeArguments checks the arguments of a generic record's
 // application, where it is written: each argument the declaration puts in a
 // field must be a value type. A phantom argument is not checked
-// (docs/spec/20-types.md section 9).
+// (docs/spec/20-types.md section 9). A record with no fields is left to the
+// instantiated fields, where it may be a zero-sized field (requireFieldType)
+// and is reported when the template stores it any other way.
 func (tc *TypeChecker) requireValueTypeArguments(node ast.Node, name string, arguments []Type) bool {
 	for index, argument := range arguments {
 		if !tc.typeParameterHoldsValue(name, index) {
 			continue
 		}
-		if !tc.requireValueType(node, fmt.Sprintf("type argument %d of %s", index+1, name), argument, false) {
-			return false
+		defect := tc.valueTypeDefect(argument, false)
+		if defect == nil || (defect.kind == defectEmptyRecord && defect.whole) {
+			continue
 		}
+		tc.reportValueTypeDefect(node, fmt.Sprintf("type argument %d of %s", index+1, name), argument, defect)
+		return false
 	}
 	return true
 }
