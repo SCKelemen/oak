@@ -9,21 +9,23 @@ import (
 	"github.com/SCKelemen/oak/token"
 )
 
+func checkedDeletion(t *testing.T, tree *ast.Program) *ast.FunctionStatement {
+	t.Helper()
+	for _, stmt := range tree.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name.Value == "sat_delete_marked" {
+			return fn
+		}
+	}
+	t.Fatal("sat_delete_marked absent from checked solver")
+	return nil
+}
+
 // The printed deletion trace cannot be extracted as pure Lean. Keep the
 // actual checked loop, including every statement of its body and its reset.
 // The saved count n is an explicit input at the point the pass begins.
 func withReasonRemapPass(t *testing.T, original *ast.Program) *ast.Program {
 	t.Helper()
-	var fn *ast.FunctionStatement
-	for _, stmt := range original.Statements {
-		if f, ok := stmt.(*ast.FunctionStatement); ok && f.Name.Value == "sat_delete_marked" {
-			fn = f
-			break
-		}
-	}
-	if fn == nil {
-		t.Fatal("sat_delete_marked absent from checked solver")
-	}
+	fn := checkedDeletion(t, original)
 	body := fn.Body.(*ast.BlockExpression).Block
 	var count, index *ast.VariableDeclaration
 	countIndex, firstLoop := -1, len(body.Statements)
