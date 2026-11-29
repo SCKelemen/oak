@@ -49,7 +49,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if node.CheckedU128 {
 			return &object.U128{Lo: node.Magnitude()}
 		}
-		return &object.Integer{Value: node.Value}
+		return smallInt(node.Value)
 
 	case *ast.FloatLiteral:
 		return evalFloatLiteral(node, env)
@@ -547,6 +547,19 @@ func builtinFunctions() map[string]object.BuiltinFunction {
 			_, valid := source.ValidateUTF8(string(bytes))
 			return nativeBoolToBooleanObject(valid)
 		},
+		"volatile_zero": func(args ...object.Object) object.Object {
+			if len(args) != 1 {
+				return newError("volatile_zero expects exactly one writable span argument, got %d", len(args))
+			}
+			view, ok := args[0].(*object.View)
+			if !ok || !view.Writable {
+				return newError("volatile_zero requires a writable span, got %s", args[0].Type())
+			}
+			for i := 0; i < view.Len; i++ {
+				view.Array.Elements[view.Start+i] = zeroObjectValue(view.Array.Elements[view.Start+i])
+			}
+			return NULL
+		},
 		"str_bytes": func(args ...object.Object) object.Object {
 			// The bytes of a string as a read-only view
 			// (docs/spec/70-strings.md): the same window the compiled
@@ -657,20 +670,22 @@ var fieldTypeNames = map[string]bool{
 	"string": true, "Bool": true, "byte": true, "()": true,
 }
 
-// primitiveConstructorTypes is the set of names that construct a primitive
-// value; one table for every call rather than a literal per call.
-var primitiveConstructorTypes = map[string]bool{
-	"u8": true, "u16": true, "u32": true, "u64": true, "u128": true,
-	"i8": true, "i16": true, "i32": true, "i64": true,
-	"int": true, "uint": true, "ptr": true, "uptr": true, // platform types
-	"byte": true,              // alias of u8
-	"rune": true,              // alias of u32 (docs/spec/70-strings.md section 9)
-	"f32":  true, "f64": true, // floating point (docs/spec/20-types.md section 11.3)
+// isPrimitiveConstructorType reports whether typeName constructs a primitive
+// value (fixed-width integers, platform types, byte/rune aliases, floats).
+func isPrimitiveConstructorType(typeName string) bool {
+	switch typeName {
+	case "u8", "u16", "u32", "u64", "u128",
+		"i8", "i16", "i32", "i64",
+		"int", "uint", "ptr", "uptr",
+		"byte", "rune", "f32", "f64":
+		return true
+	}
+	return false
 }
 
 func evalPrimitiveConstructor(typeName string, args []ast.Expression, env *object.Environment) object.Object {
 	// Check if it's a primitive type name (including aliases and platform types)
-	if !primitiveConstructorTypes[typeName] {
+	if !isPrimitiveConstructorType(typeName) {
 		return nil // Not a primitive constructor
 	}
 
@@ -697,20 +712,14 @@ func evalPrimitiveConstructor(typeName string, args []ast.Expression, env *objec
 	}
 
 	// Get the integer value
-	var value int64
 	switch v := arg.(type) {
 	case *object.Integer:
-		value = v.Value
+		return v
 	case *object.U128:
 		return newError("primitive constructor %s cannot widen a u128; narrow explicitly with %s_trunc_u128, %s_saturating_u128, or %s_checked_u128", typeName, typeName, typeName, typeName)
 	default:
 		return newError("primitive constructor %s requires an integer argument, got %s", typeName, arg.Type())
 	}
-
-	// For now, we just return the integer value
-	// In a full implementation, we'd track the type information
-	// But for the REPL, returning the integer is sufficient
-	return &object.Integer{Value: value}
 }
 
 func evalPrefixExpression(operator string, right object.Object) object.Object {
@@ -836,9 +845,9 @@ func wrapToWidth(result object.Object, width string) object.Object {
 	}
 	pattern := uint64(integer.Value) & widthMask(bits)
 	if width[0] == 'i' {
-		return &object.Integer{Value: signExtend(pattern, bits)}
+		return smallInt(signExtend(pattern, bits))
 	}
-	return &object.Integer{Value: int64(pattern)}
+	return smallInt(int64(pattern))
 }
 
 func primitiveWidthBits(width string) (uint, bool) {
@@ -922,27 +931,27 @@ func evalInfixExpression(operator string, left, right object.Object, tok token.T
 func evalIntegerInfixExpression(operator string, leftVal, rightVal int64) object.Object {
 	switch operator {
 	case "+":
-		return &object.Integer{Value: leftVal + rightVal}
+		return smallInt(leftVal + rightVal)
 	case "-":
-		return &object.Integer{Value: leftVal - rightVal}
+		return smallInt(leftVal - rightVal)
 	case "*":
-		return &object.Integer{Value: leftVal * rightVal}
+		return smallInt(leftVal * rightVal)
 	case "/":
 		if rightVal == 0 {
 			return newError("division by zero")
 		}
-		return &object.Integer{Value: leftVal / rightVal}
+		return smallInt(leftVal / rightVal)
 	case "%":
 		if rightVal == 0 {
 			return newError("modulo by zero")
 		}
-		return &object.Integer{Value: leftVal % rightVal}
+		return smallInt(leftVal % rightVal)
 	case "&":
-		return &object.Integer{Value: int64(uint64(leftVal) & uint64(rightVal))}
+		return smallInt(int64(uint64(leftVal) & uint64(rightVal)))
 	case "|":
-		return &object.Integer{Value: int64(uint64(leftVal) | uint64(rightVal))}
+		return smallInt(int64(uint64(leftVal) | uint64(rightVal)))
 	case "^":
-		return &object.Integer{Value: int64(uint64(leftVal) ^ uint64(rightVal))}
+		return smallInt(int64(uint64(leftVal) ^ uint64(rightVal)))
 	case "<<":
 		// The checker bounds constant counts per operand width; the
 		// evaluator's untyped integers enforce the 64-bit ceiling
@@ -950,12 +959,12 @@ func evalIntegerInfixExpression(operator string, leftVal, rightVal int64) object
 		if rightVal < 0 || rightVal >= 64 {
 			return newError("shift count out of range: %d", rightVal)
 		}
-		return &object.Integer{Value: int64(uint64(leftVal) << uint64(rightVal))}
+		return smallInt(int64(uint64(leftVal) << uint64(rightVal)))
 	case ">>":
 		if rightVal < 0 || rightVal >= 64 {
 			return newError("shift count out of range: %d", rightVal)
 		}
-		return &object.Integer{Value: int64(uint64(leftVal) >> uint64(rightVal))}
+		return smallInt(int64(uint64(leftVal) >> uint64(rightVal)))
 	case "<":
 		return nativeBoolToBooleanObject(leftVal < rightVal)
 	case ">":
@@ -1085,6 +1094,68 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 		result[i] = copyValue(evaluated)
 	}
 	return result
+}
+
+// ApplyNoCopy calls a function value with evaluated arguments directly,
+// without snapshotting aggregates. Callers must guarantee that fn does not
+// mutate any aggregate in args that the caller retains (e.g. read-only
+// protocol guards and invariant predicates).
+func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
+	return applyFunction(fn, args)
+}
+
+// ApplyNoCopyCapture runs fn(args...) without snapshotting aggregates and,
+// before releasing fn's scope, reads the named local binding from fn's frame.
+// Used by the protocol explorer to receive a transition's updated local record
+// without a redundant write-back copy through the span.
+func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
+	fn, ok := fnObj.(*object.Function)
+	if !ok {
+		return applyFunction(fnObj, args), nil
+	}
+	if realization, selected := selectRealization(fn); selected {
+		return ApplyNoCopyCapture(realization, args, localName)
+	}
+	fixed := len(fn.Parameters)
+	if fn.Variadic {
+		fixed--
+	}
+	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
+		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
+	}
+	extendedEnv := extendFunctionEnv(fn, args)
+	var result object.Object = NULL
+	for _, stmt := range fn.Body.Statements {
+		result = Eval(stmt, extendedEnv)
+		if isAbrupt(result) {
+			break
+		}
+	}
+	if len(fn.Body.Statements) > 0 && !isAbrupt(result) {
+		if _, isExpr := fn.Body.Statements[len(fn.Body.Statements)-1].(*ast.ExpressionStatement); !isExpr {
+			result = NULL
+		}
+	}
+	captured, _ := extendedEnv.Get(localName)
+	object.ReleaseEnvironment(extendedEnv)
+	return unwrapReturnValue(result), captured
+}
+
+// smallInts caches immutable Integer objects for [0, 256) to avoid heap
+// allocations on hot interpreter paths (loop counters, u8/u32 indices).
+var smallInts = func() [256]object.Integer {
+	var table [256]object.Integer
+	for i := range table {
+		table[i].Value = int64(i)
+	}
+	return table
+}()
+
+func smallInt(v int64) *object.Integer {
+	if uint64(v) < uint64(len(smallInts)) {
+		return &smallInts[v]
+	}
+	return &object.Integer{Value: v}
 }
 
 // Apply calls a function value with evaluated arguments: the entry point
@@ -1231,9 +1302,9 @@ func matchesVariant(obj object.Object, pattern *ast.VariantPattern) bool {
 		return false
 	}
 
-	// Simple variant name matching
+	// Simple variant name matching without allocating "."+patternName.
 	patternName := pattern.Variant.Value
-	if adtVal.Variant == patternName || adtVal.Variant == "."+patternName {
+	if adtVal.Variant == patternName || (len(adtVal.Variant) == len(patternName)+1 && adtVal.Variant[0] == '.' && adtVal.Variant[1:] == patternName) {
 		if pattern.Payload != nil {
 			// Match payload
 			return matchesPattern(adtVal.Value, pattern.Payload)
@@ -1609,23 +1680,38 @@ func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) o
 	}
 
 	// Evaluate payload if present
-	var payload object.Object = nil
-	if ve.Payload != nil {
-		payload = Eval(ve.Payload, env)
-		if isAbrupt(payload) {
-			return payload
-		}
-		payload = copyValue(payload) // an aggregate payload is a value
+	if ve.Payload == nil {
+		return cachedUnitVariant(typeName, variantName)
 	}
+	payload := Eval(ve.Payload, env)
+	if isAbrupt(payload) {
+		return payload
+	}
+	payload = copyValue(payload) // an aggregate payload is a value
 
 	// Create ADT value
-	adtValue := &object.ADTValue{
+	return &object.ADTValue{
 		TypeName: typeName,
 		Variant:  variantName,
 		Value:    payload,
 	}
+}
 
-	return adtValue
+type unitVariantKey struct {
+	typeName string
+	variant  string
+}
+
+var unitVariantCache sync.Map
+
+func cachedUnitVariant(typeName, variant string) *object.ADTValue {
+	key := unitVariantKey{typeName: typeName, variant: variant}
+	if v, ok := unitVariantCache.Load(key); ok {
+		return v.(*object.ADTValue)
+	}
+	val := &object.ADTValue{TypeName: typeName, Variant: variant}
+	actual, _ := unitVariantCache.LoadOrStore(key, val)
+	return actual.(*object.ADTValue)
 }
 
 // Find ADT type that contains the given variant name
@@ -1760,7 +1846,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) object.Object {
 	// Check if this is Type.Variant (ADT constructor) rather than field access
 	// If left is an identifier (type name) and we have an ADT with that name, treat as variant
-	if leftIdent, ok := ie.Left.(*ast.Identifier); ok {
+	if leftIdent, ok := ie.Left.(*ast.Identifier); ok && !notTypeCached(leftIdent, env) {
 		adtTypeName := leftIdent.Value
 		if _, ok := env.GetADTType(adtTypeName); ok {
 			// This is Type.Variant - convert to VariantExpression for evaluation
