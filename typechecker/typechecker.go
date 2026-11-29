@@ -4220,6 +4220,14 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			tc.addError(p.Value, "pattern literal type %s does not match expected type %s", litType, expectedType)
 			return nil
 		}
+		if str, isString := p.Value.(*ast.StringLiteral); isString {
+			// A string pattern compares contents: the backend tests it with
+			// the string equality, which it emits when one is recorded.
+			if tc.equalityTypes == nil {
+				tc.equalityTypes = map[tokenKey]string{}
+			}
+			tc.equalityTypes[positionKey(str.Token)] = "string"
+		}
 		return expectedType
 	case *ast.VariantPattern:
 		adtName, _, typeArgs, isADT := adtInstantiation(expectedType)

@@ -382,16 +382,11 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 				// A literal payload joins the tag guard (codegen
 				// emitPayloadLiteralGuard).
 			case *ast.VariantPattern:
-				// A nested variant with nothing under it
-				// (`.Err(.DestinationTooSmall)`) joins the guard as the
-				// payload's own tag; one that binds or tests fails closed.
-				switch inner := payload.Payload.(type) {
-				case nil, *ast.WildcardPattern:
-				case *ast.BindingPattern:
-					if inner.Name == nil || inner.Name.Value != "_" {
-						return false
-					}
-				default:
+				// A nested variant joins the guard as the payload's own tag,
+				// with its literal and nested variant tests under it
+				// (codegen emitPayloadGuardAt); a binding under it fails
+				// closed.
+				if !nestedPatternGuardable(payload) {
 					return false
 				}
 			default:
@@ -402,6 +397,20 @@ func LowerableMatchShape(m *ast.MatchExpression) bool {
 		}
 	}
 	return true
+}
+
+// nestedPatternGuardable reports a nested variant pattern the C guard can
+// express: tags, literals and wildcards all the way down, no binding.
+func nestedPatternGuardable(pattern *ast.VariantPattern) bool {
+	switch inner := pattern.Payload.(type) {
+	case nil, *ast.WildcardPattern, *ast.LiteralPattern:
+		return true
+	case *ast.BindingPattern:
+		return inner.Name == nil || inner.Name.Value == "_"
+	case *ast.VariantPattern:
+		return nestedPatternGuardable(inner)
+	}
+	return false
 }
 
 // lowerableTailInvocations returns the invocations at positions the backend

@@ -1379,9 +1379,7 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			cg.write("  if ( ")
-			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(" == ")
-			cg.emitExpressionFragment(pattern.Value, tc)
+			cg.emitLiteralPatternTest(match.Scrutinee, pattern.Value, tc)
 			cg.output.WriteString(" ) {\n")
 			cg.emitMatchArmReturn(arm.Body, tc)
 			cg.endVoidArm()
@@ -1467,28 +1465,78 @@ func (cg *CodeGenerator) endVoidArm() {
 // pattern is an error, since guarding on the tag alone took the arm for
 // every payload.
 func (cg *CodeGenerator) emitPayloadLiteralGuard(arm *ast.MatchArm, adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, tc *typechecker.TypeChecker) {
+	path := ".payload." + pattern.Variant.Value
+	if !cg.emitPayloadGuardAt(adt, pattern, scrutinee, path, tc) {
+		cg.refuseNestedPayload(arm, pattern)
+	}
+}
+
+// emitPayloadGuardAt adds a variant pattern's payload tests to the guard,
+// with scrutinee+path spelling the payload: a literal is compared there, and
+// a nested variant tests its own tag and then its payload, recursively
+// (`.Some(.Some(true))` tests both tags and the Bool). Testing the outer tag
+// alone ran the arm for every inner value. It reports false, emitting
+// nothing more, for a payload the guard cannot express: a binding under a
+// nested variant.
+func (cg *CodeGenerator) emitPayloadGuardAt(adt *ast.ADTType, pattern *ast.VariantPattern, scrutinee ast.Expression, path string, tc *typechecker.TypeChecker) bool {
 	switch payload := pattern.Payload.(type) {
 	case nil, *ast.BindingPattern, *ast.WildcardPattern:
+		return true
 	case *ast.LiteralPattern:
 		cg.output.WriteString(" && ")
-		cg.emitExpressionFragment(scrutinee, tc)
-		cg.output.WriteString(fmt.Sprintf(".payload.%s == ", pattern.Variant.Value))
-		cg.emitExpressionFragment(payload.Value, tc)
+		cg.emitLiteralPatternTestWith(func() {
+			cg.emitExpressionFragment(scrutinee, tc)
+			cg.output.WriteString(path)
+		}, payload.Value, tc)
+		return true
 	case *ast.VariantPattern:
-		// A nested variant with nothing under it (`.Err(.DestinationTooSmall)`):
-		// the payload's own tag is part of the guard. Testing the outer tag
-		// alone ran the arm for every inner variant.
 		inner := cg.variantPayloadCType(adt, pattern.Variant.Value)
-		if inner == "" || !payloadFree(payload.Payload) {
-			cg.refuseNestedPayload(arm, pattern)
-			return
+		innerADT := cg.adtByCType(inner)
+		if inner == "" || innerADT == nil {
+			return false
+		}
+		if binding, binds := payload.Payload.(*ast.BindingPattern); binds && binding.Name != nil && binding.Name.Value != "_" {
+			return false
 		}
 		cg.output.WriteString(" && ")
 		cg.emitExpressionFragment(scrutinee, tc)
-		cg.output.WriteString(fmt.Sprintf(".payload.%s.tag == %s_tag_%s", pattern.Variant.Value, inner, payload.Variant.Value))
-	default:
-		cg.refuseNestedPayload(arm, pattern)
+		cg.output.WriteString(fmt.Sprintf("%s.tag == %s_tag_%s", path, inner, payload.Variant.Value))
+		return cg.emitPayloadGuardAt(innerADT, payload, scrutinee, path+".payload."+payload.Variant.Value, tc)
 	}
+	return false
+}
+
+// emitLiteralPatternTest tests a value against a pattern literal: a string
+// by its contents (the string equality the checker recorded), anything else
+// with ==, which compared two string structs before.
+func (cg *CodeGenerator) emitLiteralPatternTest(value ast.Expression, literal ast.Expression, tc *typechecker.TypeChecker) {
+	cg.emitLiteralPatternTestWith(func() { cg.emitExpressionFragment(value, tc) }, literal, tc)
+}
+
+// emitLiteralPatternTestWith is emitLiteralPatternTest with the tested
+// value written by emitValue (a payload path under a scrutinee).
+func (cg *CodeGenerator) emitLiteralPatternTestWith(emitValue func(), literal ast.Expression, tc *typechecker.TypeChecker) {
+	if _, isString := literal.(*ast.StringLiteral); isString {
+		cg.output.WriteString("oak_eq_string( ")
+		emitValue()
+		cg.output.WriteString(", ")
+		cg.emitExpressionFragment(literal, tc)
+		cg.output.WriteString(" )")
+		return
+	}
+	emitValue()
+	cg.output.WriteString(" == ")
+	cg.emitExpressionFragment(literal, tc)
+}
+
+// adtByCType finds the sum type declaration spelled as a C type name.
+func (cg *CodeGenerator) adtByCType(cType string) *ast.ADTType {
+	for name, adt := range cg.adtTypes {
+		if cg.cTypeName(name) == cType {
+			return adt
+		}
+	}
+	return nil
 }
 
 // payloadFree reports a nested variant pattern's payload that binds and
@@ -1704,9 +1752,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 		switch pattern := arm.Pattern.(type) {
 		case *ast.LiteralPattern:
 			emitGuard()
-			cg.emitExpressionFragment(match.Scrutinee, tc)
-			cg.output.WriteString(" == ")
-			cg.emitExpressionFragment(pattern.Value, tc)
+			cg.emitLiteralPatternTest(match.Scrutinee, pattern.Value, tc)
 			cg.output.WriteString(" ) {\n")
 			cg.indentLevel++
 			emitBody(arm.Body)
@@ -4249,9 +4295,7 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 			}
 			cg.output.WriteString("( ")
 			if literalPattern, ok := arm.Pattern.(*ast.LiteralPattern); ok {
-				cg.emitExpressionFragment(expr.Scrutinee, tc)
-				cg.output.WriteString(" == ")
-				cg.emitExpressionFragment(literalPattern.Value, tc)
+				cg.emitLiteralPatternTest(expr.Scrutinee, literalPattern.Value, tc)
 			} else {
 				cg.output.WriteString("1") // wildcard
 			}

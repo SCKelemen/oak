@@ -29,3 +29,27 @@ func TestE2EMatchNestedVariantAndArmLocals(t *testing.T) {
 		})
 	}
 }
+
+// TestE2EMatchNestedPatternsAndStrings checks two more pattern forms the C
+// backend got wrong: a nested variant with a literal under it
+// (`.Some(.Some(true))`), whose guard tested the outer tag alone, and
+// string literal patterns, which compared two `string` structs with `==`
+// and failed in the C compiler (review: adt-patterns-records F1 and F6).
+func TestE2EMatchNestedPatternsAndStrings(t *testing.T) {
+	cases := map[string]struct {
+		src  string
+		want int
+	}{
+		"two levels in statement position": {"Opt[T]: type =\n  | Some: T\n  | None\n\n" +
+			"f: (w: Opt[Opt[Bool]]): i32 {\n  r: i32 = 0\n  w ?\n    | .Some(.Some(true)) -> { r = 1 }\n    | .Some(.Some(false)) -> { r = 2 }\n    | .Some(.None) -> { r = 3 }\n    | .None -> { r = 4 }\n  r\n}\n\n" +
+			"main: (): i32 {\n  a: Opt[Opt[Bool]] = .Some(.Some(true))\n  b: Opt[Opt[Bool]] = .Some(.Some(false))\n  c: Opt[Opt[Bool]] = .Some(.None)\n  d: Opt[Opt[Bool]] = .None\n  f(a) * 1000 + f(b) * 100 + f(c) * 10 + f(d)\n}\n", 1234 % 256},
+		"string literal patterns": {"f: (s: string): i32 = s ?\n  | \"a\" -> 1\n  | \"b\" -> 2\n  | _ -> 3\n\nmain: (): i32 {\n  f(\"a\") * 100 + f(\"b\") * 10 + f(\"zz\")\n}\n", 123},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if code, abnormal := buildAndRun(t, "patterns", c.src); abnormal || code != c.want {
+				t.Fatalf("exit = (%d, abnormal=%v), want %d", code, abnormal, c.want)
+			}
+		})
+	}
+}
