@@ -3385,19 +3385,12 @@ func (tc *TypeChecker) ReinterpretationAt(tok token.Token) (Reinterpretation, bo
 // checkPrimitiveConstructor checks if an invocation is a primitive type constructor
 // (e.g., u32(x), u64(y)) and returns the target type if valid
 func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Expression, call *ast.InvocationExpression) Type {
-	// Check if it's a primitive type name (including aliases and platform types)
-	primitiveTypes := map[string]bool{
-		"u8": true, "u16": true, "u32": true, "u64": true,
-		"u128": true, // widens from every unsigned type (docs/spec/20-types.md section 11)
-		"i8":   true, "i16": true, "i32": true, "i64": true,
-		"int": true, "uint": true, "ptr": true, "uptr": true, // platform types
-		"byte": true,              // alias of u8
-		"rune": true,              // alias of u32 (docs/spec/70-strings.md section 9)
-		"f32":  true, "f64": true, // floating point (docs/spec/20-types.md section 11.3)
-		"f16": true, "bf16": true, "f8e4m3": true, "f8e5m2": true, // storage formats: rejected with the spelling to use
-	}
-	if !primitiveTypes[typeName] {
-		return nil // Not a primitive constructor
+	switch typeName {
+	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
+		"int", "uint", "ptr", "uptr", "byte", "rune", "f32", "f64",
+		"f16", "bf16", "f8e4m3", "f8e5m2":
+	default:
+		return nil
 	}
 
 	// Constructors take exactly one argument
@@ -5087,46 +5080,31 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 // proved semantic lattice with the separately specified representation-aware
 // relations; semantic subtyping never silently chooses a runtime layout.
 func (tc *TypeChecker) isAssignable(valueType, varType Type) bool {
-	// Exact atoms and the explicitly directional, representation-preserving
-	// case/shape/alignment/function relations need no runtime conversion.
-	if tc.representationPreservingAssignable(valueType, varType) {
+	switch value := valueType.(type) {
+	case *NeverType:
+		// Bottom flows to every target (Oak.TypeLattice.bottom_le).
 		return true
-	}
-
-	// Exact identity was checked above. Bottom is the only remaining
-	// representation-free lattice rule (Oak.TypeLattice.bottom_le).
-	if _, bottom := valueType.(*NeverType); bottom {
-		return true
-	}
-
-	// Numeric widening conversions
-	if tc.isNumericType(valueType) && tc.isNumericType(varType) {
-		valuePrim := valueType.(*PrimitiveType)
-		varPrim := varType.(*PrimitiveType)
-
-		// A refined target takes only its own values: a base value gets
-		// there through the checked construction (typechecker/refinements.go).
-		if varPrim.Refinement != "" && valuePrim.Refinement != varPrim.Refinement {
+	case *PrimitiveType:
+		target, ok := varType.(*PrimitiveType)
+		if !ok {
 			return false
 		}
-
-		// Same sign family
-		if (valuePrim.Name[0] == 'i') == (varPrim.Name[0] == 'i') {
-			valueWidth := tc.getBitWidth(valuePrim.Name)
-			varWidth := tc.getBitWidth(varPrim.Name)
-			// Only fixed widths widen: the untyped literal type `int` and
-			// the platform-width integers have no width here, and an `int`
-			// that flowed into a fixed type would reach the emitter as a
-			// type it does not have (`identity(7)` with no type argument).
-			if valueWidth == 0 || varWidth == 0 {
-				return false
-			}
-			// Widening is allowed (value can be narrower)
-			return valueWidth <= varWidth
+		if value == nil || target == nil {
+			return value == target
 		}
+		if value.Equals(target) {
+			return true
+		}
+		// A refined target requires its own predicate. Only fixed-width
+		// integers of the same signedness support implicit widening.
+		if target.Refinement != "" && value.Refinement != target.Refinement {
+			return false
+		}
+		from, to := tc.getBitWidth(value.Name), tc.getBitWidth(target.Name)
+		return from != 0 && from <= to && value.Name[0] == target.Name[0]
+	default:
+		return tc.representationPreservingAssignable(valueType, varType)
 	}
-
-	return false
 }
 
 // representationPreservingAssignable contains the static compatibility
