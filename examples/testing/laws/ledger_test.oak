@@ -1,0 +1,78 @@
+// The laws of state-changing operations on the ledger of ledger.oak
+// (docs/spec/111-test-properties.md section 4): invariant preservation
+// and retry safety over generated command histories, commutation and
+// replica convergence over the tape.
+//
+// Invariant ids: 7600 invariant preserved, 7601 retry safe, 7602 credits
+// commute, 7603 replicas converge, 7604 replicas agree at quiescence.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+
+// Command histories: the generator emits legal commands, the target
+// replays them, the shrinker deletes commands and lowers their fields.
+GeneratePropertyLedgerCommands: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  limit: u32 = testing_command_limit()
+  limit > u32(16) ? { limit = u32(16) }
+  count: u32 = test_range(choices, data, u32(0), limit)
+  i: u32 = u32(0)
+  while i < count {
+    testing_command(TestCommand { kind: test_range(choices, data, u32(0), u32(1)), target: test_range(choices, data, u32(0), u32(63)), value: test_range(choices, data, u32(0), u32(255)) })
+    i = i + u32(1)
+  }
+}
+
+PropertyLedgerCommands: (data: []u8): () {
+  count: u32 = test_command_count(data)
+  i: u32 = u32(0)
+  while i < count {
+    test_assume(ledger_legal(test_command_at(data, i)))
+    i = i + u32(1)
+  }
+  store: [1]Ledger
+  state: [*]Ledger = span(&store)
+  state[0] = ledger_new()
+  i = u32(0)
+  while i < count {
+    command: TestCommand = test_command_at(data, i)
+    testing_trace(u32(760), (u64(command.kind) << u64(32)) | u64(command.target), u64(command.value))
+    laws.law_preserves(state, command, ledger_step, ledger_ok, u32(7600))
+    laws.law_op_idempotent(state, command, ledger_step, ledger_eq, u32(7601))
+    i = i + u32(1)
+  }
+}
+
+credit: (choices: [*]TestChoices, data: []u8, request: u32): TestCommand =
+  TestCommand { kind: u32(0), target: request, value: test_range(choices, data, u32(0), u32(255)) }
+
+// Two credits with different request ids commute.
+PropertyCreditsCommute: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  store: [1]Ledger
+  state: [*]Ledger = span(&store)
+  state[0] = ledger_new()
+  laws.law_op_commute(state, credit(choices, data, u32(1)), credit(choices, data, u32(2)), ledger_step, ledger_eq, u32(7602))
+}
+
+// Replicas that deliver the same credits, reordered and redelivered,
+// converge; at quiescence they agree.
+PropertyCreditsConverge: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  commands: [8]TestCommand
+  i: u32 = u32(0)
+  while i < u32(8) {
+    commands[i] = credit(choices, data, i)
+    i = i + u32(1)
+  }
+  replicas: [2]Ledger
+  replicas[0] = ledger_new()
+  replicas[1] = ledger_new()
+  laws.law_converges(span(&replicas), view(&commands), choices, data, ledger_step, ledger_eq, u32(7603))
+  laws.law_eventually_agree(view(&replicas), ledger_eq, u32(7604))
+}

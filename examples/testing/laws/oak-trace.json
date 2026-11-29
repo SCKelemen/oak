@@ -1,0 +1,159 @@
+{
+  "version": 1,
+  "events": {
+    "1279350611": {
+      "name": "law",
+      "a": [
+        {
+          "name": "law",
+          "names": {
+            "1": "idempotent",
+            "2": "involution",
+            "3": "round_trip",
+            "4": "commutative",
+            "5": "associative",
+            "6": "identity",
+            "7": "absorbing",
+            "8": "monotone",
+            "9": "deterministic",
+            "10": "equivalence",
+            "11": "partial_order",
+            "12": "total_order",
+            "13": "semilattice",
+            "14": "distributive",
+            "15": "connex",
+            "16": "join_semilattice",
+            "17": "meet_semilattice",
+            "18": "join_order",
+            "19": "meet_order",
+            "30": "bounded",
+            "31": "lattice",
+            "32": "distributive_lattice",
+            "40": "exhaustive",
+            "41": "exclusive",
+            "42": "classifies",
+            "43": "machine_total",
+            "44": "machine_deterministic",
+            "45": "sound",
+            "46": "complete",
+            "20": "op_idempotent",
+            "21": "op_commute",
+            "22": "atomic",
+            "23": "durable",
+            "24": "preserves",
+            "25": "converges",
+            "26": "inflationary",
+            "27": "eventually_agree"
+          }
+        }
+      ],
+      "b": [
+        {
+          "name": "clause",
+          "shift": 0,
+          "bits": 8,
+          "names": {
+            "0": "law",
+            "1": "left",
+            "2": "right",
+            "3": "reflexive",
+            "4": "symmetric",
+            "5": "antisymmetric",
+            "6": "transitive",
+            "7": "total",
+            "8": "associative",
+            "9": "commutative",
+            "10": "idempotent",
+            "11": "state",
+            "12": "result",
+            "13": "before",
+            "14": "after",
+            "15": "induced",
+            "16": "bound",
+            "17": "extremal",
+            "18": "monotone",
+            "19": "bottom_identity",
+            "20": "bottom_absorbing",
+            "21": "top_identity",
+            "22": "top_absorbing",
+            "23": "absorb_join",
+            "24": "absorb_meet",
+            "25": "none",
+            "26": "overlap",
+            "27": "range",
+            "28": "unreached"
+          }
+        },
+        {
+          "name": "first",
+          "shift": 8,
+          "bits": 24
+        },
+        {
+          "name": "second",
+          "shift": 32,
+          "bits": 24
+        }
+      ]
+    },
+    "1279350612": {
+      "name": "law_input",
+      "a": [
+        {
+          "name": "index"
+        }
+      ]
+    },
+    "750": {
+      "name": "commit",
+      "a": [
+        {
+          "name": "round",
+          "shift": 32,
+          "bits": 32
+        },
+        {
+          "name": "acknowledged",
+          "shift": 0,
+          "bits": 1
+        }
+      ],
+      "b": [
+        {
+          "name": "a",
+          "shift": 32,
+          "bits": 32
+        },
+        {
+          "name": "b",
+          "shift": 0,
+          "bits": 32
+        }
+      ]
+    },
+    "760": {
+      "name": "command",
+      "a": [
+        {
+          "name": "kind",
+          "shift": 32,
+          "bits": 32,
+          "names": {
+            "0": "credit",
+            "1": "transfer"
+          }
+        },
+        {
+          "name": "request",
+          "shift": 0,
+          "bits": 32
+        }
+      ],
+      "b": [
+        {
+          "name": "amount"
+        }
+      ]
+    }
+  }
+}
