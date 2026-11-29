@@ -64,6 +64,8 @@ of Oak's median time to Go's.
 | `crdt/seq_random_{1k,100k}` | `seq_insert` and `seq_delete` (one in four) at uniformly random visible positions, by actor 1 | the same | — | 100,000 (2,000) edits on a document of 1,000 (100,000) elements typed in runs of 64 by actors 0 and 2, so the editor's nodes go to the middle of the id-sorted array |
 | `crdt/seq_merge_{1k,100k}` | `seq_merge` of two divergent replicas, then `seq_index` of the result | the same two-pointer union and threaded walk | — | 2,000 (20) merges of two replicas of the document above that made 40 (4,000) random edits each |
 
+| `probabilistic_filters/{bloom,blocked,counting,cuckoo,quotient}_{add,hit,miss}`, `…/{counting,cuckoo,quotient}_remove`, `…/xor{8,16}_{build,hit,miss}`, `…/fuse8_{build,hit,miss}`, `…/cuckoo_{hit,miss}_batch`, each `_l2` and `_mem`; `…/legacy_{bloom,blocked}_{add,hit,miss}` | `probabilistic/filters` at 12 bits per key and 8 probes (Bloom family), 71.5% load (cuckoo, quotient), 1.23 n + 32 cells (xor); the `legacy_` rows run the flat `filters` package at the same bits and probes | the same algorithms written over Go slices in `goref/probabilistic_filters.go` (identical counts required); no twin for the `legacy_`, `fuse8_` and `_batch` rows | — | 750,000 keys (`_l2`, every filter inside a 16 MiB L2) and 24,000,000 keys (`_mem`, every filter beyond the last-level cache); SplitMix64 keys, a disjoint stream for the misses |
+
 The Oak side of each workload is a small `package main` under `oak/<pkg>/`
 exposing `bench_*` wrappers that take views and spans and return counts or
 checksums; `bridge_<pkg>.c` includes the generated C for that package (`oak_<pkg>.c`) in

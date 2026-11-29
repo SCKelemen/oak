@@ -1,0 +1,433 @@
+// Property tests for the standard library's probabilistic/filters package
+// (stdlib/probabilistic/filters*.oak), run with
+// `oak test examples/testing/probabilistic_filters`. Library packages
+// resolve through the module loader, so this directory is a module root
+// (oak.mod). Configurations, seeds, keys and operation orders are drawn
+// from the choice tape; an exhausted tape supplies zeros, so every
+// property holds for repeated keys as well.
+package main
+
+import("probabilistic/filters")
+import(testing)
+
+draw_u64: (choices: [*]TestChoices, data: []u8): u64 = (u64(test_u32(choices, data)) << u64(32)) | u64(test_u32(choices, data))
+
+// 7300 an added key is present and stays present under further adds,
+// 7301 adds only set bits, 7302 the union is the filter of the union,
+// 7303 spare storage words are never written.
+PropertyBloomNoFalseNegatives: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  words: u32 = test_range(choices, data, u32(1), u32(8))
+  cfg: filters.Bloom = filters.Bloom { words: words, probes: test_range(choices, data, u32(1), u32(32)), seed: draw_u64(choices, data) }
+  count: u32 = test_range(choices, data, u32(1), u32(24))
+  keys: [24]u64
+  left: [9]u64
+  right: [9]u64
+  both: [9]u64
+  left[8] = u64(0xA5A5A5A5A5A5A5A5)
+  i: u32 = u32(0)
+  while i < count {
+    keys[i] = draw_u64(choices, data)
+    before: [9]u64 = left
+    i % u32(2) == u32(0) ? {
+      test_check(filters.is_true(filters.bloom_add(span(&left), cfg, keys[i])), u32(7300))
+    } | {
+      test_check(filters.is_true(filters.bloom_add(span(&right), cfg, keys[i])), u32(7300))
+    }
+    test_check(filters.is_true(filters.bloom_add(span(&both), cfg, keys[i])), u32(7300))
+    w: u32 = u32(0)
+    while w < u32(9) {
+      test_check((left[w] & before[w]) == before[w], u32(7301))
+      w = w + u32(1)
+    }
+    j: u32 = u32(0)
+    while j <= i {
+      test_check(filters.is_true(filters.bloom_contains(view(&both), cfg, keys[j])), u32(7300))
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  test_check(filters.count_or(filters.bloom_union(span(&left), cfg, view(&right), cfg), u32(0)) == words, u32(7302))
+  w: u32 = u32(0)
+  while w < words {
+    test_check(left[w] == both[w], u32(7302))
+    w = w + u32(1)
+  }
+  test_check(left[8] == u64(0xA5A5A5A5A5A5A5A5), u32(7303))
+  words == u32(1) ? { testing_classify(u32(190)) } | { testing_classify(u32(191)) }
+}
+
+// 7310 an added key is present and stays present, 7311 a key touches one
+// block only and sets exactly one bit in each of its eight words.
+PropertyBlockedOneBlock: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  blocks: u32 = test_range(choices, data, u32(1), u32(4))
+  cfg: filters.Blocked = filters.Blocked { blocks: blocks, seed: draw_u64(choices, data) }
+  count: u32 = test_range(choices, data, u32(1), u32(16))
+  keys: [16]u64
+  storage: [32]u64
+  i: u32 = u32(0)
+  while i < count {
+    keys[i] = draw_u64(choices, data)
+    single: [32]u64
+    test_check(filters.is_true(filters.blocked_add(span(&single), cfg, keys[i])), u32(7310))
+    test_check(filters.is_true(filters.blocked_add(span(&storage), cfg, keys[i])), u32(7310))
+    touched: u32 = u32(0)
+    w: u32 = u32(0)
+    while w < u32(32) {
+      single[w] != u64(0) ? {
+        touched = touched + u32(1)
+        test_check((single[w] & (single[w] - u64(1))) == u64(0), u32(7311))
+        test_check(w / u32(8) == filters.blocked_base(cfg, filters.mix64(keys[i] ^ cfg.seed)) / u32(8), u32(7311))
+      }
+      w = w + u32(1)
+    }
+    test_check(touched == u32(8), u32(7311))
+    j: u32 = u32(0)
+    while j <= i {
+      test_check(filters.is_true(filters.blocked_contains(view(&storage), cfg, keys[j])), u32(7310))
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+}
+
+// 7320 held keys are present after every operation, 7321 removing what was
+// added, in another order, restores the empty storage when no counter
+// saturated, 7322 a failed remove changes nothing.
+PropertyCountingAddRemove: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  cfg: filters.Counting = filters.Counting { words: test_range(choices, data, u32(1), u32(6)), probes: test_range(choices, data, u32(1), u32(8)), seed: draw_u64(choices, data) }
+  count: u32 = test_range(choices, data, u32(1), u32(16))
+  keys: [16]u64
+  storage: [6]u64
+  exact: Bool = true
+  i: u32 = u32(0)
+  while i < count {
+    keys[i] = draw_u64(choices, data)
+    exact = filters.is_true(filters.counting_add(span(&storage), cfg, keys[i])) && exact
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < count {
+    test_check(filters.is_true(filters.counting_contains(view(&storage), cfg, keys[i])), u32(7320))
+    i = i + u32(1)
+  }
+  probe: u64 = draw_u64(choices, data)
+  filters.is_false(filters.counting_contains(view(&storage), cfg, probe)) ? {
+    before: [6]u64 = storage
+    test_check(filters.failure(filters.counting_remove(span(&storage), cfg, probe)) == u32(4), u32(7322))
+    w: u32 = u32(0)
+    while w < u32(6) {
+      test_check(storage[w] == before[w], u32(7322))
+      w = w + u32(1)
+    }
+  }
+  // Remove from a tape-chosen rotation of the insertion order.
+  first: u32 = test_range(choices, data, u32(0), count - u32(1))
+  i = u32(0)
+  while i < count {
+    at: u32 = (first + i) % count
+    test_check(filters.is_true(filters.counting_remove(span(&storage), cfg, keys[at])), u32(7320))
+    j: u32 = i + u32(1)
+    while j < count {
+      test_check(filters.is_true(filters.counting_contains(view(&storage), cfg, keys[(first + j) % count])), u32(7320))
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  exact ? {
+    w: u32 = u32(0)
+    while w < u32(6) {
+      test_check(storage[w] == u64(0), u32(7321))
+      w = w + u32(1)
+    }
+    testing_classify(u32(192))
+  } | { testing_classify(u32(193)) }
+}
+
+// 7330 the alternate-bucket map is an involution, 7331 a fingerprint is
+// never the empty lane, 7332 every stored key is present whatever was
+// evicted, 7333 a refused add changes nothing, 7334 removing everything
+// stored restores the empty storage.
+PropertyCuckooStoredKeysStay: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  buckets: u32 = u32(1) << test_range(choices, data, u32(0), u32(3))
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: buckets, kicks: test_range(choices, data, u32(0), u32(12)), seed: draw_u64(choices, data) }
+  count: u32 = test_range(choices, data, u32(1), u32(40))
+  keys: [40]u64
+  stored: [40]Bool
+  storage: [9]u64
+  refused: Bool = false
+  i: u32 = u32(0)
+  while i < count {
+    keys[i] = draw_u64(choices, data)
+    h: u64 = filters.mix64(keys[i] ^ cfg.seed)
+    fp: u64 = filters.cuckoo_fingerprint(h)
+    home: u32 = filters.cuckoo_home(cfg, h)
+    test_check(fp != u64(0) && fp < u64(65536), u32(7331))
+    test_check(filters.cuckoo_alt(cfg, filters.cuckoo_alt(cfg, home, fp), fp) == home, u32(7330))
+    before: [9]u64 = storage
+    outcome: u32 = filters.failure(filters.cuckoo_add(span(&storage), cfg, keys[i]))
+    stored[i] = outcome == u32(0)
+    outcome != u32(0) ? {
+      refused = true
+      test_check(outcome == u32(5), u32(7333))
+      w: u32 = u32(0)
+      while w < u32(9) {
+        test_check(storage[w] == before[w], u32(7333))
+        w = w + u32(1)
+      }
+    }
+    j: u32 = u32(0)
+    while j <= i {
+      stored[j] ? { test_check(filters.is_true(filters.cuckoo_contains(view(&storage), cfg, keys[j])), u32(7332)) }
+      j = j + u32(1)
+    }
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < count {
+    stored[i] ? {
+      test_check(filters.is_true(filters.cuckoo_remove(span(&storage), cfg, keys[i])), u32(7334))
+      j: u32 = i + u32(1)
+      while j < count {
+        stored[j] ? { test_check(filters.is_true(filters.cuckoo_contains(view(&storage), cfg, keys[j])), u32(7332)) }
+        j = j + u32(1)
+      }
+    }
+    i = i + u32(1)
+  }
+  w: u32 = u32(0)
+  while w < u32(9) {
+    test_check(storage[w] == u64(0), u32(7334))
+    w = w + u32(1)
+  }
+  refused ? { testing_classify(u32(194)) } | { testing_classify(u32(195)) }
+}
+
+// The quotient filter is exact on fingerprints, so a count per fingerprint
+// is a complete model: 7340 add and remove report what the model says,
+// 7341 contains agrees with the model for every fingerprint after every
+// operation, 7342 the entry count agrees, 7343 an emptied table is all
+// zero.
+PropertyQuotientMatchesMultiset: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  cfg: filters.Quotient = filters.Quotient { qbits: u32(3), rbits: u32(2), seed: draw_u64(choices, data) }
+  storage: [10]u16
+  model: [32]u32
+  owner: [32]u64
+  known: [32]Bool
+  total: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(1), u32(48))
+  i: u32 = u32(0)
+  while i < steps {
+    key: u64 = u64(test_range(choices, data, u32(0), u32(255)))
+    h: u64 = filters.mix64(key ^ cfg.seed)
+    f: u32 = (filters.quotient_of(cfg, h) << u32(2)) | u32(filters.remainder_of(cfg, h))
+    owner[f] = key
+    known[f] = true
+    test_bool(choices, data) ? {
+      outcome: u32 = filters.failure(filters.quotient_add(span(&storage), cfg, key))
+      total < u32(7) ? {
+        test_check(outcome == u32(0), u32(7340))
+        model[f] = model[f] + u32(1)
+        total = total + u32(1)
+      } | { test_check(outcome == u32(5), u32(7340)) }
+    } | {
+      outcome: u32 = filters.failure(filters.quotient_remove(span(&storage), cfg, key))
+      model[f] > u32(0) ? {
+        test_check(outcome == u32(0), u32(7340))
+        model[f] = model[f] - u32(1)
+        total = total - u32(1)
+      } | { test_check(outcome == u32(4), u32(7340)) }
+    }
+    test_check(filters.count_or(filters.quotient_count(view(&storage), cfg), u32(99)) == total, u32(7342))
+    g: u32 = u32(0)
+    while g < u32(32) {
+      known[g] ? {
+        test_check(filters.is_true(filters.quotient_contains(view(&storage), cfg, owner[g])) == (model[g] > u32(0)), u32(7341))
+      }
+      g = g + u32(1)
+    }
+    i = i + u32(1)
+  }
+  // Empty the table through the model.
+  g: u32 = u32(0)
+  while g < u32(32) {
+    while model[g] > u32(0) {
+      test_check(filters.is_true(filters.quotient_remove(span(&storage), cfg, owner[g])), u32(7340))
+      model[g] = model[g] - u32(1)
+    }
+    g = g + u32(1)
+  }
+  w: u32 = u32(0)
+  while w < u32(10) {
+    test_check(storage[w] == u16(0), u32(7343))
+    w = w + u32(1)
+  }
+  total == u32(7) ? { testing_classify(u32(196)) } | { testing_classify(u32(197)) }
+}
+
+// 7350 a successful build contains every key, 7351 a failed build leaves
+// the fingerprints untouched, 7352 the sixteen-bit filter agrees.
+PropertyXorContainsEveryKey: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  count: u32 = test_range(choices, data, u32(0), u32(20))
+  made: [20]u64
+  i: u32 = u32(0)
+  while i < u32(20) {
+    // Distinct by construction: the index is part of the key.
+    made[i] = (u64(test_u32(choices, data)) << u64(8)) | u64(i)
+    i = i + u32(1)
+  }
+  whole: []u64 = view(&made)
+  keys: []u64 = subslice(whole, u32(0), count)
+  cfg: filters.Xor = filters.Xor { block: u32(19), seed: draw_u64(choices, data) }
+  narrow: [57]u8
+  wide: [57]u16
+  i = u32(0)
+  while i < u32(57) {
+    narrow[i] = u8(0x5A)
+    wide[i] = u16(0x5A5A)
+    i = i + u32(1)
+  }
+  scratch: [211]u64
+  filters.count_failure(filters.xor8_build(span(&narrow), cfg, keys, span(&scratch))) == u32(0) ? {
+    i = u32(0)
+    while i < count {
+      test_check(filters.is_true(filters.xor8_contains(view(&narrow), cfg, keys[i])), u32(7350))
+      i = i + u32(1)
+    }
+    test_check(filters.count_or(filters.xor16_build(span(&wide), cfg, keys, span(&scratch)), u32(99)) == count, u32(7352))
+    i = u32(0)
+    while i < count {
+      test_check(filters.is_true(filters.xor16_contains(view(&wide), cfg, keys[i])), u32(7352))
+      i = i + u32(1)
+    }
+    testing_classify(u32(198))
+  } | {
+    i = u32(0)
+    while i < u32(57) {
+      test_check(narrow[i] == u8(0x5A), u32(7351))
+      i = i + u32(1)
+    }
+    // Reseeding finds a seed that peels.
+    filters.xor8_build_retry(span(&narrow), cfg, keys, span(&scratch), u32(64)) ? | .Err(e) => { test_check(false, u32(7350)) } | .Ok(found) => {
+      i = u32(0)
+      while i < count {
+        test_check(filters.is_true(filters.xor8_contains(view(&narrow), found, keys[i])), u32(7350))
+        i = i + u32(1)
+      }
+    }
+    testing_classify(u32(199))
+  }
+}
+
+// 7360 the batch query writes, for every key, the answer of the single-key
+// query and returns their sum, 7361 it leaves the rest of `out` alone.
+PropertyCuckooBatchMatchesSingle: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  cfg: filters.Cuckoo = filters.Cuckoo { buckets: u32(1) << test_range(choices, data, u32(0), u32(3)), kicks: test_range(choices, data, u32(0), u32(6)), seed: draw_u64(choices, data) }
+  storage: [9]u64
+  keys: [80]u64
+  count: u32 = test_range(choices, data, u32(0), u32(80))
+  i: u32 = u32(0)
+  while i < u32(80) {
+    keys[i] = u64(test_range(choices, data, u32(0), u32(200)))
+    // About half of the keys are stored; a refused add is fine.
+    test_bool(choices, data) ? { refused: u32 = filters.failure(filters.cuckoo_add(span(&storage), cfg, keys[i])) }
+    i = i + u32(1)
+  }
+  out: [81]u8
+  out[count] = u8(9)
+  whole: []u64 = view(&keys)
+  total: u32 = filters.count_or(filters.cuckoo_contains_batch(view(&storage), cfg, subslice(whole, u32(0), count), span(&out)), u32(999))
+  sum: u32 = u32(0)
+  i = u32(0)
+  while i < count {
+    single: u8 = filters.is_true(filters.cuckoo_contains(view(&storage), cfg, keys[i])) ? u8(1) | u8(0)
+    test_check(out[i] == single, u32(7360))
+    sum = sum + u32(single)
+    i = i + u32(1)
+  }
+  test_check(total == sum, u32(7360))
+  test_check(out[count] == u8(9), u32(7361))
+  count > u32(32) ? { testing_classify(u32(200)) } | { testing_classify(u32(201)) }
+}
+
+// 7370 fuse_sized yields a valid geometry whose cell count the fixed
+// buffers hold, 7371 a successful fuse build contains every key (both
+// widths), 7372 a failed build leaves the fingerprints untouched, 7373 the
+// three cells of a key lie in three consecutive segments.
+PropertyFuseContainsEveryKey: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  count: u32 = test_range(choices, data, u32(0), u32(20))
+  made: [20]u64
+  i: u32 = u32(0)
+  while i < u32(20) {
+    made[i] = (u64(test_u32(choices, data)) << u64(8)) | u64(i)
+    i = i + u32(1)
+  }
+  whole: []u64 = view(&made)
+  keys: []u64 = subslice(whole, u32(0), count)
+  seed: u64 = draw_u64(choices, data)
+  narrow: [128]u8
+  wide: [128]u16
+  i = u32(0)
+  while i < u32(128) {
+    narrow[i] = u8(0x5A)
+    wide[i] = u16(0x5A5A)
+    i = i + u32(1)
+  }
+  scratch: [424]u64
+  filters.fuse_sized(count, seed) ? | .Err(e) => { test_check(false, u32(7370)) } | .Ok(cfg) => {
+    cells: u32 = filters.fuse_cells(cfg)
+    test_check(filters.fuse_valid(cfg) && cells <= u32(128) && filters.fuse_scratch_words(cfg, count) <= u64(424), u32(7370))
+    i = u32(0)
+    while i < count {
+      h: u64 = filters.mix64(keys[i] ^ cfg.seed)
+      a: u32 = filters.fuse_index0(cfg, h)
+      b: u32 = filters.fuse_index1(cfg, h)
+      c: u32 = filters.fuse_index2(cfg, h)
+      test_check(c < cells && b / cfg.segment_length == a / cfg.segment_length + u32(1) && c / cfg.segment_length == a / cfg.segment_length + u32(2), u32(7373))
+      i = i + u32(1)
+    }
+    filters.count_failure(filters.fuse8_build(span(&narrow), cfg, keys, span(&scratch))) == u32(0) ? {
+      i = u32(0)
+      while i < count {
+        test_check(filters.is_true(filters.fuse8_contains(view(&narrow), cfg, keys[i])), u32(7371))
+        i = i + u32(1)
+      }
+      test_check(filters.count_or(filters.fuse16_build(span(&wide), cfg, keys, span(&scratch)), u32(99)) == count, u32(7371))
+      i = u32(0)
+      while i < count {
+        test_check(filters.is_true(filters.fuse16_contains(view(&wide), cfg, keys[i])), u32(7371))
+        i = i + u32(1)
+      }
+      testing_classify(u32(202))
+    } | {
+      i = u32(0)
+      while i < u32(128) {
+        test_check(narrow[i] == u8(0x5A), u32(7372))
+        i = i + u32(1)
+      }
+      filters.fuse8_build_retry(span(&narrow), cfg, keys, span(&scratch), u32(200)) ? | .Err(e) => { test_check(false, u32(7371)) } | .Ok(found) => {
+        i = u32(0)
+        while i < count {
+          test_check(filters.is_true(filters.fuse8_contains(view(&narrow), found, keys[i])), u32(7371))
+          i = i + u32(1)
+        }
+      }
+      testing_classify(u32(203))
+    }
+  }
+}

@@ -120,6 +120,7 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 `},
 	{name: "time", file: "TimeCalendarExtracted.lean", namespace: "Oak.Stdlib.Time", rootsFile: "time_calendar.oak", excludeRoots: []string{"offset_datetime_to_instant"}},
 	{name: "uuid", file: "UuidExtracted.lean", namespace: "Oak.Stdlib.Uuid", deps: []string{"random", "encoding"}},
+	{name: "probabilistic/filters", file: "ProbabilisticFiltersExtracted.lean", namespace: "Oak.Stdlib.ProbabilisticFilters"},
 	{name: "float", file: "FloatExtracted.lean", namespace: "Oak.Stdlib.Float"},
 	// Tensors as records over views (docs/spec/56-kernels.md section 8):
 	// the shape and stride arithmetic, transposition, and the row-major

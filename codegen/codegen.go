@@ -3540,6 +3540,21 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(")")
 		}
 	case *ast.InvocationExpression:
+		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
+			// An ADT method call (docs/spec/90-backend.md): a direct call to
+			// the method's C function with the receiver as the first
+			// argument. No dispatch, no thunk, no allocation.
+			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
+			cg.output.WriteString(cg.cMethodName(typeName, method))
+			cg.output.WriteString("( ")
+			cg.emitExpressionFragment(access.Left, tc)
+			for _, arg := range e.Arguments {
+				cg.output.WriteString(", ")
+				cg.emitExpressionFragment(arg, tc)
+			}
+			cg.output.WriteString(" )")
+			return
+		}
 		// A custody transition (docs/spec/92-ffi.md section 2.8.5) hands the
 		// buffer over as pointer and count and yields the same buffer under
 		// its new type: the foreign call is sequenced before the copy.
@@ -3734,21 +3749,6 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			if cg.emitLayoutBuiltin(ident, e, tc) {
 				return
 			}
-		}
-		if access, isDot := e.Function.(*ast.IndexExpression); isDot && access.Dot && e.ResolvedMethod != "" {
-			// An ADT method call (docs/spec/90-backend.md): a direct call to
-			// the method's C function with the receiver as the first
-			// argument. No dispatch, no thunk, no allocation.
-			typeName, method, _ := strings.Cut(e.ResolvedMethod, "::")
-			cg.output.WriteString(cg.cMethodName(typeName, method))
-			cg.output.WriteString("( ")
-			cg.emitExpressionFragment(access.Left, tc)
-			for _, arg := range e.Arguments {
-				cg.output.WriteString(", ")
-				cg.emitExpressionFragment(arg, tc)
-			}
-			cg.output.WriteString(" )")
-			return
 		}
 		if signature, isSend := typechecker.MessageSendCallee(e.Function); isSend {
 			// An Objective-C message send (docs/spec/92-ffi.md section

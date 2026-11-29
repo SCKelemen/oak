@@ -182,6 +182,154 @@ exclusive or LSE forms on AArch64 and the fences and `lr`/`sc`/`amoswap.aqrl`
 forms on RISC-V (`compiler/e2e_rings_targets_test.go`), and the threaded
 harness cross-builds for both Linux targets.
 
+## Synchronization (`import("sync")`, `syncnative`, `syncsim`)
+
+`sync` is Go's `sync` and `sync/atomic` in Oak's terms: a mutex, a counting
+semaphore, a reader-writer mutex, a once cell, a wait group, a manual-reset
+event, a spin lock, a sequence lock and a striped counter, written — like
+the rings — as consumers of the language's atomics over storage the caller
+owns. A primitive is a record of `Atomic[T]` cells borrowed as a span; the
+primitive is element 0 of the span, its zero value is ready to use, nothing
+allocates. Library package only (qualified import), three packages:
+
+| Package | What it is | Needs |
+| --- | --- | --- |
+| `sync` | the portable core: every non-blocking operation, and every waiting operation as a *step machine* | atomics only — interpreter, `oak test`, freestanding |
+| `syncnative` | drives the step machines on operating-system threads; the blocking calls (`mutex_lock`, `sem_acquire`, …) | the parking shim `stdlib/native/oak_sync_host.c`, linked automatically (`Thread.Block`, `Os.Syscall`) |
+| `syncsim` | drives them one instruction at a time under the testing module's choice tape | `import(testing)` |
+
+```oak
+import("sync")
+import("syncnative")
+
+// record is what each thread runs; the caller owns the lock and the count.
+pub record: (m: [*]sync.Mutex, hits: [*]u64): () {
+  syncnative.mutex_lock(m)
+  hits[0] = hits[0] + u64(1)
+  syncnative.mutex_unlock(m)
+}
+
+main: (): i32 {
+  lock: [1]sync.Mutex
+  count: [1]u64
+  record(span(&lock), span(&count))
+  i32_bits_u32(u32_trunc_u64(count[0]))
+}
+```
+
+Oak has no way to start a thread: the platform layer (C, today) creates
+the threads and usually owns the primitives, handing them in as spans, as
+the test and benchmark harnesses do. A primitive declared in a function
+and lent down works as above. A primitive in a *top-level* array cannot
+currently be lent to these functions: the borrow checker treats every
+function that performs an atomic operation as touching every global owner
+(`OAK-B0102`, `borrowchecker/global_effects.go`), the same limit the rings
+have. The fix is pending upstream (`sam/atomic-global-effects`); this
+paragraph goes when it lands.
+
+**The split.** An operation that cannot wait is a plain function of `sync`.
+An operation that may wait is a step machine: `mutex_lock_step(m, w)` and
+its siblings take a thread-private `[*]Waiter`, perform at most one
+read-modify-write of the state word, and answer a `Step` — `Done`, `Again`
+(spin), `Prepare` (take a parking ticket), `Commit` (park with it), `Wake`.
+A release answers what its caller must wake. `syncnative` and `syncsim` are
+the two drivers of the same machines, so the code whose interleavings the
+simulation explores is the code that runs on threads. This is the port and
+realization pattern of `time`/`timenative`/`timesim` rather than `replace
+io => …`: a simulated park cannot have a blocking signature in a
+single-threaded simulator without coroutines (`120-io.md` section 6), so
+the shared surface is the step protocol, not a function that blocks.
+
+**Parking is an event count, not a futex**, and the reason is the FFI:
+`futex(2)` and `__ulock_wait` compare a word at an address, and
+`92-ffi.md` section 2.5.1 admits no span of `Atomic[T]` at the boundary, so
+the state word's address cannot reach a system call. The port is three
+operations on a 64-bit key — `prepare(key)` reads the key's wake epoch,
+`commit(key, ticket)` sleeps unless a wake came after the prepare,
+`wake(key, n)` advances the epoch and wakes up to `n` sleepers — which is
+Drepper's futex contract ("Futexes Are Tricky", sections 2–3) with the
+kernel's compare replaced by the epoch comparison. A waiter re-reads the
+state between `prepare` and `commit`; a waker changes the state before
+`wake`. A key is drawn once per primitive, at its first contended
+operation, so an uncontended primitive never calls the shim. The shim is
+256 buckets of a pthread mutex and an intrusive, doubly linked queue of
+sleepers — each node is the sleeping thread's own thread-local record, so
+parking allocates nothing and unlinking is O(1) — with one condition
+variable per thread (one file for Linux, macOS and the BSDs); a wake that
+finds nobody queued takes no lock. If the FFI later admits cell addresses, a futex realization can
+replace the shim without touching `sync`.
+
+| Primitive | Operations (`sync`) | Blocking (`syncnative`) | Notes |
+| --- | --- | --- | --- |
+| `Mutex` (16 bytes) | `mutex_try_lock`, `mutex_unlock` → wake one?, `mutex_is_locked`, `mutex_lock_step` | `mutex_lock`, `mutex_unlock` | Drepper's three-state lock: 0 free, 1 locked, 2 locked with a possible sleeper. Uncontended lock is one compare-exchange, unlock one exchange |
+| `Semaphore` (16) | `sem_init`, `sem_try_acquire(s, n)`, `sem_release(s, n)` → wake all?, `sem_available`, `sem_acquire_step` | `sem_acquire(s, n)`, `sem_release(s, n)` | permits and the waiter count in one 64-bit word, so registering and releasing cannot miss each other; n permits move in one atomic step; a release wakes every registered waiter (waking only n is unsound with mixed wants — model-checked) |
+| `RwMutex` (128, its own line) | `rw_try_read`, `rw_read_enter`, `rw_read_unlock` → wake a writer?, `rw_try_write`, `rw_write_unlock` → flags to wake, `rw_readers`, `rw_is_write_locked`, `rw_read_lock_step`, `rw_write_lock_step` | `rw_read_lock`/`rw_read_unlock`, `rw_write_lock`/`rw_write_unlock` | **writer-preferring**: once a writer waits, arriving readers queue behind it (no reader enters while a writer holds or waits); a writer's unlock wakes one writer and every reader. Readers cannot starve a writer; a steady stream of writers can starve readers. The read fast path is one fetch-add (Go's shape); `rw_read_enter` is that fast path, for the drivers |
+| `Once` (16) | `once_is_done`, `once_try_begin` → `Run`/`Ready`/`Busy`, `once_complete`, `once_wait_step` | `once_enter` (true to exactly one caller, which runs the initializer and calls `once_leave`) | Oak has no closure to pass, so the initializer sits between two calls |
+| `WaitGroup` (16) | `wg_add`, `wg_done` → wake all?, `wg_count`, `wg_wait_step` | `wg_done`, `wg_wait` | as in Go, an add from zero must be ordered before the wait it holds back |
+| `Event` (16) | `event_set` → wake all?, `event_reset`, `event_is_set`, `event_wait_step` | `event_set`, `event_wait` | manual reset (Zig's `ResetEvent`); shipped in place of a condition variable |
+| `SpinLock` (4) | `spin_try_lock`, `spin_lock`, `spin_unlock` | — | test-and-test-and-set, backoff doubling to 64 reads; the lock for a target with no parking realization. It never yields, and collapses when holders can be preempted (measured) |
+| `SeqLock` (4) | `seq_write_begin`/`seq_write_end`, `seq_read_begin`/`seq_read_valid` | — | readers never write; the payload must be `Atomic[T]` cells (release stores, relaxed loads), writers serialized by the caller |
+| `Counter` (128 per stripe) | `counter_add(c, stripe, n)`, `counter_sum(c)` | — | a striped statistics counter (LongAdder's shape): one cache line per stripe; the sum is a reduction, not a snapshot |
+| — | — | `relax`, `yield` | the spin hint and `sched_yield`, for a caller's own retry loop (a sequence-lock reader) |
+
+There is one way to do each thing: the non-blocking operations live in
+`sync` only (`syncnative` does not repeat them), and `syncnative` adds only
+what blocks. Sizes, alignments and offsets are listed in `sync.oak` and
+pinned by the tests. The small records are deliberately unpadded; the two
+whose word every participant writes (`RwMutex`, `Counter`) sit on a line of
+their own, 128 bytes because Apple's arm64 cores report a 128-byte line
+and Oak has no target constant for it.
+
+**Misuse.** The locks are not recursive, a primitive must not be copied
+(the language refuses), and unlocking is not checked against the locking
+thread. The cheap misuses trap: unlocking an unlocked `Mutex`, `SpinLock`
+or `RwMutex`, releasing a semaphore past 2^32 − 1 permits, a wait group
+count below zero, completing a once that is not running, an unbalanced
+sequence write. There is no poisoning.
+
+**Under contention.** No primitive is fair: a running thread may take a
+lock ahead of the waiter that was just woken, so progress is guaranteed
+for the group (some waiter always gets the lock — model-checked) and not
+for each thread (a waiter can starve — TLC prints the run). Nothing
+donates priority to a holder, as `os_unfair_lock` does: the port knows
+keys, not owners. There are no timeouts and no cancellation. Waiters spin
+briefly on a mutex (a mutex is held for a few instructions) and not at all
+on a semaphore or a reader-writer mutex, then park, so an oversubscribed
+machine does not burn its cores in spin loops.
+
+**Orderings.** The acquiring read-modify-write is `acquire`, the releasing
+one `release` (`acq_rel` where it must also see a key a waiter installed),
+advisory loads that only choose between retrying and spinning are
+`relaxed`; each non-`seq_cst` ordering is justified where it is used in
+`sync.oak`. No operation in `sync` needs `seq_cst`; the one store/load pair
+that does is inside the shim.
+
+**Evidence**, in four layers that are not interchangeable
+(`stdlib/VERIFICATION.md` has the detail). Tests of the compiled code:
+`compiler/e2e_stdlib_sync_test.go` walks every state machine through its
+transitions on one thread, checks the misuse traps and the layouts, and
+stresses every primitive on pthreads — a plain counter under the mutex,
+the spin lock and a binary semaphore; a counting semaphore's bound;
+readers never seeing a torn pair; 2000 once cells raced by eight threads;
+a wait group's and an event's waiters reading plain data written before
+the release; sequence-lock snapshots — plain and under ThreadSanitizer.
+Simulation of the Oak code: `examples/sync` (`oak test`) runs the same
+machines under `syncsim`, the tape choosing the thread at every step,
+checking exclusion, no lost wakeup and completion; seventeen seeded
+defects in `sync.oak` each fail it (`examples/sync/mutate.py`). Model
+checking of the algorithms: `spec/tla/sync`, one TLA+ module per
+primitive — TLC for safety and for liveness under fairness at two to four
+threads, Apalache for inductive invariants, and seeded defects TLC must
+refute; it found a lost wakeup in an earlier semaphore release that the
+tests had not. Proof: `Oak.Sync` (Lean, a hand model) proves mutual
+exclusion and no lost wakeup for the mutex, exclusion for the
+reader-writer mutex, conservation for the semaphore, at-most-once for the
+once cell and the wait group's count, for any number of threads, and the
+publication facts under the chosen orderings. None of the last three is a
+proof about the compiled code, and the parking shim is covered by the
+stress tests only. Costs are measured in
+[`benchmarks/sync/`](../benchmarks/sync/RESULTS.md).
+
 ## Reductions (`import("reduce")`)
 
 Reductions whose grouping is a language fact (`docs/spec/55-parallelism.md`
@@ -1826,6 +1974,199 @@ reads, and seeds a generator from it (`entropysim_drbg`) for code whose API
 takes one; with `ENTROPYSIM_UNAVAILABLE` set, one roll in eight reports the
 source unavailable. A zero tape is all-zero entropy, the worst case code
 must still survive.
+
+## `probabilistic/filters`: approximate-membership filters (`import("probabilistic/filters")`)
+
+`stdlib/probabilistic/filters.oak` and its five sibling files
+(`filters_cuckoo.oak`, `filters_quotient.oak`, `filters_xor.oak`,
+`filters_fuse.oak`, `filters_batch.oak`, composed
+into one package as `time` is) are a library package only, qualified as
+`filters.member`, never part of the flat prelude. It is the successor of the
+flat `filters` package ([collection ports](COLLECTION_PORTS.md)), which stays
+as it is for existing callers: **new code should prefer
+`probabilistic/filters`**. Nothing allocates. A filter is a small
+configuration record plus a span the caller owns (`[*]u64` words for the
+Bloom family and the cuckoo filter, `[*]u16` slots for the quotient filter,
+`[*]u8`/`[*]u16` fingerprints for the xor and binary fuse filters); queries take a view.
+Every operation checks the record and the span length and returns
+`Result[T, Error]` with `Error = InvalidConfig | StorageTooSmall |
+Incompatible | NotPresent | Full | ScratchTooSmall | ConstructionFailed`; a
+call that returns `.Err` leaves the filter storage unchanged. `is_true`,
+`is_false`, `failure`, `count_failure`, `count_or`, and `error_code` unwrap
+results. Storage starts zeroed (`*_reset` zeroes it), and the configuration
+must stay the same for the life of the contents.
+
+Keys are 64-bit hashes supplied by the caller; `hash_bytes(src, seed)`
+(FNV-1a finished by the mixer) is there for callers with byte strings and
+nothing better. Each filter mixes the hash with the configuration's seed
+through `mix64`, the SplitMix64 finalizer. **It is not cryptographic.**
+Whoever knows the seed, or can probe the filter, can choose keys that
+collide, that fill one block or one pair of buckets, or that make a static
+construction fail, and then none of the false-positive rates below hold
+(hash flooding). For untrusted keys, hash them first with a keyed function
+under a secret key — the standard library has HMAC-SHA-256 in `crypto/hmac`;
+take eight bytes of the tag — and keep the seed private. The stated rates
+are the published expectations for uniformly distributed hashes; they are
+measured by the tests and are not machine-proved.
+
+No operation divides or takes a remainder on its hot path: indices come from
+Lemire's multiply-shift reduction (`reduce32`) or a power-of-two mask.
+Queries are written without data-dependent branches where the structure
+allows it (Bloom, blocked Bloom, counting Bloom, cuckoo, xor), because on
+filters larger than the cache a mispredicted early exit costs more than the
+probes it saves. The package is scalar Oak: `u128` and the portable vectors
+are outside the Lean extraction's subset, so the 32-bit multiply-shift and
+SWAR arithmetic are used instead; the C compiler vectorizes the blocked
+filter's eight-word block where it can.
+
+**Choosing.** Bits per key and rates are the measured ones of
+`benchmarks/stdlib/RESULTS.md`; the bound is the information-theoretic
+`log2(1/rate)`; lines are 64-byte cache lines touched per operation (Apple
+silicon has 128-byte lines, so there it is at most this many).
+
+| Need | Filter | Storage bits | Bits per key at measured rate (bound) | Lines per query / insert | Remove |
+| --- | --- | --- | --- | --- | --- |
+| Fastest insert and query for a growing set, a few bits to spare | Blocked Bloom | `512 * blocks` | 12.0 at 0.42% (7.9) | 1 / 1 when the storage is 64-byte aligned, else up to 2 | no |
+| Fewest bits for a growing set, or union of filters | Bloom | `64 * words` | 12.0 at 0.31% (8.3) | `probes` / `probes` | no |
+| A growing and shrinking set, simplest structure | Counting Bloom | `64 * words` (4 per counter) | 48.0 at 0.31% (8.3) | `probes` / `probes` | yes |
+| A growing and shrinking set at a low rate | Cuckoo | `64 * (buckets + 1)` | 22.4 at 0.009% and 71.5% load, 16.8 at 95% load (13.5) | 2 / 2 or more | yes |
+| As cuckoo, with a canonical layout and exact fingerprint counts; slower lookups | Quotient | `16 * (2^qbits + 2)` | 22.4 at 0.009% and 71.5% load (13.5) | 1 or 2 (one cluster) / the cluster | yes |
+| A fixed set known up front, fewest bits | Binary fuse | `8` or `16` times `(segment_count + 2) * segment_length` | 9.0 at 0.39% for a million keys or more, 9.1 at 750,000, 9.5 at 100,000 (8.0); twice that at 0.0015% (16.0) | 3 / built once | no |
+| A fixed set known up front, fastest query | Xor | `8 * 3 * block` or `16 * 3 * block` | 9.84 at 0.39% (8.0); 19.7 at 0.0015% (16.0) | 3 / built once | no |
+
+Concurrency: any number of threads may query one filter while nothing
+mutates it; every mutation (`*_add`, `*_remove`, `*_reset`, `*_union`,
+`*_intersect`, a build) needs exclusive access to the storage, which is what
+a span already is under Oak's borrow rules. There is no atomic insert. To
+scale writers, partition keys by a few hash bits across independent filters
+with one writer each.
+
+| Filter | Configuration | Operations | Sizing | Expected false-positive rate |
+| --- | --- | --- | --- | --- |
+| Bloom | `Bloom { words, probes, seed }`, `64 * words` bits, 1..32 probes | `bloom_add`, `bloom_contains`, `bloom_reset`, `bloom_union`, `bloom_intersect` | `bloom_sized(keys, one_in, seed)` | `(1 - e^(-k n / m))^k` (Bloom 1970) |
+| Blocked Bloom | `Blocked { blocks, seed }`, eight words (512 bits) per block | `blocked_add`, `blocked_contains`, `blocked_reset`, `blocked_union`, `blocked_intersect` | `blocked_sized(keys, one_in, seed)`, targets down to `2^-24` | `sum_j Pois(j; n / b) (1 - (63/64)^j)^8` (Putze, Sanders, Singler 2007) |
+| Counting Bloom | `Counting { words, probes, seed }`, sixteen 4-bit counters per word | `counting_add`, `counting_contains`, `counting_remove`, `counting_reset` | `counting_sized(keys, one_in, seed)` | as Bloom with `m = 16 * words` |
+| Cuckoo | `Cuckoo { buckets, kicks, seed }`, power-of-two buckets of four 16-bit fingerprints, plus one stash word | `cuckoo_add`, `cuckoo_contains`, `cuckoo_remove`, `cuckoo_reset` | `cuckoo_sized(keys, seed)` (95% load, 500 kicks) | at most `8 / 65535` (Fan et al. 2014) |
+| Quotient | `Quotient { qbits, rbits, seed }`, `2^qbits` u16 slots plus two count cells | `quotient_add`, `quotient_contains`, `quotient_remove`, `quotient_count`, `quotient_reset` | `quotient_sized(keys, rbits, seed)` (75% load) | `1 - e^(-n / 2^(q + r))` (Bender et al. 2012) |
+| Binary fuse | `Fuse { segment_length, segment_count, seed }`, `(segment_count + 2) * segment_length` fingerprint cells | `fuse8_build`, `fuse8_build_retry`, `fuse8_contains`, and the `fuse16_` forms | `fuse_sized(keys, seed)`, `fuse_scratch_words(cfg, keys)` | `2^-8` and `2^-16` (Graf and Lemire 2022) |
+| Xor | `Xor { block, seed }`, `3 * block` fingerprint cells | `xor8_build`, `xor8_build_retry`, `xor8_contains`, and the `xor16_` forms | `xor_sized(keys, seed)`, `xor_scratch_words(cfg, keys)` | `2^-8` and `2^-16` (Graf and Lemire 2020) |
+
+**Bloom.** Probes follow enhanced double hashing (Dillinger and Manolios
+2004): the stride is forced odd in the `2^64` ring and grows by the probe
+number, which removes the two known failures of plain Kirsch-Mitzenmacher
+double hashing (a zero stride, and key pairs sharing a whole arithmetic
+progression). `bloom_add` returns `.Ok(true)` and does not report whether
+the key was new; computing that makes every store's companion result
+data-dependent and halved the insert rate on large filters in the
+measurements, so ask `bloom_contains` first when it matters. `bloom_union`
+makes `dst` bit for bit the filter of the union of the two key sets;
+`bloom_intersect` keeps every key added to both but is not the filter of the
+intersection. Both require equal configurations (`.Incompatible`).
+
+**Blocked Bloom.** One 512-bit block per key and exactly one bit in each of
+its eight 64-bit words — the split-block layout of Impala and Parquet with
+wider words — so an operation reads or writes one cache line when the
+storage is 64-byte aligned and takes no data-dependent branch. It needs more
+bits than the classic filter for the same rate (about 10.1 bits per key at
+1%, against 9.6); `blocked_sized` inverts the Poisson formula from a table.
+
+**Counting Bloom.** Saturation is sticky: a counter that reaches 15 stays 15
+through adds and removes, so a saturated counter can never cause a false
+negative; it only keeps answering "present". `counting_add` answers
+`.Ok(false)` when it met a counter already at 15; a counter it raises from
+14 to 15 is saturated from then on, so add-then-remove restores the storage
+exactly only while the key's counters stay below 15. `counting_remove` requires
+that the key was added and not yet removed; when it meets a zero counter it
+undoes its own decrements and returns `.NotPresent` with the storage as it
+was. A positive `counting_contains` is not proof of membership, and removing
+a false positive can make other keys disappear.
+
+**Cuckoo.** Partial-key cuckoo hashing: the alternate bucket is
+`index xor hash(fingerprint)`, an involution, so entries move knowing only
+their fingerprint. A bucket is one word; a lookup compares all four lanes of
+both buckets at once (SWAR), and a fingerprint is never the empty lane.
+`cuckoo_add` answers `.Ok(true)` when the fingerprint went into a bucket.
+When the kick budget runs out, the fingerprint left homeless goes to the
+stash word and the call answers `.Ok(false)`: everything added so far is
+still present, and the filter is now full — further adds return `.Full` and
+change nothing until a removal frees space (a removal moves the stashed
+fingerprint back). Evictions are deterministic: the lane comes from a linear
+congruential sequence started at the key's mixed hash. `cuckoo_remove`
+requires that the key was added (removing a merely colliding key deletes
+another key's entry); a key added more than eight times fills both of its
+buckets.
+
+**Quotient.** The three metadata bits of Bender et al. (`is_occupied`,
+`is_continuation`, `is_shifted`) under a 13-bit remainder field in a `u16`
+slot. The table is a multiset — a fingerprint added twice is stored twice —
+and its layout is canonical: the slots are a function of the stored
+multiset alone, so removing everything that was added restores the
+all-zero storage whatever the order. At most `2^qbits - 1` entries fit
+(`.Full` beyond that). `quotient_remove` requires that the key was added.
+Lookups walk a cluster with data-dependent branches and are the slowest of
+the family; merge, resize, and the rank-and-select layout are not provided.
+
+**Xor.** Static: built once from a view of pairwise-distinct key hashes over
+caller scratch (`xor_scratch_words` words), queried with three reads and no
+branch. A seed can fail to peel (a few percent of seeds; always, if two keys
+are equal): `xor8_build` then returns `.ConstructionFailed` with the
+fingerprint storage untouched, and `xor8_build_retry(storage, cfg, keys,
+scratch, attempts)` steps the seed with `xor_next_seed` and returns the
+configuration that worked. The build is certifying: it re-checks every key
+against the solution before copying the fingerprints out, so an `.Ok` build
+contains every key it was given regardless of what the peeling did.
+
+**Binary fuse.** The 3-wise filter of Graf and Lemire (2022) after the
+reference `binaryfusefilter.h`: a key maps to one cell in each of three
+consecutive power-of-two segments, the first chosen by the high half of
+`hash * (segment_count * segment_length)`, and `fuse_sized` computes the
+reference's segment length and size factor in integers (it differs from
+the double-precision reference for about one key count in 100,000, at a
+segment-length boundary or a rounding tie, and is a valid geometry there). The
+build, its scratch, its failure and retry behavior, the certifying re-check
+and the query are those of the xor filter; duplicate keys are rejected
+(`.ConstructionFailed`) rather than removed as the reference does. Sets of
+0, 1, 2 and a few dozen keys build, with more reseeding. Both static
+filters are kept because they measure differently: fuse is 8% smaller
+(9.0 against 9.84 bits per key) and builds at the same speed; xor answers a
+query in about three quarters of the time (2.8 against 3.8 ns in cache),
+because its three indices are independent multiply-shifts. The 4-wise
+variant, ribbon filters, and a batch query for either (it did not measure
+faster for xor) are not provided.
+
+**Batch query and fill.** `cuckoo_contains_batch(storage, cfg, hashes, out)`
+writes one byte per key (1 present, 0 absent, exactly `cuckoo_contains`) and
+returns the number present; it reads each chunk's bucket words before
+comparing, which measured about a quarter faster than the single-key loop on
+a filter inside the cache. The same form was built for the Bloom, blocked
+Bloom and xor queries and for blocked insertion and was not faster, so it
+is not offered. `count_ones(storage)` is the population count of a word
+view: for a Bloom filter of `m` bits and `k` probes the expected rate is
+`(ones / m)^k`.
+
+**Layouts.** All little-endian in the cell type; nothing depends on the
+host's byte order.
+
+```
+Bloom            word w, bit b      <- probe i: w = reduce32(g_i >> 32, words), b = g_i & 63
+Blocked Bloom    block = 8 words    | w0 | w1 | w2 | w3 | w4 | w5 | w6 | w7 |   one bit per word:
+                 (64 bytes)           bit of w_j = (f >> (16 + 6 j)) & 63, f = mix * 0x9E3779B97F4A7C15
+Counting Bloom   word = 16 counters | c15 ... c1 c0 |  4 bits each, c = g_i & 15
+Cuckoo           bucket = 1 word    | fp3 | fp2 | fp1 | fp0 |  16 bits each, 0 = empty
+                 word[buckets]      | 0 ... | bucket index (bits 16..47) | fp (bits 0..15) |  the stash, 0 = empty
+Quotient         slot = u16         | remainder (bits 3..15) | shifted | continuation | occupied |
+                 cells[2^q], [2^q+1]  entry count, low then high sixteen bits
+Xor              cell = u8 or u16   three blocks of `block` cells; key -> one cell in each
+Binary fuse      cell = u8 or u16   segment_count + 2 segments of segment_length cells; key -> one cell
+                                    in each of three consecutive segments
+```
+
+For the blocked filter to touch one 64-byte line per key the storage must be
+64-byte aligned; the package does not check alignment (a misaligned storage
+is correct and touches two lines).
+
+Tests, proofs, and measurements are recorded in
+[VERIFICATION.md](VERIFICATION.md) and `benchmarks/stdlib/RESULTS.md`.
 
 ## `slab`: a bounded typed slab with generation handles (`import("slab")`)
 

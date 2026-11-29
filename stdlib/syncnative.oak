@@ -1,0 +1,294 @@
+// The native realization of the parking port of `sync` (stdlib/sync.oak;
+// stdlib/README.md, "sync"). Importing this package is the one place a
+// program admits its threads block in the operating system: it drives the
+// step machines of `sync` on real threads and parks them through a small
+// host shim, stdlib/native/oak_sync_host.c, which the compiler links into
+// any program that loads this package (stdlib.NativeShims). The
+// deterministic twin is `syncsim`.
+//
+// Each blocking operation is the non-blocking fast path of `sync` — one
+// compare-exchange, one exchange or one fetch-add, no call into the shim —
+// followed, only when that fails, by the step machine: `Again` executes a
+// spin hint, `Prepare` and `Commit` are the shim's event-count calls on the
+// primitive's key, `Wake` is its wake. A release wakes exactly what the
+// core's release answered.
+//
+// The binding is the trust boundary (92-ffi.md section 2.3). Audit list of
+// this package's bindings, all defined by oak_sync_host.c on a hosted
+// target and by the firmware on a freestanding one:
+//
+//   uint64_t oak_sync_host_key(void);                       fresh even key
+//   uint32_t oak_sync_host_prepare(uint64_t key);           wake epoch
+//   void oak_sync_host_commit(uint64_t key, uint32_t t);    sleep unless woken since
+//   void oak_sync_host_wake(uint64_t key, uint32_t count);  wake up to count
+//   void oak_sync_host_relax(void);                         spin-wait hint
+//   void oak_sync_host_yield(void);                         sched_yield
+//
+// Why an event count and not futex(2) / __ulock_wait: those compare a word
+// at an address, and the FFI admits no span of `Atomic[T]` at the boundary
+// (92-ffi.md section 2.5.1), so the state word's address cannot reach the
+// system call. The event count needs only the key.
+package syncnative
+
+import("sync")
+
+host_key: (): c.UInt64 effects { } = c.extern("oak_sync_host_key")
+host_prepare: (key: c.UInt64): c.UInt32 effects { } = c.extern("oak_sync_host_prepare")
+host_commit: (key: c.UInt64, ticket: c.UInt32): () effects { Os.Syscall, Thread.Block } = c.extern("oak_sync_host_commit")
+host_wake: (key: c.UInt64, count: c.UInt32): () effects { Os.Syscall } = c.extern("oak_sync_host_wake")
+host_relax: (): () effects { } = c.extern("oak_sync_host_relax")
+host_yield: (): () effects { Os.Syscall } = c.extern("oak_sync_host_yield")
+
+// relax is one spin-wait hint (`isb` on AArch64, `pause` on x86).
+pub relax: (): () {
+  host_relax()
+}
+
+// yield gives up the caller's time slice.
+pub yield: (): () {
+  host_yield()
+}
+
+// wake wakes up to `count` threads parked on `key`; a zero key (nothing
+// ever parked) or a zero count does nothing.
+wake: (key: u64, count: u32): () {
+  key != u64(0) && count != u32(0) ? { host_wake(c.UInt64(key), c.UInt32(count)) }
+}
+
+// drive performs one instruction of a step machine and answers whether the
+// operation is complete.
+drive: (step: sync.Step, key: u64, w: [*]sync.Waiter): Bool {
+  step ?
+    | .Done => true
+    | .Again => {
+      host_relax()
+      false
+    }
+    | .Prepare => {
+      w[0].ticket = u32(host_prepare(c.UInt64(key + u64(w[0].lane))))
+      false
+    }
+    | .Commit => {
+      host_commit(c.UInt64(key + u64(w[0].lane)), c.UInt32(w[0].ticket))
+      false
+    }
+    | .Wake => {
+      wake(key + u64(w[0].wake_lane), w[0].wake_count)
+      false
+    }
+}
+
+// ---- Mutex ----
+
+mutex_key: (m: [*]sync.Mutex): u64 {
+  key: u64 = sync.mutex_key(m)
+  key == u64(0) ? { key = sync.mutex_key_install(m, u64(host_key())) }
+  key
+}
+
+mutex_lock_slow: (m: [*]sync.Mutex): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  w[0].pc = u32(1)
+  key: u64 = mutex_key(m)
+  done: Bool = false
+  while !done {
+    done = drive(sync.mutex_lock_step(m, w), key, w)
+  }
+}
+
+// mutex_lock takes the mutex, parking the thread while another holds it.
+pub mutex_lock: (m: [*]sync.Mutex): () {
+  sync.mutex_try_lock(m) ? { } | { mutex_lock_slow(m) }
+}
+
+// mutex_unlock releases the mutex and wakes one waiter if any may be
+// parked. Traps when the mutex is not locked.
+pub mutex_unlock: (m: [*]sync.Mutex): () {
+  sync.mutex_unlock(m) ? { wake(sync.mutex_key(m), u32(1)) }
+}
+
+// ---- Semaphore ----
+
+sem_key: (s: [*]sync.Semaphore): u64 {
+  key: u64 = sync.sem_key(s)
+  key == u64(0) ? { key = sync.sem_key_install(s, u64(host_key())) }
+  key
+}
+
+sem_acquire_slow: (s: [*]sync.Semaphore, n: u32): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  w[0] = sync.waiter(n)
+  key: u64 = sem_key(s)
+  done: Bool = false
+  while !done {
+    done = drive(sync.sem_acquire_step(s, w), key, w)
+  }
+}
+
+// sem_acquire takes n permits, parking the thread until n are available.
+pub sem_acquire: (s: [*]sync.Semaphore, n: u32): () {
+  sync.sem_try_acquire(s, n) ? { } | { sem_acquire_slow(s, n) }
+}
+
+// sem_release returns n permits and wakes the waiters, if any.
+pub sem_release: (s: [*]sync.Semaphore, n: u32): () {
+  sync.sem_release(s, n) ? { wake(sync.sem_key(s), sync.WAKE_ALL) }
+}
+
+// ---- RwMutex ----
+
+rw_key: (m: [*]sync.RwMutex): u64 {
+  key: u64 = sync.rw_key(m)
+  key == u64(0) ? { key = sync.rw_key_install(m, u64(host_key())) }
+  key
+}
+
+rw_read_lock_slow: (m: [*]sync.RwMutex): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  // The fast path left this thread counted as a phantom reader: pc 1
+  // undoes the count.
+  w[0].pc = u32(1)
+  key: u64 = rw_key(m)
+  done: Bool = false
+  while !done {
+    done = drive(sync.rw_read_lock_step(m, w), key, w)
+  }
+}
+
+// rw_read_lock takes a read lock, parking while a writer holds or waits.
+pub rw_read_lock: (m: [*]sync.RwMutex): () {
+  sync.rw_read_enter(m) ? { } | { rw_read_lock_slow(m) }
+}
+
+// rw_read_unlock drops a read lock; the last reader out wakes a waiting
+// writer.
+pub rw_read_unlock: (m: [*]sync.RwMutex): () {
+  sync.rw_read_unlock(m) ? { wake(sync.rw_key(m) + u64(1), u32(1)) }
+}
+
+rw_write_lock_slow: (m: [*]sync.RwMutex): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  w[0].pc = u32(1)
+  key: u64 = rw_key(m)
+  done: Bool = false
+  while !done {
+    done = drive(sync.rw_write_lock_step(m, w), key, w)
+  }
+}
+
+// rw_write_lock takes the write lock, parking while readers or a writer
+// hold it.
+pub rw_write_lock: (m: [*]sync.RwMutex): () {
+  sync.rw_try_write(m) ? { } | { rw_write_lock_slow(m) }
+}
+
+// rw_write_unlock drops the write lock and wakes one waiting writer and
+// every waiting reader.
+pub rw_write_unlock: (m: [*]sync.RwMutex): () {
+  flags: u32 = sync.rw_write_unlock(m)
+  flags != u32(0) ? {
+    key: u64 = sync.rw_key(m)
+    (flags & sync.RW_WAKE_WRITER) != u32(0) ? { wake(key + u64(1), u32(1)) }
+    (flags & sync.RW_WAKE_READERS) != u32(0) ? { wake(key, sync.WAKE_ALL) }
+  }
+}
+
+// ---- Once ----
+
+once_key: (o: [*]sync.Once): u64 {
+  key: u64 = sync.once_key(o)
+  key == u64(0) ? { key = sync.once_key_install(o, u64(host_key())) }
+  key
+}
+
+once_wait: (o: [*]sync.Once): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  key: u64 = once_key(o)
+  done: Bool = false
+  while !done {
+    done = drive(sync.once_wait_step(o, w), key, w)
+  }
+}
+
+// once_enter answers true to exactly one caller, which must run the
+// initializer and then call once_leave; every other caller gets false,
+// after the initializer has completed (parking until then if it is
+// running).
+pub once_enter: (o: [*]sync.Once): Bool {
+  sync.once_is_done(o) ? { false } | {
+    sync.once_try_begin(o) ?
+      | .Run => true
+      | .Ready => false
+      | .Busy => {
+        once_wait(o)
+        false
+      }
+  }
+}
+
+// once_leave marks the initializer complete and wakes the callers waiting
+// in once_enter. Traps unless the caller's once_enter answered true.
+pub once_leave: (o: [*]sync.Once): () {
+  sync.once_complete(o) ? { wake(sync.once_key(o), sync.WAKE_ALL) }
+}
+
+// ---- WaitGroup ----
+
+wg_key: (g: [*]sync.WaitGroup): u64 {
+  key: u64 = sync.wg_key(g)
+  key == u64(0) ? { key = sync.wg_key_install(g, u64(host_key())) }
+  key
+}
+
+// wg_done lowers the count; the task that reaches zero wakes the waiters.
+pub wg_done: (g: [*]sync.WaitGroup): () {
+  sync.wg_done(g) ? { wake(sync.wg_key(g), sync.WAKE_ALL) }
+}
+
+// wg_wait parks the thread until the count is zero.
+pub wg_wait: (g: [*]sync.WaitGroup): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  key: u64 = u64(0)
+  done: Bool = false
+  while !done {
+    step: sync.Step = sync.wg_wait_step(g, w)
+    key == u64(0) && !step_done(step) ? { key = wg_key(g) }
+    done = drive(step, key, w)
+  }
+}
+
+// ---- Event ----
+
+event_key: (e: [*]sync.Event): u64 {
+  key: u64 = sync.event_key(e)
+  key == u64(0) ? { key = sync.event_key_install(e, u64(host_key())) }
+  key
+}
+
+// event_set sets the event and wakes every waiter.
+pub event_set: (e: [*]sync.Event): () {
+  sync.event_set(e) ? { wake(sync.event_key(e), sync.WAKE_ALL) }
+}
+
+// event_wait parks the thread until the event is set.
+pub event_wait: (e: [*]sync.Event): () {
+  ws: [1]sync.Waiter
+  w: [*]sync.Waiter = span(&ws)
+  key: u64 = u64(0)
+  done: Bool = false
+  while !done {
+    step: sync.Step = sync.event_wait_step(e, w)
+    key == u64(0) && !step_done(step) ? { key = event_key(e) }
+    done = drive(step, key, w)
+  }
+}
+
+step_done: (step: sync.Step): Bool {
+  step ? | .Done => true | .Again => false | .Prepare => false | .Commit => false | .Wake => false
+}
