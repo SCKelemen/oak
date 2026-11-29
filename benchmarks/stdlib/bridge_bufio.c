@@ -6,22 +6,30 @@
 static uint8_t *data;
 static size_t length;
 
-static void setup(double scale, size_t width, int index) {
-  size_t count = bench_scaled(scale, 4194304 / width);
-  length = count * width;
+static void setup(double scale, const size_t *widths, size_t n, int index) {
+  size_t cycle = 0;
+  for (size_t i = 0; i < n; i++) cycle += widths[i];
+  size_t repeats = bench_scaled(scale, 4194304 / cycle);
+  length = repeats * cycle;
   data = bench_alloc(length);
   memset(data, 'x', length);
-  for (size_t i = 0; i < count; i++) {
-    size_t end = (i + 1) * width;
+  size_t end = 0;
+  for (size_t i = 0; i < repeats * n; i++) {
+    size_t width = widths[i % n];
+    end += width;
     data[end - 1] = '\n';
-    if (i % 2) data[end - 2] = '\r';
+    if (i % 2 && width > 1) data[end - 2] = '\r';
   }
-  bench_workloads[index].items = count;
+  bench_workloads[index].items = repeats * n;
   bench_workloads[index].bytes = length;
 }
 
-static void short_lines(double scale) { setup(scale, 32, 0); }
-static void long_lines(double scale) { setup(scale, 4096, 1); }
+static void short_lines(double scale) { setup(scale, (size_t[]){32}, 1, 0); }
+static void long_lines(double scale) { setup(scale, (size_t[]){4096}, 1, 1); }
+static void mixed_lines(double scale) {
+  static const size_t widths[] = {1, 15, 31, 32, 33, 63, 64, 65, 95, 96, 97, 255, 1025, 4097};
+  setup(scale, widths, sizeof widths / sizeof widths[0], 2);
+}
 static void teardown(void) { free(data); }
 
 static uint64_t scan(int backend) {
@@ -40,5 +48,6 @@ static uint64_t scan(int backend) {
 BenchWorkload bench_workloads[] = {
   {"bufio/short", {"oak", "c_memchr"}, 2, short_lines, scan, teardown, 0, 0},
   {"bufio/long", {"oak", "c_memchr"}, 2, long_lines, scan, teardown, 0, 0},
+  {"bufio/mixed", {"oak", "c_memchr"}, 2, mixed_lines, scan, teardown, 0, 0},
 };
-const int bench_workload_count = 2;
+const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

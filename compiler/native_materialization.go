@@ -81,6 +81,7 @@ func writeNativeLane(digest hash.Hash, lane nativegen.Lane) {
 		{"no-reductions", lane.NoReductions},
 		{"hoist-invariants", lane.HoistInvariants},
 		{"soft-float", lane.SoftFloat},
+		{"no-simd", lane.NoSIMD},
 		{"elide-proven", lane.ElideProven},
 		{"reuse-flags", lane.ReuseFlags},
 		{"rotate-loops", lane.RotateLoops},

@@ -330,9 +330,14 @@ clear_table_words: (table: [*]u32): () {
   }
 }
 
-// solver_init clears the tables and places the terminal.
-solver_init: (l: Layout, mem: [*]u32): () {
-  clear_table_words(subslice(mem, l.unique_at, l.stack_at - l.unique_at))
+// Diagram operations use the unique table and the adjacent operation cache.
+solver_init: (l: Layout, mem: [*]u32): () = solver_init_mode(l, mem, false)
+
+// Both engines intern nodes in the unique table. Clause mode routes Boolean
+// operations to Tseitin gates, so only diagram mode reads the operation cache.
+solver_init_mode: (l: Layout, mem: [*]u32, clauses: Bool): () {
+  end: u32 = clauses ? { l.cache_at } | { l.stack_at }
+  clear_table_words(subslice(mem, l.unique_at, end - l.unique_at))
   i: u32 = 0
   while i < l.select_cap {
     mem[l.selects_at + i * SELECT_SLOT_WORDS + u32(1)] = u32(0)
@@ -344,7 +349,7 @@ solver_init: (l: Layout, mem: [*]u32): () {
   mem[l.state_at + STATE_COUNT] = u32(1)
   mem[l.state_at + STATE_EXCEEDED] = u32(0)
   mem[l.state_at + STATE_SELECTS] = u32(0)
-  mem[l.state_at + STATE_MODE] = u32(0)
+  mem[l.state_at + STATE_MODE] = clauses ? { u32(1) } | { u32(0) }
   mem[l.state_at + STATE_CLAUSES_USED] = u32(0)
   mem[l.state_at + STATE_CLAUSE_COUNT] = u32(0)
   mem[l.state_at + STATE_CREATED] = u32(0)

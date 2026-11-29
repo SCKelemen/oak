@@ -138,13 +138,14 @@ lrat_rup: (words: []u32, target_at: u32, target_n: u32, hints_at: u32, hints_n: 
       while j < count && status == LRAT_ACCEPTED {
         lit: u32 = store[start + j]
         a: u8 = assign[lit / u32(2)]
-        a == lrat_true_value(lit) ? { status = LRAT_SATISFIED } | {
-          // A clause is a set: a repeated literal counts once.
-          a == LRAT_UNASSIGNED && (remaining == u32(0) || unit != lit) ? {
+        wanted: u8 = lrat_true_value(lit)
+        a == LRAT_UNASSIGNED ? {
+          // A repeated literal adds no new unit candidate.
+          remaining == u32(0) || unit != lit ? {
             remaining = remaining + u32(1)
             unit = lit
           } | { }
-        }
+        } | a == wanted ? { status = LRAT_SATISFIED } | { }
         j = j + u32(1)
       }
       status == LRAT_ACCEPTED ? {

@@ -182,3 +182,43 @@ lower). For every run, both stdout and the binary certificate matched a result
 independently validated against the original clauses. The Oak and Go checkers
 agreed on all 6,747 and 7,714 proof additions, respectively.
 [Inputs, output hashes and paired timings for all three comparisons](root-hints-arm64-2026-11-29.json).
+
+## Clause-engine runtime on specification obligations
+
+The clause engine now initializes the unique table used to intern gates. At the
+normal 2,000,000-node budget this saves writing 64 MiB of diagram-operation
+cache per process. Diagram mode still clears both tables on entry. During
+conflict analysis the solver keeps the variables it resolved at the current
+level and replays their reasons in trail order. Lower-level replay begins at
+the earliest decision level touched by minimization.
+
+On an Apple M5 Max, the following runs started a fresh, prebuilt ARM64 process
+to lower each theorem's expression to clauses, solve it, check the binary LRAT
+record in Oak, and write it. Oak's native backend compiled conflict analysis
+and propagation. The hosted C backend compiled clause initialization and the
+LRAT checker. Each of the five workloads used less CPU in all 32 alternating
+pairs. The independent Go checker accepted each reference record, and every
+timed run reproduced its stdout and certificate byte for byte.
+
+| Specification obligation | Before, median CPU ms | After, median CPU ms | Median change within pairs |
+| --- | ---: | ---: | ---: |
+| Alignment minimality | 11.97 | 7.09 | −38.7% |
+| Subtype completeness | 43.29 | 36.70 | −14.2% |
+| Subtype soundness | 50.04 | 42.87 | −13.2% |
+| Subtraction under bounds | 151.91 | 135.98 | −10.8% |
+| Offset under bound | 130.53 | 117.07 | −10.5% |
+
+Peak resident memory for subtype completeness fell from 93.77 to 29.81 MiB
+over eight separate pairs. The hosted C build also improved on all five
+obligations, with median paired CPU reductions of 10.0–39.9%. Timing just the
+LRAT checker in a reused workspace showed 7.5% and 10.2% less CPU on the two
+subtype records. Standalone SAT inputs bypass clause initialization and their
+changes were smaller. [Paired samples, memory measurements and hashes](clause-engine-arm64-2026-11-29.json).
+
+Run the benchmark from the repository root. Set `OAK_SAT_BENCH_BINARY` to a
+prebuilt solver to compare different revisions. The default builds the hosted
+solver before timing. The `solver-cpu-ns/op` column measures the child process.
+
+```sh
+go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
+```

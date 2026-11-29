@@ -249,8 +249,7 @@ cnf_header: (l: Layout, mem: [*]u32): () {
 // the obligation; the result is a CNF_ outcome, or NONE when a term is
 // unsupported or a budget was exceeded.
 cnf_lower: (l: Layout, mem: [*]u32, p: []u32): u32 {
-  solver_init(l, mem)
-  mem[l.state_at + STATE_MODE] = u32(1)
+  solver_init_mode(l, mem, true)
   supported: Bool = problem_shape_valid(l, p)
   n: u32 = supported ? { problem_terms(p) } | { u32(0) }
   t: u32 = 0

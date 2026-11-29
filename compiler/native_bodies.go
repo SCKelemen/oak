@@ -167,7 +167,13 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// its folded value (constants); the C emitter keeps the body and
 		// its `static const`.
 		source := fn
-		lane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+		lane := nativegen.Lane{
+			Arch:            comp.options.Target.AsmArch(),
+			SoftFloat:       comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64,
+			NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
+			Tables:          tables,
+			PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		}
 		if siblingTargets != nil {
 			lane.RecursiveGroup = siblingTargets[fn.Name.Value]
 			if lane.RecursiveGroup == nil {

@@ -51,7 +51,7 @@ PropertyBufioLineBounds: (src: []u8): () {
 
 // Deliver short reads and an empty non-EOF poll between reads. Compare every
 // token with splitting the complete input, including its consumed delimiter.
-chunked_lines: (src: []u8, schedule: []u8): Bool {
+chunked_lines: (src: []u8, schedule: []u8, max_width: u32): Bool {
   start: u32 = 0
   available: u32 = 0
   step: u32 = 0
@@ -62,7 +62,7 @@ chunked_lines: (src: []u8, schedule: []u8): Bool {
       pending: []u8 = src[start:available]
       still_waiting: Bool = bufio.resume_line(pending, cursor, false) ? | .NeedMore(c) => true | _ => false
       !still_waiting ? { return false }
-      width: u32 = len(schedule) == u32(0) ? u32(1) | u32(1) + u32(schedule[step % len(schedule)]) % u32(16)
+      width: u32 = len(schedule) == u32(0) ? u32(1) | u32(1) + u32(schedule[step % len(schedule)]) % max_width
       n: u32 = width < len(src) - available ? width | len(src) - available
       available = available + n
       step = step + u32(1)
@@ -79,9 +79,17 @@ chunked_lines: (src: []u8, schedule: []u8): Bool {
 
 SimBufioShortReads: (tape: []u8): () {
   src: []u8 = str_bytes("\n\r\nfirst\r\nsecond\rthird\n0123456789012345678901234567890123456789\r")
-  test_check(chunked_lines(src, tape), u32(428))
+  test_check(chunked_lines(src, tape, u32(16)), u32(428))
+  // The schedule can mix byte-at-a-time reads with refills that span whole
+  // vector blocks. Both lines can be resumed from an unaligned offset.
+  long: [512]u8
+  long[192] = u8(13)
+  long[193] = u8(10)
+  long[483] = u8(10)
+  test_check(chunked_lines(view(&long), tape, u32(256)), u32(434))
 }
 
 FuzzBufioLines: (data: []u8): () {
-  test_check(chunked_lines(data, data), u32(429))
+  test_check(chunked_lines(data, data, u32(16)), u32(429))
+  test_check(chunked_lines(data, data, u32(256)), u32(435))
 }
