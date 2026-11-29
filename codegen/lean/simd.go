@@ -18,6 +18,7 @@ var byteVectorOps = map[string]struct {
 	"load_u8x16":  {"load", []string{"Array UInt8", "UInt32"}},
 	"splat_u8x16": {"splat", []string{"UInt8"}},
 	"eq_u8x16":    {"eqMask", []string{leanByteVector, leanByteVector}},
+	"and_u8x16":   {"andMask", []string{leanByteVector, leanByteVector}},
 	"or_u8x16":    {"orMask", []string{leanByteVector, leanByteVector}},
 	"any_u8x16":   {"any", []string{leanByteVector}},
 }

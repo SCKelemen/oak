@@ -450,3 +450,19 @@ the four pigeonhole proofs, 0.45% less on the satisfiable unit chain, and
 0.43% more on planted 3-SAT. Hosted C ranged from 0.50% less to 0.68% more
 across these controls. Both returned the same checked models and certificates
 across 1,520 timed processes. [SAT control samples and fixture hashes](downward-sift-arm64-2026-11-29.json).
+
+A direct comparison against the solver before all four changes (bounded
+certificate writes, compact root replay, upward sift, and downward sift) used
+the same compiler and identical staged files apart from `sat.oak`. Each proof
+ran in 100 paired processes per build configuration.
+
+| Complete proof request | Mixed ARM64, cumulative CPU change | Hosted C, cumulative CPU change |
+| --- | ---: | ---: |
+| Subtype completeness | −7.00% | −3.35% |
+| Subtype soundness | −8.59% | −4.45% |
+| Alignment minimality | −4.88% | −1.29% |
+| Subtraction under bounds | −12.18% | −3.75% |
+| Offset under bound | −10.13% | −2.78% |
+
+All 2,000 processes matched the same checked result and certificate bytes.
+[Paired samples for the four changes together](downward-sift-arm64-2026-11-29.json).

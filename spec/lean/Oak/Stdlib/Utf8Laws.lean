@@ -1,4 +1,5 @@
 import Oak.Stdlib.Utf8Extracted
+import Std.Tactic.BVDecide
 
 /-!
 # Oak.Stdlib.Utf8Laws — laws of the extracted `utf8` leaf
@@ -13,8 +14,9 @@ What is proved here: the scalar-value predicate and the encoded width are
 exactly their Unicode definitions for every `u32`; the three lookup tables
 hold exactly the lead classes, widths, and second-byte ranges of Unicode
 Table 3-7, for all 256 lead bytes; the kernel's verdict on one representative
-of each kind of row and of each ill-formed class; and the empty-input results
-of the two scans.
+of each kind of row and of each ill-formed class. The ASCII run scan
+terminates at the first high byte or the view end. Both public scans have
+the specified empty-input results.
 
 What is not proved here: the composition, that `utf8_sequence_width` is
 nonzero exactly on the well-formed sequences of `Oak.Utf8Validity.Seq` for
@@ -218,6 +220,130 @@ theorem sequence_width_invalid_lead (fuel : Nat) :
 theorem sequence_width_truncated (fuel : Nat) :
     utf8_sequence_width 0xE2 0x82 0 0 fuel = some 0 := by
   rw [sequence_width_fuel]; decide +kernel
+
+/-! ## The ASCII run consumed by count -/
+
+private theorem high_bit_clear (b : UInt8) : b &&& 128 = 0 ↔ b < 128 := by
+  bv_decide
+
+private theorem no_high_bits_iff (src : Array UInt8) (at_ : UInt32) :
+    Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.andMask (Oak.Simd.Bytes16.load src at_)
+      (Oak.Simd.Bytes16.splat 128)) = false ↔
+    ∀ i < 16, src.getD (at_.toNat + i) 0 < 128 := by
+  simp [Oak.Simd.Bytes16.any, Vector.any_eq_false, Oak.Simd.Bytes16.andMask,
+    Oak.Simd.Bytes16.splat, Oak.Simd.Bytes16.load, high_bit_clear]
+
+/-- The extracted fast path accepts exactly the complete 16-byte ASCII blocks. -/
+theorem ascii_block_iff (src : Array UInt8) (at_ : UInt32) (fuel : Nat)
+    (sizeFits : src.size < 2^32) :
+    utf8_pkg_ascii_block src at_ fuel = some true ↔
+      at_.toNat + 16 ≤ src.size ∧ ∀ i < 16, src.getD (at_.toNat + i) 0 < 128 := by
+  have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
+  by_cases large : (16 : UInt32) ≤ src.size.toUInt32
+  · have hsub : (src.size.toUInt32 - 16).toNat = src.size - 16 := by
+      rw [UInt32.toNat_sub_of_le _ _ large, hs]; rfl
+    have hlarge : 16 ≤ src.size := by simpa [UInt32.le_iff_toNat_le, hs] using large
+    by_cases within : at_ ≤ src.size.toUInt32 - 16
+    · have fits : at_.toNat + 16 ≤ src.size := by
+        rw [UInt32.le_iff_toNat_le, hsub] at within
+        omega
+      simp [utf8_pkg_ascii_block, large, within, fits, no_high_bits_iff]
+    · have short : ¬at_.toNat + 16 ≤ src.size := by
+        rw [UInt32.le_iff_toNat_le, hsub] at within
+        omega
+      simp [utf8_pkg_ascii_block, large, within, short]
+  · have short : ¬at_.toNat + 16 ≤ src.size := by
+      simp [UInt32.le_iff_toNat_le, hs] at large
+      omega
+    simp [utf8_pkg_ascii_block, large, short]
+
+/-- Every byte advanced over is ASCII, and both offsets stay within the view. -/
+private def AsciiSpan (src : Array UInt8) (a b : UInt32) : Prop :=
+  a.toNat ≤ b.toNat ∧ b.toNat ≤ src.size ∧
+    ∀ i, a.toNat ≤ i → i < b.toNat → src.getD i 0 < 128
+
+private theorem span_refl {src : Array UInt8} {a : UInt32} (h : a.toNat ≤ src.size) :
+    AsciiSpan src a a := ⟨Nat.le_refl _, h, by omega⟩
+
+private theorem span_trans {src : Array UInt8} {a b c : UInt32}
+    (h₁ : AsciiSpan src a b) (h₂ : AsciiSpan src b c) : AsciiSpan src a c := by
+  obtain ⟨hab, _, left⟩ := h₁
+  obtain ⟨hbc, hc, right⟩ := h₂
+  refine ⟨Nat.le_trans hab hbc, hc, ?_⟩
+  intro i ai ic
+  by_cases h : i < b.toNat
+  · exact left i ai h
+  · exact right i (by omega) ic
+
+private theorem block_loop_span (src : Array UInt8) (sizeFits : src.size < 2^32)
+    (fuel : Nat) (a : UInt32) (start : a.toNat ≤ src.size) (enough : src.size - a.toNat < fuel) :
+    ∃ b, utf8_pkg_ascii_end.loop1 src a fuel = some b ∧ AsciiSpan src a b := by
+  induction fuel generalizing a with
+  | zero => omega
+  | succ fuel ih =>
+    have total : ∃ flag, utf8_pkg_ascii_block src a fuel = some flag := by
+      unfold utf8_pkg_ascii_block
+      split <;> simp
+    obtain ⟨flag, h⟩ := total
+    cases flag with
+    | false => exact ⟨a, by simp [utf8_pkg_ascii_end.loop1, h], span_refl start⟩
+    | true =>
+      obtain ⟨fits, lanes⟩ := (ascii_block_iff src a fuel sizeFits).mp h
+      have next : (a + 16).toNat = a.toNat + 16 := by
+        rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by simpa using Nat.lt_of_le_of_lt fits sizeFits)]
+        rfl
+      obtain ⟨b, done_, rest⟩ := ih (a + 16) (by omega) (by omega)
+      refine ⟨b, by simpa [utf8_pkg_ascii_end.loop1, h] using done_, span_trans ?_ rest⟩
+      refine ⟨by omega, by omega, ?_⟩
+      intro i ai ib
+      have key := lanes (i - a.toNat) (by omega)
+      rwa [Nat.add_sub_of_le ai] at key
+
+private theorem tail_loop_span (src : Array UInt8) (sizeFits : src.size < 2^32)
+    (fuel : Nat) (a : UInt32) (start : a.toNat ≤ src.size) (enough : src.size - a.toNat < fuel) :
+    ∃ b, utf8_pkg_ascii_end.loop2 src a fuel = some b ∧ AsciiSpan src a b ∧
+      (b.toNat = src.size ∨ 128 ≤ src.getD b.toNat 0) := by
+  have hs : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
+  induction fuel generalizing a with
+  | zero => omega
+  | succ fuel ih =>
+    by_cases step : a < src.size.toUInt32 ∧ src.getD a.toNat 0 < 128
+    · obtain ⟨before, byte⟩ := step
+      have bounds : a.toNat < src.size := by simpa [UInt32.lt_iff_toNat_lt, hs] using before
+      have next : (a + 1).toNat = a.toNat + 1 := by
+        rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by change a.toNat + 1 < 2^32; omega)]
+        rfl
+      have cont : (decide (a < src.size.toUInt32) && decide (src.getD a.toNat 0 < 128)) = true :=
+        Bool.and_eq_true_iff.mpr ⟨decide_eq_true before, decide_eq_true byte⟩
+      obtain ⟨b, done_, rest, stop⟩ := ih (a + 1) (by omega) (by omega)
+      refine ⟨b, by rw [utf8_pkg_ascii_end.loop2, cont]; exact done_,
+        span_trans ?_ rest, stop⟩
+      refine ⟨by omega, by omega, ?_⟩
+      intro i ai ib
+      have : i = a.toNat := by omega
+      simpa [this] using byte
+    · have halt : (decide (a < src.size.toUInt32) && decide (src.getD a.toNat 0 < 128)) = false := by
+        simpa using step
+      refine ⟨a, by rw [utf8_pkg_ascii_end.loop2, halt]; rfl, span_refl start, ?_⟩
+      by_cases atEnd : a.toNat = src.size
+      · exact Or.inl atEnd
+      · have before : a < src.size.toUInt32 := by rw [UInt32.lt_iff_toNat_lt, hs]; omega
+        have stopped : ¬src.getD a.toNat 0 < 128 := fun small => step ⟨before, small⟩
+        exact Or.inr (by rw [UInt8.le_iff_toNat_le]; rw [UInt8.lt_iff_toNat_lt] at stopped; omega)
+
+/-- Within an Oak byte view, the extracted scan terminates at the first non-ASCII
+byte or the end of the view. Every skipped byte contributes one UTF-8 scalar. -/
+theorem ascii_end_spec (src : Array UInt8) (a : UInt32) (fuel : Nat)
+    (sizeFits : src.size < 2^32) (start : a.toNat ≤ src.size) (enough : src.size - a.toNat < fuel) :
+    ∃ b, utf8_pkg_ascii_end src a fuel = some b ∧
+      a.toNat ≤ b.toNat ∧ b.toNat ≤ src.size ∧
+      (∀ i, a.toNat ≤ i → i < b.toNat → src.getD i 0 < 128) ∧
+      (b.toNat = src.size ∨ 128 ≤ src.getD b.toNat 0) := by
+  obtain ⟨mid, blocks, first⟩ := block_loop_span src sizeFits fuel a start enough
+  have ordered := first.1
+  obtain ⟨b, tail_, second, stop⟩ := tail_loop_span src sizeFits fuel mid first.2.1 (by omega)
+  have span := span_trans first second
+  exact ⟨b, by simp [utf8_pkg_ascii_end, blocks, tail_], span.1, span.2.1, span.2.2, stop⟩
 
 /-! ## The scans on empty input -/
 
