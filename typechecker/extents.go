@@ -1745,8 +1745,9 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	// operand, `limit < K + 1` from a literal, and a binding operand's own
 	// live bounds — so a loop `while i < limit` proves `v[i]`
 	// (docs/spec/50-borrowing.md, minimum through a conditional; Zig's
-	// bounded slice loop spelled in Oak).
-	if x, y, isMin := conditionalMin(decl.Value); isMin {
+	// bounded slice loop spelled in Oak). It is a minimum only when each
+	// operand is one value (singleValue).
+	if x, y, isMin := conditionalMin(decl.Value); isMin && tc.singleValue(x) && tc.singleValue(y) {
 		var facts []extentFact
 		for _, operand := range []ast.Expression{x, y} {
 			if container, isLen := lenOf(operand); isLen && tc.localBinding(container) {
@@ -2576,9 +2577,33 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	tc.recordCheckedIndexProof(call.Token, name, nil, "index-window-in-extent", "Oak.ExtentsRefinement.indexUnder_sound", "lanes="+strconv.FormatInt(lanes, 10))
 }
 
+// singleValue reports whether an operand of a minimum yields the same value
+// each time it is evaluated, and has no effect: a literal or a top-level
+// integer no statement writes, a local binding or a field path rooted at
+// one, or the length of a local binding or of a top-level owned array.
+// `x < y ? x | y` evaluates the operand it yields twice, once in the
+// condition and once in the arm, so it is the smaller of the two only for
+// such operands. A call, an atomic load, a global variable (which a call
+// may write) and any expression that holds one are refused:
+// `next() < len(v) ? next() | len(v)` is whatever the second call returns,
+// and `limit <= len(v)` taken from its length operand let a loop under
+// `i < limit` read past v (docs/spec/50-borrowing.md, minimum through a
+// conditional).
+func (tc *TypeChecker) singleValue(operand ast.Expression) bool {
+	if _, isConst := tc.extentConstant(operand); isConst {
+		return true
+	}
+	if container, isLen := lenOf(operand); isLen {
+		return tc.localBinding(container) || tc.globalStaticArray(container)
+	}
+	name, isPath := pathOf(operand)
+	return isPath && tc.localBinding(name)
+}
+
 // conditionalMin reads a minimum spelled as a Bool conditional: `a < b ? a
 // | b`, `a <= b ? a | b`, `a > b ? b | a`, `a >= b ? b | a` (the taken arm
-// is the smaller operand). It returns the two operands.
+// is the smaller operand). It returns the two operands; the declaration
+// rule accepts them only when each is one value (singleValue).
 func conditionalMin(expr ast.Expression) (x, y ast.Expression, ok bool) {
 	match, isMatch := expr.(*ast.MatchExpression)
 	if !isMatch || match.Scrutinee == nil || len(match.Arms) != 2 {

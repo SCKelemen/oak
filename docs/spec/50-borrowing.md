@@ -1410,6 +1410,19 @@ bounded slice, spelled in Oak). Pinned with the guarded, folded,
 saturated, and doubly read shapes in `compiler/e2e_bounded_loops_test.go`:
 none carries `oak_index`.
 
+Each operand must be one value: a literal or a top-level integer that no
+statement writes, a local binding or a field path rooted at one, or `len`
+of a local binding or of a top-level owned array. The conditional
+evaluates the operand it yields twice, once in the condition and once in
+the arm, so it is the smaller of the two only when both evaluations agree
+and neither has an effect. `next() < len(v) ? next() | len(v)` is whatever
+the second call returns. A call, an atomic load, a global variable (which
+a call may write), and any expression that holds one are therefore not
+operands of a minimum: the declaration establishes nothing, and a loop
+under `i < limit` keeps its checks. There is no rule for a maximum
+(`typechecker/extents_minimum_test.go`,
+`compiler/e2e_minimum_operands_test.go`).
+
 **Proof through a helper.** Facts do not cross a call: `byte_at(buf, i)`
 inside a guarded loop is checked inside `byte_at`, whose parameter is
 unconstrained. The code-emitting stages therefore inline every private
