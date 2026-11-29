@@ -784,7 +784,7 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	body := cloneExpression(cand.body).(*ast.BlockExpression)
 	stampSemanticContext(reflect.ValueOf(body), context)
-	renameBindings(reflect.ValueOf(body), rename)
+	renameBindings(reflect.ValueOf(body), rename, prefix)
 	if len(substitute) > 0 {
 		substituteBindings(reflect.ValueOf(body), substitute)
 	}
@@ -919,6 +919,10 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// Quantifier binders exist only inside this body.
+			collectDeclaredNames(reflect.ValueOf(n.Body), into)
+			return false
 		case *ast.FunctionParameter:
 			if n.Name != nil {
 				into[n.Name.Value] = true
@@ -949,6 +953,10 @@ func collectDeclaredNames(v reflect.Value, into map[string]bool) {
 func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// Quantifier binders exist only inside this body.
+			collectDeclaredTypes(reflect.ValueOf(n.Body), into)
+			return false
 		case *ast.FunctionParameter:
 			if n.Name != nil && n.Type != nil && !n.Variadic {
 				into[n.Name.Value] = n.Type
@@ -989,6 +997,17 @@ func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expressio
 func collectReferencedNames(v reflect.Value, into map[string]bool) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			body := map[string]bool{}
+			collectReferencedNames(reflect.ValueOf(n.Body), body)
+			for _, binder := range n.Binders {
+				delete(body, binder.Name.Value)
+				collectReferencedNames(reflect.ValueOf(binder.Type), into)
+			}
+			for name := range body {
+				into[name] = true
+			}
+			return false
 		case *ast.Identifier:
 			into[n.Value] = true
 		case *ast.IndexExpression:
@@ -1194,9 +1213,25 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
 // renameBindings applies rename to every identifier occurrence that names a
 // binding: member labels, variant names, field accessors, and the type
 // annotations of declarations are left alone.
-func renameBindings(v reflect.Value, rename map[string]string) {
+func renameBindings(v reflect.Value, rename map[string]string, prefix string) {
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
+		case *ast.QuantifierExpression:
+			// The annotations are outside the binder scope. Only the body
+			// sees the fresh names, including under another quantifier.
+			inner := make(map[string]string, len(rename)+len(n.Binders))
+			for name, target := range rename {
+				inner[name] = target
+			}
+			nested := prefix + "q_"
+			for _, binder := range n.Binders {
+				from := binder.Name.Value
+				to := nested + from
+				inner[from] = to
+				binder.Name.Value, binder.Name.Token.Literal = to, to
+			}
+			renameBindings(reflect.ValueOf(n.Body), inner, nested)
+			return false
 		case *ast.Identifier:
 			if to, ok := rename[n.Value]; ok {
 				n.Value = to
@@ -1204,14 +1239,14 @@ func renameBindings(v reflect.Value, rename map[string]string) {
 			}
 		case *ast.IndexExpression:
 			if n.Dot {
-				renameBindings(reflect.ValueOf(n.Left), rename)
+				renameBindings(reflect.ValueOf(n.Left), rename, prefix)
 				return false
 			}
 		case *ast.FieldAccessorExpression:
 			return false
 		case *ast.VariantPattern:
 			if n.Payload != nil {
-				renameBindings(reflect.ValueOf(n.Payload), rename)
+				renameBindings(reflect.ValueOf(n.Payload), rename, prefix)
 			}
 			return false
 		case *ast.VariableDeclaration:
@@ -1221,7 +1256,7 @@ func renameBindings(v reflect.Value, rename map[string]string) {
 					n.Name.Token.Literal = to
 				}
 			}
-			renameBindings(reflect.ValueOf(n.Value), rename)
+			renameBindings(reflect.ValueOf(n.Value), rename, prefix)
 			return false
 		case *ast.BindingPattern:
 			if n.Name != nil {

@@ -86,3 +86,28 @@ main: (): u32 { n: u32 = 0; cursor: [1]u32; ` + test.body + " }"
 		})
 	}
 }
+
+func TestQuantifierInliningUsesLexicalBinders(t *testing.T) {
+	tests := []struct{ name, source string }{
+		{"binder and nominal type", `Color: type = Red | Blue
+check_holds: (): Bool = exists (Color: Bool, c: Color) { Color && c == .Blue }
+main: (): u32 = check_holds() ? 42 | 0`},
+		{"outer value and inner binder", `value: Bool = true
+check_holds: (): Bool { ok := exists (value: Bool) { !value }; value && ok }
+main: (): u32 = check_holds() ? 42 | 0`},
+		{"caller name and inner binder", `check_holds: (other: Bool): Bool = exists (b: Bool) { b && other }
+main: (): u32 { b: Bool = false; check_holds(b) ? 0 | 42 }`},
+		{"nested shadow", `check_holds: (b: Bool): Bool = b && forall (b: Bool) { b || exists (b: Bool) { !b } }
+main: (): u32 = check_holds(true) ? 42 | 0`},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := interpretChecked(t, test.source); got != 42 {
+				t.Fatalf("interpreter %d, want 42", got)
+			}
+			if got, abnormal := buildAndRun(t, "quantifier_bindings", test.source); abnormal || got != 42 {
+				t.Fatalf("C %d, abnormal %t, want 42", got, abnormal)
+			}
+		})
+	}
+}
