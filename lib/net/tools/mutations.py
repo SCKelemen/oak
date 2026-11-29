@@ -83,6 +83,12 @@ def main():
             ("field.next != u32(0)", "field.size != u32(0)", "7291"),
             ("last(src, number, wire, text_field)", "last(src, number, wire, false)", "7295"),
         ])
+        check_oak_mutations(args.oak, scratch / "repeated", "protobuf", "examples/protobuf/repeated_test.oak",
+                            "TestRepeatedWindows", [
+            ("field.number == number && field.wire == u32(2)", "field.number == number", "7411"),
+            ("is_valid_utf8(subslice(src, field.start, field.size)) ? .Ok(item)",
+             "true ? .Ok(item)", "7413"),
+        ])
         check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
                             "TestUrlIPLiteral", [
             ("valid = !compressed", "valid = true", "274"),

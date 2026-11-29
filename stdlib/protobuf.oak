@@ -13,6 +13,10 @@ Word: type = struct { bits: u64, next: u32, valid: Bool }
 // Protobuf readers accept padded varints. The existing Oak varint encoder
 // emits the shortest form, and its canonical-only reader has a stricter contract.
 read_word: (src: []u8, offset: u32): Word {
+  // Small field tags, lengths, and varint values fit in the first byte.
+  offset < len(src) && src[offset] < u8(128) ? {
+    return Word { bits: u64(src[offset]), next: offset + u32(1), valid: true }
+  }
   at: u32 = offset
   width: u32 = u32(0)
   bits: u64 = u64(0)
@@ -112,6 +116,38 @@ pub has_field: (src: []u8, number: u32, kind: FieldKind): Result[Bool, Error] {
 }
 
 pub Window: type = struct { start: u32, size: u32 }
+
+// Start at zero or a previous Field.next. Return the first matching
+// length-delimited record, leaving later bytes for the next call.
+pub next_bytes: (src: []u8, offset: u32, number: u32): Result[Option[Field], Error] {
+  offset > len(src) || !valid_number(number) ? { .Err(.Malformed) } | {
+    at: u32 = offset
+    result: Result[Option[Field], Error] = .Ok(.None)
+    scanning: Bool = true
+    while at < len(src) && scanning {
+      read(src, at) ?
+        | .Err(e) => { result = .Err(e); scanning = false }
+        | .Ok(field) => {
+          at = field.next
+          field.number == number && field.wire == u32(2) ? {
+            result = .Ok(.Some(field))
+            scanning = false
+          }
+        }
+    }
+    result
+  }
+}
+
+pub next_text: (src: []u8, offset: u32, number: u32): Result[Option[Field], Error] {
+  item: Option[Field] = try next_bytes(src, offset, number)
+  item ?
+    | .None => .Ok(.None)
+    | .Some(field) => {
+      is_valid_utf8(subslice(src, field.start, field.size)) ? .Ok(item) | .Err(.Malformed)
+    }
+}
+
 pub get_bytes: (src: []u8, number: u32): Result[Window, Error] {
   field: Field = try last(src, number, u32(2), false)
   .Ok(Window { start: field.start, size: field.size })

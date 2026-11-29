@@ -37,6 +37,16 @@ structure protobuf__Word where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited protobuf__Word := ⟨{ bits := (0 : UInt64), next := (0 : UInt32), valid := false }⟩
 
+inductive Option_protobuf__Field where
+  | Some (payload : protobuf__Field)
+  | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_Option_protobuf__Field_protobuf__Error where
+  | Ok (payload : Option_protobuf__Field)
+  | Err (payload : protobuf__Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Result_protobuf__Field_protobuf__Error where
   | Ok (payload : protobuf__Field)
   | Err (payload : protobuf__Error)
@@ -72,12 +82,17 @@ def protobuf__read_uword.loop1 (src : Array UInt8) (at_ : UInt32) (width : UInt3
     else pure (at_, width, bits, valid)
 
 def protobuf__read_uword (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (protobuf__Word) := do
-  let at_ : UInt32 := offset
-  let width : UInt32 := (0 : UInt32)
-  let bits : UInt64 := (0 : UInt64)
-  let valid : Bool := false
-  let (at_, width, bits, valid) ← protobuf__read_uword.loop1 src at_ width bits valid fuel
-  pure ({ bits := bits, next := at_, valid := valid } : protobuf__Word)
+  let r1 ← (
+    if ((decide (offset < (src.size.toUInt32))) && (decide ((src.getD offset.toNat (0 : UInt8)) < (128 : UInt8)))) then (do
+      pure ({ bits := ((src.getD offset.toNat (0 : UInt8)).toUInt64), next := (offset + (1 : UInt32)), valid := true } : protobuf__Word))
+    else (do
+      let at_ : UInt32 := offset
+      let width : UInt32 := (0 : UInt32)
+      let bits : UInt64 := (0 : UInt64)
+      let valid : Bool := false
+      let (at_, width, bits, valid) ← protobuf__read_uword.loop1 src at_ width bits valid fuel
+      pure ({ bits := bits, next := at_, valid := valid } : protobuf__Word)))
+  pure r1
 
 def protobuf__valid_unumber (number : UInt32) (fuel : Nat) : Option (Bool) := do
   pure ((decide (number > (0 : UInt32))) && (decide (number <= (536870911 : UInt32))))
@@ -121,6 +136,41 @@ def protobuf__read (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (
           pure r6))
       pure r4))
   pure r3
+
+def protobuf__next_ubytes.loop1 (src : Array UInt8) (number : UInt32) (at_ : UInt32) (result : Result_Option_protobuf__Field_protobuf__Error) (scanning : Bool) : Nat → Option (UInt32 × Result_Option_protobuf__Field_protobuf__Error × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((decide (at_ < (src.size.toUInt32))) && scanning) then do
+      let r3 ← protobuf__read src at_ fuel
+      let (at_, result, scanning) ← (match r3 with
+        | (.Err e) => (do
+          let result := (Result_Option_protobuf__Field_protobuf__Error.Err e)
+          let scanning := false
+          pure (at_, result, scanning))
+        | (.Ok field) => (do
+          let at_ := field.next
+          let (result, scanning) ← (if ((field.number == number) && (field.wire == (2 : UInt32))) then (do
+              let result := (Result_Option_protobuf__Field_protobuf__Error.Ok (Option_protobuf__Field.Some field))
+              let scanning := false
+              pure (result, scanning))
+            else (do
+              pure (result, scanning)))
+          pure (at_, result, scanning)))
+      protobuf__next_ubytes.loop1 src number at_ result scanning fuel
+    else pure (at_, result, scanning)
+
+def protobuf__next_ubytes (src : Array UInt8) (offset : UInt32) (number : UInt32) (fuel : Nat) : Option (Result_Option_protobuf__Field_protobuf__Error) := do
+  let r1 ← protobuf__valid_unumber number fuel
+  let r2 ← (
+    if ((decide (offset > (src.size.toUInt32))) || (!r1)) then (do
+      pure (Result_Option_protobuf__Field_protobuf__Error.Err protobuf__Error.Malformed))
+    else (do
+      let at_ : UInt32 := offset
+      let result : Result_Option_protobuf__Field_protobuf__Error := (Result_Option_protobuf__Field_protobuf__Error.Ok Option_protobuf__Field.None)
+      let scanning : Bool := true
+      let (at_, result, scanning) ← protobuf__next_ubytes.loop1 src number at_ result scanning fuel
+      pure result))
+  pure r2
 
 def varint__varint_usize.loop1 (n : UInt32) (rest : UInt64) : Nat → Option (UInt32 × UInt64)
   | 0 => none

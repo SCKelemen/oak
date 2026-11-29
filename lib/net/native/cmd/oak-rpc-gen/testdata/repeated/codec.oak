@@ -1,0 +1,36 @@
+package main
+
+svc := import("example.com/check/svc_lists")
+import("protobuf")
+
+put_label: (dst: [*]u8, at: u32, data: []u8): Result[u32, protobuf.Error] {
+  label: string = str_from_utf8(data)
+  svc.put_numbers_labels(dst, at, label)
+}
+
+copy_list: (src: []u8, dst: [*]u8, start: u32,
+  next: ([]u8, u32) -> Result[Option[protobuf.Field], protobuf.Error],
+  put: ([*]u8, u32, []u8) -> Result[u32, protobuf.Error]): Result[u32, protobuf.Error] {
+  offset: u32 = 0
+  end: u32 = start
+  while offset < len(src) {
+    next(src, offset) ?
+      | .Err(e) => { return .Err(e) }
+      | .Ok(item) => {
+        item ?
+          | .None => { return .Ok(end) }
+          | .Some(f) => {
+            put(dst, end, subslice(src, f.start, f.size)) ?
+              | .Ok(n) => { end = n }
+              | .Err(e) => { return .Err(e) }
+            offset = f.next
+          }
+      }
+  }
+  .Ok(end)
+}
+
+normalize: (src: []u8, dst: [*]u8): Result[u32, protobuf.Error] {
+  middle: u32 = try copy_list(src, dst, u32(0), svc.next_numbers_labels, put_label)
+  copy_list(src, dst, middle, svc.next_numbers_chunks, svc.put_numbers_chunks)
+}

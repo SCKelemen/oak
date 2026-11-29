@@ -723,6 +723,7 @@ func init() {
 	register("bits/carry", "go", bitsSetup, bitsCarry)
 	register("bits/mul_wide", "go", bitsSetup, bitsMulWide)
 	register("protobuf/put_fixed64", "go", fixedSetup, putFixed64)
+	register("protobuf/next_bytes", "go", repeatedSetup, nextBytes)
 	register("varint/encode", "go", varintSetup, varintEncode)
 	register("varint/decode", "go", varintSetup, varintDecode)
 	register("varint/decode_signed", "go", varintSetup, varintDecodeSigned)

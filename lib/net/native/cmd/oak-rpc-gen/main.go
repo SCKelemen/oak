@@ -124,7 +124,7 @@ func emitEnum(code *strings.Builder, pkg protoreflect.FullName, enum protoreflec
 	return typ, nil
 }
 
-// Generate accessors for implicit-presence scalars and proto3 optional scalars.
+// Generate scalar accessors and iterators for repeated length-delimited values.
 func emitFields(code *strings.Builder, pkg protoreflect.FullName, messages map[protoreflect.FullName]protoreflect.MessageDescriptor) error {
 	var order []string
 	for name := range messages {
@@ -139,7 +139,8 @@ func emitFields(code *strings.Builder, pkg protoreflect.FullName, messages map[p
 		for j := 0; j < msg.Fields().Len(); j++ {
 			f := msg.Fields().Get(j)
 			optional := f.Syntax() == protoreflect.Proto3 && f.HasOptionalKeyword()
-			if (f.HasPresence() && !optional) || f.IsList() || f.IsMap() {
+			repeated := f.IsList() && f.Syntax() == protoreflect.Proto3 && (f.Kind() == protoreflect.StringKind || f.Kind() == protoreflect.BytesKind)
+			if (f.HasPresence() && !optional) || (f.IsList() && !repeated) || f.IsMap() {
 				continue
 			}
 			name := oakName(string(msg.Name())) + "_" + oakName(string(f.Name()))
@@ -159,12 +160,16 @@ func emitFields(code *strings.Builder, pkg protoreflect.FullName, messages map[p
 				read = fmt.Sprintf("{\n  number: i32 = try protobuf.get_int32(src, %s)\n  .Ok(%s { number: number })\n}", field, typ)
 			case protoreflect.StringKind, protoreflect.BytesKind:
 				typ, resultType, fieldKind = "[]u8", "protobuf.Window", "Bytes"
-				value, get := "value", "get_bytes"
+				value, codec := "value", "bytes"
 				if f.Kind() == protoreflect.StringKind {
-					typ, value, get, fieldKind = "string", "str_bytes(value)", "get_text", "Text"
+					typ, value, codec, fieldKind = "string", "str_bytes(value)", "text", "Text"
 				}
 				write = fmt.Sprintf("protobuf.put_bytes(dst, offset, %s, %s)", field, value)
-				read = fmt.Sprintf("protobuf.%s(src, %s)", get, field)
+				if repeated {
+					read = fmt.Sprintf("protobuf.next_%s(src, offset, %s)", codec, field)
+				} else {
+					read = fmt.Sprintf("protobuf.get_%s(src, %s)", codec, field)
+				}
 			case protoreflect.Uint64Kind, protoreflect.Uint32Kind, protoreflect.BoolKind:
 				fieldKind = "Varint"
 				typ, write, read = "u64", "value", ".Ok(bits)"
@@ -192,7 +197,11 @@ func emitFields(code *strings.Builder, pkg protoreflect.FullName, messages map[p
 			}
 			names[name] = true
 			fmt.Fprintf(&fields, "\n// %s, field %d.\npub put_%s: (dst: [*]u8, offset: u32, value: %s): Result[u32, protobuf.Error] =\n  %s\n", f.FullName(), f.Number(), name, typ, write)
-			fmt.Fprintf(&fields, "pub get_%s: (src: []u8): Result[%s, protobuf.Error] = %s\n", name, resultType, read)
+			if repeated {
+				fmt.Fprintf(&fields, "pub next_%s: (src: []u8, offset: u32): Result[Option[protobuf.Field], protobuf.Error] = %s\n", name, read)
+			} else {
+				fmt.Fprintf(&fields, "pub get_%s: (src: []u8): Result[%s, protobuf.Error] = %s\n", name, resultType, read)
+			}
 			if optional {
 				fmt.Fprintf(&fields, "pub has_%s: (src: []u8): Result[Bool, protobuf.Error] = protobuf.has_field(src, %s, .%s)\n", name, field, fieldKind)
 			}

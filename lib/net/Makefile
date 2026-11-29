@@ -57,8 +57,8 @@ test: oakcurl fuzz-http fuzz-net test-text
 	cd native && OAK="$(OAK)" go test -race -count=1 ./...
 	cd native && go test -run '^$$' -fuzz '^FuzzUnaryRead$$' -fuzztime=3s -parallel=2
 	"$(OAK)" test --seed 42 --runs 500 ../../examples/protobuf
-	"$(OAK)" test --fuzz '^Fuzz(WireFields|SignedFields|FixedFieldBits|PresenceText)$$' --seed 42 --runs 1000 ../../examples/protobuf
-	"$(OAK)" test --sim '^Sim(SignedFieldMerge|FixedFieldChunks|PresenceChunks|OpenEnumUpdates)$$' --seed 42 --runs 500 ../../examples/protobuf
+	"$(OAK)" test --fuzz '^Fuzz(WireFields|SignedFields|FixedFieldBits|PresenceText|RepeatedWindows)$$' --seed 42 --runs 1000 ../../examples/protobuf
+	"$(OAK)" test --sim '^Sim(SignedFieldMerge|FixedFieldChunks|PresenceChunks|OpenEnumUpdates|RepeatedChunks)$$' --seed 42 --runs 500 ../../examples/protobuf
 	"$(OAK)" test --seed 42 --runs 100 ../../examples/networking
 	"$(OAK)" test --fuzz '^FuzzHealthEnumRoundTrip$$' --seed 42 --runs 1000 ../../examples/networking
 	"$(OAK)" test --seed 42 --runs 100 ../../cmd/oakcurl

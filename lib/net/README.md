@@ -125,8 +125,25 @@ For a single pass over many fields, advance with `protobuf.read(src, offset)`
 and its returned `next` offset.
 [Echo schema](../../examples/networking/echo.proto) · [Protobuf field presence](https://protobuf.dev/programming-guides/field_presence/)
 
+For a proto3 `repeated string` or `repeated bytes` field, call its generated
+`put_` function once per element, passing the offset returned by the previous
+write. To read Echo labels, start with `svc_echo.next_message_labels(src, u32(0))`
+and pass `field.next` on each subsequent call. Each `.Ok(.Some(field))` gives
+one element in wire order, including empty elements. Read its bytes with
+`subslice(src, field.start, field.size)` while the input buffer is available.
+This takes one pass for the selected field and uses no list or payload copies.
+String readers validate each selected element as UTF-8. Byte readers accept
+arbitrary data. A read stops at the next match. Drain the iterator to
+`.Ok(.None)` to check the framing of the remaining input.
+
+Run `oak test --run '^TestRepeatedEcho$' examples/networking` for a generated
+client test that writes interleaved string and byte fields, checks the request
+against an in-memory peer, and iterates its reply. To replay fragmented input,
+run `oak test --sim '^SimRepeatedChunks$' --seed 42 examples/protobuf`.
+[Echo application test](../../examples/networking/repeated_test.oak) · [Protobuf repeated elements](https://protobuf.dev/programming-guides/encoding/#repeated-elements)
+
 Service methods also accept externally serialized protobuf messages. Applications
-using maps, repeated fields, oneofs, closed enums, or nested messages
+using maps, other repeated field types, oneofs, closed enums, or nested messages
 supply their own message codecs. The Oak field reader
 handles wire types 0, 1, 2, and 5 and reports deprecated groups as unsupported.
 [Generated example](../../examples/networking/svc_echo/service.oak) · [Protobuf wire format](https://protobuf.dev/programming-guides/encoding/)

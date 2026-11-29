@@ -4,6 +4,8 @@ package oak.echo.v1;
 message Message {
   string text = 1;
   optional uint32 sequence = 2;
+  repeated string labels = 3;
+  repeated bytes chunks = 4;
 }
 service Echo {
   rpc Unary(Message) returns (Message);
