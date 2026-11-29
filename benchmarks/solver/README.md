@@ -172,4 +172,13 @@ two runs within each alternating pair on a shared host. There were 12 pairs
 for hosted C and 16 for Oak native. Each prebuilt solver produced identical
 output on every timed input. The 4,096-root workload improved in all pairs.
 The two subtype obligations improved in 15 and 14 of their 16 pairs.
-[All six SAT workloads, five specification obligations, timings and hashes](root-hints-arm64-2026-11-29.json).
+
+A separate run used the production clause-engine protocol for the two subtype
+obligations. Each prebuilt solver lowered the expression to clauses in Oak,
+searched, checked its binary LRAT record in Oak, and wrote the record. Across
+32 alternating pairs, `is_subtype_complete` took 40.46 → 38.80 ms median CPU
+(3.2% lower within pairs), and `is_subtype_sound` took 44.92 → 43.90 ms (2.1%
+lower). For every run, both stdout and the binary certificate matched a result
+independently validated against the original clauses. The Oak and Go checkers
+agreed on all 6,747 and 7,714 proof additions, respectively.
+[Inputs, output hashes and paired timings for all three comparisons](root-hints-arm64-2026-11-29.json).
