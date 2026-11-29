@@ -118,7 +118,9 @@ a timeout only if it times out every time; the result counts the re-executions
 (`timeout_retries`). `--timeout-retries 0` reports every timeout at once, for
 hunting a hang that is itself intermittent. `--cover 1:10,2:1` requires sample counts for IDs emitted
 by `testing_classify`. Rejected inputs never count as passes. Use `--sanitize`
-when your C compiler supports address/undefined-behavior sanitizers.
+(AddressSanitizer and UndefinedBehaviorSanitizer) or `--sanitize=thread`,
+`memory`, `leak`, `hwaddress` where your C compiler and host support them
+(`docs/spec/115-tooling.md` section 1a).
 
 For coverage-guided fuzzing:
 

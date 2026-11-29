@@ -587,6 +587,33 @@ bytes written from that offset. Complete the refill before moving the reader
 or asking for another outcome.
 [Public examples](../../stdlib/README.md#buffered-lines-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
 
+### Buffered output
+
+A zero-initialized `bufio.Writer[N]` with `N >= 1` owns a fixed array and
+starts empty. Its pending bytes occupy a single contiguous interval.
+`bufio.write(w, into, src)` returns a `stream.Transfer`. Its count is the
+prefix of this input accepted into the queue or delivered directly. Small
+writes fill the free tail. A full queue is flushed when more input needs
+space. An input larger than the capacity can go straight to the sink when
+the queue is empty. Empty writes make no sink call.
+
+`bufio.flush(w, into)` writes the pending interval, advancing it after each
+short ready write. It returns the number delivered during this call. Every
+non-ready status returns control immediately, including a stop accompanying
+the final byte. Unsent bytes remain queued in order. A subsequent call can
+retry after the application handles the stop. An empty flush returns ready
+with count zero. A nonempty request with a zero-byte ready response yields
+a stall. A count larger than the offer yields failure with cause zero and
+commits zero for that transfer. Earlier valid transfers retain their counts.
+
+For caller-driven I/O, `stage` copies as many input bytes as fit in the free
+tail and returns the count. `pending_bytes` borrows the pending interval.
+Supply its sink outcome to `acknowledge` after the borrow ends. Acknowledging
+a partial transfer adjusts the start offset. Draining the entire interval
+resets both offsets to zero. These operations allocate no storage and the
+writer holds no sink or borrowed view between calls.
+[Public example](../../stdlib/README.md#buffered-output-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
+
 ## 14. Concurrency and parallelism
 
 A sequential collection is not thread-safe by implication. Concurrent variants

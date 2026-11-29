@@ -1,0 +1,50 @@
+{
+  "workload": "readlines, CRLF regular file to /dev/null",
+  "revision": "e8165192f10a62656cba8a871b4030b22f906445",
+  "unbuffered_example_revision": "bb3936ea",
+  "platform": "Apple M5 Max, macOS 26.6, arm64",
+  "compiler": "Apple clang 21.0.0, oak build --opt 2",
+  "input": "262144 repetitions of the five bytes 6f 61 6b 0d 0a",
+  "input_bytes": 1310720,
+  "output_bytes": 1048576,
+  "expected_output_sha256": "716a8a17051c2a6b6cc26f533a4d53de421e5601afd290784c493e19b12b554e",
+  "generated_c_sha256": {
+    "buffered": "bb4f273704509553aef3b84c5a4eeabd3ff8ada8fc0675257f4b60c1ba585ccb",
+    "unbuffered": "a7e7718620b2d407c61142e095dda274513a818dde2818245031e6a9cf6fab07"
+  },
+  "method": "Check the complete stdout of each executable by SHA-256 first. Run each executable twice as warmup, then 12 times in alternating order, reopening the regular file for stdin and redirecting stdout to /dev/null. Measure elapsed time around process execution with time.perf_counter_ns. CPU affinity and system load were uncontrolled.",
+  "samples_ns": {
+    "unbuffered": [
+      4723746500,
+      3983086041,
+      3689650708,
+      4480125875,
+      4762861625,
+      4754311958,
+      4796334125,
+      4112932458,
+      3195969166,
+      3752052417,
+      4057605250,
+      4514999458
+    ],
+    "buffered": [
+      17020625,
+      11497833,
+      12679375,
+      11967417,
+      11202125,
+      11706917,
+      10843333,
+      11428583,
+      12672458,
+      12963959,
+      14519875,
+      11858083
+    ]
+  },
+  "median_ms": {
+    "unbuffered": 4296.5291665,
+    "buffered": 11.91275
+  }
+}

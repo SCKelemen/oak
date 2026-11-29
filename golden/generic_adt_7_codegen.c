@@ -586,7 +586,9 @@ static inline oak_Result_u8_Overflow oak_conv_u8_checked_u32( u32 x ) {
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE oak_Option_u32 oak_first_even( u32 a, u32 b );
 i32 oak_main( void );
 

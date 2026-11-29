@@ -318,4 +318,98 @@ theorem consume_line (s : ReaderState) (item : Line) (fuel : Nat)
     have bound := s.end_.toNat_lt
     rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
 
+/-- Every sink outcome keeps its progress and cause, with the two exceptions
+of an overcount and an unexplained zero on a nonempty request. -/
+theorem checked_write_eq (offered : UInt32) (t : Transfer) (fuel : Nat) :
+    checked_write offered t fuel = some (
+      if t.count > offered then ⟨0, .Failed, 0⟩
+      else if 0 < offered ∧ t.count = 0 ∧ t.status = .Ready then ⟨0, .Stalled, 0⟩
+      else t) := by
+  by_cases over : t.count > offered
+  · simp [checked_write, over, failed]
+  · cases hs : t.status <;> by_cases h : t.count = 0 <;>
+      by_cases pos : 0 < offered <;> simp [checked_write, over, hs, h, pos, is_ready, stalled]
+
+/-- A valid acknowledgement removes exactly the accepted prefix. The empty
+queue is normalized to [0,0) and no offset addition wraps. -/
+theorem drain_conserves (q : Range) (n : UInt32) (fuel : Nat)
+    (valid : q.start ≤ q.end_) (fits : n ≤ q.end_ - q.start) :
+    ∃ r, after_drain q n fuel = some r ∧ r.start ≤ r.end_ ∧
+      r.end_.toNat - r.start.toNat + n.toNat = q.end_.toNat - q.start.toNat ∧
+      (if n = q.end_ - q.start then r = ⟨0, 0⟩
+       else r.start.toNat = q.start.toNat + n.toNat ∧ r.end_ = q.end_) := by
+  have sub := UInt32.toNat_sub_of_le _ _ valid
+  change n.toNat ≤ (q.end_ - q.start).toNat at fits
+  change q.start.toNat ≤ q.end_.toNat at valid
+  have bound := q.end_.toNat_lt
+  have add : (q.start + n).toNat = q.start.toNat + n.toNat := by
+    rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
+  by_cases full : n = q.end_ - q.start
+  · exact ⟨⟨0, 0⟩, by simp [after_drain, full], by decide, by simp [full, sub], by simp [full]⟩
+  · exact ⟨⟨q.start + n, q.end_⟩, by simp [after_drain, full],
+      by change (q.start + n).toNat ≤ q.end_.toNat; omega,
+      by change q.end_.toNat - (q.start + n).toNat + n.toNat = _; omega,
+      by simp [full, add]⟩
+
+-- Transfer the bytes package's copy theorem across the two extracted namespaces.
+private theorem copy_success (dst src out : Array UInt8) (fuel : Nat)
+    (small : dst.size < 2^32) (fits : src.size ≤ dst.size)
+    (copied : Bytes.copy_into dst src fuel = some (.Ok src.size.toUInt32, out)) :
+    copy_into dst src fuel = some (.Ok src.size.toUInt32, out) := by
+  have room : ¬dst.size.toUInt32 < src.size.toUInt32 := by
+    rw [UInt32.lt_iff_toNat_lt, u32_nat _ small, u32_nat _ (by omega)]
+    omega
+  have loops (d : Array UInt8) (i : UInt32) (f : Nat) :
+      copy_into.loop1 d src src.size.toUInt32 i f =
+        Bytes.copy_into.loop1 d src src.size.toUInt32 i f := by
+    induction f generalizing d i with
+    | zero => rfl
+    | succ f ih => simp only [copy_into.loop1, Bytes.copy_into.loop1]; split <;> simp [ih]
+  cases h : Bytes.copy_into.loop1 dst src src.size.toUInt32 0 fuel with
+  | none => simp [Bytes.copy_into, room, h] at copied
+  | some v => obtain ⟨d, i⟩ := v; simpa [copy_into, loops, Bytes.copy_into, room, h] using copied
+
+/-- Staging copies as many bytes as fit after the offset, preserves the
+prefix and every unused tail byte, and returns the exact input count. -/
+theorem stage_prefix (data src : Array UInt8) (at_ : UInt32) (fuel : Nat)
+    (small : data.size < 2^32) (sourceSmall : src.size < 2^32)
+    (valid : at_.toNat ≤ data.size) (budget : min src.size (data.size - at_.toNat) < fuel) :
+    let tail := data.extract at_.toNat data.size
+    let n := min src.size tail.size
+    ∃ dst, stage_bytes data at_ src fuel = some (n.toUInt32, data.extract 0 at_.toNat ++ dst) ∧
+      dst.size = tail.size ∧ ∀ i, dst.getD i 0 = if i < n then src.getD i 0 else tail.getD i 0 := by
+  let tail := data.extract at_.toNat data.size
+  let n := min src.size tail.size
+  have ts : tail.size = data.size - at_.toNat := by simp [tail]
+  have nn := u32_nat n (by dsimp [n]; omega)
+  have ns : n ≤ src.size := Nat.min_le_left _ _
+  have nd : n ≤ tail.size := Nat.min_le_right _ _
+  let chunk := src.extract 0 n
+  have ps : chunk.size = n := by simp [chunk, Nat.min_eq_left ns]
+  obtain ⟨dst, copied, size, get⟩ := Bytes.copy_into_spec tail chunk fuel
+    (by omega) (by omega) (by dsimp [n] at *; omega)
+  have cp := copy_success tail chunk dst fuel (by omega) (by omega) copied
+  have count : (if src.size.toUInt32 < tail.size.toUInt32 then src.size.toUInt32
+      else tail.size.toUInt32) = n.toUInt32 := by
+    simp only [UInt32.lt_iff_toNat_lt, u32_nat _ sourceSmall, u32_nat _ (by omega : tail.size < 2^32)]
+    split <;> rename_i h
+    · simp [n, Nat.min_eq_left (by omega : src.size ≤ tail.size)]
+    · simp [n, Nat.min_eq_right (by omega : tail.size ≤ src.size)]
+  refine ⟨dst, ?_, size, ?_⟩
+  · have last : at_.toNat + dst.size = data.size := by omega
+    unfold stage_bytes
+    simp only [u32_nat _ small, decide_eq_true_eq, show data.extract at_.toNat data.size = tail from rfl,
+      count, nn, UInt32.reduceToNat]
+    change (do let (_, result) ← copy_into tail chunk fuel
+               pure (n.toUInt32, data.extract 0 at_.toNat ++ result ++ data.extract (at_.toNat + result.size) data.size)) = _
+    simp [cp, last, n]
+  · intro i
+    change dst.getD i 0 = if i < n then src.getD i 0 else tail.getD i 0
+    rw [get, ps]
+    by_cases hi : i < n
+    · simp only [hi, if_true]
+      have inside : i < src.size := by omega
+      simp [chunk, Array.getD_eq_getD_getElem?, Nat.min_eq_left ns, hi, inside]
+    · simp [hi]
+
 end Oak.Stdlib.Bufio

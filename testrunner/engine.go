@@ -148,7 +148,9 @@ type Artifact struct {
 	Attempt        int          `json:"attempt"`
 	MaxBytes       int          `json:"max_bytes"`
 	Sanitize       bool         `json:"sanitize"`
-	Signature      string       `json:"signature"`
+	// Sanitizers names a set other than the default (sanitizerRecord).
+	Sanitizers string `json:"sanitizers,omitempty"`
+	Signature  string `json:"signature"`
 	// Row names the failing row of a table target; empty for other kinds.
 	Row   string `json:"row,omitempty"`
 	Input []byte `json:"input"` // JSON base64, including arbitrary invalid UTF-8.

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,6 +64,10 @@ type nativeProgram struct {
 	// emulated processor has, so a realization is selected — and its claim
 	// checked — from a test on any host (docs/spec/93-simd.md section 6.2).
 	emulator []string
+	// env is the cases' environment: nil inherits the runner's; a
+	// sanitized build adds the runtime option defaults the user did not
+	// set (toolchain.Sanitizers.Environment).
+	env []string
 	// resident runs cases through resident harness workers (nativeServe);
 	// idle holds the workers not running a case, workers every one alive.
 	resident bool
@@ -211,6 +216,12 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	// parameterless main needs a result the wrapper returns
 	// (docs/spec/90-backend.md §3a).
 	compilation := packageCompilation(pkg, adapter).WithEntryWrapper()
+	sanitized := len(cfg.sanitizers()) > 0
+	if sanitized {
+		// A report names Oak lines: absolute line directives, read from the
+		// debug information the harness's -g writes.
+		compilation = compilation.WithDebugInfo()
+	}
 	var kernels *metal.Result
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
 		kernels = emitted
@@ -310,9 +321,7 @@ int main(int argc, char **argv) {
 			flags = append(flags, "-static")
 		}
 	}
-	if cfg.Sanitize {
-		flags = append(flags, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
-	}
+	flags = append(flags, cfg.sanitizers().CompileFlags(target.Host())...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
@@ -344,7 +353,11 @@ int main(int argc, char **argv) {
 	// section 3): an unchanged test binary is copied, not recompiled.
 	binary := filepath.Join(dir, "test")
 	cacheKey := ""
-	if identity, err := buildcache.CompilerIdentity(cc); err == nil {
+	// On macOS the debug map a sanitizer symbolizes from is the .dSYM
+	// bundle beside the executable, which the cache does not hold, so a
+	// sanitized build there compiles (as an `oak build --debug` does).
+	cacheable := !(sanitized && runtime.GOOS == "darwin")
+	if identity, err := buildcache.CompilerIdentity(cc); err == nil && cacheable {
 		cacheKey = buildcache.Key("oak-test-v1", hex.EncodeToString(hash[:]), identity)
 	}
 	cached := false
@@ -383,7 +396,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, retries: cfg.TimeoutRetries, starve: cfg.starve, observe: cfg.observe, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -668,6 +681,7 @@ func (p *nativeProgram) execute(index int, input []byte) (result outcome) {
 		defer cancel()
 		argv := append(append([]string{}, p.emulator...), p.bin, strconv.Itoa(index), reportPath)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = p.env
 		cmd.Stdin = bytes.NewReader(input)
 		if starve {
 			// The harness reads its input to the end before it runs the
@@ -890,4 +904,14 @@ func identifierLike(name string) bool {
 		}
 	}
 	return true
+}
+
+// sanitizerEnvironment is the environment of a sanitized test build's
+// cases, or nil (inherit) without sanitizers.
+func sanitizerEnvironment(cfg Config) []string {
+	set := cfg.sanitizers()
+	if len(set) == 0 {
+		return nil
+	}
+	return set.Environment(target.Host(), os.Environ())
 }

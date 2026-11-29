@@ -11,6 +11,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/SCKelemen/oak/target"
+	"github.com/SCKelemen/oak/toolchain"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,22 +56,30 @@ const (
 
 // sanitizerFlags are the review's recipe for the emitted C
 // (docs/notes/v1-review-2026-11/verify-redteam.md, "How the runs were
-// done"): the driver's own flags (cbuild.go, ccFlags) at -O0 with both
-// sanitizers. -fstrict-flex-arrays=3 makes UndefinedBehaviorSanitizer
-// check an array that is the last member of a struct, which is how owned
-// arrays are emitted; without it the loop-wrap cases (MS-6) run clean.
-var sanitizerFlags = []string{
-	"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality", "-w",
-	"-g", "-O0", "-fsanitize=address,undefined", "-fstrict-flex-arrays=3",
-	"-fno-sanitize-recover=all", "-fno-omit-frame-pointer",
+// done"): the driver's own flags (cbuild.go, ccFlags) at -O0, then the
+// sanitizer recipe `oak build --sanitize` and `oak test --sanitize` use
+// (toolchain.Sanitizers.CompileFlags; docs/spec/115-tooling.md section 1a),
+// which includes -fstrict-flex-arrays=3: without it the loop-wrap cases
+// (MS-6) run clean, since owned arrays are a struct's last member.
+var sanitizerFlags = append([]string{"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality", "-w", "-g", "-O0"},
+	toolchain.DefaultSanitizers.CompileFlags(target.Host())...)
+
+// sanitizerEnv is the runtime options `oak run --sanitize` sets: among them
+// detecting a use of a dead frame after its function returned (the borrow
+// findings) and leak detection off on every host, since a leak is not
+// undefined behavior and only some hosts can detect one.
+var sanitizerEnv = toolchain.DefaultSanitizers.Environment(target.Host(), nil)
+
+// firstReport is the first line of a sanitizer report in a program's
+// standard error, or "" (toolchain.ReportedBy).
+func firstReport(stderr string) string {
+	for _, line := range strings.Split(stderr, "\n") {
+		if _, reported := toolchain.ReportedBy(line); reported {
+			return line
+		}
+	}
+	return ""
 }
-
-// sanitizerEnv detects a use of a dead frame after its function returned
-// (the borrow findings) and leaves leak detection off on every host: a
-// leak is not undefined behavior, and only some hosts can detect one.
-const sanitizerEnv = "ASAN_OPTIONS=detect_stack_use_after_return=1:detect_leaks=0"
-
-var sanitizerReport = regexp.MustCompile(`(?m)^.*(ERROR: \w+Sanitizer|runtime error:|SUMMARY: \w+Sanitizer).*$`)
 
 // sanitizerProbe reads inside an array when run without arguments and past
 // it when run with one: the lane exists only where the first run is clean
@@ -217,8 +227,8 @@ func newHarness(t *testing.T) *harness {
 	h.env = append(h.env,
 		"OAKCACHE="+filepath.Join(h.root, "cache"),
 		"TMPDIR="+filepath.Join(h.root, "tmp"),
-		sanitizerEnv,
 	)
+	h.env = append(h.env, sanitizerEnv...)
 
 	if named := os.Getenv(envOak); named != "" {
 		path, err := filepath.Abs(named)
@@ -266,10 +276,10 @@ func (h *harness) findSanitizer(t *testing.T) (clang, missing string) {
 	if run := h.command(t.Context(), dir, clang, args...); run.err != nil || run.exit != 0 {
 		return "", fmt.Sprintf("%s cannot build with -fsanitize=address,undefined: %s", clang, lastLines(run.output(), 3))
 	}
-	if run := h.command(t.Context(), dir, binary); run.err != nil || run.exit != 0 || sanitizerReport.MatchString(run.stderr) {
+	if run := h.command(t.Context(), dir, binary); run.err != nil || run.exit != 0 || firstReport(run.stderr) != "" {
 		return "", fmt.Sprintf("a correct program built by %s with the sanitizers does not run clean: %s", clang, lastLines(run.output(), 3))
 	}
-	if run := h.command(t.Context(), dir, binary, "out-of-bounds"); run.err != nil || !sanitizerReport.MatchString(run.stderr) {
+	if run := h.command(t.Context(), dir, binary, "out-of-bounds"); run.err != nil || firstReport(run.stderr) == "" {
 		return "", fmt.Sprintf("the sanitizers of %s do not report an out-of-bounds read", clang)
 	}
 	return clang, ""
@@ -563,7 +573,7 @@ func (h *harness) execute(ctx context.Context, want Run, dir, binary string) out
 		result.got = "the program did not finish in " + programTimeout.String()
 		return result
 	}
-	if report := sanitizerReport.FindString(run.stderr); report != "" {
+	if report := firstReport(run.stderr); report != "" {
 		result.got = "sanitizer report: " + strings.TrimSpace(report)
 		return result
 	}

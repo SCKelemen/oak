@@ -40,7 +40,9 @@ c_abs: (n: c.Int32): c.Int32 effects { } = c.extern("abs")
 
 An effect is a `Namespace.Name` class (`semir.Effect`); parameterized
 instances (`Memory.Allocate[arena]`) are direction and, per the semantic IR,
-an unparameterized name overlaps all of its instances.
+an unparameterized name overlaps all of its instances. The names a build may
+use are closed: a `forbids` clause and an effect row name declared effects
+only (§2c).
 
 Rules, checked after specialization over the concrete call graph
 (compiler/effects.go):
@@ -52,14 +54,26 @@ Rules, checked after specialization over the concrete call graph
   arguments to free functions. Each specialization inherits the generic
   declaration’s `effects` and `forbids` clauses. Builtins and width conversions
   carry none.
+- A callee that names a function value is a call through the value,
+  whatever binds it: a parameter, a local with or without a type annotation
+  (`f := g`), a package-level binding, a pattern binder (`.Has(f) => f(x)`),
+  the parameter of a function literal, or a function declared inside the
+  body. Whether a binding without a written type holds a function is the
+  type checker's recorded type, a foreign function pointer included. Such a
+  call is known by the effect row of the value's declared type (§2a) and is
+  unknown without one; nothing is inferred from the initializer, which an
+  assignment may replace. A pattern binder and a function declared inside a
+  body have no row, and a pattern binder hides a function or an enclosing
+  binding of its name. A name that nothing binds is a builtin or a
+  conversion.
 - `forbids { E }` rejects the program when `E` is reachable (`OAK-E0101`,
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).
 - Facts are never guessed. An extern (`c.extern`) or asm-backed declaration
   without an `effects` clause has unknown effects, and so does a call
-  through a function value (a parameter or local of function type); a
-  `forbids` that reaches either is rejected (`OAK-E0103`). `effects { }` on
-  an extern asserts it performs none, on the author's authority.
+  through a function value whose type has no row; a `forbids` that reaches
+  either is rejected (`OAK-E0103`). `effects { }` on an extern asserts it
+  performs none, on the author's authority.
 - Clauses have no runtime representation and no effect on layout or ABI.
 
 Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate` and
@@ -98,7 +112,11 @@ analysis:
   (`OAK-E0105`) when a caller supplies a callback argument, a declaration
   initializes a callback, a record literal initializes a callback field, or
   an assignment replaces a callback in a local, parameter, or record field.
-  The destination row belongs to the binding or field being written.
+  The destination row belongs to the binding or field being written. A
+  package-level binding is a binding like a local one: its initializer, a
+  record literal in it, and an assignment to it are checked. The callback
+  argument is that of a function or method called by name, or of a function
+  literal called where it is written.
   The value's reachable effects — declared clauses, rows of the values
   it calls, transitively through its callees after specialization — must
   all lie in the row, and must be known: a value that reaches an undeclared
@@ -110,6 +128,23 @@ analysis:
   calls a field, so the read is bound to a rowed local and called through
   it), and a function literal (analyzed like a body) are the admitted
   forms. Calls returning callbacks remain outside the admitted value forms.
+- **A function with a rowed parameter is not followed as a value.** Its
+  effects are known on a condition: each argument for the parameter fits the
+  row. The condition is checked where the function is called by name. A row
+  is not part of type identity, so a call through a value of the function's
+  type passes arguments that nothing checks:
+
+  ```oak
+  apply: (f: (c.Int) -> c.Int effects { }, x: c.Int): c.Int = f(x)
+  hot: (x: c.Int): c.Int forbids { Os.Syscall } = {
+    k: ((c.Int) -> c.Int, c.Int) -> c.Int effects { } = apply   // OAK-E0105
+    k(sys, x)                                                   // would perform what the row excludes
+  }
+  ```
+
+  Such a function, or a function literal with a rowed parameter, therefore
+  does not enter a rowed type. It is still called by name, and it may be
+  bound to a value without a row, through which every call is unknown.
 - Rows are checked whenever the program contains one, with or without a
   `forbids`; the diagnostic names the function, the slot, the row, the
   offending effect, and the call path that reaches it.
@@ -165,6 +200,60 @@ device-side program — is a `Step` whose `run` calls one `launch`; the
 chapter adds no form for it. `compiler/e2e_steps_test.go` pins the idiom:
 a launching step is admitted, a reading step is refused by name, a stored
 step replays under the forbid.
+
+### 2c. Declared effects
+
+An effect name is **declared** when
+
+- it is one of the well-known classes below, which are declared in every
+  build; or
+- the `effects` clause of a declaration in the build names it. The
+  declaration is a function, a method, an extern or an asm-backed
+  declaration, generic or not, in the root package, in a package the build
+  imports, or in the spliced prelude. This is how a program introduces a
+  class of its own (`Device.Launch` in §2b).
+
+A `forbids` clause and an effect row on a function type name declared
+effects only. A name that is not declared is rejected at the name
+(`OAK-E0106`). When a declared effect differs from it in letter case alone,
+or by at most two single-character edits (one for a name of four characters
+or fewer; an exchange of two adjacent characters is one edit), the
+diagnostic names that effect:
+
+```text
+error[OAK-E0106]: main.oak:9:31: step forbids Host.Wirte, which is not a declared effect; did you mean Host.Write?
+```
+
+Without the rule a misspelled clause checks nothing: `forbids { Host.Wirte }`
+holds for a function that writes to the host. For the same reason an effect
+of a package the build does not import is undeclared, not vacuously absent:
+the clause is accepted once the build contains a declaration it can be
+checked against. The names are read from the program as written, before
+specialization, so a generic function declares and uses names whether or not
+anything instantiates it.
+
+| Well-known class | Where it enters |
+| --- | --- |
+| `Memory.Allocate` | §1; the steady-state phase (`85-discipline.md` §4); `pagesnative`, `regex`, `net` |
+| `Memory.Free` | `regex` |
+| `Thread.Block` | §1 and §12; `ionative`, `net` |
+| `Os.Syscall` | §1 and §12; `timenative`, `timehost`, `ionative`, `net` |
+| `Host.Read` | `processnative`, `streamnative` |
+| `Host.Write` | `host`, `streamnative` |
+| `Host.Entropy` | `entropynative` |
+
+These are the three classes this chapter names and the classes the standard
+library's foreign bindings declare. They are declared in every build because
+code between the library's edges forbids them without importing an edge: a
+core, a simulation root and a unit test state `forbids { Host.Read }` in
+builds where no package declares it (`75-standard-library.md` §12). The
+compiler's list is held to the library's clauses by
+`TestWellKnownEffectsCoverTheStandardLibrary`.
+
+An `effects` clause is itself the declaration, so a misspelling inside one
+introduces a new class and is not caught by this rule. A vocabulary that is
+separate from the clauses that use it, with its implication order
+(`Host.Write` implies `Os.Syscall`), is not specified yet.
 
 ## 3. No hidden allocation
 
