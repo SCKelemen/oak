@@ -1115,15 +1115,9 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	cg.write("\n")
 }
 
-// emitFunction emits C code for a function or method
-func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) {
-	// Extern bindings have no Oak body; their foreign declaration was
-	// emitted with the prototypes (docs/spec/92-ffi.md section 2.3).
-	// Asm-backed declarations have their body emitted as an assembly
-	// block beside the prototypes (docs/spec/94-assembler.md).
-	if fn.ExternSymbol != "" || fn.Body == nil {
-		return
-	}
+// beginNativeFallback opens the conditional for a body supplied by assembly
+// on the selected architecture. The caller closes it after that definition.
+func (cg *CodeGenerator) beginNativeFallback(fn *ast.FunctionStatement) bool {
 	if fn.AsmBacked || fn.NativeBacked {
 		// The Oak fallback body realizes the signature where the asm unit
 		// (or the natively lowered body) does not apply: another
@@ -1138,6 +1132,29 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 			cond = vectorEntryCondition(arch) // the fallback body serves where the entry's types do not
 		}
 		cg.write(fmt.Sprintf("#if !(%s) || defined(OAK_PORTABLE_INTRINSICS)\n", cond))
+		return true
+	}
+
+	return false
+}
+
+// emitFunction emits C code for a function or method
+func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker.TypeChecker) {
+	// Extern bindings have no Oak body; their foreign declaration was
+	// emitted with the prototypes (docs/spec/92-ffi.md section 2.3).
+	// Asm-backed declarations have their body emitted as an assembly
+	// block beside the prototypes (docs/spec/94-assembler.md).
+	if fn.ExternSymbol != "" || fn.Body == nil {
+		return
+	}
+	if key, isMember := cg.trampolineMember[fn.Name.Value]; fn.Receiver == nil && isMember {
+		if !cg.trampolineEmitted[key] {
+			cg.trampolineEmitted[key] = true
+			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
+		}
+		return
+	}
+	if cg.beginNativeFallback(fn) {
 		defer cg.write("#endif\n")
 	}
 
@@ -1172,16 +1189,6 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		funcName = identity
 		typeName, method, _ := strings.Cut(identity, "::")
 		cFuncName = cg.cMethodName(typeName, method)
-	}
-
-	// Trampoline-group members are emitted once, together, as one engine
-	// plus per-member wrappers.
-	if key, isMember := cg.trampolineMember[funcName]; isMember {
-		if !cg.trampolineEmitted[key] {
-			cg.trampolineEmitted[key] = true
-			cg.emitTrampolineGroup(cg.trampolineGroups[key], tc)
-		}
-		return
 	}
 
 	// A dispatched function (docs/spec/93-simd.md section 6) is emitted as
@@ -1306,44 +1313,6 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	cg.write("\n")
 }
 
-// boolMatchBranches recognizes a Bool condition match: two arms whose
-// patterns are the true/false literals (a trailing wildcard covers the
-// remaining case). Returns the branch bodies.
-func boolMatchBranches(match *ast.MatchExpression) (trueBody, falseBody ast.Expression, ok bool) {
-	if match.Scrutinee == nil || len(match.Arms) != 2 {
-		return nil, nil, false
-	}
-	for i, arm := range match.Arms {
-		switch pattern := arm.Pattern.(type) {
-		case *ast.LiteralPattern:
-			boolLit, isBool := pattern.Value.(*ast.Boolean)
-			if !isBool {
-				return nil, nil, false
-			}
-			if boolLit.Value {
-				trueBody = arm.Body
-			} else {
-				falseBody = arm.Body
-			}
-		case *ast.WildcardPattern:
-			if i != 1 {
-				return nil, nil, false
-			}
-			if trueBody == nil {
-				trueBody = arm.Body
-			} else {
-				falseBody = arm.Body
-			}
-		default:
-			return nil, nil, false
-		}
-	}
-	if trueBody == nil || falseBody == nil {
-		return nil, nil, false
-	}
-	return trueBody, falseBody, true
-}
-
 // emitBoolMatchReturn emits a Bool condition match in return position as C
 // if/else with both branches in return position.
 func (cg *CodeGenerator) emitBoolMatchReturn(condition, trueBody, falseBody ast.Expression, tc *typechecker.TypeChecker) {
@@ -1461,19 +1430,8 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	if !resolved || cg.adtTypes[mangled] == nil {
 		return match
 	}
-	if id, ok := match.Scrutinee.(*ast.Identifier); ok {
-		shadows := false
-		for _, arm := range match.Arms {
-			if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
-				if payload, ok := variant.Payload.(*ast.BindingPattern); ok && payload.Name != nil && payload.Name.Value == id.Value {
-					shadows = true
-					break
-				}
-			}
-		}
-		if !shadows {
-			return match
-		}
+	if id, ok := match.Scrutinee.(*ast.Identifier); ok && !match.BindsPayload(id.Value) {
+		return match
 	}
 	tmp := fmt.Sprintf("oak__scrutinee_%d", cg.scrutineeCounter)
 	cg.scrutineeCounter++
@@ -1512,7 +1470,7 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 	}
 	// Nested statement matches can reach codegen without IfStatement lowering.
 	// Evaluate a Boolean condition once, before either arm can mutate its inputs.
-	if trueBody, falseBody, isBool := boolMatchBranches(match); isBool {
+	if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
 		cg.write("  if ( ")
 		cg.emitCondition(match.Scrutinee, tc)
 		cg.output.WriteString(" ) {\n")
@@ -1938,6 +1896,18 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 		// never returned by value from a helper: a 400 KiB state record
 		// behind a span is one live instance, not a copy per read (the OS
 		// pilot's R1; docs/spec/50-borrowing.md section 8e).
+		if _, named := seq.(*ast.Identifier); !named {
+			// A view or span that is not a name (`pick(v)[i].x`) is
+			// evaluated once, into a checked element pointer. Spelled for
+			// the base and again for the length, the check and the read
+			// saw two different views (docs/spec/10-syntax.md section 3d).
+			cg.output.WriteString("(*" + cg.elementAtHelper(info) + "( ")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(", (u64)( ")
+			cg.emitExpressionFragment(index, tc)
+			cg.output.WriteString(" ) ))")
+			return
+		}
 		cg.output.WriteString("( ")
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(" ).base[ oak_lv_idx( (u64)( ")
@@ -3066,6 +3036,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 	// Wrappers preserve each member's public identity.
 	for _, member := range members {
 		fn := cg.programFunctions[member]
+		guarded := cg.beginNativeFallback(fn)
 		cg.write(fmt.Sprintf("%s %s( ", returnType, cg.cFunctionName(member)))
 		for i, param := range fn.Parameters {
 			if i > 0 {
@@ -3080,6 +3051,9 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		}
 		cg.write(" );\n")
 		cg.write("}\n\n")
+		if guarded {
+			cg.write("#endif\n")
+		}
 	}
 }
 
@@ -3211,7 +3185,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 	// loop/trampoline continues). The surface is one match form; the
 	// lowering is what a C author would write (docs/spec/10-syntax.md §3a).
 	if match, ok := expr.(*ast.MatchExpression); ok {
-		if trueBody, falseBody, isBool := boolMatchBranches(match); isBool {
+		if trueBody, falseBody, isBool := match.BoolBranches(); isBool {
 			cg.emitBoolMatchReturn(match.Scrutinee, trueBody, falseBody, tc)
 			return
 		}
@@ -3311,6 +3285,16 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 		cg.output.WriteString(", ")
 		cg.emitExpressionFragment(expr.Right, tc)
 		cg.output.WriteString(" )")
+		return
+	}
+	// An operator over literal-only operands takes its type from context
+	// and wraps in it (docs/spec/25-type-inference.md section 3a): `255 + 1`
+	// beside a u8 is 0. C would compute it in int (256, and a signed
+	// overflow for `2147483647 + 1`), so it is folded here, as the
+	// interpreter evaluates it, to a constant of the recorded type, which
+	// stays a C constant expression.
+	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+		cg.output.WriteString(folded)
 		return
 	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
@@ -4004,7 +3988,7 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	if isADT {
 		// ADT match - emit switch inline (simplified)
 		cg.output.WriteString("/* match expression */")
-	} else if trueBody, falseBody, isBool := boolMatchBranches(expr); isBool {
+	} else if trueBody, falseBody, isBool := expr.BoolBranches(); isBool {
 		// Bool condition match: a plain C ternary, condition evaluated once.
 		cg.output.WriteString("( ")
 		cg.emitExpressionFragment(expr.Scrutinee, tc)
@@ -4179,6 +4163,27 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 	}
 
 	return "void"
+}
+
+// elementAtHelper names the checked element-pointer helper of a view or
+// span of records, defining it on first use: the container is read once,
+// and the element stays in place behind the pointer (a field read or
+// write goes through it, never a copy of the record).
+func (cg *CodeGenerator) elementAtHelper(info localContainer) string {
+	// The pointer's target is qualified as the container's base is: a view's
+	// element is read-only (readOnlyElementType), a span's is writable.
+	kind, target := "view", readOnlyElementType(info.element)
+	if info.kind == containerSpan {
+		kind, target = "span", info.element
+	}
+	name := fmt.Sprintf("oak_%s_at_%s", kind, elementIdent(info.element))
+	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s *%s(oak_%s_%s value, u64 i) {
+  if (i >= (u64)value.len) { __builtin_trap(); }
+  return &value.base[i];
+}
+
+`, target, name, kind, elementIdent(info.element))
+	return name
 }
 
 // A view makes its elements read-only. For a pointer-valued element, const

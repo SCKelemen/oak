@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/semir"
@@ -577,7 +578,13 @@ type TypeChecker struct {
 	// recordDecls keeps each declared record's literal, for the layout
 	// facts the checker reads without computing a layout: a declared
 	// struct(align: N) and per-field align (borrowAlignment).
-	recordDecls  map[string]*ast.RecordLiteral
+	recordDecls map[string]*ast.RecordLiteral
+	// unresolvedTypeNames are the type-position identifiers the type
+	// fallback read as undeclared sum types (unknown_types.go).
+	unresolvedTypeNames []*ast.Identifier
+	// typeMarkers are protocol states and facts a type position may name
+	// without a type declaration (DeclareTypeMarkers).
+	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
 	intSize      int // Width of int/uint: the target's data model (New: the host's)
 	ptrSize      int // Width of ptr/uptr: the target's data model (New: the host's)
@@ -662,6 +669,7 @@ type TypeChecker struct {
 	// or rewritten nodes — whose pointers the pointer-keyed cache no longer
 	// knows — can still spell a subexpression's type (codegen/sequence.go).
 	expressionTypes map[tokenKey]Type
+	nextReturnKey   int
 	// shiftWidths records the operand width of each shift expression
 	// (position-keyed), consumed by the backend's checked-shift emission.
 	shiftWidths map[tokenKey]int
@@ -1063,6 +1071,8 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// Refinements specialized on demand while checking join the program
 	// (typechecker/refinement_templates.go).
 	tc.appendLateRefinementInstances(program)
+	// Names a type position used without any declaration (unknown_types.go).
+	tc.reportUnknownTypeNames(program)
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -1898,6 +1908,14 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 	case *ast.SliceExpression:
 		return tc.checkSliceExpression(e)
 	case *ast.BlockExpression:
+		// A generated continuation can yield a different type from the
+		// operand whose location it borrows, or from another wrapper there.
+		// Give the expression its own context, retaining the block's source
+		// token (including its package or specialization) on every recheck.
+		if e.ReturnContinuation && tc.env.CheckedExpressionType(e) == nil {
+			tc.nextReturnKey++
+			e.Token.SemanticContext = e.Block.Token.SemanticContext + "|return:" + strconv.Itoa(tc.nextReturnKey)
+		}
 		return tc.checkBlockExpressionContext(e.Block, statementPosition, expected)
 	case *ast.ArrayLiteral:
 		return tc.checkArrayLiteral(e, expected)
@@ -5717,7 +5735,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	// earlier statement of the body executes again after the assignment
 	// (typechecker/extents.go).
 	conditionFacts := tc.loopConditionFacts(stmt)
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(stmt) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(stmt) {
 		// A call anywhere in the loop may write a global index on some
 		// iteration before the condition is re-evaluated: the enclosing
 		// facts over globals die, and the condition establishes none.
@@ -5846,6 +5864,13 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	for i := 0; i < len(block.Statements)-1; i++ {
+		// A statement that calls a program function may have a global
+		// index written under it: the facts over globals die first, here
+		// as in checkBlockStatement. A function body, a conditional's arm,
+		// and a value block are checked here, and they kept a guard's
+		// fact across `smash()`, which set the index past the span: the
+		// store after it was emitted unchecked.
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5860,6 +5885,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	// discard (`_ = expr`, docs/spec/85-discipline.md section 6) is a
 	// statement, never the block's value: the block is unit.
 	lastStmt := block.Statements[len(block.Statements)-1]
+	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
 		if statementPosition {
 			return tc.checkExpressionContext(exprStmt.Expression, true)
@@ -5887,6 +5913,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5909,6 +5936,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	}
 	errorsBefore := len(tc.Errors())
 	var tailType Type
+	tc.killGlobalIndexFacts(tail)
 	if expected != nil {
 		tailType = tc.checkExpression(tail.Expression, expected)
 	} else {
@@ -6406,7 +6434,11 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6597,7 +6629,11 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}

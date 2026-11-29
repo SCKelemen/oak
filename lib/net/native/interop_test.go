@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	mathrand "math/rand/v2"
 	"net"
 	"net/netip"
 	"os"
@@ -123,6 +124,7 @@ func TestOakNetworking(t *testing.T) {
 		}
 		emitScopes := func(a netip.Addr) {
 			fmt.Fprintf(&cases, "  ok = scopes(%q, %t, %t, %t, %t, %t, %t) && ok\n", a.String(), a.IsLoopback(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(), a.IsUnspecified())
+			fmt.Fprintf(&cases, "  ok = (wire(%q, \"%x\") ? | .Ok(v) => v | .Err(e) => false) && ok\n", a.String(), a.AsSlice())
 		}
 		// Both sides of each CIDR boundary, including mapped IPv4 spellings.
 		for _, raw := range []string{
@@ -143,8 +145,68 @@ func TestOakNetworking(t *testing.T) {
 		}
 		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))
 	})
+	t.Run("addr_port", func(t *testing.T) {
+		var cases strings.Builder
+		hosts := []string{"127.0.0.1", "0.0.0.0", "[::]", "[0:0:0:0:0:0:0:1]", "[::ffff:192.0.2.1]",
+			"[FE80::1%lo0]", "[fe80::1%a:%β]]", "[fe80::1%" + strings.Repeat("a", 256) + "]",
+			"localhost", "127.00.0.1", "[127.0.0.1]", "fe80::1", "[::1%]", ""}
+		for _, host := range hosts {
+			for _, port := range []string{"0", "65535", strings.Repeat("0", 64) + "42", "65536", "-1", "+1", "service", ""} {
+				raw := host + ":" + port
+				peer, err := netip.ParseAddrPort(raw)
+				if err != nil {
+					fmt.Fprintf(&cases, "  assert(rejected(%q))\n", raw)
+				} else {
+					fmt.Fprintf(&cases, "  assert(check(%q, %q, %q, u16(%d)))\n", raw, peer.String(), peer.Addr().Zone(), peer.Port())
+				}
+			}
+		}
+		run(t, build(t, "addrport", "// GO_ADDRPORT_CASES", cases.String()))
+	})
+	t.Run("cidr_prefix", func(t *testing.T) {
+		var cases strings.Builder
+		random := mathrand.New(mathrand.NewPCG(17, 42))
+		for _, width := range []int{32, 128} {
+			for bits := 0; bits <= width; bits++ {
+				var data [16]byte
+				for i := range data {
+					data[i] = byte(random.Uint32())
+				}
+				asAddr := func(data [16]byte) netip.Addr {
+					if width == 32 {
+						return netip.AddrFrom4([4]byte(data[:4]))
+					}
+					return netip.AddrFrom16(data)
+				}
+				p := netip.PrefixFrom(asAddr(data), bits)
+				inside := data
+				if bits < width {
+					inside[bits/8] ^= 0x80 >> (bits % 8)
+				}
+				candidate := data
+				if bits > 0 {
+					last := bits - 1
+					candidate[last/8] ^= 0x80 >> (last % 8)
+				}
+				other := netip.PrefixFrom(asAddr(candidate), random.IntN(width+1))
+				fmt.Fprintf(&cases, "  ok = check(%q, u32(%d), %q, %q, %q, %t, %t) && ok\n",
+					p.String(), bits, p.Masked().String(), asAddr(inside).String(), other.String(),
+					p.Contains(other.Addr()), p.Overlaps(other))
+			}
+		}
+		run(t, build(t, "prefix", "// GO_CIDR_CASES", cases.String()))
+	})
 	t.Run("tcp_udp_quic", func(t *testing.T) {
-		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key))
+		var extra string
+		probe, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
+		if err == nil {
+			probe.Close()
+			extra = `v6: Bool = try check_udp("[::1]:0", "::1")
+  assert(v6)`
+		} else {
+			t.Logf("IPv6 loopback unavailable: %v", err)
+		}
+		run(t, build(t, "sockets", "CERT_FILE", cert, "KEY_FILE", key, "// OPTIONAL_IPV6_DATAGRAMS", extra))
 	})
 	start := func(t *testing.T, bin string) (*exec.Cmd, string) {
 		t.Helper()

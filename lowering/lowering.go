@@ -384,7 +384,9 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 	// statement-position match whose arm bodies end in an assignment of
 	// each arm's trailing value; the backend emits tag-guarded statement
 	// blocks with payload bindings intact.
-	if !matchNeedsHoist(match) {
+	// A payload with the destination name would capture the synthesized
+	// assignment. Keep a value match so codegen uses a fresh result temporary.
+	if !matchNeedsHoist(match) || match.BindsPayload(name.Value) {
 		return nil, false
 	}
 	rewritten := &ast.MatchExpression{
@@ -490,6 +492,10 @@ func branchAssignBlock(name *ast.Identifier, body ast.Expression, tc *typechecke
 		}
 		result.BaseNode, result.Token = block.Block.BaseNode, block.Block.Token
 		for _, inner := range statements[:len(statements)-1] {
+			if decl, ok := inner.(*ast.VariableDeclaration); ok && decl.Name.Value == name.Value {
+				// This arm shadows the target of the synthesized assignment.
+				return nil, false
+			}
 			result.Statements = appendLoweredStatement(result.Statements, inner, tc)
 		}
 		body = trailing.Expression
@@ -540,12 +546,18 @@ func lowerExpression(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expre
 		lowered.FieldOrder = make([]ast.RecordField, 0, len(e.FieldOrder))
 		ordered := make(map[string]struct{}, len(e.FieldOrder))
 		for _, field := range e.FieldOrder {
-			value := lowerExpression(field.Value, tc)
+			// Rewrites can replace a lookup-map value or clone the two
+			// representations separately. Lower the tree actually checked.
+			checked, present := e.Fields[field.Name]
+			if !present {
+				checked = field.Value
+			}
+			value := lowerExpression(checked, tc)
 			copied := field
 			copied.Value = value
 			lowered.FieldOrder = append(lowered.FieldOrder, copied)
 			ordered[field.Name] = struct{}{}
-			if _, present := e.Fields[field.Name]; present {
+			if present {
 				lowered.Fields[field.Name] = value
 			}
 		}

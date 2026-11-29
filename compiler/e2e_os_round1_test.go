@@ -88,7 +88,8 @@ main: (): i32 {
 	}
 	for _, want := range []string{
 		"static const u64 page_size = 16384;",
-		"static const u32 INVALID = ( ((u32)( ((u32)( 65535 )) ) << 16 ) | ((u32)( 65535 )) );",
+		// Constant arithmetic folds in the global's own width (§11.1).
+		"static const u32 INVALID = ((u32)(4294967295));",
 		"static u32 counter = 0;",
 		"static oak_arr_u8_4 TABLE = { { 1, 2, 3, 4 } };",
 		// The loop over the top-level table proves its index: direct access.

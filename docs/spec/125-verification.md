@@ -257,7 +257,9 @@ keeps the public compatibility and word-encoding surface. The Oak kernel
 `prove/solver/lrat.oak` checks caller-owned word views and scratch arrays.
 Its header must describe the whole view, including the complete step suffix;
 all literal words must name declared variables even after a tautology is
-detected. Input counts are checked with subtraction before endpoint addition,
+detected. Every supplied hint must also name a live clause. A tautological
+target needs no propagation and can omit its hints. The extracted hint scan
+satisfies this rule by `Oak.LRATRUP.settled_hints_live`. Input counts are checked with subtraction before endpoint addition,
 and an output span shorter than three words returns `LRAT_CAPACITY` without
 writing it. `TestLRATKernelRawWords` sends raw records directly through the
 compiled Oak implementation, bypassing the Go encoder and allocating driver,
@@ -638,11 +640,12 @@ the checker and are the next `decided` rung.
 ## 4. `oak prove`
 
 ```text
-oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self|wasm] [--solver-module file] [--cnf dir] [--conflicts N] [dir|file.oak]
+oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--solver oak|go|sat|self|wasm] [--solver-module file] [--cnf dir] [--conflicts N] [--timeout D] [dir|file.oak]
 ```
 
-type-checks the package (a directory through the module loader, or one
-source file), runs the ladder over its theorems in source order, and
+type-checks the package (a directory through the module loader, with its
+test files as §4.2 says, or one source file), runs the ladder over its
+theorems in source order, and
 prints one line per theorem — status, name, detail — and a summary. The
 exit status is 0 when every theorem is `decided` or `proved`, 1 when any
 is `refuted` or `open`, 2 on usage or compilation errors. With `--lean`,
@@ -657,6 +660,14 @@ permitted axiom dependencies (§5). A missing report, an extra assumption,
 or an error in the statement leaves that row open. An error outside the
 statements and queries leaves every open row open.
 `--cases` bounds the exhaustive decider.
+`--timeout D` bounds the command's running time by the duration `D` (`30s`,
+`5m`). The limit decides nothing: when it expires the command stops where
+it stands, as on a signal (`115-tooling.md` §1, "Signals"), the solver and
+every other program it started end with it, one line on standard error
+says that there was no verdict within `D`, and the exit status is 124, the
+status `timeout(1)` gives a command it had to stop. No row is printed for
+a theorem the limit left undecided, and none becomes `open` because of
+it. The same holds for SIGINT and SIGTERM, with the statuses 130 and 143.
 
 The package is checked and its theorems are evaluated under the data model
 of the host target (`90-backend.md` §2a): the one `oak build` uses when it
@@ -1048,6 +1059,57 @@ makes the corresponding facts depend on the operands' signs.
 Pinned: `prove/theorem_constants_test.go` — a theorem naming a constant
 and one over a remainder by a non-power-of-two both decide, and two false
 claims about a remainder are still refuted with their counterexamples.
+
+### 4.2 Theorems in test files
+
+`oak prove <directory>` discharges the theorems the package's `*_test.oak`
+files declare together with those of its other files. A directory that has
+test files is the program `oak test` compiles (`110-testing.md`, "Entry
+points and discovery"), read by the test runner's own loader: a module
+package through the module loader with the root package's test files, a
+bootstrap package as its files concatenated in name order. The two commands
+therefore check one program, and a theorem in a test file names what a test
+names: the package's private functions, the helpers the test files declare,
+and `import(testing)`. A directory without test files loads through the
+module loader as before. A single file is still checked alone: `oak prove
+x_test.oak` does not see the package the file belongs to.
+
+The rows, the summary and the exit status are §4's, so a refuted theorem in
+a test file makes `oak prove <directory>` exit 1. A package whose test build
+does not compile exits 2, as it does under `oak test`: the statements its
+test files make cannot be checked, and leaving them out would report a
+package as proved that is not.
+
+The test host is not part of the proof. The reporting boundary of
+`import(testing)` — `testing_fail_host`, `testing_discard` and the other
+`c.extern` declarations of `stdlib/testing.oak` — has no definition outside
+`oak test`. A theorem whose evaluation reaches it (a `test_check` that
+fails, a `test_assume` that rejects, `testing_classify`) is `open` with the
+reason, never `decided`: the exhaustive rung reports `evaluation failed at
+x = 200: extern bindings require the native backend; the interpreter cannot
+call foreign code`, and the bit-level rung `the body contains a call to
+test_check whose body contains a call to testing_fail whose body contains a
+call to testing_fail_host (a method, generic, foreign, or definition-less
+function)`. A helper that never reaches the boundary, the choice tape
+included (`test_byte` over the caller's bytes), evaluates like any function.
+
+`--witness` compiles its driver from the package without its test files,
+because the test build links only inside the test harness. The theorems the
+other files declare are witnessed as before. A decided theorem that a test
+file declares keeps the decider's verdict, and the `witness left to the
+interpreter` line counts those rows (`decided rows of test-file theorems:
+N`). A package that does not build without its test files has no driver,
+and the line says so.
+
+`oak test` does not discharge theorems. `oak test --list` shows them, and
+every other run ends by naming how many the test files declare and that
+`oak prove` checks them (`110-testing.md`, "Theorems in test files").
+
+Pinned: `prove_test_files_test.go` — the false theorem of a test file is
+refuted and fails the run under the default solver and the Go ladder, a
+module package's test files are proved with its private functions and its
+imports, the rows that need the test host are open under both solvers, and
+every theorem `oak test --list` shows for `examples/testing` has a row.
 
 ## 5. The Lean projection
 

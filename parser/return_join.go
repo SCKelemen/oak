@@ -46,7 +46,7 @@ func (lr *returnLowering) joinScalarReturnOperands(values []ast.Expression, elem
 			lr.loops(work)
 			previous := lr.joinExit
 			lr.joinExit = lr.saveReturn
-			lr.nest(work, nil)
+			lr.nest(work)
 			lr.joinExit = previous
 		}
 		if guard {
