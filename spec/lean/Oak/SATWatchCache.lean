@@ -22,18 +22,18 @@ def Watched (l : SatLayout) (m : Array UInt32) (n : UInt32) : Prop :=
 def Exact (l : SatLayout) (m : Array UInt32) : Prop :=
   ∀ n, Watched l m n → cached l m n = opposite l m n
 
-private theorem index (n : UInt32) : (owner n).toNat = n.toNat / 2 := by
+theorem index (n : UInt32) : (owner n).toNat = n.toNat / 2 := by
   simp only [owner, UInt32.toNat_shiftRight, Nat.shiftRight_eq_div_pow]; rfl
 
-private theorem parity (n : UInt32) : (n &&& 1).toNat = n.toNat % 2 := by
+theorem parity (n : UInt32) : (n &&& 1).toNat = n.toNat % 2 := by
   simp [UInt32.toNat_and]
 
-private theorem otherIndex (n : UInt32) : (oppositeSlot n).toNat = 1 - n.toNat % 2 := by
+theorem otherIndex (n : UInt32) : (oppositeSlot n).toNat = 1 - n.toNat % 2 := by
   rw [oppositeSlot,UInt32.toNat_sub_of_le _ _ UInt32.and_le_right,parity]; rfl
 
 private theorem low (n : UInt32) : (oppositeSlot n).toNat ≤ 1 := by rw [otherIndex]; omega
 
-private theorem sibling_owner (n : UInt32) : owner (n ^^^ 1) = owner n := by
+theorem sibling_owner (n : UInt32) : owner (n ^^^ 1) = owner n := by
   apply UInt32.toNat_inj.mp
   rw [index,index,UInt32.toNat_xor,UInt32.toNat_one]
   change (n.toNat ^^^ 1) / 2^1 = n.toNat / 2^1
@@ -50,7 +50,7 @@ private theorem sibling_iff (q n : UInt32) (same : owner q = owner n) :
   rw [← UInt32.toNat_inj, ← UInt32.toNat_inj (a := q), otherIndex,parity]
   omega
 
-private theorem boundedNode {l m q} (db : ActiveDB.RepresentedDB l m) (active : Watched l m q) :
+theorem boundedNode {l m q} (db : ActiveDB.RepresentedDB l m) (active : Watched l m q) :
     q.toNat < 2*l.clause_cap.toNat := by
   have h := active.1
   have cap := db.bounded
