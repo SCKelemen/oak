@@ -81,7 +81,7 @@ func widthOrZero(t *term) int {
 // stripLowMask drops what leaves the low w bits alone: `t and c` when c
 // covers them, and the extension idiom `(t shl k) sar k` / `(t shl k) shr
 // k` (the RV64 lane's sext.w and zext) when all w bits survive the shift.
-// See Oak.BitwiseCanonical.shiftLeft_then_right_eq_lowMask for the logical case.
+// Oak.BitwiseCanonical.shiftPair_truncate proves the projection for both shifts.
 func stripLowMask(t *term, w int) *term {
 	for t != nil && t.kind == termBinary {
 		if t.op == "and" && t.right != nil && t.right.kind == termConst && t.right.value&mask(w) == mask(w) && t.left != nil {
