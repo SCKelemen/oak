@@ -56,8 +56,8 @@ and read the leaf's Table 3-7 kernel.
 one 256-entry lead table (width plus the accepted range of the second byte,
 Unicode Table 3-7) and two 8-entry range tables, so over-long forms,
 surrogates, and values above U+10FFFF are rejected by the table rather than
-by arithmetic after the fact; the validator also consumes eight ASCII bytes
-per step when the next eight bytes have no high bit set. Away from the end
+by arithmetic after the fact; the count and validation wrappers scan full 16-byte ASCII blocks
+when their high bits are clear. Away from the end
 of the input the loads sit under a wrap-free guard the checker turns into
 an extent fact, so they compile without bounds checks. The acceptance is
 unchanged and is checked byte for byte against Go's `unicode/utf8` in

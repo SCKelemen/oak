@@ -729,12 +729,8 @@ def utf8_to_utf32.loop1 (dst : Array UInt32) (src : Array UInt8) (at_ : UInt32) 
     if (decide (at_ < (src.size.toUInt32))) then do
       let r6 ← utf8_validated_scalar src at_ fuel
       let item : TextScalar := r6
-      let (r7, dst) ← utf32_encode dst out item.value fuel
-      let written : Result_u32_TextError := r7
-      let r8 ← text_result_ok written fuel
-      let () ← (if r8 then pure () else none)
-      let r9 ← text_result_value written fuel
-      let out := (out + r9)
+      let dst := dst.setIfInBounds out.toNat item.value
+      let out := (out + (1 : UInt32))
       let at_ := item.next
       utf8_to_utf32.loop1 dst src at_ out fuel
     else pure (dst, at_, out)

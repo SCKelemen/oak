@@ -245,9 +245,8 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
       out: u32 = 0
       while at < len(src) {
         item: TextScalar = utf8_validated_scalar(src, at)
-        written: Result[u32, TextError] = utf32_encode(dst, out, item.value)
-        assert(text_result_ok(written))
-        out = out + text_result_value(written)
+        dst[out] = item.value
+        out = out + u32(1)
         at = item.next
       }
       .Ok(out)

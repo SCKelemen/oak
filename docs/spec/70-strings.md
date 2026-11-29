@@ -287,3 +287,11 @@ and performs no UTF-8 validation. The string type supplies that guarantee.
 `typed_ends_agree` and `typed_patterns_agree` (in the Lean
 namespace `Oak.Stdlib.Strings`) connect these results to the checked view
 functions and to the byte predicates.
+
+For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
+UTF-16 unit count and the byte-size overflow boundary. `StringsValidatedScalarLaws`
+proves each read at a validated scalar boundary returns the Unicode value
+and the next offset. It also proves that a failed size or capacity check
+preserves the complete destination. `Oak.Stdlib.Strings.utf8_to_utf32_write_spec`
+proves the successful UTF-32 write produces the decoded scalars in order,
+returns their count, and preserves the destination suffix.
