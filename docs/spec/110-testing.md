@@ -942,8 +942,8 @@ after quiescence claims the protocol converges once faults stop.
 Storage is laid out for the scan: delivery times are one dense array (a
 free slot holds the maximum), so finding the next event reads timestamps
 only; headers and bodies are touched for the chosen slot; free slots are
-linked by index. A `Net[N, CAP, W]` occupies `32 * CAP + CAP * W + N * (2 *
-N + 5) + 64` bytes, rounded to eight. The scan is linear in the high-water
+an `intrusive` forward list. A `Net[N, CAP, W]` occupies `32 * CAP + CAP * W + N * (2 *
+N + 5) + 68` bytes, rounded to eight. The scan is linear in the high-water
 mark of slots in use.
 
 A run is a function of the tape, and the compiled and interpreted

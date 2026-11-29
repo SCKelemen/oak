@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "events": {
+    "1129270867": {
+      "name": "verdict",
+      "a": [
+        {
+          "name": "result",
+          "shift": 32,
+          "bits": 8,
+          "names": {
+            "0": "holds",
+            "1": "violation",
+            "2": "unknown"
+          }
+        },
+        {
+          "name": "reason",
+          "shift": 0,
+          "bits": 32,
+          "names": {
+            "1": "linearizable",
+            "2": "sequential",
+            "3": "serializable",
+            "4": "strict_serializable",
+            "5": "justified",
+            "6": "read_your_writes",
+            "7": "monotonic_reads",
+            "8": "monotonic_writes",
+            "9": "writes_follow_reads",
+            "10": "consistent_prefix",
+            "11": "causal",
+            "12": "causal_cycle",
+            "32": "budget",
+            "33": "malformed"
+          }
+        }
+      ],
+      "b": [
+        {
+          "name": "op",
+          "shift": 0,
+          "bits": 32
+        },
+        {
+          "name": "other",
+          "shift": 32,
+          "bits": 32
+        }
+      ]
+    }
+  }
+}
