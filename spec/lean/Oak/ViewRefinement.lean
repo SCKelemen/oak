@@ -245,4 +245,26 @@ theorem scalar_span_iff (field target : Option String) :
   · rintro rfl
     exact ⟨Or.inr rfl, Or.inr rfl⟩
 
+/-- A pack of positive length can check the whole range at once. Source
+    lane indices wrap modulo the index word, and a view length is smaller
+    than that modulus. If a run crosses the end, it reaches the invalid
+    index equal to the length before any subsequent index can wrap. -/
+theorem pack_bounds_iff (first lanes len modulus : Nat)
+    (hfirst : first < modulus) (hlen : len < modulus) (nonempty : 0 < lanes) :
+    (∀ i, i < lanes → (first + i) % modulus < len) ↔ first + lanes ≤ len := by
+  constructor
+  · intro valid
+    have atZero := valid 0 nonempty
+    simp only [Nat.add_zero, Nat.mod_eq_of_lt hfirst] at atZero
+    apply Classical.byContradiction
+    intro outside
+    have hit : len - first < lanes := by omega
+    have bad := valid (len - first) hit
+    have next : first + (len - first) = len := by omega
+    rw [next, Nat.mod_eq_of_lt hlen] at bad
+    omega
+  · intro bound i hi
+    have inside : first + i < len := by omega
+    simpa only [Nat.mod_eq_of_lt (Nat.lt_trans inside hlen)] using inside
+
 end Oak.ViewRefinement

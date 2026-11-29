@@ -431,6 +431,11 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 	case nil:
 		return false
 	case *ast.InfixExpression:
+		// A complete pack only reads one view and stable offset. Its helper
+		// performs the bounds check before any load. Keep its lanes together.
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return false
+		}
 		if e.Operator == "&&" || e.Operator == "||" {
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
 		}
@@ -523,6 +528,11 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 	}
 	switch e := expr.(type) {
 	case *ast.InfixExpression:
+		// A complete pack only reads one view and stable offset. Its helper
+		// performs the bounds check before any load. Keep its lanes together.
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return e
+		}
 		if e.Operator == "&&" || e.Operator == "||" {
 			left := cg.sequence(e.Left, tc)
 			if cg.needsSequencing(e.Right, tc) {
