@@ -1,0 +1,28 @@
+// A span over a field of a packed record is a pointer to the field's
+// elements, and every access through it is an aligned one, in `fill` as much
+// as in `main`. So the borrow is taken only where the record's layout aligns
+// the field for its elements. `words` is a `[4]u64` at offset 1 of `P`: the
+// borrow is refused where it is written, and the diagnostic names what to
+// write instead (copy the field into a local, or declare `P` without
+// `packed`). The review found the borrow accepted and the store in `fill`
+// reported by UndefinedBehaviorSanitizer as a store to a misaligned address.
+// finding: c-backend F9
+// roadmap: A13, A18
+// probe: c-backend/final/f9.oak
+// probe: verify-backends/cb/f9.oak
+// frontend: reject OAK-R0303
+P: type = struct(packed) { tag: u8, words: [4]u64 }
+
+fill: (s: [*]u64, x: u64): () {
+  i: u32 = 0
+  while i < len(s) {
+    s[i] = x
+    i = i + u32(1)
+  }
+}
+
+main: (): i32 {
+  p: P
+  fill(span(&p.words), u64(10))
+  p.words[3] == u64(10) ? 0 | 1
+}

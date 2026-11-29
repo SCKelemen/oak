@@ -136,22 +136,74 @@ int main(int argc, char **argv) {
 
 func TestScalarCastBaseAlignment(t *testing.T) {
 	// The enclosing record begins on an eight-byte boundary. Its second
-	// field begins at offset one, even though Row itself is naturally aligned.
+	// field begins at offset one, even though Row itself is naturally
+	// aligned, so the field is not borrowed (docs/spec/50-borrowing.md
+	// section 2a): no view the checker admits has a base the cast refuses.
 	const src = `
 Row: type = struct { a: u32, b: u32 }
 Box: type = struct(packed, align: 8) { tag: u8, rows: [1]Row }
 count: (rows: []Row): u32 { flat: []u32 = view_as[u32](rows); len(flat) }
-empty: (rows: []Row): u32 { part: []Row = subslice(rows, 0, 0); count(part) }
 main: (): i32 {
   box: Box = Box { tag: 0, rows: [Row { a: 11, b: 13 }] }
   i32_bits_u32(count(view(&box.rows)))
 }`
-	if code, abnormal := buildAndRun(t, "cast_alignment", src); !abnormal {
-		t.Fatalf("unaligned packed field returned %d, want a cast trap", code)
+	if _, err := New().WithSource("cast_alignment.oak", src).EmitC().Get(); err == nil || !strings.Contains(err.Error(), CodePackedBorrow) {
+		t.Fatalf("unaligned packed field: got %v, want %s at the borrow", err, CodePackedBorrow)
 	}
-	empty := strings.Replace(src, "count(view(&box.rows))", "empty(view(&box.rows))", 1)
-	if code, abnormal := buildAndRun(t, "empty_cast_alignment", empty); abnormal || code != 0 {
-		t.Fatalf("unaligned empty view exit = %d, abnormal = %v", code, abnormal)
+	// The cast still checks its base (docs/spec/50-borrowing.md section
+	// 8d), for a descriptor built outside the checker's reach, as foreign
+	// code can build one: nonempty it traps, and empty it stays empty.
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("no C compiler on PATH")
+	}
+	const casts = `
+Row: type = struct { a: u32, b: u32 }
+pub read_count: (rows: []Row): u32 { flat: []u32 = view_as[u32](rows); len(flat) }
+pub write_count: (rows: [*]Row): u32 { flat: [*]u32 = span_as[u32](rows); len(flat) }
+`
+	program, err := New().WithSource("foreign_cast.oak", casts).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const harness = `
+#include <signal.h>
+#include <unistd.h>
+static void trapped(int signum) { (void)signum; _exit(47); }
+int main(int argc, char **argv) {
+  static u64 storage[4];
+  oak_Row *aligned = (oak_Row *)storage;
+  oak_Row *odd = (oak_Row *)((unsigned char *)storage + 1);
+  if (argc > 1) {
+    signal(SIGILL, trapped); signal(SIGTRAP, trapped);
+    if (argv[1][0] == 'w') return (int)oak_write_count((oak_span_oak_Row){ odd, 1 });
+    return (int)oak_read_count((oak_view_oak_Row){ odd, 1 });
+  }
+  if (oak_read_count((oak_view_oak_Row){ aligned, 2 }) != 4) return 3;
+  if (oak_write_count((oak_span_oak_Row){ aligned, 2 }) != 4) return 4;
+  if (oak_read_count((oak_view_oak_Row){ odd, 0 }) != 0) return 5;
+  if (oak_write_count((oak_span_oak_Row){ odd, 0 }) != 0) return 6;
+  return 0;
+}
+`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "foreign_cast.c")
+	if err := os.WriteFile(path, []byte(program+harness), 0600); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(dir, "foreign_cast")
+	if out, err := exec.Command(cc, "-std=gnu99", "-O1", path, "-o", binary).CombinedOutput(); err != nil {
+		t.Fatalf("compiling: %v\n%s", err, out)
+	}
+	if err := exec.Command(binary).Run(); err != nil {
+		t.Fatalf("aligned descriptors and unaligned empty ones: %v", err)
+	}
+	for _, kind := range []string{"read", "write"} {
+		err := exec.Command(binary, kind).Run()
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != 47 {
+			t.Errorf("unaligned nonempty %s descriptor: got %v, want a cast trap", kind, err)
+		}
 	}
 	const aligned = `
 Row: type = struct(packed) { a: u32, b: u32 }

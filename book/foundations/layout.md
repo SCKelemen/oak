@@ -44,7 +44,7 @@ the natural placement *by definition*; only tail padding changes). Both
 combine: `struct(packed, align: 4)`. Both carry through generic
 templates to every instantiation.
 
-Two things are rejected rather than approximated:
+Three things are rejected rather than approximated:
 
 - **Under-alignment.** `align: N` below the natural alignment is an
   error. Lowering alignment without removing padding means nothing;
@@ -53,6 +53,14 @@ Two things are rejected rather than approximated:
   cell unaligned, and misaligned C11 `_Atomic` access is undefined
   behavior and never lock-free. The checker rejects it; the backend
   fails closed independently.
+- **Views of unaligned packed fields.** A view or span is a pointer to
+  its elements, and every access through it is an aligned one, in the
+  function that borrowed and in every function it is handed to. A
+  `words: [4]u64` after a `u8` in a packed record starts at offset 1,
+  so `span(&p.words)` is refused (`OAK-R0303`); `p.words[i]` is not,
+  since that access goes through the record. Byte arrays, and arrays
+  the layout does align (offset 8 of a `struct(packed, align: 8)`), are
+  borrowed as usual. Otherwise copy the field into a local first.
 
 ## When you want packed: the boundary layer
 

@@ -561,6 +561,9 @@ type TypeChecker struct {
 	// reinterpretFactors maps a view_as/span_as call (position-keyed) to
 	// the scalars per record its source holds.
 	reinterpretFactors map[tokenKey]Reinterpretation
+	// packedBorrows are the borrows of owned arrays inside packed records
+	// (position-keyed), for the layout model to decide (packed_borrows.go).
+	packedBorrows map[tokenKey]PackedBorrow
 	// custodyInitializer is the custody transition call currently checked
 	// as a Buffer declaration's initializer, the one position such a call
 	// may stand in (docs/spec/92-ffi.md section 2.8.5).
@@ -2456,6 +2459,7 @@ func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpre
 		tc.addError(prefix.Right, "%s requires an owned array [N]T or a Buffer[T], got %s", name, ownerType)
 		return nil
 	}
+	tc.notePackedBorrow(name, prefix.Right, arrType)
 	return &ArrayType{
 		Length:      -1,
 		IsSlice:     name == "view",
@@ -4929,6 +4933,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 			}
 		} else {
 			// Owned array [N]T -> View []T
+			tc.notePackedBorrow("slice", expr.Seq, arrayType)
 			return &ArrayType{
 				ElementType: arrayType.ElementType,
 				Length:      -1,
