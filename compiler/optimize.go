@@ -27,8 +27,8 @@ const (
 // optimizeBeforeSpecialization runs cheap source transforms before generic
 // elaboration. The resulting tree is subsequently typechecked like any other
 // program.
-func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration) OptimizationReport {
-	return optimizationReport(inlineHelpers(program, protocols))
+func optimizeBeforeSpecialization(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) OptimizationReport {
+	return optimizationReport(inlineHelpers(program, protocols, allows))
 }
 
 // optimizeAfterSpecialization runs transforms that benefit from concrete

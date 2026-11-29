@@ -8,32 +8,50 @@ import (
 	"reflect"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/token"
 )
 
 // ASTs are trees of exported syntax data. Clone interface/map/slice members too:
 // separate instantiations must never mutate a shared template or each other.
 func cloneSyntax(v reflect.Value) reflect.Value {
+	return cloneSyntaxGraph(v, nil)
+}
+
+// A validation copy must preserve shared nodes (for example record fields)
+// and relate each original call to the exact node its checker resolved.
+func cloneSyntaxGraph(v reflect.Value, copies map[any]reflect.Value) reflect.Value {
 	switch v.Kind() {
 	case reflect.Interface:
 		if v.IsNil() {
 			return reflect.Zero(v.Type())
 		}
 		out := reflect.New(v.Type()).Elem()
-		out.Set(cloneSyntax(v.Elem()))
+		out.Set(cloneSyntaxGraph(v.Elem(), copies))
 		return out
 	case reflect.Pointer:
 		if v.IsNil() {
 			return reflect.Zero(v.Type())
 		}
+		if copies != nil {
+			if existing, found := copies[v.Interface()]; found {
+				return existing
+			}
+		}
 		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(cloneSyntax(v.Elem()))
+		if copies != nil {
+			copies[v.Interface()] = out
+		}
+		out.Elem().Set(cloneSyntaxGraph(v.Elem(), copies))
 		return out
 	case reflect.Struct:
+		if v.Type() == reflect.TypeFor[token.Token]() {
+			return v
+		}
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
 		for i := 0; i < v.NumField(); i++ {
 			if out.Field(i).CanSet() && v.Type().Field(i).IsExported() {
-				out.Field(i).Set(cloneSyntax(v.Field(i)))
+				out.Field(i).Set(cloneSyntaxGraph(v.Field(i), copies))
 			}
 		}
 		return out
@@ -43,7 +61,7 @@ func cloneSyntax(v reflect.Value) reflect.Value {
 		}
 		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(cloneSyntax(v.Index(i)))
+			out.Index(i).Set(cloneSyntaxGraph(v.Index(i), copies))
 		}
 		return out
 	case reflect.Map:
@@ -53,7 +71,7 @@ func cloneSyntax(v reflect.Value) reflect.Value {
 		out := reflect.MakeMapWithSize(v.Type(), v.Len())
 		iter := v.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), cloneSyntax(iter.Value()))
+			out.SetMapIndex(iter.Key(), cloneSyntaxGraph(iter.Value(), copies))
 		}
 		return out
 	}

@@ -244,8 +244,17 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 				return evalMethodCall(indexExpr.Left, methodName.Value, node.ResolvedMethod, node.Arguments, env)
 			}
 		}
-		// Regular function call
-		function := Eval(node.Function, env)
+		// The checker selects some intrinsics (such as len) before lexical
+		// value lookup. A first-class identifier still follows evalIdentifier.
+		var function object.Object
+		if id, named := node.Function.(*ast.Identifier); named && node.CheckedBinding == ast.CallIntrinsic {
+			if builtin, found := getBuiltin(id.Value); found {
+				function = builtin
+			}
+		}
+		if function == nil {
+			function = Eval(node.Function, env)
+		}
 		if isAbrupt(function) {
 			return function
 		}

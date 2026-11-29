@@ -1,0 +1,150 @@
+package compiler
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/opt"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+func TestInlinePreservesSourceCallObligations(t *testing.T) {
+	const pair = "pair: (first: [*]u8, second: [*]u8): i32 = 42\n"
+	for _, test := range []struct{ name, src, code string }{
+		{"unused writable arguments", pair + "probe: (v: [*]u8): i32 = pair(v, v)", "OAK-B0108"},
+		{"suspended unused argument", "inspect: (x: [*]u8): i32 = 42\nprobe: (v: [*]u8): i32 { child: [*]u8 = v[0:1]; inspect(v) }", "OAK-B0107"},
+		{"intrinsic arity", "len: (a: i32, b: i32): i32 = 42\nprobe: (): i32 = len(1, 2)", "OAK-T1201"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			comp := New().WithSource("original.oak", test.src+"\nmain: (): i32 = 42")
+			_, plain := comp.Check().Get()
+			_, emitted := comp.EmitC().Get()
+			var source, optimized *DiagnosticError
+			if !errors.As(plain, &source) || !errors.As(emitted, &optimized) {
+				t.Fatalf("source check = %v, optimized emission = %v", plain, emitted)
+			}
+			if len(source.Diagnostics) == 0 || len(optimized.Diagnostics) == 0 {
+				t.Fatalf("missing source diagnostic: %v, %v", plain, emitted)
+			}
+			a, b := source.Diagnostics[0], optimized.Diagnostics[0]
+			if a.Code != test.code || b.Code != a.Code || b.Range != a.Range || optimized.Phase != source.Phase {
+				t.Fatalf("source (%s, %s, %v), optimized (%s, %s, %v)", source.Phase, a.Code, a.Range, optimized.Phase, b.Code, b.Range)
+			}
+		})
+	}
+}
+
+const disjointInlineSpans = `
+peek: (left: [*]u8, right: [*]u8): u8 = left[0] + right[0]
+main: (): i32 {
+  data: [2]u8 = [2]u8{20, 22}
+  all: [*]u8 = span(&data)
+  left: [*]u8 = all[0:1]
+  right: [*]u8 = all[1:2]
+  i32(peek(left, right))
+}
+`
+
+func TestInlineUsesCheckedFunctionBinding(t *testing.T) {
+	for _, test := range []struct {
+		name, src, helper string
+		inlined           bool
+		want              int64
+	}{
+		{"disjoint writable arguments", disjointInlineSpans, "peek", true, 42},
+		{"shadowable float intrinsic", "abs: (v: i32): i32 = v + 1\nmain: (): i32 = abs(41)", "abs", true, 42},
+		{"intrinsic name as a value", `len: (data: [*]u8): u32 = 39
+main: (): i32 {
+  buffer: [3]u8
+  data: [*]u8 = span(&buffer)
+  f := len
+  i32_bits_u32(f(data) + len(data))
+}`, "len", false, 42},
+		{"valid intrinsic", `len: (data: [*]u8): u32 = 42
+main: (): i32 {
+  buffer: [3]u8
+  data: [*]u8 = span(&buffer)
+  i32_bits_u32(len(data))
+}`, "len", false, 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			comp := New().WithSource("binding.oak", test.src)
+			report, err := comp.Optimizations().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, inlined := decision(report, OptimizationInlineLeaf, opt.Passed, "main", "inlined "+test.helper+" ")
+			if inlined != test.inlined {
+				t.Fatalf("inlined %s = %t, want %t", test.helper, inlined, test.inlined)
+			}
+			if v := interpretChecked(t, test.src); v != test.want {
+				t.Fatalf("interpreter returned %d, want %d", v, test.want)
+			}
+			exit, abnormal := buildAndRun(t, "inline_binding", test.src)
+			if abnormal || int64(exit) != test.want {
+				t.Fatalf("executable returned (%d,%t), want %d", exit, abnormal, test.want)
+			}
+		})
+	}
+}
+
+func TestInlineReportsSourceWarningOnce(t *testing.T) {
+	const src = `one: (): i32 = 1
+initial: i32 = one()
+main: (): i32 = one()`
+	comp := New().WithSource("warning.oak", src)
+	warnings := 0
+	observe := func(d *diagnostic.Diagnostic) {
+		if d.Code == typechecker.CodeGlobalInitializerNotConstant {
+			warnings++
+		}
+	}
+	report, err := comp.WithDiagnosticSink(observe).Optimizations().Get()
+	if err != nil || warnings != 1 {
+		t.Fatalf("warnings = %d, error = %v", warnings, err)
+	}
+	if _, ok := decision(report, OptimizationInlineLeaf, opt.Passed, "main", "inlined one "); !ok {
+		t.Fatal("main must exercise both source and optimized checking")
+	}
+	_, err = comp.WithProfile("strict").Optimizations().Get()
+	var rejected *DiagnosticError
+	if !errors.As(err, &rejected) || len(rejected.Diagnostics) != 1 || rejected.Diagnostics[0].Code != typechecker.CodeGlobalInitializerNotConstant {
+		t.Fatalf("strict source warning = %v", err)
+	}
+}
+
+func BenchmarkInlineSourceValidation(b *testing.B) {
+	for _, test := range []struct{ name, source string }{
+		{"no-rewrite", "main: (): i32 = 42"},
+		{"disjoint-spans", disjointInlineSpans},
+		{"guarded-helpers", inlineHelperProgram},
+	} {
+		b.Run(test.name, func(b *testing.B) {
+			comp := New().WithSource("bench.oak", test.source)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := comp.EmitC().Get(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkInlineProjectEmission(b *testing.B) {
+	for _, project := range []struct{ name, dir string }{
+		{"kernels", "../benchmarks/kernels/oak"},
+		{"modules", "../examples/modules"},
+	} {
+		b.Run(project.name, func(b *testing.B) {
+			comp := New().WithPackageDir(project.dir)
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, err := comp.EmitC().Get(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}

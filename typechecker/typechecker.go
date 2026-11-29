@@ -2691,6 +2691,12 @@ func (tc *TypeChecker) checkFunctionLiteral(fn *ast.FunctionLiteral) Type {
 }
 
 func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression) (result Type) {
+	expr.CheckedBinding = ast.CallUnresolved
+	if _, named := expr.Function.(*ast.Identifier); named {
+		// Named intrinsics are handled before ordinary value lookup below.
+		// Generic and uniform-call rewrites re-enter with the resolved callee.
+		expr.CheckedBinding = ast.CallIntrinsic
+	}
 	beforeInvocation := len(tc.Errors())
 	tc.beginMonomorphicTransaction()
 	defer func() {
@@ -2932,6 +2938,7 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	}
 
 	// Regular function call
+	expr.CheckedBinding = ast.CallValue
 	// Get the function identifier to retrieve the scheme for constraint checking
 	var funcScheme *TypeScheme
 	if funcIdent, ok := expr.Function.(*ast.Identifier); ok {
@@ -2969,6 +2976,12 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 	if !ok {
 		tc.addCodedError(expr, CodeNotCallable, "attempting to call non-function type: %s", funcType)
 		return nil
+	}
+
+	if id, named := expr.Function.(*ast.Identifier); named && funcScheme != nil && tc.globalEnv != nil && foreignFn == nil {
+		if top, _ := tc.globalEnv.Get(id.Value); top == funcScheme {
+			expr.CheckedBinding = ast.CallPackageBinding
+		}
 	}
 
 	// Boundary spans (docs/spec/92-ffi.md section 2.5): in a call to an

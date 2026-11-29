@@ -10,7 +10,6 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
-	"github.com/SCKelemen/oak/borrowchecker"
 	"github.com/SCKelemen/oak/codegen"
 	"github.com/SCKelemen/oak/codegen/lean"
 	"github.com/SCKelemen/oak/codegen/metal"
@@ -88,7 +87,7 @@ type Options struct {
 	// a doubt about the cache.
 	VerifyFresh bool
 	// InlineHelpers runs the source-level inlining of private leaf helpers
-	// before type checking (compiler/inline.go, docs/spec/90-backend.md
+	// on validated source before specialization (compiler/inline.go, docs/spec/90-backend.md
 	// section 9), so the caller's extent facts prove the helper's element
 	// accesses. Set by the code-emitting stages; the semantic model, the
 	// Lean emitters, and the prover see the program as written.
@@ -596,13 +595,6 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := comp.gate("asm", asmDiagnostics, tree.Modules); err != nil {
 			return nil, err
 		}
-		// Small private helpers are inlined at the source level for the
-		// code-emitting stages (compiler/inline.go), after the units are
-		// stitched so a declaration a unit realizes keeps its calls.
-		optimizations := OptimizationReport{}
-		if comp.options.InlineHelpers {
-			optimizations = optimizeBeforeSpecialization(tree.Root, Protocols(tree))
-		}
 		newTypeChecker := func() *typechecker.TypeChecker {
 			tc := typechecker.NewWithPlatformSizes(object.NewEnvironment(), comp.options.IntSize, comp.options.PtrSize)
 			if tree.Modules != nil {
@@ -627,12 +619,24 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				tc.CheckParameterObligations(tree.Modules.Parameters)
 			}
 		}
+		// Inline a leaf only across a checked source call, after asm stitching.
+		// Keep the pre-specialization syntax so caller facts can still reach
+		// the unmodified helper body during checked optimization.
+		var optimizations OptimizationReport
+		var sourceDiagnostics []*diagnostic.Diagnostic
+		if comp.options.InlineHelpers {
+			optimizations, sourceDiagnostics, err = comp.inlineCheckedCalls(tree, newTypeChecker, checkTypes)
+			if err != nil {
+				return nil, err
+			}
+		}
 		tc := newTypeChecker()
 		checkTypes(tc, tree.Root)
 		// An unbound name that an imported package exports is restated with
 		// the qualified spelling (OAK-M0117, compiler/unqualified.go).
 		explainUnqualifiedNames(tree, tc.Diagnostics())
-		if err := comp.gate("typecheck", tc.Diagnostics(), tree.Modules); err != nil {
+		typeDiagnostics := additionalInlineDiagnostics(tc.Diagnostics(), sourceDiagnostics)
+		if err := comp.gate("typecheck", typeDiagnostics, tree.Modules); err != nil {
 			return nil, err
 		}
 		// Generic specialization happens during the first checked pass. Cheap
@@ -702,13 +706,13 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			native.Verdicts[name] = verdict
 		}
 		model := &SemanticModel{Tree: tree, PublicRoot: publicRoot, TypeChecker: tc, AsmFunctions: asmFunctions, NativeData: native.Data, NativeVerdicts: native.Verdicts, NativeFallbacks: native.Fallbacks, NativeUnreachable: native.Unreachable, Optimizations: optimizations}
-		model.Diagnostics = append(model.Diagnostics, tc.Diagnostics()...)
+		model.Diagnostics = append(model.Diagnostics, sourceDiagnostics...)
+		model.Diagnostics = append(model.Diagnostics, typeDiagnostics...)
 		model.Diagnostics = append(model.Diagnostics, codecLayoutDiagnostics(tree.CodecLayouts)...)
 
-		bc := borrowchecker.New()
-		bc.CheckProgram(tree.Root, tc.Env())
-		model.Diagnostics = append(model.Diagnostics, bc.Diagnostics()...)
-		if err := comp.gate("borrowcheck", bc.Diagnostics(), tree.Modules); err != nil {
+		borrowDiagnostics := additionalInlineDiagnostics(checkProgramLoans(tree.Root, tc), sourceDiagnostics)
+		model.Diagnostics = append(model.Diagnostics, borrowDiagnostics...)
+		if err := comp.gate("borrowcheck", borrowDiagnostics, tree.Modules); err != nil {
 			return nil, err
 		}
 
