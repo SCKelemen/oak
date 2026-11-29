@@ -1384,7 +1384,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 			freshState.regs[reg] = zeroExtend(fresh, 64)
 			continue
 		}
-		if width == 32 && !upperClear(value, x.declared) {
+		if width == 32 && !upperClear(value, x.declared) && !x.loopWordOnly(reg) {
 			if os.Getenv("OAK_VERIFY_TRACE") != "" {
 				fmt.Fprintf(os.Stderr, "verify %s: loop %d: %s written as w only but its header value is not known zero-extended: %s\n", x.fn.Name, ev.index, name, value)
 			}

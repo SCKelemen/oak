@@ -3090,10 +3090,13 @@ conditionals (merged leaf-wise), and matches, and decides matches in value
 and statement position as chains of selects on the tag or literal equality
 (each arm on a copy of the locals, the wildcard — or, exhaustively, the
 last arm — standing for the rest). A Bool parameter is the C enum, an int
-holding 0 or 1 with every bit of the low word defined (the earlier model
-of unspecified upper bits produced an impossible counterexample for
-`pick`). Bool fields at the boundary, two-chunk and `x8`-area results, and
-aggregates across data-dependent loops stay trusted. Proven now: `shift`,
+holding 0 or 1 with every bit of the low word defined. For every AArch64
+word-sized integer argument, Boolean, and register-passed span length, bits
+63:32 of the incoming X register are independent of the Oak value. A W write
+clears them. A W comparison leaves them intact. A register-only loop may
+couple just the low word when the entire function, including its return,
+observes only that word. Bool fields at the boundary, two-chunk and `x8`-area
+results, and aggregates across data-dependent loops stay trusted. Proven now: `shift`,
 `wide_sum` (a 24-byte record by reference), `pick` (a one-chunk result
 chosen by a Bool), `small_total`, `sum_cell` (a 12-byte record in two
 chunks), `classify` (a union built by nested conditionals and returned),
