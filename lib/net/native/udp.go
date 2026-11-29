@@ -26,11 +26,14 @@ var udpSockets handles[*udpSocket]
 type udpSocket struct {
 	*net.UDPConn
 	read, write deadlineGate
+	readWait    udpReadWait
 	scratch     []byte // held by the current reader, at most 64 KiB
 }
 
 func newUDPSocket(conn *net.UDPConn) *udpSocket {
-	return &udpSocket{UDPConn: conn, read: make(deadlineGate, 1), write: make(deadlineGate, 1)}
+	s := &udpSocket{UDPConn: conn, read: make(deadlineGate, 1), write: make(deadlineGate, 1)}
+	s.readWait.init(conn)
+	return s
 }
 
 // Go deadlines belong to the socket. Only the owner may change its direction's
@@ -91,6 +94,7 @@ func (s *udpSocket) receive(dst, name []byte, peer *addrPortValue, ms uint32) (i
 	if need > len(s.scratch) {
 		s.scratch = make([]byte, max(need, min(2*len(s.scratch), 65536)))
 	}
+	s.readWait.beforeRead(until)
 	n, addr, err := s.ReadFromUDPAddrPort(s.scratch[:need])
 	if err != nil {
 		return 0, networkError(err)

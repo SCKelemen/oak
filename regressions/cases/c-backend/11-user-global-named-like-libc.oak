@@ -1,0 +1,15 @@
+// A user global may be named `printf`: the name is not reserved in Oak. The
+// review found it emitted under its own name beside <stdio.h> and rejected by
+// the C compiler as a redefinition.
+// finding: c-backend F11
+// roadmap: A13
+// probe: verify-backends/cb/p28/g_printf.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+printf: u32 = 40
+
+main: (): i32 {
+  x: u32 = printf + u32(2)
+  i32_bits_u32(x)
+}

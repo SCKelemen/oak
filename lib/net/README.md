@@ -389,6 +389,7 @@ make -C lib/net fuzz-http FUZZTIME=30s
 make -C lib/net bench-http
 make -C lib/net fuzz-net FUZZTIME=30s
 make -C lib/net bench-net
+make -C lib/net bench-udp
 ```
 
 The HTTP campaigns vary GET and POST payloads, query strings, buffer capacities,
@@ -412,8 +413,12 @@ hosts and ports. The native fuzzer compares split, IP parsing, and IP
 formatting with Go's `net` and `net/netip`. A loopback DNS peer supplies A, AAAA, and NXDOMAIN
 responses. A virtual clock exercises resolver deadlines. The address
 benchmarks time one million Oak endpoint joins and compare compiled Oak with
-Go on CIDR membership and 20,000 four-byte UDP loopback exchanges. The native
-benchmarks also report Go heap allocations per operation.
+Go on CIDR membership. `bench-udp` compares Oak and Go on 20,000 four-byte
+UDP exchanges per sample and includes a C reference on POSIX. It measures individual sends
+and receives on one socket, 16-packet bursts, and requests to a separate Go
+echo server. Each sample includes process startup. The clients rotate order
+over five timed samples. The native
+benchmark also reports Go heap allocations per exchange.
 
 ## API influences
 
@@ -448,6 +453,13 @@ Run `make -C lib/net formal` from the repository root with Go, the pinned Lean t
 
 The model covers one request with a reader and two competing terminal operations. It checks that accepted operations retain their borrow through acknowledgement, at most one terminal operation finishes, and shutdown drains callers when accepted operations finish and enabled goroutines run. Two deliberately broken handoffs must produce counterexamples. The native `TestDispatchAcknowledgesAcceptedOperationDuringShutdown` exercises the corresponding cancellation and listener-stop orderings against the dispatcher.
 
-The UDP model has two readers and two writers sharing a socket. TLC checks exclusive access in each direction and verifies that an active operation keeps its deadline when a queued caller expires. The Go test runs the timeout paths under a deterministic clock. [UDP deadline model](formal/UDPDeadlines.tla) · [Native UDP tests](native/udp_test.go)
+The UDP model has two readers and two writers sharing a socket. TLC checks
+exclusive access in each direction and verifies that an active operation keeps
+its deadline when a queued caller expires and when a readiness check ends. On Darwin the reader uses the socket's queued datagram
+count to drain a burst. When the queue is empty and at least a millisecond
+remains, it can wait up to one millisecond in the kernel before continuing
+through Go's network poller. The Go tests cover the remaining time budget,
+late arrival, an idle socket closing, and queued empty and oversized packets.
+[Darwin socket options](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/sys/socket.h) · [Darwin receive tests](native/udp_wait_darwin_test.go) · [UDP deadline model](formal/UDPDeadlines.tla) · [Native UDP tests](native/udp_test.go)
 
 The regex model starts with one compiled pattern and permits a second compilation, repeated closes and two readers. Each lookup retains the identity it observed, and each reader eventually finishes under weak fairness. The native race test pauses readers after the registry lookup, closes the original handle, and checks the retained expressions and subsequent public ABI calls. The mutation suite checks that deleting the close operation or returning the wrong match offset fails these tests. [Handle model](formal/RegexHandles.tla) · [Native simulation](native/regex_test.go)
