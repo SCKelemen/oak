@@ -70,7 +70,7 @@ theorem execute_encoded_branch (kind : Branch) (rs1 rs2 : Reg) (half : BitVec 12
   have hn : encodeB kind rs1 rs2 half &&& 0x7f#32 ≠ 0x6f#32 := by
     have hh := hf.2.2.2
     cases kind <;> simp only [Branch.row, Oak.RiscV.Enc.beq, Oak.RiscV.Enc.bne,
-      Oak.RiscV.Enc.blt, Oak.RiscV.Enc.bge, Oak.RiscV.Enc.bltu, Oak.RiscV.Enc.bgeu] at hh <;> bv_decide
+      Oak.RiscV.Enc.blt, Oak.RiscV.Enc.bge, Oak.RiscV.Enc.bltu, Oak.RiscV.Enc.bgeu] at hh <;> bv_decide (config := { timeout := 120 })
   simp [wide, hn, decodeKind_encode, hf.2.1, hf.2.2.1, decode_encodeB]
 
 theorem execute_encoded_jump (rd : Reg) (half : BitVec 20) (s : State) :

@@ -155,6 +155,14 @@ main: (): i32 = 0`, CodeKernelLoop},
 peek: (x: u32): u32 = u32(host_read(c.UInt32(x)))
 k: (gid: u32, y: [*]u32): () (kernel) = { y[gid] = peek(gid) }
 main: (): i32 = 0`, CodeKernelEffect},
+		"method loop": {`Mode: type = First | Last
+fn (m: Mode) index(gid: u32): u32 {
+  i: u32 = 0
+  while i != gid { i = i + 1 }
+  i
+}
+k: (gid: u32, y: [*]u32): () (kernel) = { y[gid] = Mode.First.index(gid) }
+main: (): i32 = 0`, CodeKernelLoop},
 		"unknown effect": {`mystery: (x: c.UInt32): c.UInt32 = c.extern("mystery")
 peek: (x: u32): u32 = u32(mystery(c.UInt32(x)))
 k: (gid: u32, y: [*]u32): () (kernel) = { y[gid] = peek(gid) }

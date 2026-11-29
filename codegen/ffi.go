@@ -30,8 +30,11 @@ func cQualifiedTypeSpelling(name string) (string, bool) {
 
 // libraryCallTarget destructures `library.member` invocation callees for
 // the compiler-known libraries.
-func libraryCallTarget(fn ast.Expression) (library, member string, ok bool) {
-	access, isAccess := fn.(*ast.IndexExpression)
+func libraryCallTarget(call *ast.InvocationExpression) (library, member string, ok bool) {
+	if call.ResolvedMethod != "" {
+		return "", "", false
+	}
+	access, isAccess := call.Function.(*ast.IndexExpression)
 	if !isAccess {
 		return "", "", false
 	}
@@ -57,7 +60,7 @@ func boundarySpanArgument(arg ast.Expression) (operand ast.Expression, ok bool) 
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false
 	}
-	library, member, isLibrary := libraryCallTarget(call.Function)
+	library, member, isLibrary := libraryCallTarget(call)
 	if !isLibrary || library != "c" || (member != "span_of" && member != "span_mut_of") {
 		return nil, false
 	}
@@ -72,7 +75,7 @@ func cStringArgument(arg ast.Expression) (operand ast.Expression, ok bool) {
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false
 	}
-	library, member, isLibrary := libraryCallTarget(call.Function)
+	library, member, isLibrary := libraryCallTarget(call)
 	if !isLibrary || library != "c" || member != "cstr" {
 		return nil, false
 	}
@@ -88,7 +91,7 @@ func argvArgument(arg ast.Expression) (bytes, slots ast.Expression, ok bool) {
 	if !isCall || len(call.Arguments) != 2 {
 		return nil, nil, false
 	}
-	library, member, isLibrary := libraryCallTarget(call.Function)
+	library, member, isLibrary := libraryCallTarget(call)
 	if !isLibrary || library != "c" || member != "argv_of" {
 		return nil, nil, false
 	}
@@ -102,7 +105,7 @@ func outArgument(arg ast.Expression) (operand ast.Expression, ok bool) {
 	if !isCall || len(call.Arguments) != 1 {
 		return nil, false
 	}
-	library, member, isLibrary := libraryCallTarget(call.Function)
+	library, member, isLibrary := libraryCallTarget(call)
 	if !isLibrary || library != "c" || member != "out" {
 		return nil, false
 	}
@@ -229,7 +232,7 @@ func (cg *CodeGenerator) emitCStringArgument(operand ast.Expression, arg ast.Exp
 // a second table. This supports both ordinary one-operand intrinsics and
 // nullary architectural barriers without runtime dispatch.
 func (cg *CodeGenerator) emitLibraryCall(call *ast.InvocationExpression, tc *typechecker.TypeChecker) bool {
-	library, member, ok := libraryCallTarget(call.Function)
+	library, member, ok := libraryCallTarget(call)
 	if !ok {
 		return false
 	}
@@ -367,7 +370,7 @@ func scanCalls(program *ast.Program, visit func(library, member string)) {
 	scanExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
 		case *ast.InvocationExpression:
-			if library, member, ok := libraryCallTarget(e.Function); ok {
+			if library, member, ok := libraryCallTarget(e); ok {
 				visit(library, member)
 			} else if _, isSend := typechecker.MessageSendCallee(e.Function); isSend {
 				// c.msg_send[sig](...) (docs/spec/92-ffi.md section 2.12):
@@ -851,7 +854,7 @@ func (cg *CodeGenerator) emitForeignBorrow(member string, element ast.Expression
 	elementC := cg.parseTypeExpression(element)
 	if member == "borrow" {
 		structName := cg.emitViewType(elementC)
-		cg.output.WriteString(fmt.Sprintf("(%s){ (const %s *)( ", structName, elementC))
+		cg.output.WriteString(fmt.Sprintf("(%s){ (%s *)( ", structName, readOnlyElementType(elementC)))
 	} else {
 		// borrow_mut, and own: an owned buffer is the span struct too
 		// (section 2.8), so its views and spans are one copy away.

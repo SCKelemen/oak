@@ -30,6 +30,8 @@ binary from a clean tagged checkout (Go 1.24 and later), and
 - The owner chose to omit a repository license and a project copyright notice
   from the first release. Include the existing Unicode data license in each
   compiler archive.
+- The archive build reports no pending third-party notice
+  ([Third-party notices](#third-party-notices)).
 - The release notes record stability promotions (stabilizing to frozen) and
   every breaking change with its migration.
 
@@ -50,7 +52,9 @@ the Quantum example. Each host uses the extracted compiler to prove a theorem wi
 WASI solver and replay the decision in Go. It builds `oakcurl` against the
 packaged networking SDK and exercises HTTP/1.1, HTTP/2 and HTTP/3 against
 local servers. It also builds Checkpoint as a native executable and a WASI
-reactor. Each reads a binary record written by the other. The assembly job
+reactor. Each reads a binary record written by the other. Each host also
+checks that the extracted archive carries its
+[third-party notices](#third-party-notices). The assembly job
 requires both hosts to produce identical solver bytes and includes the
 standalone module in `SHA256SUMS`. The archive
 names carry Go's embedded module version. The build checks the revision in
@@ -67,8 +71,9 @@ git push origin v0.1.0
 For the tag, the workflow:
 
 1. builds `oak` with cgo disabled and `-trimpath` on darwin/arm64 and
-   linux/arm64, checks its version against the tag, and builds the host's
-   networking SDK with cgo enabled into `oak-libs/<os>/arm64` beside it;
+   linux/arm64, checks its version against the tag, builds the host's
+   networking SDK with cgo enabled into `oak-libs/<os>/arm64` beside it, and
+   writes the third-party notices of what it built;
 2. verifies the checksum and runs the same native, Wasm and solver checks
    on `macos-15` and `ubuntu-24.04-arm`;
 3. creates a draft release with the archives and `SHA256SUMS`, with
@@ -77,6 +82,42 @@ For the tag, the workflow:
 Review the notes, add the migration notes, and publish the draft. To rebuild
 an existing draft, run the workflow by hand with the tag's name to replace
 the draft's assets.
+
+## Third-party notices
+
+The binaries in an archive contain code from other projects, whose licenses
+ask that their notices accompany every copy. `build-release.sh` builds
+`tools/notices` and runs it on the staged archive, which adds:
+
+- `THIRD-PARTY-NOTICES.txt`: which file contains which project, then each
+  project's license and notice files in full;
+- `licenses/<project>@<version>/`: the same files, byte for byte.
+
+Every text is copied from a file that ships with the project, and none is
+written by hand:
+
+| In | Projects | Texts copied from |
+| --- | --- | --- |
+| `oak` | the Go modules the binary records (`go version -m oak`) | the module cache |
+| `oak-libs/<os>/<arch>/liboaknet.a` | the Go modules that provide a package to the archive's build in `lib/net/native` | the module cache |
+| both | the Go runtime and standard library | `$(go env GOROOT)` of the toolchain that builds each |
+| `oak` | the Unicode data behind the standard library's tables | `stdlib/UNICODE-LICENSE.txt`, which also stays at the top of the archive |
+| `solver.wasm` | the compiler runtime and WASI C library that Zig links in | the installation of the Zig that built it |
+
+The command fails, and no archive is written, when:
+
+- a project ships no license file;
+- the modules `go list` reports for the compiler are not exactly the ones the
+  built `oak` records;
+- the staged archive holds a file the command has no rule for. Add the rule,
+  and the notices the file needs, to `tools/notices` in the change that adds
+  the file to the archive.
+
+It reports on standard error each notice it cannot reproduce because the
+text is not in this repository yet (`pending` in `tools/notices/main.go`).
+`qualify-release.sh` checks the extracted archive: the notices list each
+binary, and name the Go version and every module of the extracted compiler,
+each with its license files under `licenses/`.
 
 ## Verifying a download
 

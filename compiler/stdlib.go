@@ -80,6 +80,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		// and must not reserve names in an importing package (ml F23).
 		exports["text_literal"] = true
 	}
+	declarations := lib.Root.Statements[:0]
 	for _, stmt := range lib.Root.Statements {
 		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.ExternSymbol != "" && testingImported {
 			fn.Token.SemanticContext = "testing-host"
@@ -87,19 +88,112 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 		if name := declarationName(stmt); name != "" {
 			exports[name] = true
 		}
+		// Keep the established representation and ABI for Option. The
+		// prelude's public Optional spelling resolves to that declaration.
+		if adt, ok := stmt.(*ast.ADTType); ok && adt.Name.Value == "Optional" {
+			continue
+		}
+		declarations = append(declarations, stmt)
 	}
 	for _, stmt := range user {
 		if name := declarationName(stmt); exports[name] {
 			return fmt.Errorf("import: declaration %q conflicts with a standard library export", name)
 		}
 	}
-	tree.Root.Statements = append(lib.Root.Statements, user...)
+	tree.Root.Statements = append(declarations, user...)
+	if imported || coreOnly {
+		templates := make(map[string]bool)
+		for _, stmt := range tree.Root.Statements {
+			switch decl := stmt.(type) {
+			case *ast.FunctionStatement:
+				if len(decl.TypeParams) > 0 {
+					templates[decl.Name.Value] = true
+				}
+			case *ast.ADTType:
+				if len(decl.TypeParams) > 0 {
+					templates[decl.Name.Value] = true
+				}
+			}
+		}
+		for _, stmt := range user {
+			resolvePreludeOptional(stmt, templates)
+		}
+	}
 	if imported {
 		tree.Prelude = "full"
 	} else if coreOnly {
 		tree.Prelude = "core"
 	}
 	return nil
+}
+
+// Resolve the core type spelling while type annotations, constructor
+// qualifiers and value indexing still have their original syntax. Programs
+// outside the prelude keep their own nominal declarations.
+func resolvePreludeOptional(stmt ast.Statement, templates map[string]bool) {
+	rename := func(id *ast.Identifier) {
+		if id != nil && id.Value == "Optional" {
+			id.Value = "Option"
+		}
+	}
+	var ambiguous []*ast.Identifier
+	walkSyntax(reflect.ValueOf(stmt), func(node any) bool {
+		switch n := node.(type) {
+		case *ast.IndexExpression:
+			base, ok := n.Left.(*ast.Identifier)
+			if !ok || base.Value != "Optional" {
+				break
+			}
+			if n.TypeForm == ast.IndexGenericType {
+				rename(base)
+			} else if n.TypeForm == ast.IndexValue {
+				// A constructor qualifier or an explicit type argument
+				// can occur in expression syntax. Preserve value binders.
+				ambiguous = append(ambiguous, base)
+			}
+		case *ast.VariantExpression:
+			rename(n.TypeName)
+		case *ast.VariantPattern:
+			rename(n.TypeName)
+		}
+		return true
+	})
+	if len(ambiguous) != 0 {
+		bound := map[string]bool{}
+		collectDeclaredNames(reflect.ValueOf(stmt), bound)
+		if !bound["Optional"] {
+			for _, id := range ambiguous {
+				rename(id)
+			}
+			return
+		}
+		// A value named Optional can be indexed. In a generic callee's
+		// explicit type arguments, the same spelling still names the type.
+		walkSyntax(reflect.ValueOf(stmt), func(node any) bool {
+			call, ok := node.(*ast.InvocationExpression)
+			if !ok {
+				return true
+			}
+			index, ok := call.Function.(*ast.IndexExpression)
+			if !ok || index.Dot {
+				return true
+			}
+			name, args, ok := flattenGenericApplication(index)
+			if ok && templates[name] && !bound[name] {
+				for _, arg := range args {
+					walkSyntax(reflect.ValueOf(arg), func(node any) bool {
+						if nested, ok := node.(*ast.IndexExpression); ok && !nested.Dot {
+							if id, ok := nested.Left.(*ast.Identifier); ok {
+								rename(id)
+							}
+						}
+						return true
+					})
+				}
+			}
+			return true
+		})
+	}
 }
 
 // lowerLibrarySugar runs the standard library's static sugar — derived JSON

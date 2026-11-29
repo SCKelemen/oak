@@ -1,13 +1,38 @@
-// UUIDs (RFC 9562): version 4 and version 7 generation from the `random`
-// package, the nil and max values, the 8-4-4-4-12 text form, and strict
-// parsing. Storage is the caller's: a UUID is sixteen bytes of a span or a
-// view, and text goes into a caller-owned span. Nothing allocates, and every
-// store is preceded by the length check, so a failed call leaves the
-// destination unchanged.
+// UUIDs (RFC 9562): generation of versions 1, 3, 4, 5, 6, 7 and 8, a
+// monotonic version 7 generator, the nil and max values, field accessors,
+// bytewise order, the 8-4-4-4-12 text form with strict parsing, and a
+// separate parser for the other text forms libraries exchange (32 digits,
+// `urn:uuid:`, braces). Storage is the caller's: a UUID is sixteen
+// bytes of a span or a view, text goes into a caller-owned span, and the
+// monotonic generator's state is a caller-owned record. Nothing allocates,
+// and every store is preceded by the length and range checks, so a failed
+// call leaves the destination and every generator state unchanged.
 //
-// The random source is xoshiro256** seeded by the caller; it is not a
-// cryptographic generator, so a version 4 UUID from this package identifies
-// things but must not stand in for a secret or a capability token.
+// Which values are unpredictable. This package never reads entropy; the
+// caller chooses the source, and the choice decides what a value may be
+// used for:
+//   - `uuid_v4`, `uuid_v7` and `uuid_v7_monotonic` draw from `random`'s
+//     xoshiro256**, which is not a cryptographic generator: its state can be
+//     recovered from a few outputs, and then every later and earlier value
+//     is computable. These values identify things; they must not stand in
+//     for a secret, a session identifier, a capability or reset token, or
+//     anything else whose safety rests on being unguessable.
+//   - `uuid_v4_from_bytes`, `uuid_v7_from_bytes` and
+//     `uuid_v7_monotonic_from_bytes` take the random bytes from the caller
+//     and are exactly as unpredictable as those bytes. The `uuidsecure`
+//     package feeds them from a `crypto/drbg` generator (seeded by
+//     `entropynative` at the platform edge, or by `entropysim` under test);
+//     that is the route for values an adversary must not predict.
+//   - Versions 3 and 5 are deterministic functions of a namespace and a
+//     name over MD5 and SHA-1, which are not collision resistant: never a
+//     secret, and not a commitment to the name (see the name-based section).
+//   - Versions 1, 6 and 8 and the monotonic counter carry no secrecy:
+//     timestamps, counters and node identifiers are meant to be read back. A
+//     version 7 value discloses its creation time to the millisecond, and
+//     two values of one monotonic generator disclose how many were made
+//     between them; even from a cryptographic source only the random bits
+//     are unpredictable (74, or in the monotonic layout the 32-bit tail and
+//     each millisecond's 41-bit counter start).
 //
 // https://datatracker.ietf.org/doc/html/rfc9562
 package uuid
@@ -15,10 +40,30 @@ package uuid
 import("random")
 import("encoding")
 
-pub UuidError: type = InvalidLength | InvalidCharacter | DestinationTooSmall | TimestampOutOfRange
+pub UuidError: type = InvalidLength | InvalidCharacter | DestinationTooSmall | TimestampOutOfRange | CounterOverflow | RandomUnavailable
 
 pub UUID_SIZE: u32 = 16
 pub UUID_TEXT_SIZE: u32 = 36
+// The lengths of the other text forms uuid_parse_any takes: 32 digits,
+// `urn:uuid:` before the hyphenated form, and the hyphenated form in braces.
+UUID_SIMPLE_SIZE: u32 = 32
+UUID_URN_SIZE: u32 = 45
+UUID_BRACED_SIZE: u32 = 38
+
+// The largest version 7 timestamp (48 bits of Unix milliseconds) and the
+// largest version 1 and 6 timestamp (60 bits of 100-nanosecond ticks since
+// 1582-10-15T00:00:00Z). UUID_GREGORIAN_UNIX_TICKS is the tick count of the
+// Unix epoch: ticks = unix_nanoseconds / 100 + UUID_GREGORIAN_UNIX_TICKS.
+// RFC 9562 §5.1 https://datatracker.ietf.org/doc/html/rfc9562#section-5.1
+pub UUID_V7_MILLIS_MAX: u64 = 281474976710655
+pub UUID_TICKS_MAX: u64 = 1152921504606846975
+pub UUID_GREGORIAN_UNIX_TICKS: u64 = 122192928000000000
+
+// The monotonic version 7 counter is 42 bits (rand_a and the top 30 bits of
+// rand_b). A fresh millisecond seeds it with 41 random bits, leaving the top
+// bit clear as the rollover guard of RFC 9562 §6.2.
+UUID_V7_COUNTER_MAX: u64 = 4398046511103
+UUID_V7_COUNTER_SEED_MASK: u64 = 2199023255551
 
 pub uuid_ok: (result: Result[u32, UuidError]): Bool = result ? | .Ok(n) => true | .Err(e) => false
 pub uuid_written: (result: Result[u32, UuidError]): u32 = result ? | .Ok(n) => n | .Err(e) => u32(0)
@@ -27,34 +72,75 @@ pub uuid_error_code: (reason: UuidError): u32 = reason ?
   | .InvalidCharacter => u32(2)
   | .DestinationTooSmall => u32(3)
   | .TimestampOutOfRange => u32(4)
+  | .CounterOverflow => u32(5)
+  | .RandomUnavailable => u32(6)
 pub uuid_failure: (result: Result[u32, UuidError]): u32 = result ? | .Ok(n) => u32(0) | .Err(e) => uuid_error_code(e)
 
-// uuid_put_be writes `count` big-endian bytes of `value` at `at`; the caller
-// has already checked the destination length.
-uuid_put_be: (dst: [*]u8, at: u32, value: u64, count: u32): () {
+// uuid_get_be reads `count` big-endian bytes of `src` at `at`; the caller has
+// already checked the source length.
+uuid_get_be: (src: []u8, at: u32, count: u32): u64 {
+  value: u64 = u64(0)
   i: u32 = u32(0)
   while i < count {
-    shift: u64 = u64(8) * u64(count - u32(1) - i)
-    dst[at + i] = u8_trunc_u64((value >> shift) & u64(255))
+    value = (value << u64(8)) | u64(src[at + i])
     i = i + u32(1)
+  }
+  value
+}
+
+// A value is built as two big-endian words, bytes 0..7 and bytes 8..15, and
+// stored once. uuid_version_bits sets the version field in the high word
+// (RFC 9562 §4.2: the top four bits of byte 6) and uuid_variant_bits the RFC
+// variant in the low word (§4.1: the top two bits of byte 8 are 10).
+// https://datatracker.ietf.org/doc/html/rfc9562#section-4.2
+uuid_version_bits: (high: u64, version: u64): u64 = (high & u64(18446744073709490175)) | (version << u64(12))
+uuid_variant_bits: (low: u64): u64 = (low & u64(4611686018427387903)) | u64(9223372036854775808)
+
+// uuid_put_words stores the two words big-endian over the first sixteen
+// bytes: straight-line stores under the length test, so they compile without
+// bounds checks. A shorter destination is left unchanged; every caller has
+// already refused it.
+uuid_put_words: (dst: [*]u8, high: u64, low: u64): () {
+  len(dst) >= u32(16) ? {
+    dst[0] = u8_trunc_u64(high >> u64(56))
+    dst[1] = u8_trunc_u64(high >> u64(48))
+    dst[2] = u8_trunc_u64(high >> u64(40))
+    dst[3] = u8_trunc_u64(high >> u64(32))
+    dst[4] = u8_trunc_u64(high >> u64(24))
+    dst[5] = u8_trunc_u64(high >> u64(16))
+    dst[6] = u8_trunc_u64(high >> u64(8))
+    dst[7] = u8_trunc_u64(high)
+    dst[8] = u8_trunc_u64(low >> u64(56))
+    dst[9] = u8_trunc_u64(low >> u64(48))
+    dst[10] = u8_trunc_u64(low >> u64(40))
+    dst[11] = u8_trunc_u64(low >> u64(32))
+    dst[12] = u8_trunc_u64(low >> u64(24))
+    dst[13] = u8_trunc_u64(low >> u64(16))
+    dst[14] = u8_trunc_u64(low >> u64(8))
+    dst[15] = u8_trunc_u64(low)
   }
 }
 
-// uuid_stamp sets the version field (RFC 9562 §4.2) and the RFC variant
-// (§4.1, bits 10xx) in place.
-// https://datatracker.ietf.org/doc/html/rfc9562#section-4.2
-uuid_stamp: (dst: [*]u8, version: u8): () {
-  dst[6] = (dst[6] & u8(15)) | (version << u8(4))
-  dst[8] = (dst[8] & u8(63)) | u8(128)
-}
-
 // uuid_v4: 122 random bits from the caller's generator, version 4, RFC variant.
+// The generator is not cryptographic; see the package comment.
 // RFC 9562 §5.4 https://datatracker.ietf.org/doc/html/rfc9562#section-5.4
 pub uuid_v4: (state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
   len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
-    uuid_put_be(dst, u32(0), random.random_next(state), u32(8))
-    uuid_put_be(dst, u32(8), random.random_next(state), u32(8))
-    uuid_stamp(dst, u8(4))
+    high: u64 = random.random_next(state)
+    low: u64 = random.random_next(state)
+    uuid_put_words(dst, uuid_version_bits(high, u64(4)), uuid_variant_bits(low))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v4_from_bytes: version 4 from sixteen random bytes the caller drew
+// (122 of the 128 bits are kept), so the value is as unpredictable as the
+// bytes are. `rand` must be exactly sixteen bytes (else InvalidLength).
+// RFC 9562 §5.4 https://datatracker.ietf.org/doc/html/rfc9562#section-5.4
+pub uuid_v4_from_bytes: (rand: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(rand) != UUID_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    uuid_put_words(dst, uuid_version_bits(uuid_get_be(rand, u32(0), u32(8)), u64(4)), uuid_variant_bits(uuid_get_be(rand, u32(8), u32(8))))
     .Ok(UUID_SIZE)
   }
 }
@@ -62,16 +148,483 @@ pub uuid_v4: (state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
 // uuid_v7: a 48-bit Unix millisecond timestamp (big-endian), version 7, 12
 // random bits, the RFC variant, and 62 more random bits, so values sort by
 // time when compared as bytes. A timestamp that does not fit in 48 bits is
-// TimestampOutOfRange.
+// TimestampOutOfRange. Two values made in one millisecond are in random
+// order; uuid_v7_monotonic orders them. The generator is not cryptographic;
+// see the package comment.
 // RFC 9562 §5.7 https://datatracker.ietf.org/doc/html/rfc9562#section-5.7
 pub uuid_v7: (unix_millis: u64, state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
   len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
-  unix_millis >= u64(281474976710656) ? { .Err(.TimestampOutOfRange) } | {
-    uuid_put_be(dst, u32(0), unix_millis, u32(6))
-    uuid_put_be(dst, u32(6), random.random_next(state), u32(8))
-    uuid_put_be(dst, u32(14), random.random_next(state), u32(2))
-    uuid_stamp(dst, u8(7))
+  unix_millis > UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } | {
+    first: u64 = random.random_next(state)
+    second: u64 = random.random_next(state)
+    uuid_put_words(dst, uuid_version_bits((unix_millis << u64(16)) | (first >> u64(48)), u64(7)), uuid_variant_bits((first << u64(16)) | (second & u64(65535))))
     .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v7_from_bytes: version 7 from a timestamp and ten random bytes the
+// caller drew (74 of the 80 bits are kept). `rand` must be exactly ten bytes
+// (else InvalidLength).
+// RFC 9562 §5.7 https://datatracker.ietf.org/doc/html/rfc9562#section-5.7
+pub uuid_v7_from_bytes: (unix_millis: u64, rand: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(rand) != u32(10) ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  unix_millis > UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } | {
+    uuid_put_words(dst, uuid_version_bits((unix_millis << u64(16)) | uuid_get_be(rand, u32(0), u32(2)), u64(7)), uuid_variant_bits(uuid_get_be(rand, u32(2), u32(8))))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// The state of a monotonic version 7 generator: the timestamp and the 42-bit
+// counter of the last value it produced. One record per ordered stream. The
+// record is plain data, so a caller may persist it and restore it to keep
+// the order across restarts.
+pub UuidV7State: type = struct { millis: u64, counter: u64 }
+
+// uuid_v7_state: a generator that has produced nothing.
+pub uuid_v7_state: (): UuidV7State = UuidV7State { millis: u64(0), counter: u64(0) }
+
+// uuid_v7_exhausted: the one case the monotonic generator refuses. The clock
+// has not passed the last timestamp, so an exhausted counter would have to
+// carry into it, and the timestamp is already the largest that fits in 48
+// bits (or the record holds a timestamp no generator produced). The limits
+// are UUID_V7_MILLIS_MAX and UUID_V7_COUNTER_MAX, spelled out because this
+// helper is inlined.
+uuid_v7_exhausted: (last: u64, counter: u64, unix_millis: u64): Bool {
+  unix_millis <= last && (last > u64(281474976710655) || (last == u64(281474976710655) && counter >= u64(4398046511103)))
+}
+
+// uuid_v7_emit advances the generator and writes the value; the caller has
+// checked the destination, the timestamp range and uuid_v7_exhausted.
+//
+// Layout (RFC 9562 §5.7 with the fixed bit-length dedicated counter of §6.2,
+// method 1): unix_ts_ms 48 bits | version 4 bits | counter high 12 bits |
+// variant 2 bits | counter low 30 bits | 32 random bits. The timestamp and
+// the counter are the leading bits apart from the two constant fields, so
+// the order of (timestamp, counter) is the bytewise order of the values.
+//
+// The step: a clock reading past the last timestamp adopts it and reseeds
+// the counter from `seed` (41 bits; the top bit stays clear, so a burst has
+// at least 2^41 increments before a carry). Otherwise the clock stood still
+// or went backward: the last timestamp is kept (the generator never goes
+// backward) and the counter increments; a counter at its maximum carries
+// into the timestamp, which then runs one millisecond ahead of the clock,
+// and reseeds.
+// https://datatracker.ietf.org/doc/html/rfc9562#section-6.2
+uuid_v7_emit: (gen: [*]UuidV7State, unix_millis: u64, seed: u64, tail: u64, dst: [*]u8): () {
+  last: u64 = gen[0].millis
+  counter: u64 = gen[0].counter
+  stale: Bool = unix_millis <= last
+  carry: Bool = stale && counter >= UUID_V7_COUNTER_MAX
+  millis: u64 = stale ? { carry ? { last + u64(1) } | { last } } | { unix_millis }
+  next: u64 = stale && !carry ? { counter + u64(1) } | { seed & UUID_V7_COUNTER_SEED_MASK }
+  gen[0] = UuidV7State { millis: millis, counter: next }
+  uuid_put_words(dst, (millis << u64(16)) | u64(28672) | (next >> u64(30)), u64(9223372036854775808) | ((next & u64(1073741823)) << u64(32)) | (tail & u64(4294967295)))
+}
+
+// uuid_v7_monotonic: the next version 7 value of a generator, strictly
+// greater (bytewise, so under uuid_compare) than every value the generator
+// produced before, within a millisecond and across milliseconds, whatever
+// the clock does: a reading at or before the last timestamp, including a
+// clock that was set back, reuses the last timestamp and counts. Two words
+// are drawn from `state`: 41 bits seed the counter when the timestamp
+// advances and 32 bits fill the tail. The generator is not cryptographic;
+// see the package comment.
+//
+// Errors, each leaving `gen`, `state` and `dst` unchanged: DestinationTooSmall;
+// TimestampOutOfRange for a clock reading that does not fit in 48 bits;
+// CounterOverflow only when the generator's timestamp is 2^48 - 1, its
+// counter is exhausted and the clock has not advanced (the end of the
+// format's range), or when `gen` holds a timestamp above 2^48 - 1.
+// RFC 9562 §6.2 https://datatracker.ietf.org/doc/html/rfc9562#section-6.2
+pub uuid_v7_monotonic: (gen: [*]UuidV7State, unix_millis: u64, state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
+  assert(len(gen) == u32(1))
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  unix_millis > UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } |
+  uuid_v7_exhausted(gen[0].millis, gen[0].counter, unix_millis) ? { .Err(.CounterOverflow) } | {
+    seed: u64 = random.random_next(state)
+    tail: u64 = random.random_next(state)
+    uuid_v7_emit(gen, unix_millis, seed, tail >> u64(32), dst)
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v7_monotonic_from_bytes: uuid_v7_monotonic with the randomness
+// supplied by the caller: exactly ten bytes (else InvalidLength), the first
+// six seeding the counter (41 bits kept) and the last four filling the tail.
+pub uuid_v7_monotonic_from_bytes: (gen: [*]UuidV7State, unix_millis: u64, rand: []u8, dst: [*]u8): Result[u32, UuidError] {
+  assert(len(gen) == u32(1))
+  len(rand) != u32(10) ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  unix_millis > UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } |
+  uuid_v7_exhausted(gen[0].millis, gen[0].counter, unix_millis) ? { .Err(.CounterOverflow) } | {
+    uuid_v7_emit(gen, unix_millis, uuid_get_be(rand, u32(0), u32(6)), uuid_get_be(rand, u32(6), u32(4)), dst)
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v1: the Gregorian time-based layout. `ticks` counts 100-nanosecond
+// intervals since 1582-10-15T00:00:00Z (60 bits, else TimestampOutOfRange)
+// and is written time_low, time_mid, time_high; `clock_seq` contributes its
+// low 14 bits; `node` is exactly six bytes (else InvalidLength). The caller
+// owns the uniqueness of (ticks, clock_seq, node); RFC 9562 §6.10 recommends
+// random node bytes with the multicast bit set over a MAC address.
+// RFC 9562 §5.1 https://datatracker.ietf.org/doc/html/rfc9562#section-5.1
+pub uuid_v1: (ticks: u64, clock_seq: u32, node: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(node) != u32(6) ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  ticks > UUID_TICKS_MAX ? { .Err(.TimestampOutOfRange) } | {
+    high: u64 = ((ticks & u64(4294967295)) << u64(32)) | (((ticks >> u64(32)) & u64(65535)) << u64(16)) | (ticks >> u64(48))
+    low: u64 = (u64(clock_seq & u32(16383)) << u64(48)) | uuid_get_be(node, u32(0), u32(6))
+    uuid_put_words(dst, uuid_version_bits(high, u64(1)), uuid_variant_bits(low))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v6: version 1's fields with the timestamp reordered most significant
+// first (time_high, time_mid, time_low), so values sort by time as bytes.
+// Arguments and errors as uuid_v1.
+// RFC 9562 §5.6 https://datatracker.ietf.org/doc/html/rfc9562#section-5.6
+pub uuid_v6: (ticks: u64, clock_seq: u32, node: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(node) != u32(6) ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  ticks > UUID_TICKS_MAX ? { .Err(.TimestampOutOfRange) } | {
+    high: u64 = ((ticks >> u64(12)) << u64(16)) | (ticks & u64(4095))
+    low: u64 = (u64(clock_seq & u32(16383)) << u64(48)) | uuid_get_be(node, u32(0), u32(6))
+    uuid_put_words(dst, uuid_version_bits(high, u64(6)), uuid_variant_bits(low))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v8: the caller's sixteen bytes with the version and variant fields
+// overwritten (version 8; 122 custom bits: custom_a 48, custom_b 12,
+// custom_c 62). What the bits mean, and whether values are unique, is the
+// caller's business. `custom` must be exactly sixteen bytes (else
+// InvalidLength).
+// RFC 9562 §5.8 https://datatracker.ietf.org/doc/html/rfc9562#section-5.8
+pub uuid_v8: (custom: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(custom) != UUID_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    uuid_put_words(dst, uuid_version_bits(uuid_get_be(custom, u32(0), u32(8)), u64(8)), uuid_variant_bits(uuid_get_be(custom, u32(8), u32(8))))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// ---- name-based values: versions 3 and 5 ------------------------------------
+//
+// RFC 9562 §5.3 and §5.5 define versions 3 and 5 as MD5 and SHA-1 over a
+// namespace UUID followed by a name. Both digests live here, private to this
+// package, for that one purpose. Neither is collision resistant (MD5
+// collisions cost seconds, SHA-1 collisions have been published), so two
+// different names can be made to share an identifier by whoever chooses
+// both; they must not be used as a general hash, a signature input, or an
+// integrity check, and the `hash` package deliberately does not offer them.
+// A name-based value is a pure function of its inputs: anyone who knows or
+// can guess the namespace and the name computes the same UUID, so it never
+// hides the name and is never a secret. Where collision resistance matters,
+// RFC 9562 Appendix B.2 hashes with SHA-256 into a version 8 value
+// (`hash.sha256`, then `uuid_v8`).
+// https://datatracker.ietf.org/doc/html/rfc9562#section-5.5
+
+// The MD5 round constants, floor(2^32 * abs(sin(i + 1))), and the per-round
+// left rotations (RFC 1321 §3.4).
+// https://datatracker.ietf.org/doc/html/rfc1321#section-3.4
+UUID_MD5_K: [64]u32 = [64]u32{
+  0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee, 0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+  0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be, 0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+  0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa, 0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+  0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed, 0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+  0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c, 0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+  0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05, 0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+  0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039, 0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+  0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1, 0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391
+}
+UUID_MD5_S: [64]u32 = [64]u32{
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21
+}
+
+// Rotate left by 1..31 bits; both shifts stay below the width.
+uuid_rotl32: (x: u32, n: u32): u32 = (x << n) | (x >> (u32(32) - n))
+
+// uuid_name_block fills `block` (64 bytes) with block `index` of the padded
+// message both digests consume: namespace, name, the byte 0x80, zeros, and
+// the message length in bits in the last eight bytes of the last block,
+// most significant byte first for SHA-1 and least significant first for MD5.
+uuid_name_block: (block: [*]u8, namespace: []u8, name: []u8, index: u64, big_endian: Bool): () {
+  total: u64 = u64(16) + u64(len(name))
+  last: Bool = (index + u64(1)) * u64(64) >= total + u64(9)
+  j: u32 = u32(0)
+  while j < u32(64) {
+    at: u64 = index * u64(64) + u64(j)
+    unit: u8 = u8(0)
+    at < u64(16) ? { unit = namespace[u32_trunc_u64(at)] } |
+    at < total ? { unit = name[u32_trunc_u64(at - u64(16))] } |
+    at == total ? { unit = u8(128) }
+    last && j >= u32(56) ? {
+      shift: u64 = big_endian ? { u64(8) * u64(u32(63) - j) } | { u64(8) * u64(j - u32(56)) }
+      unit = u8_trunc_u64(((total * u64(8)) >> shift) & u64(255))
+    }
+    block[j] = unit
+    j = j + u32(1)
+  }
+}
+
+// uuid_name_blocks: how many 64-byte blocks the padded message takes, the
+// message being sixteen namespace bytes and the name, then at least nine
+// bytes of padding and length.
+uuid_name_blocks: (name: []u8): u64 = (u64(len(name)) + u64(24)) / u64(64) + u64(1)
+
+// One MD5 compression (RFC 1321 §3.4): words little-endian.
+uuid_md5_block: (h: [4]u32, block: [64]u8): [4]u32 {
+  m: [16]u32
+  i: u32 = u32(0)
+  while i < u32(16) {
+    m[i] = u32(block[i * u32(4)]) | (u32(block[i * u32(4) + u32(1)]) << u32(8)) | (u32(block[i * u32(4) + u32(2)]) << u32(16)) | (u32(block[i * u32(4) + u32(3)]) << u32(24))
+    i = i + u32(1)
+  }
+  a: u32 = h[0]
+  b: u32 = h[1]
+  c: u32 = h[2]
+  d: u32 = h[3]
+  j: u32 = u32(0)
+  while j < u32(64) {
+    f: u32 = u32(0)
+    g: u32 = u32(0)
+    j < u32(16) ? {
+      f = (b & c) | (^b & d)
+      g = j
+    } | j < u32(32) ? {
+      f = (d & b) | (^d & c)
+      g = (u32(5) * j + u32(1)) % u32(16)
+    } | j < u32(48) ? {
+      f = b ^ c ^ d
+      g = (u32(3) * j + u32(5)) % u32(16)
+    } | {
+      f = c ^ (b | ^d)
+      g = (u32(7) * j) % u32(16)
+    }
+    f = f + a + UUID_MD5_K[j] + m[g]
+    a = d
+    d = c
+    c = b
+    b = b + uuid_rotl32(f, UUID_MD5_S[j])
+    j = j + u32(1)
+  }
+  [4]u32{ h[0] + a, h[1] + b, h[2] + c, h[3] + d }
+}
+
+// One SHA-1 compression (FIPS 180-4 §6.1.2): words big-endian.
+// https://doi.org/10.6028/NIST.FIPS.180-4
+uuid_sha1_block: (h: [5]u32, block: [64]u8): [5]u32 {
+  w: [80]u32
+  i: u32 = u32(0)
+  while i < u32(16) {
+    w[i] = (u32(block[i * u32(4)]) << u32(24)) | (u32(block[i * u32(4) + u32(1)]) << u32(16)) | (u32(block[i * u32(4) + u32(2)]) << u32(8)) | u32(block[i * u32(4) + u32(3)])
+    i = i + u32(1)
+  }
+  t: u32 = u32(16)
+  while t < u32(80) {
+    w[t] = uuid_rotl32(w[t - u32(3)] ^ w[t - u32(8)] ^ w[t - u32(14)] ^ w[t - u32(16)], u32(1))
+    t = t + u32(1)
+  }
+  a: u32 = h[0]
+  b: u32 = h[1]
+  c: u32 = h[2]
+  d: u32 = h[3]
+  e: u32 = h[4]
+  r: u32 = u32(0)
+  while r < u32(80) {
+    f: u32 = u32(0)
+    k: u32 = u32(0)
+    r < u32(20) ? {
+      f = (b & c) | (^b & d)
+      k = u32(1518500249)
+    } | r < u32(40) ? {
+      f = b ^ c ^ d
+      k = u32(1859775393)
+    } | r < u32(60) ? {
+      f = (b & c) | (b & d) | (c & d)
+      k = u32(2400959708)
+    } | {
+      f = b ^ c ^ d
+      k = u32(3395469782)
+    }
+    next: u32 = uuid_rotl32(a, u32(5)) + f + e + k + w[r]
+    e = d
+    d = c
+    c = uuid_rotl32(b, u32(30))
+    b = a
+    a = next
+    r = r + u32(1)
+  }
+  [5]u32{ h[0] + a, h[1] + b, h[2] + c, h[3] + d, h[4] + e }
+}
+
+// The four bytes of a word, least significant first, as the high half of a
+// big-endian word.
+uuid_swap32: (x: u32): u64 = u64(((x & u32(255)) << u32(24)) | (((x >> u32(8)) & u32(255)) << u32(16)) | (((x >> u32(16)) & u32(255)) << u32(8)) | (x >> u32(24)))
+
+// uuid_v5: the name-based value of RFC 9562 §5.5: SHA-1 over the namespace
+// (exactly sixteen bytes, else InvalidLength) and the name, the first 128
+// bits kept, version 5 and the RFC variant set. Deterministic: the same
+// namespace and name always give the same value. SHA-1 is not collision
+// resistant; see the section comment.
+// https://datatracker.ietf.org/doc/html/rfc9562#section-5.5
+pub uuid_v5: (namespace: []u8, name: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(namespace) != UUID_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    h: [5]u32 = [5]u32{ u32(1732584193), u32(4023233417), u32(2562383102), u32(271733878), u32(3285377520) }
+    blocks: u64 = uuid_name_blocks(name)
+    block: [64]u8
+    index: u64 = u64(0)
+    while index < blocks {
+      uuid_name_block(span(&block), namespace, name, index, true)
+      h = uuid_sha1_block(h, block)
+      index = index + u64(1)
+    }
+    uuid_put_words(dst, uuid_version_bits((u64(h[0]) << u64(32)) | u64(h[1]), u64(5)), uuid_variant_bits((u64(h[2]) << u64(32)) | u64(h[3])))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_v3: the name-based value of RFC 9562 §5.3: as uuid_v5 with MD5 and
+// version 3. MD5 is broken for collisions; prefer uuid_v5, and see the
+// section comment.
+// https://datatracker.ietf.org/doc/html/rfc9562#section-5.3
+pub uuid_v3: (namespace: []u8, name: []u8, dst: [*]u8): Result[u32, UuidError] {
+  len(namespace) != UUID_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    h: [4]u32 = [4]u32{ u32(1732584193), u32(4023233417), u32(2562383102), u32(271733878) }
+    blocks: u64 = uuid_name_blocks(name)
+    block: [64]u8
+    index: u64 = u64(0)
+    while index < blocks {
+      uuid_name_block(span(&block), namespace, name, index, false)
+      h = uuid_md5_block(h, block)
+      index = index + u64(1)
+    }
+    uuid_put_words(dst, uuid_version_bits((uuid_swap32(h[0]) << u64(32)) | uuid_swap32(h[1]), u64(3)), uuid_variant_bits((uuid_swap32(h[2]) << u64(32)) | uuid_swap32(h[3])))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_namespace writes one of the namespace identifiers of RFC 9562 §6.6,
+// 6ba7b8xx-9dad-11d1-80b4-00c04fd430c8, `kind` being the byte xx.
+// https://datatracker.ietf.org/doc/html/rfc9562#section-6.6
+uuid_namespace: (dst: [*]u8, kind: u64): Result[u32, UuidError] {
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    uuid_put_words(dst, u64(7757371195953844689) | (kind << u64(32)), u64(9274038358635720904))
+    .Ok(UUID_SIZE)
+  }
+}
+
+// The namespaces for fully qualified domain names, URLs, ISO object
+// identifiers and X.500 distinguished names.
+pub uuid_namespace_dns: (dst: [*]u8): Result[u32, UuidError] = uuid_namespace(dst, u64(16))
+pub uuid_namespace_url: (dst: [*]u8): Result[u32, UuidError] = uuid_namespace(dst, u64(17))
+pub uuid_namespace_oid: (dst: [*]u8): Result[u32, UuidError] = uuid_namespace(dst, u64(18))
+pub uuid_namespace_x500: (dst: [*]u8): Result[u32, UuidError] = uuid_namespace(dst, u64(20))
+
+// ---- batches ----------------------------------------------------------------
+//
+// A batch fills a contiguous buffer of N values (16 * N bytes) in one call.
+// It is defined as N calls of the single-value generator on consecutive
+// pieces from the same starting state and produces the same bytes; what it
+// saves is the per-call work: the generator and the monotonic state are
+// read once and written once, and no `Result` crosses a call per value
+// (about 1.5 times faster, benchmarks/stdlib/RESULTS.md). A buffer whose
+// length is not a multiple of sixteen is InvalidLength, and a refused batch
+// writes nothing and leaves every state unchanged. Formatting and parsing
+// have no batch form here: a loop over uuid_format or uuid_parse measured
+// the same or faster.
+
+// uuid_put_words_at stores the two words big-endian at dst[at..at+16) under
+// a guard that proves the sixteen stores in range; nothing is written when
+// it fails.
+uuid_put_words_at: (dst: [*]u8, at: u32, high: u64, low: u64): () {
+  len(dst) >= u32(16) && at <= len(dst) - u32(16) ? {
+    dst[at] = u8_trunc_u64(high >> u64(56))
+    dst[at + u32(1)] = u8_trunc_u64(high >> u64(48))
+    dst[at + u32(2)] = u8_trunc_u64(high >> u64(40))
+    dst[at + u32(3)] = u8_trunc_u64(high >> u64(32))
+    dst[at + u32(4)] = u8_trunc_u64(high >> u64(24))
+    dst[at + u32(5)] = u8_trunc_u64(high >> u64(16))
+    dst[at + u32(6)] = u8_trunc_u64(high >> u64(8))
+    dst[at + u32(7)] = u8_trunc_u64(high)
+    dst[at + u32(8)] = u8_trunc_u64(low >> u64(56))
+    dst[at + u32(9)] = u8_trunc_u64(low >> u64(48))
+    dst[at + u32(10)] = u8_trunc_u64(low >> u64(40))
+    dst[at + u32(11)] = u8_trunc_u64(low >> u64(32))
+    dst[at + u32(12)] = u8_trunc_u64(low >> u64(24))
+    dst[at + u32(13)] = u8_trunc_u64(low >> u64(16))
+    dst[at + u32(14)] = u8_trunc_u64(low >> u64(8))
+    dst[at + u32(15)] = u8_trunc_u64(low)
+  }
+}
+
+// uuid_v4_batch: len(dst) / 16 version 4 values, the same bytes as that
+// many uuid_v4 calls on consecutive sixteen-byte pieces. The generator is
+// copied to a local once and written back once. Returns the bytes written.
+pub uuid_v4_batch: (state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
+  assert(len(state) == u32(1))
+  len(dst) % UUID_SIZE != u32(0) ? { .Err(.InvalidLength) } | {
+    held: [1]random.Xoshiro
+    held[0] = state[0]
+    local: [*]random.Xoshiro = span(&held)
+    at: u32 = u32(0)
+    while at < len(dst) {
+      high: u64 = random.random_next(local)
+      low: u64 = random.random_next(local)
+      uuid_put_words_at(dst, at, uuid_version_bits(high, u64(4)), uuid_variant_bits(low))
+      at = at + UUID_SIZE
+    }
+    state[0] = local[0]
+    .Ok(len(dst))
+  }
+}
+
+// uuid_v7_monotonic_batch: len(dst) / 16 values of one monotonic generator
+// at one clock reading, the same bytes as that many uuid_v7_monotonic calls
+// with that reading: the first value adopts the reading if it is later than
+// the generator's timestamp, the rest count on from it. All or nothing: the
+// batch is refused with CounterOverflow, writing nothing, when the counter
+// could not reach its end without carrying past the last 48-bit timestamp
+// (a sequence of single calls would have produced a prefix and then
+// failed). The other errors are those of uuid_v7_monotonic.
+// RFC 9562 §6.2 https://datatracker.ietf.org/doc/html/rfc9562#section-6.2
+pub uuid_v7_monotonic_batch: (gen: [*]UuidV7State, unix_millis: u64, state: [*]random.Xoshiro, dst: [*]u8): Result[u32, UuidError] {
+  assert(len(gen) == u32(1))
+  assert(len(state) == u32(1))
+  count: u64 = u64(len(dst) / UUID_SIZE)
+  millis: u64 = gen[0].millis
+  counter: u64 = gen[0].counter
+  stale: Bool = unix_millis <= millis
+  // A carry is needed within the batch when the counter cannot take `count`
+  // increments; it is refused only at the last timestamp.
+  short: Bool = counter >= UUID_V7_COUNTER_MAX || UUID_V7_COUNTER_MAX - counter < count
+  len(dst) % UUID_SIZE != u32(0) ? { .Err(.InvalidLength) } |
+  unix_millis > UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } |
+  count != u64(0) && stale && (millis > UUID_V7_MILLIS_MAX || (millis == UUID_V7_MILLIS_MAX && short)) ? { .Err(.CounterOverflow) } | {
+    held: [1]random.Xoshiro
+    held[0] = state[0]
+    local: [*]random.Xoshiro = span(&held)
+    at: u32 = u32(0)
+    while at < len(dst) {
+      seed: u64 = random.random_next(local)
+      tail: u64 = random.random_next(local) >> u64(32)
+      fresh: Bool = unix_millis > millis
+      carry: Bool = !fresh && counter >= UUID_V7_COUNTER_MAX
+      millis = fresh ? { unix_millis } | { carry ? { millis + u64(1) } | { millis } }
+      counter = fresh || carry ? { seed & UUID_V7_COUNTER_SEED_MASK } | { counter + u64(1) }
+      uuid_put_words_at(dst, at, (millis << u64(16)) | u64(28672) | (counter >> u64(30)), u64(9223372036854775808) | ((counter & u64(1073741823)) << u64(32)) | (tail & u64(4294967295)))
+      at = at + UUID_SIZE
+    }
+    state[0] = local[0]
+    gen[0] = UuidV7State { millis: millis, counter: counter }
+    .Ok(len(dst))
   }
 }
 
@@ -96,6 +649,32 @@ pub uuid_max: (dst: [*]u8): Result[u32, UuidError] {
       i = i + u32(1)
     }
     .Ok(UUID_SIZE)
+  }
+}
+
+// uuid_is_nil: sixteen zero bytes; false for any other length.
+pub uuid_is_nil: (src: []u8): Bool {
+  len(src) != UUID_SIZE ? { false } | {
+    acc: u8 = u8(0)
+    i: u32 = u32(0)
+    while i < UUID_SIZE {
+      acc = acc | src[i]
+      i = i + u32(1)
+    }
+    acc == u8(0)
+  }
+}
+
+// uuid_is_max: sixteen bytes of 255; false for any other length.
+pub uuid_is_max: (src: []u8): Bool {
+  len(src) != UUID_SIZE ? { false } | {
+    acc: u8 = u8(255)
+    i: u32 = u32(0)
+    while i < UUID_SIZE {
+      acc = acc & src[i]
+      i = i + u32(1)
+    }
+    acc == u8(255)
   }
 }
 
@@ -129,56 +708,182 @@ pub uuid_v7_millis: (src: []u8): Option[u64] {
   }
 }
 
-// uuid_format: the 8-4-4-4-12 hexadecimal form (RFC 9562 §4), lowercase
-// unless `upper`; the source must be sixteen bytes and the destination at
-// least UUID_TEXT_SIZE.
-// https://datatracker.ietf.org/doc/html/rfc9562#section-4
-pub uuid_format: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, UuidError] {
-  len(src) != UUID_SIZE ? { .Err(.InvalidLength) } |
-  len(dst) < UUID_TEXT_SIZE ? { .Err(.DestinationTooSmall) } | {
-    out: u32 = u32(0)
-    i: u32 = u32(0)
-    while i < UUID_SIZE {
-      unit: u8 = src[i]
-      dst[out] = encoding.hex_digit(unit >> u8(4), upper)
-      dst[out + u32(1)] = encoding.hex_digit(unit & u8(15), upper)
-      out = out + u32(2)
-      i == u32(3) || i == u32(5) || i == u32(7) || i == u32(9) ? {
-        dst[out] = u8(45)
-        out = out + u32(1)
-      }
-      i = i + u32(1)
-    }
-    .Ok(UUID_TEXT_SIZE)
+// uuid_gregorian_ticks: the 60-bit timestamp of a version 1 or version 6
+// value, in 100-nanosecond ticks since 1582-10-15T00:00:00Z; None for any
+// other version or length.
+// RFC 9562 §5.1, §5.6 https://datatracker.ietf.org/doc/html/rfc9562#section-5.6
+pub uuid_gregorian_ticks: (src: []u8): Option[u64] {
+  len(src) != UUID_SIZE ? { .None } | {
+    version: u8 = src[6] >> u8(4)
+    low: u64 = uuid_get_be(src, u32(0), u32(4))
+    mid: u64 = uuid_get_be(src, u32(4), u32(2))
+    high: u64 = uuid_get_be(src, u32(6), u32(2)) & u64(4095)
+    version == u8(1) ? { .Some((high << u64(48)) | (mid << u64(32)) | low) } |
+    version == u8(6) ? { .Some((low << u64(28)) | (mid << u64(12)) | high) } | { .None }
   }
 }
 
+// uuid_format: the 8-4-4-4-12 hexadecimal form (RFC 9562 §4), lowercase
+// unless `upper`; the source must be sixteen bytes (else InvalidLength) and
+// the destination at least UUID_TEXT_SIZE (else DestinationTooSmall).
+// Straight-line stores at constant positions, two table reads per byte; the
+// second test states both lengths as literals so that the stores and loads
+// under it compile without bounds checks.
+// https://datatracker.ietf.org/doc/html/rfc9562#section-4
+pub uuid_format: (dst: [*]u8, src: []u8, upper: Bool): Result[u32, UuidError] {
+  len(src) != UUID_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) >= u32(36) && len(src) >= u32(16) ? {
+    dst[0] = encoding.hex_digit(src[0] >> u8(4), upper)
+    dst[1] = encoding.hex_digit(src[0] & u8(15), upper)
+    dst[2] = encoding.hex_digit(src[1] >> u8(4), upper)
+    dst[3] = encoding.hex_digit(src[1] & u8(15), upper)
+    dst[4] = encoding.hex_digit(src[2] >> u8(4), upper)
+    dst[5] = encoding.hex_digit(src[2] & u8(15), upper)
+    dst[6] = encoding.hex_digit(src[3] >> u8(4), upper)
+    dst[7] = encoding.hex_digit(src[3] & u8(15), upper)
+    dst[8] = u8(45)
+    dst[9] = encoding.hex_digit(src[4] >> u8(4), upper)
+    dst[10] = encoding.hex_digit(src[4] & u8(15), upper)
+    dst[11] = encoding.hex_digit(src[5] >> u8(4), upper)
+    dst[12] = encoding.hex_digit(src[5] & u8(15), upper)
+    dst[13] = u8(45)
+    dst[14] = encoding.hex_digit(src[6] >> u8(4), upper)
+    dst[15] = encoding.hex_digit(src[6] & u8(15), upper)
+    dst[16] = encoding.hex_digit(src[7] >> u8(4), upper)
+    dst[17] = encoding.hex_digit(src[7] & u8(15), upper)
+    dst[18] = u8(45)
+    dst[19] = encoding.hex_digit(src[8] >> u8(4), upper)
+    dst[20] = encoding.hex_digit(src[8] & u8(15), upper)
+    dst[21] = encoding.hex_digit(src[9] >> u8(4), upper)
+    dst[22] = encoding.hex_digit(src[9] & u8(15), upper)
+    dst[23] = u8(45)
+    dst[24] = encoding.hex_digit(src[10] >> u8(4), upper)
+    dst[25] = encoding.hex_digit(src[10] & u8(15), upper)
+    dst[26] = encoding.hex_digit(src[11] >> u8(4), upper)
+    dst[27] = encoding.hex_digit(src[11] & u8(15), upper)
+    dst[28] = encoding.hex_digit(src[12] >> u8(4), upper)
+    dst[29] = encoding.hex_digit(src[12] & u8(15), upper)
+    dst[30] = encoding.hex_digit(src[13] >> u8(4), upper)
+    dst[31] = encoding.hex_digit(src[13] & u8(15), upper)
+    dst[32] = encoding.hex_digit(src[14] >> u8(4), upper)
+    dst[33] = encoding.hex_digit(src[14] & u8(15), upper)
+    dst[34] = encoding.hex_digit(src[15] >> u8(4), upper)
+    dst[35] = encoding.hex_digit(src[15] & u8(15), upper)
+    .Ok(UUID_TEXT_SIZE)
+  } | { .Err(.DestinationTooSmall) }
+}
+
+// uuid_hex_pair: the byte two digit values spell, or a value of 256 or more
+// when either is not a digit. `hex_value` is 16 for a non-digit, a bit no
+// digit has, so the flag is computed without a branch.
+uuid_hex_pair: (high: u32, low: u32): u32 = (high << u32(4)) | low | (((high | low) & u32(16)) << u32(4))
+
 // uuid_parse: exactly the 36-character hyphenated form, hex digits in either
 // case, hyphens at 8, 13, 18 and 23, nothing else (no braces, no URN prefix,
-// no 32-digit form). The input is validated in full before the first store.
+// no 32-digit form; uuid_parse_any takes those). Sixteen table-driven pairs
+// at constant positions, their flags and the four hyphen positions folded
+// into one test, and no store before that test, so a rejected input leaves
+// the destination unchanged. The second length test states both lengths as
+// literals so that the loads and stores under it compile without bounds
+// checks.
 // https://datatracker.ietf.org/doc/html/rfc9562#section-4
 pub uuid_parse: (dst: [*]u8, src: []u8): Result[u32, UuidError] {
   len(src) != UUID_TEXT_SIZE ? { .Err(.InvalidLength) } |
-  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
-    valid: Bool = true
+  len(src) >= u32(36) && len(dst) >= u32(16) ? {
+    b0: u32 = uuid_hex_pair(encoding.hex_value(src[0]), encoding.hex_value(src[1]))
+    b1: u32 = uuid_hex_pair(encoding.hex_value(src[2]), encoding.hex_value(src[3]))
+    b2: u32 = uuid_hex_pair(encoding.hex_value(src[4]), encoding.hex_value(src[5]))
+    b3: u32 = uuid_hex_pair(encoding.hex_value(src[6]), encoding.hex_value(src[7]))
+    b4: u32 = uuid_hex_pair(encoding.hex_value(src[9]), encoding.hex_value(src[10]))
+    b5: u32 = uuid_hex_pair(encoding.hex_value(src[11]), encoding.hex_value(src[12]))
+    b6: u32 = uuid_hex_pair(encoding.hex_value(src[14]), encoding.hex_value(src[15]))
+    b7: u32 = uuid_hex_pair(encoding.hex_value(src[16]), encoding.hex_value(src[17]))
+    b8: u32 = uuid_hex_pair(encoding.hex_value(src[19]), encoding.hex_value(src[20]))
+    b9: u32 = uuid_hex_pair(encoding.hex_value(src[21]), encoding.hex_value(src[22]))
+    b10: u32 = uuid_hex_pair(encoding.hex_value(src[24]), encoding.hex_value(src[25]))
+    b11: u32 = uuid_hex_pair(encoding.hex_value(src[26]), encoding.hex_value(src[27]))
+    b12: u32 = uuid_hex_pair(encoding.hex_value(src[28]), encoding.hex_value(src[29]))
+    b13: u32 = uuid_hex_pair(encoding.hex_value(src[30]), encoding.hex_value(src[31]))
+    b14: u32 = uuid_hex_pair(encoding.hex_value(src[32]), encoding.hex_value(src[33]))
+    b15: u32 = uuid_hex_pair(encoding.hex_value(src[34]), encoding.hex_value(src[35]))
+    digits: u32 = b0 | b1 | b2 | b3 | b4 | b5 | b6 | b7 | b8 | b9 | b10 | b11 | b12 | b13 | b14 | b15
+    hyphens: u32 = (u32(src[8]) ^ u32(45)) | (u32(src[13]) ^ u32(45)) | (u32(src[18]) ^ u32(45)) | (u32(src[23]) ^ u32(45))
+    digits > u32(255) || hyphens != u32(0) ? { .Err(.InvalidCharacter) } | {
+      dst[0] = u8_trunc_u32(b0)
+      dst[1] = u8_trunc_u32(b1)
+      dst[2] = u8_trunc_u32(b2)
+      dst[3] = u8_trunc_u32(b3)
+      dst[4] = u8_trunc_u32(b4)
+      dst[5] = u8_trunc_u32(b5)
+      dst[6] = u8_trunc_u32(b6)
+      dst[7] = u8_trunc_u32(b7)
+      dst[8] = u8_trunc_u32(b8)
+      dst[9] = u8_trunc_u32(b9)
+      dst[10] = u8_trunc_u32(b10)
+      dst[11] = u8_trunc_u32(b11)
+      dst[12] = u8_trunc_u32(b12)
+      dst[13] = u8_trunc_u32(b13)
+      dst[14] = u8_trunc_u32(b14)
+      dst[15] = u8_trunc_u32(b15)
+      .Ok(UUID_SIZE)
+    }
+  } | { .Err(.DestinationTooSmall) }
+}
+
+// uuid_parse_simple: exactly thirty-two hexadecimal digits in either case.
+// Validated in full before the first store. Reached through uuid_parse_any.
+uuid_parse_simple: (dst: [*]u8, src: []u8): Result[u32, UuidError] {
+  len(src) != UUID_SIMPLE_SIZE ? { .Err(.InvalidLength) } |
+  len(src) >= u32(32) && len(dst) >= u32(16) ? {
+    digits: u32 = u32(0)
     i: u32 = u32(0)
-    while i < UUID_TEXT_SIZE && valid {
-      hyphen: Bool = i == u32(8) || i == u32(13) || i == u32(18) || i == u32(23)
-      valid = hyphen ? { src[i] == u8(45) } | { encoding.hex_value(src[i]) < u32(16) }
+    while i < u32(16) {
+      digits = digits | uuid_hex_pair(encoding.hex_value(src[i * u32(2)]), encoding.hex_value(src[i * u32(2) + u32(1)]))
       i = i + u32(1)
     }
-    !valid ? { .Err(.InvalidCharacter) } | {
-      at: u32 = u32(0)
-      out: u32 = u32(0)
-      while out < UUID_SIZE {
-        src[at] == u8(45) ? { at = at + u32(1) }
-        dst[out] = u8_trunc_u32((encoding.hex_value(src[at]) << u32(4)) | encoding.hex_value(src[at + u32(1)]))
-        at = at + u32(2)
-        out = out + u32(1)
+    digits > u32(255) ? { .Err(.InvalidCharacter) } | {
+      j: u32 = u32(0)
+      while j < u32(16) {
+        dst[j] = u8_trunc_u32(uuid_hex_pair(encoding.hex_value(src[j * u32(2)]), encoding.hex_value(src[j * u32(2) + u32(1)])))
+        j = j + u32(1)
       }
       .Ok(UUID_SIZE)
     }
+  } | { .Err(.DestinationTooSmall) }
+}
+
+// uuid_parse_urn: `urn:uuid:` followed by the hyphenated form, forty-five
+// characters. The prefix is matched without regard to case (the URN scheme
+// and namespace identifier are case-insensitive, RFC 8141 §2); a wrong
+// prefix is InvalidCharacter.
+// RFC 9562 §4 https://datatracker.ietf.org/doc/html/rfc9562#section-4
+// RFC 8141 §2 https://datatracker.ietf.org/doc/html/rfc8141#section-2
+uuid_parse_urn: (dst: [*]u8, src: []u8): Result[u32, UuidError] {
+  len(src) != UUID_URN_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    // A letter with bit 5 set is its lowercase form; the colons are exact.
+    prefix: u32 = ((u32(src[0]) | u32(32)) ^ u32(117)) | ((u32(src[1]) | u32(32)) ^ u32(114)) | ((u32(src[2]) | u32(32)) ^ u32(110)) | (u32(src[3]) ^ u32(58)) | ((u32(src[4]) | u32(32)) ^ u32(117)) | ((u32(src[5]) | u32(32)) ^ u32(117)) | ((u32(src[6]) | u32(32)) ^ u32(105)) | ((u32(src[7]) | u32(32)) ^ u32(100)) | (u32(src[8]) ^ u32(58))
+    prefix != u32(0) ? { .Err(.InvalidCharacter) } | { uuid_parse(dst, src[u32(9):u32(45)]) }
   }
+}
+
+// uuid_parse_braced: the hyphenated form between `{` and `}`, thirty-eight
+// characters; both braces are required (InvalidCharacter otherwise).
+uuid_parse_braced: (dst: [*]u8, src: []u8): Result[u32, UuidError] {
+  len(src) != UUID_BRACED_SIZE ? { .Err(.InvalidLength) } |
+  len(dst) < UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  src[0] != u8(123) || src[37] != u8(125) ? { .Err(.InvalidCharacter) } | { uuid_parse(dst, src[u32(1):u32(37)]) }
+}
+
+// uuid_parse_any: any of the four text forms, chosen by length: hyphenated
+// (36, exactly uuid_parse), thirty-two digits, `urn:uuid:` (45), braced
+// (38). Every other length is InvalidLength. Nothing else is accepted: no
+// surrounding space, no mixed forms, no braces around the 32-digit form.
+pub uuid_parse_any: (dst: [*]u8, src: []u8): Result[u32, UuidError] {
+  len(src) == UUID_TEXT_SIZE ? { uuid_parse(dst, src) } |
+  len(src) == UUID_SIMPLE_SIZE ? { uuid_parse_simple(dst, src) } |
+  len(src) == UUID_URN_SIZE ? { uuid_parse_urn(dst, src) } |
+  len(src) == UUID_BRACED_SIZE ? { uuid_parse_braced(dst, src) } | { .Err(.InvalidLength) }
 }
 
 // uuid_equal: sixteen equal bytes.
@@ -194,8 +899,9 @@ pub uuid_equal: (a: []u8, b: []u8): Bool {
   }
 }
 
-// uuid_compare: bytewise order (-1, 0, 1), which for version 7 values is
-// time order; a shorter operand sorts first.
+// uuid_compare: bytewise order (-1, 0, 1), which for version 6 and 7 values
+// is time order and for one monotonic generator's values is generation
+// order; a shorter operand sorts first.
 pub uuid_compare: (a: []u8, b: []u8): i32 {
   len(a) != len(b) ? { len(a) < len(b) ? i32(0) - i32(1) | i32(1) } | {
     result: i32 = i32(0)

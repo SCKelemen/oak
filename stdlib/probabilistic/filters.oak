@@ -1,0 +1,483 @@
+// Approximate-membership filters over caller-owned storage: classic,
+// cache-line blocked and counting Bloom filters, a cuckoo filter, a quotient
+// filter, and static xor filters. Nothing allocates. A filter is a small
+// configuration record plus a span the caller owns; every operation checks
+// the record and the span length first and returns `Result[T, Error]`, and a
+// call that returns `.Err` leaves the filter storage unchanged.
+//
+// Keys are 64-bit hashes supplied by the caller. Each filter mixes the hash
+// with the configuration's seed through `mix64`, a bijective finalizer that
+// is NOT cryptographic: whoever knows the seed (or can observe enough
+// answers) can choose keys that collide, saturate one block, or defeat a
+// static construction, and then no false-positive bound below holds. Hash
+// untrusted input with a keyed function first (HMAC-SHA-256 from
+// `crypto/hmac`, truncated to 64 bits, under a secret key) and keep the seed
+// private. False-positive rates are the published expectations for uniformly
+// distributed hashes; they are measured in the tests, not machine-proved.
+//
+// The hot paths use no division or modulo: indices come from Lemire's
+// multiply-shift reduction or from power-of-two masks.
+// https://lemire.me/blog/2016/06/27/a-fast-alternative-to-the-modulo-reduction/
+package filters
+
+pub Error: type = InvalidConfig | StorageTooSmall | Incompatible | NotPresent | Full | ScratchTooSmall | ConstructionFailed
+
+// is_true: the call succeeded and answered true.
+pub is_true: (result: Result[Bool, Error]): Bool = result ? | .Ok(b) => b | .Err(e) => false
+// is_false: the call succeeded and answered false.
+pub is_false: (result: Result[Bool, Error]): Bool = result ? | .Ok(b) => !b | .Err(e) => false
+pub error_code: (reason: Error): u32 = reason ?
+  | .InvalidConfig => u32(1)
+  | .StorageTooSmall => u32(2)
+  | .Incompatible => u32(3)
+  | .NotPresent => u32(4)
+  | .Full => u32(5)
+  | .ScratchTooSmall => u32(6)
+  | .ConstructionFailed => u32(7)
+// failure: 0 for `.Ok`, otherwise the error's code.
+pub failure: (result: Result[Bool, Error]): u32 = result ? | .Ok(b) => u32(0) | .Err(e) => error_code(e)
+pub count_failure: (result: Result[u32, Error]): u32 = result ? | .Ok(n) => u32(0) | .Err(e) => error_code(e)
+pub count_or: (result: Result[u32, Error], fallback: u32): u32 = result ? | .Ok(n) => n | .Err(e) => fallback
+
+// mix64 is the SplitMix64 finalizer (Stafford's Mix13): a bijection on u64
+// with full avalanche. Not cryptographic; see the package comment.
+// https://zimbry.blogspot.com/2011/09/better-bit-mixing-improving-on.html
+pub mix64: (x: u64): u64 {
+  z: u64 = (x ^ (x >> u64(30))) * u64(0xBF58476D1CE4E5B9)
+  z = (z ^ (z >> u64(27))) * u64(0x94D049BB133111EB)
+  z ^ (z >> u64(31))
+}
+
+// hash_bytes: FNV-1a over the bytes, finished with mix64 and the seed, for
+// callers that have byte strings and no hash of their own. Not
+// cryptographic and not flood-resistant.
+// http://www.isthe.com/chongo/tech/comp/fnv/
+pub hash_bytes: (src: []u8, seed: u64): u64 {
+  state: u64 = u64(0xCBF29CE484222325) ^ seed
+  i: u32 = u32(0)
+  while i < len(src) {
+    state = (state ^ u64(src[i])) * u64(0x100000001B3)
+    i = i + u32(1)
+  }
+  mix64(state)
+}
+
+// reduce32 maps a uniform 32-bit value onto 0..n-1 without division
+// (Lemire's multiply-shift); the result is below n for every n > 0.
+pub reduce32: (x: u32, n: u32): u32 = u32_trunc_u64((u64(x) * u64(n)) >> u64(32))
+
+// log2_q16: floor(log2(x) * 65536) for x >= 1, by sixteen squarings of the
+// normalized mantissa; integer arithmetic only. log2_q16(0) is 0.
+pub log2_q16: (x: u32): u32 {
+  whole: u32 = u32(0)
+  v: u32 = x
+  while v > u32(1) {
+    v = v >> u32(1)
+    whole = whole + u32(1)
+  }
+  m: u64 = u64(x) << u64(u32(31) - whole)
+  frac: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < u32(16) {
+    m = (m * m) >> u64(31)
+    frac = frac << u32(1)
+    m >= u64(0x100000000) ? {
+      m = m >> u64(1)
+      frac = frac | u32(1)
+    }
+    i = i + u32(1)
+  }
+  (whole << u32(16)) | frac
+}
+
+// ---------------------------------------------------------------------------
+// Classic Bloom filter (Bloom 1970) over 64-bit words.
+//
+// `words * 64` bits and `probes` probes per key. The probe sequence is
+// enhanced double hashing (Dillinger and Manolios, "Bloom Filters in
+// Probabilistic Verification", FMCAD 2004, section 5.2): x and y advance as
+// x += y, y += i. Plain Kirsch-Mitzenmacher double hashing (ESA 2006)
+// degenerates when the second hash is zero modulo the table size and makes
+// any two keys that share one probe pair share a whole arithmetic
+// progression; here the stride is forced odd in the 2^64 ring, the cubic
+// term breaks the progressions, and each 64-bit probe value is reduced to a
+// word by multiply-shift and to a bit by its low six bits.
+//
+// Expected false-positive rate with n keys: (1 - e^(-k n / m))^k for m bits
+// and k probes (Bloom 1970); stated, measured in the tests, not proved.
+// ---------------------------------------------------------------------------
+
+pub Bloom: type = struct { words: u32, probes: u32, seed: u64 }
+
+pub BLOOM_MAX_PROBES: u32 = 32
+
+pub bloom_valid: (cfg: Bloom): Bool = cfg.words > u32(0) && cfg.probes > u32(0) && cfg.probes <= BLOOM_MAX_PROBES
+
+// probe_stride derives the second hash of the double-hashing pair; odd, so
+// the stride generates the whole 2^64 ring.
+pub probe_stride: (g: u64): u64 = (((g >> u64(32)) | (g << u64(32))) * u64(0x9E3779B97F4A7C15)) | u64(1)
+
+// bloom_sized: the smallest filter whose expected false-positive rate for
+// `keys` keys is at most one in `one_in`: m = n log2(1/p) / ln 2 bits and
+// k = log2(1/p) probes, in Q16 fixed point with no floating point.
+pub bloom_sized: (keys: u32, one_in: u32, seed: u64): Result[Bloom, Error] {
+  one_in < u32(2) ? { .Err(.InvalidConfig) } | {
+    l: u64 = u64(log2_q16(one_in))
+    // 94549 / 65536 is 1 / ln 2 rounded up.
+    per_key: u64 = ((l * u64(94549)) >> u64(16)) + u64(1)
+    bits: u64 = (u64(keys) * per_key + u64(65535)) >> u64(16)
+    words: u64 = (bits + u64(63)) >> u64(6)
+    words > u64(0xFFFFFFFF) ? { .Err(.InvalidConfig) } | {
+      rounded: u32 = u32_trunc_u64((l + u64(32768)) >> u64(16))
+      probes: u32 = rounded < u32(1) ? u32(1) | rounded > BLOOM_MAX_PROBES ? BLOOM_MAX_PROBES | rounded
+      .Ok(Bloom { words: words < u64(1) ? u32(1) | u32_trunc_u64(words), probes: probes, seed: seed })
+    }
+  }
+}
+
+// bloom_add sets the key's bits and returns `.Ok(true)`. The result does
+// not say whether the key was new: computing that makes every probe's
+// result data-dependent and halves the insert rate on filters larger than
+// the cache. Call bloom_contains first when the answer is needed.
+pub bloom_add: (storage: [*]u64, cfg: Bloom, hash: u64): Result[Bool, Error] {
+  !bloom_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+      storage[word] = storage[word] | (u64(1) << (g & u64(63)))
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok(true)
+  }
+}
+
+// bloom_contains: `.Ok(false)` means the key was never added; `.Ok(true)`
+// means it was added or is a false positive.
+pub bloom_contains: (storage: []u64, cfg: Bloom, hash: u64): Result[Bool, Error] {
+  !bloom_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    all: u64 = u64(1)
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+      all = all & (storage[word] >> (g & u64(63)))
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok(all != u64(0))
+  }
+}
+
+// words_reset zeroes the first `words` words; spare words are untouched.
+words_reset: (storage: [*]u64, words: u32): () {
+  i: u32 = u32(0)
+  while i < words {
+    storage[i] = u64(0)
+    i = i + u32(1)
+  }
+}
+
+// words_union: dst[i] |= src[i] over the first `words` words.
+words_union: (dst: [*]u64, src: []u64, words: u32): () {
+  i: u32 = u32(0)
+  while i < words {
+    dst[i] = dst[i] | src[i]
+    i = i + u32(1)
+  }
+}
+
+// words_intersect: dst[i] &= src[i] over the first `words` words.
+words_intersect: (dst: [*]u64, src: []u64, words: u32): () {
+  i: u32 = u32(0)
+  while i < words {
+    dst[i] = dst[i] & src[i]
+    i = i + u32(1)
+  }
+}
+
+pub bloom_reset: (storage: [*]u64, cfg: Bloom): Result[u32, Error] {
+  !bloom_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    words_reset(storage, cfg.words)
+    .Ok(cfg.words)
+  }
+}
+
+pub bloom_same: (a: Bloom, b: Bloom): Bool = a.words == b.words && a.probes == b.probes && a.seed == b.seed
+
+// bloom_union makes `dst` the filter of the union of the two key sets: the
+// result is bit for bit the filter obtained by adding both key sets to an
+// empty filter. The configurations must be equal (`.Incompatible`).
+pub bloom_union: (dst: [*]u64, dst_cfg: Bloom, src: []u64, src_cfg: Bloom): Result[u32, Error] {
+  !bloom_valid(dst_cfg) || !bloom_valid(src_cfg) ? { .Err(.InvalidConfig) } |
+  !bloom_same(dst_cfg, src_cfg) ? { .Err(.Incompatible) } |
+  len(dst) < dst_cfg.words || len(src) < src_cfg.words ? { .Err(.StorageTooSmall) } | {
+    words_union(dst, src, dst_cfg.words)
+    .Ok(dst_cfg.words)
+  }
+}
+
+// bloom_intersect keeps the bits set in both filters. Every key added to
+// both inputs is still reported present; the result may hold more bits than
+// the filter built from the intersection of the key sets, so its
+// false-positive rate is at most that of either input, not that of a fresh
+// filter of the intersection.
+pub bloom_intersect: (dst: [*]u64, dst_cfg: Bloom, src: []u64, src_cfg: Bloom): Result[u32, Error] {
+  !bloom_valid(dst_cfg) || !bloom_valid(src_cfg) ? { .Err(.InvalidConfig) } |
+  !bloom_same(dst_cfg, src_cfg) ? { .Err(.Incompatible) } |
+  len(dst) < dst_cfg.words || len(src) < src_cfg.words ? { .Err(.StorageTooSmall) } | {
+    words_intersect(dst, src, dst_cfg.words)
+    .Ok(dst_cfg.words)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Blocked Bloom filter: one 512-bit block (eight 64-bit words, one cache
+// line when the storage is 64-byte aligned) per key, and exactly one bit in
+// each of the eight words: the split-block layout of Impala and Parquet
+// (Putze, Sanders and Singler, "Cache-, Hash- and Space-Efficient Bloom
+// Filters", WEA 2007, section 3; Apache Parquet BloomFilter.md, "Split
+// Block Bloom Filter") widened from 32-bit to 64-bit words. Insert and
+// query touch one block and take no data-dependent branch.
+//
+// Expected false-positive rate with n keys in b blocks: the Poisson mixture
+// sum_j Pois(j; n / b) (1 - (63/64)^j)^8 (Putze et al., equation 3,
+// specialized to split blocks). `blocked_sized` inverts it from a table.
+// ---------------------------------------------------------------------------
+
+pub Blocked: type = struct { blocks: u32, seed: u64 }
+
+pub BLOCK_WORDS: u32 = 8
+pub BLOCKED_MAX_BLOCKS: u32 = 0x1FFFFFFF
+
+pub blocked_valid: (cfg: Blocked): Bool = cfg.blocks > u32(0) && cfg.blocks <= BLOCKED_MAX_BLOCKS
+pub blocked_words: (cfg: Blocked): u32 = cfg.blocks << u32(3)
+
+// Bits per key, Q8, at which the split-block rate above is 2^-t for
+// t = 1..24 (entry 0 is t = 0). Computed from the formula; the rate is
+// convex in t, so linear interpolation between entries errs toward more bits.
+BLOCKED_BITS_Q8: [25]u32 = [25]u32{ 0, 827, 1126, 1412, 1707, 2019, 2354, 2720, 3119, 3559, 4043, 4580, 5176, 5839, 6579, 7407, 8335, 9378, 10554, 11883, 13388, 15098, 17048, 19278, 21837 }
+
+// blocked_sized: the smallest block count whose expected false-positive
+// rate for `keys` keys is at most one in `one_in`, for one_in up to 2^24.
+pub blocked_sized: (keys: u32, one_in: u32, seed: u64): Result[Blocked, Error] {
+  one_in < u32(2) || one_in > u32(16777216) ? { .Err(.InvalidConfig) } | {
+    l: u32 = log2_q16(one_in)
+    t: u32 = l >> u32(16)
+    frac: u64 = u64(l & u32(65535))
+    table: []u32 = view(&BLOCKED_BITS_Q8)
+    low: u64 = u64(table[t])
+    high: u64 = t >= u32(24) ? low | u64(table[t + u32(1)])
+    per_key: u64 = low + (((high - low) * frac + u64(65535)) >> u64(16))
+    bits: u64 = (u64(keys) * per_key + u64(255)) >> u64(8)
+    blocks: u64 = (bits + u64(511)) >> u64(9)
+    blocks > u64(BLOCKED_MAX_BLOCKS) ? { .Err(.InvalidConfig) } | {
+      .Ok(Blocked { blocks: blocks < u64(1) ? u32(1) | u32_trunc_u64(blocks), seed: seed })
+    }
+  }
+}
+
+// blocked_base: the first word of the key's block.
+pub blocked_base: (cfg: Blocked, h: u64): u32 = reduce32(u32_trunc_u64(h >> u64(32)), cfg.blocks) << u32(3)
+
+// blocked_fields spreads the mixed hash so the eight six-bit fields read
+// from bits 16..63 do not coincide with the bits that chose the block.
+pub blocked_fields: (h: u64): u64 = h * u64(0x9E3779B97F4A7C15)
+
+// blocked_bit: the single bit of word `lane` (0..7) the key owns.
+pub blocked_bit: (f: u64, lane: u64): u64 = u64(1) << ((f >> (u64(16) + u64(6) * lane)) & u64(63))
+
+// blocked_add sets the key's eight bits and returns `.Ok(true)`; like
+// bloom_add it does not report whether the key was new.
+pub blocked_add: (storage: [*]u64, cfg: Blocked, hash: u64): Result[Bool, Error] {
+  !blocked_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < blocked_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    base: u32 = blocked_base(cfg, h)
+    f: u64 = blocked_fields(h)
+    block: [*]u64 = storage[base:base + u32(8)]
+    block[0] = block[0] | blocked_bit(f, u64(0))
+    block[1] = block[1] | blocked_bit(f, u64(1))
+    block[2] = block[2] | blocked_bit(f, u64(2))
+    block[3] = block[3] | blocked_bit(f, u64(3))
+    block[4] = block[4] | blocked_bit(f, u64(4))
+    block[5] = block[5] | blocked_bit(f, u64(5))
+    block[6] = block[6] | blocked_bit(f, u64(6))
+    block[7] = block[7] | blocked_bit(f, u64(7))
+    .Ok(true)
+  }
+}
+
+pub blocked_contains: (storage: []u64, cfg: Blocked, hash: u64): Result[Bool, Error] {
+  !blocked_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < blocked_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    base: u32 = blocked_base(cfg, h)
+    f: u64 = blocked_fields(h)
+    block: []u64 = storage[base:base + u32(8)]
+    missing: u64 = (blocked_bit(f, u64(0)) & (block[0] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(1)) & (block[1] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(2)) & (block[2] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(3)) & (block[3] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(4)) & (block[4] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(5)) & (block[5] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(6)) & (block[6] ^ u64(0xFFFFFFFFFFFFFFFF))) |
+      (blocked_bit(f, u64(7)) & (block[7] ^ u64(0xFFFFFFFFFFFFFFFF)))
+    .Ok(missing == u64(0))
+  }
+}
+
+pub blocked_reset: (storage: [*]u64, cfg: Blocked): Result[u32, Error] {
+  !blocked_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < blocked_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    words_reset(storage, blocked_words(cfg))
+    .Ok(blocked_words(cfg))
+  }
+}
+
+pub blocked_same: (a: Blocked, b: Blocked): Bool = a.blocks == b.blocks && a.seed == b.seed
+
+// blocked_union: as bloom_union, for blocked filters of equal configuration.
+pub blocked_union: (dst: [*]u64, dst_cfg: Blocked, src: []u64, src_cfg: Blocked): Result[u32, Error] {
+  !blocked_valid(dst_cfg) || !blocked_valid(src_cfg) ? { .Err(.InvalidConfig) } |
+  !blocked_same(dst_cfg, src_cfg) ? { .Err(.Incompatible) } |
+  len(dst) < blocked_words(dst_cfg) || len(src) < blocked_words(src_cfg) ? { .Err(.StorageTooSmall) } | {
+    words_union(dst, src, blocked_words(dst_cfg))
+    .Ok(blocked_words(dst_cfg))
+  }
+}
+
+// blocked_intersect: as bloom_intersect, for blocked filters.
+pub blocked_intersect: (dst: [*]u64, dst_cfg: Blocked, src: []u64, src_cfg: Blocked): Result[u32, Error] {
+  !blocked_valid(dst_cfg) || !blocked_valid(src_cfg) ? { .Err(.InvalidConfig) } |
+  !blocked_same(dst_cfg, src_cfg) ? { .Err(.Incompatible) } |
+  len(dst) < blocked_words(dst_cfg) || len(src) < blocked_words(src_cfg) ? { .Err(.StorageTooSmall) } | {
+    words_intersect(dst, src, blocked_words(dst_cfg))
+    .Ok(blocked_words(dst_cfg))
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Counting Bloom filter (Fan, Cao, Almeida and Broder, "Summary Cache",
+// IEEE/ACM ToN 2000, section V-C): four-bit counters, sixteen to a word,
+// probed like the classic filter.
+//
+// Saturation is sticky. A counter that reaches 15 stays 15: `counting_add`
+// leaves it there and `counting_remove` does not decrement it. A saturated
+// counter therefore never produces a false negative; it only keeps
+// answering "present" after its keys are removed. Fan et al. bound the
+// probability that any counter reaches 16 by m (e ln 2 / 16)^16.
+//
+// `counting_remove` requires that the key was added and not yet removed. A
+// positive `counting_contains` is not proof of that: removing a
+// false-positive key can make keys that share its counters disappear.
+// ---------------------------------------------------------------------------
+
+pub Counting: type = struct { words: u32, probes: u32, seed: u64 }
+
+pub counting_valid: (cfg: Counting): Bool = cfg.words > u32(0) && cfg.probes > u32(0) && cfg.probes <= BLOOM_MAX_PROBES
+
+// counting_sized: as bloom_sized, with one four-bit counter per filter bit.
+pub counting_sized: (keys: u32, one_in: u32, seed: u64): Result[Counting, Error] {
+  bloom_sized(keys, one_in, seed) ? | .Err(e) => .Err(e) | .Ok(bloom) => {
+    words: u64 = u64(bloom.words) << u64(2)
+    words > u64(0xFFFFFFFF) ? { .Err(.InvalidConfig) } | {
+      .Ok(Counting { words: u32_trunc_u64(words), probes: bloom.probes, seed: seed })
+    }
+  }
+}
+
+// counting_add increments the key's counters. `.Ok(true)` when every
+// counter was incremented, `.Ok(false)` when at least one was already
+// saturated and stayed at 15. A counter this call raises from 14 to 15 is
+// incremented (`.Ok(true)`) and is saturated from then on: removals no
+// longer decrement it.
+pub counting_add: (storage: [*]u64, cfg: Counting, hash: u64): Result[Bool, Error] {
+  !counting_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    exact: Bool = true
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+      shift: u64 = (g & u64(15)) << u64(2)
+      old: u64 = storage[word]
+      ((old >> shift) & u64(15)) == u64(15) ? { exact = false } | { storage[word] = old + (u64(1) << shift) }
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok(exact)
+  }
+}
+
+pub counting_contains: (storage: []u64, cfg: Counting, hash: u64): Result[Bool, Error] {
+  !counting_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    // counter - 1 borrows into bit 63 exactly when the counter is zero.
+    borrow: u64 = u64(0)
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+      borrow = borrow | (((storage[word] >> ((g & u64(15)) << u64(2))) & u64(15)) - u64(1))
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok((borrow >> u64(63)) == u64(0))
+  }
+}
+
+// counting_remove decrements the key's counters (saturated ones stay). If a
+// counter is already zero the key was not present: the decrements made so
+// far are undone and the call returns `.NotPresent` with the storage as it
+// was. Two probes of one key may share a counter, so the check and the
+// decrement are one pass with an exact rollback rather than a pre-check.
+pub counting_remove: (storage: [*]u64, cfg: Counting, hash: u64): Result[Bool, Error] {
+  !counting_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    start: u64 = mix64(hash ^ cfg.seed)
+    g: u64 = start
+    d: u64 = probe_stride(g)
+    missing: Bool = false
+    p: u32 = u32(0)
+    while p < cfg.probes && !missing {
+      word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+      shift: u64 = (g & u64(15)) << u64(2)
+      old: u64 = storage[word]
+      counter: u64 = (old >> shift) & u64(15)
+      counter == u64(0) ? { missing = true } | counter != u64(15) ? { storage[word] = old - (u64(1) << shift) }
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    !missing ? { .Ok(true) } | {
+      // Probe p - 1 found a zero counter. Undo probes 0 .. p-2: a counter
+      // below 15 there was decremented from a value below 15 (a saturated
+      // one is never decremented), so adding one restores it exactly.
+      done: u32 = p - u32(1)
+      g = start
+      d = probe_stride(g)
+      p = u32(0)
+      while p < done {
+        word: u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+        shift: u64 = (g & u64(15)) << u64(2)
+        old: u64 = storage[word]
+        ((old >> shift) & u64(15)) != u64(15) ? { storage[word] = old + (u64(1) << shift) }
+        p = p + u32(1)
+        g = g + d
+        d = d + u64(p)
+      }
+      .Err(.NotPresent)
+    }
+  }
+}
+
+pub counting_reset: (storage: [*]u64, cfg: Counting): Result[u32, Error] {
+  !counting_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    words_reset(storage, cfg.words)
+    .Ok(cfg.words)
+  }
+}

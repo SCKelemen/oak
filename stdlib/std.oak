@@ -1,6 +1,9 @@
 // Bootstrap standard library. Every allocation is supplied by the caller.
 pub Option[T]: type = Some: T | None
+// Both public spellings resolve to the same nominal type in the core prelude.
+pub Optional[T]: type = Option[T]
 pub Result[T, E]: type = Ok: T | Err: E
+pub Ordering: type = Less | Equal | Greater
 pub Overflow: type = | Overflow
 
 pub option_or[T]: (item: Option[T], fallback: T): T = item ?

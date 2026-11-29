@@ -4,6 +4,7 @@ on:
     - cron: '57 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [specification, codex/oak-testing-tools]
   pull_request:
     branches: [specification]
@@ -29,7 +30,7 @@ jobs:
       - name: Test runner and failure replay
         run: go test -race ./testrunner -count=1 -v
       - name: Run Oak test suite
-        run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim
+        run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim examples/crdt
       - name: Exercise coverage-guided native fuzz harness
         run: |
           ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing

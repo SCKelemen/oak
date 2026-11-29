@@ -203,7 +203,8 @@ func (tc *TypeChecker) opaqueOwner(typeName string) (string, bool) {
 	if owner, ok := tc.opaqueTypes[typeName]; ok {
 		return owner, true
 	}
-	if inst, ok := tc.adtInstantiations[typeName]; ok {
+	if tc.adtInstantiations[typeName] {
+		inst := tc.specializationNames[typeName]
 		if owner, ok := tc.opaqueTypes[inst.ADT]; ok {
 			return owner, true
 		}

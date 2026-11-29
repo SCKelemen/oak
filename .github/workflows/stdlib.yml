@@ -4,6 +4,7 @@ on:
     - cron: '51 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [specification, codex/stdlib-foundation, codex/stdlib-bits-endian, codex/stdlib-buffers, codex/stdlib-collections, codex/stdlib-splice, codex/stdlib-heap, codex/stdlib-serenity, codex/stdlib-strings, codex/borrow-storage, codex/runtime-strings, codex/json-codecs, codex/json-codecs-integration, codex/derived-json, codex/derived-json-integration, codex/decode-json, codex/decode-json-integration, codex/json-arrays, codex/json-options, codex/json-optimize, codex/json-speed, codex/json-gap]
   pull_request:
     branches: [specification]
@@ -52,7 +53,11 @@ jobs:
       - name: Test sort, varint, and random
         run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
       - name: Test uuid
-        run: go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+          go run . test --runs 20 --run 'Uuid' examples/testing examples/uuidsecure
+      - name: Test crdt
+        run: go test ./compiler -run 'TestE2EStdlibCrdt|TestE2EQualifiedRecordSlice|TestE2ECausalFrontier' -count=1
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables
@@ -63,6 +68,10 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibNormalize' -count=1
       - name: Test float
         run: go test ./compiler -run 'TestE2EStdlibFloat' -count=1
+      - name: Test probabilistic filters
+        run: |
+          go test ./compiler -run 'ProbabilisticFilters' -count=1
+          go run . test --runs 20 examples/testing/probabilistic_filters
       - name: Check Lean extraction of the standard library
         run: go test ./codegen/lean ./compiler -run 'TestExtraction|TestLeanStdlibExtract' -count=1
       - name: Test encoding codecs
@@ -111,3 +120,24 @@ jobs:
           CONTENT_RESULT: ${{ needs.stdlib-content.result }}
           RACE_RESULT: ${{ needs.race-tests.result }}
         run: test "$CONTENT_RESULT" = success && test "$RACE_RESULT" = success
+
+  # The crdt replication protocols in TLA+ (docs/spec/106-crdt.md section
+  # 10): TLC on the two-replica instances, the mutation test, and Apalache's
+  # inductive invariants. TLC is the jar pinned in
+  # experiments/verification-poc/tools.lock.json; Apalache is fetched at a
+  # pinned version and checksum by the script.
+  crdt-tla:
+    name: crdt TLA+ (TLC and Apalache)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Model-check the crdt protocols with TLC
+        run: spec/tla/crdt/check.sh quick
+      - name: Mutation-test the crdt specifications
+        run: spec/tla/crdt/check_mutations.sh
+      - name: Check inductive invariants with Apalache
+        run: spec/tla/crdt/check_apalache.sh

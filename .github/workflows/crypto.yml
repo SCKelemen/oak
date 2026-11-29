@@ -4,6 +4,7 @@ on:
     - cron: '18 3 * * *'
   workflow_dispatch:
   push:
+    paths-ignore: ['docs/notes/**/*.md']
     branches: [specification, codex/crypto-foundation]
   pull_request:
     branches: [specification]

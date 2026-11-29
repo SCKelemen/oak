@@ -38,11 +38,21 @@ const (
 	returnFlag = "return__done"
 )
 
+// Each nested callable owns its returns. A function without a return
+// keyword bypasses expression traversal entirely.
+func (p *Parser) enterReturnScope() func() {
+	outer := p.sawReturn
+	p.sawReturn = false
+	p.functionDepth++
+	return func() { p.sawReturn = outer; p.functionDepth-- }
+}
+
 // parseReturnStatement parses `return` or `return e`; the value must begin
 // on the keyword's line (docs/spec/10-syntax.md section 4a).
 func (p *Parser) parseReturnStatement() ast.Statement {
 	tok := p.currentToken
-	if p.blockDepth == 0 {
+	p.sawReturn = true
+	if p.functionDepth == 0 {
 		p.addErrorAtCurrentToken("return is only allowed inside a function body")
 	}
 	if p.peekTokenIs(token.RBRACE) || p.peekTokenIs(token.PIPE) || p.peekTokenIs(token.SEMI) || p.peekTokenIs(token.EOF) || p.peekToken.Line != tok.Line {
@@ -57,29 +67,69 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
-	p          *Parser
-	returnType ast.Expression // nil: unannotated (a literal), the type inferred
-	unit       bool
-	usesCell   bool
-	usesFlag   bool
-	returnTok  token.Token
+	joinExit     func(*ast.ReturnStatement) []ast.Statement
+	dynamicNames map[string]bool
+	sourceDefers map[*ast.BlockStatement]bool
+	nextValue    int
+	cellSuffix   string
+	p            *Parser
+	returnType   ast.Expression // nil: unannotated (a literal), the type inferred
+	unit         bool
+	usesCell     bool
+	usesFlag     bool
+	returnTok    token.Token
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is
 // false for a function literal without a return annotation, whose type
 // is inferred: a value may be returned from a conditional (the nesting
 // needs no type) but not from inside a loop (the cell needs one).
-func (p *Parser) lowerReturns(body *ast.BlockStatement, returnType ast.Expression, annotated bool) {
-	if body == nil || !blockReturns(body, true) {
+type pendingReturnBody struct {
+	body      *ast.BlockStatement
+	typ       ast.Expression
+	annotated bool
+	args      []*ast.Identifier
+	params    []*ast.FunctionParameter
+}
+
+func (p *Parser) lowerReturns(body *ast.BlockStatement, typ ast.Expression, annotated bool, args []*ast.Identifier, params []*ast.FunctionParameter) {
+	if body == nil || !p.sawReturn {
 		return
 	}
-	lr := &returnLowering{p: p, returnType: returnType, unit: isUnitTypeExpression(returnType) || (returnType == nil && annotated)}
-	if !annotated {
+	pending := pendingReturnBody{body: body, typ: typ, annotated: annotated, args: args, params: params}
+	if p.parsingProgram {
+		p.pendingReturns = append(p.pendingReturns, pending)
+		return
+	}
+	p.lowerReturnBody(pending)
+}
+
+func (p *Parser) lowerReturnBody(pending pendingReturnBody) {
+	body, typ := pending.body, pending.typ
+	lr := &returnLowering{p: p, returnType: typ, unit: isUnitTypeExpression(typ) || (typ == nil && pending.annotated), dynamicNames: make(map[string]bool)}
+	if !pending.annotated {
 		lr.returnType = nil
 	}
-	body.Statements = lr.loops(body.Statements, nil)
+	for _, id := range pending.args {
+		if id != nil {
+			lr.dynamicNames[id.Value] = true
+		}
+	}
+	for _, param := range pending.params {
+		if param != nil && param.Name != nil {
+			lr.dynamicNames[param.Name.Value] = true
+		}
+	}
+	lr.protectReturnBindings(body)
+	lr.unwindSourceReturns(body, nil)
+	lr.prepareReturnBlockTail(body, lr.returnType)
+	if !blockReturns(body, true) {
+		return
+	}
+	lr.loops(body)
 	lr.nest(body, nil)
 	lr.declare(body)
+	flattenReturnTails(body)
 }
 
 func isUnitTypeExpression(t ast.Expression) bool {
@@ -143,57 +193,58 @@ func expressionReturns(expr ast.Expression, intoLoops bool) bool {
 
 // loops rewrites, in a statement list, every loop whose body returns
 // (inner loops first) and places the propagating return after it.
-// deferredOuter are the deferred statements of the enclosing blocks that a
-// break from a loop here would leave — none at the function level.
-func (lr *returnLowering) loops(statements []ast.Statement, deferredOuter [][]ast.Statement) []ast.Statement {
-	out := make([]ast.Statement, 0, len(statements))
-	for _, stmt := range statements {
-		lr.loopsInStatement(stmt, deferredOuter)
+func (lr *returnLowering) loops(block *ast.BlockStatement) {
+	if block == nil {
+		return
+	}
+	out := make([]ast.Statement, 0, len(block.Statements))
+	for _, stmt := range block.Statements {
+		lr.loopsInStatement(stmt)
 		out = append(out, stmt)
 		if loop, isLoop := stmt.(*ast.WhileStatement); isLoop && blockReturns(loop.Body, true) {
 			lr.rewriteLoop(loop)
+			// A source defer after the loop is reached only after its
+			// synthesized exit test. Keep source registration boundaries
+			// aligned when inserting that test before the remaining suffix.
+			at := len(out)
+			if block.DeferredFrom >= at {
+				block.DeferredFrom++
+			}
+			for i, pos := range block.DeferredAt {
+				if pos >= at {
+					block.DeferredAt[i]++
+				}
+			}
 			out = append(out, lr.propagatedReturn(loop.Token))
 		}
 	}
-	return out
+	block.Statements = out
 }
 
-// loopsInStatement descends into the blocks a statement holds, rewriting
-// the loops inside them.
-func (lr *returnLowering) loopsInStatement(stmt ast.Statement, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) loopsInStatement(stmt ast.Statement) {
 	switch s := stmt.(type) {
 	case *ast.WhileStatement:
-		// The loop's own body: a break placed inside leaves the body block
-		// and the blocks nested in it, not the blocks outside the loop.
-		s.Body.Statements = lr.loops(s.Body.Statements, [][]ast.Statement{deferredOf(s.Body)})
+		lr.loops(s.Body)
 	case *ast.BlockStatement:
-		s.Statements = lr.loops(s.Statements, append(deferredOuter, deferredOf(s)))
+		lr.loops(s)
 	case *ast.UnsafeBlock:
-		if s.Body != nil {
-			s.Body.Statements = lr.loops(s.Body.Statements, append(deferredOuter, deferredOf(s.Body)))
-		}
+		lr.loops(s.Body)
 	case *ast.IfStatement:
-		if s.Consequence != nil {
-			s.Consequence.Statements = lr.loops(s.Consequence.Statements, append(deferredOuter, deferredOf(s.Consequence)))
-		}
-		if s.Alternative != nil {
-			lr.loopsInStatement(s.Alternative, deferredOuter)
-		}
+		lr.loops(s.Consequence)
+		lr.loopsInStatement(s.Alternative)
 	case *ast.ExpressionStatement:
-		lr.loopsInExpression(s.Expression, deferredOuter)
+		lr.loopsInExpression(s.Expression)
 	}
 }
 
-func (lr *returnLowering) loopsInExpression(expr ast.Expression, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) loopsInExpression(expr ast.Expression) {
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
-		if e.Block != nil {
-			e.Block.Statements = lr.loops(e.Block.Statements, append(deferredOuter, deferredOf(e.Block)))
-		}
+		lr.loops(e.Block)
 	case *ast.MatchExpression:
 		for _, arm := range e.Arms {
 			if arm != nil {
-				lr.loopsInExpression(arm.Body, deferredOuter)
+				lr.loopsInExpression(arm.Body)
 			}
 		}
 	}
@@ -220,23 +271,29 @@ func (lr *returnLowering) rewriteLoop(loop *ast.WhileStatement) {
 // inside the loop have the deferred statements deferredOuter (innermost
 // last). A return's block ends at the break: the statements after it are
 // unreachable.
-func (lr *returnLowering) breakReturns(block *ast.BlockStatement, deferredOuter [][]ast.Statement) {
+type returnDeferFrame struct {
+	block     *ast.BlockStatement
+	statement int
+}
+
+func (lr *returnLowering) breakReturns(block *ast.BlockStatement, deferredOuter []returnDeferFrame) {
 	if block == nil {
 		return
 	}
-	own := deferredOf(block)
-	inner := append(append([][]ast.Statement{}, deferredOuter...), own)
+	inner := append(deferredOuter, returnDeferFrame{block: block})
 	for i, stmt := range block.Statements {
+		inner[len(inner)-1].statement = i
 		if ret, isReturn := stmt.(*ast.ReturnStatement); isReturn {
 			block.Statements = append(block.Statements[:i:i], lr.breakFrom(ret, inner)...)
 			block.DeferredFrom = 0
+			block.DeferredAt = nil
 			return
 		}
 		lr.breakReturnsIn(stmt, inner)
 	}
 }
 
-func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter []returnDeferFrame) {
 	switch s := stmt.(type) {
 	case *ast.BlockStatement:
 		lr.breakReturns(s, deferredOuter)
@@ -252,7 +309,7 @@ func (lr *returnLowering) breakReturnsIn(stmt ast.Statement, deferredOuter [][]a
 	}
 }
 
-func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferredOuter [][]ast.Statement) {
+func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferredOuter []returnDeferFrame) {
 	switch e := expr.(type) {
 	case *ast.BlockExpression:
 		lr.breakReturns(e.Block, deferredOuter)
@@ -269,11 +326,28 @@ func (lr *returnLowering) breakReturnsInExpression(expr ast.Expression, deferred
 // `return__done = true`, the deferred statements of the blocks the break
 // leaves (innermost first), `break`. A propagated return (an inner loop's)
 // has set both already.
-func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred [][]ast.Statement) []ast.Statement {
+func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred []returnDeferFrame) []ast.Statement {
+	out := lr.saveReturn(ret)
+
+	for k := len(deferred) - 1; k >= 0; k-- {
+		frame := deferred[k]
+		for i, d := range deferredOf(frame.block) {
+			if i < len(frame.block.DeferredAt) && frame.block.DeferredAt[i] > frame.statement {
+				continue
+			}
+			out = append(out, cloneStatement(d))
+		}
+	}
+	return append(out, &ast.BreakStatement{Token: ret.Token})
+}
+
+// saveReturn records the result and the fact that the function has exited.
+// A propagated exit from a nested operation already set both.
+func (lr *returnLowering) saveReturn(ret *ast.ReturnStatement) []ast.Statement {
 	var out []ast.Statement
 	if !ret.Propagated {
 		if !lr.checkValue(ret) {
-			return []ast.Statement{&ast.BreakStatement{Token: ret.Token}}
+			return nil
 		}
 		if ret.Value != nil {
 			if lr.returnType == nil {
@@ -285,12 +359,7 @@ func (lr *returnLowering) breakFrom(ret *ast.ReturnStatement, deferred [][]ast.S
 		lr.usesFlag = true
 		out = append(out, &ast.AssignmentStatement{Token: ret.Token, Name: lr.ident(returnFlag, ret.Token), Value: &ast.Boolean{Token: token.Token{TokenKind: token.TRUE, Literal: "true", Line: ret.Token.Line, Column: ret.Token.Column}, Value: true}})
 	}
-	for k := len(deferred) - 1; k >= 0; k-- {
-		for _, d := range reverseStatements(deferred[k]) {
-			out = append(out, cloneStatement(d))
-		}
-	}
-	return append(out, &ast.BreakStatement{Token: ret.Token})
+	return out
 }
 
 // propagatedReturn is the statement after a loop that returned:
@@ -333,7 +402,9 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 		switch s := stmt.(type) {
 		case *ast.ReturnStatement:
 			kept := append([]ast.Statement{}, block.Statements[:i]...)
-			if lr.checkValue(s) && s.Value != nil {
+			if lr.joinExit != nil {
+				kept = append(kept, lr.joinExit(s)...)
+			} else if lr.checkValue(s) && s.Value != nil {
 				kept = append(kept, &ast.ExpressionStatement{Token: s.Token, Expression: s.Value})
 			}
 			relayout(kept)
@@ -351,7 +422,11 @@ func (lr *returnLowering) nest(block *ast.BlockStatement, k []ast.Statement) {
 	if len(k) > 0 {
 		// The continuation runs here; its own returns (a later guard, a
 		// loop's propagated return) are lowered in their new place.
-		relayout(append(append([]ast.Statement{}, block.Statements[:end]...), cloneStatements(k)...))
+		// The source block finishes, including its cleanup, before k.
+		// Its normal value is discarded in this statement position.
+		block.Statements = append(block.Statements, cloneStatements(k)...)
+		block.DeferredFrom = 0
+		block.DeferredAt = nil
 		lr.nest(block, nil)
 	}
 }
@@ -417,8 +492,26 @@ func (lr *returnLowering) checkValue(ret *ast.ReturnStatement) bool {
 	return true
 }
 
+// Generated return names end in a letter or a digit. Appending underscores
+// until the spelling is free keeps different generated names distinct even
+// when a source parameter, local or global already uses the preferred name.
+func (p *Parser) freshReturnName(name string) string {
+	for p.returnSourceNames[name] {
+		name += "_"
+	}
+	return name
+}
+
 func (lr *returnLowering) ident(name string, tok token.Token) *ast.Identifier {
-	return &ast.Identifier{Token: token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column}, Value: name}
+	if name == returnCell || name == returnFlag {
+		name += lr.cellSuffix
+	}
+	name = lr.p.freshReturnName(name)
+	return &ast.Identifier{
+		Token:  token.Token{TokenKind: token.IDENT, Literal: name, Line: tok.Line, Column: tok.Column},
+		Value:  name,
+		Origin: ast.GeneratedIdentifier,
+	}
 }
 
 // conditional is `cond ? { whenTrue } | { whenFalse }` in the parser's own
@@ -463,6 +556,9 @@ func (lr *returnLowering) declare(body *ast.BlockStatement) {
 	}
 	body.Statements = append(decls, body.Statements...)
 	if body.DeferredFrom > 0 {
+		for i := range body.DeferredAt {
+			body.DeferredAt[i] += len(decls)
+		}
 		body.DeferredFrom += len(decls)
 	}
 }
