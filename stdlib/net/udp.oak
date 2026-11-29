@@ -11,6 +11,9 @@ pub PeerPacket: type = struct { size: u32, peer: net.AddrPort, zone_size: u32 }
 native_udp_send_addr_port: (id: c.Int64, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_addr_port")
 native_udp_receive_addr_port: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_addr_port")
 native_udp_bind: (address: c.Ptr, address_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_bind")
+native_udp_dial: (address: c.Ptr, address_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_dial")
+native_udp_send_connected: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_connected")
+native_udp_receive_payload: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_payload")
 native_udp_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_close")
 native_udp_receive: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive")
 native_udp_send: (id: c.Int64, address: c.Ptr, address_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send")
@@ -21,6 +24,15 @@ pub bind: (address: string): Result[Socket, status.Code] {
   value: i64 = i64(native_udp_bind(c.span_of(address_bytes)))
   value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Socket { id: value }) }
 }
+pub dial: (address: string, timeout_ms: u32): Result[Socket, status.Code] {
+  address_bytes: []u8 = str_bytes(address)
+  value: i64 = i64(native_udp_dial(c.span_of(address_bytes), c.UInt32(timeout_ms)))
+  value < i64(0) ? { .Err(status.from_native(value)) } | { .Ok(Socket { id: value }) }
+}
+pub send: (socket: Socket, data: []u8, timeout_ms: u32): Result[u32, status.Code] =
+  status.count(i64(native_udp_send_connected(c.Int64(socket.id), c.span_of(data), c.UInt32(timeout_ms))))
+pub receive: (socket: Socket, dst: [*]u8, timeout_ms: u32): Result[u32, status.Code] =
+  status.count(i64(native_udp_receive_payload(c.Int64(socket.id), c.span_mut_of(dst), c.UInt32(timeout_ms))))
 pub send_to: (socket: Socket, address: string, data: []u8, timeout_ms: u32): Result[u32, status.Code] {
   address_bytes: []u8 = str_bytes(address)
   status.count(i64(native_udp_send(c.Int64(socket.id), c.span_of(address_bytes), c.span_of(data), c.UInt32(timeout_ms))))

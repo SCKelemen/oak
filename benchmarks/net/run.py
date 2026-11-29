@@ -22,18 +22,22 @@ def benchmark(binary, label, operations):
     print(f"median {median(samples):.2f} ns/op")
 
 
-def compare_udp(binaries, args, label):
-    # Alternate the order so one client is not always measured on a cold host.
-    timings = {name: [] for name in binaries}
-    names = list(binaries)
+def compare_udp(binaries, workloads):
+    commands = {(name, label): [binary, *args] for name, binary in binaries.items()
+                for label, args in workloads.items()}
+    timings = {key: [] for key in commands}
+    keys = list(commands)
     for sample in range(6):
-        offset = sample % len(names)
-        for name in names[offset:] + names[:offset]:
+        offset = sample % len(keys)
+        order = keys[offset:] + keys[:offset]
+        if sample % 2:
+            order.reverse()
+        for key in order:
             start = perf_counter_ns()
-            subprocess.run([binaries[name], *args], check=True)
+            subprocess.run(commands[key], check=True)
             if sample:  # one warm-up process for each client
-                timings[name].append((perf_counter_ns() - start) / 20_000 / 1000)
-    for name, samples in timings.items():
+                timings[key].append((perf_counter_ns() - start) / 20_000 / 1000)
+    for (name, label), samples in timings.items():
         values = "  ".join(f"{n:.2f}" for n in samples)
         print(f"{name} {label}, median {median(samples):.2f} us/exchange ({values})")
 
@@ -46,14 +50,13 @@ def bench_udp(oak, package, directory):
         clients["C"] = directory / "c-udp"
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-O2", package / "udp/client.c",
                         "-o", clients["C"]], check=True)
-    compare_udp(clients, [], "UDP loopback")
-    compare_udp(clients, ["--burst"], "UDP loopback (16-packet bursts)")
+    compare_udp(clients, {"UDP loopback": [], "UDP loopback (16-packet bursts)": ["--burst"]})
     with subprocess.Popen([clients["Go"], "--echo"], stdout=subprocess.PIPE, text=True) as peer:
         try:
             address = peer.stdout.readline().strip()
             if not address:
                 raise RuntimeError("UDP echo peer did not publish its address")
-            compare_udp(clients, [address], "UDP echo")
+            compare_udp(clients, {"UDP echo": [address], "connected UDP echo": ["--connected", address]})
         finally:
             peer.terminate()
 
