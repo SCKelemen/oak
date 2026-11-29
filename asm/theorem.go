@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // The bit-level theorem decider (docs/spec/125-verification.md §3). A
@@ -292,12 +293,18 @@ func decideLowered(lowered *loweredTheorem) Decision {
 		exceeded bool
 	}
 	results := make(chan attempt, len(blasters))
+	// A racer that panics answers as an order that did not decide, and its
+	// panic continues on this goroutine when the function returns, where a
+	// command reports it (internal/ice).
+	var crash ice.Relay
+	defer crash.Rethrow()
 	// Number the shared term DAG once before the variable-order attempts run.
 	// Each attempt gets private value/stamp storage without writing term ids.
 	evaluator := newTermEvaluator(append([]*term{t}, traps...)...)
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
+			defer crash.Catch(func() { results <- attempt{exceeded: true} })
 			decision, exceeded := decideBlasted(bl, traps, t, names, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())

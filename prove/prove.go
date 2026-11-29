@@ -18,6 +18,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/token"
 	"github.com/SCKelemen/oak/typechecker"
@@ -104,6 +105,7 @@ func Theorems(model *compiler.SemanticModel, cases int) ([]Result, error) {
 // Go decider's witness pass has had its say, and ResolvePending settles it
 // from the solver's verdict.
 func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Result, error) {
+	ice.Enter(ice.Prove)
 	if model == nil || model.Tree == nil || model.Tree.Root == nil || model.TypeChecker == nil {
 		return nil, fmt.Errorf("prove: no checked program")
 	}
@@ -148,10 +150,14 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	} else {
 		var next atomic.Int64
 		var wg sync.WaitGroup
+		// A worker's panic continues on this goroutine once the workers are
+		// done, where a command reports it (internal/ice).
+		var crash ice.Relay
 		for w := 0; w < workers; w++ {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
+				defer crash.Catch(nil)
 				for {
 					i := int(next.Add(1)) - 1
 					if i >= len(preps) {
@@ -162,6 +168,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 			}()
 		}
 		wg.Wait()
+		crash.Rethrow()
 	}
 	// A protocol's `eventually` entries are decided over its reachable
 	// states (prove/liveness.go), after the theorems.

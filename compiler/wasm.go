@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/optir"
 	"github.com/SCKelemen/oak/target"
@@ -48,6 +49,7 @@ func (comp Compilation) EmitWasmWithReport() Stage[WasmEmission] {
 		return Failure[WasmEmission](err)
 	}
 	return comp.Check().Then(func(model *SemanticModel) (WasmEmission, error) {
+		ice.Enter(ice.Codegen)
 		if len(model.AsmFunctions) != 0 {
 			return WasmEmission{}, fmt.Errorf("wasm: assembler units are unsupported")
 		}

@@ -128,6 +128,9 @@ const exitCodesTopic = `oak exits with one of these statuses:
        line or from the flag's environment variable, unexpected or missing
        arguments. oak prove and oak test also exit 2 when the package does
        not compile.
+  70   An internal compiler error: the compiler itself failed. It prints
+       one error[OAK-I0001] line that names the phase and the compiler
+       version; OAK_BACKTRACE=1 adds the Go stack. Please report it.
   130  Interrupted with Ctrl-C (SIGINT).
   143  Terminated by SIGTERM.
 

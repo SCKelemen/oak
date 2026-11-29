@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
 )
@@ -319,6 +320,17 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			}
 		}
 	}
+	// The test program of the package whose tests are running. Its build
+	// directory and its resident workers are released when the tests are
+	// done, and by this deferred call when a panic ends them early (an
+	// internal error, docs/spec/15-diagnostics.md §13.1).
+	var running *nativeProgram
+	defer func() {
+		if running != nil {
+			running.close()
+			_ = os.RemoveAll(running.dir)
+		}
+	}()
 	for _, pkg := range packages {
 		if len(pkg.Tests) == 0 {
 			continue
@@ -335,6 +347,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			code = 2
 			continue
 		}
+		running = native
 		if !cfg.target.IsHost() {
 			// A foreign Linux target runs under the emulator `oak run
 			// --target` would use (qemu-<arch>, or OAK_EMULATOR with
@@ -350,10 +363,12 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 				}
 				native.close()
 				_ = os.RemoveAll(native.dir)
+				running = nil
 				continue
 			}
 			native.emulator = append([]string{emulator.Path}, emulator.Args...)
 		}
+		outer := ice.Enter(ice.RunTests)
 		for _, test := range pkg.Tests {
 			index := 0
 			for i, registered := range pkg.Registry {
@@ -371,8 +386,10 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 			}
 			emit(result)
 		}
+		ice.Resume(outer)
 		native.close()
 		_ = os.RemoveAll(native.dir)
+		running = nil
 	}
 	return code
 }
@@ -672,14 +689,19 @@ func runTest(pkg Package, test Test, index int, native *nativeProgram, cfg Confi
 		for accepted < cfg.Runs && result.Status != "error" {
 			batch := make([]prepared, cfg.Workers)
 			var wg sync.WaitGroup
+			// A worker's panic continues on this goroutine once the batch is
+			// done, where the command reports it (internal/ice).
+			var crash ice.Relay
 			for i := range batch {
 				wg.Add(1)
 				go func(i int) {
 					defer wg.Done()
+					defer crash.Catch(nil)
 					batch[i] = prepare(attempt + i)
 				}(i)
 			}
 			wg.Wait()
+			crash.Rethrow()
 			stop := false
 			for i := range batch {
 				if accepted >= cfg.Runs {

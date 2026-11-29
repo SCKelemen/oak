@@ -43,7 +43,8 @@ library; sibling files are not part of it. `oak run [dir|file.oak]
 [arguments]` passes the arguments after the package or file to the
 program, and every argument after `--` unchanged, flags included (`oak run
 . -- -v input`). Every command exits 0
-on success, 1 on a failed check or build, 2 on a usage error; `oak run`
+on success, 1 on a failed check or build, 2 on a usage error, and 70 on an
+internal compiler error (`15-diagnostics.md` §13.1); `oak run`
 exits with the program's status, and `oak prove` and `oak test` with their
 verdicts (`125-verification.md`, `110-testing.md`). Every command is
 offline unless this chapter says otherwise; external programs (the C
@@ -102,6 +103,7 @@ cache.
 | `OAK_CC` | A C compiler that already targets `OAKOS/OAKARCH`, taken over every discovered one; `OAK_CFLAGS` adds arguments (split on whitespace). Unset: `cc` for the host, else `zig cc`, a cross `clang` with `OAK_SYSROOT`, or a GNU cross compiler. It is also `oak test --cc`'s variable, the host compiler of the test harness. |
 | `OAK_SYSROOT` | The sysroot a cross `clang` needs for a hosted target. |
 | `OAK_EMULATOR`, `OAK_EMULATOR_ARGS` | The user-mode emulator `oak run --target` executes a foreign Linux program or a WASI module with (default: `qemu-<arch>`, then `qemu-<arch>-static`, on PATH for Linux; `wasmtime run --dir=.` for `wasip1/wasm32`), and its arguments split on whitespace. |
+| `OAK_BACKTRACE` | Set to anything but the empty string or `0`, an internal compiler error prints the Go stack of the compiler after its one line (`15-diagnostics.md` §13.1). Unset, the line is all it prints. |
 
 ### 3.1 The build cache
 

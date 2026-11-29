@@ -12,6 +12,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // ArtifactKind names the role of one immutable compiler artifact. The kind is
@@ -551,16 +553,21 @@ func (graph *ArtifactGraph) RunParallel(ctx context.Context, cache ArtifactCache
 
 		results := make([]parallelArtifactResult, len(batch))
 		var wait sync.WaitGroup
+		// A task's panic continues on this goroutine once the batch is done,
+		// where a command reports it (internal/ice).
+		var crash ice.Relay
 		wait.Add(len(batch))
 		for index, task := range batch {
 			index, task := index, task
 			go func() {
 				defer wait.Done()
+				defer crash.Catch(nil)
 				value, err := task.Compute(ctx, dependencies[index])
 				results[index] = parallelArtifactResult{key: task.Key, value: value, err: err}
 			}()
 		}
 		wait.Wait()
+		crash.Rethrow()
 
 		contextError := ctx.Err()
 		failed := -1

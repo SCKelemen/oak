@@ -816,8 +816,9 @@ func (l *moduleLoader) resolveImportDir(path string) (string, bool) {
 	return dir, true
 }
 
-// parseFile runs the canonical front end on one file with its own source id.
-func (l *moduleLoader) parseFile(path, text string) (*packageFile, bool) {
+// parseSource runs the canonical front end on one file with its own source
+// id. The loader calls it through parseFile (compiler/phases.go).
+func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	if offset, ok := source.ValidateUTF8(text); !ok {
 		l.report(CodeManifest, nil, "%s: source is not valid UTF-8 at byte offset %d", path, offset)
 		return nil, false
