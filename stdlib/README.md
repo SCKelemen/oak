@@ -280,12 +280,16 @@ main: (): i32 {
 Oak has no way to start a thread: the platform layer (C, today) creates
 the threads and usually owns the primitives, handing them in as spans, as
 the test and benchmark harnesses do. A primitive declared in a function
-and lent down works as above. A primitive in a *top-level* array cannot
-currently be lent to these functions: the borrow checker treats every
-function that performs an atomic operation as touching every global owner
-(`OAK-B0102`, `borrowchecker/global_effects.go`), the same limit the rings
-have. The fix is pending upstream (`sam/atomic-global-effects`); this
-paragraph goes when it lands.
+and lent down works as above. A primitive in a
+*top-level* array can be lent to the non-blocking `sync` functions
+(`mutex_try_lock`, `mutex_unlock`, the step functions), but not to a
+function that can block: everything in `syncnative` reaches a host shim
+declared with `c.extern`, and the borrow checker charges a caller of an
+external function with every global owner (`OAK-B0102`,
+`borrowchecker/global_effects.go`), so storage lent to a blocking call must
+be local. Whether an extern with a declared effect clause may be assumed
+not to touch Oak globals is an open language question
+(`docs/notes/library-language-requests-2026-11.md`).
 
 **The split.** An operation that cannot wait is a plain function of `sync`.
 An operation that may wait is a step machine: `mutex_lock_step(m, w)` and
