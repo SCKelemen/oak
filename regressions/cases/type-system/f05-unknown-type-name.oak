@@ -1,0 +1,11 @@
+// A type name that nothing declares is an error. The review found the
+// checker taking it for a sum type and the C compiler reporting an
+// undeclared `oak_Strng`.
+// finding: type-system F5
+// roadmap: A9
+// probe: type-system/probes/u03_strng_zero_init.oak
+// frontend: reject
+main: (): i32 = {
+  x: Strng
+  0
+}

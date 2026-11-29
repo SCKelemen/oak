@@ -143,6 +143,11 @@ subtyping rule. The elaborated program contains only precisely typed
 constants, so later phases (lowering, the C backend, and the machine-integer
 refinement obligations in §13) never see an untyped literal.
 
+Where the context's type is a refinement (`20-types.md` §12), context 1
+also decides the refinement's predicate of the literal at compile time
+(`OAK-T0603` when it is not proven), and context 3 types the literal at the
+refinement's base, because an operator reads a refined operand at its base.
+
 The ranges are those of `20-types.md` §11: the fixed widths exactly, and the
 machine-sized `int`, `uint`, `ptr`, `uptr` at the widths the target's data
 model supplies (`90-backend.md` §2a) — on an ILP32 target `x: uint =

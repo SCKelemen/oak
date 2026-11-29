@@ -106,11 +106,12 @@ const (
 	CodeGenericPackageArgument = "OAK-M0302"
 )
 
+var nativeEntrySuffixes = [...]string{asm.VectorEntrySuffix(asm.ArchArm64), asm.VectorEntrySuffix(asm.ArchRV64)}
+
 // reservedNativeABISuffix reports the backend-owned suffix whose spelling
 // would make a source identifier collide with a generated vector entry.
 func reservedNativeABISuffix(name string) string {
-	for _, arch := range []string{asm.ArchArm64, asm.ArchRV64} {
-		suffix := asm.VectorEntrySuffix(arch)
+	for _, suffix := range nativeEntrySuffixes {
 		if strings.HasSuffix(name, suffix) {
 			return suffix
 		}
@@ -118,27 +119,42 @@ func reservedNativeABISuffix(name string) string {
 	return ""
 }
 
-// nativeABISuffixDiagnostics applies the backend-owned suffix reservation to
-// every compilation shape, including the single-file path which does not run
-// module elaboration. Package builds normally reject these spellings earlier
-// in the loader; repeating the pure check here also protects syntax rewrites.
-func nativeABISuffixDiagnostics(root *ast.Program) []*diagnostic.Diagnostic {
-	if root == nil {
-		return nil
+// parseWithSourceNameChecks preserves diagnostics for source statements that a return
+// may discard. Ordinary files without candidate spellings need no extra walk.
+func parseWithSourceNameChecks(p *parser.Parser, text, path string, packageNames bool) (*ast.Program, []*diagnostic.Diagnostic) {
+	candidate := packageNames && strings.Contains(text, "__")
+	for _, suffix := range nativeEntrySuffixes {
+		candidate = candidate || strings.Contains(text, suffix)
 	}
+	if !candidate {
+		return p.ParseProgram(), nil
+	}
+	var original []*diagnostic.Diagnostic
+	root := p.ParseProgramBeforeReturnLowering(func(root *ast.Program) {
+		original = reservedIdentifierDiagnostics(root, path, packageNames)
+	})
+	return root, original
+}
+
+func reservedIdentifierDiagnostics(root *ast.Program, path string, packageNames bool) []*diagnostic.Diagnostic {
 	var diagnostics []*diagnostic.Diagnostic
 	(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-		if label || strings.Contains(id.Value, ".") {
+		name := id.SourceSpelling()
+		if label || name == "" || strings.Contains(name, ".") {
 			return
 		}
-		if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
-			diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(
-				id,
-				"compiler",
-				CodeReservedIdentifier,
-				fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", id.Value, suffix),
-			))
+		var title string
+		if packageNames && modules.Reserved(name) {
+			title = fmt.Sprintf("identifier %q contains the reserved sequence __", name)
+		} else if suffix := reservedNativeABISuffix(name); suffix != "" {
+			title = fmt.Sprintf("identifier %q ends in reserved native ABI suffix %q", name, suffix)
+		} else {
+			return
 		}
+		if path != "" {
+			title = path + ": " + title
+		}
+		diagnostics = append(diagnostics, diagnostic.NewDiagnosticFromNodeWithCode(id, "compiler", CodeReservedIdentifier, title))
 	}}).walk(reflect.ValueOf(root), false)
 	return diagnostics
 }
@@ -223,9 +239,37 @@ type ModuleInfo struct {
 	// Imports maps every loaded package to the packages it imports (sorted),
 	// the edges of the import graph, for `oak list` and `oak mod why`.
 	Imports map[string][]string
+	// Qualifiers lists, per loaded package, the qualified imports it binds
+	// (alias order), so a diagnostic about an unqualified use of an imported
+	// member can name the spelling that is in scope (OAK-M0117).
+	Qualifiers map[string][]ImportQualifier
 	// StandardLibrary marks the loaded standard library packages, which have
 	// no module and are judged under the default profile.
 	StandardLibrary map[string]bool
+}
+
+// ImportQualifier is one qualified import of a package: the alias it binds
+// and the package behind it. Sealed is the signature's member set when the
+// import is sealed (nil otherwise): only those members are visible through
+// the alias.
+type ImportQualifier struct {
+	Alias string
+	// Package is the loaded package's identity (an instance path for a
+	// generic package); Display is the import path as written.
+	Package string
+	Display string
+	Sealed  map[string]bool
+}
+
+// sugarPackage reports whether compiler-generated library sugar names the
+// package's exported members by their own spelling (stdlib.SugarPackages).
+func sugarPackage(path string) bool {
+	for _, sugar := range stdlib.SugarPackages {
+		if sugar == path {
+			return true
+		}
+	}
+	return false
 }
 
 // bootstrapImports are the prelude-style imports the standard-library
@@ -237,6 +281,9 @@ type packageFile struct {
 	Text string
 	Root *ast.Program
 	File *source.File
+
+	// Violations observed before return lowering could erase the occurrence.
+	returnSourceDiagnostics []*diagnostic.Diagnostic
 }
 
 type importBinding struct {
@@ -816,8 +863,9 @@ func (l *moduleLoader) resolveImportDir(path string) (string, bool) {
 	return dir, true
 }
 
-// parseFile runs the canonical front end on one file with its own source id.
-func (l *moduleLoader) parseFile(path, text string) (*packageFile, bool) {
+// parseSource runs the canonical front end on one file with its own source
+// id. The loader calls it through parseFile (compiler/phases.go).
+func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	if offset, ok := source.ValidateUTF8(text); !ok {
 		l.report(CodeManifest, nil, "%s: source is not valid UTF-8 at byte offset %d", path, offset)
 		return nil, false
@@ -826,14 +874,14 @@ func (l *moduleLoader) parseFile(path, text string) (*packageFile, bool) {
 	file := source.NewFile(l.nextFileID, path, text)
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
-	root := p.ParseProgram()
+	root, original := parseWithSourceNameChecks(p, text, path, true)
 	if errors := p.Errors(); len(errors) != 0 {
 		for _, message := range errors {
 			l.report("OAK-P0000", nil, "%s: %s", path, message)
 		}
 		return nil, false
 	}
-	return &packageFile{Path: path, Text: text, Root: root, File: file}, true
+	return &packageFile{Path: path, Text: text, Root: root, File: file, returnSourceDiagnostics: original}, true
 }
 
 // readSource reads a source file, preferring an overlay entry for its
@@ -1085,7 +1133,8 @@ func (l *moduleLoader) finishPackage(pkg *loadedPackage, arguments []ast.Express
 		if !found {
 			d := l.reportAt(CodeImportUnresolvable, binding.File, binding.Statement, "cannot resolve import %q", binding.Path)
 			if modules.IsStandardLibraryPath(binding.Path) {
-				d.AddNote("only the bootstrap standard library imports std and testing exist today")
+				d.AddNote(fmt.Sprintf("the standard library has no package %q; a path whose first segment has no dot names a standard library package (docs/spec/83-modules.md section 3.1)", binding.Path))
+				d.AddHelp("a port such as io is provided by a realization selected in oak.mod (`replace io => iosim`, docs/spec/120-io.md section 1); otherwise check the spelling")
 			} else if l.root == nil {
 				d.AddNote("the package is not inside a module: add an oak.mod with a module directive to import packages")
 			} else {
@@ -1554,18 +1603,13 @@ func (l *moduleLoader) collectImports(pkg *loadedPackage) bool {
 // elaborate renames a dependency's declarations and resolves the package's
 // qualified references. Dependencies are elaborated before importers.
 func (l *moduleLoader) elaborate(pkg *loadedPackage) {
-	// Reserved identifiers are checked before any renaming introduces __.
+	// Check source spellings before package elaboration mangles exported names.
 	for _, file := range pkg.Files {
-		(&syntaxVisitor{ident: func(id *ast.Identifier, label bool) {
-			if label || strings.Contains(id.Value, ".") {
-				return
-			}
-			if modules.Reserved(id.Value) {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q contains the reserved sequence __", id.Value)
-			} else if suffix := reservedNativeABISuffix(id.Value); suffix != "" {
-				l.reportAt(CodeReservedIdentifier, file.Path, id, "identifier %q ends in reserved native ABI suffix %q", id.Value, suffix)
-			}
-		}}).walk(reflect.ValueOf(file.Root), false)
+		issues := file.returnSourceDiagnostics
+		if len(issues) == 0 {
+			issues = reservedIdentifierDiagnostics(file.Root, file.Path, true)
+		}
+		l.diagnostics = append(l.diagnostics, issues...)
 	}
 	// Methods live with their receiver type (section 6.5).
 	for _, file := range pkg.Files {
@@ -2142,15 +2186,22 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 	}
 	program.Statements = append(program.Statements, root.Statements...)
 	public := &ast.Program{Statements: append([]ast.Statement(nil), root.Statements...)}
+	// The library sugar's route to package members (section 9): the exported
+	// members of the sugar packages under their own spelling, and the
+	// compatibility spellings of the others. Nothing else is in the table,
+	// and only compiler-generated syntax is resolved through it, so importing
+	// a package never binds an unqualified name in the importer.
 	libraryNames := map[string]string{}
 	for _, path := range order {
 		pkg := l.packages[path]
 		if pkg.Dir != "<stdlib>" {
 			continue
 		}
-		for name, member := range pkg.Exports {
-			if member.Exported {
-				libraryNames[name] = modules.Mangle(path, name)
+		if sugarPackage(path) {
+			for name, member := range pkg.Exports {
+				if member.Exported {
+					libraryNames[name] = modules.Mangle(path, name)
+				}
 			}
 		}
 		for _, compatibility := range stdlib.CompatibilityNames[path] {
@@ -2185,8 +2236,27 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		}
 	}
 	imports := map[string][]string{}
+	qualifiers := map[string][]ImportQualifier{}
 	for _, path := range order {
-		imports[path] = append([]string(nil), l.packages[path].Edges...)
+		pkg := l.packages[path]
+		imports[path] = append([]string(nil), pkg.Edges...)
+		for _, alias := range sortedAliases(pkg.Imports) {
+			binding := pkg.Imports[alias]
+			if bootstrapImports[binding.Path] || l.packages[binding.Path] == nil {
+				continue
+			}
+			qualifier := ImportQualifier{Alias: alias, Package: binding.Path, Display: binding.Template}
+			if qualifier.Display == "" {
+				qualifier.Display = binding.Path
+			}
+			if binding.sig != nil {
+				qualifier.Sealed = map[string]bool{}
+				for member := range binding.sig.Members {
+					qualifier.Sealed[member] = true
+				}
+			}
+			qualifiers[path] = append(qualifiers[path], qualifier)
+		}
 	}
 	nestedDeclarations := map[string][]ast.Statement{}
 	for _, path := range l.nested {
@@ -2227,7 +2297,7 @@ func (l *moduleLoader) merge(order []string, root *loadedPackage) *SyntaxTree {
 		exports[path] = pkg.Exports
 	}
 	links := l.collectLinks(moduleOf)
-	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports}
+	info := &ModuleInfo{Links: links, Public: public, OpaqueTypes: l.opaque, Exports: exports, SealedOpaque: l.sealed, Abstract: l.abstract, Obligations: l.obligations, Parameters: l.parameters, Packages: order, PreludeCore: l.preludeCore, AsmUnits: l.asmUnits, LibraryNames: libraryNames, ModuleOf: moduleOf, ModuleProfiles: moduleProfiles, ModuleAdmits: moduleAdmits, RootModule: rootModule, RootPackage: root.Path, StandardLibrary: standardLibrary, Sealed: l.sealedList, NestedModules: l.nested, NestedDeclarations: nestedDeclarations, Steady: steady, Imports: imports, Qualifiers: qualifiers}
 	return &SyntaxTree{
 		Source:  SourceText{Path: root.Dir},
 		File:    root.Files[0].File,
@@ -2610,7 +2680,7 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 			realization = target
 		}
 		switch realization {
-		case "regex", "net", "net/http", "net/tcp", "net/udp", "net/quic", "net/stream":
+		case "regex", "net", "net/mail", "net/http", "net/tcp", "net/udp", "net/quic", "net/stream":
 			usesNetwork = true
 		}
 		if _, hasShim := stdlib.NativeShims[realization]; hasShim && !seenShim[realization] {

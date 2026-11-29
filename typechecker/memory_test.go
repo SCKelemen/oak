@@ -40,6 +40,14 @@ func TestAtomicCarrierIsFixedWidthOnly(t *testing.T) {
 	if IsAtomicCarrier(&BoolType{}) {
 		t.Fatal("Bool must not be an atomic carrier in v1")
 	}
+	// A refinement of a carrier is not one: a cell holds a base value
+	// (docs/spec/65-machine-memory.md section 1).
+	if IsAtomicCarrier(&PrimitiveType{Name: "u16", Refinement: "Slot"}) {
+		t.Fatal("a refinement must not be an atomic carrier")
+	}
+	if _, err := NewAtomicType(&PrimitiveType{Name: "u16", Refinement: "Slot"}); err == nil {
+		t.Fatal("expected a refined carrier to be rejected")
+	}
 }
 
 func TestNewAtomicTypeRejectsUnsupportedCarrier(t *testing.T) {

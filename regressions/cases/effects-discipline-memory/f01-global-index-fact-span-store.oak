@@ -1,0 +1,32 @@
+// A bound on a global index against a span's length dies at a call that writes
+// the global: `smash` moves IDX to 4, so the store to t[IDX] traps. The review
+// found the store unchecked and the field after the table overwritten.
+// finding: effects-discipline-memory F1; redteam-memory-safety MS-4
+// roadmap: A5
+// probe: effects-discipline-memory/crit/c01_oob_write_canary.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: u32 = 0
+
+Pair: type = struct { table: [4]u32, canary: u32 }
+
+smash: (): () {
+  j: u32 = u32(0)
+  while j < u32(1) {
+    IDX = u32(4)
+    j = j + u32(1)
+  }
+}
+
+put: (t: [*]u32): () {
+  assert(IDX < len(t))
+  smash()
+  t[IDX] = u32(3735928559)
+}
+
+main: (): i32 {
+  p: Pair = Pair { table: [u32(0), u32(0), u32(0), u32(0)], canary: u32(7) }
+  put(span(&p.table))
+  p.canary == u32(7) ? i32(0) | i32(1)
+}

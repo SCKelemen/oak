@@ -2704,7 +2704,39 @@ element access is bounds-checked (out of range traps, as the C backend's
 index-fact rule admits the access rather than trusting it. A self-call in
 result position lowers to a loop: the arguments into the parameter slots,
 then a jump to the header after the prologue — constant stack depth, as
-the discipline requires. The verifier now drops a path that ends in `brk`
+the discipline requires. The AArch64 backend also emits a direct sibling jump
+for a result-position call to another member of a recursive group when its
+arguments fit in up to eight integer registers and its integer or Boolean
+result matches the caller's. The caller evaluates arguments in order, restores
+its frame and transfers control with `b`. A function outside the group whose
+entire result is a direct call to a member can enter the group the same way.
+A function whose only calls are such jumps can keep its incoming register
+homes and omit the frame. When all arguments live in integer registers, the
+backend leaves matching arguments in place and captures values that an
+earlier outgoing move could overwrite. An identity forwarding function
+therefore consists of one branch. Both the system linker and the Oak linker accept the jump relocation. When the discipline
+requires constant stack and a recursive call still needs a new frame, the
+mixed native build uses the portable C trampoline.
+
+For scalar AArch64 bodies, the native verifier can prove a transfer to a
+named peer or a tree of Boolean choices whose leaves return a value or
+transfer to a peer. Different leaves can enter the same peer with different
+arguments. The supported signatures use Bool and 32- or 64-bit integers.
+Guards, return values and arguments must be total scalar expressions. On every path
+through the forward machine code the verifier proves the
+choice of exit, the full ABI return word or every outgoing argument in order.
+It models the upper 32 bits of incoming word registers as unspecified and
+checks Boolean results and arguments across the entire low word. A body can
+allocate one 16-byte-aligned frame and access its private slots at fixed
+offsets. At each return and tail transfer the verifier checks the entry stack
+pointer, the full values of x19–x29 and the caller's return address in x30.
+An ordinary call inside the frame can invoke a scalar integer helper whose
+Oak body is a single total expression over its parameters and constants.
+The verdict records every peer and each summarized helper as dependencies.
+Closing these dependencies in the verified profile proves each successive
+transition, including in a cycle, without a termination assumption.
+
+The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:
 a failed bounds check, division by zero, an overflowing shift), so the
 guarded element load `at: (v: []u32, i: u32) -> u32 = v[i]` is proven and
@@ -3065,10 +3097,13 @@ conditionals (merged leaf-wise), and matches, and decides matches in value
 and statement position as chains of selects on the tag or literal equality
 (each arm on a copy of the locals, the wildcard — or, exhaustively, the
 last arm — standing for the rest). A Bool parameter is the C enum, an int
-holding 0 or 1 with every bit of the low word defined (the earlier model
-of unspecified upper bits produced an impossible counterexample for
-`pick`). Bool fields at the boundary, two-chunk and `x8`-area results, and
-aggregates across data-dependent loops stay trusted. Proven now: `shift`,
+holding 0 or 1 with every bit of the low word defined. For every AArch64
+word-sized integer argument, Boolean, and register-passed span length, bits
+63:32 of the incoming X register are independent of the Oak value. A W write
+clears them. A W comparison leaves them intact. A register-only loop may
+couple just the low word when the entire function, including its return,
+observes only that word. Bool fields at the boundary, two-chunk and `x8`-area
+results, and aggregates across data-dependent loops stay trusted. Proven now: `shift`,
 `wide_sum` (a 24-byte record by reference), `pick` (a one-chunk result
 chosen by a Bool), `small_total`, `sum_cell` (a 12-byte record in two
 chunks), `classify` (a union built by nested conditionals and returned),
@@ -7515,7 +7550,11 @@ whose length is its element count; `span(&T)` is refused, the table
 being read-only. The verifier reads a table as the span its Oak name
 denotes (below, "Table reads"). A constant scalar global is
 folded into every body that reads it, so a natively linked program admits
-both kinds of global (`allNative`). On the stdlib-bearing program the
+both kinds of global (`allNative`). Measured constants (§10b of
+`60-effects-allocation.md`) use writable storage initialized from the
+host and range-checked before `main`. The system-linked mixed build supplies
+this startup hook through the C backend. The Oak linker currently refuses
+a program declaring a measured constant. On the stdlib-bearing program the
 tables lowered every body that indexed a global on both lanes with no
 checker refusal, and `oak build --link oak` moved from refusing the first
 global to naming the bodies still with the C backend (36 on AArch64, 120
@@ -8274,10 +8313,11 @@ calls (the summaries inline them), the program's type, global, and
 constant declarations, the record layouts and addressed globals of the
 unit, the lane and its stack convention, and the compiler executable
 itself — and `compiler/verdict_cache.go` keys a verdict on all of it and
-keeps it under `$TMPDIR/oak-verify-cache`. A rebuild of an unchanged
+keeps it in the proof-cache directory (`115-tooling.md` §3.2; under the
+temporary directory until 2026-11). A rebuild of an unchanged
 program takes every verdict from the cache; an edit re-verifies the
 edited function and the functions that reach it, no other; a changed
-compiler (its size and modification time, as the solver caches key)
+compiler (the SHA-256 of its executable's contents)
 invalidates everything. The build reports `N of M verdicts from the
 verdict cache`; `oak build --verify-fresh` and `OAK_VERIFY_CACHE=0` bypass
 it for the full check. `TestVerdictCache` pins the cold build, the warm
@@ -8826,7 +8866,7 @@ rebuilt every node of a term they walked, changed or not, so each inner
 loop event of each inlined callee copied the whole graph once more.
 Both now return the node itself when no child changed; `add_carry`
 verifies in a second a candidate. Two pitfalls from the same afternoon:
-the tests read the verdict cache (`$TMPDIR/oak-verify-cache`) unless
+the tests read the verdict cache (then `$TMPDIR/oak-verify-cache`) unless
 `OAK_VERIFY_CACHE=0`, so a proof cached by an earlier verifier can hide
 a regression until the cache is bypassed — the vectorized maps of
 `TestE2ENativeVectorMap` are witnessed, not proven, since 63a6a47b

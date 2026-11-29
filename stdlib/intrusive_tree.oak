@@ -1,0 +1,661 @@
+// Ordered trees of package intrusive. Composed into the package by source.go.
+
+// ---------------------------------------------------------------------------
+// Ordered tree: a red-black tree (Boost.Intrusive `set`/`multiset`, Linux
+// lib/rbtree.c) over a binary-search-tree core. The hook is a TreeNode: a
+// u64 key, three u32 links, a u32 `meta` word holding the color, and two
+// u32 words for order statistics: `weight` (1 unless set) and `count`, the
+// total weight of the hook's subtree, which the tree maintains on every
+// link, unlink and rotation (tree_select, tree_rank in intrusive_bulk.oak).
+// 32 bytes, no padding, so a link is scaled by a shift and four hooks fill
+// a 128-byte line; a comparison never leaves the hook, because the key is
+// in the node the descent is already reading. (An AVL tree and a treap
+// over the same core were written, measured and removed: neither was
+// faster than the red-black tree on insert or erase,
+// benchmarks/stdlib/RESULTS.md.) The color has its own word: a spare link
+// bit would not shrink a hook that the u64 key aligns to 8 bytes.
+//
+// Ordering is by the u64 key, ascending. Oak passes no comparison function
+// into these loops (a function-typed parameter cannot capture the caller's
+// element array), so a caller with a richer order stores a caller-computed
+// 64-bit key (an integer field, a timestamp, an order-preserving prefix)
+// and keeps equal keys as a multiset (`*_insert_equal`), resolving ties by
+// walking the equal run.
+//
+// A tree is named by its header: one hook of the hook array set aside for
+// the tree, as a list is named by its sentinel (Boost's header node; TAOCP
+// 2.3.1's list head). In the header,
+//   left   is the root,
+//   right  is the leftmost (minimum) element, cached as Linux's
+//          rb_root_cached does, so `tree_first` is O(1),
+//   key    is the element count, so `tree_size` is O(1),
+//   meta   is 0 (black, height 0),
+//   parent is scratch space the rotations may write.
+// The header is also every leaf's missing child: where a pointer tree has
+// a null, a hook holds its header's index. So every link a function follows
+// names a real hook, the color or height of a missing child reads as 0 with
+// no test (CLRS 13.1's T.nil), and replacing the child of a parent is the
+// same two stores whether the parent is an element or the header. Several
+// trees share one hook array, each with its own header.
+//
+// An element hook that is in no tree has itself as parent (`tree_node_init`);
+// every erase restores that state, so `tree_is_linked` is exact in both
+// modes.
+// ---------------------------------------------------------------------------
+
+pub TreeNode: type = struct { key: u64, parent: u32, left: u32, right: u32, meta: u32, count: u32, weight: u32 }
+
+// tree_init makes hook h the header of an empty tree.
+pub tree_init: (nodes: [*]TreeNode, h: u32): () {
+  nodes[h] = TreeNode { key: u64(0), parent: h, left: h, right: h, meta: u32(0), count: u32(0), weight: u32(0) }
+}
+
+// tree_node_init sets hook i's key and puts it in the unlinked state.
+// Precondition: i is in no tree. A key changes only while unlinked.
+pub tree_node_init: (nodes: [*]TreeNode, i: u32, key: u64): () {
+  nodes[i] = TreeNode { key: key, parent: i, left: i, right: i, meta: u32(0), count: u32(1), weight: u32(1) }
+}
+
+pub tree_is_linked: (nodes: [*]TreeNode, i: u32): Bool = nodes[i].parent != i
+pub tree_key: (nodes: [*]TreeNode, i: u32): u64 = nodes[i].key
+pub tree_size: (nodes: [*]TreeNode, h: u32): u32 = u32_trunc_u64(nodes[h].key)
+pub tree_is_empty: (nodes: [*]TreeNode, h: u32): Bool = nodes[h].left == h
+
+// tree_root, tree_first, tree_last: the root, the minimum and the maximum
+// element, or NIL when the tree is empty. tree_first is O(1).
+pub tree_root: (nodes: [*]TreeNode, h: u32): u32 {
+  r: u32 = nodes[h].left
+  r == h ? NIL | r
+}
+pub tree_first: (nodes: [*]TreeNode, h: u32): u32 {
+  f: u32 = nodes[h].right
+  f == h ? NIL | f
+}
+pub tree_last: (nodes: [*]TreeNode, h: u32): u32 {
+  x: u32 = nodes[h].left
+  x == h ? NIL | {
+    r: u32 = nodes[x].right
+    while r != h {
+      x = r
+      r = nodes[x].right
+    }
+    x
+  }
+}
+
+// tree_after / tree_before: the in-order successor and predecessor of
+// element i, or the header at either end. No recursion and no stack: the
+// walk uses the parent links (CLRS 12.2 TREE-SUCCESSOR).
+tree_after: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  x: u32 = nodes[i].right
+  x != h ? {
+    l: u32 = nodes[x].left
+    while l != h {
+      x = l
+      l = nodes[x].left
+    }
+    x
+  } | {
+    c: u32 = i
+    p: u32 = nodes[c].parent
+    while p != h && nodes[p].right == c {
+      c = p
+      p = nodes[c].parent
+    }
+    p
+  }
+}
+tree_before: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  x: u32 = nodes[i].left
+  x != h ? {
+    r: u32 = nodes[x].right
+    while r != h {
+      x = r
+      r = nodes[x].right
+    }
+    x
+  } | {
+    c: u32 = i
+    p: u32 = nodes[c].parent
+    while p != h && nodes[p].left == c {
+      c = p
+      p = nodes[c].parent
+    }
+    p
+  }
+}
+
+// tree_next / tree_prev step an in-order cursor: the next or previous
+// element, or NIL past the end. Forward iteration is
+// `i = tree_first(nodes, h)` while `i != NIL`, `i = tree_next(nodes, h, i)`;
+// a full scan is O(n) in total.
+pub tree_next: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  x: u32 = tree_after(nodes, h, i)
+  x == h ? NIL | x
+}
+pub tree_prev: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  x: u32 = tree_before(nodes, h, i)
+  x == h ? NIL | x
+}
+
+// tree_find: an element with this key, or NIL. With equal keys present it
+// is the one nearest the root; tree_lower_bound gives the first.
+pub tree_find: (nodes: [*]TreeNode, h: u32, key: u64): u32 {
+  x: u32 = nodes[h].left
+  searching: Bool = x != h
+  while searching {
+    k: u64 = nodes[x].key
+    key == k ? { searching = false } | {
+      x = key < k ? nodes[x].left | nodes[x].right
+      searching = x != h
+    }
+  }
+  x == h ? NIL | x
+}
+
+// tree_lower_bound: the first element in order whose key is not less than
+// `key`, or NIL. tree_upper_bound: the first whose key is greater.
+pub tree_lower_bound: (nodes: [*]TreeNode, h: u32, key: u64): u32 {
+  x: u32 = nodes[h].left
+  best: u32 = h
+  while x != h {
+    nodes[x].key < key ? { x = nodes[x].right } | {
+      best = x
+      x = nodes[x].left
+    }
+  }
+  best == h ? NIL | best
+}
+pub tree_upper_bound: (nodes: [*]TreeNode, h: u32, key: u64): u32 {
+  x: u32 = nodes[h].left
+  best: u32 = h
+  while x != h {
+    key < nodes[x].key ? {
+      best = x
+      x = nodes[x].left
+    } | { x = nodes[x].right }
+  }
+  best == h ? NIL | best
+}
+
+// tree_attach links unlinked hook i below p on the chosen side as a leaf.
+// The caller accounts for i's weight in the counts of p and its ancestors:
+// the key-ordered inserts do it on the way down, where the hooks are
+// already being read; the positional ones with tree_count_path.
+tree_attach: (nodes: [*]TreeNode, h: u32, p: u32, go_left: Bool, leftmost: Bool, i: u32, meta: u32): () {
+  nodes[i].parent = p
+  nodes[i].left = h
+  nodes[i].right = h
+  nodes[i].meta = meta
+  nodes[i].count = nodes[i].weight
+  go_left ? { nodes[p].left = i } | { nodes[p].right = i }
+  leftmost ? { nodes[h].right = i }
+  nodes[h].key = nodes[h].key + u64(1)
+}
+
+// tree_count_path adds `delta` (wrapping, so a negative change is its two's
+// complement) to the count of hook `from` and of every ancestor.
+tree_count_path: (nodes: [*]TreeNode, h: u32, from: u32, delta: u32): () {
+  a: u32 = from
+  while a != h {
+    nodes[a].count = nodes[a].count + delta
+    a = nodes[a].parent
+  }
+}
+
+// tree_link_equal descends to the leaf position after every element whose
+// key is not greater (so equal keys keep insertion order) and attaches i.
+tree_link_equal: (nodes: [*]TreeNode, h: u32, i: u32, meta: u32): () {
+  key: u64 = nodes[i].key
+  p: u32 = h
+  x: u32 = nodes[h].left
+  go_left: Bool = true
+  leftmost: Bool = true
+  weight: u32 = nodes[i].weight
+  while x != h {
+    p = x
+    nodes[x].count = nodes[x].count + weight
+    go_left = key < nodes[x].key
+    go_left ? { x = nodes[x].left } | {
+      x = nodes[x].right
+      leftmost = false
+    }
+  }
+  tree_attach(nodes, h, p, go_left, leftmost, i, meta)
+}
+
+// tree_link_unique attaches i unless an element with its key exists; it
+// returns i when attached, else the existing element (nothing changed).
+tree_link_unique: (nodes: [*]TreeNode, h: u32, i: u32, meta: u32): u32 {
+  key: u64 = nodes[i].key
+  p: u32 = h
+  x: u32 = nodes[h].left
+  go_left: Bool = true
+  leftmost: Bool = true
+  existing: u32 = NIL
+  weight: u32 = nodes[i].weight
+  while x != h && existing == NIL {
+    k: u64 = nodes[x].key
+    key == k ? { existing = x } | {
+      p = x
+      nodes[x].count = nodes[x].count + weight
+      go_left = key < k
+      go_left ? { x = nodes[x].left } | {
+        x = nodes[x].right
+        leftmost = false
+      }
+    }
+  }
+  existing != NIL ? {
+    // Nothing is inserted: take the weight back off the path walked.
+    tree_count_path(nodes, h, p, u32(0) - weight)
+    existing
+  } | {
+    tree_attach(nodes, h, p, go_left, leftmost, i, meta)
+    i
+  }
+}
+
+// Rotations (CLRS 13.2). The parent's child link is replaced by testing
+// its left link first, which is right for the header too: the header's
+// left is the root, and a hook whose parent is the header is the root. The
+// inner subtree's parent store is unconditional: when that subtree is
+// empty the store lands in the header's scratch parent field.
+tree_rotate_left: (nodes: [*]TreeNode, x: u32): () {
+  y: u32 = nodes[x].right
+  inner: u32 = nodes[y].left
+  p: u32 = nodes[x].parent
+  nodes[x].right = inner
+  nodes[inner].parent = x
+  nodes[y].parent = p
+  nodes[p].left == x ? { nodes[p].left = y } | { nodes[p].right = y }
+  nodes[y].left = x
+  nodes[x].parent = y
+  // y now roots the subtree x rooted; x keeps its left subtree and `inner`.
+  nodes[y].count = nodes[x].count
+  nodes[x].count = nodes[x].weight + nodes[nodes[x].left].count + nodes[inner].count
+}
+tree_rotate_right: (nodes: [*]TreeNode, x: u32): () {
+  y: u32 = nodes[x].left
+  inner: u32 = nodes[y].right
+  p: u32 = nodes[x].parent
+  nodes[x].left = inner
+  nodes[inner].parent = x
+  nodes[y].parent = p
+  nodes[p].left == x ? { nodes[p].left = y } | { nodes[p].right = y }
+  nodes[y].right = x
+  nodes[x].parent = y
+  nodes[y].count = nodes[x].count
+  nodes[x].count = nodes[x].weight + nodes[inner].count + nodes[nodes[x].right].count
+}
+
+// Unlinked reports what tree_unlink removed from the shape: `child` took
+// the removed position (the header when that position is now empty),
+// `parent` is the hook above that position, and `meta` is the balance word
+// the position carried.
+Unlinked: type = struct { child: u32, parent: u32, meta: u32 }
+
+// tree_unlink removes element z from the shape without rebalancing (CLRS
+// 13.4 RB-DELETE before the fixup): a hook with at most one child is
+// replaced by that child; otherwise its in-order successor y, the minimum
+// of the right subtree, is relinked into z's place with z's balance word,
+// and the removed position is y's old one. No key is copied and no other
+// element changes index, so handles to other elements stay valid (the
+// property an intrusive tree owes its callers). z is left unlinked.
+tree_unlink: (nodes: [*]TreeNode, h: u32, z: u32): Unlinked {
+  nodes[h].right == z ? { nodes[h].right = tree_after(nodes, h, z) }
+  zl: u32 = nodes[z].left
+  zr: u32 = nodes[z].right
+  zp: u32 = nodes[z].parent
+  child: u32 = zr
+  parent: u32 = zp
+  meta: u32 = nodes[z].meta
+  zl == h || zr == h ? {
+    child = zl == h ? zr | zl
+    nodes[zp].left == z ? { nodes[zp].left = child } | { nodes[zp].right = child }
+    nodes[child].parent = zp
+  } | {
+    y: u32 = zr
+    yl: u32 = nodes[y].left
+    while yl != h {
+      y = yl
+      yl = nodes[y].left
+    }
+    meta = nodes[y].meta
+    child = nodes[y].right
+    yp: u32 = nodes[y].parent
+    yp == z ? { parent = y } | {
+      parent = yp
+      nodes[yp].left = child
+      nodes[child].parent = yp
+      nodes[y].right = zr
+      nodes[zr].parent = y
+      // The hooks between y's old position and z's lose y from below.
+      yw: u32 = nodes[y].weight
+      b: u32 = yp
+      while b != y {
+        nodes[b].count = nodes[b].count - yw
+        b = nodes[b].parent
+      }
+    }
+    nodes[zp].left == z ? { nodes[zp].left = y } | { nodes[zp].right = y }
+    nodes[y].parent = zp
+    nodes[y].left = zl
+    nodes[zl].parent = y
+    nodes[y].meta = nodes[z].meta
+    // y roots what z rooted, less z itself.
+    nodes[y].count = nodes[z].count - nodes[z].weight
+  }
+  nodes[h].key = nodes[h].key - u64(1)
+  // Every ancestor of z's position lost z's weight.
+  zw: u32 = nodes[z].weight
+  tree_count_path(nodes, h, zp, u32(0) - zw)
+  nodes[z].count = zw
+  nodes[z].parent = z
+  Unlinked { child: child, parent: parent, meta: meta }
+}
+
+// tree_validate checks the search-tree structure without
+// trapping on any hook contents: the links from the header form a finite
+// binary tree whose parent links are the inverse of the child links, the
+// in-order keys are non-decreasing, the cached leftmost and the cached
+// size are exact, and the header's balance word is 0. The walk is the
+// three-state parent-link traversal (arrived from the parent, back from
+// the left, back from the right), bounded by 3 * len(nodes) steps.
+pub tree_validate: (nodes: [*]TreeNode, h: u32): Bool {
+  n: u32 = len(nodes)
+  h >= n ? false | {
+    root: u32 = nodes[h].left
+    ok: Bool = root == h || root < n
+    ok && root != h ? { ok = nodes[root].parent == h }
+    limit: u64 = u64(n) * u64(3) + u64(3)
+    steps: u64 = 0
+    cur: u32 = root
+    state: u32 = 0
+    count: u64 = 0
+    first: u32 = h
+    last_key: u64 = 0
+    while ok && cur != h {
+      steps >= limit ? { ok = false } | {
+        steps = steps + u64(1)
+        node: TreeNode = nodes[cur]
+        state == u32(0) ? {
+          node.left == h ? { state = u32(1) } | {
+            node.left >= n ? { ok = false } | {
+              nodes[node.left].parent != cur ? { ok = false } | { cur = node.left }
+            }
+          }
+        } | {
+          state == u32(1) ? {
+            count > u64(0) && node.key < last_key ? { ok = false }
+            count == u64(0) ? { first = cur }
+            last_key = node.key
+            count = count + u64(1)
+            node.right == h ? { state = u32(2) } | {
+              node.right >= n ? { ok = false } | {
+                nodes[node.right].parent != cur ? { ok = false } | {
+                  cur = node.right
+                  state = u32(0)
+                }
+              }
+            }
+          } | {
+            node.count != node.weight + nodes[node.left].count + nodes[node.right].count ? { ok = false }
+            up: u32 = node.parent
+            up == h ? { cur = h } | {
+              up >= n ? { ok = false } | {
+                state = nodes[up].left == cur ? u32(1) | u32(2)
+                cur = up
+              }
+            }
+          }
+        }
+      }
+    }
+    ok && count == nodes[h].key && nodes[h].right == first && nodes[h].meta == u32(0) && nodes[h].count == u32(0)
+  }
+}
+
+// tree_height: the number of elements on the longest root-to-leaf path
+// (0 for an empty tree). O(n log n) on a balanced tree; for tests and
+// diagnostics. Precondition: tree_validate holds.
+pub tree_height: (nodes: [*]TreeNode, h: u32): u32 {
+  best: u32 = 0
+  x: u32 = nodes[h].right
+  while x != h {
+    nodes[x].left == h || nodes[x].right == h ? {
+      depth: u32 = 0
+      y: u32 = x
+      while y != h {
+        depth = depth + u32(1)
+        y = nodes[y].parent
+      }
+      depth > best ? { best = depth }
+    }
+    x = tree_after(nodes, h, x)
+  }
+  best
+}
+
+// Shared safe-mode checks: 0 when hook i may be inserted under header h,
+// else 1 (an index is out of range) or 2 (the hook is linked, or is the
+// header).
+tree_insert_check: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  n: u32 = len(nodes)
+  h >= n || i >= n ? u32(1) | {
+    i == h || nodes[i].parent != i ? u32(2) | u32(0)
+  }
+}
+// 0 when hook i may be erased, else 1 (out of range) or 2 (not linked).
+tree_erase_check: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  n: u32 = len(nodes)
+  h >= n || i >= n ? u32(1) | {
+    i == h || nodes[i].parent == i ? u32(2) | u32(0)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Red-black tree (CLRS chapter 13; Linux lib/rbtree.c). meta is the color:
+// 0 black, 1 red. The classic bottom-up algorithm: at most two rotations
+// per insert and three per erase, O(log n) recolorings. Height is at most
+// 2 * log2(n + 1) (Oak.Stdlib.IntrusiveTreeLaws.rb_height_bound).
+// ---------------------------------------------------------------------------
+
+// rb_insert_fixup restores the red-black properties after attaching red
+// hook i (CLRS 13.3 RB-INSERT-FIXUP). The header is black, so the walk
+// stops at the root without a test for it.
+rb_insert_fixup: (nodes: [*]TreeNode, h: u32, i: u32): () {
+  x: u32 = i
+  going: Bool = true
+  while going {
+    p: u32 = nodes[x].parent
+    nodes[p].meta == u32(0) ? { going = false } | {
+      // p is red, so it is not the root and g is an element.
+      g: u32 = nodes[p].parent
+      gl: u32 = nodes[g].left
+      p == gl ? {
+        u: u32 = nodes[g].right
+        nodes[u].meta == u32(1) ? {
+          nodes[p].meta = u32(0)
+          nodes[u].meta = u32(0)
+          nodes[g].meta = u32(1)
+          x = g
+        } | {
+          x == nodes[p].right ? {
+            tree_rotate_left(nodes, p)
+            p = x
+          }
+          nodes[p].meta = u32(0)
+          nodes[g].meta = u32(1)
+          tree_rotate_right(nodes, g)
+          going = false
+        }
+      } | {
+        nodes[gl].meta == u32(1) ? {
+          nodes[p].meta = u32(0)
+          nodes[gl].meta = u32(0)
+          nodes[g].meta = u32(1)
+          x = g
+        } | {
+          x == nodes[p].left ? {
+            tree_rotate_right(nodes, p)
+            p = x
+          }
+          nodes[p].meta = u32(0)
+          nodes[g].meta = u32(1)
+          tree_rotate_left(nodes, g)
+          going = false
+        }
+      }
+    }
+  }
+  nodes[nodes[h].left].meta = u32(0)
+}
+
+// rb_erase_fixup restores the black heights after a black position was
+// removed (CLRS 13.4 RB-DELETE-FIXUP). x is the hook now in that position
+// (the header when it is empty) and xp its parent, carried in a local as
+// Linux's __rb_erase_color does, because an empty position has no parent
+// link of its own.
+rb_erase_fixup: (nodes: [*]TreeNode, h: u32, child: u32, parent: u32): () {
+  x: u32 = child
+  xp: u32 = parent
+  going: Bool = true
+  while going && x != nodes[h].left && nodes[x].meta == u32(0) {
+    x == nodes[xp].left ? {
+      w: u32 = nodes[xp].right
+      nodes[w].meta == u32(1) ? {
+        nodes[w].meta = u32(0)
+        nodes[xp].meta = u32(1)
+        tree_rotate_left(nodes, xp)
+        w = nodes[xp].right
+      }
+      nodes[nodes[w].left].meta == u32(0) && nodes[nodes[w].right].meta == u32(0) ? {
+        nodes[w].meta = u32(1)
+        x = xp
+        xp = nodes[x].parent
+      } | {
+        nodes[nodes[w].right].meta == u32(0) ? {
+          nodes[nodes[w].left].meta = u32(0)
+          nodes[w].meta = u32(1)
+          tree_rotate_right(nodes, w)
+          w = nodes[xp].right
+        }
+        nodes[w].meta = nodes[xp].meta
+        nodes[xp].meta = u32(0)
+        nodes[nodes[w].right].meta = u32(0)
+        tree_rotate_left(nodes, xp)
+        going = false
+      }
+    } | {
+      w: u32 = nodes[xp].left
+      nodes[w].meta == u32(1) ? {
+        nodes[w].meta = u32(0)
+        nodes[xp].meta = u32(1)
+        tree_rotate_right(nodes, xp)
+        w = nodes[xp].left
+      }
+      nodes[nodes[w].left].meta == u32(0) && nodes[nodes[w].right].meta == u32(0) ? {
+        nodes[w].meta = u32(1)
+        x = xp
+        xp = nodes[x].parent
+      } | {
+        nodes[nodes[w].left].meta == u32(0) ? {
+          nodes[nodes[w].right].meta = u32(0)
+          nodes[w].meta = u32(1)
+          tree_rotate_left(nodes, w)
+          w = nodes[xp].left
+        }
+        nodes[w].meta = nodes[xp].meta
+        nodes[xp].meta = u32(0)
+        nodes[nodes[w].left].meta = u32(0)
+        tree_rotate_right(nodes, xp)
+        going = false
+      }
+    }
+  }
+  nodes[x].meta = u32(0)
+}
+
+// rb_insert_equal inserts hook i by its key, after any equal keys
+// (multiset). O(log n). Preconditions: h is a red-black tree header; i is
+// initialized, unlinked, and not a header.
+pub rb_insert_equal: (nodes: [*]TreeNode, h: u32, i: u32): () {
+  tree_link_equal(nodes, h, i, u32(1))
+  rb_insert_fixup(nodes, h, i)
+}
+
+// rb_insert_unique inserts hook i unless an element with its key exists.
+// It returns i when inserted, else the existing element (nothing changed).
+pub rb_insert_unique: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  at: u32 = tree_link_unique(nodes, h, i, u32(1))
+  at == i ? { rb_insert_fixup(nodes, h, i) }
+  at
+}
+
+// rb_erase removes element i knowing only its index: no search, no key
+// comparison. O(log n), at most three rotations. The hook is left unlinked.
+// Precondition: i is an element of tree h.
+pub rb_erase: (nodes: [*]TreeNode, h: u32, i: u32): () {
+  gone: Unlinked = tree_unlink(nodes, h, i)
+  gone.meta == u32(0) ? { rb_erase_fixup(nodes, h, gone.child, gone.parent) }
+}
+
+// rb_validate: tree_validate, and the red-black properties (CLRS 13.1):
+// the root is black, no red hook has a red child, and every path from the
+// root to a missing child passes the same number of black hooks.
+pub rb_validate: (nodes: [*]TreeNode, h: u32): Bool {
+  tree_validate(nodes, h) ? {
+    ok: Bool = nodes[nodes[h].left].meta == u32(0)
+    expected: u32 = NIL
+    x: u32 = nodes[h].right
+    while ok && x != h {
+      node: TreeNode = nodes[x]
+      node.meta > u32(1) ? { ok = false }
+      node.meta == u32(1) && (nodes[node.left].meta != u32(0) || nodes[node.right].meta != u32(0)) ? { ok = false }
+      node.left == h || node.right == h ? {
+        blacks: u32 = 0
+        y: u32 = x
+        while y != h {
+          nodes[y].meta == u32(0) ? { blacks = blacks + u32(1) }
+          y = nodes[y].parent
+        }
+        expected == NIL ? { expected = blacks }
+        blacks != expected ? { ok = false }
+      }
+      x = tree_after(nodes, h, x)
+    }
+    ok
+  } | false
+}
+
+pub rb_try_insert_equal: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Error] {
+  check: u32 = tree_insert_check(nodes, h, i)
+  check == u32(1) ? { .Err(.OutOfBounds) } | {
+    check == u32(2) ? { .Err(.AlreadyLinked) } | {
+      rb_insert_equal(nodes, h, i)
+      .Ok(i)
+    }
+  }
+}
+// rb_try_insert_unique: Err(Duplicate) when the key is present (tree_find
+// names the element holding it).
+pub rb_try_insert_unique: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Error] {
+  check: u32 = tree_insert_check(nodes, h, i)
+  check == u32(1) ? { .Err(.OutOfBounds) } | {
+    check == u32(2) ? { .Err(.AlreadyLinked) } | {
+      rb_insert_unique(nodes, h, i) == i ? { .Ok(i) } | { .Err(.Duplicate) }
+    }
+  }
+}
+// rb_try_erase: Err(NotLinked) when hook i is in no tree. A hook linked
+// under a different header of the same hook array is not detected.
+pub rb_try_erase: (nodes: [*]TreeNode, h: u32, i: u32): Result[u32, Error] {
+  check: u32 = tree_erase_check(nodes, h, i)
+  check == u32(1) ? { .Err(.OutOfBounds) } | {
+    check == u32(2) ? { .Err(.NotLinked) } | {
+      rb_erase(nodes, h, i)
+      .Ok(i)
+    }
+  }
+}

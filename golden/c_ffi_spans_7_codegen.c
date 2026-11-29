@@ -53,10 +53,10 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "write";
-static const u8 str_lit_1[] = "puts";
-static const u8 str_lit_2[] = "OK";
-static const u8 str_lit_3[] = "";
+static const u8 str_lit_0[6] = { 119, 114, 105, 116, 101, 0 };
+static const u8 str_lit_1[5] = { 112, 117, 116, 115, 0 };
+static const u8 str_lit_2[3] = { 79, 75, 0 };
+static const u8 str_lit_3[1] = { 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,
@@ -419,7 +419,8 @@ static inline u128 oak_mul_u128(u128 a, u128 b) { return a * b; }
 static inline u128 oak_div_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a / b; }
 static inline u128 oak_rem_u128(u128 a, u128 b) { if (b == 0) { __builtin_trap(); } return a % b; }
 #endif
-#define oak_store(base, len, i, v) do { if ((u64)(i) >= (u64)(len)) { __builtin_trap(); } (base)[(i)] = (v); } while (0)
+/* the index is evaluated once (oak_lv_idx); an index the value's call could change is evaluated before it by the sequencing pass (docs/spec/10-syntax.md section 3d) */
+#define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 
 /* is_valid_utf8: Unicode Table 3-7, transliterated from Oak.Utf8Validity */
 static Bool oak_is_valid_utf8(oak_view_u8 v) {

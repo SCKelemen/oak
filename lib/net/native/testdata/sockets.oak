@@ -42,15 +42,35 @@ check_tcp: (): Result[Bool, status.Code] {
   tcp.close(socket)
   .Ok(wrote == u32(4) && ok && eof == u32(0))
 }
-check_udp: (): Result[Bool, status.Code] {
-  server: udp.Socket = try udp.bind("127.0.0.1:0")
-  client: udp.Socket = try udp.bind("127.0.0.1:0")
+check_dialed_udp: (server: udp.Socket, address: string): Result[Bool, status.Code] {
+  client: udp.Socket = try udp.dial(address, u32(3000))
+  sent: u32 = try udp.send(client, str_bytes("ping"), u32(3000))
+  buf: [4]u8
+  zone: [1]u8
+  request: udp.PeerPacket = try udp.receive_from_addr_port(server, span(&buf), span(&zone), u32(3000))
+  client_port: u32 = try udp.port(client)
+  assert(request.size == sent && u32(request.peer.port) == client_port && bytes.equal(view(&buf), str_bytes("ping")))
+  first: u32 = try udp.send_to_addr_port(server, request.peer, str_bytes("oversized"), u32(3000))
+  second: u32 = try udp.send_to_addr_port(server, request.peer, str_bytes(""), u32(3000))
+  short: Bool = udp.receive(client, span(&buf), u32(3000)) ? | .Err(e) => e == .ResourceExhausted | _ => false
+  empty: u32 = try udp.receive(client, span(&buf), u32(3000))
+  assert(first == u32(9) && short && second == u32(0) && empty == u32(0) && bytes.equal(view(&buf), str_bytes("ping")))
+  udp.close(client)
+  stale: Bool = udp.send(client, str_bytes("x"), u32(1000)) ? | .Err(e) => e == .FailedPrecondition | _ => false
+  .Ok(stale)
+}
+
+check_udp: (bind_address: string, host: string): Result[Bool, status.Code] {
+  server: udp.Socket = try udp.bind(bind_address)
+  client: udp.Socket = try udp.bind(bind_address)
   port: u32 = try udp.port(server)
   store: [32]u8
-  size: u32 = try net.join_port("127.0.0.1", port, span(&store))
+  size: u32 = try net.join_port(host, port, span(&store))
   raw: []u8 = view(&store)
   addr: []u8 = subslice(raw, u32(0), size)
   address: string = str_from_utf8(addr)
+  dialed: Bool = try check_dialed_udp(server, address)
+  assert(dialed)
   sent: u32 = try udp.send_to(client, address, str_bytes("ping"), u32(3000))
   buf: [4]u8
   sender: [80]u8
@@ -68,6 +88,25 @@ check_udp: (): Result[Bool, status.Code] {
   short: Bool = udp.receive_from(server, span(&guard), span(&source), u32(3000)) ? | .Err(e) => status.number(e) == u32(8) | .Ok(p) => false
   timeout: Bool = udp.receive_from(server, span(&guard), span(&source), u32(5)) ? | .Err(e) => status.number(e) == u32(4) | .Ok(p) => false
   assert(oversized == u32(5) && short && timeout && guard[0] == u8(73) && source[0] == u8(74))
+  ip: net.IP = try net.parse_ip(host)
+  target: net.AddrPort = net.AddrPort { ip: ip, port: u16_trunc_u32(port) }
+  v4: net.IP = try net.parse_ip("127.0.0.1")
+  bad: net.AddrPort = net.AddrPort { ip: v4, port: target.port }
+  bad_zone: Bool = udp.send_to_scoped_addr_port(client, bad, "en0", str_bytes("x"), u32(3000)) ? | .Err(e) => e == .InvalidArgument | _ => false
+  assert(bad_zone)
+  typed_sent: u32 = try udp.send_to_addr_port(client, target, str_bytes("pong"), u32(3000))
+  zone: [1]u8 = [u8(75)]
+  typed: udp.PeerPacket = try udp.receive_from_addr_port(server, span(&back), span(&zone), u32(3000))
+  client_port: u32 = try udp.port(client)
+  assert(typed.size == typed_sent && typed.size == u32(4) && bytes.equal(view(&back), str_bytes("pong")))
+  assert(typed.zone_size == u32(0) && zone[0] == u8(75) && net.is_ipv4(typed.peer.ip) == net.is_ipv4(ip) &&
+    net.is_loopback(typed.peer.ip) && u32(typed.peer.port) == client_port)
+  echo: u32 = try udp.send_to_addr_port(server, typed.peer, str_bytes(""), u32(3000))
+  empty: udp.Packet = try udp.receive_from(client, span(&back), span(&remote), u32(3000))
+  assert(echo == u32(0) && empty.size == u32(0))
+  long: u32 = try udp.send_to(client, address, str_bytes("hello"), u32(3000))
+  truncated: Bool = udp.receive_from_addr_port(server, span(&guard), span(&zone), u32(3000)) ? | .Err(e) => e == .ResourceExhausted | _ => false
+  assert(long == u32(5) && truncated && guard[0] == u8(73) && zone[0] == u8(75))
   udp.close(server)
   udp.close(client)
   .Ok(sent == u32(4) && packet.size == sent && bytes.equal(view(&buf), str_bytes("ping")) && replied == u32(0) && ack.size == u32(0))
@@ -99,7 +138,8 @@ check_quic: (): Result[Bool, status.Code] {
 }
 check: (): Result[Bool, status.Code] {
   a: Bool = try check_tcp()
-  b: Bool = try check_udp()
+  b: Bool = try check_udp("127.0.0.1:0", "127.0.0.1")
+  // OPTIONAL_IPV6_DATAGRAMS
   c: Bool = try check_quic()
   .Ok(a && b && c)
 }

@@ -153,13 +153,35 @@ symbols the kernel or firmware defines, and nothing else
 
 | Hook | Who defines it | Used by |
 | --- | --- | --- |
-| `int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len)` — weak | the host, optionally | every diagnostic a hosted build prints to stderr; `import("host")` (`stdlib/host.oak`) writes through it (a failed assertion, an arithmetic overflow, a NULL `c.fn_at`, a `c.cstr` without terminator, `c.argv_of`): one bounded line `oak: <what> at <file>:<line>` on fd 2, assembled from compile-time text and the source position, then the trap as before. Without the hook the path is the bare trap (`report_traps`, `report_delivers_iff`). |
-| `int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len)` — weak | the host, optionally | `import("streamnative")` fills a buffer cursor from standard input or another descriptor through it; hosted builds define it over `read(2)`, retrying `EINTR`, and without a definition the read sees the end of the input. `import("processnative")` reads the arguments and environment through shims the code generator defines (`oak_host_arg_count`, `oak_host_arg_copy`, `oak_host_env_copy`): hosted builds read the `argc`/`argv` that `main` keeps and `getenv`; a freestanding build has neither. Only a program that binds a shim gets it, and only one that reads its arguments gets a `main(int argc, char **argv)`. |
+| `int64_t oak_host_write(int64_t fd, const uint8_t *buf, size_t len)` — weak | the host, optionally | every diagnostic a hosted build prints to stderr; `import("host")` (`stdlib/host.oak`) writes through it (a failed assertion, an arithmetic overflow, a NULL `c.fn_at`, a `c.cstr` without terminator, `c.argv_of`): one bounded line `oak: <what> at <file>:<line>` on fd 2, assembled from compile-time text and the source position, then the trap as before. Without the hook the path is the bare trap (`report_traps`, `report_delivers_iff`). For a program that imports `host` or `streamnative`, a hosted build defines the hook as `write(2)` on the descriptor the caller names, retrying `EINTR`, and returns what the host took: `len`, fewer for a short write (one call takes at most 1 GiB), or a negative count when the write failed or `fd` is not a descriptor. Nothing is buffered. Bytes a C stream still holds for descriptor 1 or 2 are flushed first, so output a program prints through C keeps its order, and a failed flush is a failed write. `write` is declared under Oak's own identifier, bound by an asm label as in `92-ffi.md` §2.11, and not through `<unistd.h>`, so a program that imports `host` may still bind `write`, `read` or `close` itself with the prototype it asserts. |
+| `int64_t oak_host_read(int64_t fd, uint8_t *buf, size_t len)` — weak | the host, optionally | `import("streamnative")` fills a buffer cursor from standard input or another descriptor through it; hosted builds define it over `read(2)`, retrying `EINTR` and refusing an `fd` that is not a descriptor, and without a definition the read sees the end of the input. `import("processnative")` reads the arguments and environment through shims the code generator defines (`oak_host_arg_count`, `oak_host_arg_copy`, `oak_host_env_copy`): hosted builds read the `argc`/`argv` that `main` keeps and `getenv`; a freestanding build has neither. Only a program that binds a shim gets it, and only one that reads its arguments gets a `main(int argc, char **argv)`. |
 | `void *oak_host_pages_map(size_t len)`, `int32_t oak_host_pages_unmap(void *p, size_t len)` — weak | the host, optionally | `import("pagesnative")` maps memory the program owns as a `Buffer[u8]`; hosted builds define them over anonymous `mmap`/`munmap` (macOS, Linux) or wasi-libc's `posix_memalign`/`free` with zeroing (WASI), with `_DEFAULT_SOURCE`/`_DARWIN_C_SOURCE` ahead of every header; a freestanding build takes the kernel's definitions and fails without them. `oak_host_pages_ok` reports a NULL map to Oak, which cannot compare foreign pointers. |
 | `int64_t oak_host_entropy(uint8_t *buf, size_t len)` — weak | the host, optionally | `import("entropynative")` seeds generators through it; hosted builds define it over `getentropy`, at most 256 bytes per call, on macOS, Linux and wasi-libc; a freestanding build takes the firmware's definition (a hardware generator) and fails without one. |
 | `int64_t oak_time_native_realtime_nanos(void)`, `int64_t oak_time_native_monotonic_nanos(void)` | the code generator, hosted builds | `import("timenative")`: `clock_gettime(CLOCK_REALTIME)` and `clock_gettime(CLOCK_MONOTONIC)` in nanoseconds, defined in C so the clock ids and `struct timespec` are the target C library's (LP64, ILP32, wasi-libc); emitted only for a program that binds them, with the POSIX feature-test macro; a freestanding build that imports `timenative` is a compile error naming `timehost`. |
 | `int64_t oak_time_host_realtime_nanos(void)`, `int64_t oak_time_host_monotonic_nanos(void)` | the host | `import("timehost")`, the freestanding realization of the time port: `timehost_source`/`timehost_refresh` are `timenative`'s twins over the hooks instead of `clock_gettime` and `c.const`, so they compile on every member of the closed set, ILP32 included; the monotonic reading never moves backwards whatever the hook does (`hostRefresh_mono_le`). |
 | `oak_io_host_open/close/pread/pwrite/fsync/fsyncdir/last_errno` | the host | `replace io => ionative`: the io port's native realization already crosses this boundary; `stdlib/native/oak_io_host.c` is its POSIX definition, and a kernel or firmware supplies its own (`120-io.md` §5). |
+
+A map the host cannot satisfy is a NULL `oak_host_pages_map`, never a trap
+and never a region shorter than `len`. The `mmap` definitions leave the
+answer to the kernel. The WASI definition takes its memory from an allocator
+and does not leave the answer there, because the allocators zig ships do not
+answer cleanly near the top of the address space. The one in zig 0.16's libc
+adds the alignment to the length without a check, and from 4 GiB - 64 KiB up
+reports success for two pages. emmalloc, in zig 0.15's wasi-libc, compares a
+pointer sum that wraps and reports success for a free region that is too
+small, and from just under 2 GiB up it grows the heap by an increment that
+`sbrk` takes as negative and aborts on. So the definition refuses a `len`
+above `PTRDIFF_MAX - 3 * 65536` before the allocator sees it: what an
+allocator takes from the host for a block is the length, the alignment and
+its own bookkeeping, rounded up to whole pages, and that must stay an
+increment `sbrk` can express. And it frees, without writing to it, a block
+that is not 64 KiB-aligned or does not end inside linear memory
+(`memory.size`). Both checks compare before they add, in `size_t`, so no sum
+is formed that could wrap and the C compiler has nothing to reason away. A
+WASI region is therefore smaller than 2 GiB - 192 KiB.
+`host_capabilities_cli_test.go` (`TestPagesMappedAtTheEdge`) asks the host
+target and a WASI module for 4 GiB - 1 bytes, and asks a module over an
+allocator that wraps for lengths on both sides of the limit.
 
 Beyond the hooks the object references only the compiler's runtime
 library — `__aeabi_*`, `__udivdi3`, `memset`, the builtins every C
@@ -208,6 +230,53 @@ toolchain and reports each test `built`, not run; a freestanding target is
 refused, since the test harness is hosted C. Not yet: running cross-built
 binaries under an emulator from the tooling.
 
+## 2b. The C dialect
+
+What the emitted C means is decided by one list of C compiler flags
+(`toolchain.SemanticFlags`), which every driver that compiles generated C
+passes unchanged: `oak build`, `oak run`, `oak install`, `oak test`
+(`110-testing.md`), the prover's compiled witness and the Oak solver. A test
+therefore exercises the program that ships.
+
+- `-std=c99`: one language standard. C11 (§6.8.5p6) lets a compiler assume
+  that a loop terminates when its controlling expression is not constant and
+  it performs no input or output, accesses no volatile object and performs
+  no synchronization or atomic operation; C99 gives no such permission.
+- `-ffp-contract=off`: floating-point expressions are evaluated as written
+  (§7a).
+
+The list is the same for every compiler, so no driver starts a compiler to
+learn it: `oak build` and `oak run` start none on a build-cache hit
+(`115-tooling.md` §3.1), and `oak test` only the one it asks for its
+version (`110-testing.md`, "Corpus and replay").
+
+**Loops.** An Oak loop is never assumed to terminate. A loop that does not
+terminate keeps running, whatever its body does or does not do and at every
+optimization level; deleting it would change the control flow a backend must
+preserve (§1). Under `oak test` such a loop exceeds `--timeout` and the case
+fails as a `timeout` (`110-testing.md`, "Failure classes").
+
+The rule rests on the standard chosen, and tests pin it. A diverging loop
+with a non-constant condition and no side effect is compiled with the flags
+the drivers pass, at `-O1` to `-O3` for `oak build` and under `oak test`,
+and must still be running when it is stopped
+(`toolchain.TestDialectKeepsADivergingLoop`,
+`testrunner.TestHangingCalleeFailsItsTest`, the command line's
+`TestBuildAndTestShareTheCDialect`). `-fno-finite-loops` would state the
+rule to a compiler directly, but not every compiler knows the flag, and
+asking one means starting it. A compiler that deletes such a loop under
+`-std=c99` fails these tests, and the dialect then needs more than the
+standard for that compiler.
+
+Flags that belong to one build decide no meaning and may differ between
+drivers: the optimization level (`--opt`; `oak test` uses `-O1`), `-g`,
+warning flags, `-static`, `-c`, and under `oak test` the
+`OAK_CHECK_DISPATCH` define (`93-simd.md` §6.2) and the sanitizers of
+`--sanitize`. The semantic flags follow the driver's own arguments and
+`OAK_CFLAGS` on the command line, so those cannot select another dialect.
+C that Oak writes for a user to compile (`--emit-c`, `oak test
+--emit-fuzz-harness`) has this meaning only under the same flags.
+
 ## 3. No hidden runtime
 
 The backend may not silently introduce:
@@ -224,6 +293,88 @@ The backend may not silently introduce:
 If a selected language feature requires such machinery, the semantic model must expose the corresponding representation/effect.
 
 A semantic record/shape constraint specifically does not authorize the backend to invent a runtime dictionary, boxed record, or vtable. Specialization must resolve its required members against the concrete type.
+
+## 3a. The entry point
+
+Status: implemented (`compiler/entry_point.go`; `compiler/entry_point_test.go`,
+`entry_point_cli_test.go`, `testrunner/entry_point_test.go`). This section
+states what the entry code serves today. Which result types 1.0 keeps, and
+whether a status outside 0..255 traps, is not decided
+(`docs/notes/v1-roadmap-2026-11.md`, item L9).
+
+An executable starts at the function `main` of the root package
+(`83-modules.md` §2). The only code a backend adds around the program is the
+code that calls it:
+
+- **The C entry wrapper.** For a `main` without parameters the C backend
+  emits a C `main` that calls it and returns its result converted to `int`,
+  or 0 when `main` has no result. Before the call it keeps `argc` and `argv`
+  for a program that reads its arguments (§2a) and runs the processor probe
+  of a dispatching program (`93-simd.md` §6.1). Every executable the
+  target's C toolchain links starts there: the default lane, `--native`,
+  and a `wasip1/wasm32` module, whose `_start` calls it.
+- **The Oak linker's start code.** An executable the Oak assembler links
+  (`--link oak`, `--verified`, `--link oak-image`; `94-assembler.md` §9) has
+  no wrapper. Its start stub, or dyld on darwin/arm64, calls `main` and
+  hands the integer result register to the exit call.
+
+Neither passes `main` an argument. A build that links an executable
+therefore holds `main` to three rules, checked after type checking and
+before any backend runs, in `oak build`, `oak run` and `oak install` alike
+(and in the prover's compiled witness, whose driver replaces the program's
+`main`):
+
+| Code | Rule |
+| --- | --- |
+| `OAK-C0201` | The root package declares a function named `main`. A variable, a type or a method of that name is not one, and an empty file has none. |
+| `OAK-C0202` | `main` takes no parameters and no type parameters, and it has an Oak body: it is not an extern binding (`92-ffi.md` §2.3). A hosted program reads its arguments through `import("processnative")` (§2a). |
+| `OAK-C0203` | The result of `main` is a type the entry code returns as the exit status. |
+
+Each is one error at a position: the declaration that holds the name, the
+first parameter, the result type, or, for a missing `main`, the file (the
+first file of a package directory).
+
+**Results.** The C wrapper returns `()` as status 0, and converts `Bool`,
+the fixed-width integers (`i8` to `i64`, `u8` to `u64`, `u128`) and the
+integer members of the `c` library (`92-ffi.md` §2.1). A `main` whose
+result is `never` reaches no conversion and is admitted. Every other result
+is refused:
+
+- `f32`, `f64` and the floating members of `c`: C's conversion of a
+  floating value to `int` is undefined outside `int`'s range, which §7a
+  rules out;
+- a record, an ADT, an array, a string, a view or a function value, for
+  which the wrapper has no conversion, and a foreign pointer, which is not
+  a status;
+- `int`, `uint`, `ptr` and `uptr`: the C backend does not lower the
+  machine-sized names in a signature (`20-types.md` §11; road map decision
+  Q4). The aliases `byte` and `rune` are `u8` and `u32` and pass this rule,
+  but their spelling in any signature still fails in the C compiler, which
+  is part of the same decision.
+
+The Oak linker's start code returns what the integer result register holds,
+so `main` returns `Bool` or a fixed-width integer of at most 64 bits there.
+`()` is refused: no code would set the status, and on darwin/arm64 the
+register would still hold `argc`.
+
+The status a host reports is its own reduction of the value. A POSIX host
+reports the low 8 bits, so `i32(256)` exits 0 and `i32(0) - i32(1)` exits
+255. A WASI module passes the 32-bit value to `proc_exit` unreduced.
+
+**Builds without an executable.** `oak vet`, `oak prove` and the language
+server only check. `--emit-c` writes C text and compiles nothing. A
+`core/wasm32` module has no start function and exports every function
+(`91-wasm.md` §1). An object of the Oak assembler's code (`--link oak` for a
+freestanding target) is linked by its user. None of them checks `main`: it
+is an ordinary function there, with any signature, and may be absent.
+
+An object the C toolchain compiles (`-o name.o` on a hosted target, the C
+link for a freestanding target) and a test binary (`110-testing.md`) need no
+`main` either. The C backend still emits the wrapper for a parameterless
+`main`, and it is compiled into them. In those builds a `main` declared
+without parameters is therefore held to `OAK-C0203` and to the Oak body of
+`OAK-C0202`; a `main` with parameters or type parameters gets no wrapper and
+is not judged.
 
 ## 4. Generics
 
@@ -290,7 +441,7 @@ The formal specification of overflow/division/shifts/conversions must precede re
 
 ### 7a. Floating-point semantics
 
-The same rule governs floating point (`20-types.md` §11.3): the backend realizes IEEE 754 round-to-nearest-even with subnormals, never reassociates, distributes, or contracts, and never enables a fast-math mode. The C backend emits `#pragma STDC FP_CONTRACT OFF` at the top of every translation unit that uses floating point (under clang, which honors the standard pragma; gcc does not implement it and never contracts in strict ISO mode, which the drivers select with `-std=c99`/`-std=c11`), spells `f32`/`f64` as `float`/`double`, emits literals as exact hexadecimal floating constants of the checked width so the C compiler performs no decimal conversion of its own, keeps `+ - * /` and comparisons as the plain C operators with every operation parenthesized so C's grouping is Oak's parse tree (`20-types.md` §11.3.3), requires `FLT_EVAL_METHOD == 0` of the target (the emitted unit fails to compile on a target that evaluates in excess precision, such as x87, rather than silently changing results), and lowers intrinsics to the correctly rounded C99 `<math.h>` functions (with its own helpers for the IEEE 754-2019 `min`/`max` and `totalOrder`). The `oak run`/`oak test` drivers pass `-ffp-contract=off` and link `-lm`; `-ffast-math`, `-Ofast`, `-ffinite-math-only`, and `-fno-signed-zeros` are never passed. Out-of-range float-to-integer conversions lower to range-checked helpers that trap, saturate, or report, never to C's undefined cast. The "no hidden runtime" rule of §3 extends to numeric semantics: the written expression is the executed expression.
+The same rule governs floating point (`20-types.md` §11.3): the backend realizes IEEE 754 round-to-nearest-even with subnormals, never reassociates, distributes, or contracts, and never enables a fast-math mode. The C backend emits `#pragma STDC FP_CONTRACT OFF` at the top of every translation unit that uses floating point (under clang, which honors the standard pragma; gcc does not implement it and never contracts in strict ISO mode, which every driver selects with `-std=c99`, §2b), spells `f32`/`f64` as `float`/`double`, emits literals as exact hexadecimal floating constants of the checked width so the C compiler performs no decimal conversion of its own, keeps `+ - * /` and comparisons as the plain C operators with every operation parenthesized so C's grouping is Oak's parse tree (`20-types.md` §11.3.3), requires `FLT_EVAL_METHOD == 0` of the target (the emitted unit fails to compile on a target that evaluates in excess precision, such as x87, rather than silently changing results), and lowers intrinsics to the correctly rounded C99 `<math.h>` functions (with its own helpers for the IEEE 754-2019 `min`/`max` and `totalOrder`). Every driver passes `-ffp-contract=off` (§2b) and links `-lm`; `-ffast-math`, `-Ofast`, `-ffinite-math-only`, and `-fno-signed-zeros` are never passed. Out-of-range float-to-integer conversions lower to range-checked helpers that trap, saturate, or report, never to C's undefined cast. The "no hidden runtime" rule of §3 extends to numeric semantics: the written expression is the executed expression.
 
 ## 8. Bounds
 
@@ -326,6 +477,40 @@ range; owned arrays and records keep their storage. Shifts in a
 global initializer are the plain operator at the checked width, so
 `(u32(0xFFFF) << 16) | u32(0xFFFF)` is a C integer constant expression
 (R5); the checker has already bounded the shift count.
+
+## 8b. String literals
+
+Each distinct string literal is emitted as one static constant byte array
+and is used by that array's address and the literal's length. The array
+holds the bytes the scanner decoded (`10-syntax.md` §2a), in order, and then
+one NUL, which the length does not count and which ends the C string that
+`c.String` makes of a literal (`92-ffi.md` §2.5.3). The C backend writes the
+array's bound and spells each byte as a number, the way a `text_literal`
+array is spelled, so `"éa"` is
+
+```c
+static const u8 str_lit_0[4] = { 195, 169, 97, 0 };
+```
+
+The bytes are never spelled as a C string literal, because the C lexer
+would read them and what it reads depends on what follows and on the
+dialect. `??!` is a trigraph, one character, in the ISO dialects before
+C23, and `oak build` compiles with one (`-std=c99`). A hexadecimal escape
+has no length limit: `"\x01"` before `2` is the one byte `0x12`, and
+`"\xc3\xa9"` before `a` is an error in clang and, with a warning, one
+truncated byte in GCC. Either leaves the array shorter than the length its
+uses carry, so a read of the literal runs past the array's end. As numbers
+with a written bound, the array has the literal's length and its bytes
+whatever the dialect.
+
+Where C accepts only a string literal — the source file name a trap helper
+prints, and the file of a `#line` directive (§10) — the backend writes the
+name's bytes as they are, except the ones that cannot stand for themselves:
+`\"`, `\\` and `\?` for those three characters, and `\a`, `\b`, `\f`,
+`\n`, `\r`, `\t` and `\v` for the control characters C names. Escaping each
+`?` leaves no `??` to begin a trigraph. It writes no numeric escape: a
+hexadecimal one has no length limit, and clang 23 rejects every numeric
+escape in the file name of a `#line` directive.
 
 ## 9. Function values/closures
 
@@ -636,6 +821,18 @@ first record, union, global, or prototype that names them, and a type that
 first appears inside a function body fails closed with an `OAK_UNSUPPORTED`
 marker rather than emitting a typedef where C forbids one.
 
+A view `[]T` and a span `[*]T` are the structs `oak_view_<T>` and
+`oak_span_<T>`, where `<T>` is the element's C spelling under the same
+mangling, and every helper over one (`oak_view_index_<T>`,
+`oak_span_store_<T>`, `oak_view_subslice_<T>`) is named from that fragment
+and takes or returns the struct by that name. `v[lo:hi]` over a view or a
+span calls `oak_view_slice_<T>` or `oak_span_slice_<T>`: each operand is
+evaluated once, the helper traps unless `lo <= hi <= len`, and the result
+is the same struct, so the slice keeps its access mode
+(`50-borrowing.md` §7) whatever the element is: a scalar, a record or a
+tagged union of another package (`oak_slab__SlabSlot`), an atomic cell
+(`_Atomic u32`), a foreign pointer (`void *`).
+
 ## 13. Methods on ADT receivers
 
 A method `fn (h: Handle) merge(other: Handle)` on an ADT receiver lowers to
@@ -757,12 +954,35 @@ compiler prefers. The backend closes the gap at every statement position
   sequencing becomes `for ( ;; ) { temporaries; if ( !( cond ) ) {
   break; } body }`, so its operands are re-evaluated every iteration in
   order.
+- **Statement-only values.** Two value forms have no C expression and
+  always take the statement form, whatever their operands do: a match on
+  a sum type, whose arms need tag guards and payload bindings, and a
+  block with statements ahead of its value. Wherever one is an operand —
+  an argument of `assert` or of any call or builtin, an operand of an
+  operator, the right side of `&&`/`||`, a `while` condition, an index, a
+  field or element initializer, another match's scrutinee, a theorem's
+  or a quantifier's body — the enclosing statement declares `T
+  oak__seq_N;`, fills it by the statement-position match structure
+  (the scrutinee evaluated once, exactly one arm selected, payload and
+  catch-all bindings declared inside their arm, each arm ending in the
+  assignment of its value), and reads the temporary. The temporary's
+  name is the backend's own, so no binding of an arm can capture it. A
+  variable named bare ahead of such a member, which the member may
+  assign, is read into a temporary first. A quantifier's body in this
+  form is evaluated inside the quantifier's loop, once per assignment of
+  the binders. Where no statement position exists (an index inside an
+  assigned field path, `ps[m].a = v`), the build stops with an error at
+  the match's line and column; the C compiler never sees a placeholder.
 
 The lowering is proportional to the risk: a program with at most one
-effectful operand per group emits exactly the C it did before. The
-differential test `compiler/e2e_evaluation_order_test.go` holds the
-interpreter and the compiled C to the specified value for every
-construct above and for the expression that exposed the gap.
+effectful operand per group, and no statement-only value inside an
+expression, emits exactly the C it did before. The differential test
+`compiler/e2e_evaluation_order_test.go` holds the interpreter and the
+compiled C to the specified value for every construct above and for the
+expression that exposed the gap; `compiler/e2e_match_value_position_test.go`
+crosses every expression context with every statement-only shape and
+requires each program to agree with the interpreter or be refused with a
+located error.
 
 ## 16. The optimization system
 

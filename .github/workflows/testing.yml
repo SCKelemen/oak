@@ -30,11 +30,11 @@ jobs:
       - name: Test runner and failure replay
         run: go test -race ./testrunner -count=1 -v
       - name: Run Oak test suite
-        run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim
+        run: ./build/oak test --runs 20 examples/testing examples/time examples/timesim examples/crdt
       - name: Exercise coverage-guided native fuzz harness
         run: |
           ./build/oak test --fuzz '^FuzzUtf8$' --emit-fuzz-harness build/fuzz.c examples/testing
-          clang -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all build/fuzz.c -o build/fuzz
+          clang -std=c99 -ffp-contract=off -g -O1 -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all build/fuzz.c -o build/fuzz
           ./build/fuzz -runs=100 -max_len=256
       - name: Fuzz the parser and type checker
         run: go test ./typechecker -run '^$' -fuzz '^FuzzParseAndTypeCheck$' -fuzztime=30s -parallel=2

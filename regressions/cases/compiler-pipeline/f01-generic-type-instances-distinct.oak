@@ -1,0 +1,25 @@
+// Wrap[A_B, C] and Wrap[A, B_C] are two types. The review found instances
+// named by joining the argument names with `_`, so both were `Wrap_A_B_C` and
+// the second use was checked against the fields of the first.
+// finding: compiler-pipeline F1; redteam-memory-safety MS-13
+// roadmap: A12
+// probe: compiler-pipeline/mangle/m3.oak
+// frontend: accept
+// build: exit 0
+// sanitize: clean
+A: type = struct { x: u8 }
+A_B: type = struct { x: u64, y: u64 }
+B_C: type = struct { x: u8 }
+C: type = struct { x: u8 }
+
+Wrap[T, U]: type = struct { first: T, second: U }
+
+main: (): i32 {
+  w1: Wrap[A_B, C]
+  w1.first = A_B { x: u64(1), y: u64(2) }
+  w1.second = C { x: u8(3) }
+  w2: Wrap[A, B_C]
+  w2.first = A { x: u8(4) }
+  w2.second = B_C { x: u8(5) }
+  w1.first.y == u64(2) && w2.second.x == u8(5) ? i32(0) | i32(1)
+}

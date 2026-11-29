@@ -1,0 +1,15 @@
+// `\xHH` is exactly two hex digits (docs/spec/10-syntax.md section 2a), so the
+// byte after `\x07` is the letter `a` and index 4 holds 7. The review found
+// the literal spelled as a C hex escape, which a C compiler reads as the
+// single byte 0x7A.
+// finding: c-backend F3; stdlib-text F1
+// roadmap: A4
+// probe: verify-backends/cb/f3b.oak
+// frontend: accept
+// build: exit 7
+// sanitize: clean
+main: (): i32 {
+  s: string = "bell\x07a!"
+  v: []u8 = str_bytes(s)
+  i32(v[4])
+}

@@ -1,0 +1,104 @@
+// Differential testing (docs/spec/110-testing.md, "The testing packages";
+// stdlib/README.md, "testing/differential"; McKeeman, "Differential Testing
+// for Software", Digital Technical Journal 10(1), 1998): run two
+// implementations on one generated input and report the first divergence.
+// A library package (import("testing/differential")) beside import(testing).
+//
+// The helpers take the implementations as pure functions where the shape is
+// scalar (`check_agree`, `check_batch_map`, `check_bulk_fold`); where the
+// implementations write storage, the test runs both and compares the results
+// with `check_equal`. Every failing check first records where the two sides
+// parted as a trace event carrying the check's id — a is the index, b the
+// two lengths — so the failure report, the saved artifact and strict replay
+// all name the first divergence (110-testing.md, "Corpus and replay").
+package differential
+
+import(testing)
+
+pub NO_MISMATCH: u32 = 4294967295
+
+// first_mismatch is the first index at which the views differ, a length
+// difference counting as a difference at the shorter length, or NO_MISMATCH.
+pub first_mismatch[T]: (a: []T, b: []T): u32 {
+  n: u32 = len(a) < len(b) ? len(a) | len(b)
+  i: u32 = u32(0)
+  while i < n && a[i] == b[i] { i = i + u32(1) }
+  i == n && len(a) == len(b) ? NO_MISMATCH | i
+}
+
+diverged: (id: u32, index: u32, got: u32, want: u32): () {
+  testing_trace(id, u64(index), (u64(got) << u64(32)) | u64(want))
+  testing_fail(id)
+}
+
+// check_equal fails unless the views are equal element for element.
+pub check_equal[T]: (got: []T, want: []T, id: u32): () {
+  at: u32 = first_mismatch[T](got, want)
+  at != NO_MISMATCH ? { diverged(id, at, len(got), len(want)) }
+}
+
+// check_agree: an implementation against a reference on one input.
+pub check_agree[A, R]: (x: A, impl: (A) -> R effects { }, reference: (A) -> R effects { }, id: u32): () {
+  test_check(impl(x) == reference(x), id)
+}
+
+// check_batch_map: a batch (SIMD, bulk) result equals the scalar function
+// mapped over the input, element for element.
+pub check_batch_map[A, R]: (xs: []A, got: []R, scalar: (A) -> R effects { }, id: u32): () {
+  len(got) != len(xs) ? { diverged(id, len(xs) < len(got) ? len(xs) | len(got), len(got), len(xs)) } | {
+    i: u32 = u32(0)
+    while i < len(xs) && got[i] == scalar(xs[i]) { i = i + u32(1) }
+    i < len(xs) ? { diverged(id, i, len(got), len(xs)) }
+  }
+}
+
+// check_bulk_fold: a bulk result equals the left fold of the single-element
+// step over the input, starting from `zero`.
+pub check_bulk_fold[A, S]: (xs: []A, got: S, zero: S, step: (S, A) -> S effects { }, id: u32): () {
+  acc: S = zero
+  i: u32 = u32(0)
+  while i < len(xs) {
+    acc = step(acc, xs[i])
+    i = i + u32(1)
+  }
+  test_check(got == acc, id)
+}
+
+// unordered_equal: the views are equal as multisets — one is a permutation
+// of the other (Oak.Stdlib.TestingDifferential.unordered_iff_perm). No
+// scratch storage: every element's count is compared, quadratic in the
+// length, which a test's sizes afford.
+pub unordered_equal[T]: (a: []T, b: []T): Bool {
+  same: Bool = len(a) == len(b)
+  i: u32 = u32(0)
+  while same && i < len(a) {
+    in_a: u32 = u32(0)
+    in_b: u32 = u32(0)
+    j: u32 = u32(0)
+    while j < len(a) {
+      a[j] == a[i] ? { in_a = in_a + u32(1) }
+      b[j] == a[i] ? { in_b = in_b + u32(1) }
+      j = j + u32(1)
+    }
+    same = in_a == in_b
+    i = i + u32(1)
+  }
+  same
+}
+
+// check_ulps_f64 / check_ulps_f32: element i of `got` is within `ulps`
+// representable values of element i of `want` (test_ulp_distance_*: NaN
+// matches only NaN, +0 and -0 are one value).
+pub check_ulps_f64: (got: []f64, want: []f64, ulps: u64, id: u32): () {
+  n: u32 = len(got) < len(want) ? len(got) | len(want)
+  i: u32 = u32(0)
+  while i < n && test_ulp_distance_f64(got[i], want[i]) <= ulps { i = i + u32(1) }
+  i < n || len(got) != len(want) ? { diverged(id, i, len(got), len(want)) }
+}
+
+pub check_ulps_f32: (got: []f32, want: []f32, ulps: u32, id: u32): () {
+  n: u32 = len(got) < len(want) ? len(got) | len(want)
+  i: u32 = u32(0)
+  while i < n && test_ulp_distance_f32(got[i], want[i]) <= ulps { i = i + u32(1) }
+  i < n || len(got) != len(want) ? { diverged(id, i, len(got), len(want)) }
+}

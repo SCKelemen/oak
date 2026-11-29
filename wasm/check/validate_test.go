@@ -324,22 +324,18 @@ func TestWasmShiftConversionOperandValidation(t *testing.T) {
 	}
 }
 
-// multiValueFixtures are scalar-v2 multi-value modules (flattened aggregate
-// results): exact fixtures for the engine cross-check as well.
-func multiValueFixtures() []struct {
+type moduleFixture struct {
 	name  string
 	data  []byte
 	valid bool
-} {
+}
+
+func multiValueFixtures() []moduleFixture {
 	pair := []byte{1, 0x60, 0, 2, 0x7f, 0x7e}
 	one := []byte{1, 0}
 	export := []byte{1, 1, 'f', 0, 0}
 	twoTypes := []byte{2, 0x60, 0, 2, 0x7f, 0x7e, 0x60, 0, 1, 0x7e}
-	return []struct {
-		name  string
-		data  []byte
-		valid bool
-	}{
+	return []moduleFixture{
 		{"two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0b}), true},
 		{"return two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0f, 0x0b}), true},
 		{"branch to function with two results", fixtureModule(pair, one, export, []byte{0, 0x41, 1, 0x42, 2, 0x0c, 0, 0x0b}), true},
@@ -360,6 +356,46 @@ func TestWasmMultiValueValidation(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			if _, err := Validate(tt.data); (err == nil) != tt.valid {
 				t.Fatalf("valid=%v: %v", tt.valid, err)
+			}
+		})
+	}
+}
+
+func tailCallFixtures() []moduleFixture {
+	// The callee accepts an i64 and returns an i32/i64 pair. Vary the
+	// caller's result order and the instructions producing the argument.
+	two := func(first, second byte, instructions ...byte) []byte {
+		return fixtureModule(
+			[]byte{2, 0x60, 0, 2, first, second, 0x60, 1, 0x7e, 2, 0x7f, 0x7e},
+			[]byte{2, 0, 1}, []byte{1, 1, 'f', 0, 0},
+			append([]byte{0}, instructions...), []byte{0, 0x41, 1, 0x20, 0, 0x0b})
+	}
+	return []moduleFixture{
+		{"self tail", scalarFixture(0x7e, 0x12, 0, 0x0b), true},
+		{"unit tail", scalarFixture(0, 0x12, 0, 0x0b), true},
+		{"pair tail", two(0x7f, 0x7e, 0x42, 4, 0x12, 1, 0x0b), true},
+		{"tail discards old stack", two(0x7f, 0x7e, 0x41, 1, 0x42, 4, 0x12, 1, 0x0b), true},
+		{"wrong argument", two(0x7f, 0x7e, 0x41, 4, 0x12, 1, 0x0b), false},
+		{"missing argument", two(0x7f, 0x7e, 0x12, 1, 0x0b), false},
+		{"wrong results", two(0x7e, 0x7f, 0x42, 4, 0x12, 1, 0x0b), false},
+		{"wrong results unreachable", two(0x7e, 0x7f, 0, 0x12, 1, 0x0b), false},
+		{"unknown tail target unreachable", scalarFixture(0, 0, 0x12, 1, 0x0b), false},
+		{"unknown local after tail", scalarFixture(0, 0x12, 0, 0x20, 0, 0x0b), false},
+	}
+}
+
+func TestWasmTailCallValidation(t *testing.T) {
+	for _, tt := range tailCallFixtures() {
+		t.Run(tt.name, func(t *testing.T) {
+			if report, err := Validate(tt.data); err == nil || report.SHA256 != "" {
+				t.Fatalf("legacy profile accepted return_call: %+v", report)
+			}
+			report, err := ValidateProfile(tt.data, TailCallProfile)
+			if (err == nil) != tt.valid {
+				t.Fatalf("valid=%v: %v", tt.valid, err)
+			}
+			if tt.valid && (report.Profile != TailCallProfile || report.Validator != TailCallValidator) {
+				t.Fatalf("incorrect tail-call report: %+v", report)
 			}
 		})
 	}

@@ -140,14 +140,67 @@ func (tc *TypeChecker) IndexProofs() map[string]IndexProof {
 	return out
 }
 
+// indexStanding is what the checker knows about the element accesses it has
+// checked at one source position.
+//
+// A position can hold more than one access. The parser copies a deferred
+// statement to every exit of its block and leaves the original at the
+// block's end, and it copies the rest of a block into every arm that does
+// not return (parser/defer.go, parser/return.go; docs/spec/10-syntax.md
+// sections 2e and 4b). The copies are distinct nodes that keep the
+// original's tokens, each is checked under the facts that dominate it, and
+// the backends ask for a proof by position (IndexProven). A proof therefore
+// stands only while every access checked at the position has one: the copy
+// of `defer s[i] = 9` before a `break` under `i < len(s)` is in range, the
+// copy at the end of the loop body is not, and both keep the check
+// (docs/spec/50-borrowing.md, "One position, several copies").
+type indexStanding uint8
+
+const (
+	// indexPending: the access being checked has no proof yet.
+	indexPending indexStanding = iota + 1
+	// indexAllProven: every access checked at the position so far has one.
+	indexAllProven
+	// indexRefused: an access at the position ended without a proof. No
+	// later proof at the position is recorded.
+	indexRefused
+)
+
+// beginIndexAccess opens the check of one element access at tok. It runs
+// once per access, before any law is tried. An earlier access at the same
+// position that ended without a proof refuses the position; an earlier
+// proof is withdrawn until this access has its own.
+func (tc *TypeChecker) beginIndexAccess(tok token.Token) {
+	key := positionKey(tok)
+	if tc.indexStandings == nil {
+		tc.indexStandings = make(map[tokenKey]indexStanding)
+	}
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexRefused
+		return
+	}
+	tc.indexStandings[key] = indexPending
+	delete(tc.provenIndices, key)
+	delete(tc.indexProofs, key)
+}
+
 func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string, arr *ArrayType, proposition, witness string, dependencies ...string) {
+	key := positionKey(tok)
+	switch tc.indexStandings[key] {
+	case indexRefused:
+		return
+	case indexPending:
+		tc.indexStandings[key] = indexAllProven
+	}
 	if tc.provenIndices == nil {
 		tc.provenIndices = make(map[tokenKey]bool)
 	}
 	if tc.indexProofs == nil {
 		tc.indexProofs = make(map[tokenKey]IndexProof)
 	}
-	key := positionKey(tok)
 	extent := int64(-1)
 	if arr != nil && arr.Length >= 0 && !arr.IsSlice && !arr.IsSpan {
 		extent = arr.Length
@@ -164,6 +217,24 @@ func (tc *TypeChecker) recordCheckedIndexProof(tok token.Token, container string
 	proof.ID = checkedIndexProofID(key, proof)
 	tc.provenIndices[key] = true
 	tc.indexProofs[key] = proof
+}
+
+// recordRefinementDischarge notes whether the construction `Name(e)` just
+// checked at tok had its predicate proven. Constructions share a position
+// the way element accesses do (indexStanding), and the backend drops the
+// guard by position (RefinementDischarged), so the guard goes only while
+// every construction checked there was discharged: an entry that is false
+// stays false. `defer note(Slot(i))` copied before a `break` under
+// `i < 4` and to the end of the loop body keeps the guard in both copies.
+func (tc *TypeChecker) recordRefinementDischarge(tok token.Token, discharged bool) {
+	key := positionKey(tok)
+	if tc.refinementDischarged == nil {
+		tc.refinementDischarged = map[tokenKey]bool{}
+	}
+	if earlier, checked := tc.refinementDischarged[key]; checked && !earlier {
+		return
+	}
+	tc.refinementDischarged[key] = discharged
 }
 
 func fmtScope(key tokenKey) string {
@@ -265,7 +336,7 @@ func (tc *TypeChecker) globalIndexBinding(name string) bool {
 // killGlobalIndexFacts kills every fact a global index participates in
 // when node calls a program function, which may write the global.
 func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(node) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(node) {
 		tc.killFacts(tc.globalIndexNames)
 	}
 }
@@ -274,61 +345,61 @@ func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
 // node — not a scalar constructor, a conversion, `len`, `span`, `view`,
 // `subslice`, or `assert`, none of which writes a global. Unknown node
 // kinds count as calls: the rule fails closed.
-func containsProgramCall(node ast.Node) bool {
+func (tc *TypeChecker) containsProgramCall(node ast.Node) bool {
 	switch n := node.(type) {
 	case nil:
 		return false
 	case *ast.BlockStatement:
 		for _, stmt := range n.Statements {
-			if containsProgramCall(stmt) {
+			if tc.containsProgramCall(stmt) {
 				return true
 			}
 		}
 		return false
 	case *ast.BlockExpression:
-		return containsProgramCall(n.Block)
+		return tc.containsProgramCall(n.Block)
 	case *ast.QuantifierExpression:
-		return containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Body)
 	case *ast.UnsafeBlock:
-		return containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Body)
 	case *ast.ExpressionStatement:
-		return containsProgramCall(n.Expression)
+		return tc.containsProgramCall(n.Expression)
 	case *ast.AssignmentStatement:
-		return containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Value)
 	case *ast.VariableDeclaration:
-		return n.Value != nil && containsProgramCall(n.Value)
+		return n.Value != nil && tc.containsProgramCall(n.Value)
 	case *ast.IndexAssignmentStatement:
-		return containsProgramCall(n.Target) || containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Target) || tc.containsProgramCall(n.Value)
 	case *ast.WhileStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Body)
 	case *ast.IfStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Consequence) || (n.Alternative != nil && containsProgramCall(n.Alternative))
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Consequence) || (n.Alternative != nil && tc.containsProgramCall(n.Alternative))
 	case *ast.BreakStatement:
 		return false
 	case *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral:
 		return false
 	case *ast.InfixExpression:
-		return containsProgramCall(n.Left) || containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Left) || tc.containsProgramCall(n.Right)
 	case *ast.PrefixExpression:
-		return containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Right)
 	case *ast.IndexExpression:
-		return containsProgramCall(n.Left) || (n.Index != nil && containsProgramCall(n.Index))
+		return tc.containsProgramCall(n.Left) || (n.Index != nil && tc.containsProgramCall(n.Index))
 	case *ast.MatchExpression:
-		if containsProgramCall(n.Scrutinee) {
+		if tc.containsProgramCall(n.Scrutinee) {
 			return true
 		}
 		for _, arm := range n.Arms {
-			if arm != nil && containsProgramCall(arm.Body) {
+			if arm != nil && tc.containsProgramCall(arm.Body) {
 				return true
 			}
 		}
 		return false
 	case *ast.InvocationExpression:
-		if isProgramCall(n) {
+		if tc.isProgramCall(n) {
 			return true
 		}
 		for _, arg := range n.Arguments {
-			if containsProgramCall(arg) {
+			if tc.containsProgramCall(arg) {
 				return true
 			}
 		}
@@ -339,9 +410,14 @@ func containsProgramCall(node ast.Node) bool {
 
 // isProgramCall reports a call that may run program code: anything but a
 // scalar constructor, a conversion, or one of the checker's own builtins.
-func isProgramCall(call *ast.InvocationExpression) bool {
+func (tc *TypeChecker) isProgramCall(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent {
+		return true
+	}
+	if _, declared := tc.globalOwners[ident.Value]; declared {
+		// A program function, even one named like a builtin: a user `cap`
+		// that moves a global index is a call the facts must die at.
 		return true
 	}
 	switch normalizePrimitiveName(ident.Value) {
@@ -914,6 +990,13 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 	if infix.Operator == "&&" {
 		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier)
 		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, earlier...), left...))
+		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Right) {
+			// The right conjunct runs after the left one was tested, and a
+			// program function it calls may write a global index: the left
+			// conjunct's facts over globals do not reach the arm
+			// (`IDX < len(t) && smash()`).
+			left, leftPairs = withoutFactsOn(left, leftPairs, tc.globalIndexNames)
+		}
 		return append(left, right...), append(leftPairs, rightPairs...), false
 	}
 	leftLen, leftIsLen := lenOf(infix.Left)
@@ -1141,6 +1224,24 @@ func factNames(facts []extentFact) map[string]bool {
 		}
 	}
 	return names
+}
+
+// withoutFactsOn drops the facts and index pairs that mention one of the
+// names.
+func withoutFactsOn(facts []extentFact, pairs []indexPair, names map[string]bool) ([]extentFact, []indexPair) {
+	var keptFacts []extentFact
+	for _, fact := range facts {
+		if !fact.dependsOn(names) {
+			keptFacts = append(keptFacts, fact)
+		}
+	}
+	var keptPairs []indexPair
+	for _, pair := range pairs {
+		if !touchedBy(names, pair.index) && !touchedBy(names, pair.bound) {
+			keptPairs = append(keptPairs, pair)
+		}
+	}
+	return keptFacts, keptPairs
 }
 
 // dependsOn reports whether a fact mentions any of the names.
@@ -1390,16 +1491,92 @@ func unionDead(a, b []bool) []bool {
 }
 
 // recordIndexProof marks v[index] proven when a fact or a static extent
-// bounds it; the backend then elides the check.
+// bounds it; the backend then elides the check. Every element access comes
+// here once, before its index is typed, so this is where its check opens
+// (beginIndexAccess).
 func (tc *TypeChecker) recordIndexProof(expr *ast.IndexExpression, arr *ArrayType) {
+	tc.beginIndexAccess(expr.Token)
 	name, isPath := extentContainerPath(expr.Left)
 	if !isPath || arr == nil {
+		return
+	}
+	if tc.indexMayBeNegative(expr.Index) {
 		return
 	}
 	if !tc.indexUnder(expr.Index, name, arr) {
 		return
 	}
 	tc.recordCheckedIndexProof(expr.Token, name, arr, "index-in-extent", "Oak.ExtentsRefinement.indexUnder_sound")
+}
+
+// indexMayBeNegative reports whether an index may be negative here: it
+// reads a binding or field of signed type that no live fact bounds below
+// by zero. The extent laws are stated over naturals
+// (Oak.ExtentsRefinement.indexUnder_sound quantifies over Nat), so they
+// discharge a signed index only once it is known to be non-negative; an
+// upper bound alone (`i < 4`) kept i = -1 inside the extent, and the
+// unchecked store wrote p.b[-1] over the neighbouring field. A constant
+// and a mask by a non-negative constant carry their own bound.
+func (tc *TypeChecker) indexMayBeNegative(index ast.Expression) bool {
+	if k, isConst := constantIndex(index); isConst {
+		return k < 0
+	}
+	if _, isMasked := maskedIndex(index); isMasked {
+		return false
+	}
+	var paths []string
+	if name, _, isOffset := offsetIndex(index); isOffset {
+		paths = []string{name}
+	} else if name, _, _, isScaled := scaledIndex(index); isScaled {
+		paths = []string{name}
+	} else if first, _, second, _, _, isScaled2 := scaledIndex2(index); isScaled2 {
+		paths = []string{first, second}
+	}
+	for _, path := range paths {
+		if tc.signedPath(path) && !tc.boundedBelowByZero(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// signedPath reports whether a binding or field path (`i`, `p.idx`) has a
+// signed integer type.
+func (tc *TypeChecker) signedPath(path string) bool {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return false
+		}
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return false
+	}
+	switch normalizePrimitiveName(primitive.Name) {
+	case "i8", "i16", "i32", "i64", "int":
+		return true
+	}
+	return false
+}
+
+// boundedBelowByZero reports a live literal lower bound of at least zero on
+// a binding (`i >= 0`, or a larger bound).
+func (tc *TypeChecker) boundedBelowByZero(path string) bool {
+	for _, fact := range tc.extentFacts {
+		if !fact.dead && fact.kind == factLowerLit && fact.other == path && fact.bound >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // provenBelow reports whether the live facts prove `index < bound` for a
@@ -1671,8 +1848,9 @@ func (tc *TypeChecker) declarationFacts(decl *ast.VariableDeclaration) []extentF
 	// operand, `limit < K + 1` from a literal, and a binding operand's own
 	// live bounds — so a loop `while i < limit` proves `v[i]`
 	// (docs/spec/50-borrowing.md, minimum through a conditional; Zig's
-	// bounded slice loop spelled in Oak).
-	if x, y, isMin := conditionalMin(decl.Value); isMin {
+	// bounded slice loop spelled in Oak). It is a minimum only when each
+	// operand is one value (singleValue).
+	if x, y, isMin := conditionalMin(decl.Value); isMin && tc.singleValue(x) && tc.singleValue(y) {
 		var facts []extentFact
 		for _, operand := range []ast.Expression{x, y} {
 			if container, isLen := lenOf(operand); isLen && tc.localBinding(container) {
@@ -2060,8 +2238,9 @@ func (tc *TypeChecker) enterArmFacts(match *ast.MatchExpression, arm *ast.MatchA
 
 // lowerBoundsSurviving names the bindings whose literal lower bounds a
 // loop keeps alive through its body: the loop's own condition bounds the
-// binding above (so the increment cannot wrap), and the body's only write
-// to it is the trailing `i = i + c` with c a literal, which only raises it
+// binding above, far enough below the top of its type that the increment
+// cannot wrap (incrementFits), and the body's only write to it is the
+// trailing `i = i + c` with c a literal, which then only raises it
 // (Oak.Extents.increment_keeps_lower_bound, increment_without_wrap). Any
 // other write kills the bound on entry like every other fact.
 func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionFacts []extentFact) map[string]bool {
@@ -2093,13 +2272,18 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !isIncrement || increment.Operator != "+" {
 		return keep
 	}
+	var step int64
 	incrementOf := func(a, b ast.Expression) bool {
 		path, isPath := pathOf(a)
 		if !isPath || path != name {
 			return false
 		}
 		c, isConst := constantIndex(b)
-		return isConst && c >= 0
+		if !isConst || c < 0 {
+			return false
+		}
+		step = c
+		return true
 	}
 	if !incrementOf(increment.Left, increment.Right) && !incrementOf(increment.Right, increment.Left) {
 		return keep
@@ -2113,8 +2297,143 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !bounded || assignsAny(loop.Body, map[string]bool{name: true}, true) || assignsAny(loop.Condition, map[string]bool{name: true}, false) {
 		return keep
 	}
+	if !tc.incrementFits(loop.Condition, name, step) {
+		return keep
+	}
 	keep[name] = true
 	return keep
+}
+
+// incrementFits reports whether `name = name + step` at the end of an
+// iteration cannot wrap: one of the loop condition's own comparisons puts
+// name at or below a number, and that number plus step is still a value of
+// name's type. This is the hypothesis of Oak.Extents.increment_without_wrap
+// (`i < U` and `U + c <= 2^w`; `2^(w-1)` for a signed type), without which
+// a lower bound does not survive the increment: `i: u8 = 16` under
+// `while i < u8(64)` with `i = i + u8(255)` is 15 after one iteration, and
+// `w[i - u8(16)]` is `w[255]` (docs/spec/50-borrowing.md, lower bound and
+// subtraction).
+//
+// The number is read from the condition's syntax and from declared types,
+// never from a fact: the condition is evaluated before every iteration and
+// the body does not write name before the increment, so it holds there
+// whatever else the loop writes.
+func (tc *TypeChecker) incrementFits(cond ast.Expression, name string, step int64) bool {
+	top, signed, isInteger := tc.integerTop(name)
+	if !isInteger || step < 0 {
+		return false
+	}
+	infix, isInfix := cond.(*ast.InfixExpression)
+	if !isInfix {
+		return false
+	}
+	if infix.Operator == "&&" {
+		// Both conjuncts held when the body was entered: either may bound.
+		return tc.incrementFits(infix.Left, name, step) || tc.incrementFits(infix.Right, name, step)
+	}
+	// Read the comparison as `name < other` or `name <= other`.
+	var other ast.Expression
+	var inclusive bool
+	left, leftIsPath := pathOf(infix.Left)
+	right, rightIsPath := pathOf(infix.Right)
+	switch {
+	case leftIsPath && left == name && (infix.Operator == "<" || infix.Operator == "<="):
+		other, inclusive = infix.Right, infix.Operator == "<="
+	case rightIsPath && right == name && (infix.Operator == ">" || infix.Operator == ">="):
+		other, inclusive = infix.Left, infix.Operator == ">="
+	default:
+		return false
+	}
+	// most is the largest value other can have, so name is at most `most`
+	// under `<=` and at most `most - 1` under `<`.
+	var most uint64
+	if k, isConst := tc.extentConstant(other); isConst {
+		if k < 0 {
+			return false
+		}
+		most = uint64(k)
+	} else if container, isLen := lenOf(other); isLen {
+		// A length is a u32 and is compared unsigned.
+		if signed {
+			return false
+		}
+		most = tc.lengthTop(container)
+	} else if path, isPath := pathOf(other); isPath && path != name {
+		otherTop, otherSigned, otherIsInteger := tc.integerTop(path)
+		if !otherIsInteger || otherSigned != signed {
+			return false
+		}
+		most = otherTop
+	} else {
+		return false
+	}
+	if !inclusive {
+		if most == 0 {
+			return false
+		}
+		most--
+	}
+	return most <= top && uint64(step) <= top-most
+}
+
+// pathType is the declared type of a binding or of a field path rooted at
+// one (`i`, `t.filled`).
+func (tc *TypeChecker) pathType(path string) (Type, bool) {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return nil, false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return nil, false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return nil, false
+		}
+	}
+	return typ, typ != nil
+}
+
+// integerTop is the largest value a binding or field path of fixed-width
+// integer type can hold, and whether the type is signed: 2^w - 1, or
+// 2^(w-1) - 1 for a signed type. A type wider than 64 bits has no answer
+// here, and neither has anything that is not an integer.
+func (tc *TypeChecker) integerTop(path string) (top uint64, signed bool, ok bool) {
+	typ, found := tc.pathType(path)
+	if !found {
+		return 0, false, false
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return 0, false, false
+	}
+	fixed := tc.FixedWidthName(primitive.Name)
+	width := PrimitiveBits(fixed)
+	if fixed == "" || width <= 0 || width > 64 {
+		return 0, false, false
+	}
+	signed = fixed[0] == 'i'
+	if signed {
+		width--
+	}
+	if width == 64 {
+		return math.MaxUint64, signed, true
+	}
+	return uint64(1)<<uint(width) - 1, signed, true
+}
+
+// lengthTop is the largest value `len(container)` can have: the declared
+// extent of an owned array, and otherwise the largest u32, the type the
+// checker gives `len` of every container (checkInvocationExpression).
+func (tc *TypeChecker) lengthTop(container string) uint64 {
+	if typ, found := tc.pathType(container); found {
+		if array, isArray := typ.(*ArrayType); isArray && array.Length >= 0 && !array.IsSlice && !array.IsSpan {
+			return uint64(array.Length)
+		}
+	}
+	return math.MaxUint32
 }
 
 // midpointOf reads `a + (b - a) / K` (either operand order of the sum)
@@ -2320,6 +2639,7 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	if op != "load" && op != "store" {
 		return
 	}
+	tc.beginIndexAccess(call.Token)
 	var lanes int64
 	for _, shape := range SimdShapes {
 		if shape.Suffix == suffix {
@@ -2360,9 +2680,33 @@ func (tc *TypeChecker) recordVectorAccessProof(call *ast.InvocationExpression, m
 	tc.recordCheckedIndexProof(call.Token, name, nil, "index-window-in-extent", "Oak.ExtentsRefinement.indexUnder_sound", "lanes="+strconv.FormatInt(lanes, 10))
 }
 
+// singleValue reports whether an operand of a minimum yields the same value
+// each time it is evaluated, and has no effect: a literal or a top-level
+// integer no statement writes, a local binding or a field path rooted at
+// one, or the length of a local binding or of a top-level owned array.
+// `x < y ? x | y` evaluates the operand it yields twice, once in the
+// condition and once in the arm, so it is the smaller of the two only for
+// such operands. A call, an atomic load, a global variable (which a call
+// may write) and any expression that holds one are refused:
+// `next() < len(v) ? next() | len(v)` is whatever the second call returns,
+// and `limit <= len(v)` taken from its length operand let a loop under
+// `i < limit` read past v (docs/spec/50-borrowing.md, minimum through a
+// conditional).
+func (tc *TypeChecker) singleValue(operand ast.Expression) bool {
+	if _, isConst := tc.extentConstant(operand); isConst {
+		return true
+	}
+	if container, isLen := lenOf(operand); isLen {
+		return tc.localBinding(container) || tc.globalStaticArray(container)
+	}
+	name, isPath := pathOf(operand)
+	return isPath && tc.localBinding(name)
+}
+
 // conditionalMin reads a minimum spelled as a Bool conditional: `a < b ? a
 // | b`, `a <= b ? a | b`, `a > b ? b | a`, `a >= b ? b | a` (the taken arm
-// is the smaller operand). It returns the two operands.
+// is the smaller operand). It returns the two operands; the declaration
+// rule accepts them only when each is one value (singleValue).
 func conditionalMin(expr ast.Expression) (x, y ast.Expression, ok bool) {
 	match, isMatch := expr.(*ast.MatchExpression)
 	if !isMatch || match.Scrutinee == nil || len(match.Arms) != 2 {

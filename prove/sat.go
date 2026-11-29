@@ -21,6 +21,7 @@ import (
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 )
 
 // CNFFor is the named theorem's obligation as clauses, restated for the
@@ -76,7 +77,7 @@ func RunSolver(solver string, cnf asm.CNF, timeout time.Duration) (SATOutcome, e
 	if err != nil {
 		return SATOutcome{}, err
 	}
-	defer os.RemoveAll(dir)
+	defer childproc.Scratch(dir)()
 	cnfPath := filepath.Join(dir, "obligation.cnf")
 	proofPath := filepath.Join(dir, "obligation.lrat")
 	if err := os.WriteFile(cnfPath, []byte(cnf.Text), 0o600); err != nil {
@@ -93,7 +94,7 @@ func RunSolver(solver string, cnf asm.CNF, timeout time.Duration) (SATOutcome, e
 		return SATOutcome{}, err
 	}
 	run.Stdout = output
-	runErr := run.Run()
+	runErr := childproc.Run(run)
 	closeErr := output.Close()
 	if ctx.Err() != nil {
 		return SATOutcome{}, fmt.Errorf("the solver exceeded %s", timeout)

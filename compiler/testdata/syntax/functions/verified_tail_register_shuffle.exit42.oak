@@ -1,0 +1,8 @@
+left(n: u32, a,b,c,d: i32, x,y: u64, z: i32): i32 =
+  n == u32(0) ? a | right(n - u32(1), a, b, c, d, x, y, z)
+
+right(n: u32, a,b,c,d: i32, x,y: u64, z: i32): i32 =
+  left(n, b, c, a, a, y, x, z)
+
+main(): i32 =
+  right(u32(1), i32(1), i32(2), i32(42), i32(77), u64(4294967296), u64(4294967298), i32(8))

@@ -4,7 +4,17 @@ These implementations live in Oak source and are included by `import(std)`.
 The host Go code only embeds the source. All storage is supplied by the caller;
 the libraries allocate nothing and provide no synchronization.
 
+For linked and ordered structures the library's default is the intrusive
+package (`import("intrusive")`, README "Intrusive containers" and "Choosing
+a structure"; policy in `docs/spec/75-standard-library.md` section 9.1). The
+ports below remain available where a dense array measures better.
+
 ## Filters
+
+New code should prefer the qualified package `probabilistic/filters`
+([README](README.md)): word-based Bloom, blocked and counting Bloom filters
+without division on the hot path, plus cuckoo, quotient and xor filters. The
+flat `filters` package below is kept unchanged for existing callers.
 
 `BloomConfig { cells, probes, seed, blocked }` selects ordinary Bloom
 (`blocked: false`) or 512-bit blocked Bloom (`blocked: true`). Cells must be
