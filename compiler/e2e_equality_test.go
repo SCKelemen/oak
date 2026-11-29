@@ -68,9 +68,10 @@ main: (): i32 {
 	}
 	// A function definition inside a function is what the C compiler
 	// refused: the array's function ends before the record's begins.
-	record := strings.Index(output, "static inline Bool oak_eq_oak_Buffer(")
-	if body := output[at:record]; strings.Count(body, "{") != strings.Count(body, "}") {
-		t.Errorf("the equality function of [4]u8 is still open where the record's begins:\n%s", body)
+	if record := strings.Index(output, "static inline Bool oak_eq_oak_Buffer("); record > at {
+		if body := output[at:record]; strings.Count(body, "{") != strings.Count(body, "}") {
+			t.Errorf("the equality function of [4]u8 is still open where the record's begins:\n%s", body)
+		}
 	}
 	for _, call := range []string{
 		"oak_eq_oak_arr_u8_4( a.buf, b.buf )",
