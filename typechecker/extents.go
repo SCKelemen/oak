@@ -2134,8 +2134,9 @@ func (tc *TypeChecker) enterArmFacts(match *ast.MatchExpression, arm *ast.MatchA
 
 // lowerBoundsSurviving names the bindings whose literal lower bounds a
 // loop keeps alive through its body: the loop's own condition bounds the
-// binding above (so the increment cannot wrap), and the body's only write
-// to it is the trailing `i = i + c` with c a literal, which only raises it
+// binding above, far enough below the top of its type that the increment
+// cannot wrap (incrementFits), and the body's only write to it is the
+// trailing `i = i + c` with c a literal, which then only raises it
 // (Oak.Extents.increment_keeps_lower_bound, increment_without_wrap). Any
 // other write kills the bound on entry like every other fact.
 func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionFacts []extentFact) map[string]bool {
@@ -2167,13 +2168,18 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !isIncrement || increment.Operator != "+" {
 		return keep
 	}
+	var step int64
 	incrementOf := func(a, b ast.Expression) bool {
 		path, isPath := pathOf(a)
 		if !isPath || path != name {
 			return false
 		}
 		c, isConst := constantIndex(b)
-		return isConst && c >= 0
+		if !isConst || c < 0 {
+			return false
+		}
+		step = c
+		return true
 	}
 	if !incrementOf(increment.Left, increment.Right) && !incrementOf(increment.Right, increment.Left) {
 		return keep
@@ -2187,8 +2193,143 @@ func (tc *TypeChecker) lowerBoundsSurviving(loop *ast.WhileStatement, conditionF
 	if !bounded || assignsAny(loop.Body, map[string]bool{name: true}, true) || assignsAny(loop.Condition, map[string]bool{name: true}, false) {
 		return keep
 	}
+	if !tc.incrementFits(loop.Condition, name, step) {
+		return keep
+	}
 	keep[name] = true
 	return keep
+}
+
+// incrementFits reports whether `name = name + step` at the end of an
+// iteration cannot wrap: one of the loop condition's own comparisons puts
+// name at or below a number, and that number plus step is still a value of
+// name's type. This is the hypothesis of Oak.Extents.increment_without_wrap
+// (`i < U` and `U + c <= 2^w`; `2^(w-1)` for a signed type), without which
+// a lower bound does not survive the increment: `i: u8 = 16` under
+// `while i < u8(64)` with `i = i + u8(255)` is 15 after one iteration, and
+// `w[i - u8(16)]` is `w[255]` (docs/spec/50-borrowing.md, lower bound and
+// subtraction).
+//
+// The number is read from the condition's syntax and from declared types,
+// never from a fact: the condition is evaluated before every iteration and
+// the body does not write name before the increment, so it holds there
+// whatever else the loop writes.
+func (tc *TypeChecker) incrementFits(cond ast.Expression, name string, step int64) bool {
+	top, signed, isInteger := tc.integerTop(name)
+	if !isInteger || step < 0 {
+		return false
+	}
+	infix, isInfix := cond.(*ast.InfixExpression)
+	if !isInfix {
+		return false
+	}
+	if infix.Operator == "&&" {
+		// Both conjuncts held when the body was entered: either may bound.
+		return tc.incrementFits(infix.Left, name, step) || tc.incrementFits(infix.Right, name, step)
+	}
+	// Read the comparison as `name < other` or `name <= other`.
+	var other ast.Expression
+	var inclusive bool
+	left, leftIsPath := pathOf(infix.Left)
+	right, rightIsPath := pathOf(infix.Right)
+	switch {
+	case leftIsPath && left == name && (infix.Operator == "<" || infix.Operator == "<="):
+		other, inclusive = infix.Right, infix.Operator == "<="
+	case rightIsPath && right == name && (infix.Operator == ">" || infix.Operator == ">="):
+		other, inclusive = infix.Left, infix.Operator == ">="
+	default:
+		return false
+	}
+	// most is the largest value other can have, so name is at most `most`
+	// under `<=` and at most `most - 1` under `<`.
+	var most uint64
+	if k, isConst := tc.extentConstant(other); isConst {
+		if k < 0 {
+			return false
+		}
+		most = uint64(k)
+	} else if container, isLen := lenOf(other); isLen {
+		// A length is a u32 and is compared unsigned.
+		if signed {
+			return false
+		}
+		most = tc.lengthTop(container)
+	} else if path, isPath := pathOf(other); isPath && path != name {
+		otherTop, otherSigned, otherIsInteger := tc.integerTop(path)
+		if !otherIsInteger || otherSigned != signed {
+			return false
+		}
+		most = otherTop
+	} else {
+		return false
+	}
+	if !inclusive {
+		if most == 0 {
+			return false
+		}
+		most--
+	}
+	return most <= top && uint64(step) <= top-most
+}
+
+// pathType is the declared type of a binding or of a field path rooted at
+// one (`i`, `t.filled`).
+func (tc *TypeChecker) pathType(path string) (Type, bool) {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return nil, false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return nil, false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return nil, false
+		}
+	}
+	return typ, typ != nil
+}
+
+// integerTop is the largest value a binding or field path of fixed-width
+// integer type can hold, and whether the type is signed: 2^w - 1, or
+// 2^(w-1) - 1 for a signed type. A type wider than 64 bits has no answer
+// here, and neither has anything that is not an integer.
+func (tc *TypeChecker) integerTop(path string) (top uint64, signed bool, ok bool) {
+	typ, found := tc.pathType(path)
+	if !found {
+		return 0, false, false
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return 0, false, false
+	}
+	fixed := tc.FixedWidthName(primitive.Name)
+	width := PrimitiveBits(fixed)
+	if fixed == "" || width <= 0 || width > 64 {
+		return 0, false, false
+	}
+	signed = fixed[0] == 'i'
+	if signed {
+		width--
+	}
+	if width == 64 {
+		return math.MaxUint64, signed, true
+	}
+	return uint64(1)<<uint(width) - 1, signed, true
+}
+
+// lengthTop is the largest value `len(container)` can have: the declared
+// extent of an owned array, and otherwise the largest u32, the type the
+// checker gives `len` of every container (checkInvocationExpression).
+func (tc *TypeChecker) lengthTop(container string) uint64 {
+	if typ, found := tc.pathType(container); found {
+		if array, isArray := typ.(*ArrayType); isArray && array.Length >= 0 && !array.IsSlice && !array.IsSpan {
+			return uint64(array.Length)
+		}
+	}
+	return math.MaxUint32
 }
 
 // midpointOf reads `a + (b - a) / K` (either operand order of the sum)

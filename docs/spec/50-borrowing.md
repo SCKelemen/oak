@@ -1264,11 +1264,24 @@ Facts (`typechecker/extents.go`, laws in `Oak.Extents`):
   (`subtraction_under_bounds`; against `i < len(v)`,
   `subtraction_under_length`), and the subtraction cannot wrap. A lower
   bound survives a following loop whose only write to `i` is the trailing
-  `i = i + c` (`c` a literal) under an upper bound on `i` from the loop's
-  own condition, because the increment cannot wrap and only raises `i`
-  (`increment_keeps_lower_bound`, `increment_without_wrap`); any other
-  write to `i` kills it before the body — the SHA-256 schedule,
-  `w[i - 16]` for `16 <= i < 64`.
+  `i = i + c` (`c` a literal) when the loop's own condition keeps `i` far
+  enough below the top of its type that the sum cannot wrap. One of the
+  condition's comparisons must put `i` at or below a number `M`: `i < K`
+  or `i <= K` with a literal `K` (`M` is `K - 1` or `K`), `i < len(v)`
+  (`M` is the declared extent of an owned array less one, and `2^32 - 2`
+  for a view or span, whose length is a `u32`), or `i < n` with `n` a
+  binding of `i`'s signedness (`M` is the largest value of `n`'s type
+  less one). And `M + c` must be a value of `i`'s type: at most `2^w - 1`
+  for an unsigned `w`-bit type, `2^(w-1) - 1` for a signed one
+  (`increment_without_wrap`). The increment then only raises `i`
+  (`increment_keeps_lower_bound`). So `i: u8 = 16` under
+  `while i < u8(64)` keeps `16 <= i` through `i = i + u8(1)` and loses it
+  through `i = i + u8(255)`, which takes `i` from 16 to 15; a `u32`
+  counter under `i < len(v)` keeps its bound with a step of one and loses
+  it with any larger step. Any other write to `i` kills the bound before
+  the body — the SHA-256 schedule, `w[i - 16]` for `16 <= i < 64`
+  (`typechecker/extents_increment_test.go`,
+  `compiler/e2e_wrapping_increment_test.go`).
 - **Midpoint and decreasing bound**: a guard `a < b` between two bindings
   is kept as a relation, and a declaration `m: u32 = a + (b - a) / K` (`K`
   a literal of at least 2) under it establishes `m < b`
