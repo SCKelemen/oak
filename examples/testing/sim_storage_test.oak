@@ -215,7 +215,15 @@ PropertySimDiskExact: (data: []u8): () {
 //        sequence number, unless the ledger marks its block untrusted (a
 //        dropped or misdirected write can leave an old valid record in
 //        place — the silent case only replication repairs; class 92);
-//   5041 prefix: recovery never yields more records than were appended;
+//   5041 prefix: recovery yields no record past the last append, unless
+//        the ledger marks that record's block untrusted. Truncating is
+//        itself a run of writes and an fsync under the fault mask, and one
+//        the device acknowledges without completing (torn, misdirected,
+//        dropped, or lost at the fsync) can leave the old record valid in
+//        its block for a later recovery to read again (found at seed 11,
+//        where a misdirected blank let later appends reach the old record;
+//        class 97). A log that never invalidates its tail fails here on
+//        trusted blocks;
 //   5042 durability: every acknowledged record on a trusted block is
 //        recovered, up to the first untrusted acknowledged block — a
 //        prefix scan cannot see past a record it cannot validate (class 93
@@ -290,7 +298,12 @@ SimWalRecovery: (data: []u8): () {
         } | { scanning = false }
       }
       testing_trace(u32(511), u64(recovered), (u64(next) << u64(32)) | u64(acked))
-      test_check(recovered <= next, u32(5041))
+      past: u32 = next
+      while past < recovered {
+        test_check(!sim_disk_trusted(flags, past), u32(5041))
+        past = past + u32(1)
+      }
+      recovered > next ? { testing_classify(u32(97)) }
       clean: Bool = true
       i: u32 = u32(0)
       while i < acked {
