@@ -302,5 +302,7 @@ inputs they write one unit or a surrogate pair per scalar.
 output and return count, including preservation of the destination suffix.
 `utf16_store_bytes_spec` proves the byte order and extent of each serialized
 unit. The UTF-32 converter widens bytes directly when the validated scalar
-count equals the byte length. `utf8_to_utf32_write_spec` proves its complete
-output, count, and preserved suffix on both conversion paths.
+count equals the byte length. When the validated count equals the byte length
+divided by four with integer division, every scalar occupies four bytes and
+the writer decodes at a fixed stride. `utf8_to_utf32_write_spec` proves its complete
+output, count, and preserved suffix on all three conversion paths.

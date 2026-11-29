@@ -272,6 +272,16 @@ pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
           dst[at] = u32(src[at])
           at = at + u32(1)
         }
+      } | needed == len(src) / u32(4) ? {
+        // Each scalar uses at most four bytes. Equality here requires all four
+        // for every scalar, so the source offset follows from the output index.
+        out: u32 = 0
+        while out < needed {
+          at: u32 = out * u32(4)
+          dst[out] = utf8_value4(u32(src[at]), u32(src[at + u32(1)]),
+            u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+          out = out + u32(1)
+        }
       } | {
         at: u32 = 0
         out: u32 = 0
