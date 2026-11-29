@@ -130,6 +130,27 @@ func (g *generator) atomicAddress(path ast.Expression) (addr int, elem scalar, t
 	return addr, elem, append(append([]int{}, p.sc.temps...), addr), nil
 }
 
+// atomicOperandsCall reports a value operand that calls a program function.
+// The cell's address is an element region to the checker only in the
+// register the guarded element idiom wrote: a `bl` gives the scratch
+// registers to the callee, and the address reloaded from its spill slot is
+// a 64-bit value of no provenance, which no load or exclusive store may go
+// through. So the path is lowered first as written — its bounds checks trap
+// before the operands run, the source order — and its address is released
+// unused; the operands are evaluated once, into scratch registers no call
+// follows; then the path is lowered again, from the root binding and the
+// local indices the calls cannot have changed (refreshableArray), right
+// before the access. The exclusive sequence holds no call and reads only
+// registers written after the last one.
+func (g *generator) atomicOperandsCall(operands []ast.Expression) bool {
+	for _, operand := range operands {
+		if g.callsProgramFunction(operand) {
+			return true
+		}
+	}
+	return false
+}
+
 func acquires(order semir.MemoryOrder) bool {
 	return order == semir.MemoryOrderAcquire || order == semir.MemoryOrderAcqRel || order == semir.MemoryOrderSeqCst
 }
@@ -182,7 +203,20 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 	if err != nil {
 		return -1, err
 	}
-	mem := asm.Memory{Base: xr(addr)}
+	// rebase forms the cell's address again once the value operands are in
+	// their registers, when one of them calls (atomicOperandsCall).
+	rebase := func() error { return nil }
+	if g.atomicOperandsCall(e.Arguments[1:]) {
+		if !g.refreshableArray(e.Arguments[0], e.Arguments[1:]...) {
+			return -1, unsupported("the atomic %s with an operand that calls, on the cell %s (an index that is not a local the call leaves alone)", spec.Name, e.Arguments[0].String())
+		}
+		g.releaseTemps(temps)
+		addr, temps = -1, nil
+		rebase = func() error {
+			addr, _, temps, err = g.atomicAddress(e.Arguments[0])
+			return err
+		}
+	}
 	sfx := widthSuffix(elem)
 	switch spec.Kind {
 	case semir.AtomicBuiltinLoad:
@@ -194,7 +228,7 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		if acquires(spec.Order) {
 			mnemonic = "ldar"
 		}
-		g.emit(mnemonic+sfx, reg(dst, elem), mem)
+		g.emit(mnemonic+sfx, reg(dst, elem), asm.Memory{Base: xr(addr)})
 		g.signExtendCell(dst, elem)
 		g.releaseTemps(temps)
 		return dst, nil
@@ -203,11 +237,14 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		if err != nil {
 			return -1, err
 		}
+		if err := rebase(); err != nil {
+			return -1, err
+		}
 		mnemonic := "str"
 		if releases(spec.Order) {
 			mnemonic = "stlr"
 		}
-		g.emit(mnemonic+sfx, reg(value, elem), mem)
+		g.emit(mnemonic+sfx, reg(value, elem), asm.Memory{Base: xr(addr)})
 		g.release(value)
 		g.releaseTemps(temps)
 		return -1, nil
@@ -223,6 +260,10 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		if err != nil {
 			return -1, err
 		}
+		if err := rebase(); err != nil {
+			return -1, err
+		}
+		mem := asm.Memory{Base: xr(addr)}
 		prior, err := g.alloc(elem)
 		if err != nil {
 			return -1, err
@@ -269,6 +310,10 @@ func (g *generator) atomic(e *ast.InvocationExpression, spec semir.AtomicBuiltin
 		if err != nil {
 			return -1, err
 		}
+		if err := rebase(); err != nil {
+			return -1, err
+		}
+		mem := asm.Memory{Base: xr(addr)}
 		observed, err := g.alloc(elem)
 		if err != nil {
 			return -1, err

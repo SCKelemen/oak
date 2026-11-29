@@ -350,6 +350,16 @@ is one instruction on that base, or the exclusive loop:
 
 Every order maps to a form at least as strong as it asks (the CAS load is
 the one place a weaker failure order shares the success order's form).
+A value operand that calls a program function
+(`atomic_compare_exchange_acq_rel_acquire(cells[i], seen, max(seen, v))`)
+is evaluated once, before the access: the path's bounds checks run first,
+in source order, then the operands, and the cell's address is formed again
+after the last call from the span and its local indices — a `bl` gives the
+scratch registers to the callee, and an address reloaded from the call
+spill is no element region to the checker. No call sits inside the
+exclusive loop. A cell whose index is not a local the call leaves alone
+(an index that itself calls or reads memory) under such an operand is left
+to the C backend.
 The checker admits an exclusive store or LSE atomic through an element
 region as it does through a span base (`asm/check.go`, `atomicAccess`);
 the verifier decides the atomics under its sequential model
