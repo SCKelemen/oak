@@ -190,6 +190,7 @@ import Oak.GraphemeBreak
 import Oak.Normalization
 import Oak.Stdlib.VarintExtracted
 import Oak.Stdlib.BytesExtracted
+import Oak.Stdlib.CmpExtracted
 import Oak.Stdlib.BitsetExtracted
 import Oak.Stdlib.EndianExtracted
 import Oak.Stdlib.BufferExtracted
@@ -218,6 +219,7 @@ import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.CmpLaws
 import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws

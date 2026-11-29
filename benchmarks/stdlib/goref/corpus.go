@@ -76,6 +76,15 @@ func fillU32(count int, seed uint64) []uint32 {
 	return out
 }
 
+func fillU64(count int, seed uint64) []uint64 {
+	s := splitMix{seed}
+	out := make([]uint64, count)
+	for i := range out {
+		out[i] = s.next()
+	}
+	return out
+}
+
 func fillVarints(count int, seed uint64) []uint64 {
 	s := splitMix{seed}
 	out := make([]uint64, count)

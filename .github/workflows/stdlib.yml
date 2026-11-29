@@ -63,6 +63,8 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibNormalize' -count=1
       - name: Test float
         run: go test ./compiler -run 'TestE2EStdlibFloat' -count=1
+      - name: Test cmp and the core Ordering
+        run: go test ./compiler -run 'TestE2EStdlibCmp' -count=1
       - name: Check Lean extraction of the standard library
         run: go test ./codegen/lean ./compiler -run 'TestExtraction|TestLeanStdlibExtract' -count=1
       - name: Test encoding codecs

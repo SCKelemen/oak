@@ -296,7 +296,8 @@ tokens, the hand-written C ceiling, ahead of Vectorscan (0.18) and RE2
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |
 | `bytes.move_within(storage, dst, src, count)` | Overlap-safe move within one exclusive span or atomic failure |
-| `bytes.compare(left, right)` | -1, 0, or 1 in unsigned-byte lexicographic order |
+| `bytes.order(left, right)` | The core `Ordering` in unsigned-byte lexicographic order; a shorter equal prefix is `Less` |
+| `bytes.compare(left, right)` | -1, 0, or 1: the integer spelling of `bytes.order` |
 
 Byte functions allocate nothing. Copy requires the normal nonconflicting
 source/destination borrows; it is not an overlapping-memory move primitive.
@@ -304,6 +305,43 @@ The old `ByteRangeError` and `bytes_*` names remain in `import(std)` as
 compatibility spellings derived from the same source until the flat prelude is
 removed; short package names are not leaked into the flat namespace. The
 normative contract and proof status are in `docs/spec/76-bytes.md`.
+
+## Ordering and comparison (`import("cmp")`)
+
+`Ordering: type = Less | Equal | Greater` is declared in the core prelude, so
+`derive.compare`, `bytes.order`, and this package share one type. `cmp` holds
+its operations; it depends on the core only and allocates nothing.
+
+| Function | Result |
+| --- | --- |
+| `cmp.compare(a, b)` | `Ordering` of two machine integers of one type; generic, instantiated per type |
+| `cmp.minimum(a, b)`, `cmp.maximum(a, b)` | The lesser and the greater machine integer |
+| `cmp.clamp(x, low, high)` | `minimum(maximum(x, low), high)`; total, and `high` when the bounds are inverted |
+| `cmp.reverse(o)` | Exchanges `Less` and `Greater` |
+| `cmp.then(first, second)` | Lexicographic composition: `second` when `first` is `Equal` |
+| `cmp.sign(o)` | -1, 0, or 1 as `i32` |
+| `cmp.is_less(o)`, `is_equal`, `is_greater`, `is_less_or_equal`, `is_greater_or_equal`, `is_not_equal` | The six relations as `Bool` |
+| `cmp.total_f32(a, b)`, `cmp.total_f64(a, b)` | IEEE 754 totalOrder: every NaN and both zeros ordered, `Equal` only for identical bit patterns |
+| `cmp.total_bits_u32(a, b)`, `cmp.total_bits_u64(a, b)` | The same order over stored bit patterns |
+| `cmp.total_key_f32(x)`, `cmp.total_key_f64(x)`, `cmp.total_key_bits_u32(p)`, `cmp.total_key_bits_u64(p)` | The signed integer key whose order is the total order |
+| `cmp.partial_f32(a, b)`, `cmp.partial_f64(a, b)` | `Option[Ordering]` under `<` and `==`; `None` exactly when an operand is NaN |
+
+```oak
+import("cmp")
+
+Version: type = struct { major: u32, minor: u32 }
+
+newer: (a: Version, b: Version): Bool =
+  cmp.is_greater(cmp.then(cmp.compare(a.major, b.major), cmp.compare(a.minor, b.minor)))
+```
+
+The integer operations reject `f32` and `f64` operands at compile time: under
+`<` a NaN has no `Ordering`, so a float comparison names its order,
+`total_*` or `partial_*`. The float intrinsics `min`, `max`, and `abs` are
+unchanged beside the package, which is why its integer operations are spelled
+`minimum` and `maximum`. `cmp` is a qualified package only; it is not part of
+`import(std)`. The normative contract, emitted-instruction shapes, and proof
+status are in `docs/spec/84-cmp.md`.
 
 ## Bounded bitsets (`import("bitset")`)
 
@@ -361,9 +399,10 @@ the normative contract and proof-directed optimization requirements.
 `bytes.move_within(storage, dst, src, count)` moves bytes within one exclusive
 span, handling both overlap directions. The latter two return
 `Result[u32,bytes.RangeError]`; `OutOfBounds` leaves all bytes unchanged. A zero
-count permits offsets at the end, but not beyond it. `bytes.compare(left, right)`
-returns -1, 0, or 1 in unsigned-byte lexicographic order, with shorter equal
-prefixes first. None of these functions allocates.
+count permits offsets at the end, but not beyond it. `bytes.order(left, right)`
+returns the core `Ordering` in unsigned-byte lexicographic order, with shorter
+equal prefixes first; `bytes.compare(left, right)` is the same result as -1, 0,
+or 1. None of these functions allocates.
 
 ## Contiguous buffers (`import("buffer")`)
 

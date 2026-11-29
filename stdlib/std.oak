@@ -1,6 +1,9 @@
 // Bootstrap standard library. Every allocation is supplied by the caller.
 pub Option[T]: type = Some: T | None
 pub Result[T, E]: type = Ok: T | Err: E
+// The one three-way comparison outcome (docs/spec/84-cmp.md). Its operations
+// live in the qualified cmp package.
+pub Ordering: type = Less | Equal | Greater
 pub Overflow: type = | Overflow
 
 pub option_or[T]: (item: Option[T], fallback: T): T = item ?

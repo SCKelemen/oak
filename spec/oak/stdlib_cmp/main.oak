@@ -1,0 +1,88 @@
+// The order laws of the cmp package (docs/spec/84-cmp.md;
+// spec/lean/Oak/Stdlib/CmpLaws.lean) as Oak theorems over the library
+// itself. Orderings are observed through cmp.sign, so each law is one
+// machine equation the decider settles for every operand.
+package main
+import("cmp")
+
+// compare on unsigned and signed machine integers: reflexive, consistent
+// with ==, antisymmetric through reverse, transitive, and total.
+compare_reflexive_u64: theorem (a: u64) { cmp.is_equal(cmp.compare(a, a)) }
+compare_reflexive_i64: theorem (a: i64) { cmp.is_equal(cmp.compare(a, a)) }
+compare_equal_is_eq_u64: theorem (a: u64, b: u64) { cmp.is_equal(cmp.compare(a, b)) == (a == b) }
+compare_equal_is_eq_i64: theorem (a: i64, b: i64) { cmp.is_equal(cmp.compare(a, b)) == (a == b) }
+compare_less_is_lt_u64: theorem (a: u64, b: u64) { cmp.is_less(cmp.compare(a, b)) == (a < b) }
+compare_less_is_lt_i64: theorem (a: i64, b: i64) { cmp.is_less(cmp.compare(a, b)) == (a < b) }
+compare_greater_is_gt_u32: theorem (a: u32, b: u32) { cmp.is_greater(cmp.compare(a, b)) == (a > b) }
+compare_greater_is_gt_i32: theorem (a: i32, b: i32) { cmp.is_greater(cmp.compare(a, b)) == (a > b) }
+compare_converse_u64: theorem (a: u64, b: u64) { cmp.sign(cmp.compare(a, b)) == cmp.sign(cmp.reverse(cmp.compare(b, a))) }
+compare_converse_i64: theorem (a: i64, b: i64) { cmp.sign(cmp.compare(a, b)) == cmp.sign(cmp.reverse(cmp.compare(b, a))) }
+compare_converse_u8: theorem (a: u8, b: u8) { cmp.sign(cmp.compare(a, b)) == cmp.sign(cmp.reverse(cmp.compare(b, a))) }
+compare_converse_i8: theorem (a: i8, b: i8) { cmp.sign(cmp.compare(a, b)) == cmp.sign(cmp.reverse(cmp.compare(b, a))) }
+compare_antisymmetric_u64: theorem (a: u64, b: u64) { !(cmp.is_less_or_equal(cmp.compare(a, b)) && cmp.is_less_or_equal(cmp.compare(b, a))) || a == b }
+compare_antisymmetric_i64: theorem (a: i64, b: i64) { !(cmp.is_less_or_equal(cmp.compare(a, b)) && cmp.is_less_or_equal(cmp.compare(b, a))) || a == b }
+compare_transitive_u64: theorem (a: u64, b: u64, c: u64) { !(cmp.is_less_or_equal(cmp.compare(a, b)) && cmp.is_less_or_equal(cmp.compare(b, c))) || cmp.is_less_or_equal(cmp.compare(a, c)) }
+compare_transitive_i64: theorem (a: i64, b: i64, c: i64) { !(cmp.is_less_or_equal(cmp.compare(a, b)) && cmp.is_less_or_equal(cmp.compare(b, c))) || cmp.is_less_or_equal(cmp.compare(a, c)) }
+compare_total_u64: theorem (a: u64, b: u64) { cmp.is_less_or_equal(cmp.compare(a, b)) || cmp.is_less_or_equal(cmp.compare(b, a)) }
+compare_total_i64: theorem (a: i64, b: i64) { cmp.is_less_or_equal(cmp.compare(a, b)) || cmp.is_less_or_equal(cmp.compare(b, a)) }
+
+// The Ordering algebra over compare results: reverse is an involution, and
+// `then` is associative with Equal as its identity.
+reverse_involution: theorem (a: u8, b: u8) { cmp.sign(cmp.reverse(cmp.reverse(cmp.compare(a, b)))) == cmp.sign(cmp.compare(a, b)) }
+reverse_negates_sign: theorem (a: i16, b: i16) { cmp.sign(cmp.reverse(cmp.compare(a, b))) == -cmp.sign(cmp.compare(a, b)) }
+then_associative: theorem (a: u8, b: u8, c: u8, d: u8, e: u8, f: u8) {
+  cmp.sign(cmp.then(cmp.then(cmp.compare(a, b), cmp.compare(c, d)), cmp.compare(e, f))) == cmp.sign(cmp.then(cmp.compare(a, b), cmp.then(cmp.compare(c, d), cmp.compare(e, f))))
+}
+then_left_identity: theorem (a: u16, b: u16) { cmp.sign(cmp.then(cmp.compare(u8(0), u8(0)), cmp.compare(a, b))) == cmp.sign(cmp.compare(a, b)) }
+then_right_identity: theorem (a: u16, b: u16) { cmp.sign(cmp.then(cmp.compare(a, b), cmp.compare(u8(0), u8(0)))) == cmp.sign(cmp.compare(a, b)) }
+then_is_lexicographic: theorem (a: u8, b: u8, c: u8, d: u8) {
+  cmp.sign(cmp.then(cmp.compare(a, b), cmp.compare(c, d))) == cmp.sign(cmp.compare(u16(a) * u16(256) + u16(c), u16(b) * u16(256) + u16(d)))
+}
+predicates_partition: theorem (a: i8, b: i8) {
+  o: Ordering = cmp.compare(a, b)
+  (cmp.is_less(o) || cmp.is_equal(o) || cmp.is_greater(o)) && !(cmp.is_less(o) && cmp.is_equal(o)) && !(cmp.is_less(o) && cmp.is_greater(o)) && !(cmp.is_equal(o) && cmp.is_greater(o)) && cmp.is_less_or_equal(o) == !cmp.is_greater(o) && cmp.is_greater_or_equal(o) == !cmp.is_less(o) && cmp.is_not_equal(o) == !cmp.is_equal(o)
+}
+
+// minimum, maximum, and clamp.
+minimum_commutative_u64: theorem (a: u64, b: u64) { cmp.minimum(a, b) == cmp.minimum(b, a) }
+minimum_commutative_i64: theorem (a: i64, b: i64) { cmp.minimum(a, b) == cmp.minimum(b, a) }
+maximum_commutative_u64: theorem (a: u64, b: u64) { cmp.maximum(a, b) == cmp.maximum(b, a) }
+maximum_commutative_i64: theorem (a: i64, b: i64) { cmp.maximum(a, b) == cmp.maximum(b, a) }
+minimum_idempotent: theorem (a: i64) { cmp.minimum(a, a) == a && cmp.maximum(a, a) == a }
+minimum_associative_u32: theorem (a: u32, b: u32, c: u32) { cmp.minimum(cmp.minimum(a, b), c) == cmp.minimum(a, cmp.minimum(b, c)) }
+maximum_associative_i32: theorem (a: i32, b: i32, c: i32) { cmp.maximum(cmp.maximum(a, b), c) == cmp.maximum(a, cmp.maximum(b, c)) }
+minimum_below_maximum_u64: theorem (a: u64, b: u64) { cmp.minimum(a, b) <= cmp.maximum(a, b) }
+minimum_below_maximum_i64: theorem (a: i64, b: i64) { cmp.minimum(a, b) <= cmp.maximum(a, b) }
+minimum_is_operand_below_both: theorem (a: i64, b: i64) { (cmp.minimum(a, b) == a || cmp.minimum(a, b) == b) && cmp.minimum(a, b) <= a && cmp.minimum(a, b) <= b }
+maximum_is_operand_above_both: theorem (a: u64, b: u64) { (cmp.maximum(a, b) == a || cmp.maximum(a, b) == b) && cmp.maximum(a, b) >= a && cmp.maximum(a, b) >= b }
+absorption: theorem (a: i32, b: i32) { cmp.maximum(a, cmp.minimum(a, b)) == a && cmp.minimum(a, cmp.maximum(a, b)) == a }
+clamp_is_minimum_of_maximum: theorem (x: i32, low: i32, high: i32) { cmp.clamp(x, low, high) == cmp.minimum(cmp.maximum(x, low), high) }
+clamp_in_range_u32: theorem (x: u32, low: u32, high: u32) { low > high || (low <= cmp.clamp(x, low, high) && cmp.clamp(x, low, high) <= high) }
+clamp_in_range_i64: theorem (x: i64, low: i64, high: i64) { low > high || (low <= cmp.clamp(x, low, high) && cmp.clamp(x, low, high) <= high) }
+clamp_fixes_range: theorem (x: i64, low: i64, high: i64) { !(low <= x && x <= high) || cmp.clamp(x, low, high) == x }
+clamp_idempotent: theorem (x: i16, low: i16, high: i16) { cmp.clamp(cmp.clamp(x, low, high), low, high) == cmp.clamp(x, low, high) }
+clamp_inverted_bounds: theorem (x: u16, low: u16, high: u16) { low <= high || cmp.clamp(x, low, high) == high }
+
+// The float total order: a total order on the bit patterns that is Equal
+// exactly at identical patterns, agrees with the total_order intrinsic, and
+// refines the IEEE `<`.
+total_reflexive: theorem (x: f32) { cmp.is_equal(cmp.total_f32(x, x)) }
+total_equal_is_same_pattern: theorem (x: f32, y: f32) { cmp.is_equal(cmp.total_f32(x, y)) == (u32_bits_f32(x) == u32_bits_f32(y)) }
+total_equal_is_same_pattern_64: theorem (x: f64, y: f64) { cmp.is_equal(cmp.total_f64(x, y)) == (u64_bits_f64(x) == u64_bits_f64(y)) }
+total_converse: theorem (x: f32, y: f32) { cmp.sign(cmp.total_f32(x, y)) == cmp.sign(cmp.reverse(cmp.total_f32(y, x))) }
+total_converse_64: theorem (x: f64, y: f64) { cmp.sign(cmp.total_f64(x, y)) == cmp.sign(cmp.reverse(cmp.total_f64(y, x))) }
+total_transitive: theorem (x: f32, y: f32, z: f32) { !(cmp.is_less_or_equal(cmp.total_f32(x, y)) && cmp.is_less_or_equal(cmp.total_f32(y, z))) || cmp.is_less_or_equal(cmp.total_f32(x, z)) }
+total_transitive_64: theorem (x: f64, y: f64, z: f64) { !(cmp.is_less_or_equal(cmp.total_f64(x, y)) && cmp.is_less_or_equal(cmp.total_f64(y, z))) || cmp.is_less_or_equal(cmp.total_f64(x, z)) }
+total_agrees_with_intrinsic: theorem (x: f32, y: f32) { cmp.is_less_or_equal(cmp.total_f32(x, y)) == total_order(x, y) }
+total_agrees_with_intrinsic_64: theorem (x: f64, y: f64) { cmp.is_less_or_equal(cmp.total_f64(x, y)) == total_order(x, y) }
+total_refines_less: theorem (x: f32, y: f32) { !(x < y) || cmp.is_less(cmp.total_f32(x, y)) }
+total_refines_less_64: theorem (x: f64, y: f64) { !(x < y) || cmp.is_less(cmp.total_f64(x, y)) }
+total_orders_zeros: theorem () { cmp.is_less(cmp.total_f32(f32_bits_u32(u32(2147483648)), f32_bits_u32(u32(0)))) }
+total_never_equal_for_nan_pair: theorem (x: f32, y: f32) { !(is_nan(x) && !is_nan(y)) || cmp.is_not_equal(cmp.total_f32(x, y)) }
+
+// partial_f32 and partial_f64 return Option[Ordering], a payload-carrying sum
+// outside the bit-level decider's subset, so their laws are not stated here:
+// compiler/e2e_stdlib_cmp_package_test.go checks them over every pair of the
+// IEEE special values against the operators and an independent reference.
+
+main: (): i32 = 0

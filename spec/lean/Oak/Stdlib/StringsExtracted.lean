@@ -10,6 +10,12 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.Strings
 
+inductive Ordering where
+  | Less
+  | Equal
+  | Greater
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 structure UnicodeMapping where
   count : UInt32
   first : UInt32
@@ -996,44 +1002,23 @@ def text_equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option 
   let r3 ← equal left right fuel
   pure r3
 
-def compare.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (order : Int32) (i : UInt32) : Nat → Option (Int32 × UInt32)
+def order.loop1 (left : Array UInt8) (right : Array UInt8) (limit : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if ((decide (i < limit)) && (order == (0 : Int32))) then do
-      let order ← (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then (do
-          let order := (0 - (1 : Int32))
-          pure order)
-        else (do
-          pure order))
-      let order ← (if (decide ((left.getD i.toNat (0 : UInt8)) > (right.getD i.toNat (0 : UInt8)))) then (do
-          let order := (1 : Int32)
-          pure order)
-        else (do
-          pure order))
+    if ((decide (i < limit)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      compare.loop1 left right limit order i fuel
-    else pure (order, i)
+      order.loop1 left right limit i fuel
+    else pure i
+
+def order (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Ordering) := do
+  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
+  let i : UInt32 := (0 : UInt32)
+  let i ← order.loop1 left right limit i fuel
+  pure (if (decide (i < limit)) then (if (decide ((left.getD i.toNat (0 : UInt8)) < (right.getD i.toNat (0 : UInt8)))) then Ordering.Less else Ordering.Greater) else (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then Ordering.Less else (if ((left.size.toUInt32) == (right.size.toUInt32)) then Ordering.Equal else Ordering.Greater)))
 
 def compare (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Int32) := do
-  let limit : UInt32 := (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (left.size.toUInt32) else (right.size.toUInt32))
-  let order : Int32 := (0 : Int32)
-  let i : UInt32 := (0 : UInt32)
-  let (order, i) ← compare.loop1 left right limit order i fuel
-  let order ← (if (order == (0 : Int32)) then (do
-      let order ← (if (decide ((left.size.toUInt32) < (right.size.toUInt32))) then (do
-          let order := (0 - (1 : Int32))
-          pure order)
-        else (do
-          pure order))
-      let order ← (if (decide ((left.size.toUInt32) > (right.size.toUInt32))) then (do
-          let order := (1 : Int32)
-          pure order)
-        else (do
-          pure order))
-      pure order)
-    else (do
-      pure order))
-  pure order
+  let r1 ← order left right fuel
+  pure (match r1 with | .Less => (0 - (1 : Int32)) | .Equal => (0 : Int32) | .Greater => (1 : Int32))
 
 def text_compare (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Int32) := do
   let r1 ← text_require left fuel

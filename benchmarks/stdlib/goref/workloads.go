@@ -423,4 +423,7 @@ func init() {
 	register("normalize/nfc", "go", normalizeSetup, normalizeNFC)
 	register("normalize/nfd", "go", normalizeSetup, normalizeNFD)
 	register("normalize/is_nfc_ascii", "go", normalizeSetup, normalizeIsNFCASCII)
+	register("cmp/sort_compare", "go", cmpSetup, cmpSortCompare)
+	register("cmp/sort_total_f64", "go", cmpSetup, cmpSortTotal)
+	register("cmp/clamp", "go", cmpSetup, cmpClamp)
 }

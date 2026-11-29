@@ -147,6 +147,10 @@ returns a named domain outcome rather than discarding one fact to fit
 `Result`. Anonymous tuple conventions must not become a second multiple-return
 mechanism.
 
+`Ordering` is declared in the core, and `84-cmp.md` specifies it together with
+the qualified `cmp` package of operations over it. `derive.compare`,
+`bytes.order`, and `cmp` produce and consume that one type.
+
 The current bootstrap implementation spells `Optional[T]` as `Option[T]` and
 also exports byte and collection operations unqualified. That is implementation
 history, not the v1 boundary. Byte sequences, bounded bitsets, fixed-width
@@ -543,7 +547,8 @@ Large catalogs do not become trustworthy merely by accumulating unit tests.
 The architecture is applied in this order:
 
 1. settle the `Optional`/`Result`/`Ordering` core identity and migrate
-   `Option`;
+   `Option` (`Ordering` is settled by `84-cmp.md`; the `Option` migration
+   remains);
 2. cut the flat bootstrap bytes and collections into qualified freestanding
    packages without changing semantics;
 3. publish the public-contract template in generated package documentation and

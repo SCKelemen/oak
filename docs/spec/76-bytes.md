@@ -26,8 +26,12 @@ pub find: (src: []u8, needle: u8): Option[u32]
 pub fill: (dst: [*]u8, value: u8): ()
 pub copy_at: (dst: [*]u8, offset: u32, src: []u8): Result[u32, RangeError]
 pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, RangeError]
+pub order: (left: []u8, right: []u8): Ordering
 pub compare: (left: []u8, right: []u8): i32
 ```
+
+`Ordering` is the core comparison outcome of `84-cmp.md`. `bytes` depends on
+the core only; it does not import `cmp`.
 
 `Option` is the current implementation spelling of the v1 `Optional` type
 specified by `75-standard-library.md`. The package will migrate when the
@@ -101,10 +105,18 @@ semantics. Either complete range being invalid returns `Err(OutOfBounds)` with
 the entire storage unchanged. Success returns `Ok(count)`. Work is O(count),
 auxiliary storage O(1), with no allocation.
 
-`compare(left, right)` returns -1, 0, or 1 according to unsigned-byte
-lexicographic order; a shorter equal prefix sorts first. It performs O(minimum
-length) byte comparisons and uses O(1) auxiliary storage. No constant-time
-claim is made.
+`order(left, right)` is the unsigned-byte lexicographic comparison as an
+`Ordering`. With `k` the first index at which the sequences differ, the result
+is `Less` when `left[k] < right[k]` and `Greater` otherwise; when one sequence
+is a prefix of the other the shorter is `Less`, and equal sequences are
+`Equal`. It reads bytes in ascending order and stops at the first difference,
+performing at most `min(len(left), len(right))` byte equality tests and one
+ordering test, with O(1) auxiliary storage. No constant-time claim is made.
+
+`compare(left, right)` is the same comparison spelled -1, 0, or 1: it is
+`order` followed by the mapping `Less`, `Equal`, `Greater` to -1, 0, 1, with
+no second scan. It is kept for callers that carry an integer; new code uses
+`order`.
 
 ## 6. Common contract
 
@@ -139,6 +151,9 @@ remaining correspondence is explicitly recorded.
   hostile range inputs, atomic failures, both overlap directions, lexicographic
   comparison, equality, first-match search, and flat-surface agreement; and
   rejects allocator calls and unrelated higher-level package code.
+  `compiler/e2e_stdlib_cmp_package_test.go` checks `order` and `compare`
+  against Go's `bytes.Compare` over every pair of an 18-sequence corpus of
+  prefixes, extremes, and first- and last-byte differences, in both lanes.
 - **Modeled:** `spec/lean/Oak/Stdlib/BytesExtracted.lean` is generated from the
   checked Oak package and held by the extraction drift test.
 - **Proved:** `spec/lean/Oak/Stdlib/BytesLaws.lean` proves short-copy rejection
@@ -153,7 +168,11 @@ remaining correspondence is explicitly recorded.
   every `u32` length, offset, and width; `range_fits_eq_index_range_fits` and
   `range_fits_success_iff` carry it to the package spelling. `equal_at_stop` and `find_at_stop`
   characterize both scans at the first deciding index or the logical end.
-  An index of `k` needs at most `k + 1` loop-fuel steps.
+  An index of `k` needs at most `k + 1` loop-fuel steps. `order_at_stop`
+  characterizes lexicographic order the same way: at the first differing index
+  the result is the unsigned order of the two bytes there, and otherwise the
+  order of the lengths. `order_reflexive` and `order_empty` follow, and
+  `compare_eq_order` proves `compare` is exactly `order` mapped to -1, 0, 1.
 - **Refined:** not yet. The extractor/compiler correspondence remains the
   project-wide boundary described by `95-extraction.md` and
   `126-verification-chain.md`.
@@ -164,4 +183,7 @@ including whole frames, empty/exact/short ranges, hostile offsets, and fuel
 boundaries. These are correspondence tests, not compiler-refinement proofs.
 
 Full extracted semantic theorems for successful overlap-safe movement and its
-frames, remaining move-rejection cases, and lexicographic order remain open.
+frames and the remaining move-rejection cases remain open. For `order`, the
+existence of a deciding index for arbitrary inputs, and from it antisymmetry
+and transitivity over arbitrary byte arrays, are not yet proved; the pointwise
+characterization is.

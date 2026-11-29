@@ -133,6 +133,43 @@ access must move by whole elements of the span's element type), so it waits
 on that assembler extension. Off AArch64 and under
 `-DOAK_PORTABLE_INTRINSICS` the portable rows of the baseline apply.
 
+## Ordering and comparison, 2026-11-29
+
+Measured Oak revision: `fd1f9cfbd270ce6276be28e6a859a06062292411`, the `cmp`
+package and core `Ordering` (`docs/spec/84-cmp.md`). Apple M4 Max, macOS
+26.3.1, Apple clang 21.0.0 `-O2`, Go 1.27.1, scale 1.0, eleven samples per
+backend, medians. The machine was running other test suites, so the ratios
+are the figures to read. Raw data:
+[cmp-2026-11-29-m4max.json](cmp-2026-11-29-m4max.json).
+
+| Workload | Oak ns/item | Go ns/item | Oak / Go time | References |
+| --- | ---: | ---: | ---: | --- |
+| cmp/sort_compare | 40.27 | 95.75 | 0.42× | oak_direct 74.27 ns/item, c_qsort 79.83 ns/item |
+| cmp/sort_total_f64 | 63.00 | 111.98 | 0.56× | c_qsort 92.26 ns/item |
+| cmp/clamp | 1.54 | 2.41 | 0.64× | c_loop 1.54 ns/item |
+
+`cmp/sort_compare` sorts 100,000 random `u32` with one in-place heapsort
+written twice in `oak/cmp/main.oak`: `oak` orders by matching the `Ordering`
+that `cmp.compare` returns, `oak_direct` by the machine `<`. The `Ordering`
+form is not slower; here it is 1.8 times faster. The two sift-down loops
+compile to the same instructions except for the choice between the two
+children, which is an unpredictable branch on random data: through
+`cmp.is_less(cmp.compare(left, right))` clang emits `cmp; csel`, and for the
+short-circuit `right < end && items[child] < items[right]` it emits
+`cmp; b.lo`. The measurement is of that one if-conversion decision, not of a
+property of `Ordering`; it shows that the value leaves no residue (no tag is
+materialized in either loop) and that this C shape happens to be the one
+clang selects on. Go's figure is `slices.SortFunc` over `cmp.Compare`, a
+different algorithm (pdqsort) through an indirect comparator call, so that
+ratio is not a like-for-like comparison of comparators.
+
+`cmp/sort_total_f64` sorts 100,000 raw 64-bit patterns as `f64`, so the
+corpus contains NaNs of both signs, both zeros, infinities, and subnormals,
+by `cmp.total_f64`; the C and Go references sort the same patterns by the
+same totalOrder key. `cmp/clamp` clamps 4,000,000 `u32` into a fixed window
+and matches the plain C loop to the reported precision; the Oak loop
+vectorizes to `umax.4s; umin.4s`.
+
 ## Hot spots, in the order they are worth pursuing
 
 1. **CRC-32C 20× and SHA-256 7.3× slower.** The portable tables are in;
