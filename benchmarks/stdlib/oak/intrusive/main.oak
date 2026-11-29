@@ -1,0 +1,368 @@
+// Benchmark entry points for the intrusive package. The C runner owns the
+// hook arrays and the corpora and calls these; each returns an FNV-1a style
+// checksum over values every backend can compute (element indices in
+// container order, or keys), so the C and Go twins are held to the same
+// result. The bench_legacy_* entries run the same workloads through the
+// flat prelude's dlist_* and min_heap_* for comparison.
+package main
+
+import(std)
+import("intrusive")
+
+SEED: u64 = 14695981039346656037
+
+fnv: (acc: u64, v: u64): u64 = (acc ^ v) * u64(1099511628211)
+
+// ---- lists ------------------------------------------------------------------
+
+// links holds n elements and the sentinel at index n. Each round pushes
+// every element at the back and pops them all from the front.
+pub bench_list_push_pop: (links: [*]intrusive.Link, rounds: u32): u64 {
+  n: u32 = len(links) - u32(1)
+  intrusive.list_init(links, n)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    i: u32 = 0
+    while i < n {
+      intrusive.list_push_back(links, n, i)
+      i = i + u32(1)
+    }
+    x: u32 = intrusive.list_pop_front(links, n)
+    while x != intrusive.NIL {
+      acc = fnv(acc, u64(x))
+      x = intrusive.list_pop_front(links, n)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// Erase by handle: every element named by order is unlinked and pushed
+// back at the front (an LRU touch); the checksum walks the final list.
+pub bench_list_erase: (links: [*]intrusive.Link, order: []u32): u64 {
+  n: u32 = len(links) - u32(1)
+  intrusive.list_init(links, n)
+  i: u32 = 0
+  while i < n {
+    intrusive.list_push_back(links, n, i)
+    i = i + u32(1)
+  }
+  m: u32 = len(order)
+  k: u32 = 0
+  while k < m {
+    j: u32 = order[k]
+    intrusive.list_erase(links, j)
+    intrusive.list_push_front(links, n, j)
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  x: u32 = intrusive.list_next(links, n)
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = intrusive.list_next(links, x)
+  }
+  acc
+}
+
+// links holds n elements then `lists` sentinels. Element i starts in list
+// i % lists; pairs is a sequence (dst, src) of list numbers, each spliced
+// in O(1). The checksum walks every list.
+pub bench_list_splice: (links: [*]intrusive.Link, lists: u32, pairs: []u32): u64 {
+  n: u32 = len(links) - lists
+  s: u32 = 0
+  while s < lists {
+    intrusive.list_init(links, n + s)
+    s = s + u32(1)
+  }
+  i: u32 = 0
+  while i < n {
+    intrusive.list_push_back(links, n + i % lists, i)
+    i = i + u32(1)
+  }
+  m: u32 = len(pairs)
+  k: u32 = 0
+  while k + u32(1) < m {
+    intrusive.list_splice(links, n + pairs[k], n + pairs[k + u32(1)])
+    k = k + u32(2)
+  }
+  acc: u64 = SEED
+  s = u32(0)
+  while s < lists {
+    x: u32 = intrusive.list_next(links, n + s)
+    while x != n + s {
+      acc = fnv(acc, u64(x))
+      x = intrusive.list_next(links, x)
+    }
+    acc = fnv(acc, u64(n))
+    s = s + u32(1)
+  }
+  acc
+}
+
+// Stable merge sort of the links by keys; the checksum walks the result.
+pub bench_list_sort: (links: [*]intrusive.Link, keys: []u64): u64 {
+  n: u32 = len(links) - u32(1)
+  intrusive.list_init(links, n)
+  i: u32 = 0
+  while i < n {
+    intrusive.list_push_back(links, n, i)
+    i = i + u32(1)
+  }
+  intrusive.list_sort(links, keys, n)
+  acc: u64 = SEED
+  x: u32 = intrusive.list_next(links, n)
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = intrusive.list_next(links, x)
+  }
+  acc
+}
+
+// ---- legacy prelude lists -----------------------------------------------------
+
+pub LegacyNode: type = struct { dlist: DListHook }
+
+legacy_index: (r: Result[u32, CollectionError]): u32 = r ?
+  | .Ok(i) => i
+  | .Err(e) => u32(4294967295)
+
+// cursor and nodes arrive zeroed.
+pub bench_legacy_push_pop: (cursor: [*]IntrusiveCursor, nodes: [*]LegacyNode, rounds: u32): u64 {
+  n: u32 = len(nodes)
+  intrusive_init(cursor, u32(1))
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    i: u32 = 0
+    while i < n {
+      _ = dlist_push_back(cursor, nodes, i)
+      i = i + u32(1)
+    }
+    x: u32 = legacy_index(dlist_pop_front(cursor, nodes))
+    while x != u32(4294967295) {
+      acc = fnv(acc, u64(x))
+      x = legacy_index(dlist_pop_front(cursor, nodes))
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+pub bench_legacy_erase: (cursor: [*]IntrusiveCursor, nodes: [*]LegacyNode, order: []u32): u64 {
+  n: u32 = len(nodes)
+  intrusive_init(cursor, u32(1))
+  i: u32 = 0
+  while i < n {
+    _ = dlist_push_back(cursor, nodes, i)
+    i = i + u32(1)
+  }
+  m: u32 = len(order)
+  k: u32 = 0
+  while k < m {
+    j: u32 = order[k]
+    _ = dlist_remove(cursor, nodes, j)
+    _ = dlist_push_front(cursor, nodes, j)
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  link: u32 = cursor[0].head
+  while link != u32(0) {
+    acc = fnv(acc, u64(link - u32(1)))
+    link = nodes[link - u32(1)].dlist.next
+  }
+  acc
+}
+
+// ---- trees --------------------------------------------------------------------
+
+// nodes holds len(keys) elements and the header at index len(keys).
+tree_build: (nodes: [*]intrusive.TreeNode, keys: []u64): () {
+  n: u32 = len(keys)
+  intrusive.tree_init(nodes, n)
+  i: u32 = 0
+  while i < n {
+    intrusive.tree_node_init(nodes, i, keys[i])
+    intrusive.rb_insert_equal(nodes, n, i)
+    i = i + u32(1)
+  }
+}
+
+pub bench_tree_insert: (nodes: [*]intrusive.TreeNode, keys: []u64, rounds: u32): u64 {
+  n: u32 = len(keys)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    tree_build(nodes, keys)
+    acc = fnv(acc, u64(intrusive.tree_size(nodes, n)))
+    acc = fnv(acc, intrusive.tree_key(nodes, intrusive.tree_first(nodes, n)))
+    acc = fnv(acc, intrusive.tree_key(nodes, intrusive.tree_last(nodes, n)))
+    r = r + u32(1)
+  }
+  acc
+}
+
+pub bench_tree_find: (nodes: [*]intrusive.TreeNode, queries: []u64, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    k: u32 = 0
+    while k < m {
+      x: u32 = intrusive.tree_find(nodes, h, queries[k])
+      acc = fnv(acc, x == intrusive.NIL ? u64(1) | intrusive.tree_key(nodes, x))
+      k = k + u32(1)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+pub bench_tree_scan: (nodes: [*]intrusive.TreeNode, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    x: u32 = intrusive.tree_first(nodes, h)
+    while x != intrusive.NIL {
+      acc = fnv(acc, intrusive.tree_key(nodes, x))
+      x = intrusive.tree_next(nodes, h, x)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// Build, then erase every element by handle in the given order, mixing in
+// the minimum key before every 1024th erase.
+pub bench_tree_insert_erase: (nodes: [*]intrusive.TreeNode, keys: []u64, order: []u32, rounds: u32): u64 {
+  n: u32 = len(keys)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    tree_build(nodes, keys)
+    k: u32 = 0
+    while k < n {
+      k & u32(1023) == u32(0) ? { acc = fnv(acc, intrusive.tree_key(nodes, intrusive.tree_first(nodes, n))) }
+      intrusive.rb_erase(nodes, n, order[k])
+      k = k + u32(1)
+    }
+    acc = fnv(acc, u64(intrusive.tree_size(nodes, n)))
+    r = r + u32(1)
+  }
+  acc
+}
+
+// ---- hash set -----------------------------------------------------------------
+
+hash_build: (buckets: [*]u32, nodes: [*]intrusive.HashNode, keys: []u64): u32 {
+  n: u32 = len(keys)
+  intrusive.hash_buckets_init(buckets)
+  inserted: u32 = 0
+  i: u32 = 0
+  while i < n {
+    intrusive.hash_node_init(nodes, i, intrusive.hash_mix(keys[i]))
+    intrusive.hash_insert_unique(buckets, nodes, i) == i ? { inserted = inserted + u32(1) }
+    i = i + u32(1)
+  }
+  inserted
+}
+
+pub bench_hash_insert: (buckets: [*]u32, nodes: [*]intrusive.HashNode, keys: []u64): u64 {
+  fnv(SEED, u64(hash_build(buckets, nodes, keys)))
+}
+
+pub bench_hash_find: (buckets: [*]u32, nodes: [*]intrusive.HashNode, queries: []u64): u64 {
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  k: u32 = 0
+  while k < m {
+    x: u32 = intrusive.hash_find(buckets, nodes, intrusive.hash_mix(queries[k]))
+    acc = fnv(acc, x == intrusive.NIL ? u64(1) | queries[k])
+    k = k + u32(1)
+  }
+  acc
+}
+
+pub bench_hash_insert_erase: (buckets: [*]u32, nodes: [*]intrusive.HashNode, keys: []u64, order: []u32): u64 {
+  n: u32 = len(keys)
+  acc: u64 = fnv(SEED, u64(hash_build(buckets, nodes, keys)))
+  k: u32 = 0
+  while k < n {
+    j: u32 = order[k]
+    k & u32(1023) == u32(0) ? {
+      acc = fnv(acc, intrusive.hash_find(buckets, nodes, intrusive.hash_mix(keys[j])) == j ? u64(1) | u64(0))
+    }
+    intrusive.hash_erase(buckets, nodes, j)
+    k = k + u32(1)
+  }
+  acc
+}
+
+// ---- heap ---------------------------------------------------------------------
+
+// slots holds len(keys) + 1 entries; pos is all zero on entry and on exit.
+pub bench_heap_push_pop: (slots: [*]intrusive.HeapSlot, pos: [*]u32, keys: []u64): u64 {
+  n: u32 = len(keys)
+  intrusive.heap_init(slots)
+  i: u32 = 0
+  while i < n {
+    intrusive.heap_push(slots, pos, i, keys[i])
+    i = i + u32(1)
+  }
+  acc: u64 = SEED
+  while !intrusive.heap_is_empty(slots) {
+    acc = fnv(acc, slots[1].key)
+    _ = intrusive.heap_pop(slots, pos)
+  }
+  acc
+}
+
+// Push everything, lower the key of each target by a quarter, pop all.
+pub bench_heap_decrease: (slots: [*]intrusive.HeapSlot, pos: [*]u32, keys: []u64, targets: []u32): u64 {
+  n: u32 = len(keys)
+  intrusive.heap_init(slots)
+  i: u32 = 0
+  while i < n {
+    intrusive.heap_push(slots, pos, i, keys[i])
+    i = i + u32(1)
+  }
+  m: u32 = len(targets)
+  k: u32 = 0
+  while k < m {
+    t: u32 = targets[k]
+    key: u64 = intrusive.heap_key(slots, pos, t)
+    intrusive.heap_decrease_key(slots, pos, t, key - (key >> u64(2)))
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  while !intrusive.heap_is_empty(slots) {
+    acc = fnv(acc, slots[1].key)
+    _ = intrusive.heap_pop(slots, pos)
+  }
+  acc
+}
+
+pub LegacyJob: type = struct { priority: u64, value: u32 }
+
+legacy_priority: (r: Result[LegacyJob, CollectionError]): u64 = r ?
+  | .Ok(job) => job.priority
+  | .Err(e) => u64(0)
+
+// cursor arrives zeroed.
+pub bench_legacy_heap_push_pop: (cursor: [*]MinHeapCursor, storage: [*]LegacyJob, keys: []u64): u64 {
+  n: u32 = len(keys)
+  i: u32 = 0
+  while i < n {
+    _ = min_heap_push(cursor, storage, LegacyJob { priority: keys[i], value: i })
+    i = i + u32(1)
+  }
+  acc: u64 = SEED
+  while cursor[0].length > u32(0) {
+    acc = fnv(acc, legacy_priority(min_heap_pop(cursor, storage)))
+  }
+  acc
+}
+
+main: (): i32 = 0

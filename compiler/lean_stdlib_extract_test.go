@@ -154,6 +154,8 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// crdt: replicated data types over causal_frontier's version vectors;
 	// the laws are in Oak/Stdlib/Crdt*Laws.lean.
 	{name: "crdt", file: "CrdtExtracted.lean", namespace: "Oak.Stdlib.Crdt", deps: []string{"causal_frontier"}},
+
+	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
