@@ -241,7 +241,10 @@ one final consumer and 1,987 normalized bytes, down from 256 consumers and
 82,231 bytes. Median parse time fell from 204 ms to 0.54 ms and allocated
 memory fell from 81.9 MB to 0.55 MB. The original lowering remains available
 for mutable and effectful guards, where independent operands can still
-produce exponential output.
+produce exponential output. The frontend also keeps distinct type facts for
+generated blocks and scalar expressions that share a source token. In the
+regression, both the interpreter and compiled C produce effect traces 35,
+12 and 45 on the normal, early-return and alternate paths.
 
 The proof deciders now retain traps on reached constant-folded shifts,
 preserve index and scrutinee effects, and use the checked width for compound
