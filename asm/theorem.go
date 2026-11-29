@@ -2,7 +2,10 @@ package asm
 
 import (
 	"fmt"
+	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
@@ -50,6 +53,67 @@ type loweredTheorem struct {
 	traps  []*term
 	names  []string
 	widths map[string]int
+	// formats says how a counterexample spells each parameter leaf.
+	formats map[string]LeafFormat
+}
+
+// LeafFormat says how a counterexample spells a parameter leaf's bits: as
+// a signed value from its width, as an IEEE value, or unsigned.
+type LeafFormat struct {
+	Width  int
+	Signed bool
+	Float  bool
+}
+
+// FormatLeaf spells the bit pattern v of a leaf as the interpreter would a
+// value of its type: a signed leaf from its least value (-2, not
+// 4294967294), and a float as Go's strconv.FormatFloat 'x' spelling, which
+// is exact (0x1.8p+00 for 1.5, the subnormals normalized), an infinity as
+// +Inf or -Inf, and a NaN as NaN(0x...) with its bits, which no spelling
+// of the value keeps. The solver written in Oak spells them the same way
+// (prove/solver/shell.oak, ap_float).
+func FormatLeaf(v uint64, f LeafFormat) string {
+	switch {
+	case f.Float && (f.Width == 32 || f.Width == 64):
+		value := math.Float64frombits(v)
+		if f.Width == 32 {
+			value = float64(math.Float32frombits(uint32(v)))
+		}
+		if math.IsNaN(value) {
+			return fmt.Sprintf("NaN(0x%0*x)", f.Width/4, v)
+		}
+		return strconv.FormatFloat(value, 'x', -1, f.Width)
+	case f.Signed && f.Width > 0 && f.Width <= 64 && (v>>uint(f.Width-1))&1 != 0:
+		return "-" + strconv.FormatUint((^v+1)&mask(f.Width), 10)
+	}
+	return strconv.FormatUint(v, 10)
+}
+
+// TrapRefutation is the detail of a theorem refuted by a trap: "the body
+// traps at" the assignment, or "the body traps" for a theorem without
+// parameters. A trap of any kind (a shift count at the width, a failed
+// assert, a construction outside its predicate, a conversion or a store
+// out of range, a zero divisor) refutes the theorem at its input
+// (125-verification.md section 3); the solver written in Oak spells the
+// same (prove/solver/shell.oak, ap_traps).
+func TrapRefutation(assignment string) string {
+	if assignment == "" {
+		return "the body traps"
+	}
+	return "the body traps at " + assignment
+}
+
+// describeTyped renders an assignment as describeEnv does, each leaf
+// spelled by its format (FormatLeaf).
+func describeTyped(names []string, env map[string]uint64, formats map[string]LeafFormat) string {
+	parts := make([]string, 0, len(names))
+	for _, name := range names {
+		if quantifierBound(name) {
+			continue // a quantifier's binder: the body ranged over it
+		}
+		parts = append(parts, name+"="+FormatLeaf(env[name], formats[name]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // assembleTheoremRoots projects a lowered body and its raw trap conditions
@@ -235,12 +299,15 @@ func lowerTheorem(sig *ast.FunctionStatement, functions map[string]*ast.Function
 	}
 	names := make([]string, 0, len(mentioned))
 	widths := map[string]int{}
+	formats := map[string]LeafFormat{}
 	for name := range mentioned {
 		names = append(names, name)
 		widths[name] = lowering.declaredWidth(name)
+		_, float := lowering.floats[name]
+		formats[name] = LeafFormat{Width: widths[name], Signed: lowering.signed[name], Float: float}
 	}
 	sort.Strings(names)
-	return &loweredTheorem{claim: t, traps: traps, names: names, widths: widths}, nil
+	return &loweredTheorem{claim: t, traps: traps, names: names, widths: widths, formats: formats}, nil
 }
 
 // unsignedDivisionFacts conjoins, for every unsigned division in the
@@ -297,7 +364,7 @@ func decideLowered(lowered *loweredTheorem) Decision {
 			return Decision{Kind: DecisionProven, Message: "by word-level normalization (both sides reduce to one polynomial modulo 2^w)"}
 		}
 		t = constTerm(1, 1)
-		simplified = &loweredTheorem{claim: t, traps: traps, names: names, widths: simplified.widths}
+		simplified = &loweredTheorem{claim: t, traps: traps, names: names, widths: simplified.widths, formats: simplified.formats}
 	}
 	if decision, decided := raceOrders(simplified); decided {
 		return decision
@@ -341,7 +408,7 @@ func raceOrders(lt *loweredTheorem) (Decision, bool) {
 		bl.bdd.stop = &stop
 		go func(bl *blaster, evaluator *termEvaluator) {
 			defer crash.Catch(func() { results <- attempt{exceeded: true} })
-			decision, exceeded := decideBlasted(bl, lt.traps, lt.claim, lt.names, evaluator)
+			decision, exceeded := decideBlasted(bl, lt.traps, lt.claim, lt.names, lt.formats, evaluator)
 			results <- attempt{decision, exceeded}
 		}(bl, evaluator.fork())
 	}
@@ -421,7 +488,7 @@ func quantifierEvaluations(terms []*term, memo map[*term]uint64) uint64 {
 // inputs first: a trapping or false case is a counterexample regardless
 // of what the canonical form would say.
 func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
-	t, traps, names, widths := lowered.claim, lowered.traps, lowered.names, lowered.widths
+	t, traps, names, widths, formats := lowered.claim, lowered.traps, lowered.names, lowered.widths, lowered.formats
 	inputs := witnessInputs(names, widths)
 	// A bounded quantifier is enumerated on every input: two nested u8
 	// binders are 65,536 body evaluations per input and 18 million over the
@@ -450,11 +517,11 @@ func (lowered *loweredTheorem) witnessRefutation() (Decision, bool) {
 				continue
 			}
 			if evaluator.evaluate(trap, env) != 0 {
-				return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, true
+				return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, formats))}, true
 			}
 		}
 		if !claimHasApplication && evaluator.evaluate(t, env) != 1 {
-			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, true
+			return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, formats)}, true
 		}
 	}
 	return Decision{}, false
@@ -497,7 +564,7 @@ func DecideWithOrder(sig *ast.FunctionStatement, functions map[string]*ast.Funct
 			}
 			applies = true
 			evaluator := newTermEvaluator(append([]*term{form.claim}, form.traps...)...)
-			if decision, exceeded := decideBlasted(bl, form.traps, form.claim, form.names, evaluator); !exceeded {
+			if decision, exceeded := decideBlasted(bl, form.traps, form.claim, form.names, form.formats, evaluator); !exceeded {
 				return decision
 			}
 		}
@@ -615,7 +682,7 @@ func selectorParams(terms []*term) map[string]bool {
 // condition must be impossible and the claim must be the true node. The
 // second result reports a blown node budget, which the caller may answer
 // with another variable order.
-func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluator *termEvaluator) (Decision, bool) {
+func decideBlasted(bl *blaster, traps []*term, t *term, names []string, formats map[string]LeafFormat, evaluator *termEvaluator) (Decision, bool) {
 	// A refutation is the assignment the diagrams found, evaluated on the
 	// terms themselves: the diagrams abstract an uninterpreted operation
 	// (integer division by a constant that is not a power of two, a
@@ -637,7 +704,7 @@ func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluato
 			if evaluator.evaluate(trap, env) == 0 {
 				return Decision{Kind: DecisionUndecided, Message: "the diagrams fire a trap only under the abstraction of an uninterpreted operation; the body does not trap at the assignment they chose"}, false
 			}
-			return Decision{Kind: DecisionRefuted, Message: "the body traps (a shift count at the width, a failed assert, or a construction outside its predicate) at " + describeEnv(names, env)}, false
+			return Decision{Kind: DecisionRefuted, Message: TrapRefutation(describeTyped(names, env, formats))}, false
 		}
 	}
 	bits := bl.blast(t)
@@ -658,7 +725,7 @@ func decideBlasted(bl *blaster, traps []*term, t *term, names []string, evaluato
 	if evaluator.evaluate(t, env) == 1 {
 		return Decision{Kind: DecisionUndecided, Message: "the diagrams differ only under the abstraction of an uninterpreted operation; the claim holds at the assignment they chose"}, false
 	}
-	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeEnv(names, env)}, false
+	return Decision{Kind: DecisionRefuted, Message: "counterexample " + describeTyped(names, env, formats)}, false
 }
 
 // tagsNameVariants is the 1-bit term stating that every union tag inside

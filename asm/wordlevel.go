@@ -1572,10 +1572,11 @@ func simplifyLowered(lowered *loweredTheorem) *loweredTheorem {
 		traps = append(traps, simplified)
 	}
 	return &loweredTheorem{
-		claim:  claim,
-		traps:  traps,
-		names:  lowered.names,
-		widths: lowered.widths,
+		claim:   claim,
+		traps:   traps,
+		names:   lowered.names,
+		formats: lowered.formats,
+		widths:  lowered.widths,
 	}
 }
 

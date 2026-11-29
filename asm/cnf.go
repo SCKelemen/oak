@@ -252,6 +252,9 @@ type CNF struct {
 	// confirming a model on the terms themselves (Confirms).
 	claim *term
 	traps []*term
+	// formats spells each parameter leaf in a counterexample (FormatLeaf);
+	// nil spells every leaf unsigned.
+	formats map[string]LeafFormat
 }
 
 // ExportCNF lowers a theorem to its obligation clauses. The reason names
@@ -262,7 +265,9 @@ func ExportCNF(sig *ast.FunctionStatement, functions map[string]*ast.FunctionSta
 		return CNF{}, undecided.Message, false
 	}
 	simplified := simplifyLowered(lowered)
-	return exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
+	cnf, reason, ok := exportTermCNF("oak prove: "+sig.Name.Value, simplified.names, simplified.widths, simplified.claim, simplified.traps)
+	cnf.formats = simplified.formats
+	return cnf, reason, ok
 }
 
 // exportTermCNF is the one clause authority shared by theorem and native
@@ -387,7 +392,7 @@ func (c CNF) Counterexample(model []int) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeEnv(c.Names, env)
+	return describeTyped(c.Names, env, c.formats)
 }
 
 // Evaluate decides the obligation clause under one parameter assignment by

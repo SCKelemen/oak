@@ -33,6 +33,8 @@ type Problem struct {
 	// failing root) reads as a counterexample over the parameters.
 	Owners map[uint32]VariableOwner
 	names  []string
+	// formats spells each parameter leaf in a counterexample (FormatLeaf).
+	formats map[string]LeafFormat
 	// claim and traps are the lowered terms the words encode, for
 	// confirming a reported path on the terms themselves (Confirms).
 	claim *term
@@ -76,7 +78,7 @@ func (p Problem) Counterexample(setVars []uint32) string {
 			env[owner.Param] |= uint64(1) << uint(owner.Bit)
 		}
 	}
-	return describeEnv(p.names, env)
+	return describeTyped(p.names, env, p.formats)
 }
 
 // Params reads the variables set on a failing path as the parameter
@@ -110,7 +112,9 @@ func ExportProblems(sig *ast.FunctionStatement, functions map[string]*ast.Functi
 	}
 	var problems []Problem
 	for _, bl := range simplified.blasters() {
-		problems = append(problems, serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label]))
+		problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label])
+		problem.formats = simplified.formats
+		problems = append(problems, problem)
 	}
 	return problems, "", true
 }
@@ -170,7 +174,9 @@ func ExportProblem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 		order = "interleaved"
 		bl = newBlaster(simplified.names, simplified.widths)
 	}
-	return serializeProblem(bl, simplified.claim, simplified.traps, budget, order), "", true
+	problem := serializeProblem(bl, simplified.claim, simplified.traps, budget, order)
+	problem.formats = simplified.formats
+	return problem, "", true
 }
 
 func theoremHasGeneralApplication(claim *term, traps []*term) bool {
