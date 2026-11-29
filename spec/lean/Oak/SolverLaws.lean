@@ -621,4 +621,34 @@ theorem elimination_step_models {x : Nat} {a : Assignment} (stack : Stack) (rest
   · intro c h
     exact satisfies_of_agreeOff (reconstruct_agreeOff stack onx a) (avoid c h) (hrest c h)
 
+/-- The record producer's scalar append: once the next word would exceed
+    capacity, remember overflow and leave the recorded prefix intact. -/
+def recordWords {α : Type} (capacity : Nat) (record : List α) (overflow : Bool) :
+    List α → List α × Bool
+  | [] => (record, overflow)
+  | x :: xs =>
+    if record.length < capacity then recordWords capacity (record ++ [x]) overflow xs
+    else recordWords capacity record true xs
+
+/-- The batch producer copies precisely the available prefix and updates its
+    overflow flag once. This is a law of the record word sequence; the SAT
+    arena stores its cursor at the length of that sequence. -/
+theorem recordWords_prefix {α : Type} (capacity : Nat) (record : List α) (overflow : Bool) (xs : List α) :
+    recordWords capacity record overflow xs =
+      (record ++ xs.take (capacity - record.length),
+       overflow || decide (capacity - record.length < xs.length)) := by
+  induction xs generalizing record overflow with
+  | nil => simp [recordWords]
+  | cons x xs ih =>
+    simp only [recordWords]
+    split
+    next fits =>
+      rw [ih]
+      have room : capacity - record.length = (capacity - (record.length + 1)) + 1 := by omega
+      simp [room, List.append_assoc]
+    next full =>
+      rw [ih]
+      have room : capacity - record.length = 0 := by omega
+      simp [room]
+
 end Oak.SolverLaws

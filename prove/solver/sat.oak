@@ -1457,6 +1457,24 @@ sat_record_word: (l: SatLayout, mem: [*]u32, w: u32): () {
   }
 }
 
+// The layout keeps the learned literals and hints before the record, and the
+// cursor after it. Append the available prefix, then publish its cursor once.
+sat_record_words: (l: SatLayout, mem: [*]u32, source: u32, count: u32): () {
+  used: u32 = sat_state(l, mem, ST_RECORD_USED)
+  room: u32 = used < l.record_cap ? { l.record_cap - used } | { u32(0) }
+  take: u32 = count < room ? { count } | { room }
+  j: u32 = 0
+  while j < take {
+    mem[l.record_at + used + j] = mem[source + j]
+    j = j + u32(1)
+  }
+  sat_set(l, mem, ST_RECORD_USED, used + take)
+  take < count ? {
+    sat_set(l, mem, ST_RECORD_ON, u32(0))
+    sat_set(l, mem, ST_RECORD_OVERFLOW, u32(1))
+  } | { }
+}
+
 // sat_record_learnt appends the learned clause in the learnt buffer with
 // the hints buffer as an addition step.
 sat_record_learnt: (l: SatLayout, mem: [*]u32, id: u32): () {
@@ -1466,17 +1484,9 @@ sat_record_learnt: (l: SatLayout, mem: [*]u32, id: u32): () {
     sat_record_word(l, mem, u32(0))
     sat_record_word(l, mem, id)
     sat_record_word(l, mem, n)
-    j: u32 = 0
-    while j < n {
-      sat_record_word(l, mem, mem[l.learnt_at + j])
-      j = j + u32(1)
-    }
+    sat_record_words(l, mem, l.learnt_at, n)
     sat_record_word(l, mem, h)
-    j = u32(0)
-    while j < h {
-      sat_record_word(l, mem, mem[l.hints_at + j])
-      j = j + u32(1)
-    }
+    sat_record_words(l, mem, l.hints_at, h)
     sat_set(l, mem, ST_ADDED_LITS, sat_state(l, mem, ST_ADDED_LITS) + n)
   } | { }
 }
