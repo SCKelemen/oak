@@ -1732,7 +1732,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if isAbrupt(value) {
 		return value
 	}
-	idx, ok := index.(*object.Integer)
+	idx, ok := sequenceBound(index)
 	if !ok {
 		return newError("index must be an integer, got %s", index.Type())
 	}
@@ -1740,20 +1740,20 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if !view.Writable {
 			return newError("cannot store through a read-only view")
 		}
-		if idx.Value < 0 || idx.Value >= int64(view.Len) {
-			return newError("span index out of bounds: %d (length: %d)", idx.Value, view.Len)
+		if idx >= uint64(view.Len) {
+			return newError("span index out of bounds: %s (length: %d)", index.Inspect(), view.Len)
 		}
-		view.Array.Elements[view.Start+int(idx.Value)] = copyValue(value)
+		view.Array.Elements[view.Start+int(idx)] = copyValue(value)
 		return NULL
 	}
 	array, ok := seq.(*object.Array)
 	if !ok {
 		return newError("cannot index-assign into %s", seq.Type())
 	}
-	if idx.Value < 0 || idx.Value >= int64(len(array.Elements)) {
-		return newError("array index out of bounds: %d (length: %d)", idx.Value, len(array.Elements))
+	if idx >= uint64(len(array.Elements)) {
+		return newError("array index out of bounds: %s (length: %d)", index.Inspect(), len(array.Elements))
 	}
-	array.Elements[idx.Value] = copyValue(value)
+	array.Elements[idx] = copyValue(value)
 	return NULL
 }
 
@@ -1827,29 +1827,28 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 
 	if array, ok := left.(*object.Array); ok {
 		// Check if index is an integer
-		index, ok := indexObj.(*object.Integer)
+		idx, ok := sequenceBound(indexObj)
 		if !ok {
 			return newError("array index must be integer, got %s", indexObj.Type())
 		}
 
 		// Bounds check
-		idx := index.Value
-		if idx < 0 || int64(len(array.Elements)) <= idx {
-			return newError("array index out of bounds: %d (length: %d)", idx, len(array.Elements))
+		if idx >= uint64(len(array.Elements)) {
+			return newError("array index out of bounds: %s (length: %d)", indexObj.Inspect(), len(array.Elements))
 		}
 
 		return array.Elements[idx]
 	}
 
 	if view, ok := left.(*object.View); ok {
-		idx, isInt := indexObj.(*object.Integer)
+		idx, isInt := sequenceBound(indexObj)
 		if !isInt {
 			return newError("view index must be integer, got %s", indexObj.Type())
 		}
-		if idx.Value < 0 || idx.Value >= int64(view.Len) {
-			return newError("view index out of bounds: %d (length: %d)", idx.Value, view.Len)
+		if idx >= uint64(view.Len) {
+			return newError("view index out of bounds: %s (length: %d)", indexObj.Inspect(), view.Len)
 		}
-		return view.Array.Elements[view.Start+int(idx.Value)]
+		return view.Array.Elements[view.Start+int(idx)]
 	}
 
 	return newError("index operator not supported for type %s", left.Type())

@@ -520,7 +520,8 @@ func (t *FunctionType) Equals(other Type) bool {
 
 // TypeChecker performs type checking on AST nodes
 type TypeChecker struct {
-	returnPlaces map[*TypeScheme]ast.Expression
+	hasWideSequenceBound bool
+	returnPlaces         map[*TypeScheme]ast.Expression
 	// indexDecisionHook, when set (tests), observes every extent decision
 	// indexUnder makes: the live facts, the index, the container, its
 	// type, and the verdict — what typechecker/extents_refinement_test.go
@@ -2559,7 +2560,7 @@ func (tc *TypeChecker) checkSubsliceBuiltin(expr *ast.InvocationExpression) Type
 		if boundType == nil {
 			continue
 		}
-		if prim, ok := boundType.(*PrimitiveType); !ok || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(boundType) {
 			tc.addError(bound, "subslice bounds must be integers, got %s", boundType)
 		}
 	}
@@ -4103,7 +4104,7 @@ func (tc *TypeChecker) checkIndexAssignmentStatement(stmt *ast.IndexAssignmentSt
 		tc.recordRefinedIndexProof(stmt.Target, arr, indexType)
 	}
 	if indexType != nil {
-		if prim, isPrim := indexType.(*PrimitiveType); !isPrim || !tc.isNumericType(prim) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(stmt.Target.Index, "index must be an integer, got %s", indexType)
 		}
 	}
@@ -4710,7 +4711,7 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 			return nil
 		}
 		// Index must be an integer type
-		if !tc.isNumericType(indexType) {
+		if !tc.isSequenceInteger(indexType) {
 			tc.addError(expr.Index, "array index must be numeric type, got %s", indexType)
 			return nil
 		}
@@ -4727,6 +4728,26 @@ func (tc *TypeChecker) checkIndexExpression(expr *ast.IndexExpression) Type {
 	return nil
 }
 
+// isSequenceInteger records whether this program has any bounds wider than
+// a machine word. Ordinary programs need no expression type lookups during
+// index and slice lowering.
+func (tc *TypeChecker) isSequenceInteger(typ Type) bool {
+	if prim, ok := typ.(*PrimitiveType); ok && prim.Name == "u128" {
+		tc.hasWideSequenceBound = true
+	}
+	return tc.isNumericType(typ)
+}
+
+// WideSequenceBound tests the checked source operand by AST identity, including
+// generic instantiations which may share a source position.
+func (tc *TypeChecker) WideSequenceBound(bound ast.Expression) bool {
+	if tc == nil || !tc.hasWideSequenceBound {
+		return false
+	}
+	typ, ok := tc.env.CheckedExpressionType(bound).(*PrimitiveType)
+	return ok && typ.Name == "u128"
+}
+
 func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 	expr.Seq = tc.resolveReturnPlace(expr.Seq)
 	seqType := tc.checkExpression(expr.Seq)
@@ -4740,7 +4761,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if lowType == nil {
 			return nil
 		}
-		if !tc.isNumericType(lowType) {
+		if !tc.isSequenceInteger(lowType) {
 			tc.addError(expr.Low, "slice low bound must be numeric type, got %s", lowType)
 			return nil
 		}
@@ -4751,7 +4772,7 @@ func (tc *TypeChecker) checkSliceExpression(expr *ast.SliceExpression) Type {
 		if highType == nil {
 			return nil
 		}
-		if !tc.isNumericType(highType) {
+		if !tc.isSequenceInteger(highType) {
 			tc.addError(expr.High, "slice high bound must be numeric type, got %s", highType)
 			return nil
 		}

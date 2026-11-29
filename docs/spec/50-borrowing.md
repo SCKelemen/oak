@@ -234,7 +234,7 @@ Known slice/subslice bounds are translated into the same absolute owner coordina
 
 Bounds must be proved statically or checked dynamically in safe code. Out-of-range access is never undefined behavior. This is enforced in the C backend: view/span indexing lowers to trapping bounds-checked helpers, owned-array indexing to a static-length guard, and unknown containers fail closed at compile time. Stores are symmetric: `s[i] = value` writes through spans and owners via bounds-checked trapping stores, and writing through a read-only view is rejected by the type checker.
 
-Exact index-normalization policy (including whether negative indices remain in Oak) is a separate sequence/indexing decision; it does not alter the ownership model.
+Bracket indices and slice endpoints, and the start and count in `subslice`, accept integer operands. Bounds checks use the full mathematical value of the operand, including both words of a `u128`. A negative signed operand is out of range. Bracket slices accept `0 <= lo <= hi <= len`, including an empty slice at the end. The named form accepts `0 <= start <= len` and `0 <= count <= len - start`.
 
 ## 8. Symbolic extents
 

@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"math"
+	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
@@ -109,15 +110,15 @@ func evalBorrowInvocation(name string, call *ast.InvocationExpression, env *obje
 		if isAbrupt(countObj) {
 			return countObj, true
 		}
-		start, okS := startObj.(*object.Integer)
-		count, okN := countObj.(*object.Integer)
-		if !okS || !okN || start.Value < 0 || count.Value < 0 {
+		start, okS := sequenceBound(startObj)
+		count, okN := sequenceBound(countObj)
+		if !okS || !okN {
 			return newError("subslice bounds must be non-negative integers"), true
 		}
-		if start.Value > int64(view.Len) || count.Value > int64(view.Len)-start.Value {
-			return newError("subslice out of range: start %d, len %d over a %d-element %s", start.Value, count.Value, view.Len, view.Type()), true
+		if start > uint64(view.Len) || count > uint64(view.Len)-start {
+			return newError("subslice out of range: start %s, len %s over a %d-element %s", startObj.Inspect(), countObj.Inspect(), view.Len, view.Type()), true
 		}
-		return &object.View{Array: view.Array, Start: view.Start + int(start.Value), Len: int(count.Value), Writable: view.Writable}, true
+		return &object.View{Array: view.Array, Start: view.Start + int(start), Len: int(count), Writable: view.Writable}, true
 	}
 	return nil, false
 }
@@ -159,6 +160,23 @@ func (w window) bytes() ([]byte, bool) {
 	return out, true
 }
 
+// sequenceBound projects an integer onto the range used by sequence guards.
+// A high u128 word maps to a sentinel above every representable length.
+// Signed negatives also exceed the maximum length when read as u64.
+func sequenceBound(value object.Object) (uint64, bool) {
+	switch n := value.(type) {
+	case *object.Integer:
+		return uint64(n.Value), true
+	case *object.U128:
+		if n.Hi != 0 {
+			return math.MaxUint64, true
+		}
+		return n.Lo, true
+	default:
+		return 0, false
+	}
+}
+
 // evalSliceExpression realizes v[lo:hi] over an owned array or a view: a
 // window [lo, hi) with 0 <= lo <= hi <= len, sharing the source's storage.
 // Read-only versus writable is the declared type's business, enforced by
@@ -180,31 +198,36 @@ func evalSliceExpression(expr *ast.SliceExpression, env *object.Environment) obj
 	default:
 		return newError("slice requires an array, view, or span, got %s", source.Type())
 	}
-	lo, hi := int64(0), int64(length)
+	lo, hi := uint64(0), uint64(length)
+	var lowValue, highValue object.Object
+	var ok bool
 	if expr.Low != nil {
-		value := Eval(expr.Low, env)
-		if isAbrupt(value) {
-			return value
+		lowValue = Eval(expr.Low, env)
+		if isAbrupt(lowValue) {
+			return lowValue
 		}
-		integer, ok := value.(*object.Integer)
-		if !ok {
-			return newError("slice bound must be an integer, got %s", value.Type())
+		if lo, ok = sequenceBound(lowValue); !ok {
+			return newError("slice bound must be an integer, got %s", lowValue.Type())
 		}
-		lo = integer.Value
 	}
 	if expr.High != nil {
-		value := Eval(expr.High, env)
-		if isAbrupt(value) {
-			return value
+		highValue = Eval(expr.High, env)
+		if isAbrupt(highValue) {
+			return highValue
 		}
-		integer, ok := value.(*object.Integer)
-		if !ok {
-			return newError("slice bound must be an integer, got %s", value.Type())
+		if hi, ok = sequenceBound(highValue); !ok {
+			return newError("slice bound must be an integer, got %s", highValue.Type())
 		}
-		hi = integer.Value
 	}
-	if lo < 0 || hi < lo || hi > int64(length) {
-		return newError("slice out of range: [%d:%d] over %d elements", lo, hi, length)
+	if hi < lo || hi > uint64(length) {
+		lowText, highText := "0", strconv.Itoa(length)
+		if lowValue != nil {
+			lowText = lowValue.Inspect()
+		}
+		if highValue != nil {
+			highText = highValue.Inspect()
+		}
+		return newError("slice out of range: [%s:%s] over %d elements", lowText, highText, length)
 	}
 	return &object.View{Array: array, Start: base + int(lo), Len: int(hi - lo), Writable: writable}
 }
