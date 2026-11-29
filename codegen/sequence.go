@@ -443,6 +443,9 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 		if e.Operator == "&&" || e.Operator == "||" {
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
 		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return false
+		}
 	case *ast.MatchExpression:
 		if !cg.scalarMatch(e) || cg.captureMatchScrutinee(e) || cg.needsSequencing(e.Scrutinee, tc) {
 			return true
@@ -550,6 +553,9 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			rebuilt := *e
 			rebuilt.Left = left
 			return &rebuilt
+		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return e
 		}
 		members := cg.sequenceGroup([]ast.Expression{e.Left, e.Right}, tc)
 		if members[0] == e.Left && members[1] == e.Right {
