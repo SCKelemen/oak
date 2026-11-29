@@ -248,16 +248,102 @@ func pcgRun() uint64 {
 // ---- uuid ------------------------------------------------------------------
 
 var uuidCount int
-var uuidText []byte
+var uuidText, uuidRaw, uuidCorpusText, uuidOut []byte
 
 func uuidSetup(scale float64) {
 	uuidCount = scaled(scale, 1000000)
 	uuidText = make([]byte, uuidCount*36)
+	uuidRaw = fillBytes(uuidCount*16, 8)
+	uuidCorpusText = make([]byte, uuidCount*36)
+	uuidOut = make([]byte, uuidCount*16)
+	for i := 0; i < uuidCount; i++ {
+		uuidEncode(uuidCorpusText[i*36:i*36+36], uuidRaw[i*16:i*16+16])
+	}
 	for _, w := range workloads {
-		if w.name == "uuid/v7_format" {
+		switch w.name {
+		case "uuid/v7_format", "uuid/format", "uuid/format_simd":
 			w.items, w.bytes = uint64(uuidCount), uint64(uuidCount)*36
+		case "uuid/parse", "uuid/v4", "uuid/v7_monotonic", "uuid/v4_batch", "uuid/v7_monotonic_batch":
+			w.items, w.bytes = uint64(uuidCount), uint64(uuidCount)*16
 		}
 	}
+}
+
+// uuidEncode writes the 8-4-4-4-12 form the way github.com/google/uuid does:
+// encoding/hex over the five groups.
+func uuidEncode(dst, raw []byte) {
+	hex.Encode(dst[0:8], raw[0:4])
+	dst[8] = '-'
+	hex.Encode(dst[9:13], raw[4:6])
+	dst[13] = '-'
+	hex.Encode(dst[14:18], raw[6:8])
+	dst[18] = '-'
+	hex.Encode(dst[19:23], raw[8:10])
+	dst[23] = '-'
+	hex.Encode(dst[24:36], raw[10:16])
+}
+
+// uuidHexValues maps a character to its hexadecimal value, 255 for others
+// (the table github.com/google/uuid parses with).
+var uuidHexValues = func() (t [256]byte) {
+	for i := range t {
+		t[i] = 255
+	}
+	for i := 0; i < 10; i++ {
+		t['0'+i] = byte(i)
+	}
+	for i := 0; i < 6; i++ {
+		t['a'+i] = byte(10 + i)
+		t['A'+i] = byte(10 + i)
+	}
+	return t
+}()
+
+var uuidTextOffsets = [16]int{0, 2, 4, 6, 9, 11, 14, 16, 19, 21, 24, 26, 28, 30, 32, 34}
+
+// uuidDecode parses exactly the 36-character hyphenated form.
+func uuidDecode(dst, text []byte) bool {
+	if len(text) != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-' {
+		return false
+	}
+	for i, x := range uuidTextOffsets {
+		hi, lo := uuidHexValues[text[x]], uuidHexValues[text[x+1]]
+		if hi == 255 || lo == 255 {
+			return false
+		}
+		dst[i] = hi<<4 | lo
+	}
+	return true
+}
+
+func uuidFormat() uint64 {
+	for i := 0; i < uuidCount; i++ {
+		uuidEncode(uuidText[i*36:i*36+36], uuidRaw[i*16:i*16+16])
+	}
+	return fnvBytes(uuidText)
+}
+
+func uuidParse() uint64 {
+	for i := 0; i < uuidCount; i++ {
+		if !uuidDecode(uuidOut[i*16:i*16+16], uuidCorpusText[i*36:i*36+36]) {
+			return 0
+		}
+	}
+	return fnvBytes(uuidOut)
+}
+
+// Version 4 as stdlib/uuid.oak lays it out: two xoshiro words big-endian,
+// then the version and the RFC variant.
+func uuidV4() uint64 {
+	state := seedXoshiro(9)
+	for i := 0; i < uuidCount; i++ {
+		raw := uuidOut[i*16 : i*16+16]
+		binary.BigEndian.PutUint64(raw[0:8], state.next())
+		binary.BigEndian.PutUint64(raw[8:16], state.next())
+		raw[6] = raw[6]&0x0F | 0x40
+		raw[8] = raw[8]&0x3F | 0x80
+	}
+	return fnvBytes(uuidOut)
 }
 
 const lowerHex = "0123456789abcdef"
@@ -289,6 +375,32 @@ func uuidV7Format() uint64 {
 		}
 	}
 	return fnvBytes(uuidText[:at])
+}
+
+// The monotonic generator of stdlib/uuid.oak (RFC 9562 section 6.2, a 42-bit
+// counter after the timestamp): a later clock reading reseeds the counter
+// with 41 random bits, anything else increments it, and a full counter
+// carries into the timestamp. Eight values per millisecond.
+func uuidV7Monotonic() uint64 {
+	state := seedXoshiro(10)
+	var lastMillis, counter uint64
+	for i := 0; i < uuidCount; i++ {
+		now := uint64(1700000000000) + uint64(i/8)
+		seed := state.next()
+		tail := state.next() >> 32
+		switch {
+		case now > lastMillis:
+			lastMillis, counter = now, seed&(1<<41-1)
+		case counter < 1<<42-1:
+			counter++
+		default:
+			lastMillis, counter = lastMillis+1, seed&(1<<41-1)
+		}
+		raw := uuidOut[i*16 : i*16+16]
+		binary.BigEndian.PutUint64(raw[0:8], lastMillis<<16|0x7000|counter>>30)
+		binary.BigEndian.PutUint64(raw[8:16], 1<<63|(counter&(1<<30-1))<<32|tail)
+	}
+	return fnvBytes(uuidOut)
 }
 
 // ---- strings ---------------------------------------------------------------
@@ -458,6 +570,15 @@ func init() {
 	register("random/xoshiro", "go", randomSetup, xoshiroRun)
 	register("random/pcg", "go", randomSetup, pcgRun)
 	register("uuid/v7_format", "go", uuidSetup, uuidV7Format)
+	register("uuid/format", "go", uuidSetup, uuidFormat)
+	register("uuid/format_simd", "go", uuidSetup, uuidFormat)
+	register("uuid/parse", "go", uuidSetup, uuidParse)
+	register("uuid/v4", "go", uuidSetup, uuidV4)
+	register("uuid/v7_monotonic", "go", uuidSetup, uuidV7Monotonic)
+	// The batch workloads produce the same bytes; the Go loops are already
+	// one call over the whole buffer.
+	register("uuid/v4_batch", "go", uuidSetup, uuidV4)
+	register("uuid/v7_monotonic_batch", "go", uuidSetup, uuidV7Monotonic)
 	register("strings/utf8_validate", "go", stringsSetup, utf8Validate)
 	register("strings/utf8_scan", "go", stringsSetup, utf8Scan)
 	register("strings/parse_u64", "go", stringsSetup, parseU64)

@@ -48,6 +48,8 @@ of Oak's median time to Go's.
 | `random/xoshiro` | `random_next` | a Go xoshiro256** in the harness | — | 100,000,000 draws |
 | `random/pcg` | — | `math/rand/v2` PCG (no Oak counterpart; context only) | — | 100,000,000 draws |
 | `uuid/v7_format` | `uuid_v7` + `uuid_format` | a Go implementation of the same layout in the harness | — | 1,000,000 UUIDs |
+| `uuid/format`, `uuid/format_simd`, `uuid/parse` | `uuid_format` (lowercase), `uuidsimd_format` (one call), `uuid_parse` (strict) | `encoding/hex` over the five groups and a 256-entry value table, the way `github.com/google/uuid` formats and parses, written in the harness | a table-driven loop in the bridge (`c_plain`) | 1,000,000 random values and their hyphenated text |
+| `uuid/v4`, `uuid/v7_monotonic`, `uuid/v4_batch`, `uuid/v7_monotonic_batch` | `uuid_v4`, `uuid_v7_monotonic` (eight values per millisecond), and their batch forms (one call; eight per batch for the monotonic one) | a Go implementation of the same layout and counter rule in the harness | the same in C in the bridge (`c_plain`) | 1,000,000 UUIDs |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
 | `time/format_rfc3339`, `time/parse_rfc3339` | `format_rfc3339` (9 fraction digits, `Z`), `parse_rfc3339` | `time.AppendFormat`, `time.Parse(RFC3339Nano)` | — | 1,000,000 instants in ±2^61 ns |

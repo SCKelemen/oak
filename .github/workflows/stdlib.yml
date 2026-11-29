@@ -53,7 +53,9 @@ jobs:
       - name: Test sort, varint, and random
         run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
       - name: Test uuid
-        run: go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+          go run . test --runs 20 --run 'Uuid' examples/testing examples/uuidsecure
       - name: Test crdt
         run: go test ./compiler -run 'TestE2EStdlibCrdt|TestE2EQualifiedRecordSlice|TestE2ECausalFrontier' -count=1
       - name: Test grapheme

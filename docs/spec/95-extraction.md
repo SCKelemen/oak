@@ -857,21 +857,58 @@ the compiler compiles, up to the extractor and the compiler being correct:
   symbol values — `fld_reW8` for a full group, `fld_reW2` … `fld_reW7` for
   the four tail lengths under their canonical bits — and `symbol_val32`
   inverts the value table onto the uppercased byte).
-- `Oak/Stdlib/UuidLaws.lean`: for every one-cell generator state and every
-  sixteen-byte destination, `uuid_v4_spec` — `uuid_v4` succeeds and the
-  value reports version 4 (`uuid_version`) and the RFC variant
-  (`uuid_variant`); `uuid_v7_spec` — for every timestamp below `2^48`,
-  `uuid_v7` succeeds, reports version 7 and the RFC variant, and
-  `uuid_v7_millis` recovers the timestamp; `uuid_format_parse` — for every
-  sixteen-byte value, `uuid_format` writes exactly `textOf upper x` (two
-  digits per byte in the requested case, hyphens at 8, 13, 18, 23) and
-  `uuid_parse` reads it back to the value, in either case. Every loop in the
-  package runs a fixed number of times, so the proofs unroll the extracted
-  loops by simplification; the byte identities are `bv_decide` facts, the
-  two table facts (a symbol decodes to its nibble, a symbol is never a
-  hyphen) are read in the kernel over `Fin 256`, and writing every slot of a
-  fixed-size destination in order is shown to yield a literal array
-  (`overwrite36`, `overwrite16`) that the parser reads at literal positions.
+- `Oak/Stdlib/UuidLaws.lean`: every generator builds its value as two
+  big-endian words and stores them once, so a call reduces to the literal
+  array `words hi lo` (`put_words_eq`) and the field identities are
+  `bv_decide` facts. `Stamped v x` says `uuid_version` reads `v` and
+  `uuid_variant` the RFC variant. For every generator state and every
+  sixteen-byte destination: `uuid_v4_spec`, `uuid_v4_from_bytes_spec`,
+  `uuid_v8_spec` (stamped 4, 4, 8); `uuid_v7_spec`,
+  `uuid_v7_from_bytes_spec` (stamped 7, and `uuid_v7_millis` recovers every
+  timestamp up to `2^48 - 1`); `uuid_v1_spec`, `uuid_v6_spec` (stamped, and
+  `uuid_gregorian_ticks` recovers every 60-bit tick count);
+  `uuid_v3_stamped`, `uuid_v5_stamped` (stamped whenever the call returns:
+  partial correctness, the digest loops are not bounded by a constant) with
+  `uuid_v3_refused`, `uuid_v5_refused`. The monotonic generator is restated
+  as `exhausted`, `advance` and `monoValue`: `uuid_v7_monotonic_ok`,
+  `_range`, `_end`, `_short` (and the four `_from_bytes` forms) say exactly
+  what a call returns in each case, the refusals with the generator, the
+  random state and the destination unchanged; `advance_wf` and
+  `advance_before` say an admitted step leaves a 48-bit timestamp and a
+  42-bit counter and moves (timestamp, counter) strictly forward whatever the
+  record held and whatever the clock did; `monoValue_compare` (through
+  `compare_words`, the sixteen-way first-difference case split of
+  `uuid_compare` on two stored values) says that order is the bytewise
+  order. Together: `uuid_v7_monotonic_increasing` and
+  `uuid_v7_monotonic_from_bytes_increasing` — two successive successful
+  calls on one generator compare `-1`, with no other precondition — and
+  `run_increasing`, the same across any number of admitted steps;
+  `uuid_v7_monotonic_spec` adds version 7, the variant, and a timestamp at
+  or after the clock reading. Text: `uuid_format_eq` (exactly `textOf upper
+  x`), `uuid_parse_text`, `uuid_format_parse` (the identity in either
+  case); `uuid_parse_any_text` and `uuid_parse_any_wrapped` (the hyphenated,
+  32-digit, URN and braced spellings of a value — `textOf`, `simpleOf`,
+  `urnOf`, `bracedOf` — parse back to it); `uuid_parse_any_canonical`,
+  `_simple`, `_urn`, `_braced` (`uuid_parse_any` is the parser of that
+  length on every input, accepted or not); `uuid_parse_framed`, `uuid_parse_simple_framed`,
+  `uuid_parse_urn_framed`, `uuid_parse_braced_framed`,
+  `uuid_parse_any_framed`, `uuid_format_framed` (a refusal returns the
+  destination it was given, for every destination and input);
+  `uuid_v4_short`, `uuid_v7_short`, `uuid_v7_out_of_range`; `uuid_nil_spec`,
+  `uuid_max_spec`. The two table facts (a symbol decodes to its nibble) are
+  read in the kernel over `Fin 256`. Decided in the kernel, not laws: the
+  RFC 9562 Appendix A.1 to A.6 and B.1 vectors (`uuid_v1_rfc_vector` …
+  `uuid_v8_rfc_vector`), the version 3 and 5 ones running the extracted MD5
+  and SHA-1, and `uuid_v4_batch_three`, `uuid_v7_monotonic_batch_three` (a
+  batch of three values is its three single calls, the monotonic one
+  carrying inside the batch). Not proved: that MD5 and SHA-1 are the RFC
+  1321 and FIPS 180-4 functions on every input; that a batch equals its
+  single calls for every length (the induction over the batch loop is not
+  written; differential and property tests cover it); `uuidsecure`, which
+  imports `crypto/drbg`, and `uuidsimd`, which uses the vector library, are
+  not extracted. The `bv_decide` steps
+  depend on that tactic's certificate-checking axioms (`#print axioms` lists
+  them), as they did before this round.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
