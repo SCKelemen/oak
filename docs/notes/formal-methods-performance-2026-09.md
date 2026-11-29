@@ -481,6 +481,50 @@ verifier verdicts. All five map kernels matched a C reference on ARM64 for
 lengths 0 through 256. The Oak and Go solvers agreed node for node across
 17 files in the self-hosted law corpus.
 
+## 4i. Ninth increment landed: bounded diagram memory (2026-11-28)
+
+The darwin/arm64 host job ([arm64-hosts.yml](../../.github/workflows/arm64-hosts.yml))
+timed out in `./compiler` after two hours, a package that takes 18 minutes
+on linux/arm64. One test made the difference.
+`TestE2ENativeStage2ReplicaProvenUnderEscalatedBudget` took 68 s on the
+linux runner (4 cores, 16 GB) and 1,416 s to 3,812 s on the macOS runner
+(3 cores, 7 GB). Under `OAK_VERIFY_BUDGET=high` every variable order may
+grow to sixteen million nodes, every order ran at once, and the run peaked
+at 14.6 GB resident: the macOS runner swapped. A build that opts into the
+escalated budget needed as much memory.
+
+Three changes bound it. None changes a diagram:
+
+- The operation cache overwrites past 2²² entries (64 MiB) instead of
+  growing. A lost entry is recomputed, and the unique table makes the
+  recomputed edge the same edge, so a miss costs time and never a node.
+  The Oak twin's apply cache was already fixed-size and direct-mapped
+  (`prove/solver/bdd.oak`).
+- A unique-table slot holds a node id and its key's hash (8 bytes, from
+  16), and the key is read from the arena when the hashes agree; node
+  fields are 32 bits (12 bytes a node, from 24).
+- The escalated retry runs at most `GOMAXPROCS` orders at once. Orders past
+  the processor count share processors without deciding sooner.
+
+The winning orders still close at 11,249,075 and 11,249,020 nodes, and
+every benchmark circuit has the node count it had. Measured on an M-series
+darwin/arm64 host with the verdict cache off (`OAK_VERIFY_CACHE=0`):
+
+| Run | Before | After |
+| --- | ---: | ---: |
+| Escalated replica proof, 16 processors | 24.2 s, 14.6 GB peak | 22.2 s, 3.9 GB peak |
+| Escalated replica proof, 3 processors | 27.3 s, 13.7 GB peak | 26.7 s, 3.4 GB peak |
+| Five base-budget native verdict tests | 209.9 s, 3.8 GB peak | 199.5 s, 3.2 GB peak |
+| `BenchmarkBDDMul12` (1,063,805 nodes) | 162 ms, 345 MB/op | 146 ms, 239 MB/op |
+| `BenchmarkBDDAdd64` (18,275 nodes) | 521 µs, 3.67 MB/op | 490 µs, 2.36 MB/op |
+| `BenchmarkBDDITE/ternary` | 29.8 µs, 2.11 MB/op | 22.7 µs, 1.58 MB/op |
+
+The five base-budget tests are `TestE2ENativeDispatchingFunctionStaysWithTheCBackend`,
+`TestE2ENativeLiteralsVerdicts`, `TestE2ENativeMapPageProvenByCases`,
+`TestE2ENativeNestedLoopKeepsTheOuterMemoryMarker` and
+`TestE2ENativeNestedZeroingLoopProven`. A numeric `OAK_VERIFY_BUDGET` is now
+capped at 2²⁹ nodes, so that every edge and cache key fits in 32 bits.
+
 ## 5. What carries over from the codec track, unchanged
 
 The discipline is the same one that took the derived JSON decoder from
