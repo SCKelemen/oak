@@ -1,6 +1,6 @@
 import Std
 
-/-! The two representations of `sat_heap_up` in `prove/solver/sat.oak`.
+/-! The two representations of upward and downward sifting in `prove/solver/sat.oak`.
 Heap positions are zero-based and the inverse array records position plus one.
 The two functions here model the separate, in-bounds word regions of the SAT
 layout. Equality of a `State` includes every entry of both regions. -/
@@ -19,7 +19,7 @@ def swap (s : State) (i p : Nat) : State :=
   let y := s.heap p
   ⟨put (put s.heap i y) p x, put (put s.pos x (p+1)) y (i+1)⟩
 
-/-- Move the parent to the child slot and publish its new inverse position. -/
+/-- Move the neighboring entry to the hole and publish its new inverse position. -/
 def slide (s : State) (i p : Nat) : State :=
   let parent := s.heap p
   ⟨put s.heap i parent, put s.pos parent (i+1)⟩
@@ -168,5 +168,124 @@ theorem heldUp_positions (activity : Nat → Nat) (size at_ : Nat) (s : State)
     Positions size (heldUp (satBefore activity) at_ s) := by
   rw [← sat_sift_agrees]
   exact swapUp_positions _ (by intro v; simp [satBefore]) _ _ _ within inv
+
+/-- The source takes the left child unless the right child exists and outranks it. -/
+def bestChild (before : Nat → Nat → Bool) (size i : Nat) (s : State) : Nat :=
+  let left := 2*i + 1
+  let right := left + 1
+  if right < size ∧ before (s.heap right) (s.heap left) = true then right else left
+
+private theorem child_bounds (before : Nat → Nat → Bool) (size i : Nat) (s : State)
+    (internal : i < size / 2) :
+    i < bestChild before size i s ∧ bestChild before size i s < size := by
+  simp only [bestChild]
+  split <;> omega
+
+private theorem bestChild_fill (before : Nat → Nat → Bool) (size i held : Nat) (s : State) :
+    bestChild before size i (fill s i held) = bestChild before size i s := by
+  simp [bestChild, fill, put, show 2*i+1 ≠ i by omega, show 2*i+1+1 ≠ i by omega]
+
+/-- Reference downward sift, swapping the selected child with the parent. -/
+def swapDown (before : Nat → Nat → Bool) (size i : Nat) (s : State) : State :=
+  if _internal : i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) (s.heap i) then swapDown before size c (swap s i c) else s
+  else s
+termination_by size - i
+decreasing_by
+  have := child_bounds before size i s _internal
+  omega
+
+/-- Continue after a child has moved up, publishing the held entry at the final hole. -/
+def holeDown (before : Nat → Nat → Bool) (size held i : Nat) (s : State) : State :=
+  if _internal : i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) held then holeDown before size held c (slide s i c) else fill s i held
+  else fill s i held
+termination_by size - i
+decreasing_by
+  have := child_bounds before size i s _internal
+  omega
+
+/-- A leaf, empty heap or already-correct root incurs no stores. -/
+def heldDown (before : Nat → Nat → Bool) (size i : Nat) (s : State) : State :=
+  if i < size / 2 then
+    let c := bestChild before size i s
+    if before (s.heap c) (s.heap i) then holeDown before size (s.heap i) c (slide s i c) else s
+  else s
+
+private theorem holeDown_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size held i : Nat) (s : State) :
+    swapDown before size i (fill s i held) = holeDown before size held i s := by
+  rw [swapDown, holeDown]
+  by_cases internal : i < size / 2
+  · simp only [dif_pos internal, bestChild_fill]
+    generalize hc : bestChild before size i s = c
+    have bounds := child_bounds before size i s internal
+    rw [hc] at bounds
+    have parent : (fill s i held).heap i = held := by simp [fill, put]
+    have child : (fill s i held).heap c = s.heap c := by simp [fill, put, Nat.ne_of_gt bounds.1]
+    simp only [parent, child]
+    split
+    next win =>
+      rw [swap_hole s i c held (Nat.ne_of_gt bounds.1) (winning_distinct strict win).symm,
+          holeDown_agrees before strict size held c (slide s i c)]
+    next => rfl
+  · simp [internal]
+termination_by size - i
+decreasing_by omega
+
+/-- Exact equality of both arrays, including inactive slots and absent variables.
+    Strictness is enough; a heap-order assumption is unnecessary for equivalence. -/
+theorem siftDown_agrees (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size i : Nat) (s : State) : swapDown before size i s = heldDown before size i s := by
+  rw [swapDown, heldDown]
+  by_cases internal : i < size / 2
+  · simp only [dif_pos internal, if_pos internal]
+    split
+    next win => rw [swap_first _ _ _ (winning_distinct strict win).symm, holeDown_agrees before strict]
+    next => rfl
+  · simp [internal]
+
+theorem sat_siftDown_agrees (activity : Nat → Nat) (size i : Nat) (s : State) :
+    swapDown (satBefore activity) size i s = heldDown (satBefore activity) size i s :=
+  siftDown_agrees _ (by intro v; simp [satBefore]) size i s
+
+/-- Every swap keeps the inverse array exact; inactive and empty calls are no-ops. -/
+theorem swapDown_positions (before : Nat → Nat → Bool) (strict : ∀ v, before v v = false)
+    (size i : Nat) (s : State) (inv : Positions size s) :
+    Positions size (swapDown before size i s) := by
+  rw [swapDown]
+  split
+  next internal =>
+    generalize hc : bestChild before size i s = c
+    have bounds := child_bounds before size i s internal
+    rw [hc] at bounds
+    dsimp only
+    split
+    next win =>
+      exact swapDown_positions before strict size c _ (swap_positions size s inv i c
+        (by omega) bounds.2 (winning_distinct strict win).symm)
+    next => exact inv
+  next => exact inv
+termination_by size - i
+decreasing_by omega
+
+theorem heldDown_positions (activity : Nat → Nat) (size i : Nat) (s : State)
+    (inv : Positions size s) : Positions size (heldDown (satBefore activity) size i s) := by
+  rw [← sat_siftDown_agrees]
+  exact swapDown_positions _ (by intro v; simp [satBefore]) size i s inv
+
+/-- For a live iteration, both child computations fit the source's UInt32
+    arithmetic, including computing a missing right child's index for the test. -/
+theorem children_word (i size : UInt32) (internal : i.toNat < size.toNat / 2) :
+    (i*2+1).toNat = 2*i.toNat+1 ∧ (i*2+1+1).toNat = 2*i.toNat+2 := by
+  have limit := size.toNat_lt
+  have h0 : i.toNat * 2 < 2^32 := by omega
+  have h1 : i.toNat * 2 + 1 < 2^32 := by omega
+  have h2 : i.toNat * 2 + 1 + 1 < 2^32 := by omega
+  simp only [UInt32.toNat_add, UInt32.toNat_mul, UInt32.toNat_one, show (2 : UInt32).toNat = 2 by rfl,
+    Nat.mod_eq_of_lt h0, Nat.mod_eq_of_lt h1, Nat.mod_eq_of_lt h2]
+  omega
 
 end Oak.SATHeap
