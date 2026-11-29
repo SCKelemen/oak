@@ -21,6 +21,7 @@ import (
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -46,7 +47,8 @@ type Session struct {
 
 // NewSession starts an empty session rooted at moduleDir.
 func NewSession(moduleDir string) *Session {
-	return &Session{ModuleDir: moduleDir, IntSize: 64, PtrSize: 64}
+	intBits, ptrBits := target.Host().DataModel()
+	return &Session{ModuleDir: moduleDir, IntSize: intBits, PtrSize: ptrBits}
 }
 
 // Reset forgets every import and declaration.
