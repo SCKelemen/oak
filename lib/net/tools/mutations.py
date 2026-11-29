@@ -71,6 +71,12 @@ def main():
             ("varint.zigzag_decode_i32(u32_trunc_u64(bits))",
              "i32_trunc_i64(varint.zigzag_decode(bits))", "7184"),
         ])
+        check_oak_mutations(args.oak, scratch / "fixed", "protobuf", "examples/protobuf/fixed_test.oak",
+                            "TestFixedScalarWire", [
+            ("endian.write_u32_le(dst, at, value)", "endian.write_u32_be(dst, at, value)", "7261"),
+            ("dst[u32(0):len(dst) - width]", "dst[u32(0):len(dst)]", "7262"),
+            ("last(src, number, u32(5), false)", "last(src, number, u32(1), false)", "7267"),
+        ])
         check_oak_mutations(args.oak, scratch, "url", "examples/text/url_ip_literal_test.oak",
                             "TestUrlIPLiteral", [
             ("valid = !compressed", "valid = true", "274"),

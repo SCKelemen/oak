@@ -87,8 +87,12 @@ call: (channel: grpc.Channel, message: []u8): Result[Bool, status.Code] {
 
 Generated field accessors cover proto3 implicit-presence `string`, `bytes`,
 `bool`, `uint32`, `uint64`, `int32`, `int64`, `sint32`, and `sint64` fields
-on request and response messages. Oak uses `i32` and `i64` for the signed
-types. The generator selects the wire encoding from the schema. For example,
+on request and response messages. They also cover the six fixed-width
+types. Oak maps `fixed32` and `fixed64` to `u32` and `u64`, `sfixed32` and
+`sfixed64` to `i32` and `i64`, and `float` and `double` to `f32` and `f64`.
+The fixed-width accessors read and write little-endian payloads. They preserve
+floating-point bit patterns, including negative zero and NaN payloads.
+The generator selects the wire encoding from the schema. For example,
 `-1` takes ten payload bytes in an `int32` field and one in a `sint32` field.
 Writers return the absolute next output offset. String and bytes readers return
 a window into the input. The caller retains its storage. A missing scalar gets

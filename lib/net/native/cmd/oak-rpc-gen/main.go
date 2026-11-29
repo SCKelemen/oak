@@ -85,6 +85,15 @@ func emitMethod(code *strings.Builder, svc protoreflect.ServiceDescriptor, m pro
 	}
 }
 
+// Each kind here has a matching protobuf.put_<kind> and protobuf.get_<kind>.
+var scalarTypes = map[protoreflect.Kind]string{
+	protoreflect.Int32Kind: "i32", protoreflect.Int64Kind: "i64",
+	protoreflect.Sint32Kind: "i32", protoreflect.Sint64Kind: "i64",
+	protoreflect.Fixed32Kind: "u32", protoreflect.Fixed64Kind: "u64",
+	protoreflect.Sfixed32Kind: "i32", protoreflect.Sfixed64Kind: "i64",
+	protoreflect.FloatKind: "f32", protoreflect.DoubleKind: "f64",
+}
+
 // Generate accessors for proto3 implicit-presence scalars. Whole-message
 // RPC entry points also accept messages encoded with any other codec.
 func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protoreflect.MessageDescriptor) error {
@@ -114,14 +123,6 @@ func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protor
 				}
 				write = fmt.Sprintf("protobuf.put_bytes(dst, offset, %s, %s)", field, value)
 				read = fmt.Sprintf("protobuf.%s(src, %s)", get, field)
-			case protoreflect.Int32Kind, protoreflect.Int64Kind, protoreflect.Sint32Kind, protoreflect.Sint64Kind:
-				typ = "i64"
-				if f.Kind() == protoreflect.Int32Kind || f.Kind() == protoreflect.Sint32Kind {
-					typ = "i32"
-				}
-				resultType = typ
-				write = fmt.Sprintf("protobuf.put_%s(dst, offset, %s, value)", f.Kind(), field)
-				read = fmt.Sprintf("protobuf.get_%s(src, %s)", f.Kind(), field)
 			case protoreflect.Uint64Kind, protoreflect.Uint32Kind, protoreflect.BoolKind:
 				typ, write, read = "u64", "value", ".Ok(bits)"
 				if f.Kind() == protoreflect.Uint32Kind {
@@ -134,7 +135,13 @@ func emitFields(code *strings.Builder, messages map[protoreflect.FullName]protor
 				write = fmt.Sprintf("protobuf.put_uint(dst, offset, %s, %s)", field, write)
 				read = fmt.Sprintf("{\n  bits: u64 = try protobuf.get_uint(src, %s)\n  %s\n}", field, read)
 			default:
-				continue
+				typ = scalarTypes[f.Kind()]
+				if typ == "" {
+					continue
+				}
+				resultType = typ
+				write = fmt.Sprintf("protobuf.put_%s(dst, offset, %s, value)", f.Kind(), field)
+				read = fmt.Sprintf("protobuf.get_%s(src, %s)", f.Kind(), field)
 			}
 			if names[name] {
 				return fmt.Errorf("Oak field accessor name collision: %s", name)
