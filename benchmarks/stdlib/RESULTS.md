@@ -1,5 +1,23 @@
 # Standard library benchmark results
 
+## Length-limited reads, 2026-11-29
+
+Each implementation read 16,384 adjacent 257-byte frames from resident
+memory into a 64-byte buffer. Each frame required five successful reads
+and one EOF probe. The first and last byte of every read contributed to
+the checksum. All implementations agreed. The table gives median time
+across 31 traversals on an Apple M5 Max, macOS 26.6, Apple clang 21 at
+`-O2` and Go 1.27.3. Other jobs were running on the host.
+[Raw timings, checksum and build identifiers](stream-limited-2026-11-29-m5max.json)
+
+| Implementation | ns/frame |
+| --- | ---: |
+| Oak `stream.read_limited` over `stream.read` | 16.78 |
+| C bounded `memcpy` | 14.53 |
+| Go `io.LimitedReader` over `bytes.Reader` | 32.50 |
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_frames --samples 31 --output /tmp/limited.json`.
+
 ## Binary stream copy, 2026-11-29
 
 Oak, C and Go each copied the same cached 64 MiB regular file through a
