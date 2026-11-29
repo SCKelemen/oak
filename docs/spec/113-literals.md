@@ -85,8 +85,11 @@ A clean 64-byte step costs twelve loads, twenty-four lookups per group,
 and one test. With up to sixteen literals, the scanner loads the tables
 once, and a positive step passes its four masks directly to
 verification. For larger sets, a positive step recomputes each group's
-masks and verifies the flagged lanes against that group's literals. The
-last sixty-five bytes or fewer are tried literal by literal.
+masks and verifies the flagged lanes against that group's literals.
+In the remaining sixty-five bytes or fewer, a single literal is compared
+directly. For larger sets the scanner tests the same tables one position
+at a time. A group must admit all three prefix bytes in a common bucket
+before the scanner compares complete literals.
 
 ## 3. The standard library module
 
@@ -113,7 +116,9 @@ predicate holds (`bit_loEntry`, `bit_hiEntry`), the AND of masks has bit
 `b` set exactly when each operand has (`bit_and`), and so the kernel's
 test `(cand & bucket_bit(j)) != 0` on the stored masks is exactly
 `Oak.Teddy.cand` (`bit_candMask`), with soundness restated on the masks
-(`sound_mask`). `spec/lean/Oak/TeddyCount.lean` models the stepping: a
+(`sound_mask`). The theorem `tail_possible_of_occurs` establishes that a match
+has three bytes left to read and its group has a nonzero mask.
+`spec/lean/Oak/TeddyCount.lean` models the stepping: a
 block's verified count is the occurrence count at each of its sixteen
 positions (`block_eq_total`, from `exact`), a step is four blocks, and
 `k` steps plus the tail over `[64 k, n)` are the occurrences over `[0, n)`
