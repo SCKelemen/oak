@@ -380,6 +380,22 @@ static_assert(align_of[Line]() == u32(64))
   operation in it traps (a division by zero), or it reads the layout of a
   type the model cannot place. No claim is handed to the C compiler to
   decide.
+- **One arithmetic decides a claim, or none does.** An operator over
+  untyped literals takes its type from where it stands
+  (`25-type-inference.md` §3a). A claim is decided on such an operator
+  only when that gives its one value: the same value computed exactly,
+  and the same computed at `int` when its literals fit `int`. So
+  `static_assert(u32(16) == 4 * 4)` is decided, and
+  `static_assert(i64(2147483647 + 1) == i64(2147483648))` is not: the sum
+  is 2147483648 beside an `i64` and wraps at `int`, the type an untyped
+  literal has by default and the type the C backend computes a
+  literal-only operator in. Nor is `static_assert(u8(5) < 255 + 1)`: the
+  sum is 0 at `u8` and 256 exactly. A claim decided with one of those
+  values could be contradicted by a program that computes the other, so
+  the diagnostic gives the values and the remedy, a type on one literal
+  (`i64(2147483647) + 1`). A negated literal in a constructor,
+  `i64(-5000000000)`, is one constant of the constructor's type and has
+  one value.
 - A claim that holds is not part of the program. Its statement is removed
   once it is decided, so no lane has to know the form: the native lanes
   lower a function that states a claim, and the WebAssembly profile

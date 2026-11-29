@@ -504,3 +504,293 @@ main: (): i32 = 7
 		}
 	}
 }
+
+// A build checks with the target's data model, where `int` is 32 bits
+// (docs/spec/90-backend.md section 2a). A constructor checks a negated
+// literal once untyped and again at its own type; the second check left the
+// first one's width on the negation, so the stage wrapped
+// `i64(-5000000000)` at 32 bits and `oak build` accepted the first two
+// claims and rejected the third, while `oak vet`, which checks with a
+// 64-bit `int`, decided all three correctly.
+func TestStaticAssertNegatedLiteralKeepsItsConstructorsWidth(t *testing.T) {
+	build := func(claim string) Compilation {
+		return New().WithSource("negated.oak", "static_assert("+claim+")\nmain: (): i32 = 0\n").WithTarget(target.Host())
+	}
+	emitters := map[string]func(Compilation) error{
+		"Check": func(comp Compilation) error { _, err := comp.Check().Get(); return err },
+		"EmitC": func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
+	}
+	for claim, left := range map[string]string{
+		"i64(-5000000000) == i64(-705032704)":   "-5000000000",
+		"i64(-9223372036854775807) == i64(1)":   "-9223372036854775807",
+		"i64(-(-5000000000)) == i64(705032704)": "5000000000",
+	} {
+		for name, emit := range emitters {
+			diagnostics := staticAssertRejection(t, emit(build(claim)))
+			if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "is false: the left side is "+left+" and") {
+				t.Errorf("%s, %s: want the claim rejected with its left side %s, got %v", claim, name, left, diagnostics)
+			}
+		}
+	}
+	for _, claim := range []string{
+		"i64(-9223372036854775807) < i64(0)",
+		"i64(-5000000000) == i64(0) - i64(5000000000)",
+		"i64(-9223372036854775807) - i64(1) == i64(0) - i64(9223372036854775807) - i64(1)",
+		"i64(-2147483649) < i64(-2147483648) && i64(-4294967296) + i64(4294967296) == i64(0)",
+		"-5000000000 + i64(5000000000) == i64(0)",
+	} {
+		for name, emit := range emitters {
+			if err := emit(build(claim)); err != nil {
+				t.Errorf("%s, %s: a claim that holds was rejected: %v", claim, name, err)
+			}
+		}
+	}
+}
+
+// An operator over untyped literals takes its type from where it stands
+// (docs/spec/25-type-inference.md section 3a). A claim is decided on it only
+// when that is its one value: the same computed exactly, and at `int` when
+// its literals fit `int`. `2147483647 + 1` beside an i64 is 2147483648 to
+// the checker and the interpreter and wraps in the `int` the C backend
+// computes it in; `255 + 1` beside a u8 is 0 in Oak and 256 in a C
+// comparison. Deciding either would let a claim hold that a compiled
+// program contradicts, so the stage says the claim cannot be decided, and
+// what to write.
+func TestStaticAssertRefusesUntypedArithmeticWithMoreThanOneValue(t *testing.T) {
+	build := func(claim string) Compilation {
+		return New().WithSource("untyped.oak", "static_assert("+claim+")\nmain: (): i32 = 0\n").WithTarget(target.Host())
+	}
+	for claim, want := range map[string]string{
+		"i64(2147483647 + 1) == i64(2147483648)": "2147483647 + 1 is arithmetic over untyped literals and has more than one value: 2147483648 at i64, -2147483648 at int, the type of an untyped literal",
+		"u64(65536 * 65536) > u64(0)":            "65536 * 65536 is arithmetic over untyped literals and has more than one value: 4294967296 at u64, 0 at int",
+		"u8(5) < 255 + 1":                        "255 + 1 is arithmetic over untyped literals and has more than one value: 0 at u8, 256 exactly",
+		"u8(255 + 1) == u8(0)":                   "255 + 1 is arithmetic over untyped literals and has more than one value: 0 at u8, 256 exactly",
+		"-4294967295 < 0":                        "-4294967295 is arithmetic over untyped literals and has more than one value: 1 at i32, -4294967295 exactly",
+		"2147483647 + 1 > 0":                     "2147483647 + 1 is arithmetic over untyped literals and has more than one value: -2147483648 at i32, 2147483648 exactly",
+		"i8(-(-128)) == i8(-128)":                "-(-128) is arithmetic over untyped literals and has more than one value: -128 at i8, 128 exactly",
+	} {
+		_, err := build(claim).EmitC().Get()
+		diagnostics := staticAssertRejection(t, err)
+		if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Title, "static_assert cannot be decided at compile time: "+want) ||
+			!strings.Contains(diagnostics[0].Title, "give one of its literals a type") {
+			t.Errorf("%s: want the refusal %q, got %v", claim, want, err)
+		}
+	}
+	// Untyped arithmetic with one value is decided.
+	for _, claim := range []string{
+		"1 + 1 == 2",
+		"u32(16) == 4 * 4",
+		"u32(4 + 4 + 8) == u32(16)",
+		"i64(-5000000000 / 2) == i64(0) - i64(2500000000)",
+		"u64(4294967295 + 1) == u64(4294967296)",
+		"i64(-(5000000000 + 1)) == i64(0) - i64(5000000001)",
+	} {
+		if _, err := build(claim).EmitC().Get(); err != nil {
+			t.Errorf("%s: a claim over untyped arithmetic with one value was rejected: %v", claim, err)
+		}
+	}
+}
+
+// literalAgreementCases are constant expressions built from literals at the
+// edges of the integer types: negated literals in constructors, untyped
+// arithmetic in constructors and beside typed operands, and comparisons.
+func literalAgreementCases() [][2]string {
+	var cases [][2]string
+	add := func(typ string, exprs ...string) {
+		for _, expr := range exprs {
+			cases = append(cases, [2]string{typ, expr})
+		}
+	}
+	for _, b := range []string{"1", "128", "255", "256", "32768", "65536", "2147483647", "2147483648", "2147483649", "4294967295", "4294967296", "4294967297", "5000000000", "9223372036854775807"} {
+		add("i64", "i64(-"+b+")", "i64(-(-"+b+"))", "i64(-"+b+") - i64(1)", "i64(-"+b+") + 1", "-"+b+" + i64(1)", "i64(1) - "+b,
+			"i64(2) * -"+b, "-"+b+" * i64(2)", "i64("+b+" + 1)", "i64("+b+" * 2)", "i64(-"+b+" - 1)", "i64(-("+b+" + 1))", "i64(-"+b+" / 3)")
+		add("u64", "u64("+b+" + 1)", "u64("+b+" * 2)", "u64("+b+") + 1", "1 + u64("+b+")", "u64(1) - u64("+b+")")
+		add("Bool", "i64(-"+b+") < i64(0)", "-"+b+" < i64(0)", "i64(0) > -"+b, "u64("+b+" + 1) > u64("+b+")", b+" + 1 > "+b, "-"+b+" < 0", "-"+b+" - 1 < -"+b)
+	}
+	add("i8", "i8(-128)", "i8(-(-128))", "i8(-128) - i8(1)", "i8(127 + 1)", "i8(-127 - 1)")
+	add("i16", "i16(-32768)", "i16(-32768) - i16(1)")
+	add("i32", "i32(-2147483648)", "i32(-(-2147483648))", "i32(-2147483648) - 1", "i32(-2147483647 - 1)", "i32(1 - 2147483648)", "i32(46341 * 46341)", "i32(-7) / 2", "i32(100) - 200")
+	add("u8", "u8(255) + u8(1)", "u8(200) + 100", "u8(255 + 1)", "u8(100 + 100)", "u8(0) - 1", "^u8(0)", "u8(7) % 4", "u8(1) << u8(7)", "u8(240) | 15")
+	add("u16", "u16(u8(255) + u8(1))", "u16(65535) * u16(65535)", "u16(256 * 256)", "u16(^u8(0))")
+	add("u32", "u32(65536 * 65536)", "u32(65535 * 65537)", "u32(4294967295) + 1", "u32(2147483647 + 1)", "u32(1) << u32(31)", "u32(4 + 4 + 8)")
+	add("u64", "u64(65536 * 65536)", "u64(18446744073709551615) + 1", "u64(0) - 1", "u64(^u32(0))", "u64(100 * 100)")
+	add("i64", "i64(65536 * 65536)", "i64(100 * 100)", "i64(-100 * 100)", "-i64(5)", "-(i64(-9223372036854775807) - i64(1))", "i64(i32(-2147483648)) - 1")
+	add("Bool", "u8(200) + u8(100) > u8(250)", "255 + 1 == 256", "65536 * 65536 == 0", "1 + 1 == 2", "u8(5) < 255 + 1", "u32(5) < 4294967295 + 1",
+		"i32(5) > -2147483648", "^u8(0) == 255", "i64(-1) < 0", "u64(0) - 1 > 9223372036854775807")
+	return cases
+}
+
+// The stage and the compiled program agree on every constant expression the
+// stage decides: for each case the interpreter's value under the checker's
+// widths, which is what a claim is decided with, is the value the C lane
+// computes at run time, under the build's data model. A case the stage
+// refuses is exempt, and is the reason it is refused: several of them
+// compute something else when compiled. On 83b7ea80 the negated literals
+// past 32 bits disagreed (the stage wrapped them), and nothing was refused.
+func TestStaticAssertAgreesWithTheCompiledProgram(t *testing.T) {
+	host := target.Host()
+	bits := func(typ, name string) string {
+		switch typ {
+		case "i64":
+			return "u64_bits_i64(" + name + ")"
+		case "i32", "i16", "i8":
+			return "u64_bits_i64(i64(" + name + "))"
+		case "u8", "u16", "u32":
+			return "u64(" + name + ")"
+		}
+		return name
+	}
+	type decided struct {
+		typ, expr string
+		value     uint64 // the value's 64 bits, sign-extended; 0 or 1 for a Bool
+	}
+	var agree []decided
+	refused := map[string]bool{}
+	for _, c := range literalAgreementCases() {
+		typ, expr := c[0], c[1]
+		src := fmt.Sprintf("static_assert((%s) == (%s))\nmain: (): i32 {\n  x: %s = %s\n  0\n}\n", expr, expr, typ, expr)
+		model, err := New().WithSource("literal.oak", src).WithTarget(host).Check().Get()
+		var rejected *DiagnosticError
+		switch {
+		case err == nil:
+		case errors.As(err, &rejected) && rejected.Phase == "static_assert" && strings.Contains(err.Error(), "cannot be decided at compile time"):
+			refused[expr] = true
+			continue
+		case errors.As(err, &rejected) && rejected.Phase == "typecheck":
+			continue // not a program: the checker refuses the expression
+		default:
+			t.Fatalf("%s: %v", expr, err)
+		}
+		var initializer ast.Expression
+		for _, statement := range model.Tree.Root.Statements {
+			if function, isFunction := statement.(*ast.FunctionStatement); isFunction && function.Name.Value == "main" {
+				initializer = function.Body.(*ast.BlockExpression).Block.Statements[0].(*ast.VariableDeclaration).Value
+			}
+		}
+		env := object.NewEnvironment()
+		env.SetCheckedTypes(model.TypeChecker)
+		switch value := evaluator.Eval(initializer, env).(type) {
+		case *object.Integer:
+			agree = append(agree, decided{typ, expr, uint64(value.Value)})
+		case *object.Boolean:
+			truth := uint64(0)
+			if value.Value {
+				truth = 1
+			}
+			agree = append(agree, decided{typ, expr, truth})
+		default:
+			t.Fatalf("%s: the stage decided a claim over it but its value is %v", expr, value)
+		}
+	}
+
+	// What must be decided, and with which value: the negated literals at
+	// the 32-bit and 64-bit edges and their compositions.
+	for expr, want := range map[string]uint64{
+		"i64(-9223372036854775807)":          1<<63 + 1,
+		"i64(-9223372036854775807) - i64(1)": 1 << 63,
+		"i64(-2147483649)":                   1<<64 - 2147483649,
+		"i64(-4294967296)":                   1<<64 - 4294967296,
+		"i64(-4294967297)":                   1<<64 - 4294967297,
+		"i64(-5000000000)":                   1<<64 - 5000000000,
+		"i64(-(-5000000000))":                5000000000,
+		"-5000000000 * i64(2)":               1<<64 - 10000000000,
+		"i64(2) * -5000000000":               1<<64 - 10000000000,
+		"i64(-5000000000 / 3)":               1<<64 - 1666666666,
+		"i32(-2147483648)":                   1<<64 - 2147483648,
+		"u64(0) - 1":                         1<<64 - 1,
+		"u64(4294967295 + 1)":                4294967296,
+	} {
+		found := false
+		for _, d := range agree {
+			if d.expr == expr {
+				found = true
+				if d.value != want {
+					t.Errorf("%s: the stage computes %d (as 64 bits), want %d", expr, d.value, want)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s: not decided (refused: %v)", expr, refused[expr])
+		}
+	}
+	// What must be refused: untyped arithmetic with more than one value.
+	for _, expr := range []string{"i64(2147483647 + 1)", "u64(65536 * 65536)", "u32(65536 * 65536)", "u8(5) < 255 + 1", "-4294967296 < 0", "-2147483648 - 1 < -2147483648", "i8(-(-128))"} {
+		if !refused[expr] {
+			t.Errorf("%s: the stage decides it, but it has more than one value", expr)
+		}
+	}
+	if len(agree) < 250 || len(refused) < 20 {
+		t.Fatalf("the sweep is too small to mean anything: %d decided, %d refused", len(agree), len(refused))
+	}
+
+	// The compiled program, in batches: its exit status is the 1-based
+	// index of the first expression it computes differently, or 0.
+	const batch = 120
+	for start := 0; start < len(agree); start += batch {
+		remaining := agree[start:min(start+batch, len(agree))]
+		for len(remaining) > 0 {
+			var program strings.Builder
+			program.WriteString("main: (): i32 {\n  first: i32 = 0\n")
+			for i, d := range remaining {
+				same := fmt.Sprintf("%s == u64(%d)", bits(d.typ, fmt.Sprintf("x%d", i)), d.value)
+				if d.typ == "Bool" {
+					same = fmt.Sprintf("x%d == %v", i, d.value == 1)
+				}
+				fmt.Fprintf(&program, "  x%d: %s = %s\n  (first == 0 && !(%s)) ? { first = %d }\n", i, d.typ, d.expr, same, i+1)
+			}
+			program.WriteString("  first\n}\n")
+			_, code, abnormal := buildAndRunFrom(t, "literal", New().WithSource("literal.oak", program.String()).WithTarget(host))
+			if abnormal {
+				t.Fatalf("the compiled program trapped:\n%s", program.String())
+			}
+			if code == 0 {
+				break
+			}
+			disagreeing := remaining[code-1]
+			t.Errorf("%s: the stage decides claims with %d (as 64 bits) and the compiled program computes another value", disagreeing.expr, disagreeing.value)
+			remaining = remaining[code:]
+		}
+	}
+	t.Logf("%d expressions decided and compiled alike, %d refused", len(agree), len(refused))
+}
+
+// The width the checker records for a negated literal is read by more than
+// the stage: the native and WebAssembly lanes fold a constant global with
+// the same interpreter, and the native lane lowers a local's negation at
+// the recorded width. Every lane computes these constants at their
+// constructor's type.
+func TestNegatedLiteralConstantsKeepTheirType(t *testing.T) {
+	const src = `
+g: i64 = i64(-5000000000)
+lowest: i64 = i64(-9223372036854775807) - i64(1)
+below: i64 = i64(-4294967297)
+main: (): i32 {
+  a: i64 = i64(-5000000000)
+  b: i64 = i64(-2147483649)
+  7 + (g == i64(0) - i64(5000000000) ? 0 | 1) + (lowest < i64(0) && lowest - i64(1) > i64(0) ? 0 | 2) +
+    (below == i64(0) - i64(4294967297) ? 0 | 4) + (a == g ? 0 | 8) + (b == i64(0) - i64(2147483649) ? 0 | 16)
+}
+`
+	comp := New().WithSource("constants.oak", src).WithTarget(target.Host())
+	if _, code, abnormal := buildAndRunFrom(t, "constants_c", comp); abnormal || code != 7 {
+		t.Errorf("C lane: exit = (%d, abnormal=%v), want 7", code, abnormal)
+	}
+	if target.Host().Arch == target.ArchArm64 {
+		if _, code, abnormal := buildAndRunFrom(t, "constants_native", comp.WithNativeBodies().WithNativeAsm()); abnormal || code != 7 {
+			t.Errorf("native lane: exit = (%d, abnormal=%v), want 7", code, abnormal)
+		}
+	}
+	model, err := comp.Check().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
+	if failed, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
+		t.Fatalf("interpreter: %s", failed.Message)
+	}
+	call := parser.New(layout.New(scanner.New("main()"))).ParseProgram()
+	if result, isInt := evaluator.Eval(call, env).(*object.Integer); !isInt || result.Value != 7 {
+		t.Errorf("interpreter: main() = %v, want 7", evaluator.Eval(call, env).Inspect())
+	}
+}

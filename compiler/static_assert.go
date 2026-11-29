@@ -16,6 +16,15 @@ package compiler
 // backend runs: `oak vet`, every build lane, the tests and the prover report
 // the same diagnostic.
 //
+// One arithmetic decides a claim, or none does. An operator over untyped
+// literals takes its type from where it stands
+// (docs/spec/25-type-inference.md section 3a), and not every reading of it
+// gives that value: `2147483647 + 1` is 2147483648 beside an i64 and wraps
+// at `int`, the type an untyped literal has by default and the type the C
+// backend still computes such an operator in. A claim that rests on an
+// operator with more than one reading is refused (untypedReadings); the
+// author gives a literal its type.
+//
 // A claim that holds leaves nothing behind. Its statement is removed, so
 // no lane has to know the form: the native lanes lower a function that
 // states one, the WebAssembly profile admits a module that states one, and
@@ -97,6 +106,8 @@ type staticAsserts struct {
 	root        *ast.Program
 	model       *layoutModel
 	env         *object.Environment
+	exact       *object.Environment // no widths: the interpreter's untyped 64-bit integers
+	atInt       *object.Environment // every operator at the default literal type
 	diagnostics []*diagnostic.Diagnostic
 	// reported holds the diagnostics already made, by place and text: a
 	// helper inlined into its callers states its claim once per copy.
@@ -276,6 +287,10 @@ func (d *staticAsserts) decide(call *ast.InvocationExpression) bool {
 		d.report(claim, fmt.Sprintf("static_assert cannot be decided at compile time: %v", unplaced), nil)
 		return false
 	}
+	if readings := d.untypedReadings(claim); readings != "" {
+		d.report(claim, "static_assert cannot be decided at compile time: "+readings, facts)
+		return false
+	}
 	switch result := evaluator.Eval(claim, d.environment()).(type) {
 	case *object.Boolean:
 		if !result.Value {
@@ -313,6 +328,107 @@ func decidedToken(claim ast.Expression) token.Token {
 	tok.Literal = "true"
 	tok.Synthetic = true
 	return tok
+}
+
+// untypedReadings finds an operator over untyped literals in the claim that
+// does not have one value, and says what its values are; "" when every
+// such operator has one.
+//
+// A literal-only expression takes its type from its context, and the
+// interpreter evaluates it at the width the checker recorded there. That
+// is the claim's value only if nothing else could be: the same expression
+// computed exactly, and computed at `int` when every literal in it fits
+// `int` (the reading it has with no context, and the one the C backend
+// emits for a literal-only operator, docs/notes/v1-review-2026-11/
+// redteam-arith-types.md finding 3). Where the readings differ, a claim
+// decided with one of them would be contradicted by a program computing
+// another, so the claim is not decided. A bare literal has one reading:
+// the checker holds it to its type's range.
+func (d *staticAsserts) untypedReadings(expr ast.Expression) string {
+	if typechecker.IsLiteralOnlyExpression(expr) {
+		if _, bare := expr.(*ast.IntegerLiteral); bare {
+			return ""
+		}
+		return d.literalReadings(expr)
+	}
+	switch e := expr.(type) {
+	case *ast.PrefixExpression:
+		return d.untypedReadings(e.Right)
+	case *ast.InfixExpression:
+		if readings := d.untypedReadings(e.Left); readings != "" {
+			return readings
+		}
+		return d.untypedReadings(e.Right)
+	case *ast.InvocationExpression:
+		if _, isQuery := d.layoutQuery(e); isQuery {
+			return ""
+		}
+		for _, argument := range e.Arguments {
+			if readings := d.untypedReadings(argument); readings != "" {
+				return readings
+			}
+		}
+	}
+	return ""
+}
+
+// literalReadings evaluates one literal-only expression three ways, each
+// with the interpreter: at the widths the checker recorded for it, with no
+// widths at all (exactly, in 64 bits), and at `int`.
+func (d *staticAsserts) literalReadings(expr ast.Expression) string {
+	here, isInteger := evaluator.Eval(expr, d.environment()).(*object.Integer)
+	if !isInteger {
+		// A trap is reported when the claim itself is evaluated.
+		return ""
+	}
+	if d.exact == nil {
+		d.exact = object.NewEnvironment()
+		d.atInt = object.NewEnvironment()
+		defaultType := d.tc.FixedWidthName("int")
+		d.atInt.SetArithmeticWidths(func(token.Token) (string, bool) { return defaultType, true })
+	}
+	typed := "where it stands"
+	if tok, positioned := ast.ExpressionToken(expr); positioned {
+		if name, recorded := d.tc.ArithmeticType(tok); recorded {
+			typed = "at " + name
+		}
+	}
+	differs := func(reading object.Object, name string) string {
+		value := "no value"
+		switch r := reading.(type) {
+		case *object.Integer:
+			if r.Value == here.Value {
+				return ""
+			}
+			value = r.Inspect()
+		case *object.Error:
+			value = "a trap (" + r.Message + ")"
+		}
+		return fmt.Sprintf("%s is arithmetic over untyped literals and has more than one value: %s %s, %s %s; give one of its literals a type (docs/spec/25-type-inference.md section 3a)",
+			d.render(expr), here.Inspect(), typed, value, name)
+	}
+	if readings := differs(evaluator.Eval(expr, d.exact), "exactly"); readings != "" {
+		return readings
+	}
+	if d.literalsFitInt(expr) {
+		return differs(evaluator.Eval(expr, d.atInt), "at int, the type of an untyped literal")
+	}
+	return ""
+}
+
+// literalsFitInt reports whether every literal of a literal-only expression
+// is in the range of `int`, so the expression can be computed at `int`.
+func (d *staticAsserts) literalsFitInt(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		bits, err := strconv.Atoi(strings.TrimPrefix(d.tc.FixedWidthName("int"), "i"))
+		return err == nil && !e.Wide && e.Value >= 0 && (bits >= 64 || e.Value < int64(1)<<(bits-1))
+	case *ast.PrefixExpression:
+		return d.literalsFitInt(e.Right)
+	case *ast.InfixExpression:
+		return d.literalsFitInt(e.Left) && d.literalsFitInt(e.Right)
+	}
+	return false
 }
 
 // report records one diagnostic at the claim, once per place and text.
@@ -396,6 +512,9 @@ func (d *staticAsserts) render(expr ast.Expression) string {
 	case *ast.Boolean:
 		return strconv.FormatBool(e.Value)
 	case *ast.PrefixExpression:
+		if _, nested := e.Right.(*ast.PrefixExpression); nested {
+			return e.Operator + "(" + d.render(e.Right) + ")"
+		}
 		return e.Operator + operand(e.Right)
 	case *ast.InfixExpression:
 		return operand(e.Left) + " " + e.Operator + " " + operand(e.Right)
