@@ -56,7 +56,7 @@ func AnalyzeLoopRewriteEligibility(fn *ast.FunctionStatement, functions map[stri
 	var visit func([]ast.Statement, lengthClasses)
 	visit = func(statements []ast.Statement, equal lengthClasses) {
 		var previous ast.Statement
-		for _, statement := range statements {
+		for index, statement := range statements {
 			switch current := statement.(type) {
 			case *ast.WhileStatement:
 				if reduction, ok := recognizeReduction(current, types, body); ok {
@@ -65,7 +65,7 @@ func AnalyzeLoopRewriteEligibility(fn *ast.FunctionStatement, functions map[stri
 						found.VectorReduction = true
 					}
 				}
-				if _, ok := recognizeMap(current, previous, types, spans, equal, body, tc); ok {
+				if _, ok := recognizeMap(current, statements[:index], types, spans, equal, body, tc); ok {
 					found.VectorMap = true
 				}
 				if _, ok := recognizeFold(current, previous, types, spans, equal, body); ok {

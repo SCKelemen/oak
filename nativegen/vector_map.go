@@ -149,14 +149,12 @@ func vectorizeMaps(fn *ast.FunctionStatement, body ast.Expression, tc *typecheck
 	var rewrite func(stmts []ast.Statement, equal lengthClasses) []ast.Statement
 	rewrite = func(stmts []ast.Statement, equal lengthClasses) []ast.Statement {
 		var out []ast.Statement
-		var prev ast.Statement
-		for _, stmt := range stmts {
+		for index, stmt := range stmts {
 			switch s := stmt.(type) {
 			case *ast.WhileStatement:
-				if m, ok := recognizeMap(s, prev, types, spans, equal, body, tc); ok {
+				if m, ok := recognizeMap(s, stmts[:index], types, spans, equal, body, tc); ok {
 					out = append(out, vectorizedMap(m, unroll)...)
 					changed = true
-					prev = stmt
 					continue
 				}
 				if s.Body != nil {
@@ -177,7 +175,6 @@ func vectorizeMaps(fn *ast.FunctionStatement, body ast.Expression, tc *typecheck
 				s.Statements = rewrite(s.Statements, equal)
 			}
 			out = append(out, stmt)
-			prev = stmt
 		}
 		return out
 	}
@@ -264,10 +261,35 @@ func lengthFactsOf(cond ast.Expression, equal lengthClasses) lengthClasses {
 	return out
 }
 
+// localMapLength recognizes a length snapshot in the loop's own block.
+// Only a constant index declaration may separate the snapshot and the loop.
+// Thus neither the length nor its source descriptor can change in between.
+func localMapLength(bound ast.Expression, index string, before []ast.Statement) (string, bool) {
+	name, named := bound.(*ast.Identifier)
+	if !named || name.Value == index || len(before) == 0 {
+		return "", false
+	}
+	decl, ok := before[len(before)-1].(*ast.VariableDeclaration)
+	if !ok || decl.Name == nil {
+		return "", false
+	}
+	if decl.Name.Value == index {
+		if _, constant := constantValue(decl.Value); !constant || len(before) < 2 {
+			return "", false
+		}
+		decl, ok = before[len(before)-2].(*ast.VariableDeclaration)
+	}
+	if !ok || decl.Name == nil || decl.Name.Value != name.Value || (decl.Type != nil && decl.Type.String() != "u32") {
+		return "", false
+	}
+	source, length := lenOf(decl.Value)
+	return source, length && source != index && source != name.Value
+}
+
 // recognizeMap reads a while statement as an element-wise map over span
-// parameters; prev is the statement before it, equal the spans known to
+// parameters; before is the preceding block prefix, equal the spans known to
 // have the same length where it stands.
-func recognizeMap(loop *ast.WhileStatement, prev ast.Statement, types map[string]ast.Expression, spans map[string]span, equal lengthClasses, body ast.Expression, tc *typechecker.TypeChecker) (mapLoop, bool) {
+func recognizeMap(loop *ast.WhileStatement, before []ast.Statement, types map[string]ast.Expression, spans map[string]span, equal lengthClasses, body ast.Expression, tc *typechecker.TypeChecker) (mapLoop, bool) {
 	cond, isInfix := loop.Condition.(*ast.InfixExpression)
 	if !isInfix || cond.Operator != "<" || loop.Body == nil || len(loop.Body.Statements) != 2 {
 		return mapLoop{}, false
@@ -278,7 +300,13 @@ func recognizeMap(loop *ast.WhileStatement, prev ast.Statement, types map[string
 	}
 	src, isLen := lenOf(cond.Right)
 	if !isLen {
-		return mapLoop{}, false
+		src, isLen = localMapLength(cond.Right, idx.Value, before)
+		if !isLen {
+			return mapLoop{}, false
+		}
+		// This snapshot establishes the extent of its own span. Reads and
+		// writes in the new form must use that same descriptor.
+		equal = nil
 	}
 	store, isStore := loop.Body.Statements[0].(*ast.IndexAssignmentStatement)
 	step, isStep := loop.Body.Statements[1].(*ast.AssignmentStatement)
@@ -335,6 +363,10 @@ func recognizeMap(loop *ast.WhileStatement, prev ast.Statement, types map[string
 	}
 	// Not the remainder loop of a map this rewrite made: that follows a
 	// loop under the slack guard over the same span and index.
+	var prev ast.Statement
+	if len(before) > 0 {
+		prev = before[len(before)-1]
+	}
 	if prevLoop, isLoop := prev.(*ast.WhileStatement); isLoop {
 		for _, fact := range loopFactsOf(prevLoop.Condition) {
 			if fact.span == src && fact.index == idx.Value && fact.slack == lanes {
