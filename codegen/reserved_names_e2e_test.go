@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -180,6 +181,71 @@ main: (): i32 {
 //@declarations
 `
 
+// helperPrograms make the backend emit the helpers the feature program
+// above leaves out, because they need a header that is not ISO C or a
+// target the test host may not be: the vector and arm64 libraries, the
+// atomic cells, and the host boundary's shims. They are only emitted, not
+// built: TestEmitterNamesAreReserved reads the helper names off the C text.
+var helperPrograms = map[string]string{
+	"simd": `
+zq_contains16: (zq_v: []u8, zq_needle: u8): Bool {
+  zq_chunk: simd.U8x16 = simd.load_u8x16(zq_v, u32(0))
+  zq_hits: simd.U8x16 = simd.eq_u8x16(zq_chunk, simd.splat_u8x16(zq_needle))
+  simd.any_u8x16(zq_hits)
+}
+
+zq_fill16: (zq_s: [*]u8): () {
+  simd.store_u8x16(zq_s, u32(0), simd.splat_u8x16(u8(66)))
+}
+
+main: (): i32 {
+  zq_out: [16]u8
+  zq_fill16(span(&zq_out))
+  assert(arm64.uaddlv_u8x16(simd.splat_u8x16(u8(1))) == u32(16))
+  assert(arm64.clz32(u32(0)) == u32(32))
+  assert(arm64.rev32(arm64.rev32(u32(287454020))) == u32(287454020))
+  assert(arm64.rbit64(arm64.rbit64(u64(9))) == u64(9))
+  assert(zq_contains16(view(&zq_out), u8(66)))
+  i32(zq_out[0]) - 24
+}
+`,
+	"atomics": `
+zq_counter: Atomic[u64]
+
+zq_ordered: (): u64 {
+  atomic_store_release(zq_counter, u64(1))
+  atomic_fence_acq_rel()
+  atomic_fetch_add_seq_cst(zq_counter, u64(1))
+}
+
+zq_bump: (): u64 = atomic_fetch_add_relaxed(zq_counter, u64(1))
+
+zq_read: (): u64 = atomic_load_acquire(zq_counter)
+
+main: (): i32 {
+  zq_before: u64 = zq_ordered()
+  zq_again: u64 = zq_bump()
+  zq_before + zq_again + zq_read() == u64(6) ? 42 | 1
+}
+`,
+	"host": `
+zq_putchar: (zq_ch: c.Int): c.Int = c.extern("putchar")
+zq_write: (zq_fd: c.Int64, zq_data: c.Ptr, zq_count: c.Size): c.Int64 = c.extern("oak_host_write_call")
+zq_args: (): c.Int32 = c.extern("oak_host_arg_count")
+
+zq_emit: (zq_bytes: []u8): () {
+  _ = zq_write(c.Int64(i64(1)), c.span_of(zq_bytes))
+}
+
+main: (): i32 {
+  zq_text: []u8 = str_bytes("OK\n")
+  zq_emit(zq_text)
+  _ = zq_putchar(c.Int(10))
+  41 + i32(zq_args())
+}
+`,
+}
+
 // c99Keywords and c11Keywords are the keywords of ISO C99 6.4.1 and the
 // ones C11 added, written out here rather than read from the backend's
 // table, so the test does not take the implementation's word for them.
@@ -224,15 +290,18 @@ var instanceArguments = []string{"u8", "u16", "u32", "u64", "i8", "i16", "i32", 
 // TestReservedNamesBuildAndRun is the acceptance test of compiler-pipeline
 // F4 (docs/notes/v1-review-2026-11/compiler-pipeline.md): a program that
 // declares every C keyword, every identifier the emitted C defines or uses,
-// and every runtime helper name, as a local, a parameter, a function, a
-// record field, a type and a generic function, builds and runs.
+// and every runtime helper name builds and runs, with the names declared
+// as locals, top-level bindings, binders, parameters, functions, record
+// fields, types, variants and generic functions, and as generic functions
+// whose instances are spelled like a helper. One program is built per
+// position, since Oak has one namespace and no shadowing.
 //
 // The names are read from the C the backend writes for the feature program
 // above, so a helper added to the emitter joins the test by being emitted.
-// A name the Oak front end refuses in a position (an Oak keyword, a
-// redeclaration of the program's own names) is left out of that position:
-// the defect is a program the front end accepts and the C compiler does
-// not.
+// A name the Oak front end refuses in a position (an Oak keyword, a builtin
+// type as a type, a function that would replace an intrinsic the feature
+// program calls) is left out of that position: the defect is a program the
+// front end accepts and the C compiler does not.
 func TestReservedNamesBuildAndRun(t *testing.T) {
 	cc, err := exec.LookPath("cc")
 	if err != nil {
@@ -308,6 +377,66 @@ func TestReservedNamesBuildAndRun(t *testing.T) {
 			t.Logf("%s: %d of %d names built and ran", position.name, len(accepted), len(candidates))
 		})
 	}
+}
+
+// TestEmitterNamesAreReserved holds the symbol mapping against the C the
+// backend writes: every name the emitter spells under oak_ that is not a
+// declaration of the program must be one a program's function or type of
+// that name is moved away from. A helper the tables of identifiers.go do
+// not know fails here by being emitted, on any host, without a C compiler.
+func TestEmitterNamesAreReserved(t *testing.T) {
+	programs := map[string]string{"features": strings.NewReplacer("//@declarations", "", "//@calls", "").Replace(reservedNamesProgram)}
+	for name, source := range helperPrograms {
+		programs[name] = source
+	}
+	spelled := regexp.MustCompile(`\boak_[A-Za-z0-9_]+`)
+	for name, source := range programs {
+		t.Run(name, func(t *testing.T) {
+			generated, err := compiler.New().WithSource(name+".oak", source).EmitC().Get()
+			if err != nil {
+				t.Fatalf("Oak compilation: %v", err)
+			}
+			helpers := 0
+			seen := map[string]bool{}
+			for _, at := range spelled.FindAllStringIndex(generated, -1) {
+				symbol := generated[at[0]:at[1]]
+				helper := strings.TrimPrefix(symbol, "oak_")
+				if seen[helper] {
+					continue
+				}
+				seen[helper] = true
+				switch {
+				case strings.HasPrefix(generated[at[1]:], "##"):
+					continue // oak_add_##T: half of a name a macro pastes together
+				case strings.Contains(helper, "__") || strings.Contains(strings.ToLower(helper), "zq"):
+					continue // a compiler name, or one of the program's own
+				case helper[0] >= '0' && helper[0] <= '9':
+					continue // a lifted literal, a method, an escaped spelling
+				case helper == "main" || ownedByProgram(helper):
+					continue
+				}
+				helpers++
+				if got := codegen.CFunctionName("main", helper); got == symbol {
+					t.Errorf("the generated C defines or uses %s, and a function named %s would be emitted as %s too", symbol, helper, got)
+				}
+			}
+			if helpers < 20 {
+				t.Fatalf("only %d helper names were read from the generated C; the reading is broken", helpers)
+			}
+		})
+	}
+}
+
+// ownedByProgram reports a name the generated C derives from one of the
+// feature program's unmarked declarations: Overflow and its constructor,
+// an instantiation of Result or Option and its tags.
+func ownedByProgram(helper string) bool {
+	for name := range programNames {
+		if helper == name || strings.HasPrefix(helper, name+"_") {
+			return true
+		}
+	}
+	return false
 }
 
 // candidateNames is every name the test declares: the C keywords, every

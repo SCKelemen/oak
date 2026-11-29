@@ -201,31 +201,36 @@ var mathFunctions = strings.Fields(`
 
 // emitterSymbols are the names the emitter defines under the oak_ prefix
 // with a fixed spelling, written without the prefix: the prelude's helpers
-// and built-in types, and the two temporaries of a dispatch wrapper.
+// and built-in types, the helpers of the float, vector, processor and
+// measured-constant preludes, and the two temporaries of a dispatch
+// wrapper.
 var emitterSymbols = names(`
 	active argv_u8 assert bounds_trap claimed dispatch_divergence eq_string
 	fn_at index is_valid_utf8 lv_idx meant never overflow_trap report
 	riscv_hwprobe store str_bytes str_from_utf8 string
 	Bool Bool_False Bool_True
 	Comparison Comparison_Less Comparison_Equal Comparison_Greater
+	cstr_len cstr_u8
 	fmax_f32 fmax_f64 fmin_f32 fmin_f64
 	total_key_f32 total_key_f64 total_order_f32 total_order_f64
 	f16_round_f32 bf16_round_f32 f8e4m3_round_f32 f8e5m2_round_f32
-	f8e4m3_saturating_f32 f8e5m2_saturating_f32`)
+	f8e4m3_saturating_f32 f8e5m2_saturating_f32
+	widen_f16 widen_bf16 widen_f8e4m3 widen_f8e5m2
+	scalable_u8 scalable_u32
+	cpu_features cpu_init cpu_init_constructor cpu_probe
+	measured_init measured_out_of_range measured_value`)
 
-// emitterFamilies are the prefixes under oak_ whose names the emitter
-// derives: from a C type spelling (oak_view_u8, oak_arr_oak_Point_4,
-// oak_eq_oak_Point), from a declaration (oak_layout_off_Point_x,
-// oak_tramp_ping_pong, oak_const_CLOCK_MONOTONIC), or from a fixed list
-// that grows with the backend (oak_simd_*, oak_arm64_*, oak_host_*).
-// A family whose members all embed a C type name is spelled with the
-// oak_ that name starts with, so `eq_point` stays an ordinary name.
+// emitterFamilies are the prefixes under oak_ whose every name is the
+// emitter's: names it derives from a declaration (oak_layout_off_Point_x,
+// oak_tramp_ping_pong, oak_const_CLOCK_MONOTONIC, oak_extern_puts), from
+// a C type name, which itself starts with oak_ (oak_eq_oak_Point,
+// oak_refine_oak_Small), or for the host boundary (oak_host_write).
+// A family is as narrow as its generator allows, so that a name the
+// emitter cannot produce (`eq_point`, `host` alone) stays the program's.
 var emitterFamilies = strings.Fields(`
-	arm64_ arr_ assert_eq_ assert_ne_ atomic_lock_free_ byte_pack_ const_
-	cpu_ cstr_ eq_oak_ extern_ field_oak_ host_ layout_align_ layout_dense_
-	layout_off_ layout_size_ measured_ record_oak_ refine_oak_ scalable_
-	simd_ span_ static_assert_ test_host_ time_native_ tramp_ union_layout_
-	view_ widen_`)
+	atomic_lock_free_ byte_pack_le_ const_ eq_oak_ extern_ field_oak_ host_
+	layout_align_ layout_dense_ layout_off_ layout_size_ record_oak_
+	refine_oak_ static_assert_ test_host_ time_native_ tramp_ union_layout_`)
 
 // arithmeticStems are the total-arithmetic helper families of the prelude
 // (oak_add_u8, oak_shl_u32, oak_pun_i16): a stem, an underscore, an
@@ -237,16 +242,42 @@ var arithmeticStems = names(`add sub mul div rem neg shl shr pun`)
 // for an operand of that type.
 var integerNames = names(`u8 u16 u32 u64 u128 i8 i16 i32 i64 int uint uptr ptr byte rune`)
 
+// scalarNames are the type names a value-printing assertion helper is
+// spelled with (oak_assert_eq_u32, oak_assert_ne_Bool): the integers, the
+// floating-point formats, Bool and string. init adds integerNames.
+var scalarNames = names(`f32 f64 f16 bf16 f8e4m3 f8e5m2 Bool string`)
+
+// elementWords are the words the spelling of an element type can begin
+// with in the name of a container type or of one of its helpers:
+// oak_view_u8, oak_span_oak_Point, oak_arr_void_ptr_3, oak_view_Atomic_u32,
+// oak_span_index_u8, oak_arr_slice_low. An element is a scalar, a C type of
+// the FFI (elementIdent turns `const char *` into const_char_ptr), an
+// atomic carrier, or a type the emitter named, which starts with oak_; the
+// four helper words come before the element. init adds scalarNames and the
+// vector types. `view_sum` and `span_fill` begin with none of them.
+var elementWords = names(`
+	char short long signed unsigned float double void const size
+	int8 int16 int32 int64 uint8 uint16 uint32 uint64
+	Atomic oak
+	index subslice slice store`)
+
 // bindableFamilies are the emitter families an extern binding may name:
 // the host boundary's shims and the test host's recorder exist to be bound
 // with c.extern (stdlib/host.oak, stdlib/testing.oak).
 var bindableFamilies = []string{"host_", "test_host_", "time_native_"}
 
 func init() {
+	for name := range integerNames {
+		scalarNames[name] = true
+	}
+	for name := range scalarNames {
+		elementWords[name] = true
+	}
 	for _, shape := range typechecker.SimdShapes {
 		// typedef struct oak_u8x16 { ... } u8x16;
 		unitNames[shape.Suffix] = true
 		emitterSymbols[shape.Suffix] = true
+		elementWords[shape.Suffix] = true
 	}
 	for _, function := range mathFunctions {
 		for _, suffix := range []string{"", "f", "l"} {
@@ -316,8 +347,16 @@ const (
 )
 
 // reservedSymbol reports whether oak_<name> is a name the emitter may
-// define itself, or the escaped spelling of a value.
+// define itself, or the escaped spelling of a value. Where a helper family
+// has a grammar, the name is held against the grammar and not against the
+// family's prefix: the fewer names are escaped, the fewer symbols of a
+// program differ from oak_<name>.
 func reservedSymbol(name string) bool {
+	if strings.HasPrefix(name, "_") {
+		// oak__seq_0, oak__scrutinee_0: after the prefix, a leading
+		// underscore is the `__` the compiler's temporaries are spelled with.
+		return true
+	}
 	if emitterSymbols[name] {
 		return true
 	}
@@ -326,29 +365,48 @@ func reservedSymbol(name string) bool {
 			return true
 		}
 	}
-	if stem, operand, split := strings.Cut(name, "_"); split && arithmeticStems[stem] && integerNames[operand] {
-		return true
+	stem, rest, split := strings.Cut(name, "_")
+	if !split {
+		return false
 	}
-	if operation, isConversion := strings.CutPrefix(name, "conv_"); isConversion {
+	switch stem {
+	case "add", "sub", "mul", "div", "rem", "neg", "shl", "shr", "pun":
+		// oak_add_u8: the prelude's total arithmetic (arithmeticStems).
+		return integerNames[rest]
+	case "view", "span", "arr":
+		// oak_view_u8, oak_span_index_oak_Point, oak_arr_u8_16.
+		word, _, _ := strings.Cut(rest, "_")
+		return elementWords[word]
+	case "assert":
+		// oak_assert_eq_u32, oak_assert_ne_Bool.
+		if operand, isEqual := strings.CutPrefix(rest, "eq_"); isEqual {
+			return scalarNames[operand]
+		}
+		if operand, isUnequal := strings.CutPrefix(rest, "ne_"); isUnequal {
+			return scalarNames[operand]
+		}
+	case "conv":
 		// oak_conv_u8_trunc_u32: the conversion family's own grammar.
-		if _, _, _, ok := typechecker.ConversionParts(operation); ok {
-			return true
-		}
+		_, _, _, isConversion := typechecker.ConversionParts(rest)
+		return isConversion
+	case "arith":
+		_, _, _, isArithmetic := typechecker.ArithmeticParts(rest)
+		return isArithmetic
+	case "simd":
+		// oak_simd_load_u8x16, and its _proven variant: a member of the
+		// simd library.
+		return typechecker.KnownLibraryMember("simd", rest) || typechecker.KnownLibraryMember("simd", strings.TrimSuffix(rest, "_proven"))
+	case "arm64":
+		// oak_arm64_rev32: an instruction function of the arm64 library.
+		_, scalar := arm64HelperSources[rest]
+		_, vector := arm64VectorIntrinsicSources[rest]
+		return scalar || vector || typechecker.KnownLibraryMember("arm64", rest)
+	case "id":
+		// oak_id_<value> is the escaped spelling of a value name.
+		return reservedValue(rest) || cLibraryFunctions[rest]
 	}
-	if operation, isArithmetic := strings.CutPrefix(name, "arith_"); isArithmetic {
-		if _, _, _, ok := typechecker.ArithmeticParts(operation); ok {
-			return true
-		}
-	}
-	if rest, isLaunch := strings.CutPrefix(name, "la"); isLaunch {
-		// oak_la<n>_grid, the temporaries of a recorded test launch.
-		if counter, _, split := strings.Cut(rest, "_"); split && decimal(counter) {
-			return true
-		}
-	}
-	if value, isEscape := strings.CutPrefix(name, "id_"); isEscape {
-		// oak_id_<value> is the escaped spelling of a reserved value name.
-		return reservedValue(value) || cLibraryFunctions[value]
+	if counter, isLaunch := strings.CutPrefix(stem, "la"); isLaunch && decimal(counter) {
+		return true // oak_la<n>_grid, the temporaries of a recorded test launch
 	}
 	return false
 }
@@ -370,10 +428,13 @@ func cSymbol(packageName, name string) string {
 // step zero. A type takes the first step at which neither its name nor a
 // name derived from it is in use (prepareNames).
 func cSymbolAt(packageName, name string, further int) string {
+	// Judged before the package joins it: `_f` in package p would read
+	// p__f, the spelling of a package-qualified name.
+	reserved := !compilerName(name) && strings.HasPrefix(name, "_")
 	if packageName != "" && packageName != "main" {
 		name = packageName + "_" + name
 	}
-	if !compilerName(name) && reservedSymbol(name) {
+	if reserved || (!compilerName(name) && reservedSymbol(name)) {
 		further++
 	}
 	if further == 0 {

@@ -29,6 +29,14 @@ func sampleNames() []string {
 	for _, family := range emitterFamilies {
 		reserved = append(reserved, family+"u8", family+"oak_Point", strings.TrimSuffix(family, "_"))
 	}
+	for _, container := range []string{"view", "span", "arr"} {
+		for word := range elementWords {
+			reserved = append(reserved, container+"_"+word, container+"_"+word+"_4", container+"_"+word+"s")
+		}
+	}
+	for name := range scalarNames {
+		reserved = append(reserved, "assert_eq_"+name, "assert_ne_"+name)
+	}
 	for stem := range arithmeticStems {
 		for operand := range integerNames {
 			reserved = append(reserved, stem+"_"+operand)
@@ -36,6 +44,8 @@ func sampleNames() []string {
 	}
 	reserved = append(reserved,
 		"conv_u8_trunc_u32", "conv_i32_bits_u32", "conv_op_code", "arith_u32_checked_add", "arith_meter",
+		"simd_load_u8x16", "simd_load_u8x16_proven", "simd_valid", "arm64_rev32", "arm64_isb", "arm64_boot",
+		"view_sum", "span_fill", "arr_ange", "assert_eq_point", "assert_ok", "cpu_count", "host", "widen",
 		"la1_grid", "la12_a0", "lab", "str_lit_0", "str_lit_12", "str_lit_x", "time", "index", "x", "value", "total",
 		"max_u32", "Point", "Option_u32", "id", "id_pool_allocate", "user_name", "oak", "OAK", "OAK_INLINE", "π")
 	for _, name := range reserved {
@@ -136,6 +146,18 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "conv_op_code", "oak_conv_op_code"},
 		{"main", "total_order_reflexive", "oak_total_order_reflexive"},
 		{"main", "Option_u32", "oak_Option_u32"},
+		// A helper family is held to its grammar, so the names beside it
+		// stay the program's: none of these is a name the emitter can write.
+		{"main", "simd_valid", "oak_simd_valid"},
+		{"main", "arm64_boot", "oak_arm64_boot"},
+		{"main", "view_sum", "oak_view_sum"},
+		{"main", "span_owner_of", "oak_span_owner_of"},
+		{"main", "assert_eq_point", "oak_assert_eq_point"},
+		{"main", "assert_ok", "oak_assert_ok"},
+		{"main", "cpu_count", "oak_cpu_count"},
+		{"main", "add_one", "oak_add_one"},
+		{"main", "field_offset", "oak_field_offset"},
+		{"main", "layout_for", "oak_layout_for"},
 		{"main", "std__option_uor", "oak_std__option_uor"},
 		{"main", "__oak_spec__add__u8__", "oak___oak_spec__add__u8__"},
 		{"main", "0lit_0", "oak_0lit_0"},
@@ -161,6 +183,28 @@ func TestSymbolAndValueSpellings(t *testing.T) {
 		{"main", "Bool_True", "oak_0_Bool_True"},
 		{"main", "Comparison", "oak_0_Comparison"},
 		{"main", "conv_u8_trunc_u32", "oak_0_conv_u8_trunc_u32"},
+		{"main", "arith_u32_saturating_add", "oak_0_arith_u32_saturating_add"},
+		{"main", "simd_load_u8x16", "oak_0_simd_load_u8x16"},
+		{"main", "simd_load_u8x16_proven", "oak_0_simd_load_u8x16_proven"},
+		{"main", "arm64_rev32", "oak_0_arm64_rev32"},
+		{"main", "span_oak_Point", "oak_0_span_oak_Point"},
+		{"main", "span_store_u8", "oak_0_span_store_u8"},
+		{"main", "view_void_ptr", "oak_0_view_void_ptr"},
+		{"main", "view_Atomic_u32", "oak_0_view_Atomic_u32"},
+		{"main", "arr_oak_arr_u8_2_2", "oak_0_arr_oak_arr_u8_2_2"},
+		{"main", "arr_slice_low", "oak_0_arr_slice_low"},
+		{"main", "assert_ne_Bool", "oak_0_assert_ne_Bool"},
+		{"main", "cpu_init", "oak_0_cpu_init"},
+		{"main", "host_write", "oak_0_host_write"},
+		{"main", "layout_off_Point_x", "oak_0_layout_off_Point_x"},
+		{"main", "tramp_ping_pong", "oak_0_tramp_ping_pong"},
+		{"main", "const_CLOCK_MONOTONIC", "oak_0_const_CLOCK_MONOTONIC"},
+		{"main", "u8x16", "oak_0_u8x16"},
+		// oak__seq_0 is a sequencing temporary: a leading underscore after
+		// the prefix is the compiler's `__`.
+		{"main", "_seq_0", "oak_0__seq_0"},
+		{"main", "_hidden", "oak_0__hidden"},
+		{"geometry", "_hidden", "oak_0_geometry__hidden"},
 		{"main", "id_int", "oak_0_id_int"},
 		{"main", "id_printf", "oak_0_id_printf"},
 		{"view", "u8", "oak_0_view_u8"},

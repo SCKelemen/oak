@@ -425,8 +425,9 @@ The C backend should maintain golden/compile/run tests in addition to formal mod
 Every Oak identifier that reaches the generated C is spelled by one of two
 mappings (`codegen/identifiers.go`). Both are injective, their images are
 disjoint, and neither holds a C keyword, a name the generated C defines, or
-a name of the C library the unit includes: a program the front end accepts
-does not fail in the C compiler over a name.
+a name the ISO C headers of the unit define: a name of the program is not a
+reason for the C compiler to refuse what the front end accepted. The end of
+this section lists what that does not yet cover.
 
 **Value names** are locals, parameters, receivers, match and quantifier
 binders, record fields, payload members (a variant names its member of the
@@ -470,26 +471,38 @@ lifted literals (`oak_0lit_<n>`), the labels of addressed globals
 device, and the underscore after the zero keeps the escape apart from
 them. The spellings the emitter may define are
 
-- the prelude's helpers and built-in types with a fixed name: `assert`,
-  `index`, `store`, `report`, `lv_idx`, `is_valid_utf8`, `string`,
-  `Bool_True`, `Comparison`, and the rest of that list in the source;
+- the helpers and built-in types with a fixed name: `assert`, `index`,
+  `store`, `report`, `lv_idx`, `is_valid_utf8`, `string`, `Bool_True`,
+  `Comparison`, `cstr_len`, `cpu_init`, and the rest of that list in the
+  source;
 - the total-arithmetic helpers `<op>_<integer type>` for `add`, `sub`,
   `mul`, `div`, `rem`, `neg`, `shl`, `shr` and `pun`. A specialization is
   named `<function>_<argument>`, so `add[u8]` is `add_u8` and is emitted
   as `oak_0_add_u8`;
-- the conversion and checked-arithmetic helpers, by their own grammar:
-  `conv_u8_trunc_u32`, `arith_u32_saturating_add`;
-- the families named after a C type or a declaration: `view_`, `span_`,
-  `arr_`, `cstr_`, `eq_oak_`, `refine_oak_`, `field_oak_`, `record_oak_`,
-  `layout_size_`, `layout_align_`, `layout_dense_`, `layout_off_`,
-  `union_layout_`, `static_assert_`, `tramp_`, `const_`, `extern_`,
-  `la<n>_`. A family whose members all embed a C type name is listed with
-  the `oak_` that name begins with, so `eq_point` is an ordinary name;
-- the families that grow with the backend: `simd_`, `scalable_`, `arm64_`,
-  `atomic_lock_free_`, `byte_pack_`, `widen_`, `cpu_`, `measured_`,
-  `host_`, `test_host_`, `time_native_`, `assert_eq_`, `assert_ne_`;
+- the helpers with a grammar of their own, held to it: a conversion
+  (`conv_u8_trunc_u32`), a checked operation (`arith_u32_saturating_add`),
+  an assertion over a scalar type (`assert_eq_u32`, `assert_ne_Bool`), a
+  member of the `simd` or `arm64` library (`simd_load_u8x16`,
+  `arm64_rev32`), a temporary of a test launch (`la<n>_`);
+- the container types and their helpers, `view_`, `span_` or `arr_`
+  followed by an element type's spelling: a scalar, a C type of the FFI, an
+  atomic carrier, or a type the emitter named, which begins with `oak_`
+  (`view_u8`, `span_index_oak_Point`, `arr_void_ptr_3`);
+- the families named after a declaration or a C type name: `eq_oak_`,
+  `refine_oak_`, `field_oak_`, `record_oak_`, `layout_size_`,
+  `layout_align_`, `layout_dense_`, `layout_off_`, `union_layout_`,
+  `static_assert_`, `tramp_`, `const_`, `extern_`, `atomic_lock_free_`,
+  `byte_pack_le_`;
+- the host boundary: `host_`, `test_host_`, `time_native_`;
 - `id_<name>` where `<name>` is a value name that is escaped: the spelling
-  that value takes.
+  that value takes;
+- a name with a leading underscore: behind the prefix it would read
+  `oak__…`, the spelling of the compiler's temporaries (`oak__seq_0`).
+
+A family is as narrow as its generator allows: `simd_valid`, `view_sum`,
+`eq_point` and `assert_eq_point` are names the emitter cannot write, so
+they stay `oak_<name>`. That matters to a root `pub` function, whose C
+name a C caller writes by hand (`92-ffi.md` §2.9).
 
 A function's symbol depends on its package and its name and on nothing
 else: the native lanes and the test runner name a function without having
@@ -520,8 +533,8 @@ itself under `oak_`, or the C name of a top-level binding.
 
 The tables are read off the C the backend writes, and
 `TestReservedNamesBuildAndRun` (`codegen/reserved_names_e2e_test.go`)
-reads them again from the emitted text: it declares every C keyword, every
-identifier of the generated unit and every helper name as a local, a
+reads the names again from the emitted text: it declares every C keyword,
+every identifier of the generated unit and every helper name as a local, a
 global, a binder, a parameter, a function, a field, a type, a variant and a
 generic function, and builds and runs the result. A helper added to the
 emitter joins the test by being emitted.
@@ -532,7 +545,7 @@ translation unit:
 - a value spelled like a macro, or a top-level binding spelled like a
   declaration, that a C library adds to those headers beyond ISO C, or that
   comes from a header outside that list: glibc's `major` and `minor`, a
-  global `read` in a program whose host shims include `<unistd.h>`, a
+  global `close` in a program whose host shims include `<unistd.h>`, a
   global named like an intrinsic of `<arm_neon.h>`. Which programs these
   are depends on the target's libc;
 - a local spelled like the foreign symbol of an extern binding, in a
