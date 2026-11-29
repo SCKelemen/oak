@@ -78,6 +78,40 @@ asks to keep stays).
 | `oak help [command...]` | `go help` | Usage and flags of a command, or a topic: `oak help environment`, `oak help exit-codes`. |
 | `oak autocomplete bash\|zsh\|fish\|powershell` | — | A shell completion script (`oak completion` is the same command). The script asks `oak` itself for candidates through a hidden command, so completion follows the installed command tree — commands, the flags in scope, values — and no name or description from it ever becomes shell code. |
 
+**Signals.** `oak build`, `oak run`, `oak install` and `oak prove` start
+other programs: the target's C compiler, the program, the solver, an
+external SAT solver, Lean. None of them outlives the command. On SIGINT,
+SIGTERM or SIGHUP the command stops whatever it is doing. It sends the
+signal to every program it started and kills what is still running half a
+second later, or at once when a second signal arrives; it removes its
+scratch files and directories; and it exits with 128 plus the signal's
+number, the status a shell reports for a command the signal killed: 130
+for SIGINT, 143 for SIGTERM, 129 for SIGHUP. A signal the command was
+started ignoring (SIGHUP under `nohup`) stays ignored. A program oak runs
+on its own behalf gets a session of its own, so the signal reaches its
+whole process group (a compiler driver's subprocesses) and the terminal's
+signals and job control do not reach it. The program of `oak run` stays in
+oak's process group and keeps the terminal; oak passes the signal on to
+that program alone, and what the program started is the program's to end.
+When oak is killed in a way it cannot act on (SIGKILL), the programs it
+started are killed all the same, by a watchdog process (`oak
+--ends-children-of <pid>`) that reads the end of a pipe to it; the scratch
+files stay. The watchdog starts once a program has run for a quarter of a
+second. `oak test` is outside this rule: its runner bounds every process
+it starts with a timeout (`110-testing.md`).
+
+**A program that a signal ended.** `oak run` then exits with 128 plus the
+signal's number, as a shell reports the program run directly: 133 where a
+failed runtime check ends it with SIGTRAP (arm64), 132 where the trap is
+SIGILL (x86-64). It names the signal in one line on standard error (`oak
+run: the program was terminated by SIGTRAP (trace/BPT trap): exit status
+133`), except for SIGINT and SIGPIPE, which a shell does not report
+either.
+
+**A time limit.** `oak prove --timeout d` ends the command as a signal
+does, after the duration `d`: with exit status 124, one line on standard
+error, and no verdict for what was undecided (`125-verification.md` §4).
+
 ## 2. Module maintenance
 
 | Subcommand | Go counterpart | Chapter |

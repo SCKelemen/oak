@@ -24,6 +24,7 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/childproc"
 	"github.com/SCKelemen/oak/prove"
 	oaktarget "github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/toolchain"
@@ -423,7 +424,7 @@ func oakSolverCachedBinary(dir, key string, build func(string, string) error) (s
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(work)
+	defer childproc.Scratch(work)()
 	staging := filepath.Join(work, "solver")
 	if err := build(work, staging); err != nil {
 		return "", err
@@ -598,7 +599,7 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(cancellation.Name())
+	defer childproc.Scratch(cancellation.Name())()
 	defer cancellation.Close()
 	if err := cancellation.Truncate(int64(len(theorems))); err != nil {
 		return nil, err
@@ -640,7 +641,7 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		}
 		readers.Wait()
 		for _, run := range processes {
-			_ = run.Wait()
+			_ = childproc.Wait(run)
 		}
 	}()
 	for slot := 0; slot < slots; slot++ {
@@ -659,7 +660,7 @@ func runOakSolverWorkers(ctx context.Context, executable, module string, theorem
 		if err != nil {
 			return nil, err
 		}
-		if err := run.Start(); err != nil {
+		if err := childproc.Start(run); err != nil {
 			return nil, fmt.Errorf("oak solver: %v", err)
 		}
 		processes = append(processes, run)
@@ -872,7 +873,7 @@ func runOakLRAT(formula, certificate string) (OakLRATVerdict, error) {
 	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=lrat")
 	run.Stdin = bytes.NewReader(encoded)
 	run.Stderr = os.Stderr
-	out, err := run.Output()
+	out, err := childproc.Output(run)
 	if err != nil {
 		return OakLRATVerdict{}, fmt.Errorf("oak lrat checker: %v", err)
 	}
@@ -912,7 +913,7 @@ func runOakSATWithin(cnf asm.CNF, budget int) (prove.SATOutcome, error) {
 	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=sat")
 	run.Stdin = bytes.NewReader(encoded)
 	run.Stderr = os.Stderr
-	out, err := run.Output()
+	out, err := childproc.Output(run)
 	if err != nil {
 		return prove.SATOutcome{}, fmt.Errorf("oak sat solver: %v", err)
 	}
@@ -985,12 +986,12 @@ func runOakClausesWithin(problem asm.Problem, budget int) (OakClauseRun, error) 
 	}
 	recordPath := recordFile.Name()
 	recordFile.Close()
-	defer os.Remove(recordPath)
+	defer childproc.Scratch(recordPath)()
 	run := exec.Command(solver)
 	run.Env = append(os.Environ(), "OAK_SOLVER_MODE=cnf", "OAK_RECORD_FILE="+recordPath)
 	run.Stdin = bytes.NewReader(encoded)
 	run.Stderr = os.Stderr
-	out, err := run.Output()
+	out, err := childproc.Output(run)
 	if err != nil {
 		return OakClauseRun{}, fmt.Errorf("oak clause engine: %v", err)
 	}
