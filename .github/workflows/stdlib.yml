@@ -50,7 +50,9 @@ jobs:
       - name: Test deque and ID pool
         run: go test ./compiler -run 'TestE2EStdlib(Deque|IdPool|Serenity)' -count=1
       - name: Test bits
-        run: go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBitsArm64InstructionSelection' -count=1
+        run: |
+          go test ./codegen -run 'TestBitsRealization' -count=1
+          go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBits' -count=1
       - name: Test sort, varint, and random
         run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
       - name: Test uuid
