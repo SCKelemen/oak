@@ -106,8 +106,8 @@ macro "integer_order_laws " t:ident ty:ident : command => do
   let op (name : String) : Ident := mkIdent (Name.mkSimple s!"{name}_{suffix}")
   let law (name : String) : Ident := mkIdent (Name.mkSimple s!"{name}_{suffix}")
   let compare := op "compare"
-  let minimum := op "minimum"
-  let maximum := op "maximum"
+  let minimum := op "min"
+  let maximum := op "max"
   let clamp := op "clamp"
   let decide ← `(tactic| (simp only [$compare:ident, $minimum:ident, $maximum:ident, $clamp:ident,
       reverse, Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.bind,
@@ -166,74 +166,74 @@ macro "integer_order_laws " t:ident ty:ident : command => do
         $compare a b fuel ≠ some .Greater ∨ $compare b a fuel ≠ some .Greater := by
       $decide:tactic
 
-    theorem $(law "minimum_spec") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_spec") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = some (if b < a then b else a) := by
       simp [$minimum:ident]
 
-    theorem $(law "maximum_spec") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_spec") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = some (if a < b then b else a) := by
       simp [$maximum:ident]
 
-    theorem $(law "minimum_commutative") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_commutative") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = $minimum b a fuel := by
       $decide:tactic
 
-    theorem $(law "maximum_commutative") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_commutative") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = $maximum b a fuel := by
       $decide:tactic
 
-    theorem $(law "minimum_idempotent") (a : $ty) (fuel : Nat) :
+    theorem $(law "min_idempotent") (a : $ty) (fuel : Nat) :
         $minimum a a fuel = some a := by
       simp [$minimum:ident]
 
-    theorem $(law "maximum_idempotent") (a : $ty) (fuel : Nat) :
+    theorem $(law "max_idempotent") (a : $ty) (fuel : Nat) :
         $maximum a a fuel = some a := by
       simp [$maximum:ident]
 
-    theorem $(law "minimum_associative") (a b c : $ty) (fuel : Nat) :
+    theorem $(law "min_associative") (a b c : $ty) (fuel : Nat) :
         ($minimum a b fuel).bind (fun ab => $minimum ab c fuel) =
           ($minimum b c fuel).bind (fun bc => $minimum a bc fuel) := by
       $decide:tactic
 
-    theorem $(law "maximum_associative") (a b c : $ty) (fuel : Nat) :
+    theorem $(law "max_associative") (a b c : $ty) (fuel : Nat) :
         ($maximum a b fuel).bind (fun ab => $maximum ab c fuel) =
           ($maximum b c fuel).bind (fun bc => $maximum a bc fuel) := by
       $decide:tactic
 
     /-- The minimum is an operand at or below both operands. -/
-    theorem $(law "minimum_lower_bound") (a b m : $ty) (fuel : Nat)
+    theorem $(law "min_lower_bound") (a b m : $ty) (fuel : Nat)
         (h : $minimum a b fuel = some m) : (m = a ∨ m = b) ∧ m ≤ a ∧ m ≤ b := by
       $decide:tactic
 
     /-- The maximum is an operand at or above both operands. -/
-    theorem $(law "maximum_upper_bound") (a b m : $ty) (fuel : Nat)
+    theorem $(law "max_upper_bound") (a b m : $ty) (fuel : Nat)
         (h : $maximum a b fuel = some m) : (m = a ∨ m = b) ∧ a ≤ m ∧ b ≤ m := by
       $decide:tactic
 
-    theorem $(law "minimum_le_maximum") (a b lo hi : $ty) (fuel : Nat)
+    theorem $(law "min_le_max") (a b lo hi : $ty) (fuel : Nat)
         (hlo : $minimum a b fuel = some lo) (hhi : $maximum a b fuel = some hi) : lo ≤ hi := by
       $decide:tactic
 
     /-- Absorption: the lattice laws connecting the two operations. -/
-    theorem $(law "maximum_absorbs_minimum") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_absorbs_min") (a b : $ty) (fuel : Nat) :
         ($minimum a b fuel).bind (fun m => $maximum a m fuel) = some a := by
       $decide:tactic
 
-    theorem $(law "minimum_absorbs_maximum") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_absorbs_max") (a b : $ty) (fuel : Nat) :
         ($maximum a b fuel).bind (fun m => $minimum a m fuel) = some a := by
       $decide:tactic
 
-    /-- `minimum` and `maximum` select by `compare`. -/
-    theorem $(law "minimum_of_compare") (a b : $ty) (fuel : Nat) :
+    /-- `min` and `max` select by `compare`. -/
+    theorem $(law "min_of_compare") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = some (if $compare a b fuel = some .Greater then b else a) := by
-      simp only [$(law "minimum_spec"):ident, $(law "compare_greater_iff"):ident]
+      simp only [$(law "min_spec"):ident, $(law "compare_greater_iff"):ident]
 
-    theorem $(law "maximum_of_compare") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_of_compare") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = some (if $compare a b fuel = some .Less then b else a) := by
-      simp only [$(law "maximum_spec"):ident, $(law "compare_less_iff"):ident]
+      simp only [$(law "max_spec"):ident, $(law "compare_less_iff"):ident]
 
     /-- `clamp` is the minimum of the maximum, for every argument. -/
-    theorem $(law "clamp_eq_minimum_maximum") (x low high : $ty) (fuel : Nat) :
+    theorem $(law "clamp_eq_min_max") (x low high : $ty) (fuel : Nat) :
         $clamp x low high fuel = ($maximum x low fuel).bind (fun r => $minimum r high fuel) := by
       $decide:tactic
 
