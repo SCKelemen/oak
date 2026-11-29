@@ -23,9 +23,9 @@ import (
 // standard library packages, whose exports once leaked into the importer
 // unqualified through the library sugar's name resolution.
 
-// interpretPackageMain checks a package and evaluates main() in the
+// interpretScopedMain checks a package and evaluates main() in the
 // tree-walking interpreter.
-func interpretPackageMain(t *testing.T, comp Compilation) int64 {
+func interpretScopedMain(t *testing.T, comp Compilation) int64 {
 	t.Helper()
 	model, err := comp.Check().Get()
 	if err != nil {
@@ -59,7 +59,7 @@ func expectBothBackends(t *testing.T, files map[string]string, want int) {
 	}
 	root := writeModule(t, files)
 	comp := New().WithPackageDir(root)
-	if got := interpretPackageMain(t, comp); got != int64(want) {
+	if got := interpretScopedMain(t, comp); got != int64(want) {
 		t.Fatalf("interpreter returned %d, want %d", got, want)
 	}
 	code, abnormal := buildPackageAndRun(t, comp)
