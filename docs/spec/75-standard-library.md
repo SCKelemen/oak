@@ -187,6 +187,9 @@ boundaries and dependency direction are normative.
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
 | Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults | public contracts; production packages never depend on test runners |
 
+The `bits` leaf of the pure foundation is specified by `74-bits.md`; it
+imports nothing, so every other package may depend on it.
+
 Dependencies point downward. A package may import its own layer or a lower
 one, and the import graph is acyclic. A cycle indicates a missing lower-level
 concept or an overly broad package. In particular:

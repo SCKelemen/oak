@@ -1,5 +1,42 @@
 # Standard library benchmark results
 
+## Bits, 2026-11-29
+
+The `bits` package (`docs/spec/74-bits.md`) against Go's `math/bits` and the
+C compiler's builtins. Oak revision `48449aa7015272fe61941656ff5c247cb25e8bed`, Apple M4 Max, macOS 26.3.1, Go
+1.27.1, `--only bits/`, scale 1.0, 31 samples per backend, medians, `-O2`
+with two C compilers: Apple clang 21.0.0 (the system `cc`) and Homebrew
+clang 23.1.1. **The machine was heavily loaded by other test suites (load
+average above 100 throughout)**, so read the ratios, not the absolute
+numbers, and treat differences under about 10% as noise. Raw data:
+[bits-2026-11-29-m4max.json](bits-2026-11-29-m4max.json) and
+[bits-llvm23-2026-11-29-m4max.json](bits-llvm23-2026-11-29-m4max.json).
+The Go column is from the Apple clang run; each ratio uses the Go figure of
+its own run.
+
+| Workload | Oak ns/item (clang 21) | C builtin (clang 21) | Go ns/item | Oak / Go (clang 21) | Oak ns/item (LLVM 23) | C builtin (LLVM 23) | Oak / Go (LLVM 23) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 | 2.20 | 1.46 | 1.24× | 1.76 | 2.28 | 1.12× |
+| bits/count_ones | 0.15 | 0.15 | 0.46 | 0.33× | 0.15 | 0.15 | 0.33× |
+| bits/mul_wide | 3.53 | 1.79 | 1.80 | 1.96× | 1.80 | 1.82 | 0.92× |
+| bits/reverse | 1.15 | 1.15 | 1.05 | 1.09× | 1.12 | 1.15 | 1.07× |
+| bits/rotate | 1.15 | 1.13 | 1.06 | 1.09× | 1.05 | 1.05 | 1.00× |
+| bits/zeros | 0.47 | 0.46 | 0.78 | 0.61× | 0.52 | 0.51 | 0.67× |
+
+`count_ones` and `zeros` are independent per word, so the C compiler
+overlaps or vectorizes the iterations of the Oak loop exactly as it does
+the builtin loop (the two columns agree), and Go's compiler does less of
+that. `reverse`, `rotate`, `carry`, and `mul_wide` are dependent chains and
+measure instruction latency. In `reverse` and `rotate` the Oak loop is the
+same instructions as the builtin loop (`rbit`/`rev`, `ror`); `carry`
+selects `adcs` for the sum and `subs`/`ccmp` for the difference. `mul_wide`
+is the one workload decided by the compiler: Apple clang 21 keeps the four
+32-bit partial products of the portable definition, about twice Go's
+`umulh`; LLVM 23 recognizes the by-parts product and emits `umulh`, `mul`,
+at parity. At `-O1`, the `oak build` default, the population count is not
+recognized: `count_ones` and `zeros` measured 1.8× and 3.0× Go's time in a
+separate `--cflags=-O1` run on the same machine (not kept as raw data).
+
 ## Baseline, 2026-09-12
 
 Measured Oak revision: `03caff729fa15e92d69b9867745e8015ec89e630`, the base

@@ -36,6 +36,7 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bits/count_ones`, `bits/zeros`, `bits/reverse`, `bits/rotate`, `bits/carry`, `bits/mul_wide` | `bits.count_ones_u64`; `leading_zeros`/`trailing_zeros`/`bit_len`; `reverse_bits`/`reverse_bytes`; `rotate_left_u64`/`rotate_right_u32`; `add_carry`/`sub_borrow`; `mul_wide_u64` (the last four as dependent chains) | `math/bits` | compiler builtins (`__builtin_popcountll`, `clzll`, `ctzll`, `bswap64`, overflow builtins, `unsigned __int128`) | 4,000,000 u64 of mixed bit lengths |
 | `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
 | `cmp/sort_compare` | a heapsort ordered by matching `cmp.compare` (`oak`) and the same heapsort ordered by `<` (`oak_direct`) | `slices.SortFunc` over `cmp.Compare` | libc `qsort` | 100,000 u32 |
 | `cmp/sort_total_f64` | the heapsort ordered by `cmp.total_f64` | `slices.SortFunc` over a totalOrder key | libc `qsort` with the same key | 100,000 raw 64-bit patterns as f64 (NaNs, zeros, infinities, subnormals) |

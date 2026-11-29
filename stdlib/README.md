@@ -285,6 +285,34 @@ tokens, the hand-written C ceiling, ahead of Vectorscan (0.18) and RE2
 | `Carry`, `carry()` | the state of a stream: the last bytes so far (one less than the longest literal, at most 63) |
 | `feed` | the occurrences ending in one more chunk; the carry advances. Feeds over an input's chunks sum to `count` of the whole |
 
+## Bit operations (`import("bits")`)
+
+`bits` is the leaf of the library: it imports nothing, allocates nothing, and
+every function is total. Each operation names its width; `W` below is `u8`,
+`u16`, `u32`, or `u64` unless noted.
+
+| Function | Result |
+| --- | --- |
+| `bits.count_ones_W(x)` | `u32` number of one bits |
+| `bits.leading_zeros_W(x)`, `bits.trailing_zeros_W(x)` | `u32` zero bits above the highest / below the lowest one bit; the width for zero |
+| `bits.bit_len_W(x)` | `u32` bits needed to represent `x`; 0 for zero |
+| `bits.rotate_left_W(x, count)`, `bits.rotate_right_W(x, count)` | `x` rotated by `count mod width`; `count` is any `u32` |
+| `bits.reverse_bits_W(x)` | the bits in the opposite order |
+| `bits.reverse_bytes_W(x)` | the bytes in the opposite order (`u16`, `u32`, `u64`) |
+| `bits.is_power_of_two_W(x)` | `Bool`; false for zero |
+| `bits.next_power_of_two_W(x)` | `Result[W, Overflow]`: the least power of two at or above `x`, 1 for zero |
+| `bits.add_carry_W(a, b, carry)` | `bits.SumU32` / `SumU64` `{ sum, carry }` (`u32`, `u64`) |
+| `bits.sub_borrow_W(a, b, borrow)` | `bits.DifferenceU32` / `DifferenceU64` `{ difference, borrow }` (`u32`, `u64`) |
+| `bits.mul_wide_W(a, b)` | `bits.ProductU32` / `ProductU64` `{ high, low }` (`u32`, `u64`) |
+
+No count traps: a rotation by zero, by the width, or by `u32(4294967295)` is
+defined, and the zero counts of zero are the width. Carries and borrows are
+`Bool`. `next_power_of_two` reports `Overflow` above `2^(width-1)` instead of
+wrapping to zero. The bodies are portable shift-and-mask definitions that an
+optimizing C compiler selects as `cnt`, `clz`, `rbit`, `rev`, `ror`, `adcs`,
+and `umull`; `docs/spec/74-bits.md` records exactly which, at which
+optimization level, and what is proved.
+
 ## Bytes (`import("bytes")`)
 
 | Function | Result and work |

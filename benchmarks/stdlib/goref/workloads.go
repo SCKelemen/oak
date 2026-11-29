@@ -61,6 +61,74 @@ func sortRun(input []uint32) uint64 {
 	return fnvU32(sortWork)
 }
 
+// ---- bits ------------------------------------------------------------------
+
+var bitsValues []uint64
+
+func bitsSetup(scale float64) {
+	n := scaled(scale, 4000000)
+	bitsValues = fillVarints(n, 11)
+	for _, w := range workloads {
+		if len(w.name) > 5 && w.name[:5] == "bits/" {
+			w.items, w.bytes = uint64(n), uint64(n)*8
+		}
+	}
+}
+
+func bitsCountOnes() uint64 {
+	total := uint64(0)
+	for _, v := range bitsValues {
+		total += uint64(bits.OnesCount64(v))
+	}
+	return total
+}
+
+func bitsZeros() uint64 {
+	total := uint64(0)
+	for _, v := range bitsValues {
+		total += uint64(bits.LeadingZeros64(v)) + uint64(bits.TrailingZeros64(v))<<8 + uint64(bits.Len64(v))<<16
+	}
+	return total
+}
+
+func bitsReverse() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		acc = bits.Reverse64(acc^v) + bits.ReverseBytes64(acc)
+	}
+	return acc
+}
+
+func bitsRotate() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		count := uint32(v)
+		acc = bits.RotateLeft64(acc^v, int(count%64)) + uint64(bits.RotateLeft32(uint32(acc), -int((count>>7)%32)))
+	}
+	return acc
+}
+
+func bitsCarry() uint64 {
+	acc := uint64(fnvOffset)
+	carry, borrow := uint64(0), uint64(0)
+	for _, v := range bitsValues {
+		var sum, difference uint64
+		sum, carry = bits.Add64(acc, v, carry)
+		difference, borrow = bits.Sub64(v, sum, borrow)
+		acc = sum ^ (difference >> 1)
+	}
+	return acc + carry + 2*borrow
+}
+
+func bitsMulWide() uint64 {
+	acc := uint64(fnvOffset)
+	for _, v := range bitsValues {
+		high, low := bits.Mul64(acc|1, v^11400714819323198485)
+		acc = high ^ low
+	}
+	return acc
+}
+
 // ---- varint ----------------------------------------------------------------
 
 var varintValues, varintDecoded []uint64
@@ -402,6 +470,12 @@ func init() {
 	register("sort/random", "go", sortSetup, func() uint64 { return sortRun(sortRandom) })
 	register("sort/sorted", "go", sortSetup, func() uint64 { return sortRun(sortSorted) })
 	register("sort/reversed", "go", sortSetup, func() uint64 { return sortRun(sortReversed) })
+	register("bits/count_ones", "go", bitsSetup, bitsCountOnes)
+	register("bits/zeros", "go", bitsSetup, bitsZeros)
+	register("bits/reverse", "go", bitsSetup, bitsReverse)
+	register("bits/rotate", "go", bitsSetup, bitsRotate)
+	register("bits/carry", "go", bitsSetup, bitsCarry)
+	register("bits/mul_wide", "go", bitsSetup, bitsMulWide)
 	register("varint/encode", "go", varintSetup, varintEncode)
 	register("varint/decode", "go", varintSetup, varintDecode)
 	register("encoding/base64_encode", "go", encodingSetup, base64Encode)

@@ -39,6 +39,14 @@ var cmpSource string
 //go:embed endian.oak
 var endianSource string
 
+// bits is the leaf of the library: counting, rotation, reversal, and
+// multiword arithmetic on fixed-width unsigned integers
+// (docs/spec/74-bits.md). It imports nothing and has no flat spelling:
+// import(std) never carried these names, so none is derived.
+//
+//go:embed bits.oak
+var bitsSource string
+
 // buffer is the allocation-free contiguous byte queue and value-state builder.
 // The compatibility flat import is derived below.
 //
@@ -702,6 +710,7 @@ var Packages = map[string]string{
 	"cmp":             cmpSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
+	"bits":            bitsSource,
 	"buffer":          bufferSource,
 	"array_list":      arrayListSource,
 	"iosim":           iosimSource,

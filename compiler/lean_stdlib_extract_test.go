@@ -136,6 +136,7 @@ drive_clamp_i64: (x: i64, low: i64, high: i64): i64 = clamp[i64](x, low, high)
 `},
 	{name: "bitset", file: "BitsetExtracted.lean", namespace: "Oak.Stdlib.Bitset"},
 	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian"},
+	{name: "bits", file: "BitsExtracted.lean", namespace: "Oak.Stdlib.Bits"},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
