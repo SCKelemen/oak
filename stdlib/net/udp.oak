@@ -7,6 +7,9 @@ pub(opaque) Socket: type = struct { id: i64 }
 pub Packet: type = struct { size: u32, peer_size: u32 }
 
 pub PeerPacket: type = struct { size: u32, peer: net.AddrPort, zone_size: u32 }
+pub MAX_BATCH: u32 = 32
+
+native_udp_batch: (id: c.Int64, writing: c.UInt32, data: c.Ptr, data_len: c.Size, width: c.UInt32, sizes: c.Ptr, count: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_batch")
 
 native_udp_send_addr_port: (id: c.Int64, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_addr_port")
 native_udp_receive_addr_port: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_addr_port")
@@ -33,6 +36,15 @@ pub send: (socket: Socket, data: []u8, timeout_ms: u32): Result[u32, status.Code
   status.count(i64(native_udp_send_connected(c.Int64(socket.id), c.span_of(data), c.UInt32(timeout_ms))))
 pub receive: (socket: Socket, dst: [*]u8, timeout_ms: u32): Result[u32, status.Code] =
   status.count(i64(native_udp_receive_payload(c.Int64(socket.id), c.span_mut_of(dst), c.UInt32(timeout_ms))))
+
+// Slot i begins at i * width. A successful count can be smaller than len(sizes).
+pub send_batch: (socket: Socket, data: []u8, width: u32, sizes: []u32, timeout_ms: u32): Result[u32, status.Code] =
+  status.count(i64(native_udp_batch(c.Int64(socket.id), c.UInt32(1), c.span_of(data), c.UInt32(width), c.span_of(sizes), c.UInt32(timeout_ms))))
+
+// Each returned size is the datagram's wire payload length. If it exceeds width,
+// the slot contains the first width bytes and the remainder has been consumed.
+pub receive_batch: (socket: Socket, dst: [*]u8, width: u32, sizes: [*]u32, timeout_ms: u32): Result[u32, status.Code] =
+  status.count(i64(native_udp_batch(c.Int64(socket.id), c.UInt32(0), c.span_mut_of(dst), c.UInt32(width), c.span_mut_of(sizes), c.UInt32(timeout_ms))))
 pub send_to: (socket: Socket, address: string, data: []u8, timeout_ms: u32): Result[u32, status.Code] {
   address_bytes: []u8 = str_bytes(address)
   status.count(i64(native_udp_send(c.Int64(socket.id), c.span_of(address_bytes), c.span_of(data), c.UInt32(timeout_ms))))

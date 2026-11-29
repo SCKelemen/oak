@@ -24,6 +24,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
@@ -34,6 +35,7 @@ import (
 	"github.com/SCKelemen/oak/packageapi"
 	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/scanner"
+	"github.com/SCKelemen/oak/semir"
 	"github.com/SCKelemen/oak/source"
 	"github.com/SCKelemen/oak/stdlib"
 	"github.com/SCKelemen/oak/token"
@@ -513,7 +515,7 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 			if len(loader.diagnostics) == 0 {
 				return nil, fmt.Errorf("modules failed")
 			}
-			return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+			return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 		}
 		return tree, nil
 	}
@@ -522,9 +524,22 @@ func (comp Compilation) parsePackageBuild() (*SyntaxTree, error) {
 		if len(loader.diagnostics) == 0 {
 			return nil, fmt.Errorf("modules failed")
 		}
-		return nil, &DiagnosticError{Phase: "modules", Diagnostics: loader.diagnostics}
+		return nil, &DiagnosticError{Phase: loader.failedPhase(), Diagnostics: loader.diagnostics}
 	}
 	return tree, nil
+}
+
+// failedPhase names the phase of a load the loader rejected: syntax errors
+// alone are the syntax phase, as they are for a single source
+// (Compilation.Parse), so a file and the directory that holds it report one
+// mistake the same way; anything else is the loader's own phase.
+func (l *moduleLoader) failedPhase() string {
+	for _, d := range l.diagnostics {
+		if d.Category != diagnostic.CategoryParser {
+			return "modules"
+		}
+	}
+	return syntaxPhase
 }
 
 func (l *moduleLoader) report(code string, node ast.Node, format string, args ...interface{}) *diagnostic.Diagnostic {
@@ -875,10 +890,8 @@ func (l *moduleLoader) parseSource(path, text string) (*packageFile, bool) {
 	tokens := layout.New(scanner.NewFile(file))
 	p := parser.New(tokens)
 	root, original := parseWithSourceNameChecks(p, text, path, true)
-	if errors := p.Errors(); len(errors) != 0 {
-		for _, message := range errors {
-			l.report("OAK-P0000", nil, "%s: %s", path, message)
-		}
+	if errors := syntaxErrors(p, path); len(errors) != 0 {
+		l.diagnostics = append(l.diagnostics, errors...)
 		return nil, false
 	}
 	return &packageFile{Path: path, Text: text, Root: root, File: file, returnSourceDiagnostics: original}, true
@@ -1818,6 +1831,55 @@ func isSignatureShape(stmt ast.Statement) bool {
 	return false
 }
 
+var (
+	tokenStructType         = reflect.TypeOf(token.Token{})
+	tokenSemanticContextIdx = func() int {
+		f, ok := tokenStructType.FieldByName("SemanticContext")
+		if !ok || len(f.Index) != 1 {
+			panic("token.Token missing SemanticContext field")
+		}
+		return f.Index[0]
+	}()
+	tokenFieldCache sync.Map // reflect.Type -> []int (fields that can reach token.Token)
+)
+
+func typeCanReachToken(typ reflect.Type, seen map[reflect.Type]bool) bool {
+	if typ == tokenStructType {
+		return true
+	}
+	switch typ.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		return typeCanReachToken(typ.Elem(), seen)
+	case reflect.Struct:
+		if seen[typ] {
+			return false
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			if typeCanReachToken(typ.Field(i).Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func tokenFields(typ reflect.Type) []int {
+	if cached, ok := tokenFieldCache.Load(typ); ok {
+		return cached.([]int)
+	}
+	var fields []int
+	for i := 0; i < typ.NumField(); i++ {
+		if typeCanReachToken(typ.Field(i).Type, map[reflect.Type]bool{}) {
+			fields = append(fields, i)
+		}
+	}
+	cached, _ := tokenFieldCache.LoadOrStore(typ, fields)
+	return cached.([]int)
+}
+
 // stampSemanticContext sets every token's SemanticContext so position-keyed
 // resolution records never collide across packages (the stdlib stamps
 // "std" the same way).
@@ -1829,13 +1891,13 @@ func stampSemanticContext(value reflect.Value, context string) {
 		}
 		stampSemanticContext(value.Elem(), context)
 	case reflect.Struct:
-		if value.Type() == reflect.TypeOf(token.Token{}) {
+		if value.Type() == tokenStructType {
 			if value.CanSet() {
-				value.FieldByName("SemanticContext").SetString(context)
+				value.Field(tokenSemanticContextIdx).SetString(context)
 			}
 			return
 		}
-		for i := 0; i < value.NumField(); i++ {
+		for _, i := range tokenFields(value.Type()) {
 			field := value.Field(i)
 			if field.CanSet() || field.Kind() == reflect.Ptr || field.Kind() == reflect.Interface || field.Kind() == reflect.Slice {
 				stampSemanticContext(field, context)
@@ -1846,8 +1908,12 @@ func stampSemanticContext(value reflect.Value, context string) {
 			stampSemanticContext(value.Index(i), context)
 		}
 	case reflect.Map:
-		for _, key := range value.MapKeys() {
-			stampSemanticContext(value.MapIndex(key), context)
+		if value.Len() == 0 {
+			return
+		}
+		iter := value.MapRange()
+		for iter.Next() {
+			stampSemanticContext(iter.Value(), context)
 		}
 	}
 }
@@ -1869,6 +1935,9 @@ func (l *moduleLoader) resolveMember(pkg *loadedPackage, file *packageFile, bind
 	if target == nil {
 		return internal
 	}
+	if builtin, ok := builtinNamespaceMember(target, binding, member); ok {
+		return builtin
+	}
 	found, outcome := modules.Lookup(target.Exports, binding.sig, member)
 	switch outcome {
 	case modules.Resolved:
@@ -1888,6 +1957,30 @@ func (l *moduleLoader) resolveMember(pkg *loadedPackage, file *packageFile, bind
 		d.AddHelp(fmt.Sprintf("mark the declaration pub in package %s to export it", binding.Template))
 	}
 	return internal
+}
+
+// builtinNamespaceMember resolves `atomic.<operation>_<order>` to the
+// language builtin `atomic_<operation>_<order>` when the importer binds the
+// standard library's atomic package unsealed and the package itself declares
+// no member of that name (docs/spec/89-atomic.md section 3). The qualified
+// spelling is the builtin: the substituted identifier is the one
+// semir.LookupAtomicBuiltin owns, so the checker, the interpreter, and every
+// backend see exactly the flat call and no wrapper exists to inline. A
+// package declaration of the same name wins, and a sealed import exposes
+// only its signature, so the namespace never widens what a signature admits.
+func builtinNamespaceMember(target *loadedPackage, binding *importBinding, member string) (string, bool) {
+	prefix, namespaced := stdlib.BuiltinNamespaces[binding.Path]
+	if !namespaced || target.Dir != "<stdlib>" || binding.sig != nil {
+		return "", false
+	}
+	if _, declared := target.Exports[member]; declared {
+		return "", false
+	}
+	builtin := prefix + member
+	if _, recognized := semir.LookupAtomicBuiltin(builtin); !recognized {
+		return "", false
+	}
+	return builtin, true
 }
 
 func fileName(file *packageFile, binding *importBinding) string {
@@ -2370,21 +2463,23 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 			// other reference.
 			sv.tag(v.FieldByName("Realization").Addr().Interface().(*string))
 		}
-		for i := 0; i < v.NumField(); i++ {
-			field := t.Field(i)
-			if !field.IsExported() {
-				continue
+		for _, vf := range visitorFields(t) {
+			slotLabel := label || vf.alwaysLabel
+			if !slotLabel && vf.dotLabelIdx >= 0 {
+				slotLabel = v.Field(vf.dotLabelIdx).Bool()
+			} else if !slotLabel && vf.recvLabelIdx >= 0 {
+				slotLabel = !v.Field(vf.recvLabelIdx).IsNil()
 			}
-			if t == importStmtType && field.Name != "Signature" {
-				continue
-			}
-			sv.walk(v.Field(i), label || isLabelSlot(t, field.Name, v))
+			sv.walk(v.Field(vf.index), slotLabel)
 		}
 	case reflect.Slice:
 		for i := 0; i < v.Len(); i++ {
 			sv.walk(v.Index(i), label)
 		}
 	case reflect.Map:
+		if v.Len() == 0 {
+			return
+		}
 		keys := v.MapKeys()
 		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 		for _, key := range keys {
@@ -2396,23 +2491,86 @@ func (sv *syntaxVisitor) walk(v reflect.Value, label bool) {
 	}
 }
 
-// isLabelSlot names the identifier slots that are member labels rather than
-// references: field/variant/member selectors, variant declarations, method
-// names in interfaces and receiver functions.
-func isLabelSlot(t reflect.Type, field string, v reflect.Value) bool {
-	switch t {
-	case indexExpressionType:
-		return field == "Index" && v.FieldByName("Dot").Bool()
-	case variantExprType, variantPatternType:
-		return field == "Variant"
-	case adtVariantType, interfaceMethodType:
-		return field == "Name"
-	case fieldAccessorType:
-		return field == "Field"
-	case functionStmtType:
-		return field == "Name" && !v.FieldByName("Receiver").IsNil()
+type visitorField struct {
+	index        int
+	alwaysLabel  bool
+	dotLabelIdx  int // >= 0: label when struct field dotLabelIdx is true (IndexExpression.Dot)
+	recvLabelIdx int // >= 0: label when struct field recvLabelIdx is non-nil (FunctionStatement.Receiver)
+}
+
+var visitorFieldCache sync.Map // reflect.Type -> []visitorField
+
+func typeCanReachVisitorNode(typ reflect.Type, seen map[reflect.Type]bool) bool {
+	if typ == fieldTagType || typ == dispatchSlotType {
+		return true
+	}
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Interface:
+		return true
+	case reflect.Slice, reflect.Map:
+		return typeCanReachVisitorNode(typ.Elem(), seen)
+	case reflect.Struct:
+		if typ == tokenStructType || seen[typ] {
+			return false
+		}
+		seen[typ] = true
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			if f.IsExported() && typeCanReachVisitorNode(f.Type, seen) {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+func visitorFields(t reflect.Type) []visitorField {
+	if cached, ok := visitorFieldCache.Load(t); ok {
+		return cached.([]visitorField)
+	}
+	var dotIdx, recvIdx = -1, -1
+	if t == indexExpressionType {
+		if f, ok := t.FieldByName("Dot"); ok && len(f.Index) == 1 {
+			dotIdx = f.Index[0]
+		}
+	} else if t == functionStmtType {
+		if f, ok := t.FieldByName("Receiver"); ok && len(f.Index) == 1 {
+			recvIdx = f.Index[0]
+		}
+	}
+	var fields []visitorField
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		if t == importStmtType && field.Name != "Signature" {
+			continue
+		}
+		if !typeCanReachVisitorNode(field.Type, map[reflect.Type]bool{}) {
+			continue
+		}
+		vf := visitorField{index: i, dotLabelIdx: -1, recvLabelIdx: -1}
+		switch t {
+		case indexExpressionType:
+			if field.Name == "Index" {
+				vf.dotLabelIdx = dotIdx
+			}
+		case variantExprType, variantPatternType:
+			vf.alwaysLabel = field.Name == "Variant"
+		case adtVariantType, interfaceMethodType:
+			vf.alwaysLabel = field.Name == "Name"
+		case fieldAccessorType:
+			vf.alwaysLabel = field.Name == "Field"
+		case functionStmtType:
+			if field.Name == "Name" {
+				vf.recvLabelIdx = recvIdx
+			}
+		}
+		fields = append(fields, vf)
+	}
+	cached, _ := visitorFieldCache.LoadOrStore(t, fields)
+	return cached.([]visitorField)
 }
 
 // instancePath is the identity of a generic package instantiation: the

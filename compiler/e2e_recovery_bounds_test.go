@@ -53,7 +53,7 @@ func TestE2ERecoveryLoopsAreCheckFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := cFunctionBody(t, code, "oak_recover")
-	for _, checked := range []string{"oak_index(", "oak_lv_idx(", "oak_store("} {
+	for _, checked := range []string{"oak_0index(", "oak_lv_idx(", "oak_store("} {
 		if strings.Contains(body, checked) {
 			t.Errorf("recover keeps a check on segs: %q\n%s", checked, body)
 		}

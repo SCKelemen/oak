@@ -63,7 +63,7 @@ func TestE2ETwoScaledIndicesAreProven(t *testing.T) {
 		t.Fatal(err)
 	}
 	fill := cFunctionBody(t, code, "oak_fill")
-	for _, checked := range []string{"oak_index(", "oak_lv_idx(", "oak_store("} {
+	for _, checked := range []string{"oak_0index(", "oak_lv_idx(", "oak_store("} {
 		if strings.Contains(fill, checked) {
 			t.Errorf("fill keeps a check on grid: %q\n%s", checked, fill)
 		}
@@ -72,7 +72,7 @@ func TestE2ETwoScaledIndicesAreProven(t *testing.T) {
 		t.Errorf("expected two direct accesses on grid:\n%s", fill)
 	}
 	miss := cFunctionBody(t, code, "oak_near_miss")
-	if !strings.Contains(miss, "oak_index(") {
+	if !strings.Contains(miss, "oak_0index(") {
 		t.Errorf("the overshooting stride must stay checked:\n%s", miss)
 	}
 	exit, abnormal := buildAndRun(t, "scaled2", scaled2Program)

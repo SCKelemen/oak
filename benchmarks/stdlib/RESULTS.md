@@ -1,5 +1,165 @@
 # Standard library benchmark results
 
+## Buffered line splitting, 2026-11-29
+
+Median nanoseconds per line on an Apple M5 Max, macOS 26.6, Apple clang 21
+at `-O2`, and Go 1.27.3. Each traversal scans approximately 4 MiB of
+resident data and checksums the payload lengths. The earlier and optimized
+Oak binaries used the same C harness. Each ran 36 samples across four
+processes, interleaved with the Go reference. The libc column includes
+samples from both Oak binaries. [Samples and build identifiers](bufio-2026-11-29-m5max.json)
+
+| Record widths | Earlier Oak | Optimized Oak | Go ScanLines | libc memchr |
+| --- | ---: | ---: | ---: | ---: |
+| 32 bytes | 6.72 | 6.50 | 8.16 | 3.37 |
+| 4096 bytes | 244.63 | 65.43 | 85.35 | 122.07 |
+| Mixed, 1–4097 bytes | 32.46 | 14.35 | 18.47 | 21.37 |
+
+The first 32 bytes use the existing word search. On longer lines four
+16-byte comparisons share one branch per 64 bytes. The mixed corpus varies
+alignment and includes empty lines. Run the current scanner and both
+references with `python3 benchmarks/stdlib/run.py --only bufio/ --samples 36 --output /tmp/bufio.json`.
+
+## Bits builtin forms, 2026-11-29
+
+The C backend's builtin forms of the `bits` package
+(`docs/spec/74-bits.md` §3.1) against the Oak bodies they replace, Go's
+`math/bits`, and hand-written C over the same builtins. Each pair of
+columns is one A/B on one tree: the same generated C compiled with
+`-DOAK_PORTABLE_INTRINSICS` (the Oak bodies, which is the C the backend
+emitted before the builtin forms) and without it, the two runs back to
+back. Apple M4 Max, macOS 26.3.1, Go 1.27.1, `--only bits/`, scale 1.0, 31
+samples per backend, at `-O1` — the `oak build` default — and `-O2`, with
+Apple clang 21.0.0 and Homebrew clang 23.1.1. Cells are the median and the
+interquartile range; every ratio uses the Go median of its own run.
+
+**The machine was heavily loaded by other test suites (load average about 70
+to 110 throughout).** Timings fall on a few discrete steps about 5% to 10%
+apart (1.05, 1.15; 1.46, 1.53, 1.68, …) as the cores change frequency, and
+Go's own median moves between runs by as much (`bits/carry` 1.35 to 1.55).
+Read a difference under about 10% as noise.
+
+Raw data: `bits-{portable,builtin}-{clang21,llvm23}-{O1,O2}-2026-11-29-m4max.json`.
+
+`-O1`, Apple clang 21 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 (1.81–1.81) | 1.46 | 1.23× | 1.68 (1.54–1.68) | 2.36 | 1.46 | 1.15× |
+| bits/count_ones | 0.75 (0.75–0.75) | 0.42 | 1.76× | 0.44 (0.43–0.45) | 0.44 | 0.42 | 1.04× |
+| bits/mul_wide | 3.53 (3.53–3.53) | 1.97 | 1.79× | 1.96 (1.80–1.96) | 1.88 | 1.80 | 1.09× |
+| bits/reverse | 1.05 (1.05–1.05) | 1.05 | 1.00× | 1.05 (1.05–1.15) | 1.05 | 1.05 | 1.00× |
+| bits/rotate | 1.05 (1.01–1.05) | 1.06 | 0.99× | 1.15 (1.05–1.15) | 1.15 | 1.06 | 1.09× |
+| bits/zeros | 2.01 (2.01–2.21) | 0.78 | 2.58× | 1.53 (1.50–1.62) | 1.53 | 0.72 | 2.14× |
+
+`-O1`, LLVM 23 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.76 (1.76–1.77) | 1.46 | 1.21× | 1.53 (1.42–1.53) | 2.15 | 1.35 | 1.13× |
+| bits/count_ones | 0.82 (0.82–0.83) | 0.46 | 1.79× | 0.44 (0.40–0.44) | 0.44 | 0.41 | 1.06× |
+| bits/mul_wide | 3.70 (3.54–3.87) | 1.97 | 1.88× | 1.66 (1.66–1.66) | 1.66 | 1.80 | 0.92× |
+| bits/reverse | 1.08 (1.05–1.29) | 1.05 | 1.03× | 1.05 (1.05–1.05) | 1.05 | 0.97 | 1.08× |
+| bits/rotate | 1.05 (1.05–1.06) | 1.06 | 0.99× | 1.05 (1.05–1.05) | 1.05 | 0.98 | 1.07× |
+| bits/zeros | 2.20 (2.20–2.21) | 0.71 | 3.10× | 1.70 (1.53–8.79) | 1.70 | 0.71 | 2.39× |
+
+`-O2`, Apple clang 21 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 (1.81–1.97) | 1.46 | 1.24× | 1.53 (1.53–1.61) | 2.16 | 1.46 | 1.05× |
+| bits/count_ones | 0.14 (0.14–0.15) | 0.42 | 0.34× | 0.14 (0.14–0.14) | 0.14 | 0.42 | 0.33× |
+| bits/mul_wide | 3.53 (3.53–3.53) | 1.98 | 1.78× | 1.80 (1.80–1.97) | 1.79 | 1.80 | 1.00× |
+| bits/reverse | 1.15 (1.05–1.21) | 1.05 | 1.09× | 1.05 (1.05–1.05) | 1.05 | 1.15 | 0.91× |
+| bits/rotate | 1.15 (1.15–1.15) | 1.06 | 1.09× | 1.05 (1.05–1.07) | 1.05 | 1.10 | 0.95× |
+| bits/zeros | 0.48 (0.47–0.48) | 0.71 | 0.67× | 0.43 (0.43–0.43) | 0.43 | 0.71 | 0.61× |
+
+`-O2`, LLVM 23 (revision `8fc43a0c`):
+
+| Workload | Oak bodies ns/item | Go | Oak / Go | Builtin forms ns/item | C builtins | Go | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.76 (1.69–1.81) | 1.55 | 1.14× | 1.55 (1.55–1.59) | 2.16 | 1.46 | 1.06× |
+| bits/count_ones | 0.15 (0.15–0.16) | 0.42 | 0.36× | 0.15 (0.15–0.16) | 0.15 | 0.42 | 0.37× |
+| bits/mul_wide | 1.80 (1.80–1.80) | 1.97 | 0.91× | 1.79 (1.79–1.79) | 1.79 | 1.80 | 0.99× |
+| bits/reverse | 1.05 (1.05–1.05) | 1.05 | 1.00× | 1.05 (1.05–1.15) | 1.05 | 1.06 | 1.00× |
+| bits/rotate | 1.05 (1.05–1.05) | 1.06 | 0.99× | 1.05 (1.05–1.06) | 1.05 | 1.06 | 0.99× |
+| bits/zeros | 0.43 (0.43–0.44) | 0.71 | 0.61× | 0.48 (0.47–0.49) | 0.48 | 0.78 | 0.61× |
+
+What changed and what did not:
+
+- **`bits/count_ones` at `-O1`: 1.76×–1.79× → 1.04×–1.06×** (within noise
+  of Go and equal to the C builtin loop). The count is `cnt`/`addv` at the
+  default level instead of a shift-and-mask sequence. At `-O2` the loop was
+  already vectorized and is unchanged.
+- **`bits/mul_wide`: 1.78×–1.88× → 0.92×–1.09×** wherever the compiler did
+  not recognize the by-parts product (Apple clang 21 at both levels, LLVM
+  23 at `-O1`): `umulh`, `mul` instead of four widening multiplies. LLVM 23
+  at `-O2` already selected `umulh` and is unchanged.
+- **`bits/carry`: 1.14×–1.24× → 1.05×–1.15×.** The overflow builtins give
+  `adcs` and `sbcs`; hand-written C with the per-word `ull` builtins and an
+  `unsigned long long` carry is slower than both. The remaining 5% to 15%
+  is at the resolution of this machine; the emitted loop differs from Go's
+  by one `and #1` per carried flag, which LLVM inserts because the carry is
+  a one-bit value across the loop.
+- **`bits/zeros` at `-O1`: 2.58×–3.10× → 2.14×–2.39×, not at Go's time.**
+  The instructions are selected (`clz`; `rbit`, `clz`), and the Oak loop is
+  now the same code as the C builtin loop at the same level (equal
+  columns). What remains is the loop, not the package: at `-O1` clang
+  neither vectorizes nor regroups the three per-word terms, and adds them
+  into the running total one after another (`add`; `add …, lsl #8`; `sub …,
+  lsl #16`; `add`), four dependent operations per word; Go's compiler sums
+  the three terms first and reaches the total in two plain additions. At
+  `-O2` the same source is 0.61× of Go.
+  `docs/spec/05-ergonomics-and-cost.md` ("The mechanical backend") leaves
+  reassociation and vectorization to the level the program is built at.
+- **`bits/reverse`, `bits/rotate`:** no builtin form; the Oak loop and the
+  C builtin loop are the same instructions (`rbit`/`rev`, `ror`) in every
+  configuration, and every ratio is within noise of 1.
+
+Under `--sanitize` (ASan and UBSan, whose `builtin` check reports a
+count-zeros builtin evaluated at zero) all six workloads pass their
+checksum preflight with both compilers.
+
+## Bits, 2026-11-29 (Oak bodies only)
+
+Superseded by the section above: these are the measurements that motivated
+the builtin forms, taken before them.
+
+The `bits` package (`docs/spec/74-bits.md`) against Go's `math/bits` and the
+C compiler's builtins. Oak revision `48449aa7015272fe61941656ff5c247cb25e8bed`, Apple M4 Max, macOS 26.3.1, Go
+1.27.1, `--only bits/`, scale 1.0, 31 samples per backend, medians, `-O2`
+with two C compilers: Apple clang 21.0.0 (the system `cc`) and Homebrew
+clang 23.1.1. **The machine was heavily loaded by other test suites (load
+average above 100 throughout)**, so read the ratios, not the absolute
+numbers, and treat differences under about 10% as noise. Raw data:
+[bits-2026-11-29-m4max.json](bits-2026-11-29-m4max.json) and
+[bits-llvm23-2026-11-29-m4max.json](bits-llvm23-2026-11-29-m4max.json).
+The Go column is from the Apple clang run; each ratio uses the Go figure of
+its own run.
+
+| Workload | Oak ns/item (clang 21) | C builtin (clang 21) | Go ns/item | Oak / Go (clang 21) | Oak ns/item (LLVM 23) | C builtin (LLVM 23) | Oak / Go (LLVM 23) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| bits/carry | 1.81 | 2.20 | 1.46 | 1.24× | 1.76 | 2.28 | 1.12× |
+| bits/count_ones | 0.15 | 0.15 | 0.46 | 0.33× | 0.15 | 0.15 | 0.33× |
+| bits/mul_wide | 3.53 | 1.79 | 1.80 | 1.96× | 1.80 | 1.82 | 0.92× |
+| bits/reverse | 1.15 | 1.15 | 1.05 | 1.09× | 1.12 | 1.15 | 1.07× |
+| bits/rotate | 1.15 | 1.13 | 1.06 | 1.09× | 1.05 | 1.05 | 1.00× |
+| bits/zeros | 0.47 | 0.46 | 0.78 | 0.61× | 0.52 | 0.51 | 0.67× |
+
+`count_ones` and `zeros` are independent per word, so the C compiler
+overlaps or vectorizes the iterations of the Oak loop exactly as it does
+the builtin loop (the two columns agree), and Go's compiler does less of
+that. `reverse`, `rotate`, `carry`, and `mul_wide` are dependent chains and
+measure instruction latency. In `reverse` and `rotate` the Oak loop is the
+same instructions as the builtin loop (`rbit`/`rev`, `ror`); `carry`
+selects `adcs` for the sum and `subs`/`ccmp` for the difference. `mul_wide`
+is the one workload decided by the compiler: Apple clang 21 keeps the four
+32-bit partial products of the portable definition, about twice Go's
+`umulh`; LLVM 23 recognizes the by-parts product and emits `umulh`, `mul`,
+at parity. At `-O1`, the `oak build` default, the population count is not
+recognized: `count_ones` and `zeros` measured 1.8× and 3.0× Go's time in a
+separate `--cflags=-O1` run on the same machine (not kept as raw data).
+
 ## Baseline, 2026-09-12
 
 Measured Oak revision: `03caff729fa15e92d69b9867745e8015ec89e630`, the base
@@ -133,6 +293,85 @@ access must move by whole elements of the span's element type), so it waits
 on that assembler extension. Off AArch64 and under
 `-DOAK_PORTABLE_INTRINSICS` the portable rows of the baseline apply.
 
+## Ordering and comparison, 2026-11-29
+
+Measured Oak revision: `fd1f9cfbd270ce6276be28e6a859a06062292411`, the `cmp`
+package and core `Ordering` (`docs/spec/84-cmp.md`). Apple M4 Max, macOS
+26.3.1, Apple clang 21.0.0 `-O2`, Go 1.27.1, scale 1.0, eleven samples per
+backend, medians. The machine was running other test suites, so the ratios
+are the figures to read. Raw data:
+[cmp-2026-11-29-m4max.json](cmp-2026-11-29-m4max.json).
+
+| Workload | Oak ns/item | Go ns/item | Oak / Go time | References |
+| --- | ---: | ---: | ---: | --- |
+| cmp/sort_compare | 40.27 | 95.75 | 0.42× | oak_direct 74.27 ns/item, c_qsort 79.83 ns/item |
+| cmp/sort_total_f64 | 63.00 | 111.98 | 0.56× | c_qsort 92.26 ns/item |
+| cmp/clamp | 1.54 | 2.41 | 0.64× | c_loop 1.54 ns/item |
+
+`cmp/sort_compare` sorts 100,000 random `u32` with one in-place heapsort
+written twice in `oak/cmp/main.oak`: `oak` orders by matching the `Ordering`
+that `cmp.compare` returns, `oak_direct` by the machine `<`. The `Ordering`
+form is not slower; here it is 1.8 times faster. The two sift-down loops
+compile to the same instructions except for the choice between the two
+children, which is an unpredictable branch on random data: through
+`cmp.is_less(cmp.compare(left, right))` clang emits `cmp; csel`, and for the
+short-circuit `right < end && items[child] < items[right]` it emits
+`cmp; b.lo`. The measurement is of that one if-conversion decision, not of a
+property of `Ordering`; it shows that the value leaves no residue (no tag is
+materialized in either loop) and that this C shape happens to be the one
+clang selects on. Go's figure is `slices.SortFunc` over `cmp.Compare`, a
+different algorithm (pdqsort) through an indirect comparator call, so that
+ratio is not a like-for-like comparison of comparators.
+
+`cmp/sort_total_f64` sorts 100,000 raw 64-bit patterns as `f64`, so the
+corpus contains NaNs of both signs, both zeros, infinities, and subnormals,
+by `cmp.total_f64`; the C and Go references sort the same patterns by the
+same totalOrder key. `cmp/clamp` clamps 4,000,000 `u32` into a fixed window
+and matches the plain C loop to the reported precision; the Oak loop
+vectorizes to `umax.4s; umin.4s`.
+## Integer text, 2026-11-29: strconv
+
+Measured Oak revision: `b531e488fc9f2d67f01486d80db2762dbcc8e756`, with the
+`strconv` package (`docs/spec/73-strconv.md`) and `strings.append_u64` /
+`text_parse_u64` derived from it. Same machine and toolchain as the earlier
+sections (Apple M4 Max, Apple clang 21.0.0 `-O2`, Go 1.27.1), scale 1.0.
+
+The machine was heavily loaded by other test suites for the whole session
+(load average between 160 and 380 on 16 cores), so the medians the driver
+prints moved by a factor of two or more between runs and are not reported.
+The table gives the **minimum** ns per item over every sample of four runs
+(9, 9, 9, and 15 samples) for each side, before and after; the ratio is the
+figure to read and the absolute numbers are inflated. Raw data for the last
+run: [strconv-2026-11-29-m4max.json](strconv-2026-11-29-m4max.json). These
+numbers should be re-recorded on a quiet machine.
+
+| Workload | Oak ns/item (min) | Go ns/item (min) | Oak / Go time |
+| --- | ---: | ---: | ---: |
+| strings/append_u64, before | 42.18 | 38.53 | 1.09× |
+| strings/append_u64, after | 34.87–37.72 | 36.67–38.56 | 0.95–0.98× |
+| strings/parse_u64, before | 21.89 | 30.98 | 0.71× |
+| strings/parse_u64, after | 20.67–23.50 | 29.32–31.24 | 0.71–0.75× |
+| strconv/format_u64 | 35.01–35.07 | 37.35–38.70 | 0.91–0.94× |
+| strconv/format_i64 | 34.94–34.99 | 39.10–39.34 | 0.89× |
+| strconv/parse_u64 | 19.21–21.27 | 29.71–30.73 | 0.65–0.69× |
+| strconv/parse_i64 | 20.83–20.97 | 37.21–38.69 | 0.54–0.56× |
+
+The workload time includes the harness's byte-serial FNV-1a over the output
+(formatting) and the newline scan and fold (parsing), which dominate. Timing
+the Oak entry points alone on the same corpus (minimum of 60 repetitions, no
+checksum): `strings.append_u64` plus its newline 26.7 ns before and 21.1–22.1
+ns after; `strconv.format_u64` plus a newline store 17.9–19.3 ns; the parse
+loop 20.9–21.6 ns before, 20.3–21.0 ns after, and 19.8–21.0 ns through
+`strconv.parse_u64`.
+
+In the generated C at `-O2` on arm64, `strconv`'s decimal length is a
+branch-free chain of conditional selects behind one branch, each division by
+100 is a multiply-high and shift, the pair-table index needs no bounds check,
+and the two remaining checks per pair are the destination stores. The decimal
+scan loop is one digit test, the two range comparisons, and one multiply-add
+per byte, with no division. The native backend lowers the same bodies and
+proves them equal, but emits a hardware `udiv` for each constant division and
+repeats it for the quotient.
 ## crdt, 2026-11-29
 
 Apple M4 Max (16 logical CPUs), Darwin 25.3.0, Apple clang
@@ -287,6 +526,72 @@ grows to about 100,000 characters, against 59 µs (worst-placed actor) and
 arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
+
+### crdt canonical encoding, 2026-11-29
+
+The encoding of `stdlib/crdt_codec.oak` (`docs/spec/106-crdt.md` section
+14) on the same machine and toolchain, scale 1, 9 samples, load average
+near 67 from unrelated jobs while it ran. The table gives the **minimum**
+over the samples of each side; the medians the driver printed were up to
+five times the minimum for single rows (`decode_seq_typed_100k`: 85.6
+ns against 17.2). Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/encode --samples 9 --output results/crdt-encode.json`
+and the same with `crdt/decode`.
+
+| Workload | Encoded bytes/element | In memory | Oak ns/element | Go ns/element | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `crdt/encode_gset_100k` | 1.00 | 8 | 2.18 | 2.17 | 1.00× |
+| `crdt/decode_gset_100k` | 1.00 | 8 | 2.37 | 3.93 | 0.60× |
+| `crdt/encode_orset_100k` | 4.01 | 16 | 5.99 | 6.97 | 0.86× |
+| `crdt/decode_orset_100k` | 4.01 | 16 | 11.10 | 14.98 | 0.74× |
+| `crdt/encode_seq_typed_100k` | 3.88 | 40 | 19.83 | 18.83 | 1.05× |
+| `crdt/decode_seq_typed_100k` | 3.88 | 40 | 17.18 | 15.36 | 1.12× |
+| `crdt/encode_seq_edited_1k` | 8.51 | 40 | 73.46 | 79.74 | 0.92× |
+| `crdt/decode_seq_edited_1k` | 8.51 | 40 | 28.72 | 30.48 | 0.94× |
+
+An element is a set element, a dot-store entry or a sequence node. Encode
+is the whole call: the validity check (`gset_valid`, `dots_valid`,
+`seq_valid`), the size pass and the write. Decode is the validating scan
+and the fill. The Go side (`goref/crdt_codec.go`) is the same algorithms
+over slices with `encoding/binary`, not an independent design; it is a
+third implementation of the format (after the package and the test's Go
+codec) and its bytes equal Oak's on every run, by the checksum.
+
+What the bytes are:
+
+- **G-Set**: the keys are 1 to 4 apart, so every gap is one byte. A set of
+  random 64-bit keys would be nine to ten bytes per element.
+- **Dot store**: per entry a key delta (1 byte here), the dot's actor (1)
+  and its sequence number (2 for most: each of six actors issued about
+  16,700). The eight-byte vector words are 64 bytes in 401,011.
+- **Typed sequence**: 1.03 bytes of structure per node (the link; the
+  nodes at the 1,563 run boundaries name a parent far away in id order
+  and take three) and 2.85 of value (the values are 1,000 to
+  101,000). Text with one-byte values would be about 2 bytes per
+  character.
+- **Edited sequence**: 2.27 bytes of structure per node (links 1.89,
+  right origins 0.38) and 6.23 of value: the benchmark's edits carry
+  63-bit values, which are nine bytes each.
+
+What the times say:
+
+- Decoding is two passes over the bytes and costs 2.4 ns per one-byte
+  element, 11 ns per three-integer entry, 17 to 29 ns per node.
+- Encoding a sequence is the slow row. Typed text is 20 ns per node for
+  three passes over 40-byte records. The edited document is 73 ns per
+  node because a parent or a right origin that is not the previous node
+  is found by binary search, in `seq_valid`, in the size pass and in the
+  write pass; folding the validity check into the size pass would remove
+  one of the three and was not done, to keep `seq_valid` the one
+  statement of validity.
+
+Counted on these corpora, not built: run-length coding of the link column
+would save 0.95 bytes per node on the typed document (100,000 links in
+3,126 runs) and next to nothing on the edited one (2,531 links in 1,926
+runs).
+
+Not measured: the automerge-perf trace (as for the sequence above), states
+with large clouds, and encodings above a few megabytes.
 
 ## UUID, 2026-11-29
 
@@ -572,7 +877,8 @@ bridge, and there is no Go twin for the fuse rows.
    with a sentinel `next == offset` for failure, or a scan API that yields
    values into a caller span in batches, would remove the tag; both are API
    additions rather than rewrites.
-3. **`strings/append_u64` 1.08–1.19×** and **`percent_encode` 1.03×**:
+3. **`strings/append_u64` 1.08–1.19×** (closed on 2026-11-29 by the
+   two-digit table in `strconv`; see the section above) and **`percent_encode` 1.03×**:
    digit-at-a-time loops with a checked store per byte; a two-digits-per-step
    table (as Go's `strconv` uses) and a proven-extent destination window
    would close the rest.

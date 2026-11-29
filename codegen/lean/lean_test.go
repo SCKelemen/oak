@@ -565,3 +565,41 @@ func TestExtractionUnsignedSignedWidening(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckedStringConstructionStaysInSelectedArm(t *testing.T) {
+	out, err := extract(t, `pick: (take: Bool, xs: []u8): string = take ? str_from_utf8(xs) | "ok"`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, guard := strings.Index(out, "if take then (do"), strings.Index(out, "Oak.Utf8Exec.valid")
+	if branch < 0 || guard < branch {
+		t.Fatalf("UTF-8 validation escaped its arm:\n%s", out)
+	}
+}
+
+// Left-to-right evaluation matters when one vector operand reads package
+// state and evaluating the next operand updates it.
+func TestExtractionByteVectorOperandOrder(t *testing.T) {
+	out, err := extract(t, `
+BYTE: u8 = 1
+reset: (): simd.U8x16 {
+  BYTE = u8(2)
+  simd.splat_u8x16(BYTE)
+}
+changed: (): Bool =
+  simd.any_u8x16(simd.eq_u8x16(simd.splat_u8x16(BYTE), reset()))
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	left := strings.Index(out, ":= (Oak.Simd.Bytes16.splat BYTE)\n")
+	right := strings.Index(out, "← reset BYTE fuel")
+	if left < 0 || right < left || strings.Count(out[right:], "Oak.Simd.Bytes16.splat BYTE") != 0 {
+		t.Fatalf("left operand must capture BYTE before reset:\n%s", out)
+	}
+
+	_, err = extract(t, "f: (v: simd.U8x16): simd.U8x16 = simd.add_u8x16(v, v)")
+	if err == nil || !strings.Contains(err.Error(), "simd.add_u8x16 is outside the extracted subset") {
+		t.Fatalf("unmodeled vector operation: %v", err)
+	}
+}

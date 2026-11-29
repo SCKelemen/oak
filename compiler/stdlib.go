@@ -42,7 +42,7 @@ func loadStandardLibrary(tree *SyntaxTree) error {
 	}
 	librarySource := ""
 	if imported {
-		librarySource = stdlib.Source
+		librarySource = stdlib.FlatSource()
 	} else if coreOnly {
 		// Standard library packages build on the core prelude (std.oak)
 		// unqualified (docs/spec/83-modules.md section 9).

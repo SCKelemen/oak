@@ -112,20 +112,22 @@ what a negative test asserts and what a user is shown. The text library
 reports it as a typed value, never as a count whose meaning flips on error
 (the checklist's rule against in-band sentinels):
 
-- `strings.utf8_first_error_at(src, start): u32` is the offset of the first
-  ill-formed byte at or after `start` — the lead of the sequence that
+- `utf8.first_error_at(src, start): u32` (`72-utf8.md`) is the offset of the
+  first ill-formed byte at or after `start` — the lead of the sequence that
   fails: truncated, overlong, a surrogate, above U+10FFFF, or a stray
   continuation — or `len(src)` when the bytes from `start` on are
-  well-formed. `utf8_first_error(src)` starts at zero. Both are total and
-  walk the bounds-checked scalar decoder one sequence at a time.
+  well-formed. `utf8.first_error(src)` starts at zero. Both are total and
+  step over one bounds-checked sequence at a time.
+  `strings.utf8_first_error_at` and `strings.utf8_first_error` are the same
+  operations under their established names.
 - `strings.utf8_check(src): Result[u32, TextFault]` is the scalar count on
   success and, on failure, `TextFault { error: .InvalidEncoding, at }`.
   `TextFault` pairs a `TextError` with the offset it was detected at.
 - `utf8.locate(bytes): u32` (`93-simd.md` §1.5) is the vector twin of
-  `utf8_first_error`: it rejects fast, step by step, and locates slow — the
-  first step whose error lanes are nonzero hands over to the scalar decoder
+  `utf8.first_error`: it rejects fast, step by step, and locates slow — the
+  first step whose error lanes are nonzero hands over to `first_error_at`
   from a sequence boundary just before it. It agrees with
-  `utf8_first_error` byte for byte, which the differential tests check
+  `utf8.first_error` byte for byte, which the differential tests check
   under both lowerings against a third, independent scalar oracle;
   `utf8.valid` stays the fast path when only the verdict is wanted.
 
@@ -209,6 +211,14 @@ Encoding algorithm proofs can be added independently of the language type-system
 
 
 ## 12. Executable bootstrap library
+
+UTF-8 well-formedness itself — scalar values and their widths, the scalar
+count, the first ill-formed byte, and the vector validator — is the `utf8`
+package (`72-utf8.md`), a leaf the text library builds on. `strings` imports
+it and derives `unicode_is_scalar`, `utf8_width`, `utf8_count`,
+`utf8_validate`, `utf8_first_error`, and `utf8_first_error_at` from it;
+`utf8_decode` and `utf8_encode` remain defined in `strings` for the reasons
+in `72-utf8.md` §5.
 
 The current `import(std)` text implementation is documented in
 [`stdlib/STRINGS.md`](../../stdlib/STRINGS.md). It operates on explicitly borrowed

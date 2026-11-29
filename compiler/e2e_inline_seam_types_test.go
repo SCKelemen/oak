@@ -5,11 +5,9 @@ import (
 	"testing"
 )
 
-// The source inliner runs before the type checker, so an argument it
-// substitutes directly for a parameter is never compared with the
-// parameter's type at a call. It substitutes only a name declared with
-// the parameter's own type spelling; every other argument binds through
-// a typed temporary the checker types (docs/spec/90-backend.md section 9).
+// Original arguments satisfy their declared types before inlining. A
+// directly substituted name must also have the parameter's own type spelling
+// in the expanded body (docs/spec/90-backend.md section 9).
 // Phantom-parameterized records and aliases (docs/spec/20-types.md) are
 // the property at stake: Buffer[Device] must not pass for Buffer[Staging]
 // through a helper small enough to inline.

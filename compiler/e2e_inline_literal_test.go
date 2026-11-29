@@ -47,7 +47,7 @@ func TestE2EInlineLiteralArguments(t *testing.T) {
 		if strings.Contains(body, "_arg1") {
 			t.Errorf("%s copies the literal argument into a temporary instead of substituting it:\n%s", fn, body)
 		}
-		if strings.Contains(body, "oak_index") || strings.Contains(body, "oak_lv_idx") {
+		if strings.Contains(body, "oak_0index") || strings.Contains(body, "oak_lv_idx") {
 			t.Errorf("%s carries a bounds check the folded constants should have discharged:\n%s", fn, body)
 		}
 	}

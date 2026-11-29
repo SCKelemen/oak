@@ -12,7 +12,7 @@ import (
 // the count and the length through a conditional (the OS pilot's resync
 // loop, Zig's bounded slice loop spelled in Oak), and read twice per
 // iteration. Every element access is proven, so the emitted C carries no
-// oak_index, and the program runs.
+// oak_0index, and the program runs.
 const boundedLoopProgram = `// A: the guard around a while over a parameter-bounded count.
 resync_a: (buf: [8]u8, n: u32) -> u32 {
   acc: u32 = u32(0)
@@ -90,7 +90,7 @@ func TestE2EBoundedLoopsAreCheckFree(t *testing.T) {
 		if body == "" {
 			t.Fatalf("%s not emitted", fn)
 		}
-		if strings.Contains(body, "oak_index") || strings.Contains(body, "oak_lv_idx") {
+		if strings.Contains(body, "oak_0index") || strings.Contains(body, "oak_lv_idx") {
 			t.Errorf("%s carries a bounds check:\n%s", fn, body)
 		}
 	}

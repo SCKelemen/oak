@@ -21,7 +21,21 @@ const (
 
 // addCodedErrorAtToken records an error with a stable code at a token.
 func (p *Parser) addCodedErrorAtToken(tok *token.Token, code, message string) {
-	p.diagnostics.AddDiagnostic(diagnostic.NewDiagnosticFromTokenWithCode(tok, "parser", code, message))
+	p.diagnostics.AddDiagnostic(diagnostic.NewDiagnosticFromTokenWithCode(p.anchor(tok), "parser", code, message))
+}
+
+// anchor returns the token a diagnostic about tok is reported at: tok, or
+// the end of the input when tok carries no position. The parser reads one
+// token beyond the one it stands on, and a token source may answer past its
+// end with an end-of-input that carries no position. "expected ')', received
+// EOF" at the end of a file would then name line 0. The parser owns the
+// position of every syntax error (docs/spec/15-diagnostics.md section 10),
+// so each one names a place in the input.
+func (p *Parser) anchor(tok *token.Token) *token.Token {
+	if tok.Line == 0 && p.endOfInput.Line > 0 {
+		return &p.endOfInput
+	}
+	return tok
 }
 
 // describeToken names a token for a message: its text in quotes, or the end

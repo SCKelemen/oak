@@ -152,6 +152,33 @@ theorem seen_unchanged (k lit remaining unit j count : UInt32)
     obtain ⟨positive, equal⟩ := current same
     exact ⟨positive, fun _ => equal⟩
 
+/-- A scanned literal either satisfies the hint, adds a distinct unassigned
+candidate, or leaves it unchanged. An unassigned literal cannot satisfy it. -/
+theorem scan_literal (fuel : Nat) (store : Array UInt32) (assign : Array UInt8)
+    (start count remaining unit j : UInt32) (hj : j < count) :
+    lrat_rup.loop3 store assign LRAT_ACCEPTED start count remaining unit j (fuel + 1) =
+      let lit := store.getD (start + j).toNat 0
+      let a := assign.getD (lit / 2).toNat 0
+      if a == trueValue lit then
+        lrat_rup.loop3 store assign LRAT_SATISFIED start count remaining unit (j + 1) fuel
+      else if (a == LRAT_UNASSIGNED) && ((remaining == 0) || (unit != lit)) then
+        lrat_rup.loop3 store assign LRAT_ACCEPTED start count (remaining + 1) lit (j + 1) fuel
+      else
+        lrat_rup.loop3 store assign LRAT_ACCEPTED start count remaining unit (j + 1) fuel := by
+  rw [lrat_rup.loop3]
+  simp only [hj, decide_true, beq_self_eq_true, Bool.and_self, ite_true,
+    true_value_spec, bind, Option.bind, Option.pure_def]
+  generalize store.getD (start + j).toNat 0 = lit
+  generalize assign.getD (lit / 2).toNat 0 = a
+  by_cases free : a = LRAT_UNASSIGNED
+  · subst a
+    have unsatisfied : LRAT_UNASSIGNED ≠ trueValue lit := by
+      unfold LRAT_UNASSIGNED trueValue
+      split <;> decide
+    cases ((remaining == 0) || (unit != lit)) <;> simp [unsatisfied]
+  · simp only [beq_eq_false_iff_ne.mpr free, Bool.false_eq_true, ite_false, Bool.false_and]
+    by_cases satisfied : a = trueValue lit <;> simp [satisfied]
+
 /-- A clause satisfied by the model cannot be scanned as a conflict. If the
 production scan returns one candidate, that candidate holds in the model.
 The `remaining ≤ j` invariant prevents its machine counter from wrapping. -/
@@ -183,16 +210,14 @@ theorem scan_model_witness (fuel : Nat) (store : Array UInt32) (assign : Array U
         have := UInt32.lt_iff_toNat_lt.mp hj
         omega
       by_cases satisfied : value = trueValue lit
-      · simp only [lrat_rup.loop3, hj, decide_true, beq_self_eq_true, Bool.and_self,
-          ite_true, hlit, ha, true_value_spec, bind, Option.bind, Option.pure_def,
-          satisfied] at run
+      · simp only [scan_literal fuel store assign start count remaining unit j hj, hlit, ha,
+          satisfied, beq_self_eq_true, ite_true] at run
         exact ih LRAT_SATISFIED remaining unit (j + 1) _ _ _ _
           (by intro h; contradiction) run
       · by_cases fresh : value = 0 ∧ (remaining = 0 ∨ unit ≠ lit)
         · have hinc : ((value == LRAT_UNASSIGNED) && ((remaining == 0) || (unit != lit))) = true := by
             simpa [LRAT_UNASSIGNED] using fresh
-          simp only [lrat_rup.loop3, hj, decide_true, beq_self_eq_true, Bool.and_self,
-            ite_true, hlit, ha, true_value_spec, bind, Option.bind, Option.pure_def,
+          simp only [scan_literal fuel store assign start count remaining unit j hj, hlit, ha,
             beq_eq_false_iff_ne.mpr satisfied, Bool.false_eq_true, ite_false, hinc] at run
           apply ih (status := LRAT_ACCEPTED) (remaining := remaining + 1) (unit := lit) (j := j + 1)
             (status' := status') (remaining' := remaining') (unit' := unit') (j' := j') ?_ run
@@ -209,8 +234,7 @@ theorem scan_model_witness (fuel : Nat) (store : Array UInt32) (assign : Array U
           exact hlit.symm
         · have hno : ((value == LRAT_UNASSIGNED) && ((remaining == 0) || (unit != lit))) = false := by
             simpa [LRAT_UNASSIGNED] using fresh
-          simp only [lrat_rup.loop3, hj, decide_true, beq_self_eq_true, Bool.and_self,
-            ite_true, hlit, ha, true_value_spec, bind, Option.bind, Option.pure_def,
+          simp only [scan_literal fuel store assign start count remaining unit j hj, hlit, ha,
             beq_eq_false_iff_ne.mpr satisfied, Bool.false_eq_true, ite_false, hno] at run
           apply ih (status := LRAT_ACCEPTED) (remaining := remaining) (unit := unit) (j := j + 1)
             (status' := status') (remaining' := remaining') (unit' := unit') (j' := j') ?_ run

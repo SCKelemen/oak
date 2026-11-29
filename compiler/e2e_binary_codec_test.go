@@ -160,7 +160,7 @@ func TestBinaryCodecLowering(t *testing.T) {
 	}
 	for _, name := range []string{"oak___oak_bin_encode_Header", "oak___oak_bin_decode_Header"} {
 		body := binaryDefinition(t, emitted, name)
-		for _, forbidden := range []string{"bytes_write_", "bytes_read_", "bytes_range_fits", "oak_assert(", "oak_span_store_u8(", "oak_span_index_u8(", "oak_view_index_u8(", "oak_index(", "oak_store(", "oak_lv_idx(", "oak_bounds_trap", "__oak_bin_write", "__oak_bin_read"} {
+		for _, forbidden := range []string{"bytes_write_", "bytes_read_", "bytes_range_fits", "oak_assert(", "oak_span_store_u8(", "oak_span_index_u8(", "oak_view_index_u8(", "oak_0index(", "oak_store(", "oak_lv_idx(", "oak_bounds_trap", "__oak_bin_write", "__oak_bin_read"} {
 			if strings.Contains(body, forbidden) {
 				t.Fatalf("%s contains %q:\n%s", name, forbidden, body)
 			}

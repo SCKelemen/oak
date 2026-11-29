@@ -107,7 +107,7 @@ func translationValidationHelpers() []validatedHelper {
 			}
 		}
 	}
-	// The guarded element read (`oak_index`): the bounds check is a trap
+	// The guarded element read (`oak_0index`): the bounds check is a trap
 	// path, the read itself a span load the verifier decides against the
 	// Oak element read.
 	for _, ty := range []string{"u8", "u16", "u32", "u64"} {
@@ -116,7 +116,7 @@ func translationValidationHelpers() []validatedHelper {
 			name:    name,
 			decl:    fmt.Sprintf("%s: (v: []%s, i: u32) -> %s", name, ty, ty),
 			spec:    "v[i]",
-			cSource: fmt.Sprintf("%s %s(const %s *base, u32 len, u32 i) { return oak_index(base, len, i); }\n", ty, name, ty),
+			cSource: fmt.Sprintf("%s %s(const %s *base, u32 len, u32 i) { return oak_0index(base, len, i); }\n", ty, name, ty),
 			bar:     proofRequired,
 		})
 	}
@@ -176,7 +176,7 @@ const casHelperText = "static inline u32 __oak_cas_u32_acq_rel_acquire(_Atomic(u
 // these are the lines the validated units are compiled from.
 var guardMacroLines = []string{
 	`static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }`,
-	`#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])`,
+	`#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])`,
 	`static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }`,
 	`#define OAK_SHIFT_HELPERS(T, W) \`,
 	`  static inline T oak_shl_##T(T v, T n) { if (n >= W) { __builtin_trap(); } return (T)(v << n); } \`,

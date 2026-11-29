@@ -31,7 +31,7 @@ import (
 // are reported), and its Oak body stays as the portable realization. A
 // function outside the backend's subset is left to the C backend, with the
 // reason reported as information.
-func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker) nativeLowering {
+func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.TypeChecker, entryName string) nativeLowering {
 	var diagnostics []*diagnostic.Diagnostic
 	result := nativeLowering{Verdicts: map[string]asm.Verdict{}, Fallbacks: map[string]string{}}
 	selected, err := nativeBodySelection(os.Getenv("OAK_NATIVE_ONLY"))
@@ -120,7 +120,7 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	// verdict, fallback, or verifier time is spent on code no path runs.
 	var live map[string]bool
 	if comp.options.EntryReachable {
-		live = graph.EntryReachable()
+		live = graph.ReachableFromEntry(entryName)
 	}
 	for _, stmt := range root.Statements {
 		fn, ok := stmt.(*ast.FunctionStatement)
@@ -167,7 +167,13 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 		// its folded value (constants); the C emitter keeps the body and
 		// its `static const`.
 		source := fn
-		lane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+		lane := nativegen.Lane{
+			Arch:            comp.options.Target.AsmArch(),
+			SoftFloat:       comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64,
+			NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
+			Tables:          tables,
+			PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+		}
 		if siblingTargets != nil {
 			lane.RecursiveGroup = siblingTargets[fn.Name.Value]
 			if lane.RecursiveGroup == nil {

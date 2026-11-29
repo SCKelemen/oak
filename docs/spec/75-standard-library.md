@@ -147,8 +147,11 @@ returns a named domain outcome rather than discarding one fact to fit
 `Result`. Anonymous tuple conventions must not become a second multiple-return
 mechanism.
 
-The bootstrap prelude exports the specified `Ordering`. A package importing
-`std` that previously declared `Ordering` can remove its local declaration.
+The bootstrap prelude exports the specified `Ordering`, and `84-cmp.md`
+specifies it together with the qualified `cmp` package of operations over it.
+`derive.compare`, `bytes.order`, and `cmp` produce and consume that one type.
+A package importing `std` that previously declared `Ordering` can remove its
+local declaration.
 
 The prelude accepts `Optional[T]` and the earlier `Option[T]` spelling.
 They use one nominal declaration, including its constructor tags and generated
@@ -165,6 +168,11 @@ Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 
+The core carries one function beside those types: the non-wrapping range
+predicate `index_range_fits(length, offset, width)` of section 8. It is the
+guard every range-checked foundation package states, so it sits below them
+rather than in one of them; a language-level bounds predicate may replace it.
+
 No filesystem, network, clock, entropy, environment, formatting, collection,
 or text service enters every program through the core import.
 
@@ -176,7 +184,7 @@ boundaries and dependency direction are normative.
 | Layer | Responsibilities and likely packages | May depend on |
 | --- | --- | --- |
 | Core | `std`: `Optional`, `Result`, `Ordering`, `Overflow` | language primitives only |
-| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, portable `math` | core |
+| Pure foundation | comparison, numeric helpers, `bits`, `bytes`, `endian`, `strconv`, `utf8`, portable `math`, `atomic` (the builtin namespace and its compositions, `89-atomic.md`) | core |
 | Storage and algorithms | `buffer`, array lists, rings, deques, heaps, bitsets, intrusive structures, slabs, arenas, `sort`, deterministic hashes | pure foundation and caller-provided storage |
 | Text and data | `strings`, `unicode`, normalization, graphemes, `encoding`, `json`, `url`, `path`, `uuid`, pure calendar/time values | pure foundation and storage algorithms |
 | Parallel and machine-portable | `reduce`, `shape`, `tensor`, concurrent rings, `sync` (locks and waits as step machines over atomics), portable `simd` consumers | lower freestanding layers and explicit law/memory-model facts |
@@ -186,8 +194,9 @@ boundaries and dependency direction are normative.
 | Realizations | simulated, native, freestanding, and target-specific implementations of service contracts | the contract they implement and target packages they name |
 | Verification | `testing`, generators, shrinking, deterministic scheduling, simulated storage/time/network faults; the `testing/*` family (`property`, `differential`, `simulation`, `emulation`, `hypothesis`, `fuzz`, `stress`; `110-testing.md`, "The testing packages") | public contracts; production packages never depend on test runners |
 
-Dependencies point downward. A cycle indicates a missing lower-level concept or
-an overly broad package. In particular:
+Dependencies point downward. A package may import its own layer or a lower
+one, and the import graph is acyclic. A cycle indicates a missing lower-level
+concept or an overly broad package. In particular:
 
 - pure time values and calendar arithmetic do not depend on a clock;
 - deterministic pseudorandom algorithms do not depend on entropy;
@@ -205,6 +214,43 @@ ordinary hashing in the sense above: the stated false-positive rates assume
 uniformly distributed key hashes and make no claim against chosen keys, so
 untrusted keys are hashed with a keyed function first
 ([`stdlib/README.md`](../../stdlib/README.md)).
+
+The foundation packages `bytes`, `endian`, `utf8`, `bits`, `cmp`, `strconv`,
+and `atomic` are leaves: each imports no package and builds on the core
+prelude alone, so every other package may depend on any of them. `bits` is
+specified by `74-bits.md`, `strconv` by `73-strconv.md`, `cmp` and the core
+`Ordering` it operates on by `84-cmp.md`, and `atomic` by `89-atomic.md`.
+`strings` imports `utf8` and `strconv` and restates both under its
+established names. The service contract `stream` (`122-stream.md`) is a leaf
+in its own layer: it imports nothing, and its realizations `streamnative`
+and `streamsim` import it. The one predicate `bytes`, `endian`, and `utf8` share,
+the non-wrapping range check of section 8, is the core prelude's
+`index_range_fits(length, offset, width)`; `bytes.range_fits` is its package
+spelling (`76-bytes.md` §5). UTF-8 well-formedness belongs to `utf8`
+(`72-utf8.md`), below `strings` and every other text package. `utf8` is in
+this layer although its validator is a portable-vector program: the vectors
+of `93-simd.md` are language values, not a package it depends on.
+
+**The layering is machine-checked.** `stdlib/layering_test.go` holds one
+table, `packagePlacements`, that assigns every embedded library package its
+layer from the table above and its environment from section 3. The test
+parses each package's import clauses with the Oak parser and fails when a
+package is unplaced, when an import does not resolve to a placed package,
+when an import points upward, when the graph has a cycle, when a foundation
+leaf or a contract leaf imports anything, or when a package's environment disagrees with its
+source (a package that binds an extern symbol is a target package; a
+freestanding package declares no operating-system, host, or allocation
+effect). It asserts the first law of section 18 directly: a freestanding
+package reaches no capability or target package through any chain of
+imports. A dependency the rules reject and the library still has is listed
+in that file's `knownExceptions` with its reason, and an exception that no
+longer occurs fails the test. Port paths such as `io` and `objstore`, which
+name a service whose realization a `replace` directive selects and which
+have no package of their own (`120-io.md` §1), are recorded there as
+`portPaths`, and a source file compiled into more than one package as
+`sharedFragments` (today only the `utf8` kernel that `strings` also
+compiles, `72-utf8.md` §5). Changing a package's layer is a change to that
+table and is reviewed as one.
 
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives
@@ -259,7 +305,10 @@ report only the terminal error after losing progress.
 
 Length and offset validation is performed without wrapping the expression being
 validated. Prefer subtraction after establishing an ordering, checked
-arithmetic, or a proved bound. Untrusted sizes are bounded before allocation,
+arithmetic, or a proved bound. The core prelude states the common case once:
+`index_range_fits(length, offset, width)` is true exactly when
+`[offset, offset + width)` lies inside `length` elements, and it never forms
+`offset + width`. Untrusted sizes are bounded before allocation,
 iteration, indexing, and decompression.
 
 ## 9. Pointers, storage, and allocation
@@ -498,6 +547,21 @@ prefix and then block or fail. Zero progress on a non-empty request has a named
 meaning so retry helpers cannot spin forever. `write_all`-style helpers require
 an explicit waiting, cancellation, and cumulative-count overflow policy.
 
+### Buffered line boundaries
+
+`import("bufio")` splits a caller-owned byte view. For the first LF at byte
+`k`, `split_line(src, at_eof)` returns `.Token` with `advance = k + 1`.
+The half-open payload ends at `k`, reduced by one when byte `k - 1` is CR.
+If there is no LF, a final nonempty view is a token with `advance = len(src)`
+and the same trailing-CR rule. A final empty view yields `.End`.
+
+A nonfinal view without LF yields `.NeedMore(cursor)`. Retaining those bytes
+and passing the cursor to `resume_line` on an extended view yields the same
+token as scanning the entire view again. The cursor stores only an offset.
+Empty reads may repeat. Across append-only refills each new byte is examined
+a bounded number of times. Tokenizing performs no allocation or UTF-8 decoding.
+[Public examples](../../stdlib/README.md#buffered-lines-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
+
 ## 14. Concurrency and parallelism
 
 A sequential collection is not thread-safe by implication. Concurrent variants
@@ -568,7 +632,8 @@ Large catalogs do not become trustworthy merely by accumulating unit tests.
 The architecture is applied in this order:
 
 1. settle the `Optional`/`Result`/`Ordering` core identity and migrate
-   `Option`;
+   `Option` (`Ordering` is settled by `84-cmp.md`; the `Option` migration
+   remains);
 2. cut the flat bootstrap bytes and collections into qualified freestanding
    packages without changing semantics;
 3. publish the public-contract template in generated package documentation and
@@ -589,7 +654,8 @@ do not force v1 to preserve an accidental unqualified namespace.
 ## 18. Required architectural laws
 
 - A freestanding package has no transitive dependency on a capability or target
-  realization package.
+  realization package. (Checked for every embedded package by
+  `stdlib/layering_test.go`, section 6.)
 - A portable operation has one result semantics across all selected target
   realizations.
 - A package admitted to a portability profile has no undeclared dependency on a

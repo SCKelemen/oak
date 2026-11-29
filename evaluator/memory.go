@@ -105,7 +105,8 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 	case semir.AtomicBuiltinLoad:
 		return &object.Integer{Value: cell.Load()}, true
 
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		integer, errObj := evalAtomicInteger(name, args[1], env)
 		if errObj != nil {
 			return errObj, true
@@ -117,7 +118,20 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		if spec.Kind == semir.AtomicBuiltinExchange {
 			return &object.Integer{Value: cell.Exchange(integer.Value)}, true
 		}
-		return &object.Integer{Value: cell.FetchAdd(integer.Value)}, true
+		// The fetch family: the prior value, and the cell replaced by
+		// `prior op value` in the carrier's width.
+		operand := integer.Value
+		switch spec.Kind {
+		case semir.AtomicBuiltinFetchSub:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior - operand })}, true
+		case semir.AtomicBuiltinFetchAnd:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior & operand })}, true
+		case semir.AtomicBuiltinFetchOr:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior | operand })}, true
+		case semir.AtomicBuiltinFetchXor:
+			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior ^ operand })}, true
+		}
+		return &object.Integer{Value: cell.FetchAdd(operand)}, true
 
 	case semir.AtomicBuiltinCompareExchange:
 		expected, errObj := evalAtomicInteger(name+" expected", args[1], env)

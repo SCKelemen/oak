@@ -555,6 +555,11 @@ func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 				return
 			}
 			if callee, ok := x.Function.(*ast.Identifier); ok {
+				// A failing Option bind must stay in the arm that evaluates it.
+				if _, _, refined := em.tc.Refinement(callee.Value); refined || callee.Value == "str_from_utf8" || callee.Value == "view_as" {
+					needs = true
+					return
+				}
 				if fn := em.functions[callee.Value]; fn != nil && !(allowTotalScalar && em.totalScalarLeaf(fn.Body, 32)) {
 					needs = true
 				}

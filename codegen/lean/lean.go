@@ -172,6 +172,9 @@ func EmitWith(program *ast.Program, tc *typechecker.TypeChecker, namespace strin
 	if em.usesFloatOps {
 		out.WriteString("import Oak.FloatOps\n\n")
 	}
+	if em.usesByteSIMD {
+		out.WriteString("import Oak.Simd\n\n")
+	}
 	if em.usesUtf8 {
 		out.WriteString("import Oak.Utf8Exec\n\n")
 	}
@@ -343,7 +346,8 @@ type emitter struct {
 	usesFloatOps bool
 	// usesUtf8 records a call to is_valid_utf8, decided over the carrier by
 	// Oak.Utf8Exec.valid (docs/spec/95-extraction.md section 3).
-	usesUtf8 bool
+	usesUtf8     bool
+	usesByteSIMD bool
 
 	// Per-function state.
 	fnName  string
@@ -553,6 +557,9 @@ var primitiveLean = map[string]string{
 func (em *emitter) leanType(expr ast.Expression) (string, error) {
 	switch t := expr.(type) {
 	case *ast.Identifier:
+		if t.Value == "simd.U8x16" {
+			return leanByteVector, nil
+		}
 		if lean, ok := primitiveLean[t.Value]; ok {
 			return lean, nil
 		}
@@ -621,6 +628,10 @@ func strEncoding(t *ast.IndexExpression) (string, bool) {
 
 func (em *emitter) leanTypeOf(typ typechecker.Type) (string, error) {
 	switch t := typ.(type) {
+	case *typechecker.SimdType:
+		if t.Name == "U8x16" {
+			return leanByteVector, nil
+		}
 	case *typechecker.StringType:
 		if t.Encoding == "" || t.Encoding == "Utf8" {
 			return "Array UInt8", nil
@@ -2242,6 +2253,9 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		}
 		return em.extractedCall(call.ResolvedMethod, em.defName(fn), functionParams(fn), append([]ast.Expression{access.Left}, call.Arguments...))
 	}
+	if op := em.env.CheckedSIMDOperation(call); op != "" {
+		return em.byteVectorCall(op, call)
+	}
 	callee, ok := call.Function.(*ast.Identifier)
 	if !ok {
 		return "", fmt.Errorf("call through %s is outside the extracted subset", call.Function.String())
@@ -2316,6 +2330,14 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		if !isArray {
 			return "", fmt.Errorf("view_as has no recorded element type")
 		}
+		cast, known := em.tc.ReinterpretationAt(call.Token)
+		if !known || em.hoisted == nil {
+			return "", fmt.Errorf("view_as in a position that cannot check its result length")
+		}
+		rows := em.freshTemp()
+		*em.hoisted = append(*em.hoisted,
+			fmt.Sprintf("%slet %s := %s", em.indent, rows, base),
+			fmt.Sprintf("%slet () ← (if %s.size ≤ %d then pure () else none)", em.indent, rows, int64(^uint32(0))/cast.Factor))
 		parts := []string{fmt.Sprintf("([] : List %s)", element)}
 		for _, f := range literal.FieldOrder {
 			if _, fixed := f.Value.(*ast.IndexExpression); fixed {
@@ -2324,7 +2346,7 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 				parts = append(parts, fmt.Sprintf("[r.%s]", ident(f.Name)))
 			}
 		}
-		return fmt.Sprintf("((%s.toList.flatMap (fun r => %s)).toArray)", base, strings.Join(parts, " ++ ")), nil
+		return fmt.Sprintf("((%s.toList.flatMap (fun r => %s)).toArray)", rows, strings.Join(parts, " ++ ")), nil
 	case "span_as":
 		return "", fmt.Errorf("span_as is outside the extracted subset (a writable alias of a record's storage)")
 	case "subslice":

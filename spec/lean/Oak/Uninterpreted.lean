@@ -100,6 +100,36 @@ canonical nodes. -/
 theorem structural_eq {α : Type} (I : Interp α) (ρ : Nat → α) (s t : Term) (h : s = t) :
     eval I ρ s = eval I ρ t := by subst h; rfl
 
+/-- Evaluate a term after replacing marked subexpressions by independent
+inputs. The mark of an operation names its complete value, including the
+width represented by its operation symbol. -/
+def evalShared {α : Type} (I : Interp α) (ρ values : Nat → α)
+    (mark : Term → Option Nat) : Term → α
+  | t@(.var n) => (mark t).elim (ρ n) values
+  | t@(.app1 k a) => (mark t).elim (I.op1 k (evalShared I ρ values mark a)) values
+  | t@(.app2 k a b) =>
+    (mark t).elim (I.op2 k (evalShared I ρ values mark a) (evalShared I ρ values mark b)) values
+  | t@(.app3 k a b c) =>
+    (mark t).elim (I.op3 k (evalShared I ρ values mark a)
+      (evalShared I ρ values mark b) (evalShared I ρ values mark c)) values
+
+/-- For every original valuation there is a specialization of the abstract
+query: assign each fresh input the value of its shared expression. The
+mark must assign equal values whenever it reuses a name. -/
+theorem instantiate_shared {α : Type} (I : Interp α) (ρ values : Nat → α)
+    (mark : Term → Option Nat)
+    (assigned : ∀ t n, mark t = some n → values n = eval I ρ t) (t : Term) :
+    evalShared I ρ values mark t = eval I ρ t := by
+  have atNode (e : Term) : (mark e).elim (eval I ρ e) values = eval I ρ e := by
+    cases hm : mark e with
+    | none => rfl
+    | some n => exact assigned e n hm
+  induction t with
+  | var n => exact atNode (.var n)
+  | app1 k a ha => simpa only [evalShared, ha, eval] using atNode (.app1 k a)
+  | app2 k a b ha hb => simpa only [evalShared, ha, hb, eval] using atNode (.app2 k a b)
+  | app3 k a b c ha hb hc => simpa only [evalShared, ha, hb, hc, eval] using atNode (.app3 k a b c)
+
 /-! ### Applications of arbitrary arity
 
 `asm/verify.go`'s `termApply` generalizes the fixed float nodes above.  Its

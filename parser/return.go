@@ -59,7 +59,10 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 		return &ast.ReturnStatement{Token: tok}
 	}
 	p.nextToken()
-	value := p.parseExpression(LOWEST)
+	// A token on the keyword's line that begins no expression (`return ,`)
+	// is a syntax error at that token (OAK-P1002), never a return the tree
+	// silently lacks (docs/spec/15-diagnostics.md section 10).
+	value := p.parseRequiredExpression(LOWEST, p.currentToken, "expected a value after 'return'")
 	if value == nil {
 		return nil
 	}

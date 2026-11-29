@@ -282,6 +282,16 @@ multiple concrete input types; each caller still supplies separately checked
 storage and borrowing obligations. Writes rooted in outer bindings retain the
 corresponding captured-authority barriers.
 
+A package-level generic function's declared type parameters are fixed at their
+first instantiation only by evidence that can depend on them. Reading or
+writing a package-level binding is not such evidence: a global's type is
+declared or comes from its constant initializer, so no specialization reaches
+that state at a type that depends on the parameters, and each specialization's
+body is checked at its concrete types. An unsafe assumption, an unresolved name
+or a method of unknown authority still fixes them, whether it is in the
+function's own body or in a package-level function it calls. The barriers a
+caller sees are unchanged.
+
 ## 8. Constraints and refinements extend inference
 
 Inference may produce obligations in addition to equalities.

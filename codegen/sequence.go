@@ -82,12 +82,21 @@ const (
 )
 
 var totalReadCalls = map[string]bool{
-	"len": true, "core_len": true, "view": true, "span": true,
+	"len": true, "view": true, "span": true,
 	"size_of": true, "align_of": true, "offset_of": true, "static_assert": true, "address_of": true,
 	"str_bytes": true, "text_literal": true,
 }
 
 func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typechecker.TypeChecker) callBehavior {
+	if isCoreIndex(call) {
+		if tc != nil && tc.IndexProven(call.Token) {
+			return totalRead
+		}
+		return checkedRead
+	}
+	if isCoreSlice(call) {
+		return checkedRead
+	}
 	if _, isAccessor := call.Function.(*ast.FieldAccessorExpression); isAccessor {
 		return totalRead
 	}
@@ -111,12 +120,7 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 		return effectfulCall
 	}
 	switch name {
-	case "core_index":
-		if tc != nil && tc.IndexProven(call.Token) {
-			return totalRead
-		}
-		return checkedRead
-	case "core_slice", "subslice", "view_as", "span_as":
+	case "subslice", "view_as", "span_as":
 		return checkedRead
 	}
 	if totalReadCalls[name] || primitiveCasts[name] != "" || typechecker.FloatIntrinsicName(name) {
@@ -431,8 +435,16 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 	case nil:
 		return false
 	case *ast.InfixExpression:
+		// A complete pack only reads one view and stable offset. Its helper
+		// performs the bounds check before any load. Keep its lanes together.
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return false
+		}
 		if e.Operator == "&&" || e.Operator == "||" {
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
+		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return false
 		}
 	case *ast.MatchExpression:
 		if !cg.scalarMatch(e) || cg.captureMatchScrutinee(e) || cg.needsSequencing(e.Scrutinee, tc) {
@@ -523,6 +535,11 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 	}
 	switch e := expr.(type) {
 	case *ast.InfixExpression:
+		// A complete pack only reads one view and stable offset. Its helper
+		// performs the bounds check before any load. Keep its lanes together.
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return e
+		}
 		if e.Operator == "&&" || e.Operator == "||" {
 			left := cg.sequence(e.Left, tc)
 			if cg.needsSequencing(e.Right, tc) {
@@ -536,6 +553,9 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 			rebuilt := *e
 			rebuilt.Left = left
 			return &rebuilt
+		}
+		if _, ok := cg.matchBytePack(e, tc); ok {
+			return e
 		}
 		members := cg.sequenceGroup([]ast.Expression{e.Left, e.Right}, tc)
 		if members[0] == e.Left && members[1] == e.Right {
@@ -719,8 +739,7 @@ func indexedPlace(expr ast.Expression) bool {
 	case *ast.IndexExpression:
 		return !e.Dot || indexedPlace(e.Left)
 	case *ast.InvocationExpression:
-		id, ok := e.Function.(*ast.Identifier)
-		return ok && id.Value == "core_index" && len(e.Arguments) == 2
+		return isCoreIndex(e)
 	}
 	return false
 }
@@ -730,7 +749,7 @@ func indexedPlace(expr ast.Expression) bool {
 func (cg *CodeGenerator) sequencePlace(expr ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	switch e := expr.(type) {
 	case *ast.InvocationExpression:
-		if id, ok := e.Function.(*ast.Identifier); ok && id.Value == "core_index" && len(e.Arguments) == 2 {
+		if isCoreIndex(e) {
 			return cg.sequencePlace(&ast.IndexExpression{Token: e.Token, Left: e.Arguments[0], Index: e.Arguments[1]}, tc)
 		}
 	case *ast.IndexExpression:
@@ -964,7 +983,7 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 func checkedTypeExpression(typ typechecker.Type) (ast.Expression, bool) {
 	switch t := typ.(type) {
 	case *typechecker.PrimitiveType:
-		return &ast.Identifier{Value: t.Name}, true
+		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.SimdType, *typechecker.CType:
 		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.AtomicType:

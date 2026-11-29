@@ -1078,7 +1078,9 @@ main: (): i32 {
 				Consequence: &ast.BlockStatement{},
 				Alternative: test.alternative(call),
 			}
-			decisions := inlineHelpers(program, nil)
+			// Every call is taken as a checked call of the helper.
+			allow := func(*ast.InvocationExpression, string) bool { return true }
+			decisions := inlineHelpers(program, nil, allow)
 			_, stays := call.Expression.(*ast.InvocationExpression)
 			if stays == test.inlined || (len(decisions) != 0) != test.inlined {
 				t.Fatalf("the call stays: %t, decisions %v; want inlined: %t", stays, decisions, test.inlined)

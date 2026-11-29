@@ -17,7 +17,7 @@ func TestProveRejectsInvalidSourceBeforeResults(t *testing.T) {
 		{"duplicate", "law: theorem (a: u32, a: u32) { a == a }\n", "duplicate parameter"},
 		{"operand", "law: theorem (a: u32) { (a + true) == a }\n", "requires numeric types"},
 		{"unknown", "law: theorem (a: u32) { missing == a }\n", "undefined variable"},
-		{"syntax", "law: theorem (a: u32 { a == a }\n", "parse failed"},
+		{"syntax", "law: theorem (a: u32 { a == a }\n", "error[OAK-P1001]"},
 	}
 	for _, mode := range []string{"go", "oak", "sat", "self"} {
 		for _, cross := range []string{"go", "none"} {

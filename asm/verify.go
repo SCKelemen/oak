@@ -2592,6 +2592,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		exec.joins = joinPoints(fn.Items, labels)
 	}
 	result, effects, reason, ok := exec.runAll(state)
+	if exec.concreteCallTrapped {
+		return trapPath, exec, "", true
+	}
 	if effects != nil {
 		exec.cells, exec.writes, exec.trap = effects.cells, effects.writes, effects.trap
 	}
@@ -2774,8 +2777,10 @@ type pathExecutor struct {
 	freshSyms  map[string]int
 	// trap is the condition under which the machine traps (pathEffects.trap
 	// of the whole body): the equivalence is decided outside it.
-	trap      *term
-	callSites int
+	trap                *term
+	callTraps           *term
+	concreteCallTrapped bool
+	callSites           int
 	// notes is the record every path shares (pathNotes): the shift
 	// count guards, read by the verdict's lowering.
 	notes *pathNotes
@@ -4276,7 +4281,7 @@ func (x *pathExecutor) runAll(state *symbolicState) (*term, *pathEffects, string
 	}
 	chains := make([][]*pathNode, len(x.ends))
 	all := make([]int, len(x.ends))
-	var trap *term
+	trap := x.callTraps
 	for k, e := range x.ends {
 		all[k] = k
 		var chain []*pathNode
@@ -5707,6 +5712,13 @@ type oakLowering struct {
 	// machine-trap admission checks. Unlike trapsTracked, it
 	// retains the assembler lowering's loop and value policies.
 	trapDomainTracked bool
+	// importingMachineLoops retains each summarized native callee's header and
+	// body traps in its own induction event. First-iteration projections are
+	// additional source evidence for hoisted guards, not new machine guards.
+	importingMachineLoops bool
+	// projectedTraps records optional first-iteration evidence in a source
+	// scope. Direct guards usually suffice for an unhoisted machine check.
+	projectedTraps map[*term]bool
 	// witnessTrapped: in a witness run (concrete), a trap condition held
 	// on the input — Oak traps there (addTrap). The witness comparisons
 	// skip such an input, and the machine trapping on an input without it
@@ -6644,7 +6656,8 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		return "", "", nil, nil, reason, true, false
 	}
 	span = lo.spanRoot(root.Value)
-	if lo.concrete != nil {
+	checkTrap := lo.concrete != nil || lo.trapDomainTracked || lo.trapsTracked
+	if checkTrap {
 		lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root.Value, 32)))
 		if lo.witnessTrapped {
 			return "", "", nil, nil, fmt.Sprintf("an index past len(%s) on this input", root.Value), true, false
@@ -6657,6 +6670,12 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
+		}
+		if checkTrap {
+			lo.addTrap(cmpTerm("hs", j, constTerm(uint64(typ.length), 32)))
+			if lo.witnessTrapped {
+				return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s on this input", typ.length, path), true, false
+			}
 		}
 		if j.kind == termConst && int64(j.value) >= typ.length {
 			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", typ.length, path), true, false
@@ -6682,10 +6701,16 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 	if !handled || !okPlace {
 		return nil, reason, handled, false
 	}
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	agg, okAgg := aggregateFrom(typ, path, func(name string, leaf *oakType) *term {
-		memory := span + name
-		entry := recordFieldTerm(span, idx, name, leaf.width, lo.concrete != nil)
-		return lo.noteRead(memory, len(lo.writes[memory]), idx, lo.spanReader.memoryAt(lo.writes[memory], idx, entry))
+		memory, leafName, at := span+name, name, idx
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, leafName, at = arg.leafMemory(span, idx, recLeaf)
+			}
+		}
+		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete != nil)
+		return lo.noteRead(memory, len(lo.writes[memory]), at, lo.spanReader.memoryAt(lo.writes[memory], at, entry))
 	})
 	if !okAgg {
 		return nil, fmt.Sprintf("%s as a value", e.String()), true, false
@@ -6723,12 +6748,24 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	for _, name := range names {
-		contract, okContract := lo.memoryContract(span + name)
-		if !okContract {
-			return true, fmt.Sprintf("%s%s is no memory of the span", span, name), false
+		memory, at := span+name, idx
+		width := 0
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, _, at = arg.leafMemory(span, idx, recLeaf)
+				width = recLeaf.width
+			}
 		}
-		lo.writes = appendWrite(lo.writes, span+name, idx, truncate(leaves[name], contract.elemWidth), lo.path)
+		if width == 0 {
+			contract, okContract := lo.memoryContract(memory)
+			if !okContract {
+				return true, fmt.Sprintf("%s is no memory of the span", memory), false
+			}
+			width = contract.elemWidth
+		}
+		lo.writes = appendWrite(lo.writes, memory, at, truncate(leaves[name], width), lo.path)
 	}
 	return true, "", true
 }
@@ -12499,6 +12536,13 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			fmt.Fprintf(os.Stderr, "verify %s: the same term on both sides (%d nodes)\n", fn.Name, termSize(asmTerm, map[*term]int{}))
 		}
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+
+	// The values read at shared symbolic addresses can be universally
+	// quantified. Equality for all values also holds when those values
+	// are the actual loads from memory.
+	if escalatedNodeBudget() > 0 && decideAbstractingShared(constTerm(1, 1), asmTerm, oakTerm, lowering.declaredWidth, false) {
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body for all shared subexpression values%s", fn.Name, note)}
 	}
 
 	// Beyond the linear form: bit-blast both sides. Equal canonical nodes
