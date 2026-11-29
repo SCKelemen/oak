@@ -4346,7 +4346,15 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 		// reaching here has a shape nothing lowers yet, such as a nested
 		// payload pattern. It used to emit a placeholder comment the C
 		// compiler then rejected without naming the Oak source.
-		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		// A match in value position inside a larger expression is moved
+		// into statement form by the sequencing pass (codegen/sequence.go),
+		// so what is left here is either a nested payload pattern or a
+		// position with no statement to hoist to.
+		if nestedPayloadPattern(expr) {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		} else {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type is the value of an expression the C backend has no statement position for; bind the match to a local on its own line first", expr.Token.Line, expr.Token.Column))
+		}
 		cg.output.WriteString("0")
 	} else if trueBody, falseBody, isBool := expr.BoolBranches(); isBool {
 		// Bool condition match: a plain C ternary, condition evaluated once.
@@ -4389,6 +4397,22 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	}
 
 	cg.output.WriteString(" )")
+}
+
+// nestedPayloadPattern reports a sum-type match with a pattern nested inside
+// a payload (`.Some(.Ok(v))`): anything but a binding, a wildcard or a
+// literal there.
+func nestedPayloadPattern(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
+			switch variant.Payload.(type) {
+			case nil, *ast.BindingPattern, *ast.WildcardPattern, *ast.LiteralPattern:
+			default:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // emitInlineArmBody emits an arm of an expression-position match. A C

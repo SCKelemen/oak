@@ -1,0 +1,29 @@
+// An element read through a sliced view evaluates the slice once. `lo` returns
+// 7 on its first call and 0 on a second one: evaluated once, `v[lo():8]` has
+// one element and index 1 traps. The review found the slice emitted twice, the
+// base taken from one evaluation and the length from the other, and the read
+// landing past the eight records.
+// finding: redteam-memory-safety MS-1
+// roadmap: A1
+// probe: redteam-memory-safety/p/f09.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+Rec: type = struct { x: u32, y: u32 }
+
+COUNTER: u32 = 0
+
+spin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))
+
+lo: (): u32 {
+  COUNTER = COUNTER + u32(1) + spin(u32(2))
+  COUNTER == u32(1) ? u32(7) | u32(0)
+}
+
+peek: (v: []Rec, i: u32): u32 = v[lo():u32(8)][i].x
+
+main: (): i32 {
+  recs: [8]Rec
+  recs[7].x = 5
+  i32_bits_u32(peek(view(&recs), u32(1)))
+}
