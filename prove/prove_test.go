@@ -353,7 +353,7 @@ main: (): i32 = 0
 	// The inductive step's counterexample sits at coins = 255; the reachable
 	// exploration then names a state a run actually reaches (the wrapped
 	// counter, Unlocked with no coins), keeping the inductive detail.
-	if !strings.HasPrefix(got["paid"].Detail, "invariant fails at the reachable state Unlocked with {coins: 0} (invariant is not preserved: ") {
+	if !strings.HasPrefix(got["paid"].Detail, "invariant fails at the reachable state Unlocked with {coins: 0} ("+NotInductive) {
 		t.Errorf("paid: %s", got["paid"].Detail)
 	}
 	if _, kept := got["paid__step"]; kept {
@@ -576,6 +576,56 @@ main: (): i32 = 0
 	}
 	if r := got["always_full"]; r.Status != Refuted || !strings.Contains(r.Detail, "fails at the reachable state Running with {budget: 1}") {
 		t.Errorf("always_full: %+v", r)
+	}
+}
+
+// A true invariant that is not inductive is open, never refuted, when the
+// reachable states outgrow the bound: the step's counterexample (both
+// threads in their critical sections, which no run reaches) refutes
+// nothing (125-verification.md section 2a; review finding
+// replace-tla-modelcheck F2). Within the bound the exploration decides it.
+func TestNonInductiveInvariantBeyondTheBoundIsOpen(t *testing.T) {
+	src := `
+Peterson: protocol = {
+  data { flag0: Bool, flag1: Bool, turn: u8, pc0: u8, pc1: u8, ticks: u8 }
+  init { flag0: false, flag1: false, turn: u8(0), pc0: u8(0), pc1: u8(0), ticks: u8(0) }
+  initial Run
+  want0: Run -> Run when data.pc0 == u8(0) then { data.flag0 = true; data.pc0 = u8(1) }
+  yield0: Run -> Run when data.pc0 == u8(1) then { data.turn = u8(1); data.pc0 = u8(2) }
+  enter0: Run -> Run when data.pc0 == u8(2) && (!data.flag1 || data.turn == u8(0)) then { data.pc0 = u8(3) }
+  exit0: Run -> Run when data.pc0 == u8(3) then { data.flag0 = false; data.pc0 = u8(0) }
+  want1: Run -> Run when data.pc1 == u8(0) then { data.flag1 = true; data.pc1 = u8(1) }
+  yield1: Run -> Run when data.pc1 == u8(1) then { data.turn = u8(0); data.pc1 = u8(2) }
+  enter1: Run -> Run when data.pc1 == u8(2) && (!data.flag0 || data.turn == u8(1)) then { data.pc1 = u8(3) }
+  exit1: Run -> Run when data.pc1 == u8(3) then { data.flag1 = false; data.pc1 = u8(0) }
+  tick: Run -> Run then { data.ticks = data.ticks + u8(1) }
+}
+
+mutex: theorem (s: PetersonState, d: PetersonData) { !(d.pc0 == u8(3) && d.pc1 == u8(3)) }
+
+main: (): i32 = 0
+`
+	for _, c := range []struct {
+		cases  int
+		status Status
+		detail string
+	}{
+		{4000, Open, "(reachable states: more than 4000 reachable states (raise --cases))"},
+		{0, Decided, "invariant: holds on all 5120 reachable states ("},
+	} {
+		results, err := Theorems(check(t, src), c.cases)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mutex Result
+		for _, r := range results {
+			if r.Name == "mutex" {
+				mutex = r
+			}
+		}
+		if mutex.Status != c.status || !strings.Contains(mutex.Detail, c.detail) || !strings.Contains(mutex.Detail, NotInductive) {
+			t.Errorf("cases %d: mutex %s: %s", c.cases, mutex.Status, mutex.Detail)
+		}
 	}
 }
 

@@ -32,6 +32,16 @@ private def blocked := (initial.setIfInBounds 9 1).setIfInBounds 10 2
 example : sat_propagate.loop3 layout blocked 5 SAT_NONE 0 8 false 0 0 5 3 4 4 =
     some (blocked, false, 0, 4) := by decide +kernel
 
+-- The only unwatched slot holds literal 7. Its known-false assignment
+-- suppresses the move. With the initial free assignment it moves to the head.
+private def ternaryFree := initial.setIfInBounds 9 0
+private def ternaryFalse := initial.setIfInBounds 9 1
+
+example : sat_propagate.loop3 layout ternaryFree 5 SAT_NONE 0 8 false 0 0 3 1 2 2 =
+    some (relocate layout ternaryFree 5 SAT_NONE 0 8 0 0 2, true, 0, 2) := by decide +kernel
+example : sat_propagate.loop3 layout ternaryFalse 5 SAT_NONE 0 8 false 0 0 3 1 2 2 =
+    some (ternaryFalse, false, 0, 2) := by decide +kernel
+
 -- A binary clause with no successor. The free literal is assigned at level 4,
 -- then the same clause conflicts when the literal already has the opposite value.
 private def binaryLayout : SatLayout :=
@@ -117,7 +127,7 @@ example : members (fromInterior.setIfInBounds 35 1) 7 = none := by decide +kerne
 end RelocationCheck
 
 run_cmd do
-  for name in [``first_available, ``visits_suffix, ``visits_nodup, ``exhausts_iff, ``binary_clause, ``relocate_frame,
+  for name in [``first_available, ``visits_suffix, ``visits_nodup, ``exhausts_iff, ``binary_clause, ``ternary_clause, ``relocate_frame,
       ``Relocation.store_words, ``Relocation.blocker_words, ``Relocation.clause_swap,
       ``Relocation.pointer_after, ``Relocation.RemoveAt.contents, ``Relocation.replacement_ne, ``Relocation.lists_after,
       ``Relocation.satisfies_iff, ``Relocation.blockers_agree, ``WatchVisit.blocked, ``WatchVisit.moved, ``WatchVisit.unit, ``WatchVisit.conflict] do

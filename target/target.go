@@ -333,7 +333,13 @@ func (t Target) GNUPrefixes() []string {
 		if t.Arch == ArchArm {
 			return []string{"arm-none-eabi-"}
 		}
-		return []string{t.llvmArch() + "-elf-", t.llvmArch() + "-none-elf-", t.llvmArch() + "-unknown-elf-"}
+		prefixes := []string{t.llvmArch() + "-elf-", t.llvmArch() + "-none-elf-", t.llvmArch() + "-unknown-elf-"}
+		if t.Arch == ArchRiscv32 {
+			// Standard RISC-V GNU toolchains are multilib: riscv64-*-elf-gcc
+			// compiles RV32IM cleanly with -march=rv32im -mabi=ilp32.
+			prefixes = append(prefixes, "riscv64-elf-", "riscv64-none-elf-", "riscv64-unknown-elf-")
+		}
+		return prefixes
 	}
 	return nil
 }

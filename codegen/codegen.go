@@ -1459,6 +1459,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	}
 
 	cg.emitShortStreamCopy(fn)
+	cg.emitSliceMove(fn)
 
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
@@ -5603,78 +5604,96 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 // the trapping helper, owned arrays through the static-length store guard;
 // unknown targets fail closed.
 func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement, tc *typechecker.TypeChecker) {
-	// The element index and the stored value are one unsequenced group in C.
-	if stmt.Target != nil && !stmt.Target.Dot {
-		members := cg.sequenceGroup([]ast.Expression{stmt.Target.Index, stmt.Value}, tc)
-		if members[0] != stmt.Target.Index || members[1] != stmt.Value {
-			sequenced := *stmt
-			target := *stmt.Target
-			target.Index = members[0]
-			sequenced.Target = &target
-			sequenced.Value = members[1]
-			stmt = &sequenced
+	target := stmt.Target
+	left, index, value := target.Left, target.Index, stmt.Value
+	info := cg.localContainerOf(left)
+	if !target.Dot && info.kind == containerSpan {
+		// A span descriptor is a value. Snapshotting it still writes through
+		// to the originally selected storage.
+		members := cg.sequenceGroup([]ast.Expression{left, index, value}, tc)
+		left, index, value = members[0], members[1], members[2]
+	} else {
+		// A record or owned array denotes the destination itself. Finish any
+		// earlier checked projections before a later observable operand, and
+		// retain the address of that storage across evaluation of the RHS.
+		left = cg.sequencePlace(left, tc)
+		if indexedPlace(target.Left) {
+			laterIndex := index
+			if target.Dot {
+				laterIndex = nil // a field name is not an evaluated operand
+			}
+			sensitive, _ := cg.sensitiveMembers([]ast.Expression{target.Left, laterIndex, value}, tc)
+			if sensitive != nil && sensitive[0] {
+				left = cg.capturePlace(left, target.Left, tc)
+			}
 		}
-	} else if stmt.Value != nil {
-		if value := cg.sequence(stmt.Value, tc); value != stmt.Value {
-			sequenced := *stmt
-			sequenced.Value = value
-			stmt = &sequenced
+		if target.Dot {
+			value = cg.sequence(value, tc)
+		} else {
+			members := cg.sequenceGroup([]ast.Expression{index, value}, tc)
+			index, value = members[0], members[1]
 		}
 	}
 	// Record field assignment: p.x = value, pool[i].next = value —
 	// the target's path emits in lvalue position with checked indices
 	// (docs/spec/40-records.md, docs/spec/50-borrowing.md).
-	if stmt.Target.Dot {
+	if target.Dot {
 		cg.write("  ")
-		cg.emitLvaluePath(stmt.Target.Left, tc)
-		if fieldIdent, isIdent := stmt.Target.Index.(*ast.Identifier); isIdent {
+		cg.emitLvaluePath(left, tc)
+		if fieldIdent, isIdent := index.(*ast.Identifier); isIdent {
 			cg.output.WriteString(fmt.Sprintf(".%s = ", cIdent(fieldIdent.Value)))
 		} else {
 			cg.output.WriteString(".OAK_UNSUPPORTED_FIELD = ")
 		}
-		cg.emitExpressionFragment(stmt.Value, tc)
+		cg.emitExpressionFragment(value, tc)
 		cg.output.WriteString(";\n")
 		return
 	}
 
-	info := cg.localContainerOf(stmt.Target.Left)
-	if tc.IndexProven(stmt.Target.Token) && (info.kind == containerSpan || info.kind == containerOwnedArray) {
+	if tc.IndexProven(target.Token) && (info.kind == containerSpan || info.kind == containerOwnedArray) {
 		// Proven store (typechecker/extents.go): direct element assignment.
 		cg.write("  ")
 		if info.kind == containerSpan {
 			cg.output.WriteString("( ")
-			cg.emitExpressionFragment(stmt.Target.Left, tc)
+			cg.emitExpressionFragment(left, tc)
 			cg.output.WriteString(" ).base")
 		} else {
-			cg.emitLvaluePath(stmt.Target.Left, tc)
+			cg.emitLvaluePath(left, tc)
 			cg.output.WriteString(".v")
 		}
 		cg.output.WriteString("[ ")
-		cg.emitExpressionFragment(stmt.Target.Index, tc)
+		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ] = ")
-		cg.emitExpressionFragment(stmt.Value, tc)
+		cg.emitExpressionFragment(value, tc)
 		cg.output.WriteString(";\n")
 		return
 	}
 	switch info.kind {
 	case containerSpan:
 		cg.write(fmt.Sprintf("  oak_span_store_%s( ", cg.elementIdent(info.element)))
-		cg.emitExpressionFragment(stmt.Target.Left, tc)
+		cg.emitExpressionFragment(left, tc)
 		cg.output.WriteString(", (u64)( ")
-		cg.emitExpressionFragment(stmt.Target.Index, tc)
+		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ), ")
-		cg.emitExpressionFragment(stmt.Value, tc)
+		cg.emitExpressionFragment(value, tc)
 		cg.output.WriteString(" );\n")
 	case containerOwnedArray:
+		// The checked store macro evaluates its subscript and RHS as the two
+		// sides of a C assignment. Oak evaluates the value before this last
+		// bounds check, even when the final index itself is a plain name.
+		effects := cg.summarize(value, tc)
+		if effects.effectful || effects.mayTrap {
+			value = cg.hoist(value, stmt.Value, tc)
+		}
 		cg.write("  oak_store( ")
 		// Preserve the owning storage through nested record/span paths.
 		// Rvalue indexing returns a record copy, so projecting its array
 		// here would silently store into a temporary.
-		cg.emitLvaluePath(stmt.Target.Left, tc)
+		cg.emitLvaluePath(left, tc)
 		cg.output.WriteString(fmt.Sprintf(".v, %d, (u64)( ", info.length))
-		cg.emitExpressionFragment(stmt.Target.Index, tc)
+		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ), ")
-		cg.emitExpressionFragment(stmt.Value, tc)
+		cg.emitExpressionFragment(value, tc)
 		cg.output.WriteString(" );\n")
 	default:
 		cg.write("  OAK_UNSUPPORTED_STORE_TARGET;\n")

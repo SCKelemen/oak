@@ -56,23 +56,25 @@ theorem movX_self (r : Regs) (n : Fin 32) (h : n ≠ 31) :
     simp [writeX, readX, h]
   · simp [writeX, same]
 
+/-- Zero-extending the low word preserves a 64-bit value exactly when its high word is zero. -/
+theorem zeroExtend_low32_eq_iff (x : BitVec 64) :
+    (x.truncate 32).zeroExtend 64 = x ↔ x.extractLsb' 32 32 = 0 := by
+  have bound := x.isLt
+  simp only [← BitVec.toNat_inj, BitVec.toNat_setWidth, BitVec.extractLsb'_toNat,
+    Nat.shiftRight_eq_div_pow]
+  change x.toNat % 2^32 % 2^64 = x.toNat ↔ x.toNat / 2^32 % 2^32 = 0
+  omega
+
 /-- A 32-bit self-move is an identity on the full register file exactly
     when the destination's upper half was already zero. -/
 theorem movW_self_eq_iff (r : Regs) (n : Fin 32) (h : n ≠ 31) :
     writeW r n (readW r n) = r ↔ (r n).extractLsb' 32 32 = 0 := by
-  have upper (x : BitVec 64) :
-      (x.truncate 32).zeroExtend 64 = x ↔ x.extractLsb' 32 32 = 0 := by
-    have bound := x.isLt
-    simp only [← BitVec.toNat_inj, BitVec.toNat_setWidth, BitVec.extractLsb'_toNat,
-      Nat.shiftRight_eq_div_pow]
-    change x.toNat % 2^32 % 2^64 = x.toNat ↔ x.toNat / 2^32 % 2^32 = 0
-    omega
   constructor
   · intro same
-    apply (upper (r n)).mp
+    apply (zeroExtend_low32_eq_iff (r n)).mp
     simpa [writeW, writeX, readW, readX, h] using congrFun same n
   · intro clear
-    rw [writeW, readW, readX, if_neg h, (upper (r n)).mpr clear]
+    rw [writeW, readW, readX, if_neg h, (zeroExtend_low32_eq_iff (r n)).mpr clear]
     simpa [readX, h] using movX_self r n h
 
 /-- Data-processing operations, total and wrapping at the width. -/

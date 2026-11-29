@@ -160,6 +160,21 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		}
 
 	case *ast.InvocationExpression:
+		if node.CheckedBinding == ast.CallRefinement {
+			id, named := node.Function.(*ast.Identifier)
+			if !named || len(node.Arguments) != 1 {
+				return newError("expected a checked refinement constructor and one argument")
+			}
+			constructor, ok := env.RefinementConstructor(id.Value)
+			if !ok {
+				return newError("refinement %s has no available constructor; static storage requires a constant predicate", id.Value)
+			}
+			value := Eval(node.Arguments[0], env)
+			if isAbrupt(value) {
+				return value
+			}
+			return applyFunction(constructor, []object.Object{value}, env.Observer())
+		}
 		// view_as[U](v) and span_as[U](s) name their target type in the
 		// source (docs/spec/50-borrowing.md section 8d); the type checker
 		// rewrites the callee to the bare name, and an unchecked program
@@ -328,14 +343,17 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 
 func evalProgram(program *ast.Program, env *object.Environment) object.Object {
 	var result object.Object
-
+	// The checker resolves a package's types before checking its initializers.
+	bindRefinements(program, env, nil)
 	for _, statement := range program.Statements {
-		// Handle REPL commands specially - they terminate evaluation
-		if _, ok := statement.(*ast.REPLCommand); ok {
-			// REPL commands are handled in the REPL itself, not here
-			// But we can return a special marker object if needed
-			// For now, just skip them in the evaluator
-			continue
+		switch decl := statement.(type) {
+		case *ast.REPLCommand:
+			continue // handled by the REPL
+		case *ast.ADTType:
+			if decl.Refinement != nil {
+				result = NULL // already bound above
+				continue
+			}
 		}
 
 		result = Eval(statement, env)
@@ -1395,6 +1413,28 @@ func makeOptionSome(value object.Object) *object.ADTValue {
 	}
 }
 
+// NewConstantEnvironment installs only constructors whose predicates can run
+// in a static initializer. Dynamic predicates remain available in ordinary
+// execution, where the complete program and its effects are present.
+func NewConstantEnvironment(program *ast.Program, tc *typechecker.TypeChecker) *object.Environment {
+	env := object.NewEnvironment()
+	if tc != nil {
+		env.SetCheckedTypes(tc)
+		if len(tc.Refinements()) != 0 {
+			bindRefinements(program, env, tc.IsConstantPredicate)
+		}
+	}
+	return env
+}
+
+func bindRefinements(program *ast.Program, env *object.Environment, admit func(ast.Expression) bool) {
+	for _, stmt := range program.Statements {
+		if decl, ok := stmt.(*ast.ADTType); ok && decl.Refinement != nil && (admit == nil || admit(decl.Refinement)) {
+			evalADTType(decl, env)
+		}
+	}
+}
+
 // Evaluate ADT type definition
 func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 	// A refinement declaration binds its name to the checked construction:
@@ -1404,7 +1444,7 @@ func evalADTType(adt *ast.ADTType, env *object.Environment) object.Object {
 		value := &ast.Identifier{Token: adt.Name.Token, Value: "value"}
 		check := &ast.InvocationExpression{Token: adt.Name.Token,
 			Function:  &ast.Identifier{Token: adt.Name.Token, Value: "assert"},
-			Arguments: []ast.Expression{adt.Refinement}}
+			Arguments: []ast.Expression{adt.Refinement}, CheckedBinding: ast.CallIntrinsic}
 		body := &ast.BlockStatement{Token: adt.Name.Token, Statements: []ast.Statement{
 			&ast.ExpressionStatement{Token: adt.Name.Token, Expression: check},
 			&ast.ExpressionStatement{Token: adt.Name.Token, Expression: value},

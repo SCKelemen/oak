@@ -5,8 +5,47 @@ nine offsets. Half the rows match, one quarter differ at the first element,
 and one quarter differ at the last. The runner checks the same corpus through
 Oak views, projected writable spans, C `memcmp`, and Go `slices.Equal`.
 
+`slices/equal_u32` compares complete views with lengths cycling from zero
+through 32. Every fifth pair has different lengths. The remaining pairs
+exercise equality and mismatches at the first or last element. Each backend
+uses the same distinct buffers. The C reference checks the lengths before
+calling `memcmp` with the runtime width.
+
+`slices/mismatch_u32` uses the same corpus and checksums the first differing
+element position or the first missing element of a shorter view. Oak runs
+both the default comparison and an explicit equality predicate. C and Go
+scan the shared prefix in ascending index order.
+
+`slices/order_u32` compares the same views lexicographically and checksums
+the three possible orderings. It runs the default Oak order, an explicit
+numeric Oak comparator, a C loop comparing unsigned words, and Go
+`slices.Compare`.
+
+`slices/find_u32` and `slices/find_last_u32` search views of zero through 40
+elements. Rows cycle through misses, hits at the front or back, and duplicate
+hits. The checksum includes each returned position. Oak also runs a widening
+comparator against a `u64` key. Go uses `slices.Index` for forward search.
+The reverse Go reference and both C references use scalar loops.
+
+`slices/move_u32` moves 1–128 elements at a time within a 256-word buffer.
+Moves alternate direction, with source and destination starts one or 128
+elements apart. Every timed batch starts with fresh values. The checksum
+includes the returned counts, the last word of each destination, and the
+complete final buffer. The references use C `memmove` and Go `copy`.
+
+`slices/copy_u32` uses the same lengths and offsets with two separate
+256-word buffers. It times successful `copy_at` calls against a full span
+and `copy_prefix` calls with equal-length source and destination windows.
+The C reference uses `memcpy` after a destination bounds check. Go uses
+`copy`. The checksum covers the returned counts and destination data.
+
+`slices/fill_u32` fills ranges of 1–128 words with a different 32-bit
+value on each call. Oak uses either a checked range or a writable span
+over that range. C and Go use indexed loops. The checksum observes one
+word after each fill and every word in the final 256-word buffer.
+
 ```sh
-python3 benchmarks/stdlib/run.py --only slices/match_u32 --samples 31 --output /tmp/slice-match.json
+python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```
 
 
@@ -29,6 +68,23 @@ backend, `--only sort/` restricts to a workload prefix, `--cflags` replaces
 the default `-O2`, `--sanitize` runs the Oak side under ASan/UBSan for
 correctness only, `--skip-go` times Oak alone, and `--inspect DIR` keeps
 the generated C.
+
+For direct Wasm, build the same UTF-16 entry point with the two Oak compiler
+binaries under comparison. The Python runner requires the `wasmtime` package.
+
+```sh
+oak_before build --target core/wasm32 --wasm-exports bench_utf16 -o /tmp/before.wasm benchmarks/stdlib/oak/strings
+oak_after build --target core/wasm32 --wasm-exports bench_utf16 -o /tmp/after.wasm benchmarks/stdlib/oak/strings
+python3 benchmarks/stdlib/wasm_utf16.py /tmp/before.wasm /tmp/after.wasm > /tmp/utf16-wasm.json
+```
+
+The runner checks every UTF-16 unit, the returned length and the neighboring
+destination bytes on four 128 KiB corpora. It measures fuel for a single
+conversion in a metered instance, then measures process CPU time in separate
+unmetered instances. Each workload warms up both modules and alternates the
+order of 17 pairs of 15-call batches. CPU time includes Python-to-Wasm calls.
+The JSON includes the paired samples,
+module hashes and Wasmtime version.
 
 For the end-to-end stream copy workload, run
 `python3 benchmarks/stdlib/streamcopy/run.py --output /tmp/streamcopy.json`.
@@ -88,7 +144,9 @@ of Oak's median time to Go's.
 | `uuid/format`, `uuid/format_simd`, `uuid/parse` | `uuid_format` (lowercase), `uuidsimd_format` (one call), `uuid_parse` (strict) | `encoding/hex` over the five groups and a 256-entry value table, the way `github.com/google/uuid` formats and parses, written in the harness | a table-driven loop in the bridge (`c_plain`) | 1,000,000 random values and their hyphenated text |
 | `uuid/v4`, `uuid/v7_monotonic`, `uuid/v4_batch`, `uuid/v7_monotonic_batch` | `uuid_v4`, `uuid_v7_monotonic` (eight values per millisecond), and their batch forms (one call; eight per batch for the monotonic one) | a Go implementation of the same layout and counter rule in the harness | the same in C in the bridge (`c_plain`) | 1,000,000 UUIDs |
 | `strings/match_ends` | Typed string prefix/suffix | `strings.HasPrefix` and `strings.HasSuffix` | Checked Oak byte-view predicates | 16,384 prevalidated 1,024-byte UTF-8 records and a six-byte pattern. Prefix and suffix alternate, half of each match. Setup is outside the timer. |
-| `strings/utf16_ascii`, `strings/utf16_mixed` | `strings.utf8_to_utf16` | `utf8.ValidString` and `utf16.AppendRune` | — | 128 KiB of repeated ASCII or `hello λ世🙂!`, rounded to whole patterns. Both use a reusable, exact-size destination. Setup verifies every output unit before timing. |
+| `strings/order_short`, `strings/order_long` | Lexicographic string order | `strings.Compare` | Scalar Oak, C `memcmp` plus length comparison | 16,384 validated UTF-8 keys compared with a 15- or 257-byte key. Cases cycle through equality, a proper prefix, an early difference, and a late difference. |
+| `strings/utf16_ascii`, `strings/utf16_mixed`, `strings/utf16_short_ascii_runs` | `strings.utf8_to_utf16` | `utf8.ValidString` and `utf16.AppendRune` | — | 128 KiB of repeated ASCII, `hello λ世🙂!`, or `aaλ`, rounded to whole patterns. Both use a reusable, exact-size destination. Setup verifies every output unit before timing. |
+| `strings/utf16_supplementary`, `strings/utf32_supplementary` | `strings.utf8_to_utf16`, `strings.utf8_to_utf32` | `utf8.ValidString` and Go rune iteration, with `utf16.AppendRune` for UTF-16 | — | 128 KiB of repeated 🙂🚀🧭🌍. Setup checks every output unit. Each timed call validates the input and converts into an exact-size reusable destination. |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
 | `strconv/parse_u64`, `strconv/parse_i64`, `strconv/format_u64`, `strconv/format_i64` | `strconv.parse_u64`, `parse_i64`, `format_u64`, `format_i64` at an offset | `strconv.ParseUint`, `ParseInt`, `AppendUint`, `AppendInt` | — | the same 1,000,000 numbers; the signed workloads read the text as `i64` (above the maximum is out of range) and format the bit patterns as `i64` |

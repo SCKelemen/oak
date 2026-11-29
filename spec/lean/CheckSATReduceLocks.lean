@@ -1,4 +1,4 @@
-import Oak.SATReduceLocks
+import Oak.SATPropagationTrail
 import Lean
 
 open Oak.SATPropagation Oak.SATPropagation.ReduceLocks
@@ -37,6 +37,29 @@ example : sat_reduce_marks layout equal 6 =
     some ((),marked equal [1,1,2,0,0]) := by decide +kernel
 
 example : sat_reduce_marks layout equal 5 = none := by decide +kernel
+
+-- The same reducer input with the assignments matching its live trail.
+-- Two trail entries share a reason and one entry is a decision.
+private def consistent : Array UInt32 :=
+  (List.range 4).foldl (fun m i => m.setIfInBounds (layout.assign_at.toNat+i) 1) uneven
+
+private theorem ready : ReduceLocks.Ready layout consistent := by
+  have h : PropagationTrail.Coherent layout consistent := by
+    have entries : Oak.SATEnqueue.trail layout consistent = [0,2,4,6] := by decide +kernel
+    refine ⟨by decide +kernel,?_,?_,?_⟩
+    all_goals
+      intro w hw
+      simp only [entries,List.mem_cons,List.not_mem_nil,or_false] at hw
+      rcases hw with rfl | rfl | rfl | rfl <;> decide +kernel
+  exact h.reduceReady (ReduceLocks.allocated (v := 5) (c := 6) (s := 18) (recCap := 12) (fuel := 0)
+    consistent (by decide +kernel) rfl (by decide +kernel)) (by decide +kernel)
+
+set_option maxRecDepth 4096 in
+example : ∃ out, sat_reduce_marks layout consistent 6 = some ((),out) ∧
+    out.getD (atLock layout 1) 0 = 1 := by
+  have ran : sat_reduce_marks layout consistent 6 = some ((),marked consistent [1,1,0,0,2]) := by decide +kernel
+  have lock := ReduceLocks.live_reason ready (ReduceLocks.successful ready 6 ran).2 0 (by decide +kernel) (by decide +kernel)
+  exact ⟨_,ran,lock.2.1⟩
 
 run_cmd do
   for name in [``ReduceLocks.allocated, ``ReduceLocks.completes, ``ReduceLocks.successful, ``ReduceLocks.live_reason] do

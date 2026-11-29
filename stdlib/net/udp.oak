@@ -9,17 +9,17 @@ pub Packet: type = struct { size: u32, peer_size: u32 }
 pub PeerPacket: type = struct { size: u32, peer: net.AddrPort, zone_size: u32 }
 pub MAX_BATCH: u32 = 32
 
-native_udp_batch: (id: c.Int64, writing: c.UInt32, data: c.Ptr, data_len: c.Size, width: c.UInt32, sizes: c.Ptr, count: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_batch")
+native_udp_batch: (id: c.Int64, writing: c.UInt32, data: c.Ptr, data_len: c.Size, width: c.UInt32, sizes: c.Ptr, count: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_batch")
 
-native_udp_send_addr_port: (id: c.Int64, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_addr_port")
-native_udp_receive_addr_port: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_addr_port")
-native_udp_bind: (address: c.Ptr, address_len: c.Size): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_bind")
-native_udp_dial: (address: c.Ptr, address_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_dial")
-native_udp_send_connected: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send_connected")
-native_udp_receive_payload: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_payload")
+native_udp_send_addr_port: (id: c.Int64, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_send_addr_port")
+native_udp_receive_addr_port: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_count: c.Size, zone: c.Ptr, zone_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_addr_port")
+native_udp_bind: (address: c.Ptr, address_len: c.Size): c.Int64 effects { Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_bind")
+native_udp_dial: (address: c.Ptr, address_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_dial")
+native_udp_send_connected: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_send_connected")
+native_udp_receive_payload: (id: c.Int64, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_receive_payload")
 native_udp_close: (id: c.Int64): () effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_close")
-native_udp_receive: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_receive")
-native_udp_send: (id: c.Int64, address: c.Ptr, address_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_udp_send")
+native_udp_receive: (id: c.Int64, data: c.Ptr, data_len: c.Size, peer: c.Ptr, peer_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Read, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_receive")
+native_udp_send: (id: c.Int64, address: c.Ptr, address_len: c.Size, data: c.Ptr, data_len: c.Size, ms: c.UInt32): c.Int64 effects { Host.Write, Memory.Allocate, Os.Syscall, Thread.Block } = c.extern("oak_udp_send")
 native_net_port: (id: c.Int64): c.Int64 effects { Os.Syscall, Thread.Block } = c.extern("oak_net_port")
 
 pub bind: (address: string): Result[Socket, status.Code] {
