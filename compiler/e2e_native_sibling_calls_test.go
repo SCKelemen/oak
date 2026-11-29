@@ -168,3 +168,36 @@ func TestVerifiedFramedScalarTailEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifiedScalarTailDispatch(t *testing.T) {
+	source, err := os.ReadFile("testdata/syntax/functions/verified_tail_dispatch.exit42.oak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, osName := range []string{target.OSDarwin, target.OSLinux} {
+		t.Run(osName, func(t *testing.T) {
+			comp := New().WithTarget(target.Target{OS: osName, Arch: target.ArchArm64}).
+				WithSource("dispatch.oak", string(source)).WithVerifiedProfile()
+			model, err := comp.Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := model.NativeVerdicts["route"]
+			if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, []string{"even", "odd"}) {
+				t.Fatalf("missing dispatch dependencies: %+v", v)
+			}
+			if _, err := comp.EmitExecutable().Get(); err != nil {
+				t.Fatal(err)
+			}
+			for _, peer := range v.Callees {
+				saved := model.NativeVerdicts[peer]
+				model.NativeVerdicts[peer] = asm.Verdict{Kind: asm.VerdictTrusted}
+				err := comp.verifiedProfile(&LoweredProgram{Model: model})
+				model.NativeVerdicts[peer] = saved
+				if err == nil || !strings.Contains(err.Error(), "main (via route)") {
+					t.Fatalf("unproven %s must hold back main: %v", peer, err)
+				}
+			}
+		})
+	}
+}
