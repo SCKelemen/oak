@@ -204,7 +204,11 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 `},
 	{name: "time", file: "TimeCalendarExtracted.lean", namespace: "Oak.Stdlib.Time", rootsFile: "time_calendar.oak", excludeRoots: []string{"offset_datetime_to_instant"}},
 	{name: "uuid", file: "UuidExtracted.lean", namespace: "Oak.Stdlib.Uuid", deps: []string{"random", "encoding"}},
-	{name: "probabilistic/filters", file: "ProbabilisticFiltersExtracted.lean", namespace: "Oak.Stdlib.ProbabilisticFilters"},
+	// The four `_shared` functions read and write Atomic[u64] cells, which the
+	// extraction fails closed on; their probe functions shared_word and
+	// shared_bit are pure and extracted.
+	{name: "probabilistic/filters", file: "ProbabilisticFiltersExtracted.lean", namespace: "Oak.Stdlib.ProbabilisticFilters",
+		excludeRoots: []string{"bloom_add_shared", "bloom_contains_shared", "blocked_add_shared", "blocked_contains_shared"}},
 	{name: "float", file: "FloatExtracted.lean", namespace: "Oak.Stdlib.Float"},
 	// Tensors as records over views (docs/spec/56-kernels.md section 8):
 	// the shape and stride arithmetic, transposition, and the row-major
