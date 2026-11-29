@@ -28,7 +28,7 @@ or runtime. Passing QEMU tests is not a hardware performance measurement.
 
 | Surface | Current state | What remains |
 | --- | --- | --- |
-| Browser playground | Local prototype: bounded reusable Go compiler sessions, source-linked diagnostics and cold/warm timings; disposable `core/wasm32` execution workers; local Chrome smoke and lifecycle unit tests | Browser automation/CI expansion, incremental editing, memory/payload measurements, capability contracts, proof checker, deployment/security review |
+| Browser playground | Local prototype: bounded reusable Go compiler sessions, source-linked diagnostics and cold/warm timings; disposable `core/wasm32` execution workers; Chrome execution in Wasm CI and worker lifecycle unit tests | Coverage in additional browsers, incremental editing, memory/payload measurements, capability contracts, proof checker, deployment/security review |
 | WASI | `wasip1/wasm32` is a registered C target (preview 1, through wasi-libc); the direct `core/wasm32` emitter imports nothing | Preview 2 and the Component Model; WASI imports from the direct emitter; capability-scoped preopens in `oak run`; host-contract/refinement work |
 | Component Model / WIT | Planned | Type/resource ownership mapping, adapters, canonical ABI, component artifact and host verification |
 | Metal kernels | Separate constrained kernel output, not an `os/arch` target | Kernel-specific evidence must not be presented as whole-program or GPU-driver verification |
