@@ -189,6 +189,12 @@ bytes and can be copied by value. Use `net.is_ipv4` and `net.is_ipv6`
 to inspect it. The longest formatted value fits in 39 bytes. Family filtering
 applies to the unmapped DNS answers before checking caller capacity.
 
+`net.ip_from_bytes(src)` decodes exactly 4 or 16 octets in network byte order.
+`net.ip_to_bytes(ip, dst)` writes the same representation and returns the byte
+count. Both operations use caller storage and preserve IPv4-mapped IPv6 as 16
+bytes. A short write returns `.ResourceExhausted` with the destination intact.
+[Binary address tests](../../examples/networking/ip_bytes_test.oak)
+
 `net.is_loopback`, `net.is_private`, `net.is_link_local_unicast`,
 `net.is_link_local_multicast`, `net.is_interface_local_multicast`, and
 `net.is_unspecified` classify an IP by value without allocating. For example,
@@ -211,6 +217,32 @@ To test code that resolves names, pass `net.lookup_ip` as a function.
 The example substitutes a resolver that supplies a fixed address or a
 `.NotFound` result. The live socket tests use `net.join_port` with the port
 assigned by the OS. [Oak application tests](../../examples/networking/address_test.oak) · [TCP, UDP and QUIC example](native/testdata/sockets.oak)
+
+### CIDR prefixes
+
+```oak
+lan: net.Prefix = try net.parse_prefix("192.168.1.199/24")
+peer: net.IP = try net.parse_ip("192.168.1.7")
+on_lan: Bool = net.prefix_contains(lan, peer)
+text: [43]u8
+n: u32 = try net.format_prefix(net.prefix_masked(lan), span(&text))
+// text[0:n] holds "192.168.1.0/24".
+```
+
+`net.prefix_from(ip, bits)` constructs a prefix from an existing IP. Both constructors
+preserve host bits. Read them back with `net.prefix_addr` and `net.prefix_bits`.
+`net.prefix_masked` clears the host bits, and `net.prefix_overlaps(a, b)` checks whether
+two prefixes share any address. Membership and overlap use fixed-size values.
+An IPv4-mapped IPv6 address belongs to the IPv6 family for both operations.
+Each family's `/0` covers that entire family. A zero-initialized `Prefix` is invalid
+and matches nothing. [Go prefix semantics](https://pkg.go.dev/net/netip#Prefix)
+
+Prefix text requires an unscoped IP and a decimal width from 0 to 32 for IPv4
+or 0 to 128 for IPv6. Leading zeros, signs and out-of-range widths return
+`.InvalidArgument`. An undersized output returns `.ResourceExhausted` and
+preserves the whole buffer. To replay a client choosing the longest matching
+route as entries change, run `build/oak test --run '^PropertyCidrRouteEdits$' --seed 42 --runs 200 examples/networking`.
+[CIDR tests](../../examples/networking/prefix_test.oak)
 
 ## GET, POST, and fixed-size buffers
 
