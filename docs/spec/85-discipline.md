@@ -93,8 +93,17 @@ Current enforcement:
   member, tail calls between members becoming state switches inside a
   single frame, and thin wrappers preserving each member's identity. This
   is the cooperative state-machine / superloop shape of embedded firmware.
+- Both lowerings evaluate every argument of the tail call into a temporary
+  declared as its parameter is, and rebind the parameters only then, so an
+  argument may read any parameter. A cycle through a function with a
+  variadic parameter is **not lowered**: the trailing arguments of a call
+  are a stack array of the calling frame (`10-syntax.md` §3, "Variadic
+  trailing parameters"), and a loop that reuses that frame has nowhere to
+  keep one step's array while the next reads it. Those tail calls stay
+  calls, and the cycle records `OAK-D0102` as below.
 - Tail-only cycles the backend does not lower yet (mismatched signatures,
-  nested patterns, non-identifier scrutinees) are accepted
+  nested patterns, non-identifier scrutinees, a variadic parameter) are
+  accepted
   with the recorded obligation
   `OAK-D0102` (warning): eliminable in principle, elimination not yet
   guaranteed. Strict profile treats this as a rejection until lowering

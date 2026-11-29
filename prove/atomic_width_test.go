@@ -50,6 +50,29 @@ signed_fetch_add_is_the_carrier_sum: theorem (start: i8, delta: i8) {
   prior == start && atomic_load_seq_cst(lanes[1]) == start + delta
 }
 
+fetch_sub_is_the_carrier_difference: theorem (start: u8, delta: u8) {
+  cell: Atomic[u8]
+  atomic_store_relaxed(cell, start)
+  prior: u8 = atomic_fetch_sub_acq_rel(cell, delta)
+  prior == start && atomic_load_acquire(cell) == start - delta
+}
+
+signed_fetch_sub_is_the_carrier_difference: theorem (start: i8, delta: i8) {
+  lanes: [2]Atomic[i8]
+  atomic_store_release(lanes[1], start)
+  prior: i8 = atomic_fetch_sub_seq_cst(lanes[1], delta)
+  prior == start && atomic_load_seq_cst(lanes[1]) == start - delta
+}
+
+bitwise_fetches_are_the_carrier_bits: theorem (start: u8, operand: u8) {
+  lanes: [1]Lane
+  atomic_store_relaxed(lanes[0].hits, start)
+  a: u8 = atomic_fetch_and_release(lanes[0].hits, operand)
+  b: u8 = atomic_fetch_or_acquire(lanes[0].hits, operand)
+  c: u8 = atomic_fetch_xor_relaxed(lanes[0].hits, start)
+  a == start && b == (start & operand) && c == operand && atomic_load_relaxed(lanes[0].hits) == (operand ^ start)
+}
+
 field_cell_wraps: theorem (delta: u8) {
   lanes: [1]Lane
   atomic_store_relaxed(lanes[0].hits, u8(250))
@@ -75,11 +98,14 @@ main: (): i32 = 0
 		status Status
 		detail string
 	}{
-		"one_unit_left":                       {Decided, "all 1 cases"},
-		"fetch_add_is_the_carrier_sum":        {Decided, "all 65536 cases"},
-		"signed_fetch_add_is_the_carrier_sum": {Decided, "all 65536 cases"},
-		"field_cell_wraps":                    {Decided, "all 256 cases"},
-		"never_zero":                          {Refuted, "delta = 6"},
+		"one_unit_left":                              {Decided, "all 1 cases"},
+		"fetch_add_is_the_carrier_sum":               {Decided, "all 65536 cases"},
+		"signed_fetch_add_is_the_carrier_sum":        {Decided, "all 65536 cases"},
+		"fetch_sub_is_the_carrier_difference":        {Decided, "all 65536 cases"},
+		"signed_fetch_sub_is_the_carrier_difference": {Decided, "all 65536 cases"},
+		"bitwise_fetches_are_the_carrier_bits":       {Decided, "all 65536 cases"},
+		"field_cell_wraps":                           {Decided, "all 256 cases"},
+		"never_zero":                                 {Refuted, "delta = 6"},
 	}
 	if len(results) != len(want) {
 		t.Fatalf("got %d results, want %d: %+v", len(results), len(want), results)

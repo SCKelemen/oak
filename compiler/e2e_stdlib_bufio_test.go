@@ -2,6 +2,8 @@ package compiler
 
 import (
 	"bufio"
+	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -259,4 +261,96 @@ func lineOutcomes(t *testing.T, data []byte) []string {
 		want = append(want, fmt.Sprint(value))
 	}
 	return want
+}
+
+func TestE2EStdlibBufioReadLines(t *testing.T) {
+	example := filepath.Join("..", "examples", "text", "readlines")
+	binary := buildE2EBinary(t, "readlines", New().WithPackageDir(example))
+	// A regular file fills the first 8 KiB request through the CR. Its LF
+	// arrives after the reader compacts the second record.
+	across := []byte("p\n" + strings.Repeat("x", 8189) + "\r\n\n" +
+		strings.Repeat("Oak\x00\xff\r\n", 3000) + "unterminated\r")
+
+	oracle := func(data []byte) []byte {
+		t.Helper()
+		var out bytes.Buffer
+		scanner := bufio.NewScanner(bytes.NewReader(data))
+		for scanner.Scan() {
+			out.Write(scanner.Bytes())
+			out.WriteByte('\n')
+		}
+		if err := scanner.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out.Bytes()
+	}
+	run := func(t *testing.T, bin string, data []byte, wantCode int) []byte {
+		t.Helper()
+		path := filepath.Join(t.TempDir(), "input")
+		if err := os.WriteFile(path, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), runDeadline)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, bin)
+		cmd.Stdin = f
+		out, err := cmd.Output()
+		if ctx.Err() != nil || cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != wantCode {
+			t.Fatalf("readlines: %v, want exit %d", err, wantCode)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		data []byte
+	}{
+		{"empty", nil},
+		{"empty_lines", []byte("\n\r\n\r")},
+		{"cross_refill", across},
+		{"full_with_lf", []byte(strings.Repeat("a", 8191) + "\n")},
+		{"eof_with_room", bytes.Repeat([]byte{0xff}, 8191)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, want := run(t, binary, tc.data, 0), oracle(tc.data)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("output differs from Go Scanner (got %d bytes, want %d)", len(got), len(want))
+			}
+		})
+	}
+	t.Run("limit", func(t *testing.T) {
+		data := []byte("keep\n" + strings.Repeat("a", 8192))
+		if got := run(t, binary, data, 2); string(got) != "keep\n" {
+			t.Fatalf("unexpected output at capacity: %q", got)
+		}
+	})
+
+	main, err := os.ReadFile(filepath.Join(example, "main.oak"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, defect := range []struct{ name, old, replacement string }{
+		{"drop_refill", "next.end = s.end + t.count", "next.end = s.end"},
+		{"lose_partial_line", "next.end = s.end - s.start", "next.end = u32(0)"},
+	} {
+		t.Run(defect.name, func(t *testing.T) {
+			body := stdlib.Packages["bufio"]
+			if strings.Count(body, defect.old) != 1 {
+				t.Fatalf("expected one mutation site for %q", defect.old)
+			}
+			dir := writeModule(t, map[string]string{
+				"oak.mod":         "module example.com/mutant\noak 0.1.0\n",
+				"main.oak":        strings.Replace(string(main), `import("bufio")`, `import("example.com/mutant/bufio")`, 1),
+				"bufio/bufio.oak": strings.Replace(body, defect.old, defect.replacement, 1),
+			})
+			bin := buildE2EBinary(t, "mutant", New().WithPackageDir(dir))
+			if bytes.Equal(run(t, bin, across, 0), oracle(across)) {
+				t.Fatal("mutated reader matched Go Scanner")
+			}
+		})
+	}
 }

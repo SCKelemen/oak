@@ -688,6 +688,7 @@ type TypeChecker struct {
 	externFunctions        map[string]bool
 	layoutQueries          map[tokenKey]LayoutQuery
 	checkingSpecialization bool
+	instantiationDepth     int
 	extentFacts            []extentFact
 	provenIndices          map[tokenKey]bool
 	// indexProofs retains the checked proposition behind a proven index.
@@ -974,10 +975,26 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 			tc.checkStatement(stmt)
 		}
 	}
-	for _, stmt := range program.Statements {
-		if _, isADT := stmt.(*ast.ADTType); isADT {
-			tc.checkStatement(stmt)
+	// Reject infinite-size by-value cycles before checking type declarations,
+	// then check all ADTType declarations in topological dependency order so
+	// forward references to records, refinements, and generic templates
+	// resolve to their declared types rather than phantom ADTs.
+	tc.checkRecursiveValueTypes(program)
+	orderedTypes := orderTypeDeclarations(program)
+	for _, adt := range orderedTypes {
+		if adt.Name != nil && adt.Refinement == nil && len(adt.TypeParams) > 0 && len(adt.Variants) == 1 && adt.Variants[0] != nil {
+			if _, isRecord := adt.Variants[0].Literal.(*ast.RecordLiteral); isRecord {
+				if tc.recordTemplates == nil {
+					tc.recordTemplates = make(map[string]*ast.ADTType)
+				}
+				if _, exists := tc.recordTemplates[adt.Name.Value]; !exists {
+					tc.recordTemplates[adt.Name.Value] = adt
+				}
+			}
 		}
+	}
+	for _, adt := range orderedTypes {
+		tc.checkStatement(adt)
 	}
 	// Fresh abstract types of sealed imports take their identity from the
 	// declarations just resolved (typechecker/modules.go).
@@ -4899,6 +4916,10 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			return
 		}
 		if stmt.Value == nil {
+			if tc.zeroContainsNever(varType) {
+				tc.addError(stmt.Name, "variable %s: uninhabited type never requires an initializer; never has no zero value", stmt.Name.Value)
+				return
+			}
 			if path, callable := tc.zeroContainsCallable(varType); callable {
 				tc.addTypeDiagnostic(stmt.Name, CodeCallableInitializer,
 					fmt.Sprintf("variable %s: callable storage %s%s requires an explicit initializer; functions have no zero value", stmt.Name.Value, stmt.Name.Value, path))

@@ -105,7 +105,10 @@ var leanStdlibPackages = []struct {
 	// section 3), empty for Lean's Float32.
 	floats string
 }{
-	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes"}},
+	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes", "stream"},
+		// The bounded reader's value transitions extract directly. Its generic
+		// storage and source callback are exercised by the compiled reader tests.
+		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail"}},
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
 	// at every fixed-width integer the Lean carriers cover (u128 has none).
@@ -262,7 +265,8 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 //
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
 var leanDepRenames = map[string]map[string][]string{
-	"crdt": {"bytes": {"order"}},
+	"crdt":  {"bytes": {"order"}},
+	"bufio": {"stream": {"advance"}},
 }
 
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {

@@ -437,6 +437,14 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	if tc.functionInstantiations[mangled] != nil {
 		return mangled, true
 	}
+	if tc.instantiationDepth >= maxFunctionInstantiationDepth {
+		tc.addError(template, "generic instantiation depth limit (%d) exceeded while instantiating %s (polymorphic recursion is not supported)", maxFunctionInstantiationDepth, template.Name.Value)
+		return "", false
+	}
+	if len(tc.functionInstantiationOrder) >= maxFunctionInstantiations {
+		tc.addError(template, "generic instantiation limit (%d) exceeded while instantiating %s", maxFunctionInstantiations, template.Name.Value)
+		return "", false
+	}
 	// The mangled name must be free: a user declaration spelled like an
 	// instantiation (identity_i32) would silently merge with it in C.
 	if tc.globalEnv != nil {
@@ -489,8 +497,10 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	wasSpecializing := tc.checkingSpecialization
 	tc.checkingSpecialization = true
+	tc.instantiationDepth++
 	tc.predeclareFunctionSignature(specialized)
 	tc.checkFunctionStatement(specialized)
+	tc.instantiationDepth--
 	tc.checkingSpecialization = wasSpecializing
 	tc.env = callerEnv
 	return mangled, true

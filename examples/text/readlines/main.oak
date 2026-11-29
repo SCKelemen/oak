@@ -1,0 +1,32 @@
+// Copy the input as LF-terminated lines, including a final unterminated line.
+package main
+
+import("bufio")
+import("stream")
+import("streamnative")
+
+read: (dst: [*]u8): stream.Transfer effects { Host.Read } =
+  streamnative.streamnative_read(streamnative.streamnative_stdin(), dst)
+
+write: (src: []u8): stream.Transfer effects { Host.Write } =
+  streamnative.streamnative_write(streamnative.streamnative_stdout(), src)
+
+output: (src: []u8): Bool {
+  sent: stream.Progress = stream.write_all(write, src)
+  stream.complete(sent) && stream.is_ready(sent.status)
+}
+
+main: (): i32 {
+  input: [1]bufio.LineReader[8192]
+  while true {
+    bufio.next_line(span(&input), read) ?
+      | .Token(line) => {
+        data: []u8 = view(&input[0].data)
+        !output(data[line.start:line.end]) || !output(str_bytes("\n")) ? { return 1 }
+      }
+      | .End => { return 0 }
+      | .Stopped(reason) => { return 1 }
+      | .NeedSpace(n) => { return 2 }
+  }
+  0
+}

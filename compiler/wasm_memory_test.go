@@ -154,15 +154,18 @@ for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
 }
 
 func TestWasmDirectLiteralCrossingCounts(t *testing.T) {
-	const short = `"aaa", "aaaa", "aaab", "aab", "aba"`
-	source := "package main\nHits: literals = { " + short + ", \"" + strings.Repeat("a", 63) + "b\" }\n"
+	const short = `"aaa", "aaaa", "aaab", "aab", "aba", "πa", "漢字"`
+	source := "package main\nhits_literal_pairs: u32 = u32(42)\nHits: literals = { " + short + ", \"" + strings.Repeat("a", 63) + "b\" }\n"
 	runStorageModule(t, source, `
-const pats=["aaa","aaaa","aaab","aab","aba","a".repeat(63)+"b"];
-const text="a".repeat(64)+"baababa"+"a".repeat(63)+"baaa";
+const enc=new TextEncoder();
+const pats=["aaa","aaaa","aaab","aab","aba","πa","漢字","a".repeat(63)+"b"].map(p=>enc.encode(p));
+const text=enc.encode("a".repeat(64)+"baababa"+"a".repeat(63)+"baaiaaπa漢字");
 const bytes=new Uint8Array(e.memory.buffer), at=base+96;
-bytes.set(new TextEncoder().encode(text),at);
+bytes.set(text,at);
 const ends=Array(text.length+1).fill(0);
-for(let i=0;i<text.length;i++) for(const p of pats) if(text.startsWith(p,i)) ends[i+p.length]++;
+for(let i=0;i<text.length;i++) for(const p of pats) {
+  if(p.every((b,k)=>text[i+k]===b)) ends[i+p.length]++;
+}
 function run(sizes) {
   const empty=e.hits_carry();
   bytes.copyWithin(base,empty,empty+68);
@@ -214,6 +217,21 @@ for(const total of [0,1,8,16,17,33,256]) {
   view.setUint32(starts+total*4,end,true);
   const groups=Math.ceil(total/16), args=[data,end,starts,total+1,total,tables,groups*96];
   e.literals_teddy_build(...args);
+  if(total===0) {
+    const carry=base+8192, empty=e.seed_carry();
+    bytes.copyWithin(carry,empty,empty+68);
+    for(const n of [0,3,64,130]) {
+      if(e.literals_teddy_feed(carry,1,bytes.length-n,n,...args)!==0 ||
+         view.getUint32(carry+64,true)!==0) throw Error("empty literal set retained a suffix");
+    }
+  }
+  if(total===1) {
+    const carry=base+8192, empty=e.seed_carry();
+    bytes.copyWithin(carry,empty,empty+68);
+    for(const n of [0,1,2,3]) {
+      trap(()=>e.literals_teddy_feed(carry,1,bytes.length-n,n,data,end,starts,2,1,tables,0));
+    }
+  }
   function check(n, at) {
     const hits=[];
     for(let i=0;i<n;i++) for(const p of pats) {
