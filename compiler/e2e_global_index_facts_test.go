@@ -31,6 +31,16 @@ func TestGlobalIndexFactsDieAtCalls(t *testing.T) {
 		})
 	}
 
+	// A program function named like a builtin is still a call the facts
+	// die at: the checker read `cap()` as the builtin that writes nothing.
+	namedCap := "CURSOR: u32 = 0\nspin: (n: u32): u32 = n == u32(0) ? u32(0) | spin(n - u32(1))\n" +
+		"cap: (): u32 {\n  CURSOR = u32(6) + spin(u32(2))\n  u32(0)\n}\n" +
+		"main: (): i32 {\n  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }\n  r: i32 = 0\n  n: u32 = 0\n  while n < u32(1) {\n" +
+		"    assert(CURSOR < u32(4))\n    x: u32 = cap()\n    r = i32(a[CURSOR]) + i32_bits_u32(x)\n    n = n + u32(1)\n  }\n  r\n}\n"
+	if code, abnormal := buildAndRun(t, "global_index_cap", namedCap); !abnormal {
+		t.Fatalf("exit = %d: the read after a user `cap()` must keep its bounds check and trap", code)
+	}
+
 	// A value block reading through the stale fact read past the span.
 	read := "IDX: u32 = 0\nTABLE: [4]u32\nsmash: (): () {\n  j: u32 = u32(0)\n  while j < u32(1) {\n    IDX = u32(1000000)\n    j = j + u32(1)\n  }\n}\n" +
 		"get: (t: []u32): u32 {\n  IDX < len(t) ? {\n    smash()\n    t[IDX]\n  } | u32(0)\n}\n" +

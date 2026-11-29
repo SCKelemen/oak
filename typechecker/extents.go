@@ -265,7 +265,7 @@ func (tc *TypeChecker) globalIndexBinding(name string) bool {
 // killGlobalIndexFacts kills every fact a global index participates in
 // when node calls a program function, which may write the global.
 func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(node) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(node) {
 		tc.killFacts(tc.globalIndexNames)
 	}
 }
@@ -274,61 +274,61 @@ func (tc *TypeChecker) killGlobalIndexFacts(node ast.Node) {
 // node — not a scalar constructor, a conversion, `len`, `span`, `view`,
 // `subslice`, or `assert`, none of which writes a global. Unknown node
 // kinds count as calls: the rule fails closed.
-func containsProgramCall(node ast.Node) bool {
+func (tc *TypeChecker) containsProgramCall(node ast.Node) bool {
 	switch n := node.(type) {
 	case nil:
 		return false
 	case *ast.BlockStatement:
 		for _, stmt := range n.Statements {
-			if containsProgramCall(stmt) {
+			if tc.containsProgramCall(stmt) {
 				return true
 			}
 		}
 		return false
 	case *ast.BlockExpression:
-		return containsProgramCall(n.Block)
+		return tc.containsProgramCall(n.Block)
 	case *ast.QuantifierExpression:
-		return containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Body)
 	case *ast.UnsafeBlock:
-		return containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Body)
 	case *ast.ExpressionStatement:
-		return containsProgramCall(n.Expression)
+		return tc.containsProgramCall(n.Expression)
 	case *ast.AssignmentStatement:
-		return containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Value)
 	case *ast.VariableDeclaration:
-		return n.Value != nil && containsProgramCall(n.Value)
+		return n.Value != nil && tc.containsProgramCall(n.Value)
 	case *ast.IndexAssignmentStatement:
-		return containsProgramCall(n.Target) || containsProgramCall(n.Value)
+		return tc.containsProgramCall(n.Target) || tc.containsProgramCall(n.Value)
 	case *ast.WhileStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Body)
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Body)
 	case *ast.IfStatement:
-		return containsProgramCall(n.Condition) || containsProgramCall(n.Consequence) || (n.Alternative != nil && containsProgramCall(n.Alternative))
+		return tc.containsProgramCall(n.Condition) || tc.containsProgramCall(n.Consequence) || (n.Alternative != nil && tc.containsProgramCall(n.Alternative))
 	case *ast.BreakStatement:
 		return false
 	case *ast.Identifier, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.StringLiteral:
 		return false
 	case *ast.InfixExpression:
-		return containsProgramCall(n.Left) || containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Left) || tc.containsProgramCall(n.Right)
 	case *ast.PrefixExpression:
-		return containsProgramCall(n.Right)
+		return tc.containsProgramCall(n.Right)
 	case *ast.IndexExpression:
-		return containsProgramCall(n.Left) || (n.Index != nil && containsProgramCall(n.Index))
+		return tc.containsProgramCall(n.Left) || (n.Index != nil && tc.containsProgramCall(n.Index))
 	case *ast.MatchExpression:
-		if containsProgramCall(n.Scrutinee) {
+		if tc.containsProgramCall(n.Scrutinee) {
 			return true
 		}
 		for _, arm := range n.Arms {
-			if arm != nil && containsProgramCall(arm.Body) {
+			if arm != nil && tc.containsProgramCall(arm.Body) {
 				return true
 			}
 		}
 		return false
 	case *ast.InvocationExpression:
-		if isProgramCall(n) {
+		if tc.isProgramCall(n) {
 			return true
 		}
 		for _, arg := range n.Arguments {
-			if containsProgramCall(arg) {
+			if tc.containsProgramCall(arg) {
 				return true
 			}
 		}
@@ -339,9 +339,14 @@ func containsProgramCall(node ast.Node) bool {
 
 // isProgramCall reports a call that may run program code: anything but a
 // scalar constructor, a conversion, or one of the checker's own builtins.
-func isProgramCall(call *ast.InvocationExpression) bool {
+func (tc *TypeChecker) isProgramCall(call *ast.InvocationExpression) bool {
 	ident, isIdent := call.Function.(*ast.Identifier)
 	if !isIdent {
+		return true
+	}
+	if _, declared := tc.globalOwners[ident.Value]; declared {
+		// A program function, even one named like a builtin: a user `cap`
+		// that moves a global index is a call the facts must die at.
 		return true
 	}
 	switch normalizePrimitiveName(ident.Value) {
@@ -914,7 +919,7 @@ func (tc *TypeChecker) factsFromConditionAs(cond ast.Expression, earlier []exten
 	if infix.Operator == "&&" {
 		left, leftPairs := tc.factsFromConditionWith(infix.Left, earlier)
 		right, rightPairs := tc.factsFromConditionWith(infix.Right, append(append([]extentFact{}, earlier...), left...))
-		if len(tc.globalIndexNames) > 0 && containsProgramCall(infix.Right) {
+		if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(infix.Right) {
 			// The right conjunct runs after the left one was tested, and a
 			// program function it calls may write a global index: the left
 			// conjunct's facts over globals do not reach the arm

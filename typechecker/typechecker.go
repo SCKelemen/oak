@@ -5672,7 +5672,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	// earlier statement of the body executes again after the assignment
 	// (typechecker/extents.go).
 	conditionFacts := tc.loopConditionFacts(stmt)
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(stmt) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(stmt) {
 		// A call anywhere in the loop may write a global index on some
 		// iteration before the condition is re-evaluated: the enclosing
 		// facts over globals die, and the condition establishes none.
