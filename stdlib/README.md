@@ -2866,8 +2866,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak` and `stdlib/crdt_seq.oak` (one
-package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
+`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -2972,6 +2972,27 @@ call that returns one has written nothing.
   `seq_valid(nodes, vv)`. Inserts and delta applications move O(n) words
   in this version (dense arrays); typing at the end by the actor whose ids
   sort last moves none.
+- **Canonical encoding** — one byte format per state type, the same bytes
+  for equal states at every replica whatever their histories, with a
+  decoder that accepts exactly what an encoder writes, checks everything
+  before its first store and never traps
+  ([106-crdt.md](../docs/spec/106-crdt.md) section 14 has the format byte
+  by byte). For each type `T`: `T_encoded_size(state…)` (the exact
+  length), `T_encode(dst, state…)` (bytes written; `Invalid` for a state
+  that is not `T_valid`, `Full` for a short buffer) and `T_decode(state…,
+  src)` (`Invalid` when `src` is not an encoding of the type, then
+  `ShapeMismatch` for another replica count, then `Full`), with `T` one of
+  `gcounter` (also any version vector), `pncounter`, `bcounter`, `lww`
+  (`lww_decode(src)` returns the register), `reg` (a max or min register
+  or a clock: one `u64`), `gset` (a 2P-Set is two), `lwwset`, `dots`
+  (`dots_encode(dst, entries, vv, cloud)`, `dots_decode(entries, vv,
+  cloud, src)` returning `DotSize`: every dot-store type) and `seq`
+  (`seq_encode(dst, nodes, vv)`, `seq_decode(nodes, vv, src)`; the index
+  is rebuilt with `seq_index`). Integers are LEB128; sorted keys are
+  written as gaps. Measured: 1.0 byte per G-Set element with small gaps,
+  4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
+  sequence and 8.5 per node of one edited at random with 63-bit values
+  (40 in memory).
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -2981,23 +3002,29 @@ generic in its value type (Oak's templates are first-order), a G- or
 PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
-tombstone reclamation, a run-length wire format, rich-text marks, a move
-operation and a JSON document type.
+tombstone reclamation, run-length coding in the encoding, rich-text marks,
+a move operation and a JSON document type; and a sync handshake or a
+frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
 LWW register with the maximum timestamp. The library checks shapes, actor
 ranges, and overflow, and `gset_valid`, `lwwset_valid`, `dots_valid` and
-`seq_valid` check structure on request; authenticating the sender, binding it to its
+`seq_valid` check structure on request, and the decoders make the same
+checks on bytes before they store anything; authenticating the sender, binding it to its
 actor index, and bounding timestamps are the caller's
 ([106-crdt.md](../docs/spec/106-crdt.md) section 8).
 
 Evidence: differential tests against Go models over generated traces
-(`compiler/e2e_stdlib_crdt*_test.go`), choice-tape properties and a gossip
-simulation (`examples/crdt`), and Lean proofs — over the extraction for the
+(`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
+in both directions, with mutated bytes; choice-tape properties, a gossip
+simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
-model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
+model-checked, not proved), and for the encoding the failure frames over
+the extraction and the round trip of the counters, registers and G-Set on
+a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
 
 ## The `testing/*` packages
