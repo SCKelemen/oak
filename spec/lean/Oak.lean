@@ -145,6 +145,7 @@ import Oak.AssemblerSemantics
 import Oak.ArmASL
 import Oak.Extents
 import Oak.DeferredExit
+import Oak.ReturnValues
 import Oak.ExtentsRefinement
 import Oak.CheckerRefinement
 import Oak.CheckerMeetRefinement
