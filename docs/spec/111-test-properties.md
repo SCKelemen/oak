@@ -627,7 +627,12 @@ of `simulation.linearizable`).
   classes require both verdicts of every checker.
 - *Differential, definitions* (`PropertyObservationCheckersAgreeWithDefinitions`):
   each session guarantee and consistent prefix against the definition of
-  section 7 written as quantifiers over triples of operations.
+  section 7 written as quantifiers over triples of operations; and `causal`
+  against an oracle that shares nothing with the checker — direct
+  dependencies in an eight-by-eight matrix, reachability by relaxation, and
+  the two conditions read off as quantifiers, where the checker folds bit
+  masks to a fixpoint. 20,000 generated histories agree, with at least 500
+  of each verdict.
 - *Differential, Go reference* (`TestConsistencyAgreesWithGoReference`): 240
   generated histories of up to 14 operations, checked by an independent
   recursive Wing-Gong-Lowe implementation in Go and by the Oak checkers
@@ -668,10 +673,13 @@ prefix-closed, on which the witness search relies (it is also tested, above);
 that `causal` coincides with causal consistency of visibility in the cited
 sense.
 
-**Not checked.** No differential test covers `causal` against an independent
-implementation of the closure; it is covered by the anomalies and the
-implication test only. No test exercises histories of exactly 64 operations
-against a second implementation other than the cost test.
+**Not checked.** No test exercises histories of exactly 64 operations
+against a second implementation other than the cost test. The causal
+oracle also agrees when its reachability step is removed, on the same
+20,000 histories: once every read contains the direct dependencies of
+everything it must contain, the transitive ones follow, so the closure in
+the checker appears to be redundant for the verdict. That is an observation
+from testing, not a proof, and the checker keeps the closure.
 
 ## 11. Cost and limits
 
