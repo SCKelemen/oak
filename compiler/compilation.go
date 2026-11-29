@@ -87,6 +87,10 @@ type Options struct {
 	// cache (compiler/verdict_cache.go): the full check, for a release or
 	// a doubt about the cache.
 	VerifyFresh bool
+	// ElisionAudit keeps every element check the checker proved
+	// unnecessary, in every backend (typechecker.SetElisionAudit;
+	// `--sanitize=elision`, docs/spec/115-tooling.md section 1a).
+	ElisionAudit bool
 	// InlineHelpers runs the source-level inlining of private leaf helpers
 	// on validated source before specialization (compiler/inline.go, docs/spec/90-backend.md
 	// section 9), so the caller's extent facts prove the helper's element
@@ -325,6 +329,14 @@ func (comp Compilation) WithLineDirectives() Compilation {
 func (comp Compilation) WithDebugInfo() Compilation {
 	comp.options.LineDirectives = true
 	comp.options.DebugInfo = true
+	return comp
+}
+
+// WithElisionAudit returns a compilation that keeps every element check
+// the checker proved unnecessary (`--sanitize=elision`): a check that
+// fails where a plain build elided it shows an unsound proof.
+func (comp Compilation) WithElisionAudit() Compilation {
+	comp.options.ElisionAudit = true
 	return comp
 }
 
@@ -595,6 +607,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// A protocol's states and facts may index a type as phantom
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
+			tc.SetElisionAudit(comp.options.ElisionAudit)
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {

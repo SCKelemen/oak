@@ -133,6 +133,11 @@ func buildNative(pkg Package, cfg Config) (*nativeProgram, error) {
 	// parameterless main needs a result the wrapper returns
 	// (docs/spec/90-backend.md §3a).
 	compilation := packageCompilation(pkg, adapter).WithEntryWrapper()
+	if cfg.sanitizers().Has(toolchain.Elision) {
+		// Every check the checker proved unnecessary stays in the test
+		// build (docs/spec/115-tooling.md section 1a).
+		compilation = compilation.WithElisionAudit()
+	}
 	var kernels *metal.Result
 	if emitted, err := compilation.EmitMetal().Get(); err == nil && emitted != nil && len(emitted.Kernels) > 0 {
 		kernels = emitted

@@ -80,7 +80,7 @@ func OptFlag(fs *clix.FlagSet, value *string) {
 }
 
 // SanitizeUsage is --sanitize's help text, the same on every command.
-const SanitizeUsage = "instrument the emitted C with sanitizers: bare for address,undefined, or --sanitize=list from address, undefined, thread, memory, leak, hwaddress (availability depends on the host; docs/spec/115-tooling.md section 1a)"
+const SanitizeUsage = "instrument the program with sanitizers: bare for address,undefined, or --sanitize=list from address, undefined, thread, memory, leak, hwaddress (availability depends on the host), and elision, Oak's own, which keeps every check the compiler proved unnecessary (docs/spec/115-tooling.md section 1a)"
 
 // SanitizeFlag registers --sanitize, the sanitizers a build instruments the
 // emitted C with (docs/spec/115-tooling.md section 1a). It is a switch

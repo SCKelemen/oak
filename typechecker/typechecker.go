@@ -690,6 +690,8 @@ type TypeChecker struct {
 	checkingSpecialization bool
 	extentFacts            []extentFact
 	provenIndices          map[tokenKey]bool
+	// auditElision keeps every proven access checked (SetElisionAudit).
+	auditElision bool
 	// indexProofs retains the checked proposition behind a proven index.
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.

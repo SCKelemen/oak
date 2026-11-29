@@ -224,3 +224,41 @@ TestClaimsTooMuch: (): () {
 		}
 	}
 }
+
+// TestSanitizeElisionAudit checks that Oak's own sanitizer is not held to
+// the runtime sanitizers' refusals: it is compiled in, so --emit-c writes
+// the audited C and native bodies keep their guards.
+func TestSanitizeElisionAudit(t *testing.T) {
+	file := writeProgram(t, "proven.oak", `sum: (v: []u32): u32 {
+  total: u32 = 0
+  i: u32 = 0
+  while i < len(v) {
+    total = total + v[i]
+    i = i + u32(1)
+  }
+  total
+}
+
+main: (): i32 {
+  data: [4]u32 = [4]u32{ 1, 2, 3, 4 }
+  sum(view(&data)) == u32(10) ? 42 | 1
+}
+`)
+	out := filepath.Join(t.TempDir(), "audited.c")
+	if code, log := oak(t, "build", "--sanitize=elision", "--emit-c", "-o", out, file); code != 0 {
+		t.Fatalf("oak build --sanitize=elision --emit-c: exit %d\n%s", code, log)
+	}
+	audited, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(audited), "( v ).base[ i ]") || !strings.Contains(string(audited), "oak_view_index_u32( v, (u64)( i ) )") {
+		t.Fatalf("the audited C elides the proven read:\n%s", audited)
+	}
+	if code, log := oak(t, "build", "--sanitize=elision", "--native", "-o", filepath.Join(t.TempDir(), "proven"), file); code != 0 || strings.Contains(log, "elided under the checker's own facts") {
+		t.Fatalf("oak build --sanitize=elision --native: exit %d, want 0 and no elided guard\n%s", code, log)
+	}
+	if code, log := oak(t, "run", "--sanitize=elision", file); code != 42 {
+		t.Fatalf("oak run --sanitize=elision: exit %d, want 42\n%s", code, log)
+	}
+}
