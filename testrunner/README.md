@@ -158,3 +158,11 @@ also accept `--adapter`; link the archive explicitly alongside the exported C.
 The [testing specification](../docs/spec/110-testing.md) records exact semantics
 and limits. The event simulator is an explicit bounded foundation; whole-OS
 simulation and automatic external-effect interception are not implemented.
+
+## Concurrent tests
+
+`Name: concurrent { setup { ... } thread { ... } thread { ... } check { ... } }`
+in a `*_test.oak` file runs the thread bodies under every schedule within a
+preemption bound (`--preemptions`, default 2) on the checked interpreter, and
+fails on a data race, a failed assertion, a false check or a livelock, with the
+schedule (`docs/spec/110-testing.md`, "Concurrent tests").
