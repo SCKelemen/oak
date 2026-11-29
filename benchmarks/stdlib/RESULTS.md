@@ -76,6 +76,21 @@ platforms. The mixed Wasm path used 14–16 additional fuel per conversion.
 ASCII fuel was identical. The three-export Wasm module grew from 6,581 to
 6,935 bytes.
 
+A separate comparison compiled the benchmark bridge and generated C into
+standalone executables, as the standard runner does. Across 11 paired
+invocations with alternating revision order, each process timed 66 calls.
+Discarding the first five calls and comparing the median elapsed time per
+invocation gave the following reductions on the same four-character corpus.
+
+| Standalone output | macOS Clang 21 | Linux GCC 12 |
+| --- | ---: | ---: |
+| UTF-16 units | 8.3% | 25.4% |
+| UTF-32 units | 8.2% | 45.1% |
+
+Mixed UTF-16 had the same median time on macOS and took 0.6% longer on
+Linux. ASCII UTF-16 had the same median time on macOS and took 0.5% less
+time on Linux.
+
 The standard runner verifies every output unit before measuring these workloads.
 
 ```sh
