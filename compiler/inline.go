@@ -32,11 +32,19 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/discipline"
 	"github.com/SCKelemen/oak/opt"
 	"github.com/SCKelemen/oak/token"
+)
+
+// Deterministic work counters for scaling tests (emit_scaling_perf_test.go).
+var (
+	inlineCandidateChecks   atomic.Uint64
+	inlineCallerScopesBuilt atomic.Uint64
+	inlineCallSiteScans     atomic.Uint64
 )
 
 // inlineHelperLines is the C backend's bound on a forced-inline helper's
@@ -174,43 +182,83 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 			}
 		}
 	}
-	const maxRounds = 8
-	for round := 0; round < maxRounds; round++ {
-		in.candidates = map[string]*inlineCandidate{}
-		for name, fn := range in.functions {
-			if duplicates[name] {
-				continue
-			}
+	// Collect eligible callers in program.Statements order and build a reverse
+	// index from callee name to caller indices. Only functions actually called
+	// in an inlinable position need candidate analysis, and only callers that
+	// invoke a current candidate need scope construction or rewriting.
+	var callers []*ast.FunctionStatement
+	calledBy := map[string][]int{}
+	for _, stmt := range program.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Body == nil || fn.ExternSymbol != "" || fn.Name == nil {
+			continue
+		}
+		if fn.Kernel {
+			// A kernel is analyzed and compiled as written
+			// (docs/spec/56-kernels.md): its independence rule judges the
+			// helper call, not an expansion the Metal emitter never sees.
+			continue
+		}
+		idx := len(callers)
+		callers = append(callers, fn)
+		inlineCallSiteScans.Add(1)
+		for _, target := range collectInlinableCallTargets(fn.Body, in.functions) {
+			calledBy[target] = append(calledBy[target], idx)
+		}
+	}
+	if len(calledBy) == 0 {
+		return nil
+	}
+
+	// Evaluate Round 0 candidates only for functions that are actually called.
+	var initialCandidates []string
+	for name := range calledBy {
+		if duplicates[name] {
+			continue
+		}
+		if fn := in.functions[name]; fn != nil {
 			if cand := in.candidate(fn); cand != nil {
 				in.candidates[name] = cand
+				initialCandidates = append(initialCandidates, name)
 			}
 		}
-		if len(in.candidates) == 0 {
-			return nil
+	}
+	if len(initialCandidates) == 0 {
+		return nil
+	}
+
+	active := make([]bool, len(callers))
+	var activeCallers []int
+	markCallers := func(names []string) {
+		for _, name := range names {
+			for _, idx := range calledBy[name] {
+				if !active[idx] {
+					active[idx] = true
+					activeCallers = append(activeCallers, idx)
+				}
+			}
 		}
+	}
+	markCallers(initialCandidates)
+	sort.Ints(activeCallers)
+
+	const maxRounds = 8
+	for round := 0; round < maxRounds && len(activeCallers) > 0; round++ {
 		before := in.rewrites
-		for _, stmt := range program.Statements {
-			fn, ok := stmt.(*ast.FunctionStatement)
-			if !ok || fn.Body == nil || fn.ExternSymbol != "" || fn.Name == nil {
-				continue
-			}
+		var modified []int
+		for _, idx := range activeCallers {
+			active[idx] = false
+			fn := callers[idx]
 			if _, isLeaf := in.candidates[fn.Name.Value]; isLeaf && fn.Receiver == nil {
 				continue // a leaf calls nothing
-			}
-			if fn.Kernel {
-				// A kernel is analyzed and compiled as written
-				// (docs/spec/56-kernels.md): its independence rule judges the
-				// helper call, not an expansion the Metal emitter never sees.
-				continue
 			}
 			in.caller = fn.Name.Value
 			body, wrapped := functionBlock(fn)
 			if body == nil || body.Block == nil {
 				continue
 			}
-			scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}}
-			collectDeclaredNames(reflect.ValueOf(fn), scope.declared)
-			collectDeclaredTypes(reflect.ValueOf(fn), scope.types)
+			fnBefore := in.rewrites
+			scope := collectCallerScope(fn)
 			in.inlineBlock(body.Block, scope)
 			if wrapped {
 				unchanged := len(body.Block.Statements) == 1
@@ -225,12 +273,167 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 					fn.Body = body
 				}
 			}
+			if in.rewrites > fnBefore {
+				modified = append(modified, idx)
+			}
 		}
+		activeCallers = activeCallers[:0]
 		if in.rewrites == before {
 			return nil
 		}
+		if round+1 >= maxRounds {
+			break
+		}
+		// Only functions modified in this round can newly become leaf
+		// candidates, and only callers of those new candidates (plus modified
+		// callers that still invoke a candidate) need reconsideration next round.
+		var newCandidates []string
+		for _, idx := range modified {
+			fn := callers[idx]
+			if fn.Receiver == nil && !duplicates[fn.Name.Value] && in.candidates[fn.Name.Value] == nil {
+				if _, isCalled := calledBy[fn.Name.Value]; isCalled {
+					if cand := in.candidate(fn); cand != nil {
+						in.candidates[fn.Name.Value] = cand
+						newCandidates = append(newCandidates, fn.Name.Value)
+					}
+				}
+			}
+		}
+		markCallers(newCandidates)
+		for _, idx := range modified {
+			if active[idx] {
+				continue
+			}
+			fn := callers[idx]
+			if _, isLeaf := in.candidates[fn.Name.Value]; isLeaf && fn.Receiver == nil {
+				continue
+			}
+			inlineCallSiteScans.Add(1)
+			for _, target := range collectInlinableCallTargets(fn.Body, in.functions) {
+				if in.candidates[target] != nil {
+					active[idx] = true
+					activeCallers = append(activeCallers, idx)
+					break
+				}
+			}
+		}
+		sort.Ints(activeCallers)
 	}
 	return nil
+}
+
+// collectInlinableCallTargets returns the deduplicated names of top-level
+// functions in functions that expr directly invokes in positions inlineBlock,
+// rewriteSlot, and hoister can reach.
+func collectInlinableCallTargets(expr ast.Expression, functions map[string]*ast.FunctionStatement) []string {
+	var targets []string
+	var seen map[string]struct{}
+	add := func(name string) {
+		if seen != nil {
+			if _, dup := seen[name]; dup {
+				return
+			}
+			seen[name] = struct{}{}
+			targets = append(targets, name)
+			return
+		}
+		for _, existing := range targets {
+			if existing == name {
+				return
+			}
+		}
+		targets = append(targets, name)
+		if len(targets) == 16 {
+			seen = make(map[string]struct{}, 32)
+			for _, existing := range targets {
+				seen[existing] = struct{}{}
+			}
+		}
+	}
+	var walkExpr func(ast.Expression)
+	var walkBlock func(*ast.BlockStatement)
+	var walkStmt func(ast.Statement)
+	walkBlock = func(block *ast.BlockStatement) {
+		if block == nil || block.DeferredFrom > 0 {
+			return
+		}
+		for _, stmt := range block.Statements {
+			walkStmt(stmt)
+		}
+	}
+	walkStmt = func(stmt ast.Statement) {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			walkExpr(s.Value)
+		case *ast.AssignmentStatement:
+			walkExpr(s.Value)
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				walkExpr(s.Target)
+			}
+			walkExpr(s.Value)
+		case *ast.ExpressionStatement:
+			walkExpr(s.Expression)
+		case *ast.WhileStatement:
+			walkBlock(s.Body)
+		case *ast.UnsafeBlock:
+			walkBlock(s.Body)
+		case *ast.BlockStatement:
+			walkBlock(s)
+		case *ast.IfStatement:
+			walkBlock(s.Consequence)
+			if s.Alternative != nil {
+				walkStmt(s.Alternative)
+			}
+		}
+	}
+	walkExpr = func(e ast.Expression) {
+		if e == nil {
+			return
+		}
+		switch n := e.(type) {
+		case *ast.InvocationExpression:
+			if n.ResolvedMethod == "" {
+				if id, ok := n.Function.(*ast.Identifier); ok && functions[id.Value] != nil {
+					add(id.Value)
+				}
+			}
+			for _, arg := range n.Arguments {
+				walkExpr(arg)
+			}
+		case *ast.MatchExpression:
+			walkExpr(n.Scrutinee)
+			for _, arm := range n.Arms {
+				if arm != nil {
+					walkExpr(arm.Body)
+				}
+			}
+		case *ast.BlockExpression:
+			walkBlock(n.Block)
+		case *ast.InfixExpression:
+			walkExpr(n.Left)
+			walkExpr(n.Right)
+		case *ast.PrefixExpression:
+			walkExpr(n.Right)
+		case *ast.IndexExpression:
+			walkExpr(n.Left)
+			if !n.Dot {
+				walkExpr(n.Index)
+			}
+		case *ast.ArrayLiteral:
+			for _, elem := range n.Elements {
+				walkExpr(elem)
+			}
+		case *ast.RecordLiteral:
+			for _, field := range n.FieldOrder {
+				walkExpr(field.Value)
+			}
+		case *ast.VariantExpression:
+			walkExpr(n.Payload)
+		}
+	}
+	walkExpr(expr)
+	return targets
 }
 
 // accept checks the source binding before either splice site commits the
@@ -292,6 +495,7 @@ func functionBlock(fn *ast.FunctionStatement) (*ast.BlockExpression, bool) {
 // candidate applies the forced-inline rule and the pass's own body
 // restrictions; nil when fn is not inlined.
 func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
+	inlineCandidateChecks.Add(1)
 	if fn.Receiver != nil || fn.ExternSymbol != "" || fn.AsmBacked || fn.NativeBacked || fn.Body == nil ||
 		fn.Exported || len(fn.TypeParams) > 0 || fn.Name.Value == "main" || len(fn.Dispatch) > 0 ||
 		fn.Kernel || fn.Theorem {
@@ -326,22 +530,8 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 			return nil
 		}
 	}
-	if !inlinableBody(reflect.ValueOf(body)) {
-		return nil
-	}
-	scalarLocals := true
-	walkSyntax(reflect.ValueOf(body), func(node any) bool {
-		switch n := node.(type) {
-		case *ast.VariableDeclaration:
-			if n.Type == nil || !scalarTypeSyntax(n.Type) {
-				scalarLocals = false
-			}
-		case *ast.BindingPattern:
-			scalarLocals = false
-		}
-		return scalarLocals
-	})
-	if !scalarLocals {
+	bodyVal := reflect.ValueOf(body)
+	if !inlinableBodyWithScalarLocals(bodyVal) {
 		return nil
 	}
 	cand := &inlineCandidate{fn: fn, body: body, valued: body.Result() != nil, declared: map[string]bool{}, free: map[string]bool{}, assigned: map[string]bool{}, writtenParams: map[string]bool{}, types: map[string]ast.Expression{}}
@@ -349,21 +539,20 @@ func (in *inliner) candidate(fn *ast.FunctionStatement) *inlineCandidate {
 	for _, p := range fn.Parameters {
 		params[p.Name.Value] = true
 	}
-	collectDeclaredNames(reflect.ValueOf(body), cand.declared)
-	collectDeclaredTypes(reflect.ValueOf(body), cand.types)
+	collectDeclaredScope(bodyVal, cand.declared, cand.types)
 	for name := range cand.declared {
 		if params[name] {
 			return nil // a parameter redeclared: not a shape the checker accepts anyway
 		}
 	}
-	collectReferencedNames(reflect.ValueOf(body), cand.free)
+	collectReferencedNames(bodyVal, cand.free)
 	for name := range cand.declared {
 		delete(cand.free, name)
 	}
 	for name := range params {
 		delete(cand.free, name)
 	}
-	in.collectWrites(reflect.ValueOf(body), params, cand)
+	in.collectWrites(bodyVal, params, cand)
 	paramTypes := map[string]ast.Expression{}
 	for _, p := range fn.Parameters {
 		paramTypes[p.Name.Value] = p.Type
@@ -413,18 +602,24 @@ func spanOrViewSyntax(expr ast.Expression) bool {
 	return ok && (marker.Value == "*" || marker.Value == "")
 }
 
-// inlinableBody rejects bodies whose statements cannot be spliced into a
-// caller: deferred statements, breaks (no loop to leave), function
-// literals (their captures would need renaming), nested deferred blocks.
-func inlinableBody(v reflect.Value) bool {
+// inlinableBodyWithScalarLocals rejects bodies whose statements cannot be
+// spliced into a caller: deferred statements, breaks (no loop to leave),
+// function literals (their captures would need renaming), nested deferred
+// blocks, pattern bindings, or locals of non-scalar type.
+func inlinableBodyWithScalarLocals(v reflect.Value) bool {
 	ok := true
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
-		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression:
+		case *ast.BreakStatement, *ast.DeferStatement, *ast.FunctionLiteral, *ast.TryExpression, *ast.BindingPattern:
 			ok = false
 			return false
 		case *ast.BlockStatement:
 			if n.DeferredFrom > 0 {
+				ok = false
+				return false
+			}
+		case *ast.VariableDeclaration:
+			if n.Type == nil || !scalarTypeSyntax(n.Type) {
 				ok = false
 				return false
 			}
@@ -1093,65 +1288,52 @@ func walkSyntax(v reflect.Value, visit func(node any) bool) {
 	}
 }
 
+func collectCallerScope(fn *ast.FunctionStatement) *callerScope {
+	inlineCallerScopesBuilt.Add(1)
+	scope := &callerScope{declared: map[string]bool{}, types: map[string]ast.Expression{}}
+	collectDeclaredScope(reflect.ValueOf(fn), scope.declared, scope.types)
+	return scope
+}
+
+// collectDeclaredScope gathers every name a syntax tree binds (parameters,
+// local declarations, pattern bindings, and function-literal arguments) and
+// its unique declared type spelling in one walk. Oak forbids shadowing, so a
+// name is declared once in a scope, but not once in a function: sibling
+// blocks, match arms and loop bodies may reuse a name (docs/spec/10-syntax.md
+// section 4c), a declaration may follow a block that used the name, and a
+// function literal has parameters of its own. The types map is read by name
+// alone, so a name has a type in it only when every declaration of the name
+// spells that type. Every other name the tree binds is held with no type
+// (nil): a name two declarations type differently, a pattern binding, an
+// unannotated local, an untyped parameter of a function literal, and a
+// variadic parameter, which the body sees as a slice of its spelled element
+// type.
 // collectDeclaredNames gathers every name a syntax tree binds: parameters,
 // local declarations, pattern bindings, and function-literal arguments.
 func collectDeclaredNames(v reflect.Value, into map[string]bool) {
-	walkSyntax(v, func(node any) bool {
-		switch n := node.(type) {
-		case *ast.QuantifierExpression:
-			// Quantifier binders exist only inside this body.
-			collectDeclaredNames(reflect.ValueOf(n.Body), into)
-			return false
-		case *ast.FunctionParameter:
-			if n.Name != nil {
-				into[n.Name.Value] = true
-			}
-		case *ast.VariableDeclaration:
-			if n.Name != nil {
-				into[n.Name.Value] = true
-			}
-		case *ast.BindingPattern:
-			if n.Name != nil {
-				into[n.Name.Value] = true
-			}
-		case *ast.FunctionLiteral:
-			for _, arg := range n.Arguments {
-				if arg != nil {
-					into[arg.Value] = true
-				}
-			}
-		}
-		return true
-	})
+	collectDeclaredScope(v, into, nil)
 }
 
-// collectDeclaredTypes gathers the declared type of every name a syntax
-// tree binds, by name. Oak forbids shadowing, so a name is declared once
-// in a scope, but not once in a function: sibling blocks, match arms and
-// loop bodies may reuse a name (docs/spec/10-syntax.md section 4c), a
-// declaration may follow a block that used the name, and a function
-// literal has parameters of its own. The map is read by name alone, so a
-// name has a type in it only when every declaration of the name spells
-// that type. Every other name the tree binds is held with no type (nil):
-// a name two declarations type differently, a pattern binding, an
-// unannotated local, an untyped parameter of a function literal, and a
-// variadic parameter, which the body sees as a slice of its spelled
-// element type.
-func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
+func collectDeclaredScope(v reflect.Value, declared map[string]bool, types map[string]ast.Expression) {
 	declare := func(name *ast.Identifier, typ ast.Expression) {
 		if name == nil {
 			return
 		}
-		if earlier, declared := into[name.Value]; declared && (earlier == nil || typ == nil || earlier.String() != typ.String()) {
-			typ = nil
+		if declared != nil {
+			declared[name.Value] = true
 		}
-		into[name.Value] = typ
+		if types != nil {
+			if earlier, seen := types[name.Value]; seen && (earlier == nil || typ == nil || earlier.String() != typ.String()) {
+				typ = nil
+			}
+			types[name.Value] = typ
+		}
 	}
 	walkSyntax(v, func(node any) bool {
 		switch n := node.(type) {
 		case *ast.QuantifierExpression:
 			// Quantifier binders exist only inside this body.
-			collectDeclaredTypes(reflect.ValueOf(n.Body), into)
+			collectDeclaredScope(reflect.ValueOf(n.Body), declared, types)
 			return false
 		case *ast.FunctionParameter:
 			if n.Variadic {

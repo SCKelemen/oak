@@ -332,7 +332,10 @@ AArch64 host — `compiler/e2e_asm_test.go`; laws in `Oak.Assembler`):
   non-AArch64 hosts and the Oak body is the portable semantics the asm
   must agree with — the differential-witness convention of `93-simd.md`
   extended to hand-written assembly. Without a fallback, a non-AArch64
-  target still fails closed with `#error`.
+  target still fails closed with `#error`. If the body or one of its callees constructs
+  a declared refinement with a native primitive name, the compiler keeps
+  the Oak body on both native lanes to preserve the predicate and carrier
+  width. Primitive type annotations retain their ordinary ABI.
 - **`address_of(f)`** yields the `u64` code address of an asm-backed
   function and nothing else — the `VBAR_EL2` install path
   (`arm64.write_vbar_el2(address_of(vectors))`). Ordinary Oak functions

@@ -45,6 +45,30 @@ pub first_mismatch[T]: (left: []T, right: []T): Option[u32] =
 pub first_mismatch_by[A, B]: (left: []A, right: []B, same: (A, B) -> Bool effects { }): Option[u32] =
   mismatch_position(matching_prefix_len_by(left, right, same), len(left), len(right))
 
+length_order: (left: u32, right: u32): Ordering =
+  left < right ? .Less | (left == right ? .Equal | .Greater)
+
+// Lexicographic order for machine integers. A proper prefix sorts first.
+pub order[T]: (left: []T, right: []T): Ordering {
+  zero: T = 0  // The same integer-only constraint as cmp.compare.
+  i: u32 = matching_prefix_len(left, right)
+  i < len(left) && i < len(right) ? {
+    left[i] < right[i] ? .Less | .Greater
+  } | { length_order(len(left), len(right)) }
+}
+
+// Call compare(left element, right element) once per pair, in index order.
+// Return the first non-Equal result, or order the two lengths.
+pub order_by[A, B]: (left: []A, right: []B, compare: (A, B) -> Ordering effects { }): Ordering {
+  i: u32 = 0
+  result: Ordering = .Equal
+  while result == Ordering.Equal && i < len(left) && i < len(right) {
+    result = compare(left[i], right[i])
+    i = i + u32(1)
+  }
+  result == Ordering.Equal ? length_order(len(left), len(right)) | result
+}
+
 // Match a complete pattern at an element offset, relative to the supplied view.
 pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
   n: u32 = len(needle)

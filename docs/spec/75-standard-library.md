@@ -183,6 +183,16 @@ a pure `(A, B) -> Bool` and compares the left element with the right one
 in ascending index order. Both forms stop at the first disagreement or
 when either view ends, using constant auxiliary space.
 
+`order(left, right)` returns the lexicographic `Ordering` of two views of
+the same machine integer type. The first unequal pair decides the order
+using the element type's signed or unsigned comparison. When the shared
+prefix is equal, the shorter view sorts first and equal lengths yield
+`.Equal`. `order_by(left, right, compare)` accepts a pure
+`(A, B) -> Ordering`. It visits pairs in index order with the left element
+first, once per pair through the first non-`.Equal` result. It uses the
+same length rule if every visited pair compares equal. Both operations
+read caller-owned storage and use constant auxiliary space.
+
 `match_at(src, pattern, offset)` is true when the entire pattern fits at
 the given element offset and each source element equals its corresponding
 pattern element. An empty pattern matches every offset through `len(src)`

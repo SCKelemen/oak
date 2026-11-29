@@ -251,6 +251,8 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 
 	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
 	{name: "slices", file: "SlicesU32Extracted.lean", namespace: "Oak.Stdlib.SlicesU32", driver: `
+slices_order: (a: []u32, b: []u32): Ordering = order(a, b)
+slices_order_by_word: (a: []u32, b: []u32): Ordering = order_by(a, b, length_order)
 slices_first_mismatch: (a: []u32, b: []u32): Option[u32] = first_mismatch(a, b)
 slices_fill: (dst: [*]u32, value: u32): () { fill(dst, value) }
 slices_fill_at: (dst: [*]u32, off: u32, count: u32, value: u32): Result[u32, RangeError] = fill_at(dst, off, count, value)

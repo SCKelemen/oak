@@ -11111,6 +11111,16 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 			fmt.Fprintf(os.Stderr, "verify %s: %s\n", fn.Name, time.Since(started).Round(time.Millisecond))
 		}()
 	}
+	// Check the declared source even when an optimization supplies a
+	// rewritten body. Both proof shortcuts and concrete fallback runs use
+	// the native primitive spellings for width and conversion.
+	refinement := NativePrimitiveRefinement(sig, fn.Callees, fn.ADTs)
+	if refinement == "" && sig != nil && oakBody != sig.Body {
+		refinement = NativePrimitiveRefinement(oakBody, fn.Callees, fn.ADTs)
+	}
+	if refinement != "" {
+		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: native verification does not model the refinement %s shadowing a primitive", fn.Name, refinement)}
+	}
 	if verdict, ok := verifyScalarTailStep(fn, sig, oakBody); ok {
 		return verdict
 	}

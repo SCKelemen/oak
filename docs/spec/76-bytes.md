@@ -136,9 +136,11 @@ auxiliary storage O(1), with no allocation.
 `Ordering`. With `k` the first index at which the sequences differ, the result
 is `Less` when `left[k] < right[k]` and `Greater` otherwise; when one sequence
 is a prefix of the other the shorter is `Less`, and equal sequences are
-`Equal`. It reads bytes in ascending order and stops at the first difference,
-performing at most `min(len(left), len(right))` byte equality tests and one
-ordering test, with O(1) auxiliary storage. No constant-time claim is made.
+`Equal`. The reference implementation skips equal 16-byte blocks and
+locates the first unequal byte in the differing block or remaining tail.
+A block may include bytes after the deciding pair. Every load stays within
+both views. Worst-case work is O(minimum input length) and auxiliary
+storage is O(1).
 
 `compare(left, right)` is the same comparison spelled -1, 0, or 1: it is
 `order` followed by the mapping `Less`, `Equal`, `Greater` to -1, 0, 1, with

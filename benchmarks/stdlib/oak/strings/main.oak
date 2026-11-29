@@ -4,6 +4,7 @@
 package main
 
 import("strings")
+import("cmp")
 
 pub bench_utf16: (dst: [*]u16, src: []u8): u32 = strings.utf8_to_utf16(dst, src) ?
   | .Ok(n) => n
@@ -71,5 +72,17 @@ pub bench_match_end: (src: string, pattern: string, suffix: Bool): Bool =
 
 pub bench_checked_end: (src: []u8, pattern: []u8, suffix: Bool): Bool =
   suffix ? strings.text_has_suffix(src, pattern) | strings.text_has_prefix(src, pattern)
+
+pub bench_order: (left: string, right: string): i32 = cmp.sign(strings.order(left, right))
+
+// Scalar baseline for measuring the block scan on the same typed strings.
+pub bench_scalar_order: (left: string, right: string): i32 {
+  a: []u8 = str_bytes(left)
+  b: []u8 = str_bytes(right)
+  n: u32 = cmp.min(len(a), len(b))
+  i: u32 = 0
+  while i < n && a[i] == b[i] { i = i + u32(1) }
+  i < n ? { cmp.sign(cmp.compare(a[i], b[i])) } | { cmp.sign(cmp.compare(len(a), len(b))) }
+}
 
 main: (): i32 = 0

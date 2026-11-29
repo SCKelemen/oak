@@ -481,6 +481,10 @@ pub has_suffix: (src: string, suffix: string): Bool =
 pub match_at: (src: string, needle: string, offset: u32): Bool =
   bytes.match_at(str_bytes(src), str_bytes(needle), offset)
 
+// Lexicographic order of the UTF-8 bytes, using the validity carried by string.
+pub order: (left: string, right: string): Ordering =
+  bytes.order(str_bytes(left), str_bytes(right))
+
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }
 pub text_equal: (left: []u8, right: []u8): Bool {

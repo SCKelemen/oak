@@ -27,21 +27,23 @@ pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {
 block_equal: (left: []u8, right: []u8, i: u32): Bool =
   !simd.any_u8x16(simd.xor_u8x16(simd.load_u8x16(left, i), simd.load_u8x16(right, i)))
 
+// Both views contain at least n bytes. Skip agreeing blocks, then locate
+// the first unequal byte within the block or tail where the scan stopped.
+prefix_len: (left: []u8, right: []u8, n: u32): u32 {
+  i: u32 = 0
+  while n - i >= u32(16) && block_equal(left, right, i) {
+    i = i + u32(16)
+  }
+  while i < n && left[i] == right[i] {
+    i = i + u32(1)
+  }
+  i
+}
+
 // Ordinary byte equality. This makes no constant-time claim.
 pub equal: (left: []u8, right: []u8): Bool {
   n: u32 = len(left)
-  n == len(right) ? {
-    i: u32 = 0
-    while n - i >= u32(16) && block_equal(left, right, i) {
-      i = i + u32(16)
-    }
-    while i < n && left[i] == right[i] {
-      i = i + u32(1)
-    }
-    i == n
-  } | {
-    false
-  }
+  n == len(right) && prefix_len(left, right, n) == n
 }
 
 // Match a whole binary pattern at an offset relative to this view.
@@ -125,10 +127,7 @@ pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, R
 // byte decides, and otherwise the shorter sequence is Less.
 pub order: (left: []u8, right: []u8): Ordering {
   limit: u32 = len(left) < len(right) ? len(left) | len(right)
-  i: u32 = 0
-  while i < limit && left[i] == right[i] {
-    i = i + u32(1)
-  }
+  i: u32 = prefix_len(left, right, limit)
   i < limit ? {
     left[i] < right[i] ? .Less | .Greater
   } | {

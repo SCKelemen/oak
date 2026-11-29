@@ -2297,3 +2297,43 @@ checksum. The existing `equal_view`, `equal_span`, `match_view`, and
 `match_span` entry points also emitted identical instructions before and
 after sharing the prefix scan. The Go reference used 1.27.3.
 [Raw samples and build metadata](slices-mismatch-u32-2026-11-29-m5max.json).
+
+## Ordering typed slices, 2026-11-29
+
+Each sample orders 32,768 pairs of resident views containing 0–32 `u32`
+elements. The pairs include proper prefixes, equal views, and differences
+at the first and last elements. Every comparison contributes its sign to a
+rolling checksum. All four implementations agreed across 31 samples each.
+
+| Operation | Median ns/pair | Middle 50% of samples, ns/pair |
+| --- | ---: | ---: |
+| Oak `slices.order` | 7.32 | 7.22–7.49 |
+| Oak `slices.order_by` with a numeric comparator | 7.54 | 7.45–7.71 |
+| C loop comparing unsigned words | 6.29 | 6.20–6.32 |
+| Go `slices.Compare` | 14.18 | 14.18–14.19 |
+
+On this shared Apple M5 Max, Apple Clang 21 at `-O2` inlined the explicit
+comparator into the Oak benchmark entry point. The Go reference used
+1.27.3. The measurements cover short keys in resident memory.
+[Raw samples and build metadata](slices-order-u32-2026-11-29-m5max.json).
+
+## Ordering validated UTF-8 strings, 2026-11-29
+
+Each sample compares 16,384 strings against one 15-byte or 257-byte key.
+Both operands contain multibyte UTF-8. The cases alternate among equal
+strings, a one-byte-shorter prefix, a first-byte difference, and a
+last-byte difference. Setup validates the strings before timing. All four
+implementations produced the same checksum on each corpus.
+
+| Implementation | 15-byte key, ns/pair | 257-byte key, ns/pair |
+| --- | ---: | ---: |
+| Oak `strings.order` | 7.39 (7.26–9.95) | 10.13 (10.07–10.25) |
+| Scalar Oak baseline | 7.32 (6.77–9.19) | 107.06 (106.69–107.76) |
+| C `memcmp` with length tie-break | 3.05 (2.81–3.36) | 6.53 (6.47–6.71) |
+| Go `strings.Compare` | 2.33 (2.33–2.54) | 8.24 (6.85–11.42) |
+
+Values are medians with the middle 50% of 31 samples in parentheses.
+On the shared Apple M5 Max, the 16-byte scan brought the long-key
+comparison down from 107.06 to 10.13 ns per pair. The short keys fit
+entirely in the scalar tail. Oak and C used Apple Clang 21 at `-O2`,
+and Go used 1.27.3. [Raw samples and build metadata](strings-order-2026-11-29-m5max.json).
