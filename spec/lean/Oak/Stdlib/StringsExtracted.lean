@@ -661,9 +661,14 @@ def utf8_to_utf16_size (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Tex
     | (.Ok count) => (do
       let total : UInt32 := count
       let total ← (if (decide (((src.size.toUInt32) - count) >= (3 : UInt32))) then (do
-          let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
-          let at_ : UInt32 := (0 : UInt32)
-          let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+          let total ← (if (count == ((src.size.toUInt32) / (4 : UInt32))) then (do
+              let total := (count + count)
+              pure total)
+            else (do
+              let limit : UInt32 := ((src.size.toUInt32) - (3 : UInt32))
+              let at_ : UInt32 := (0 : UInt32)
+              let (total, at_) ← utf8_to_utf16_size.loop1 src total limit at_ fuel
+              pure total))
           pure total)
         else (do
           pure total))
