@@ -1555,7 +1555,20 @@ func evalVariantExpression(ve *ast.VariantExpression, env *object.Environment) o
 		return newError("cannot infer unique type for variant: .%s", variantName)
 	}
 	if _, ok := env.GetADTType(typeName); !ok {
-		return newError("unknown ADT type: %s", typeName)
+		// The checker resolves a constructor of a generic sum type to an
+		// instantiation and names it by the instantiation's symbol. The
+		// interpreter does not monomorphize: it holds the declaration,
+		// which the checker's record of the symbol names, and the
+		// constructor builds a value of that declaration
+		// (docs/spec/30-adts-patterns.md section 1a).
+		template, isInstantiation := env.ADTInstantiationTemplate(typeName)
+		if isInstantiation {
+			_, isInstantiation = env.GetADTType(template)
+		}
+		if !isInstantiation {
+			return newError("unknown ADT type: %s", typeName)
+		}
+		typeName = template
 	}
 
 	// Evaluate payload if present

@@ -681,6 +681,24 @@ func (tc *TypeChecker) ADTInstantiations() []Instantiation {
 	return instantiations
 }
 
+// ADTInstantiationTemplate reports the generic declaration a recorded
+// instantiation instantiates, by the symbol the checker gave the
+// instantiation: `Option` for the `Option_u32` of Option[u32], and the same
+// for a symbol specializationName allocated because another tuple or a
+// source declaration owns that spelling. The symbol stands for the tuple it
+// was registered with and is never read back as text: `Label_A_B` is
+// Label[A, B] or Label_A[B] (docs/spec/20-types.md section 11.2). A
+// realization that does not monomorphize finds the declaration behind a
+// resolved constructor this way (object.Environment.SetCheckedTypes). Any
+// other name reports false: a declared type, a specialized function or
+// refinement, an instantiation the checker did not record.
+func (tc *TypeChecker) ADTInstantiationTemplate(symbol string) (string, bool) {
+	if !tc.adtInstantiations[symbol] {
+		return "", false
+	}
+	return tc.specializationNames[symbol].ADT, true
+}
+
 // VariantResolution reports the mangled instantiation a variant expression
 // was checked against, when one was recorded.
 func (tc *TypeChecker) VariantResolution(expr *ast.VariantExpression) (string, bool) {
