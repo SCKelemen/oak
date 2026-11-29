@@ -74,6 +74,25 @@ An atomic operation is such an access only of the owner its cell operand
 names, and of none where it reaches the cell through a span
 (`65-machine-memory.md` §1).
 
+What a callee accesses is decided by what its names denote, and a name is
+resolved as scope resolves it, per package (`83-modules.md` §7). A name in
+a function body is a global only where no binding of the body is in scope
+under that spelling: a receiver or a parameter, a local from its
+declaration to the end of its block, the binder of a match arm, a
+quantifier's binders, the parameters of a function literal. So a function
+whose parameter `dst` is spelled like a global `dst` of the package that
+imports it does not touch that global, and the global may be lent to it as
+a span. A global of another package with the same spelling is another
+owner. A call whose callee is a value in scope, a function value or a
+function the body declares, is a call the checker cannot see into even
+where a function of the program has that name, and it may reach every
+global. The loans a call must respect are those of the global itself: a
+function's own local with the global's spelling is not that owner, and a
+function that never names a global holds no loan of it
+(`borrowchecker/global_effects.go`,
+`compiler/e2e_global_effects_shadowing_test.go`,
+`compiler/e2e_global_binding_effects_test.go`).
+
 ## 2a. Alignment facts on views and spans
 
 A view or span type may carry an **alignment fact**: `[* align 4096]u8` is

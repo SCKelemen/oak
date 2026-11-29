@@ -1,0 +1,19 @@
+// A global can be lent to an imported function whose parameter has its name:
+// `bytes.fill` fills its parameter `dst`, which here is the caller's
+// package-level array `dst`, so the program exits 42. Found after the
+// review: the callee's summary of the globals it reaches counted its
+// parameter as the global of that spelling, and the call was rejected with
+// OAK-B0102.
+// finding: library-language-requests-2026-11 D18
+// roadmap: A7
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+import("bytes")
+
+dst: [4]u8
+
+main: (): i32 {
+  bytes.fill(span(&dst), u8(7))
+  dst[0] == u8(7) ? 42 | 1
+}

@@ -79,6 +79,9 @@ type BorrowChecker struct {
 	localBindings         map[string]int
 	globalAccesses        map[string]map[string]bool
 	globalOwners          map[string]bool
+	// callBindings holds what the global-effects summary resolved at the
+	// calls of each function body (borrowchecker/global_effects.go).
+	callBindings map[*ast.InvocationExpression]callBinding
 	// ownerStates maps owned array variable names to their current borrow state
 	ownerStates map[string]BorrowState
 
