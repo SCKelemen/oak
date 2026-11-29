@@ -104,12 +104,13 @@ func ExportProblems(sig *ast.FunctionStatement, functions map[string]*ast.Functi
 	if undecided != nil {
 		return nil, undecided.Message, false
 	}
-	if theoremHasGeneralApplication(lowered.claim, lowered.traps) {
+	simplified := simplifyLowered(lowered)
+	if theoremHasGeneralApplication(simplified.claim, simplified.traps) {
 		return nil, "the theorem contains an n-ary application outside the Oak solver's serialized vocabulary", false
 	}
 	var problems []Problem
-	for _, bl := range lowered.blasters() {
-		problems = append(problems, serializeProblem(bl, lowered.claim, lowered.traps, budget, orderNames[bl.label]))
+	for _, bl := range simplified.blasters() {
+		problems = append(problems, serializeProblem(bl, simplified.claim, simplified.traps, budget, orderNames[bl.label]))
 	}
 	return problems, "", true
 }
@@ -154,21 +155,22 @@ func ExportProblem(sig *ast.FunctionStatement, functions map[string]*ast.Functio
 	if undecided != nil {
 		return Problem{}, undecided.Message, false
 	}
-	if theoremHasGeneralApplication(lowered.claim, lowered.traps) {
+	simplified := simplifyLowered(lowered)
+	if theoremHasGeneralApplication(simplified.claim, simplified.traps) {
 		return Problem{}, "the theorem contains an n-ary application outside the Oak solver's serialized vocabulary", false
 	}
 	var bl *blaster
 	switch order {
 	case "blocks":
-		bl = newGroupedBlaster(lowered.names, lowered.widths)
+		bl = newGroupedBlaster(simplified.names, simplified.widths)
 	case "control":
-		control := controlParams(append([]*term{lowered.claim}, lowered.traps...))
-		bl = newControlFirstBlaster(lowered.names, lowered.widths, control)
+		control := controlParams(append([]*term{simplified.claim}, simplified.traps...))
+		bl = newControlFirstBlaster(simplified.names, simplified.widths, control)
 	default:
 		order = "interleaved"
-		bl = newBlaster(lowered.names, lowered.widths)
+		bl = newBlaster(simplified.names, simplified.widths)
 	}
-	return serializeProblem(bl, lowered.claim, lowered.traps, budget, order), "", true
+	return serializeProblem(bl, simplified.claim, simplified.traps, budget, order), "", true
 }
 
 func theoremHasGeneralApplication(claim *term, traps []*term) bool {

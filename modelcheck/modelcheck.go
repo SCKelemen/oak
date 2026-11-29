@@ -29,6 +29,7 @@ package modelcheck
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -62,7 +63,8 @@ type Options struct {
 	// finished; it must return true. Empty for none.
 	Check string
 	// PreemptionBound is the number of times a schedule may switch away
-	// from a thread that could continue (default 2).
+	// from a thread that could continue: zero means the default, 2, and a
+	// negative bound allows no preemption at all.
 	PreemptionBound int
 	// MaxExecutions bounds the schedules explored (default 100000).
 	MaxExecutions int
@@ -104,10 +106,7 @@ func (f *Failure) Error() string {
 			for i+n < len(f.Schedule) && f.Schedule[i+n] == step {
 				n++
 			}
-			fmt.Fprintf(&b, "\n  thread %d: %s", step.Thread, step.Operation)
-			if step.Position.Line > 0 {
-				fmt.Fprintf(&b, " at %d:%d", step.Position.Line, step.Position.Column)
-			}
+			fmt.Fprintf(&b, "\n  thread %d: %s%s", step.Thread, step.Operation, where(step.Position))
 			if n > 1 {
 				fmt.Fprintf(&b, " (%d times)", n)
 			}
@@ -147,8 +146,11 @@ func Explore(model *compiler.SemanticModel, opts Options) (Report, error) {
 	if len(opts.Threads) == 0 {
 		return Report{}, errors.New("modelcheck: no threads to run")
 	}
-	if opts.PreemptionBound == 0 {
+	switch {
+	case opts.PreemptionBound == 0:
 		opts.PreemptionBound = defaultPreemptionBound
+	case opts.PreemptionBound < 0:
+		opts.PreemptionBound = 0
 	}
 	if opts.MaxExecutions == 0 {
 		opts.MaxExecutions = defaultMaxExecutions
@@ -707,11 +709,7 @@ func (x *execution) firstRace() *Failure {
 	}
 	describe := func(id semir.MemoryEventID) string {
 		event, info := events[id], infos[id]
-		where := ""
-		if info.pos.Line > 0 {
-			where = fmt.Sprintf(" at %d:%d", info.pos.Line, info.pos.Column)
-		}
-		return fmt.Sprintf("thread %d %s%s", event.Thread, info.operation, where)
+		return fmt.Sprintf("thread %d %s%s", event.Thread, info.operation, where(info.pos))
 	}
 	return &Failure{
 		Kind:     "data race",
@@ -828,4 +826,18 @@ func threadCall(entry string, env *object.Environment) (ast.Expression, error) {
 		}
 	}
 	return nil, fmt.Errorf("modelcheck: thread %q is not one call", entry)
+}
+
+// where spells a position for a report: " at file:line:column" when the
+// module loader stamped the token with its file (`package#file`), " at
+// line:column" otherwise, and nothing for a token with no position.
+func where(pos token.Token) string {
+	if pos.Line <= 0 {
+		return ""
+	}
+	file := ""
+	if hash := strings.LastIndex(pos.SemanticContext, "#"); hash >= 0 && hash < len(pos.SemanticContext)-1 {
+		file = filepath.Base(pos.SemanticContext[hash+1:]) + ":"
+	}
+	return fmt.Sprintf(" at %s%d:%d", file, pos.Line, pos.Column)
 }
