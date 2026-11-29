@@ -3,6 +3,7 @@ package typechecker
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/token"
@@ -28,6 +29,14 @@ const CodeRefinementShape = "OAK-T0602"
 // type is expected whose predicate is not proven of the literal at compile
 // time (docs/spec/20-types.md section 12).
 const CodeRefinementLiteral = "OAK-T0603"
+
+// CodeRefinementStorage reports a refinement naming storage that a form
+// fills at the base type: the target of a view_as/span_as scalar view or a
+// field span_as writes through (docs/spec/50-borrowing.md section 8d), the
+// carrier of an Atomic cell (docs/spec/65-machine-memory.md section 1).
+// Such storage would hold a refined value that no construction checked
+// (docs/spec/20-types.md section 12).
+const CodeRefinementStorage = "OAK-T0604"
 
 type refinementInfo struct {
 	base      *PrimitiveType
@@ -353,42 +362,215 @@ func (tc *TypeChecker) RefinementPredicateOver(name, binding string) (ast.Expres
 	return predicate, predicate != nil
 }
 
-// zeroOutsideRefinement reports a refined component of typ whose predicate
-// zero does not satisfy — the field path from the binding and the
-// refinement's name — for a binding declared without an initializer.
-func (tc *TypeChecker) zeroOutsideRefinement(typ Type, path string, visiting map[string]bool) (string, string, bool) {
-	switch t := typ.(type) {
-	case *PrimitiveType:
-		if t.Refinement == "" {
-			return "", "", false
+// refinedZero is a refined component of a zero value that zero is not
+// proven to satisfy: the path to it from the binding, the refinement's name,
+// and whether the predicate was decided false at zero rather than left
+// undecided (either refuses the declaration).
+type refinedZero struct {
+	path       string
+	refinement string
+	decided    bool
+}
+
+// zeroOutsideRefinement reports a refined component of the zero value of
+// typ whose predicate zero is not proven to satisfy, for a binding declared
+// without an initializer (docs/spec/20-types.md section 12): nothing but
+// the checked construction produces a refined value, and zero
+// initialization is no construction. The walk is over the storage the
+// declaration constructs, with the traversal zeroContainsCallable uses for
+// function values (typechecker/callable_initialization.go): a scalar,
+// every field of a record, the elements of a nonempty owned array, and,
+// for a sum, the payload of its first variant, which is the variant
+// zero-initialized storage holds (docs/spec/30-adts-patterns.md section
+// 2). The other variants are not constructed, and a view or a span
+// constructs no element. Record templates, generic sums and names declared
+// after their use are followed to their instantiation. A refinement the
+// checker cannot decide at zero is reported like one zero is outside: the
+// declaration is refused, never assumed. Nil when the zero value is sound.
+func (tc *TypeChecker) zeroOutsideRefinement(typ Type) *refinedZero {
+	type storageNode struct {
+		typ     Type
+		context string
+	}
+	seen := make(map[storageNode]bool)
+	context := ""
+	adts := make(map[string]bool)
+	var visit func(Type, string, map[string]*refinedZero) *refinedZero
+	visit = func(typ Type, path string, bindings map[string]*refinedZero) *refinedZero {
+		if typ == nil {
+			return nil
 		}
-		info, ok := tc.refinements[t.Refinement]
-		if !ok {
-			return "", "", false
-		}
-		if holds, decided := tc.foldPredicate(info.predicate, 0, info.base.Name); decided && holds {
-			return "", "", false
-		}
-		return path, t.Refinement, true
-	case *ArrayType:
-		if t.IsSlice || t.IsSpan {
-			return "", "", false
-		}
-		return tc.zeroOutsideRefinement(t.ElementType, path+"[]", visiting)
-	case *RecordType:
-		if t.Name == "" || visiting[t.Name] {
-			return "", "", false
-		}
-		visiting[t.Name] = true
-		order, fields, ok := tc.RecordFields(t.Name)
-		if !ok {
-			return "", "", false
-		}
-		for _, field := range order {
-			if p, name, outside := tc.zeroOutsideRefinement(fields[field], path+"."+field, visiting); outside {
-				return p, name, true
+		if parameter, ok := typ.(*ADTType); ok {
+			if bound, isParameter := bindings[parameter.Name]; isParameter {
+				if bound == nil {
+					return nil
+				}
+				return &refinedZero{path: path + bound.path, refinement: bound.refinement, decided: bound.decided}
 			}
 		}
+		node := storageNode{typ, context}
+		if seen[node] {
+			return nil
+		}
+		seen[node] = true
+		defer delete(seen, node)
+		switch t := typ.(type) {
+		case *PrimitiveType:
+			if t.Refinement == "" {
+				return nil
+			}
+			info, declared := tc.refinements[t.Refinement]
+			if !declared {
+				return &refinedZero{path: path, refinement: t.Refinement}
+			}
+			holds, decided := tc.foldPredicate(info.predicate, 0, info.base.Name)
+			if decided && holds {
+				return nil
+			}
+			return &refinedZero{path: path, refinement: t.Refinement, decided: decided}
+		case *RecordType:
+			for _, name := range t.orderedFieldNames() {
+				if found := visit(t.Fields[name], path+"."+name, bindings); found != nil {
+					return found
+				}
+			}
+		case *ArrayType:
+			if !t.IsSlice && !t.IsSpan && t.Length != 0 {
+				return visit(t.ElementType, path+"[]", bindings)
+			}
+		case *AtomicType:
+			return visit(t.Element, path, bindings)
+		case *UnionType:
+			for _, member := range t.Types {
+				if found := visit(member, path, bindings); found != nil {
+					return found
+				}
+			}
+		case *IntersectionType:
+			for _, member := range t.Types {
+				if found := visit(member, path, bindings); found != nil {
+					return found
+				}
+			}
+		default:
+			name, _, args, ok := adtInstantiation(typ)
+			if !ok {
+				return nil
+			}
+			// A record template's instantiation nested in a substituted
+			// type is spelled by its mangled name and resolves through the
+			// instantiation cache; a name declared after its use resolves
+			// through the environment now that it is declared.
+			if record := tc.recordInstantiationCache[name]; record != nil {
+				return visit(record, path, bindings)
+			}
+			if resolved, exists := tc.env.GetType(name); exists && resolved != typ {
+				if _, unresolved := resolved.(*ADTType); !unresolved {
+					return visit(resolved, path, bindings)
+				}
+			}
+			def := tc.adtTypes[name]
+			if def == nil || len(def.Variants) == 0 {
+				return nil
+			}
+			// Each type argument is abstracted to what its own zero value
+			// violates, the finite state zeroContainsCallable walks: a
+			// payload mentions its parameters by name, and a recursive
+			// application (F[F[T]]) revisits F in a state already open.
+			next := make(map[string]*refinedZero, len(def.TypeParams))
+			key := name + ":"
+			for i, parameter := range def.TypeParams {
+				var found *refinedZero
+				if i < len(args) {
+					found = visit(args[i], "", bindings)
+				}
+				next[parameter] = found
+				if found != nil {
+					key += "1"
+				} else {
+					key += "0"
+				}
+			}
+			if adts[key] {
+				return nil
+			}
+			adts[key] = true
+			defer delete(adts, key)
+			previous := context
+			context = key
+			defer func() { context = previous }()
+			// Zero-initialized storage holds tag zero, the first variant,
+			// with a zero payload; no other payload is constructed.
+			first := def.Variants[0]
+			return visit(tc.instantiatedVariantPayload(name, first, nil), path+"::"+first.Name, next)
+		}
+		return nil
 	}
-	return "", "", false
+	return visit(typ, "", nil)
+}
+
+// reportZeroOutsideRefinement refuses the value-less declaration stmt of
+// type typ, whose zero value holds found.
+func (tc *TypeChecker) reportZeroOutsideRefinement(stmt *ast.VariableDeclaration, typ Type, found *refinedZero) {
+	verdict := "is outside"
+	if !found.decided {
+		verdict = "is not proven inside"
+	}
+	d := tc.addTypeDiagnostic(stmt.Name, CodeRefinementShape,
+		fmt.Sprintf("variable %s: the zero value of %s%s %s the refinement %s; initialize it", stmt.Name.Value, typ.String(), found.path, verdict, found.refinement))
+	if strings.Contains(found.path, "::") {
+		d.AddNote("a sum declared without a value is its first variant with a zero payload (docs/spec/30-adts-patterns.md section 2)")
+	}
+}
+
+// refinedReinterpretTarget refuses view_as[R] and span_as[R] for a
+// refinement R (docs/spec/50-borrowing.md section 8d, docs/spec/20-types.md
+// section 12): the scalar view would be a []R or a [*]R over storage that
+// holds whatever its records hold, and reading an element would yield an R
+// that no construction checked. It reports the refusal and returns true.
+func (tc *TypeChecker) refinedReinterpretTarget(name string, syntax ast.Expression, target *PrimitiveType) bool {
+	if target.Refinement == "" {
+		return false
+	}
+	d := tc.addTypeDiagnostic(syntax, CodeRefinementStorage,
+		fmt.Sprintf("%s[%s]: the target is a fixed-width integer or floating-point type, not the refinement %s", name, target.Refinement, target.Refinement))
+	d.AddNote(fmt.Sprintf("a scalar view of records would hold %s values that no construction %s(v) checked (docs/spec/20-types.md section 12)", target.Refinement, target.Refinement))
+	d.AddHelp(fmt.Sprintf("view the records with %s[%s] and construct %s(v) from an element where a %s is needed", name, target.Name, target.Refinement, target.Refinement))
+	return true
+}
+
+// refinedReinterpretField refuses span_as over a record whose field holds
+// scalar, a refinement of the target (docs/spec/50-borrowing.md section 8d,
+// docs/spec/20-types.md section 12): a store through the span would put any
+// base value into the field, which is how a u16 reached a refined field
+// with no construction. view_as only reads, and reads a refined field at
+// its base as any refined value flows to its base, so it is admitted. It
+// reports the refusal and returns true.
+func (tc *TypeChecker) refinedReinterpretField(name string, target *PrimitiveType, source ast.Expression, record *RecordType, field string, scalar *PrimitiveType) bool {
+	if name != "span_as" || scalar.Refinement == "" {
+		return false
+	}
+	d := tc.addTypeDiagnostic(source, CodeRefinementStorage,
+		fmt.Sprintf("span_as[%s]: field %s of %s holds the refinement %s, which a store through the span would bypass", target.Name, field, record.Name, scalar.Refinement))
+	d.AddNote(fmt.Sprintf("the span is a [*]%s over the record's storage: a store through it puts any %s into %s, and nothing but the construction %s(v) produces a %s (docs/spec/20-types.md section 12)", target.Name, target.Name, field, scalar.Refinement, scalar.Refinement))
+	d.AddHelp(fmt.Sprintf("write the field through the record's own span, where it is a %s, or read the record with view_as[%s]", scalar.Refinement, target.Name))
+	return true
+}
+
+// refinedAtomicCarrier refuses Atomic[R] for a refinement R
+// (docs/spec/65-machine-memory.md section 1, docs/spec/20-types.md section
+// 12): a cell is zero-initialized storage that atomic_fetch_add_* adds to
+// in place, so it would hold and return R values that no construction
+// checked. A cell holds a base value. It reports the refusal and returns
+// true; false for any other element.
+func (tc *TypeChecker) refinedAtomicCarrier(node ast.Node, element Type) bool {
+	carrier, isPrim := element.(*PrimitiveType)
+	if !isPrim || carrier == nil || carrier.Refinement == "" {
+		return false
+	}
+	d := tc.addTypeDiagnostic(node, CodeRefinementStorage,
+		fmt.Sprintf("Atomic[%s]: an atomic cell holds a fixed-width integer, not the refinement %s", carrier.Refinement, carrier.Refinement))
+	d.AddNote(fmt.Sprintf("a cell starts at zero and atomic_fetch_add_* adds in place, so it would hold %s values that no construction %s(v) checked (docs/spec/65-machine-memory.md section 1)", carrier.Refinement, carrier.Refinement))
+	d.AddHelp(fmt.Sprintf("declare the cell as Atomic[%s] and construct %s(v) from a loaded value where a %s is needed", carrier.Name, carrier.Refinement, carrier.Refinement))
+	return true
 }

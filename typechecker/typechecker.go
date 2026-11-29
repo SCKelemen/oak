@@ -3218,6 +3218,9 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		tc.addError(targetSyntax, "%s: the target is a fixed-width integer or floating-point type, got %s", name, targetSyntax.String())
 		return nil
 	}
+	if tc.refinedReinterpretTarget(name, targetSyntax, prim) {
+		return nil
+	}
 	srcType := tc.checkExpression(expr.Arguments[0])
 	if srcType == nil {
 		return nil
@@ -3244,11 +3247,17 @@ func (tc *TypeChecker) checkReinterpretCast(callee *ast.Identifier, targetSyntax
 		switch ft := record.Fields[field].(type) {
 		case *PrimitiveType:
 			if ft.Name == prim.Name {
+				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, ft) {
+					return nil
+				}
 				count++
 				continue
 			}
 		case *ArrayType:
 			if element, ok := ft.ElementType.(*PrimitiveType); ok && ft.Length > 0 && !ft.IsSlice && !ft.IsSpan && element.Name == prim.Name {
+				if tc.refinedReinterpretField(name, prim, expr.Arguments[0], record, field, element) {
+					return nil
+				}
 				count += ft.Length
 				continue
 			}
@@ -4779,9 +4788,8 @@ func (tc *TypeChecker) checkVariableDeclaration(stmt *ast.VariableDeclaration) {
 			// A zero-initialized binding whose type holds a refinement is
 			// admitted only when zero satisfies the predicate: nothing else
 			// may produce a refined value (typechecker/refinements.go).
-			if path, refinement, outside := tc.zeroOutsideRefinement(varType, "", map[string]bool{}); outside {
-				tc.addTypeDiagnostic(stmt.Name, CodeRefinementShape,
-					fmt.Sprintf("variable %s: the zero value of %s%s is outside the refinement %s; initialize it", stmt.Name.Value, varType.String(), path, refinement))
+			if found := tc.zeroOutsideRefinement(varType); found != nil {
+				tc.reportZeroOutsideRefinement(stmt, varType, found)
 				return
 			}
 		}

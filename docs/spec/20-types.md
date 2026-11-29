@@ -926,6 +926,21 @@ A negated literal (`-5` where a refinement of `i16` is expected) is one
 literal, and an argument is an assignment to its parameter: `at(p, 13)`
 with a `Slot` parameter is the same error.
 
+Storage keeps the sentence true as expressions do. Two forms fill storage
+at a base type whatever type the storage was declared with, and each
+refuses a refinement there (`OAK-T0604`). A scalar view of a record view
+(`50-borrowing.md` §8d) never has a refinement as its target, and
+`span_as`, its writable form, is not taken over a refined field:
+`span_as[u16]` over `Rec: type = struct { p: Slot, q: Slot }` would store
+any `u16` into a `Slot`, and `view_as[Slot]` over `u16` fields would read
+a `Slot` that no construction checked. `view_as[u16]` over `Slot` fields
+only reads, each field at its base, and is admitted. An atomic cell holds
+a base value (`65-machine-memory.md` §1): a cell starts at zero and
+`atomic_fetch_add_*` adds in place, so `Atomic[Slot]` is not a type. Both
+are declared at the base, and a value read from them returns to the
+refinement through `Slot(v)`. The third way storage comes to hold a value
+with no construction, zero initialization, is decided below.
+
 That fact is the point (`50-borrowing.md`, extent facts): a parameter or a
 binding of a refined type contributes `pred` with `value` read as the
 binding to the extent facts, so `TABLE[i]` with `i: Slot` and an
@@ -997,9 +1012,22 @@ initializer: the checker does not implement definite-assignment analysis.
 
 A binding declared without an initializer (`state: Sha256State`) is
 zero-initialized, so it is admitted only when zero satisfies every
-refinement its type holds, field by field (`OAK-T0602` otherwise: `the
-zero value of Rec.p is outside the refinement Pos; initialize it`) —
-nothing else produces a refined value. A record field of a refinement
+refinement its zero value holds, field by field (`OAK-T0602` otherwise:
+`the zero value of Rec.p is outside the refinement Pos; initialize it`) —
+nothing else produces a refined value. The walk is over the storage the
+declaration constructs, at any depth and through record templates and
+generic sums at their instantiation: every field of a record, the
+elements of a nonempty owned array, and the payload of a sum's **first**
+variant, which is the variant zero-initialized storage holds
+(`30-adts-patterns.md` §2). With `V: type = A: Pos | B: u32`, `v: V` is
+`A` with payload 0 and is refused (`the zero value of V::A is outside the
+refinement Pos`), as is `o: Optional[Pos]`, whose zero is `Some(0)`. The
+other variants are not constructed, so `B: u32 | A: Pos` and
+`None | Some: T` at `Pos` are admitted; an empty owned array, a view and
+a span construct no element. A predicate the checker does not decide at
+zero refuses the declaration too.
+
+A record field of a refinement
 type has its base's representation, and a store through a refined index
 is proven like a read — the shape of a hash state whose fill field is a
 `value < 64` refinement: every byte stored into the block is proven, and

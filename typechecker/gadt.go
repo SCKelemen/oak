@@ -79,6 +79,9 @@ func (tc *TypeChecker) parseGenericTypeApplication(expr ast.Expression) (Type, b
 		if element == nil {
 			return nil, true
 		}
+		if tc.refinedAtomicCarrier(argExprs[0], element) {
+			return nil, true
+		}
 		atomicType, err := NewAtomicType(element)
 		if err != nil {
 			tc.addError(expr, "%v", err)

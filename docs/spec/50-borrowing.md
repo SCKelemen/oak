@@ -587,6 +587,15 @@ ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no co
   not a scalar is a type error naming the field. `span_as[U](s)` is the
   writable form over a span; the interpreter has no aliasing storage for
   it and rejects it, so it is a native-backend form until it does.
+- **Refinements.** A scalar view never yields or stores a refined value
+  that no construction checked (`20-types.md` §12; `OAK-T0604`). The
+  target `U` is a base type, never a refinement: `view_as[Slot]` would
+  read `u16` storage as `Slot`. `span_as[U]` takes fields of exactly `U`:
+  over a field of a refinement of `U`, a store through the span would put
+  any `U` into it. `view_as[U]` only reads, so its fields may also be
+  refinements of `U`, each read at its base as a refined value flows to
+  its base. A record with refined fields is written through its own span,
+  where `rows[i].p` is a `Slot`.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
   the same rules as `view(&owner)`: the owner cannot be written while it
