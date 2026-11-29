@@ -1,6 +1,7 @@
 package asm
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -254,4 +255,65 @@ main: (): i32 = 0
 		"false_u64_wrap", "false_i64_wrap", "false_widen_wrap",
 		"false_and_xor", "false_or_xor", "false_bit_dist", "false_xor_or", "false_xor_drop",
 	)
+}
+
+func TestWordLevelPreservesSharedBooleanTerms(t *testing.T) {
+	// Forty distinct OR nodes represent over a trillion paths. The last
+	// disjunct also uses x negatively, so polarity matters for deduplication.
+	x := paramTerm("x", 1)
+	y := paramTerm("y", 1)
+	root := binaryTerm("or", x, y)
+	for range 40 {
+		root = &term{kind: termBinary, op: "or", width: 1, left: root, right: root}
+	}
+	open := simplifyLowered(&loweredTheorem{claim: root})
+	if open.claim != root {
+		t.Fatal("an undecided OR rebuilt the input DAG despite having no simplifying facts")
+	}
+	both := binaryTerm("or", root, binaryTerm("xor", x, constTerm(1, 1)))
+	closed := simplifyLowered(&loweredTheorem{claim: both})
+	if closed.claim.kind != termConst || closed.claim.value != 1 {
+		t.Fatal("the opposite-polarity occurrence of x must close the disjunction")
+	}
+}
+
+func TestWordLevelLimitsSharedConditionalSpecialization(t *testing.T) {
+	// Each conditional reaches the same child twice under different facts.
+	// Its Boolean function still depends on x, so neither proof pass may
+	// turn it into a tautology when it runs out of work.
+	root := paramTerm("x", 1)
+	for i := range 24 {
+		guard := paramTerm(fmt.Sprintf("g%d", i), 1)
+		negated := binaryTerm("xor", root, constTerm(1, 1))
+		root = iteTerm(guard, negated, root)
+	}
+	work := hypothesisWork{remaining: hypothesisVisitLimit}
+	work.propagateHypothesesBool(root, 32)
+	if work.remaining >= 0 {
+		t.Fatal("fixture did not exercise the speculative visit limit")
+	}
+	got := simplifyLowered(&loweredTheorem{claim: root})
+	if got.claim != root {
+		t.Fatal("an abandoned rewrite must return the exact original conditional DAG")
+	}
+}
+
+func TestWordLevelSharedXorParity(t *testing.T) {
+	x, y := paramTerm("x", 8), paramTerm("y", 8)
+	// Overlapping branches must contribute at their full multiplicity:
+	// ((x ^ y) ^ x) ^ ((x ^ y) ^ y) = x ^ y.
+	shared := binaryTerm("xor", x, y)
+	graph := binaryTerm("xor", binaryTerm("xor", shared, x), binaryTerm("xor", shared, y))
+	n := newWordNormalizer()
+	if !n.form(graph, 8).equal(n.form(shared, 8)) {
+		t.Fatal("a repeated XOR subtree lost its parity")
+	}
+	for range 40 {
+		graph = &term{kind: termBinary, op: "xor", width: 8, left: graph, right: graph}
+	}
+	claim := cmpTerm("eq", graph, constTerm(0, 8))
+	got := simplifyLowered(&loweredTheorem{claim: claim}).claim
+	if got.kind != termConst || got.value != 1 {
+		t.Fatal("repeated XOR operands must cancel")
+	}
 }

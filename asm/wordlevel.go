@@ -56,9 +56,10 @@ type wordBitOp struct {
 }
 
 type wordNormalizer struct {
-	memo   map[wordMemoKey]*wordForm
-	intern map[string]int
-	bitOps map[string]wordBitOp
+	proofWork hypothesisWork
+	memo      map[wordMemoKey]*wordForm
+	intern    map[string]int
+	bitOps    map[string]wordBitOp
 }
 
 type wordMemoKey struct {
@@ -68,9 +69,10 @@ type wordMemoKey struct {
 
 func newWordNormalizer() *wordNormalizer {
 	return &wordNormalizer{
-		memo:   map[wordMemoKey]*wordForm{},
-		intern: map[string]int{},
-		bitOps: map[string]wordBitOp{},
+		proofWork: hypothesisWork{remaining: hypothesisVisitLimit},
+		memo:      map[wordMemoKey]*wordForm{},
+		intern:    map[string]int{},
+		bitOps:    map[string]wordBitOp{},
 	}
 }
 
@@ -251,6 +253,7 @@ func (n *wordNormalizer) formsAreBitComplements(f, g *wordForm, w int) bool {
 // chain (`op` at width >= w), peeling identity low-bit masks/extensions.
 func flattenBitTerms(root *term, op string, w int) []*term {
 	var leaves []*term
+	seen := make(map[*term]bool)
 	stack := []*term{root}
 	for len(stack) > 0 {
 		t := stack[len(stack)-1]
@@ -262,6 +265,16 @@ func flattenBitTerms(root *term, op string, w int) []*term {
 			t = stripLowMask(t, w)
 		}
 		if t != nil && t.kind == termBinary && t.op == op && t.width >= w && t.left != nil && t.right != nil {
+			if seen[t] {
+				// A repeated AND or OR adds nothing. A repeated XOR
+				// operand still counts: consume its memoized form as a
+				// whole instead of expanding every path through it.
+				if op == "xor" {
+					leaves = append(leaves, t)
+				}
+				continue
+			}
+			seen[t] = true
 			stack = append(stack, t.right, t.left)
 			continue
 		}
@@ -822,6 +835,34 @@ func (s *paramSubst) without(boundName string) *paramSubst {
 	return out
 }
 
+// A branch can specialize a shared child differently for every path to it.
+// Bound the speculative pass before it turns a small term DAG into a tree.
+// Exhaustion discards the entire attempt and hands the original root to the
+// decision engines. The limit charges visits, including substitution walks.
+const hypothesisVisitLimit = 16 * 1024
+
+type hypothesisWork struct {
+	remaining int
+}
+
+func (work *hypothesisWork) visit() bool {
+	if work.remaining > 0 {
+		work.remaining--
+		return true
+	}
+	work.remaining = -1
+	return false
+}
+
+func propagateHypotheses(root *term) *term {
+	work := hypothesisWork{remaining: hypothesisVisitLimit}
+	result := work.propagateHypothesesBool(root, 32)
+	if work.remaining < 0 {
+		return root
+	}
+	return result
+}
+
 // unwrapFullParam recognizes an injective view of a parameter at cmpWidth:
 // the parameter itself (not truncated below its declared width), a mask
 // covering all of its declared bits, or a sign extension from its declared
@@ -867,15 +908,15 @@ func unwrapFullParam(t *term, cmpWidth int) (name string, declaredWidth int, sig
 	return "", 0, false, false
 }
 
-func extractComparisonEquality(left, right *term, s *paramSubst) bool {
+func (work *hypothesisWork) extractComparisonEquality(left, right *term, s *paramSubst) bool {
 	if left == nil || right == nil || left.width != right.width || left.width <= 0 || left.width > 64 {
 		return false
 	}
 	w := left.width
 	l, r := left, right
 	if !s.empty() {
-		l = substituteParams(l, s)
-		r = substituteParams(r, s)
+		l = work.substituteParams(l, s)
+		r = work.substituteParams(r, s)
 	}
 	if l.kind == termConst && r.kind == termConst {
 		if l.value&mask(w) != r.value&mask(w) {
@@ -931,8 +972,8 @@ func isBoolCond(cond *term) bool {
 	return cond.width == 1 || cond.kind == termCmp || booleanValued(cond, map[*term]bool{})
 }
 
-func extractParamEqualities(t *term, wantTrue bool, s *paramSubst, depth int) bool {
-	if t == nil || depth <= 0 || s.contradiction {
+func (work *hypothesisWork) extractParamEqualities(t *term, wantTrue bool, s *paramSubst, depth int) bool {
+	if t == nil || depth <= 0 || s.contradiction || !work.visit() {
 		return false
 	}
 	t = stripLowMask(t, 1)
@@ -959,51 +1000,51 @@ func extractParamEqualities(t *term, wantTrue bool, s *paramSubst, depth int) bo
 		case "xor":
 			if t.right != nil && t.right.kind == termConst {
 				if t.right.value&1 == 1 {
-					return extractParamEqualities(t.left, !wantTrue, s, depth-1)
+					return work.extractParamEqualities(t.left, !wantTrue, s, depth-1)
 				}
-				return extractParamEqualities(t.left, wantTrue, s, depth-1)
+				return work.extractParamEqualities(t.left, wantTrue, s, depth-1)
 			}
 			if t.left != nil && t.left.kind == termConst {
 				if t.left.value&1 == 1 {
-					return extractParamEqualities(t.right, !wantTrue, s, depth-1)
+					return work.extractParamEqualities(t.right, !wantTrue, s, depth-1)
 				}
-				return extractParamEqualities(t.right, wantTrue, s, depth-1)
+				return work.extractParamEqualities(t.right, wantTrue, s, depth-1)
 			}
 		case "and":
 			if wantTrue {
-				a := extractParamEqualities(t.left, true, s, depth-1)
-				b := extractParamEqualities(t.right, true, s, depth-1)
+				a := work.extractParamEqualities(t.left, true, s, depth-1)
+				b := work.extractParamEqualities(t.right, true, s, depth-1)
 				return a || b
 			}
 		case "or":
 			if !wantTrue {
-				a := extractParamEqualities(t.left, false, s, depth-1)
-				b := extractParamEqualities(t.right, false, s, depth-1)
+				a := work.extractParamEqualities(t.left, false, s, depth-1)
+				b := work.extractParamEqualities(t.right, false, s, depth-1)
 				return a || b
 			}
 		}
 	case termIte:
 		if isBoolCond(t.cond) && t.left != nil && t.right != nil {
 			if t.left.kind == termConst && (t.left.value&1 == 1) != wantTrue {
-				a := extractParamEqualities(t.cond, false, s, depth-1)
-				b := extractParamEqualities(t.right, wantTrue, s, depth-1)
+				a := work.extractParamEqualities(t.cond, false, s, depth-1)
+				b := work.extractParamEqualities(t.right, wantTrue, s, depth-1)
 				return a || b
 			}
 			if t.right.kind == termConst && (t.right.value&1 == 1) != wantTrue {
-				a := extractParamEqualities(t.cond, true, s, depth-1)
-				b := extractParamEqualities(t.left, wantTrue, s, depth-1)
+				a := work.extractParamEqualities(t.cond, true, s, depth-1)
+				b := work.extractParamEqualities(t.left, wantTrue, s, depth-1)
 				return a || b
 			}
 		}
 	case termCmp:
 		if (t.op == "eq" && wantTrue) || (t.op == "ne" && !wantTrue) {
-			return extractComparisonEquality(t.left, t.right, s)
+			return work.extractComparisonEquality(t.left, t.right, s)
 		}
 		if ((t.op == "ne" && wantTrue) || (t.op == "eq" && !wantTrue)) && t.left != nil && t.right != nil && t.left.width == t.right.width {
 			l, r := t.left, t.right
 			if !s.empty() {
-				l = substituteParams(l, s)
-				r = substituteParams(r, s)
+				l = work.substituteParams(l, s)
+				r = work.substituteParams(r, s)
 			}
 			if l.kind == termConst && r.kind == termConst && l.value&mask(l.width) == r.value&mask(l.width) {
 				s.contradiction = true
@@ -1073,19 +1114,22 @@ func rebuildBinary(op string, width int, l, r *term) *term {
 
 // substituteParams applies s to a term DAG, memoized per node, folding
 // constants through arithmetic, comparisons, conditionals, and udiv/sdiv.
-func substituteParams(root *term, s *paramSubst) *term {
+func (work *hypothesisWork) substituteParams(root *term, s *paramSubst) *term {
 	if root == nil || s == nil || s.empty() {
 		return root
 	}
-	return substituteParamsMemo(root, s, map[*term]*term{})
+	return work.substituteParamsMemo(root, s, map[*term]*term{})
 }
 
-func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
+func (work *hypothesisWork) substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 	if t == nil {
 		return nil
 	}
 	if cached, ok := memo[t]; ok {
 		return cached
+	}
+	if !work.visit() {
+		return t
 	}
 	var out *term
 	switch t.kind {
@@ -1102,16 +1146,16 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 			out = t
 		}
 	case termBinary:
-		l := substituteParamsMemo(t.left, s, memo)
-		r := substituteParamsMemo(t.right, s, memo)
+		l := work.substituteParamsMemo(t.left, s, memo)
+		r := work.substituteParamsMemo(t.right, s, memo)
 		if l == t.left && r == t.right {
 			out = t
 		} else {
 			out = rebuildBinary(t.op, t.width, l, r)
 		}
 	case termCmp:
-		l := substituteParamsMemo(t.left, s, memo)
-		r := substituteParamsMemo(t.right, s, memo)
+		l := work.substituteParamsMemo(t.left, s, memo)
+		r := work.substituteParamsMemo(t.right, s, memo)
 		if l == t.left && r == t.right {
 			out = t
 		} else {
@@ -1126,9 +1170,9 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 			out = c
 		}
 	case termIte:
-		c := substituteParamsMemo(t.cond, s, memo)
-		l := substituteParamsMemo(t.left, s, memo)
-		r := substituteParamsMemo(t.right, s, memo)
+		c := work.substituteParamsMemo(t.cond, s, memo)
+		l := work.substituteParamsMemo(t.left, s, memo)
+		r := work.substituteParamsMemo(t.right, s, memo)
 		switch {
 		case c.kind == termConst:
 			if c.value != 0 {
@@ -1153,7 +1197,7 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 			if arg == nil {
 				continue
 			}
-			sub := substituteParamsMemo(arg, s, memo)
+			sub := work.substituteParamsMemo(arg, s, memo)
 			if sub != arg {
 				changed = true
 			}
@@ -1165,7 +1209,7 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 			out = floatTerm(t.op, t.width, args...)
 		}
 	case termSelect:
-		idx := substituteParamsMemo(t.left, s, memo)
+		idx := work.substituteParamsMemo(t.left, s, memo)
 		if idx == t.left {
 			out = t
 		} else {
@@ -1175,7 +1219,7 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 		changed := false
 		args := make([]*term, len(t.args))
 		for i, a := range t.args {
-			args[i] = substituteParamsMemo(a, s, memo)
+			args[i] = work.substituteParamsMemo(a, s, memo)
 			if args[i] != a {
 				changed = true
 			}
@@ -1192,9 +1236,9 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 		} else {
 			var body *term
 			if inner == s {
-				body = substituteParamsMemo(t.left, s, memo)
+				body = work.substituteParamsMemo(t.left, s, memo)
 			} else {
-				body = substituteParams(t.left, inner)
+				body = work.substituteParams(t.left, inner)
 			}
 			if body == t.left {
 				out = t
@@ -1209,19 +1253,26 @@ func substituteParamsMemo(t *term, s *paramSubst, memo map[*term]*term) *term {
 	return out
 }
 
-func flattenBoolOp(root *term, op string) []*term {
+func flattenBoolOp(root *term, op string, work *hypothesisWork) []*term {
 	type entry struct {
 		t      *term
 		negate bool
 	}
+	// AND and OR are idempotent. A node reached in the same polarity
+	// contributes the same literal(s), including through a De Morgan edge.
+	seen := make(map[entry]bool)
 	var items []*term
 	stack := []entry{{t: root, negate: false}}
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if cur.t == nil {
+		if cur.t == nil || seen[cur] {
 			continue
 		}
+		if !work.visit() {
+			return nil
+		}
+		seen[cur] = true
 		inner := stripLowMask(cur.t, 1)
 		if inner == nil {
 			continue
@@ -1279,7 +1330,7 @@ func flattenBoolOp(root *term, op string) []*term {
 // guards and substituting them into all other items. Defining guards are
 // never rewritten by their own bindings, preserving exact truth-table
 // equivalence on every assignment.
-func propagateHypothesesFlat(items []*term, op string, depth int) *term {
+func (work *hypothesisWork) propagateHypothesesFlat(root *term, items []*term, op string, depth int) *term {
 	wantTrue := op == "and"
 	absorbing := uint64(1)
 	identity := uint64(0)
@@ -1291,6 +1342,14 @@ func propagateHypothesesFlat(items []*term, op string, depth int) *term {
 	s := newParamSubst()
 	definedBy := make([]bool, len(items))
 	dropped := make([]bool, len(items))
+	changed := false
+	substitute := func(i int) {
+		next := work.substituteParams(items[i], s)
+		if next != items[i] {
+			items[i] = next
+			changed = true
+		}
+	}
 
 	harvestAndSub := func() (done bool, absorbed bool) {
 		for round := 0; round < 8; round++ {
@@ -1300,16 +1359,17 @@ func propagateHypothesesFlat(items []*term, op string, depth int) *term {
 					continue
 				}
 				if !s.empty() {
-					items[i] = substituteParams(items[i], s)
+					substitute(i)
 				}
 				if v := stripLowMask(items[i], 1); v != nil && v.kind == termConst {
 					if v.value&1 == absorbing {
 						return true, true
 					}
 					dropped[i] = true
+					changed = true
 					continue
 				}
-				if extractParamEqualities(items[i], wantTrue, s, 32) {
+				if work.extractParamEqualities(items[i], wantTrue, s, 32) {
 					if s.contradiction {
 						return true, true
 					}
@@ -1326,12 +1386,13 @@ func propagateHypothesesFlat(items []*term, op string, depth int) *term {
 				if dropped[i] || definedBy[i] {
 					continue
 				}
-				items[i] = substituteParams(items[i], s)
+				substitute(i)
 				if v := stripLowMask(items[i], 1); v != nil && v.kind == termConst {
 					if v.value&1 == absorbing {
 						return true, true
 					}
 					dropped[i] = true
+					changed = true
 				}
 			}
 		}
@@ -1347,30 +1408,35 @@ func propagateHypothesesFlat(items []*term, op string, depth int) *term {
 	// more harvest pass so new guards can simplify sibling terms (such as
 	// unsignedDivisionFacts).
 	if depth > 1 {
-		changed := false
+		childrenChanged := false
 		for i := range items {
 			if dropped[i] || definedBy[i] {
 				continue
 			}
-			next := propagateHypothesesBool(items[i], depth-1)
+			next := work.propagateHypothesesBool(items[i], depth-1)
 			if next != items[i] {
 				items[i] = next
-				changed = true
+				childrenChanged = true
 			}
 			if v := stripLowMask(items[i], 1); v != nil && v.kind == termConst {
 				if v.value&1 == absorbing {
 					return constTerm(absorbing, 1)
 				}
 				dropped[i] = true
+				changed = true
 			}
 		}
-		if changed {
+		if childrenChanged {
+			changed = true
 			if _, absorbed := harvestAndSub(); absorbed {
 				return constTerm(absorbing, 1)
 			}
 		}
 	}
 
+	if !changed {
+		return root
+	}
 	var acc *term
 	for i, item := range items {
 		if dropped[i] {
@@ -1394,8 +1460,8 @@ func propagateHypothesesFlat(items []*term, op string, depth int) *term {
 // `H ? C | true`), guarded conjunctions (including guarded trap roots
 // `H && trap`), and negated conjunctions (`!(H && !C)`). The returned term
 // is logically equivalent to t on every parameter assignment.
-func propagateHypothesesBool(t *term, depth int) *term {
-	if t == nil || depth <= 0 {
+func (work *hypothesisWork) propagateHypothesesBool(t *term, depth int) *term {
+	if t == nil || depth <= 0 || !work.visit() {
 		return t
 	}
 	inner := stripLowMask(t, 1)
@@ -1404,13 +1470,13 @@ func propagateHypothesesBool(t *term, depth int) *term {
 	}
 	switch inner.kind {
 	case termConst:
-		return constTerm(inner.value&1, 1)
+		return truncate(inner, 1)
 	case termBinary:
 		switch inner.op {
 		case "or", "and":
-			items := flattenBoolOp(inner, inner.op)
+			items := flattenBoolOp(inner, inner.op, work)
 			if len(items) > 1 {
-				return propagateHypothesesFlat(items, inner.op, depth)
+				return work.propagateHypothesesFlat(t, items, inner.op, depth)
 			}
 		case "xor":
 			var body *term
@@ -1420,7 +1486,7 @@ func propagateHypothesesBool(t *term, depth int) *term {
 				body = inner.right
 			}
 			if body != nil {
-				next := propagateHypothesesBool(body, depth-1)
+				next := work.propagateHypothesesBool(body, depth-1)
 				if v := stripLowMask(next, 1); v != nil && v.kind == termConst {
 					return constTerm((v.value&1)^1, 1)
 				}
@@ -1434,34 +1500,34 @@ func propagateHypothesesBool(t *term, depth int) *term {
 		if !isBoolCond(inner.cond) || inner.left == nil || inner.right == nil {
 			return t
 		}
-		cond := propagateHypothesesBool(inner.cond, depth-1)
+		cond := work.propagateHypothesesBool(inner.cond, depth-1)
 		if c := stripLowMask(cond, 1); c != nil && c.kind == termConst {
 			if c.value&1 == 1 {
-				return propagateHypothesesBool(truncate(inner.left, 1), depth-1)
+				return work.propagateHypothesesBool(truncate(inner.left, 1), depth-1)
 			}
-			return propagateHypothesesBool(truncate(inner.right, 1), depth-1)
+			return work.propagateHypothesesBool(truncate(inner.right, 1), depth-1)
 		}
 		sThen := newParamSubst()
-		extractParamEqualities(cond, true, sThen, 32)
+		work.extractParamEqualities(cond, true, sThen, 32)
 		if sThen.contradiction {
-			return propagateHypothesesBool(truncate(inner.right, 1), depth-1)
+			return work.propagateHypothesesBool(truncate(inner.right, 1), depth-1)
 		}
 		sElse := newParamSubst()
-		extractParamEqualities(cond, false, sElse, 32)
+		work.extractParamEqualities(cond, false, sElse, 32)
 		if sElse.contradiction {
-			return propagateHypothesesBool(truncate(inner.left, 1), depth-1)
+			return work.propagateHypothesesBool(truncate(inner.left, 1), depth-1)
 		}
 		thenBranch := truncate(inner.left, 1)
 		if !sThen.empty() {
-			thenBranch = substituteParams(thenBranch, sThen)
+			thenBranch = work.substituteParams(thenBranch, sThen)
 		}
-		thenBranch = propagateHypothesesBool(thenBranch, depth-1)
+		thenBranch = work.propagateHypothesesBool(thenBranch, depth-1)
 
 		elseBranch := truncate(inner.right, 1)
 		if !sElse.empty() {
-			elseBranch = substituteParams(elseBranch, sElse)
+			elseBranch = work.substituteParams(elseBranch, sElse)
 		}
-		elseBranch = propagateHypothesesBool(elseBranch, depth-1)
+		elseBranch = work.propagateHypothesesBool(elseBranch, depth-1)
 
 		tb := stripLowMask(thenBranch, 1)
 		eb := stripLowMask(elseBranch, 1)
@@ -1490,13 +1556,13 @@ func propagateHypothesesBool(t *term, depth int) *term {
 // folding a claim proved tautological at the word level to constant true
 // so the diagrams and clause engine check only remaining trap obligations.
 func simplifyLowered(lowered *loweredTheorem) *loweredTheorem {
-	claim := propagateHypothesesBool(lowered.claim, 32)
+	claim := propagateHypotheses(lowered.claim)
 	if holdsWordLevel(claim) {
 		claim = constTerm(1, 1)
 	}
 	var traps []*term
 	for _, trap := range lowered.traps {
-		simplified := propagateHypothesesBool(trap, 32)
+		simplified := propagateHypotheses(trap)
 		if v := stripLowMask(simplified, 1); v != nil && v.kind == termConst && v.value&1 == 0 {
 			continue
 		}
@@ -1618,7 +1684,7 @@ func canonicalCmpKey(op string, lf, rf *wordForm) string {
 }
 
 func (f *wordFacts) record(n *wordNormalizer, t *term, wantTrue bool, depth int) {
-	if t == nil || depth <= 0 || f.contradiction {
+	if t == nil || depth <= 0 || f.contradiction || !n.proofWork.visit() {
 		return
 	}
 	t = stripLowMask(t, 1)
@@ -1749,7 +1815,7 @@ func trapImpossibleWordLevel(trap *term) bool {
 }
 
 func (n *wordNormalizer) holds(t *term, wantTrue bool, facts *wordFacts, depth int) bool {
-	if t == nil || depth <= 0 {
+	if t == nil || depth <= 0 || !n.proofWork.visit() {
 		return false
 	}
 	if facts.contradiction {
@@ -1785,12 +1851,15 @@ func (n *wordNormalizer) holds(t *term, wantTrue bool, facts *wordFacts, depth i
 				return n.holds(t.right, wantTrue, facts, depth-1)
 			}
 		case "and":
+			if t.left == t.right {
+				return n.holds(t.left, wantTrue, facts, depth-1)
+			}
 			if wantTrue {
 				return n.holds(t.left, true, facts, depth-1) && n.holds(t.right, true, facts, depth-1)
 			}
 			// Proving a conjunction always false: assume every conjunct true;
 			// a contradiction or any conjunct forced false establishes it.
-			items := flattenBoolOp(t, "and")
+			items := flattenBoolOp(t, "and", &n.proofWork)
 			local := facts.clone()
 			for _, item := range items {
 				local.record(n, item, true, 16)
@@ -1805,12 +1874,15 @@ func (n *wordNormalizer) holds(t *term, wantTrue bool, facts *wordFacts, depth i
 			}
 			return false
 		case "or":
+			if t.left == t.right {
+				return n.holds(t.left, wantTrue, facts, depth-1)
+			}
 			if !wantTrue {
 				return n.holds(t.left, false, facts, depth-1) && n.holds(t.right, false, facts, depth-1)
 			}
 			// Proving a disjunction always true: assume every disjunct false;
 			// a contradiction or any disjunct forced true establishes it.
-			items := flattenBoolOp(t, "or")
+			items := flattenBoolOp(t, "or", &n.proofWork)
 			local := facts.clone()
 			for _, item := range items {
 				local.record(n, item, false, 16)
