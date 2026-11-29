@@ -576,7 +576,10 @@ some_blue: (): Bool = exists (c: Color) { c == .Blue }
 
 `forall (binders) { body }` and `exists (binders) { body }` are `Bool`
 expressions. The binders use the parameter grammar (§3) and are in scope
-in the body only; the body is a `Bool` block. `forall` is the conjunction
+in the body only. Names in one binder list must be distinct. A binder may
+reuse an outer name, which becomes visible again after the body. Every
+binder's type annotation resolves in the enclosing scope. The body is
+a `Bool` block. `forall` is the conjunction
 of the body over every assignment of the binders, `exists` the
 disjunction. Every binder type must be finite and small enough to
 enumerate: `Bool`, `u8`, `i8`, `u16`, `i16`, or a sum type whose variants

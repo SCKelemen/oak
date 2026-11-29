@@ -204,6 +204,22 @@ theorem holds_visible_after_rebinding (facts : List Fact) (a b : Env) (visible :
   obtain ⟨before, kept⟩ := List.mem_filter.mp member
   exact (f.holds_congr a b (fun p hp => agree p (List.all_eq_true.mp kept p hp))).mp (holds f before)
 
+/-- For any number of visited binder valuations, inherited facts on paths
+outside both the binder set and the body's writes remain true. This
+also covers enumeration that stops after its first deciding assignment. -/
+theorem holds_through_enumeration (facts : List Fact) (state : Nat → Env)
+    (stable : String → Bool) (initial : Holds (state 0) facts)
+    (step : ∀ i p, stable p = true →
+      (state i).value p = (state (i + 1)).value p ∧ (state i).len p = (state (i + 1)).len p) (n : Nat) :
+    Holds (state n) (facts.filter fun f => f.paths.all stable) := by
+  apply holds_visible_after_rebinding _ _ _ _ initial
+  intro p hp
+  induction n with
+  | zero => exact ⟨rfl, rfl⟩
+  | succ i ih =>
+    obtain ⟨hv, hl⟩ := step i p hp
+    exact ⟨ih.1.trans hv, ih.2.trans hl⟩
+
 theorem lengthAtLeast_sound {facts : List Fact} {name : String} {static : Option Nat} {n : Nat}
     {env : Env} (hfacts : Holds env facts) (hstatic : ∀ N, static = some N → env.len name = N)
     (h : lengthAtLeast facts name static n = true) : n ≤ env.len name := by

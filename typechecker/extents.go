@@ -287,6 +287,8 @@ func containsProgramCall(node ast.Node) bool {
 		return false
 	case *ast.BlockExpression:
 		return containsProgramCall(n.Block)
+	case *ast.QuantifierExpression:
+		return containsProgramCall(n.Body)
 	case *ast.UnsafeBlock:
 		return containsProgramCall(n.Body)
 	case *ast.ExpressionStatement:
@@ -1203,63 +1205,23 @@ func (tc *TypeChecker) loopConditionFacts(loop *ast.WhileStatement) []extentFact
 // names. exceptLast skips a trailing assignment statement of the top-level
 // block (the loop's canonical increment).
 func assignsAny(node ast.Node, names map[string]bool, exceptLast bool) bool {
-	switch n := node.(type) {
-	case nil:
-		return false
-	case *ast.BlockStatement:
-		for i, stmt := range n.Statements {
-			if exceptLast && i == len(n.Statements)-1 {
-				if _, isAssign := stmt.(*ast.AssignmentStatement); isAssign {
-					continue
+	if exceptLast {
+		if expr, ok := node.(*ast.BlockExpression); ok {
+			node = expr.Block
+		}
+		if block, ok := node.(*ast.BlockStatement); ok && len(block.Statements) > 0 {
+			last := len(block.Statements) - 1
+			switch tail := block.Statements[last].(type) {
+			case *ast.AssignmentStatement:
+				node = &ast.BlockStatement{Statements: block.Statements[:last]}
+			case *ast.IndexAssignmentStatement:
+				if tail.Target != nil && tail.Target.Dot {
+					node = &ast.BlockStatement{Statements: block.Statements[:last]}
 				}
-				if field, isField := stmt.(*ast.IndexAssignmentStatement); isField && field.Target != nil && field.Target.Dot {
-					continue
-				}
-			}
-			if assignsAny(stmt, names, false) {
-				return true
 			}
 		}
-		return false
-	case *ast.BlockExpression:
-		return assignsAny(n.Block, names, exceptLast)
-	case *ast.AssignmentStatement:
-		return n.Name != nil && touchedBy(names, n.Name.Value)
-	case *ast.VariableDeclaration:
-		return n.Name != nil && touchedBy(names, n.Name.Value)
-	case *ast.WhileStatement:
-		return assignsAny(n.Condition, names, false) || assignsAny(n.Body, names, false)
-	case *ast.ExpressionStatement:
-		return assignsAny(n.Expression, names, false)
-	case *ast.IndexAssignmentStatement:
-		// A field assignment writes the path; an element write leaves the
-		// container's length alone.
-		if n.Target != nil && n.Target.Dot {
-			if path, isPath := pathOf(n.Target); isPath && touchedBy(names, path) {
-				return true
-			}
-		}
-		return assignsAny(n.Value, names, false)
-	case *ast.MatchExpression:
-		for _, arm := range n.Arms {
-			if assignsAny(arm.Body, names, false) {
-				return true
-			}
-		}
-		return assignsAny(n.Scrutinee, names, false)
-	case *ast.InvocationExpression:
-		for _, arg := range n.Arguments {
-			if assignsAny(arg, names, false) {
-				return true
-			}
-		}
-		return false
-	case *ast.InfixExpression:
-		return assignsAny(n.Left, names, false) || assignsAny(n.Right, names, false)
-	case *ast.PrefixExpression:
-		return assignsAny(n.Right, names, false)
 	}
-	return false
+	return anyAssignment(node, nil, func(path string, _ ast.Expression) bool { return touchedBy(names, path) })
 }
 
 // enterFactScope pushes the facts a dominating condition establishes for
@@ -1273,71 +1235,110 @@ func (tc *TypeChecker) enterFactScope(cond ast.Expression) int {
 	return tc.pushExtentFacts(facts)
 }
 
-// assignedNames collects every binding the node (recursively) assigns or
-// declares, in any branch or loop it contains.
-func assignedNames(node ast.Node, into map[string]bool) {
+// anyAssignment visits the writes visible to an enclosing scope. Nested
+// pattern/quantifier binders hide outer names; function bodies execute
+// only when called. The callback can stop after the first relevant write.
+func anyAssignment(node ast.Node, bound []string, match func(string, ast.Expression) bool) bool {
+	walk := func(child ast.Node) bool { return anyAssignment(child, bound, match) }
+	write := func(path string, value ast.Expression) bool {
+		return (len(bound) == 0 || !slices.Contains(bound, pathRoot(path))) && match(path, value)
+	}
 	switch n := node.(type) {
-	case nil:
 	case *ast.BlockStatement:
 		for _, stmt := range n.Statements {
-			assignedNames(stmt, into)
+			if walk(stmt) {
+				return true
+			}
 		}
 	case *ast.BlockExpression:
-		assignedNames(n.Block, into)
+		return n.Block != nil && walk(n.Block)
 	case *ast.UnsafeBlock:
-		assignedNames(n.Body, into)
+		return n.Body != nil && walk(n.Body)
 	case *ast.AssignmentStatement:
-		if n.Name != nil {
-			into[n.Name.Value] = true
-		}
-		assignedNames(n.Value, into)
+		return (n.Name != nil && write(n.Name.Value, n.Value)) || walk(n.Value)
 	case *ast.VariableDeclaration:
-		if n.Name != nil {
-			into[n.Name.Value] = true
-		}
-		assignedNames(n.Value, into)
-	case *ast.WhileStatement:
-		assignedNames(n.Condition, into)
-		assignedNames(n.Body, into)
-	case *ast.IfStatement:
-		assignedNames(n.Condition, into)
-		assignedNames(n.Consequence, into)
-		assignedNames(n.Alternative, into)
-	case *ast.ExpressionStatement:
-		assignedNames(n.Expression, into)
+		return (n.Name != nil && write(n.Name.Value, n.Value)) || walk(n.Value)
 	case *ast.IndexAssignmentStatement:
-		if n.Target != nil && n.Target.Dot {
-			if path, isPath := pathOf(n.Target); isPath {
-				into[path] = true
-			}
-		}
-		assignedNames(n.Value, into)
-	case *ast.MatchExpression:
-		assignedNames(n.Scrutinee, into)
-		for _, arm := range n.Arms {
-			bound := patternBindingNames(arm.Pattern)
-			if len(bound) == 0 {
-				assignedNames(arm.Body, into)
-				continue
-			}
-			written := map[string]bool{}
-			assignedNames(arm.Body, written)
-			for path := range written {
-				if !slices.Contains(bound, pathRoot(path)) {
-					into[path] = true
+		if n.Target != nil {
+			if n.Target.Dot {
+				if path, ok := pathOf(n.Target); ok && write(path, n.Value) {
+					return true
 				}
 			}
+			if walk(n.Target) {
+				return true
+			}
 		}
+		return walk(n.Value)
+	case *ast.WhileStatement:
+		return walk(n.Condition) || (n.Body != nil && walk(n.Body))
+	case *ast.IfStatement:
+		return walk(n.Condition) || (n.Consequence != nil && walk(n.Consequence)) || walk(n.Alternative)
+	case *ast.ExpressionStatement:
+		return walk(n.Expression)
+	case *ast.ReturnStatement:
+		return walk(n.Value)
+	case *ast.DeferStatement:
+		return walk(n.Body)
+	case *ast.MatchExpression:
+		if walk(n.Scrutinee) {
+			return true
+		}
+		for _, arm := range n.Arms {
+			if arm != nil && anyAssignment(arm.Body, append(bound, patternBindingNames(arm.Pattern)...), match) {
+				return true
+			}
+		}
+	case *ast.QuantifierExpression:
+		for _, binder := range n.Binders {
+			if binder != nil && binder.Name != nil {
+				bound = append(bound, binder.Name.Value)
+			}
+		}
+		return n.Body != nil && anyAssignment(n.Body, bound, match)
 	case *ast.InvocationExpression:
+		if walk(n.Function) {
+			return true
+		}
 		for _, arg := range n.Arguments {
-			assignedNames(arg, into)
+			if walk(arg) {
+				return true
+			}
 		}
 	case *ast.InfixExpression:
-		assignedNames(n.Left, into)
-		assignedNames(n.Right, into)
+		return walk(n.Left) || walk(n.Right)
 	case *ast.PrefixExpression:
-		assignedNames(n.Right, into)
+		return walk(n.Right)
+	case *ast.IndexExpression:
+		return walk(n.Left) || walk(n.Index)
+	case *ast.SliceExpression:
+		return walk(n.Seq) || walk(n.Low) || walk(n.High)
+	case *ast.ArrayLiteral:
+		for _, e := range n.Elements {
+			if walk(e) {
+				return true
+			}
+		}
+	case *ast.RecordLiteral:
+		for _, e := range n.FieldValues {
+			if walk(e) {
+				return true
+			}
+		}
+	case *ast.VariantExpression:
+		return walk(n.Payload)
+	case *ast.TryExpression:
+		return walk(n.Operand)
 	}
+	return false
+}
+
+// assignedNames collects every enclosing binding the node may write.
+func assignedNames(node ast.Node, into map[string]bool) {
+	anyAssignment(node, nil, func(path string, _ ast.Expression) bool {
+		into[path] = true
+		return false
+	})
 }
 
 // killFacts marks every live fact that depends on one of the names dead,
@@ -1989,11 +1990,11 @@ type shadowedExtentFact struct {
 	prior extentFact
 }
 
-// A payload introduces a new binding even when its spelling matches an
+// A pattern or quantifier introduces a new binding even when it names an
 // outer scalar, Bool condition, or field-path root. Keep each outer fact
 // in its stack slot so writes to its other participants still invalidate
-// it, while making the fact unavailable inside the arm.
-func (tc *TypeChecker) hidePatternFacts(bindings map[string]*TypeScheme) []shadowedExtentFact {
+// it, while making the fact unavailable inside the binder's scope.
+func (tc *TypeChecker) hideBinderFacts(bindings map[string]*TypeScheme) []shadowedExtentFact {
 	if len(bindings) == 0 {
 		return nil
 	}
@@ -2033,7 +2034,7 @@ func (tc *TypeChecker) hidePatternFacts(bindings map[string]*TypeScheme) []shado
 	return saved
 }
 
-func (tc *TypeChecker) restorePatternFacts(saved []shadowedExtentFact) {
+func (tc *TypeChecker) restoreBinderFacts(saved []shadowedExtentFact) {
 	for _, entry := range saved {
 		fact := &tc.extentFacts[entry.index]
 		dead := fact.dead
@@ -2204,52 +2205,12 @@ func (tc *TypeChecker) upperBoundsSurviving(loop *ast.WhileStatement, conditionF
 // collectAssignments gathers the values written to a plain binding
 // anywhere in the node, declarations included.
 func collectAssignments(node ast.Node, name string, into *[]ast.Expression) {
-	switch n := node.(type) {
-	case nil:
-	case *ast.BlockStatement:
-		for _, stmt := range n.Statements {
-			collectAssignments(stmt, name, into)
+	anyAssignment(node, nil, func(path string, value ast.Expression) bool {
+		if path == name {
+			*into = append(*into, value)
 		}
-	case *ast.BlockExpression:
-		collectAssignments(n.Block, name, into)
-	case *ast.UnsafeBlock:
-		collectAssignments(n.Body, name, into)
-	case *ast.AssignmentStatement:
-		if n.Name != nil && n.Name.Value == name {
-			*into = append(*into, n.Value)
-		}
-		collectAssignments(n.Value, name, into)
-	case *ast.VariableDeclaration:
-		if n.Name != nil && n.Name.Value == name {
-			*into = append(*into, n.Value)
-		}
-		collectAssignments(n.Value, name, into)
-	case *ast.WhileStatement:
-		collectAssignments(n.Condition, name, into)
-		collectAssignments(n.Body, name, into)
-	case *ast.IfStatement:
-		collectAssignments(n.Condition, name, into)
-		collectAssignments(n.Consequence, name, into)
-		collectAssignments(n.Alternative, name, into)
-	case *ast.ExpressionStatement:
-		collectAssignments(n.Expression, name, into)
-	case *ast.IndexAssignmentStatement:
-		collectAssignments(n.Value, name, into)
-	case *ast.MatchExpression:
-		collectAssignments(n.Scrutinee, name, into)
-		for _, arm := range n.Arms {
-			collectAssignments(arm.Body, name, into)
-		}
-	case *ast.InvocationExpression:
-		for _, arg := range n.Arguments {
-			collectAssignments(arg, name, into)
-		}
-	case *ast.InfixExpression:
-		collectAssignments(n.Left, name, into)
-		collectAssignments(n.Right, name, into)
-	case *ast.PrefixExpression:
-		collectAssignments(n.Right, name, into)
-	}
+		return false
+	})
 }
 
 // killFactsAssignedByExcept kills the facts a loop invalidates, keeping

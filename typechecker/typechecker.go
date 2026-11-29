@@ -4073,7 +4073,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 		tc.restoreDead(armsBefore)
 		// Capture the pattern's own binders before installing a narrowed
 		// type for the original scrutinee.
-		shadowed := tc.hidePatternFacts(armEnv.store)
+		shadowed := tc.hideBinderFacts(armEnv.store)
 
 		// Type narrowing: use lattice narrowing
 		narrowedType := NarrowType(scrutineeType, arm.Pattern)
@@ -4104,7 +4104,7 @@ func (tc *TypeChecker) checkMatchExpressionContext(expr *ast.MatchExpression, st
 			armType = tc.checkExpression(arm.Body)
 		}
 		tc.popExtentFacts(armMark)
-		tc.restorePatternFacts(shadowed)
+		tc.restoreBinderFacts(shadowed)
 		armsAfter = unionDead(armsAfter, tc.deadSnapshot())
 		if armType == nil {
 			// Unreachable or error - use never type
