@@ -879,7 +879,7 @@ func (tc *TypeChecker) ClearErrors() {
 // addError creates and adds a diagnostic error
 // If node is provided, uses its position; otherwise creates a diagnostic with zero range
 func (tc *TypeChecker) addError(node ast.Node, format string, args ...interface{}) {
-	message := fmt.Sprintf("[type error] "+format, args...)
+	message := fmt.Sprintf("[type error] "+format, tc.distinctSpellings(args)...)
 	var d *diagnostic.Diagnostic
 	if node != nil {
 		d = diagnostic.NewDiagnosticFromNode(node, "typechecker", message)
@@ -3401,7 +3401,18 @@ func (tc *TypeChecker) checkPrimitiveConstructor(typeName string, args []ast.Exp
 
 	// Check if argument is a primitive type
 	argPrim, ok := argType.(*PrimitiveType)
-	if !ok {
+	// An integer constructor takes an integer. A floating-point operand
+	// moves to an integer type through the named conversions only
+	// (docs/spec/20-types.md section 11.3.4). The call keeps the
+	// constructor's type, so the one mistake is reported once.
+	if ok && (IsFloatName(argPrim.Name) || IsStorageFloatName(argPrim.Name)) {
+		tc.rejectFloatOperandOfIntegerConstructor(typeName, argPrim.Name, args[0])
+		return &PrimitiveType{Name: typeName}
+	}
+	// The widening rule below ranges over the machine integers (section
+	// 11.1); a primitive it does not know would read there as an unsigned
+	// integer of no width, which widens into every type.
+	if !ok || tc.FixedWidthName(argPrim.Name) == "" {
 		tc.addError(args[0], "primitive constructor %s requires a primitive integer argument, got %s", typeName, argType)
 		return nil
 	}
@@ -3933,14 +3944,32 @@ func (tc *TypeChecker) checkDotCall(expr *ast.InvocationExpression, access *ast.
 // under its internal name. Unexported functions of other packages are not
 // reachable: the same `pub` boundary as a qualified call.
 func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) {
-	if _, visible := tc.env.Get(name); visible {
+	// A generic function whose signature applies a generic type to its own
+	// parameters (get[T]: (b: Box[T]): T) has no type to bind before it is
+	// instantiated: it is visible as a template.
+	visible := func(callee string) bool {
+		if _, bound := tc.env.Get(callee); bound {
+			return true
+		}
+		_, isTemplate := tc.functionTemplates[callee]
+		return isTemplate
+	}
+	if visible(name) {
 		return name, true
 	}
 	typeName := ""
 	switch t := recvType.(type) {
 	case *RecordType:
 		typeName = t.Name
+		// An instance of a generic record is declared where its template
+		// is. Its symbol (Box_i32 under the package's prefix) is not a
+		// package-qualified name.
+		if instance, isInstance := tc.recordInstantiationArgs[t.Name]; isInstance {
+			typeName = instance.Template
+		}
 	case *ADTType:
+		typeName = t.Name
+	case *GenericType:
 		typeName = t.Name
 	}
 	path, _, mangled := modules.Demangle(typeName)
@@ -3952,7 +3981,7 @@ func (tc *TypeChecker) uniformCallee(recvType Type, name string) (string, bool) 
 		return "", false
 	}
 	internal := modules.Mangle(path, name)
-	if _, present := tc.env.Get(internal); !present {
+	if !visible(internal) {
 		return "", false
 	}
 	return internal, true

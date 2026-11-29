@@ -237,6 +237,51 @@ func (tc *TypeChecker) checkFloatConstructor(typeName string, arg ast.Expression
 	return nil
 }
 
+// rejectFloatOperandOfIntegerConstructor reports an integer constructor
+// applied to a floating-point operand: `u8(x)` for x: f64, `u64(1.5)`. A
+// constructor widens within the machine integers (section 11.1) and lowers
+// to a cast, which C leaves undefined for a float outside the target's
+// range. Section 11.3.4 gives the moves from a float to an integer, each
+// total: trunc traps outside the range and on NaN, saturating clamps,
+// checked returns Result. The message names the three for the pair.
+func (tc *TypeChecker) rejectFloatOperandOfIntegerConstructor(target, source string, operand ast.Expression) {
+	trunc, saturating, checked := tc.integerOfFloatSpellings(target, source)
+	tc.addCodedError(operand, CodeTypeMismatch,
+		"integer constructor %s takes an integer, got %s; a floating-point value converts explicitly: %s traps out of range, %s clamps, %s returns Result (docs/spec/20-types.md section 11.3.4)",
+		target, source, trunc, saturating, checked)
+}
+
+// integerOfFloatSpellings spells the conversions of section 11.3.4 that
+// move a value x of the floating-point type source to the integer type
+// target, in forms the checker admits. The family is named by fixed-width
+// types, so a target-width type (int, uint, ptr, uptr) is constructed from
+// the conversion at its width and an alias (byte, rune) is its carrier's
+// conversion. u128 is only ever a source of conversions (nothing is
+// wider), so it is reached by widening the u64 conversion. A storage
+// format (section 11.3.1) widens to f32 first.
+func (tc *TypeChecker) integerOfFloatSpellings(target, source string) (trunc, saturating, checked string) {
+	operand := "x"
+	if storageFloatNames[source] {
+		operand, source = "f32(x)", "f32"
+	}
+	fixed, constructor := tc.FixedWidthName(target), ""
+	switch {
+	case fixed == "u128":
+		fixed, constructor = "u64", target
+	case fixed != normalizePrimitiveName(target):
+		constructor = target
+	}
+	spell := func(op string, construct bool) string {
+		conversion := fixed + "_" + op + "_" + source + "(" + operand + ")"
+		if construct && constructor != "" {
+			return constructor + "(" + conversion + ")"
+		}
+		return conversion
+	}
+	// checked yields Result[fixed, Overflow], which no constructor takes.
+	return spell("trunc", true), spell("saturating", true), spell("checked", false)
+}
+
 // checkFloatConversion types the float rows of the {target}_{op}_{source}
 // family (section 11.3.4). Called when either side is a float.
 func (tc *TypeChecker) checkFloatConversion(funcName, target, op, source string, arg ast.Expression) Type {

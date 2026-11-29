@@ -31,6 +31,9 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 		t.Fatalf("compilation failed: %v", err)
 	}
 	joined := strings.Join(infos, "\n")
+	if !strings.Contains(joined, "asm unit candidate_at: proven equal to its Oak body at the bit level") {
+		t.Errorf("the masked literal comparison must be proven; diagnostics:\n%s", joined)
+	}
 	for _, fn := range []string{"verify_first_neon_abi", "verify_count_neon_abi"} {
 		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 3 nested data-dependent loops coupled inductively") {
 			t.Errorf("%s must be proven by loop coupling; diagnostics:\n%s", fn, joined)

@@ -1,0 +1,697 @@
+// The canonical encoding of the crdt package (stdlib/crdt_codec.oak;
+// docs/spec/106-crdt.md section 14), run with `oak test examples/crdt`
+// beside crdt_test.oak, whose helpers it uses.
+//
+// TestCrdtCodecVectors pins the format on the worked examples of the
+// specification. The properties check, on states built from the choice
+// tape, that states which are abstractly equal but were reached by
+// different histories (operations in another order, merges in another
+// order, deltas late, twice or out of order) encode to equal bytes, and
+// that decoding gives the state back. The fuzz targets, one per decoder,
+// feed arbitrary bytes, alone and under the type's header, and require
+// that a decoder never traps, that a refusal writes nothing, and that
+// whatever is accepted is a valid state that encodes back to the input.
+package main
+
+import("crdt")
+import(testing)
+
+codec_code: (e: crdt.Error): u32 {
+  e ?
+    | .ShapeMismatch => u32(1)
+    | .ActorOutOfRange => u32(2)
+    | .Overflow => u32(3)
+    | .Full => u32(4)
+    | .Invalid => u32(5)
+    | .Insufficient => u32(6)
+}
+
+same_bytes: (a: []u8, b: []u8): Bool {
+  ok: Bool = len(a) == len(b)
+  i: u32 = 0
+  while ok && i < len(a) {
+    ok = a[i] == b[i]
+    i = i + u32(1)
+  }
+  ok
+}
+
+// The code of a result: 0 for Ok.
+code_of: (r: Result[u32, crdt.Error]): u32 = r ? | .Ok(v) => u32(0) | .Err(e) => codec_code(e)
+count_of: (r: Result[u32, crdt.Error]): u32 = r ? | .Ok(v) => v | .Err(e) => u32(0)
+
+all_zero_words: (src: []u64): Bool {
+  ok: Bool = true
+  i: u32 = 0
+  while ok && i < len(src) {
+    ok = src[i] == u64(0)
+    i = i + u32(1)
+  }
+  ok
+}
+
+// 9400 the worked examples of the specification, byte for byte, in both
+// directions; 9401 the documented refusals.
+TestCrdtCodecVectors: (): () {
+  out: [64]u8
+  // G-Counter of three actors: 5, 300, 0.
+  g: [3]u64 = [3]u64{ 5, 300, 0 }
+  want_g: [7]u8 = [u8(1), u8(1), u8(3), u8(5), u8(172), u8(2), u8(0)]
+  n: u32 = ok_u32(crdt.gcounter_encode(span(&out), view(&g)), u32(9400))
+  test_check(same_bytes(view(&out)[u32(0):n], view(&want_g)) && crdt.gcounter_encoded_size(view(&g)) == u64(7), u32(9400))
+  back: [3]u64
+  test_check(ok_u32(crdt.gcounter_decode(span(&back), view(&want_g)), u32(9400)) == u32(3) && same_words(view(&back), view(&g)), u32(9400))
+  // G-Set {1, 2, 9, 1000}: 1, then the gaps 0, 6 and 990.
+  s: [4]u64 = [4]u64{ 1, 2, 9, 1000 }
+  want_s: [8]u8 = [u8(1), u8(6), u8(4), u8(1), u8(0), u8(6), u8(222), u8(7)]
+  n = ok_u32(crdt.gset_encode(span(&out), view(&s)), u32(9400))
+  test_check(same_bytes(view(&out)[u32(0):n], view(&want_s)), u32(9400))
+  items: [4]u64
+  test_check(ok_u32(crdt.gset_decode(span(&items), view(&want_s)), u32(9400)) == u32(4) && same_words(view(&items), view(&s)), u32(9400))
+  // LWW register (ts 7, actor 2, value 300).
+  want_l: [6]u8 = [u8(1), u8(4), u8(7), u8(2), u8(172), u8(2)]
+  n = ok_u32(crdt.lww_encode(span(&out), crdt.Lww { ts: u64(7), actor: u64(2), value: u64(300) }), u32(9400))
+  test_check(same_bytes(view(&out)[u32(0):n], view(&want_l)), u32(9400))
+  crdt.lww_decode(view(&want_l)) ?
+    | .Ok(v) => { test_check(v.ts == u64(7) && v.actor == u64(2) && v.value == u64(300), u32(9400)) }
+    | .Err(e) => { testing_fail(u32(9400)) }
+  // Add-wins set of two actors: 7 added by actor 0 (its first event) and
+  // by actor 1 (its third), 9 by actor 1 (its second); actor 1's first
+  // event was an add since removed. Vector (1, 3), no cloud.
+  entries: [3]crdt.Dotted
+  entries[0] = crdt.Dotted { key: u64(7), dot: crdt.dot_pack(u32(0), u64(1)) }
+  entries[1] = crdt.Dotted { key: u64(7), dot: crdt.dot_pack(u32(1), u64(3)) }
+  entries[2] = crdt.Dotted { key: u64(9), dot: crdt.dot_pack(u32(1), u64(2)) }
+  vv: [2]u64 = [2]u64{ 1, 3 }
+  none: [1]u64
+  want_d: [30]u8 = [u8(1), u8(8), u8(2), u8(0), u8(3), u8(1), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(3), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(0), u8(7), u8(0), u8(1), u8(0), u8(1), u8(3), u8(2), u8(1), u8(2)]
+  n = ok_u32(crdt.dots_encode(span(&out), view(&entries), view(&vv), view(&none)[u32(0):u32(0)]), u32(9400))
+  test_check(same_bytes(view(&out)[u32(0):n], view(&want_d)), u32(9400))
+  // Sequence "ab" typed by actor 0, then "X" inserted between them by
+  // actor 1 (a left child of b), and a deleted.
+  nodes: [3]crdt.SeqNode
+  a_id: u64 = crdt.dot_pack(u32(0), u64(1))
+  b_id: u64 = crdt.dot_pack(u32(0), u64(2))
+  nodes[0] = crdt.SeqNode { id: a_id, parent: u64(0), right: u64(0), value: u64(97), flags: u64(3) }
+  nodes[1] = crdt.SeqNode { id: b_id, parent: a_id, right: u64(0), value: u64(98), flags: u64(1) }
+  nodes[2] = crdt.SeqNode { id: crdt.dot_pack(u32(1), u64(1)), parent: b_id, right: b_id, value: u64(88), flags: u64(0) }
+  sv: [2]u64 = [2]u64{ 2, 1 }
+  want_q: [14]u8 = [u8(1), u8(9), u8(2), u8(3), u8(2), u8(2), u8(3), u8(97), u8(17), u8(98), u8(1), u8(1), u8(16), u8(88)]
+  n = ok_u32(crdt.seq_encode(span(&out), view(&nodes), view(&sv)), u32(9400))
+  test_check(same_bytes(view(&out)[u32(0):n], view(&want_q)), u32(9400))
+  got: [3]crdt.SeqNode
+  gv: [2]u64
+  test_check(ok_u32(crdt.seq_decode(span(&got), span(&gv), view(&want_q)), u32(9400)) == u32(3), u32(9400))
+  test_check(same_nodes(view(&got), view(&nodes)) && same_words(view(&gv), view(&sv)), u32(9400))
+  // Refusals: an unknown version, another type's bytes, a trailing byte, a
+  // non-minimal integer, a truncated one, a set that is not increasing
+  // past 2^64 - 1, storage for another replica count, storage too short.
+  bad_version: [7]u8 = [u8(2), u8(1), u8(3), u8(5), u8(172), u8(2), u8(0)]
+  trailing: [8]u8 = [u8(1), u8(1), u8(3), u8(5), u8(172), u8(2), u8(0), u8(0)]
+  padded: [8]u8 = [u8(1), u8(1), u8(3), u8(133), u8(0), u8(172), u8(2), u8(0)]
+  wrapped: [14]u8 = [u8(1), u8(6), u8(2), u8(255), u8(255), u8(255), u8(255), u8(255), u8(255), u8(255), u8(255), u8(255), u8(1), u8(0)]
+  wide: [4]u64
+  short: [3]u64
+  test_check(code_of(crdt.gcounter_decode(span(&back), view(&bad_version))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gset_decode(span(&items), view(&want_g))) == u32(5), u32(9401))
+  test_check(code_of(crdt.pncounter_decode(span(&back), view(&want_g))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gcounter_decode(span(&back), view(&trailing))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gcounter_decode(span(&back), view(&padded))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gcounter_decode(span(&back), view(&want_g)[u32(0):u32(5)])) == u32(5), u32(9401))
+  test_check(code_of(crdt.gset_decode(span(&items), view(&wrapped))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gcounter_decode(span(&wide), view(&want_g))) == u32(1), u32(9401))
+  test_check(code_of(crdt.gset_decode(span(&short), view(&want_s))) == u32(4), u32(9401))
+  test_check(same_words(view(&back), view(&g)) && same_words(view(&items), view(&s)) && all_zero_words(view(&wide)) && all_zero_words(view(&short)), u32(9401))
+  // An encoder refuses a state that is not valid and a buffer that is
+  // too short, and writes nothing.
+  unsorted: [2]u64 = [2]u64{ 4, 4 }
+  tiny: [6]u8
+  test_check(code_of(crdt.gset_encode(span(&tiny), view(&unsorted))) == u32(5), u32(9401))
+  test_check(code_of(crdt.gcounter_encode(span(&tiny), view(&g))) == u32(4), u32(9401))
+  test_check(tiny[0] == u8(0) && tiny[1] == u8(0) && tiny[5] == u8(0), u32(9401))
+}
+
+// Counters and registers. 9410 the two merge orders of two G-Counters, of
+// two PN-Counters and of two bounded counters encode to the same bytes,
+// 9411 the size function is the length written, 9412 decoding gives the
+// state back, 9413 the same for an LWW register and a max register.
+PropertyCrdtCodecCounters: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: [6]u64
+  b: [6]u64
+  i: u32 = 0
+  while i < u32(6) {
+    // Words of every encoded width.
+    a[i] = u64(test_u32(choices, data)) << u64(test_range(choices, data, u32(0), u32(32)))
+    b[i] = u64(test_range(choices, data, u32(0), u32(300)))
+    i = i + u32(1)
+  }
+  ab: [6]u64 = a
+  ba: [6]u64 = b
+  test_check(ok_u32(crdt.vv_merge(span(&ab), view(&b)), u32(9410)) == u32(6) && ok_u32(crdt.vv_merge(span(&ba), view(&a)), u32(9410)) == u32(6), u32(9410))
+  left: [80]u8
+  right: [80]u8
+  back: [6]u64
+  nl: u32 = ok_u32(crdt.gcounter_encode(span(&left), view(&ab)), u32(9410))
+  nr: u32 = ok_u32(crdt.gcounter_encode(span(&right), view(&ba)), u32(9410))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9410))
+  test_check(crdt.gcounter_encoded_size(view(&ab)) == u64(nl), u32(9411))
+  test_check(ok_u32(crdt.gcounter_decode(span(&back), view(&left)[u32(0):nl]), u32(9412)) == u32(6) && same_words(view(&back), view(&ab)), u32(9412))
+  nl = ok_u32(crdt.pncounter_encode(span(&left), view(&ab)), u32(9410))
+  nr = ok_u32(crdt.pncounter_encode(span(&right), view(&ba)), u32(9410))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9410))
+  test_check(ok_u64(crdt.pncounter_encoded_size(view(&ab)), u32(9411)) == u64(nl), u32(9411))
+  back = b
+  test_check(ok_u32(crdt.pncounter_decode(span(&back), view(&left)[u32(0):nl]), u32(9412)) == u32(6) && same_words(view(&back), view(&ab)), u32(9412))
+  // Six words are also a bounded counter of two actors.
+  nl = ok_u32(crdt.bcounter_encode(span(&left), view(&ab)), u32(9410))
+  nr = ok_u32(crdt.bcounter_encode(span(&right), view(&ba)), u32(9410))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9410))
+  test_check(ok_u64(crdt.bcounter_encoded_size(view(&ab)), u32(9411)) == u64(nl), u32(9411))
+  back = b
+  test_check(ok_u32(crdt.bcounter_decode(span(&back), view(&left)[u32(0):nl]), u32(9412)) == u32(6) && same_words(view(&back), view(&ab)), u32(9412))
+  // The three types do not read each other's bytes.
+  test_check(code_of(crdt.gcounter_decode(span(&back), view(&left)[u32(0):nl])) == u32(5) && code_of(crdt.pncounter_decode(span(&back), view(&left)[u32(0):nl])) == u32(5) && same_words(view(&back), view(&ab)), u32(9412))
+  x: crdt.Lww = crdt.Lww { ts: a[0], actor: b[1], value: a[2] }
+  y: crdt.Lww = crdt.Lww { ts: a[3], actor: b[4], value: a[5] }
+  nl = ok_u32(crdt.lww_encode(span(&left), crdt.lww_merge(x, y)), u32(9413))
+  nr = ok_u32(crdt.lww_encode(span(&right), crdt.lww_merge(y, x)), u32(9413))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]) && crdt.lww_encoded_size(crdt.lww_merge(x, y)) == u64(nl), u32(9413))
+  crdt.lww_decode(view(&left)[u32(0):nl]) ?
+    | .Ok(v) => { test_check(same_lww(v, crdt.lww_merge(x, y)), u32(9413)) }
+    | .Err(e) => { testing_fail(u32(9413)) }
+  nl = ok_u32(crdt.reg_encode(span(&left), crdt.max_merge(a[0], a[1])), u32(9413))
+  nr = ok_u32(crdt.reg_encode(span(&right), crdt.max_merge(a[1], a[0])), u32(9413))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]) && crdt.reg_encoded_size(crdt.max_merge(a[0], a[1])) == u64(nl), u32(9413))
+  test_check(ok_u64(crdt.reg_decode(view(&left)[u32(0):nl]), u32(9413)) == crdt.max_merge(a[0], a[1]), u32(9413))
+}
+
+// Sorted sets. Six tape-chosen operations are applied in tape order to one
+// replica and in the reverse order to another. 9420 the two G-Sets encode
+// to the same bytes, as do the two merge orders with a third set, 9421 the
+// size function is the length written and decoding gives the set back,
+// 9422 and 9423 the same for the LWW-Element-Set.
+PropertyCrdtCodecSets: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  keys: [6]u64
+  stamps: [6]u64
+  removes: [6]u32
+  i: u32 = 0
+  while i < u32(6) {
+    // Keys with small and with very large gaps.
+    keys[i] = u64(test_range(choices, data, u32(0), u32(9))) << u64(test_range(choices, data, u32(0), u32(6)) * u32(10))
+    stamps[i] = u64(test_range(choices, data, u32(1), u32(400)))
+    removes[i] = test_range(choices, data, u32(0), u32(1))
+    i = i + u32(1)
+  }
+  a: [6]u64
+  b: [6]u64
+  la: [6]crdt.LwwElem
+  lb: [6]crdt.LwwElem
+  na: u32 = 0
+  nb: u32 = 0
+  lna: u32 = 0
+  lnb: u32 = 0
+  i = u32(0)
+  while i < u32(6) {
+    j: u32 = u32(5) - i
+    na = ok_u32(crdt.gset_add(span(&a), na, keys[i]), u32(9420))
+    nb = ok_u32(crdt.gset_add(span(&b), nb, keys[j]), u32(9420))
+    lna = ok_u32(removes[i] != u32(0) ? crdt.lwwset_remove(span(&la), lna, keys[i], stamps[i]) | crdt.lwwset_add(span(&la), lna, keys[i], stamps[i]), u32(9422))
+    lnb = ok_u32(removes[j] != u32(0) ? crdt.lwwset_remove(span(&lb), lnb, keys[j], stamps[j]) | crdt.lwwset_add(span(&lb), lnb, keys[j], stamps[j]), u32(9422))
+    i = i + u32(1)
+  }
+  left: [200]u8
+  right: [200]u8
+  nl: u32 = ok_u32(crdt.gset_encode(span(&left), view(&a)[u32(0):na]), u32(9420))
+  nr: u32 = ok_u32(crdt.gset_encode(span(&right), view(&b)[u32(0):nb]), u32(9420))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9420))
+  test_check(ok_u64(crdt.gset_encoded_size(view(&a)[u32(0):na]), u32(9421)) == u64(nl), u32(9421))
+  back: [6]u64
+  test_check(ok_u32(crdt.gset_decode(span(&back), view(&left)[u32(0):nl]), u32(9421)) == na && same_words(view(&back)[u32(0):na], view(&a)[u32(0):na]), u32(9421))
+  // Merged with a third set in either order.
+  c: [3]u64
+  nc: u32 = 0
+  i = u32(0)
+  while i < u32(3) {
+    nc = ok_u32(crdt.gset_add(span(&c), nc, u64(test_range(choices, data, u32(0), u32(12)))), u32(9420))
+    i = i + u32(1)
+  }
+  ac: [9]u64
+  ca: [9]u64
+  nac: u32 = ok_u32(crdt.gset_merge(span(&ac), view(&a)[u32(0):na], view(&c)[u32(0):nc]), u32(9420))
+  nca: u32 = ok_u32(crdt.gset_merge(span(&ca), view(&c)[u32(0):nc], view(&b)[u32(0):nb]), u32(9420))
+  nl = ok_u32(crdt.gset_encode(span(&left), view(&ac)[u32(0):nac]), u32(9420))
+  nr = ok_u32(crdt.gset_encode(span(&right), view(&ca)[u32(0):nca]), u32(9420))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9420))
+  // The LWW-Element-Set.
+  nl = ok_u32(crdt.lwwset_encode(span(&left), view(&la)[u32(0):lna]), u32(9422))
+  nr = ok_u32(crdt.lwwset_encode(span(&right), view(&lb)[u32(0):lnb]), u32(9422))
+  test_check(same_bytes(view(&left)[u32(0):nl], view(&right)[u32(0):nr]), u32(9422))
+  test_check(ok_u64(crdt.lwwset_encoded_size(view(&la)[u32(0):lna]), u32(9423)) == u64(nl), u32(9423))
+  lback: [6]crdt.LwwElem
+  test_check(ok_u32(crdt.lwwset_decode(span(&lback), view(&left)[u32(0):nl]), u32(9423)) == lna, u32(9423))
+  i = u32(0)
+  while i < lna {
+    test_check(lback[i].key == la[i].key && lback[i].add == la[i].add && lback[i].rm == la[i].rm, u32(9423))
+    i = i + u32(1)
+  }
+  na != u32(6) ? { testing_classify(u32(220)) }
+}
+
+// dots_bytes encodes a dot store into `dst`, checks the size function, and
+// returns the length.
+dots_bytes: (dst: [*]u8, entries: []crdt.Dotted, vv: []u64, cloud: []u64, id: u32): u32 {
+  n: u32 = ok_u32(crdt.dots_encode(dst, entries, vv, cloud), id)
+  test_check(ok_u64(crdt.dots_encoded_size(entries, vv, cloud), id) == u64(n), id)
+  n
+}
+
+// The dot store. Three replicas share a history and diverge (as in
+// PropertyCrdtDots). 9430 the joins (a b) c, a (b c) and (c b) a encode to
+// the same bytes, 9431 decoding gives the entries, the vector and the
+// sizes back, as a valid state. Then deltas: 9432 a replica that received
+// only the second of two deltas holds a cloud, encodes to the same bytes
+// as one that received it twice, and decodes back with its cloud, 9433
+// once the first delta arrives, in either order, the bytes are those of
+// the replica that made the changes.
+PropertyCrdtCodecDots: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  none: [1]u64
+  empty: []u64 = view(&none)[u32(0):u32(0)]
+  a: [16]crdt.Dotted
+  av: [3]u64
+  na: u32 = 0
+  i: u32 = 0
+  while i < u32(4) {
+    na = mutate(span(&a), na, span(&av), u32(0), choices, data)
+    i = i + u32(1)
+  }
+  base: [16]crdt.Dotted = a
+  basev: [3]u64 = av
+  nbase: u32 = na
+  b: [16]crdt.Dotted = a
+  c: [16]crdt.Dotted = a
+  bv: [3]u64 = av
+  cv: [3]u64 = av
+  nb: u32 = na
+  nc: u32 = na
+  i = u32(0)
+  while i < u32(3) {
+    na = mutate(span(&a), na, span(&av), u32(0), choices, data)
+    nb = mutate(span(&b), nb, span(&bv), u32(1), choices, data)
+    nc = mutate(span(&c), nc, span(&cv), u32(2), choices, data)
+    i = i + u32(1)
+  }
+  scratch: [4]u64
+  ab: [32]crdt.Dotted
+  abv: [3]u64
+  bc: [32]crdt.Dotted
+  bcv: [3]u64
+  cb: [32]crdt.Dotted
+  cbv: [3]u64
+  one: [48]crdt.Dotted
+  onev: [3]u64
+  two: [48]crdt.Dotted
+  twov: [3]u64
+  three: [48]crdt.Dotted
+  threev: [3]u64
+  sab: crdt.DotSize = ok_size(crdt.dots_merge(span(&ab), span(&abv), span(&scratch), view(&a)[u32(0):na], view(&av), empty, view(&b)[u32(0):nb], view(&bv), empty), u32(9430))
+  sbc: crdt.DotSize = ok_size(crdt.dots_merge(span(&bc), span(&bcv), span(&scratch), view(&b)[u32(0):nb], view(&bv), empty, view(&c)[u32(0):nc], view(&cv), empty), u32(9430))
+  scb: crdt.DotSize = ok_size(crdt.dots_merge(span(&cb), span(&cbv), span(&scratch), view(&c)[u32(0):nc], view(&cv), empty, view(&b)[u32(0):nb], view(&bv), empty), u32(9430))
+  s1: crdt.DotSize = ok_size(crdt.dots_merge(span(&one), span(&onev), span(&scratch), view(&ab)[u32(0):sab.count], view(&abv), empty, view(&c)[u32(0):nc], view(&cv), empty), u32(9430))
+  s2: crdt.DotSize = ok_size(crdt.dots_merge(span(&two), span(&twov), span(&scratch), view(&a)[u32(0):na], view(&av), empty, view(&bc)[u32(0):sbc.count], view(&bcv), empty), u32(9430))
+  s3: crdt.DotSize = ok_size(crdt.dots_merge(span(&three), span(&threev), span(&scratch), view(&cb)[u32(0):scb.count], view(&cbv), empty, view(&a)[u32(0):na], view(&av), empty), u32(9430))
+  e1: [300]u8
+  e2: [300]u8
+  e3: [300]u8
+  n1: u32 = dots_bytes(span(&e1), view(&one)[u32(0):s1.count], view(&onev), empty, u32(9430))
+  n2: u32 = dots_bytes(span(&e2), view(&two)[u32(0):s2.count], view(&twov), empty, u32(9430))
+  n3: u32 = dots_bytes(span(&e3), view(&three)[u32(0):s3.count], view(&threev), empty, u32(9430))
+  test_check(same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]) && same_bytes(view(&e1)[u32(0):n1], view(&e3)[u32(0):n3]), u32(9430))
+  back: [48]crdt.Dotted
+  backv: [3]u64
+  backc: [4]u64
+  sb: crdt.DotSize = ok_size(crdt.dots_decode(span(&back), span(&backv), span(&backc), view(&e1)[u32(0):n1]), u32(9431))
+  test_check(sb.count == s1.count && sb.cloud == u32(0) && same_dotted(view(&back)[u32(0):sb.count], view(&one)[u32(0):s1.count]) && same_words(view(&backv), view(&onev)), u32(9431))
+  test_check(crdt.dots_valid(view(&back)[u32(0):sb.count], view(&backv), empty), u32(9431))
+  // Two adds of different elements by actor 1 on the base, as deltas d1
+  // and d2.
+  sender: [16]crdt.Dotted = base
+  senderv: [3]u64 = basev
+  dead1: [4]crdt.Dotted
+  dead2: [4]crdt.Dotted
+  d1: crdt.Delta = ok_delta(crdt.awset_add_delta(span(&sender), nbase, span(&senderv), u32(1), u64(test_range(choices, data, u32(1), u32(4))), span(&dead1)), u32(9432))
+  d2: crdt.Delta = ok_delta(crdt.awset_add_delta(span(&sender), d1.count, span(&senderv), u32(1), (d1.live.key % u64(4)) + u64(1), span(&dead2)), u32(9432))
+  late: [16]crdt.Dotted = base
+  latev: [3]u64 = basev
+  latec: [4]u64
+  twice: [16]crdt.Dotted = base
+  twicev: [3]u64 = basev
+  twicec: [4]u64
+  start: crdt.DotSize = crdt.DotSize { count: nbase, cloud: u32(0) }
+  sl: crdt.DotSize = ok_size(crdt.dots_apply_delta(span(&late), start, span(&latev), span(&latec), d2.has_live, d2.live, view(&dead2)[u32(0):d2.dead]), u32(9432))
+  st: crdt.DotSize = ok_size(crdt.dots_apply_delta(span(&twice), start, span(&twicev), span(&twicec), d2.has_live, d2.live, view(&dead2)[u32(0):d2.dead]), u32(9432))
+  st = ok_size(crdt.dots_apply_delta(span(&twice), st, span(&twicev), span(&twicec), d2.has_live, d2.live, view(&dead2)[u32(0):d2.dead]), u32(9432))
+  n1 = dots_bytes(span(&e1), view(&late)[u32(0):sl.count], view(&latev), view(&latec)[u32(0):sl.cloud], u32(9432))
+  n2 = dots_bytes(span(&e2), view(&twice)[u32(0):st.count], view(&twicev), view(&twicec)[u32(0):st.cloud], u32(9432))
+  test_check(sl.cloud == u32(1) && same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]), u32(9432))
+  sb = ok_size(crdt.dots_decode(span(&back), span(&backv), span(&backc), view(&e1)[u32(0):n1]), u32(9432))
+  test_check(sb.count == sl.count && sb.cloud == u32(1) && backc[0] == latec[0] && same_dotted(view(&back)[u32(0):sb.count], view(&late)[u32(0):sl.count]) && same_words(view(&backv), view(&latev)), u32(9432))
+  test_check(crdt.dots_valid(view(&back)[u32(0):sb.count], view(&backv), view(&backc)[u32(0):sb.cloud]), u32(9432))
+  // The first delta arrives late at one replica; another receives both in
+  // order; the sender made them.
+  sl = ok_size(crdt.dots_apply_delta(span(&late), sl, span(&latev), span(&latec), d1.has_live, d1.live, view(&dead1)[u32(0):d1.dead]), u32(9433))
+  order: [16]crdt.Dotted = base
+  orderv: [3]u64 = basev
+  orderc: [4]u64
+  so: crdt.DotSize = ok_size(crdt.dots_apply_delta(span(&order), start, span(&orderv), span(&orderc), d1.has_live, d1.live, view(&dead1)[u32(0):d1.dead]), u32(9433))
+  so = ok_size(crdt.dots_apply_delta(span(&order), so, span(&orderv), span(&orderc), d2.has_live, d2.live, view(&dead2)[u32(0):d2.dead]), u32(9433))
+  n1 = dots_bytes(span(&e1), view(&late)[u32(0):sl.count], view(&latev), view(&latec)[u32(0):sl.cloud], u32(9433))
+  n2 = dots_bytes(span(&e2), view(&order)[u32(0):so.count], view(&orderv), view(&orderc)[u32(0):so.cloud], u32(9433))
+  n3 = dots_bytes(span(&e3), view(&sender)[u32(0):d2.count], view(&senderv), empty, u32(9433))
+  test_check(sl.cloud == u32(0) && same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]) && same_bytes(view(&e1)[u32(0):n1], view(&e3)[u32(0):n3]), u32(9433))
+}
+
+seq_bytes: (dst: [*]u8, nodes: []crdt.SeqNode, vv: []u64, id: u32): u32 {
+  n: u32 = ok_u32(crdt.seq_encode(dst, nodes, vv), id)
+  test_check(ok_u64(crdt.seq_encoded_size(nodes, vv), id) == u64(n), id)
+  n
+}
+
+// The sequence. Two replicas share a document and edit it concurrently (as
+// in PropertyCrdtSeq). 9440 the two merge orders, a replica that received
+// the other's deltas in order, and one that received them in reverse
+// order (some refused), then in order, then again, all encode to the same
+// bytes, 9441 decoding gives the nodes and the vector back, as a valid
+// state, 9442 the decoded state indexes and reads as the same document.
+PropertyCrdtCodecSeq: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  scratch: [98]u32
+  unused: [8]crdt.SeqNode
+  a: [16]crdt.SeqNode
+  av: [3]u64
+  ax: [66]u32
+  na: u32 = 0
+  i: u32 = 0
+  while i < u32(4) {
+    na = seq_mutate(span(&a), na, span(&av), span(&ax), u32(test_range(choices, data, u32(0), u32(2))), span(&unused), i, choices, data)
+    i = i + u32(1)
+  }
+  b: [16]crdt.SeqNode = a
+  bv: [3]u64 = av
+  bx: [66]u32 = ax
+  nb: u32 = na
+  base: [16]crdt.SeqNode = a
+  basev: [3]u64 = av
+  basex: [66]u32 = ax
+  nbase: u32 = na
+  logb: [4]crdt.SeqNode
+  i = u32(0)
+  while i < u32(4) {
+    na = seq_mutate(span(&a), na, span(&av), span(&ax), u32(1), span(&unused), i + u32(4), choices, data)
+    nb = seq_mutate(span(&b), nb, span(&bv), span(&bx), u32(2), span(&logb), i, choices, data)
+    i = i + u32(1)
+  }
+  ab: [16]crdt.SeqNode
+  abv: [3]u64
+  ba: [16]crdt.SeqNode
+  bav: [3]u64
+  nab: u32 = ok_u32(crdt.seq_merge(span(&ab), span(&abv), view(&a)[u32(0):na], view(&av), view(&b)[u32(0):nb], view(&bv)), u32(9440))
+  nba: u32 = ok_u32(crdt.seq_merge(span(&ba), span(&bav), view(&b)[u32(0):nb], view(&bv), view(&a)[u32(0):na], view(&av)), u32(9440))
+  d: [16]crdt.SeqNode = a
+  dv: [3]u64 = av
+  dx: [66]u32 = ax
+  nd: u32 = na
+  e: [16]crdt.SeqNode = a
+  ev: [3]u64 = av
+  ex: [66]u32 = ax
+  ne: u32 = na
+  i = u32(0)
+  while i < u32(4) {
+    nd = seq_deliver(span(&d), nd, span(&dv), span(&dx), logb[i], true, u32(9440))
+    ne = seq_deliver(span(&e), ne, span(&ev), span(&ex), logb[u32(3) - i], false, u32(9440))
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < u32(8) {
+    ne = seq_deliver(span(&e), ne, span(&ev), span(&ex), logb[i % u32(4)], true, u32(9440))
+    i = i + u32(1)
+  }
+  e1: [300]u8
+  e2: [300]u8
+  n1: u32 = seq_bytes(span(&e1), view(&ab)[u32(0):nab], view(&abv), u32(9440))
+  n2: u32 = seq_bytes(span(&e2), view(&ba)[u32(0):nba], view(&bav), u32(9440))
+  test_check(same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]), u32(9440))
+  n2 = seq_bytes(span(&e2), view(&d)[u32(0):nd], view(&dv), u32(9440))
+  test_check(same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]), u32(9440))
+  n2 = seq_bytes(span(&e2), view(&e)[u32(0):ne], view(&ev), u32(9440))
+  test_check(same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]), u32(9440))
+  back: [16]crdt.SeqNode
+  backv: [3]u64
+  nback: u32 = ok_u32(crdt.seq_decode(span(&back), span(&backv), view(&e1)[u32(0):n1]), u32(9441))
+  test_check(nback == nab && same_nodes(view(&back)[u32(0):nback], view(&ab)[u32(0):nab]) && same_words(view(&backv), view(&abv)), u32(9441))
+  test_check(crdt.seq_valid(view(&back)[u32(0):nback], view(&backv)), u32(9441))
+  backx: [66]u32
+  shown: u32 = ok_u32(crdt.seq_index(view(&back)[u32(0):nback], span(&backx), span(&scratch)), u32(9442))
+  test_check(shown == dx[1] && same_index(view(&backx), view(&dx), nback), u32(9442))
+  text: [16]u64
+  want: [16]u64
+  test_check(ok_u32(crdt.seq_read(view(&back)[u32(0):nback], view(&backx), span(&text)), u32(9442)) == shown, u32(9442))
+  test_check(ok_u32(crdt.seq_read(view(&d)[u32(0):nd], view(&dx), span(&want)), u32(9442)) == shown, u32(9442))
+  test_check(same_words(view(&text), view(&want)), u32(9442))
+  // The base, which the other replicas extend, has an encoding of its own.
+  n2 = seq_bytes(span(&e2), view(&base)[u32(0):nbase], view(&basev), u32(9440))
+  test_check(!same_bytes(view(&e1)[u32(0):n1], view(&e2)[u32(0):n2]) || nab == nbase, u32(9440))
+  nab != nbase ? { testing_classify(u32(221)) }
+  basex[1] != dx[1] ? { testing_classify(u32(222)) }
+}
+
+// framed writes the header of type `tag` and then as much of `data` as
+// fits, and returns the length: the fuzz input as the body of an encoding.
+framed: (buf: [*]u8, tag: u8, data: []u8): u32 {
+  buf[0] = u8(1)
+  buf[1] = tag
+  n: u32 = len(data) < len(buf) - u32(2) ? len(data) | len(buf) - u32(2)
+  i: u32 = 0
+  while i < n {
+    buf[u32(2) + i] = data[i]
+    i = i + u32(1)
+  }
+  n + u32(2)
+}
+
+// One word-vector decoder on one input, into storage of every length from
+// 0 to 8 (the encoding fixes the length it needs). `kind` is 1 for the
+// G-Counter, 2 for the PN-Counter, 3 for the bounded counter. 9450 an
+// accepted input is the encoding of what was decoded; 9451 a refusal is
+// Invalid or ShapeMismatch and writes nothing.
+fuzz_words: (kind: u32, src: []u8): () {
+  dn: u32 = 0
+  while dn <= u32(8) {
+    state: [8]u64
+    out: [128]u8
+    r: Result[u32, crdt.Error] = .Err(.Invalid)
+    true ? {
+      w: [*]u64 = span(&state)
+      r = kind == u32(1) ? crdt.gcounter_decode(w[u32(0):dn], src) | (kind == u32(2) ? crdt.pncounter_decode(w[u32(0):dn], src) | crdt.bcounter_decode(w[u32(0):dn], src))
+    }
+    code_of(r) == u32(0) ? {
+      got: []u64 = view(&state)[u32(0):dn]
+      again: Result[u32, crdt.Error] = kind == u32(1) ? crdt.gcounter_encode(span(&out), got) | (kind == u32(2) ? crdt.pncounter_encode(span(&out), got) | crdt.bcounter_encode(span(&out), got))
+      test_check(count_of(r) == dn && code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9450))
+    } | {
+      test_check((code_of(r) == u32(5) || code_of(r) == u32(1)) && all_zero_words(view(&state)), u32(9451))
+    }
+    dn = dn + u32(1)
+  }
+}
+
+FuzzCrdtDecodeGCounter: (data: []u8): () {
+  buf: [96]u8
+  n: u32 = framed(span(&buf), u8(1), data)
+  fuzz_words(u32(1), data)
+  fuzz_words(u32(1), view(&buf)[u32(0):n])
+}
+
+FuzzCrdtDecodePNCounter: (data: []u8): () {
+  buf: [96]u8
+  n: u32 = framed(span(&buf), u8(2), data)
+  fuzz_words(u32(2), data)
+  fuzz_words(u32(2), view(&buf)[u32(0):n])
+}
+
+FuzzCrdtDecodeBCounter: (data: []u8): () {
+  buf: [96]u8
+  n: u32 = framed(span(&buf), u8(3), data)
+  fuzz_words(u32(3), data)
+  fuzz_words(u32(3), view(&buf)[u32(0):n])
+}
+
+// 9452 an accepted register is the encoding of what was decoded; 9453 a
+// refusal is Invalid.
+fuzz_registers: (src: []u8): () {
+  out: [64]u8
+  crdt.lww_decode(src) ?
+    | .Ok(v) => {
+      again: Result[u32, crdt.Error] = crdt.lww_encode(span(&out), v)
+      test_check(code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9452))
+    }
+    | .Err(e) => { test_check(codec_code(e) == u32(5), u32(9453)) }
+  crdt.reg_decode(src) ?
+    | .Ok(v) => {
+      again: Result[u32, crdt.Error] = crdt.reg_encode(span(&out), v)
+      test_check(code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9452))
+    }
+    | .Err(e) => { test_check(codec_code(e) == u32(5), u32(9453)) }
+}
+
+FuzzCrdtDecodeRegisters: (data: []u8): () {
+  buf: [64]u8
+  fuzz_registers(data)
+  n: u32 = framed(span(&buf), u8(4), data)
+  fuzz_registers(view(&buf)[u32(0):n])
+  n = framed(span(&buf), u8(5), data)
+  fuzz_registers(view(&buf)[u32(0):n])
+}
+
+// 9454 an accepted G-Set is valid and is the encoding of what was decoded;
+// 9455 a refusal is Invalid or Full and writes nothing.
+fuzz_gset: (src: []u8): () {
+  items: [24]u64
+  out: [128]u8
+  r: Result[u32, crdt.Error] = crdt.gset_decode(span(&items), src)
+  code_of(r) == u32(0) ? {
+    got: []u64 = view(&items)[u32(0):count_of(r)]
+    again: Result[u32, crdt.Error] = crdt.gset_encode(span(&out), got)
+    test_check(crdt.gset_valid(got) && code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9454))
+  } | {
+    test_check((code_of(r) == u32(5) || code_of(r) == u32(4)) && all_zero_words(view(&items)), u32(9455))
+  }
+}
+
+FuzzCrdtDecodeGSet: (data: []u8): () {
+  buf: [96]u8
+  n: u32 = framed(span(&buf), u8(6), data)
+  fuzz_gset(data)
+  fuzz_gset(view(&buf)[u32(0):n])
+}
+
+// 9456 and 9457: the same for the LWW-Element-Set.
+fuzz_lwwset: (src: []u8): () {
+  items: [24]crdt.LwwElem
+  out: [128]u8
+  r: Result[u32, crdt.Error] = crdt.lwwset_decode(span(&items), src)
+  code_of(r) == u32(0) ? {
+    got: []crdt.LwwElem = view(&items)[u32(0):count_of(r)]
+    again: Result[u32, crdt.Error] = crdt.lwwset_encode(span(&out), got)
+    test_check(crdt.lwwset_valid(got) && code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9456))
+  } | {
+    untouched: Bool = code_of(r) == u32(5) || code_of(r) == u32(4)
+    i: u32 = 0
+    while i < u32(24) {
+      untouched = untouched && items[i].key == u64(0) && items[i].add == u64(0) && items[i].rm == u64(0)
+      i = i + u32(1)
+    }
+    test_check(untouched, u32(9457))
+  }
+}
+
+FuzzCrdtDecodeLwwSet: (data: []u8): () {
+  buf: [96]u8
+  n: u32 = framed(span(&buf), u8(7), data)
+  fuzz_lwwset(data)
+  fuzz_lwwset(view(&buf)[u32(0):n])
+}
+
+// The dot store, into vectors of every length from 0 to 4. 9458 an
+// accepted input is a valid state and is the encoding of what was decoded;
+// 9459 a refusal is Invalid, ShapeMismatch or Full and writes nothing.
+fuzz_dots: (src: []u8): () {
+  dn: u32 = 0
+  while dn <= u32(4) {
+    entries: [24]crdt.Dotted
+    vv: [4]u64
+    cloud: [8]u64
+    out: [200]u8
+    r: Result[crdt.DotSize, crdt.Error] = .Err(.Invalid)
+    true ? {
+      w: [*]u64 = span(&vv)
+      r = crdt.dots_decode(span(&entries), w[u32(0):dn], span(&cloud), src)
+    }
+    r ?
+      | .Ok(size) => {
+        got: []crdt.Dotted = view(&entries)[u32(0):size.count]
+        again: Result[u32, crdt.Error] = crdt.dots_encode(span(&out), got, view(&vv)[u32(0):dn], view(&cloud)[u32(0):size.cloud])
+        test_check(crdt.dots_valid(got, view(&vv)[u32(0):dn], view(&cloud)[u32(0):size.cloud]), u32(9458))
+        test_check(code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9458))
+      }
+      | .Err(e) => {
+        untouched: Bool = (codec_code(e) == u32(5) || codec_code(e) == u32(1) || codec_code(e) == u32(4)) && all_zero_words(view(&vv)) && all_zero_words(view(&cloud))
+        i: u32 = 0
+        while i < u32(24) {
+          untouched = untouched && entries[i].key == u64(0) && entries[i].dot == u64(0)
+          i = i + u32(1)
+        }
+        test_check(untouched, u32(9459))
+      }
+    dn = dn + u32(1)
+  }
+}
+
+FuzzCrdtDecodeDots: (data: []u8): () {
+  buf: [160]u8
+  n: u32 = framed(span(&buf), u8(8), data)
+  fuzz_dots(data)
+  fuzz_dots(view(&buf)[u32(0):n])
+}
+
+// The sequence, into vectors of every length from 0 to 4. 9460 an accepted
+// input is a valid state and is the encoding of what was decoded; 9461 a
+// refusal is Invalid, ShapeMismatch or Full and writes nothing; 9462
+// seq_index on an accepted state returns, with a document or Invalid (a
+// cycle of parent links), and does not trap.
+fuzz_seq: (src: []u8): () {
+  dn: u32 = 0
+  while dn <= u32(4) {
+    nodes: [24]crdt.SeqNode
+    vv: [4]u64
+    out: [200]u8
+    r: Result[u32, crdt.Error] = .Err(.Invalid)
+    true ? {
+      w: [*]u64 = span(&vv)
+      r = crdt.seq_decode(span(&nodes), w[u32(0):dn], src)
+    }
+    code_of(r) == u32(0) ? {
+      got: []crdt.SeqNode = view(&nodes)[u32(0):count_of(r)]
+      again: Result[u32, crdt.Error] = crdt.seq_encode(span(&out), got, view(&vv)[u32(0):dn])
+      test_check(crdt.seq_valid(got, view(&vv)[u32(0):dn]), u32(9460))
+      test_check(code_of(again) == u32(0) && same_bytes(view(&out)[u32(0):count_of(again)], src), u32(9460))
+      index: [98]u32
+      scratch: [146]u32
+      built: Result[u32, crdt.Error] = crdt.seq_index(got, span(&index), span(&scratch))
+      test_check(code_of(built) == u32(0) || code_of(built) == u32(5), u32(9462))
+      code_of(built) == u32(5) ? { testing_classify(u32(223)) }
+    } | {
+      untouched: Bool = (code_of(r) == u32(5) || code_of(r) == u32(1) || code_of(r) == u32(4)) && all_zero_words(view(&vv))
+      i: u32 = 0
+      while i < u32(24) {
+        untouched = untouched && nodes[i].id == u64(0) && nodes[i].parent == u64(0) && nodes[i].right == u64(0) && nodes[i].value == u64(0) && nodes[i].flags == u64(0)
+        i = i + u32(1)
+      }
+      test_check(untouched, u32(9461))
+    }
+    dn = dn + u32(1)
+  }
+}
+
+FuzzCrdtDecodeSeq: (data: []u8): () {
+  buf: [160]u8
+  n: u32 = framed(span(&buf), u8(9), data)
+  fuzz_seq(data)
+  fuzz_seq(view(&buf)[u32(0):n])
+}

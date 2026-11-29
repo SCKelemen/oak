@@ -10,10 +10,11 @@ import (
 
 	"github.com/SCKelemen/oak/borrowchecker"
 	"github.com/SCKelemen/oak/discipline"
+	"github.com/SCKelemen/oak/parser"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
-var diagnosticCorpusName = regexp.MustCompile(`^(?P<name>.+?)(?P<strict>\.strict)?\.error\.(?P<phase>typecheck|borrowcheck|discipline)\.(?P<code>OAK-[A-Z][0-9]{4})\.oak$`)
+var diagnosticCorpusName = regexp.MustCompile(`^(?P<name>.+?)(?P<strict>\.strict)?\.error\.(?P<phase>syntax|typecheck|borrowcheck|discipline)\.(?P<code>OAK-[A-Z][0-9]{4})\.oak$`)
 
 func TestDiagnosticCorpus(t *testing.T) {
 	root := filepath.Join("testdata", "diagnostics")
@@ -92,6 +93,12 @@ func TestDiagnosticCorpusCoversStableSourceDiagnostics(t *testing.T) {
 		}
 	}
 	stable := []string{
+		parser.CodeUnexpectedToken,
+		parser.CodeExpectedExpression,
+		parser.CodeStrayToken,
+		parser.CodeUnclosedBlock,
+		parser.CodeMalformedToken,
+		parser.CodeMalformedNumber,
 		typechecker.CodeConstraintRequirementMissing,
 		typechecker.CodeConstraintRequirementInvalid,
 		typechecker.CodeConstraintInferenceFailed,

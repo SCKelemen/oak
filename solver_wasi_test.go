@@ -39,7 +39,13 @@ func TestWASISolver(t *testing.T) {
 	t.Run("CLI", func(t *testing.T) {
 		source := filepath.Join("prove", "testdata", "solver-backends.oak")
 		code, out := oak(t, "prove", "--solver", "wasm", "--solver-module", module, "--cross", "go", source)
-		if code != 0 || !strings.Contains(out, "the Go lowering and decider agree") || !strings.Contains(out, "1 decided") {
+		var bitwise string
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.HasPrefix(line, "decided   advance_flips_low_bit:") {
+				bitwise = line
+			}
+		}
+		if code != 0 || !strings.Contains(bitwise, "the Go lowering and decider agree") || !strings.Contains(out, "oak prove: 2 decided") {
 			t.Fatalf("proof exited %d: %s", code, out)
 		}
 		missing := filepath.Join(t.TempDir(), "missing.wasm")

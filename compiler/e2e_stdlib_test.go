@@ -147,7 +147,6 @@ func TestExplicitGenericsRejectUnsupportedAndUnsoundCalls(t *testing.T) {
 		"identity[T]: (x: T): T = x\nmain: (): i32 = identity[Missing](7)",
 		"identity[T]: (T: T): T = T\nmain: (): i32 = identity[i32](7)",
 		"identity[T]: (x: T): T = x\nmain: (): i32 = identity[u8,i32](7)",
-		"identity[T]: (x: T): T = x\nidentity_i32: (): i32 = 0\nmain: (): i32 = identity[i32](7)",
 		"bad[T]: (x: T): T = true\nmain: (): i32 = bad[i32](7)",
 	} {
 		t.Run(fmt.Sprint(i), func(t *testing.T) {
@@ -155,6 +154,30 @@ func TestExplicitGenericsRejectUnsupportedAndUnsoundCalls(t *testing.T) {
 				t.Fatal("accepted unsupported or unsound specialization")
 			}
 		})
+	}
+}
+
+// A user declaration spelled like an instance (identity_i32 beside
+// identity[T] at i32) keeps its name, and the instance takes its generated
+// spelling: the two stay distinct functions (type-system review F13).
+func TestExplicitGenericBesideItsInstanceSpelling(t *testing.T) {
+	src := `identity[T]: (x: T): T = x
+identity_i32: (): i32 = 0
+main: (): i32 {
+  instance: i32 = identity[i32](7)
+  user: i32 = identity_i32()
+  instance == i32(7) && user == i32(0) ? 42 | 1
+}
+`
+	emitted, err := New().WithSource("names.oak", src).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(emitted, "__oak_spec__identity__i32__") {
+		t.Fatalf("the instance did not take its generated spelling:\n%s", emitted)
+	}
+	if code, abnormal := buildAndRun(t, "instance_spelling", src); abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v)", code, abnormal)
 	}
 }
 
