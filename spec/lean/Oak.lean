@@ -369,6 +369,7 @@ import Oak.SATModelSoundness
 import Oak.SATEnqueue
 import Oak.SATRecordCopy
 import Oak.SATBacktrack
+import Oak.SATBacktrackLayout
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists
