@@ -129,15 +129,23 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	// A repeated (step, source state) needs a proof that all guards are disjoint.
 	// An unguarded alternative is not covered by ProtocolGuardExclusivity.
 	groups := map[string][]*ast.ProtocolTransition{}
+	var declared []string // the groups in declaration order
 	for _, line := range decl.Transitions {
 		if line.Callable != nil {
 			return report, fmt.Errorf("synthesis: via callables are outside the protocol projection scope")
 		}
 		key := line.Name.Value + "/" + line.From.Value
+		if _, seen := groups[key]; !seen {
+			declared = append(declared, key)
+		}
 		groups[key] = append(groups[key], line)
 	}
 	expectedPairs := 0
-	for key, lines := range groups {
+	// Visited in declaration order, never the map's: when several groups
+	// have an unguarded alternative the report names the first declared,
+	// on every run.
+	for _, key := range declared {
+		lines := groups[key]
 		if len(lines) < 2 {
 			continue
 		}

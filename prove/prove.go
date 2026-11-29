@@ -367,7 +367,8 @@ func (p prepared) run(tc *typechecker.TypeChecker, decls asm.Declarations, funct
 
 // walkAST visits every node under root in depth-first order, by reflection
 // over the node structs' exported fields (pointers, interfaces and slices
-// of nodes); tokens and trivia are not nodes and are skipped.
+// of nodes, and maps of them in key order); tokens and trivia are not nodes
+// and are skipped.
 func walkAST(root ast.Node, visit func(ast.Node)) {
 	if root == nil {
 		return
@@ -404,9 +405,15 @@ func walkValue(v reflect.Value, visit func(ast.Node)) {
 			walkValue(v.Index(i), visit)
 		}
 	case reflect.Map:
-		entries := v.MapRange()
-		for entries.Next() {
-			walkValue(entries.Value(), visit)
+		// In key order, never the map's: a record literal's fields are such
+		// a map (ast.RecordLiteral.Fields), and a visitor that keeps its
+		// first or its last find — the operation a Lean row names
+		// (projectionRequiresTotality), the reserved name synthesis refuses
+		// — must report the same one on every run.
+		keys := v.MapKeys()
+		sort.Slice(keys, func(i, j int) bool { return fmt.Sprint(keys[i]) < fmt.Sprint(keys[j]) })
+		for _, key := range keys {
+			walkValue(v.MapIndex(key), visit)
 		}
 	}
 }

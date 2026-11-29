@@ -144,14 +144,16 @@ func timeIntervalModule(t *testing.T, program string) string {
 	})
 }
 
+// interpretModule evaluates the type-checked module at root in the
+// interpreter, with the checker's types (checkedInterpreter), then calls
+// main().
 func interpretModule(t *testing.T, root string) int64 {
 	t.Helper()
 	model, err := New().WithPackageDir(root).Check().Get()
 	if err != nil {
 		t.Fatalf("check failed: %v", err)
 	}
-	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env := checkedInterpreter(model)
 	if e, isErr := evaluator.Eval(model.Tree.Root, env).(*object.Error); isErr {
 		t.Fatalf("interpreter error evaluating program: %s", e.Message)
 	}

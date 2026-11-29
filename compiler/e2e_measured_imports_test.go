@@ -88,8 +88,7 @@ func TestImportedMeasuredConstantsRejectInvalidOverrides(t *testing.T) {
 			if code, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
 				t.Errorf("invalid override reached main: exit %d", code)
 			}
-			env := object.NewEnvironment()
-			env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+			env := checkedInterpreter(model)
 			result := evaluator.Eval(model.Tree.Root, env)
 			failure, isError := result.(*object.Error)
 			if !isError || !strings.Contains(failure.Message, "measured constant TILE_GROUPS:") {
