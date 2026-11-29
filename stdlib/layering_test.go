@@ -128,7 +128,6 @@ var packagePlacements = map[string]placement{
 	// data types over causal_frontier's version vectors.
 	"intrusive":             {layerStorage, freestanding},
 	"probabilistic/filters": {layerStorage, freestanding},
-	"crdt":                  {layerStorage, freestanding},
 
 	// Text and data: encoded text, Unicode, codecs and data formats, pure
 	// time values.
@@ -141,12 +140,15 @@ var packagePlacements = map[string]placement{
 	"float":     {layerText, freestanding},
 	"encoding":  {layerText, freestanding},
 	"varint":    {layerText, freestanding},
-	"protobuf":  {layerText, freestanding},
-	"json":      {layerText, freestanding},
-	"url":       {layerText, freestanding},
-	"path":      {layerText, freestanding},
-	"glob":      {layerText, freestanding},
-	"uuid":      {layerText, freestanding},
+	// crdt has a canonical binary encoding over varint, so it sits with the
+	// data formats, above the storage layer its merges would otherwise suit.
+	"crdt":     {layerText, freestanding},
+	"protobuf": {layerText, freestanding},
+	"json":     {layerText, freestanding},
+	"url":      {layerText, freestanding},
+	"path":     {layerText, freestanding},
+	"glob":     {layerText, freestanding},
+	"uuid":     {layerText, freestanding},
 	// uuidsecure draws from crypto/drbg and uuidsimd formats in vectors;
 	// both build on uuid.
 	"uuidsecure": {layerText, freestanding},

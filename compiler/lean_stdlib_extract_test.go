@@ -252,6 +252,18 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 }
 
 // leanStdlibProgram assembles a package's extraction program and its roots.
+// leanDepRenames gives a dependency's member a prefixed spelling in one
+// package's extraction program. The program is a single namespace and Oak
+// has no shadowing, so a dependency's top-level name that the extracted
+// package also uses for a local would be a redeclaration. The rename is
+// applied to the dependency's own text only, consistently, and the package
+// being extracted must not call the member.
+//
+// crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
+var leanDepRenames = map[string]map[string][]string{
+	"crdt": {"bytes": {"order"}},
+}
+
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {
 	t.Helper()
 	var source strings.Builder
@@ -261,6 +273,9 @@ func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_
 		text, ok := stdlib.FlatText(dep)
 		if !ok {
 			t.Fatalf("no standard library package %q", dep)
+		}
+		for _, member := range leanDepRenames[name][dep] {
+			text = regexp.MustCompile(`\b`+regexp.QuoteMeta(member)+`\b`).ReplaceAllString(text, dep+"_"+member)
 		}
 		source.WriteString(text)
 		source.WriteString("\n")
