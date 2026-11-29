@@ -99,3 +99,25 @@ node --no-warnings benchmarks/solver/wasi-pair.mjs before.wasm build/solver.wasm
 ```
 
 For the eager comparison, pass `--no-liftoff --no-wasm-lazy-compilation` to Node.
+
+## Circular watch replacement
+
+Each clause resumes its next watch search just past its previous replacement.
+The cursor reuses the clause remapping word between compactions. Changing
+watch order can change the search path. For each build the harness checks its
+model against the input clauses or validates its LRAT proof, then requires
+every timed result to match that build's checked output. Pass the second
+checked output as the final argument to `wasi-pair.mjs` when they differ.
+
+| Nine pigeons, eight holes | Median CPU before | Median CPU after |
+| --- | ---: | ---: |
+| macOS ARM64, hosted C | 909.6 ms | 801.6 ms |
+| Linux ARM64, hosted C | 1046.0 ms | 961.3 ms |
+| macOS ARM64, Oak native watch installation and propagation | 951.6 ms | 877.1 ms |
+| WASI, Node 26.13 on macOS ARM64 | 1117.9 ms | 1003.2 ms |
+
+Each native median uses eight paired process runs in alternating order. The
+WASI median uses twelve paired fresh instances after four warmup rounds.
+Smaller cases varied. For eight pigeons, the Oak-native pair measured
+45.8 and 48.9 ms. For seven pigeons, the WASI pair measured 5.65 and
+7.18 ms. [Timings, formula and checked-output hashes](circular-watch-2026-11-29.json).

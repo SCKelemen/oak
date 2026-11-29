@@ -20,6 +20,7 @@ import (
 	"sync"
 
 	"github.com/SCKelemen/oak/asm"
+	"github.com/SCKelemen/oak/buildcache"
 	"github.com/SCKelemen/oak/compiler"
 	"github.com/SCKelemen/oak/prove"
 	oaktarget "github.com/SCKelemen/oak/target"
@@ -696,11 +697,7 @@ solve_stream: (l: Layout, lw: Lower, ser: Ser, ser_raw: c.Ptr, out_raw: c.Ptr, d
 // This is a development cache, not signed release provenance: system headers,
 // libraries, and the C compiler's own subordinate tools remain build inputs.
 func oakSolverBinary() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	compilerIdentity, err := oakSolverFileDigest(exe)
+	compilerIdentity, err := buildcache.ExecutableDigest()
 	if err != nil {
 		return "", fmt.Errorf("oak solver compiler identity: %w", err)
 	}
@@ -709,7 +706,7 @@ func oakSolverBinary() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	ccIdentity, err := oakSolverFileDigest(drv.Path)
+	ccIdentity, err := buildcache.FileDigest(drv.Path)
 	if err != nil {
 		return "", fmt.Errorf("oak solver C compiler identity: %w", err)
 	}
@@ -768,19 +765,6 @@ func oakSolverCacheKey(compilerIdentity, ccIdentity string, host oaktarget.Targe
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func oakSolverFileDigest(path string) (string, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
 type oakSolverCacheManifest struct {
 	Key    string `json:"key"`
 	Digest string `json:"sha256"`
@@ -802,7 +786,7 @@ func oakSolverCachedBinary(dir, key string, build func(string, string) error) (s
 			if err == nil && len(digest) == sha256.Size && hex.EncodeToString(digest) == manifest.Digest {
 				binary := filepath.Join(dir, "solver-"+manifest.Digest)
 				if info, err := os.Lstat(binary); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0 {
-					if actual, err := oakSolverFileDigest(binary); err == nil && actual == manifest.Digest {
+					if actual, err := buildcache.FileDigest(binary); err == nil && actual == manifest.Digest {
 						return binary, nil
 					}
 				}
@@ -828,7 +812,7 @@ func oakSolverCachedBinary(dir, key string, build func(string, string) error) (s
 	if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
 		return "", fmt.Errorf("oak solver: build did not produce an executable file")
 	}
-	digest, err := oakSolverFileDigest(staging)
+	digest, err := buildcache.FileDigest(staging)
 	if err != nil {
 		return "", err
 	}

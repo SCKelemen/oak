@@ -55,7 +55,7 @@ translation-verification authority. See the
 
 Global writes, mutable or measured globals read at run time, linker-section
 placement, load-time initializers, external bodies, dispatch, methods, function
-values, linear memory, variable-index stores, spans, strings, recursive or indexed (GADT) sums,
+values, linear memory, spans, strings, recursive or indexed (GADT) sums,
 aggregate equality, unresolved generics, `u128`, float, SIMD and unknown
 operations/effects refuse the whole emission. No partial successful
 module may hide a refused function. Calls must resolve within the emitted module
@@ -166,9 +166,11 @@ Fixed-size owned arrays with 1 to 64 scalar leaves flatten in increasing
 index order. Literal elements evaluate from left to right. Reading by an
 integer index checks the full index width and traps outside the array.
 In-range literal indices select the element directly. A variable read uses
-a balanced decision tree over the scalar leaves. Stores accept literal
-indices, including an element nested in a record. `len` of a named local
-array or array parameter returns its declared element count. Array parameters
+a balanced decision tree over the scalar leaves. Stores check the full index width as well. They update only the selected
+element of an owned local, including a field or fixed array nested inside it.
+Each index evaluates once in source order. The final bounds check follows
+evaluation of the stored value. `len` evaluates its owned-array argument
+once before returning its declared element count. Array parameters
 and results use the scalar ABI; narrow leaves receive the same entry checks
 as scalar arguments.
 

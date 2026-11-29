@@ -83,6 +83,11 @@ The Darwin host job reached its two-hour compiler package limit after 102 of
 four longest completed tests in that run fall in different shards. The
 `Native host tests (darwin/arm64)` check requires all four shard results,
 and the nine-function solver corpus runs once per host.
+The Linux job runs all four groups in sequence on one runner. In a Debian
+ARM64 VM with 7.75 GiB of RAM, one process running the 197 compiler tests
+was killed during the Stage 2 replica test even with a 3 GiB Go heap target.
+All four groups completed with that target and zero OOM kills when started
+as separate processes.
 
 The **Full native solver** workflow runs nightly and can also be dispatched
 with `gh workflow run native-solver.yml --ref specification`. On each ARM64
@@ -95,5 +100,10 @@ A final job starts in a fresh directory, restores those results for the same
 host and test executable, builds the solver with unrestricted native selection,
 and runs every file in `TestOakShellAgreesNative`. Cache misses undergo normal
 verification. A passing final job is the qualification result for that host.
+After that job passes, CI retains its verdict files under the host name,
+SHA-256 of the test executable and solver source digest. On a matching
+run the final job builds the unrestricted solver and runs the full corpus
+again using those verdicts. A cold build uses all 32 shards. When a shard
+fails, a retry can resume the candidates it completed.
 
 Update the State column as work lands, with the commit or PR that moved it.

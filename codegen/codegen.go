@@ -1984,7 +1984,14 @@ func (cg *CodeGenerator) emitLen(call *ast.InvocationExpression, tc *typechecker
 	info := cg.localContainerOf(seq)
 	switch info.kind {
 	case containerOwnedArray:
-		cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		if _, local := seq.(*ast.Identifier); local {
+			cg.output.WriteString(fmt.Sprintf("%d", info.length))
+		} else {
+			// The result is static, but the operand may call, mutate or trap.
+			cg.output.WriteString("((void)(")
+			cg.emitExpressionFragment(seq, tc)
+			cg.output.WriteString(fmt.Sprintf("), %d)", info.length))
+		}
 	case containerView, containerSpan, containerString, containerBuffer:
 		cg.output.WriteString("((u32)( ")
 		cg.emitExpressionFragment(seq, tc)
