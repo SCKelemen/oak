@@ -13,6 +13,7 @@ package shape
 // the tensor package for the general accessors and the kernels.
 
 import("tensor")
+import("strided")
 
 pub Mat[R, N: u32, K: u32]: type = struct {
   data: View[f32, R]
@@ -82,3 +83,13 @@ pub mat_matmul[A, B, N: u32, K: u32, M: u32]: (a: Mat[A, N, K], b: Mat[B, K, M],
     i = i + u32(1)
   }
 }
+
+// mat_view is the strided view of the matrix (stdlib/strided.oak): rank two,
+// extents N and K, row-major strides, checked against the storage. The
+// rank and both extents come from the type, so the only thing left to
+// check at run time is that neither is zero (strided.Error.Extent): views
+// have no empty extents. From here the strided package's movement operations
+// apply; their preconditions are run-time checks, because the type system
+// carries extents but not strides (see the header of stdlib/strided.oak).
+pub mat_view[R, N: u32, K: u32]: (m: Mat[R, N, K]): Result[strided.Strided, strided.Error] =
+  strided.checked(strided.Strided { rank: u32(2), s0: N, s1: K, s2: u32(1), s3: u32(1), t0: K, t1: u32(1), t2: u32(0), t3: u32(0), offset: u32(0) }, len(m.data))

@@ -58,6 +58,18 @@ jobs:
           go run . test --runs 20 --run 'Uuid' examples/testing examples/uuidsecure
       - name: Test crdt
         run: go test ./compiler -run 'TestE2EStdlibCrdt|TestE2EQualifiedRecordSlice|TestE2ECausalFrontier' -count=1
+      - name: Test strided
+        run: |
+          go test ./compiler -run 'TestE2EStdlibStrided|TestStdlibStridedTraps|TestE2EStdlibTensor|TestStdlibTensorShapeTraps' -count=1
+          go run . test --runs 20 examples/strided
+      - name: Test canon
+        run: |
+          go test ./compiler -run 'TestE2EStdlibCanon|TestStdlibCanon|TestE2EReduce' -count=1
+          go run . test --runs 20 examples/canon
+      - name: Test kernels library
+        run: |
+          go test ./compiler -run 'TestE2EStdlibKernels' -count=1
+          go run . test examples/kernels
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables
