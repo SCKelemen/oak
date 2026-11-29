@@ -2767,3 +2767,16 @@ For the direct Wasm locator in Wasmtime, a 96 KiB input of repeating
 The report includes the byte patterns, compiler revisions, executable
 hashes, and paired CPU samples for each host.
 [UTF-8 lead classification measurements](results/utf8-lead-classification-arm64-2026-11-30.json)
+
+The scalar decoder now checks a multibyte lead and its second byte with two
+independent byte-indexed lookups. On a roughly 96 KiB input of repeated
+`hello λ世🙂!`, the median within-pair CPU reduction for `utf8.count` was
+2.56% on macOS ARM64 and 4.00% in the Linux ARM64 VM on the same M5 Max.
+The short million-call benchmark was effectively flat on macOS (0.06%)
+and measured 0.94% less CPU time in the VM.
+
+The direct Wasm counter used 8.50% less Wasmtime fuel on the mixed input,
+10.28% less on four-byte scalars, and exactly the same fuel on ASCII.
+The counter module grew from 2,370 to 2,515 bytes. The record includes all
+five input patterns, paired CPU samples and the fuel used on malformed
+inputs. [UTF-8 second-byte measurements](results/utf8-second-byte-arm64-2026-11-30.json)

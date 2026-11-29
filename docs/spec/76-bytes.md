@@ -210,8 +210,15 @@ remaining correspondence is explicitly recorded.
   the result is the unsigned order of the two bytes there, and otherwise the
   order of the lengths. For short views, `BytesOrderWords.lean` proves the
   bounded eight-byte reads implement big-endian comparison and that the two
-  windows cover every possible deciding index. `order_reflexive` and `order_empty` follow, and
-  `compare_eq_order` proves `compare` is exactly `order` mapped to -1, 0, 1.
+  windows cover every possible deciding index. The packed-word proof expands
+  the eight bytes into base-256 digits and uses their unsigned bounds.
+  In `BytesOrderLaws.lean`,
+  `order_spec` uses the existence of a first mismatch or prefix end to prove
+  agreement with Lean's lexicographic byte-array order for every representable
+  pair, with fuel greater than the shorter length. Equal results characterize
+  byte-for-byte equality. The non-strict order is antisymmetric, and both
+  strict and non-strict comparisons are transitive. `compare_eq_order` carries
+  the result to the integer spelling (-1, 0, 1).
 - **Refined:** not yet. The extractor/compiler correspondence remains the
   project-wide boundary described by `95-extraction.md` and
   `126-verification-chain.md`.
@@ -237,7 +244,4 @@ including whole frames, empty/exact/short ranges, hostile offsets, and fuel
 boundaries. These are correspondence tests, not compiler-refinement proofs.
 
 Full extracted semantic theorems for successful overlap-safe movement and its
-frames and the remaining move-rejection cases remain open. For `order`, the
-existence of a deciding index for arbitrary inputs, and from it antisymmetry
-and transitivity over arbitrary byte arrays, are not yet proved; the pointwise
-characterization is.
+frames and the remaining move-rejection cases remain open.

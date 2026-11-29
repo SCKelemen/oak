@@ -1,4 +1,4 @@
-import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.BytesOrderLaws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.Utf8ScanLaws
 
@@ -180,6 +180,13 @@ theorem typed_order_agrees (a b : Array UInt8) (fuel : Nat) :
       · by_cases byteLt : a[i.toNat]?.getD 0 < b[i.toNat]?.getD 0 <;> simp [inPrefix, byteLt]
       · by_cases shorter : a.size.toUInt32 < b.size.toUInt32 <;>
           by_cases same : a.size.toUInt32 = b.size.toUInt32 <;> simp [inPrefix, shorter, same]
+
+/-- The typed string comparator realizes the total lexicographic order of its UTF-8 bytes. -/
+theorem typed_order_spec (a b : Array UInt8) (fuel : Nat)
+    (ha : a.size < 2^32) (hb : b.size < 2^32) (hf : min a.size b.size < fuel) :
+    strings_order a b fuel = some (if a < b then .Less else if a = b then .Equal else .Greater) := by
+  rw [typed_order_agrees, Bytes.order_spec a b fuel ha hb hf]
+  repeat' first | rfl | split
 
 /-- The checked byte-view API returns the sign of the typed string ordering. -/
 theorem typed_order_checked (a b : Array UInt8) (fuel : Nat)

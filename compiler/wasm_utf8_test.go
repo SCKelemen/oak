@@ -78,6 +78,29 @@ for (let lead = 0; lead < 256; lead++) {
   }
 }
 `, base64.StdEncoding.EncodeToString(offsets))
+	// Each multibyte lead selects one Table 3-7 row. Check its entire
+	// second-byte alphabet with only the required bytes left in memory.
+	script.WriteString(`
+const decoder = new TextDecoder("utf-8", {fatal: true});
+for (let lead = 0xc2; lead <= 0xf4; lead++) {
+  const width = lead < 0xe0 ? 2 : lead < 0xf0 ? 3 : 4;
+  const at = mem.length - width, window = mem.subarray(at);
+  window.fill(0x80);
+  window[0] = lead;
+  for (let second = 0; second <= 255; second++) {
+    window[1] = second;
+    let valid = true;
+    try { decoder.decode(window); } catch (err) {
+      if (!(err instanceof TypeError)) throw err;
+      valid = false;
+    }
+    const count = e.count_bytes(at, width), stop = e.locate_at(at, width, 0);
+    if (count !== (valid ? 1 : -1) || stop !== (valid ? width : 0)) {
+      throw Error("UTF-8 second byte " + [lead, second, count, stop, valid]);
+    }
+  }
+}
+`)
 	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})
 	runStorageCompilation(t, New().WithPackageDir(root), script.String())
 }
