@@ -117,3 +117,30 @@ func TestVectorMapLengthSnapshot(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorMapUsesVisibleBindings(t *testing.T) {
+	const prelude = "Storage: type = Small: [17]u8 | Wide: [17]u32\npaint: (v: [*]u32, storage: Storage, flag: Bool): () { "
+	const loop = "while i < n { v[i] = 1; i = i + u32(1) }"
+	const captured = "n: u32 = len(v); i: u32 = 0; " + loop
+	const direct = "i: u32 = 0; while i < len(v) { v[i] = 1; i = i + u32(1) }"
+	for _, test := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"shadowed_span_snapshot", "storage ? | .Small(v) => { " + captured + " } | .Wide(w) => { }", false},
+		{"shadowed_span_direct", "storage ? | .Small(v) => { " + direct + " } | .Wide(w) => { }", false},
+		{"unshadowed_span_in_sibling", "storage ? | .Small(v) => { } | .Wide(w) => { " + captured + " }", true},
+		{"sibling_cannot_widen_index", "flag ? { n: u32 = len(v); i: u8 = 0; while i < n { v[i] = 1; i = i + u8(1) } } | { i: u32 = 0; _ = i }", false},
+		{"sibling_cannot_narrow_index", "flag ? { " + captured + " } | { i: u8 = 0; _ = i }", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			fn, functions, _, tc := checkedFillFunction(t, prelude+test.body+" }", "paint")
+			if got := AnalyzeLoopRewriteEligibility(fn, functions, tc).VectorMap; got != test.want {
+				t.Fatalf("eligibility = %v, want %v", got, test.want)
+			}
+			if _, got := vectorizeMaps(fn, fn.Body, tc, true); got != test.want {
+				t.Fatalf("rewritten = %v, want %v", got, test.want)
+			}
+		})
+	}
+}

@@ -1,6 +1,7 @@
 package nativegen
 
 import (
+	"maps"
 	"strconv"
 
 	"github.com/SCKelemen/oak/ast"
@@ -124,55 +125,41 @@ func vectorizeMaps(fn *ast.FunctionStatement, body ast.Expression, tc *typecheck
 	if !isBlock || block.Block == nil {
 		return body, false
 	}
-	types := declaredScalarTypes(block.Block.Statements)
-	spans := map[string]span{}
-	for _, p := range fn.Parameters {
-		if p == nil || p.Name == nil || p.Variadic {
-			continue
-		}
-		if sp, ok := spanOf(p.Type); ok {
-			if !sp.atomic {
-				spans[p.Name.Value] = sp
-			}
-			continue
-		}
-		if _, declared := types[p.Name.Value]; !declared {
-			if s, ok := scalarOf(p.Type); ok && !s.isVec {
-				types[p.Name.Value] = p.Type
-			}
-		}
-	}
-	if len(spans) == 0 {
+	scope := mapParameterScope(fn)
+	if len(scope.spans) == 0 {
 		return body, false
 	}
 	changed := false
-	var rewrite func(stmts []ast.Statement, equal lengthClasses) []ast.Statement
-	rewrite = func(stmts []ast.Statement, equal lengthClasses) []ast.Statement {
+	var rewrite func(stmts []ast.Statement, scope mapScope) []ast.Statement
+	rewrite = func(stmts []ast.Statement, scope mapScope) []ast.Statement {
+		localScalars := false
 		var out []ast.Statement
 		for index, stmt := range stmts {
 			switch s := stmt.(type) {
+			case *ast.VariableDeclaration:
+				scope.declare(s, &localScalars)
 			case *ast.WhileStatement:
-				if m, ok := recognizeMap(s, stmts[:index], types, spans, equal, body, tc); ok {
+				if m, ok := recognizeMap(s, stmts[:index], scope.scalars, scope.spans, scope.equal, body, tc); ok {
 					out = append(out, vectorizedMap(m, unroll)...)
 					changed = true
 					continue
 				}
 				if s.Body != nil {
-					s.Body.Statements = rewrite(s.Body.Statements, equal)
+					s.Body.Statements = rewrite(s.Body.Statements, scope)
 				}
 			case *ast.ExpressionStatement:
 				if inner, isBlock := s.Expression.(*ast.BlockExpression); isBlock && inner.Block != nil {
-					inner.Block.Statements = rewrite(inner.Block.Statements, equal)
+					inner.Block.Statements = rewrite(inner.Block.Statements, scope)
 				}
 				if match, isMatch := s.Expression.(*ast.MatchExpression); isMatch {
 					for _, arm := range match.Arms {
 						if armBlock, isBlock := arm.Body.(*ast.BlockExpression); isBlock && armBlock.Block != nil {
-							armBlock.Block.Statements = rewrite(armBlock.Block.Statements, armFacts(match, arm, equal))
+							armBlock.Block.Statements = rewrite(armBlock.Block.Statements, scope.arm(match, arm))
 						}
 					}
 				}
 			case *ast.BlockStatement:
-				s.Statements = rewrite(s.Statements, equal)
+				s.Statements = rewrite(s.Statements, scope)
 			}
 			out = append(out, stmt)
 		}
@@ -180,11 +167,82 @@ func vectorizeMaps(fn *ast.FunctionStatement, body ast.Expression, tc *typecheck
 	}
 	// Rewrite a copy: the source body stays the typechecker's.
 	clone := cloneNode(body).(*ast.BlockExpression)
-	clone.Block.Statements = rewrite(clone.Block.Statements, nil)
+	clone.Block.Statements = rewrite(clone.Block.Statements, scope)
 	if !changed {
 		return body, false
 	}
 	return clone, true
+}
+
+// A map may use only the scalar declarations visible at this site and spans
+// that still denote their function parameters. Sibling declarations and
+// variant payloads can use the same name with different widths or storage.
+type mapScope struct {
+	equal   lengthClasses
+	scalars map[string]ast.Expression
+	spans   map[string]span
+}
+
+func mapParameterScope(fn *ast.FunctionStatement) mapScope {
+	scope := mapScope{scalars: make(map[string]ast.Expression), spans: make(map[string]span)}
+	for _, p := range fn.Parameters {
+		if p == nil || p.Name == nil || p.Variadic {
+			continue
+		}
+		if sp, ok := spanOf(p.Type); ok && !sp.atomic {
+			scope.spans[p.Name.Value] = sp
+		} else if scalar, ok := scalarOf(p.Type); ok && !scalar.isVec {
+			scope.scalars[p.Name.Value] = p.Type
+		}
+	}
+	return scope
+}
+
+func (scope *mapScope) declare(decl *ast.VariableDeclaration, localScalars *bool) {
+	if decl.Name == nil {
+		return
+	}
+	// Ordinary declarations cannot shadow a visible binding in checked Oak.
+	if scalar, ok := scalarOf(decl.Type); ok && !scalar.isVec {
+		if !*localScalars {
+			scope.scalars = maps.Clone(scope.scalars)
+			*localScalars = true
+		}
+		scope.scalars[decl.Name.Value] = decl.Type
+	}
+}
+
+func (scope mapScope) arm(match *ast.MatchExpression, arm *ast.MatchArm) mapScope {
+	pattern := arm.Pattern
+	for {
+		switch p := pattern.(type) {
+		case *ast.VariantPattern:
+			pattern = p.Payload
+		case *ast.BindingPattern:
+			if p.Name != nil {
+				name := p.Name.Value
+				if _, ok := scope.spans[name]; ok {
+					scope.spans = maps.Clone(scope.spans)
+					delete(scope.spans, name)
+				}
+				if _, ok := scope.scalars[name]; ok {
+					scope.scalars = maps.Clone(scope.scalars)
+					delete(scope.scalars, name)
+				}
+				// A name in the previous length classes denotes its outer binding.
+				for from, to := range scope.equal {
+					if name == from || name == to {
+						scope.equal = nil
+						break
+					}
+				}
+			}
+			return scope
+		default:
+			scope.equal = armFacts(match, arm, scope.equal)
+			return scope
+		}
+	}
 }
 
 // lengthClasses are the spans known to have one length where a loop
