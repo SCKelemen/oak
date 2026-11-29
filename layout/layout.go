@@ -86,6 +86,10 @@ func (n *Normalizer) Peek(offset int) token.Token {
 	}
 	remaining := len(n.tokens) - n.index
 	if remaining == 0 {
+		// The same positioned EOF NextToken answers past the end.
+		if last := len(n.tokens) - 1; last >= 0 && n.tokens[last].TokenKind == token.EOF {
+			return n.tokens[last]
+		}
 		return token.Token{TokenKind: token.EOF}
 	}
 	if offset >= remaining {
