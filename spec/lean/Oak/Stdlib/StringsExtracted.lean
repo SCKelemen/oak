@@ -1032,12 +1032,29 @@ def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
   let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
   pure ()
 
+def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
+
 def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← (
+      if (decide ((n - i) >= (16 : UInt32))) then (do
+        let r3 ← block_equal left right i fuel
+        pure r3)
+      else (do
+        pure false))
+    if r2 then do
+      let i := (i + (16 : UInt32))
+      equal.loop1 left right n i fuel
+    else pure i
+
+def equal.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop1 left right n i fuel
+      equal.loop2 left right n i fuel
     else pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
@@ -1046,6 +1063,7 @@ def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool
     if (n == (right.size.toUInt32)) then (do
       let i : UInt32 := (0 : UInt32)
       let i ← equal.loop1 left right n i fuel
+      let i ← equal.loop2 left right n i fuel
       pure (i == n))
     else (do
       pure false))
@@ -1100,37 +1118,43 @@ def text_equal_ascii_fold (left : Array UInt8) (right : Array UInt8) (fuel : Nat
   let (same, i) ← text_equal_ascii_fold.loop1 left right same i fuel
   pure same
 
-def text_match_at.loop1 (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (same : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
-  | 0 => none
-  | fuel + 1 => do
-    if ((decide (i < (needle.size.toUInt32))) && same) then do
-      let same := ((src.getD (offset + i).toNat (0 : UInt8)) == (needle.getD i.toNat (0 : UInt8)))
-      let i := (i + (1 : UInt32))
-      text_match_at.loop1 src needle offset same i fuel
-    else pure (same, i)
+def match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← equal (src.extract offset.toNat (offset.toNat + (needle.size.toUInt32).toNat)) needle fuel
+      pure r3)
+    else (do
+      pure false))
+  pure r2
 
 def text_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
-  let same : Bool := r1
-  let i : UInt32 := (0 : UInt32)
-  let (same, i) ← text_match_at.loop1 src needle offset same i fuel
-  pure same
+  let r1 ← match_at src needle offset fuel
+  pure r1
+
+def has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← match_at src prefix_ (0 : UInt32) fuel
+  pure r1
 
 def text_has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← text_require src fuel
   let r2 ← text_require prefix_ fuel
-  let r3 ← text_match_at src prefix_ (0 : UInt32) fuel
+  let r3 ← has_prefix src prefix_ fuel
   pure r3
+
+def has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide ((suffix.size.toUInt32) <= (src.size.toUInt32))) then (do
+      let r2 ← equal (src.extract ((src.size.toUInt32) - (suffix.size.toUInt32)).toNat (((src.size.toUInt32) - (suffix.size.toUInt32)).toNat + (suffix.size.toUInt32).toNat)) suffix fuel
+      pure r2)
+    else (do
+      pure false))
+  pure r1
 
 def text_has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← text_require src fuel
   let r2 ← text_require suffix fuel
-  let r3 ← (
-    if (decide ((suffix.size.toUInt32) > (src.size.toUInt32))) then (do
-      pure false)
-    else (do
-      let r4 ← text_match_at src suffix ((src.size.toUInt32) - (suffix.size.toUInt32)) fuel
-      pure r4))
+  let r3 ← has_suffix src suffix fuel
   pure r3
 
 def text_equal_slices.loop1 (src : Array UInt8) (a : UInt32) (b : UInt32) (count : UInt32) (same : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)

@@ -810,6 +810,8 @@ optimization level, and what is proved.
 | --- | --- |
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
+| `bytes.has_prefix(src, pattern)`, `bytes.has_suffix(src, pattern)` | True when the complete binary pattern matches at that end. An empty pattern matches either end. |
+| `bytes.match_at(src, pattern, offset)` | True when the complete binary pattern matches at the view-relative byte offset. An offset past the end returns false. |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
 | `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
 | `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
@@ -825,6 +827,11 @@ The old `ByteRangeError` and `bytes_*` names remain in `import(std)` as
 compatibility spellings derived from the same source until the flat prelude is
 removed; short package names are not leaked into the flat namespace. The
 normative contract and proof status are in `docs/spec/76-bytes.md`.
+
+For a reader that receives partial frames, `bytes.match_at(frame, tag, offset)`
+returns false until the complete tag is available. The [chunked reader test](../examples/text/byte_match_test.oak)
+exercises this behavior under reproducible delivery schedules. Run it with
+`oak test --sim '^SimByteMatchChunks$' --seed 42 --runs 500 examples/text`.
 
 ## Ordering and comparison (`import("cmp")`)
 

@@ -415,24 +415,17 @@ pub text_equal_ascii_fold: (left: []u8, right: []u8): Bool {
   }
   same
 }
-pub text_match_at: (src: []u8, needle: []u8, offset: u32): Bool {
-  same: Bool = bytes.range_fits(len(src), offset, len(needle))
-  i: u32 = 0
-  while i < len(needle) && same {
-    same = src[offset + i] == needle[i]
-    i = i + u32(1)
-  }
-  same
-}
+pub text_match_at: (src: []u8, needle: []u8, offset: u32): Bool =
+  bytes.match_at(src, needle, offset)
 pub text_has_prefix: (src: []u8, prefix: []u8): Bool {
   text_require(src)
   text_require(prefix)
-  text_match_at(src, prefix, u32(0))
+  bytes.has_prefix(src, prefix)
 }
 pub text_has_suffix: (src: []u8, suffix: []u8): Bool {
   text_require(src)
   text_require(suffix)
-  len(suffix) > len(src) ? false | text_match_at(src, suffix, len(src) - len(suffix))
+  bytes.has_suffix(src, suffix)
 }
 TextTwoWaySplit: type = struct { split: u32, period: u32 }
 

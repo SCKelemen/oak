@@ -677,7 +677,7 @@ func initFlatteners() {
 		// a `.` it is a field named like a package (the `Url` record's `path`), so
 		// the leading context is kept and only the qualifier is dropped.
 		qualification = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|strconv|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|find_last|fill|copy_at|move_within|order|compare)\b`)
+		bytesFlatName = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|block_equal|equal|match_at|has_prefix|has_suffix|find|find_last|fill|copy_at|move_within|order|compare)\b`)
 		bitsetFlatName = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 		endianFlatName = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 		bufferFlatType = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
@@ -703,6 +703,9 @@ func initFlatteners() {
 			"bytes.RangeError", "ByteRangeError",
 			"bytes.range_fits", "bytes_range_fits",
 			"bytes.copy_into", "bytes_copy_into",
+			"bytes.match_at", "bytes_match_at",
+			"bytes.has_prefix", "bytes_has_prefix",
+			"bytes.has_suffix", "bytes_has_suffix",
 			"bytes.equal", "bytes_equal",
 			"bytes.find_last", "bytes_find_last",
 			"bytes.find", "bytes_find",

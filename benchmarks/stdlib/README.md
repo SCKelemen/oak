@@ -44,6 +44,7 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bytes/match_short`, `bytes/match_long` | Binary prefix, interior and suffix predicates | `bytes.HasPrefix`, `bytes.HasSuffix` | libc `memcmp` and the scalar Oak loop | About 4 MiB of records with 9- or 257-byte patterns. Half match, one quarter differ in the first byte and one quarter in the last. Byte counts measure pattern bytes offered. |
 | `bytes/find_last_short`, `bytes/find_last_long` | Reverse byte search over a view | `bytes.LastIndexByte` | Scalar reverse loop | About 4 MiB of 17- or 1,025-byte records with a varying target. Equal numbers of last-byte hits, middle hits, first-byte hits and misses to within one record |
 | `path/is_local`, `path/valid_fs_name` | Check lexical containment and UTF-8 filesystem-name syntax | `filepath.IsLocal`, `fs.ValidPath` | `memchr` for locality | 65,536 paths. Each starts with a four-digit hexadecimal component and ends with one of eight suffixes covering nested names, parents, dot elements, empty elements and malformed UTF-8. |
 | `path/split_short`, `path/split_long` | Find the directory/file boundary | `path.Split` | Previous scalar Oak loop and scalar C loop | Short uses the paths above. Long uses 4,096 paths of 1,025 bytes with the slash first, middle, last, or absent in equal proportions. |
