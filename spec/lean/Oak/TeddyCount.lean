@@ -1,4 +1,5 @@
 import Oak.Teddy
+import Std.Tactic.BVDecide
 /-!
 # Teddy: the stepping and the tail
 
@@ -21,6 +22,21 @@ open Classical
 noncomputable section
 
 variable {L : Nat}
+
+/-- The u32 cutoff used by `count` leaves two lookahead bytes beyond
+the last full four-block step. -/
+def bulkEnd (n : BitVec 32) : BitVec 32 :=
+  if n ≥ 2 then (n - 2) &&& 0xffffffc0 else 0
+
+theorem bulk_step_iff (n off : BitVec 32) (aligned : off &&& 63 = 0) :
+    off < bulkEnd n ↔ (66 ≤ n ∧ off ≤ n - 66) := by
+  simp only [bulkEnd]
+  bv_decide
+
+theorem bulk_tail_bounds (n : BitVec 32) :
+    bulkEnd n ≤ n ∧ n - bulkEnd n ≤ 65 ∧ bulkEnd n &&& 63 = 0 := by
+  simp only [bulkEnd]
+  bv_decide
 
 /-- The literals occurring at `p`. -/
 def occAt (s : LitSet L) (t : List UInt8) (p : Nat) : Nat :=
@@ -93,6 +109,36 @@ theorem kernel_eq_total (s : LitSet L) (t : List UInt8) (n k : Nat) (h : 64 * k 
   have split := total_add s t 0 (64 * k) (n - 64 * k)
   rw [Nat.zero_add, Nat.add_sub_cancel' h] at split
   exact split.symm
+
+/-- Count at each position across all groups, including a partial last group. -/
+def scalarGroups (gs : List (Σ width, LitSet width)) (t : List UInt8) (ps : List Nat) : Nat :=
+  (ps.map fun p => (gs.map fun g => occAt g.2 t p).sum).sum
+
+private theorem scalarGroups_cons (g : Σ width, LitSet width) (gs) (t) (ps) :
+    scalarGroups (g :: gs) t ps = (ps.map (occAt g.2 t)).sum + scalarGroups gs t ps := by
+  induction ps with
+  | nil => simp [scalarGroups]
+  | cons p ps ih =>
+    simp only [scalarGroups, List.map_cons, List.sum_cons] at ih ⊢
+    omega
+
+/-- A bulk pass per group followed by one shared scalar tail counts every
+occurrence, even when multiple groups match at the same position. -/
+theorem grouped_kernel_eq_scalar (gs : List (Σ width, LitSet width)) (t : List UInt8)
+    (n k : Nat) (h : 64 * k ≤ n) :
+    (gs.map fun g => ((List.range k).map fun j => step g.2 t (64 * j)).sum).sum +
+      scalarGroups gs t (List.range' (64 * k) (n - 64 * k)) =
+      scalarGroups gs t (List.range' 0 n) := by
+  induction gs with
+  | nil =>
+    have empty (ps : List Nat) : scalarGroups [] t ps = 0 := by
+      induction ps <;> simp_all [scalarGroups]
+    simp [empty]
+  | cons g gs ih =>
+    simp only [List.map_cons, List.sum_cons, scalarGroups_cons]
+    have one := kernel_eq_total g.2 t n k h
+    unfold kernel total at one
+    omega
 
 end
 

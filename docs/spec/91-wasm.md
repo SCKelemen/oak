@@ -124,7 +124,12 @@ boundaries by `TestWasmDirectLiteralsScanner`.
 
 Type, record and tag declarations are compile-time declarations with no code; a
 type the profile cannot represent refuses where a signature or expression needs
-it. A top-level binding is static storage initialized before any code runs
+it. A `static_assert` is decided before the module is lowered
+([layout introspection](40-records.md#6b-layout-introspection-and-static_assert)):
+a false claim is `OAK-R0302`, as on every lane, and a claim that holds is
+removed, so it is no declaration and no code. A claim that stays in a body,
+because it ends a block whose value it supplies, refuses its function. A
+top-level binding is static storage initialized before any code runs
 ([static storage](60-effects-allocation.md#10a-static-storage-initializers)).
 Initializers must fold at compile time. The storage profile may place immutable integer tables in its data segment. A binding whose initializer is not a compile-time constant
 (`OAK-T0501`, which the C backend also rejects) or that is placed in a linker

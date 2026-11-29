@@ -83,9 +83,13 @@ func NewCommand() *clix.Command {
 	boolean(&cfg.TraceProcesses, "trace-processes", false, "trace compiler/test argv, cwd, full environment values and exec/fork mode to stderr")
 	boolean(&cfg.Resident, "resident", defaults.Resident, "run cases in resident harness workers, one fresh fork per case; --resident=false runs one process per case")
 	boolean(&cfg.Device, "device", defaults.Device, "replay recorded kernel launches on this machine's GPU and compare with the host (docs/spec/110-testing.md, \"Launch targets\")")
-	boolean(&cfg.Sanitize, "sanitize", false, "enable native address and undefined-behavior sanitizers")
+	cliapp.SanitizeFlag(fs, &cfg.Sanitizers)
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories or ./... patterns", Value: &paths})
 	cmd.Run = func(ctx *clix.Context) error {
+		cfg.Sanitize = len(cfg.Sanitizers) > 0
+		if len(cfg.Sanitizers.Runtime()) > 0 && !fs.Changed("timeout") {
+			cfg.Timeout = sanitizedTimeout(cfg.Timeout)
+		}
 		return cliapp.Status(Run(cfg, paths, ctx.App.Out, ctx.App.Err))
 	}
 	return cmd
@@ -126,3 +130,12 @@ func (v *seedValue) String() string { return strconv.FormatUint(*v.value, 10) }
 // Reset returns the seed to zero before another run of the same app; the
 // default then applies again.
 func (v *seedValue) Reset() { *v.value = 0 }
+
+// sanitizedTimeout is a sanitized case's default timeout: ten times the
+// plain one, and at least 20 seconds. The runtimes slow a program down (Go
+// measures 2 to 20 times for its race detector, which is ThreadSanitizer),
+// and symbolizing a report starts a symbolizer (atos on macOS) per frame.
+// An explicit --timeout is kept as given.
+func sanitizedTimeout(plain time.Duration) time.Duration {
+	return max(10*plain, 20*time.Second)
+}

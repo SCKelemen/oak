@@ -1457,32 +1457,54 @@ func TestE2EStdlibCrdtCodec(t *testing.T) {
 // decoders are compared with honest.
 func TestE2EStdlibCrdtCodecMutations(t *testing.T) {
 	random := rand.New(rand.NewSource(9300))
-	total, accepted := 0, 0
-	for _, corpus := range []*crdtCodecCorpus{crdtCodecBasicCorpus(random, 10, 0), crdtCodecDotsCorpus(random, 200, 13, 0), crdtCodecSeqCorpus(random, 120, 11, 0)} {
+	// One mutation per corpus builder is enough to make the builders keep
+	// the states of the traces: with none they kept only the hand-written
+	// ones, and the dot store and the sequence went nearly untested here.
+	states, total, accepted := map[int]int{}, map[int]int{}, map[int]int{}
+	for _, corpus := range []*crdtCodecCorpus{crdtCodecBasicCorpus(random, 10, 1), crdtCodecDotsCorpus(random, 300, 5, 1), crdtCodecSeqCorpus(random, 160, 5, 1)} {
 		for _, c := range corpus.cases {
 			if c.decode || c.code != crdtOk {
 				continue
 			}
+			kind := c.state.kind
+			states[kind]++
+			_, integers := crdtCodecEncodeWith(c.state, nil)
 			for i := 0; i < 200; i++ {
+				// Byte-level mutations, one to three of them, or the
+				// encoding with one integer changed.
 				mutated := corpus.mutateBytes(c.wire)
 				for extra := random.Intn(3); extra > 0; extra-- {
 					mutated = corpus.mutateBytes(mutated)
 				}
-				total++
-				state, ok := crdtCodecDecode(c.state.kind, mutated)
+				if i%4 == 3 {
+					at := random.Intn(integers)
+					mutated, _ = crdtCodecEncodeWith(c.state, func(i int, v uint64) uint64 {
+						if i == at {
+							return corpus.tamper(v)
+						}
+						return v
+					})
+				}
+				total[kind]++
+				state, ok := crdtCodecDecode(kind, mutated)
 				if !ok {
 					continue
 				}
-				accepted++
+				accepted[kind]++
 				if crdtCodecValid(state) != crdtOk || !bytes.Equal(crdtCodecEncode(state), mutated) {
-					t.Fatalf("kind %d: accepted %x, which is not the encoding of a valid state", c.state.kind, mutated)
+					t.Fatalf("kind %d: accepted %x, which is not the encoding of a valid state", kind, mutated)
 				}
 			}
 		}
 	}
-	t.Logf("%d mutated encodings, %d accepted", total, accepted)
-	if accepted == 0 || accepted == total {
-		t.Fatalf("mutations must be both accepted and refused")
+	for kind := crdtCodecG; kind <= crdtCodecSeq; kind++ {
+		t.Logf("type %d: %d states, %d mutated encodings, %d accepted", kind, states[kind], total[kind], accepted[kind])
+		if accepted[kind] == 0 || accepted[kind] == total[kind] {
+			t.Fatalf("type %d: mutations must be both accepted and refused", kind)
+		}
+	}
+	if states[crdtCodecDots] < 100 || states[crdtCodecSeq] < 60 {
+		t.Fatalf("the dot store and the sequence have %d and %d states; the trace corpora are missing", states[crdtCodecDots], states[crdtCodecSeq])
 	}
 }
 

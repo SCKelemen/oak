@@ -105,7 +105,11 @@ var leanStdlibPackages = []struct {
 	// section 3), empty for Lean's Float32.
 	floats string
 }{
-	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes"}},
+	{name: "bufio", file: "BufioExtracted.lean", namespace: "Oak.Stdlib.Bufio", deps: []string{"bytes", "stream"},
+		// The buffer state transitions extract directly. Compiled tests exercise
+		// the generic storage and I/O callbacks.
+		excludeRoots: []string{"next_line", "poll_line", "supply", "move_reader", "read_tail",
+			"write", "flush", "pending_bytes", "stage", "acknowledge"}},
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	// cmp's integer operations are templates; the driver instantiates each
 	// at every fixed-width integer the Lean carriers cover (u128 has none).
@@ -161,10 +165,9 @@ drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
 	// The byte-stream contract (docs/spec/122-stream.md): the transfer and
 	// status values, the in-memory reader and writer, the progress and copy
-	// machines, and read_full and write_all bound to named operations — a
-	// source that reports Ready with nothing, one that fills every request,
-	// a sink that takes nothing and one that takes everything. The two
-	// helpers take function values, so they are extracted through these
+	// machines, and read_limited, read_full and write_all bound to named
+	// operations. Sources stall or fill the request. Sinks refuse or accept
+	// the whole input. Helpers take function values and extract through these
 	// calls and are not roots themselves.
 	{name: "stream", file: "StreamExtracted.lean", namespace: "Oak.Stdlib.Stream", driver: `
 drive_stalls: (dst: [*]u8): Transfer = ready(u32(0))
@@ -178,11 +181,12 @@ drive_fills: (dst: [*]u8): Transfer {
 }
 drive_refuses: (src: []u8): Transfer = ready(u32(0))
 drive_accepts: (src: []u8): Transfer = ready(len(src))
+drive_read_limited_filled: (left: [*]u64, dst: [*]u8): Transfer = read_limited(left, drive_fills, dst)
 drive_read_full_stalled: (dst: [*]u8): Progress = read_full(drive_stalls, dst)
 drive_read_full_filled: (dst: [*]u8): Progress = read_full(drive_fills, dst)
 drive_write_all_refused: (src: []u8): Progress = write_all(drive_refuses, src)
 drive_write_all_accepted: (src: []u8): Progress = write_all(drive_accepts, src)
-`, excludeRoots: []string{"read_full", "write_all"}},
+`, excludeRoots: []string{"read_limited", "read_full", "write_all", "copy", "copy_run", "copy_read_window", "copy_write_window"}},
 	{name: "array_list", file: "ArrayListExtracted.lean", namespace: "Oak.Stdlib.ArrayList", driver: `
 drive_push_u8: (cursor: [*]Cursor, storage: [*]u8, value: u8): Result[u32, Error] = push[u8](cursor, storage, value)
 drive_get_u8: (cursor: [*]Cursor, storage: []u8, index: u32): Result[u8, Error] = get[u8](cursor, storage, index)
@@ -262,7 +266,8 @@ sort_u32_reverse: (items: [*]u32): () { sort_reverse[u32](items) }
 //
 // crdt: crdt_seq.oak names locals `order`, and bytes exports `order`.
 var leanDepRenames = map[string]map[string][]string{
-	"crdt": {"bytes": {"order"}},
+	"crdt":  {"bytes": {"order"}},
+	"bufio": {"stream": {"advance", "write"}},
 }
 
 func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_ string) (string, []string) {

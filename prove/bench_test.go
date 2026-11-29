@@ -83,3 +83,49 @@ func BenchmarkFiniteRecordDomain(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkExploreTwoPhaseCommit5(b *testing.B) {
+	const src = `
+Participant: type = u8 where value < u8(5)
+
+TwoPhase: protocol = {
+  data { stages: [5]u8, votes: [5]Bool, prepared: [5]Bool, commit_sent: Bool, abort_sent: Bool }
+  init { stages: [5]u8{ 0, 0, 0, 0, 0 }, votes: [5]Bool{ false, false, false, false, false }, prepared: [5]Bool{ false, false, false, false, false }, commit_sent: false, abort_sent: false }
+  initial Working
+  receives_vote(p: Participant): Working -> Working when data.prepared[u32(p)] then { data.votes[u32(p)] = true }
+  decides_commit: Working -> Committed when all(data.votes) then { data.commit_sent = true }
+  decides_abort: Working -> Aborted then { data.abort_sent = true }
+  prepares(p: Participant): Working -> Working when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  prepares(p: Participant): Committed -> Committed when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  prepares(p: Participant): Aborted -> Aborted when data.stages[u32(p)] == u8(0) then { data.stages[u32(p)] = u8(1); data.prepared[u32(p)] = true }
+  aborts(p: Participant): Working -> Working when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  aborts(p: Participant): Committed -> Committed when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  aborts(p: Participant): Aborted -> Aborted when data.stages[u32(p)] == u8(0) || data.abort_sent then { data.stages[u32(p)] = u8(3) }
+  commits(p: Participant): Working -> Working when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+  commits(p: Participant): Committed -> Committed when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+  commits(p: Participant): Aborted -> Aborted when data.commit_sent then { data.stages[u32(p)] = u8(2) }
+}
+
+main: (): i32 = 0
+`
+	model, err := compiler.New().WithSyntaxRewrite(Obligations).WithSource("two_phase_commit_5.oak", src).Check().Get()
+	if err != nil {
+		b.Fatal(err)
+	}
+	env, err := proofEnvironment(model)
+	if err != nil {
+		b.Fatal(err)
+	}
+	decls := compiler.Protocols(model.Tree)
+	if len(decls) != 1 {
+		b.Fatalf("expected 1 protocol, got %d", len(decls))
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		graph, reason := exploreProtocol(model.TypeChecker, env, decls[0], DefaultCases)
+		if reason != "" || len(graph.states) != 8832 {
+			b.Fatalf("states=%d reason=%q", len(graph.states), reason)
+		}
+	}
+}

@@ -22,6 +22,7 @@ var closureBuiltins = map[string]bool{
 	"view_as": true, "span_as": true, "assert": true, "assert_eq": true, "assert_ne": true, "lane": true, "barrier": true, "simd_shuffle_xor": true,
 	"len": true, "get": true, "try_slice": true,
 	"is_valid_utf8": true,
+	"volatile_zero": true,
 }
 
 // checkClosureCaptures reports OAK-T0401 when the function literal captures

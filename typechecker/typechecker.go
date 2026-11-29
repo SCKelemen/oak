@@ -600,6 +600,12 @@ type TypeChecker struct {
 	loopDepth          int
 	variantResolutions map[tokenKey]string
 	matchResolutions   map[tokenKey]string
+	// variantDeclarations records the sum type declaration each constructor
+	// was resolved to (recordVariantDeclaration), by position. It has an
+	// entry where variantResolutions has none: a shorthand resolved without
+	// an expected type, and a constructor of an instantiation that has no
+	// symbol.
+	variantDeclarations map[tokenKey]string
 	// recordTemplates holds generic record declarations (Ring[T, N: u32]);
 	// instantiations are cached by mangled name.
 	recordTemplates map[string]*ast.ADTType
@@ -691,6 +697,8 @@ type TypeChecker struct {
 	instantiationDepth     int
 	extentFacts            []extentFact
 	provenIndices          map[tokenKey]bool
+	// auditElision keeps every proven access checked (SetElisionAudit).
+	auditElision bool
 	// indexProofs retains the checked proposition behind a proven index.
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
@@ -2552,6 +2560,49 @@ func (tc *TypeChecker) naturalAlignment(typ Type) uint32 {
 	return 1
 }
 
+// isVolatileZeroable reports whether every byte of a value of type typ may
+// be overwritten with zero without breaking representation invariants or
+// opaque abstraction boundaries.
+func (tc *TypeChecker) isVolatileZeroable(typ Type, expr *ast.InvocationExpression, seen map[string]bool) bool {
+	if typ == nil {
+		return false
+	}
+	switch t := typ.(type) {
+	case *PrimitiveType:
+		if t.Refinement != "" {
+			return false
+		}
+		switch normalizePrimitiveName(t.Name) {
+		case "u8", "u16", "u32", "u64", "u128",
+			"i8", "i16", "i32", "i64",
+			"int", "uint", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2":
+			return true
+		}
+		return false
+	case *BoolType:
+		return true
+	case *ArrayType:
+		return !t.IsSlice && !t.IsSpan && t.Length >= 0 && tc.isVolatileZeroable(t.ElementType, expr, seen)
+	case *RecordType:
+		if t.Name != "" {
+			if seen[t.Name] {
+				return true
+			}
+			if !tc.checkOpaqueProjection(expr.Token, t.Name, expr, "zero") {
+				return false
+			}
+			seen[t.Name] = true
+		}
+		for _, fieldType := range t.Fields {
+			if !tc.isVolatileZeroable(fieldType, expr, seen) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // checkSubsliceBuiltin types subslice(v, start, len): the derived borrow has
 // the source's view/span type.
 func (tc *TypeChecker) checkSubsliceBuiltin(expr *ast.InvocationExpression) Type {
@@ -2876,6 +2927,24 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 				tc.addError(expr.Arguments[0], "is_valid_utf8 requires a []u8 view, got %s", argType)
 			}
 			return &BoolType{}
+		}
+		// volatile_zero: optimization-resistant erasure of a writable span
+		// of plain zeroable values (scalars, Bool, fixed arrays, plain records).
+		if ident.Value == "volatile_zero" {
+			if len(expr.Arguments) != 1 {
+				tc.addError(expr, "volatile_zero expects exactly one writable span argument")
+				return &UnitType{}
+			}
+			argType := tc.checkExpression(expr.Arguments[0])
+			if argType != nil {
+				arr, ok := argType.(*ArrayType)
+				if !ok || !arr.IsSpan {
+					tc.addError(expr.Arguments[0], "volatile_zero requires a writable [*]T span, got %s", argType)
+				} else if !tc.isVolatileZeroable(arr.ElementType, expr, map[string]bool{}) {
+					tc.addError(expr.Arguments[0], "volatile_zero cannot erase elements of type %s", arr.ElementType)
+				}
+			}
+			return &UnitType{}
 		}
 		// lane(G) and barrier() (docs/spec/56-kernels.md section 2a): the
 		// thread's place in its group of G, and the group's barrier. Both
@@ -3660,14 +3729,10 @@ func (tc *TypeChecker) isSignedType(typeName string) bool {
 func (tc *TypeChecker) checkNarrowingFunction(funcName string, args []ast.Expression) Type {
 	// Parse function name: target_operation_source
 	// Examples: u8_trunc_u32, u16_checked_u64, i8_saturating_i32
-	parts := splitNarrowingFunctionName(funcName)
-	if parts == nil {
+	targetType, operation, sourceType, ok := splitNarrowingFunctionName(funcName)
+	if !ok {
 		return nil // Not a narrowing function
 	}
-
-	targetType := parts[0]
-	operation := parts[1]
-	sourceType := parts[2]
 
 	// Validate that target and source are primitive types
 	primitiveTypes := map[string]bool{
@@ -3870,9 +3935,9 @@ func (tc *TypeChecker) implementsCastable(argType, targetType Type) bool {
 	return fnType.ReturnType.Equals(targetType)
 }
 
-// splitNarrowingFunctionName parses a narrowing function name into [target, operation, source]
-// Returns nil if the name doesn't match the pattern
-func splitNarrowingFunctionName(name string) []string {
+// splitNarrowingFunctionName parses a narrowing function name into (target, operation, source)
+// without allocating. Returns ok=false if the name doesn't match the pattern.
+func splitNarrowingFunctionName(name string) (target, operation, source string, ok bool) {
 	// Pattern: {target}_{operation}_{source}
 	// Examples: u8_trunc_u32, u16_checked_u64, i8_saturating_i32
 
@@ -3885,10 +3950,10 @@ func splitNarrowingFunctionName(name string) []string {
 		}
 	}
 	if lastUnderscore == -1 {
-		return nil
+		return "", "", "", false
 	}
 
-	source := name[lastUnderscore+1:]
+	source = name[lastUnderscore+1:]
 	remaining := name[:lastUnderscore]
 
 	// Find the first underscore (separates target and operation)
@@ -3900,13 +3965,13 @@ func splitNarrowingFunctionName(name string) []string {
 		}
 	}
 	if firstUnderscore == -1 {
-		return nil
+		return "", "", "", false
 	}
 
-	target := remaining[:firstUnderscore]
-	operation := remaining[firstUnderscore+1:]
+	target = remaining[:firstUnderscore]
+	operation = remaining[firstUnderscore+1:]
 
-	return []string{target, operation, source}
+	return target, operation, source, true
 }
 
 // isValidNarrowing checks if narrowing from sourceType to targetType is valid
@@ -4463,6 +4528,7 @@ func (tc *TypeChecker) checkVariantExpression(expr *ast.VariantExpression, expec
 		tc.addCodedError(expr, CodeUnknownVariant, "variant %s not found in ADT %s", expr.Variant.Value, adtTypeName)
 		return nil
 	}
+	tc.recordVariantDeclaration(expr, adtTypeName)
 
 	var bindings map[string]Type
 	refinedExpected := expected

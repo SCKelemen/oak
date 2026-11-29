@@ -5,7 +5,8 @@ import Oak.Stdlib.StreamExtracted
 
 `StreamExtracted.lean` is generated from `stdlib/stream.oak`. These theorems
 are about the extracted array-value semantics of the contract's pure parts:
-the progress machine behind `read_full` and `write_all`, the copy machine,
+the progress machine behind `read_full` and `write_all`, the limited reader
+window and accounting rules, the copy machine,
 the in-memory reader and writer, and `read_full` and `write_all` each bound
 to two named operations. The extractor and compiler correspondence
 described by `docs/spec/95-extraction.md` remains trusted; these are not
@@ -234,6 +235,83 @@ theorem copy_begin_inv (limit : UInt64) (fuel : Nat) :
   refine ⟨_, rfl, ?_, rfl⟩
   simp [CopyInv]
 
+/-- Explicit retry clears only the selected endpoint. Both operations
+preserve the copy invariant and the exact held interval. -/
+theorem copy_resume_endpoints (c : Copy) (fuel : Nat) (valid : CopyInv c) :
+    let s := { c with source := Status.Ready, source_cause := 0 }
+    let d := { c with sink := Status.Ready, sink_cause := 0 }
+    copy_resume_source c fuel = some s ∧ CopyInv s ∧
+      copy_resume_sink c fuel = some d ∧ CopyInv d := by
+  exact ⟨rfl, valid, rfl, valid⟩
+
+/-- At the callback boundary an honest transfer passes through exactly.
+An overcount carries zero confirmed bytes and a failure. -/
+theorem copy_checked_eq (offered : UInt32) (t : Transfer) (fuel : Nat) :
+    checked_count offered t fuel =
+      some (if t.count > offered then ⟨0, .Failed, 0⟩ else t) := by
+  by_cases h : t.count > offered <;> simp [checked_count, h, failed]
+
+/-- The offered span has exactly the smaller of the remaining budget and the
+destination size, including when the budget exceeds the entire u32 range. -/
+theorem bounded_request_min (left : UInt64) (capacity : UInt32) (fuel : Nat) :
+    ∃ n, bounded_request left capacity fuel = some n ∧ n.toNat = min left.toNat capacity.toNat := by
+  by_cases h : left < capacity.toUInt64
+  · have small := capacity.toNat_lt
+    have lt : left.toNat < capacity.toNat := by simpa [UInt64.lt_iff_toNat_lt] using h
+    exact ⟨left.toUInt32, by simp [bounded_request, h],
+      by rw [UInt64.toNat_toUInt32, Nat.mod_eq_of_lt (by omega), Nat.min_eq_left (by omega)]⟩
+  · have le : capacity.toNat ≤ left.toNat := by simpa [UInt64.lt_iff_toNat_lt] using h
+    exact ⟨capacity, by simp [bounded_request, h], (Nat.min_eq_right le).symm⟩
+
+/-- Every source outcome debits exactly the confirmed count. A spurious
+overcount leaves the budget intact. A zero-progress Ready reply stalls. -/
+theorem finish_limited_exact (left : UInt64) (n : UInt32) (raw : Transfer) (fuel : Nat) :
+    let t : Transfer := if raw.count > n then ⟨0, .Failed, 0⟩ else raw
+    finish_limited #[left] n raw fuel =
+      some (if t.count = 0 ∧ t.status = .Ready then ⟨0, .Stalled, 0⟩ else t,
+        #[left - t.count.toUInt64]) := by
+  by_cases h : raw.count > n
+  · simp [finish_limited, copy_checked_eq, h, is_ready]
+  · by_cases z : raw.count = 0 <;> cases hs : raw.status <;>
+      simp [finish_limited, copy_checked_eq, h, z, hs, is_ready, stalled]
+
+/-- The subtraction used to account for a read is exact in natural numbers. -/
+theorem limited_budget_conserved (left : UInt64) (capacity : UInt32) (raw : Transfer) (fuel : Nat) :
+    ∃ n t rest, bounded_request left capacity fuel = some n ∧
+      finish_limited #[left] n raw fuel = some (t, #[rest]) ∧
+      t.count.toNat + rest.toNat = left.toNat ∧ t.count ≤ n := by
+  obtain ⟨n, req, size⟩ := bounded_request_min left capacity fuel
+  have fits : n.toNat ≤ left.toNat := size ▸ Nat.min_le_left _ _
+  by_cases over : raw.count > n
+  · exact ⟨n, ⟨0, .Failed, 0⟩, left, req,
+      by simp [finish_limited_exact, over], by simp, by simp⟩
+  · have le : raw.count.toNat ≤ n.toNat := by change ¬ n.toNat < raw.count.toNat at over; omega
+    have sub : (left - raw.count.toUInt64).toNat = left.toNat - raw.count.toNat := by
+      rw [UInt64.toNat_sub_of_le _ _ (by change raw.count.toUInt64.toNat ≤ left.toNat; simpa using Nat.le_trans le fits),
+        UInt32.toNat_toUInt64]
+    refine ⟨n, _, _, req, finish_limited_exact left n raw fuel, ?_, ?_⟩ <;>
+      simp only [over, if_false] <;> split <;> rename_i h
+    · simp [h.1]
+    · change raw.count.toNat + (left - raw.count.toUInt64).toNat = left.toNat
+      omega
+    · simp
+    · exact le
+
+/-- Even a source that fills every byte leaves the destination unchanged on
+the empty and exhausted fast paths. These hold with zero execution fuel. -/
+theorem limited_empty_or_exhausted (left : UInt64) (dst : Array UInt8) (fuel : Nat)
+    (nonempty : dst.size.toUInt32 ≠ 0) :
+    drive_read_limited_filled #[left] #[] fuel = some (⟨0, .Ready, 0⟩, #[left], #[]) ∧
+    drive_read_limited_filled #[0] dst fuel = some (⟨0, .End, 0⟩, #[0], dst) := by
+  constructor
+  · rfl
+  · have pos : (0 : UInt64) < dst.size.toUInt32.toUInt64 := by
+      change 0 < dst.size.toUInt32.toUInt64.toNat
+      rw [UInt32.toNat_toUInt64]
+      exact Nat.pos_of_ne_zero (fun h => nonempty (UInt32.toNat_inj.mp h))
+    simp [drive_read_limited_filled, oak_apply__read_ulimited__from__drive_ufills,
+      nonempty, bounded_request, pos, ended]
+
 /-- The next read never asks for more than the scratch holds nor for more
 than the limit leaves: `taken` cannot pass `limit`. -/
 theorem copy_request_bound (c : Copy) (capacity : UInt32) (fuel : Nat)
@@ -241,19 +319,9 @@ theorem copy_request_bound (c : Copy) (capacity : UInt32) (fuel : Nat)
     ∃ r, copy_request c capacity fuel = some r ∧
       r.toNat ≤ capacity.toNat ∧ c.taken.toNat + r.toNat ≤ c.limit.toNat := by
   obtain ⟨_, hle, _, _⟩ := hinv
-  have hsub : (c.limit - c.taken).toNat = c.limit.toNat - c.taken.toNat :=
-    UInt64.toNat_sub_of_le _ _ hle
-  have hcap : capacity.toUInt64.toNat = capacity.toNat := UInt32.toNat_toUInt64 _
-  have hc := capacity.toNat_lt
-  by_cases hlt : c.limit - c.taken < capacity.toUInt64
-  · have hlt' : (c.limit - c.taken).toNat < capacity.toUInt64.toNat := hlt
-    have hr : (c.limit - c.taken).toUInt32.toNat = c.limit.toNat - c.taken.toNat := by
-      rw [UInt64.toNat_toUInt32, hsub]
-      exact Nat.mod_eq_of_lt (by omega)
-    refine ⟨(c.limit - c.taken).toUInt32, by simp [copy_request, hlt], ?_, ?_⟩ <;> omega
-  · have hge : ¬ (c.limit - c.taken).toNat < capacity.toUInt64.toNat := hlt
-    refine ⟨capacity, by simp [copy_request, hlt], Nat.le_refl _, ?_⟩
-    omega
+  have hsub := UInt64.toNat_sub_of_le c.limit c.taken hle
+  obtain ⟨r, hr, size⟩ := bounded_request_min (c.limit - c.taken) capacity fuel
+  exact ⟨r, by simp [copy_request, hr], by omega, by change c.taken.toNat ≤ c.limit.toNat at hle; omega⟩
 
 /-- `copy_took` is total and has this closed form. -/
 theorem copy_took_eq (c : Copy) (request : UInt32) (t : Transfer) (fuel : Nat) :
@@ -284,6 +352,24 @@ theorem copy_gave_eq (c : Copy) (t : Transfer) (fuel : Nat) :
   by_cases h : t.count > c.hi - c.lo
   · simp [h]
   · cases hs : t.status <;> simp [h, is_ready]
+
+/-- A rejected source overcount cannot queue or deliver previous scratch
+contents. The destination's status and both totals are preserved. -/
+theorem copy_rejects_read_overcount (c : Copy) (n : UInt32) (t : Transfer) (fuel : Nat)
+    (over : t.count > n) :
+    (do let reply ← checked_count n t fuel
+        copy_took c n reply fuel) =
+      some { c with lo := 0, hi := 0, source := .Failed, source_cause := 0 } := by
+  simp [copy_checked_eq, over, copy_took_eq]
+
+/-- A rejected sink overcount keeps the entire unsent suffix and the
+source outcome, including a simultaneous EOF or failure. -/
+theorem copy_rejects_write_overcount (c : Copy) (t : Transfer) (fuel : Nat)
+    (over : t.count > c.hi - c.lo) :
+    (do let reply ← checked_count (c.hi - c.lo) t fuel
+        copy_gave c reply fuel) =
+      some { c with sink := .Failed, sink_cause := 0 } := by
+  simp [copy_checked_eq, over, copy_gave_eq]
 
 /-- A read step keeps the invariant when nothing is held and the request is
 within the limit (`copy_request_bound`): the bytes taken become the held

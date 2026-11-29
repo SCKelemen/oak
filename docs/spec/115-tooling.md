@@ -59,11 +59,11 @@ asks to keep stays).
 
 | Command | Go counterpart | What it does |
 |---|---|---|
-| `oak build [-o out] [--entry name] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [--debug] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. `--entry name` selects a top-level `(): i32` function as the process entry for a C or Oak-linked executable. Calls to `main` retain their source meaning, and native entry reachability starts at the selected function. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, an ad-hoc signed Mach-O executable that dyld enters at `main` on darwin/arm64, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub (refused for darwin); the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body in the proof-cache directory (section 3.2; `compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). `--lines` puts `#line` directives in the C so C diagnostics name Oak lines; `--debug` also writes DWARF debug information that maps the executable to Oak source lines for lldb and gdb: absolute `#line` files and the C compiler's `-g`, the `.dSYM` bundle beside the executable on macOS, debug sections kept on WASI (`90-backend.md` §10). `--debug` needs the C link: with `--link oak` or `--verified` it is refused, since the Oak assembler writes no DWARF yet. |
-| `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [dir\|file.oak] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). |
+| `oak build [-o out] [--entry name] [--emit-c] [--header out.h] [--lean out.lean] [--lean-namespace Name] [--lean-floats bits] [--metal out.metal] [--metal-check] [--native] [--verified] [--verify-fresh] [--opt-report] [--asm native\|c] [--link c\|oak\|oak-image] [--target os/arch] [--cpu name] [--opt 0..3] [--profile p] [--lines] [--debug] [--sanitize[=list]] [dir\|file.oak\|pattern]...` | `go build` | Compile a package (or one file) to an **executable**, named after the package directory unless `-o` (`--output`) says otherwise. `--entry name` selects a top-level `(): i32` function as the process entry for a C or Oak-linked executable. Calls to `main` retain their source meaning, and native entry reachability starts at the selected function. `--emit-c`, or an `-o` ending in `.c`, writes the C instead. `--link oak` realizes a program whose every body the native backend lowered with the Oak assembler alone — a static ELF on Linux, an ad-hoc signed Mach-O executable that dyld enters at `main` on darwin/arm64, a relocatable object on a freestanding target, no C compiler, no system linker (`94-assembler.md` §9); `--link oak-image` writes a standalone freestanding image with Oak's start stub (refused for darwin); the default `--link c` drives the target's C compiler, and on a freestanding target with native asm units it partially links (`-r`) the C object and the Oak companion object into the one object the build promises. `--header` and `--lean` write the exported C header and the Lean extraction alongside (`--lean-namespace Name` chooses its full namespace; `--lean-floats bits` renders `f32` arithmetic through `Oak.FloatOps`'s bit-level operations, `95-extraction.md` §3); `--metal` writes the Metal Shading Language of the package's kernels (`56-kernels.md`), an error when it declares none. `--native` lowers the bodies the native backend reaches and verifies each against its Oak body; the verdicts are cached per body in the proof-cache directory (section 3.2; `compiler/verdict_cache.go`, keyed on the lowered assembly, the Oak body, the callees it reaches, the program's declarations, and the compiler itself), and `--verify-fresh` bypasses the cache for the full check (`OAK_VERIFY_CACHE=0` does the same). `--lines` puts `#line` directives in the C so C diagnostics name Oak lines; `--debug` also writes DWARF debug information that maps the executable to Oak source lines for lldb and gdb: absolute `#line` files and the C compiler's `-g`, the `.dSYM` bundle beside the executable on macOS, debug sections kept on WASI (`90-backend.md` §10). `--debug` needs the C link: with `--link oak` or `--verified` it is refused, since the Oak assembler writes no DWARF yet. `--sanitize` instruments the executable with sanitizers (section 1a). |
+| `oak run [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [--asm native\|c] [--native] [--sanitize[=list]] [dir\|file.oak] [-- arguments]` | `go run` | Build into a temporary directory and run with this process's stdio and the arguments after the package; the program's exit status is propagated. A foreign Linux target runs through its user-mode emulator, a `wasip1/wasm32` module through Wasmtime (section 3). `--sanitize` runs the program under sanitizers (section 1a). |
 | `oak install [--profile p] [--target os/arch] [--cpu name] [--opt 0..3] [dir]` | `go install` | Build the executable into `$OAKBIN` (default `$HOME/.oak/bin`), named after the package directory. |
 | `oak vet [--profile p] [dir\|file.oak\|pattern]...` | `go vet` | Run every semantic gate without generating code and print what the checker recorded: errors, and the assumptions it could not discharge (the same list as the REPL's `:obligations`). |
-| `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU. Theorems in the test files are listed (`--list`) and counted, not discharged. |
+| `oak test [flags] [dir\|pattern]...` | `go test` | Run the package's tests (`110-testing.md`); `--target os/arch` builds them for a target and reports `built`, not run; `--device=false` records `Launch` targets' kernel launches without replaying them on the GPU; `--sanitize` runs the cases under sanitizers (section 1a). Theorems in the test files are listed (`--list`) and counted, not discharged. |
 | `oak protocol --tla Name [-o out.tla] [--cfg out.cfg] file.oak` | — | Project a protocol declaration to its TLA+ module and TLC configuration (`112-protocols.md` §4), invariant theorems included. |
 | `oak protocol --conform Name --against module.tla [--against-cfg m.cfg] [--map a=b,...] [--tlc] [--out-dir dir] [--json] file.oak` | — | Check a hand-written module against the projection (`112-protocols.md` §4a); a module outside the normal form, or any module on `--tlc`, is checked by TLC refinement with the generated modules written to `--out-dir`. |
 | `oak prove [--lean out.lean [--check]] [--cases n] [--solver oak\|go\|sat\|self] [--cross go\|none] [--witness] [--cnf dir] [dir\|file.oak]` | — | Decide the package's theorems and protocol invariants (`125-verification.md`), those of a directory's `*_test.oak` files included (§4.2 there). |
@@ -112,6 +112,84 @@ either.
 **A time limit.** `oak prove --timeout d` ends the command as a signal
 does, after the duration `d`: with exit status 124, one line on standard
 error, and no verdict for what was undecided (`125-verification.md` §4).
+
+### 1a. Sanitizers
+
+`--sanitize` on `oak build`, `oak run` and `oak test` instruments the
+emitted C with the C compiler's sanitizers. These are the LLVM compiler-rt
+runtimes; `docs/notes/sanitizers-2026-11.md` records why Oak reuses them
+rather than writing its own. A sanitizer reports what a program does wrong
+and changes nothing a correct program means (`90-backend.md` §2b). Safe Oak
+already checks its indexes, defines its arithmetic and checks its borrows,
+so the sanitizers find what is left:
+- unsafe and foreign-function assumptions, such as a `c.own` length longer
+  than the allocation behind it;
+- C undefined behavior in the emitted C, which is an emitter bug;
+- data races where Oak memory is shared with foreign threads.
+
+A bare `--sanitize` selects `address,undefined`; `--sanitize=list` names
+them; `--sanitize=false` turns them off. As a switch the flag never takes
+the next argument, so `oak test --sanitize ./...` keeps its pattern.
+
+| Sanitizer | Finds | darwin/arm64, darwin/amd64 | linux/arm64 | linux/amd64 |
+| --- | --- | --- | --- | --- |
+| `address` | out-of-bounds access, use after free, double free, use of a returned frame | yes | yes | yes |
+| `undefined` | C undefined behavior | yes | yes | yes |
+| `thread` | data races, lock-order inversions | yes | yes | yes |
+| `memory` | reads of uninitialized memory | no | yes | yes |
+| `leak` | memory never freed | no | yes | yes |
+| `hwaddress` | what `address` finds, through pointer tags | no | yes | no |
+| `elision` | an unsound check elision, a compiler bug | yes | yes | yes |
+
+**Combinations.** At most one of `address`, `hwaddress`, `thread` and
+`memory` instruments a program, since each owns its memory layout. `leak`
+combines only with `address` and `undefined`.
+
+**The elision audit.** `elision` is Oak's own sanitizer and needs no
+runtime. Every element check the checker proved unnecessary stays in the
+program, in every backend: the C reads through the checked helper instead
+of the direct access, and native bodies keep their guards and still verify.
+A correct program means the same. If a check fails where the plain build
+elided it, the proof was unsound, which is a compiler bug; this is the bug
+class behind #838, #846 and #884. The audit is compiled in, so it combines
+with every sanitizer and every target, including `core/wasm32`, `--native`,
+`--link oak` and `--emit-c`. The refusals below apply to the runtime
+sanitizers only.
+
+**Other targets.** Besides `elision`, a foreign target, a freestanding image
+or a WASI module offers `undefined` only, in trap mode with no runtime. A failed check
+there ends the program as a failed Oak check does. `core/wasm32` emits Wasm
+directly and has no C to instrument.
+
+**Refusals.** A sanitized build refuses natively lowered bodies
+(`--native`, `--link oak`, `--verified`): machine code is not instrumented,
+and a partly instrumented program gives `thread` and `memory` false
+results. `thread` and `memory` take asm units inline (`--asm c`), and an
+explicit `--asm native` is refused. `oak build --sanitize` writes an
+executable, so `--emit-c` is refused.
+
+**Compile flags.** The C is compiled with these flags after the dialect's:
+- `-fsanitize=<list>`, `-fno-sanitize-recover=all` (every report stops the
+  program) and `-fno-omit-frame-pointer`;
+- `-fno-inline`, `-fno-optimize-sibling-calls` and `-DOAK_INLINE=extern
+  inline`, so every Oak function keeps its frame;
+- with `undefined`, `-fstrict-flex-arrays=3`, so an owned array that is a
+  struct's last member is checked;
+- with `memory`, `-fsanitize-memory-track-origins=2`.
+
+A sanitized build is also a debug build (`--debug`), so a report names Oak
+files and lines.
+
+**Running.** `oak run` and `oak test` set each runtime's options variable
+(`ASAN_OPTIONS`, `UBSAN_OPTIONS`, `TSAN_OPTIONS`, `MSAN_OPTIONS`,
+`LSAN_OPTIONS`, `HWASAN_OPTIONS`) when the environment does not. The
+defaults stop at the first report and exit without Apple's crash reporter,
+check the use of a returned frame, and leave leak detection off unless
+`leak` is selected. `oak run` exits with the runtime's status and names the
+runtime on standard error, for example `oak run: AddressSanitizer reported
+an error in the program: exit status 1`. `oak test` fails the case with the
+report, and gives a sanitized case ten times the default timeout, at least
+20 seconds, unless `--timeout` is set.
 
 ## 2. Module maintenance
 

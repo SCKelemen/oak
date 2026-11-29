@@ -2,11 +2,43 @@ package compiler
 
 import (
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/diagnostic"
 )
+
+// Exercise the projected API through the verified linker's complete callee
+// check. Both overlapping matches in "abab" cross the chunk boundary.
+func TestE2EVerifiedLiteralStream(t *testing.T) {
+	requireArm64Host(t)
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("requires an ARM64 executable format supported by the Oak linker")
+	}
+	const source = `package main
+Hits: literals = { "aba", "bab" }
+chunk: [2]u8 = [97, 98]
+main: (): u32 {
+  state: [1]LiteralsCarry = [hits_carry()]
+  first: u32 = hits_feed(span(&state), view(&chunk))
+  second: u32 = hits_feed(span(&state), view(&chunk))
+  first + second
+}
+`
+	image, err := New().WithSource("stream.oak", source).WithVerifiedProfile().EmitExecutable().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "stream")
+	if err := os.WriteFile(path, image, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, hits, abnormal := runE2EBinary(t, path); abnormal || hits != 2 {
+		t.Fatalf("stream returned %d, abnormal %v, want two matches", hits, abnormal)
+	}
+}
 
 // TestE2ENativeLiteralsVerdicts pins the verifier's verdicts on the
 // literal scanner's kernel (stdlib/literals.oak): `verify_first` and
@@ -51,6 +83,22 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	if !strings.Contains(joined, "asm unit longest: proven") {
 		t.Errorf("longest must be proven; diagnostics:\n%s", joined)
 	}
+	if !strings.Contains(joined, "asm unit joined_count: proven equal to its Oak body at the bit level — 2 nested data-dependent loops coupled inductively") {
+		t.Errorf("the crossing count must be proven for all overlaps and remaining bytes; diagnostics:\n%s", joined)
+	}
+	if !strings.Contains(joined, "asm unit crossings: proven equal to its Oak body at the bit level — 3 nested data-dependent loops coupled inductively") ||
+		!strings.Contains(joined, "asm unit boundary_possible: proven equal to its Oak body at the bit level") {
+		t.Errorf("the boundary filter and the crossing search over the whole set must be proven; diagnostics:\n%s", joined)
+	}
+	carryProven := false
+	for _, info := range infos {
+		if strings.Contains(info, "asm unit copy_suffix: proven equal to its Oak body at the bit level — 2 data-dependent loops coupled inductively") && strings.Contains(info, "(all 9 result chunks)") {
+			carryProven = true
+		}
+	}
+	if !carryProven {
+		t.Errorf("the verifier must prove both copy loops and the entire returned carry; diagnostics:\n%s", joined)
+	}
 	// classify takes ten vectors: the ninth and tenth arrive on the stack
 	// (the vector class of asm.LayoutArguments), and its straight-line body
 	// is proven on both halves; its callers, which pass thirteen vectors
@@ -58,37 +106,25 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	if !strings.Contains(joined, "asm unit classify_neon_abi: proven equal to its Oak body at the bit level (128-bit vector result, both halves)") {
 		t.Errorf("classify must be proven on both halves; diagnostics:\n%s", joined)
 	}
-	for _, fn := range []string{"step_count_neon_abi", "step_first_neon_abi", "count", "find_from"} {
-		if !strings.Contains(joined, "asm unit "+fn+":") {
-			t.Errorf("%s must be lowered by the native backend; diagnostics:\n%s", fn, joined)
+	// Count scans the bulk once per group. Find keeps the earliest
+	// position across all groups before advancing to another step.
+	for _, tc := range []struct{ fn, loops string }{
+		{"count", "18"}, {"find_from", "32"}, {"step_first_neon_abi", "13"},
+	} {
+		if !strings.Contains(joined, "asm unit "+tc.fn+": proven equal to its Oak body at the bit level — "+tc.loops+" nested data-dependent loops coupled inductively") {
+			t.Errorf("%s must be proven by coupling its %s loops; diagnostics:\n%s", tc.fn, tc.loops, joined)
 		}
 	}
-	// The scanner's entry points: a fork over the group count whose two
-	// sides each run a step loop, then the tail loop both reach. The
-	// machine's paths run the sides in the Oak body's order and merge at
-	// the join once the executor sees the loop events out of layout
-	// order; a register carried on one path only is scratch on both; the
-	// coupling's candidates prefer registers read past the loop as the
-	// Oak variable is, and a wrong pairing is refuted by a valuation
-	// settled through the premise's exit facts (docs/spec/94-assembler.md
-	// §8, "count and find_from").
-	// The scalar tail also checks the candidate tables in a loop over groups.
-	for _, fn := range []string{"count", "find_from"} {
-		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 32 nested data-dependent loops coupled inductively") {
-			t.Errorf("%s must be proven by coupling its thirty-two loops; diagnostics:\n%s", fn, joined)
+	for _, fn := range []string{"feed_prepared", "feed"} {
+		proven := false
+		for _, info := range infos {
+			if strings.Contains(info, "asm unit "+fn+": proven equal to its Oak body at the bit level") &&
+				strings.Contains(info, "and the span memory it writes (c.have, c.tail)") {
+				proven = true
+			}
 		}
-	}
-	// The scanner's step functions: their group loop calls classify four
-	// times and verify_* under four conditions; the loop bodies' forks
-	// merge at their joins and the calls' loops are summarized, so the
-	// thirteen loops couple. step_first's `here == n && any(cb)` chain
-	// and `here < found ? here | found` meet the machine's negated
-	// comparisons, csets, and zero tests through the canonical rules for
-	// 1/0 values (docs/spec/94-assembler.md §8, "The scanner's step
-	// functions").
-	for _, fn := range []string{"step_count_neon_abi", "step_first_neon_abi"} {
-		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 13 nested data-dependent loops coupled inductively") {
-			t.Errorf("%s must be proven by coupling its thirteen loops; diagnostics:\n%s", fn, joined)
+		if !proven {
+			t.Errorf("%s must be proven with both fields of the next carry; diagnostics:\n%s", fn, joined)
 		}
 	}
 	if strings.Contains(joined, "left to the C backend") {

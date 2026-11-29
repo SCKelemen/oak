@@ -1,0 +1,166 @@
+package main
+
+import(testing)
+import("stream")
+
+// The named callbacks share one test fixture. Each case resets it, and the
+// runner gives each generated case its own process. The sink checks bytes
+// against the original input independently of the copy machine's counters.
+input_bytes: [257]u8
+choices: [128]u8
+input_size: u32
+choice_size: u32
+choice_at: u32
+read_at: u32
+written_at: u32
+copy_limit: u32
+source_reply: stream.Transfer
+sink_reply: stream.Transfer
+
+reset_copy: (input: []u8, tape: []u8, limit: u32): () {
+  input_size = len(input) < len(input_bytes) ? len(input) | len(input_bytes)
+  choice_size = len(tape) < len(choices) ? len(tape) | len(choices)
+  i: u32 = 0
+  while i < input_size { input_bytes[i] = input[i]; i = i + u32(1) }
+  i = u32(0)
+  while i < choice_size { choices[i] = tape[i]; i = i + u32(1) }
+  choice_at = u32(0)
+  read_at = u32(0)
+  written_at = u32(0)
+  copy_limit = limit
+  source_reply = stream.ready(u32(0))
+  sink_reply = stream.ready(u32(0))
+}
+
+// With an exhausted tape every transfer accepts the whole offer.
+choice: (): u32 {
+  choice_at >= choice_size ? { return u32(255) }
+  pick: u32 = u32(choices[choice_at])
+  choice_at = choice_at + u32(1)
+  pick
+}
+
+scheduled: (pick: u32, avail: u32): stream.Transfer {
+  width: u32 = u32(1) + pick / u32(8)
+  n: u32 = width < avail ? width | avail
+  mode: u32 = pick % u32(8)
+  mode == u32(0) ? stream.blocked(u32(0)) | mode == u32(1) ? stream.canceled(n) |
+    mode == u32(2) ? stream.failed(n, i32(-19)) | mode == u32(3) ? stream.ready(u32(0)) |
+    mode == u32(4) ? stream.blocked(n) | stream.ready(n)
+}
+
+observed: (t: stream.Transfer): stream.Transfer =
+  stream.is_ready(t.status) && t.count == u32(0) ? stream.stalled() | t
+
+copy_source: (dst: [*]u8): stream.Transfer {
+  remaining: u32 = copy_limit - read_at
+  want: u32 = remaining < u32(11) ? remaining | u32(11)
+  test_check(read_at == written_at && len(dst) == want && want > u32(0), u32(510))
+  test_check(stream.is_ready(source_reply.status) && stream.is_ready(sink_reply.status), u32(511))
+  available: u32 = input_size - read_at
+  n: u32 = len(dst) < available ? len(dst) | available
+  t: stream.Transfer = scheduled(choice(), n)
+  i: u32 = 0
+  while i < t.count { dst[i] = input_bytes[read_at + i]; i = i + u32(1) }
+  read_at = read_at + t.count
+  read_at == input_size && stream.is_ready(t.status) ? { t = stream.ended(t.count) }
+  source_reply = observed(t)
+  t
+}
+
+copy_sink: (part: []u8): stream.Transfer {
+  test_check(len(part) == read_at - written_at && len(part) > u32(0) && stream.is_ready(sink_reply.status), u32(512))
+  i: u32 = 0
+  while i < len(part) {
+    test_check(part[i] == input_bytes[written_at + i], u32(513))
+    i = i + u32(1)
+  }
+  t: stream.Transfer = scheduled(choice(), len(part))
+  written_at = written_at + t.count
+  sink_reply = observed(t)
+  t
+}
+
+status_id: (s: stream.Status): u32 =
+  s ? | .Ready => u32(0) | .End => u32(1) | .Blocked => u32(2) |
+    .Canceled => u32(3) | .Failed => u32(4) | .Stalled => u32(5)
+
+check_copy: (input: []u8, tape: []u8, limit: u32): () {
+  reset_copy(input, tape, limit)
+  buf: [1]stream.CopyBuffer[11]
+  c: stream.Copy = stream.copy_begin(u64(limit))
+  while true {
+    c = stream.copy_run(copy_source, copy_sink, span(&buf), c)
+    test_check(c.taken == u64(read_at) && c.given == u64(written_at) && c.limit == u64(limit), u32(514))
+    test_check(c.lo <= c.hi && c.hi <= u32(11) && c.hi - c.lo == read_at - written_at, u32(515))
+    test_check(status_id(c.source) == status_id(source_reply.status) && c.source_cause == source_reply.cause, u32(516))
+    test_check(status_id(c.sink) == status_id(sink_reply.status) && c.sink_cause == sink_reply.cause, u32(517))
+    i: u32 = c.lo
+    while i < c.hi {
+      test_check(buf[0].data[i] == input_bytes[written_at + (i - c.lo)], u32(518))
+      i = i + u32(1)
+    }
+    !stream.is_ready(c.sink) ? {
+      c = stream.copy_resume_sink(c)
+      sink_reply = stream.ready(u32(0))
+    } | {
+      eof: Bool = c.source ? | .End => true | _ => false
+      eof || written_at == limit ? {
+        expected: u32 = input_size < limit ? input_size | limit
+        test_check(read_at == expected && written_at == expected, u32(519))
+        return
+      }
+      test_check(!stream.is_ready(c.source), u32(520))
+      c = stream.copy_resume_source(c)
+      source_reply = stream.ready(u32(0))
+    }
+  }
+}
+
+PropertyStreamCopy: (src: []u8): () { check_copy(src, str_bytes(""), len(src) + u32(1)) }
+
+SimStreamCopyStops: (tape: []u8): () {
+  check_copy(str_bytes("partial reads and writes\r\n\x00end"), tape, u32(27))
+}
+
+FuzzStreamCopy: (data: []u8): () {
+  mid: u32 = len(data) / u32(2)
+  limit: u32 = mid > u32(0) ? u32(data[0]) | u32(0)
+  check_copy(data[mid:len(data)], data[u32(0):mid], limit)
+}
+
+no_read: (dst: [*]u8): stream.Transfer { test_check(false, u32(521)); stream.stalled() }
+no_write: (part: []u8): stream.Transfer { test_check(false, u32(522)); stream.stalled() }
+bad_read: (dst: [*]u8): stream.Transfer = stream.ready(len(dst) + u32(1))
+bad_write: (part: []u8): stream.Transfer = stream.ready(len(part) + u32(1))
+
+last_byte: (dst: [*]u8): stream.Transfer {
+  dst[0] = u8(225)
+  stream.ended(u32(1))
+}
+
+take_byte: (part: []u8): stream.Transfer {
+  test_check(len(part) == u32(1) && part[0] == u8(225), u32(523))
+  stream.ready(u32(1))
+}
+
+TestStreamCopyBoundaries: (): () {
+  buf: [1]stream.CopyBuffer[1]
+  c: stream.Copy = stream.copy_run(no_read, no_write, span(&buf), stream.copy_begin(u64(0)))
+  test_check(c.taken == u64(0) && c.given == u64(0) && stream.is_ready(c.source) && stream.is_ready(c.sink), u32(524))
+  buf[0].data[0] = u8(183)
+  c = stream.copy(bad_read, no_write, span(&buf))
+  test_check(status_id(c.source) == u32(4) && c.source_cause == i32(0) && c.taken == u64(0) && c.hi == u32(0), u32(525))
+  c = stream.copy(last_byte, bad_write, span(&buf))
+  test_check(status_id(c.source) == u32(1) && status_id(c.sink) == u32(4) && c.sink_cause == i32(0) && c.given == u64(0), u32(526))
+  c = stream.copy_run(no_read, no_write, span(&buf), c)
+  test_check(c.taken == u64(1) && c.given == u64(0) && c.hi - c.lo == u32(1), u32(527))
+  c = stream.copy_run(no_read, take_byte, span(&buf), stream.copy_resume_sink(c))
+  test_check(status_id(c.source) == u32(1) && stream.is_ready(c.sink) && c.given == u64(1) && c.lo == c.hi, u32(528))
+  top: u64 = u64(18446744073709551615)
+  c = stream.copy_begin(top)
+  c.taken = top - u64(1)
+  c.given = c.taken
+  c = stream.copy_run(last_byte, take_byte, span(&buf), c)
+  test_check(c.taken == top && c.given == top && c.lo == c.hi, u32(529))
+}

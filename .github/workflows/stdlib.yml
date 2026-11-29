@@ -46,12 +46,24 @@ jobs:
         run: go test ./serialize -run TestGoldenCorpusMatches -count=1
       - name: Test runtime string views
         run: go test ./compiler -run '(TestE2EStringViews|TestStringViews)' -count=1
-      - name: Check buffered lines against Go and replay chunked reads
+      - name: Check buffered I/O against Go and replay short transfers
         run: |
           go test ./compiler -run '^TestE2EStdlibBufio' -count=1
           go run . test --run '^(Test|Property)Bufio' --seed 42 examples/text
-          go run . test --sim '^SimBufioShortReads$' --seed 42 --runs 500 examples/text
-          go run . test --fuzz '^FuzzBufioLines$' --seed 42 --runs 1000 examples/text
+          go run . test --sim '^SimBufio(ShortReads|ReaderRefills|WriterStops)$' --seed 42 --runs 500 examples/text
+          go run . test --fuzz '^FuzzBufio(Lines|Reader|Writer)$' --seed 42 --runs 1000 examples/text
+      - name: Check stream copying across short transfers and retries
+        run: |
+          go test ./compiler -run '^TestE2EStdlibStreamCopy' -count=1
+          go run . test --run '^(Test|Property)StreamCopy' --seed 42 examples/io/streamcopy/tests
+          go run . test --sim '^SimStreamCopyStops$' --seed 42 --runs 500 examples/io/streamcopy/tests
+          go run . test --fuzz '^FuzzStreamCopy$' --seed 42 --runs 1000 examples/io/streamcopy/tests
+      - name: Check limited readers across adjacent frames and source stops
+        run: |
+          go test ./compiler -run '^TestE2E(StdlibStreamLimited|ClosureCaptureNamesAcrossCalls)' -count=1
+          go run . test --run '^(Test|Property)LimitedReader$' --seed 42 examples/io/framecrc/tests
+          go run . test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
+          go run . test --sanitize --fuzz '^FuzzLimitedReader$' --seed 42 --runs 1000 examples/io/framecrc/tests
       - name: Test strings
         run: go test ./compiler -run 'TestE2EStdlibText' -count=1
       - name: Test strconv

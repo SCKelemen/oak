@@ -87,6 +87,10 @@ type Options struct {
 	// cache (compiler/verdict_cache.go): the full check, for a release or
 	// a doubt about the cache.
 	VerifyFresh bool
+	// ElisionAudit keeps every element check the checker proved
+	// unnecessary, in every backend (typechecker.SetElisionAudit;
+	// `--sanitize=elision`, docs/spec/115-tooling.md section 1a).
+	ElisionAudit bool
 	// InlineHelpers runs the source-level inlining of private leaf helpers
 	// on validated source before specialization (compiler/inline.go, docs/spec/90-backend.md
 	// section 9), so the caller's extent facts prove the helper's element
@@ -328,6 +332,14 @@ func (comp Compilation) WithDebugInfo() Compilation {
 	return comp
 }
 
+// WithElisionAudit returns a compilation that keeps every element check
+// the checker proved unnecessary (`--sanitize=elision`): a check that
+// fails where a plain build elided it shows an unsound proof.
+func (comp Compilation) WithElisionAudit() Compilation {
+	comp.options.ElisionAudit = true
+	return comp
+}
+
 // WithNativeAsm encodes asm units with the Oak assembler into a companion
 // object (docs/spec/94-assembler.md §9); the emitted C keeps only their
 // prototypes. Link the object of EmitAsmObject with the compiled C.
@@ -514,6 +526,11 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if err := loadStandardLibrary(tree); err != nil {
 			return nil, err
 		}
+		// Effect names are resolved on the program as written, where a
+		// generic function still carries its clauses whether or not it is
+		// instantiated (compiler/effect_names.go). They are reported with
+		// the other effect diagnostics, after typing.
+		effectNameDiagnostics, effectRows := readEffectNames(tree.Root)
 		// Protocol declarations (compiler/protocols.go) project into the
 		// types and functions the rest of the pipeline sees, and into the
 		// resource facts checked after typing.
@@ -595,6 +612,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// A protocol's states and facts may index a type as phantom
 			// markers (typechecker/unknown_types.go).
 			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
+			tc.SetElisionAudit(comp.options.ElisionAudit)
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
@@ -681,6 +699,14 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			rewriteOperatorCalls(tree.Root, tc)
 		}
 
+		// static_assert (compiler/static_assert.go): Oak decides every claim
+		// here, with its own arithmetic and layout model, before the first
+		// backend runs, so a false claim is the same diagnostic on every
+		// lane and a claim that holds reaches none of them.
+		if err := comp.gate("static_assert", decideStaticAsserts(tree.Root, tc), tree.Modules); err != nil {
+			return nil, err
+		}
+
 		// The native backend lowers the ordinary functions it reaches into
 		// checked, verified asm functions beside the units
 		// (docs/spec/94-assembler.md §9).
@@ -740,7 +766,7 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		if tree.Modules != nil {
 			steady = applySteadyEntries(tree.Root, tree.Modules.Steady)
 		}
-		effectDiagnostics := analyzeEffects(tree.Root, steady, tc)
+		effectDiagnostics := append(effectNameDiagnostics, analyzeEffects(tree.Root, steady, effectRows, tc)...)
 		model.Diagnostics = append(model.Diagnostics, effectDiagnostics...)
 		if err := comp.gate("effects", effectDiagnostics, tree.Modules); err != nil {
 			return nil, err

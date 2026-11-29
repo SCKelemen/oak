@@ -2,10 +2,9 @@
 
 Status: normative for the `stream` package; a first increment, marked
 direction in `STABILITY.md`. The package, its in-memory realization, the
-progress and copy machines, `read_full` and `write_all`, and the
+progress and copy machines, `read_limited`, `read_full`, `write_all`, `copy`, and the
 transfer-returning operations of `streamnative` and `streamsim` are
-implemented. A library-level `copy` call and a port in the sense of
-`120-io.md` are proposals (§8).
+implemented. A port in the sense of `120-io.md` is proposed in §8.
 
 ## 1. Position
 
@@ -127,6 +126,35 @@ record.
 - **Concurrency.** Single caller; the spans are exclusive borrows.
 - **Security.** Lengths are `u32`; the destination index of `write` is
   formed in `u64`, so no index wraps. No side-channel claim.
+
+### 3.1 Reading a length-delimited region
+
+`read_limited(remaining, from, dst)` gives a consumer access to a prefix of
+a shared source. Initialize the one-element `u64` span to the declared byte
+length and reuse it across calls. The helper holds no reference to the source
+and reads directly into the caller's destination.
+
+```oak
+remaining: [1]u64 = [1024]
+chunk: [4096]u8
+t: stream.Transfer = stream.read_limited(span(&remaining), read_stdin, span(&chunk))
+```
+
+| Condition | Result |
+| --- | --- |
+| Empty destination, including an exhausted limit | `Ready(0)`. The source receives no call. |
+| Nonempty destination with zero remaining | `End(0)`. The source receives no call. |
+| Bytes remain | One call offers exactly `min(remaining[0], len(dst))` bytes. A valid count reduces the remaining budget by that count. |
+| The source stops after delivering bytes | The returned transfer keeps both the count and the source's status and cause. A short source leaves a positive remainder. |
+| The source returns `Ready(0)` on a nonempty offer | `Stalled(0)`. The budget stays intact. |
+| The source reports more than it was offered | `Failed(0)` with cause zero. The budget stays intact. Treat the callback's output for that call as unconfirmed. |
+
+A successful read that uses the last byte keeps its source status. A subsequent
+nonempty call returns EOF even if the underlying source already has the next
+message waiting. An application may retry a stopped source by passing the
+same counter back. A callback can capture a local in-memory cursor or call
+a native reader. The adapter uses constant space and performs no payload copy.
+[Framed CRC-32C example](../../examples/io/framecrc/main.oak) · [Replayable tests](../../examples/io/framecrc/tests/limited_test.oak)
 
 ## 4. Bounded helpers
 
@@ -254,6 +282,45 @@ while stream.copy_active(c) {
   constant work per transfer. A consumer whose source can read straight
   into the sink's storage uses `read_full` instead and copies once.
 
+### 4.3 Copying an entire stream or a bounded prefix
+
+`copy(from, into, scratch)` drives the machine to EOF, an endpoint stop, or
+the largest representable byte count (`2^64 - 1`). The caller owns one
+`CopyBuffer[N]` with positive capacity. The source receives a writable
+span and the sink receives a read-only view of the same storage. Each
+borrow lasts for its callback. The driver allocates no additional payload
+buffer. A fresh call starts a new transfer. The generic driver accepts named
+callbacks and captureless function values. An application can use the step
+machine in §4.2 to keep its own local context at each I/O call.
+
+```oak
+scratch: [1]stream.CopyBuffer[32768]
+c: stream.Copy = stream.copy(read_stdin, write_stdout, span(&scratch))
+```
+
+For a bounded copy, start with
+`stream.copy_run(from, into, span(&scratch), stream.copy_begin(limit))`.
+A zero limit makes zero callback calls. Reaching the limit leaves the next
+source byte untouched. A short ready transfer continues immediately. The
+source and sink each keep their last status and cause, including a stop that
+arrives together with the final bytes.
+
+After handling a stop, pass the returned state and the same scratch to
+`copy_run`. Explicitly rearm the endpoint you are retrying or replacing
+with `copy_resume_source(c)` or `copy_resume_sink(c)`. A blocked sink has
+priority until its pending bytes have drained. Retrying the sink preserves
+a simultaneous EOF or failure on the source. Passing a stopped state back
+unchanged makes zero calls. Consume or retain any unsent bytes at
+`scratch[0].data[c.lo:c.hi]` before reusing the buffer for another copy.
+
+The driver validates each callback result before it enters the copy
+machine. A count greater than the offered length is a failure with cause
+zero and zero confirmed bytes for that call. A rejected read queues no
+bytes. A rejected write retains the full offered suffix. A zero-byte ready
+transfer on a nonempty request yields `Stalled`. The application decides
+how to recover from an endpoint that violates the transfer contract.
+[Compiled example](../../examples/io/streamcopy/main.oak) · [Replayable tests](../../examples/io/streamcopy/tests/copy_test.oak)
+
 ## 5. The simulated and native operations
 
 ```oak
@@ -347,13 +414,6 @@ no dynamic dispatch from a static constraint):
 
 ## 8. Not provided, and proposed
 
-- **A library `copy(from, into, scratch, limit)` call.** It cannot be
-  written today: the function holds the scratch only as a span, the sink
-  takes a view, and a span cannot be passed where a view is expected. The
-  consumer that owns the scratch array writes the loop of §4.2 with
-  `view(&scratch)` and `span(&scratch)`. Proposal: a read-only reborrow of
-  a span for the duration of a call (`50-borrowing.md`), after which `copy`
-  is that loop.
 - **Record state for the in-memory realization.** A function literal
   captures spans of scalars only, so `[*]Reader` could not be captured and
   the helpers could not be specialized over it. Proposal: admit spans and
@@ -438,12 +498,25 @@ no dynamic dispatch from a static constraint):
   copied bytes in order, and every other destination byte unchanged). Not
   proved: `read_full` and `write_all` over an arbitrary realization or over
   the in-memory one (the machine laws are what bound them), the copy loop
-  as a whole (it is consumer text), anything about `streamsim` or
+  as a whole over arbitrary callbacks, anything about `streamsim` or
   `streamnative`, and substitution, which is tested.
+- **Limited reader.** Lean proves the exact window size, preservation of
+  the source outcome on valid positive reads, and conservation of the byte
+  budget for all callback results. The extracted filling source also leaves
+  the destination unchanged on empty and exhausted reads. Native tests use
+  Go's limited reader and CRC-32C as the oracle for consecutive frames.
+- **Copy driver.** `copy_resume_endpoints` proves retry preserves the held
+  interval and the other endpoint's outcome. `copy_checked_eq`,
+  `copy_rejects_read_overcount`, and `copy_rejects_write_overcount` prove
+  which bytes enter or leave the queue after an invalid count. Compiled
+  tests compare regular-file output with Go, exercise native descriptor
+  errors, and detect two seeded mutations. Oak simulations vary read and
+  write sizes and statuses and check every offered byte across retries.
+
 - **Refined:** not yet. The extraction-to-backend correspondence is the
   trusted step of `95-extraction.md`; the package is not in the
   faithfulness corpus.
 
-Benchmarks are not committed: the timings taken while writing this chapter
-came from a machine under heavy unrelated load and are not evidence. The
-claims of §7 are structural, read from the emitted C and the assembly.
+The cost descriptions in §7 come from the emitted C and assembly. The
+end-to-end benchmark runs the compiled binary copy example alongside C and
+Go programs with the same scratch capacity. [Benchmark instructions](../../benchmarks/stdlib/README.md)

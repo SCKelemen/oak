@@ -544,3 +544,200 @@ main: (): i32 {
 		}
 	}
 }
+
+func TestE2EStdlibTextTwoWaySearchAndLinearCursors(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(textTestPrelude + `
+naive_find_from: (src: []u8, needle: []u8, start: u32): Option[u32] {
+  found: Bool = false
+  at: u32 = start
+  while !found && bytes_range_fits(len(src), at, len(needle)) {
+    found = text_match_at(src, needle, at)
+    !found ? { at = at + u32(1) }
+  }
+  found ? { .Some(at) } | { .None }
+}
+naive_last_index: (src: []u8, needle: []u8): Option[u32] {
+  len(needle) > len(src) ? { .None } | {
+    at: u32 = len(src) - len(needle)
+    searching: Bool = true
+    found: Bool = false
+    while searching {
+      found = text_match_at(src, needle, at)
+      searching = !found && at > u32(0)
+      searching ? { at = at - u32(1) }
+    }
+    found ? { .Some(at) } | { .None }
+  }
+}
+main: (): i32 {
+`)
+	haystacks := []string{
+		"",
+		"a",
+		"aa",
+		"ab",
+		"ba",
+		"ababababa",
+		"aabaaabaaabaabaa",
+		"babbababbaba",
+		"abcabcabdabcabcabc",
+		"aaaaabaaaaab",
+		"baaaaabaaaaa",
+		"é😀é😀éaé😀",
+		"a\x00a\x00b\x00a\x00",
+	}
+	needles := []string{
+		"",
+		"a",
+		"b",
+		"aa",
+		"ab",
+		"ba",
+		"bb",
+		"aaa",
+		"aab",
+		"aba",
+		"abb",
+		"baa",
+		"bab",
+		"bba",
+		"abaa",
+		"baab",
+		"abab",
+		"ababa",
+		"aabaa",
+		"abaaba",
+		"babab",
+		"aaaaab",
+		"baaaaa",
+		"abcabc",
+		"é😀é",
+		"😀é",
+		"\x00a\x00",
+		"missing",
+	}
+	for _, h := range haystacks {
+		src.WriteString("true ? {\n")
+		writeTextView(&src, "h", h)
+		for _, nd := range needles {
+			src.WriteString("true ? {\n")
+			writeTextView(&src, "nd", nd)
+			src.WriteString("assert(option_or(text_last_index(h, nd), u32(4294967295)) == option_or(naive_last_index(h, nd), u32(4294967295)))\n")
+			src.WriteString("st: u32 = 0\nwhile st <= len(h) + u32(1) {\n  assert(option_or(text_find_from(h, nd, st), u32(4294967295)) == option_or(naive_find_from(h, nd, st), u32(4294967295)))\n  st = st + u32(1)\n}\n")
+			src.WriteString("}\n")
+		}
+		src.WriteString("}\n")
+	}
+	// Hostile periodic / near-match cases that were quadratic before Two-Way.
+	src.WriteString(`
+true ? {
+  hay: [20000]u8
+  needle_end: [10001]u8
+  needle_start: [10001]u8
+  i: u32 = 0
+  while i < u32(20000) { hay[i] = u8(97); i = i + u32(1) }
+  i = u32(0)
+  while i < u32(10000) { needle_end[i] = u8(97); i = i + u32(1) }
+  needle_end[10000] = u8(98)
+  needle_start[0] = u8(98)
+  i = u32(1)
+  while i < u32(10001) { needle_start[i] = u8(97); i = i + u32(1) }
+  assert(option_or(text_index(view(&hay), view(&needle_end)), u32(4294967295)) == u32(4294967295))
+  assert(option_or(text_last_index(view(&hay), view(&needle_end)), u32(4294967295)) == u32(4294967295))
+  assert(option_or(text_index(view(&hay), view(&needle_start)), u32(4294967295)) == u32(4294967295))
+  assert(option_or(text_last_index(view(&hay), view(&needle_start)), u32(4294967295)) == u32(4294967295))
+  hay[19999] = u8(98)
+  assert(option_or(text_index(view(&hay), view(&needle_end)), u32(4294967295)) == u32(9999))
+  assert(option_or(text_last_index(view(&hay), view(&needle_end)), u32(4294967295)) == u32(9999))
+}
+// Cursor validation: invalid UTF-8 fails both at next==0 and at nonzero next.
+true ? {
+  bad_tail: [4]u8 = [4]u8{ u8(97), u8(44), u8(255), u8(98) }
+  comma: [1]u8 = [1]u8{ u8(44) }
+  c0: [1]TextSplitCursor
+  assert(range_code(text_split_next(span(&c0), view(&bad_tail), view(&comma))) == u32(1))
+  assert(c0[0].next == u32(0) && !c0[0].done)
+  c1: [1]TextSplitCursor
+  c1[0] = TextSplitCursor { next: u32(2), done: false }
+  assert(range_code(text_split_next(span(&c1), view(&bad_tail), view(&comma))) == u32(1))
+  assert(c1[0].next == u32(2) && !c1[0].done)
+  bad_space: [4]u8 = [4]u8{ u8(97), u8(32), u8(255), u8(98) }
+  f0: [1]TextSplitCursor
+  assert(range_code(text_fields_next(span(&f0), view(&bad_space))) == u32(1))
+  f1: [1]TextSplitCursor
+  f1[0] = TextSplitCursor { next: u32(2), done: false }
+  assert(range_code(text_fields_next(span(&f1), view(&bad_space))) == u32(1))
+  assert(f1[0].next == u32(2) && !f1[0].done)
+}
+// Linear split/fields iteration over 20,000 bytes.
+true ? {
+  buf: [20000]u8
+  i: u32 = 0
+  while i < u32(20000) { buf[i] = (i & u32(1)) == u32(0) ? u8(97) | u8(44); i = i + u32(1) }
+  sep: [1]u8 = [1]u8{ u8(44) }
+  st: [1]TextSplitCursor
+  count: u32 = 0
+  more: Bool = true
+  while more {
+    text_split_next(span(&st), view(&buf), view(&sep)) ?
+      | .Ok(r) => { count = count + u32(1) }
+      | .Err(e) => { more = false }
+  }
+  assert(count == u32(10001))
+  assert(range_code(text_split_next(span(&st), view(&buf), view(&sep))) == u32(7))
+}
+42
+}
+`)
+	runTextTest(t, "texttwoway", src.String())
+}
+
+func TestE2EStdlibTextUnicodeTablesPrivate(t *testing.T) {
+	cases := []struct {
+		name   string
+		source string
+	}{
+		{
+			name: "unicode_lower_table",
+			source: `package main
+import("unicode")
+main: (): i32 {
+  unicode.unicode_lower_table[2] = u32(122)
+  0
+}
+`,
+		},
+		{
+			name: "normalize_props_table",
+			source: `package main
+import("normalize")
+main: (): i32 {
+  normalize.normalize_props_table[0] = u32(0)
+  0
+}
+`,
+		},
+		{
+			name: "grapheme_table",
+			source: `package main
+import("grapheme")
+main: (): i32 {
+  grapheme.grapheme_table[0] = u32(0)
+  0
+}
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeModule(t, map[string]string{
+				"oak.mod":  "module example.com/privtable\noak 0.1.0\n",
+				"main.oak": tc.source,
+			})
+			if _, err := New().WithPackageDir(root).EmitC().Get(); err == nil {
+				t.Fatalf("%s must not be exported or mutable from outside its package", tc.name)
+			}
+		})
+	}
+}

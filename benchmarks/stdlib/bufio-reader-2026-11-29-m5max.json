@@ -1,0 +1,327 @@
+{
+  "metadata": {
+    "schema": "oak-stdlib-benchmark-v1",
+    "mode": "resident corpus, steady state",
+    "scale": 1.0,
+    "samples": 11,
+    "only": "bufio/reader_mixed",
+    "machine": "arm64",
+    "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M5 Max",
+    "logical_cpu_count": 18,
+    "oak": {
+      "sha": "bb9d960895d26e5f1e2b69c2c53c2088e42919f2",
+      "tracked_changes": false
+    },
+    "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "go": "go version go1.27.3 darwin/arm64",
+    "flags": [
+      "-O2"
+    ],
+    "allocation_counts": null,
+    "core_affinity": "not controlled",
+    "cache_flush": false,
+    "generated_c_sha256": {
+      "bufio": "bbae0bdb0963cfcef9361c1ea3c775b71affe86e308648b286ad48e78215b7b0"
+    },
+    "commands": [
+      [
+        "go",
+        "run",
+        ".",
+        "build",
+        "-o",
+        "<build>/oak_bufio.c",
+        "<repo>/benchmarks/stdlib/oak/bufio"
+      ],
+      [
+        "cc",
+        "-std=c99",
+        "-O2",
+        "-I<build>",
+        "-I<repo>/benchmarks/stdlib",
+        "<repo>/benchmarks/stdlib/runner.c",
+        "<repo>/benchmarks/stdlib/bridge_bufio.c",
+        "-o",
+        "<build>/bench_bufio"
+      ],
+      [
+        "<build>/bench_bufio",
+        "1.0",
+        "11",
+        "bufio/reader_mixed"
+      ],
+      [
+        "go",
+        "run",
+        "./benchmarks/stdlib/goref",
+        "1.0",
+        "11",
+        "bufio/reader_mixed"
+      ]
+    ]
+  },
+  "summary": {
+    "bufio/reader_mixed": {
+      "oak": {
+        "median_ns": 247000,
+        "median_ns_per_item": 25.132275132275133,
+        "median_mb_per_second": 16964.526315789473,
+        "items": 9828,
+        "bytes": 4190238,
+        "runs": 11
+      },
+      "go": {
+        "median_ns": 261958,
+        "median_ns_per_item": 26.654253154253155,
+        "median_mb_per_second": 15995.839027630382,
+        "items": 9828,
+        "bytes": 4190238,
+        "runs": 11
+      },
+      "oak_over_go_time": 0.9428992433901617
+    }
+  },
+  "preflight": {
+    "oak": {
+      "bufio/reader_mixed": {
+        "event": "preflight",
+        "workload": "bufio/reader_mixed",
+        "items": 9828,
+        "bytes": 4190238,
+        "checksum": 16592512993283729460,
+        "side": "oak"
+      }
+    },
+    "go": {
+      "bufio/reader_mixed": {
+        "event": "preflight",
+        "workload": "bufio/reader_mixed",
+        "items": 9828,
+        "bytes": 4190238,
+        "checksum": 16592512993283729460
+      }
+    }
+  },
+  "samples": [
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 0,
+      "ns": 246000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 1,
+      "ns": 247000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 2,
+      "ns": 285000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 3,
+      "ns": 247000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 4,
+      "ns": 259000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 5,
+      "ns": 262000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 6,
+      "ns": 246000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 7,
+      "ns": 244000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 8,
+      "ns": 247000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 9,
+      "ns": 245000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "oak",
+      "sample": 10,
+      "ns": 246000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "ns": 261958,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 1,
+      "ns": 250917,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 2,
+      "ns": 246042,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 3,
+      "ns": 247000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 4,
+      "ns": 250458,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 5,
+      "ns": 252458,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 6,
+      "ns": 276333,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 7,
+      "ns": 308000,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 8,
+      "ns": 294542,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 9,
+      "ns": 291458,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    },
+    {
+      "event": "sample",
+      "workload": "bufio/reader_mixed",
+      "backend": "go",
+      "sample": 10,
+      "ns": 294291,
+      "items": 9828,
+      "bytes": 4190238,
+      "checksum": 16592512993283729460
+    }
+  ]
+}
