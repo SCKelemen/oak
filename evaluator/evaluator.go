@@ -1192,8 +1192,12 @@ func matchesPattern(obj object.Object, pattern ast.Pattern) bool {
 func matchesLiteral(obj object.Object, literal ast.Expression) bool {
 	switch lit := literal.(type) {
 	case *ast.IntegerLiteral:
-		if intObj, ok := obj.(*object.Integer); ok {
-			return intObj.Value == lit.Value
+		switch n := obj.(type) {
+		case *object.Integer:
+			return n.Value == lit.Value
+		case *object.U128:
+			// Source integer literals cover at most the low 64 bits.
+			return n.Hi == 0 && n.Lo == lit.Magnitude()
 		}
 	case *ast.Boolean:
 		if boolObj, ok := obj.(*object.Boolean); ok {

@@ -4229,7 +4229,7 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 				if tc.literalFits(intLit, prim.Name) {
 					return expectedType
 				}
-				tc.addError(p.Value, "pattern literal %d does not fit in scrutinee type %s", intLit.Value, expectedType)
+				tc.addCodedError(p.Value, CodeLiteralRange, "pattern literal %s does not fit in scrutinee type %s", intLit.Token.Literal, expectedType)
 				return nil
 			}
 		}
