@@ -1190,8 +1190,8 @@ itself only on real threads (below).
 
 ### Linearizability
 
-`History` holds up to 64 operations (`thread`, `kind`, `arg`, `ret`, and
-the invocation and response times). Under the scheduler a test records
+`History` holds up to 64 operations (`thread`, `kind`, `arg`, `ret`, the
+invocation and response times, and a `key` and an `outcome`, below). Under the scheduler a test records
 with `invoke` and `respond`, which stamp a logical clock; from real
 threads the per-thread logs of `testing/stress` are merged with
 `history_add`. `linearizable(history, linearizer, init, model, budget)`
@@ -1208,6 +1208,44 @@ step budget ran out. `check_linearizable` fails on anything but
 Operations whose times touch are concurrent, so a coarse clock can hide a
 violation but not invent one. On `VIOLATION`, `stuck` is the longest
 partial linearization reached — where to look, not a minimal window.
+
+**Outcomes.** An operation carries how it ended (`Op.outcome`).
+`simulation.OK` (the default of `invoke`): it took effect and `ret` is its
+result. `simulation.FAILED` (`respond_failed`): it is known not to have
+taken effect — a refused request, an aborted transaction. It stays in the
+history as a record; no checker places it, shows it to a model, waits for
+it, or orders anything after it, and a witness that contains it is
+refused. `simulation.INDETERMINATE`: the caller gave up without learning
+— the operation may have taken effect at any time after its invocation,
+including after the caller stopped waiting, or never. It is treated as an
+operation that never responded, whatever time it carries, and reaches the
+model as a pending one. A failure is a claim the recorder must be able to
+make: an error whose effect is not known (a timeout, a broken connection)
+is indeterminate, not failed, and recording it as failed can hide a
+violation.
+
+**Keys.** `Op.key` names the object an operation acts on (`invoke_key`;
+`invoke` uses key 0). `linearizable_per_key` checks each key's operations,
+in history order, against the model of one object from `init`, with
+`budget` steps a key. Linearizability is local (Herlihy and Wing 1990,
+Theorem 1): the history is linearizable exactly when every object's
+sub-history is — provided the objects are independent, which is the
+caller's declaration about the model. A model with an operation that
+reads or writes more than one key must be checked whole. The result is
+`VIOLATION` if some key's operations are not linearizable (`key` in the
+`Linearizer` names it), else `UNKNOWN` if some key's search ran out of
+budget, else `LINEARIZABLE`; no single witness order is produced. The
+search is exponential in the operations open at once on one object, so a
+keyed history the whole-history search cannot finish is decided key by
+key: sixty operations on six registers with fifty-four writes open at once
+are decided in about twelve thousand steps key by key, and are undecided
+after two million steps as one history (`benchmarks/testing`, `keyed/*`).
+
+**Bounds.** A `History` holds 64 operations in all, keyed or not, and a
+search places at most 64: the placed set is one `u64`, which is also half
+of a memo entry. The bound was not lifted. Per-key checking removes the
+cost that made 64 operations too many to search, not the capacity of the
+record; a test that needs more operations records several histories.
 
 ### Real threads
 

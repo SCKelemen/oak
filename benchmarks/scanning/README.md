@@ -84,6 +84,12 @@ Every run returned 64 matches. In separate 64 MiB whole-buffer runs,
 the 16-, 64-, and 256-literal results on both hosts were within 5% of
 baseline and agreed on all three counts.
 
+Replacing the final window’s lookup table with two constant byte shuffles
+reduced its ARM64 body from 195 to 185 instructions and its stack frame from
+400 to 384 bytes. The direct Wasm scanner shrank from 19,260 to 19,197
+bytes. Against `d44d94f6`, the 16-byte streaming benchmark above took
+1.311 → 1.217 ms in Node 22 on macOS and 1.433 → 1.318 ms on Linux ARM64.
+
 ## What the numbers say
 
 - The winning structure is Hyperscan's Teddy: literals hashed into eight

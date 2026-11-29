@@ -106,7 +106,7 @@ type span struct {
 	// so the callee's clobber of x0–x17 never touches it.
 	argBase, argLen int
 	// frameLen: the constant length of a span bound over an owned frame
-	// array (`span(&buf)` / `view(&buf)`), 0 for any other span. Its base
+	// array or a fixed subrange, 0 for any other span. Its base
 	// is a frame address to the checker, whose frame idioms (a frame array
 	// access, the element region of a frame array of records) take a
 	// constant index guard `cmp wI, #N` — the length register would leave
@@ -118,7 +118,7 @@ type span struct {
 	// guard compares against this copy (nativegen/rv64.go).
 	norm int
 	// array: for a local view or span over an owned array of the frame
-	// (`whole: []u32 = view(&buf)`), the array itself. Its elements are
+	// (`whole: []u32 = view(&buf)`), the array or its fixed subrange. Its elements are
 	// reached through the array's own idiom — the frame address and the
 	// constant guard — since the pair's base register carries a frame
 	// address the checker forgets at the first call, not a span fact.
@@ -5211,6 +5211,12 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		if err != nil {
 			return span{}, false, err
 		}
+		if !srcOwned {
+			defer func() {
+				g.release(src.baseReg)
+				g.release(src.lenReg)
+			}()
+		}
 		if target != nil && (!sameElements(src, *target) || (target.writable && !src.writable)) {
 			return span{}, false, unsupported("subslice of %s does not fit the span type", call.Arguments[0].String())
 		}
@@ -5226,6 +5232,13 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 			if typ != u32 {
 				return span{}, false, unsupported("a subslice bound of type %s (the native subset takes u32)", typ.name)
 			}
+		}
+		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
+		if part := g.fixedFrameSubslice(src, call.Arguments[1], call.Arguments[2]); part != nil {
+			g.emit("add", xr(baseReg), sp(), imm(g.slotMem(part.offset).Offset))
+			g.constant(lenReg, uint64(part.length), u32)
+			out.array, out.frameLen = part, part.length
+			return out, false, nil
 		}
 		start, err := g.expr(call.Arguments[1], &u32)
 		if err != nil {
@@ -5251,14 +5264,44 @@ func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg
 		g.release(rest)
 		g.release(count)
 		g.release(start)
-		if !srcOwned {
-			g.release(src.baseReg)
-			g.release(src.lenReg)
-		}
-		out.elem, out.elemLayout, out.writable = src.elem, src.elemLayout, src.writable
 		return out, false, nil
 	}
 	return span{}, false, unsupported("a span value %s", expr.String())
+}
+
+// A constant subrange of an owned frame array can use the same addressing
+// and index guards as its owner, based at the subrange's first element.
+func (g *generator) fixedFrameSubslice(src span, startExpr, countExpr ast.Expression) *arrayLocal {
+	if g.rvLane || src.array == nil || src.array.inReg || src.elemLayout != nil {
+		return nil
+	}
+	bound := func(expr ast.Expression) (int64, bool) {
+		if call, ok := expr.(*ast.InvocationExpression); ok {
+			id, named := call.Function.(*ast.Identifier)
+			if !named || id.Value != "u32" || call.CheckedBinding != ast.CallIntrinsic || len(call.Arguments) != 1 {
+				return 0, false
+			}
+			expr = call.Arguments[0]
+		}
+		n, literal := expr.(*ast.IntegerLiteral)
+		if !literal || n.Magnitude() > 0xffffffff {
+			return 0, false
+		}
+		return n.Value, true
+	}
+	start, haveStart := bound(startExpr)
+	count, haveCount := bound(countExpr)
+	if !haveStart || !haveCount || count == 0 || start > src.array.length || count > src.array.length-start {
+		return nil
+	}
+	part := *src.array
+	part.offset += start * src.stride()
+	part.length = count
+	// Use a single unshifted ADD immediate for the SP-relative address.
+	if g.slotMem(part.offset).Offset > 4095 {
+		return nil
+	}
+	return &part
 }
 
 // lowerRecordDeclaration lowers `p: Point = Point { x: e, … }` (every field

@@ -1,0 +1,127 @@
+package main
+
+import(testing)
+import("bytes")
+import("protobuf")
+
+TestFixedScalarWire: (): () {
+  storage: [16]u8
+  bytes.fill(span(&storage), u8(165))
+  put: Result[u32, protobuf.Error] = protobuf.put_fixed32(span(&storage), u32(2), u32(16), u32(0x12345678))
+  test_check(put ? | .Ok(n) => n == u32(8) | _ => false, u32(7260))
+  test_check(bytes.equal(view(&storage)[u32(1):u32(9)], str_bytes("\xa5\x85\x01\x78\x56\x34\x12\xa5")), u32(7261))
+  before: []u8 = str_bytes("\xa5\xa5\x85\x01\x78\x56\x34\x12\xa5\xa5\xa5\xa5\xa5\xa5\xa5\xa5")
+  short: Result[u32, protobuf.Error] = protobuf.put_fixed64(span(&storage), u32(7), u32(16), u64(1))
+  test_check(short ? | .Err(.NoSpace) => true | _ => false, u32(7262))
+  test_check(bytes.equal(view(&storage), before), u32(7263))
+  past: Result[u32, protobuf.Error] = protobuf.put_fixed32(span(&storage), u32(4294967295), u32(1), u32(7))
+  invalid: Result[u32, protobuf.Error] = protobuf.put_fixed64(span(&storage), u32(0), u32(536870912), u64(0))
+  test_check(past ? | .Err(.NoSpace) => true | _ => false, u32(7264))
+  test_check(invalid ? | .Err(.Malformed) => true | _ => false, u32(7265))
+  test_check(bytes.equal(view(&storage), before), u32(7266))
+
+  // Explicit negative zero and a signaling NaN must retain the wire bits.
+  msg: []u8 = str_bytes("\x0d\x01\x00\x80\x7f\x11\x00\x00\x00\x00\x00\x00\x00\x80")
+  single: Result[f32, protobuf.Error] = protobuf.get_float(msg, u32(1))
+  real: Result[f64, protobuf.Error] = protobuf.get_double(msg, u32(2))
+  test_check(single ? | .Ok(v) => u32_bits_f32(v) == u32(0x7f800001) | _ => false, u32(7267))
+  test_check(real ? | .Ok(v) => u64_bits_f64(v) == u64(0x8000000000000000) | _ => false, u32(7268))
+  missing: Result[f64, protobuf.Error] = protobuf.get_double(msg, u32(1))
+  test_check(missing ? | .Ok(v) => u64_bits_f64(v) == u64(0) | _ => false, u32(7269))
+  n: Result[u32, protobuf.Error] = protobuf.put_float(span(&storage), u32(0), u32(1), f32_bits_u32(u32(0x7f800001)))
+  test_check(n ? | .Ok(end) => end == u32(5) | _ => false, u32(7270))
+  test_check(bytes.equal(view(&storage)[u32(0):u32(5)], msg[u32(0):u32(5)]), u32(7271))
+  double_bits: u64 = u64(0xfff00000000000a5)
+  d: Result[u32, protobuf.Error] = protobuf.put_double(span(&storage), u32(5), u32(2), f64_bits_u64(double_bits))
+  test_check(d ? | .Ok(end) => end == u32(14) | _ => false, u32(7284))
+  test_check(bytes.equal(view(&storage)[u32(5):u32(14)], str_bytes("\x11\xa5\x00\x00\x00\x00\x00\xf0\xff")), u32(7285))
+  back: Result[f64, protobuf.Error] = protobuf.get_double(view(&storage)[u32(0):u32(14)], u32(2))
+  test_check(back ? | .Ok(v) => u64_bits_f64(v) == double_bits | _ => false, u32(7286))
+}
+
+PropertyFixedFieldCapacity: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  number: u32 = test_range(choices, data, u32(1), u32(536870911))
+  offset: u32 = test_range(choices, data, u32(0), u32(10))
+  hi: u32 = test_u32(choices, data)
+  lo: u32 = test_u32(choices, data)
+  word: u64 = (u64(hi) << u64(32)) | u64(lo)
+  wire: [24]u8
+  end: u32 = protobuf.put_fixed64(span(&wire), offset, number, word) ? | .Ok(n) => n | _ => u32(0)
+  test_check(end > offset && end < len(view(&wire)), u32(7272))
+  cap: u32 = offset
+  while cap <= end {
+    bytes.fill(span(&wire), u8(237))
+    result: Result[u32, protobuf.Error] = protobuf.put_double(span(&wire)[u32(0):cap], offset, number, f64_bits_u64(word))
+    cap < end ? {
+      test_check(result ? | .Err(.NoSpace) => true | _ => false, u32(7273))
+    } | {
+      test_check(result ? | .Ok(n) => n == end | _ => false, u32(7274))
+      back: Result[f64, protobuf.Error] = protobuf.get_double(view(&wire)[offset:end], number)
+      test_check(back ? | .Ok(v) => u64_bits_f64(v) == word | _ => false, u32(7275))
+    }
+    i: u32 = 0
+    while i < len(view(&wire)) {
+      cap < end || i < offset || i >= end ? { test_check(wire[i] == u8(237), u32(7276)) }
+      i = i + u32(1)
+    }
+    cap = cap + u32(1)
+  }
+}
+
+FuzzFixedFieldBits: (data: []u8): () {
+  // Seed two valid fields with arbitrary bytes, including all IEEE bit patterns.
+  wire: [14]u8
+  wire[0] = u8(13)
+  wire[5] = u8(17)
+  narrow: u32 = 0
+  wide: u64 = 0
+  i: u32 = 0
+  while i < u32(12) {
+    b: u8 = i < len(data) ? data[i] | u8(0)
+    i < u32(4) ? {
+      wire[i + u32(1)] = b
+      narrow = narrow | (u32(b) << (i * u32(8)))
+    } | {
+      wire[i + u32(2)] = b
+      wide = wide | (u64(b) << u64((i - u32(4)) * u32(8)))
+    }
+    i = i + u32(1)
+  }
+  src: []u8 = view(&wire)
+  real32: Result[f32, protobuf.Error] = protobuf.get_float(src, u32(1))
+  real64: Result[f64, protobuf.Error] = protobuf.get_double(src, u32(2))
+  test_check(real32 ? | .Ok(v) => u32_bits_f32(v) == narrow | _ => false, u32(7277))
+  test_check(real64 ? | .Ok(v) => u64_bits_f64(v) == wide | _ => false, u32(7278))
+  out: [14]u8
+  end: u32 = protobuf.put_float(span(&out), u32(0), u32(1), f32_bits_u32(narrow)) ? | .Ok(n) => n | _ => u32(0)
+  tail: u32 = protobuf.put_double(span(&out), end, u32(2), f64_bits_u64(wide)) ? | .Ok(n) => n | _ => u32(0)
+  test_check(tail == u32(14) && bytes.equal(view(&out), src), u32(7279))
+}
+
+// Replay chunk arrivals containing a duplicate field. A complete prefix is
+// readable at each field boundary. A partial tag or payload is malformed.
+SimFixedFieldChunks: (tape: []u8): () {
+  msg: []u8 = str_bytes("\x0d\x01\x00\x00\x00\x81\x01\x02\x00\x00\x00\x00\x00\x00\x00\x0d\x03\x00\x00\x00")
+  end: u32 = 0
+  step: u32 = 0
+  while true {
+    src: []u8 = msg[u32(0):end]
+    a: Result[u32, protobuf.Error] = protobuf.get_fixed32(src, u32(1))
+    b: Result[u64, protobuf.Error] = protobuf.get_fixed64(src, u32(16))
+    end == u32(0) || end == u32(5) || end == u32(15) || end == u32(20) ? {
+      want_a: u32 = end == u32(0) ? u32(0) | end == u32(20) ? u32(3) | u32(1)
+      want_b: u64 = end >= u32(15) ? u64(2) | u64(0)
+      test_check(a ? | .Ok(v) => v == want_a | _ => false, u32(7280))
+      test_check(b ? | .Ok(v) => v == want_b | _ => false, u32(7281))
+    } | {
+      test_check(a ? | .Err(.Malformed) => true | _ => false, u32(7282))
+      test_check(b ? | .Err(.Malformed) => true | _ => false, u32(7283))
+    }
+    end == len(msg) ? { return }
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(6) | u32(1)
+    end = chunk < len(msg) - end ? end + chunk | len(msg)
+    step = step + u32(1)
+  }
+}

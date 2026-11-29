@@ -962,7 +962,14 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	if err != nil {
 		return optir.Value{}, err
 	}
-	callID, err := lowerer.callIdentity(callee.Value, call.Token)
+	name := callee.Value
+	if lowerer.profile.aggregates && name == "is_valid_utf8" && call.CheckedBinding == ast.CallIntrinsic {
+		name = lowerer.profile.utf8Validator
+		if name == "" {
+			return optir.Value{}, refuseOptIR(call.Token, "is_valid_utf8 requires the standard library utf8 package")
+		}
+	}
+	callID, err := lowerer.callIdentity(name, call.Token)
 	if err != nil {
 		return optir.Value{}, err
 	}
@@ -970,7 +977,7 @@ func (lowerer *optIRLowerer) lowerCall(call *ast.InvocationExpression, resultTyp
 	operation := &optir.Operation{
 		Code: optir.OpCall, Results: []optir.Value{result}, Operands: operands,
 		Effects:    []optir.Effect{optir.EffectCall},
-		Attributes: []optir.Attribute{{Name: optir.AttributeCallee, Value: callee.Value}},
+		Attributes: []optir.Attribute{{Name: optir.AttributeCallee, Value: name}},
 		Facts:      lowerer.checkedTypeFact(call.Token, result), Source: optIRSource(call.Token), MemoryCallID: callID,
 	}
 	region.Nodes = append(region.Nodes, optir.Node{Operation: operation})

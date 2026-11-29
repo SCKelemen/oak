@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+message Numbers {
+  optional int32 plain32 = 1;
+  optional int64 plain64 = 2;
+  optional uint32 count32 = 3;
+  optional uint64 count64 = 4;
+  optional sint32 delta32 = 5;
+  optional sint64 delta64 = 6;
+  optional bool active = 7;
+  optional fixed32 narrow = 8;
+  optional fixed64 wide = 9;
+  optional sfixed32 signed32 = 10;
+  optional sfixed64 signed64 = 11;
+  optional float single = 12;
+  optional double real = 13;
+  optional bytes payload = 16;
+  optional string label = 536870911;
+}
+service NumbersAPI { rpc Check(Numbers) returns (Numbers); }

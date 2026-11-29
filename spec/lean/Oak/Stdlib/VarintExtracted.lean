@@ -138,6 +138,14 @@ def zigzag_encode (value : Int64) (fuel : Nat) : Option (UInt64) := do
 def zigzag_decode (value : UInt64) (fuel : Nat) : Option (Int64) := do
   pure (((value >>> (1 : UInt64)) ^^^ ((0 : UInt64) - (value &&& (1 : UInt64)))).toInt64)
 
+def zigzag_encode_i32 (value : Int32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← zigzag_encode (value.toInt64) fuel
+  pure (r1.toUInt32)
+
+def zigzag_decode_i32 (value : UInt32) (fuel : Nat) : Option (Int32) := do
+  let r1 ← zigzag_decode (value.toUInt64) fuel
+  pure (r1.toInt32)
+
 def varint_size_signed (value : Int64) (fuel : Nat) : Option (UInt32) := do
   let r1 ← zigzag_encode value fuel
   let r2 ← varint_size r1 fuel

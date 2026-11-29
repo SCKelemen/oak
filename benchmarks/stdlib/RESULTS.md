@@ -1,5 +1,24 @@
 # Standard library benchmark results
 
+## Protobuf fixed64 field writes, 2026-11-29
+
+Each run writes 262,144 unsigned 64-bit fields into an exactly sized,
+reusable byte buffer. The field numbers cycle through all five tag widths.
+Oak uses `protobuf.put_fixed64`, the Go reference uses `encoding/binary`,
+and the C reference writes bounded little-endian fields. All three validate
+the field number and available space and checksum the same 2,883,582 output
+bytes. The checksum pass is included in each timing.
+
+| Median ns/field, 31 runs | Oak | C | Go |
+| --- | ---: | ---: | ---: |
+| Wire encode and checksum | 17.88 | 16.04 | 16.89 |
+
+Measured on an Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3
+on a shared host. This workload covers field serialization in memory.
+[Raw samples, checksums and build revision](protobuf-fixed64-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only protobuf/put_fixed64 --samples 31 --output /tmp/fixed64.json`.
+
 ## Signed and unsigned varint decoding, 2026-11-29
 
 Each traversal decodes one million adjacent canonical varints (5,491,476

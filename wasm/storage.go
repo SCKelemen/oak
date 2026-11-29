@@ -286,8 +286,35 @@ var byteVectorInstructions = map[string]vectorSignature{
 	"splat_u8x16": {15, "v128", []optir.Type{"u8"}},
 	"and_u8x16":   {78, "v128", []optir.Type{"v128", "v128"}},
 	"or_u8x16":    {80, "v128", []optir.Type{"v128", "v128"}},
+	"xor_u8x16":   {81, "v128", []optir.Type{"v128", "v128"}},
+	"subs_u8x16":  {115, "v128", []optir.Type{"v128", "v128"}},
+	"prev_u8x16":  {13, "v128", []optir.Type{"v128", "v128", "u32"}},
 	"any_u8x16":   {83, "Bool", []optir.Type{"v128"}},
 	"shr_u8x16":   {109, "v128", []optir.Type{"v128", "u32"}},
+}
+
+// A direct SSA literal needs no runtime guard when it is in the intrinsic's
+// domain. Only these definitions can select an immediate shuffle.
+func (f *function) planSIMDCount(op optir.Operation, definitions map[optir.ValueID]stackDefinition) {
+	if len(op.Attributes) != 1 || len(op.Operands) == 0 {
+		return
+	}
+	name := op.Attributes[0].Value
+	if name != "prev_u8x16" && name != "shr_u8x16" {
+		return
+	}
+	id := op.Operands[len(op.Operands)-1]
+	def := definitions[id].operation
+	if def.Code != optir.OpConstInt || len(def.Results) != 1 || def.Results[0].Type != "u32" ||
+		len(def.Attributes) != 1 || def.Attributes[0].Name != optir.AttributeValue {
+		return
+	}
+	if n, err := strconv.ParseUint(def.Attributes[0].Value, 10, 8); err == nil && n <= 16 {
+		if f.simdCounts == nil {
+			f.simdCounts = make(map[optir.ValueID]byte)
+		}
+		f.simdCounts[id] = byte(n)
+	}
 }
 
 func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*function) error {
@@ -315,11 +342,17 @@ func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*f
 		}
 		return nil
 	}
+	if name == "prev_u8x16" {
+		f.emitPreviousBytes(b, op)
+		return nil
+	}
 	if sig.code == 109 {
-		f.get(b, op.Operands[1])
-		b.i32(8)
-		b.op(0x4f)
-		trapIf(b)
+		if n, known := f.simdCounts[op.Operands[1]]; !known || n >= 8 {
+			f.get(b, op.Operands[1])
+			b.i32(8)
+			b.op(0x4f)
+			trapIf(b)
+		}
 	}
 	for _, id := range op.Operands {
 		if err := f.emitValue(b, id, functions); err != nil {
@@ -330,13 +363,44 @@ func (f *function) simdOp(b *binary, op optir.Operation, functions map[string]*f
 	return nil
 }
 
+// Lane i takes byte 16 - count + i of the two concatenated input vectors.
+// Swizzles zero out-of-range lanes, so exactly one contributes to each byte.
+func (f *function) emitPreviousBytes(b *binary, op optir.Operation) {
+	prev, cur, count := op.Operands[0], op.Operands[1], op.Operands[2]
+	if n, known := f.simdCounts[count]; known {
+		f.get(b, prev)
+		f.get(b, cur)
+		b.op(0xfd, 13) // i8x16.shuffle
+		for lane := range byte(16) {
+			b.op(16 - n + lane)
+		}
+		return
+	}
+	f.get(b, count)
+	b.i32(16)
+	b.op(0x4b) // i32.gt_u
+	trapIf(b)
+	swizzle := func(input optir.ValueID, first byte) {
+		f.get(b, input)
+		b.op(0xfd, 12) // v128.const
+		for lane := range byte(16) {
+			b.op(first + lane)
+		}
+		f.get(b, count)
+		b.op(0xfd, 15, 0xfd, 113, 0xfd, 14) // splat; i8x16.sub; swizzle
+	}
+	swizzle(prev, 16)
+	swizzle(cur, 0)
+	b.op(0xfd, 80) // v128.or
+}
+
 // These SIMD instructions are total and consume each operand exactly once.
 func pureVectorOp(op optir.Operation) bool {
 	if op.Code != optir.OpLinearSIMD || len(op.Attributes) != 1 || len(op.Effects) != 0 {
 		return false
 	}
 	switch op.Attributes[0].Value {
-	case "and_u8x16", "or_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16":
+	case "and_u8x16", "or_u8x16", "xor_u8x16", "subs_u8x16", "tbl_u8x16", "splat_u8x16", "any_u8x16":
 		return true
 	}
 	return false

@@ -377,7 +377,7 @@ TestUnjustifiedReads: (): () {
   // UNKNOWN, never a trap.
   simulation.history_init(h)
   add(h, u32(0), u64(1))
-  simulation.history_add(h, simulation.Op { thread: u32(0), kind: consistency.ADD, arg: u64(99), ret: u64(0), call: u64(0), done: u64(1) })
+  simulation.history_add(h, simulation.Op { thread: u32(0), kind: consistency.ADD, arg: u64(99), ret: u64(0), call: u64(0), done: u64(1), key: u64(0), outcome: simulation.OK })
   wild: consistency.Verdict = consistency.monotonic_writes(h)
   expect(wild, consistency.UNKNOWN, u32(8245))
   test_check_eq_u32(wild.reason, consistency.MALFORMED, u32(8246))

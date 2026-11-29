@@ -80,8 +80,24 @@ check_upload: (protocol: http.Protocol): Result[Bool, status.Code] {
     }
   }
 }
+check_optional_sequence: (channel: grpc.Channel): Result[Bool, status.Code] {
+  // An explicit zero survives the RPC, including when the echo body contains
+  // no other fields. An omitted sequence remains absent.
+  buf: [2]u8
+  empty: u32 = try svc_echo.call_unary(channel, str_bytes(""), span(&buf), u32(4000))
+  assert(svc_echo.has_message_sequence(view(&buf)[u32(0):empty]) ? | .Ok(v) => !v | _ => false)
+  request: [2]u8
+  size: u32 = svc_echo.put_message_sequence(span(&request), u32(0), u32(0)) ? | .Ok(n) => n | _ => u32(0)
+  assert(size == u32(2))
+  reply: u32 = try svc_echo.call_unary(channel, view(&request), span(&buf), u32(4000))
+  message: []u8 = view(&buf)[u32(0):reply]
+  assert(svc_echo.has_message_sequence(message) ? | .Ok(v) => v | _ => false)
+  .Ok(svc_echo.get_message_sequence(message) ? | .Ok(v) => v == u32(0) | _ => false)
+}
 check_rpc: (): Result[Bool, status.Code] {
   channel: grpc.Channel = try grpc.connect_tls("OAK_ADDR", "CERT_FILE")
+  present: Bool = try check_optional_sequence(channel)
+  assert(present)
   stream: grpc.Stream = try svc_echo.open_chat(channel, u32(4000))
   msg: [3]u8 = [u8(10), u8(1), u8(65)]
   assert(status.number(grpc.send(stream, view(&msg))) == u32(0))

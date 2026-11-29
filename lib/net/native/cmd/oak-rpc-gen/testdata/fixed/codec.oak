@@ -1,0 +1,33 @@
+package main
+
+import("example.com/check/svc_numbersapi")
+import("endian")
+import("protobuf")
+
+// Prefix the normalized message with the decoded bit patterns. Test default
+// omission by bits so an explicit negative zero survives re-encoding.
+normalize: (src: []u8, dst: [*]u8): Result[u32, protobuf.Error] {
+  narrow: u32 = try svc_numbersapi.get_numbers_narrow(src)
+  wide: u64 = try svc_numbersapi.get_numbers_wide(src)
+  signed32: i32 = try svc_numbersapi.get_numbers_signed32(src)
+  signed64: i64 = try svc_numbersapi.get_numbers_signed64(src)
+  single: f32 = try svc_numbersapi.get_numbers_single(src)
+  real: f64 = try svc_numbersapi.get_numbers_real(src)
+  _ = endian.write_u32_le(dst, u32(0), narrow)
+  _ = endian.write_u64_le(dst, u32(4), wide)
+  _ = endian.write_u32_le(dst, u32(12), u32_bits_i32(signed32))
+  _ = endian.write_u64_le(dst, u32(16), u64_bits_i64(signed64))
+  _ = endian.write_u32_le(dst, u32(24), u32_bits_f32(single))
+  _ = endian.write_u64_le(dst, u32(28), u64_bits_f64(real))
+  field0: Result[u32, protobuf.Error] = narrow == u32(0) ? .Ok(u32(36)) | svc_numbersapi.put_numbers_narrow(dst, u32(36), narrow)
+  end0: u32 = try field0
+  field1: Result[u32, protobuf.Error] = wide == u64(0) ? .Ok(end0) | svc_numbersapi.put_numbers_wide(dst, end0, wide)
+  end1: u32 = try field1
+  field2: Result[u32, protobuf.Error] = u32_bits_i32(signed32) == u32(0) ? .Ok(end1) | svc_numbersapi.put_numbers_signed32(dst, end1, signed32)
+  end2: u32 = try field2
+  field3: Result[u32, protobuf.Error] = u64_bits_i64(signed64) == u64(0) ? .Ok(end2) | svc_numbersapi.put_numbers_signed64(dst, end2, signed64)
+  end3: u32 = try field3
+  field4: Result[u32, protobuf.Error] = u32_bits_f32(single) == u32(0) ? .Ok(end3) | svc_numbersapi.put_numbers_single(dst, end3, single)
+  end4: u32 = try field4
+  u64_bits_f64(real) == u64(0) ? .Ok(end4) | svc_numbersapi.put_numbers_real(dst, end4, real)
+}

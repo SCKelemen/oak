@@ -451,9 +451,12 @@ it so. A thread whose operation is indeterminate should issue nothing more
 operations would otherwise be ordered against one that may never have
 happened.
 
-An operation known to have **failed** — it certainly did not take effect — has
-no representation in this version's `History`; leave it out, or give it a
-kind the model treats as a no-op (section 11).
+An operation known to have **failed** — it certainly did not take effect — is
+recorded with `simulation.respond_failed` (outcome `simulation.FAILED`): it
+stays in the history and no checker here places it, requires it, or lets a
+read observe it. An operation with outcome `simulation.INDETERMINATE` is
+treated as one that never responded, whatever response time it carries
+(`110-testing.md`, "Linearizability").
 
 Operation `a` *precedes* `b` in real time when `a.done < b.call`; equal times
 are concurrent. `a` precedes `b` in thread order when they have the same
@@ -788,14 +791,13 @@ either, and is what the Go tests pass.
 Limits of this version, each a decision someone may want to revisit:
 
 - **64 operations a history**, from `simulation.History`'s fixed array and
-  the 64-bit placed set. Per-key partitioning — linearizability is local
-  (Herlihy and Wing 1990, Theorem 1), so a keyed store can be checked key by
-  key — needs a key on `Op` or a caller-supplied projection and is not built;
-  sequential consistency and serializability are not local and could not use
-  it.
+  the 64-bit placed set. Linearizability is local (Herlihy and Wing 1990,
+  Theorem 1), so a keyed store is checked key by key with
+  `simulation.linearizable_per_key` over `Op.key`; the checkers of this
+  package do not partition (sequential consistency and serializability are
+  not local and could not).
 - **Model state is one `u64`.** Registers, counters, locks, small sets and
   two-account stores fit; a general keyed store does not.
-- **No failed operations** in the history type (section 5).
 - **No snapshot isolation or weaker levels** (section 8), and no cycle-based
   (Elle-style) checking: a violation's witness is an operation, not a
   dependency cycle.
