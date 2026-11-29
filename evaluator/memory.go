@@ -48,7 +48,7 @@ func newAtomicCell(typeExpr ast.Expression) *object.AtomicCell {
 
 func evalAtomicInteger(name string, expr ast.Expression, env *object.Environment) (*object.Integer, object.Object) {
 	value := Eval(expr, env)
-	if isError(value) {
+	if isAbrupt(value) {
 		return nil, value
 	}
 	integer, ok := value.(*object.Integer)
@@ -86,7 +86,7 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		stored = bound
 	} else {
 		stored = Eval(args[0], env)
-		if isError(stored) {
+		if isAbrupt(stored) {
 			return stored, true
 		}
 	}

@@ -307,7 +307,7 @@ func (tc *TypeChecker) zeroOutsideRefinement(typ Type, path string, visiting map
 		if !ok {
 			return "", "", false
 		}
-		if holds, decided := foldPredicate(info.predicate, 0, info.base.Name); decided && holds {
+		if holds, decided := tc.foldPredicate(info.predicate, 0, info.base.Name); decided && holds {
 			return "", "", false
 		}
 		return path, t.Refinement, true

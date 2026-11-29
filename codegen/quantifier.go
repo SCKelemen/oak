@@ -19,18 +19,20 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 	cg.quantifierCounter++
 	id := cg.quantifierCounter
 	result := fmt.Sprintf("_oak_q%d", id)
-	initial, settled := "oak_Bool_True", "oak_Bool_False"
+	initial := "oak_Bool_True"
 	if !expr.Universal {
-		initial, settled = "oak_Bool_False", "oak_Bool_True"
+		initial = "oak_Bool_False"
 	}
 	outerNoSequence := cg.noSequence
-	cg.noSequence = true
+	// The generated loop body provides a statement position for temporaries.
+	cg.noSequence = false
 	defer func() { cg.noSequence = outerNoSequence }()
 
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("({ Bool %s = %s; ", result, initial))
 	closers := 0
 	for i, binder := range expr.Binders {
+		defer cg.bindMatchContainer(binder.Name.Value, binder.Type)()
 		cType := cg.parseTypeExpression(binder.Type)
 		name := cIdent(binder.Name.Value)
 		counter := fmt.Sprintf("_oak_q%d_%d", id, i)
@@ -59,13 +61,9 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 		closers++
 	}
 	cg.output.WriteString(out.String())
-	if expr.Universal {
-		cg.output.WriteString("if (!( ")
-	} else {
-		cg.output.WriteString("if (( ")
-	}
-	cg.emitExpressionFragment(expr.Body, tc)
-	cg.output.WriteString(fmt.Sprintf(" )) { %s = %s; } ", result, settled))
+	cg.breakBarrier++
+	cg.assignTo(result, expr.Body, tc)
+	cg.breakBarrier--
 	for ; closers > 0; closers-- {
 		cg.output.WriteString("} ")
 	}

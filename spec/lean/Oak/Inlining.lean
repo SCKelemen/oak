@@ -49,4 +49,16 @@ theorem eval_subst (env : String → Nat) (x : String) (a e : Expr) :
   | lit n => rfl
   | add e f ihe ihf => simp only [subst, eval, ihe, ihf]
 
+/-- Substituting a read for a by-value argument preserves every helper
+body exactly when its value at entry equals the value at the argument's
+evaluation point. The other arguments may change the environment. -/
+theorem delayed_read_iff_stable (before after : String → Nat) (x : String) (a : Expr) :
+    (∀ e, eval after (subst x a e) = eval (bind after x (eval before a)) e) ↔
+    eval after a = eval before a := by
+  constructor
+  · intro h
+    simpa [subst, eval, bind] using h (.var x)
+  · intro h e
+    rw [eval_subst, h]
+
 end Oak.Inlining
