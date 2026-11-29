@@ -154,7 +154,7 @@ func ccArgs() []string {
 	return args
 }
 
-// compileC turns emitted C (and an optional asm companion object) into the
+// compileStaged turns emitted C (and an optional asm companion object) into the
 // executable at binary — or, for a freestanding target, the relocatable
 // object — through the build cache: a hit copies the cached output, a miss
 // compiles with a fixed argument list and stores the result. The driver is
@@ -166,8 +166,9 @@ func ccArgs() []string {
 // frameworks as `-framework Name` for Darwin targets; their contents are
 // part of the cache identity, so a rebuilt library invalidates the cached
 // executable. The C compiler's own output goes to stdout and stderr. It
-// reports whether the output came from the cache.
-func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
+// reports whether the output came from the cache. binary is compileC's
+// staging file, never a path a user named (cbuild_staging.go).
+func compileStaged(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
 	work, err := os.MkdirTemp("", "oak-build-")
 	if err != nil {
 		return false, err
