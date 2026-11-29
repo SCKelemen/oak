@@ -764,23 +764,17 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 	arm := arms[0]
 	if arm.test == nil || len(arms) == 1 {
 		// The default arm, or the last arm of an exhaustive sum match.
-		var bound []string
-		if arm.bind != nil {
-			bound = arm.bind(lowerer)
-		}
+		unbind := lowerer.bindArm(arm)
 		value, err := lowerer.lowerValueAs(arm.body, shape, region)
-		for _, name := range bound {
-			delete(lowerer.env, name) // pattern variables end with their arm
-		}
+		unbind()
 		return value, err
 	}
 	condition := arm.test(lowerer, region)
 	thenLowerer, elseLowerer := lowerer.clone(), lowerer.clone()
 	thenRegion, elseRegion := optir.Region{}, optir.Region{}
-	if arm.bind != nil {
-		arm.bind(thenLowerer)
-	}
+	unbind := thenLowerer.bindArm(arm)
 	thenValue, err := thenLowerer.lowerValueAs(arm.body, shape, &thenRegion)
+	unbind()
 	if err != nil {
 		return optIRValue{}, err
 	}
@@ -789,6 +783,32 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 		return optIRValue{}, err
 	}
 	return lowerer.finishConditionalLeaves(condition, thenValue, elseValue, thenLowerer, elseLowerer, thenRegion, elseRegion, tok, region)
+}
+
+// bindArm introduces an arm's pattern variables and returns the function
+// that ends them with the arm (docs/spec/10-syntax.md §4c: the arms of a `?`
+// are scopes). A variable that shadows an outer name gives the name back to
+// the outer value: leaving the binding in place let the merge after the
+// match read the payload as the outer variable, and deleting it lost the
+// outer variable altogether.
+func (lowerer *optIRLowerer) bindArm(arm optIRArm) func() {
+	if arm.bind == nil {
+		return func() {}
+	}
+	outer := make(map[string]optir.Value, len(lowerer.env))
+	for name, value := range lowerer.env {
+		outer[name] = value
+	}
+	bound := arm.bind(lowerer)
+	return func() {
+		for _, name := range bound {
+			if value, shadowed := outer[name]; shadowed {
+				lowerer.env[name] = value
+			} else {
+				delete(lowerer.env, name)
+			}
+		}
+	}
 }
 
 func bindPattern(name string, value optIRValue) func(*optIRLowerer) []string {
