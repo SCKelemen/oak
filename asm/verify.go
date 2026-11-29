@@ -10200,7 +10200,11 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 			}
 			return lo.lowerVariableShift(e, op, left, right, width)
 		}
-		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.concrete != nil || lo.trapDomainTracked) {
+		if (op == "shl" || op == "shr") && right.kind == termConst && right.value >= uint64(width) && (lo.concrete != nil || lo.trapDomainTracked || lo.trapsTracked) {
+			// Under the theorem decider too: a constant count that is an
+			// expression (`v >> (16 + 16)` over u32) escapes the checker's
+			// literal check (OAK-T1503), and without the obligation every
+			// input was decided while every compiled lane traps.
 			// Oak traps at the width: on a witness input the constant
 			// count says so if the path is live; a dead arm's count (the
 			// other arm's arithmetic, `(k - 8) * 8` under `k < 8`) traps
