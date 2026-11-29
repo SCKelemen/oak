@@ -78,7 +78,7 @@ func TestAssembleTheoremRootsGuardsClaimAndTraps(t *testing.T) {
 	}
 }
 
-func parseTheoremRootProgram(t *testing.T, source, theorem string) (*ast.FunctionStatement, map[string]*ast.FunctionStatement) {
+func parseTheoremRootProgram(t testing.TB, source, theorem string) (*ast.FunctionStatement, map[string]*ast.FunctionStatement) {
 	t.Helper()
 	p := parser.New(layout.New(scanner.New(source)))
 	program := p.ParseProgram()
@@ -178,4 +178,27 @@ law: (first, second: Bool) -> Bool = {
 	first := failedTheoremCondition(paramTerm("first", 1))
 	second := failedTheoremCondition(paramTerm("second", 1))
 	requireTheoremTrapRoots(t, lowered.traps, []*term{first, second, first, second})
+}
+
+const dynamicLookupTheorem = `
+law: (index, x: u32) -> Bool = {
+  a: [64]u32
+  a[9] = x
+  a[index] == x
+}
+`
+
+func TestSingleIndexProducesOneBoundsCheck(t *testing.T) {
+	lowered := lowerTheoremRootFixture(t, dynamicLookupTheorem)
+	requireTheoremTrapRoots(t, lowered.traps, []*term{truncate(cmpTerm("hs", paramTerm("index", 32), constTerm(64, 32)), 1)})
+}
+
+func BenchmarkDynamicArrayLookupLowering(b *testing.B) {
+	sig, functions := parseTheoremRootProgram(b, dynamicLookupTheorem, "law")
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, refusal := lowerTheorem(sig, functions, nil, Declarations{}); refusal != nil {
+			b.Fatal(refusal.Message)
+		}
+	}
 }

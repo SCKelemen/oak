@@ -1,0 +1,456 @@
+// Package childproc starts the programs the oak command runs for a user
+// (the C compiler, the program of `oak run`, the prover's solver) so that
+// none of them outlives the command, and holds the rule for how the command
+// ends when it is signaled (docs/spec/115-tooling.md section 1, "Signals"):
+//
+//   - A command that calls HandleSignals ends on SIGINT, SIGTERM or SIGHUP,
+//     whatever it is doing. Every child started through this package is
+//     sent the signal, then killed if it is still there after a short
+//     grace period (a second signal skips it). The command's goroutine is
+//     unwound from its next call into this package, so its deferred
+//     functions run. The scratch files recorded with Scratch are removed.
+//     The process exits with 128 plus the signal's number, the status a
+//     shell reports for a command the signal killed.
+//   - Exit ends the process the same way with a status of the caller's
+//     choosing, for a time limit.
+//   - Children also end when the process dies in a way it cannot act on
+//     (SIGKILL, a crash): a watchdog process holds one end of a pipe, and
+//     the end of that pipe is its order to kill what is still recorded
+//     (childproc_unix.go).
+//
+// A command that is busy in its own code when the signal comes makes no
+// call into this package to be unwound from, and the process does not wait
+// for it beyond unwindDelay. What such a command would have removed in a
+// deferred function is removed only if Scratch recorded it; anything a
+// command creates and must not leave behind is therefore recorded, and
+// the deferred call is the returned function.
+//
+// Run, Output, Start and Wait are for the programs oak runs on its own
+// behalf. Each gets a session of its own, so that a signal to the group
+// reaches whatever the program started in turn (a compiler driver's
+// subprocesses, a wrapper script's commands), and so that it shares neither
+// the terminal's signals nor its job control with oak. RunForeground is for
+// the user's program: it stays in oak's process group and keeps the
+// terminal, and only the program itself is signaled.
+//
+// The package keeps its state for the process, not for a command: a
+// command line has one set of children, and the code that starts them
+// (compileC, the solver) is reached without a context.
+package childproc
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"os/exec"
+	"os/signal"
+	"runtime"
+	"sync"
+	"time"
+)
+
+// The delays are variables for the tests' sake.
+var (
+	// killDelay is how long the children have to end once they have been
+	// signaled, before they are killed. It keeps the whole exit under a
+	// second while giving a C compiler time to remove its own temporary
+	// files.
+	killDelay = 500 * time.Millisecond
+	// reapDelay bounds the wait for killed children to be collected. It
+	// is only reached when a child's output is held open by something
+	// that escaped the kill.
+	reapDelay = time.Second
+	// unwindDelay is how long the process waits, once the children are
+	// gone, for the command to return or be unwound, so that its deferred
+	// functions have run before the exit. A command that is busy in its
+	// own code does neither, and the exit does not wait for it longer.
+	unwindDelay = 250 * time.Millisecond
+	// settleDelay is how long RunForeground waits, after the program died
+	// of a signal this process handles too, for that signal to arrive
+	// here: a signal to the whole foreground process group (Ctrl-C)
+	// reaches both, in either order.
+	settleDelay = 100 * time.Millisecond
+)
+
+// child is one running program.
+type child struct {
+	cmd *exec.Cmd
+	pid int
+	// group is set when the child leads a process group of its own, which
+	// is then signaled as a whole.
+	group bool
+	// waiting is set once a goroutine is in cmd.Wait for the child: the
+	// caller's, or end's for a child nobody was waiting for.
+	waiting bool
+}
+
+// supervisor is the process's record of its children, its scratch files,
+// and the commands that asked for signals to end them.
+type supervisor struct {
+	mu       sync.Mutex
+	children map[*exec.Cmd]*child
+	scratch  map[string]int // path to the number of times it was recorded
+	commands int            // HandleSignals calls whose command has not returned
+	// ending is closed, under mu, when the process starts to end: from
+	// then on no child starts, a caller of this package is unwound, and
+	// the process exits from end.
+	ending chan struct{}
+	// collected receives after a child was collected, returned after a
+	// command returned while the process was ending.
+	collected chan struct{}
+	returned  chan struct{}
+	// hurry is closed by a second signal.
+	hurry     chan struct{}
+	hurryOnce sync.Once
+	handle    sync.Once
+	handled   []os.Signal
+	watch     watchdog
+}
+
+var super = &supervisor{
+	children:  map[*exec.Cmd]*child{},
+	scratch:   map[string]int{},
+	ending:    make(chan struct{}),
+	collected: make(chan struct{}, 1),
+	returned:  make(chan struct{}, 1),
+	hurry:     make(chan struct{}),
+}
+
+// isEnding reports whether the process has started to end. The caller
+// holds mu.
+func (s *supervisor) isEnding() bool {
+	select {
+	case <-s.ending:
+		return true
+	default:
+		return false
+	}
+}
+
+// unwind ends the calling goroutine once the process is ending: its
+// deferred functions run, which is the cleanup its callers arranged, and
+// nothing after the call does, which would be a report of the death that
+// end caused or the start of the next child. The process exits from end.
+func unwind() {
+	runtime.Goexit()
+}
+
+// start starts cmd and records it. A foreground child stays in this
+// process's group; any other gets its own (ownGroup).
+func (s *supervisor) start(cmd *exec.Cmd, foreground bool) error {
+	s.mu.Lock()
+	if s.isEnding() {
+		s.mu.Unlock()
+		unwind()
+	}
+	defer s.mu.Unlock()
+	group := !foreground && ownGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	c := &child{cmd: cmd, pid: cmd.Process.Pid, group: group}
+	s.children[cmd] = c
+	s.watch.started(s, c)
+	return nil
+}
+
+// wait collects cmd for its caller, as cmd.Wait does. Once the process is
+// ending it does not return; the caller is unwound.
+func (s *supervisor) wait(cmd *exec.Cmd, foreground bool) error {
+	s.mu.Lock()
+	if c := s.children[cmd]; c != nil {
+		if c.waiting && s.isEnding() {
+			// end is collecting this child itself.
+			s.mu.Unlock()
+			unwind()
+		}
+		c.waiting = true
+	}
+	s.mu.Unlock()
+	err := cmd.Wait()
+	if sig, ok := endedBy(err); ok && foreground && s.handles(sig) {
+		// The program died of a signal this process handles. If the signal
+		// went to the whole process group it is on its way here too, and
+		// then the process ends as interrupted instead of reporting the
+		// program's death as the program's own.
+		timer := time.NewTimer(settleDelay)
+		select {
+		case <-s.ending:
+		case <-timer.C:
+		}
+		timer.Stop()
+	}
+	if s.forget(cmd) {
+		unwind()
+	}
+	return err
+}
+
+// forget drops the record of cmd once it has been collected, and reports
+// whether the process is ending.
+func (s *supervisor) forget(cmd *exec.Cmd) (ending bool) {
+	s.mu.Lock()
+	if c, ok := s.children[cmd]; ok {
+		delete(s.children, cmd)
+		s.watch.collected(c)
+	}
+	ending = s.isEnding()
+	s.mu.Unlock()
+	select {
+	case s.collected <- struct{}{}:
+	default:
+	}
+	return ending
+}
+
+// end ends the process: the children are sent sig, and killed if they are
+// still there after killDelay or as soon as a second signal arrives; the
+// commands get unwindDelay to return or be unwound; the scratch files are
+// removed; the process exits with code. It does not return, and only the
+// first call acts.
+func (s *supervisor) end(sig os.Signal, code int) {
+	s.mu.Lock()
+	if s.isEnding() {
+		s.mu.Unlock()
+		select {}
+	}
+	close(s.ending)
+	for _, c := range s.children {
+		c.signal(sig)
+		if !c.waiting {
+			// Its caller is busy elsewhere (reading its output, say), and
+			// would not see it end: collect it here.
+			c.waiting = true
+			go func(cmd *exec.Cmd) {
+				_ = cmd.Wait()
+				s.forget(cmd)
+			}(c.cmd)
+		}
+	}
+	s.mu.Unlock()
+	gone := func() int { return len(s.children) }
+	if !s.await(gone, s.collected, killDelay, s.hurry) {
+		s.mu.Lock()
+		for _, c := range s.children {
+			c.signal(os.Kill)
+		}
+		s.mu.Unlock()
+		s.await(gone, s.collected, reapDelay, nil)
+	}
+	s.await(func() int { return s.commands }, s.returned, unwindDelay, nil)
+	// mu stays held to the exit, so nothing is recorded behind the sweep.
+	s.mu.Lock()
+	for path := range s.scratch {
+		_ = os.RemoveAll(path)
+	}
+	os.Exit(code)
+}
+
+// await waits until left, read under mu, is zero, looking again whenever
+// changed receives. It reports whether that happened within the limit and
+// before hurry was closed.
+func (s *supervisor) await(left func() int, changed <-chan struct{}, limit time.Duration, hurry <-chan struct{}) bool {
+	timer := time.NewTimer(limit)
+	defer timer.Stop()
+	for {
+		s.mu.Lock()
+		n := left()
+		s.mu.Unlock()
+		if n <= 0 {
+			return true
+		}
+		select {
+		case <-changed:
+		case <-hurry:
+			return false
+		case <-timer.C:
+			return false
+		}
+	}
+}
+
+// HandleSignals makes SIGINT, SIGTERM and SIGHUP end the process as the
+// package comment describes, from the moment it is called and whatever
+// the caller goes on to do. A command calls it before its work when it
+// starts programs and can be abandoned at any point (`oak build`, `oak
+// run`, `oak install` and `oak prove` do) and defers the function it
+// returns, which tells the package that the command has returned or been
+// unwound:
+//
+//	defer childproc.HandleSignals()()
+//
+// That is the command's first deferred call, so that it runs last: while
+// the process is ending the function does not return, and nothing deferred
+// before it would run.
+//
+// A signal that is ignored when HandleSignals is first called (SIGHUP
+// under nohup) stays ignored.
+func HandleSignals() (returned func()) {
+	s := super
+	s.handle.Do(func() {
+		var handled []os.Signal
+		for _, sig := range endSignals {
+			if !signal.Ignored(sig) {
+				handled = append(handled, sig)
+			}
+		}
+		if len(handled) == 0 {
+			return
+		}
+		s.mu.Lock()
+		s.handled = handled
+		s.mu.Unlock()
+		received := make(chan os.Signal, 4)
+		signal.Notify(received, handled...)
+		go func() {
+			sig := <-received
+			go s.end(sig, signalStatus(sig))
+			for range received {
+				s.hurryOnce.Do(func() { close(s.hurry) })
+			}
+		}()
+	})
+	s.mu.Lock()
+	s.commands++
+	s.mu.Unlock()
+	var once sync.Once
+	return func() { once.Do(s.commandReturned) }
+}
+
+// commandReturned records that a command has returned or been unwound.
+// While the process is ending it does not return either: the command's
+// deferred functions have run, and the exit is end's.
+func (s *supervisor) commandReturned() {
+	s.mu.Lock()
+	s.commands--
+	ending := s.isEnding()
+	s.mu.Unlock()
+	if !ending {
+		return
+	}
+	select {
+	case s.returned <- struct{}{}:
+	default:
+	}
+	select {}
+}
+
+// handles reports whether HandleSignals took over sig.
+func (s *supervisor) handles(sig os.Signal) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, handled := range s.handled {
+		if handled == sig {
+			return true
+		}
+	}
+	return false
+}
+
+// Exit ends the process with status code as a signal would: the children
+// are asked to end and then killed, the command is unwound, the scratch
+// files are removed. It does not return.
+func Exit(code int) {
+	super.end(endSignal, code)
+}
+
+// Scratch records path, a file or a directory tree this process made for
+// its own use, and returns the function that removes it, for the caller to
+// defer:
+//
+//	work, err := os.MkdirTemp("", "oak-build-")
+//	...
+//	defer childproc.Scratch(work)()
+//
+// A path still recorded when the process ends on a signal or through Exit
+// is removed then, whether or not the deferred call got to run.
+func Scratch(path string) (remove func()) {
+	s := super
+	s.mu.Lock()
+	s.scratch[path]++
+	s.mu.Unlock()
+	return func() {
+		_ = os.RemoveAll(path)
+		s.mu.Lock()
+		if s.scratch[path]--; s.scratch[path] <= 0 {
+			delete(s.scratch, path)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// Start starts cmd, as cmd.Start does, in a session of its own, and
+// records it as a child of this process. The caller collects it with
+// Wait, not cmd.Wait, which would leave the record behind.
+//
+// A cmd whose SysProcAttr the caller set is started as it is; it is
+// signaled as a group only if those attributes make it the leader of one.
+//
+// Start, Wait, Run, Output and RunForeground do not return once the
+// process is ending: the calling goroutine is ended there, after its
+// deferred functions have run.
+func Start(cmd *exec.Cmd) error {
+	return super.start(cmd, false)
+}
+
+// Wait waits for a cmd started with Start, as cmd.Wait does.
+func Wait(cmd *exec.Cmd) error {
+	return super.wait(cmd, false)
+}
+
+// Run starts cmd with Start and waits for it, as cmd.Run does.
+func Run(cmd *exec.Cmd) error {
+	if err := Start(cmd); err != nil {
+		return err
+	}
+	return Wait(cmd)
+}
+
+// Output runs cmd with Run and returns its standard output, as cmd.Output
+// does. Unlike cmd.Output it does not keep standard error for the caller:
+// a cmd with no Stderr discards it.
+func Output(cmd *exec.Cmd) ([]byte, error) {
+	if cmd.Stdout != nil {
+		return nil, errors.New("childproc: Stdout already set")
+	}
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := Run(cmd)
+	return stdout.Bytes(), err
+}
+
+// RunForeground runs the user's program: cmd is started in this process's
+// own process group, so that it keeps the terminal oak was given and a
+// Ctrl-C or Ctrl-Z there reaches it as it reaches oak, and it is waited
+// for. When the process ends on a signal, that signal is passed on to the
+// program alone; what the program started is the program's to end.
+func RunForeground(cmd *exec.Cmd) error {
+	if err := super.start(cmd, true); err != nil {
+		return err
+	}
+	return super.wait(cmd, true)
+}
+
+// A Termination describes the signal that ended a command.
+type Termination struct {
+	// Signal is the signal's number: a shell reports the command's status
+	// as 128 plus it.
+	Signal int
+	// Name is the signal's name with the system's description, as in
+	// "SIGTRAP (trace/BPT trap)".
+	Name string
+	// Requested is set for SIGINT and SIGPIPE, which end a command on its
+	// user's own request (Ctrl-C, a pipeline's reader that went away): a
+	// shell reports every death by signal but these two.
+	Requested bool
+}
+
+// Signaled reports whether a signal ended the command whose Run, Wait or
+// RunForeground returned err, and which.
+func Signaled(err error) (Termination, bool) {
+	sig, ok := endedBy(err)
+	if !ok {
+		return Termination{}, false
+	}
+	return termination(sig), true
+}

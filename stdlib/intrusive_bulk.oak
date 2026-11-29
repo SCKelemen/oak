@@ -1,0 +1,293 @@
+// Bulk operations of package intrusive. Composed into the package by
+// source.go.
+//
+// Each bulk operation has the meaning of a fold of the single operation
+// over its input, as an abstract sequence or multiset, with a lower cost:
+// building a balanced tree from a sorted run is O(n) with no rebalancing,
+// building a heap is O(n), an insertion next to a known neighbor (a finger)
+// skips the descent, clearing a normal-mode container is O(1), and a batch
+// of lookups runs its descents side by side so their cache misses overlap.
+
+// ---------------------------------------------------------------------------
+// Lists.
+// ---------------------------------------------------------------------------
+
+// list_erase_range removes the run first..last (inclusive, linked in that
+// order within one list) in O(1). The hooks of the run keep their links to
+// each other, so the run can be walked from first to last afterwards; they
+// are stale as members (normal mode). The fold of list_erase over the run.
+pub list_erase_range: (links: [*]Link, first: u32, last: u32): () {
+  left: u32 = links[first].prev
+  right: u32 = links[last].next
+  links[left].next = right
+  links[right].prev = left
+}
+
+// list_clear empties list s in O(1). The former elements keep stale links
+// (normal mode); re-initialize a hook before testing it with
+// list_is_linked or inserting it in safe mode.
+pub list_clear: (links: [*]Link, s: u32): () {
+  links[s] = Link { next: s, prev: s }
+}
+
+// list_clear_unlink empties list s and resets every former element to the
+// unlinked state (safe mode). O(n). Returns the number of elements removed.
+pub list_clear_unlink: (links: [*]Link, s: u32): u32 {
+  bound: u32 = len(links)
+  count: u32 = 0
+  i: u32 = links[s].next
+  while i != s && count < bound {
+    following: u32 = links[i].next
+    links[i] = Link { next: i, prev: i }
+    i = following
+    count = count + u32(1)
+  }
+  links[s] = Link { next: s, prev: s }
+  count
+}
+
+// ---------------------------------------------------------------------------
+// Trees.
+// ---------------------------------------------------------------------------
+
+// tree_clear empties tree h in O(1); the former elements keep stale links
+// (normal mode).
+pub tree_clear: (nodes: [*]TreeNode, h: u32): () {
+  tree_init(nodes, h)
+}
+
+// tree_clear_unlink empties tree h and resets every former element to the
+// unlinked state. O(n), no recursion: it detaches leaves, walking down to
+// one and back up through the parent links.
+pub tree_clear_unlink: (nodes: [*]TreeNode, h: u32): u32 {
+  count: u32 = 0
+  x: u32 = nodes[h].left
+  while x != h {
+    l: u32 = nodes[x].left
+    r: u32 = nodes[x].right
+    l != h ? { x = l } | {
+      r != h ? { x = r } | {
+        p: u32 = nodes[x].parent
+        nodes[p].left == x ? { nodes[p].left = h } | { nodes[p].right = h }
+        nodes[x].parent = x
+        count = count + u32(1)
+        x = p
+      }
+    }
+  }
+  tree_init(nodes, h)
+  count
+}
+
+// tree_bits: the number of bits in m (0 for 0).
+tree_bits: (m: u32): u32 {
+  bits: u32 = 0
+  x: u32 = m
+  while x != u32(0) {
+    bits = bits + u32(1)
+    x = x >> u32(1)
+  }
+  bits
+}
+
+// rb_build_sorted links the elements order[0..n) into empty tree h as a
+// size-balanced tree: the root of every subtree is the median of its run,
+// so sibling subtree sizes differ by at most one, the height is the bit
+// length of n, and every missing child is at depth floor(log2(n + 1)) or
+// one more. Coloring exactly the deepest incomplete level red makes that
+// shape a red-black tree. O(n) time, no comparisons, no rotations, no
+// recursion: a preorder walk over the parent links, each hook holding its
+// run bounds in its child fields until it is expanded. The result is the
+// tree the fold of rb_insert_equal over `order` denotes: the same in-order
+// sequence. Preconditions: tree h is empty; every element of `order` is
+// initialized, unlinked and distinct; keys are non-decreasing along
+// `order` (equal keys stay in the order given).
+pub rb_build_sorted: (nodes: [*]TreeNode, h: u32, order: []u32): () {
+  n: u32 = len(order)
+  n != u32(0) ? {
+    full: u32 = tree_bits(n + u32(1)) - u32(1)
+    root: u32 = order[n >> u32(1)]
+    nodes[root].parent = h
+    nodes[root].left = u32(0)
+    nodes[root].right = n
+    nodes[root].meta = u32(1)
+    nodes[h].left = root
+    nodes[h].right = order[0]
+    nodes[h].key = u64(n)
+    x: u32 = root
+    while x != h {
+      lo: u32 = nodes[x].left
+      hi: u32 = nodes[x].right
+      depth: u32 = nodes[x].meta
+      mid: u32 = lo + ((hi - lo) >> u32(1))
+      l: u32 = h
+      r: u32 = h
+      mid > lo ? {
+        l = order[lo + ((mid - lo) >> u32(1))]
+        nodes[l].parent = x
+        nodes[l].left = lo
+        nodes[l].right = mid
+        nodes[l].meta = depth + u32(1)
+      }
+      hi > mid + u32(1) ? {
+        r = order[mid + u32(1) + ((hi - mid - u32(1)) >> u32(1))]
+        nodes[r].parent = x
+        nodes[r].left = mid + u32(1)
+        nodes[r].right = hi
+        nodes[r].meta = depth + u32(1)
+      }
+      nodes[x].left = l
+      nodes[x].right = r
+      nodes[x].meta = depth > full ? u32(1) | u32(0)
+      // Preorder successor: the left child, else the right child, else
+      // the right child of the nearest ancestor reached from its left
+      // that has one.
+      l != h ? { x = l } | {
+        r != h ? { x = r } | {
+          child: u32 = x
+          p: u32 = nodes[child].parent
+          while p != h && (nodes[p].right == child || nodes[p].right == h) {
+            child = p
+            p = nodes[child].parent
+          }
+          x = p == h ? h | nodes[p].right
+        }
+      }
+    }
+  }
+}
+
+// tree_link_after attaches hook i directly after element `finger` in
+// order (NIL: before the first element) when that is where its key
+// belongs under insert_equal's rule (after every key not greater, before
+// every greater key); otherwise it changes nothing and returns false.
+// O(1) amortized over a run of ascending insertions.
+tree_link_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32, meta: u32): Bool {
+  key: u64 = nodes[i].key
+  finger == NIL ? {
+    first: u32 = nodes[h].right
+    first == h ? {
+      tree_attach(nodes, h, h, true, true, i, meta)
+      true
+    } | {
+      key < nodes[first].key ? {
+        tree_attach(nodes, h, first, true, true, i, meta)
+        true
+      } | false
+    }
+  } | {
+    key < nodes[finger].key ? false | {
+      following: u32 = tree_after(nodes, h, finger)
+      following != h && !(key < nodes[following].key) ? false | {
+        nodes[finger].right == h ? { tree_attach(nodes, h, finger, false, false, i, meta) } | {
+          // The successor is the leftmost hook of finger's right subtree,
+          // so its left child is missing.
+          tree_attach(nodes, h, following, true, false, i, meta)
+        }
+        true
+      }
+    }
+  }
+}
+
+// rb_insert_after is rb_insert_equal with a finger (Boost's insert with a
+// hint): when hook i belongs directly after element `finger` (NIL: before
+// the first element) it is linked there without a descent, O(1) amortized
+// plus the fixup; otherwise the call is rb_insert_equal. The result is the
+// same in-order sequence either way. Inserting a sorted run with the
+// previous element as the finger is O(n) in total.
+pub rb_insert_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32): () {
+  tree_link_after(nodes, h, finger, i, u32(1)) ? { rb_insert_fixup(nodes, h, i) } | {
+    rb_insert_equal(nodes, h, i)
+  }
+}
+
+// tree_find_batch looks up keys[k] for every k and writes out[k], the
+// element tree_find returns or NIL. The descents run eight at a time, one
+// level per pass, so the eight node loads of a level are independent and
+// their cache misses overlap instead of queueing behind one another; on a
+// tree that fits the cache it is no faster than a loop over tree_find.
+// Precondition: len(out) >= len(keys).
+pub tree_find_batch: (nodes: [*]TreeNode, h: u32, keys: []u64, out: [*]u32): () {
+  n: u32 = len(keys)
+  cur: [8]u32
+  root: u32 = nodes[h].left
+  base: u32 = 0
+  while base < n {
+    width: u32 = n - base < u32(8) ? n - base | u32(8)
+    g: u32 = 0
+    while g < width {
+      cur[g] = root
+      g = g + u32(1)
+    }
+    active: u32 = width
+    while active != u32(0) {
+      active = u32(0)
+      g = u32(0)
+      while g < width {
+        x: u32 = cur[g]
+        x != h ? {
+          k: u64 = nodes[x].key
+          key: u64 = keys[base + g]
+          key != k ? {
+            cur[g] = key < k ? nodes[x].left | nodes[x].right
+            active = active + u32(1)
+          }
+        }
+        g = g + u32(1)
+      }
+    }
+    g = u32(0)
+    while g < width {
+      out[base + g] = cur[g] == h ? NIL | cur[g]
+      g = g + u32(1)
+    }
+    base = base + width
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hash set and heap.
+// ---------------------------------------------------------------------------
+
+// hash_rehash_all moves the whole set from old into new (emptied by
+// hash_buckets_init) in one call: every step of hash_rehash_step at once.
+pub hash_rehash_all: (old: [*]u32, new: [*]u32, nodes: [*]HashNode): () {
+  _ = hash_rehash_step(old, new, nodes, u32(0), len(old))
+}
+
+// heap_build fills an empty heap with elements items[k] keyed keys[k] in
+// O(n) (Floyd's bottom-up construction) instead of the O(n log n) of n
+// pushes; the result holds the same multiset. Preconditions: the heap is
+// empty, len(keys) >= len(items), len(items) < len(slots), and the items
+// are distinct and not in the heap.
+pub heap_build: (slots: [*]HeapSlot, pos: [*]u32, items: []u32, keys: []u64): () {
+  n: u32 = len(items)
+  k: u32 = 0
+  while k < n {
+    slots[k + u32(1)] = HeapSlot { key: keys[k], node: items[k] }
+    pos[items[k]] = k + u32(1)
+    k = k + u32(1)
+  }
+  slots[0].node = n
+  j: u32 = n >> u32(1)
+  while j != u32(0) {
+    moved: HeapSlot = slots[j]
+    heap_sift_down(slots, pos, j, moved.key, moved.node)
+    j = j - u32(1)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Layout. The hook records are part of the package's contract: another
+// package may keep them in its own arrays, map them, or write them to
+// disk. The sizes and offsets are pinned by a compile-time assertion in
+// compiler/e2e_stdlib_intrusive_bulk_test.go (the interpreter has no layout
+// introspection, so the assertions cannot live in the package).
+//
+//   Link      8 bytes, align 4: next 0, prev 4            (16 per 128-byte line)
+//   u32 hook  4 bytes (slist and queue next, heap position)
+//   TreeNode 24 bytes, align 8: key 0, parent 8, left 12, right 16, meta 20
+//   HashNode 16 bytes, align 8: hash 0, next 8, prev 12   (8 per 128-byte line)
+//   HeapSlot 16 bytes, align 8: key 0, node 8
+// ---------------------------------------------------------------------------

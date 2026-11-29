@@ -29,6 +29,7 @@ type loweringFacts struct {
 	optIRLowered                          int
 	postScheduledCleanup                  int
 	pressured                             bool
+	siblingJumps                          bool
 	promotedSlots                         int
 	reallocated                           int
 	reducedOps                            int
