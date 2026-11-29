@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,9 +110,8 @@ func fakeCompiler(t *testing.T, body string) string {
 }
 
 // The C compiler is given a file of the output's name in a private
-// directory beside the output, or in the temporary directory when the
-// output is a device, and never the output path; the directory is gone when
-// the build returns.
+// directory of its own in the temporary directory, never the output path
+// and never a path beside it; the directory is gone when the build returns.
 func TestBuildStagesCompilerOutput(t *testing.T) {
 	app := stagedBuildFixture(t)
 	marks := t.TempDir()
@@ -139,9 +139,10 @@ exec cc "$@"
 		}
 		return strings.TrimSpace(string(path))
 	}
+	temp := filepath.Clean(os.TempDir())
 	output := filepath.Join(dir, "app")
-	if path := staged(output); path == output || filepath.Base(path) != "app" || filepath.Dir(filepath.Dir(path)) != dir {
-		t.Fatalf("compiled into %s, want a file named app in a directory beside %s", path, output)
+	if path := staged(output); filepath.Base(path) != "app" || filepath.Dir(filepath.Dir(path)) != temp || strings.HasPrefix(path, dir+string(filepath.Separator)) {
+		t.Fatalf("compiled into %s, want a file named app in a directory of its own in %s, not beside %s", path, temp, output)
 	}
 	wantProgram(t, output, "a staged build")
 	wantNames(t, dir, "app")
@@ -149,8 +150,95 @@ exec cc "$@"
 		t.Skip("no /dev/null device")
 	}
 	t.Setenv("OAKCACHE", "off")
-	if path := staged("/dev/null"); filepath.Base(path) != "null" || filepath.Dir(filepath.Dir(path)) != filepath.Clean(os.TempDir()) {
-		t.Fatalf("compiled into %s, want a file named null in a directory under %s", path, os.TempDir())
+	if path := staged("/dev/null"); filepath.Base(path) != "null" || filepath.Dir(filepath.Dir(path)) != temp {
+		t.Fatalf("compiled into %s, want a file named null in a directory of its own in %s", path, temp)
+	}
+}
+
+// A build changes nothing in the output's directory but the output, so a
+// file watcher there sees the output replaced and nothing else. The
+// directory lists the same entries while the C compiler runs as before the
+// build; after a build that succeeds, those and the output; after one that
+// fails, exactly those, the output still the file it was. No staging
+// directory or temporary file (.oak-*) remains.
+func TestBuildLeavesOnlyTheOutput(t *testing.T) {
+	app := stagedBuildFixture(t)
+	cache := os.Getenv("OAKCACHE")
+	marks, dir := t.TempDir(), t.TempDir()
+	t.Setenv("OAK_TEST_MARKS", marks)
+	t.Setenv("OAK_TEST_OUTPUT_DIR", dir)
+	// The C compiler lists the output's directory while it runs.
+	t.Setenv("OAK_CC", fakeCompiler(t, `ls -A "$OAK_TEST_OUTPUT_DIR" > "$OAK_TEST_MARKS/during"
+case "$OAK_TEST_FAIL" in
+status) exit 1 ;;
+silent) exit 0 ;;
+esac
+exec cc "$@"
+`))
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("not a build's file\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list := func() []string {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.Name(), ".oak-") {
+				t.Errorf("%s remains in the output's directory", entry.Name())
+			}
+			names = append(names, entry.Name())
+		}
+		return names
+	}
+	output := filepath.Join(dir, "app")
+	for _, step := range []struct {
+		name, cache, fail string
+		code              int
+		compiles          bool
+	}{
+		{"a compiler that fails, no output yet", "off", "status", 1, true},
+		{"a first build", "off", "", 0, true},
+		{"a build over the output", "off", "", 0, true},
+		{"a compiler that fails", "off", "status", 1, true},
+		{"a compiler that writes nothing", "off", "silent", 1, true},
+		{"a compiler that fails, cache on", cache, "status", 1, true},
+		{"a build that fills the cache", cache, "", 0, true},
+		{"a build from the cache", cache, "", 0, false},
+	} {
+		t.Setenv("OAKCACHE", step.cache)
+		t.Setenv("OAK_TEST_FAIL", step.fail)
+		if err := os.Remove(filepath.Join(marks, "during")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		before := list()
+		previous, _ := os.Lstat(output)
+		if code, out := oak(t, "build", "-o", output, app); code != step.code {
+			t.Fatalf("%s: exit %d, want %d\n%s", step.name, code, step.code, out)
+		}
+		during, err := os.ReadFile(filepath.Join(marks, "during"))
+		if step.compiles != (err == nil) {
+			t.Fatalf("%s: the C compiler ran: %v, want %v", step.name, err == nil, step.compiles)
+		}
+		if seen := strings.Fields(string(during)); step.compiles && !slices.Equal(seen, before) {
+			t.Errorf("%s: the output's directory held %q while the C compiler ran, %q before the build", step.name, seen, before)
+		}
+		want := before
+		if step.code == 0 && !slices.Contains(before, "app") {
+			want = append([]string{"app"}, before...)
+		}
+		if after := list(); !slices.Equal(after, want) {
+			t.Errorf("%s: the output's directory holds %q, want %q (%q before the build)", step.name, after, want, before)
+		}
+		if !slices.Contains(want, "app") {
+			continue
+		}
+		if current, err := os.Lstat(output); step.code != 0 && (err != nil || !os.SameFile(previous, current)) {
+			t.Errorf("%s: a failed build replaced the output (%v)", step.name, err)
+		}
+		wantProgram(t, output, step.name)
 	}
 }
 
@@ -185,8 +273,8 @@ func TestBuildCacheIgnoresDevNullOutput(t *testing.T) {
 	if code, out := oak(t, "run", app); code != 42 {
 		t.Fatalf("run from the cache: %d\n%s", code, out)
 	}
-	// With the cache off, neither the cache nor the device's directory can
-	// hold the staging directory; the build still compiles and succeeds.
+	// With the cache off, the build to the device still compiles and
+	// succeeds.
 	t.Setenv("OAKCACHE", "off")
 	if code, out := oak(t, "build", "-o", "/dev/null", app); code != 0 || !strings.Contains(out, "-> /dev/null") {
 		t.Fatalf("uncached build to /dev/null: %d\n%s", code, out)

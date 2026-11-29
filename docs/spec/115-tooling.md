@@ -116,24 +116,26 @@ already produce an object; `-o name.c` still emits the C.
 
 **Staged output.** The C compiler is never given the output path. `oak
 build`, `oak run` and `oak install` compile into a staging file in a private
-directory (mode 0700) beside the output — in the temporary directory when
-the output is a device or its directory cannot hold one — and write the
-output path only once the compile has succeeded. It has succeeded only if it
-left a regular, non-empty file: a C compiler that exits 0 without one fails
-the build (`the C compiler produced no output`, naming the compiler). The
-staged file is what the cache stores, and what is then delivered. An output
-path that is absent or a regular file is replaced atomically, by a rename
-from a temporary file beside it (a symbolic link to a regular file is itself
-replaced), so a failed build leaves the previous output and two builds of
-one output never see each other's partial file. An output that is a device
-or a FIFO is written through and never replaced: `-o /dev/null` checks that
-a program compiles, and stores the executable for the next build. A
-directory is refused. The delivered file has the mode the C toolchain gives
-its own output under the invoking user's umask — an executable's, or a plain
-file's for an object — whether it was compiled or came from the cache. The
-`.dSYM` bundle of a macOS `--debug` build is delivered beside an output that
-is a file. A cache entry that is not a regular, non-empty file is never a
-hit: it is removed and the program is compiled again.
+directory (mode 0700) in the temporary directory, never beside the output,
+and write the output path only once the compile has succeeded. It has
+succeeded only if it left a regular, non-empty file: a C compiler that exits
+0 without one fails the build (`the C compiler produced no output`, naming
+the compiler). The staged file is what the cache stores, and what is then
+delivered. An output path that is absent or a regular file is replaced
+atomically, by a rename from a temporary file beside it that exists for the
+length of the copy (a symbolic link to a regular file is itself replaced),
+so a failed build leaves the previous output and two builds of one output
+never see each other's partial file. An output that is a device or a FIFO is
+written through and never replaced: `-o /dev/null` checks that a program
+compiles, and stores the executable for the next build. A directory is
+refused. The delivered file has the mode the C toolchain gives its own
+output under the invoking user's umask — an executable's, or a plain file's
+for an object — whether it was compiled or came from the cache. The `.dSYM`
+bundle of a macOS `--debug` build is delivered beside an output that is a
+file. A build puts nothing else in the output's directory, and one whose
+compile fails changes nothing in it. A cache entry that is not a regular,
+non-empty file is never a hit: it is removed and the program is compiled
+again.
 
 `oak build`, `oak run`, `oak install`, and `oak test` keep the executables
 they compile under `$OAKCACHE/build/`, keyed by a SHA-256 over the declared build inputs: the target (`os/arch`), the emitted C (which

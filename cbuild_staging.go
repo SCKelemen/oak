@@ -2,10 +2,10 @@ package main
 
 // The staged build (docs/spec/115-tooling.md §3.1): the C compiler never
 // writes the path a build was asked for. It writes into a private
-// directory; what it wrote is checked and then delivered. A build that
-// fails leaves the old output in place, `-o /dev/null` caches the
-// executable and not the device's nothing, and two builds of one output
-// never share a file that either is still writing.
+// directory in the temporary directory; what it wrote is checked and then
+// delivered. A build that fails leaves the old output in place, `-o
+// /dev/null` caches the executable and not the device's nothing, and two
+// builds of one output never share a file that either is still writing.
 
 import (
 	"errors"
@@ -30,7 +30,11 @@ import (
 // (buildcache.Deliver), with the .dSYM bundle a macOS debug build left
 // beside it.
 func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver, code string, object []byte, inputs []compiler.LinkInput, binary string) (bool, error) {
-	stage, err := stagingDir(binary)
+	// The staging directory is private (os.MkdirTemp, mode 0700) and in the
+	// temporary directory, never beside the output: nothing appears in the
+	// output's directory while the C compiler runs, and nobody who can write
+	// that directory can replace what the cache is stored from.
+	stage, err := os.MkdirTemp("", "oak-build-")
 	if err != nil {
 		return false, err
 	}
@@ -72,21 +76,6 @@ func compileC(stdout, stderr io.Writer, tgt target.Target, drv toolchain.Driver,
 		return false, err
 	}
 	return cached, os.CopyFS(binary+".dSYM", os.DirFS(bundle))
-}
-
-// stagingDir creates the private directory (os.MkdirTemp, mode 0700) that
-// one build's output is compiled into: beside the output, where the linker
-// has always written, when the output is a path the build replaces. Where
-// that directory cannot hold one — the output is a device such as
-// /dev/null, or its directory cannot be written — it is in the temporary
-// directory.
-func stagingDir(output string) (string, error) {
-	if info, err := os.Stat(output); err != nil || info.Mode().IsRegular() {
-		if dir, err := os.MkdirTemp(filepath.Dir(output), ".oak-build-"); err == nil {
-			return dir, nil
-		}
-	}
-	return os.MkdirTemp("", "oak-build-")
 }
 
 // stagedName is the file name the C compiler writes in the staging
