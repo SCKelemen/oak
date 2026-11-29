@@ -202,7 +202,10 @@ builder length/status or modify its live prefix through an unrelated alias.
 free-function spellings. Fluent syntax lowers to those calls with each receiver
 present once; it adds no dispatch, allocation or builder object on the heap.
 Whether individual calls disappear is the target optimizer's decision.
-`append_u64` uses at most 20 local bytes and handles zero and the maximum u64.
+`append_u64` is `strconv.format_u64` at the builder's length
+(`docs/spec/74-strconv.md`): it uses no local buffer, writes each digit once,
+and handles zero and the maximum u64. At radix 10 and 16 `text_parse_u64` is
+`strconv.parse_u64` and `strconv.parse_hex_u64` with the failure cause mapped.
 
 `text_parse_u64(src, radix)` accepts ASCII digits (case-insensitive A–Z) in bases
 2–36. It consumes the entire input and accepts no sign, whitespace, separators

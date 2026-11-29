@@ -744,10 +744,10 @@ rejected as before. Contextual codec forms (`from`, `encode`, `decode`,
 reserve ordinary declaration names (`71-codecs.md` §12).
 
 **Standard library packages.** The library files are real packages:
-`bytes`, `bitset`, `endian`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
+`bytes`, `bitset`, `endian`, `strconv`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
 `causal_frontier`, `math`, `hash`, `mx`, and `arena` each carry a package clause, import the
 library packages they use (`endian` and `varint` import `bytes`, `strings`
-imports `bytes` and `unicode`, `json` imports `bytes` and `strings`, `filters`
+imports `bytes`, `strconv` and `unicode`, `json` imports `bytes` and `strings`, `filters`
 and `bitset_algebra` import `bitset`, and
 `hash_table` imports `filters`), qualify their cross-references,
 and mark their exports `pub`. `math` (`20-types.md` §11.3.6), `hash`

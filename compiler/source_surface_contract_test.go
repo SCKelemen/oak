@@ -60,6 +60,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Qualified `endian`: concrete `u16`/`u32`/`u64` reads and writes in both byte orders": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_endian_package_test.go"},
 	},
+	"Qualified `strconv`: explicit-width integer formatting, parsing, and scanning in decimal, hexadecimal, and binary": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_strconv_package_test.go"},
+	},
 	"Qualified `buffer`: contiguous byte queue cursor and value-state builder": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_buffer_package_test.go"},
 	},

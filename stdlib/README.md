@@ -337,6 +337,37 @@ The old `EndianError` and `bytes_read_*` / `bytes_write_*` names remain as
 derived `import(std)` compatibility spellings. See `docs/spec/78-endian.md` for
 the normative contract and proof-directed optimization requirements.
 
+## Integer text (`import("strconv")`)
+
+`strconv` converts machine integers to and from ASCII text in caller-owned
+bytes. It imports nothing, so a package that only needs digits does not pull
+in `strings` and its Unicode tables. Width, signedness, and radix are in every
+name; there is no runtime radix or width.
+
+| Function | Result |
+| --- | --- |
+| `strconv.format_u8` … `format_u64`, `format_i8` … `format_i64` `(dst, offset, value)` | Decimal at `dst[offset]`; `Ok(count)`, or `Err(BufferTooSmall)` with `dst` unchanged |
+| `strconv.format_hex_uN`, `format_hex_upper_uN`, `format_binary_uN` | The same shape in hexadecimal (lower or upper case) and binary, without prefix or leading zeros |
+| `strconv.MAX_DECIMAL_U64`, `MAX_DECIMAL_I32`, `MAX_HEX_U32`, `MAX_BINARY_U8`, … | The exact largest count of each formatter, for sizing a buffer |
+| `strconv.parse_u8` … `parse_u64`, `parse_i8` … `parse_i64`, `parse_hex_u8` … `parse_hex_u64` `(src)` | The whole input as one number: `Ok(value)`, or `Err` of `Empty`, `InvalidDigit(position)`, or `OutOfRange` |
+| `strconv.scan_uN`, `scan_iN`, `scan_hex_uN` `(src, start)` | The longest number at `start`: a record of `value`, `end`, and `Digits`, `NoDigits`, or `OutOfRange` |
+
+A formatter checks that the whole numeral fits before it stores anything, so
+a refused call changes no byte, and the fit check cannot wrap for any `u32`
+offset. A parser accepts digits only, with an optional `-` for the signed
+types: no `+`, whitespace, prefix, or separator. Leading zeros are accepted.
+The value is never wrapped or truncated: a number outside the named type is
+`OutOfRange`, and the first failure in input order is the one reported.
+A scan is the same engine without the requirement that the input end at the
+number; larger parsers use it to consume a field and continue at `end`.
+
+Formatting a value below 2^32 uses only 32-bit division by a constant, and
+parsing uses none, so the package suits 32-bit freestanding targets. The
+`strconv_*`, `Strconv*`, and `STRCONV_*` names are the derived `import(std)`
+compatibility spellings. See `docs/spec/74-strconv.md` for the normative
+contract, the differences from the other digit routines in the library, and
+the proofs.
+
 ## Byte ranges
 
 `bytes.fill(dst, value)` initializes every byte in a mutable span.

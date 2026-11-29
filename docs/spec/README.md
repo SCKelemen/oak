@@ -61,6 +61,7 @@ Use these terms precisely:
 - `56-kernels.md` — kernels: the kernel subset, its Metal and C realizations, fault semantics, launch descriptors
 - `60-effects-allocation.md` — effects, arenas, slabs, handles, realtime prohibitions
 - `70-strings.md` — encoded text, validation, borrowing and representation
+- `74-strconv.md` — machine integers to and from decimal, hexadecimal, and binary ASCII text in caller-owned storage, with exact failure causes and scan positions
 - `75-standard-library.md` — standard-library architecture, package layers, API contracts, proof-directed performance, and the v1 bootstrap boundary
 - `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, ordering, and search over caller-owned views and spans
 - `77-bitset.md` — bounded allocation-free logical bitsets over caller-owned byte storage
