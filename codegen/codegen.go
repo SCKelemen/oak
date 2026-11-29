@@ -4206,13 +4206,13 @@ func (cg *CodeGenerator) elementAtHelper(info localContainer) string {
 	if info.kind == containerSpan {
 		kind, target = "span", info.element
 	}
-	name := fmt.Sprintf("oak_%s_at_%s", kind, elementIdent(info.element))
+	name := fmt.Sprintf("oak_%s_at_%s", kind, cg.elementIdent(info.element))
 	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s *%s(oak_%s_%s value, u64 i) {
   if (i >= (u64)value.len) { __builtin_trap(); }
   return &value.base[i];
 }
 
-`, target, name, kind, elementIdent(info.element))
+`, target, name, kind, cg.elementIdent(info.element))
 	return name
 }
 

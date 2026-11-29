@@ -65,7 +65,7 @@ func (cg *CodeGenerator) emitOwnedArraySlice(call *ast.InvocationExpression, inf
 	// evaluated once (docs/spec/10-syntax.md section 3d). Spelled twice,
 	// once for the check and once for the length, an effectful bound ran
 	// twice: `a[u32(0):next()]` checked 4 and took 4096 elements of 4.
-	name := fmt.Sprintf("oak_arr_slice_%s", elementIdent(info.element))
+	name := fmt.Sprintf("oak_arr_slice_%s", cg.elementIdent(info.element))
 	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s %s(%s *base, u64 low, u64 high, u64 len) {
   if (low > high || high > len) { __builtin_trap(); }
   %s result = { base + low, (u32)(high - low) };

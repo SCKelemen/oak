@@ -246,8 +246,14 @@ main: (): i32 {
 }
 `,
 	// Two elements with one mangled spelling: the containers of c.Bool are
-	// named behind a 0 (oak_arr_0Bool_2, oak_view_index_0Bool).
+	// named behind a 0 (oak_arr_0Bool_2, oak_view_index_0Bool). The slice
+	// of an owned array and the field of a record in a view have helpers
+	// of their own (oak_arr_slice_Bool, oak_view_at_oak_ZqItem).
 	"containers": `
+ZqItem: type = struct { zq_k: u32 }
+
+zq_same: (zq_v: []ZqItem): []ZqItem = zq_v
+
 main: (): i32 {
   zq_flags: [2]Bool
   zq_raw: [2]c.Bool
@@ -256,11 +262,19 @@ main: (): i32 {
   {
     zq_a: []Bool = view(&zq_flags)
     zq_seen = zq_a[1] ? u32(1) | u32(0)
+    zq_part: []Bool = zq_flags[u32(1):u32(2)]
+    zq_seen = zq_seen + len(zq_part) - u32(1)
   }
   zq_got: u32 = 0
   {
     zq_b: []c.Bool = view(&zq_raw)
     zq_got = len(zq_b)
+  }
+  zq_items: [2]ZqItem
+  zq_items[1].zq_k = u32(3)
+  {
+    zq_w: []ZqItem = view(&zq_items)
+    zq_got = zq_got + zq_same(zq_w)[1].zq_k - u32(3)
   }
   i32_bits_u32(zq_got * u32(20) + zq_seen + u32(1))
 }
@@ -431,7 +445,7 @@ func TestEmitterNamesAreReserved(t *testing.T) {
 				switch {
 				case strings.HasPrefix(generated[at[1]:], "##"):
 					continue // oak_add_##T: half of a name a macro pastes together
-				case strings.Contains(helper, "__") || strings.Contains(strings.ToLower(helper), "zq"):
+				case strings.Contains(helper, "__") || strings.HasPrefix(strings.ToLower(helper), "zq"):
 					continue // a compiler name, or one of the program's own
 				case helper[0] >= '0' && helper[0] <= '9':
 					continue // a lifted literal, a method, an escaped spelling
