@@ -145,6 +145,8 @@ async function compile(runAfter) {
     const validators = new Map([
       ["oak.wasm.scalar.v2", "oak.wasm.check.v2"],
       ["oak.wasm.scalar.v3", "oak.wasm.check.v3"],
+      ["oak.wasm.memory.v1", "oak.wasm.check.memory.v1"],
+      ["oak.wasm.storage.v1", "oak.wasm.check.storage.v1"],
     ]);
     if (
       response.sourceChecked !== true ||

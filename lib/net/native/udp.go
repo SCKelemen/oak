@@ -27,12 +27,14 @@ func (v addrPortValue) addrPort(zone string) (netip.AddrPort, error) {
 
 var udpSockets handles[*udpSocket]
 var udpNeedsPeer = status.Error(codes.FailedPrecondition, "UDP send requires a dialed socket")
+var udpBatchNeedsPeer = status.Error(codes.FailedPrecondition, "UDP batch requires a dialed socket")
 var udpFixedPeer = status.Error(codes.FailedPrecondition, "dialed UDP socket already has a peer")
 
 type udpSocket struct {
 	*net.UDPConn
 	read, write deadlineGate
 	readWait    udpReadWait
+	batches     udpBatchState
 	scratch     []byte // held by the current reader, at most 64 KiB
 }
 

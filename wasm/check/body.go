@@ -66,7 +66,7 @@ func (v *bodyValidator) finishFrame() frame {
 	return f
 }
 
-func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int, tailCalls bool) error {
+func validateBody(r *reader, sig signature, functions []signature, totalLocals, instructions *int, tailCalls, memory bool) error {
 	if len(sig.parameters) > maxTotalLocals-*totalLocals {
 		r.fail("module local count limit exceeded")
 		return r.err
@@ -98,7 +98,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			r.fail("instruction limit exceeded")
 			break
 		}
-		ins := r.instruction(tailCalls)
+		ins := r.instruction(tailCalls, memory)
 		if r.err != nil {
 			break
 		}
@@ -116,6 +116,8 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			case 0x40:
 			case 0x7f:
 				end = []ValueType{I32}
+			case 0x7b:
+				end = []ValueType{V128}
 			case 0x7e:
 				end = []ValueType{I64}
 			default:
@@ -198,6 +200,44 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			if op != 0x21 {
 				v.push(locals[idx])
 			}
+		case 0x3f:
+			v.push(I32)
+		case 0x29:
+			v.pop(I32)
+			v.push(I64)
+		case 0x36, 0x3a, 0x3b:
+			v.pop(I32)
+			v.pop(I32)
+		case 0x37:
+			v.pop(I64)
+			v.pop(I32)
+		case 0xfc:
+			v.pop(I32)
+			v.pop(I32)
+			v.pop(I32)
+		case 0xfd:
+			switch ins.Immediate {
+			case 0, 15:
+				v.pop(I32)
+				v.push(V128)
+			case 11:
+				v.pop(V128)
+				v.pop(I32)
+			case 14, 78, 80:
+				v.pop(V128)
+				v.pop(V128)
+				v.push(V128)
+			case 83:
+				v.pop(V128)
+				v.push(I32)
+			case 109:
+				v.pop(I32)
+				v.pop(V128)
+				v.push(V128)
+			}
+		case 0x28, 0x2c, 0x2d, 0x2e, 0x2f:
+			v.pop(I32)
+			v.push(I32)
 		case 0x41:
 			v.push(I32)
 		case 0x42:
