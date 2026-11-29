@@ -593,10 +593,9 @@ selects and checks its receiver before evaluating the value.
 This is the order the interpreter follows, the order the Lean extraction's
 `let` chains spell, and the order Zig fixes for the programs the
 differential tests compare against. It is a rule about observable
-behavior: an implementation may evaluate an effect-free operand whenever
-it likes, because nothing can tell, but two operands that could each
-observe the other's effects — a call and a call, a call and a read of
-state the call may write — happen in source order.
+behavior. An implementation may move an operand if it preserves the
+effects that occur, the values observed by other operands, and which
+trap is reached first.
 
 C leaves every one of these orders unspecified, and compilers differ (gcc
 on x86-64 evaluates a call's arguments right to left), so the C backend
