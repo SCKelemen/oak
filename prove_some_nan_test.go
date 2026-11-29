@@ -1,0 +1,468 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/evaluator"
+	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
+)
+
+// The NaN an operation yields is some NaN (docs/spec/20-types.md section
+// 11.3.3): its sign, quiet bit, and payload are the implementation's,
+// evaluation by evaluation, and it is signaling only if an operand is. A
+// theorem is a claim about every conforming lane, so `oak prove` decides a
+// claim about an operation's NaN only when it holds for every NaN the rule
+// allows, and refutes one only when it fails for every such NaN
+// (asm/floats_nan.go; docs/spec/125-verification.md section 3).
+
+// proveVerdicts runs `oak prove` on the source and returns each theorem's
+// verdict (decided, refuted, open) and the whole output.
+func proveVerdicts(t *testing.T, name, src string) (map[string]string, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(src), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out := oak(t, "prove", "--cross", "go", path)
+	if strings.Contains(out, "disagrees") {
+		t.Fatalf("the lowerings or the rungs disagree:\n%s", out)
+	}
+	verdicts := map[string]string{}
+	row := regexp.MustCompile(`(?m)^(decided|refuted|open|proved)\s+([A-Za-z0-9_]+):`)
+	for _, m := range row.FindAllStringSubmatch(out, -1) {
+		verdicts[m[2]] = m[1]
+	}
+	return verdicts, out
+}
+
+// TestProveSomeNaNProbes holds the four statements `oak prove` once
+// decided and the compiled program falsifies. Each is a claim about which
+// NaN an operation yields; the program below computes the same expressions
+// and, compiled at the default optimization level, yields the NaN that
+// makes each claim false: the C compiler removes x * 1.0 and the sum
+// inside min, and the f16 widening helper shifts the fraction without
+// setting the quiet bit. None may be decided, and none refuted: each
+// holds in some lane (the interpreter quiets every NaN result).
+func TestProveSomeNaNProbes(t *testing.T) {
+	const theorems = `
+// floatSomeNaN forced the quiet bit of the NaN a min yields.
+min_nan_is_quiet: theorem (x: f32, y: f32) {
+  !(is_nan(x) || is_nan(y)) || (u32_bits_f32(min(x, y)) & u32(0x00400000)) != u32(0)
+}
+
+// An operation over known operand bits folded to Arm's NaN.
+fold_payload: theorem (u: u32) {
+  u32_bits_f32(f32_bits_u32(u32(0x7fa00000)) * f32_bits_u32(u32(0x3f800000))) == u32(0x7fe00000)
+}
+
+// The exhaustive rung evaluated with the interpreter's NaN.
+widen_quiet: theorem (p: u16) {
+  x: u32 = u32_bits_f32(f32(f16_bits_u16(p)))
+  (x & u32(0x7f800000)) != u32(0x7f800000) || (x & u32(0x007fffff)) == u32(0) || (x & u32(0x00400000)) != u32(0)
+}
+
+mul_one_quiet: theorem (p: u16) {
+  o: f32 = 1.0
+  x: u32 = u32_bits_f32(f32_bits_u32(u32(0x7f800000) | u32(p)) * o)
+  (x & u32(0x00400000)) != u32(0) || p == u16(0)
+}
+
+// Two applications of one operation to the same operands are two NaNs.
+two_applications: theorem (x: f32, y: f32) { u32_bits_f32(x + y) == u32_bits_f32(x + y) }
+
+// What stays decided: whether the result is a NaN; the quiet bit where no
+// operand is a signaling NaN; one bound value against itself; two
+// applications up to the NaN.
+min_nan_is_nan: theorem (x: f32, y: f32) { !(is_nan(x) || is_nan(y)) || is_nan(min(x, y)) }
+fold_is_nan: theorem (u: u32) { is_nan(f32_bits_u32(u32(0x7fa00000)) * f32_bits_u32(u32(0x3f800000))) }
+mul_one_is_nan: theorem (p: u16) {
+  o: f32 = 1.0
+  is_nan(f32_bits_u32(u32(0x7f800000) | u32(p)) * o) == (p != u16(0))
+}
+zero_over_zero_is_quiet: theorem () {
+  z: f32 = 0.0
+  (u32_bits_f32(z / z) & u32(0x7fc00000)) == u32(0x7fc00000)
+}
+quiet_in_quiet_out: theorem (p: u16) {
+  o: f32 = 1.0
+  (u32_bits_f32(f32_bits_u32(u32(0x7fc00000) | u32(p)) * o) & u32(0x00400000)) != u32(0)
+}
+numbers_make_quiet: theorem (x: f32, y: f32) {
+  is_nan(x) || is_nan(y) || !is_nan(x - y) || (u32_bits_f32(x - y) & u32(0x00400000)) != u32(0)
+}
+one_binding: theorem (x: f32, y: f32) {
+  s: f32 = x + y
+  u32_bits_f32(s) == u32_bits_f32(s)
+}
+same_up_to_nan: theorem (x: f32, y: f32) {
+  a: f32 = x + y
+  b: f32 = x + y
+  (is_nan(a) && is_nan(b)) || u32_bits_f32(a) == u32_bits_f32(b)
+}
+
+// What is refuted: false for every NaN the operation may yield.
+sum_equals_itself: theorem (x: f32, y: f32) { x + y == x + y }
+nan_times_one_is_a_number: theorem (p: u16) {
+  o: f32 = 1.0
+  !is_nan(f32_bits_u32(u32(0x7fc00000) | u32(p)) * o)
+}
+`
+	// The expressions of the four probes, computed by the program.
+	const program = `
+putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+hex: (v: u32): () {
+  shift: u32 = 32
+  i: u32 = 0
+  while i < 8 {
+    shift = shift - 4
+    d: u32 = (v >> shift) & 15
+    ch: u32 = d < 10 ? d + 48 | d + 87
+    _ = putchar(c.Int(i32_bits_u32(ch)))
+    i = i + 1
+  }
+  _ = putchar(c.Int(10))
+}
+
+min_neg_zero: (x: f32): u32 {
+  z: f32 = -0.0
+  u32_bits_f32(min(x, z))
+}
+
+folded: (): u32 = u32_bits_f32(f32_bits_u32(u32(0x7fa00000)) * f32_bits_u32(u32(0x3f800000)))
+
+widened: (p: u16): u32 = u32_bits_f32(f32(f16_bits_u16(p)))
+
+times_one: (p: u16): u32 {
+  o: f32 = 1.0
+  u32_bits_f32(f32_bits_u32(u32(0x7f800000) | u32(p)) * o)
+}
+
+main: (): i32 {
+  hex(min_neg_zero(f32_bits_u32(u32(0x7fa00000))))
+  hex(folded())
+  hex(widened(u16(0x7d00)))
+  hex(times_one(u16(1)))
+  0
+}
+`
+	verdicts, out := proveVerdicts(t, "probes.oak", theorems+"\nmain: (): i32 = 0\n")
+	for _, name := range []string{"min_nan_is_quiet", "fold_payload", "widen_quiet", "mul_one_quiet", "two_applications"} {
+		if verdicts[name] != "open" {
+			t.Errorf("%s is %q, want open: the claim is about which NaN an operation yields", name, verdicts[name])
+		}
+	}
+	for _, name := range []string{"min_nan_is_nan", "fold_is_nan", "mul_one_is_nan", "zero_over_zero_is_quiet", "quiet_in_quiet_out", "numbers_make_quiet", "one_binding", "same_up_to_nan"} {
+		if verdicts[name] != "decided" {
+			t.Errorf("%s is %q, want decided: it holds for every NaN the rule allows", name, verdicts[name])
+		}
+	}
+	for _, name := range []string{"sum_equals_itself", "nan_times_one_is_a_number"} {
+		if verdicts[name] != "refuted" {
+			t.Errorf("%s is %q, want refuted: it fails for every NaN the rule allows", name, verdicts[name])
+		}
+	}
+	if t.Failed() {
+		t.Logf("oak prove:\n%s", out)
+	}
+
+	// The compiled counterexamples: at --opt 1 every probe's NaN is
+	// signaling, so each of the four claims is false in that lane.
+	path := filepath.Join(t.TempDir(), "program.oak")
+	if err := os.WriteFile(path, []byte(program), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, optimized := oak(t, "run", "--opt", "1", path)
+	if code != 0 {
+		t.Fatalf("oak run --opt 1: exit %d\n%s", code, optimized)
+	}
+	got := strings.Fields(optimized)
+	if len(got) != 4 {
+		t.Fatalf("oak run --opt 1 printed %q, want four patterns", optimized)
+	}
+	// min(sNaN, -0.0), sNaN * 1.0 folded, f32(f16 sNaN), sNaN * 1.0.
+	want := []string{"7fa00000", "7fa00000", "7fa00000", "7f800001"}
+	for k := range want {
+		if got[k] == want[k] {
+			continue
+		}
+		// The patterns are what clang produces for arm64 at -O1; another
+		// compiler may compute an operation it removes here, which is the
+		// freedom the rule gives it.
+		if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+			t.Errorf("probe %d at --opt 1: %s, want the signaling NaN %s", k, got[k], want[k])
+		} else {
+			t.Logf("probe %d at --opt 1: %s on this host (%s on darwin/arm64)", k, got[k], want[k])
+		}
+	}
+}
+
+// someNaNOperation is an expression over x: f32 whose result may be a NaN.
+type someNaNOperation struct{ name, expr string }
+
+// someNaNClaim is a Bool over the operand x and the operation's result,
+// spelled $R wherever the claim applies the operation.
+type someNaNClaim struct{ name, body string }
+
+// TestProveSomeNaNSoundness is the differential for the rule: over a
+// family of small claims about the results of NaN-yielding operations —
+// every operation against every way of observing its result, at the
+// bit-level rung (a u32 pattern) and at the exhaustive rung (a u8 placed
+// in the NaN range, the quiet NaN range, and beside one) — whatever `oak
+// prove` decides must be true in the compiled program at --opt 0 and at
+// --opt 1 and in the interpreter, on patterns that include signaling and
+// quiet NaNs of both signs. A claim about which NaN that only one lane
+// satisfies must be left open.
+func TestProveSomeNaNSoundness(t *testing.T) {
+	if testing.Short() {
+		t.Skip("proves a few hundred theorems and compiles the program twice")
+	}
+	operations := []someNaNOperation{
+		{"mul_one", "x * one()"},
+		{"div_one", "x / one()"},
+		{"add_neg_zero", "x + neg_zero()"},
+		{"sub_zero", "x - zero()"},
+		{"add_zero", "x + zero()"},
+		{"sub_self", "x - x"},
+		{"div_self", "x / x"},
+		{"sqrt", "sqrt(x)"},
+		{"fma", "fma(x, one(), neg_zero())"},
+		{"min_one", "min(x, one())"},
+		{"max_neg_zero", "max(x, neg_zero())"},
+		{"min_num_one", "min_num(x, one())"},
+		{"max_num_one", "max_num(x, one())"},
+		{"round_trip", "f32_round_f64(f64(x))"},
+	}
+	claims := []someNaNClaim{
+		{"nan_iff_operand", "is_nan($R) == is_nan(x)"},
+		{"nan_if_operand", "!is_nan(x) || is_nan($R)"},
+		{"number_if_operand", "is_nan(x) || !is_nan($R)"},
+		{"nan_is_quiet", "!is_nan($R) || (u32_bits_f32($R) & u32(0x00400000)) != u32(0)"},
+		{"quiet_unless_signaling_operand", "(is_nan(x) && (u32_bits_f32(x) & u32(0x00400000)) == u32(0)) || !is_nan($R) || (u32_bits_f32($R) & u32(0x00400000)) != u32(0)"},
+		{"nan_is_positive", "!is_nan($R) || (u32_bits_f32($R) & u32(0x80000000)) == u32(0)"},
+		{"nan_is_canonical", "!is_nan($R) || u32_bits_f32($R) == u32(0x7fc00000)"},
+		{"nan_keeps_payload", "!is_nan(x) || (u32_bits_f32($R) & u32(0x003fffff)) == (u32_bits_f32(x) & u32(0x003fffff))"},
+		{"is_operand", "u32_bits_f32($R) == u32_bits_f32(x)"},
+		{"is_operand_on_numbers", "is_nan(x) || u32_bits_f32($R) == u32_bits_f32(x)"},
+		{"equals_itself", "$R == $R"},
+		{"two_applications_one_pattern", "u32_bits_f32($R) == u32_bits_f32($R)"},
+		{"two_applications_same", "(is_nan($R) && is_nan($R)) || u32_bits_f32($R) == u32_bits_f32($R)"},
+		{"total_order_reflexive", "total_order($R, $R)"},
+		{"sorts_at_an_end", "!is_nan($R) || total_order($R, f32_bits_u32(u32(0xff800000))) || total_order(f32_bits_u32(u32(0x7f800000)), $R)"},
+	}
+	// The operand of an exhaustive-rung theorem: a u8 in a base pattern.
+	bases := []struct {
+		name string
+		bits uint32
+	}{{"nan", 0x7f800000}, {"quiet", 0x7fc00000}, {"one", 0x3f800000}}
+	patterns := []uint32{
+		0x7fc00000, 0x7fc00001, 0x7fffffff, 0xffc00000, 0xffd55555, // quiet NaNs
+		0x7f800001, 0x7fa00000, 0x7fbfffff, 0xff800001, 0xffa00000, // signaling NaNs
+		0x7f800000, 0xff800000, 0x00000000, 0x80000000, // infinities and zeros
+		0x3f800000, 0xbf800000, 0x40200000, 0x00000001, 0x7f7fffff, 0xc1700000,
+	}
+	narrow := []uint32{0, 1, 2, 0x12, 0x55, 0x7f, 0x80, 0xff}
+
+	var src strings.Builder
+	src.WriteString(`putchar: (ch: c.Int): c.Int = c.extern("putchar")
+
+// The constants an operation combines with, behind calls: the lanes may
+// or may not see through them.
+one: (): f32 = 1.0
+zero: (): f32 = 0.0
+neg_zero: (): f32 = -0.0
+
+mark: (ok: Bool): () {
+  _ = putchar(c.Int(ok ? 49 | 48))
+}
+
+`)
+	type family struct {
+		name   string
+		narrow bool
+		base   uint32
+	}
+	var families []family
+	for _, op := range operations {
+		for _, claim := range claims {
+			body := strings.ReplaceAll(claim.body, "$R", "("+op.expr+")")
+			wide := fmt.Sprintf("%s__%s", op.name, claim.name)
+			fmt.Fprintf(&src, "%s: theorem (p: u32) {\n  x: f32 = f32_bits_u32(p)\n  %s\n}\n\n", wide, body)
+			families = append(families, family{name: wide})
+			for _, base := range bases {
+				name := fmt.Sprintf("%s__%s__%s", op.name, claim.name, base.name)
+				fmt.Fprintf(&src, "%s: theorem (q: u8) {\n  x: f32 = f32_bits_u32(u32(%d) | u32(q))\n  %s\n}\n\n", name, base.bits, body)
+				families = append(families, family{name: name, narrow: true, base: base.bits})
+			}
+		}
+	}
+	theorems := src.String()
+
+	verdicts, out := proveVerdicts(t, "family.oak", theorems+"\nmain: (): i32 = 0\n")
+	if len(verdicts) != len(families) {
+		t.Fatalf("oak prove reported %d of %d theorems:\n%s", len(verdicts), len(families), out)
+	}
+	// A refuted theorem's counterexample: the claim must be false there in
+	// every lane, since it is refuted only when it fails for every NaN.
+	counterexample := regexp.MustCompile(`(?m)^refuted\s+([A-Za-z0-9_]+): counterexample [pq] ?= ?(\d+)`)
+	var refutations []string
+	for _, m := range counterexample.FindAllStringSubmatch(out, -1) {
+		kind := "u32"
+		if strings.Count(m[1], "__") == 2 {
+			kind = "u8"
+		}
+		refutations = append(refutations, fmt.Sprintf("%s(%s(%s))", m[1], kind, m[2]))
+	}
+
+	// The program: every theorem at every sample, one character each, a
+	// line per theorem.
+	var calls []string
+	const chunk = 40
+	for start := 0; start < len(families); start += chunk {
+		fmt.Fprintf(&src, "run_%d: (): () {\n", start/chunk)
+		for _, f := range families[start:min(start+chunk, len(families))] {
+			if f.narrow {
+				for _, q := range narrow {
+					call := fmt.Sprintf("%s(u8(%d))", f.name, q)
+					calls = append(calls, call)
+					fmt.Fprintf(&src, "  mark(%s)\n", call)
+				}
+			} else {
+				for _, p := range patterns {
+					call := fmt.Sprintf("%s(u32(%d))", f.name, p)
+					calls = append(calls, call)
+					fmt.Fprintf(&src, "  mark(%s)\n", call)
+				}
+			}
+			src.WriteString("  _ = putchar(c.Int(10))\n")
+		}
+		src.WriteString("}\n\n")
+	}
+	for start := 0; start < len(refutations); start += chunk {
+		fmt.Fprintf(&src, "refuted_%d: (): () {\n", start/chunk)
+		for _, call := range refutations[start:min(start+chunk, len(refutations))] {
+			fmt.Fprintf(&src, "  mark(%s)\n", call)
+		}
+		src.WriteString("}\n\n")
+	}
+	src.WriteString("main: (): i32 {\n")
+	for start := 0; start < len(families); start += chunk {
+		fmt.Fprintf(&src, "  run_%d()\n", start/chunk)
+	}
+	for start := 0; start < len(refutations); start += chunk {
+		fmt.Fprintf(&src, "  refuted_%d()\n", start/chunk)
+	}
+	src.WriteString("  _ = putchar(c.Int(10))\n  0\n}\n")
+	program := src.String()
+
+	// Each lane's results: a line of 0/1 per theorem.
+	lanes := map[string][]string{}
+	path := filepath.Join(t.TempDir(), "program.oak")
+	if err := os.WriteFile(path, []byte(program), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, level := range []string{"0", "1"} {
+		code, printed := oak(t, "run", "--opt", level, path)
+		if code != 0 {
+			t.Fatalf("oak run --opt %s: exit %d\n%s", level, code, printed)
+		}
+		lines := strings.Fields(printed)
+		if len(refutations) == 0 {
+			lines = append(lines, "")
+		}
+		if len(lines) != len(families)+1 {
+			t.Fatalf("oak run --opt %s printed %d lines, want %d", level, len(lines), len(families)+1)
+		}
+		lanes["compiled at --opt "+level] = lines
+	}
+	model, err := compiler.New().WithSource("family.oak", program).Check().Get()
+	if err != nil {
+		t.Fatalf("check: %v", err)
+	}
+	env := object.NewEnvironment()
+	env.SetCheckedTypes(model.TypeChecker)
+	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
+		if e, isErr := result.(*object.Error); isErr {
+			t.Fatalf("interpreter: %s", e.Message)
+		}
+	}
+	interpreted := make([]string, 0, len(families))
+	next := 0
+	for _, f := range families {
+		samples := len(patterns)
+		if f.narrow {
+			samples = len(narrow)
+		}
+		var line strings.Builder
+		for k := 0; k < samples; k++ {
+			call := parser.New(layout.New(scanner.New(calls[next]))).ParseProgram()
+			next++
+			result := evaluator.Eval(call, env)
+			truth, isBool := result.(*object.Boolean)
+			if !isBool {
+				t.Fatalf("interpreter: %s is %s", calls[next-1], result.Inspect())
+			}
+			if truth.Value {
+				line.WriteByte('1')
+			} else {
+				line.WriteByte('0')
+			}
+		}
+		interpreted = append(interpreted, line.String())
+	}
+	var refuted strings.Builder
+	for _, text := range refutations {
+		call := parser.New(layout.New(scanner.New(text))).ParseProgram()
+		truth, isBool := evaluator.Eval(call, env).(*object.Boolean)
+		if !isBool {
+			t.Fatalf("interpreter: %s is not a Bool", text)
+		}
+		if truth.Value {
+			refuted.WriteByte('1')
+		} else {
+			refuted.WriteByte('0')
+		}
+	}
+	interpreted = append(interpreted, refuted.String())
+	lanes["the interpreter"] = interpreted
+	for lane, lines := range lanes {
+		for k, holds := range lines[len(families)] {
+			if holds != '0' {
+				t.Errorf("%s is refuted at its counterexample, and true there in %s", refutations[k], lane)
+			}
+		}
+	}
+
+	counts := map[string]int{}
+	laneSplit := 0
+	for k, f := range families {
+		verdict := verdicts[f.name]
+		counts[verdict]++
+		agree := true
+		for lane, lines := range lanes {
+			if lines[k] != lanes["the interpreter"][k] {
+				agree = false
+			}
+			if verdict == "decided" && strings.Contains(lines[k], "0") {
+				t.Errorf("%s is decided, and false in %s (samples %s)", f.name, lane, lines[k])
+			}
+		}
+		if !agree {
+			laneSplit++
+		}
+	}
+	t.Logf("%d claims: %d decided, %d refuted (%d counterexamples run in every lane), %d open; the lanes disagree on %d, none of them decided", len(families), counts["decided"], counts["refuted"], len(refutations), counts["open"], laneSplit)
+	if counts["decided"] == 0 || counts["open"] == 0 || laneSplit == 0 {
+		t.Errorf("the family does not exercise the rule: %v decided/refuted/open, %d lane splits", counts, laneSplit)
+	}
+}

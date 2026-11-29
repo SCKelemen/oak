@@ -590,6 +590,12 @@ func selfProve(target string, cases, conflicts int, crossCheck bool, leanOut str
 	return code
 }
 
+// selfSomeNaN ends the shell's two reasons for leaving open a claim over
+// the NaN of an operation: an assignment falsifies it under some NaN, or
+// a case of the enumeration depends on which
+// (prove/solver/shell.oak ap_some_nan, ap_case_some_nan).
+const selfSomeNaN = "depends on which NaN an operation yields"
+
 // compareSelfProveRows requires one matching shell row for every Go result.
 // Comparing only recognizable rows would let truncated output, duplicate rows,
 // or rows for a different source pass a requested cross-check.
@@ -638,6 +644,15 @@ func compareSelfProveRows(rows string, results []prove.Result, stdout io.Writer)
 		}
 		seen[name] = true
 		status := goStatus[name]
+		if fields[0] == string(prove.Open) && strings.Contains(line, selfSomeNaN) {
+			// The Oak decider neither refutes nor enumerates over the NaN
+			// of an operation (prove/solver/lower.oak): it leaves the
+			// claim open and says why. The Go decider settles a claim for
+			// every NaN the operation may yield, so its verdict may be
+			// stronger. Not a disagreement.
+			agreed++
+			continue
+		}
 		if string(status) == fields[0] && line[:10] == fmt.Sprintf("%-10s", fields[0]) {
 			agreed++
 		} else {

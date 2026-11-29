@@ -435,6 +435,19 @@ solve_variant: (l: Layout, table_raw: c.Ptr, p: []u32, index: u32): () {
   }
 }
 
+// nan_leaves is how many NaN leaves the lowering took for the operations
+// of a theorem (lower.oak, the NaN of an operation): header word 7 of the
+// problem it built. Each stands for the NaN one application yields, which
+// is the implementation's (docs/spec/20-types.md section 11.3.3). The
+// diagrams quantify them with the parameters, so a proof holds for every
+// NaN; an evaluation at one assignment is one lane's choice, so with any
+// NaN leaf nothing here refutes or enumerates — the witness pass is not
+// run, the enumeration reports that it cannot evaluate, and a refuting
+// path is not confirmed and is reported as outside this solver's reach,
+// which hands the theorem to the Go decider: it settles a claim for every
+// NaN (asm/floats_nan.go).
+nan_leaves: (b: [*]u32): u32 = b[u32(7)]
+
 // lower_in_oak runs the Oak lowering on a syntax table into the built
 // buffer's memory; the problem's word count, 0 outside the subset.
 // lower_in_oak lowers a syntax table in the work and built memory: the
@@ -453,7 +466,9 @@ lower_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, budget: 
     bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
     n = lower_theorem(lw, span(&wbuf), span(&bbuf), sx, budget, order)
     n = n == u32(0) ? { NONE - lower_reason(lw, span(&wbuf)) } | { n }
-    (n < u32(0x80000000) && run_witness) ? {
+    // A theorem with NaN leaves has no witness pass here: an input that
+    // fails under one NaN refutes nothing (nan_leaves).
+    (n < u32(0x80000000) && run_witness && nan_leaves(span(&bbuf)) == u32(0)) ? {
       verdict: u32 = witness_check(lw, span(&wbuf), span(&bbuf), witness)
       verdict == u32(0) ? { } | {
         whole: []u32 = view(&bbuf)
@@ -516,6 +531,18 @@ witness_check: (lw: Lower, w: [*]u32, b: [*]u32, witness: [*]u32): u32 {
   verdict
 }
 
+// built_nan_leaves is nan_leaves of the problem in the built buffer's
+// memory.
+built_nan_leaves: (lw: Lower, built_raw: c.Ptr): u32 {
+  n: u32 = 0
+  unsafe {
+    bbuf: Buffer[u32] = c.own[u32](built_raw, lw.built_total)
+    n = nan_leaves(span(&bbuf))
+    released_b: c.Ptr = c.disown(bbuf)
+  }
+  n
+}
+
 // refutation_confirmed evaluates the lowered problem at a counterexample —
 // the set leaf bits `leaf * 64 + bit`, count of them from bits[start]; the
 // marks after them carry a high bit and are skipped — and reports whether
@@ -540,6 +567,10 @@ refutation_confirmed: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, bits: []u32
 }
 
 confirm_at: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
+  nan_leaves(b) != u32(0) ? { false } | { confirm_path(lw, w, b, bits, start, count) }
+}
+
+confirm_path: (lw: Lower, w: [*]u32, b: [*]u32, bits: []u32, start: u32, count: u32): Bool {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]
@@ -588,7 +619,10 @@ solve_lowered: (l: Layout, lw: Lower, work_raw: c.Ptr, table_raw: c.Ptr, built_r
     // otherwise the diagrams differed under the abstraction of an
     // uninterpreted operation alone, and the bit level is undecided.
     confirmed: Bool = solved.status == STATUS_REFUTED ? { confirm_at(lw, span(&wbuf), span(&bbuf), view(&vars), u32(0), solved.kept) } | { true }
-    status: u32 = confirmed ? { solved.status } | { STATUS_EXCEEDED }
+    // An unconfirmed path over NaN leaves is the Go decider's to settle
+    // (status 3, as a term outside this solver); any other is the
+    // abstraction's alone.
+    status: u32 = confirmed ? { solved.status } | { nan_leaves(span(&bbuf)) != u32(0) ? { STATUS_UNSUPPORTED } | { STATUS_EXCEEDED } }
     kept: u32 = confirmed ? { solved.kept } | { u32(0) }
     kept = status == STATUS_REFUTED ? { mentioned_marks_of(view(&bbuf), n, span(&vars), kept) } | { kept }
     report_lowered(index, status, node_count(l, span(&tbuf)), u32(1), view(&vars), kept, ser, ser_raw)
@@ -630,6 +664,12 @@ enumerate_in_oak: (lw: Lower, work_raw: c.Ptr, built_raw: c.Ptr, sx: []u32, dom:
 }
 
 enumerate_lowered: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total: u64, witness: [*]u32): u32 {
+  // Verdict 6, the evaluation could not be run: the Go rung settles each
+  // case for every NaN (nan_leaves).
+  nan_leaves(b) != u32(0) ? { u32(6) } | { enumerate_cases(lw, w, b, sx, dom, total, witness) }
+}
+
+enumerate_cases: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, dom: [*]u64, total: u64, witness: [*]u32): u32 {
   nterms: u32 = b[u32(0)]
   leaves: u32 = b[u32(1)]
   roots: u32 = b[u32(2)]

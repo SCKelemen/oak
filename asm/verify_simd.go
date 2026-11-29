@@ -203,10 +203,10 @@ func (lo *oakLowering) simdVectorValue(member string, args []ast.Expression, typ
 			// 754-2019 minimum/maximum (floatMinMax).
 			switch op {
 			case "min", "max":
-				return binary(func(x, y *term) *term { return floatMinMax(op, x, y, bits) })
+				return binary(func(x, y *term) *term { return lo.floatMinMax(op, x, y, bits) })
 			}
 			mnemonic := map[string]string{"add": "fadd", "sub": "fsub", "mul": "fmul", "div": "fdiv"}[op]
-			return binary(func(x, y *term) *term { return floatTerm(mnemonic, bits, x, y) })
+			return binary(func(x, y *term) *term { return lo.floatOp(mnemonic, bits, x, y) })
 		}
 		lane := map[string]string{"add": "add", "sub": "sub", "and": "and", "or": "or", "xor": "xor", "min": "umin", "max": "umax", "eq": "cmeq", "subs": "uqsub"}[op]
 		return binary(func(x, y *term) *term { return laneBinary(lane, x, y) })
@@ -225,7 +225,7 @@ func (lo *oakLowering) simdVectorValue(member string, args []ast.Expression, typ
 		}
 		lanes := make([]*term, len(a))
 		for k := range lanes {
-			lanes[k] = floatTerm("fma", bits, a[k], b[k], c[k])
+			lanes[k] = lo.floatOp("fma", bits, a[k], b[k], c[k])
 		}
 		return vectorOfLanes(lanes, typ), "", true
 	case "sqrt", "neg", "abs":
@@ -237,7 +237,7 @@ func (lo *oakLowering) simdVectorValue(member string, args []ast.Expression, typ
 		for k := range out {
 			switch op {
 			case "sqrt":
-				out[k] = floatTerm("fsqrt", bits, lanes[k])
+				out[k] = lo.floatOp("fsqrt", bits, lanes[k])
 			case "neg":
 				out[k] = floatNeg(lanes[k], bits)
 			default:
@@ -544,9 +544,9 @@ func (lo *oakLowering) simdScalar(member string, call *ast.InvocationExpression,
 			}
 			var total *term
 			if len(lanes) == 4 {
-				total = floatTerm("fadd", bits, floatTerm("fadd", bits, lanes[0], lanes[1]), floatTerm("fadd", bits, lanes[2], lanes[3]))
+				total = lo.floatOp("fadd", bits, lo.floatOp("fadd", bits, lanes[0], lanes[1]), lo.floatOp("fadd", bits, lanes[2], lanes[3]))
 			} else {
-				total = floatTerm("fadd", bits, lanes[0], lanes[1])
+				total = lo.floatOp("fadd", bits, lanes[0], lanes[1])
 			}
 			return adaptWidth(total, width), "", true
 		}
