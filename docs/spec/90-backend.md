@@ -460,9 +460,10 @@ span is read at the cost of the field, not the record
 (`50-borrowing.md` §8e). The same holds for an aggregate element of an
 owned array — a row of a `[N][M]T` grid, a record of a `[N]R` table: an
 unproven `a[i][j]` or `a[i].f` bounds-checks the index and selects the
-element by address (`a.v[ oak_lv_idx(i, N) ]`), never by value. The
-ternary form (`oak_index`), which yields an rvalue and would copy the
-whole element, is reserved for scalar elements.
+element in place (`a.v[ oak_lv_idx(i, N) ]`). Scalar elements use
+the private `oak_0index` macro, which checks the index once. Its
+digit-prefixed suffix keeps the C name `oak_index` available to an Oak
+function named `index`.
 
 ## 8a. Constant globals
 
@@ -647,13 +648,16 @@ remain available. The shape judgment is the
 discipline analyzer's call-graph and loop walk (`InlineHelperShape`), so the
 backend and the recursion policy share one authority.
 
-**Inlining as a source transformation.** The same rule is applied once
-more, earlier: before the type checker runs, the code-emitting stages
-(`EmitC`, `EmitNative`, `EmitExecutable`, `EmitNativeObject`) splice each
-inlinable helper into its callers at the source level
-(`compiler/inline.go`), so the extent facts in force at the call site prove
+**Inlining as a source transformation.** The code-emitting stages
+(`EmitC`, `EmitNative`, `EmitExecutable`, `EmitNativeObject`) splice
+eligible helpers into the pre-specialization source. Before the first
+expansion, the compiler type-checks and borrow-checks the original calls.
+A call can expand only when the checker resolved its callee to that
+package binding. Every argument is subject to the original call's loan
+rules, including an argument the helper never reads. The compiler checks
+the expanded program independently, allowing caller extent facts to prove
 the helper's element accesses (`50-borrowing.md`, "Proof through a
-helper") and neither backend emits a check for them. The transformation is
+helper"). The transformation is
 statement-level and visible in the emitted C: the helper's statements go
 before the statement holding the call, its declared names are renamed into
 the reserved `__inl<N>_` namespace — `__inl<N>_l_<name>` for the helper's
@@ -665,13 +669,11 @@ assigns when the later arguments preserve its value. A package variable
 also requires the helper to preserve caller-visible state. Earlier
 by-value arguments that may change keep their evaluation point through
 a scalar temporary or the original aggregate call. Substitution requires
-the parameter's own type spelling: the pass runs before the type
-checker, and a substituted name is the one argument no seam remains to
-check, so a name of another spelling, or one the pass has no declaration
-for (a pattern binding), binds through the typed temporary below, whose
-declaration the checker types as it types a call's argument (`Buffer[Device]`
-passed for `Buffer[Staging]` is rejected whether or not the helper inlines);
-so does an integer
+the parameter's own type spelling so the expanded body uses the same
+representation and refinements. Scalar arguments with another type spelling
+or an inferred binding go through a typed temporary. The original call
+checks phantom parameters such as `Buffer[Device]` and `Buffer[Staging]`.
+Direct substitution also applies to an integer
 literal — `u32(8)` as written, or a bare literal wrapped in the parameter's
 type — so the merged body reads `v[u32(8) + u32(3)]` under
 `len(v) >= u32(8) + u32(4)`, constant sums the extents checker folds and
@@ -809,7 +811,7 @@ specifies: a parameter is the callee's own copy (no copy-in prologue), a
 return is a copy, whole-array assignment and initializing a record field
 from an array binding are plain assignments, and a tagged-union payload of
 array type is stored and matched like any other. Element access spells
-`.v` before the index and keeps its bounds check (`oak_index`, `oak_store`,
+`.v` before the index and keeps its bounds check (`oak_0index`, `oak_store`,
 `oak_lv_idx` take the array member); `view(&a)` / `span(&a)` borrow `a.v`
 with the static length; `a[lo:hi]` over an owned array is a compound-literal
 view whose bounds are checked against the static length before the pointer
@@ -995,9 +997,9 @@ The rules a backend optimization obeys, restating `05-ergonomics-and-cost.md`
 `docs/notes/optimization-2026-09.md`.
 
 Executable-oriented compilation has an explicit specialization boundary.
-Cheap transforms that reduce generic source run before type checking and
-monomorphization; transforms that need concrete types and values run after the
-first successful type check has produced the monomorphic program. A changed
+The leaf inliner validates original calls and transforms the source before
+specialization. Transforms that need concrete types and values run after the
+specializing checker has produced the monomorphic program. A changed
 post-specialization program is checked again before any backend consumes it.
 The specializing checker remains the authority for template ownership,
 resource, extent, and per-expression facts: a post-specialization rewrite may

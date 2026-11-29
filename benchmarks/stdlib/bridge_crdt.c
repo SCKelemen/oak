@@ -450,12 +450,126 @@ static uint64_t seq_merge_run(CrdtSeq *s) {
   return seq_checksum(s, s->dst, count, s->dst_vv, s->dst_index);
 }
 
+/* ---- canonical encoding ---------------------------------------------------- */
+
+/* Four states: the G-Set A, the 100k observed-remove set's base, the 100k
+   typed document, and the 1k document after its random edits (most of its
+   nodes inserted at random positions, a quarter of the edits deletes).
+   Each is encoded once in setup; the encode runs repeat that and fold the
+   bytes, the decode runs decode those bytes and fold the state. */
+enum { C_GSET, C_ORSET, C_SEQ_TYPED, C_SEQ_EDITED, C_COUNT };
+typedef struct { uint8_t *bytes, *work; size_t cap, len, elements, reps; } CrdtWire;
+static CrdtWire wires[C_COUNT];
+static SeqNode *codec_edited, *codec_nodes;
+static Dotted *codec_entries;
+static uint64_t *codec_items, codec_edited_vv[CRDT_ACTORS], codec_vv[CRDT_ACTORS];
+static size_t codec_edited_n;
+
+static u32 codec_encode(int k, uint8_t *bytes, u32 reps) {
+  oak_span_u8 dst = { bytes, (u32)wires[k].cap };
+  if (k == C_GSET) {
+    oak_view_u64 items = { gset_a, (u32)gset_n };
+    return oak_bench_gset_encode(dst, items, reps);
+  }
+  if (k == C_ORSET) {
+    oak_view_oak_crdt_Dotted entries = { sets[1].base, (u32)sets[1].n };
+    oak_view_u64 vv = { sets[1].base_vv, CRDT_ACTORS };
+    return oak_bench_dots_encode(dst, entries, vv, reps);
+  }
+  oak_view_oak_crdt_SeqNode nodes = { k == C_SEQ_TYPED ? seqs[1].base : codec_edited, (u32)(k == C_SEQ_TYPED ? seqs[1].n : codec_edited_n) };
+  oak_view_u64 vv = { k == C_SEQ_TYPED ? seqs[1].base_vv : codec_edited_vv, CRDT_ACTORS };
+  return oak_bench_seq_encode(dst, nodes, vv, reps);
+}
+
+/* Runs after the sets and the sequences are built. */
+static void codec_setup(void) {
+  CrdtSeq *s = &seqs[0];
+  oak_span_oak_crdt_SeqNode nodes = { s->work, (u32)s->capacity };
+  oak_span_u64 vv = { s->work_vv, CRDT_ACTORS };
+  oak_span_u32 index = { s->work_index, (u32)s->index_words };
+  oak_view_u64 ops = { s->ops, (u32)s->edit_m };
+  memcpy(s->work, s->base, s->n * sizeof(SeqNode));
+  memcpy(s->work_vv, s->base_vv, sizeof s->work_vv);
+  memcpy(s->work_index, s->base_index, s->index_words * sizeof(uint32_t));
+  u32 count = oak_bench_seq_edit(nodes, (u32)s->n, vv, index, 1, (u32)s->n, ops);
+  seq_require(count);
+  codec_edited_n = count;
+  codec_edited = bench_alloc(s->capacity * sizeof(SeqNode));
+  memcpy(codec_edited, s->work, count * sizeof(SeqNode));
+  memcpy(codec_edited_vv, s->work_vv, sizeof codec_edited_vv);
+  size_t elements[C_COUNT] = { gset_n, sets[1].n, seqs[1].n, codec_edited_n };
+  size_t reps[C_COUNT] = { 20, 20, 20, 500 };
+  size_t most = 0;
+  for (int k = 0; k < C_COUNT; ++k) {
+    CrdtWire *w = &wires[k];
+    w->elements = elements[k];
+    w->reps = reps[k];
+    w->cap = 40 * elements[k] + 128;
+    w->bytes = bench_alloc(w->cap);
+    w->work = bench_alloc(w->cap);
+    u32 n = codec_encode(k, w->bytes, 1);
+    if (n == UINT32_MAX) { fprintf(stderr, "crdt: encoding a corpus failed\n"); exit(1); }
+    w->len = n;
+    if (elements[k] > most) most = elements[k];
+  }
+  codec_items = bench_alloc(most * sizeof(uint64_t));
+  codec_entries = bench_alloc(most * sizeof(Dotted));
+  codec_nodes = bench_alloc(most * sizeof(SeqNode));
+}
+
+static void codec_teardown(void) {
+  for (int k = 0; k < C_COUNT; ++k) { free(wires[k].bytes); free(wires[k].work); }
+  memset(wires, 0, sizeof wires);
+  free(codec_edited); free(codec_nodes); free(codec_entries); free(codec_items);
+  codec_edited = codec_nodes = NULL; codec_entries = NULL; codec_items = NULL;
+}
+
+static uint64_t codec_encode_run(int k) {
+  CrdtWire *w = &wires[k];
+  u32 n = codec_encode(k, w->work, (u32)w->reps);
+  if (n == UINT32_MAX) return 0;
+  uint64_t acc = CRDT_FNV_SEED ^ n;
+  for (u32 i = 0; i < n; ++i) acc = (acc ^ w->work[i]) * UINT64_C(1099511628211);
+  return acc;
+}
+
+static uint64_t codec_decode_run(int k) {
+  CrdtWire *w = &wires[k];
+  oak_view_u8 src = { w->bytes, (u32)w->len };
+  oak_span_u64 vv = { codec_vv, CRDT_ACTORS };
+  if (k == C_GSET) {
+    oak_span_u64 items = { codec_items, (u32)w->elements };
+    u32 n = oak_bench_gset_decode(items, src, (u32)w->reps);
+    if (n == UINT32_MAX) return 0;
+    return crdt_fnv_words(CRDT_FNV_SEED ^ n, codec_items, n);
+  }
+  if (k == C_ORSET) {
+    oak_span_oak_crdt_Dotted entries = { codec_entries, (u32)w->elements };
+    u32 n = oak_bench_dots_decode(entries, vv, src, (u32)w->reps);
+    if (n == UINT32_MAX) return 0;
+    return set_checksum(codec_entries, n, codec_vv);
+  }
+  oak_span_oak_crdt_SeqNode nodes = { codec_nodes, (u32)w->elements };
+  u32 n = oak_bench_seq_decode(nodes, vv, src, (u32)w->reps);
+  if (n == UINT32_MAX) return 0;
+  uint64_t acc = CRDT_FNV_SEED ^ n;
+  for (u32 i = 0; i < n; ++i) {
+    acc = (acc ^ codec_nodes[i].id) * UINT64_C(1099511628211);
+    acc = (acc ^ codec_nodes[i].parent) * UINT64_C(1099511628211);
+    acc = (acc ^ codec_nodes[i].right) * UINT64_C(1099511628211);
+    acc = (acc ^ codec_nodes[i].value) * UINT64_C(1099511628211);
+    acc = (acc ^ codec_nodes[i].flags) * UINT64_C(1099511628211);
+  }
+  return crdt_fnv_words(acc, codec_vv, CRDT_ACTORS);
+}
+
 /* ---- the table ------------------------------------------------------------- */
 
 enum {
   W_G8, W_G64, W_G1024, W_PN8, W_PN64, W_PN1024, W_LWW, W_MV,
   W_OPS_1K, W_OPS_100K, W_MERGE_1K, W_MERGE_100K, W_DELTA_1K, W_DELTA_100K, W_SYNC_1K, W_SYNC_100K, W_GSET,
-  W_SEQ_TYPE_1K, W_SEQ_TYPE_100K, W_SEQ_RANDOM_1K, W_SEQ_RANDOM_100K, W_SEQ_MERGE_1K, W_SEQ_MERGE_100K, W_COUNT
+  W_SEQ_TYPE_1K, W_SEQ_TYPE_100K, W_SEQ_RANDOM_1K, W_SEQ_RANDOM_100K, W_SEQ_MERGE_1K, W_SEQ_MERGE_100K,
+  W_ENCODE, W_DECODE = W_ENCODE + C_COUNT, W_COUNT = W_DECODE + C_COUNT
 };
 
 /* The runner calls each workload's setup before running it and its teardown
@@ -500,6 +614,13 @@ static void crdt_setup(double scale) {
     bench_workloads[W_SEQ_RANDOM_1K + k].bytes = bench_workloads[W_SEQ_RANDOM_1K + k].items * sizeof(SeqNode);
     bench_workloads[W_SEQ_MERGE_1K + k].bytes = bench_workloads[W_SEQ_MERGE_1K + k].items * sizeof(SeqNode);
   }
+  codec_setup();
+  /* Items are elements, bytes are encoded bytes: bytes / items is the
+     encoded size of one element. */
+  for (int k = 0; k < C_COUNT; ++k) {
+    bench_workloads[W_ENCODE + k].items = bench_workloads[W_DECODE + k].items = wires[k].reps * wires[k].elements;
+    bench_workloads[W_ENCODE + k].bytes = bench_workloads[W_DECODE + k].bytes = wires[k].reps * wires[k].len;
+  }
 }
 
 static void crdt_teardown(void) {
@@ -515,6 +636,7 @@ static void crdt_teardown(void) {
   set_teardown_one(&sets[1]);
   seq_teardown_one(&seqs[0]);
   seq_teardown_one(&seqs[1]);
+  codec_teardown();
 }
 
 static uint64_t run_g8(int b) { (void)b; return counter_run(0); }
@@ -540,6 +662,14 @@ static uint64_t run_seq_random_1k(int b) { (void)b; return seq_edit_run(&seqs[0]
 static uint64_t run_seq_random_100k(int b) { (void)b; return seq_edit_run(&seqs[1]); }
 static uint64_t run_seq_merge_1k(int b) { (void)b; return seq_merge_run(&seqs[0]); }
 static uint64_t run_seq_merge_100k(int b) { (void)b; return seq_merge_run(&seqs[1]); }
+static uint64_t run_encode_gset(int b) { (void)b; return codec_encode_run(C_GSET); }
+static uint64_t run_encode_orset(int b) { (void)b; return codec_encode_run(C_ORSET); }
+static uint64_t run_encode_seq_typed(int b) { (void)b; return codec_encode_run(C_SEQ_TYPED); }
+static uint64_t run_encode_seq_edited(int b) { (void)b; return codec_encode_run(C_SEQ_EDITED); }
+static uint64_t run_decode_gset(int b) { (void)b; return codec_decode_run(C_GSET); }
+static uint64_t run_decode_orset(int b) { (void)b; return codec_decode_run(C_ORSET); }
+static uint64_t run_decode_seq_typed(int b) { (void)b; return codec_decode_run(C_SEQ_TYPED); }
+static uint64_t run_decode_seq_edited(int b) { (void)b; return codec_decode_run(C_SEQ_EDITED); }
 
 BenchWorkload bench_workloads[] = {
   { "crdt/gcounter_merge_8", { "oak" }, 1, crdt_setup, run_g8, crdt_teardown, 0, 0 },
@@ -565,5 +695,13 @@ BenchWorkload bench_workloads[] = {
   { "crdt/seq_random_100k", { "oak" }, 1, crdt_setup, run_seq_random_100k, crdt_teardown, 0, 0 },
   { "crdt/seq_merge_1k", { "oak" }, 1, crdt_setup, run_seq_merge_1k, crdt_teardown, 0, 0 },
   { "crdt/seq_merge_100k", { "oak" }, 1, crdt_setup, run_seq_merge_100k, crdt_teardown, 0, 0 },
+  { "crdt/encode_gset_100k", { "oak" }, 1, crdt_setup, run_encode_gset, crdt_teardown, 0, 0 },
+  { "crdt/encode_orset_100k", { "oak" }, 1, crdt_setup, run_encode_orset, crdt_teardown, 0, 0 },
+  { "crdt/encode_seq_typed_100k", { "oak" }, 1, crdt_setup, run_encode_seq_typed, crdt_teardown, 0, 0 },
+  { "crdt/encode_seq_edited_1k", { "oak" }, 1, crdt_setup, run_encode_seq_edited, crdt_teardown, 0, 0 },
+  { "crdt/decode_gset_100k", { "oak" }, 1, crdt_setup, run_decode_gset, crdt_teardown, 0, 0 },
+  { "crdt/decode_orset_100k", { "oak" }, 1, crdt_setup, run_decode_orset, crdt_teardown, 0, 0 },
+  { "crdt/decode_seq_typed_100k", { "oak" }, 1, crdt_setup, run_decode_seq_typed, crdt_teardown, 0, 0 },
+  { "crdt/decode_seq_edited_1k", { "oak" }, 1, crdt_setup, run_decode_seq_edited, crdt_teardown, 0, 0 },
 };
 const int bench_workload_count = W_COUNT;

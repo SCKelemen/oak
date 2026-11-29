@@ -134,6 +134,56 @@ theorem subslice_index (v : View) (start n i : Nat) :
     indexAt (subslice v start n) i = indexAt v (start + i) := by
   unfold indexAt subslice; simp; omega
 
+/-- An open upper bound uses the evaluated receiver's length. Its guard
+    accepts exactly the corresponding subslice, including the empty end. -/
+theorem suffix_guard_iff (v : View) (low : Nat) :
+    subsliceGuard v low (v.len - low) = true ↔ low ≤ v.len := by
+  rw [subslice_guard_iff]
+  omega
+
+/-- Unsigned C narrowing keeps the low 64 bits. Checking the range first
+    gives the exact saturation used by the bounds comparisons below. -/
+theorem wide_bound_cast (i : Nat) :
+    (if i > 2 ^ 64 - 1 then 2 ^ 64 - 1 else i % 2 ^ 64) = min i (2 ^ 64 - 1) := by
+  split <;> rename_i h
+  · exact (Nat.min_eq_right (by omega)).symm
+  · rw [Nat.mod_eq_of_lt (by omega), Nat.min_eq_left (by omega)]
+
+/-- Testing the high word implements the same conversion in the interpreter. -/
+theorem wide_bound_words (hi lo : Nat) (hlo : lo < 2 ^ 64) :
+    (if hi = 0 then lo else 2 ^ 64 - 1) = min (hi * 2 ^ 64 + lo) (2 ^ 64 - 1) := by
+  split <;> rename_i h
+  · subst hi
+    simp [Nat.min_eq_left (by omega : lo ≤ 2 ^ 64 - 1)]
+  · exact (Nat.min_eq_right (by omega)).symm
+
+/-- Saturating a wide index to u64 preserves both the strict element guard
+    and the inclusive endpoint guard for every representable u32 length. -/
+theorem wide_bound_comparisons (i len : Nat) (hlen : len < 2 ^ 32) :
+    ((min i (2 ^ 64 - 1) < len) ↔ i < len) ∧
+    ((min i (2 ^ 64 - 1) ≤ len) ↔ i ≤ len) := by
+  omega
+
+/-- Clamping both operands preserves the whole low/high slice guard and
+    the start/count subslice guard even if both exceed the u64 range. -/
+theorem wide_slice_bounds (a b len : Nat) (hlen : len < 2 ^ 32) :
+    ((min a (2 ^ 64 - 1) ≤ min b (2 ^ 64 - 1) ∧ min b (2 ^ 64 - 1) ≤ len) ↔
+      (a ≤ b ∧ b ≤ len)) ∧
+    ((min a (2 ^ 64 - 1) + min b (2 ^ 64 - 1) ≤ len) ↔ a + b ≤ len) := by
+  omega
+
+/-- The self-hosted solver uses a 32-bit array selector after checking
+    that the original operand fits. The two obligations are equivalent to
+    checking the original index against the array length. -/
+theorem solver_index_guard (k len : Nat) (hlen : len ≤ 2 ^ 32) :
+    k < len ↔ k < 2 ^ 32 ∧ k % 2 ^ 32 < len := by
+  constructor
+  · intro h
+    have fits := Nat.lt_of_lt_of_le h hlen
+    exact ⟨fits, by rwa [Nat.mod_eq_of_lt fits]⟩
+  · rintro ⟨fits, h⟩
+    rwa [Nat.mod_eq_of_lt fits] at h
+
 /-- The narrowing `(u32)n` in the helper is exact: under the guard `n` fits
     the parent's `u32` length. -/
 theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) (hlen : v.len < 2 ^ 32) :
@@ -144,7 +194,7 @@ theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) 
 
 ```c
 static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }
-#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
+#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
 static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }
 #define oak_store(base, len, i, v) do { (base)[oak_lv_idx((u64)(i), (u64)(len))] = (v); } while (0)
 ```
@@ -199,5 +249,108 @@ theorem owned_checked_index_none_iff (len i : Nat) :
     view guard. -/
 theorem owned_is_view_at_zero (len i : Nat) : ownedIndexGuard len i = indexGuard ⟨0, len⟩ i := by
   rw [← owned_store_guard_iff]; rfl
+
+/-! ## Scalar record casts
+
+Each tag names a refinement on a common scalar carrier. An absent tag
+denotes the base type. Quantification over predicates makes the criterion
+independent of any particular refinement definition. -/
+
+private def accepts (p : String → Nat → Prop) : Option String → Nat → Prop
+  | none, _ => True
+  | some name, n => p name n
+
+def ScalarFlow (field target : Option String) : Prop :=
+  ∀ (p : String → Nat → Prop) (n : Nat), accepts p field n → accepts p target n
+
+/-- Reading can erase a refinement, or preserve its name. These are all
+    the read conversions valid for every interpretation of the names. -/
+theorem scalar_read_iff (field target : Option String) :
+    ScalarFlow field target ↔ target = none ∨ field = target := by
+  constructor
+  · intro flow
+    cases target with
+    | none => exact Or.inl rfl
+    | some t =>
+      right
+      cases field with
+      | none => exact False.elim (flow (fun _ _ => False) 0 trivial)
+      | some f =>
+        exact congrArg some (flow (fun name _ => f = name) 0 rfl)
+  · rintro (rfl | rfl)
+    · intro _ _ _; trivial
+    · intro _ _ h; exact h
+
+/-- Each accepted read and each write back to the underlying record is
+    valid for every interpretation exactly when the names agree. -/
+theorem scalar_span_iff (field target : Option String) :
+    ScalarFlow field target ∧ ScalarFlow target field ↔ field = target := by
+  rw [scalar_read_iff, scalar_read_iff]
+  constructor
+  · rintro ⟨ht | he, hf | he'⟩
+    · exact hf.trans ht.symm
+    · exact he'.symm
+    · exact he
+    · exact he
+  · rintro rfl
+    exact ⟨Or.inr rfl, Or.inr rfl⟩
+
+/-- The source cast rule chooses a base target. All fields can flow to a
+    base read, and a read/write view is sound exactly for base fields. -/
+theorem scalar_base_cast (field : Option String) :
+    ScalarFlow field none ∧ ((ScalarFlow field none ∧ ScalarFlow none field) ↔ field = none) :=
+  ⟨(scalar_read_iff field none).2 (Or.inl rfl), scalar_span_iff field none⟩
+
+/-- Flattening each row in declaration order gives exactly the descriptor
+    length computed by the C helper, in unbounded arithmetic. -/
+theorem scalar_flat_length {R A : Type} (fields : R → List A) (k : Nat)
+    (shape : ∀ r, (fields r).length = k) (rows : List R) :
+    (rows.flatMap fields).length = rows.length * k := by
+  induction rows with
+  | nil => simp
+  | cons r rs ih =>
+    simp only [List.flatMap_cons, List.length_append, shape, ih, List.length_cons,
+      Nat.succ_mul, Nat.add_comm k]
+
+/-- The source length guard in generated C and Lean accepts exactly the
+    casts whose mathematical result is representable in Oak's u32 length. -/
+theorem scalar_flat_fits {R A : Type} (fields : R → List A) (k : Nat)
+    (pos : 0 < k) (shape : ∀ r, (fields r).length = k) (rows : List R) :
+    rows.length ≤ (2^32 - 1) / k ↔ (rows.flatMap fields).length ≤ 2^32 - 1 := by
+  rw [scalar_flat_length fields k shape, Nat.le_div_iff_mul_le pos]
+
+/-- The scalar at a row's base offset plus its lane is that row's own
+    lane, for any prefix and suffix of rows and any fixed positive width. -/
+theorem scalar_flat_get {R A : Type} (fields : R → List A) (k : Nat)
+    (shape : ∀ r, (fields r).length = k) (before after : List R) (row : R)
+    (i : Nat) (lane : i < k) :
+    ((before ++ row :: after).flatMap fields)[before.length * k + i]? =
+      (fields row)[i]? := by
+  rw [List.flatMap_append, List.flatMap_cons]
+  have offset := scalar_flat_length fields k shape before
+  rw [List.getElem?_append_right (by omega), offset, Nat.add_sub_cancel_left]
+  exact List.getElem?_append_left (by rw [shape]; exact lane)
+
+/-- A pack of positive length can check the whole range at once. Source
+    lane indices wrap modulo the index word, and a view length is smaller
+    than that modulus. If a run crosses the end, it reaches the invalid
+    index equal to the length before any subsequent index can wrap. -/
+theorem pack_bounds_iff (first lanes len modulus : Nat)
+    (hfirst : first < modulus) (hlen : len < modulus) (nonempty : 0 < lanes) :
+    (∀ i, i < lanes → (first + i) % modulus < len) ↔ first + lanes ≤ len := by
+  constructor
+  · intro valid
+    have atZero := valid 0 nonempty
+    simp only [Nat.add_zero, Nat.mod_eq_of_lt hfirst] at atZero
+    apply Classical.byContradiction
+    intro outside
+    have hit : len - first < lanes := by omega
+    have bad := valid (len - first) hit
+    have next : first + (len - first) = len := by omega
+    rw [next, Nat.mod_eq_of_lt hlen] at bad
+    omega
+  · intro bound i hi
+    have inside : first + i < len := by omega
+    simpa only [Nat.mod_eq_of_lt (Nat.lt_trans inside hlen)] using inside
 
 end Oak.ViewRefinement

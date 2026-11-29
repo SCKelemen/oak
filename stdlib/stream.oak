@@ -1,0 +1,204 @@
+// The byte-stream contract (docs/spec/122-stream.md): what one read or one
+// write reports, the freestanding in-memory realization of both, and the
+// bounded machines behind read_full, write_all and copy. Host-independent:
+// no import, no effect, no allocation, no package state. The native and
+// simulated edges (streamnative, streamsim) depend on this package and
+// never the reverse, and a consumer that takes transfers never names a host.
+package stream
+
+// Status is what a transfer says about the stream beside its count
+// (docs/spec/75-standard-library.md sections 8 and 13). Every status can
+// accompany progress; none is encoded as a count.
+//   Ready     the request moved `count` bytes and the stream may move more
+//   End       no byte will move after these: the input is exhausted, or the
+//             sink is full or closed
+//   Blocked   nothing more can move until the caller waits
+//   Canceled  the operation was withdrawn
+//   Failed    the stream failed; `cause` is the realization's code
+//   Stalled   zero progress on a non-empty request with no reason given
+pub Status: type = Ready | End | Blocked | Canceled | Failed | Stalled
+
+// Transfer is the outcome of one read or one write: `count` bytes moved, at
+// most the request's length, then `status`. `cause` is zero unless the
+// status is Failed. A realization reports Ready with a zero count only for
+// an empty request; the machines below name any other zero as Stalled.
+pub Transfer: type = struct {
+  count: u32
+  status: Status
+  cause: i32
+}
+
+pub ready: (count: u32): Transfer = Transfer { count: count, status: .Ready, cause: i32(0) }
+pub ended: (count: u32): Transfer = Transfer { count: count, status: .End, cause: i32(0) }
+pub blocked: (count: u32): Transfer = Transfer { count: count, status: .Blocked, cause: i32(0) }
+pub canceled: (count: u32): Transfer = Transfer { count: count, status: .Canceled, cause: i32(0) }
+pub failed: (count: u32, cause: i32): Transfer = Transfer { count: count, status: .Failed, cause: cause }
+pub stalled: (): Transfer = Transfer { count: u32(0), status: .Stalled, cause: i32(0) }
+
+pub is_ready: (status: Status): Bool = status ? | .Ready => true | .End => false | .Blocked => false | .Canceled => false | .Failed => false | .Stalled => false
+
+// The in-memory realization. A reader is a position in a byte view and a
+// writer is a length in a byte span; each is one u32 the caller owns, held
+// in a one-element span, and each call names its storage, so no state
+// holds a borrow and a zeroed u32 is the start of either.
+
+// read copies the next min(len(dst), unread) bytes of src into the front of
+// dst and advances the position by that count. The status is Ready when the
+// whole request was met and End when the view ran out first, so the last
+// bytes and the end of input arrive together. Bytes of dst past the count
+// are unchanged. O(count), no allocation.
+pub read: (position: [*]u32, src: []u8, dst: [*]u8): Transfer {
+  assert(len(position) == u32(1))
+  assert(position[0] <= len(src))
+  at: u32 = position[0]
+  // One checked subslice, then a loop bounded by the shorter length: both
+  // index checks are implied by the loop bound.
+  unread: []u8 = subslice(src, at, len(src) - at)
+  n: u32 = len(dst) < len(unread) ? len(dst) | len(unread)
+  i: u32 = 0
+  while i < n {
+    dst[i] = unread[i]
+    i = i + u32(1)
+  }
+  position[0] = at + n
+  n == len(dst) ? ready(n) | ended(n)
+}
+
+// write copies the first min(len(src), free) bytes of src after the bytes
+// already written to dst and advances the length by that count. The status
+// is Ready when every byte was taken and End when the span filled first:
+// the accepted prefix is committed and reported. O(count), no allocation.
+pub write: (length: [*]u32, dst: [*]u8, src: []u8): Transfer {
+  assert(len(length) == u32(1))
+  assert(length[0] <= len(dst))
+  at: u32 = length[0]
+  free: u32 = len(dst) - at
+  n: u32 = len(src) < free ? len(src) | free
+  // The destination index is formed in u64, where at + i cannot wrap.
+  base: u64 = u64(at)
+  i: u32 = 0
+  while i < n {
+    dst[base + u64(i)] = src[i]
+    i = i + u32(1)
+  }
+  length[0] = at + n
+  n == len(src) ? ready(n) | ended(n)
+}
+
+// Progress is the state of a read_full or a write_all: `done` of `goal`
+// bytes moved so far and the status of the last transfer. done <= goal
+// always, so the cumulative count cannot overflow and `rest` cannot wrap.
+pub Progress: type = struct {
+  done: u32
+  goal: u32
+  status: Status
+  cause: i32
+}
+
+pub begin: (goal: u32): Progress = Progress { done: u32(0), goal: goal, status: .Ready, cause: i32(0) }
+
+// pending: the goal is not met and the stream has not stopped. The next
+// request is for exactly rest(p) bytes at offset p.done.
+pub pending: (p: Progress): Bool = is_ready(p.status) && p.done < p.goal
+pub rest: (p: Progress): u32 = p.goal - p.done
+pub complete: (p: Progress): Bool = p.done == p.goal
+
+// advance folds the transfer that answered a request for rest(p) bytes into
+// the progress. Ready with no bytes becomes Stalled, so a loop over pending
+// ends after at most `goal` transfers whatever the realization returns. A
+// count above the request is a realization defect: it is clamped to the
+// request and recorded as Failed with cause 0. Any other status is kept
+// with its exact prefix; the helper never waits and never retries it.
+pub advance: (p: Progress, t: Transfer): Progress {
+  room: u32 = p.goal - p.done
+  over: Bool = t.count > room
+  taken: u32 = over ? room | t.count
+  status: Status = over ? Status.Failed | (is_ready(t.status) && taken == u32(0) ? Status.Stalled | t.status)
+  cause: i32 = over ? i32(0) | t.cause
+  Progress { done: p.done + taken, goal: p.goal, status: status, cause: cause }
+}
+
+// resume clears a Blocked or Canceled stop after the caller has waited or
+// decided to continue, keeping the count: the explicit waiting policy.
+pub resume: (p: Progress): Progress = Progress { done: p.done, goal: p.goal, status: .Ready, cause: i32(0) }
+
+// read_full fills dst from `from`, one request per iteration for the bytes
+// still missing, until dst is full or a transfer is not Ready. The result
+// has done == len(dst), or the exact shortfall and why. A literal that
+// captures its realization is specialized at the call
+// (docs/spec/60-effects-allocation.md section 11): a direct call and no
+// closure object. A named function is a code pointer.
+pub read_full: (from: ([*]u8) -> Transfer, dst: [*]u8): Progress {
+  p: Progress = begin(len(dst))
+  while pending(p) {
+    // A slice window, not subslice(): the extraction writes a slice window
+    // back into dst (docs/spec/95-extraction.md section 2).
+    part: [*]u8 = dst[p.done:p.goal]
+    p = advance(p, from(part))
+  }
+  p
+}
+
+// write_all offers src to `into` until every byte is taken or a transfer
+// is not Ready; bytes [0, done) were accepted, in order, exactly once.
+pub write_all: (into: ([]u8) -> Transfer, src: []u8): Progress {
+  p: Progress = begin(len(src))
+  while pending(p) {
+    p = advance(p, into(subslice(src, p.done, rest(p))))
+  }
+  p
+}
+
+// Copy is the state of a bounded copy through caller scratch storage.
+// `taken` bytes left the source and `given` reached the sink, in order;
+// the taken - given bytes not yet given are scratch[lo:hi]. given <= taken
+// <= limit always, so neither count can overflow.
+pub Copy: type = struct {
+  limit: u64
+  taken: u64
+  given: u64
+  lo: u32
+  hi: u32
+  source: Status
+  source_cause: i32
+  sink: Status
+  sink_cause: i32
+}
+
+pub copy_begin: (limit: u64): Copy =
+  Copy { limit: limit, taken: u64(0), given: u64(0), lo: u32(0), hi: u32(0), source: .Ready, source_cause: i32(0), sink: .Ready, sink_cause: i32(0) }
+
+// The copy next writes scratch[lo:hi], or reads, or has stopped.
+pub copy_writes: (c: Copy): Bool = c.lo < c.hi && is_ready(c.sink)
+pub copy_reads: (c: Copy): Bool = c.lo == c.hi && is_ready(c.sink) && is_ready(c.source) && c.taken < c.limit
+pub copy_active: (c: Copy): Bool = copy_writes(c) || copy_reads(c)
+
+// copy_request is the size of the next read: the scratch capacity, or what
+// remains of the limit when that is smaller.
+pub copy_request: (c: Copy, capacity: u32): u32 {
+  left: u64 = c.limit - c.taken
+  left < u64(capacity) ? u32_trunc_u64(left) | capacity
+}
+
+// copy_took folds the transfer that answered a read of `request` bytes into
+// scratch[0:request]. The bytes become scratch[0:count], to be written
+// before the next read; Ready with no bytes is Stalled (an empty scratch
+// included), and a count above the request is Failed with the count clamped.
+pub copy_took: (c: Copy, request: u32, t: Transfer): Copy {
+  over: Bool = t.count > request
+  n: u32 = over ? request | t.count
+  status: Status = over ? Status.Failed | (is_ready(t.status) && n == u32(0) ? Status.Stalled | t.status)
+  cause: i32 = over ? i32(0) | t.cause
+  Copy { limit: c.limit, taken: c.taken + u64(n), given: c.given, lo: u32(0), hi: n, source: status, source_cause: cause, sink: c.sink, sink_cause: c.sink_cause }
+}
+
+// copy_gave folds the transfer that answered a write of scratch[lo:hi].
+// A stop leaves the bytes the sink did not take in scratch[lo:hi].
+pub copy_gave: (c: Copy, t: Transfer): Copy {
+  held: u32 = c.hi - c.lo
+  over: Bool = t.count > held
+  n: u32 = over ? held | t.count
+  status: Status = over ? Status.Failed | (is_ready(t.status) && n == u32(0) ? Status.Stalled | t.status)
+  cause: i32 = over ? i32(0) | t.cause
+  Copy { limit: c.limit, taken: c.taken, given: c.given + u64(n), lo: c.lo + n, hi: c.hi, source: c.source, source_cause: c.source_cause, sink: status, sink_cause: cause }
+}

@@ -16,6 +16,7 @@ import (
 
 const Profile = check.Profile
 const TailCallProfile = check.TailCallProfile
+const MemoryProfile = check.MemoryProfile
 
 // Export retains Oak types: Wasm's i32 alone cannot distinguish Bool/u32/i32.
 // Aggregate parameters and results arrive flattened to their scalar leaves
@@ -170,6 +171,7 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	functions := make([]*function, 0, len(ordered))
 	byName := map[string]*function{}
 	total := 0
+	memory := false
 	for _, input := range ordered {
 		cfg := input.cfg
 		if cfg.Name == "" || len(cfg.Name) > 256 || !utf8.ValidString(cfg.Name) || byName[cfg.Name] != nil {
@@ -186,6 +188,7 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 			f.blocks[b.ID] = i
 			total += len(b.Operations) + len(b.Parameters)
 			for _, op := range b.Operations {
+				memory = memory || op.Code == optir.OpViewCheck || op.Code == optir.OpViewRead8
 				// Only a call to a flattened multi-value callee has several results.
 				results := len(op.Results) == 1 || (op.Code == optir.OpCall && len(op.Results) > 1 && len(op.Results) <= maxResults)
 				if !results || len(op.Operands) > 64 || len(op.Attributes) > 1 {
@@ -253,11 +256,23 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	var types, decls, exports, code binary
 	types.u(uint64(len(functions)))
 	decls.u(uint64(len(functions)))
-	exports.u(uint64(len(functions)))
+	exportCount := len(functions)
+	if memory {
+		exportCount++
+	}
+	exports.u(uint64(exportCount))
 	code.u(uint64(len(functions)))
 	out := Module{Profile: Profile}
 	if planTailCalls(functions) {
 		out.Profile = TailCallProfile
+	}
+	if memory {
+		if byName["memory"] != nil {
+			return Module{}, fmt.Errorf("wasm: function name memory conflicts with the linear memory export")
+		}
+		out.Profile = MemoryProfile
+		exports.name("memory")
+		exports.op(2, 0)
 	}
 	for _, f := range functions {
 		types.op(0x60)
@@ -295,6 +310,9 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 	b := binary{0, 0x61, 0x73, 0x6d, 1, 0, 0, 0}
 	b.section(1, types)
 	b.section(3, decls)
+	if memory {
+		b.section(5, binary{1, 0, 1})
+	} // one unshared memory, initially 64 KiB
 	b.section(7, exports)
 	b.section(10, code)
 	out.Bytes = []byte(b)
@@ -305,7 +323,7 @@ func encodeCandidateInputs(inputs []candidateInput) (Module, error) {
 // Never trust a stored ByteValidation report after mutation. Carrier matching
 // cannot distinguish Bool/u32/i32, or prove that a named function implements Oak.
 func (m Module) ValidateBytes() (check.Report, error) {
-	if (m.Profile != Profile && m.Profile != TailCallProfile) || m.TranslationVerified {
+	if (m.Profile != Profile && m.Profile != TailCallProfile && m.Profile != MemoryProfile) || m.TranslationVerified {
 		return check.Report{}, fmt.Errorf("wasm: unsupported profile or translation-verification claim")
 	}
 	report, err := check.ValidateProfile(m.Bytes, m.Profile)
@@ -609,7 +627,11 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 		return fmt.Errorf("memory is outside %s", Profile)
 	}
 	switch op.Code {
-	case optir.OpIntDiv, optir.OpIntRem, optir.OpAssert, optir.OpIntShl, optir.OpIntShr:
+	case optir.OpViewRead8:
+		if !slices.Equal(op.Effects, []optir.Effect{optir.EffectReadMemory, optir.EffectTrap}) {
+			return fmt.Errorf("malformed effects on %s", op.Code)
+		}
+	case optir.OpIntDiv, optir.OpIntRem, optir.OpAssert, optir.OpIntShl, optir.OpIntShr, optir.OpViewCheck:
 		if len(op.Effects) != 1 || op.Effects[0] != optir.EffectTrap {
 			return fmt.Errorf("%s requires exactly the trap effect in %s", op.Code, Profile)
 		}
@@ -626,6 +648,10 @@ func (f *function) emitOperation(b *binary, op optir.Operation, functions map[st
 		return fmt.Errorf("unexpected attributes on %s", op.Code)
 	}
 	switch op.Code {
+	case optir.OpViewCheck, optir.OpViewRead8:
+		if err := f.byteViewOperation(b, op, functions); err != nil {
+			return err
+		}
 	case optir.OpConstUnit:
 		b.i32(0)
 	case optir.OpConstBool:

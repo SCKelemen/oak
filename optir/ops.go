@@ -47,6 +47,10 @@ const (
 	// opaque MemoryAccessID must resolve against separate checked authority.
 	OpLoadRegion = "memory.region-load"
 
+	// Checked linear-memory byte views use a wasm32 byte offset and length.
+	OpViewCheck = "memory.view-check"
+	OpViewRead8 = "memory.view-read-u8"
+
 	// OpStoreRegion replaces one complete checked semantic memory region with
 	// its sole operand. Region identity and exactness live in
 	// RegionMemoryMetadata; partial stores remain extension operations until

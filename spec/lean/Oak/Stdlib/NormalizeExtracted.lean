@@ -221,13 +221,17 @@ def normalize_compose_pair (first : UInt32) (second : UInt32) (fuel : Nat) : Opt
 def text_result_ok (result : Result_u32_TextError) (fuel : Nat) : Option (Bool) := do
   pure (match result with | (.Ok value) => true | (.Err reason) => false)
 
-def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
-def unicode_is_scalar (value : UInt32) (fuel : Nat) : Option (Bool) := do
+def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← index_range_fits length offset width fuel
+  pure r1
+
+def utf8_pkg_is_scalar (value : UInt32) (fuel : Nat) : Option (Bool) := do
   pure ((decide (value <= (1114111 : UInt32))) && ((decide (value < (55296 : UInt32))) || (decide (value > (57343 : UInt32)))))
 
-def utf8_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
+def utf8_pkg_scalar_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (decide (value < (128 : UInt32))) then (1 : UInt32) else (if (decide (value < (2048 : UInt32))) then (2 : UInt32) else (if (decide (value < (65536 : UInt32))) then (3 : UInt32) else (4 : UInt32))))
 
 def utf8_encode.loop1 (dst : Array UInt8) (offset : UInt32) (value : UInt32) (width : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
@@ -241,12 +245,12 @@ def utf8_encode.loop1 (dst : Array UInt8) (offset : UInt32) (value : UInt32) (wi
     else pure (dst, i)
 
 def utf8_encode (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : Nat) : Option (Result_u32_TextError × Array UInt8) := do
-  let r1 ← unicode_is_scalar value fuel
+  let r1 ← utf8_pkg_is_scalar value fuel
   let (r2, dst) ← (
     if (!r1) then (do
       pure ((Result_u32_TextError.Err TextError.InvalidScalar), dst))
     else (do
-      let r3 ← utf8_width value fuel
+      let r3 ← utf8_pkg_scalar_width value fuel
       let width : UInt32 := r3
       let r4 ← range_fits (dst.size.toUInt32) offset width fuel
       let (r5, dst) ← (
@@ -274,6 +278,10 @@ def utf8_encode (dst : Array UInt8) (offset : UInt32) (value : UInt32) (fuel : N
           pure ((Result_u32_TextError.Ok width), dst)))
       pure (r5, dst)))
   pure (r2, dst)
+
+def utf8_width (value : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let r1 ← utf8_pkg_scalar_width value fuel
+  pure r1
 
 def normalize_emit.loop1 (src : Array UInt8) (out : UInt32) (width : UInt32) (same : Bool) (scratch_span : Array UInt8) (i : UInt32) : Nat → Option (Bool × UInt32)
   | 0 => none

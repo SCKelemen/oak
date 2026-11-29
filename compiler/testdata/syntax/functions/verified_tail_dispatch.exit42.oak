@@ -1,0 +1,5 @@
+route(n: u32, score: i32): i32 =
+  n == u32(0) ? score | ((n & u32(1)) == u32(0) ? even(n, score) | odd(n, score))
+even(n: u32, score: i32): i32 = route(n - u32(1), score + i32(2))
+odd(n: u32, score: i32): i32 = route(n - u32(1), score - i32(2))
+main(): i32 = route(u32(1000001), i32(44))

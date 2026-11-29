@@ -99,7 +99,7 @@ func (cg *CodeGenerator) arrayEqualityName(element string, length int64) string 
 // wherever they appear in expressions. Type declarations (records, tagged
 // unions) resolve their own member types when they are emitted, in
 // dependency order (codegen/mono.go).
-func walkTypePositions(program *ast.Program, visit func(ast.Expression)) {
+func walkTypePositions(program *ast.Program, visit func(ast.Expression), visitCall func(*ast.InvocationExpression)) {
 	var walkStmt func(stmt ast.Statement)
 	var walkExpr func(expr ast.Expression)
 	walkBlock := func(block *ast.BlockStatement) {
@@ -137,6 +137,7 @@ func walkTypePositions(program *ast.Program, visit func(ast.Expression)) {
 			walkExpr(e.Low)
 			walkExpr(e.High)
 		case *ast.InvocationExpression:
+			visitCall(e)
 			walkExpr(e.Function)
 			for _, argument := range e.Arguments {
 				walkExpr(argument)

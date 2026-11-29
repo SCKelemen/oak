@@ -4,7 +4,7 @@ package compiler
 // as a source transformation"). A private leaf helper of at most twelve
 // lines is the shape the C backend already emits as a forced-inline
 // function; this pass performs the same inlining on the source tree
-// before the type checker runs, so the merged body carries the caller's
+// after checking the original calls, so the merged body carries the caller's
 // extent facts into the callee's element accesses (typechecker/extents.go):
 // a guard around the call proves the index inside the helper, and neither
 // backend emits a bounds check for it. The rule is mechanical and visible:
@@ -66,6 +66,7 @@ type inlineCandidate struct {
 }
 
 type inliner struct {
+	allows     func(*ast.InvocationExpression, string) bool
 	functions  map[string]*ast.FunctionStatement
 	operators  map[string]bool // an unresolved infix with this spelling may call user code
 	candidates map[string]*inlineCandidate
@@ -82,6 +83,7 @@ type inliner struct {
 	// globalTypes is the declared type of every package-level variable.
 	globalTypes map[string]ast.Expression
 	counter     int
+	rewrites    int
 	caller      string
 	applied     map[inlineEdge]int
 }
@@ -115,11 +117,11 @@ type inlineEdge struct {
 // protocols are the program's protocol declarations (compiler/protocols.go
 // lowers them out of the tree before this pass and keeps them beside it,
 // Protocols(tree)); their via callables stay calls.
-func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (decisions []OptimizationDecision) {
+func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, allows func(*ast.InvocationExpression, string) bool) (decisions []OptimizationDecision) {
 	if program == nil {
 		return nil
 	}
-	in := &inliner{functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
+	in := &inliner{allows: allows, functions: map[string]*ast.FunctionStatement{}, candidates: map[string]*inlineCandidate{}, transitions: map[string]bool{}, applied: map[inlineEdge]int{}, refinements: map[string]bool{}, globalTypes: map[string]ast.Expression{}}
 	for _, stmt := range program.Statements {
 		switch decl := stmt.(type) {
 		case *ast.ADTType:
@@ -177,7 +179,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 		if len(in.candidates) == 0 {
 			return nil
 		}
-		before := in.counter
+		before := in.rewrites
 		for _, stmt := range program.Statements {
 			fn, ok := stmt.(*ast.FunctionStatement)
 			if !ok || fn.Body == nil || fn.ExternSymbol != "" || fn.Name == nil {
@@ -208,18 +210,22 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 				fn.Body = body
 			}
 		}
-		if in.counter == before {
+		if in.rewrites == before {
 			return nil
 		}
 	}
 	return nil
 }
 
-func (in *inliner) record(cand *inlineCandidate) {
-	if cand == nil || cand.fn == nil || cand.fn.Name == nil || in.caller == "" {
-		return
+// accept checks the source binding before either splice site commits the
+// proposed expansion. Only committed rewrites can make another helper a leaf.
+func (in *inliner) accept(call *ast.InvocationExpression, cand *inlineCandidate) bool {
+	if !in.allows(call, cand.fn.Name.Value) {
+		return false
 	}
 	in.applied[inlineEdge{caller: in.caller, callee: cand.fn.Name.Value}]++
+	in.rewrites++
+	return true
 }
 
 func (in *inliner) decisions() []OptimizationDecision {
@@ -622,10 +628,9 @@ func (in *inliner) rewriteSlot(slot *ast.Expression, scope *callerScope, stateme
 			}
 			hoisted = h.hoisted
 			stmts, tail, ok := in.expand(e, cand, scope, true)
-			if !ok || (!statement && containsBlock(tail)) {
+			if !ok || (!statement && containsBlock(tail)) || !in.accept(e, cand) {
 				return hoisted, false
 			}
-			in.record(cand)
 			hoisted = append(hoisted, stmts...)
 			if tail == nil {
 				return hoisted, true
@@ -772,11 +777,10 @@ func (h *hoister) walkCall(slot *ast.Expression, call *ast.InvocationExpression)
 		return
 	}
 	stmts, tail, ok := h.in.expand(call, cand, h.scope, false)
-	if !ok || tail == nil || containsBlock(tail) {
+	if !ok || tail == nil || containsBlock(tail) || !h.in.accept(call, cand) {
 		h.blocked = true
 		return
 	}
-	h.in.record(cand)
 	result := h.in.resultName()
 	h.hoisted = append(h.hoisted, stmts...)
 	h.hoisted = append(h.hoisted, &ast.VariableDeclaration{
@@ -985,12 +989,27 @@ func syntaxFields(typ reflect.Type) []int {
 	}
 	fields := make([]int, 0, typ.NumField())
 	for i := 0; i < typ.NumField(); i++ {
-		if typ.Field(i).IsExported() {
+		field := typ.Field(i)
+		if field.IsExported() && syntaxHasReferences(field.Type) {
 			fields = append(fields, i)
 		}
 	}
 	cached, _ := syntaxFieldCache.LoadOrStore(typ, fields)
 	return cached.([]int)
+}
+
+// Scalars, including all the fields of a source token, need no recursive
+// work during a walk or after a shallow copy. Unexported fields and arrays
+// have always been opaque to both operations.
+func syntaxHasReferences(typ reflect.Type) bool {
+	switch typ.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Slice, reflect.Map:
+		return true
+	case reflect.Struct:
+		return len(syntaxFields(typ)) != 0
+	default:
+		return false
+	}
 }
 
 // walkSyntax visits every pointer node in a syntax tree, pre-order; visit
@@ -1081,15 +1100,10 @@ func collectDeclaredTypes(v reflect.Value, into map[string]ast.Expression) {
 
 // declaredAs reports whether the caller's name is declared with exactly
 // the parameter's type spelling — the condition for substituting it for
-// the parameter. The inliner runs before the type checker, so a direct
-// substitution is the one place a call's argument would escape the
-// checker: the merged body reads the caller's variable where the callee
-// declared its parameter, and no seam remains to compare the two types
-// at. Same spelling, same type; anything else — another spelling, a
-// pattern binding or global the inliner has no type for, or a same-shape
-// phantom instantiation (Idx[Thread] for Idx[Timer]) — is bound through a
-// typed temporary, whose declaration the checker types as it would have
-// typed the argument.
+// the parameter. The source check has established assignability. The
+// independent check of the expanded body must still see the representation
+// and refinements the callee uses. Other scalar arguments retain a typed
+// temporary, and aggregate arguments that cannot substitute retain the call.
 func (in *inliner) declaredAs(scope *callerScope, name string, typ ast.Expression) bool {
 	declared, known := scope.types[name]
 	if !known {

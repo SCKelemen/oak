@@ -97,6 +97,26 @@ var catalogue = []catalogueEntry{
 	{"atomic_compare_exchange_seq_cst_relaxed", AtomicCompareExchange, MemoryOrderSeqCst, MemoryOrderRelaxed},
 	{"atomic_compare_exchange_seq_cst_acquire", AtomicCompareExchange, MemoryOrderSeqCst, MemoryOrderAcquire},
 	{"atomic_compare_exchange_seq_cst_seq_cst", AtomicCompareExchange, MemoryOrderSeqCst, MemoryOrderSeqCst},
+	{"atomic_fetch_sub_relaxed", AtomicRMW, MemoryOrderRelaxed, ""},
+	{"atomic_fetch_sub_acquire", AtomicRMW, MemoryOrderAcquire, ""},
+	{"atomic_fetch_sub_release", AtomicRMW, MemoryOrderRelease, ""},
+	{"atomic_fetch_sub_acq_rel", AtomicRMW, MemoryOrderAcqRel, ""},
+	{"atomic_fetch_sub_seq_cst", AtomicRMW, MemoryOrderSeqCst, ""},
+	{"atomic_fetch_and_relaxed", AtomicRMW, MemoryOrderRelaxed, ""},
+	{"atomic_fetch_and_acquire", AtomicRMW, MemoryOrderAcquire, ""},
+	{"atomic_fetch_and_release", AtomicRMW, MemoryOrderRelease, ""},
+	{"atomic_fetch_and_acq_rel", AtomicRMW, MemoryOrderAcqRel, ""},
+	{"atomic_fetch_and_seq_cst", AtomicRMW, MemoryOrderSeqCst, ""},
+	{"atomic_fetch_or_relaxed", AtomicRMW, MemoryOrderRelaxed, ""},
+	{"atomic_fetch_or_acquire", AtomicRMW, MemoryOrderAcquire, ""},
+	{"atomic_fetch_or_release", AtomicRMW, MemoryOrderRelease, ""},
+	{"atomic_fetch_or_acq_rel", AtomicRMW, MemoryOrderAcqRel, ""},
+	{"atomic_fetch_or_seq_cst", AtomicRMW, MemoryOrderSeqCst, ""},
+	{"atomic_fetch_xor_relaxed", AtomicRMW, MemoryOrderRelaxed, ""},
+	{"atomic_fetch_xor_acquire", AtomicRMW, MemoryOrderAcquire, ""},
+	{"atomic_fetch_xor_release", AtomicRMW, MemoryOrderRelease, ""},
+	{"atomic_fetch_xor_acq_rel", AtomicRMW, MemoryOrderAcqRel, ""},
+	{"atomic_fetch_xor_seq_cst", AtomicRMW, MemoryOrderSeqCst, ""},
 	{"atomic_fence_acquire", AtomicFence, MemoryOrderAcquire, ""},
 	{"atomic_fence_release", AtomicFence, MemoryOrderRelease, ""},
 	{"atomic_fence_acq_rel", AtomicFence, MemoryOrderAcqRel, ""},
@@ -104,8 +124,8 @@ var catalogue = []catalogueEntry{
 }
 
 func TestAtomicBuiltinCatalogueMatchesLean(t *testing.T) {
-	if len(catalogue) != 29 {
-		t.Fatalf("catalogue has %d entries, Oak.MemoryOrderRefinement.catalogue_size says 29", len(catalogue))
+	if len(catalogue) != 49 {
+		t.Fatalf("catalogue has %d entries, Oak.MemoryOrderRefinement.catalogue_size says 49", len(catalogue))
 	}
 	seen := map[string]bool{}
 	for _, entry := range catalogue {
@@ -129,7 +149,7 @@ func TestAtomicBuiltinCatalogueMatchesLean(t *testing.T) {
 	}
 	// No source builtin outside the catalogue: every name the Go side spells
 	// for these families is listed.
-	for _, family := range []string{"atomic_load", "atomic_store", "atomic_fetch_add", "atomic_exchange", "atomic_fence"} {
+	for _, family := range []string{"atomic_load", "atomic_store", "atomic_fetch_add", "atomic_fetch_sub", "atomic_fetch_and", "atomic_fetch_or", "atomic_fetch_xor", "atomic_exchange", "atomic_fence"} {
 		for _, suffix := range []string{"relaxed", "acquire", "release", "acq_rel", "seq_cst"} {
 			name := family + "_" + suffix
 			_, ok := LookupAtomicBuiltin(name)

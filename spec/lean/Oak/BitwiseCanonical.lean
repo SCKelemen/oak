@@ -26,6 +26,15 @@ theorem and_same_mask_idempotent {w : Nat} (x mask : BitVec w) :
     (x &&& mask) &&& mask = x &&& mask := by
   simp [BitVec.and_assoc]
 
+/-- A comparison stored as zero or one contributes no bits to a mask
+whose low bit is clear, at any register width. -/
+theorem comparison_and_high_mask {w : Nat} (flag : Bool) (m : BitVec w)
+    (lowClear : m &&& 1 = 0) :
+    (if flag then (1 : BitVec w) else 0) &&& m = 0 := by
+  cases flag
+  · simp
+  · simpa [BitVec.and_comm] using lowClear
+
 /-- Rotate right by a normalized, nonzero in-range count. -/
 theorem rotateRight_eq_shift_or {w : Nat} (x : BitVec w) (k : Nat)
     (_hk0 : 0 < k) (hkw : k < w) :

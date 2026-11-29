@@ -8,12 +8,14 @@ FUZZTIME ?= 3s
 
 fuzz-net: native cli
 	cd native && go test -run '^$$' -fuzz '^FuzzNetAddress$$' -fuzztime=$(FUZZTIME) -parallel=3
+	cd native && go test -run '^$$' -fuzz '^FuzzUDPConnectedDelivery$$' -fuzztime=$(FUZZTIME) -parallel=3
+	cd native && go test -run '^$$' -fuzz '^FuzzUDPBatchSlots$$' -fuzztime=$(FUZZTIME) -parallel=3
 	"$(OAK)" test --fuzz '^FuzzEndpointJoin$$' --seed 42 --runs 1000 ../../examples/networking
 	"$(OAK)" test --fuzz '^Fuzz(CidrPrefix|IPBytes|AddrPort)$$' --seed 42 --runs 1000 ../../examples/networking
 
 bench-udp: native cli
 	python3 ../../benchmarks/net/run.py "$(OAK)" --udp-only
-	cd native && go test -run '^$$' -bench '^BenchmarkUDPTypedLoopback$$' -benchmem
+	cd native && go test -run '^$$' -bench '^BenchmarkUDP(TypedLoopback|ConnectedEcho|BatchEcho16)$$' -benchmem
 
 bench-net: native cli
 	python3 ../../benchmarks/net/run.py "$(OAK)"

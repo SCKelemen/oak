@@ -19,5 +19,6 @@ func narrowInferredInt(val object.Object, vd *ast.VariableDeclaration, env *obje
 	if vd.Type != nil || !isInteger || integer.Value >= math.MinInt32 && integer.Value <= math.MaxInt32 {
 		return val
 	}
-	return wrapToWidth(val, vd.Token, env)
+	width, _ := env.ArithmeticWidth(vd.Token)
+	return wrapToWidth(val, width)
 }

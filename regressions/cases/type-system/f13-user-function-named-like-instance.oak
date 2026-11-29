@@ -1,0 +1,21 @@
+// A user function spelled like an instance name leaves the instance its own
+// generated name: `max_u32` beside `max[T]` at u32, called explicitly and by
+// inference, before and after the user function. The review found the call
+// rejected with "cannot instantiate max: type arguments must be mangleable
+// concrete types".
+// finding: type-system F13
+// roadmap: A12
+// probe: type-system/q/u17.oak
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+max[T]: (a: T, b: T): T = a > b ? a | b
+
+max_u32: (a: u32, b: u32): u32 = a + b
+
+main: (): i32 {
+  first: u32 = max[u32](u32(2), u32(40))
+  user: u32 = max_u32(u32(1), u32(1))
+  inferred: u32 = max(u32(7), u32(3))
+  first == u32(40) && user == u32(2) && inferred == u32(7) ? 42 | 1
+}

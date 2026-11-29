@@ -903,7 +903,9 @@ table), folded to their IEEE value over known operand bits exactly as the
 Go constructor folds them; conditionals; matches over
 sum types and scalars with variant, literal, wildcard, and binding
 patterns, in value and statement position; variant construction; counted
-loops; field and element reads and stores, an element at a
+loops, including unsigned counters that step by one toward an unchanged
+bound under a strict comparison (the only statement in the body must be
+the counter update); field and element reads and stores, an element at a
 data-dependent index included; record and array literals; calls to
 program functions; views of local arrays (`view(&a)`, an alias of the
 array's leaves, passed to `[]T` parameters and read by element, `len`
@@ -990,10 +992,9 @@ concrete states and steps — no interpreter — with the fair-trap search of
 §2b over the graph; `spec/oak/machines.oak` states the machines the Go
 prover's tests use, every row's status the Go ladder's. The compiled
 witness runs from the shell too (`prove/solver/witness.oak`): with
-`--witness` the shell writes the driver's source — the file without its
-`main`, the generated obligations, and the driver's `main` over the
-enumerable domains, the text `prove/witness.go` writes — has the
-compiler build it and runs the binary through `posix_spawn`, and folds
+`--witness` the shell appends the generated obligations and a fresh driver
+for the enumerable domains to the original file, selects that driver with
+`oak build --entry`, runs the binary through `posix_spawn`, and folds
 the exit status into the rows (`witnessed in the compiled program`, the
 failing theorem refuted, the skips named), so the compiler is the only
 Go on that path. The guard-exclusivity theorems of `112-protocols.md` §1
@@ -1009,12 +1010,13 @@ an unreachable state.
 `TestOakSolverAgrees` runs the default over the whole law corpus.
 
 `--witness` evaluates every decided theorem in the compiled program as
-well, whichever decider settled it: `main` is replaced by a generated
-driver that loops over the parameter domains (u8, u16, i8, i16, `Bool`,
+well, whichever decider settled it. A generated process entry loops over
+the parameter domains (u8, u16, i8, i16, `Bool`,
 payload-free sum types and a protocol's state type, their product within
 `--cases`) through the width-conversion rows, calls each theorem, and exits
 with the one-based index of the first failing theorem or zero when all pass.
-Each driver covers at most 255 theorems so every index fits a process exit
+Source calls to the original `main` continue to run its body, including
+calls made indirectly from a theorem. Each driver covers at most 255 theorems so every index fits a process exit
 status. A successful prefix gains `witnessed in the compiled program`. The
 first failing row becomes `refuted`, and a fresh driver checks the remaining
 rows. A signal or an out-of-range exit code fails the witness run. This

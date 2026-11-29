@@ -132,3 +132,21 @@ main: (): i32 {
 		t.Fatalf("the pack still reads byte by byte:\n%s", output)
 	}
 }
+
+func TestBytePackWrapsFirstIndexAtSourceWidth(t *testing.T) {
+	const src = `
+read: (v: []u8, o: u32): u32 =
+  u32(v[o + u32(1)]) | (u32(v[o + u32(2)]) << u32(8)) |
+  (u32(v[o + u32(3)]) << u32(16)) | (u32(v[o + u32(4)]) << u32(24))
+main: (): i32 {
+  xs: [4]u8 = [42, 1, 2, 3]
+  read(view(&xs), u32(4294967295)) == u32(50463018) ? 42 | 1
+}`
+	if got := interpretChecked(t, src); got != 42 {
+		t.Fatalf("checked interpreter = %d", got)
+	}
+	code, abnormal := buildAndRun(t, "pack_wrap", src)
+	if abnormal || code != 42 {
+		t.Fatalf("compiled exit = (%d,%v), want 42", code, abnormal)
+	}
+}

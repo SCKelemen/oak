@@ -13,51 +13,80 @@ import (
 // ASTs are trees of exported syntax data. Clone interface/map/slice members too:
 // separate instantiations must never mutate a shared template or each other.
 func cloneSyntax(v reflect.Value) reflect.Value {
+	return cloneSyntaxGraph(v, nil)
+}
+
+// A validation copy must preserve shared nodes (for example record fields)
+// and relate each original call to the exact node its checker resolved.
+func cloneSyntaxGraph(v reflect.Value, copies map[any]reflect.Value) reflect.Value {
 	switch v.Kind() {
-	case reflect.Interface:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
-		}
-		out := reflect.New(v.Type()).Elem()
-		out.Set(cloneSyntax(v.Elem()))
-		return out
 	case reflect.Pointer:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
-		}
-		out := reflect.New(v.Type().Elem())
-		out.Elem().Set(cloneSyntax(v.Elem()))
-		return out
-	case reflect.Struct:
+		return cloneSyntaxPointer(v, copies)
+	case reflect.Interface, reflect.Struct, reflect.Slice, reflect.Map:
 		out := reflect.New(v.Type()).Elem()
 		out.Set(v)
-		for i := 0; i < v.NumField(); i++ {
-			if out.Field(i).CanSet() && v.Type().Field(i).IsExported() {
-				out.Field(i).Set(cloneSyntax(v.Field(i)))
+		cloneSyntaxReferences(out, copies)
+		return out
+	default:
+		return v
+	}
+}
+
+func cloneSyntaxPointer(v reflect.Value, copies map[any]reflect.Value) reflect.Value {
+	if v.IsNil() {
+		return reflect.Zero(v.Type())
+	}
+	if copies != nil {
+		if existing, found := copies[v.Interface()]; found {
+			return existing
+		}
+	}
+	out := reflect.New(v.Type().Elem())
+	if copies != nil {
+		copies[v.Interface()] = out
+	}
+	out.Elem().Set(v.Elem())
+	cloneSyntaxReferences(out.Elem(), copies)
+	return out
+}
+
+// The destination already holds the source's scalar fields. Replace its
+// mutable references in place, allocating each pointed-to struct only once.
+func cloneSyntaxReferences(dst reflect.Value, copies map[any]reflect.Value) {
+	switch dst.Kind() {
+	case reflect.Interface:
+		if !dst.IsNil() {
+			dst.Set(cloneSyntaxGraph(dst.Elem(), copies))
+		}
+	case reflect.Pointer:
+		dst.Set(cloneSyntaxPointer(dst, copies))
+	case reflect.Struct:
+		for _, i := range syntaxFields(dst.Type()) {
+			cloneSyntaxReferences(dst.Field(i), copies)
+		}
+	case reflect.Slice:
+		if dst.IsNil() {
+			return
+		}
+		out := reflect.MakeSlice(dst.Type(), dst.Len(), dst.Len())
+		reflect.Copy(out, dst)
+		dst.Set(out)
+		if syntaxHasReferences(out.Type().Elem()) {
+			for i := 0; i < out.Len(); i++ {
+				cloneSyntaxReferences(out.Index(i), copies)
 			}
 		}
-		return out
-	case reflect.Slice:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
-		}
-		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
-		for i := 0; i < v.Len(); i++ {
-			out.Index(i).Set(cloneSyntax(v.Index(i)))
-		}
-		return out
 	case reflect.Map:
-		if v.IsNil() {
-			return reflect.Zero(v.Type())
+		if dst.IsNil() {
+			return
 		}
-		out := reflect.MakeMapWithSize(v.Type(), v.Len())
-		iter := v.MapRange()
+		out := reflect.MakeMapWithSize(dst.Type(), dst.Len())
+		iter := dst.MapRange()
 		for iter.Next() {
-			out.SetMapIndex(iter.Key(), cloneSyntax(iter.Value()))
+			out.SetMapIndex(iter.Key(), cloneSyntaxGraph(iter.Value(), copies))
 		}
-		return out
+		dst.Set(out)
 	}
-	return v
 }
 
 // Visit expression slots before their children. Member names after '.' are
@@ -75,7 +104,13 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 			if err != nil {
 				return err
 			}
-			v.Set(reflect.ValueOf(replacement))
+			value := reflect.ValueOf(replacement)
+			// Visitors usually retain the node. Compare with the slot after
+			// the visit: a callback may also have rebound it. Pointer identity
+			// includes the dynamic type, even for typed nils.
+			if value.Kind() != reflect.Pointer || v.Interface() != replacement || !v.CanSet() {
+				v.Set(value)
+			}
 		}
 		return transformSyntax(v.Elem(), visit)
 	}
@@ -90,11 +125,9 @@ func transformSyntax(v reflect.Value, visit func(ast.Expression) (ast.Expression
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			if v.Type().Field(i).IsExported() {
-				if err := transformSyntax(v.Field(i), visit); err != nil {
-					return err
-				}
+		for _, i := range syntaxFields(v.Type()) {
+			if err := transformSyntax(v.Field(i), visit); err != nil {
+				return err
 			}
 		}
 	case reflect.Slice:

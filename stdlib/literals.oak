@@ -65,7 +65,7 @@ pub literal_at: (bytes: []u8, pos: u32, patterns: []u8, starts: []u32, j: u32): 
   s: u32 = starts[j]
   e: u32 = starts[j + u32(1)]
   n: u32 = e - s
-  pos + n <= len(bytes) ? {
+  u64(pos) + u64(n) <= u64(len(bytes)) ? {
     k: u32 = u32(0)
     same: Bool = true
     while same && k < n {
@@ -74,6 +74,11 @@ pub literal_at: (bytes: []u8, pos: u32, patterns: []u8, starts: []u32, j: u32): 
     }
     same
   } | { false }
+}
+
+// Check the bucket mask before comparing the bytes of literal j.
+candidate_at: (mask: u8, bytes: []u8, pos: u32, patterns: []u8, starts: []u32, j: u32): Bool {
+  (mask & bucket_bit(j)) != u8(0) ? literal_at(bytes, pos, patterns, starts, j) | false
 }
 
 // which_at: the index of the first literal that occurs at pos, or total.
@@ -109,7 +114,7 @@ verify_count: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts:
     m != u8(0) ? {
       j: u32 = first
       while j < last {
-        (m & bucket_bit(j)) != u8(0) && literal_at(bytes, base + l, patterns, starts, j) ? { hits = hits + u32(1) } | { }
+        candidate_at(m, bytes, base + l, patterns, starts, j) ? { hits = hits + u32(1) } | { }
         j = j + u32(1)
       }
     } | { }
@@ -131,7 +136,7 @@ verify_first: (cand: simd.U8x16, bytes: []u8, base: u32, patterns: []u8, starts:
     m != u8(0) ? {
       j: u32 = first
       while found == n && j < last {
-        (m & bucket_bit(j)) != u8(0) && literal_at(bytes, base + l, patterns, starts, j) ? { found = base + l } | { }
+        candidate_at(m, bytes, base + l, patterns, starts, j) ? { found = base + l } | { }
         j = j + u32(1)
       }
     } | { }
