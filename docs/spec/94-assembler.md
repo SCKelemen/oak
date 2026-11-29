@@ -11381,6 +11381,19 @@ Other programs change only where they hold such a function. In
 `arm64.cnt64` and so stayed with the C backend, is lowered natively for the
 first time, proven. No verdict moved down.
 
+In the standard-library prelude lowered whole
+(`examples/stdlib_builder.oak`, 463 bodies) the verdicts are 341 proven, 41
+witness-checked, and 81 trusted before and after, and none moved. Nine
+bodies differ. `rotl64` is realized as `arm64.rorv64(x, u64(u32(0) - k))`,
+seventeen instructions to seven. Seven hold a subtraction from zero, now a
+`neg`, and are one to nineteen instructions shorter (`random_below`,
+`dec_float_bits`, `dec_shift`, `append_i64`, `float_fmt_e`,
+`json_i64_magnitude`, `zigzag_decode`). `url_empty` is one instruction
+longer at the same cost, and not by this change: its candidate search
+picks either of two equal-cost bodies from run to run in the compiler as
+it was (the reallocation's clobber order, and with it the frontier, varies
+with the garbage collector's setting).
+
 **Limits.** `ADCS`/`SBCS` have no instruction function (they read and
 write a flag), so a carry chain is not realized. A realized function of
 two words returned in a record keeps the record's lowering around its two
