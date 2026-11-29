@@ -261,18 +261,32 @@ func (ev *triEvaluator) evalUncached(t *term) triValue {
 		}
 		l := triAdapt(ev.eval(t.left), t.left.width, t.width)
 		r := triAdapt(ev.eval(t.right), t.right.width, t.width)
+		// The second arm is taken where the condition fails: when the
+		// condition tests the arm itself for zero under a mask, the arm has
+		// a bit set under it. This is the shape of a NaN whose quiet bit is
+		// not forced (someNaN), read from the terms rather than from the
+		// lowering's record, so a rewrite of the theorem (asm/wordlevel.go
+		// simplifyLowered), which builds new terms, loses nothing.
+		if under := zeroTestMask(t.cond, t.right) & m; under != 0 {
+			r.nonzero |= under
+		}
 		v := triValue{known: l.known & r.known &^ (l.value ^ r.value)}
 		v.value = l.value & v.known
 		if l.set() != 0 && r.set() != 0 {
 			// Each arm's own narrowest mask: a NaN's fraction, not the
-			// exponent bits it is also known to have set.
-			narrow := func(a triValue) uint64 {
+			// exponent bits it is also known to have set — and of an arm
+			// known only by its set bits, those inside the other's mask.
+			narrow := func(a, other triValue) uint64 {
 				if a.nonzero != 0 {
 					return a.nonzero
 				}
-				return a.known & a.value
+				ones := a.known & a.value
+				if other.nonzero != 0 && ones&other.nonzero != 0 {
+					return ones & other.nonzero
+				}
+				return ones
 			}
-			v.nonzero = narrow(l) | narrow(r)
+			v.nonzero = narrow(l, r) | narrow(r, l)
 		}
 		return v
 	case termCmp:
@@ -371,6 +385,28 @@ func (ev *triEvaluator) evalUncached(t *term) triValue {
 		return triValue{}
 	}
 	return triValue{}
+}
+
+// zeroTestMask is the mask M when cond is the test `(x and M) == 0` of the
+// very term x, and zero otherwise.
+func zeroTestMask(cond, x *term) uint64 {
+	if cond == nil || x == nil || cond.kind != termCmp || cond.op != "eq" || cond.left == nil || cond.right == nil {
+		return 0
+	}
+	if cond.right.kind != termConst || cond.right.value != 0 {
+		return 0
+	}
+	and := cond.left
+	if and.kind != termBinary || and.op != "and" || and.left == nil || and.right == nil || and.width != x.width {
+		return 0
+	}
+	switch {
+	case and.left == x && and.right.kind == termConst:
+		return and.right.value & mask(x.width)
+	case and.right == x && and.left.kind == termConst:
+		return and.left.value & mask(x.width)
+	}
+	return 0
 }
 
 // settled reports the value of a 1-bit root at the assignment when it is
