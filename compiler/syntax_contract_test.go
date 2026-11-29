@@ -22,6 +22,10 @@ const (
 )
 
 var syntaxContracts = map[string]syntaxContract{
+	"arrays/indexed_read.exit42.oak":                 {Status: syntaxCanonical, Spec: "50-borrowing.md fixed array indexing"},
+	"arrays/indexed_store.exit42.oak":                {Status: syntaxCanonical, Spec: "50-borrowing.md fixed array indexing"},
+	"arrays/length_evaluates_argument.exit42.oak":    {Status: syntaxCanonical, Spec: "20-types.md fixed arrays, 50-borrowing.md views"},
+	"control/nested_assignment.exit42.oak":           {Status: syntaxCanonical, Spec: "10-syntax.md conditional expressions and block values"},
 	"declarations/typed.exit42.oak":                  {Status: syntaxCanonical, Spec: "10-syntax.md §2"},
 	"declarations/inferred_or.exit42.oak":            {Status: syntaxCanonical, Spec: "10-syntax.md §§2,3b"},
 	"declarations/inferred.exit42.oak":               {Status: syntaxCanonical, Spec: "10-syntax.md §2"},
@@ -79,6 +83,7 @@ var syntaxContracts = map[string]syntaxContract{
 }
 
 var syntaxFamilies = map[string][]string{
+	"control flow":             {"control/nested_assignment.exit42.oak"},
 	"declarations":             {"declarations/typed.exit42.oak", "declarations/inferred.exit42.oak", "declarations/inferred_or.exit42.oak", "declarations/semicolon_block.exit42.oak"},
 	"package and import":       {"packages/package.parse.oak", "packages/import.parse.oak"},
 	"function declarations":    {"functions/declaration_colon.exit42.oak", "functions/declaration_arrow.exit42.oak", "functions/colonless.exit42.oak", "functions/fn_form.exit42.oak", "functions/layout_body.exit42.oak"},
@@ -89,7 +94,7 @@ var syntaxFamilies = map[string][]string{
 	"operators":                {"expressions/operators.exit42.oak", "expressions/address_of.exit42.oak", "expressions/pipeline.exit42.oak", "expressions/field_accessor_pipeline.exit42.oak"},
 	"integer literals":         {"literals/decimal.exit42.oak", "literals/hex.exit42.oak", "literals/binary.exit42.oak", "literals/radix.exit42.oak", "literals/radix_separator.exit42.oak", "literals/unicode_radix.exit242.oak"},
 	"literals":                 {"expressions/string.exit42.oak", "arrays/contextual_literal.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "expressions/record_literal.parse.oak", "expressions/struct_literal.parse.oak"},
-	"arrays and slices":        {"arrays/contextual_literal.exit42.oak", "arrays/slice.exit42.oak", "arrays/slice_open_low.exit42.oak", "arrays/slice_open_high.exit42.oak", "arrays/slice_all.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "types/array_forms.parse.oak"},
+	"arrays and slices":        {"arrays/contextual_literal.exit42.oak", "arrays/slice.exit42.oak", "arrays/slice_open_low.exit42.oak", "arrays/slice_open_high.exit42.oak", "arrays/slice_all.exit42.oak", "arrays/typed_literal_legacy.parse.oak", "types/array_forms.parse.oak", "arrays/indexed_read.exit42.oak", "arrays/indexed_store.exit42.oak", "arrays/length_evaluates_argument.exit42.oak"},
 	"ADTs":                     {"adts/dot_variant.exit42.oak", "adts/qualified_dot.exit42.oak", "adts/brace_legacy.parse.oak", "adts/pipeless.exit42.oak", "adts/type_keyword_legacy.parse.oak", "adts/indexed.check.oak"},
 	"records":                  {"records/semantic.check.oak", "records/struct.exit42.oak", "records/extensible.parse.oak", "records/composition.parse.oak"},
 	"interfaces":               {"interfaces/declaration.parse.oak", "interfaces/keyword_legacy.parse.oak"},

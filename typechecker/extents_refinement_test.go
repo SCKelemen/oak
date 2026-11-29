@@ -38,6 +38,11 @@ func TestExtentDecisionsMatchLeanTransliteration(t *testing.T) {
 		"at: (v: []u8, i: u32) -> u8 = len(v) >= u32(4) && i < u32(4) ? v[i] | u8(0)\n",
 		// A literal bound too weak for the extent: not proven.
 		"loose: (v: [8]u8, i: u32) -> u8 = i < u32(9) ? v[i] | u8(0)\n",
+		// A scalar refinement uses a static bound. The Some payload shadows
+		// x in one arm and the original x remains visible in its sibling.
+		"Small: type = u32 where value < u32(8)\n" +
+			"Box: type = Some: u32 | Empty\n" +
+			"f: (x: u32, b: Box): Small = x < u32(8) ? { b ? | .Some(x) => Small(x) | .Empty => Small(x) } | Small(u32(0))\n",
 	}
 	var rendered []string
 	for _, src := range programs {

@@ -24,6 +24,13 @@ func copyValue(obj object.Object) object.Object {
 			fields[name] = copyValue(value)
 		}
 		return &object.Record{Fields: fields, Order: v.Order}
+	case *object.ADTValue:
+		// Tags are immutable. Copy any owned storage carried by the tag.
+		if payload := copyValue(v.Value); payload != v.Value {
+			clone := *v
+			clone.Value = payload
+			return &clone
+		}
 	case *object.Array:
 		elements := make([]object.Object, len(v.Elements))
 		for i, element := range v.Elements {

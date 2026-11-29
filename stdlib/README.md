@@ -24,6 +24,14 @@ Use `import("net")` for IP values, host/port formatting, and name resolution,
 `net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
 [Build instructions and examples](../lib/net/README.md)
 
+## Paths, URLs and patterns
+
+Import `"path"` for lexical operations on slash-separated paths and `"url"` for RFC 3986 reference parsing and resolution. Both packages expose byte ranges into the input. Import `"glob"` to match a whole path with `glob.matches(pattern, name)`. A single `*` stays within a path component. A complete `**` component can span directories. Malformed patterns return `path.PathError.BadPattern`.
+
+Import `"regex"` to compile a pattern once and search multiple strings. `regex.matches(p, text)` searches for a match anywhere in the text. Anchor the expression with `^` and `$` for a whole-string match. `regex.find(p, text)` returns `.Missing` or `.Found(range)` with half-open UTF-8 byte offsets. An empty match has equal start and end offsets. Call `regex.close(p)` after the last use. Compiled expressions use the native SDK archive built by `make -C lib/net native`. [Go regexp syntax](https://pkg.go.dev/regexp/syntax)
+
+The executable Oak examples cover nested paths, malformed patterns, Unicode and closed handles. [Pattern tests](../examples/networking/pattern_test.oak)
+
 ## Values and generic functions
 
 `Option[T]`, `Result[T,E]`, and `Overflow` have canonical declarations within a

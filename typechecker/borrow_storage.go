@@ -46,6 +46,27 @@ func (e *TypeEnvironment) CheckedDeclarationType(stmt *ast.VariableDeclaration) 
 	return nil
 }
 
+// EnumDomainSize reports the number of declared alternatives of a checked
+// quantifier's named sum type. Its type check has already ruled out payloads.
+func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
+	if info := e.borrowMetadata(); info != nil {
+		if adt := info.adts[name]; adt != nil {
+			return len(adt.Variants), true
+		}
+	}
+	return 0, false
+}
+
+// LoweredDeclarationAnnotation carries the checked representation across
+// the AST copy made by lowering. Distinct instantiations and shadowed
+// bindings can share a spelling or source location.
+func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaration) ast.Expression {
+	if stmt.Type != nil || tc == nil {
+		return stmt.Type
+	}
+	return typeExpressionFor(tc.env.CheckedDeclarationType(stmt), stmt.Token)
+}
+
 // ContainsBorrowStorage examines storage, including instantiated ADT payloads.
 // Type arguments alone are not storage: phantom parameters remain borrow-free.
 // GADT variants are considered conservatively, even when an index equation

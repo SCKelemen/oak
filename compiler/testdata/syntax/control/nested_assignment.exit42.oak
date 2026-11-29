@@ -1,0 +1,16 @@
+offset: i32 = 2
+record: (x: i32): i32 {
+  offset = offset + 1
+  x + offset
+}
+choose: (active: Bool, flag: Bool, x: i32): i32 {
+  answer: i32 = 0
+  active ? {
+    answer = flag ? { x } | {
+      saved: i32 = record(x)
+      record(saved)
+    }
+  } | { }
+  answer
+}
+main: (): i32 = choose(true, false, 35)

@@ -422,8 +422,12 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 		}
 		atoms = append(atoms, atom)
 	}
-	mangled := Instantiation{ADT: template.Name.Value, Args: atoms}.MangledName()
-	if _, cached := tc.functionInstantiations[mangled]; cached {
+	inst := Instantiation{ADT: template.Name.Value, Args: atoms}
+	mangled, cached := inst.chosenName(tc.instantiationTemplates)
+	if mangled == "" {
+		return "", false
+	}
+	if cached {
 		return mangled, true
 	}
 	// The mangled name must be free: a user declaration spelled like an
@@ -463,9 +467,9 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	tc.functionInstantiations[mangled] = specialized
 	if tc.instantiationTemplates == nil {
-		tc.instantiationTemplates = make(map[string]string)
+		tc.instantiationTemplates = make(map[string]Instantiation)
 	}
-	tc.instantiationTemplates[mangled] = template.Name.Value
+	tc.instantiationTemplates[mangled] = inst
 	tc.functionInstantiationOrder = append(tc.functionInstantiationOrder, mangled)
 	tc.copyRegionSignature(template.Name.Value, mangled)
 

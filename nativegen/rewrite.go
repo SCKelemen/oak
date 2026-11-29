@@ -20,7 +20,6 @@ import (
 	"math/bits"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
@@ -38,9 +37,7 @@ type RewriteSite struct {
 }
 
 // RewriteSites reports the layer-A rewrites a lowering applied to a body.
-func RewriteSites(fn *asm.Function) []RewriteSite { return rewriteSitesOf[fn] }
-
-var rewriteSitesOf = map[*asm.Function][]RewriteSite{}
+func RewriteSites(fn *asm.Function) []RewriteSite { return factsOf(fn).rewriteSites }
 
 // Unrolled reports how many reductions layer A unrolled in a body (the
 // unroll transform's count).
@@ -87,7 +84,7 @@ func StrengthReduced(fn *asm.Function) int { return countSites(fn, "strength red
 
 func countSites(fn *asm.Function, rewrite string, decidedOnly bool) int {
 	n := 0
-	for _, s := range rewriteSitesOf[fn] {
+	for _, s := range factsOf(fn).rewriteSites {
 		if s.Rewrite == rewrite && (!decidedOnly || s.Decided) {
 			n++
 		}
@@ -95,20 +92,13 @@ func countSites(fn *asm.Function, rewrite string, decidedOnly bool) int {
 	return n
 }
 
-// stageKey memoizes rewriteStages per source function and switches: the
-// candidate search lowers a body under several configurations, and the
-// per-site theorems are proved once, not once per candidate.
+// stageKey distinguishes the recipes the search tries for one checked
+// source. A cache belongs to the CompileSession performing that search.
 type stageKey struct {
-	fn                                                                                                       *ast.FunctionStatement
-	tc                                                                                                       *typechecker.TypeChecker
-	constants                                                                                                string
-	expand, unroll, fills, vectorize, maps, unrollMaps, folds, unrollFolds, lanes, constant, small, strength bool
+	expand, unroll, fills, vectorize     bool
+	maps, unrollMaps, folds, unrollFolds bool
+	lanes, constant, small, strength     bool
 }
-
-var (
-	stagesMu   sync.Mutex
-	stagesMemo = map[stageKey][]rewriteStage{}
-)
 
 // rewriteStage is a body to lower with the rewrites applied so far.
 type rewriteStage struct {
@@ -126,22 +116,31 @@ type rewriteStage struct {
 // rewriteStages returns the bodies to try lowering, the most rewritten
 // first and the source last: a lowering the rewritten shape makes
 // unsupported falls back to the shape before it.
-func rewriteStages(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, constants map[string]asm.Constant, tc *typechecker.TypeChecker, expand, unroll, fills, vectorize, maps, unrollMaps, folds, unrollFolds, lanes, constant, small, strength bool) []rewriteStage {
-	constantKey := ""
-	if fills {
-		constantKey = rewriteConstantsKey(constants)
+func (session *CompileSession) rewriteStages(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, constants map[string]asm.Constant, tc *typechecker.TypeChecker, expand, unroll, fills, vectorize, maps, unrollMaps, folds, unrollFolds, lanes, constant, small, strength bool) []rewriteStage {
+	if session == nil {
+		return computeStages(fn, functions, constants, tc, expand, unroll, fills, vectorize, maps, unrollMaps, folds, unrollFolds, lanes, constant, small, strength)
 	}
-	key := stageKey{fn: fn, tc: tc, constants: constantKey, expand: expand, unroll: unroll, fills: fills, vectorize: vectorize, maps: maps, unrollMaps: unrollMaps, folds: folds, unrollFolds: unrollFolds, lanes: lanes, constant: constant, small: small, strength: strength}
-	stagesMu.Lock()
-	memo, seen := stagesMemo[key]
-	stagesMu.Unlock()
-	if seen {
-		return memo
+	cache := &session.rewrites
+	if !cache.matches(fn, functions, tc) {
+		*cache = captureRewriteInputs(fn, functions, tc)
+	}
+	if fills {
+		key := rewriteConstantsKey(constants)
+		if cache.constants != key {
+			clear(cache.stages)
+			cache.constants = key
+		}
+	}
+	key := stageKey{
+		expand: expand, unroll: unroll, fills: fills, vectorize: vectorize,
+		maps: maps, unrollMaps: unrollMaps, folds: folds, unrollFolds: unrollFolds,
+		lanes: lanes, constant: constant, small: small, strength: strength,
+	}
+	if stages, ok := cache.stages[key]; ok {
+		return stages
 	}
 	stages := computeStages(fn, functions, constants, tc, expand, unroll, fills, vectorize, maps, unrollMaps, folds, unrollFolds, lanes, constant, small, strength)
-	stagesMu.Lock()
-	stagesMemo[key] = stages
-	stagesMu.Unlock()
+	cache.stages[key] = stages
 	return stages
 }
 
@@ -186,8 +185,8 @@ func computeStages(fn *ast.FunctionStatement, functions map[string]*ast.Function
 	// Single-use span locals fold into the call that uses them
 	// (nativegen/span_forward.go): a substitution, so the source stays the
 	// verifier's reference.
-	if forwarded, changed := forwardSingleUseSpans(cloneNode(body).(ast.Expression)); changed {
-		sites = append(sites, RewriteSite{Rewrite: "span forwarding", Law: "Oak.SpanForward.let_forward", Detail: "a span local used once, in the next statement, as a call argument stands for its expression"})
+	if forwarded, changed := forwardSpansInCheckedBody(body, functions); changed {
+		sites = append(sites, RewriteSite{Rewrite: "span forwarding", Law: "Oak.SpanForward.forward_after_stable_reads", Detail: "the next call evaluates the span unconditionally, after only total arguments whose values its initializer preserves"})
 		body = forwarded
 		push()
 	}

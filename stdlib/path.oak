@@ -455,7 +455,17 @@ pub path_match_glob_code: (pattern: []u8, name: []u8): u32 {
         star_s = path_component_next(name, star_s)
         s = star_s
         p = star_p
-      } | { result = u32(0) }
+      } | {
+        // A mismatch can leave whole components unvisited. Validate their
+        // syntax independently of the name, including when the name ran out.
+        result = u32(0)
+        while p < pn && result == u32(0) {
+          end: u32 = path_component_end(pattern, p)
+          path_validate_rest(pattern[p:end], u32(0), name) ? { result = u32(2) }
+          p = end
+          p < pn ? { p = p + u32(1) }
+        }
+      }
     }
   }
   result

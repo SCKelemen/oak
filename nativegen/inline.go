@@ -35,6 +35,7 @@ type inliner struct {
 	stack     []string
 	counter   int
 	added     int
+	locals    map[string]bool // caller-owned bindings, including expanded parameters and locals
 }
 
 // inlineBody returns fn's body with the vector helpers it calls expanded,
@@ -43,7 +44,15 @@ func inlineBody(fn *ast.FunctionStatement, functions map[string]*ast.FunctionSta
 	if fn.Body == nil || !mentionsInlinableCall(fn.Body, functions) {
 		return fn.Body
 	}
-	in := &inliner{functions: functions, root: fn.Name.Value}
+	in := &inliner{functions: functions, root: fn.Name.Value, locals: map[string]bool{}}
+	for _, param := range fn.Parameters {
+		in.locals[param.Name.Value] = true
+	}
+	walk(fn.Body, func(node ast.Node) {
+		if d, ok := node.(*ast.VariableDeclaration); ok && d.Name != nil {
+			in.locals[d.Name.Value] = true
+		}
+	})
 	return in.expr(cloneNode(fn.Body).(ast.Expression))
 }
 
@@ -366,60 +375,95 @@ func (in *inliner) alternative(alt ast.Statement) {
 	}
 }
 
+func readOnlyArgumentCall(call *ast.InvocationExpression) bool {
+	id, named := call.Function.(*ast.Identifier)
+	if named {
+		return isConversion(id.Value) || id.Value == "len" || spanExpression(call)
+	}
+	if member, isSIMD := simdCallee(call.Function); isSIMD {
+		op, shape, known := simdOpParts(member)
+		return known && shape.admitsOp(op) && op != "store"
+	}
+	return false
+}
+
+func lastArgumentWrite(args []ast.Expression) int {
+	return ast.LastPotentialArgumentWrite(args, readOnlyArgumentCall, nil)
+}
+
+func operandsMayWrite(exprs ...ast.Expression) bool {
+	for _, expr := range exprs {
+		if expr != nil && ast.ExpressionMayWrite(expr, readOnlyArgumentCall, nil) {
+			return true
+		}
+	}
+	return false
+}
+
+// bindArguments binds actuals in source order. A delayed read must have a
+// caller-local root, stay stable through the following actuals and the
+// expanded body, and be total even if the formal has no uses.
+func (in *inliner) bindArguments(callee *ast.FunctionStatement, call *ast.InvocationExpression, prefix string, rename map[string]string, inPlace int) (map[string]ast.Expression, []*ast.VariableDeclaration) {
+	assigned := map[string]bool{}
+	walk(callee.Body, func(n ast.Node) {
+		if a, ok := n.(*ast.AssignmentStatement); ok && a.Name != nil {
+			assigned[a.Name.Value] = true
+		}
+	})
+	lastWrite := lastArgumentWrite(call.Arguments)
+	writableSpan := writableSpanParam(callee)
+	substitute := map[string]ast.Expression{}
+	var declared []*ast.VariableDeclaration
+	for i, p := range callee.Parameters {
+		if i == inPlace {
+			continue // the returned record already occupies its destination
+		}
+		arg, name := call.Arguments[i], p.Name.Value
+		fresh := prefix + name
+		rename[name] = fresh
+		if i >= lastWrite && !assigned[name] {
+			aggregate := isAggregateSyntax(p.Type)
+			readOnly := !aggregate || (!writableSpan && !recordParamTouched(callee, name))
+			if id, ok := arg.(*ast.Identifier); ok && in.locals[id.Value] && readOnly {
+				rename[name] = id.Value
+				continue
+			}
+			if !writableSpan && isScalarSyntax(p.Type) {
+				if element, ok := in.ownedElementRead(arg); ok {
+					substitute[fresh] = element
+					continue
+				}
+			}
+			if inPlace < 0 && aggregate && readOnly {
+				if root, path := fieldPath(arg); path && in.locals[root] && !mentionsIdentifier(callee.Body, root) {
+					substitute[fresh] = arg
+					continue
+				}
+			}
+		}
+		in.locals[fresh] = true
+		declared = append(declared, &ast.VariableDeclaration{
+			Token: call.Token, Name: &ast.Identifier{Token: p.Name.Token, Value: fresh},
+			Type: cloneNode(p.Type).(ast.Expression), Value: arg,
+		})
+	}
+	return substitute, declared
+}
+
 // expand builds the block for one call: parameters bound to their
 // arguments in order — an identifier argument the callee never assigns
 // substitutes for the parameter, the others are declared — then the
 // renamed body's statements, its result last.
 func (in *inliner) expand(callee *ast.FunctionStatement, call *ast.InvocationExpression) *ast.BlockExpression {
 	in.counter++
-	prefix := fmt.Sprintf("inl%d_", in.counter)
+	prefix := fmt.Sprintf("$inl%d_", in.counter) // $ cannot occur in a source identifier
 	body := cloneNode(callee.Body).(ast.Expression)
-	assigned := map[string]bool{}
-	walk(body, func(n ast.Node) {
-		if a, isAssign := n.(*ast.AssignmentStatement); isAssign && a.Name != nil {
-			assigned[a.Name.Value] = true
-		}
-	})
 	rename := map[string]string{}
-	substitute := map[string]ast.Expression{}
-	var declared []*ast.VariableDeclaration
-	for i, p := range callee.Parameters {
-		// An aggregate parameter substitutes only when the callee never
-		// assigns, borrows, or addresses it — a field store `p.f = x` into
-		// a substituted record would write the caller's variable — and no
-		// parameter is a writable span the callee could reach it through.
-		readOnly := !isAggregateSyntax(p.Type) || (!recordParamTouched(callee, p.Name.Value) && !writableSpanParam(callee))
-		if arg, isIdent := call.Arguments[i].(*ast.Identifier); isIdent && !assigned[p.Name.Value] && readOnly {
-			rename[p.Name.Value] = arg.Value
-			continue
-		}
-		if element, isElement := in.ownedElementRead(call.Arguments[i]); isElement && isScalarSyntax(p.Type) && !assigned[p.Name.Value] && !writableSpanParam(callee) {
-			// A constant-index read of the caller's owned array (`v[0]`)
-			// to a scalar parameter the callee never assigns, with no
-			// writable span through which the callee could reach the
-			// array: the read stands for the parameter at every use
-			// (Oak.Inlining.eval_subst), no copy — the array is the
-			// caller's, which nothing in the callee names or addresses.
-			rename[p.Name.Value] = prefix + p.Name.Value
-			substitute[prefix+p.Name.Value] = element
-			continue
-		}
-		if root, isPath := fieldPath(call.Arguments[i]); isPath && isAggregateSyntax(p.Type) && readOnly && !mentionsIdentifier(callee.Body, root) {
-			// A field path (`next.h`) to a parameter the callee never
-			// assigns, borrows, or addresses, with no writable span
-			// through which the callee could reach the path's storage:
-			// the path stands for the parameter at every use (§9
-			// "Aggregate helpers"; Oak.Inlining.eval_subst), no copy.
-			rename[p.Name.Value] = prefix + p.Name.Value
-			substitute[prefix+p.Name.Value] = call.Arguments[i]
-			continue
-		}
-		rename[p.Name.Value] = prefix + p.Name.Value
-		declared = append(declared, &ast.VariableDeclaration{Token: call.Token, Name: &ast.Identifier{Token: p.Name.Token, Value: prefix + p.Name.Value}, Type: cloneNode(p.Type).(ast.Expression), Value: call.Arguments[i]})
-	}
+	substitute, declared := in.bindArguments(callee, call, prefix, rename, -1)
 	walk(body, func(n ast.Node) {
 		if d, isDecl := n.(*ast.VariableDeclaration); isDecl && d.Name != nil {
 			rename[d.Name.Value] = prefix + d.Name.Value
+			in.locals[prefix+d.Name.Value] = true
 		}
 	})
 	renameBound(body, rename)
@@ -603,7 +647,8 @@ func (in *inliner) ownedElementRead(arg ast.Expression) (ast.Expression, bool) {
 	if !isIdent {
 		return nil, false
 	}
-	if _, isConst := constantValue(index.Index); !isConst {
+	position, isConst := constantValue(index.Index)
+	if !isConst || position < 0 {
 		return nil, false
 	}
 	root := in.functions[in.root]
@@ -611,7 +656,11 @@ func (in *inliner) ownedElementRead(arg ast.Expression) (ast.Expression, bool) {
 		return nil, false
 	}
 	owned := func(typ ast.Expression) bool {
-		return isAggregateSyntax(typ) && !isSpanSyntax(typ) && isArraySyntax(typ)
+		if !isArraySyntax(typ) {
+			return false
+		}
+		length := typ.(*ast.IndexExpression).Index.(*ast.IntegerLiteral).Value
+		return position < length
 	}
 	for _, p := range root.Parameters {
 		if p != nil && p.Name != nil && p.Name.Value == base.Value {
@@ -666,7 +715,7 @@ func inPlaceParameter(callee *ast.FunctionStatement, call *ast.InvocationExpress
 			return 0, false
 		}
 	}
-	if at < 0 {
+	if at < 0 || at < lastArgumentWrite(call.Arguments) {
 		return 0, false
 	}
 	param := callee.Parameters[at].Name.Value
@@ -700,38 +749,15 @@ func inPlaceParameter(callee *ast.FunctionStatement, call *ast.InvocationExpress
 // again (inPlaceParameter).
 func (in *inliner) expandInPlace(callee *ast.FunctionStatement, call *ast.InvocationExpression, at int, target string) []ast.Statement {
 	in.counter++
-	prefix := fmt.Sprintf("inl%d_", in.counter)
+	prefix := fmt.Sprintf("$inl%d_", in.counter)
 	body := cloneNode(callee.Body).(*ast.BlockExpression)
 	slot := returnSlotLocal(callee)
-	assigned := map[string]bool{}
-	walk(body, func(n ast.Node) {
-		if a, isAssign := n.(*ast.AssignmentStatement); isAssign && a.Name != nil {
-			assigned[a.Name.Value] = true
-		}
-	})
 	rename := map[string]string{slot: target}
-	substitute := map[string]ast.Expression{}
-	var declared []*ast.VariableDeclaration
-	for i, p := range callee.Parameters {
-		if i == at {
-			continue // read once, by the dropped declaration
-		}
-		readOnly := !isAggregateSyntax(p.Type) || (!recordParamTouched(callee, p.Name.Value) && !writableSpanParam(callee))
-		if arg, isIdent := call.Arguments[i].(*ast.Identifier); isIdent && !assigned[p.Name.Value] && readOnly {
-			rename[p.Name.Value] = arg.Value
-			continue
-		}
-		if element, isElement := in.ownedElementRead(call.Arguments[i]); isElement && isScalarSyntax(p.Type) && !assigned[p.Name.Value] && !writableSpanParam(callee) {
-			rename[p.Name.Value] = prefix + p.Name.Value
-			substitute[prefix+p.Name.Value] = element
-			continue
-		}
-		rename[p.Name.Value] = prefix + p.Name.Value
-		declared = append(declared, &ast.VariableDeclaration{Token: call.Token, Name: &ast.Identifier{Token: p.Name.Token, Value: prefix + p.Name.Value}, Type: cloneNode(p.Type).(ast.Expression), Value: call.Arguments[i]})
-	}
+	substitute, declared := in.bindArguments(callee, call, prefix, rename, at)
 	walk(body, func(n ast.Node) {
 		if d, isDecl := n.(*ast.VariableDeclaration); isDecl && d.Name != nil && d.Name.Value != slot {
 			rename[d.Name.Value] = prefix + d.Name.Value
+			in.locals[prefix+d.Name.Value] = true
 		}
 	})
 	renameBound(body, rename)
