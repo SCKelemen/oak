@@ -511,6 +511,9 @@ func (g *generator) arrayLayoutOf(expr ast.Expression) (*recordLayout, bool) {
 func (g *generator) valueLayoutOf(typ ast.Expression) (layout *recordLayout, isValue bool, err error) {
 	if name, isRecord := g.recordTypeName(typ); isRecord {
 		layout, err = g.layoutOf(name)
+		if err == nil && layout.align > 8 && !layout.hasVec {
+			return nil, true, unsupported("over-aligned record %s requires the platform aggregate ABI", name)
+		}
 		return layout, true, err
 	}
 	if layout, isArray := g.arrayLayoutOf(typ); isArray {
@@ -570,7 +573,7 @@ func Composites(records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTT
 
 // composite is the layout as the checker and verifier see it.
 func (l *recordLayout) composite() asm.Composite {
-	out := asm.Composite{Size: l.size, HFA: l.isHFA()}
+	out := asm.Composite{Size: l.size, HFA: l.isHFA(), OverAligned: l.align > 8}
 	for _, name := range l.order {
 		field := l.fields[name]
 		placed := asm.CompositeField{Name: name, Offset: field.offset, Size: field.size}

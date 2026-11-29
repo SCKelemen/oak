@@ -14,6 +14,9 @@ import (
 func TestDarwinNestedHomogeneousFloatABI(t *testing.T) {
 	requireDarwinArm64Host(t)
 	const source = `
+P: type = struct(align: 16) { x: u32, y: u32 }
+aligned_probe: (a:u64,b:u64,c:u64,d:u64,e:u64,f:u64,g:u64,h:u64,q:u8,p:P,tail:u8): u32 =
+    u32(q) + 2*p.x + 3*p.y + 4*u32(tail)
 Inner: type = struct { x: f32 }
 Outer: type = struct { inner: Inner, y: f32 }
 Mixed: type = struct { inner: Inner, tag: u32 }
@@ -39,6 +42,9 @@ mixed_widths: (v: TwoWidths): f32 = v.left.x
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(model.NativeFallbacks["aligned_probe"], "over-aligned record") {
+		t.Fatalf("aligned aggregate requires the platform ABI: %v", model.NativeFallbacks)
+	}
 	for _, name := range []string{"get", "make", "direct", "four", "double_pair"} {
 		if !strings.Contains(model.NativeFallbacks[name], "homogeneous floating-point aggregate") {
 			t.Fatalf("%s must use the platform float-register ABI: %v", name, model.NativeFallbacks)
@@ -55,6 +61,8 @@ mixed_widths: (v: TwoWidths): f32 = v.left.x
 	}
 	const driver = `
 #include <stdint.h>
+typedef struct __attribute__((aligned(16))) { uint32_t x, y; } P;
+extern uint32_t oak_aligned_probe(uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint64_t,uint8_t,P,uint8_t);
 typedef struct {float x;} Inner;
 typedef struct {Inner inner; float y;} Outer;
 typedef struct {Inner inner; uint32_t tag;} Mixed;
@@ -75,6 +83,8 @@ extern Outer oak_make(float,float);
 extern uint32_t oak_tag(Mixed);
 extern float oak_first(Five);
 int main(void) {
+    P p={2,3};
+    if (oak_aligned_probe(0,0,0,0,0,0,0,0,1,p,4)!=30) return 3;
     Outer outer={{3.0f},4.0f};
     Outer returned=oak_make(3.0f,4.0f);
     Mixed mixed={{2.0f},61};
