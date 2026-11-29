@@ -181,6 +181,19 @@ func foldConstLength(operator string, left, right int64) (int64, bool) {
 // ArgumentSpelling renders a concrete type argument back to type-expression
 // syntax, for substitution into templates.
 func ArgumentSpelling(arg Type) (ast.Expression, bool) {
+	// Specialization still needs the type's structure. Flattening a nested
+	// application to its linker name loses its arguments on the next check.
+	if application, ok := arg.(*GenericType); ok {
+		var expr ast.Expression = &ast.Identifier{Value: application.Name}
+		for _, inner := range application.TypeArgs {
+			spelling, ok := ArgumentSpelling(inner)
+			if !ok {
+				return nil, false
+			}
+			expr = &ast.IndexExpression{TypeForm: ast.IndexGenericType, Left: expr, Index: spelling}
+		}
+		return expr, true
+	}
 	if constInt, isConst := arg.(*ConstIntType); isConst {
 		digits := strconv.FormatInt(constInt.Value, 10)
 		return &ast.IntegerLiteral{Token: token.Token{TokenKind: token.INT, Literal: digits}, Value: constInt.Value}, true
