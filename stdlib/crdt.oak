@@ -29,10 +29,13 @@
 // Every merge accepts any state of the right shape. A state received from a
 // replica that is not trusted must be authenticated by the caller and, for
 // the sorted types, passed through the matching `*_valid` function first
-// (docs/spec/106-crdt.md section 8, "Security").
+// (docs/spec/106-crdt.md section 8, "Security"). A state received as bytes
+// is decoded with the type's `*_decode` (crdt_codec.oak), which makes the
+// same checks on the bytes before it stores anything.
 package crdt
 
 import("causal_frontier")
+import("varint")
 
 // ShapeMismatch: operand lengths disagree (replica counts, record sizes).
 // ActorOutOfRange: the actor id is not below the replica count.

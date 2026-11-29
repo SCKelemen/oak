@@ -19,7 +19,9 @@ import (
 // increment and key removal) and in-place delta
 // application on valid states with non-empty clouds, and the sequence's
 // inserts, deletes, merge (with and without room), index rebuild, read and
-// delta application. The theorems of Oak/Stdlib/Crdt*Laws.lean that are
+// delta application, and the canonical encoding: every decoder on bytes
+// that are and are not encodings, into storage of every fit, and every
+// encoder on what was decoded. The theorems of Oak/Stdlib/Crdt*Laws.lean that are
 // stated over the extraction are about the code this test shows the
 // extraction to agree with; for the sorted merges and the dot store, whose
 // laws are proved on hand models, it is the executable link between the
@@ -395,6 +397,154 @@ run_seq_apply: (nodes: [*]crdt.SeqNode, count: u32, vv: [*]u64, index: [*]u32, b
   }
   c
 }
+
+// The canonical encoding. A decode prints its result and the whole of its
+// destination; an encode prints the size function's result, its own, and
+// the whole of its 64-byte buffer.
+bytes_out: (xs: []u8): () {
+  i: u32 = 0
+  while i < len(xs) {
+    emit(u64(u32(xs[i])))
+    i = i + u32(1)
+  }
+}
+
+run_dec_words: (kind: u32, dst: [*]u64, src: []u8): () {
+  decoded: Result[u32, crdt.Error] = kind == u32(1) ? crdt.gcounter_decode(dst, src) | (kind == u32(2) ? crdt.pncounter_decode(dst, src) | crdt.bcounter_decode(dst, src))
+  emit(code_u32(decoded))
+  emit(u64(value_u32(decoded, u32(0))))
+  i: u32 = 0
+  while i < len(dst) {
+    emit(dst[i])
+    i = i + u32(1)
+  }
+}
+
+run_enc_words: (kind: u32, state: []u64): () {
+  out: [64]u8
+  kind == u32(1) ? {
+    emit(u64(0))
+    emit(crdt.gcounter_encoded_size(state))
+  } | {
+    sized: Result[u64, crdt.Error] = kind == u32(2) ? crdt.pncounter_encoded_size(state) | crdt.bcounter_encoded_size(state)
+    emit(code_u64(sized))
+    emit(value_u64(sized, u64(0)))
+  }
+  encoded: Result[u32, crdt.Error] = kind == u32(1) ? crdt.gcounter_encode(span(&out), state) | (kind == u32(2) ? crdt.pncounter_encode(span(&out), state) | crdt.bcounter_encode(span(&out), state))
+  emit(code_u32(encoded))
+  emit(u64(value_u32(encoded, u32(0))))
+  bytes_out(view(&out))
+}
+
+run_registers: (src: []u8): () {
+  crdt.lww_decode(src) ?
+    | .Ok(v) => {
+      emit(u64(0))
+      emit(v.ts)
+      emit(v.actor)
+      emit(v.value)
+    }
+    | .Err(e) => {
+      emit(err_code(e))
+      emit(u64(0))
+      emit(u64(0))
+      emit(u64(0))
+    }
+  one: Result[u64, crdt.Error] = crdt.reg_decode(src)
+  emit(code_u64(one))
+  emit(value_u64(one, u64(0)))
+}
+
+run_dec_gset: (dst: [*]u64, src: []u8): u32 {
+  decoded: Result[u32, crdt.Error] = crdt.gset_decode(dst, src)
+  emit(code_u32(decoded))
+  emit(u64(value_u32(decoded, u32(0))))
+  i: u32 = 0
+  while i < len(dst) {
+    emit(dst[i])
+    i = i + u32(1)
+  }
+  value_u32(decoded, u32(0))
+}
+
+run_enc_gset: (items: []u64): () {
+  out: [64]u8
+  sized: Result[u64, crdt.Error] = crdt.gset_encoded_size(items)
+  emit(code_u64(sized))
+  emit(value_u64(sized, u64(0)))
+  encoded: Result[u32, crdt.Error] = crdt.gset_encode(span(&out), items)
+  emit(code_u32(encoded))
+  emit(u64(value_u32(encoded, u32(0))))
+  bytes_out(view(&out))
+}
+
+run_dec_dots: (entries: [*]crdt.Dotted, vv: [*]u64, cloud: [*]u64, src: []u8): crdt.DotSize {
+  decoded: Result[crdt.DotSize, crdt.Error] = crdt.dots_decode(entries, vv, cloud, src)
+  size: crdt.DotSize = value_size(decoded, crdt.DotSize { count: u32(0), cloud: u32(0) })
+  emit(code_size(decoded))
+  emit(u64(size.count))
+  emit(u64(size.cloud))
+  i: u32 = 0
+  while i < len(entries) {
+    emit(entries[i].key)
+    emit(entries[i].dot)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(vv) {
+    emit(vv[i])
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(cloud) {
+    emit(cloud[i])
+    i = i + u32(1)
+  }
+  size
+}
+
+run_enc_dots: (entries: []crdt.Dotted, vv: []u64, cloud: []u64): () {
+  out: [64]u8
+  sized: Result[u64, crdt.Error] = crdt.dots_encoded_size(entries, vv, cloud)
+  emit(code_u64(sized))
+  emit(value_u64(sized, u64(0)))
+  encoded: Result[u32, crdt.Error] = crdt.dots_encode(span(&out), entries, vv, cloud)
+  emit(code_u32(encoded))
+  emit(u64(value_u32(encoded, u32(0))))
+  bytes_out(view(&out))
+}
+
+run_dec_seq: (nodes: [*]crdt.SeqNode, vv: [*]u64, src: []u8): u32 {
+  decoded: Result[u32, crdt.Error] = crdt.seq_decode(nodes, vv, src)
+  emit(code_u32(decoded))
+  emit(u64(value_u32(decoded, u32(0))))
+  i: u32 = 0
+  while i < len(nodes) {
+    emit(nodes[i].id)
+    emit(nodes[i].parent)
+    emit(nodes[i].right)
+    emit(nodes[i].value)
+    emit(nodes[i].flags)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(vv) {
+    emit(vv[i])
+    i = i + u32(1)
+  }
+  value_u32(decoded, u32(0))
+}
+
+run_enc_seq: (nodes: []crdt.SeqNode, vv: []u64): () {
+  out: [64]u8
+  sized: Result[u64, crdt.Error] = crdt.seq_encoded_size(nodes, vv)
+  emit(code_u64(sized))
+  emit(value_u64(sized, u64(0)))
+  encoded: Result[u32, crdt.Error] = crdt.seq_encode(span(&out), nodes, vv)
+  emit(code_u32(encoded))
+  emit(u64(value_u32(encoded, u32(0))))
+  bytes_out(view(&out))
+}
 `
 
 const crdtFaithfulLean = `import Oak.Stdlib.CrdtExtracted
@@ -578,7 +728,58 @@ def caseSeq (cap : Nat) (a b : Array (UInt32 × Bool)) : String := Id.run do
   let some shown2 := seqShow nodes count vv index 16 | return "none"
   return r32 merged ++ ns dst ++ hxs dv ++ r32 indexed ++ shown ++ text ++ shown2
 
-def main : IO Unit := do
+def bytes (n : Nat) : Array UInt8 := Array.replicate n 0
+def hbs (xs : Array UInt8) : String := String.join (xs.toList.map (fun b => hx b.toUInt64))
+
+def caseCodecWords (kind n : Nat) (src : Array UInt8) : String := Id.run do
+  let some (decoded, dst) :=
+    (if kind == 1 then gcounter_decode (zeros n) src fuel
+     else if kind == 2 then pncounter_decode (zeros n) src fuel
+     else bcounter_decode (zeros n) src fuel) | return "none"
+  let some sized :=
+    (if kind == 1 then (gcounter_encoded_size dst fuel).map (fun size => hx 0 ++ hx size)
+     else if kind == 2 then (pncounter_encoded_size dst fuel).map r64
+     else (bcounter_encoded_size dst fuel).map r64) | return "none"
+  let some (encoded, out) :=
+    (if kind == 1 then gcounter_encode (bytes 64) dst fuel
+     else if kind == 2 then pncounter_encode (bytes 64) dst fuel
+     else bcounter_encode (bytes 64) dst fuel) | return "none"
+  return r32 decoded ++ hxs dst ++ sized ++ r32 encoded ++ hbs out
+
+def caseCodecReg (src : Array UInt8) : String := Id.run do
+  let some three := lww_decode src fuel | return "none"
+  let some one := reg_decode src fuel | return "none"
+  let text := match three with
+    | .Ok v => hx 0 ++ hx v.ts ++ hx v.actor ++ hx v.value
+    | .Err e => hx (ec e) ++ hx 0 ++ hx 0 ++ hx 0
+  return text ++ r64 one
+
+def caseEncodeGset (items : Array UInt64) : String := Id.run do
+  let some sized := gset_encoded_size items fuel | return "none"
+  let some (encoded, out) := gset_encode (bytes 64) items fuel | return "none"
+  return r64 sized ++ r32 encoded ++ hbs out
+
+def caseCodecGset (cap : Nat) (src : Array UInt8) : String := Id.run do
+  let some (decoded, dst) := gset_decode (zeros cap) src fuel | return "none"
+  return r32 decoded ++ hxs dst ++ caseEncodeGset (dst.extract 0 (v32 0 decoded).toNat)
+
+def caseCodecDots (cap n ccap : Nat) (src : Array UInt8) : String := Id.run do
+  let some (decoded, entries, vv, cloud) := dots_decode (blank cap) (zeros n) (zeros ccap) src fuel | return "none"
+  let (text, size) := rsize { count := 0, cloud := 0 } decoded
+  let live := entries.extract 0 size.count.toNat
+  let liveCloud := cloud.extract 0 size.cloud.toNat
+  let some sized := dots_encoded_size live vv liveCloud fuel | return "none"
+  let some (encoded, out) := dots_encode (bytes 64) live vv liveCloud fuel | return "none"
+  return text ++ ds entries ++ hxs vv ++ hxs cloud ++ r64 sized ++ r32 encoded ++ hbs out
+
+def caseCodecSeq (cap n : Nat) (src : Array UInt8) : String := Id.run do
+  let some (decoded, nodes, vv) := seq_decode (Array.replicate cap blankNode) (zeros n) src fuel | return "none"
+  let live := nodes.extract 0 (v32 0 decoded).toNat
+  let some sized := seq_encoded_size live vv fuel | return "none"
+  let some (encoded, out) := seq_encode (bytes 64) live vv fuel | return "none"
+  return r32 decoded ++ ns nodes ++ hxs vv ++ r64 sized ++ r32 encoded ++ hbs out
+
+def mergeCases : IO Unit := do
 `
 
 func crdtFaithfulPrograms(random *rand.Rand) (oak, lean string, lines int) {
@@ -812,6 +1013,152 @@ func crdtFaithfulPrograms(random *rand.Rand) (oak, lean string, lines int) {
 		end()
 		fmt.Fprintf(&l, "  IO.println (caseDelta %d %d %s %s %s %v { key := %d, dot := %d } %s %d %d 2)\n", capacity, cloudCap, leanDotted(s.entries), leanWords(s.vv), leanWords(s.cloud), hasLive, live.key, live.dot, leanDotted(d.dead), actor, key)
 	}
+	// The canonical encoding: Go-encoded states (crdtCodecEncode), valid and
+	// not, their bytes as written, mutated, or with one integer changed,
+	// decoded into storage that fits, is one short, or is for another
+	// replica count; whatever was decoded is encoded again.
+	// Lean elaborates one definition within a fixed budget, and a byte
+	// array literal is dear, so the cases of the encoding are definitions
+	// of their own, sixteen cases each.
+	var codecLines []string
+	codec := &crdtCodecCorpus{random: random, seen: map[string]bool{}}
+	oakBytes := func(b []byte) string {
+		if len(b) == 0 {
+			return "[1]u8{ 0 }"
+		}
+		parts := make([]string, len(b))
+		for i, x := range b {
+			parts[i] = fmt.Sprint(x)
+		}
+		return fmt.Sprintf("[%d]u8{ %s }", len(b), strings.Join(parts, ", "))
+	}
+	leanBytes := func(b []byte) string {
+		parts := make([]string, len(b))
+		for i, x := range b {
+			parts[i] = fmt.Sprint(x)
+		}
+		return "(#[" + strings.Join(parts, ", ") + "] : Array UInt8)"
+	}
+	spell := func(state crdtCodecState) []byte {
+		wire, integers := crdtCodecEncodeWith(state, nil)
+		switch random.Intn(3) {
+		case 0:
+			return codec.mutateBytes(wire)
+		case 1:
+			at := random.Intn(integers)
+			wire, _ = crdtCodecEncodeWith(state, func(i int, v uint64) uint64 {
+				if i == at {
+					return codec.tamper(v)
+				}
+				return v
+			})
+		}
+		return wire
+	}
+	// room is storage for `need` records: enough, one short, or more.
+	room := func(need int) int {
+		switch random.Intn(5) {
+		case 0:
+			return max(need-1, 0)
+		case 1:
+			return need + 1 + random.Intn(2)
+		}
+		return need
+	}
+	for i := 0; i < 36; i++ {
+		kind := 1 + i%3
+		n := random.Intn(7)
+		src := spell(crdtCodecState{kind: kind, n: n, words: vector(n)})
+		dn := room(n)
+		begin()
+		fmt.Fprintf(&o, "  dst: [%d]u64\n  src: [%d]u8 = %s\n  true ? {\n    d: [*]u64 = span(&dst)\n    run_dec_words(u32(%d), d[u32(0):u32(%d)], view(&src)[u32(0):u32(%d)])\n  }\n  run_enc_words(u32(%d), view(&dst)[u32(0):u32(%d)])\n  newline()\n", max(dn, 1), max(len(src), 1), oakBytes(src), kind, dn, len(src), kind, dn)
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseCodecWords %d %d %s)\n", kind, dn, leanBytes(src)))
+	}
+	for i := 0; i < 20; i++ {
+		state := crdtCodecState{kind: crdtCodecLww, words: vector(3)}
+		if i%2 == 1 {
+			state = crdtCodecState{kind: crdtCodecReg, words: vector(1)}
+		}
+		src := spell(state)
+		begin()
+		fmt.Fprintf(&o, "  src: [%d]u8 = %s\n  run_registers(view(&src)[u32(0):u32(%d)])\n  newline()\n", max(len(src), 1), oakBytes(src), len(src))
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseCodecReg %s)\n", leanBytes(src)))
+	}
+	for i := 0; i < 36; i++ {
+		items := sortedSet(random.Intn(7))
+		if len(items) > 0 && random.Intn(4) == 0 {
+			items[len(items)-1] = ^uint64(0) - uint64(random.Intn(2))
+		}
+		state := crdtCodecState{kind: crdtCodecGSet, m: len(items), words: items}
+		if random.Intn(4) == 0 {
+			state = codec.mutateState(state)
+		}
+		src := spell(state)
+		capacity := room(len(items))
+		begin()
+		fmt.Fprintf(&o, "  dst: [%d]u64\n  src: [%d]u8 = %s\n  n: u32 = u32(0)\n  true ? {\n    d: [*]u64 = span(&dst)\n    n = run_dec_gset(d[u32(0):u32(%d)], view(&src)[u32(0):u32(%d)])\n  }\n  run_enc_gset(view(&dst)[u32(0):n])\n  newline()\n", max(capacity, 1), max(len(src), 1), oakBytes(src), capacity, len(src))
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseCodecGset %d %s)\n", capacity, leanBytes(src)))
+		// The state itself, valid or not, to the encoder.
+		begin()
+		fmt.Fprintf(&o, "  a: [%d]u64 = %s\n  run_enc_gset(view(&a)[u32(0):u32(%d)])\n  newline()\n", max(len(state.words), 1), oakWords(state.words), len(state.words))
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseEncodeGset %s)\n", leanWords(state.words)))
+	}
+	// Dot stores and sequences small enough for the 64-byte buffer, from
+	// model traces, so that clouds, tombstones and concurrent siblings
+	// occur.
+	codecDots := newCrdtDotsModel(cfg)
+	for step, op := range crdtDotsTrace(rand.New(rand.NewSource(random.Int63())), cfg, 0, 240, 3, 0, false) {
+		codecDots.step(op)
+		if step%6 != 5 {
+			continue
+		}
+		state := crdtCodecDotsState(codecDots.states[op.r], 3)
+		if random.Intn(4) == 0 {
+			state = codec.mutateState(state)
+		}
+		src := spell(state)
+		capacity, dn, cloudCap := room(state.m), 3, room(state.c)
+		if random.Intn(6) == 0 {
+			dn = 2 + 2*random.Intn(2)
+		}
+		begin()
+		fmt.Fprintf(&o, "  e: [%d]crdt.Dotted\n  v: [%d]u64\n  c: [%d]u64\n  src: [%d]u8 = %s\n  size: crdt.DotSize = crdt.DotSize { count: u32(0), cloud: u32(0) }\n", max(capacity, 1), dn, max(cloudCap, 1), max(len(src), 1), oakBytes(src))
+		fmt.Fprintf(&o, "  true ? {\n    es: [*]crdt.Dotted = span(&e)\n    cs: [*]u64 = span(&c)\n    size = run_dec_dots(es[u32(0):u32(%d)], span(&v), cs[u32(0):u32(%d)], view(&src)[u32(0):u32(%d)])\n  }\n  run_enc_dots(view(&e)[u32(0):size.count], view(&v), view(&c)[u32(0):size.cloud])\n  newline()\n", capacity, cloudCap, len(src))
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseCodecDots %d %d %d %s)\n", capacity, dn, cloudCap, leanBytes(src)))
+	}
+	seqCfg := crdtSeqConfig{replicas: 3, capacity: 40}
+	codecSeq := newCrdtSeqModel(seqCfg)
+	for step, op := range crdtSeqTrace(rand.New(rand.NewSource(random.Int63())), seqCfg, 200, 14, 0, false, true) {
+		codecSeq.step(op)
+		if step%5 != 4 {
+			continue
+		}
+		state := crdtCodecSeqState(codecSeq.states[op.r], 3, uint64(random.Intn(2)*random.Intn(9)))
+		if random.Intn(4) == 0 {
+			state = codec.mutateState(state)
+		}
+		src := spell(state)
+		capacity, dn := room(state.m), 3
+		if random.Intn(6) == 0 {
+			dn = 2 + 2*random.Intn(2)
+		}
+		begin()
+		fmt.Fprintf(&o, "  nodes: [%d]crdt.SeqNode\n  v: [%d]u64\n  src: [%d]u8 = %s\n  n: u32 = u32(0)\n", max(capacity, 1), dn, max(len(src), 1), oakBytes(src))
+		fmt.Fprintf(&o, "  true ? {\n    ns: [*]crdt.SeqNode = span(&nodes)\n    n = run_dec_seq(ns[u32(0):u32(%d)], span(&v), view(&src)[u32(0):u32(%d)])\n  }\n  run_enc_seq(view(&nodes)[u32(0):n], view(&v))\n  newline()\n", capacity, len(src))
+		end()
+		codecLines = append(codecLines, fmt.Sprintf("  IO.println (caseCodecSeq %d %d %s)\n", capacity, dn, leanBytes(src)))
+	}
+	var parts strings.Builder
+	for i := 0; i < len(codecLines); i += 16 {
+		fmt.Fprintf(&l, "\ndef codecCases%d : IO Unit := do\n%s", i/16, strings.Join(codecLines[i:min(i+16, len(codecLines))], ""))
+		fmt.Fprintf(&parts, "  codecCases%d\n", i/16)
+	}
+	l.WriteString("\ndef main : IO Unit := do\n  mergeCases\n" + parts.String())
 	o.WriteString("main: (): i32 {\n")
 	o.WriteString(calls.String())
 	o.WriteString("  42\n}\n")

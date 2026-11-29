@@ -203,4 +203,73 @@ pub bench_seq_read: (nodes: []crdt.SeqNode, index: []u32, out: [*]u64): u32 {
   count_of(crdt.seq_read(nodes, index, out), u32(4294967295))
 }
 
+// The canonical encoding: `reps` encodings of one state into `dst`, each
+// with its validation and its size pass. Returns the encoded length, or
+// 2^32 - 1 on failure.
+pub bench_gset_encode: (dst: [*]u8, items: []u64, reps: u32): u32 {
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    n = count_of(crdt.gset_encode(dst, items), u32(4294967295))
+    r = r + u32(1)
+  }
+  n
+}
+
+pub bench_dots_encode: (dst: [*]u8, entries: []crdt.Dotted, vv: []u64, reps: u32): u32 {
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    n = count_of(crdt.dots_encode(dst, entries, vv, vv[u32(0):u32(0)]), u32(4294967295))
+    r = r + u32(1)
+  }
+  n
+}
+
+pub bench_seq_encode: (dst: [*]u8, nodes: []crdt.SeqNode, vv: []u64, reps: u32): u32 {
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    n = count_of(crdt.seq_encode(dst, nodes, vv), u32(4294967295))
+    r = r + u32(1)
+  }
+  n
+}
+
+// Decoding: `reps` validating decodes of `src` into the destination.
+// Returns the element count, or 2^32 - 1 on failure.
+pub bench_gset_decode: (items: [*]u64, src: []u8, reps: u32): u32 {
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    n = count_of(crdt.gset_decode(items, src), u32(4294967295))
+    r = r + u32(1)
+  }
+  n
+}
+
+pub bench_dots_decode: (entries: [*]crdt.Dotted, vv: [*]u64, src: []u8, reps: u32): u32 {
+  none: [1]u64
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    true ? {
+      cloud: [*]u64 = span(&none)
+      n = size_count(crdt.dots_decode(entries, vv, cloud[u32(0):u32(0)], src))
+    }
+    r = r + u32(1)
+  }
+  n
+}
+
+pub bench_seq_decode: (nodes: [*]crdt.SeqNode, vv: [*]u64, src: []u8, reps: u32): u32 {
+  n: u32 = 0
+  r: u32 = 0
+  while r < reps {
+    n = count_of(crdt.seq_decode(nodes, vv, src), u32(4294967295))
+    r = r + u32(1)
+  }
+  n
+}
+
 main: (): i32 = 0

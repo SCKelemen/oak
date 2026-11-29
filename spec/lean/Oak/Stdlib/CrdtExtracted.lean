@@ -13,6 +13,18 @@ inductive CausalFrontierError where
   | ActorOutOfRange
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive VarintError where
+  | Truncated
+  | Overlong
+  | DestinationTooSmall
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure VarintValue where
+  value : UInt64
+  next : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited VarintValue := ⟨{ value := (0 : UInt64), next := (0 : UInt32) }⟩
+
 inductive Error where
   | ShapeMismatch
   | ActorOutOfRange
@@ -71,6 +83,29 @@ structure SeqNode where
   deriving Repr, BEq, DecidableEq
 instance : Inhabited SeqNode := ⟨{ id_ := (0 : UInt64), parent := (0 : UInt64), right := (0 : UInt64), value := (0 : UInt64), flags := (0 : UInt64) }⟩
 
+structure DotsHead where
+  actors : UInt32
+  cloud : UInt32
+  count : UInt32
+  at_ : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited DotsHead := ⟨{ actors := (0 : UInt32), cloud := (0 : UInt32), count := (0 : UInt32), at_ := (0 : UInt32) }⟩
+
+structure SeqHead where
+  actors : UInt32
+  count : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqHead := ⟨{ actors := (0 : UInt32), count := (0 : UInt32) }⟩
+
+structure SeqRow where
+  link : UInt64
+  skip : UInt64
+  origin : UInt64
+  value : UInt64
+  next : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited SeqRow := ⟨{ link := (0 : UInt64), skip := (0 : UInt64), origin := (0 : UInt64), value := (0 : UInt64), next := (0 : UInt32) }⟩
+
 inductive Result_Bool_CausalFrontierError where
   | Ok (payload : Bool)
   | Err (payload : CausalFrontierError)
@@ -91,9 +126,29 @@ inductive Result_DotSize_Error where
   | Err (payload : Error)
   deriving Repr, Inhabited, BEq, DecidableEq
 
+inductive Result_DotsHead_Error where
+  | Ok (payload : DotsHead)
+  | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_Lww_Error where
+  | Ok (payload : Lww)
+  | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_SeqHead_Error where
+  | Ok (payload : SeqHead)
+  | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Result_SeqNode_Error where
   | Ok (payload : SeqNode)
   | Err (payload : Error)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_VarintValue_VarintError where
+  | Ok (payload : VarintValue)
+  | Err (payload : VarintError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
 inductive Result_i64_Error where
@@ -143,6 +198,36 @@ def SEQ_GONE : UInt32 := (2147483648 : UInt32)
 def SEQ_SLOT : UInt32 := (2147483647 : UInt32)
 
 def SEQ_NONE : UInt32 := (4294967295 : UInt32)
+
+def ENC_VERSION : UInt32 := (1 : UInt32)
+
+def ENC_GCOUNTER : UInt32 := (1 : UInt32)
+
+def ENC_PNCOUNTER : UInt32 := (2 : UInt32)
+
+def ENC_BCOUNTER : UInt32 := (3 : UInt32)
+
+def ENC_LWW : UInt32 := (4 : UInt32)
+
+def ENC_REG : UInt32 := (5 : UInt32)
+
+def ENC_GSET : UInt32 := (6 : UInt32)
+
+def ENC_LWWSET : UInt32 := (7 : UInt32)
+
+def ENC_DOTS : UInt32 := (8 : UInt32)
+
+def ENC_SEQ : UInt32 := (9 : UInt32)
+
+def ENC_HEAD : UInt32 := (2 : UInt32)
+
+def U32_MAX_U64 : UInt64 := (4294967295 : UInt64)
+
+def DOTS_WORD : UInt32 := (8 : UInt32)
+
+def SEQ_ENC_GAP : UInt64 := (4 : UInt64)
+
+def SEQ_ENC_ORIGIN : UInt64 := (8 : UInt64)
 
 def vv_merge.loop1 (dst : Array UInt64) (src : Array UInt64) (i : UInt32) : Nat → Option (Array UInt64 × UInt32)
   | 0 => none
@@ -3157,5 +3242,1313 @@ def seq_apply_insert (nodes : Array SeqNode) (count : UInt32) (vv : Array UInt64
           pure (r6, nodes, vv, index)))
       pure (r4, nodes, vv, index)))
   pure (r2, nodes, vv, index)
+
+def enc_open (src : Array UInt8) (tag : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (((decide ((src.size.toUInt32) >= ENC_HEAD)) && (((src.getD 0 (0 : UInt8)).toUInt32) == ENC_VERSION)) && (((src.getD 1 (0 : UInt8)).toUInt32) == tag)) then ENC_HEAD else (0 : UInt32))
+
+def varint_decode.loop1 (src : Array UInt8) (value : UInt64) (shift : UInt32) (at_ : UInt32) (done : Bool) (failed : Bool) (overlong : Bool) : Nat → Option (UInt64 × UInt32 × UInt32 × Bool × Bool × Bool)
+  | 0 => none
+  | fuel + 1 => do
+    if ((!done) && (!failed)) then do
+      let (value, shift, at_, done, failed, overlong) ← (if (decide (at_ >= (src.size.toUInt32))) then (do
+          let failed := true
+          pure (value, shift, at_, done, failed, overlong))
+        else (do
+          let (value, shift, at_, done, failed, overlong) ← (if (decide (shift >= (70 : UInt32))) then (do
+              let failed := true
+              let overlong := true
+              pure (value, shift, at_, done, failed, overlong))
+            else (do
+              let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+              let (value, shift, at_, done, failed, overlong) ← (if ((shift == (63 : UInt32)) && (decide ((lead &&& (127 : UInt32)) > (1 : UInt32)))) then (do
+                  let failed := true
+                  let overlong := true
+                  pure (value, shift, at_, done, failed, overlong))
+                else (do
+                  let value := (value ||| (((lead &&& (127 : UInt32)).toUInt64) <<< (shift.toUInt64)))
+                  let at_ := (at_ + (1 : UInt32))
+                  let shift := (shift + (7 : UInt32))
+                  let done ← (if ((lead &&& (128 : UInt32)) == (0 : UInt32)) then (do
+                      let done := true
+                      pure done)
+                    else (do
+                      pure done))
+                  pure (value, shift, at_, done, failed, overlong)))
+              pure (value, shift, at_, done, failed, overlong)))
+          pure (value, shift, at_, done, failed, overlong)))
+      varint_decode.loop1 src value shift at_ done failed overlong fuel
+    else pure (value, shift, at_, done, failed, overlong)
+
+def varint_decode (src : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Result_VarintValue_VarintError) := do
+  let value : UInt64 := (0 : UInt64)
+  let shift : UInt32 := (0 : UInt32)
+  let at_ : UInt32 := offset
+  let done : Bool := false
+  let failed : Bool := false
+  let overlong : Bool := false
+  let (value, shift, at_, done, failed, overlong) ← varint_decode.loop1 src value shift at_ done failed overlong fuel
+  let (failed, overlong) ← (if (((!failed) && (decide (at_ > (offset + (1 : UInt32))))) && ((((src.getD (at_ - (1 : UInt32)).toNat (0 : UInt8)).toUInt32) &&& (127 : UInt32)) == (0 : UInt32))) then (do
+      let failed := true
+      let overlong := true
+      pure (failed, overlong))
+    else (do
+      pure (failed, overlong)))
+  pure (if failed then (if overlong then (Result_VarintValue_VarintError.Err VarintError.Overlong) else (Result_VarintValue_VarintError.Err VarintError.Truncated)) else (Result_VarintValue_VarintError.Ok ({ value := value, next := at_ } : VarintValue)))
+
+def enc_get (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (VarintValue) := do
+  let r1 ← (
+    if ((at_ == (0 : UInt32)) || (decide (at_ >= (src.size.toUInt32)))) then (do
+      pure ({ value := (0 : UInt64), next := (0 : UInt32) } : VarintValue))
+    else (do
+      let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+      let r2 ← (
+        if (decide (lead < (128 : UInt32))) then (do
+          pure ({ value := (lead.toUInt64), next := (at_ + (1 : UInt32)) } : VarintValue))
+        else (do
+          let r3 ← varint_decode src at_ fuel
+          pure (match r3 with | (.Ok item) => item | (.Err reason) => ({ value := (0 : UInt64), next := (0 : UInt32) } : VarintValue))))
+      pure r2))
+  pure r1
+
+def enc_put.loop1 (dst : Array UInt8) (rest : UInt64) (i : UInt32) : Nat → Option (Array UInt8 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (rest >= (128 : UInt64))) then do
+      let dst := dst.setIfInBounds i.toNat (((rest &&& (127 : UInt64)) ||| (128 : UInt64)).toUInt8)
+      let rest := (rest >>> (7 : UInt64))
+      let i := (i + (1 : UInt32))
+      enc_put.loop1 dst rest i fuel
+    else pure (dst, rest, i)
+
+def enc_put (dst : Array UInt8) (at_ : UInt32) (value : UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let rest : UInt64 := value
+  let i : UInt32 := at_
+  let (dst, rest, i) ← enc_put.loop1 dst rest i fuel
+  let dst := dst.setIfInBounds i.toNat (rest.toUInt8)
+  pure ((i + (1 : UInt32)), dst)
+
+def varint_size.loop1 (n : UInt32) (rest : UInt64) : Nat → Option (UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (rest != (0 : UInt64)) then do
+      let n := (n + (1 : UInt32))
+      let rest := (rest >>> (7 : UInt64))
+      varint_size.loop1 n rest fuel
+    else pure (n, rest)
+
+def varint_size (value : UInt64) (fuel : Nat) : Option (UInt32) := do
+  let n : UInt32 := (1 : UInt32)
+  let rest : UInt64 := (value >>> (7 : UInt64))
+  let (n, rest) ← varint_size.loop1 n rest fuel
+  pure n
+
+def enc_size (value : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← varint_size value fuel
+  pure (r1.toUInt64)
+
+def enc_open_put (dst : Array UInt8) (tag : UInt32) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let dst := dst.setIfInBounds 0 (ENC_VERSION.toUInt8)
+  let dst := dst.setIfInBounds 1 (tag.toUInt8)
+  pure (ENC_HEAD, dst)
+
+def enc_word.loop1 (src : Array UInt8) (at_ : UInt32) (value : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i > (0 : UInt32))) then do
+      let i := (i - (1 : UInt32))
+      let value := ((value <<< (8 : UInt64)) ||| (((src.getD (at_ + i).toNat (0 : UInt8)).toUInt32).toUInt64))
+      enc_word.loop1 src at_ value i fuel
+    else pure (value, i)
+
+def enc_word (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (UInt64) := do
+  let value : UInt64 := (0 : UInt64)
+  let i : UInt32 := (8 : UInt32)
+  let (value, i) ← enc_word.loop1 src at_ value i fuel
+  pure value
+
+def enc_put_word.loop1 (dst : Array UInt8) (at_ : UInt32) (rest : UInt64) (i : UInt32) : Nat → Option (Array UInt8 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (8 : UInt32))) then do
+      let dst := dst.setIfInBounds (at_ + i).toNat ((rest &&& (255 : UInt64)).toUInt8)
+      let rest := (rest >>> (8 : UInt64))
+      let i := (i + (1 : UInt32))
+      enc_put_word.loop1 dst at_ rest i fuel
+    else pure (dst, rest, i)
+
+def enc_put_word (dst : Array UInt8) (at_ : UInt32) (value : UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let rest : UInt64 := value
+  let i : UInt32 := (0 : UInt32)
+  let (dst, rest, i) ← enc_put_word.loop1 dst at_ rest i fuel
+  pure ((at_ + (8 : UInt32)), dst)
+
+def words_size.loop1 (state : Array UInt64) (size : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (state.size.toUInt32))) then do
+      let r2 ← enc_size (state.getD i.toNat (0 : UInt64)) fuel
+      let size := (size + r2)
+      let i := (i + (1 : UInt32))
+      words_size.loop1 state size i fuel
+    else pure (size, i)
+
+def words_size (state : Array UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size ((state.size.toUInt32).toUInt64) fuel
+  let size : UInt64 := ((ENC_HEAD.toUInt64) + r1)
+  let i : UInt32 := (0 : UInt32)
+  let (size, i) ← words_size.loop1 state size i fuel
+  pure size
+
+def words_put.loop1 (dst : Array UInt8) (state : Array UInt64) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (state.size.toUInt32))) then do
+      let (r3, dst) ← enc_put dst at_ (state.getD i.toNat (0 : UInt64)) fuel
+      let at_ := r3
+      let i := (i + (1 : UInt32))
+      words_put.loop1 dst state at_ i fuel
+    else pure (dst, at_, i)
+
+def words_put (dst : Array UInt8) (tag : UInt32) (state : Array UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let (r1, dst) ← enc_open_put dst tag fuel
+  let (r2, dst) ← enc_put dst r1 ((state.size.toUInt32).toUInt64) fuel
+  let at_ : UInt32 := r2
+  let i : UInt32 := (0 : UInt32)
+  let (dst, at_, i) ← words_put.loop1 dst state at_ i fuel
+  pure (at_, dst)
+
+def words_encode (dst : Array UInt8) (tag : UInt32) (state : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← words_size state fuel
+  let (r2, dst) ← (
+    if (decide (r1 > ((dst.size.toUInt32).toUInt64))) then (do
+      pure ((Result_u32_Error.Err Error.Full), dst))
+    else (do
+      let (r3, dst) ← words_put dst tag state fuel
+      pure ((Result_u32_Error.Ok r3), dst)))
+  pure (r2, dst)
+
+def words_shaped (tag : UInt32) (n : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (tag == ENC_PNCOUNTER) then (do
+      pure ((n % (2 : UInt32)) == (0 : UInt32)))
+    else (do
+      let r2 ← (
+        if (tag == ENC_BCOUNTER) then (do
+          let r3 ← bcounter_shape n fuel
+          pure (match r3 with | (.Ok actors) => true | (.Err e) => false))
+        else (do
+          pure true))
+      pure r2))
+  pure r1
+
+def words_scan.loop1 (src : Array UInt8) (head : VarintValue) (at_ : UInt32) (i : UInt64) : Nat → Option (UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((at_ != (0 : UInt32)) && (decide (i < head.value))) then do
+      let r3 ← enc_get src at_ fuel
+      let at_ := r3.next
+      let i := (i + (1 : UInt64))
+      words_scan.loop1 src head at_ i fuel
+    else pure (at_, i)
+
+def words_scan (src : Array UInt8) (tag : UInt32) (fuel : Nat) : Option (Result_u32_Error) := do
+  let r1 ← enc_open src tag fuel
+  let r2 ← enc_get src r1 fuel
+  let head : VarintValue := r2
+  let at_ : UInt32 := head.next
+  let i : UInt64 := (0 : UInt64)
+  let (at_, i) ← words_scan.loop1 src head at_ i fuel
+  let r4 ← (
+    if (((at_ != (0 : UInt32)) && (at_ == (src.size.toUInt32))) && (decide (head.value <= U32_MAX_U64))) then (do
+      let r5 ← words_shaped tag (head.value.toUInt32) fuel
+      pure r5)
+    else (do
+      pure false))
+  pure (if r4 then (Result_u32_Error.Ok (head.value.toUInt32)) else (Result_u32_Error.Err Error.Invalid))
+
+def words_fill.loop1 (state : Array UInt64) (src : Array UInt8) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt64 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (state.size.toUInt32))) then do
+      let r2 ← enc_get src at_ fuel
+      let item : VarintValue := r2
+      let state := state.setIfInBounds i.toNat item.value
+      let at_ := item.next
+      let i := (i + (1 : UInt32))
+      words_fill.loop1 state src at_ i fuel
+    else pure (state, at_, i)
+
+def words_fill (state : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Unit × Array UInt64) := do
+  let r1 ← enc_get src ENC_HEAD fuel
+  let at_ : UInt32 := r1.next
+  let i : UInt32 := (0 : UInt32)
+  let (state, at_, i) ← words_fill.loop1 state src at_ i fuel
+  pure ((), state)
+
+def words_decode (state : Array UInt64) (src : Array UInt8) (tag : UInt32) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let r1 ← words_scan src tag fuel
+  let (r2, state) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), state))
+    | (.Ok n) => (do
+      let (r3, state) ← (
+        if (n != (state.size.toUInt32)) then (do
+          pure ((Result_u32_Error.Err Error.ShapeMismatch), state))
+        else (do
+          let (r4, state) ← words_fill state src fuel
+          pure ((Result_u32_Error.Ok n), state)))
+      pure (r3, state)))
+  pure (r2, state)
+
+def gcounter_encoded_size (state : Array UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← words_size state fuel
+  pure r1
+
+def gcounter_encode (dst : Array UInt8) (state : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let (r1, dst) ← words_encode dst ENC_GCOUNTER state fuel
+  pure (r1, dst)
+
+def gcounter_decode (state : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let (r1, state) ← words_decode state src ENC_GCOUNTER fuel
+  pure (r1, state)
+
+def pncounter_encoded_size (state : Array UInt64) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← words_shaped ENC_PNCOUNTER (state.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← words_size state fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.ShapeMismatch)))
+  pure r2
+
+def pncounter_encode (dst : Array UInt8) (state : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← words_shaped ENC_PNCOUNTER (state.size.toUInt32) fuel
+  let (r2, dst) ← (
+    if r1 then (do
+      let (r3, dst) ← words_encode dst ENC_PNCOUNTER state fuel
+      pure (r3, dst))
+    else (do
+      pure ((Result_u32_Error.Err Error.ShapeMismatch), dst)))
+  pure (r2, dst)
+
+def pncounter_decode (state : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let (r1, state) ← words_decode state src ENC_PNCOUNTER fuel
+  pure (r1, state)
+
+def bcounter_encoded_size (state : Array UInt64) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← words_shaped ENC_BCOUNTER (state.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← words_size state fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.ShapeMismatch)))
+  pure r2
+
+def bcounter_encode (dst : Array UInt8) (state : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← words_shaped ENC_BCOUNTER (state.size.toUInt32) fuel
+  let (r2, dst) ← (
+    if r1 then (do
+      let (r3, dst) ← words_encode dst ENC_BCOUNTER state fuel
+      pure (r3, dst))
+    else (do
+      pure ((Result_u32_Error.Err Error.ShapeMismatch), dst)))
+  pure (r2, dst)
+
+def bcounter_decode (state : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let (r1, state) ← words_decode state src ENC_BCOUNTER fuel
+  pure (r1, state)
+
+def lww_encoded_size (state : Lww) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size state.ts fuel
+  let r2 ← enc_size state.actor fuel
+  let r3 ← enc_size state.value fuel
+  pure ((((ENC_HEAD.toUInt64) + r1) + r2) + r3)
+
+def lww_encode (dst : Array UInt8) (state : Lww) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← lww_encoded_size state fuel
+  let (r2, dst) ← (
+    if (decide (r1 > ((dst.size.toUInt32).toUInt64))) then (do
+      pure ((Result_u32_Error.Err Error.Full), dst))
+    else (do
+      let (r3, dst) ← enc_open_put dst ENC_LWW fuel
+      let (r4, dst) ← enc_put dst r3 state.ts fuel
+      let at_ : UInt32 := r4
+      let (r5, dst) ← enc_put dst at_ state.actor fuel
+      let at_ := r5
+      let (r6, dst) ← enc_put dst at_ state.value fuel
+      pure ((Result_u32_Error.Ok r6), dst)))
+  pure (r2, dst)
+
+def lww_decode (src : Array UInt8) (fuel : Nat) : Option (Result_Lww_Error) := do
+  let r1 ← enc_open src ENC_LWW fuel
+  let r2 ← enc_get src r1 fuel
+  let ts : VarintValue := r2
+  let r3 ← enc_get src ts.next fuel
+  let actor : VarintValue := r3
+  let r4 ← enc_get src actor.next fuel
+  let value : VarintValue := r4
+  pure (if ((value.next != (0 : UInt32)) && (value.next == (src.size.toUInt32))) then (Result_Lww_Error.Ok ({ ts := ts.value, actor := actor.value, value := value.value } : Lww)) else (Result_Lww_Error.Err Error.Invalid))
+
+def reg_encoded_size (value : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size value fuel
+  pure ((ENC_HEAD.toUInt64) + r1)
+
+def reg_encode (dst : Array UInt8) (value : UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← reg_encoded_size value fuel
+  let (r2, dst) ← (
+    if (decide (r1 > ((dst.size.toUInt32).toUInt64))) then (do
+      pure ((Result_u32_Error.Err Error.Full), dst))
+    else (do
+      let (r3, dst) ← enc_open_put dst ENC_REG fuel
+      let (r4, dst) ← enc_put dst r3 value fuel
+      pure ((Result_u32_Error.Ok r4), dst)))
+  pure (r2, dst)
+
+def reg_decode (src : Array UInt8) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← enc_open src ENC_REG fuel
+  let r2 ← enc_get src r1 fuel
+  let value : VarintValue := r2
+  pure (if ((value.next != (0 : UInt32)) && (value.next == (src.size.toUInt32))) then (Result_u64_Error.Ok value.value) else (Result_u64_Error.Err Error.Invalid))
+
+def gset_size.loop1 (items : Array UInt64) (size : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (items.size.toUInt32))) then do
+      let r2 ← enc_size (if (i == (0 : UInt32)) then (items.getD i.toNat (0 : UInt64)) else (((items.getD i.toNat (0 : UInt64)) - (items.getD (i - (1 : UInt32)).toNat (0 : UInt64))) - (1 : UInt64))) fuel
+      let size := (size + r2)
+      let i := (i + (1 : UInt32))
+      gset_size.loop1 items size i fuel
+    else pure (size, i)
+
+def gset_size (items : Array UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size ((items.size.toUInt32).toUInt64) fuel
+  let size : UInt64 := ((ENC_HEAD.toUInt64) + r1)
+  let i : UInt32 := (0 : UInt32)
+  let (size, i) ← gset_size.loop1 items size i fuel
+  pure size
+
+def gset_put.loop1 (dst : Array UInt8) (items : Array UInt64) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (items.size.toUInt32))) then do
+      let (r3, dst) ← enc_put dst at_ (if (i == (0 : UInt32)) then (items.getD i.toNat (0 : UInt64)) else (((items.getD i.toNat (0 : UInt64)) - (items.getD (i - (1 : UInt32)).toNat (0 : UInt64))) - (1 : UInt64))) fuel
+      let at_ := r3
+      let i := (i + (1 : UInt32))
+      gset_put.loop1 dst items at_ i fuel
+    else pure (dst, at_, i)
+
+def gset_put (dst : Array UInt8) (items : Array UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let (r1, dst) ← enc_open_put dst ENC_GSET fuel
+  let (r2, dst) ← enc_put dst r1 ((items.size.toUInt32).toUInt64) fuel
+  let at_ : UInt32 := r2
+  let i : UInt32 := (0 : UInt32)
+  let (dst, at_, i) ← gset_put.loop1 dst items at_ i fuel
+  pure (at_, dst)
+
+def gset_encoded_size (items : Array UInt64) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← gset_valid items fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← gset_size items fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.Invalid)))
+  pure r2
+
+def gset_encode (dst : Array UInt8) (items : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← gset_valid items fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_Error.Err Error.Invalid), dst))
+    else (do
+      let r3 ← gset_size items fuel
+      let (r4, dst) ← (
+        if (decide (r3 > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_u32_Error.Err Error.Full), dst))
+        else (do
+          let (r5, dst) ← gset_put dst items fuel
+          pure ((Result_u32_Error.Ok r5), dst)))
+      pure (r4, dst)))
+  pure (r2, dst)
+
+def gap_fits (prev : UInt64) (gap : UInt64) (fuel : Nat) : Option (Bool) := do
+  pure ((prev != U64_MAX) && (decide (gap <= ((U64_MAX - prev) - (1 : UInt64)))))
+
+def gset_scan.loop1 (src : Array UInt8) (head : VarintValue) (at_ : UInt32) (ok : Bool) (prev : UInt64) (i : UInt64) : Nat → Option (UInt32 × Bool × UInt64 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (i < head.value))) then do
+      let r3 ← enc_get src at_ fuel
+      let item : VarintValue := r3
+      let r4 ← gap_fits prev item.value fuel
+      let ok := ((i == (0 : UInt64)) || r4)
+      let prev := (if (i == (0 : UInt64)) then item.value else ((prev + item.value) + (1 : UInt64)))
+      let at_ := item.next
+      let i := (i + (1 : UInt64))
+      gset_scan.loop1 src head at_ ok prev i fuel
+    else pure (at_, ok, prev, i)
+
+def gset_scan (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error) := do
+  let r1 ← enc_open src ENC_GSET fuel
+  let r2 ← enc_get src r1 fuel
+  let head : VarintValue := r2
+  let at_ : UInt32 := head.next
+  let ok : Bool := true
+  let prev : UInt64 := (0 : UInt64)
+  let i : UInt64 := (0 : UInt64)
+  let (at_, ok, prev, i) ← gset_scan.loop1 src head at_ ok prev i fuel
+  pure (if ((ok && (at_ != (0 : UInt32))) && (at_ == (src.size.toUInt32))) then (Result_u32_Error.Ok (head.value.toUInt32)) else (Result_u32_Error.Err Error.Invalid))
+
+def gset_fill.loop1 (items : Array UInt64) (src : Array UInt8) (count : UInt32) (at_ : UInt32) (prev : UInt64) (i : UInt32) : Nat → Option (Array UInt64 × UInt32 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < count)) then do
+      let r2 ← enc_get src at_ fuel
+      let item : VarintValue := r2
+      let prev := (if (i == (0 : UInt32)) then item.value else ((prev + item.value) + (1 : UInt64)))
+      let items := items.setIfInBounds i.toNat prev
+      let at_ := item.next
+      let i := (i + (1 : UInt32))
+      gset_fill.loop1 items src count at_ prev i fuel
+    else pure (items, at_, prev, i)
+
+def gset_fill (items : Array UInt64) (src : Array UInt8) (count : UInt32) (fuel : Nat) : Option (Unit × Array UInt64) := do
+  let r1 ← enc_get src ENC_HEAD fuel
+  let at_ : UInt32 := r1.next
+  let prev : UInt64 := (0 : UInt64)
+  let i : UInt32 := (0 : UInt32)
+  let (items, at_, prev, i) ← gset_fill.loop1 items src count at_ prev i fuel
+  pure ((), items)
+
+def gset_decode (items : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array UInt64) := do
+  let r1 ← gset_scan src fuel
+  let (r2, items) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), items))
+    | (.Ok count) => (do
+      let (r3, items) ← (
+        if (decide (count > (items.size.toUInt32))) then (do
+          pure ((Result_u32_Error.Err Error.Full), items))
+        else (do
+          let (r4, items) ← gset_fill items src count fuel
+          pure ((Result_u32_Error.Ok count), items)))
+      pure (r3, items)))
+  pure (r2, items)
+
+def lwwset_size.loop1 (items : Array LwwElem) (size : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (items.size.toUInt32))) then do
+      let r2 ← enc_size (if (i == (0 : UInt32)) then (items.getD i.toNat (default : LwwElem)).key else (((items.getD i.toNat (default : LwwElem)).key - (items.getD (i - (1 : UInt32)).toNat (default : LwwElem)).key) - (1 : UInt64))) fuel
+      let r3 ← enc_size (items.getD i.toNat (default : LwwElem)).add fuel
+      let r4 ← enc_size (items.getD i.toNat (default : LwwElem)).rm fuel
+      let size := (((size + r2) + r3) + r4)
+      let i := (i + (1 : UInt32))
+      lwwset_size.loop1 items size i fuel
+    else pure (size, i)
+
+def lwwset_size (items : Array LwwElem) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size ((items.size.toUInt32).toUInt64) fuel
+  let size : UInt64 := ((ENC_HEAD.toUInt64) + r1)
+  let i : UInt32 := (0 : UInt32)
+  let (size, i) ← lwwset_size.loop1 items size i fuel
+  pure size
+
+def lwwset_put.loop1 (dst : Array UInt8) (items : Array LwwElem) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (items.size.toUInt32))) then do
+      let (r3, dst) ← enc_put dst at_ (if (i == (0 : UInt32)) then (items.getD i.toNat (default : LwwElem)).key else (((items.getD i.toNat (default : LwwElem)).key - (items.getD (i - (1 : UInt32)).toNat (default : LwwElem)).key) - (1 : UInt64))) fuel
+      let at_ := r3
+      let (r4, dst) ← enc_put dst at_ (items.getD i.toNat (default : LwwElem)).add fuel
+      let at_ := r4
+      let (r5, dst) ← enc_put dst at_ (items.getD i.toNat (default : LwwElem)).rm fuel
+      let at_ := r5
+      let i := (i + (1 : UInt32))
+      lwwset_put.loop1 dst items at_ i fuel
+    else pure (dst, at_, i)
+
+def lwwset_put (dst : Array UInt8) (items : Array LwwElem) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let (r1, dst) ← enc_open_put dst ENC_LWWSET fuel
+  let (r2, dst) ← enc_put dst r1 ((items.size.toUInt32).toUInt64) fuel
+  let at_ : UInt32 := r2
+  let i : UInt32 := (0 : UInt32)
+  let (dst, at_, i) ← lwwset_put.loop1 dst items at_ i fuel
+  pure (at_, dst)
+
+def lwwset_encoded_size (items : Array LwwElem) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← lwwset_valid items fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← lwwset_size items fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.Invalid)))
+  pure r2
+
+def lwwset_encode (dst : Array UInt8) (items : Array LwwElem) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← lwwset_valid items fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_Error.Err Error.Invalid), dst))
+    else (do
+      let r3 ← lwwset_size items fuel
+      let (r4, dst) ← (
+        if (decide (r3 > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_u32_Error.Err Error.Full), dst))
+        else (do
+          let (r5, dst) ← lwwset_put dst items fuel
+          pure ((Result_u32_Error.Ok r5), dst)))
+      pure (r4, dst)))
+  pure (r2, dst)
+
+def lwwset_scan.loop1 (src : Array UInt8) (head : VarintValue) (at_ : UInt32) (ok : Bool) (prev : UInt64) (i : UInt64) : Nat → Option (UInt32 × Bool × UInt64 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (i < head.value))) then do
+      let r3 ← enc_get src at_ fuel
+      let key : VarintValue := r3
+      let r4 ← enc_get src key.next fuel
+      let add : VarintValue := r4
+      let r5 ← enc_get src add.next fuel
+      let rm : VarintValue := r5
+      let r6 ← gap_fits prev key.value fuel
+      let ok := (((i == (0 : UInt64)) || r6) && ((add.value != (0 : UInt64)) || (rm.value != (0 : UInt64))))
+      let prev := (if (i == (0 : UInt64)) then key.value else ((prev + key.value) + (1 : UInt64)))
+      let at_ := rm.next
+      let i := (i + (1 : UInt64))
+      lwwset_scan.loop1 src head at_ ok prev i fuel
+    else pure (at_, ok, prev, i)
+
+def lwwset_scan (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error) := do
+  let r1 ← enc_open src ENC_LWWSET fuel
+  let r2 ← enc_get src r1 fuel
+  let head : VarintValue := r2
+  let at_ : UInt32 := head.next
+  let ok : Bool := true
+  let prev : UInt64 := (0 : UInt64)
+  let i : UInt64 := (0 : UInt64)
+  let (at_, ok, prev, i) ← lwwset_scan.loop1 src head at_ ok prev i fuel
+  pure (if ((ok && (at_ != (0 : UInt32))) && (at_ == (src.size.toUInt32))) then (Result_u32_Error.Ok (head.value.toUInt32)) else (Result_u32_Error.Err Error.Invalid))
+
+def lwwset_fill.loop1 (items : Array LwwElem) (src : Array UInt8) (count : UInt32) (at_ : UInt32) (prev : UInt64) (i : UInt32) : Nat → Option (Array LwwElem × UInt32 × UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < count)) then do
+      let r2 ← enc_get src at_ fuel
+      let key : VarintValue := r2
+      let r3 ← enc_get src key.next fuel
+      let add : VarintValue := r3
+      let r4 ← enc_get src add.next fuel
+      let rm : VarintValue := r4
+      let prev := (if (i == (0 : UInt32)) then key.value else ((prev + key.value) + (1 : UInt64)))
+      let items := items.setIfInBounds i.toNat ({ key := prev, add := add.value, rm := rm.value } : LwwElem)
+      let at_ := rm.next
+      let i := (i + (1 : UInt32))
+      lwwset_fill.loop1 items src count at_ prev i fuel
+    else pure (items, at_, prev, i)
+
+def lwwset_fill (items : Array LwwElem) (src : Array UInt8) (count : UInt32) (fuel : Nat) : Option (Unit × Array LwwElem) := do
+  let r1 ← enc_get src ENC_HEAD fuel
+  let at_ : UInt32 := r1.next
+  let prev : UInt64 := (0 : UInt64)
+  let i : UInt32 := (0 : UInt32)
+  let (items, at_, prev, i) ← lwwset_fill.loop1 items src count at_ prev i fuel
+  pure ((), items)
+
+def lwwset_decode (items : Array LwwElem) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array LwwElem) := do
+  let r1 ← lwwset_scan src fuel
+  let (r2, items) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), items))
+    | (.Ok count) => (do
+      let (r3, items) ← (
+        if (decide (count > (items.size.toUInt32))) then (do
+          pure ((Result_u32_Error.Err Error.Full), items))
+        else (do
+          let (r4, items) ← lwwset_fill items src count fuel
+          pure ((Result_u32_Error.Ok count), items)))
+      pure (r3, items)))
+  pure (r2, items)
+
+def dots_size.loop1 (entries : Array Dotted) (size : UInt64) (i : UInt32) : Nat → Option (UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (entries.size.toUInt32))) then do
+      let r4 ← enc_size (if (i == (0 : UInt32)) then (entries.getD i.toNat (default : Dotted)).key else ((entries.getD i.toNat (default : Dotted)).key - (entries.getD (i - (1 : UInt32)).toNat (default : Dotted)).key)) fuel
+      let size := (size + r4)
+      let r5 ← dot_actor (entries.getD i.toNat (default : Dotted)).dot fuel
+      let r6 ← enc_size (r5.toUInt64) fuel
+      let r7 ← dot_seq (entries.getD i.toNat (default : Dotted)).dot fuel
+      let r8 ← enc_size r7 fuel
+      let size := ((size + r6) + r8)
+      let i := (i + (1 : UInt32))
+      dots_size.loop1 entries size i fuel
+    else pure (size, i)
+
+def dots_size (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size ((vv.size.toUInt32).toUInt64) fuel
+  let r2 ← enc_size ((cloud.size.toUInt32).toUInt64) fuel
+  let r3 ← enc_size ((entries.size.toUInt32).toUInt64) fuel
+  let size : UInt64 := ((((ENC_HEAD.toUInt64) + r1) + r2) + r3)
+  let size := (size + ((DOTS_WORD.toUInt64) * (((vv.size.toUInt32).toUInt64) + ((cloud.size.toUInt32).toUInt64))))
+  let i : UInt32 := (0 : UInt32)
+  let (size, i) ← dots_size.loop1 entries size i fuel
+  pure size
+
+def dots_put.loop1 (dst : Array UInt8) (vv : Array UInt64) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (vv.size.toUInt32))) then do
+      let (r5, dst) ← enc_put_word dst at_ (vv.getD i.toNat (0 : UInt64)) fuel
+      let at_ := r5
+      let i := (i + (1 : UInt32))
+      dots_put.loop1 dst vv at_ i fuel
+    else pure (dst, at_, i)
+
+def dots_put.loop2 (dst : Array UInt8) (cloud : Array UInt64) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (cloud.size.toUInt32))) then do
+      let (r6, dst) ← enc_put_word dst at_ (cloud.getD i.toNat (0 : UInt64)) fuel
+      let at_ := r6
+      let i := (i + (1 : UInt32))
+      dots_put.loop2 dst cloud at_ i fuel
+    else pure (dst, at_, i)
+
+def dots_put.loop3 (dst : Array UInt8) (entries : Array Dotted) (at_ : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < (entries.size.toUInt32))) then do
+      let (r7, dst) ← enc_put dst at_ (if (i == (0 : UInt32)) then (entries.getD i.toNat (default : Dotted)).key else ((entries.getD i.toNat (default : Dotted)).key - (entries.getD (i - (1 : UInt32)).toNat (default : Dotted)).key)) fuel
+      let at_ := r7
+      let r8 ← dot_actor (entries.getD i.toNat (default : Dotted)).dot fuel
+      let (r9, dst) ← enc_put dst at_ (r8.toUInt64) fuel
+      let at_ := r9
+      let r10 ← dot_seq (entries.getD i.toNat (default : Dotted)).dot fuel
+      let (r11, dst) ← enc_put dst at_ r10 fuel
+      let at_ := r11
+      let i := (i + (1 : UInt32))
+      dots_put.loop3 dst entries at_ i fuel
+    else pure (dst, at_, i)
+
+def dots_put (dst : Array UInt8) (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let (r1, dst) ← enc_open_put dst ENC_DOTS fuel
+  let (r2, dst) ← enc_put dst r1 ((vv.size.toUInt32).toUInt64) fuel
+  let at_ : UInt32 := r2
+  let (r3, dst) ← enc_put dst at_ ((cloud.size.toUInt32).toUInt64) fuel
+  let at_ := r3
+  let (r4, dst) ← enc_put dst at_ ((entries.size.toUInt32).toUInt64) fuel
+  let at_ := r4
+  let i : UInt32 := (0 : UInt32)
+  let (dst, at_, i) ← dots_put.loop1 dst vv at_ i fuel
+  let i := (0 : UInt32)
+  let (dst, at_, i) ← dots_put.loop2 dst cloud at_ i fuel
+  let i := (0 : UInt32)
+  let (dst, at_, i) ← dots_put.loop3 dst entries at_ i fuel
+  pure (at_, dst)
+
+def dots_encoded_size (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← dots_valid entries vv cloud fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← dots_size entries vv cloud fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.Invalid)))
+  pure r2
+
+def dots_encode (dst : Array UInt8) (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← dots_valid entries vv cloud fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_Error.Err Error.Invalid), dst))
+    else (do
+      let r3 ← dots_size entries vv cloud fuel
+      let (r4, dst) ← (
+        if (decide (r3 > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_u32_Error.Err Error.Full), dst))
+        else (do
+          let (r5, dst) ← dots_put dst entries vv cloud fuel
+          pure ((Result_u32_Error.Ok r5), dst)))
+      pure (r4, dst)))
+  pure (r2, dst)
+
+def dots_head (src : Array UInt8) (fuel : Nat) : Option (DotsHead) := do
+  let r1 ← enc_open src ENC_DOTS fuel
+  let r2 ← enc_get src r1 fuel
+  let actors : VarintValue := r2
+  let r3 ← enc_get src actors.next fuel
+  let cloud : VarintValue := r3
+  let r4 ← enc_get src cloud.next fuel
+  let count : VarintValue := r4
+  let bounded : Bool := ((((count.next != (0 : UInt32)) && (decide (actors.value <= (DOT_ACTOR_LIMIT.toUInt64)))) && (decide (cloud.value <= ((src.size.toUInt32).toUInt64)))) && (decide (count.value <= ((src.size.toUInt32).toUInt64))))
+  let columns : UInt64 := (if bounded then ((DOTS_WORD.toUInt64) * (actors.value + cloud.value)) else (0 : UInt64))
+  pure (if (bounded && (decide (columns <= (((src.size.toUInt32) - count.next).toUInt64)))) then ({ actors := (actors.value.toUInt32), cloud := (cloud.value.toUInt32), count := (count.value.toUInt32), at_ := count.next } : DotsHead) else ({ actors := (0 : UInt32), cloud := (0 : UInt32), count := (0 : UInt32), at_ := (0 : UInt32) } : DotsHead))
+
+def dots_seen.loop1 (src : Array UInt8) (dot : UInt64) (base : UInt32) (lo : UInt32) (hi : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (lo < hi)) then do
+      let mid : UInt32 := (lo + ((hi - lo) / (2 : UInt32)))
+      let r5 ← enc_word src (base + (DOTS_WORD * mid)) fuel
+      let (lo, hi) ← (if (decide (r5 < dot)) then (do
+          let lo := (mid + (1 : UInt32))
+          pure (lo, hi))
+        else (do
+          let hi := mid
+          pure (lo, hi)))
+      dots_seen.loop1 src dot base lo hi fuel
+    else pure (lo, hi)
+
+def dots_seen (src : Array UInt8) (head : DotsHead) (dot : UInt64) (fuel : Nat) : Option (Bool) := do
+  let r1 ← dot_seq dot fuel
+  let r2 ← dot_actor dot fuel
+  let r3 ← enc_word src (head.at_ + (DOTS_WORD * r2)) fuel
+  let r4 ← (
+    if (decide (r1 <= r3)) then (do
+      pure true)
+    else (do
+      let base : UInt32 := (head.at_ + (DOTS_WORD * head.actors))
+      let lo : UInt32 := (0 : UInt32)
+      let hi : UInt32 := head.cloud
+      let (lo, hi) ← dots_seen.loop1 src dot base lo hi fuel
+      let r6 ← (
+        if (decide (lo < head.cloud)) then (do
+          let r7 ← enc_word src (base + (DOTS_WORD * lo)) fuel
+          pure (r7 == dot))
+        else (do
+          pure false))
+      pure r6))
+  pure r4
+
+def dots_scan.loop1 (src : Array UInt8) (head : DotsHead) (ok : Bool) (i : UInt32) : Nat → Option (Bool × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (i < head.actors))) then do
+      let r3 ← enc_word src (head.at_ + (DOTS_WORD * i)) fuel
+      let ok := (decide (r3 <= DOT_SEQ_MAX))
+      let i := (i + (1 : UInt32))
+      dots_scan.loop1 src head ok i fuel
+    else pure (ok, i)
+
+def dots_scan.loop2 (src : Array UInt8) (head : DotsHead) (base : UInt32) (ok : Bool) (i : UInt32) (below : UInt64) : Nat → Option (Bool × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (ok && (decide (i < head.cloud))) then do
+      let r4 ← enc_word src (base + (DOTS_WORD * i)) fuel
+      let d : UInt64 := r4
+      let r5 ← dot_actor d fuel
+      let ok := ((decide (r5 < head.actors)) && ((i == (0 : UInt32)) || (decide (below < d))))
+      let r6 ← (
+        if ok then (do
+          let r7 ← dot_seq d fuel
+          let r8 ← dot_actor d fuel
+          let r9 ← enc_word src (head.at_ + (DOTS_WORD * r8)) fuel
+          pure (decide (r7 > (r9 + (1 : UInt64)))))
+        else (do
+          pure false))
+      let ok := r6
+      let below := d
+      let i := (i + (1 : UInt32))
+      dots_scan.loop2 src head base ok i below fuel
+    else pure (ok, i, below)
+
+def dots_scan.loop3 (src : Array UInt8) (head : DotsHead) (ok : Bool) (i : UInt32) (at_ : UInt32) (key : UInt64) (last : UInt64) : Nat → Option (Bool × UInt32 × UInt32 × UInt64 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (i < head.count))) then do
+      let r10 ← enc_get src at_ fuel
+      let delta : VarintValue := r10
+      let r11 ← enc_get src delta.next fuel
+      let actor : VarintValue := r11
+      let r12 ← enc_get src actor.next fuel
+      let seq : VarintValue := r12
+      let at_ := seq.next
+      let ok := ((((decide (delta.value <= (U64_MAX - key))) && (decide (actor.value < (head.actors.toUInt64)))) && (seq.value != (0 : UInt64))) && (decide (seq.value <= DOT_SEQ_MAX)))
+      let (ok, key, last) ← (if ok then (do
+          let r13 ← dot_pack (actor.value.toUInt32) seq.value fuel
+          let dot : UInt64 := r13
+          let r14 ← (
+            if (((i == (0 : UInt32)) || (delta.value != (0 : UInt64))) || (decide (last < dot))) then (do
+              let r15 ← dots_seen src head dot fuel
+              pure r15)
+            else (do
+              pure false))
+          let ok := r14
+          let key := (key + delta.value)
+          let last := dot
+          pure (ok, key, last))
+        else (do
+          pure (ok, key, last)))
+      let i := (i + (1 : UInt32))
+      dots_scan.loop3 src head ok i at_ key last fuel
+    else pure (ok, i, at_, key, last)
+
+def dots_scan (src : Array UInt8) (fuel : Nat) : Option (Result_DotsHead_Error) := do
+  let r1 ← dots_head src fuel
+  let head : DotsHead := r1
+  let r2 ← (
+    if (head.at_ == (0 : UInt32)) then (do
+      pure (Result_DotsHead_Error.Err Error.Invalid))
+    else (do
+      let base : UInt32 := (head.at_ + (DOTS_WORD * head.actors))
+      let ok : Bool := true
+      let i : UInt32 := (0 : UInt32)
+      let (ok, i) ← dots_scan.loop1 src head ok i fuel
+      let below : UInt64 := (0 : UInt64)
+      let i := (0 : UInt32)
+      let (ok, i, below) ← dots_scan.loop2 src head base ok i below fuel
+      let at_ : UInt32 := (base + (DOTS_WORD * head.cloud))
+      let key : UInt64 := (0 : UInt64)
+      let last : UInt64 := (0 : UInt64)
+      let i := (0 : UInt32)
+      let (ok, i, at_, key, last) ← dots_scan.loop3 src head ok i at_ key last fuel
+      pure (if (ok && (at_ == (src.size.toUInt32))) then (Result_DotsHead_Error.Ok head) else (Result_DotsHead_Error.Err Error.Invalid))))
+  pure r2
+
+def dots_fill.loop1 (vv : Array UInt64) (src : Array UInt8) (head : DotsHead) (i : UInt32) : Nat → Option (Array UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < head.actors)) then do
+      let r1 ← enc_word src (head.at_ + (DOTS_WORD * i)) fuel
+      let vv := vv.setIfInBounds i.toNat r1
+      let i := (i + (1 : UInt32))
+      dots_fill.loop1 vv src head i fuel
+    else pure (vv, i)
+
+def dots_fill.loop2 (cloud : Array UInt64) (src : Array UInt8) (head : DotsHead) (base : UInt32) (i : UInt32) : Nat → Option (Array UInt64 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < head.cloud)) then do
+      let r2 ← enc_word src (base + (DOTS_WORD * i)) fuel
+      let cloud := cloud.setIfInBounds i.toNat r2
+      let i := (i + (1 : UInt32))
+      dots_fill.loop2 cloud src head base i fuel
+    else pure (cloud, i)
+
+def dots_fill.loop3 (entries : Array Dotted) (src : Array UInt8) (head : DotsHead) (i : UInt32) (at_ : UInt32) (key : UInt64) : Nat → Option (Array Dotted × UInt32 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < head.count)) then do
+      let r3 ← enc_get src at_ fuel
+      let delta : VarintValue := r3
+      let r4 ← enc_get src delta.next fuel
+      let actor : VarintValue := r4
+      let r5 ← enc_get src actor.next fuel
+      let seq : VarintValue := r5
+      let key := (key + delta.value)
+      let r6 ← dot_pack (actor.value.toUInt32) seq.value fuel
+      let entries := entries.setIfInBounds i.toNat ({ key := key, dot := r6 } : Dotted)
+      let at_ := seq.next
+      let i := (i + (1 : UInt32))
+      dots_fill.loop3 entries src head i at_ key fuel
+    else pure (entries, i, at_, key)
+
+def dots_fill (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (src : Array UInt8) (head : DotsHead) (fuel : Nat) : Option (Unit × Array Dotted × Array UInt64 × Array UInt64) := do
+  let base : UInt32 := (head.at_ + (DOTS_WORD * head.actors))
+  let i : UInt32 := (0 : UInt32)
+  let (vv, i) ← dots_fill.loop1 vv src head i fuel
+  let i := (0 : UInt32)
+  let (cloud, i) ← dots_fill.loop2 cloud src head base i fuel
+  let at_ : UInt32 := (base + (DOTS_WORD * head.cloud))
+  let key : UInt64 := (0 : UInt64)
+  let i := (0 : UInt32)
+  let (entries, i, at_, key) ← dots_fill.loop3 entries src head i at_ key fuel
+  pure ((), entries, vv, cloud)
+
+def dots_decode (entries : Array Dotted) (vv : Array UInt64) (cloud : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_DotSize_Error × Array Dotted × Array UInt64 × Array UInt64) := do
+  let r1 ← dots_scan src fuel
+  let (r2, entries, vv, cloud) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_DotSize_Error.Err e), entries, vv, cloud))
+    | (.Ok head) => (do
+      let (r3, entries, vv, cloud) ← (
+        if (head.actors != (vv.size.toUInt32)) then (do
+          pure ((Result_DotSize_Error.Err Error.ShapeMismatch), entries, vv, cloud))
+        else (do
+          let (r4, entries, vv, cloud) ← (
+            if ((decide (head.count > (entries.size.toUInt32))) || (decide (head.cloud > (cloud.size.toUInt32)))) then (do
+              pure ((Result_DotSize_Error.Err Error.Full), entries, vv, cloud))
+            else (do
+              let (r5, entries, vv, cloud) ← dots_fill entries vv cloud src head fuel
+              pure ((Result_DotSize_Error.Ok ({ count := head.count, cloud := head.cloud } : DotSize)), entries, vv, cloud)))
+          pure (r4, entries, vv, cloud)))
+      pure (r3, entries, vv, cloud)))
+  pure (r2, entries, vv, cloud)
+
+def seq_ref (nodes : Array SeqNode) (i : UInt32) (id_ : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← (
+    if (id_ == (0 : UInt64)) then (do
+      pure (0 : UInt64))
+    else (do
+      let r2 ← (
+        if ((i != (0 : UInt32)) && ((nodes.getD (i - (1 : UInt32)).toNat (default : SeqNode)).id_ == id_)) then (do
+          pure (i - (1 : UInt32)))
+        else (do
+          let r3 ← seq_find nodes id_ fuel
+          pure r3))
+      let r : UInt32 := r2
+      pure (if (decide (r < i)) then ((((i - r).toUInt64) * (2 : UInt64)) - (1 : UInt64)) else (((r - i).toUInt64) * (2 : UInt64)))))
+  pure r1
+
+def seq_has_origin (node : SeqNode) (fuel : Nat) : Option (Bool) := do
+  let r1 ← seq_is_right node fuel
+  pure (r1 && (node.right != (0 : UInt64)))
+
+def seq_link (nodes : Array SeqNode) (i : UInt32) (skip : UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← seq_ref nodes i (nodes.getD i.toNat (default : SeqNode)).parent fuel
+  let r2 ← seq_has_origin (nodes.getD i.toNat (default : SeqNode)) fuel
+  pure ((((r1 * (16 : UInt64)) + (if r2 then SEQ_ENC_ORIGIN else (0 : UInt64))) + (if (skip != (0 : UInt64)) then SEQ_ENC_GAP else (0 : UInt64))) + ((nodes.getD i.toNat (default : SeqNode)).flags &&& SEQ_FLAGS))
+
+def seq_block_end.loop1 (nodes : Array SeqNode) (actor : UInt32) (end_ : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r1 ← (
+      if (decide (end_ < (nodes.size.toUInt32))) then (do
+        let r2 ← dot_actor (nodes.getD end_.toNat (default : SeqNode)).id_ fuel
+        pure (r2 == actor))
+      else (do
+        pure false))
+    if r1 then do
+      let end_ := (end_ + (1 : UInt32))
+      seq_block_end.loop1 nodes actor end_ fuel
+    else pure end_
+
+def seq_block_end (nodes : Array SeqNode) (from_ : UInt32) (actor : UInt32) (fuel : Nat) : Option (UInt32) := do
+  let end_ : UInt32 := from_
+  let end_ ← seq_block_end.loop1 nodes actor end_ fuel
+  pure end_
+
+def seq_size.loop2 (nodes : Array SeqNode) (size : UInt64) (i : UInt32) (end_ : UInt32) (prev : UInt64) : Nat → Option (UInt64 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < end_)) then do
+      let r6 ← dot_seq (nodes.getD i.toNat (default : SeqNode)).id_ fuel
+      let seq : UInt64 := r6
+      let skip : UInt64 := ((seq - prev) - (1 : UInt64))
+      let r7 ← seq_link nodes i skip fuel
+      let r8 ← enc_size r7 fuel
+      let r9 ← enc_size (nodes.getD i.toNat (default : SeqNode)).value fuel
+      let size := ((size + r8) + r9)
+      let size ← (if (skip != (0 : UInt64)) then (do
+          let r10 ← enc_size (skip - (1 : UInt64)) fuel
+          let size := (size + r10)
+          pure size)
+        else (do
+          pure size))
+      let r11 ← seq_has_origin (nodes.getD i.toNat (default : SeqNode)) fuel
+      let size ← (if r11 then (do
+          let r12 ← seq_ref nodes i (nodes.getD i.toNat (default : SeqNode)).right fuel
+          let r13 ← enc_size (r12 - (1 : UInt64)) fuel
+          let size := (size + r13)
+          pure size)
+        else (do
+          pure size))
+      let prev := seq
+      let i := (i + (1 : UInt32))
+      seq_size.loop2 nodes size i end_ prev fuel
+    else pure (size, i, prev)
+
+def seq_size.loop1 (nodes : Array SeqNode) (vv : Array UInt64) (size : UInt64) (i : UInt32) (actor : UInt32) : Nat → Option (UInt64 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (actor < (vv.size.toUInt32))) then do
+      let r3 ← seq_block_end nodes i actor fuel
+      let end_ : UInt32 := r3
+      let r4 ← enc_size (vv.getD actor.toNat (0 : UInt64)) fuel
+      let r5 ← enc_size ((end_ - i).toUInt64) fuel
+      let size := ((size + r4) + r5)
+      let prev : UInt64 := (0 : UInt64)
+      let (size, i, prev) ← seq_size.loop2 nodes size i end_ prev fuel
+      let actor := (actor + (1 : UInt32))
+      seq_size.loop1 nodes vv size i actor fuel
+    else pure (size, i, actor)
+
+def seq_size (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (UInt64) := do
+  let r1 ← enc_size ((vv.size.toUInt32).toUInt64) fuel
+  let r2 ← enc_size ((nodes.size.toUInt32).toUInt64) fuel
+  let size : UInt64 := (((ENC_HEAD.toUInt64) + r1) + r2)
+  let i : UInt32 := (0 : UInt32)
+  let actor : UInt32 := (0 : UInt32)
+  let (size, i, actor) ← seq_size.loop1 nodes vv size i actor fuel
+  pure size
+
+def seq_put.loop2 (dst : Array UInt8) (nodes : Array SeqNode) (at_ : UInt32) (i : UInt32) (end_ : UInt32) (prev : UInt64) : Nat → Option (Array UInt8 × UInt32 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < end_)) then do
+      let r7 ← dot_seq (nodes.getD i.toNat (default : SeqNode)).id_ fuel
+      let seq : UInt64 := r7
+      let skip : UInt64 := ((seq - prev) - (1 : UInt64))
+      let r8 ← seq_link nodes i skip fuel
+      let (r9, dst) ← enc_put dst at_ r8 fuel
+      let at_ := r9
+      let (dst, at_) ← (if (skip != (0 : UInt64)) then (do
+          let (r10, dst) ← enc_put dst at_ (skip - (1 : UInt64)) fuel
+          let at_ := r10
+          pure (dst, at_))
+        else (do
+          pure (dst, at_)))
+      let r11 ← seq_has_origin (nodes.getD i.toNat (default : SeqNode)) fuel
+      let (dst, at_) ← (if r11 then (do
+          let r12 ← seq_ref nodes i (nodes.getD i.toNat (default : SeqNode)).right fuel
+          let (r13, dst) ← enc_put dst at_ (r12 - (1 : UInt64)) fuel
+          let at_ := r13
+          pure (dst, at_))
+        else (do
+          pure (dst, at_)))
+      let (r14, dst) ← enc_put dst at_ (nodes.getD i.toNat (default : SeqNode)).value fuel
+      let at_ := r14
+      let prev := seq
+      let i := (i + (1 : UInt32))
+      seq_put.loop2 dst nodes at_ i end_ prev fuel
+    else pure (dst, at_, i, prev)
+
+def seq_put.loop1 (dst : Array UInt8) (nodes : Array SeqNode) (vv : Array UInt64) (at_ : UInt32) (i : UInt32) (actor : UInt32) : Nat → Option (Array UInt8 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (actor < (vv.size.toUInt32))) then do
+      let r4 ← seq_block_end nodes i actor fuel
+      let end_ : UInt32 := r4
+      let (r5, dst) ← enc_put dst at_ (vv.getD actor.toNat (0 : UInt64)) fuel
+      let at_ := r5
+      let (r6, dst) ← enc_put dst at_ ((end_ - i).toUInt64) fuel
+      let at_ := r6
+      let prev : UInt64 := (0 : UInt64)
+      let (dst, at_, i, prev) ← seq_put.loop2 dst nodes at_ i end_ prev fuel
+      let actor := (actor + (1 : UInt32))
+      seq_put.loop1 dst nodes vv at_ i actor fuel
+    else pure (dst, at_, i, actor)
+
+def seq_put (dst : Array UInt8) (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (UInt32 × Array UInt8) := do
+  let (r1, dst) ← enc_open_put dst ENC_SEQ fuel
+  let (r2, dst) ← enc_put dst r1 ((vv.size.toUInt32).toUInt64) fuel
+  let at_ : UInt32 := r2
+  let (r3, dst) ← enc_put dst at_ ((nodes.size.toUInt32).toUInt64) fuel
+  let at_ := r3
+  let i : UInt32 := (0 : UInt32)
+  let actor : UInt32 := (0 : UInt32)
+  let (dst, at_, i, actor) ← seq_put.loop1 dst nodes vv at_ i actor fuel
+  pure (at_, dst)
+
+def seq_encoded_size (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (Result_u64_Error) := do
+  let r1 ← seq_valid nodes vv fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← seq_size nodes vv fuel
+      pure (Result_u64_Error.Ok r3))
+    else (do
+      pure (Result_u64_Error.Err Error.Invalid)))
+  pure r2
+
+def seq_encode (dst : Array UInt8) (nodes : Array SeqNode) (vv : Array UInt64) (fuel : Nat) : Option (Result_u32_Error × Array UInt8) := do
+  let r1 ← seq_valid nodes vv fuel
+  let (r2, dst) ← (
+    if (!r1) then (do
+      pure ((Result_u32_Error.Err Error.Invalid), dst))
+    else (do
+      let r3 ← seq_size nodes vv fuel
+      let (r4, dst) ← (
+        if (decide (r3 > ((dst.size.toUInt32).toUInt64))) then (do
+          pure ((Result_u32_Error.Err Error.Full), dst))
+        else (do
+          let (r5, dst) ← seq_put dst nodes vv fuel
+          pure ((Result_u32_Error.Ok r5), dst)))
+      pure (r4, dst)))
+  pure (r2, dst)
+
+def seq_row (src : Array UInt8) (at_ : UInt32) (fuel : Nat) : Option (SeqRow) := do
+  let r1 ← enc_get src at_ fuel
+  let link : VarintValue := r1
+  let r2 ← (
+    if ((link.value &&& SEQ_ENC_GAP) != (0 : UInt64)) then (do
+      let r3 ← enc_get src link.next fuel
+      pure r3)
+    else (do
+      pure ({ value := (0 : UInt64), next := link.next } : VarintValue)))
+  let gap : VarintValue := r2
+  let r4 ← (
+    if ((link.value &&& SEQ_ENC_ORIGIN) != (0 : UInt64)) then (do
+      let r5 ← enc_get src gap.next fuel
+      pure r5)
+    else (do
+      pure ({ value := (0 : UInt64), next := gap.next } : VarintValue)))
+  let origin : VarintValue := r4
+  let r6 ← enc_get src origin.next fuel
+  let value : VarintValue := r6
+  let fits : Bool := ((gap.value != U64_MAX) && (origin.value != U64_MAX))
+  let skip : UInt64 := (if ((link.value &&& SEQ_ENC_GAP) != (0 : UInt64)) then (gap.value + (1 : UInt64)) else (0 : UInt64))
+  let code : UInt64 := (if ((link.value &&& SEQ_ENC_ORIGIN) != (0 : UInt64)) then (origin.value + (1 : UInt64)) else (0 : UInt64))
+  pure ({ link := link.value, skip := skip, origin := code, value := value.value, next := (if fits then value.next else (0 : UInt32)) } : SeqRow)
+
+def seq_ref_ok (code : UInt64) (rank : UInt64) (end_ : UInt64) (total : UInt64) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (code == (0 : UInt64)) then (do
+      pure true)
+    else (do
+      let d : UInt64 := (code / (2 : UInt64))
+      pure (if ((code &&& (1 : UInt64)) != (0 : UInt64)) then (decide (d < rank)) else ((decide (d >= (end_ - rank))) && (decide (d < (total - rank)))))))
+  pure r1
+
+def seq_scan.loop2 (src : Array UInt8) (total : VarintValue) (at_ : UInt32) (ok : Bool) (rank : UInt64) (word : VarintValue) (end_ : UInt64) (seq : UInt64) : Nat → Option (UInt32 × Bool × UInt64 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (rank < end_))) then do
+      let r6 ← seq_row src at_ fuel
+      let row : SeqRow := r6
+      let at_ := row.next
+      let parent : UInt64 := (row.link >>> (4 : UInt64))
+      let room : UInt64 := (word.value - seq)
+      let r7 ← (
+        if (decide (row.skip < room)) then (do
+          let r8 ← seq_ref_ok parent rank end_ total.value fuel
+          pure r8)
+        else (do
+          pure false))
+      let ok := r7
+      let r9 ← (
+        if ok then (do
+          let r10 ← (
+            if ((row.link &&& SEQ_RIGHT) != (0 : UInt64)) then (do
+              let r11 ← (
+                if (row.origin == (0 : UInt64)) then (do
+                  pure true)
+                else (do
+                  let r12 ← (
+                    if (row.origin != parent) then (do
+                      let r13 ← seq_ref_ok row.origin rank end_ total.value fuel
+                      pure r13)
+                    else (do
+                      pure false))
+                  pure r12))
+              pure r11)
+            else (do
+              pure ((parent != (0 : UInt64)) && (row.origin == (0 : UInt64)))))
+          pure r10)
+        else (do
+          pure false))
+      let ok := r9
+      let seq := ((seq + row.skip) + (1 : UInt64))
+      let rank := (rank + (1 : UInt64))
+      seq_scan.loop2 src total at_ ok rank word end_ seq fuel
+    else pure (at_, ok, rank, seq)
+
+def seq_scan.loop1 (src : Array UInt8) (actors : VarintValue) (total : VarintValue) (at_ : UInt32) (ok : Bool) (rank : UInt64) (actor : UInt64) : Nat → Option (UInt32 × Bool × UInt64 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if ((ok && (at_ != (0 : UInt32))) && (decide (actor < actors.value))) then do
+      let r4 ← enc_get src at_ fuel
+      let word : VarintValue := r4
+      let r5 ← enc_get src word.next fuel
+      let block : VarintValue := r5
+      let at_ := block.next
+      let ok := ((decide (word.value <= DOT_SEQ_MAX)) && (decide (block.value <= (total.value - rank))))
+      let end_ : UInt64 := (rank + block.value)
+      let seq : UInt64 := (0 : UInt64)
+      let (at_, ok, rank, seq) ← seq_scan.loop2 src total at_ ok rank word end_ seq fuel
+      let actor := (actor + (1 : UInt64))
+      seq_scan.loop1 src actors total at_ ok rank actor fuel
+    else pure (at_, ok, rank, actor)
+
+def seq_scan (src : Array UInt8) (fuel : Nat) : Option (Result_SeqHead_Error) := do
+  let r1 ← enc_open src ENC_SEQ fuel
+  let r2 ← enc_get src r1 fuel
+  let actors : VarintValue := r2
+  let r3 ← enc_get src actors.next fuel
+  let total : VarintValue := r3
+  let at_ : UInt32 := total.next
+  let ok : Bool := ((decide (actors.value <= (DOT_ACTOR_LIMIT.toUInt64))) && (decide (total.value <= (SEQ_SLOT.toUInt64))))
+  let rank : UInt64 := (0 : UInt64)
+  let actor : UInt64 := (0 : UInt64)
+  let (at_, ok, rank, actor) ← seq_scan.loop1 src actors total at_ ok rank actor fuel
+  pure (if (((ok && (at_ != (0 : UInt32))) && (at_ == (src.size.toUInt32))) && (rank == total.value)) then (Result_SeqHead_Error.Ok ({ actors := (actors.value.toUInt32), count := (total.value.toUInt32) } : SeqHead)) else (Result_SeqHead_Error.Err Error.Invalid))
+
+def seq_unref (code : UInt64) (rank : UInt32) (fuel : Nat) : Option (UInt64) := do
+  pure (if (code == (0 : UInt64)) then (0 : UInt64) else (if ((code &&& (1 : UInt64)) != (0 : UInt64)) then ((rank.toUInt64) - (code / (2 : UInt64))) else (((rank.toUInt64) + (code / (2 : UInt64))) + (1 : UInt64))))
+
+def seq_fill.loop2 (nodes : Array SeqNode) (src : Array UInt8) (at_ : UInt32) (rank : UInt32) (actor : UInt32) (end_ : UInt32) (seq : UInt64) : Nat → Option (Array SeqNode × UInt32 × UInt32 × UInt64)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (rank < end_)) then do
+      let r5 ← seq_row src at_ fuel
+      let row : SeqRow := r5
+      let at_ := row.next
+      let seq := ((seq + row.skip) + (1 : UInt64))
+      let r6 ← seq_unref (row.link >>> (4 : UInt64)) rank fuel
+      let parent : UInt64 := r6
+      let r7 ← dot_pack actor seq fuel
+      let r8 ← (
+        if ((row.link &&& SEQ_RIGHT) != (0 : UInt64)) then (do
+          let r9 ← seq_unref row.origin rank fuel
+          pure r9)
+        else (do
+          pure parent))
+      let nodes := nodes.setIfInBounds rank.toNat ({ id_ := r7, parent := parent, right := r8, value := row.value, flags := (row.link &&& SEQ_FLAGS) } : SeqNode)
+      let rank := (rank + (1 : UInt32))
+      seq_fill.loop2 nodes src at_ rank actor end_ seq fuel
+    else pure (nodes, at_, rank, seq)
+
+def seq_fill.loop1 (nodes : Array SeqNode) (vv : Array UInt64) (src : Array UInt8) (head : SeqHead) (at_ : UInt32) (rank : UInt32) (actor : UInt32) : Nat → Option (Array SeqNode × Array UInt64 × UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (actor < head.actors)) then do
+      let r3 ← enc_get src at_ fuel
+      let word : VarintValue := r3
+      let r4 ← enc_get src word.next fuel
+      let block : VarintValue := r4
+      let at_ := block.next
+      let vv := vv.setIfInBounds actor.toNat word.value
+      let end_ : UInt32 := (rank + (block.value.toUInt32))
+      let seq : UInt64 := (0 : UInt64)
+      let (nodes, at_, rank, seq) ← seq_fill.loop2 nodes src at_ rank actor end_ seq fuel
+      let actor := (actor + (1 : UInt32))
+      seq_fill.loop1 nodes vv src head at_ rank actor fuel
+    else pure (nodes, vv, at_, rank, actor)
+
+def seq_fill.loop3 (nodes : Array SeqNode) (head : SeqHead) (i : UInt32) : Nat → Option (Array SeqNode × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < head.count)) then do
+      let parent : UInt64 := (nodes.getD i.toNat (default : SeqNode)).parent
+      let right : UInt64 := (nodes.getD i.toNat (default : SeqNode)).right
+      let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : SeqNode)) with parent := (if (parent == (0 : UInt64)) then (0 : UInt64) else (nodes.getD ((parent - (1 : UInt64)).toUInt32).toNat (default : SeqNode)).id_) }
+      let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : SeqNode)) with right := (if (right == (0 : UInt64)) then (0 : UInt64) else (nodes.getD ((right - (1 : UInt64)).toUInt32).toNat (default : SeqNode)).id_) }
+      let i := (i + (1 : UInt32))
+      seq_fill.loop3 nodes head i fuel
+    else pure (nodes, i)
+
+def seq_fill (nodes : Array SeqNode) (vv : Array UInt64) (src : Array UInt8) (head : SeqHead) (fuel : Nat) : Option (Unit × Array SeqNode × Array UInt64) := do
+  let r1 ← enc_get src ENC_HEAD fuel
+  let r2 ← enc_get src r1.next fuel
+  let at_ : UInt32 := r2.next
+  let rank : UInt32 := (0 : UInt32)
+  let actor : UInt32 := (0 : UInt32)
+  let (nodes, vv, at_, rank, actor) ← seq_fill.loop1 nodes vv src head at_ rank actor fuel
+  let i : UInt32 := (0 : UInt32)
+  let (nodes, i) ← seq_fill.loop3 nodes head i fuel
+  pure ((), nodes, vv)
+
+def seq_decode (nodes : Array SeqNode) (vv : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_Error × Array SeqNode × Array UInt64) := do
+  let r1 ← seq_scan src fuel
+  let (r2, nodes, vv) ← (match r1 with
+    | (.Err e) => (do
+      pure ((Result_u32_Error.Err e), nodes, vv))
+    | (.Ok head) => (do
+      let (r3, nodes, vv) ← (
+        if (head.actors != (vv.size.toUInt32)) then (do
+          pure ((Result_u32_Error.Err Error.ShapeMismatch), nodes, vv))
+        else (do
+          let (r4, nodes, vv) ← (
+            if (decide (head.count > (nodes.size.toUInt32))) then (do
+              pure ((Result_u32_Error.Err Error.Full), nodes, vv))
+            else (do
+              let (r5, nodes, vv) ← seq_fill nodes vv src head fuel
+              pure ((Result_u32_Error.Ok head.count), nodes, vv)))
+          pure (r4, nodes, vv)))
+      pure (r3, nodes, vv)))
+  pure (r2, nodes, vv)
 
 end Oak.Stdlib.Crdt
