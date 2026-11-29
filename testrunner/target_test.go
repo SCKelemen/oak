@@ -25,18 +25,16 @@ TestArithmetic: (): () { test_check(double(u32(3)) == u32(6), u32(1)) }
 	if code := Main([]string{"--target", "freestanding/arm", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "no test harness") {
 		t.Fatalf("freestanding target: code %d, stderr %q", code, stderr.String())
 	}
-	stdout.Reset()
-	stderr.Reset()
-	if code := Main([]string{"--target", "linux/arm64", "--fuzz", ".", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "need the host target") {
-		t.Fatalf("foreign target with --fuzz: code %d, stderr %q", code, stderr.String())
-	}
-
-	// A foreign hosted target that differs from the host, whichever the host
-	// is; skipped where no toolchain can target it.
 	foreign := target.Target{OS: target.OSLinux, Arch: "arm64"}
 	if foreign.IsHost() {
 		foreign = target.Target{OS: target.OSLinux, Arch: "amd64"}
 	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := Main([]string{"--target", foreign.String(), "--fuzz", ".", dir}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "need the host target") {
+		t.Fatalf("foreign target with --fuzz: code %d, stderr %q", code, stderr.String())
+	}
+
 	if _, err := toolchain.Resolve(foreign, toolchain.Options{}, nil, nil); err != nil {
 		t.Skipf("no toolchain for %s: %v", foreign, err)
 	}

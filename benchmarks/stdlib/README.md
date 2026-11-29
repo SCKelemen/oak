@@ -36,6 +36,7 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bitset/count` | `bitset.count_ones` | `math/bits.OnesCount8` | — | 1 MiB of bytes with three high padding bits set in the final byte |
 | `sort/random`, `sort/sorted`, `sort/reversed` | `sort_span[u32]` (insertion sort to 16, heapsort above) | `slices.Sort` (pdqsort) | libc `qsort` | 100,000 u32 |
 | `varint/encode`, `varint/decode` | `varint_encode`/`varint_decode` (canonical LEB128) | `encoding/binary` `PutUvarint`/`Uvarint` | plain LEB128 loop | 1,000,000 u64, lengths 1..10 bytes uniform |
 | `encoding/base64_encode`, `encoding/base64_decode` | `base64_encode`/`base64_decode` (strict, padded) | `encoding/base64` `StdEncoding` | — | 16 MiB random bytes |

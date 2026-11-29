@@ -498,7 +498,7 @@ url_resolve_checked: (dst: [*]u8, base: []u8, reference: []u8): Result[u32, UrlE
 // before the first store; a parse error in either input leaves dst unchanged.
 // RFC 3986 §5.2 https://datatracker.ietf.org/doc/html/rfc3986#section-5.2
 pub url_resolve: (dst: [*]u8, base: []u8, reference: []u8): Result[u32, UrlError] {
-  len(dst) < len(base) + len(reference) + u32(1) ? { .Err(.DestinationTooSmall) } | { url_resolve_checked(dst, base, reference) }
+  u64(len(dst)) < u64(len(base)) + u64(1) + u64(len(reference)) ? { .Err(.DestinationTooSmall) } | { url_resolve_checked(dst, base, reference) }
 }
 
 // ---- queries ---------------------------------------------------------------

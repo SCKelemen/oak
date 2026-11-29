@@ -8274,7 +8274,7 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 // lowerWhile unrolls a counted loop: the condition must fold to a
 // constant before every iteration.
 func (lo *oakLowering) lowerWhile(loop *ast.WhileStatement) (string, bool) {
-	if lo.quantifierTrap != nil || lo.conditionalOperand {
+	if lo.quantifierTrap != nil {
 		return "sequential writes or iteration under a quantifier or short-circuit guard", false
 	}
 	form, has, reason := lo.breakForm(loop)
@@ -12190,10 +12190,12 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		}
 		inputs = thinned
 	}
+	checked := false
 	for _, env := range inputs {
 		if !lowering.inDomain(env) || (domain != nil && domain.eval(env)&1 == 0) {
 			continue
 		}
+		checked = true
 		got := evaluator.evaluate(asmTerm, env)
 		want := evaluator.evaluate(oakTerm, env)
 		if got != want {
@@ -12297,6 +12299,9 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	}
 	if abstractCalls {
 		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (abstract call applications remain undecided) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
+	}
+	if !checked {
+		return Verdict{Kind: VerdictTrusted, Message: fmt.Sprintf("asm unit %s: not verified (the bit-level decision exceeded its node budget, no completed witness in the input domain) — trusted per docs/spec/94-assembler.md §5", fn.Name)}
 	}
 	return Verdict{Kind: VerdictWitnessed, Message: fmt.Sprintf("asm unit %s: agrees with its Oak body on every witness input (evidence, not proof: the bit-level decision exceeded its node budget)", fn.Name)}
 }
