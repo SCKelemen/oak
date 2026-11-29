@@ -339,3 +339,13 @@ workload by median CPU. The short SAT-only controls showed little or
 inconsistent change. Each timed proof reproduced the same stdout and
 independently checked certificate.
 [Two paired batches, backend comparison, SAT controls and memory samples](combined-proof-runtime-arm64-2026-11-29.json).
+
+### Publishing packed constants to CNF term rows
+
+On the M5 Max, writing the packed literal directly into its term row reduced
+CNF lowering CPU by 9.0% on subtype completeness and 11.2% on subtype
+soundness. Across 82 paired complete proof processes with the publisher
+selected for Oak’s ARM64 backend, CPU fell by 1.64% and 0.87% respectively.
+The other three specification proofs ranged from 0.05% to 0.94% slower.
+The hosted C build and three generated one-bit controls are included in the
+[paired timing results](packed-literal-publication-arm64-2026-11-29.json).
