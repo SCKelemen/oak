@@ -281,3 +281,23 @@ func TestServerRejectsBadFrames(t *testing.T) {
 		t.Fatal("non-file URIs must be rejected")
 	}
 }
+
+// TestHoverOnADeclarationWithoutAValue checks hover over a declaration the
+// parser kept without its value while it is being typed (`a := (x: u8)`):
+// rendering it read the missing value and the server crashed.
+func TestHoverOnADeclarationWithoutAValue(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "main.oak")
+	source := "a := (x: u8)\n\nmain: (): i32 = {\n  b := (y: u8)\n  0\n}\n"
+	writeFile(t, path, source)
+	uri := fileURI(path)
+	c := startServer(t)
+	c.request("initialize", map[string]interface{}{"capabilities": map[string]interface{}{}})
+	c.notify("initialized", map[string]interface{}{})
+	c.notify("textDocument/didOpen", map[string]interface{}{"textDocument": map[string]interface{}{"uri": uri, "languageId": "oak", "version": 1, "text": source}})
+	c.awaitDiagnostics(uri)
+	for _, at := range []lsp.Position{{Line: 0, Character: 0}, {Line: 3, Character: 2}} {
+		// The request must be answered; a crash ends the session instead.
+		c.request("textDocument/hover", map[string]interface{}{"textDocument": map[string]string{"uri": uri}, "position": at})
+	}
+}
