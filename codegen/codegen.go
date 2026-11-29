@@ -247,6 +247,7 @@ func (cg *CodeGenerator) SetSourceText(text string) {
 // Generate generates C code from an Oak program
 func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChecker) (string, error) {
 	if tc != nil {
+		cg.typeChecker = tc
 		cg.refinementName = tc.RefinementApplicationName
 	}
 	cg.output.Reset()

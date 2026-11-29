@@ -141,23 +141,7 @@ func atomExpression(atom string) ast.Expression {
 // instantiation name. Array syntax ([4]u8, []u8, [*]u8) is not an
 // application: the template registry disambiguates, as in the checker.
 func (em *emitter) applicationName(expr ast.Expression) (string, bool) {
-	name, args, ok := flattenApplication(expr)
-	if !ok || len(args) == 0 {
-		return "", false
-	}
-	template, declared := em.adts[name]
-	if !declared || len(template.TypeParams) != len(args) {
-		return "", false
-	}
-	atoms := make([]string, 0, len(args))
-	for _, arg := range args {
-		atom, okAtom := em.atomOf(arg)
-		if !okAtom {
-			return "", false
-		}
-		atoms = append(atoms, atom)
-	}
-	return typechecker.Instantiation{ADT: name, Args: atoms}.MangledName(), true
+	return em.tc.ADTApplicationName(expr)
 }
 
 func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
@@ -178,51 +162,6 @@ func flattenApplication(expr ast.Expression) (string, []ast.Expression, bool) {
 		return name, append(args, e.Index), true
 	}
 	return "", nil, false
-}
-
-// atomOf is the mangled spelling of one type argument.
-func (em *emitter) atomOf(expr ast.Expression) (string, bool) {
-	switch e := expr.(type) {
-	case *ast.Identifier:
-		if _, isPrimitive := primitiveLean[e.Value]; isPrimitive {
-			return e.Value, true
-		}
-		return normalizePrimitive(e.Value), e.Value != ""
-	case *ast.IntegerLiteral:
-		return fmt.Sprintf("%d", e.Value), true
-	case *ast.IndexExpression:
-		return em.applicationName(e)
-	}
-	return "", false
-}
-
-// atomOfType is the mangled spelling of a checked type argument.
-func atomOfType(typ typechecker.Type) (string, bool) {
-	switch t := typ.(type) {
-	case *typechecker.PrimitiveType:
-		return normalizePrimitive(t.Name), true
-	case *typechecker.BoolType:
-		return "Bool", true
-	case *typechecker.ADTType:
-		return t.Name, true
-	case *typechecker.RecordType:
-		if t.Name != "" {
-			return t.Name, true
-		}
-	case *typechecker.ConstIntType:
-		return fmt.Sprintf("%d", t.Value), true
-	case *typechecker.GenericType:
-		atoms := make([]string, 0, len(t.TypeArgs))
-		for _, arg := range t.TypeArgs {
-			atom, ok := atomOfType(arg)
-			if !ok {
-				return "", false
-			}
-			atoms = append(atoms, atom)
-		}
-		return typechecker.Instantiation{ADT: t.Name, Args: atoms}.MangledName(), true
-	}
-	return "", false
 }
 
 // adtLeanName renders a known, non-template ADT as its Lean type name and
@@ -252,7 +191,7 @@ func (em *emitter) adtOfChecked(typ typechecker.Type) (string, bool) {
 			}
 			return "", false
 		}
-		mangled, ok := atomOfType(t)
+		mangled, ok := em.tc.ADTInstantiationName(t.Name, t.TypeArgs)
 		if !ok {
 			return "", false
 		}
@@ -266,7 +205,7 @@ func (em *emitter) adtOfChecked(typ typechecker.Type) (string, bool) {
 			}
 			return "", false
 		}
-		mangled, ok := atomOfType(&typechecker.GenericType{Name: t.ADTName, TypeArgs: t.TypeArgs})
+		mangled, ok := em.tc.ADTInstantiationName(t.ADTName, t.TypeArgs)
 		if !ok {
 			return "", false
 		}

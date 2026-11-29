@@ -2533,7 +2533,7 @@ func (em *emitter) conversion(name string, call *ast.InvocationExpression) (stri
 		// A checked conversion builds Result[target, Overflow]: Ok with the
 		// wrapped value when the source lies within the target's range,
 		// Err(Overflow) otherwise (docs/spec/20-types.md section 11.1).
-		resultName := typechecker.Instantiation{ADT: "Result", Args: []string{target, "Overflow"}}.MangledName()
+		resultName, _ := em.tc.ADTInstantiationName("Result", []typechecker.Type{&typechecker.PrimitiveType{Name: target}, &typechecker.ADTType{Name: "Overflow"}})
 		result, known := em.adtLeanName(resultName)
 		overflow, knownOverflow := em.adtLeanName("Overflow")
 		if !known || !knownOverflow {
