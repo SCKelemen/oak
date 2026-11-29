@@ -74,3 +74,14 @@ expression: (b: Bool): i32 = b ? { return 38 } | 7
 		t.Fatalf("calling the verified native functions: %v\n%s", err, out)
 	}
 }
+
+// This source can use the C fallback as a whole. EmitNative then returns the
+// C translation unit with no companion object for the system linker.
+func TestDarwinMixedReturnInSkippedOperand(t *testing.T) {
+	requireDarwinArm64Host(t)
+	const source = `main: (): i32 { _ = false && (true ? { return 9 } | true); 42 }`
+	comp := New().WithSource("skipped_return.oak", source).WithNativeBodies().WithNativeAsm()
+	if _, code, abnormal := buildAndRunFrom(t, "skipped_return", comp); abnormal || code != 42 {
+		t.Fatalf("mixed compilation exited %d, abnormal %t", code, abnormal)
+	}
+}
