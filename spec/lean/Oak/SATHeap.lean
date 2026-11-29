@@ -571,4 +571,92 @@ theorem heldDown_frame (activity : Nat → Nat) (size i : Nat) (s : State) (j v 
   rw [← sat_siftDown_agrees]
   exact swapDown_frame _ _ _ _ _ _
 
+
+/-- All live children follow their parent's priority for the given branching factor. -/
+def HeapOrdered (activity : Nat → Nat) (arity size : Nat) (s : State) : Prop :=
+  ∀ k, 0 < k → k < size → Dominates activity (s.heap ((k-1)/arity)) (s.heap k)
+
+private theorem upParent_lt (arity k : Nat) (positive : 0 < k) : (k-1)/arity < k :=
+  Nat.lt_of_le_of_lt (Nat.div_le_self _ _) (by omega)
+
+/-- Only the edge entering the moving node may be unordered. Its parent can
+    safely slide down because it dominates every child of the moving node. -/
+private structure UpGap (act : Nat → Nat) (arity size i : Nat) (s : State) : Prop where
+  other : ∀ k, 0 < k → k < size → k ≠ i → Dominates act (s.heap ((k-1)/arity)) (s.heap k)
+  bridge : ∀ k, 0 < i → 0 < k → k < size → (k-1)/arity = i →
+    Dominates act (s.heap ((i-1)/arity)) (s.heap k)
+
+private theorem move_up_gap {act : Nat → Nat} {d n i : Nat} {s : State}
+    (live : i < n) (positive : 0 < i) (gap : UpGap act d n i s)
+    (wins : satBefore act (s.heap i) (s.heap ((i-1)/d)) = true) :
+    UpGap act d n ((i-1)/d) (swap s i ((i-1)/d)) := by
+  let p := (i-1)/d
+  have pi : p < i := upParent_lt d i positive
+  have ip : i ≠ p := Nat.ne_of_gt pi
+  have higher := dominates_of_win wins
+  change UpGap act d n p (swap s i p)
+  constructor
+  · intro k hk alive kp
+    by_cases ki : k = i
+    · subst k
+      change Dominates act ((swap s i p).heap p) ((swap s i p).heap i)
+      simpa only [swap_there, swap_here s ip] using higher
+    rw [swap_else s ki kp]
+    by_cases parentI : (k-1)/d = i
+    · rw [parentI, swap_here s ip]
+      exact gap.bridge k positive hk alive parentI
+    by_cases parentP : (k-1)/d = p
+    · rw [parentP, swap_there]
+      have ord := gap.other k hk alive ki
+      rw [parentP] at ord
+      exact dominates_trans higher ord
+    · rw [swap_else s parentI parentP]
+      exact gap.other k hk alive ki
+  · intro k hp hk alive pk
+    have grand : (p-1)/d < p := upParent_lt d p hp
+    rw [swap_else s (Nat.ne_of_lt (Nat.lt_trans grand pi)) (Nat.ne_of_lt grand)]
+    have ordered := gap.other p hp (by omega) (Nat.ne_of_lt pi)
+    by_cases ki : k = i
+    · subst k
+      rwa [swap_here s ip]
+    · have kp : k ≠ p := by have := upParent_lt d k hk; omega
+      rw [swap_else s ki kp]
+      exact dominates_trans ordered (pk ▸ gap.other k hk alive ki)
+
+private theorem swapUp_closes_gap (act : Nat → Nat) (d n i : Nat) (s : State)
+    (live : i < n) (gap : UpGap act d n i s) :
+    HeapOrdered act d n (swapUp (satBefore act) i s d) := by
+  induction i using Nat.strongRecOn generalizing s with
+  | ind i ih =>
+    cases i with
+    | zero =>
+      rw [swapUp]
+      exact fun k hk alive => gap.other k hk alive (Nat.ne_of_gt hk)
+    | succ i =>
+      rw [swapUp]
+      split
+      next wins =>
+        have smaller := Nat.lt_succ_of_le (Nat.div_le_self i d)
+        exact ih _ smaller _ (Nat.lt_trans smaller live) (move_up_gap live (by omega) gap wins)
+      next stops =>
+        intro k hk alive
+        by_cases ki : k = i+1
+        · subst k
+          simpa [Dominates] using stops
+        · exact gap.other k hk alive ki
+
+/-- Appending a variable to an ordered heap and sifting it up restores the
+    priority order on every live edge, including ties in activity. -/
+theorem heldUp_insert_ordered (activity : Nat → Nat) (arity size : Nat) (s : State)
+    (ordered : HeapOrdered activity arity size s) :
+    HeapOrdered activity arity (size+1) (heldUp (satBefore activity) size s arity) := by
+  rw [← sat_sift_agrees activity size s arity]
+  apply swapUp_closes_gap _ _ _ _ _ (by omega)
+  constructor
+  · intro k positive live other
+    exact ordered k positive (by omega)
+  · intro k _ positive live parent
+    have := upParent_lt arity k positive
+    omega
+
 end Oak.SATHeap
