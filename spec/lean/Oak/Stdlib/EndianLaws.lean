@@ -11,10 +11,33 @@ same guard, byte order, result, and caller-owned storage.
 
 namespace Oak.Stdlib.Endian
 
+/-- The guard every codec evaluates first is the core prelude's range
+predicate, and it is exactly a nonwrapping natural-number range check: the
+sum is in `Nat`, so no `u32` offset can wrap it into acceptance. -/
+theorem index_range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
+    index_range_fits length offset width fuel = some true ↔
+      offset.toNat + width.toNat ≤ length.toNat := by
+  by_cases hoff : offset > length
+  · have hnat : length.toNat < offset.toNat := UInt32.lt_iff_toNat_lt.mp hoff
+    simp [index_range_fits, hoff]
+    omega
+  · have hle : offset ≤ length := by
+      change ¬ length < offset at hoff
+      rw [UInt32.lt_iff_toNat_lt] at hoff
+      rw [UInt32.le_iff_toNat_le]
+      omega
+    have hsub : (length - offset).toNat = length.toNat - offset.toNat :=
+      UInt32.toNat_sub_of_le _ _ hle
+    simp only [index_range_fits, hoff, decide_false, Bool.false_eq_true, ↓reduceIte,
+      pure, Option.some.injEq, decide_eq_true_eq]
+    rw [UInt32.le_iff_toNat_le, hsub]
+    have : offset.toNat ≤ length.toNat := UInt32.le_iff_toNat_le.mp hle
+    omega
+
 /-- Every rejected little-endian 16-bit write preserves the full destination. -/
 theorem write_u16_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt16) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 2 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 2 fuel = some false) :
     write_u16_le dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u16_le, h]
@@ -22,7 +45,7 @@ theorem write_u16_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
 /-- Every rejected big-endian 16-bit write preserves the full destination. -/
 theorem write_u16_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt16) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 2 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 2 fuel = some false) :
     write_u16_be dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u16_be, h]
@@ -30,7 +53,7 @@ theorem write_u16_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
 /-- Every rejected little-endian 32-bit write preserves the full destination. -/
 theorem write_u32_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt32) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 4 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 4 fuel = some false) :
     write_u32_le dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u32_le, h]
@@ -38,7 +61,7 @@ theorem write_u32_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
 /-- Every rejected big-endian 32-bit write preserves the full destination. -/
 theorem write_u32_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt32) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 4 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 4 fuel = some false) :
     write_u32_be dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u32_be, h]
@@ -46,7 +69,7 @@ theorem write_u32_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
 /-- Every rejected little-endian 64-bit write preserves the full destination. -/
 theorem write_u64_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt64) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 8 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 8 fuel = some false) :
     write_u64_le dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u64_le, h]
@@ -54,7 +77,7 @@ theorem write_u64_le_failure_atomic (dst : Array UInt8) (offset : UInt32)
 /-- Every rejected big-endian 64-bit write preserves the full destination. -/
 theorem write_u64_be_failure_atomic (dst : Array UInt8) (offset : UInt32)
     (value : UInt64) (fuel : Nat)
-    (h : range_fits dst.size.toUInt32 offset 8 fuel = some false) :
+    (h : index_range_fits dst.size.toUInt32 offset 8 fuel = some false) :
     write_u64_be dst offset value fuel =
       some (.Err .BufferTooSmall, dst) := by
   simp [write_u64_be, h]
@@ -72,7 +95,7 @@ theorem read_u32_be_example :
 
 /-- Rejected reads return the same recoverable error and perform no access. -/
 theorem read_u64_le_failure (src : Array UInt8) (offset : UInt32) (fuel : Nat)
-    (h : range_fits src.size.toUInt32 offset 8 fuel = some false) :
+    (h : index_range_fits src.size.toUInt32 offset 8 fuel = some false) :
     read_u64_le src offset fuel = some (.Err .BufferTooSmall) := by
   simp [read_u64_le, h]
 

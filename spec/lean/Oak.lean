@@ -208,6 +208,8 @@ import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
 import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
+import Oak.Stdlib.Utf8Extracted
+import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.PathExtracted

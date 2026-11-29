@@ -99,7 +99,7 @@ var leanStdlibPackages = []struct {
 }{
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
 	{name: "bitset", file: "BitsetExtracted.lean", namespace: "Oak.Stdlib.Bitset"},
-	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian", deps: []string{"bytes"}},
+	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian"},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
 drive_peek: (cursor: [*]Cursor, storage: []u8): []u8 = peek(cursor, storage)
 `},
@@ -131,11 +131,15 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	// into a span, and the f32/f64 rows of 20-types.md section 11.3.4.
 	{name: "floatkernels", file: "FloatKernelsExtracted.lean", namespace: "Oak.Stdlib.FloatKernels", source: leanFloatKernelsSource},
 	{name: "unicode", file: "UnicodeExtracted.lean", namespace: "Oak.Stdlib.Unicode"},
-	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "unicode"}},
+	// utf8 is the leaf under the text packages (docs/spec/72-utf8.md): its
+	// scalar operations and the Table 3-7 kernel, under the flat spellings
+	// stdlib.FlatText gives them.
+	{name: "utf8", file: "Utf8Extracted.lean", namespace: "Oak.Stdlib.Utf8"},
+	{name: "strings", file: "StringsExtracted.lean", namespace: "Oak.Stdlib.Strings", deps: []string{"bytes", "unicode", "utf8"}},
 	{name: "url", file: "UrlExtracted.lean", namespace: "Oak.Stdlib.Url"},
-	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "unicode", "strings"}},
-	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "unicode", "strings"}},
-	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "unicode", "strings"}},
+	{name: "path", file: "PathExtracted.lean", namespace: "Oak.Stdlib.Path", deps: []string{"bytes", "unicode", "utf8", "strings"}},
+	{name: "grapheme", file: "GraphemeExtracted.lean", namespace: "Oak.Stdlib.Grapheme", deps: []string{"bytes", "unicode", "utf8", "strings"}},
+	{name: "normalize", file: "NormalizeExtracted.lean", namespace: "Oak.Stdlib.Normalize", deps: []string{"bytes", "unicode", "utf8", "strings"}},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }
@@ -155,20 +159,20 @@ func leanStdlibProgram(t *testing.T, name string, deps []string, driver, source_
 	source.WriteString(stdlib.Prelude)
 	source.WriteString("\n")
 	for _, dep := range deps {
-		text, ok := stdlib.Packages[dep]
+		text, ok := stdlib.FlatText(dep)
 		if !ok {
 			t.Fatalf("no standard library package %q", dep)
 		}
-		source.WriteString(stdlib.Flatten(text))
+		source.WriteString(text)
 		source.WriteString("\n")
 	}
 	packageText := source_
 	if packageText == "" {
-		text, ok := stdlib.Packages[name]
+		text, ok := stdlib.FlatText(name)
 		if !ok {
 			t.Fatalf("no standard library package %q", name)
 		}
-		packageText = stdlib.Flatten(text)
+		packageText = text
 	}
 	source.WriteString(packageText)
 	source.WriteString("\n")

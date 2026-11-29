@@ -4,11 +4,9 @@ package bytes
 pub CopyError: type = | DestinationTooSmall
 pub RangeError: type = | OutOfBounds
 
-// Subtraction is evaluated only after validating offset, so offset + width
-// never needs to be formed and cannot wrap.
-pub range_fits: (length: u32, offset: u32, width: u32): Bool {
-  offset > length ? false | width <= length - offset
-}
+// The core prelude's non-wrapping range predicate under its package name:
+// offset + width is never formed, so it cannot wrap.
+pub range_fits: (length: u32, offset: u32, width: u32): Bool = index_range_fits(length, offset, width)
 
 // Copies the whole source or leaves the destination unchanged.
 pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {

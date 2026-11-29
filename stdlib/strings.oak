@@ -3,13 +3,14 @@ package strings
 
 import("bytes")
 import("unicode")
+import("utf8")
 
 pub TextError: type = InvalidEncoding | InvalidScalar | OutOfBounds | DestinationTooSmall | SizeOverflow | EmptySeparator | Empty
 pub TextScalar: type = struct { value: u32, next: u32 }
 pub TextRange: type = struct { start: u32, end: u32 }
 pub TextSplitCursor: type = struct { next: u32, done: Bool }
 
-pub unicode_is_scalar: (value: u32): Bool = value <= u32(1114111) && (value < u32(55296) || value > u32(57343))
+pub unicode_is_scalar: (value: u32): Bool = utf8.is_scalar(value)
 pub unicode_is_space: (value: u32): Bool = (value >= u32(9) && value <= u32(13)) || value == u32(32) || value == u32(133) || value == u32(160) || value == u32(5760) || (value >= u32(8192) && value <= u32(8202)) || value == u32(8232) || value == u32(8233) || value == u32(8239) || value == u32(8287) || value == u32(12288)
 pub ascii_lower: (value: u8): u8 = value >= u8(65) && value <= u8(90) ? value + u8(32) | value
 pub ascii_upper: (value: u8): u8 = value >= u8(97) && value <= u8(122) ? value - u8(32) | value
@@ -21,79 +22,18 @@ pub text_is_ascii: (src: []u8): Bool {
   }
   valid
 }
-pub utf8_width: (value: u32): u32 = value < u32(128) ? u32(1) | value < u32(2048) ? u32(2) | value < u32(65536) ? u32(3) | u32(4)
+pub utf8_width: (value: u32): u32 = utf8.scalar_width(value)
 pub utf16_width: (value: u32): u32 = value < u32(65536) ? u32(1) | u32(2)
 pub utf32_width: (value: u32): u32 = u32(1)
 
-// Well-formed UTF-8 (Unicode 17, Table 3-7) as tables. UTF8_LEAD maps a
-// lead byte to its sequence width in the low bits and, in the high bits, the
-// class of the range the second byte must fall in (UTF8_SECOND_LO/HI): 1
-// for ASCII, 0 for a byte that cannot start a sequence (a continuation byte,
-// the over-long leads C0/C1, or F5..FF). The ranges exclude over-long forms,
-// surrogates, and values above U+10FFFF, so a sequence the tables accept is
-// exactly a well-formed encoding of a Unicode scalar value.
-UTF8_LEAD: [256]u8 = [256]u8{
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  0, 0, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-  19, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 35, 3, 3, 52, 4, 4, 4, 68, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }
-UTF8_SECOND_LO: [8]u8 = [8]u8{ 128, 160, 128, 144, 128, 128, 128, 128 }
-UTF8_SECOND_HI: [8]u8 = [8]u8{ 191, 191, 159, 191, 143, 191, 191, 191 }
-
-// utf8_sequence_width: the width of the well-formed sequence that starts
-// with these bytes (bytes past the sequence are ignored), or 0 when there is
-// none. A one-byte sequence is ASCII.
-utf8_sequence_width: (first: u32, second: u32, third: u32, fourth: u32): u32 {
-  info: u32 = u32(UTF8_LEAD[first & u32(255)])
-  width: u32 = info & u32(7)
-  kind: u32 = (info >> u32(4)) & u32(7)
-  info == u32(0) ? u32(0) |
-  info == u32(1) ? u32(1) |
-  second < u32(UTF8_SECOND_LO[kind]) || second > u32(UTF8_SECOND_HI[kind]) ? u32(0) |
-  width == u32(2) ? u32(2) |
-  (third & u32(192)) != u32(128) ? u32(0) |
-  width == u32(3) ? u32(3) |
-  (fourth & u32(192)) != u32(128) ? u32(0) | u32(4)
-}
-
-// utf8_step_tail: the step for a position fewer than five bytes from the
-// end, where the loads stay checked and missing bytes read as zero (which
-// no table range accepts).
-utf8_step_tail: (src: []u8, at: u32): u32 {
-  remaining: u32 = len(src) - at
-  second: u32 = remaining > u32(1) ? u32(src[at + u32(1)]) | u32(0)
-  third: u32 = remaining > u32(2) ? u32(src[at + u32(2)]) | u32(0)
-  fourth: u32 = remaining > u32(3) ? u32(src[at + u32(3)]) | u32(0)
-  width: u32 = utf8_sequence_width(u32(src[at]), second, third, fourth)
-  width > remaining ? at | at + width
-}
-
-// utf8_step: the offset just past the well-formed scalar at `at`, or `at`
-// itself when the bytes there are not well-formed (a scalar always advances,
-// so equality is the failure signal). `at` must be below len(src). Away
-// from the end the four loads are proven in bounds by the guard.
-utf8_step: (src: []u8, at: u32): u32 {
-  len(src) >= u32(4) ? {
-    at < len(src) - u32(4) ? {
-      at + utf8_sequence_width(u32(src[at]), u32(src[at + u32(1)]), u32(src[at + u32(2)]), u32(src[at + u32(3)]))
-    } | { utf8_step_tail(src, at) }
-  } | { utf8_step_tail(src, at) }
-}
-
-// utf8_ascii_word: the eight bytes at `at` are all ASCII; false when fewer
-// than nine bytes remain, so the loads are proven in bounds by the guard.
-utf8_ascii_word: (src: []u8, at: u32): Bool {
-  len(src) >= u32(8) ? {
-    at < len(src) - u32(8) ? {
-      word: u64 = u64(src[at]) | (u64(src[at + u32(1)]) << u64(8)) | (u64(src[at + u32(2)]) << u64(16)) | (u64(src[at + u32(3)]) << u64(24)) | (u64(src[at + u32(4)]) << u64(32)) | (u64(src[at + u32(5)]) << u64(40)) | (u64(src[at + u32(6)]) << u64(48)) | (u64(src[at + u32(7)]) << u64(56))
-      (word & u64(9259542123273814144)) == u64(0)
-    } | { false }
-  } | { false }
-}
+// UTF-8 well-formedness belongs to the `utf8` package, a leaf this package
+// builds on (docs/spec/72-utf8.md): scalar values and their widths, the
+// scalar count, the first ill-formed byte. The `utf8_*` and
+// `unicode_is_scalar` names that only restate it are derived from the leaf.
+// `utf8_decode` and `utf8_encode` stay defined here because their results
+// are this package's `TextScalar` and `TextError`; the Table 3-7 kernel they
+// read (UTF8_LEAD, utf8_sequence_width) is the leaf's stdlib/utf8_table.oak,
+// compiled into this package so it inlines into the loads below.
 
 // utf8_decode_bytes: the scalar encoded by the sequence starting with these
 // bytes when it is well-formed and fits in `remaining` bytes.
@@ -139,7 +79,7 @@ pub utf16_decode: (src: []u16, offset: u32): Result[TextScalar, TextError] {
 pub utf32_decode: (src: []u32, offset: u32): Result[TextScalar, TextError] {
   offset > len(src) ? { .Err(.OutOfBounds) } | offset == len(src) ? { .Err(.Empty) } | {
     value: u32 = src[offset]
-    unicode_is_scalar(value) ? { .Ok(TextScalar { value: value, next: offset + u32(1) }) } | { .Err(.InvalidEncoding) }
+    utf8.is_scalar(value) ? { .Ok(TextScalar { value: value, next: offset + u32(1) }) } | { .Err(.InvalidEncoding) }
   }
 }
 pub text_decode_ok: (result: Result[TextScalar, TextError]): Bool = result ? | .Ok(value) => true | .Err(reason) => false
@@ -151,8 +91,8 @@ pub text_result_ok: (result: Result[u32, TextError]): Bool = result ? | .Ok(valu
 pub text_result_value: (result: Result[u32, TextError]): u32 = result ? | .Ok(value) => value | .Err(reason) => u32(4294967295)
 
 pub utf8_encode: (dst: [*]u8, offset: u32, value: u32): Result[u32, TextError] {
-  !unicode_is_scalar(value) ? { .Err(.InvalidScalar) } | {
-    width: u32 = utf8_width(value)
+  !utf8.is_scalar(value) ? { .Err(.InvalidScalar) } | {
+    width: u32 = utf8.scalar_width(value)
     !bytes.range_fits(len(dst), offset, width) ? { .Err(.DestinationTooSmall) } | {
       width == u32(1) ? { dst[offset] = u8_trunc_u32(value) } | {
         width == u32(2) ? { dst[offset] = u8_trunc_u32(u32(192) | (value >> u32(6))) } | {
@@ -172,7 +112,7 @@ pub utf8_encode: (dst: [*]u8, offset: u32, value: u32): Result[u32, TextError] {
   }
 }
 pub utf16_encode: (dst: [*]u16, offset: u32, value: u32): Result[u32, TextError] {
-  !unicode_is_scalar(value) ? { .Err(.InvalidScalar) } | {
+  !utf8.is_scalar(value) ? { .Err(.InvalidScalar) } | {
     width: u32 = utf16_width(value)
     !bytes.range_fits(len(dst), offset, width) ? { .Err(.DestinationTooSmall) } | {
       width == u32(1) ? { dst[offset] = u16_trunc_u32(value) } | {
@@ -185,7 +125,7 @@ pub utf16_encode: (dst: [*]u16, offset: u32, value: u32): Result[u32, TextError]
   }
 }
 pub utf32_encode: (dst: [*]u32, offset: u32, value: u32): Result[u32, TextError] {
-  !unicode_is_scalar(value) ? { .Err(.InvalidScalar) } | {
+  !utf8.is_scalar(value) ? { .Err(.InvalidScalar) } | {
     !bytes.range_fits(len(dst), offset, u32(1)) ? { .Err(.DestinationTooSmall) } | {
       dst[offset] = value
       .Ok(u32(1))
@@ -198,30 +138,11 @@ pub utf32_encode: (dst: [*]u32, offset: u32, value: u32): Result[u32, TextError]
 pub TextFault: type = struct { error: TextError, at: u32 }
 
 // utf8_first_error_at: the offset of the first ill-formed byte at or after
-// `start` — the lead of a sequence that is truncated, overlong, a
-// surrogate, too large, or a stray continuation — or len(src) when the
-// bytes from `start` on are well-formed (a `start` past the end included).
-// Total; one bounds-checked scalar decode per sequence. `utf8.locate` is
-// its vector twin and must agree with it byte for byte.
-pub utf8_first_error_at: (src: []u8, start: u32): u32 {
-  at: u32 = start
-  found: u32 = len(src)
-  stop: Bool = at >= len(src)
-  while !stop {
-    decoded: Result[TextScalar, TextError] = utf8_decode(src, at)
-    text_decode_ok(decoded) ? {
-      item: TextScalar = text_decoded(decoded)
-      at = item.next
-      stop = at >= len(src)
-    } | {
-      found = at
-      stop = true
-    }
-  }
-  found
-}
+// `start`, or len(src) when the bytes from `start` on are well-formed: the
+// utf8 package's `first_error_at` under its established spelling here.
+pub utf8_first_error_at: (src: []u8, start: u32): u32 = utf8.first_error_at(src, start)
 
-pub utf8_first_error: (src: []u8): u32 = utf8_first_error_at(src, u32(0))
+pub utf8_first_error: (src: []u8): u32 = utf8.first_error(src)
 
 // utf8_check: the scalar count of well-formed UTF-8, or the fault with the
 // offset of the first ill-formed byte.
@@ -245,24 +166,10 @@ pub utf8_check: (src: []u8): Result[u32, TextFault] {
   fault < len(src) ? { .Err(TextFault { error: .InvalidEncoding, at: fault }) } | { .Ok(count) }
 }
 
-pub utf8_count: (src: []u8): Result[u32, TextError] {
-  at: u32 = 0
-  count: u32 = 0
-  valid: Bool = true
-  while at < len(src) && valid {
-    utf8_ascii_word(src, at) ? {
-      at = at + u32(8)
-      count = count + u32(8)
-    } | {
-      next: u32 = utf8_step(src, at)
-      next == at ? { valid = false } | {
-        at = next
-        count = count + u32(1)
-      }
-    }
-  }
-  valid ? { .Ok(count) } | { .Err(.InvalidEncoding) }
-}
+// utf8_count: the utf8 package's scalar count with this package's error.
+pub utf8_count: (src: []u8): Result[u32, TextError] = utf8.count(src) ?
+  | .Ok(count) => .Ok(count)
+  | .Err(reason) => .Err(.InvalidEncoding)
 pub utf8_validate: (src: []u8): Bool = text_result_ok(utf8_count(src))
 
 pub utf8_to_utf16_size: (src: []u8): Result[u32, TextError] {
@@ -356,7 +263,7 @@ pub utf16_to_utf8_size: (src: []u16): Result[u32, TextError] {
     valid = text_decode_ok(decoded)
     valid ? { item: TextScalar = text_decoded(decoded)
       at = item.next
-      total = total + u64(utf8_width(item.value))
+      total = total + u64(utf8.scalar_width(item.value))
     }
   }
   !valid ? { .Err(.InvalidEncoding) } | total > u64(4294967295) ? { .Err(.SizeOverflow) } | { .Ok(u32_trunc_u64(total)) }
@@ -438,7 +345,7 @@ pub utf32_to_utf8_size: (src: []u32): Result[u32, TextError] {
     valid = text_decode_ok(decoded)
     valid ? { item: TextScalar = text_decoded(decoded)
       at = item.next
-      total = total + u64(utf8_width(item.value))
+      total = total + u64(utf8.scalar_width(item.value))
     }
   }
   !valid ? { .Err(.InvalidEncoding) } | total > u64(4294967295) ? { .Err(.SizeOverflow) } | { .Ok(u32_trunc_u64(total)) }
@@ -577,7 +484,7 @@ pub text_index_byte: (src: []u8, value: u8): Option[u32] {
 // Rune search returns a scalar index, never a byte index.
 pub text_index_rune: (src: []u8, value: u32): Option[u32] {
   text_require(src)
-  assert(unicode_is_scalar(value))
+  assert(utf8.is_scalar(value))
   at: u32 = 0
   index: u32 = 0
   found: Bool = false
@@ -765,7 +672,7 @@ pub text_case_size: (src: []u8, mode: u32): Result[u32, TextError] {
       mapping: unicode.UnicodeMapping = text_case_mapping(src, item, preceded, mode)
       i: u32 = 0
       while i < mapping.count {
-        total = total + u64(utf8_width(unicode.unicode_mapping_at(mapping, i)))
+        total = total + u64(utf8.scalar_width(unicode.unicode_mapping_at(mapping, i)))
         i = i + u32(1)
       }
       !unicode.unicode_is_case_ignorable(item.value) ? { preceded = unicode.unicode_is_cased(item.value) }
@@ -889,7 +796,7 @@ pub append_text: (builder: TextBuilder, dst: [*]u8, src: []u8): TextBuilder {
 }
 pub append_rune: (builder: TextBuilder, dst: [*]u8, value: u32): TextBuilder {
   assert(builder.length <= len(dst))
-  builder.status != u32(0) ? { builder } | !unicode_is_scalar(value) ? { text_builder_error(builder, .InvalidScalar) } | {
+  builder.status != u32(0) ? { builder } | !utf8.is_scalar(value) ? { text_builder_error(builder, .InvalidScalar) } | {
     encoded: Result[u32, TextError] = utf8_encode(dst, builder.length, value)
     !text_result_ok(encoded) ? { text_builder_error(builder, .DestinationTooSmall) } | {
       next: TextBuilder = builder
@@ -1093,7 +1000,7 @@ pub utf16_bytes_to_utf8_size: (src: []u8, big_endian: Bool): Result[u32, TextErr
     valid ? {
       item: TextScalar = text_decoded(decoded)
       at = item.next
-      total = total + utf8_width(item.value)
+      total = total + utf8.scalar_width(item.value)
     }
   }
   valid ? { .Ok(total) } | { .Err(.InvalidEncoding) }

@@ -11,17 +11,23 @@ these are not implementation-refinement or runtime aliasing proofs.
 
 namespace Oak.Stdlib.Bytes
 
+/-- `bytes.range_fits` is the core prelude's `index_range_fits` under its
+package name: one definition, two spellings. -/
+theorem range_fits_eq_index_range_fits (length offset width : UInt32) (fuel : Nat) :
+    range_fits length offset width fuel = index_range_fits length offset width fuel := by
+  simp [range_fits]
+
 /-- An offset beyond the logical length is rejected without ever forming the
 potentially wrapping sum `offset + width`. -/
 theorem range_fits_offset_past_end (length offset width : UInt32) (fuel : Nat)
     (h : offset > length) :
     range_fits length offset width fuel = some false := by
-  simp [range_fits, h]
+  simp [range_fits, index_range_fits, h]
 
 /-- A zero-width range at the end is valid. -/
 theorem range_fits_empty_at_end (length : UInt32) (fuel : Nat) :
     range_fits length length 0 fuel = some true := by
-  simp [range_fits]
+  simp [range_fits, index_range_fits]
 
 /-- A short destination is rejected before the copy loop and is returned
 byte-for-byte unchanged, independently of the available loop fuel. -/
@@ -127,7 +133,7 @@ theorem move_invalid_destination_atomic (storage : Array UInt8)
     (h : dst > storage.size.toUInt32) :
     move_within storage dst src count fuel =
       some (.Err .OutOfBounds, storage) := by
-  simp [move_within, range_fits, h]
+  simp [move_within, range_fits, index_range_fits, h]
 
 /-- Empty byte sequences compare equal. One fuel step evaluates the loop
 guard, independently of the remaining budget. -/
@@ -149,14 +155,15 @@ private theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
   rw [UInt32.toNat_ofNat']
   exact Nat.mod_eq_of_lt h
 
-/-- The range guard is exactly a nonwrapping natural-number range check.
-The sum here is in `Nat`, not wrapping `UInt32` arithmetic. -/
-theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
-    range_fits length offset width fuel = some true ↔
+/-- The core range predicate is exactly a nonwrapping natural-number range
+check, for every `u32` length, offset, and width: it never wraps. The sum
+here is in `Nat`, not wrapping `UInt32` arithmetic. -/
+theorem index_range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
+    index_range_fits length offset width fuel = some true ↔
       offset.toNat + width.toNat ≤ length.toNat := by
   by_cases hoff : offset > length
   · have hnat : length.toNat < offset.toNat := UInt32.lt_iff_toNat_lt.mp hoff
-    simp [range_fits, hoff]
+    simp [index_range_fits, hoff]
     omega
   · have hle : offset ≤ length := by
       change ¬ length < offset at hoff
@@ -165,11 +172,23 @@ theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
       omega
     have hsub : (length - offset).toNat = length.toNat - offset.toNat :=
       UInt32.toNat_sub_of_le _ _ hle
-    simp only [range_fits, hoff, decide_false, Bool.false_eq_true, ↓reduceIte,
+    simp only [index_range_fits, hoff, decide_false, Bool.false_eq_true, ↓reduceIte,
       pure, Option.some.injEq, decide_eq_true_eq]
     rw [UInt32.le_iff_toNat_le, hsub]
     have : offset.toNat ≤ length.toNat := UInt32.le_iff_toNat_le.mp hle
     omega
+
+/-- The predicate is total: it answers for every input and every fuel. -/
+theorem index_range_fits_total (length offset width : UInt32) (fuel : Nat) :
+    ∃ fits, index_range_fits length offset width fuel = some fits := by
+  simp [index_range_fits]
+
+/-- The package spelling inherits the exact nonwrapping characterization. -/
+theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
+    range_fits length offset width fuel = some true ↔
+      offset.toNat + width.toNat ≤ length.toNat := by
+  rw [range_fits_eq_index_range_fits]
+  exact index_range_fits_success_iff length offset width fuel
 
 /-- The remaining suffix of the offset-copy loop writes only its own interval. -/
 private theorem copy_at_loop_spec (src : Array UInt8) (offset : UInt32)
