@@ -2127,3 +2127,20 @@ mismatches. Oak, C and Go produced the same checksum.
 The medians cover 31 samples on an Apple M5 Max with resident inputs and
 uncontrolled core placement. The Oak and C lanes used Apple Clang 21 at
 `-O2`. The Go lane used Go 1.27.3. [Raw timings and checksums](slices-equal-u32-2026-11-29-m5max.json)
+
+## Searching 32-bit elements, 2026-11-29
+
+Each sample searches 32,768 resident views with lengths cycling from zero
+through 40. Every row has its own key. Rows cycle through a miss, a front
+hit, a back hit, and a pair of hits. Each backend checksums the returned
+indices, so choosing the wrong duplicate changes the result.
+
+| Median ns per search | Oak | Oak with a u64 key and comparator | C scalar loop | Go |
+| --- | ---: | ---: | ---: | ---: |
+| First occurrence | 4.21 | 4.24 | 4.46 | 5.21 |
+| Last occurrence | 6.16 | 5.95 | 5.95 | 4.84 |
+
+Oak's forward search had the lowest median on these inputs. The Go reverse
+loop had the lowest median for last occurrence. Go used `slices.Index` in the
+forward direction. All four implementations agreed in both directions over
+31 samples on the Apple M5 Max. [Raw timings, toolchains, and checksums](slices-find-u32-2026-11-29-m5max.json)
