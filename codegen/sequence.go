@@ -166,7 +166,7 @@ func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 		if _, ok := outArgument(e); ok {
 			return true
 		}
-		if _, _, ok := libraryCallTarget(e.Function); ok {
+		if _, _, ok := libraryCallTarget(e); ok {
 			return true
 		}
 		if cg.custodyTransitionOperand(e) != nil {
@@ -505,7 +505,7 @@ func (cg *CodeGenerator) calleeOperand(call *ast.InvocationExpression) ast.Expre
 		return nil
 	case *ast.IndexExpression:
 		if fn.Dot {
-			if _, _, isLibrary := libraryCallTarget(call.Function); isLibrary {
+			if _, _, isLibrary := libraryCallTarget(call); isLibrary {
 				return nil
 			}
 			return fn.Left
