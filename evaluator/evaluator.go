@@ -5,7 +5,6 @@ import (
 	"github.com/SCKelemen/oak/hostform"
 	"github.com/SCKelemen/oak/token"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1631,21 +1630,7 @@ func evalRecordLiteral(rl *ast.RecordLiteral, env *object.Environment) object.Ob
 	// left to right, the order the C backend sequences), never in the Go
 	// map's order: a side-effecting field expression must see the effects
 	// of the fields written before it.
-	names := make([]string, 0, len(rl.Fields))
-	for _, field := range rl.FieldOrder {
-		if _, present := rl.Fields[field.Name]; present {
-			names = append(names, field.Name)
-		}
-	}
-	if len(names) != len(rl.Fields) {
-		names = names[:0]
-		for name := range rl.Fields {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-	}
-	for _, fieldName := range names {
-		fieldExpr := rl.Fields[fieldName]
+	for fieldName, fieldExpr := range rl.FieldValues {
 		// Check if this looks like a type definition context
 		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
 		// In value contexts, field expressions are values

@@ -3,6 +3,8 @@ package ast
 import (
 	"bytes"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -260,6 +262,34 @@ func (rl *RecordLiteral) OrderedFields() []RecordField {
 		return nil
 	}
 	return rl.FieldOrder
+}
+
+// FieldValues visits the current expressions in written order. Rewrites
+// may replace the lookup-map values while preserving field names and order.
+// Legacy map-only literals use a deterministic order.
+func (rl *RecordLiteral) FieldValues(yield func(string, Expression) bool) {
+	if len(rl.FieldOrder) == len(rl.Fields) {
+		complete := true
+		for _, field := range rl.FieldOrder {
+			if _, present := rl.Fields[field.Name]; !present {
+				complete = false
+				break
+			}
+		}
+		if complete {
+			for _, field := range rl.FieldOrder {
+				if !yield(field.Name, rl.Fields[field.Name]) {
+					return
+				}
+			}
+			return
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(rl.Fields)) {
+		if !yield(name, rl.Fields[name]) {
+			return
+		}
+	}
 }
 
 func (rl *RecordLiteral) expressionNode()      {}

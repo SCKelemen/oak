@@ -4353,7 +4353,9 @@ func (tc *TypeChecker) checkRecordLiteral(expr *ast.RecordLiteral, expectedType 
 
 	fields := make(map[string]Type)
 	holdsBuffer := false
-	for name, fieldExpr := range expr.Fields {
+	// A field can contain a block that changes the facts available to
+	// later fields. Check values in the same order they execute.
+	for name, fieldExpr := range expr.FieldValues {
 		// Check if this looks like a type definition context
 		// In type definitions, field expressions are type annotations (identifiers like u8, i32)
 		// In value contexts, field expressions are values
