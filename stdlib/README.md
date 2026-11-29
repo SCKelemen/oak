@@ -97,7 +97,14 @@ over storage the caller owns and borrows as spans — a cursor record whose
 atomic cells are named through the span, plus an element array. Capacity is
 the storage span's length and must be a power of two no larger than 2^31;
 positions are monotone `u32` counters that wrap, and the slot is the
-position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`).
+position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`). The SPSC
+ring admits a single slot. The MPSC and MPMC rings need at least two, in
+both claim styles: a sequence cell that reads `pos + 1` holds an item, and
+with one slot that is also `pos + capacity`, the value that means free for
+the next round, so a full ring would accept a push over the item it holds.
+Their checks refuse a one-slot ring instead
+(`docs/spec/65-machine-memory.md` §1; the laws are in
+`spec/oak/stdlib_rings`).
 
 ```oak
 package main
@@ -122,7 +129,7 @@ produce: (n: u32): () {
 | `spsc_push[T](cursor, storage, item)` | producer only; `true` appends, `false` leaves a full ring unchanged; the slot write is released by the store of `tail` |
 | `spsc_pop[T](cursor, storage)` | consumer only; `Some(T)` removes the oldest item, `None` leaves an empty ring unchanged; the slot read precedes the release of `head` |
 | `spsc_count(cursor)` | items between the indices as this thread sees them |
-| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line |
+| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line, `N` at least two |
 | `mpsc_push[T](cursor, seqs, storage, item)` | any producer, concurrently; claims a position by compare-exchange on `tail`, publishes with a release of the slot's sequence; `false` when full |
 | `mpsc_pop[T](cursor, seqs, storage)` | the single consumer; `Some(T)` for the oldest published item, `None` otherwise; recycles the slot with a release of `seq = pos + capacity` |
 

@@ -1,0 +1,182 @@
+// The capacity laws of the concurrent rings (stdlib/rings.oak;
+// docs/spec/65-machine-memory.md section 1, "Ring capacity") as Oak
+// theorems: the arithmetic of the handshake for every position and
+// capacity, then the library itself at the smallest capacities its checks
+// admit. The rings that hand a slot over through its sequence cell need at
+// least two slots: no producer form is admitted into a slot that still
+// holds an item. The hand model
+// spec/lean/Oak/Rings.lean covers the claims and the publication order,
+// not this admission test, which is how a one-slot ring that lost items
+// passed it (v1 review 2026-11, stdlib-core finding 1). These laws state
+// the producer side; compiler/e2e_rings_capacity_test.go follows the items
+// through every pop and take form at the same capacities.
+package main
+import("rings")
+
+// The two admission tests of rings.oak as functions of the cell a producer
+// reads and the position it holds: the compare-exchange forms (mpsc_push,
+// mpmc_push) claim at a difference of zero and report full below zero; the
+// ticket forms (mpsc_publish, mpmc_publish) publish when the cell is equal.
+claim_reads: (seq: u32, pos: u32): i32 = i32_bits_u32(seq - pos)
+ticket_fits: (seq: u32, pos: u32): Bool = seq == pos
+
+// A slot claimed for position pos reads pos, and pos + 1 once it holds the
+// item. The producer one round on, at pos + capacity, reads the same cell
+// and is refused by both tests, at every position and every capacity from
+// two to 2^31: the positions wrap, the reading does not.
+occupied_slot_is_refused: theorem (pos: u32, capacity: u32) {
+  next: u32 = pos + capacity
+  capacity < u32(2) || capacity > u32(2147483648) ||
+    (claim_reads(pos, next) < 0 && !ticket_fits(pos, next) &&
+     claim_reads(pos + u32(1), next) < 0 && !ticket_fits(pos + u32(1), next))
+}
+
+// Why the bound is two: with one slot the cell that holds an item is the
+// cell the next position waits for, and both tests admit it.
+one_slot_is_admitted: theorem (pos: u32) {
+  next: u32 = pos + u32(1)
+  claim_reads(pos + u32(1), next) == 0 && ticket_fits(pos + u32(1), next)
+}
+
+// The rings themselves at two slots, the smallest capacity their checks
+// admit, placed at position base: every slot enqueue-ready for its
+// position in [base, base + 2), the state that base pushes and pops leave
+// behind. base runs over 0 and the 255 positions below 2^32, so the
+// claims, the stored sequences and the refused position wrap.
+mpsc_at: (cursor: [*]rings.MpscCursor, seqs: [*]rings.SeqCell, base: u32): () {
+  rings.mpsc_init(cursor, seqs)
+  atomic_store_relaxed(seqs[base & u32(1)].seq, base)
+  atomic_store_relaxed(seqs[(base + u32(1)) & u32(1)].seq, base + u32(1))
+  atomic_store_relaxed(cursor[0].tail, base)
+  cursor[0].head = base
+}
+
+mpmc_at: (cursor: [*]rings.MpmcCursor, seqs: [*]rings.SeqCell, base: u32): () {
+  rings.mpmc_init(cursor, seqs)
+  atomic_store_relaxed(seqs[base & u32(1)].seq, base)
+  atomic_store_relaxed(seqs[(base + u32(1)) & u32(1)].seq, base + u32(1))
+  atomic_store_relaxed(cursor[0].tail, base)
+  atomic_store_relaxed(cursor[0].head, base)
+}
+
+// Two pushes fill the ring. The third is refused and changes nothing: both
+// items are where they were written, both cells still read published, and
+// no position was claimed.
+mpsc_full_push_refused: (base: u32, item: u32): Bool {
+  state: [1]rings.MpscCursor
+  cells: [2]rings.SeqCell
+  data: [2]u32
+  cursor: [*]rings.MpscCursor = span(&state)
+  seqs: [*]rings.SeqCell = span(&cells)
+  storage: [*]u32 = span(&data)
+  mpsc_at(cursor, seqs, base)
+  first: Bool = rings.mpsc_push[u32](cursor, seqs, storage, item)
+  second: Bool = rings.mpsc_push[u32](cursor, seqs, storage, item + u32(1))
+  third: Bool = rings.mpsc_push[u32](cursor, seqs, storage, item + u32(2))
+  first && second && !third &&
+    storage[base & u32(1)] == item && storage[(base + u32(1)) & u32(1)] == item + u32(1) &&
+    atomic_load_relaxed(seqs[base & u32(1)].seq) == base + u32(1) &&
+    atomic_load_relaxed(seqs[(base + u32(1)) & u32(1)].seq) == base + u32(2) &&
+    atomic_load_relaxed(cursor[0].tail) == base + u32(2) && cursor[0].head == base
+}
+
+mpmc_full_push_refused: (base: u32, item: u32): Bool {
+  state: [1]rings.MpmcCursor
+  cells: [2]rings.SeqCell
+  data: [2]u32
+  cursor: [*]rings.MpmcCursor = span(&state)
+  seqs: [*]rings.SeqCell = span(&cells)
+  storage: [*]u32 = span(&data)
+  mpmc_at(cursor, seqs, base)
+  first: Bool = rings.mpmc_push[u32](cursor, seqs, storage, item)
+  second: Bool = rings.mpmc_push[u32](cursor, seqs, storage, item + u32(1))
+  third: Bool = rings.mpmc_push[u32](cursor, seqs, storage, item + u32(2))
+  first && second && !third &&
+    storage[base & u32(1)] == item && storage[(base + u32(1)) & u32(1)] == item + u32(1) &&
+    atomic_load_relaxed(seqs[base & u32(1)].seq) == base + u32(1) &&
+    atomic_load_relaxed(seqs[(base + u32(1)) & u32(1)].seq) == base + u32(2) &&
+    atomic_load_relaxed(cursor[0].tail) == base + u32(2) && atomic_load_relaxed(cursor[0].head) == base
+}
+
+mpsc_full_ring_refuses_push: theorem (back: u8, item: u8) { mpsc_full_push_refused(u32(0) - u32(back), u32(item)) }
+mpmc_full_ring_refuses_push: theorem (back: u8, item: u8) { mpmc_full_push_refused(u32(0) - u32(back), u32(item)) }
+
+// Tickets. The positions are passed as three consecutive claims hand them
+// out: base, base + 1, and base + 2, which shares the first one's slot. The
+// third ticket is refused while that slot is claimed for the first and
+// while it holds the first one's item; a published ticket does not publish
+// twice; and the two items are where they were written.
+mpsc_full_publish_refused: (base: u32, item: u32): Bool {
+  state: [1]rings.MpscCursor
+  cells: [2]rings.SeqCell
+  data: [2]u32
+  cursor: [*]rings.MpscCursor = span(&state)
+  seqs: [*]rings.SeqCell = span(&cells)
+  storage: [*]u32 = span(&data)
+  mpsc_at(cursor, seqs, base)
+  early: Bool = rings.mpsc_publish[u32](seqs, storage, base + u32(2), item + u32(2))
+  second: Bool = rings.mpsc_publish[u32](seqs, storage, base + u32(1), item + u32(1))
+  first: Bool = rings.mpsc_publish[u32](seqs, storage, base, item)
+  third: Bool = rings.mpsc_publish[u32](seqs, storage, base + u32(2), item + u32(2))
+  twice: Bool = rings.mpsc_publish[u32](seqs, storage, base, item + u32(3))
+  !early && second && first && !third && !twice &&
+    storage[base & u32(1)] == item && storage[(base + u32(1)) & u32(1)] == item + u32(1) &&
+    atomic_load_relaxed(seqs[base & u32(1)].seq) == base + u32(1) &&
+    atomic_load_relaxed(seqs[(base + u32(1)) & u32(1)].seq) == base + u32(2)
+}
+
+mpmc_full_publish_refused: (base: u32, item: u32): Bool {
+  state: [1]rings.MpmcCursor
+  cells: [2]rings.SeqCell
+  data: [2]u32
+  cursor: [*]rings.MpmcCursor = span(&state)
+  seqs: [*]rings.SeqCell = span(&cells)
+  storage: [*]u32 = span(&data)
+  mpmc_at(cursor, seqs, base)
+  early: Bool = rings.mpmc_publish[u32](seqs, storage, base + u32(2), item + u32(2))
+  second: Bool = rings.mpmc_publish[u32](seqs, storage, base + u32(1), item + u32(1))
+  first: Bool = rings.mpmc_publish[u32](seqs, storage, base, item)
+  third: Bool = rings.mpmc_publish[u32](seqs, storage, base + u32(2), item + u32(2))
+  twice: Bool = rings.mpmc_publish[u32](seqs, storage, base, item + u32(3))
+  !early && second && first && !third && !twice &&
+    storage[base & u32(1)] == item && storage[(base + u32(1)) & u32(1)] == item + u32(1) &&
+    atomic_load_relaxed(seqs[base & u32(1)].seq) == base + u32(1) &&
+    atomic_load_relaxed(seqs[(base + u32(1)) & u32(1)].seq) == base + u32(2)
+}
+
+mpsc_full_ring_refuses_publish: theorem (back: u8, item: u8) { mpsc_full_publish_refused(u32(0) - u32(back), u32(item)) }
+mpmc_full_ring_refuses_publish: theorem (back: u8, item: u8) { mpmc_full_publish_refused(u32(0) - u32(back), u32(item)) }
+
+// The SPSC ring has no sequence cells: full is tail - head == capacity, so
+// one slot is a legal capacity. A one-slot ring takes one item, refuses a
+// second push and a reservation, shows the item to the zero-copy run, and
+// has room again once the run is consumed.
+spsc_one_slot_trace: (base: u32, item: u32): Bool {
+  state: [1]rings.SpscCursor
+  batch_state: [1]rings.SpscProducerBatch
+  data: [1]u32
+  cursor: [*]rings.SpscCursor = span(&state)
+  batch: [*]rings.SpscProducerBatch = span(&batch_state)
+  atomic_store_relaxed(cursor[0].head, base)
+  atomic_store_relaxed(cursor[0].tail, base)
+  cursor[0].head_seen = base
+  cursor[0].tail_seen = base
+  first: Bool = rings.spsc_push[u32](cursor, span(&data), item)
+  second: Bool = rings.spsc_push[u32](cursor, span(&data), item + u32(1))
+  reserved: Bool = rings.spsc_reserve(cursor, batch, u32(1), u32(1))
+  seen: u32 = u32(0)
+  held: u32 = item + u32(1)
+  {
+    visible: []u32 = rings.spsc_run[u32](cursor, view(&data))
+    seen = len(visible)
+    seen == u32(1) ? { held = visible[0] }
+  }
+  taken: Bool = rings.spsc_consume[u32](cursor, span(&data), seen)
+  again: Bool = rings.spsc_push[u32](cursor, span(&data), item + u32(2))
+  first && !second && !reserved && seen == u32(1) && held == item && taken && again &&
+    rings.spsc_count(cursor) == u32(1)
+}
+
+spsc_one_slot_holds_one_item: theorem (back: u8, item: u8) { spsc_one_slot_trace(u32(0) - u32(back), u32(item)) }
+
+main: (): i32 = 0
