@@ -51,6 +51,9 @@ var sourceSurfaceEvidence = map[string]sourceSurfaceEvidenceRecord{
 	"Standard-library architecture: package layers, explicit storage/effects, public contract, proof-directed optimization": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_test.go"},
 	},
+	"Qualified `bits`: counting, rotation, reversal, powers of two, and multiword arithmetic at explicit `u8`..`u64` widths": {
+		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_bits_package_test.go"},
+	},
 	"Qualified `bytes`: ranges, copying/movement, equality, ordering, and search": {
 		Lane: sourceSurfaceNative, Files: []string{"compiler/e2e_stdlib_bytes_package_test.go"},
 	},

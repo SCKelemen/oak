@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -722,11 +723,24 @@ func bitsArm64Functions(assembly string) map[string][]string {
 // At -O2 clang selects the AArch64 instruction for each portable body: the
 // performance claim of docs/spec/74-bits.md section 3, pinned where a clang
 // that targets AArch64 is present. The equalities themselves are decided in
-// spec/oak/stdlib_bits.
+// spec/oak/stdlib_bits. Instruction selection belongs to the C compiler, so
+// the pin holds only for the releases it was observed on (Apple clang 21,
+// LLVM 23); an older clang skips rather than fails.
 func TestStdlibBitsArm64InstructionSelection(t *testing.T) {
 	clang, err := exec.LookPath("clang")
 	if err != nil {
 		t.Skip("no clang on PATH")
+	}
+	banner, err := exec.Command(clang, "--version").Output()
+	if err != nil {
+		t.Skipf("clang --version: %v", err)
+	}
+	version := regexp.MustCompile(`clang version (\d+)`).FindSubmatch(banner)
+	if version == nil {
+		t.Skipf("unrecognized clang banner: %s", banner)
+	}
+	if major, err := strconv.Atoi(string(version[1])); err != nil || major < 21 {
+		t.Skipf("clang %s predates the releases this selection was observed on", version[1])
 	}
 	code, err := bitsModule(t, false, nil, 1).WithTarget(target.Target{OS: target.OSLinux, Arch: target.ArchArm64}).EmitC().Get()
 	if err != nil {
@@ -798,6 +812,135 @@ func TestStdlibBitsArm64InstructionSelection(t *testing.T) {
 		}
 		if len(body) > want.limit {
 			t.Errorf("oak_bits__%s is %d instructions, want at most %d: %v", want.function, len(body), want.limit, body)
+		}
+	}
+}
+
+// The committed extraction, run by Lean, computes the values Go's math/bits
+// does: the model BitsLaws.lean reasons about is executable and agrees with
+// the reference the compiled package is held to. Needs the Lean toolchain
+// (`lake` on PATH or under ~/.elan/bin); the module is built on demand.
+func TestLeanStdlibBitsFaithful(t *testing.T) {
+	skipInShort(t)
+	lake := findLake()
+	if lake == "" {
+		t.Skip("lake not found (PATH or ~/.elan/bin); the faithfulness check needs the Lean toolchain")
+	}
+	root, err := filepath.Abs(filepath.Join("..", "spec", "lean"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var driver strings.Builder
+	driver.WriteString(`import Oak.Stdlib.BitsExtracted
+open Oak.Stdlib.Bits
+
+def line (values : List (Option Nat)) : String :=
+  " ".intercalate (values.map fun | some v => toString v | none => "none")
+
+def flag (b : Bool) : Nat := if b then 1 else 0
+
+`)
+	var want []string
+	emit := func(expected []uint64, terms []string) {
+		fields := make([]string, len(expected))
+		for i, v := range expected {
+			fields[i] = fmt.Sprint(v)
+		}
+		want = append(want, strings.Join(fields, " "))
+		// One definition per case keeps each within Lean's compiler budget.
+		fmt.Fprintf(&driver, "def case%d : String := line [%s]\n\n", len(want)-1, strings.Join(terms, ", "))
+	}
+	state := bitsRandomSeed
+	for _, w := range bitsWidths {
+		values := bitsBoundaryValues(w)
+		for i := 0; i < 24; i++ {
+			state = bitsStep(state)
+			values = append(values, (state>>(state&31))&bitsMask(w))
+		}
+		for i, x := range values {
+			lit := fmt.Sprintf("(%d : UInt%d)", x, w)
+			count := bitsRotationCounts[i%len(bitsRotationCounts)]
+			expected := []uint64{
+				bitsRefCountOnes(w, x), bitsRefLeadingZeros(w, x), bitsRefTrailingZeros(w, x), bitsRefBitLen(w, x),
+				bitsRefReverseBits(w, x), bitsRefRotate(w, x, count, false), bitsRefRotate(w, x, count, true),
+				bitsFlag(bitsRefIsPowerOfTwo(x)),
+			}
+			terms := []string{
+				fmt.Sprintf("(count_ones_u%d %s 8).map (·.toNat)", w, lit),
+				fmt.Sprintf("(leading_zeros_u%d %s 8).map (·.toNat)", w, lit),
+				fmt.Sprintf("(trailing_zeros_u%d %s 8).map (·.toNat)", w, lit),
+				fmt.Sprintf("(bit_len_u%d %s 8).map (·.toNat)", w, lit),
+				fmt.Sprintf("(reverse_bits_u%d %s 8).map (·.toNat)", w, lit),
+				fmt.Sprintf("(rotate_left_u%d %s %d 8).map (·.toNat)", w, lit, count),
+				fmt.Sprintf("(rotate_right_u%d %s %d 8).map (·.toNat)", w, lit, count),
+				fmt.Sprintf("(is_power_of_two_u%d %s 8).map flag", w, lit),
+			}
+			// A next power of two prints one above itself, and the overflow as 0.
+			power, ok := bitsRefNextPowerOfTwo(w, x)
+			if ok {
+				expected = append(expected, power+1)
+			} else {
+				expected = append(expected, 0)
+			}
+			terms = append(terms, fmt.Sprintf("(next_power_of_two_u%d %s 8).map (fun r => match r with | .Ok p => p.toNat + 1 | .Err _ => 0)", w, lit))
+			if w > 8 {
+				expected = append(expected, bitsRefReverseBytes(w, x))
+				terms = append(terms, fmt.Sprintf("(reverse_bytes_u%d %s 8).map (·.toNat)", w, lit))
+			}
+			if w >= 32 {
+				other := values[(i*7+3)%len(values)]
+				carry := i%2 == 1
+				c := bitsFlag(carry)
+				var sum, carryOut, difference, borrowOut, high, low uint64
+				if w == 32 {
+					s, co := bits.Add32(uint32(x), uint32(other), uint32(c))
+					d, bo := bits.Sub32(uint32(x), uint32(other), uint32(c))
+					h, l := bits.Mul32(uint32(x), uint32(other))
+					sum, carryOut, difference, borrowOut, high, low = uint64(s), uint64(co), uint64(d), uint64(bo), uint64(h), uint64(l)
+				} else {
+					sum, carryOut = bits.Add64(x, other, c)
+					difference, borrowOut = bits.Sub64(x, other, c)
+					high, low = bits.Mul64(x, other)
+				}
+				expected = append(expected, sum, carryOut, difference, borrowOut, high, low)
+				args := fmt.Sprintf("%s (%d : UInt%d)", lit, other, w)
+				terms = append(terms,
+					fmt.Sprintf("(add_carry_u%d %s %s 8).map (·.sum.toNat)", w, args, bitsBool(carry)),
+					fmt.Sprintf("(add_carry_u%d %s %s 8).map (fun r => flag r.carry)", w, args, bitsBool(carry)),
+					fmt.Sprintf("(sub_borrow_u%d %s %s 8).map (·.difference.toNat)", w, args, bitsBool(carry)),
+					fmt.Sprintf("(sub_borrow_u%d %s %s 8).map (fun r => flag r.borrow)", w, args, bitsBool(carry)),
+					fmt.Sprintf("(mul_wide_u%d %s 8).map (·.high.toNat)", w, args),
+					fmt.Sprintf("(mul_wide_u%d %s 8).map (·.low.toNat)", w, args))
+			}
+			emit(expected, terms)
+		}
+	}
+	driver.WriteString("def main : IO Unit := do\n")
+	for i := range want {
+		fmt.Fprintf(&driver, "  IO.println case%d\n", i)
+	}
+	build := exec.Command(lake, "build", "Oak.Stdlib.BitsExtracted")
+	build.Dir = root
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("lake build Oak.Stdlib.BitsExtracted: %v\n%s", err, out)
+	}
+	path := filepath.Join(t.TempDir(), "bits_faithful.lean")
+	if err := os.WriteFile(path, []byte(driver.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command(lake, "env", "lean", "--run", path)
+	run.Dir = root
+	out, err := run.CombinedOutput()
+	if err != nil {
+		t.Fatalf("lake env lean --run: %v\n%s", err, out)
+	}
+	got := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	if len(got) != len(want) {
+		t.Fatalf("the extraction printed %d lines, want %d:\n%s", len(got), len(want), out)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("case %d: the extraction computed\n  %s\nmath/bits computed\n  %s", i, got[i], want[i])
 		}
 	}
 }
