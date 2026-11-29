@@ -602,7 +602,12 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 				s.Target = rewritten
 				if h.blocked && !s.Target.Dot {
 					h.totalStoreCall(&s.Target.Index, s.Target.Left)
-					h.totalStoreCall(&s.Value, s.Target)
+					// Keep a computed store's value call when building its address
+					// already needs memory loads. Inlining there lengthens live
+					// ranges and slowed complete native solver requests.
+					if _, direct := s.Target.Left.(*ast.Identifier); direct && in.totalIntegerExpression(s.Target.Index) {
+						h.totalStoreCall(&s.Value, s.Target)
+					}
 				}
 			}
 		}

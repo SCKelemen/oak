@@ -120,6 +120,7 @@ main: (): i32 {
 func TestInlineTotalStoreValue(t *testing.T) {
 	const source = `
 Row: type = struct { words: [2]u32 }
+Layout: type = struct { base: u32 }
 phase: u32 = 0
 lit_value: (lit: u32): u32 = u32(1) + (lit & u32(1))
 read_phase: (n: u32): u32 = phase + n
@@ -131,6 +132,9 @@ pub select_row: (n: u32): u32 {
 }
 pub assign: (words: [*]u32, base: u32, at: u32, lit: u32): () {
   words[base + at] = lit_value(lit)
+}
+pub layout_store: (words: [*]u32, l: Layout, at: u32, lit: u32): () {
+  words[l.base + at] = lit_value(lit)
 }
 pub changed: (rows: [*]Row): () {
   rows[select_row(2)].words[0] = read_phase(4)
@@ -145,10 +149,13 @@ pub through_alias: (rows: [*]Row): () {
 main: (): i32 {
   words: [3]u32
   assign(span(&words), 1, 1, 3)
+  l: Layout
+  l.base = 1
+  layout_store(span(&words), l, 0, 2)
   rows: [1]Row
   changed(span(&rows))
   checked(span(&rows), 0, 2)
-  assert(words[2] == 2 && rows[0].words[0] == 6 && rows[0].words[1] == 5)
+  assert(words[1] == 1 && words[2] == 2 && rows[0].words[0] == 6 && rows[0].words[1] == 5)
   through_alias(span(&rows))
   assert(rows[0].words[0] == 9)
   42
@@ -164,6 +171,7 @@ main: (): i32 {
 		keep           bool
 	}{
 		{"oak_assign", "oak_lit_value(", false},
+		{"oak_layout_store", "oak_lit_value(", true},
 		{"oak_changed", "oak_read_phase(", true},
 		{"oak_checked", "oak_quotient(", true},
 		{"oak_through_alias", "oak_read_phase(", true},
