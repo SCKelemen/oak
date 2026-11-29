@@ -22,9 +22,11 @@ import (
 // type argument was substituted as an identifier spelled with the
 // instance's symbol, and that identifier resolved to a different type.
 
-// interpretCompilation evaluates the checked tree of comp in the
-// interpreter and calls main(), as interpretChecked does for one source.
-func interpretCompilation(t *testing.T, comp Compilation) int64 {
+// interpretCheckedCompilation evaluates the checked tree of comp in the
+// interpreter with the checker's types installed (SetCheckedTypes), so a
+// constructor of a generic instance resolves, and calls main(), as
+// interpretChecked does for one source.
+func interpretCheckedCompilation(t *testing.T, comp Compilation) int64 {
 	t.Helper()
 	model, err := comp.Check().Get()
 	if err != nil {
@@ -55,7 +57,7 @@ func checkOnEveryLane(t *testing.T, name string, comp func() Compilation, want i
 	t.Helper()
 	if !compiledOnly {
 		t.Run("interpreter", func(t *testing.T) {
-			if got := interpretCompilation(t, comp()); got != want {
+			if got := interpretCheckedCompilation(t, comp()); got != want {
 				t.Errorf("interpreted %d, want %d", got, want)
 			}
 		})
