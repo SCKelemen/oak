@@ -242,7 +242,7 @@ func pureBorrowBuiltin(name string) bool {
 	switch name {
 	case "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64",
 		"int", "uint", "uptr", "iptr", "f32", "f64", "byte", "rune",
-		"len", "assert", "assert_eq", "assert_ne", "is_valid_utf8", "str_from_utf8", "str_bytes",
+		"len", "assert", "assert_eq", "assert_ne", "is_valid_utf8", "volatile_zero", "str_from_utf8", "str_bytes",
 		"view", "span", "subslice", "view_as", "span_as",
 		"address_of", "size_of", "align_of", "offset_of", "static_assert":
 		return true
@@ -286,7 +286,8 @@ func atomicCellAccess(call *ast.InvocationExpression) (root string, write, atomi
 	case semir.AtomicBuiltinFence:
 		return "", false, true
 	case semir.AtomicBuiltinLoad:
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange, semir.AtomicBuiltinCompareExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange, semir.AtomicBuiltinCompareExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		write = true
 	default:
 		return "", false, false

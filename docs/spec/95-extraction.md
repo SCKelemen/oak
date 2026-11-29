@@ -54,6 +54,8 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | local `x: T = e`, `x = e` | `let x : T := e`, `let x := e` (rebinding) |
 | `arr[i] = v` | `let arr := arr.setIfInBounds i.toNat v` |
 | `r.field = v` | `let r := { r with field := v }` |
+| `simd.U8x16` | `Vector UInt8 16` |
+| `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. OR is bitwise and `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
 | `arr[i]` | `arr.getD i.toNat zero` |
 | `arr[lo:hi]` | `arr.extract lo hi` |
 | `len(v)` | `v.size.toUInt32` |
@@ -403,7 +405,7 @@ UTF-8, generic templates
 themselves, mutual recursion, extern functions, function literals the
 closure pass does not lift, the writable aliases section 3a refuses, the storage
 float formats and the intrinsics named in section 3, the `checked`
-float rows, SIMD, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
+float rows, SIMD operations outside the five listed in section 2, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
 error naming the construct. Nothing is approximated. Assignment to a
 global is inside the subset: the global is package state, threaded
 through the functions that touch it (section 3).

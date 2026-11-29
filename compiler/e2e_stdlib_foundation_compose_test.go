@@ -42,7 +42,7 @@ main: (): i32 {
   // bytes.order is the Ordering cmp consumes; bytes.compare is its integer.
   order: Ordering = bytes.order(view(&a), view(&b))
   ordered: Bool = code(order) == u32(0) && cmp.is_less(order) && code(cmp.reverse(order)) == u32(2) && bytes.compare(view(&b), view(&a)) == i32(1) && cmp.sign(bytes.order(view(&b), view(&a))) == bytes.compare(view(&b), view(&a))
-  compared: Bool = code(cmp.compare(u32(3), u32(3))) == u32(1) && cmp.minimum(u8(3), u8(9)) == u8(3) && cmp.clamp(i32(50), i32(0), i32(10)) == i32(10)
+  compared: Bool = code(cmp.compare(u32(3), u32(3))) == u32(1) && cmp.min(u8(3), u8(9)) == u8(3) && cmp.clamp(i32(50), i32(0), i32(10)) == i32(10)
 
   // The one range predicate under its two names.
   ranges: Bool = bytes.range_fits(u32(10), u32(4), u32(6)) && !bytes.range_fits(u32(10), u32(5), u32(6)) && index_range_fits(u32(10), u32(4), u32(6)) && !index_range_fits(u32(10), u32(4294967295), u32(2))
@@ -82,14 +82,14 @@ uses: (): Bool {
   out: [20]u8
   end: u32 = strconv.format_u64(span(&out), u32(0), u64(1234)) ? | .Ok(n) => n | .Err(e) => u32(99)
   transfer: stream.Transfer = stream.ready(u32(5))
-  bytes.compare(view(&a), view(&a)) == i32(0) && cmp.minimum(u8(3), u8(9)) == u8(3) && bits.count_ones_u32(u32(255)) == u32(8) && utf8.first_error(view(&a)) == u32(3) && end == u32(4) && transfer.count == u32(5)
+  bytes.compare(view(&a), view(&a)) == i32(0) && cmp.min(u8(3), u8(9)) == u8(3) && bits.count_ones_u32(u32(255)) == u32(8) && utf8.first_error(view(&a)) == u32(3) && end == u32(4) && transfer.count == u32(5)
 }
 
 count: (): u32 = u32(7)
 valid: (): Bool = true
 compare: (a: u32, b: u32): u32 = a + b
 order: (): u32 = u32(3)
-minimum: (a: u32, b: u32): u32 = u32(5)
+min: (a: u32, b: u32): u32 = u32(5)
 read: (): u32 = u32(1)
 write: (): u32 = u32(2)
 format_u64: (): u32 = u32(4)
@@ -97,7 +97,7 @@ ready: (): u32 = u32(6)
 reverse: (): u32 = u32(8)
 
 main: (): i32 {
-  uses() && valid() && count() + compare(u32(1), u32(2)) + order() + minimum(u32(9), u32(9)) + read() + write() + format_u64() + ready() + reverse() == u32(39) ? i32(42) | i32(1)
+  uses() && valid() && count() + compare(u32(1), u32(2)) + order() + min(u32(9), u32(9)) + read() + write() + format_u64() + ready() + reverse() == u32(39) ? i32(42) | i32(1)
 }
 `
 

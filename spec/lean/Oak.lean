@@ -254,11 +254,13 @@ import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.BufioLaws
 import Oak.Stdlib.CmpLaws
 import Oak.StatefulCopy
 import Oak.Stdlib.BitsetLaws
 import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BitsLaws
+import Oak.Stdlib.BitsRealization
 import Oak.Stdlib.StrconvEntryLaws
 import Oak.Stdlib.AtomicLaws
 import Oak.Stdlib.BufferLaws
@@ -431,6 +433,7 @@ import Oak.CNFRoots
 import Oak.CNFLayout
 import Oak.CNFAllocation
 import Oak.SolverAllocation
+import Oak.ProblemVariableWindows
 import Oak.SolverDomain
 import Oak.WitnessEvidence
 

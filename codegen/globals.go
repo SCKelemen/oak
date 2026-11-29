@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"strconv"
 
+	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/evaluator"
 	"github.com/SCKelemen/oak/modules"
@@ -32,6 +33,12 @@ func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeC
 	if cg.nativeGlobals == nil {
 		cg.nativeGlobals = make(map[string]bool)
 	}
+	// Top-level inline assembly is opaque to the C optimizer. Retain each
+	// table it actually reads, including tables with no remaining C uses.
+	var inlineTables map[string]bool
+	if !cg.nativeAsm && len(cg.asmFunctions) > 0 {
+		inlineTables = asm.AddressedTables(cg.asmFunctions)
+	}
 	emitted := false
 	labelMacro := false
 	for _, stmt := range program.Statements {
@@ -41,15 +48,16 @@ func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeC
 		}
 		if decl.NativeAddressed {
 			cg.nativeGlobals[decl.Name.Value] = true
-			if !labelMacro {
-				// The assembler-label macro of an addressed global: the
-				// target's user-label prefix (stringified after expansion)
-				// before the quoted name. Its own name, beside the asm units'
-				// OAK_ASM_SYMBOL (which stringifies a bare token) and the FFI
-				// prelude's macros.
-				cg.write("#define OAK_GLOBAL_LABEL__(x) #x\n#define OAK_GLOBAL_LABEL_(x) OAK_GLOBAL_LABEL__(x)\n#define OAK_GLOBAL_LABEL(name) OAK_GLOBAL_LABEL_(__USER_LABEL_PREFIX__) name\n")
-				labelMacro = true
-			}
+		}
+		inlineTable := inlineTables[decl.Name.Value]
+		if !labelMacro && (decl.NativeAddressed || inlineTable) {
+			// The assembler-label macro of an addressed global: the
+			// target's user-label prefix (stringified after expansion)
+			// before the quoted name. Its own name, beside the asm units'
+			// OAK_ASM_SYMBOL (which stringifies a bare token) and the FFI
+			// prelude's macros.
+			cg.write("#define OAK_GLOBAL_LABEL__(x) #x\n#define OAK_GLOBAL_LABEL_(x) OAK_GLOBAL_LABEL__(x)\n#define OAK_GLOBAL_LABEL(name) OAK_GLOBAL_LABEL_(__USER_LABEL_PREFIX__) name\n")
+			labelMacro = true
 		}
 		if decl.Type != nil {
 			cg.globalTypes[decl.Name.Value] = cg.classifyContainer(decl.Type)
@@ -63,7 +71,7 @@ func (cg *CodeGenerator) emitGlobals(program *ast.Program, tc *typechecker.TypeC
 			cg.write("/* static globals: constant-initialized, zero otherwise */\n")
 			emitted = true
 		}
-		cg.emitGlobal(decl, tc)
+		cg.emitGlobal(decl, tc, inlineTable)
 	}
 	if emitted {
 		cg.write("\n")
@@ -133,7 +141,7 @@ func measuredHookName(name string) string {
 	return name
 }
 
-func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker) {
+func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typechecker.TypeChecker, inlineTable bool) {
 	name := cIdent(decl.Name.Value)
 
 	// Declarator. Owned arrays are wrapper-struct values (codegen/arrays.go),
@@ -160,17 +168,20 @@ func (cg *CodeGenerator) emitGlobal(decl *ast.VariableDeclaration, tc *typecheck
 			storage = "static const "
 		}
 	}
-	if decl.NativeAddressed {
-		// The companion object addresses the same cell regardless of its C type.
-		declarator += fmt.Sprintf(" __asm__(OAK_GLOBAL_LABEL(\"%s\"))", cg.globalSymbol(decl.Name.Value))
-	} else {
+	if !decl.NativeAddressed {
 		declarator = storage + declarator
+	}
+	if decl.NativeAddressed || inlineTable {
+		declarator += fmt.Sprintf(" __asm__(OAK_GLOBAL_LABEL(\"%s\"))", cg.globalSymbol(decl.Name.Value))
+	}
+	if inlineTable {
+		declarator += " __attribute__((used))"
 	}
 
 	// Declared placement (docs/spec/65-machine-memory.md): the linker
 	// section; the parser admitted only a plain section spelling.
 	if decl.Section != "" {
-		declarator = fmt.Sprintf("__attribute__((section(\"%s\"))) %s", decl.Section, declarator)
+		declarator = fmt.Sprintf("__attribute__((section(\"%s\"))) __attribute__((used)) %s", decl.Section, declarator)
 	}
 
 	if constant, isTargetConstant := cg.targetConstants[decl.Name.Value]; isTargetConstant {

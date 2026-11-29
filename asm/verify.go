@@ -6656,7 +6656,8 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		return "", "", nil, nil, reason, true, false
 	}
 	span = lo.spanRoot(root.Value)
-	if lo.concrete != nil {
+	checkTrap := lo.concrete != nil || lo.trapDomainTracked || lo.trapsTracked
+	if checkTrap {
 		lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root.Value, 32)))
 		if lo.witnessTrapped {
 			return "", "", nil, nil, fmt.Sprintf("an index past len(%s) on this input", root.Value), true, false
@@ -6669,6 +6670,12 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
+		}
+		if checkTrap {
+			lo.addTrap(cmpTerm("hs", j, constTerm(uint64(typ.length), 32)))
+			if lo.witnessTrapped {
+				return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s on this input", typ.length, path), true, false
+			}
 		}
 		if j.kind == termConst && int64(j.value) >= typ.length {
 			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", typ.length, path), true, false
@@ -6694,10 +6701,16 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 	if !handled || !okPlace {
 		return nil, reason, handled, false
 	}
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	agg, okAgg := aggregateFrom(typ, path, func(name string, leaf *oakType) *term {
-		memory := span + name
-		entry := recordFieldTerm(span, idx, name, leaf.width, lo.concrete != nil)
-		return lo.noteRead(memory, len(lo.writes[memory]), idx, lo.spanReader.memoryAt(lo.writes[memory], idx, entry))
+		memory, leafName, at := span+name, name, idx
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, leafName, at = arg.leafMemory(span, idx, recLeaf)
+			}
+		}
+		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete != nil)
+		return lo.noteRead(memory, len(lo.writes[memory]), at, lo.spanReader.memoryAt(lo.writes[memory], at, entry))
 	})
 	if !okAgg {
 		return nil, fmt.Sprintf("%s as a value", e.String()), true, false
@@ -6735,12 +6748,24 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	for _, name := range names {
-		contract, okContract := lo.memoryContract(span + name)
-		if !okContract {
-			return true, fmt.Sprintf("%s%s is no memory of the span", span, name), false
+		memory, at := span+name, idx
+		width := 0
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, _, at = arg.leafMemory(span, idx, recLeaf)
+				width = recLeaf.width
+			}
 		}
-		lo.writes = appendWrite(lo.writes, span+name, idx, truncate(leaves[name], contract.elemWidth), lo.path)
+		if width == 0 {
+			contract, okContract := lo.memoryContract(memory)
+			if !okContract {
+				return true, fmt.Sprintf("%s is no memory of the span", memory), false
+			}
+			width = contract.elemWidth
+		}
+		lo.writes = appendWrite(lo.writes, memory, at, truncate(leaves[name], width), lo.path)
 	}
 	return true, "", true
 }
@@ -12472,7 +12497,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	// of summarized stores is a large DAG, and the pass is thinned so that
 	// it visits a bounded number of nodes — the witnesses are the early
 	// refutation, the decision below is the proof.
-	evaluator := newTermEvaluator(asmTerm, oakTerm)
+	evaluator := newTermEvaluator(asmTerm, oakTerm, domain)
 	inputs := witnessInputs(names, params)
 	if abstractCalls {
 		// Application values are arbitrary interpretations, not executable
@@ -12489,12 +12514,16 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 	}
 	checked := false
 	for _, env := range inputs {
-		if !lowering.inDomain(env) || (domain != nil && domain.eval(env)&1 == 0) {
+		if !lowering.inDomain(env) {
+			continue
+		}
+		evaluator.begin()
+		if domain != nil && evaluator.eval(domain, env)&1 == 0 {
 			continue
 		}
 		checked = true
-		got := evaluator.evaluate(asmTerm, env)
-		want := evaluator.evaluate(oakTerm, env)
+		got := evaluator.eval(asmTerm, env)
+		want := evaluator.eval(oakTerm, env)
 		if got != want {
 			return Verdict{Kind: VerdictMismatch, Message: fmt.Sprintf("asm unit %s disagrees with its Oak body at %s: asm yields %d, Oak yields %d (asm term %s; Oak term %s)", fn.Name, describeEnv(names, env), got, want, asmTerm, oakTerm)}
 		}
@@ -12511,6 +12540,17 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			fmt.Fprintf(os.Stderr, "verify %s: the same term on both sides (%d nodes)\n", fn.Name, termSize(asmTerm, map[*term]int{}))
 		}
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+	if termsEquivalent(truncate(asmTerm, width), truncate(oakTerm, width), width) {
+		// The same term on both sides up to the width adapters' masks (a
+		// quotient times a divisor, a 64-bit product, say, whose diagram
+		// no budget affords): equal by structure before any diagram runs.
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
+	}
+	if wordsEqual(asmTerm, oakTerm, width) {
+		// Ring and commutative identities modulo 2^w (products, reordered
+		// sums/bitwise expressions): equal at the word level with zero BDDs.
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (word-level normal form)%s", fn.Name, note)}
 	}
 
 	// The values read at shared symbolic addresses can be universally
@@ -12554,12 +12594,6 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 			stop.Store(true)
 			return a.verdict
 		}
-	}
-	if termEquivalent(truncate(asmTerm, width), truncate(oakTerm, width), width, map[[3]any]bool{}) {
-		// The same term on both sides up to the width adapters' masks (a
-		// quotient times a divisor, say, whose diagram no budget affords):
-		// equal by structure (asm/loops.go termEquivalent).
-		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides, beyond the diagrams' budget)%s", fn.Name, note)}
 	}
 	// Past the budget under every order: a case split on the largest
 	// branch, each case decided with the branches it settles pruned
@@ -12708,18 +12742,25 @@ func blastEqual(bl *blaster, fn *Function, names []string, asmTerm, oakTerm, dom
 	// only under the reads' functional consistency (blaster.consistency),
 	// which one memory can realize. The constraint is built only once a
 	// bit differs: most bodies prove node for node without it.
-	cons, consBuilt := bddTrue, false
+	dom, domBuilt := bddTrue, false
 	for i := 0; i < width; i++ {
 		if asmBits[i] == oakBits[i] {
 			continue
 		}
-		if !consBuilt {
-			cons, consBuilt = bl.apply(opAnd, bl.consistency(), inDomain()), true
+		if !domBuilt {
+			dom, domBuilt = inDomain(), true
 			if bl.bdd.exceeded {
 				return Verdict{}, true // the budget: another order may still decide
 			}
 		}
-		differs := bl.apply(opAnd, cons, bl.apply(opXor, asmBits[i], oakBits[i]))
+		differs := bl.apply(opAnd, dom, bl.apply(opXor, asmBits[i], oakBits[i]))
+		if bl.bdd.exceeded {
+			return Verdict{}, true // the budget: another order may still decide
+		}
+		if differs == bddFalse {
+			continue // equal under the input domain
+		}
+		differs = bl.conjoinConsistency(differs)
 		if bl.bdd.exceeded {
 			return Verdict{}, true // the budget: another order may still decide
 		}

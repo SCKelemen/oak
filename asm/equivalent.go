@@ -14,7 +14,20 @@ package asm
 // must agree exactly. Sound and cheap; it decides what the diagrams cannot
 // afford (a 32-bit multiply of two unknowns), which is the common shape of
 // a store's value after the coupling's substitution.
-func termEquivalent(a, b *term, w int, memo map[[3]any]bool) bool {
+type termEquivKey struct {
+	a, b *term
+	w    int
+}
+
+func termsEquivalent(a, b *term, w int) bool {
+	return termEquivalentMemo(a, b, w, map[termEquivKey]bool{})
+}
+
+func termEquivalent(a, b *term, w int, _ map[[3]any]bool) bool {
+	return termsEquivalent(a, b, w)
+}
+
+func termEquivalentMemo(a, b *term, w int, memo map[termEquivKey]bool) bool {
 	a, b = stripLowMask(a, w), stripLowMask(b, w)
 	if a == b {
 		return true
@@ -22,7 +35,7 @@ func termEquivalent(a, b *term, w int, memo map[[3]any]bool) bool {
 	if a == nil || b == nil || a.kind != b.kind {
 		return false
 	}
-	key := [3]any{a, b, w}
+	key := termEquivKey{a: a, b: b, w: w}
 	if seen, done := memo[key]; done {
 		return seen
 	}
@@ -34,24 +47,24 @@ func termEquivalent(a, b *term, w int, memo map[[3]any]bool) bool {
 	case termParam:
 		equal = a.name == b.name && a.width >= w && b.width >= w
 	case termSelect:
-		equal = a.name == b.name && a.width == b.width && a.width >= w && termEquivalent(a.left, b.left, 32, memo)
+		equal = a.name == b.name && a.width == b.width && a.width >= w && termEquivalentMemo(a.left, b.left, 32, memo)
 	case termBinary:
 		switch a.op {
 		case "and", "or", "xor", "add", "sub", "mul":
-			equal = a.op == b.op && a.width >= w && b.width >= w && termEquivalent(a.left, b.left, w, memo) && termEquivalent(a.right, b.right, w, memo)
+			equal = a.op == b.op && a.width >= w && b.width >= w && termEquivalentMemo(a.left, b.left, w, memo) && termEquivalentMemo(a.right, b.right, w, memo)
 		default:
-			equal = a.op == b.op && a.width == b.width && termEquivalent(a.left, b.left, a.width, memo) && termEquivalent(a.right, b.right, a.width, memo)
+			equal = a.op == b.op && a.width == b.width && termEquivalentMemo(a.left, b.left, a.width, memo) && termEquivalentMemo(a.right, b.right, a.width, memo)
 		}
 	case termIte:
-		equal = a.width >= w && b.width >= w && termEquivalent(a.cond, b.cond, 1, memo) && termEquivalent(a.left, b.left, w, memo) && termEquivalent(a.right, b.right, w, memo)
+		equal = a.width >= w && b.width >= w && termEquivalentMemo(a.cond, b.cond, 1, memo) && termEquivalentMemo(a.left, b.left, w, memo) && termEquivalentMemo(a.right, b.right, w, memo)
 	case termCmp:
-		equal = a.op == b.op && a.left.width == b.left.width && termEquivalent(a.left, b.left, a.left.width, memo) && termEquivalent(a.right, b.right, a.left.width, memo)
+		equal = a.op == b.op && a.left.width == b.left.width && termEquivalentMemo(a.left, b.left, a.left.width, memo) && termEquivalentMemo(a.right, b.right, a.left.width, memo)
 	case termFloat:
-		equal = a.op == b.op && a.width == b.width && a.width >= w && termEquivalent(a.left, b.left, widthOrZero(a.left), memo) && termEquivalent(a.right, b.right, widthOrZero(a.right), memo) && termEquivalent(a.cond, b.cond, widthOrZero(a.cond), memo)
+		equal = a.op == b.op && a.width == b.width && a.width >= w && termEquivalentMemo(a.left, b.left, widthOrZero(a.left), memo) && termEquivalentMemo(a.right, b.right, widthOrZero(a.right), memo) && termEquivalentMemo(a.cond, b.cond, widthOrZero(a.cond), memo)
 	case termApply:
 		equal = a.name == b.name && a.width == b.width && a.width >= w && len(a.args) == len(b.args)
 		for i := 0; equal && i < len(a.args); i++ {
-			equal = a.args[i].width == b.args[i].width && termEquivalent(a.args[i], b.args[i], a.args[i].width, memo)
+			equal = a.args[i].width == b.args[i].width && termEquivalentMemo(a.args[i], b.args[i], a.args[i].width, memo)
 		}
 	}
 	memo[key] = equal
@@ -74,7 +87,7 @@ func stripLowMask(t *term, w int) *term {
 			t = t.left
 			continue
 		}
-		if (t.op == "sar" || t.op == "shr") && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termBinary && t.left.op == "shl" && t.left.right != nil && t.left.right.kind == termConst && t.left.right.value == t.right.value && int(t.right.value) <= t.width && w <= t.width-int(t.right.value) && t.left.left != nil {
+		if (t.op == "sar" || t.op == "shr") && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termBinary && t.left.width == t.width && t.left.op == "shl" && t.left.right != nil && t.left.right.kind == termConst && t.left.right.value == t.right.value && int(t.right.value) <= t.width && w <= t.width-int(t.right.value) && t.left.left != nil {
 			t = t.left.left
 			continue
 		}

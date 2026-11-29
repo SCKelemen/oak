@@ -1,0 +1,14 @@
+// A binding inferred from a `byte` value builds on the C lane and holds the
+// value: `b` is 65, so the program exits 42. Found after the review: the C
+// lane declared the binding with the checker's name for the alias,
+// `oak_byte`, which nothing defines, and the C compiler rejected the
+// program.
+// finding: library-language-requests-2026-11 D3
+// roadmap: A19
+// frontend: accept
+// build: exit 42
+// sanitize: clean
+main: (): i32 {
+  b := byte(65)
+  u8(b) == u8(65) ? 42 | 7
+}

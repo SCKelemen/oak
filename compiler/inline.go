@@ -987,7 +987,7 @@ func syntaxFields(typ reflect.Type) []int {
 	if cached, ok := syntaxFieldCache.Load(typ); ok {
 		return cached.([]int)
 	}
-	fields := make([]int, 0, typ.NumField())
+	var fields []int
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)
 		if field.IsExported() && syntaxHasReferences(field.Type) {
@@ -1291,10 +1291,7 @@ func substituteBindings(v reflect.Value, subst map[string]ast.Expression) {
 			}
 			walk(v.Elem())
 		case reflect.Struct:
-			for i := 0; i < v.NumField(); i++ {
-				if !v.Type().Field(i).IsExported() {
-					continue
-				}
+			for _, i := range syntaxFields(v.Type()) {
 				field := v.Field(i)
 				if replace(field) {
 					continue

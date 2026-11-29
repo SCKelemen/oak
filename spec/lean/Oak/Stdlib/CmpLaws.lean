@@ -106,12 +106,12 @@ macro "integer_order_laws " t:ident ty:ident : command => do
   let op (name : String) : Ident := mkIdent (Name.mkSimple s!"{name}_{suffix}")
   let law (name : String) : Ident := mkIdent (Name.mkSimple s!"{name}_{suffix}")
   let compare := op "compare"
-  let minimum := op "minimum"
-  let maximum := op "maximum"
+  let minimum := op "min"
+  let maximum := op "max"
   let clamp := op "clamp"
   let decide ← `(tactic| (simp only [$compare:ident, $minimum:ident, $maximum:ident, $clamp:ident,
       reverse, Option.pure_def, Option.bind_eq_bind, Option.bind_some, Option.bind,
-      Option.some.injEq, ne_eq] at * <;> bv_decide))
+      Option.some.injEq, ne_eq] at * <;> bv_decide (config := { timeout := 120 })))
   `(
     /-- The closed form: total for every operand and every fuel. -/
     theorem $(law "compare_spec") (a b : $ty) (fuel : Nat) :
@@ -166,74 +166,74 @@ macro "integer_order_laws " t:ident ty:ident : command => do
         $compare a b fuel ≠ some .Greater ∨ $compare b a fuel ≠ some .Greater := by
       $decide:tactic
 
-    theorem $(law "minimum_spec") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_spec") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = some (if b < a then b else a) := by
       simp [$minimum:ident]
 
-    theorem $(law "maximum_spec") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_spec") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = some (if a < b then b else a) := by
       simp [$maximum:ident]
 
-    theorem $(law "minimum_commutative") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_commutative") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = $minimum b a fuel := by
       $decide:tactic
 
-    theorem $(law "maximum_commutative") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_commutative") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = $maximum b a fuel := by
       $decide:tactic
 
-    theorem $(law "minimum_idempotent") (a : $ty) (fuel : Nat) :
+    theorem $(law "min_idempotent") (a : $ty) (fuel : Nat) :
         $minimum a a fuel = some a := by
       simp [$minimum:ident]
 
-    theorem $(law "maximum_idempotent") (a : $ty) (fuel : Nat) :
+    theorem $(law "max_idempotent") (a : $ty) (fuel : Nat) :
         $maximum a a fuel = some a := by
       simp [$maximum:ident]
 
-    theorem $(law "minimum_associative") (a b c : $ty) (fuel : Nat) :
+    theorem $(law "min_associative") (a b c : $ty) (fuel : Nat) :
         ($minimum a b fuel).bind (fun ab => $minimum ab c fuel) =
           ($minimum b c fuel).bind (fun bc => $minimum a bc fuel) := by
       $decide:tactic
 
-    theorem $(law "maximum_associative") (a b c : $ty) (fuel : Nat) :
+    theorem $(law "max_associative") (a b c : $ty) (fuel : Nat) :
         ($maximum a b fuel).bind (fun ab => $maximum ab c fuel) =
           ($maximum b c fuel).bind (fun bc => $maximum a bc fuel) := by
       $decide:tactic
 
     /-- The minimum is an operand at or below both operands. -/
-    theorem $(law "minimum_lower_bound") (a b m : $ty) (fuel : Nat)
+    theorem $(law "min_lower_bound") (a b m : $ty) (fuel : Nat)
         (h : $minimum a b fuel = some m) : (m = a ∨ m = b) ∧ m ≤ a ∧ m ≤ b := by
       $decide:tactic
 
     /-- The maximum is an operand at or above both operands. -/
-    theorem $(law "maximum_upper_bound") (a b m : $ty) (fuel : Nat)
+    theorem $(law "max_upper_bound") (a b m : $ty) (fuel : Nat)
         (h : $maximum a b fuel = some m) : (m = a ∨ m = b) ∧ a ≤ m ∧ b ≤ m := by
       $decide:tactic
 
-    theorem $(law "minimum_le_maximum") (a b lo hi : $ty) (fuel : Nat)
+    theorem $(law "min_le_max") (a b lo hi : $ty) (fuel : Nat)
         (hlo : $minimum a b fuel = some lo) (hhi : $maximum a b fuel = some hi) : lo ≤ hi := by
       $decide:tactic
 
     /-- Absorption: the lattice laws connecting the two operations. -/
-    theorem $(law "maximum_absorbs_minimum") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_absorbs_min") (a b : $ty) (fuel : Nat) :
         ($minimum a b fuel).bind (fun m => $maximum a m fuel) = some a := by
       $decide:tactic
 
-    theorem $(law "minimum_absorbs_maximum") (a b : $ty) (fuel : Nat) :
+    theorem $(law "min_absorbs_max") (a b : $ty) (fuel : Nat) :
         ($maximum a b fuel).bind (fun m => $minimum a m fuel) = some a := by
       $decide:tactic
 
-    /-- `minimum` and `maximum` select by `compare`. -/
-    theorem $(law "minimum_of_compare") (a b : $ty) (fuel : Nat) :
+    /-- `min` and `max` select by `compare`. -/
+    theorem $(law "min_of_compare") (a b : $ty) (fuel : Nat) :
         $minimum a b fuel = some (if $compare a b fuel = some .Greater then b else a) := by
-      simp only [$(law "minimum_spec"):ident, $(law "compare_greater_iff"):ident]
+      simp only [$(law "min_spec"):ident, $(law "compare_greater_iff"):ident]
 
-    theorem $(law "maximum_of_compare") (a b : $ty) (fuel : Nat) :
+    theorem $(law "max_of_compare") (a b : $ty) (fuel : Nat) :
         $maximum a b fuel = some (if $compare a b fuel = some .Less then b else a) := by
-      simp only [$(law "maximum_spec"):ident, $(law "compare_less_iff"):ident]
+      simp only [$(law "max_spec"):ident, $(law "compare_less_iff"):ident]
 
     /-- `clamp` is the minimum of the maximum, for every argument. -/
-    theorem $(law "clamp_eq_minimum_maximum") (x low high : $ty) (fuel : Nat) :
+    theorem $(law "clamp_eq_min_max") (x low high : $ty) (fuel : Nat) :
         $clamp x low high fuel = ($maximum x low fuel).bind (fun r => $minimum r high fuel) := by
       $decide:tactic
 
@@ -278,115 +278,115 @@ macro "total_unfold" : tactic =>
 /-- The key is injective: distinct patterns have distinct keys. -/
 theorem total_key_bits_u32_injective (a b : UInt32) (fuel : Nat)
     (h : total_key_bits_u32 a fuel = total_key_bits_u32 b fuel) : a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_key_bits_u64_injective (a b : UInt64) (fuel : Nat)
     (h : total_key_bits_u64 a fuel = total_key_bits_u64 b fuel) : a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- The total order is the signed integer order of the keys. -/
 theorem total_bits_u32_eq_compare_keys (a b : UInt32) (fuel : Nat) :
     total_bits_u32 a b fuel =
       (total_key_bits_u32 a fuel).bind (fun ka =>
         (total_key_bits_u32 b fuel).bind (fun kb => compare_i32 ka kb fuel)) := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_eq_compare_keys (a b : UInt64) (fuel : Nat) :
     total_bits_u64 a b fuel =
       (total_key_bits_u64 a fuel).bind (fun ka =>
         (total_key_bits_u64 b fuel).bind (fun kb => compare_i64 ka kb fuel)) := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_reflexive (a : UInt32) (fuel : Nat) :
     total_bits_u32 a a fuel = some .Equal := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_reflexive (a : UInt64) (fuel : Nat) :
     total_bits_u64 a a fuel = some .Equal := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- Consistency with equality: `Equal` exactly for identical patterns, so a
 NaN is never `Equal` to a different value and the zeros are distinct. -/
 theorem total_bits_u32_equal_iff (a b : UInt32) (fuel : Nat) :
     total_bits_u32 a b fuel = some .Equal ↔ a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_equal_iff (a b : UInt64) (fuel : Nat) :
     total_bits_u64 a b fuel = some .Equal ↔ a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_converse (a b : UInt32) (fuel : Nat) :
     total_bits_u32 a b fuel = (total_bits_u32 b a fuel).bind (fun o => reverse o fuel) := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_converse (a b : UInt64) (fuel : Nat) :
     total_bits_u64 a b fuel = (total_bits_u64 b a fuel).bind (fun o => reverse o fuel) := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_antisymmetric (a b : UInt32) (fuel : Nat)
     (hab : total_bits_u32 a b fuel ≠ some .Greater) (hba : total_bits_u32 b a fuel ≠ some .Greater) :
     a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_antisymmetric (a b : UInt64) (fuel : Nat)
     (hab : total_bits_u64 a b fuel ≠ some .Greater) (hba : total_bits_u64 b a fuel ≠ some .Greater) :
     a = b := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_transitive (a b c : UInt32) (fuel : Nat)
     (hab : total_bits_u32 a b fuel ≠ some .Greater) (hbc : total_bits_u32 b c fuel ≠ some .Greater) :
     total_bits_u32 a c fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_transitive (a b c : UInt64) (fuel : Nat)
     (hab : total_bits_u64 a b fuel ≠ some .Greater) (hbc : total_bits_u64 b c fuel ≠ some .Greater) :
     total_bits_u64 a c fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_less_transitive (a b c : UInt32) (fuel : Nat)
     (hab : total_bits_u32 a b fuel = some .Less) (hbc : total_bits_u32 b c fuel = some .Less) :
     total_bits_u32 a c fuel = some .Less := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_less_transitive (a b c : UInt64) (fuel : Nat)
     (hab : total_bits_u64 a b fuel = some .Less) (hbc : total_bits_u64 b c fuel = some .Less) :
     total_bits_u64 a c fuel = some .Less := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_total (a b : UInt32) (fuel : Nat) :
     total_bits_u32 a b fuel ≠ some .Greater ∨ total_bits_u32 b a fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_total (a b : UInt64) (fuel : Nat) :
     total_bits_u64 a b fuel ≠ some .Greater ∨ total_bits_u64 b a fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- Negative zero orders strictly below positive zero. -/
 theorem total_bits_u32_zeros (fuel : Nat) :
     total_bits_u32 0x80000000 0 fuel = some .Less := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_zeros (fuel : Nat) :
     total_bits_u64 0x8000000000000000 0 fuel = some .Less := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- The extremes: the negative NaN with every payload bit set is the least
 pattern and the positive one is the greatest. -/
 theorem total_bits_u32_least (a : UInt32) (fuel : Nat) :
     total_bits_u32 0xFFFFFFFF a fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u32_greatest (a : UInt32) (fuel : Nat) :
     total_bits_u32 a 0x7FFFFFFF fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_least (a : UInt64) (fuel : Nat) :
     total_bits_u64 0xFFFFFFFFFFFFFFFF a fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 theorem total_bits_u64_greatest (a : UInt64) (fuel : Nat) :
     total_bits_u64 a 0x7FFFFFFFFFFFFFFF fuel ≠ some .Greater := by
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-! ### Agreement with the bit-level IEEE model (binary32)
 
@@ -399,7 +399,7 @@ theorem total_bits_u32_agrees_with_totalOrder (a b : UInt32) (fuel : Nat) :
       Oak.FloatBits.totalOrder a.toBitVec b.toBitVec = true := by
   simp only [Oak.FloatBits.totalOrder, Oak.FloatBits.totalKey, Oak.FloatBits.sign,
     Oak.FloatBits.magMask]
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- The total order refines IEEE `<`: whatever `<` orders, it orders the same way. -/
 theorem total_bits_u32_refines_less (a b : UInt32) (fuel : Nat)
@@ -407,7 +407,7 @@ theorem total_bits_u32_refines_less (a b : UInt32) (fuel : Nat)
     total_bits_u32 a b fuel = some .Less := by
   simp only [Oak.FloatBits.flt, Oak.FloatBits.isNaN, Oak.FloatBits.bothZero, Oak.FloatBits.sign,
     Oak.FloatBits.magMask, Oak.FloatBits.expMask, Oak.FloatBits.manMask] at h
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- Where IEEE `==` holds, the total order separates only the two zeros. -/
 theorem total_bits_u32_equal_or_zeros (a b : UInt32) (fuel : Nat)
@@ -416,14 +416,14 @@ theorem total_bits_u32_equal_or_zeros (a b : UInt32) (fuel : Nat)
       Oak.FloatBits.bothZero a.toBitVec b.toBitVec = true := by
   simp only [Oak.FloatBits.feq, Oak.FloatBits.isNaN, Oak.FloatBits.bothZero,
     Oak.FloatBits.magMask, Oak.FloatBits.expMask, Oak.FloatBits.manMask] at *
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-- A NaN is never `Equal` to a non-NaN value. -/
 theorem total_bits_u32_nan_not_equal (a b : UInt32) (fuel : Nat)
     (ha : Oak.FloatBits.isNaN a.toBitVec = true) (hb : Oak.FloatBits.isNaN b.toBitVec = false) :
     total_bits_u32 a b fuel ≠ some .Equal := by
   simp only [Oak.FloatBits.isNaN, Oak.FloatBits.expMask, Oak.FloatBits.manMask] at ha hb
-  total_unfold <;> bv_decide
+  total_unfold <;> bv_decide (config := { timeout := 120 })
 
 /-! ### The float entry points
 

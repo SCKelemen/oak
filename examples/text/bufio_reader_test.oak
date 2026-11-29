@@ -1,0 +1,157 @@
+package main
+
+import(testing)
+import("bufio")
+import("bytes")
+import("stream")
+
+// Replay short reads, empty stops, and transfers that deliver bytes together
+// with a stop. Exhausting the tape selects ordinary reads through to EOF.
+reader_source: (pos: [*]u32, step: [*]u32, input: []u8, tape: []u8, dst: [*]u8): stream.Transfer {
+  assert(len(dst) > u32(0))
+  pick: u32 = step[0] < len(tape) ? u32(tape[step[0]]) | u32(255)
+  step[0] = step[0] + u32(1)
+  pick == u32(0) ? { return stream.blocked(u32(0)) }
+  width: u32 = u32(1) + pick % u32(40)
+  n: u32 = width < len(dst) ? width | len(dst)
+  t: stream.Transfer = stream.read(pos, input, dst[u32(0):n])
+  !stream.is_ready(t.status) ? t | pick % u32(5) == u32(1) ? stream.failed(t.count, i32(-7)) |
+  pick % u32(5) == u32(2) ? stream.canceled(t.count) | t
+}
+
+refill_reader: (pos: [*]u32, step: [*]u32, input: []u8, tape: []u8, data: [*]u8, at: u32): stream.Transfer =
+  reader_source(pos, step, input, tape, data[at:len(data)])
+
+reader_agrees: (input: []u8, tape: []u8, pos: [*]u32, step: [*]u32): Bool {
+  state: [1]bufio.LineReader[33]
+  expected: u32 = 0
+  while true {
+    bufio.poll_line(span(&state)) ? | .Fill(at) => {
+      t: stream.Transfer = refill_reader(pos, step, input, tape, span(&state[0].data), at)
+      bufio.supply(span(&state), t)
+    } | .Line(r) => {
+      r ? | .Token(token) => {
+        expected == len(input) ? { return false }
+        stop: u32 = expected
+        while stop < len(input) && input[stop] != u8(10) { stop = stop + u32(1) }
+        end: u32 = stop > expected && input[stop - u32(1)] == u8(13) ? stop - u32(1) | stop
+        data: []u8 = view(&state[0].data)
+        !bytes.equal(data[token.start:token.end], input[expected:end]) ? { return false }
+        expected = stop < len(input) ? stop + u32(1) | stop
+      } | .Stopped(t) => {
+        ok: Bool = t.status ? | .Canceled => true | .Blocked => t.count == u32(0) | .Failed => t.cause == i32(-7) | _ => false
+        !ok ? { return false }
+      } | .NeedSpace(n) => {
+        n != u32(33) || pos[0] != expected + n ? { return false }
+        i: u32 = expected
+        while i < pos[0] {
+          input[i] == u8(10) ? { return false }
+          i = i + u32(1)
+        }
+        return true
+      } | .End => { return expected == len(input) && pos[0] == len(input) }
+    }
+  }
+  false
+}
+
+PropertyBufioReader: (input: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  test_check(reader_agrees(input, str_bytes(""), span(&pos), span(&step)), u32(440))
+}
+
+SimBufioReaderRefills: (tape: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  input: []u8 = str_bytes("one\r\n\nsecond line\nthird\rline\nfourth line partly buffered\r\nfifth\r")
+  test_check(reader_agrees(input, tape, span(&pos), span(&step)), u32(441))
+}
+
+FuzzBufioReader: (data: []u8): () {
+  pos: [1]u32
+  step: [1]u32
+  mid: u32 = len(data) / u32(2)
+  test_check(reader_agrees(data[mid:len(data)], data[u32(0):mid], span(&pos), span(&step)), u32(442))
+}
+
+never_read: (dst: [*]u8): stream.Transfer {
+  test_check(false, u32(443))
+  stream.stalled()
+}
+
+reader_token: (r: bufio.ReadLine, data: []u8, want: []u8): Bool =
+  r ? | .Token(t) => bytes.equal(data[t.start:t.end], want) | _ => false
+
+failed_batch: (dst: [*]u8): stream.Transfer {
+  _ = bytes.copy_into(dst, str_bytes("a\n\nxy"))
+  stream.failed(u32(5), i32(-9))
+}
+
+end_with_cr: (dst: [*]u8): stream.Transfer {
+  dst[0] = u8(13)
+  stream.ended(u32(1))
+}
+
+three_bytes: (dst: [*]u8): stream.Transfer {
+  _ = bytes.copy_into(dst, str_bytes("abc"))
+  stream.ready(u32(3))
+}
+
+last_three: (dst: [*]u8): stream.Transfer {
+  _ = three_bytes(dst)
+  stream.ended(u32(3))
+}
+
+at_end: (dst: [*]u8): stream.Transfer = stream.ended(u32(0))
+no_progress: (dst: [*]u8): stream.Transfer = stream.ready(u32(0))
+overcount: (dst: [*]u8): stream.Transfer = stream.ready(len(dst) + u32(1))
+
+// The stop and its partial final line survive growth. Both complete lines
+// are delivered before the source error, even after a failed relocation.
+TestBufioReaderStops: (): () {
+  small: [1]bufio.LineReader[8]
+  tiny: [1]bufio.LineReader[1]
+  big: [1]bufio.LineReader[16]
+  r: bufio.ReadLine = bufio.next_line(span(&small), failed_batch)
+  test_check(reader_token(r, view(&small[0].data), str_bytes("a")), u32(444))
+  tiny[0].data[0] = u8(71)
+  // Give the destination a sticky EOF and a byte sentinel before the failed move.
+  _ = bufio.next_line(span(&tiny), at_end)
+  test_check(!bufio.move_reader(span(&small), span(&tiny)), u32(445))
+  still_ended: Bool = bufio.next_line(span(&tiny), never_read) ? | .End => true | _ => false
+  test_check(still_ended && tiny[0].data[0] == u8(71), u32(457))
+  test_check(bufio.move_reader(span(&small), span(&big)), u32(446))
+  r = bufio.next_line(span(&big), never_read)
+  test_check(reader_token(r, view(&big[0].data), str_bytes("")), u32(447))
+  r = bufio.next_line(span(&big), never_read)
+  stopped: Bool = r ? | .Stopped(t) => { t.status ? | .Failed => t.count == u32(5) && t.cause == i32(-9) | _ => false } | _ => false
+  test_check(stopped, u32(448))
+  r = bufio.next_line(span(&big), end_with_cr)
+  test_check(reader_token(r, view(&big[0].data), str_bytes("xy")), u32(449))
+  r = bufio.next_line(span(&big), never_read)
+  test_check(r ? | .End => true | _ => false, u32(450))
+}
+
+TestBufioReaderCapacity: (): () {
+  small: [1]bufio.LineReader[3]
+  big: [1]bufio.LineReader[7]
+  r: bufio.ReadLine = bufio.next_line(span(&small), three_bytes)
+  test_check(r ? | .NeedSpace(n) => n == u32(3) | _ => false, u32(451))
+  r = bufio.next_line(span(&small), never_read)
+  test_check(r ? | .NeedSpace(n) => n == u32(3) | _ => false, u32(452))
+  test_check(bufio.move_reader(span(&small), span(&big)), u32(453))
+  r = bufio.next_line(span(&big), at_end)
+  test_check(reader_token(r, view(&big[0].data), str_bytes("abc")), u32(454))
+  r = bufio.next_line(span(&small), no_progress)
+  stalled: Bool = r ? | .Stopped(t) => { t.status ? | .Stalled => true | _ => false } | _ => false
+  test_check(stalled, u32(455))
+  r = bufio.next_line(span(&small), overcount)
+  bad: Bool = r ? | .Stopped(t) => { t.status ? | .Failed => t.count == u32(0) && t.cause == i32(0) | _ => false } | _ => false
+  test_check(bad, u32(456))
+  r = bufio.next_line(span(&small), last_three)
+  test_check(reader_token(r, view(&small[0].data), str_bytes("abc")), u32(458))
+  tiny: [1]bufio.LineReader[1]
+  r = bufio.next_line(span(&tiny), end_with_cr)
+  test_check(reader_token(r, view(&tiny[0].data), str_bytes("")), u32(459))
+}

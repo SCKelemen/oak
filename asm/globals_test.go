@@ -180,3 +180,34 @@ func TestGlobalArrayTypeSpellings(t *testing.T) {
 		}
 	}
 }
+
+// A table and a normal symbol need different resolvers in the inline C
+// translation unit. Other la instructions must retain the normal symbol.
+func TestInlineTableAddresses(t *testing.T) {
+	for _, tc := range []struct{ arch, load, reg string }{
+		{ArchArm64, "adrl", "x9"}, {ArchRV64, "la", "t0"},
+	} {
+		t.Run(tc.arch, func(t *testing.T) {
+			reg := Register{Text: tc.reg}
+			fn := &Function{Name: "lookup", Arch: tc.arch, Tables: map[string]Table{"data_T": {}, "data_unused": {}},
+				Items: []Item{Instruction{Mnemonic: tc.load, Operands: []Operand{reg, Symbol{Name: "data_T"}}}}}
+			if tc.arch == ArchRV64 {
+				fn.Items = append(fn.Items, Instruction{Mnemonic: "la", Operands: []Operand{reg, Symbol{Name: "ordinary"}}})
+			}
+			if tables := AddressedTables([]*Function{fn}); len(tables) != 1 || !tables["T"] {
+				t.Fatalf("unexpected table references %v", tables)
+			}
+			c := EmitCWithTables(fn, "lookup", func(s string) string { return "sym_" + s },
+				func(s string) string { return "table_" + TableName(s) })
+			want := []string{"OAK_ASM_PAGE(table_T)", "OAK_ASM_PAGEOFF(table_T)"}
+			if tc.arch == ArchRV64 {
+				want = []string{"OAK_ASM_SYMBOL(table_T)", "OAK_ASM_SYMBOL(sym_ordinary)"}
+			}
+			for _, fragment := range want {
+				if !strings.Contains(c, fragment) {
+					t.Fatalf("missing %s in emitted asm:\n%s", fragment, c)
+				}
+			}
+		})
+	}
+}

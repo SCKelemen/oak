@@ -620,7 +620,7 @@ func aliasInterpret(t *testing.T, src string) (int64, error) {
 		return 0, err
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if evalErr, ok := result.(*object.Error); ok {
 			return 0, fmt.Errorf("interpreter setup: %s", evalErr.Message)

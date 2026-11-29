@@ -1,4 +1,4 @@
-import Oak.Teddy
+import Oak.TeddyMasks
 /-!
 # Teddy: streaming
 
@@ -103,6 +103,57 @@ theorem start_in_carry (s : LitSet L) (t : List UInt8) (lo hi longest : Nat) (i 
     lo ≤ p + (longest - 1) := by
   have := h.2.1
   omega
+
+/-- The carry overlaps considered by `joined_count` cover exactly the starts
+in the carry whose literal ends in the new chunk. -/
+theorem crossing_overlap (saved chunkLen litLen q : Nat) (hq : q ≤ saved) :
+    (max 1 (litLen - chunkLen) ≤ saved - q ∧ saved - q ≤ min saved (litLen - 1)) ↔
+      q < saved ∧ saved < q + litLen ∧ q + litLen ≤ saved + chunkLen := by
+  omega
+
+/-- For each adjacent pair in a literal, its second byte selects the row
+and the low three bits of its first byte select the bit to set. -/
+def boundaryBucket (b : UInt8) : Fin 8 :=
+  ⟨(b &&& 7).toNat, by
+    rw [UInt8.toNat_and]
+    exact Nat.lt_of_le_of_lt Nat.and_le_right (by decide)⟩
+
+def boundaryMask (s : LitSet L) (next : UInt8) : UInt8 :=
+  Masks.maskOf ((List.finRange L).flatMap fun i =>
+    (((List.range ((s.lit i).length - 1)).filter fun k =>
+      byteAt (s.lit i) (k + 1) == next).map fun k => boundaryBucket (byteAt (s.lit i) k)))
+
+/-- Every occurrence that spans a chunk boundary sets the bit tested by
+the scanner, including a split between any two interior literal bytes. -/
+theorem boundary_mask_of_crossing (s : LitSet L) (t : List UInt8) (i : Fin L) (p cut : Nat)
+    (h : occursAt (s.lit i) t p) (left : p < cut) (right : cut < p + (s.lit i).length) :
+    Masks.bit (boundaryMask s (byteAt t cut)) (boundaryBucket (byteAt t (cut - 1))) = true := by
+  let k := cut - p - 1
+  have hk : k < (s.lit i).length - 1 := by dsimp [k]; omega
+  have a := byteAt_of_occurs h k (by omega)
+  have b := byteAt_of_occurs h (k + 1) (by omega)
+  rw [show p + k = cut - 1 by dsimp [k]; omega] at a
+  rw [show p + (k + 1) = cut by dsimp [k]; omega] at b
+  rw [boundaryMask, Masks.bit_maskOf, decide_eq_true_eq, List.mem_flatMap]
+  refine ⟨i, List.mem_finRange i, ?_⟩
+  simp only [List.mem_map, List.mem_filter, List.mem_range, beq_iff_eq]
+  exact ⟨k, ⟨hk, b.symm⟩, congrArg boundaryBucket a.symm⟩
+
+/-- Taking the newest bytes of the chunk first and filling the remaining room
+from the old carry gives exactly the suffix of their concatenation. The
+implementation only needs offsets into the two original buffers. -/
+theorem carry_suffix (old chunk : List UInt8) (keep : Nat) :
+    let fromChunk := min chunk.length keep
+    let fromOld := min old.length (keep - fromChunk)
+    old.drop (old.length - fromOld) ++ chunk.drop (chunk.length - fromChunk) =
+      (old ++ chunk).drop ((old ++ chunk).length - keep) := by
+  dsimp only
+  rw [List.length_append, List.drop_append]
+  congr 1
+  · by_cases h : chunk.length ≤ keep
+    · congr 1 <;> omega
+    · rw [List.drop_eq_nil_of_le (by omega), List.drop_eq_nil_of_le (by omega)]
+  · congr 1 <;> omega
 
 end
 

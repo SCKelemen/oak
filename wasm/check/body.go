@@ -94,7 +94,7 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 	v := bodyValidator{r: r, control: []frame{{kind: 0xff, results: sig.results}}}
 	for r.err == nil && len(v.control) != 0 {
 		*instructions++
-		if *instructions > maxInstructions {
+		if *instructions > MaxInstructions {
 			r.fail("instruction limit exceeded")
 			break
 		}
@@ -116,6 +116,8 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			case 0x40:
 			case 0x7f:
 				end = []ValueType{I32}
+			case 0x7b:
+				end = []ValueType{V128}
 			case 0x7e:
 				end = []ValueType{I64}
 			default:
@@ -200,7 +202,40 @@ func validateBody(r *reader, sig signature, functions []signature, totalLocals, 
 			}
 		case 0x3f:
 			v.push(I32)
-		case 0x2d:
+		case 0x29:
+			v.pop(I32)
+			v.push(I64)
+		case 0x36, 0x3a, 0x3b:
+			v.pop(I32)
+			v.pop(I32)
+		case 0x37:
+			v.pop(I64)
+			v.pop(I32)
+		case 0xfc:
+			v.pop(I32)
+			v.pop(I32)
+			v.pop(I32)
+		case 0xfd:
+			switch ins.Immediate {
+			case 0, 15:
+				v.pop(I32)
+				v.push(V128)
+			case 11:
+				v.pop(V128)
+				v.pop(I32)
+			case 14, 78, 80:
+				v.pop(V128)
+				v.pop(V128)
+				v.push(V128)
+			case 83:
+				v.pop(V128)
+				v.push(I32)
+			case 109:
+				v.pop(I32)
+				v.pop(V128)
+				v.push(V128)
+			}
+		case 0x28, 0x2c, 0x2d, 0x2e, 0x2f:
 			v.pop(I32)
 			v.push(I32)
 		case 0x41:

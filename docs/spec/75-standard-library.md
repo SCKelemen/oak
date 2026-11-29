@@ -547,6 +547,73 @@ prefix and then block or fail. Zero progress on a non-empty request has a named
 meaning so retry helpers cannot spin forever. `write_all`-style helpers require
 an explicit waiting, cancellation, and cumulative-count overflow policy.
 
+### Buffered line boundaries
+
+`import("bufio")` splits a caller-owned byte view. For the first LF at byte
+`k`, `split_line(src, at_eof)` returns `.Token` with `advance = k + 1`.
+The half-open payload ends at `k`, reduced by one when byte `k - 1` is CR.
+If there is no LF, a final nonempty view is a token with `advance = len(src)`
+and the same trailing-CR rule. A final empty view yields `.End`.
+
+A nonfinal view without LF yields `.NeedMore(cursor)`. Retaining those bytes
+and passing the cursor to `resume_line` on an extended view yields the same
+token as scanning the entire view again. The cursor stores only an offset.
+Empty reads may repeat. Across append-only refills each new byte is examined
+a bounded number of times. Tokenizing performs no allocation or UTF-8 decoding.
+
+`LineReader[N]` owns `N` bytes and the scan state, with `N >= 1`. A zero-initialized
+reader starts empty. `next_line(reader, read)` repeatedly takes one
+`stream.Transfer` into the free tail until it can return a result.
+`.Token(range)` identifies the half-open payload in `reader[0].data`.
+Consume that range before advancing, supplying bytes or moving the reader.
+Complete lines precede a simultaneous stop. EOF also releases a final
+unterminated line and remains sticky. Each other stop is returned once as
+`.Stopped(transfer)`, including its original count and cause. Retrying
+preserves the partial line. A zero-byte ready read becomes a stall. A
+source count beyond the offered tail commits zero bytes and yields a
+failure with cause zero.
+
+When an undelimited prefix fills the buffer before EOF is known, the reader
+returns `.NeedSpace(N)` and leaves the source untouched. A successful
+`move_reader(src, dst)` copies the unread bytes into `dst`, replaces its
+state, and resets `src` to empty. If those bytes exceed the destination
+capacity it returns false and preserves both readers.
+
+`poll_line(reader)` exposes the same refill loop to applications that
+schedule their own I/O. It returns `.Line(outcome)` or `.Fill(offset)`.
+For a fill, the caller has exclusive use of `data[offset:N]` until it calls
+`supply(reader, transfer)` exactly once. The transfer reports the consecutive
+bytes written from that offset. Complete the refill before moving the reader
+or asking for another outcome.
+[Public examples](../../stdlib/README.md#buffered-lines-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
+
+### Buffered output
+
+A zero-initialized `bufio.Writer[N]` with `N >= 1` owns a fixed array and
+starts empty. Its pending bytes occupy a single contiguous interval.
+`bufio.write(w, into, src)` returns a `stream.Transfer`. Its count is the
+prefix of this input accepted into the queue or delivered directly. Small
+writes fill the free tail. A full queue is flushed when more input needs
+space. An input larger than the capacity can go straight to the sink when
+the queue is empty. Empty writes make no sink call.
+
+`bufio.flush(w, into)` writes the pending interval, advancing it after each
+short ready write. It returns the number delivered during this call. Every
+non-ready status returns control immediately, including a stop accompanying
+the final byte. Unsent bytes remain queued in order. A subsequent call can
+retry after the application handles the stop. An empty flush returns ready
+with count zero. A nonempty request with a zero-byte ready response yields
+a stall. A count larger than the offer yields failure with cause zero and
+commits zero for that transfer. Earlier valid transfers retain their counts.
+
+For caller-driven I/O, `stage` copies as many input bytes as fit in the free
+tail and returns the count. `pending_bytes` borrows the pending interval.
+Supply its sink outcome to `acknowledge` after the borrow ends. Acknowledging
+a partial transfer adjusts the start offset. Draining the entire interval
+resets both offsets to zero. These operations allocate no storage and the
+writer holds no sink or borrowed view between calls.
+[Public example](../../stdlib/README.md#buffered-output-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
+
 ## 14. Concurrency and parallelism
 
 A sequential collection is not thread-safe by implication. Concurrent variants

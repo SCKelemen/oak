@@ -886,11 +886,11 @@ func valuePreservingBound(expr ast.Expression) ast.Expression {
 			expr = call.Arguments[0]
 			continue
 		}
-		parts := splitNarrowingFunctionName(ident.Value)
-		if parts == nil || (parts[1] != "trunc" && parts[1] != "saturating") {
+		target, op, source, ok := splitNarrowingFunctionName(ident.Value)
+		if !ok || (op != "trunc" && op != "saturating") {
 			return expr
 		}
-		if _, isPrim := conversionPrimitives[parts[0]]; !isPrim || !strings.HasPrefix(parts[0], "u") || !strings.HasPrefix(parts[2], "u") {
+		if _, isPrim := conversionPrimitives[target]; !isPrim || !strings.HasPrefix(target, "u") || !strings.HasPrefix(source, "u") {
 			return expr
 		}
 		expr = call.Arguments[0]

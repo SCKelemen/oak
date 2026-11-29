@@ -1,0 +1,301 @@
+// Buffered line reading and byte writing over caller-owned storage.
+package bufio
+
+import("bytes")
+import("stream")
+
+pub Line: type = struct { end: u32, advance: u32 }
+pub(opaque) Cursor: type = struct { searched: u32 }
+pub Split: type = Token: Line | NeedMore: Cursor | End
+
+// Strip one CR immediately before LF or the end of input.
+line: (src: []u8, stop: u32, advance: u32): Split {
+  end: u32 = stop > u32(0) && src[stop - u32(1)] == u8(13) ? stop - u32(1) | stop
+  .Token(Line { end: end, advance: advance })
+}
+
+// A zero byte in word XOR eight LFs sets a high bit in this expression.
+has_lf: (word: u64): Bool {
+  x: u64 = word ^ u64(0x0a0a0a0a0a0a0a0a)
+  ((x - u64(0x0101010101010101)) & (x ^ u64(0xffffffffffffffff)) & u64(0x8080808080808080)) != u64(0)
+}
+
+clear_word: (src: []u8, at: u32): Bool {
+  len(src) >= u32(8) && at <= len(src) - u32(8) ? {
+    // The compiler recognizes this little-endian pack as one unaligned load.
+    word: u64 = (u64(src[at + u32(0)]) << u64(0)) | (u64(src[at + u32(1)]) << u64(8)) |
+      (u64(src[at + u32(2)]) << u64(16)) | (u64(src[at + u32(3)]) << u64(24)) |
+      (u64(src[at + u32(4)]) << u64(32)) | (u64(src[at + u32(5)]) << u64(40)) |
+      (u64(src[at + u32(6)]) << u64(48)) | (u64(src[at + u32(7)]) << u64(56))
+    !has_lf(word)
+  } | { false }
+}
+
+// Four independent 16-byte loads share one test for the presence of LF.
+clear_block: (src: []u8, at: u32): Bool {
+  len(src) >= u32(64) && at <= len(src) - u32(64) ? {
+    lf: simd.U8x16 = simd.splat_u8x16(u8(10))
+    a: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at), lf)
+    b: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(16)), lf)
+    c: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(32)), lf)
+    d: simd.U8x16 = simd.eq_u8x16(simd.load_u8x16(src, at + u32(48)), lf)
+    !simd.any_u8x16(simd.or_u8x16(simd.or_u8x16(a, b), simd.or_u8x16(c, d)))
+  } | { false }
+}
+
+skip_blocks: (src: []u8, start: u32): u32 {
+  at: u32 = start
+  while clear_block(src, at) { at = at + u32(64) }
+  at
+}
+
+skip_words: (src: []u8, start: u32, limit: u32): u32 {
+  at: u32 = start
+  while at < limit && clear_word(src, at) { at = at + u32(8) }
+  at
+}
+
+finish_scan: (src: []u8, start: u32, at_eof: Bool): Split {
+  n: u32 = len(src)
+  hit: Option[u32] = bytes.find(src[start:n], u8(10))
+  hit ? | .Some(i) => {
+    stop: u32 = start + i
+    line(src, stop, stop + u32(1))
+  } | .None => {
+    !at_eof ? .NeedMore(Cursor { searched: n }) |
+    n == u32(0) ? .End | line(src, n, n)
+  }
+}
+
+// Retain the pending bytes when appending input. A cursor returned by
+// NeedMore skips the prefix already searched. Bytes may move in memory.
+pub resume_line: (src: []u8, cursor: Cursor, at_eof: Bool): Split {
+  start: u32 = cursor.searched <= len(src) ? cursor.searched | u32(0)
+  n: u32 = len(src)
+  // Most short lines finish in the first four words. For a longer line,
+  // skip whole 64-byte blocks and locate LF in the first candidate block.
+  stop: u32 = n - start >= u32(32) ? start + u32(32) | n
+  first: u32 = skip_words(src, start, stop)
+  at: u32 = first == stop && stop < n ? skip_words(src, skip_blocks(src, stop), n) | first
+  finish_scan(src, at, at_eof)
+}
+
+// For a token, read src[0:line.end] and drop line.advance bytes before the next split.
+pub split_line: (src: []u8, at_eof: Bool): Split =
+  resume_line(src, Cursor { searched: u32(0) }, at_eof)
+
+// Live bytes are data[start:end]. The search cursor is relative to start.
+pub(opaque) ReaderState: type = struct {
+  start: u32
+  end: u32
+  cursor: Cursor
+  last: stream.Transfer
+}
+// Start with a zero-initialized reader. Consume a payload before advancing it.
+pub LineReader[N: u32]: type = struct { data: [N]u8, state: ReaderState }
+pub Range: type = struct { start: u32, end: u32 }
+pub ReadLine: type = Token: Range | End | NeedSpace: u32 | Stopped: stream.Transfer
+pub Poll: type = Line: ReadLine | Fill: u32
+
+// The caller offers the free tail. A bad count commits no bytes.
+after_read: (s: ReaderState, capacity: u32, t: stream.Transfer): ReaderState {
+  next: ReaderState = s
+  t.count > capacity - s.end ? {
+    next.last = stream.failed(u32(0), i32(0))
+  } | {
+    next.end = s.end + t.count
+    next.last = t.count == u32(0) && stream.is_ready(t.status) ? stream.stalled() | t
+  }
+  next
+}
+
+read_pending: (s: ReaderState, data: []u8): Split {
+  eof: Bool = s.last.status ? | .End => true | _ => false
+  resume_line(data[s.start:s.end], s.cursor, eof)
+}
+
+read_tail: (from: ([*]u8) -> stream.Transfer, data: [*]u8, start: u32): stream.Transfer =
+  from(data[start:len(data)])
+
+after_line: (s: ReaderState, item: Line): ReaderState {
+  next: ReaderState = s
+  next.start = s.start + item.advance
+  next.start == s.end ? {
+    next.start = u32(0)
+    next.end = u32(0)
+  }
+  next.cursor = Cursor { searched: u32(0) }
+  next
+}
+
+relocated: (s: ReaderState): ReaderState {
+  next: ReaderState = s
+  next.start = u32(0)
+  next.end = s.end - s.start
+  next
+}
+
+// Advance through buffered input. On Fill, offer data[offset:N] to the source
+// and call supply with its transfer before polling again.
+pub poll_line[N: u32]: (reader: [*]LineReader[N]): Poll {
+  assert(len(reader) == u32(1))
+  s: ReaderState = reader[0].state
+  assert(s.start <= s.end && s.end <= N)
+  result: Split = read_pending(s, view(&reader[0].data))
+  result ? | .Token(line) => {
+    begin: u32 = s.start
+    range: Range = Range { start: begin, end: begin + line.end }
+    reader[0].state = after_line(s, line)
+    .Line(.Token(range))
+  } | .End => { .Line(.End) } | .NeedMore(cursor) => {
+    s.cursor = cursor
+    !stream.is_ready(s.last.status) ? {
+      stopped: stream.Transfer = s.last
+      s.last = stream.ready(u32(0))
+      reader[0].state = s
+      return .Line(.Stopped(stopped))
+    }
+    s.end == N ? {
+      s.start == u32(0) ? {
+        reader[0].state = s
+        return .Line(.NeedSpace(N))
+      }
+      live: u32 = s.end - s.start
+      _ = bytes.move_within(span(&reader[0].data), u32(0), s.start, live)
+      s = relocated(s)
+    }
+    reader[0].state = s
+    .Fill(s.end)
+  }
+}
+
+// Commit the transfer that answered Fill. The newly supplied bytes start
+// at its offset. A count beyond the offered tail commits no bytes.
+pub supply[N: u32]: (reader: [*]LineReader[N], transfer: stream.Transfer): () {
+  assert(len(reader) == u32(1))
+  reader[0].state = after_read(reader[0].state, N, transfer)
+}
+
+// Return one payload range. A stopped transfer is reported once, after its
+// complete lines. Calling again retries the source with its partial line intact.
+pub next_line[N: u32]: (reader: [*]LineReader[N], from: ([*]u8) -> stream.Transfer): ReadLine {
+  while true {
+    poll_line(reader) ? | .Line(outcome) => { return outcome } | .Fill(at) => {
+      t: stream.Transfer = read_tail(from, span(&reader[0].data), at)
+      supply(reader, t)
+    }
+  }
+  .End
+}
+
+copy_pending: (dst: [*]u8, src: []u8, s: ReaderState): () {
+  _ = bytes.copy_into(dst, src[s.start:s.end])
+}
+
+// Move the unread prefix and its pending status into caller-provided storage.
+// A short destination is unchanged. Continue with the destination on success.
+pub move_reader[N: u32, M: u32]: (src: [*]LineReader[N], dst: [*]LineReader[M]): Bool {
+  assert(len(src) == u32(1) && len(dst) == u32(1))
+  s: ReaderState = src[0].state
+  assert(s.start <= s.end && s.end <= N)
+  n: u32 = s.end - s.start
+  n > M ? { false } | {
+    copy_pending(span(&dst[0].data), view(&src[0].data), s)
+    dst[0].state = relocated(s)
+    empty: ReaderState
+    src[0].state = empty
+    true
+  }
+}
+
+// A zero-initialized Writer is empty. queued is the unsent range in data.
+// pending_bytes borrows just the unsent bytes for a caller-driven sink.
+pub(opaque) Writer[N: u32]: type = struct { data: [N]u8, queued: Range }
+
+// Append only into the free tail. A partially drained prefix stays in place.
+stage_bytes: (data: [*]u8, at: u32, src: []u8): u32 {
+  tail: [*]u8 = data[at:len(data)]
+  n: u32 = len(src) < len(tail) ? len(src) | len(tail)
+  _ = bytes.copy_into(tail, src[u32(0):n])
+  n
+}
+
+pub stage[N: u32]: (writer: [*]Writer[N], src: []u8): u32 {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  assert(q.start <= q.end && q.end <= N)
+  n: u32 = stage_bytes(span(&writer[0].data), q.end, src)
+  writer[0].queued = Range { start: q.start, end: q.end + n }
+  n
+}
+
+// A contract violation has no trustworthy count. A ready sink must make
+// progress on a nonempty request or return control to the caller.
+checked_write: (offered: u32, t: stream.Transfer): stream.Transfer =
+  t.count > offered ? stream.failed(u32(0), i32(0)) |
+  offered > u32(0) && t.count == u32(0) && stream.is_ready(t.status) ? stream.stalled() | t
+
+after_drain: (q: Range, n: u32): Range =
+  n == q.end - q.start ? Range { start: u32(0), end: u32(0) } | Range { start: q.start + n, end: q.end }
+
+// Apply the transfer from offering pending_bytes(writer) to the sink.
+pub acknowledge[N: u32]: (writer: [*]Writer[N], transfer: stream.Transfer): stream.Transfer {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  assert(q.start <= q.end && q.end <= N)
+  t: stream.Transfer = checked_write(q.end - q.start, transfer)
+  writer[0].queued = after_drain(q, t.count)
+  t
+}
+
+// The borrow lasts until the sink has finished observing these bytes.
+pub pending_bytes[R, N: u32]: (writer: Span[Writer[N], R]): View[u8, R] {
+  assert(len(writer) == u32(1))
+  q: Range = writer[0].queued
+  view(&writer[0].data)[q.start:q.end]
+}
+
+// Flush reports how many buffered bytes reached the sink in this call.
+pub flush[N: u32]: (writer: [*]Writer[N], into: ([]u8) -> stream.Transfer): stream.Transfer {
+  assert(len(writer) == u32(1))
+  total: u32 = 0
+  while writer[0].queued.start < writer[0].queued.end {
+    raw: stream.Transfer = into(pending_bytes(writer))
+    t: stream.Transfer = acknowledge(writer, raw)
+    total = total + t.count
+    !stream.is_ready(t.status) ? {
+      t.count = total
+      return t
+    }
+  }
+  stream.ready(total)
+}
+
+// Write reports how much of src was accepted by the buffer or sink. Resume
+// at that offset after a stop. An oversized write to an empty buffer goes
+// straight to the sink. Call flush to deliver the final buffered bytes.
+pub write[N: u32]: (writer: [*]Writer[N], into: ([]u8) -> stream.Transfer, src: []u8): stream.Transfer {
+  assert(len(writer) == u32(1) && N > u32(0))
+  accepted: u32 = 0
+  while accepted < len(src) {
+    part: []u8 = src[accepted:len(src)]
+    writer[0].queued.end == u32(0) && len(part) > N ? {
+      t: stream.Transfer = checked_write(len(part), into(part))
+      accepted = accepted + t.count
+      !stream.is_ready(t.status) ? {
+        t.count = accepted
+        return t
+      }
+    } | {
+      accepted = accepted + stage(writer, part)
+      accepted < len(src) ? {
+        t: stream.Transfer = flush(writer, into)
+        !stream.is_ready(t.status) ? {
+          t.count = accepted
+          return t
+        }
+      }
+    }
+  }
+  stream.ready(accepted)
+}
