@@ -860,9 +860,9 @@ var Packages = map[string]string{
 	"syncnative":      syncnativeSource,
 	"syncsim":         syncsimSource,
 
-	"intrusive":       intrusiveSource,
-	"objc":            objcSource,
-	"crdt":            crdtSource,
+	"intrusive": intrusiveSource,
+	"objc":      objcSource,
+	"crdt":      crdtSource,
 
 	"probabilistic/filters": probabilisticFiltersSource,
 
