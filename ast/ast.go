@@ -1073,6 +1073,15 @@ func (match *MatchExpression) BoolBranches() (trueBody, falseBody Expression, ok
 			} else {
 				falseBody = arm.Body
 			}
+		case *BindingPattern:
+			if i != 1 || pattern.Name == nil || pattern.Name.Value != "_" {
+				return nil, nil, false
+			}
+			if trueBody == nil {
+				trueBody = arm.Body
+			} else {
+				falseBody = arm.Body
+			}
 		default:
 			return nil, nil, false
 		}

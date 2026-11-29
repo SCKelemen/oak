@@ -383,10 +383,11 @@ transliteration of `Oak.Utf8Validity`.
 steps, classified one at a time, and the first step whose error lanes — or
 carried `incomplete` mask — are nonzero hands over to the package's own
 scalar `first_error_at` (`72-utf8.md`) from a sequence boundary found by stepping
-three bytes back and advancing over continuation bytes; everything before
-the step passed the vector classification, so the failing lead is within
-those three bytes. Reject fast, locate slow, as simdutf's `_with_errors`
-variants do; the differential test checks `locate` against the library's
+three bytes back and advancing over continuation bytes. An unfinished
+sequence can start up to three bytes before the step. The first malformed
+sequence can also start inside it. `Oak.Utf8Locate.locate_eq_first_error`
+proves the block model and extracted scalar locator agree on the absolute
+position in both cases. The differential test checks `locate` against the library's
 scalar decoder and against a third scalar oracle written in the test, on
 every edge case (including a lead left open at byte 63 before an ASCII
 step, and a stray continuation at byte 64) and the random corrupted inputs.

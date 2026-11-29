@@ -6,8 +6,10 @@ import Oak.Stdlib.CrdtLattice
 Hand-written models of the G-Set, the 2P-Set and the LWW-Element-Set of
 `stdlib/crdt.oak` (Shapiro et al. 2011, sections 3.3.1 to 3.3.3) with their
 lattice laws, and the canonical-representation theorem behind the package's
-sorted layouts. Nothing here mentions the extracted loops: the two-pointer
-merges are related to these models by the differential tests of
+sorted layouts. Nothing here mentions the extracted loops:
+`CrdtMergeRefinement.lean` proves that the extracted `gset_merge` and
+`lwwset_merge` compute these models' joins, for every input. The in-place
+mutators are related to the models by the differential tests of
 `compiler/e2e_stdlib_crdt_basic_test.go`, which compare every operation of
 generated traces with a Go model of the same definitions.
 

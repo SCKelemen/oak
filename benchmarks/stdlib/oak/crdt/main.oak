@@ -272,4 +272,82 @@ pub bench_seq_decode: (nodes: [*]crdt.SeqNode, vv: [*]u64, src: []u8, reps: u32)
   n
 }
 
+// Causal delta anti-entropy (crdt_sync.oak). bench_sync_record performs the
+// mutations of `ops` (as bench_awset_ops) through the delta mutators, each
+// followed by sync_record into `slots`. `state` holds the log's next
+// sequence number, its base and its slot count, in and out. Returns the
+// entry count, or 2^32 - 1 on failure.
+pub bench_sync_record: (entries: [*]crdt.Dotted, count: u32, vv: [*]u64, actor: u32, ops: []u64, slots: [*]crdt.SyncSlot, state: [*]u64): u32 {
+  gone: [16]crdt.Dotted
+  n: u32 = count
+  log: crdt.SyncLog = crdt.SyncLog { next: state[0], base: state[1], slots: u32_trunc_u64(state[2]) }
+  failed: Bool = false
+  i: u32 = 0
+  while i < len(ops) && !failed {
+    key: u64 = ops[i] >> u64(1)
+    result: Result[crdt.Delta, crdt.Error] = (ops[i] & u64(1)) != u64(0) ? crdt.awset_add_delta(entries, n, vv, actor, key, span(&gone)) | crdt.awset_remove_delta(entries, n, key, span(&gone))
+    result ?
+      | .Ok(d) => {
+        n = d.count
+        crdt.sync_record(slots, log, d, view(&gone)) ?
+          | .Ok(next) => { log = next }
+          | .Err(e) => { failed = true }
+      }
+      | .Err(e) => { failed = true }
+    i = i + u32(1)
+  }
+  state[0] = log.next
+  state[1] = log.base
+  state[2] = u64(log.slots)
+  failed ? u32(4294967295) | n
+}
+
+// bench_sync_ship: one replica's whole log (the changes 0 .. next - 1 in
+// `a_slots`) shipped to a replica that holds the state before them, in
+// messages of at most 1400 bytes: sync_send, sync_receive (which applies
+// each delta and logs it for the receiver's own neighbors), the
+// acknowledgement, sync_ack, until the receiver has acknowledged every
+// change. stats: bytes sent, messages, the receiver's next sequence number
+// and its log's slot count. Returns the receiver's entry count, or
+// 2^32 - 1 on failure.
+pub bench_sync_ship: (a: []crdt.Dotted, a_vv: []u64, a_slots: []crdt.SyncSlot, next: u64, b: [*]crdt.Dotted, b_count: u32, b_vv: [*]u64, b_slots: [*]crdt.SyncSlot, scratch: [*]crdt.Dotted, scratch_vv: [*]u64, stats: [*]u64): u32 {
+  packet: [1400]u8
+  reply: [16]u8
+  log: crdt.SyncLog = crdt.SyncLog { next: next, base: u64(0), slots: len(a_slots) }
+  peer: crdt.SyncLog = crdt.sync_open(u64(0))
+  acked: u64 = 0
+  seen: u64 = 0
+  count: u32 = b_count
+  bytes: u64 = 0
+  messages: u64 = 0
+  failed: Bool = false
+  while acked < next && !failed {
+    crdt.sync_send(span(&packet), a_slots, log, acked, a, a_vv) ?
+      | .Err(e) => { failed = true }
+      | .Ok(sent) => {
+        bytes = bytes + u64(sent.bytes)
+        messages = messages + u64(1)
+        crdt.sync_receive(b, count, b_vv, b_slots, peer, seen, view(&packet)[u32(0):sent.bytes], scratch, scratch_vv) ?
+          | .Err(e) => { failed = true }
+          | .Ok(got) => {
+            count = got.count
+            peer = got.log
+            seen = got.seen
+            crdt.sync_ack_encode(span(&reply), got.seen, got.refused) ?
+              | .Err(e) => { failed = true }
+              | .Ok(n) => {
+                crdt.sync_ack(log, acked, view(&reply)[u32(0):n]) ?
+                  | .Err(e) => { failed = true }
+                  | .Ok(v) => { acked = v.acked }
+              }
+          }
+      }
+  }
+  stats[0] = bytes
+  stats[1] = messages
+  stats[2] = peer.next
+  stats[3] = u64(peer.slots)
+  failed ? u32(4294967295) | count
+}
+
 main: (): i32 = 0

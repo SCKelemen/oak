@@ -186,14 +186,14 @@ func (cg *CodeGenerator) dispatchParameterList(fn *ast.FunctionStatement) (param
 	parts, names := []string{}, []string{}
 	for _, param := range fn.Parameters {
 		if param.Variadic {
-			parts = append(parts, cg.emitViewType(cg.parseTypeExpression(param.Type))+" "+cIdent(param.Name.Value))
+			parts = append(parts, cg.emitViewType(cg.parseTypeExpression(param.Type))+" "+cg.cVariable(param.Name.Value))
 		} else {
 			parts = append(parts, cg.cParameter(param.Type, param.Name.Value))
 		}
 		if strings.HasPrefix(cg.parseTypeExpression(param.Type), "oak_span_") {
 			spans = true
 		}
-		names = append(names, cIdent(param.Name.Value))
+		names = append(names, cg.cVariable(param.Name.Value))
 	}
 	params = strings.Join(parts, ", ")
 	if params == "" {

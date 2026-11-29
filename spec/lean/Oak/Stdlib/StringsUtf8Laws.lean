@@ -1,0 +1,123 @@
+import Oak.Stdlib.StringsExtracted
+import Oak.Stdlib.Utf8ScanLaws
+
+/-!
+# Unicode semantics of the public strings scans
+
+The strings extraction contains the UTF-8 dependency under its own
+namespace. Induction on the extraction fuel equates its scan loops with
+the leaf extraction. Only the result and error constructors change at the API.
+-/
+
+namespace Oak.Stdlib.Strings
+
+open Oak.Utf8Validity (Valid)
+
+private theorem ascii_block_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_ascii_block src a fuel = Utf8.utf8_pkg_ascii_block src a fuel := rfl
+
+private theorem step_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_step src a fuel = Utf8.utf8_pkg_step src a fuel := rfl
+
+private theorem ascii_blocks_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_ascii_end.loop1 src a fuel = Utf8.utf8_pkg_ascii_end.loop1 src a fuel := by
+  induction fuel generalizing a with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [utf8_pkg_ascii_end.loop1, Utf8.utf8_pkg_ascii_end.loop1, ascii_block_bridge, ih]
+
+private theorem ascii_tail_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_ascii_end.loop2 src a fuel = Utf8.utf8_pkg_ascii_end.loop2 src a fuel := by
+  induction fuel generalizing a with
+  | zero => rfl
+  | succ fuel ih => simp only [utf8_pkg_ascii_end.loop2, Utf8.utf8_pkg_ascii_end.loop2, ih]
+
+private theorem ascii_end_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_ascii_end src a fuel = Utf8.utf8_pkg_ascii_end src a fuel := by
+  simp only [utf8_pkg_ascii_end, Utf8.utf8_pkg_ascii_end, ascii_blocks_bridge, ascii_tail_bridge]
+
+private theorem error_loop_bridge (src : Array UInt8) (a found : UInt32) (stop : Bool) (fuel : Nat) :
+    utf8_pkg_scalar_error_at.loop1 src a found stop fuel =
+      Utf8.utf8_pkg_scalar_error_at.loop1 src a found stop fuel := by
+  induction fuel generalizing a found stop with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [utf8_pkg_scalar_error_at.loop1, Utf8.utf8_pkg_scalar_error_at.loop1, step_bridge, ih]
+
+private theorem locator_bridge (src : Array UInt8) (a : UInt32) (fuel : Nat) :
+    utf8_pkg_first_error_at src a fuel = Utf8.utf8_pkg_first_error_at src a fuel := by
+  simp only [utf8_pkg_first_error_at, Utf8.utf8_pkg_first_error_at, utf8_pkg_scalar_error_at,
+    Utf8.utf8_pkg_scalar_error_at, ascii_end_bridge, error_loop_bridge]
+
+private theorem count_loop_bridge (src : Array UInt8) (a total : UInt32) (ok : Bool) (fuel : Nat) :
+    utf8_pkg_count.loop1 src a total ok fuel = Utf8.utf8_pkg_count.loop1 src a total ok fuel := by
+  induction fuel generalizing a total ok with
+  | zero => rfl
+  | succ fuel ih =>
+    simp only [utf8_pkg_count.loop1, Utf8.utf8_pkg_count.loop1, step_bridge, ascii_end_bridge, ih]
+
+private def textCount : Utf8.Result_u32_Utf8Error → Result_u32_TextError
+  | .Ok n => .Ok n
+  | .Err _ => .Err .InvalidEncoding
+
+private theorem count_bridge (src : Array UInt8) (fuel : Nat) :
+    utf8_count src fuel = (Utf8.utf8_pkg_count src fuel).map textCount := by
+  cases run : Utf8.utf8_pkg_count.loop1 src 0 0 true fuel with
+  | none => simp [utf8_count, utf8_pkg_count, Utf8.utf8_pkg_count, count_loop_bridge, run]
+  | some state =>
+    obtain ⟨_, n, ok⟩ := state
+    cases ok <;> simp [utf8_count, utf8_pkg_count, Utf8.utf8_pkg_count, count_loop_bridge, run, textCount]
+
+theorem utf8_count_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
+    (enough : src.size + 1 < fuel) :
+    let xs := src.toList.map UInt8.toNat
+    (Valid xs → utf8_count src fuel = some (.Ok (Utf8.scalarStarts xs).toUInt32)) ∧
+    (¬Valid xs → utf8_count src fuel = some (.Err .InvalidEncoding)) := by
+  obtain ⟨valid, invalid⟩ := Utf8.count_spec src fuel sizeFits enough
+  exact ⟨fun h => by simp [count_bridge, valid h, textCount],
+         fun h => by simp [count_bridge, invalid h, textCount]⟩
+
+/-- A valid input needs one UTF-32 unit per scalar. The result fits in
+a word because the input length fits and every scalar uses at least one byte. -/
+theorem utf8_to_utf32_size_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
+    (enough : src.size + 1 < fuel) :
+    let xs := src.toList.map UInt8.toNat
+    (Valid xs → ∃ n : UInt32, utf8_to_utf32_size src fuel = some (.Ok n) ∧
+      n.toNat = Utf8.scalarStarts xs) ∧
+    (¬Valid xs → utf8_to_utf32_size src fuel = some (.Err .InvalidEncoding)) := by
+  obtain ⟨valid, invalid⟩ := utf8_count_spec src fuel sizeFits enough
+  have bound := Utf8.scalarStarts_le_length (src.toList.map UInt8.toNat)
+  simp only [List.length_map, Array.length_toList] at bound
+  constructor
+  · intro h
+    exact ⟨(Utf8.scalarStarts (src.toList.map UInt8.toNat)).toUInt32,
+      by simp [utf8_to_utf32_size, valid h], Nat.mod_eq_of_lt (by omega)⟩
+  · intro h
+    simp [utf8_to_utf32_size, invalid h]
+
+theorem utf8_validate_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
+    (enough : src.size + 1 < fuel) :
+    let xs := src.toList.map UInt8.toNat
+    (Valid xs → utf8_validate src fuel = some true) ∧
+    (¬Valid xs → utf8_validate src fuel = some false) := by
+  obtain ⟨valid, invalid⟩ := utf8_count_spec src fuel sizeFits enough
+  exact ⟨fun h => by simp [utf8_validate, valid h, text_result_ok],
+         fun h => by simp [utf8_validate, invalid h, text_result_ok]⟩
+
+theorem utf8_first_error_at_spec (src : Array UInt8) (start : UInt32) (fuel : Nat)
+    (sizeFits : src.size < 2 ^ 32) (enough : src.size - start.toNat + 1 < fuel) :
+    ∃ r, utf8_first_error_at src start fuel = some r ∧ Utf8.ErrorOffset src start.toNat r.toNat ∧
+      (r = src.size.toUInt32 ↔ Valid ((src.toList.map UInt8.toNat).drop start.toNat)) := by
+  obtain ⟨r, ran, offset, valid⟩ := Utf8.first_error_at_spec src start fuel sizeFits enough
+  exact ⟨r, by simp [utf8_first_error_at, locator_bridge, ran], offset, valid⟩
+
+theorem utf8_first_error_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.size < 2 ^ 32)
+    (enough : src.size + 1 < fuel) :
+    ∃ r, utf8_first_error src fuel = some r ∧ Utf8.ErrorOffset src 0 r.toNat ∧
+      (r = src.size.toUInt32 ↔ Valid (src.toList.map UInt8.toNat)) := by
+  obtain ⟨r, ran, offset, valid⟩ := Utf8.first_error_spec src fuel sizeFits enough
+  have bridge : utf8_pkg_first_error src fuel = Utf8.utf8_pkg_first_error src fuel := by
+    simp only [utf8_pkg_first_error, Utf8.utf8_pkg_first_error, locator_bridge]
+  exact ⟨r, by simp [utf8_first_error, bridge, ran], offset, valid⟩
+
+end Oak.Stdlib.Strings

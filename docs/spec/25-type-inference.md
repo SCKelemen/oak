@@ -123,7 +123,10 @@ value does not fit that type. The contexts, in the order the checker consults
 them:
 
 1. A declared or assigned type: `x: u8 = 255`, `x = 0`, record fields, array
-   elements, call arguments, and the return type of the enclosing body.
+   elements, call arguments, and the return type of the enclosing body. A
+   literal-only argument of a primitive constructor takes the constructed
+   type: `i64(-5000000000)` is one `i64` constant, not an `int` negation
+   widened afterwards.
 2. An array index or slice bound, which is `u32`.
 3. The typed operand of an arithmetic, comparison, equality, or bitwise
    operator. The typed operand types the literal-only operand in either

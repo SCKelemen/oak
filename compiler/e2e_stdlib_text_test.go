@@ -185,6 +185,17 @@ func TestE2EStdlibTextInvalidEncoding(t *testing.T) {
 		writeTextView(&src, "input", value)
 		src.WriteString("out: [8]u16\ndst: [*]u16 = span(&out)\ni: u32 = 0\nwhile i < u32(8) { dst[i] = u16(90)\ni = i + u32(1) }\nassert(!utf8_validate(input) && !is_valid_utf8(input))\nassert(text_code(utf8_to_utf16(dst, input)) == u32(1))\ni = u32(0)\nwhile i < u32(8) { assert(dst[i] == u16(90))\ni = i + u32(1) }\n}\n")
 	}
+	// A malformed tail takes precedence over insufficient UTF-32 output space.
+	src.WriteString("true ? {\n")
+	writeTextView(&src, "tail", strings.Repeat("a", 32)+"\xe2\x82")
+	src.WriteString(`
+ out: [1]u32 = [1]u32{ 90 }
+ dst: [*]u32 = span(&out)
+ assert(text_code(utf8_to_utf32_size(tail)) == u32(1))
+ assert(text_code(utf8_to_utf32(dst, tail)) == u32(1))
+ assert(dst[0] == u32(90))
+ }
+`)
 	src.WriteString(`
  data: [4]u8
  dst: [*]u8 = span(&data)

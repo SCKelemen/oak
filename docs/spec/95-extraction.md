@@ -990,6 +990,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sum_grouping_immaterial` restates `Oak.Reduce.lanes_eq_left` beside
   the rules it licenses. Not proved: that the extracted `canonical_sum`
   loops refine `Oak.Reduce.lanes` (the same gap `reduce` has).
+- `Oak/Stdlib/UuidSharedLaws.lean`: the pure part of `uuidshared` (the
+  entry point `uuidshared_v7` is an atomic compare-exchange loop and is
+  excluded from the extraction). For every word and clock reading:
+  `pack_millis`, `pack_counter`, `pack_unpack` (the packing round-trips);
+  `next_gt` (the successor is strictly greater unless `exhausted`, which
+  `exhausted_iff` shows is only the largest word); `next_millis_ge`,
+  `next_not_behind`, `next_fresh`, `next_stale` (the timestamp never
+  decreases and is never behind the clock; a stalled or reversed clock only
+  counts); `value_eq`, `value_stamped`, `value_millis` (the UUID of a word
+  is a version 7 value carrying the word's timestamp, read by the `uuid`
+  package's own functions); `value_compare`, `value_injective` (word order
+  is `uuid_compare` order and distinct words are distinct values, whatever
+  the random bits). Not proved: every concurrent property, which is
+  model-checked in `spec/tla/uuid` and stress-tested.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
@@ -1013,10 +1027,34 @@ the compiler compiles, up to the extractor and the compiler being correct:
   destination unchanged, for every input and fuel), with
   `bcounter_inc_failure_frame`, `bcounter_dec_failure_frame` and
   `bcounter_transfer_failure_frame` for the bounded counter
-  (`CrdtBoundedLaws.lean`). The package's sorted merge loops, the dot store
-  and the bounded counter's invariant are proved as hand models
-  (`CrdtSetLaws.lean`, `CrdtDotsLaws.lean`, `CrdtBoundedLaws.lean`), not
-  over the extraction.
+  (`CrdtBoundedLaws.lean`). `Oak/Stdlib/CrdtMergeRefinement.lean` relates
+  the package's sorted merges to the hand models of `CrdtSetLaws.lean` and
+  `CrdtDotsLaws.lean`, by induction over the fuel of each extracted loop:
+  `gset_merge_spec`, `lwwset_merge_spec`, `dots_merge_spec` — for span
+  lengths below `2^32` and fuel above the source lengths (and, for the dot
+  store, three vectors of one length and strictly increasing source
+  clouds), the extracted merge returns `Ok` with a list function of its
+  sources (`gsetUnion`, `lwwUnion`, `dotsJoinState`) stored at the front
+  of the destination exactly when it fits, `Err(.Full)` and the
+  destination unchanged otherwise; `gsetUnion_refines`,
+  `lwwUnion_refines`, `dotsJoinState_refines` — that function is the
+  model's join (`setLattice`, `lwwSetLattice`, `DotStore.join`);
+  `gset_merge_refines`, `lwwset_merge_refines`, `dots_merge_refines` —
+  the two combined, with a valid result; `gsetOf_inj`, `lwwOf_inj`,
+  `dotsOf_inj` — valid layouts are canonical; and from these
+  `gset_merge_comm`/`_assoc`/`_idem`, `lwwset_merge_comm`/`_assoc`/`_idem`,
+  `dots_merge_comm`/`_assoc`/`_idem` and the `Semilattice`s
+  `gsetMergeLattice`, `lwwMergeLattice`, `dotsMergeLattice` on valid
+  states: the extracted merges are commutative, associative and
+  idempotent, so `Semilattice.converges` holds for what they compute. The
+  loop proofs cover the binary search of `gset_contains` (inside
+  `ctx_contains`), `causal_frontier_join_into`, `ctx_compact` and the
+  counting passes `gset_union_count`, `lwwset_union_count`,
+  `dots_join_count`. Four packing facts about dots are `bv_decide` facts
+  and carry its native-checker axioms. Not over the extraction: the
+  in-place mutators and `dots_apply_delta`, the validity checkers (the
+  theorems assume validity as propositions), and the bounded counter's
+  invariant (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the

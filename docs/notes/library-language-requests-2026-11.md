@@ -1,8 +1,8 @@
 # Note: language requests from the library packages: assessment and dispositions
 
 **Status: recorded 2026-11-29, updated the same day. Of the eighteen
-defects, twelve are fixed on `specification`, D9 is fixed in part, D16 to
-D18 have a fix in progress, and D11 and D12 are open. No request has
+defects, thirteen are fixed on `specification`, D9 is fixed in part, D16 and
+D17 have a fix in progress, and D11 and D12 are open. No request has
 landed; R11 was added after the packages merged (#891 to #898).** Source: the agents writing the `intrusive`, `sync`, `uuid`,
 `crdt`, filter and view packages on unmerged branches, who listed what the
 language made them work around. The `intrusive` list came with one minimal
@@ -50,7 +50,7 @@ the disposition names the row. The road map's row L11 points here.
 | D15 | A tail call to a function with a variadic parameter was lowered to a loop that kept the previous step's argument bundle: the reduced program exits 87 where the interpreter gives 42, and other shapes fail in the C compiler. Found while a `void` tail temporary (a direct push, since fixed by #909) was being chased. | **Confirmed** at `6d2c86d5`. | **Fixed** by #934 (`f5d97699`): a cycle through a variadic function stays a call. Road map A11. |
 | D16 | A tail call that passes a span of a local is lowered to a loop that reuses the frame, so the next step reads its own local through the span: the C lane exits 75 where the interpreter gives 42. | **Confirmed** at `6d2c86d5` with and without #934. | Fix on `sam/tail-borrowed-locals`: such a call stays a call. Road map A11. |
 | D17 | A method that tail-calls a function of the same name never finishes: the lowering takes the call for self recursion by its name. | **Confirmed** at `6d2c86d5`. | Fix on `sam/tail-borrowed-locals`. Road map A11. |
-| D18 | A package-level array named like a parameter of an imported function cannot be passed to that function as a span: `dst: [4]u8` with `bytes.fill(span(&dst), u8(7))` gives `OAK-B0102 owner "dst" cannot be used while writable access is active`. Renamed to `store` it builds. The callee's global-effects summary counts its parameter as the global of that spelling. | **Confirmed** at `f5d97699`. Inside one package the no-shadowing rule forbids the name, so it shows only across packages. | Fix on `sam/global-effects-by-binding`. Road map A7. |
+| D18 | A package-level array named like a parameter of an imported function cannot be passed to that function as a span: `dst: [4]u8` with `bytes.fill(span(&dst), u8(7))` gives `OAK-B0102 owner "dst" cannot be used while writable access is active`. Renamed to `store` it builds. The callee's global-effects summary counts its parameter as the global of that spelling. | **Confirmed** at `f5d97699`. Inside one package the no-shadowing rule forbids the name, so it shows only across packages. | **Fixed** by #985 (`4759677c`), which hides the global behind a parameter, local, match binding or quantifier binder of the callee. #996 (`3ae88ed6`) closes what that left: a callee the checker resolved to a value in scope was still taken for the program function spelled the same, which accepted two programs that then ran wrongly, and two false rejections. Road map A7. |
 
 ## Raised after the packages merged
 

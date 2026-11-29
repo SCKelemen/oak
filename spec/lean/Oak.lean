@@ -89,6 +89,7 @@ import Oak.Utf8Lookup
 import Oak.Utf8Stream
 import Oak.Utf8Flat
 import Oak.Utf8Blocks
+import Oak.Utf8Locate
 import Oak.JsonDigits
 import Oak.BorrowRegions
 import Oak.Reborrow
@@ -180,7 +181,9 @@ import Oak.Stdlib.CrdtMapLaws
 import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
+import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtLaws
+import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -239,6 +242,7 @@ import Oak.Stdlib.FloatKernelsExtracted
 import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
+import Oak.Stdlib.UuidSharedExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
 
 import Oak.Stdlib.TestingPropertyExtracted
@@ -246,7 +250,10 @@ import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
 import Oak.Stdlib.Utf8Extracted
 import Oak.Stdlib.Utf8Laws
+import Oak.Stdlib.Utf8SequenceLaws
+import Oak.Stdlib.Utf8ScanLaws
 import Oak.Stdlib.StringsExtracted
+import Oak.Stdlib.StringsUtf8Laws
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws
 import Oak.Stdlib.ProtobufLaws
@@ -288,6 +295,7 @@ import Oak.Stdlib.Base64StrictLaws
 import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
+import Oak.Stdlib.UuidSharedLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
@@ -375,6 +383,7 @@ import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATReduceLocks
 import Oak.SATCompaction
+import Oak.SATDeleteTrace
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists

@@ -669,6 +669,16 @@ status `timeout(1)` gives a command it had to stop. No row is printed for
 a theorem the limit left undecided, and none becomes `open` because of
 it. The same holds for SIGINT and SIGTERM, with the statuses 130 and 143.
 
+The package is checked and its theorems are evaluated under the data model
+of the host target (`90-backend.md` §2a): the one `oak build` uses when it
+names no target, and the one the compiled witness is built for. An integer
+with no type from its context is an `int` (`25-type-inference.md` §3a). In
+the exhaustive rung its arithmetic wraps at that target's `int` width, and
+a binding inferred from it holds an `int` of that width: after
+`x := 2147483647`, `x + 1 > x` is `refuted`, as it is false in the built
+program. The bit-level rungs take fixed-width scalars only, so a body with
+such an integer stays with the exhaustive rung or is `open`.
+
 `--solver wasm` runs Oak's bit-level workers in a WASI Preview 1 module.
 It uses the Oak solver's theorem stream, variable orders and verdict
 reconciliation. The host type-checks the package, runs compiled witnesses

@@ -1922,12 +1922,43 @@ of different threads are ordered by millisecond only, and uniqueness across
 threads rests on the random bits. Two generators can only collide inside
 one millisecond, on the same 42-bit counter value and the same 32-bit tail;
 with independent seeds and n values in a millisecond across all generators
-that is on the order of n²/2⁷⁴. A single generator shared by several
-threads must be guarded by the caller's lock (the record and the generator
-are plain data). A lock-free shared generator, timestamp and counter in one
-atomic word advanced by compare-exchange, is not provided: it needs its own
-layout (the 48-bit timestamp leaves 16 bits of counter in a 64-bit word)
-and its own stress and model checking, and has not been built.
+that is on the order of n²/2⁷⁴. A `uuid_v7_monotonic` generator shared by
+several threads must be guarded by the caller's lock (the record and the
+generator are plain data).
+
+For one totally ordered stream drawn by many threads without a lock,
+`stdlib/uuidshared.oak` (`import("uuidshared")`) has
+`uuidshared_v7(cells, index, unix_millis, rand, dst)`. The generator is one
+`Atomic[u64]` cell that starts at zero, `timestamp << 16 | counter`,
+advanced by a compare-exchange loop; a value is timestamp 48 bits, version,
+counter high 12 bits, variant, counter low 4 bits, and 58 random bits taken
+from the caller's `rand` word (the calling thread's own source, never
+shared). For all calls on one cell:
+
+- no two return the same value (they differ in the first 70 bits);
+- the values are strictly increasing in the order the compare-exchanges
+  succeed, which agrees with each thread's own order and with any
+  happens-before order between calls;
+- a clock that stalls or goes backward never produces a smaller value, and
+  a value's timestamp is never behind the reading it was made from;
+- it is lock-free, not wait-free.
+
+The 16-bit counter gives 65,536 values per millisecond (65 million a
+second); past that it carries into the timestamp, so the generator borrows
+from the next millisecond rather than refusing, as RFC 9562 §6.2 allows.
+The only refusals are a short destination, a clock reading past 48 bits,
+and `CounterOverflow` at the last word of the format. It is a separate
+package because `uuid` is in the flat prelude and the Lean extraction,
+which carry no atomics. Evidence: a TLA+ model checked by TLC with the
+plain-store defect refuted (`spec/tla/uuid`); a pthread stress test with
+that defect planted and a ThreadSanitizer run
+(`compiler/e2e_stdlib_uuidshared_test.go`); a Go model on one thread,
+compiled and interpreted; Lean laws for the word arithmetic and the value
+layout (`UuidSharedLaws.lean`: the successor is strictly greater, the
+timestamp never decreases, word order is `uuid_compare` order). The
+concurrent guarantees are model-checked and tested, not proved. It does not
+scale with threads (one cache line; about 70 M values/s at 8 to 12 threads
+against 290 M/s on one, on a loaded machine); a generator per thread does.
 
 Evidence, per layer (`VERIFICATION.md` has the row): Go end-to-end tests
 compare a compiled program with the RFC 9562 Appendix A and B vectors and
@@ -1974,6 +2005,11 @@ Only slash separates elements on every host. Backslash, colon and NUL are
 ordinary bytes under these lexical rules. Filesystem access, symlink
 resolution, and host filename rules are separate operations.
 [Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
+
+For `a/b//`, `path_split` returns directory `a/b//` and an empty file,
+while `path_base` selects `b`. Both return offsets into the supplied bytes
+and allocate no storage. Lean proves both ranges for every input length
+that fits an Oak view. [Split and base proofs](../spec/lean/Oak/Stdlib/PathGlobLaws.lean)
 
 To replay generated path walks, run
 `oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
@@ -2787,6 +2823,24 @@ loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `write_all`, a function literal can capture local state and specialize to
 a direct call.
 
+For a header or an indexed record in memory, use `read_at(src, dst, offset)`
+and `write_at(dst, src, offset)`. Each accepts a `u64` byte offset, leaves
+the sequential cursor alone, and returns the number of bytes transferred.
+With `import("endian")`, a writer can backfill a frame length.
+
+```oak
+frame: [8]u8
+cursor: [1]u32 = [4]
+body: stream.Transfer = stream.write(span(&cursor), span(&frame), str_bytes("data"))
+length_be: [4]u8
+_ = endian.write_u32_be(span(&length_be), u32(0), body.count)
+patch: stream.Transfer = stream.write_at(span(&frame), view(&length_be), u64(0))
+```
+
+To exercise overlapping patches, short reads and large offsets, run
+`oak test --sim '^SimStreamPositioned$' --seed 42 --runs 500 examples/io/streamcopy/tests`.
+[Runnable positioned-transfer tests](../examples/io/streamcopy/tests/positioned_test.oak)
+
 Use `stream.read_limited` to read one length-prefixed message from a
 connection. Set `remaining[0]` to its length and reuse the counter with each
 read. The source sees at most that many bytes across all calls. A nonempty
@@ -2807,6 +2861,24 @@ complete frame. The following prints `e3069283`.
 printf '\000\000\000\011123456789' | oak run examples/io/framecrc
 oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
 ```
+
+Use `stream.write_limited` when an encoder shares a sink across frames.
+For example, if the sink accepts both bytes of the first frame below, it
+sees `AB`, the transfer reports `Ready(2)`, and the counter reaches zero.
+The caller can pass the remaining `xyz` to the next frame.
+
+```oak
+remaining: [1]u64 = [2]
+input: []u8 = str_bytes("ABxyz")
+t: stream.Transfer = stream.write_limited(span(&remaining), write_stdout, input)
+```
+
+A sink can return `Blocked` or `Failed` after accepting bytes. Use
+`t.count` to advance your input and pass the same counter on retry.
+To test an encoder, pass a `testing/iotest.write` callback with a schedule
+of short writes and a caller-owned capture buffer. The example checks the
+captured bytes across a blocked write, a retry and a second frame.
+[Scripted writer example and generated tests](../examples/io/framecrc/tests/limited_writer_test.oak)
 
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
@@ -3255,8 +3327,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
-`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak`,
+`stdlib/crdt_codec.oak` and `stdlib/crdt_sync.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -3382,6 +3454,32 @@ call that returns one has written nothing.
   4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
   sequence and 8.5 per node of one edited at random with 63-bit values
   (40 in memory).
+- **Causal delta anti-entropy** — a transport-agnostic layer that ships
+  the deltas of a dot store between replicas in causal order (Almeida,
+  Shoker, Baquero 2018, Algorithm 2;
+  [106-crdt.md](../docs/spec/106-crdt.md) section 15). A replica numbers
+  every change of its state, keeps the deltas of the recent ones in a log,
+  sends each neighbor the deltas that neighbor has not acknowledged, or
+  its full state when the log no longer reaches back that far, and applies
+  another replica's deltas only as contiguous intervals: a message that
+  would skip a change is refused. Every state on the way is then one that
+  full-state merges produce, so the context stays a version vector and a
+  store holds at most one entry per actor per element or key at every
+  step: a store sized to that bound never reports `Full`.
+  `sync_open(next)` starts or restarts a log;
+  `sync_record(slots, log, delta, dead)` numbers and logs the change a
+  `_delta` mutator made; `sync_send(dst, slots, log, acked, entries, vv)`
+  writes the message for one neighbor; `sync_receive(entries, count, vv,
+  slots, log, seen, src, scratch, scratch_vv)` applies or refuses one and
+  logs what it applied for this replica's other neighbors;
+  `sync_ack_encode(dst, seen, refused)` and `sync_ack(log, acked, src)`
+  carry the acknowledgement; `sync_collect(slots, log, acked)` drops what
+  every neighbor has acknowledged. Messages may be lost, duplicated and
+  reordered, and replicas may crash: the store and `SyncLog.next` must be
+  durable, the log and the acknowledged counters need not be. Measured:
+  387 ns per change sent, validated, applied, logged again and
+  acknowledged in a store of 1,000 entries, with 7 bytes of message and 32
+  bytes of log per change. Sequences are not covered.
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -3392,8 +3490,10 @@ PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
 tombstone reclamation, run-length coding in the encoding, rich-text marks,
-a move operation and a JSON document type; and a sync handshake or a
-frontier protocol over the encoding.
+a move operation and a JSON document type; for the anti-entropy layer,
+delta-groups (an interval travels as its deltas, not as their join),
+relay suppression (a delta is sent back to the neighbor it came from),
+and membership changes; and a frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
@@ -3406,15 +3506,22 @@ actor index, and bounding timestamps are the caller's
 
 Evidence: differential tests against Go models over generated traces
 (`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
-in both directions, with mutated bytes; choice-tape properties, a gossip
-simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+in both directions, with mutated bytes, and for the anti-entropy layer
+against a Go model of the protocol, message bytes and logs included;
+choice-tape properties, a gossip simulation, one fuzz target per decoder
+and a simulation of the anti-entropy layer over a network that loses,
+duplicates, reorders, partitions and crashes, which must find a planted
+receiver that applies deltas out of order (`examples/crdt`); a TLA+ model
+of that protocol with seeded bugs; and Lean
 proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
 model-checked, not proved), and for the encoding the failure frames over
 the extraction and the round trip of the counters, registers and G-Set on
-a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
-not proved.
+a model, and for the anti-entropy layer the failure frames over the
+extraction and, on the dot-store model, that contiguous delta-intervals
+keep the per-actor bound. [VERIFICATION.md](VERIFICATION.md) lists the
+theorems and what is not proved.
 
 ## The `testing/*` packages
 
@@ -3560,6 +3667,7 @@ at case 3 is found by the all-ones tape, whatever the seed.
 | two puts of one absent key both succeed | `simulation`: keyed history, `check_linearizable_per_key`, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 3; always |
 | a failed put is observed by a later get | `simulation`: failed outcome in a keyed history, bounded preemption / exhaustive | 400 / 1 | — | seed 1: case 1; always |
 | counter loses an update on real threads | `stress` + `linearizable`, four pthreads | 300 rounds | — | 300 of 300 rounds |
+| anti-entropy receiver applies a delta-interval wherever it starts (`examples/crdt/plant.oak`, `testrunner/crdt_sync_planted_test.go`) | `simulation`: `SimCrdtSyncCausal`, network with loss, duplication, reordering, partitions and crashes | 400 | — | seed 1: case 6 |
 
 Every correct twin passes the same targets. The lost wakeup needs PCT
 depth 3 (two priority changes): at depth 2 it was not found in 2,000 runs.

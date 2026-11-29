@@ -60,6 +60,8 @@ def ST_QHEAD : UInt32 := (4 : UInt32)
 
 def ST_LEVEL : UInt32 := (5 : UInt32)
 
+def ST_NEXT_ID : UInt32 := (7 : UInt32)
+
 def ST_INITIAL : UInt32 := (17 : UInt32)
 
 def ST_DELETED : UInt32 := (20 : UInt32)
@@ -67,6 +69,8 @@ def ST_DELETED : UInt32 := (20 : UInt32)
 def ST_RECORD_USED : UInt32 := (26 : UInt32)
 
 def ST_RECORD_ON : UInt32 := (27 : UInt32)
+
+def ST_PRINT : UInt32 := (29 : UInt32)
 
 def ST_RECORD_OVERFLOW : UInt32 := (30 : UInt32)
 
@@ -516,5 +520,55 @@ def sat_compact_clauses_pass (l : SatLayout) (mem : Array UInt32) (clauses : UIn
   let (r3, mem) ← sat_state l mem ST_DELETED fuel
   let (r4, mem) ← sat_set l mem ST_DELETED (r3 + (clauses - kept)) fuel
   pure ((), mem)
+
+def sat_delete_binary_trace.loop1 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) (marked : UInt32) : Nat → Option (UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let marked ← (if ((mem.getD (l.lock_at + c).toNat (0 : UInt32)) == (2 : UInt32)) then (do
+          let marked := (marked + (1 : UInt32))
+          pure marked)
+        else (do
+          pure marked))
+      let c := (c + (1 : UInt32))
+      sat_delete_binary_trace.loop1 l mem clauses c marked fuel
+    else pure (c, marked)
+
+def sat_delete_binary_trace.loop2 (l : SatLayout) (mem : Array UInt32) (clauses : UInt32) (c : UInt32) : Nat → Option (Array UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (c < clauses)) then do
+      let mem ← (if ((mem.getD (l.lock_at + c).toNat (0 : UInt32)) == (2 : UInt32)) then (do
+          let (r8, mem) ← sat_record_word l mem (mem.getD (l.ids_at + c).toNat (0 : UInt32)) fuel
+          pure mem)
+        else (do
+          pure mem))
+      let c := (c + (1 : UInt32))
+      sat_delete_binary_trace.loop2 l mem clauses c fuel
+    else pure (mem, c)
+
+def sat_delete_binary_trace (l : SatLayout) (mem : Array UInt32) (fuel : Nat) : Option (Bool × Array UInt32) := do
+  let (r1, mem) ← sat_state l mem ST_CLAUSES fuel
+  let clauses : UInt32 := r1
+  let (r2, mem) ← sat_state l mem ST_TRAIL_LEN fuel
+  let n : UInt32 := r2
+  let c : UInt32 := (0 : UInt32)
+  let i : UInt32 := (0 : UInt32)
+  let marked : UInt32 := (0 : UInt32)
+  let c := (0 : UInt32)
+  let (c, marked) ← sat_delete_binary_trace.loop1 l mem clauses c marked fuel
+  let (r3, mem) ← sat_state l mem ST_RECORD_ON fuel
+  let (mem, c) ← (if (r3 == (1 : UInt32)) then (do
+      let (r4, mem) ← sat_record_word l mem (1 : UInt32) fuel
+      let (r5, mem) ← sat_state l mem ST_NEXT_ID fuel
+      let (r6, mem) ← sat_record_word l mem (r5 - (1 : UInt32)) fuel
+      let (r7, mem) ← sat_record_word l mem marked fuel
+      let c := (0 : UInt32)
+      let (mem, c) ← sat_delete_binary_trace.loop2 l mem clauses c fuel
+      pure (mem, c))
+    else (do
+      pure (mem, c)))
+  let (r9, mem) ← sat_state l mem ST_PRINT fuel
+  pure ((r9 == (1 : UInt32)), mem)
 
 end Oak.SATPropagation

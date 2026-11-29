@@ -1,0 +1,153 @@
+// A shared monotonic version 7 UUID generator (RFC 9562 section 6.2): one
+// entry point, `uuidshared_v7`, that any number of threads may call on the
+// same generator without a lock.
+//
+// The generator is ONE atomic word, `timestamp << 16 | counter`: the 48-bit
+// Unix millisecond timestamp of the last value and a 16-bit counter within
+// that millisecond. A call reads the word, computes its successor
+// (`uuidshared_next`), and publishes it with a compare-exchange; when
+// another thread got there first it retries from the word that thread
+// wrote. The successor is the clock reading with counter zero when the
+// clock is past the word's timestamp, and otherwise the word plus one. So
+// the word only ever increases, each successful compare-exchange installs a
+// different word, and the value a call returns is built from the word it
+// installed.
+//
+// Layout of a value (RFC 9562 section 5.7 with the fixed bit-length
+// dedicated counter of section 6.2, method 1): unix_ts_ms 48 bits | version
+// 4 bits | counter high 12 bits | variant 2 bits | counter low 4 bits | 58
+// random bits. The timestamp and the counter are the leading bits apart
+// from the two constant fields, so the order of the words is the bytewise
+// order of the values (`uuid.uuid_compare`). The random bits are the
+// caller's: 58 bits of `rand`, drawn by the calling thread from its own
+// source (a per-thread `random.Xoshiro`, or a `crypto/drbg` when the values
+// must not be predictable), never from anything shared.
+//
+// Guarantees, for all calls on one generator cell:
+//   - Distinct: no two successful calls, on any threads, return the same
+//     value. They differ in the first 70 bits whatever the random bits are.
+//   - Monotonic: the values are strictly increasing in the order in which
+//     the compare-exchanges succeed. That order agrees with every thread's
+//     own order of calls, and with the order of any two calls related by
+//     happens-before (one returned before the other began, across a join, a
+//     mutex or a channel). Two calls that overlap in time are ordered one
+//     way or the other.
+//   - The clock may stand still or go backward: the timestamp in the word
+//     is kept and the counter advances, so no value is ever smaller than an
+//     earlier one, and a value's timestamp is never behind the reading it
+//     was made from.
+//   - Lock-free, not wait-free: a call retries only because another call's
+//     compare-exchange succeeded, so some call always completes; one thread
+//     can in principle be overtaken indefinitely.
+// The first three are model-checked (spec/tla/uuid) and stress-tested with
+// real threads, not machine-proved; the Lean laws cover `uuidshared_next`
+// and the packing (spec/lean/Oak/Stdlib/UuidSharedLaws.lean).
+//
+// The counter and what happens when it runs out. Sixteen bits give 65,536
+// values per millisecond per generator, 65 million a second, before the
+// counter is full. It then carries into the timestamp: the word plus one is
+// the next millisecond with counter zero, so the generator borrows from the
+// future and its timestamps run ahead of the clock until the clock catches
+// up, which RFC 9562 section 6.2 permits and which keeps both guarantees.
+// Refusing instead would make a burst fail at a rate the hardware can
+// reach. The one refusal left is the end of the format: the word at
+// 2^64 - 1 (the last 48-bit millisecond with a full counter) and a clock
+// that is not past it is CounterOverflow. The counter starts at
+// zero each millisecond rather than at a random value, so that all 65,536
+// are usable; what is unpredictable about a value is its 58 random bits.
+//
+// Memory orders. Both the load and the compare-exchange are relaxed. The
+// cell is the only shared state and nothing else is published through it:
+// a call's result depends only on the word it installed, and a single
+// atomic object's modifications are totally ordered at every order
+// (docs/spec/67-memory-ordering.md), which is all the guarantees use. A
+// call that happens-after another already reads that call's word or a
+// later one, by coherence. A stronger order would add a fence and no
+// property.
+//
+// A generator cell is `Atomic[u64]` storage that starts at zero; it crosses
+// the call as a span and an index, the one way a cell crosses a call. Put
+// each generator on its own cache line (128 bytes on Apple silicon) when
+// several are hot. This package is separate from `uuid` because `uuid` is
+// part of the flat prelude and of the Lean extraction, and neither carries
+// atomics; the single-threaded `uuid.uuid_v7_monotonic`, with its 42-bit
+// counter in a two-field record, stays the generator for one owner.
+//
+// https://datatracker.ietf.org/doc/html/rfc9562#section-6.2
+package uuidshared
+
+import("uuid")
+
+// uuidshared_pack: the word of a timestamp and a counter. The timestamp
+// must fit in 48 bits and the counter in 16.
+pub uuidshared_pack: (unix_millis: u64, counter: u64): u64 = (unix_millis << u64(16)) | (counter & u64(65535))
+
+// uuidshared_millis, uuidshared_counter: the two fields of a word.
+pub uuidshared_millis: (word: u64): u64 = word >> u64(16)
+pub uuidshared_counter: (word: u64): u64 = word & u64(65535)
+
+// uuidshared_exhausted: the one word with no successor at this clock
+// reading (`unix_millis` at most 2^48 - 1): the largest word, when the clock
+// is not past its timestamp.
+pub uuidshared_exhausted: (word: u64, unix_millis: u64): Bool = (unix_millis << u64(16)) <= word && word == u64(18446744073709551615)
+
+// uuidshared_next: the word after `word` at the clock reading `unix_millis`
+// (at most 2^48 - 1): the reading with counter zero when it is past the
+// word's timestamp, and otherwise the word plus one, which counts within
+// the millisecond and carries into the timestamp when the counter is full.
+// Strictly greater than `word` unless uuidshared_exhausted.
+pub uuidshared_next: (word: u64, unix_millis: u64): u64 = (unix_millis << u64(16)) > word ? (unix_millis << u64(16)) | word + u64(1)
+
+// The ten bytes uuid.uuid_v7_from_bytes takes after the timestamp: the
+// counter in the 16 bits that follow the version and variant fields, then
+// 58 bits of `rand`.
+uuidshared_tail: (out: [*]u8, counter: u64, rand: u64): () {
+  len(out) >= u32(10) ? {
+    out[0] = u8_trunc_u64(counter >> u64(12))
+    out[1] = u8_trunc_u64(counter >> u64(4))
+    out[2] = u8_trunc_u64(((counter & u64(15)) << u64(2)) | ((rand >> u64(56)) & u64(3)))
+    out[3] = u8_trunc_u64(rand >> u64(48))
+    out[4] = u8_trunc_u64(rand >> u64(40))
+    out[5] = u8_trunc_u64(rand >> u64(32))
+    out[6] = u8_trunc_u64(rand >> u64(24))
+    out[7] = u8_trunc_u64(rand >> u64(16))
+    out[8] = u8_trunc_u64(rand >> u64(8))
+    out[9] = u8_trunc_u64(rand)
+  }
+}
+
+// uuidshared_value: the version 7 UUID of a word and 58 random bits.
+pub uuidshared_value: (word: u64, rand: u64, dst: [*]u8): Result[u32, uuid.UuidError] {
+  tail: [10]u8
+  uuidshared_tail(span(&tail), uuidshared_counter(word), rand)
+  uuid.uuid_v7_from_bytes(uuidshared_millis(word), view(&tail), dst)
+}
+
+// uuidshared_v7: the next value of the generator in `cells[index]`, safe to
+// call from any number of threads at once. `unix_millis` is the caller's
+// clock reading and `rand` the caller's random word (58 bits are used); see
+// the package comment for the guarantees.
+//
+// Errors, each leaving the generator and `dst` unchanged: DestinationTooSmall
+// for fewer than sixteen bytes; TimestampOutOfRange for a clock reading that
+// does not fit in 48 bits; CounterOverflow at the end of the format. An
+// index outside `cells` traps, as any span index does.
+pub uuidshared_v7: (cells: [*]Atomic[u64], index: u32, unix_millis: u64, rand: u64, dst: [*]u8): Result[u32, uuid.UuidError] {
+  len(dst) < uuid.UUID_SIZE ? { .Err(.DestinationTooSmall) } |
+  unix_millis > uuid.UUID_V7_MILLIS_MAX ? { .Err(.TimestampOutOfRange) } | {
+    seen: u64 = atomic_load_relaxed(cells[index])
+    done: Bool = false
+    full: Bool = false
+    while !done {
+      uuidshared_exhausted(seen, unix_millis) ? {
+        full = true
+        done = true
+      } | {
+        prior: u64 = atomic_compare_exchange_relaxed_relaxed(cells[index], seen, uuidshared_next(seen, unix_millis))
+        done = prior == seen
+        seen = prior
+      }
+    }
+    full ? { .Err(.CounterOverflow) } | { uuidshared_value(uuidshared_next(seen, unix_millis), rand, dst) }
+  }
+}

@@ -206,20 +206,9 @@ pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
   }
 }
 
-pub utf8_to_utf32_size: (src: []u8): Result[u32, TextError] {
-  at: u32 = 0
-  total: u64 = 0
-  valid: Bool = true
-  while at < len(src) && valid {
-    decoded: Result[TextScalar, TextError] = utf8_decode(src, at)
-    valid = text_decode_ok(decoded)
-    valid ? { item: TextScalar = text_decoded(decoded)
-      at = item.next
-      total = total + u64(utf32_width(item.value))
-    }
-  }
-  !valid ? { .Err(.InvalidEncoding) } | total > u64(4294967295) ? { .Err(.SizeOverflow) } | { .Ok(u32_trunc_u64(total)) }
-}
+// Each valid scalar needs one UTF-32 unit. Its count fits in the source byte length.
+pub utf8_to_utf32_size: (src: []u8): Result[u32, TextError] = utf8_count(src)
+
 pub utf8_to_utf32: (dst: [*]u32, src: []u8): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf32_size(src)
   !text_result_ok(measured) ? { measured } | {

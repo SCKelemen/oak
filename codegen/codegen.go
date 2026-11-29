@@ -134,6 +134,10 @@ type CodeGenerator struct {
 	// tailLoopFunction is set while emitting a loop-lowered self-tail-recursive
 	// function: its tail self-call emits parameter rebinding plus continue.
 	tailLoopFunction *ast.FunctionStatement
+	// tailParamPtrs holds pointer aliases (`__oak_tail_param_i = &param`) for
+	// parameters shadowed by an inner binding in a loop-lowered or trampolined
+	// function, so tail rebinding updates the outer parameter slot.
+	tailParamPtrs map[int]string
 	// returnsVoid is set while emitting the body of a function that returns
 	// nothing: a guarded match arm there ends in `return;`, since its body
 	// returns no value to stop at (emitMatchReturn).
@@ -204,6 +208,17 @@ type CodeGenerator struct {
 	// first appears there cannot receive a file-scope typedef any more
 	// (codegen/arrays.go fails closed instead).
 	emittingBodies bool
+	// libraryGlobals names the root package's top-level bindings spelled
+	// like a file-scope declaration of the C library; every variable of
+	// the unit with such a name is escaped (codegen/identifiers.go,
+	// cVariable). typeNames is the C name of every type of the unit
+	// (prepareNames). elementFragments is the fragment each element type
+	// has in the names of its containers and fragmentOwners the fragments
+	// in use (codegen/arrays.go, elementIdent).
+	libraryGlobals   map[string]bool
+	typeNames        map[string]string
+	elementFragments map[string]string
+	fragmentOwners   map[string]bool
 }
 
 // localContainer classifies a local binding for element-access lowering.
@@ -285,6 +300,7 @@ func (cg *CodeGenerator) Generate(program *ast.Program, tc *typechecker.TypeChec
 			break
 		}
 	}
+	cg.prepareNames(program, tc)
 
 	// Target constants and the foreign headers they need (docs/spec/92-ffi.md
 	// section 2.11), before the header is emitted.
@@ -500,6 +516,18 @@ func (cg *CodeGenerator) emitEntryPoint() {
 func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 	var collectFromExpr func(expr ast.Expression)
 	var collectFromStmt func(stmt ast.Statement)
+	var collectFromPattern func(pattern ast.Pattern)
+
+	collectFromPattern = func(pattern ast.Pattern) {
+		switch p := pattern.(type) {
+		case *ast.LiteralPattern:
+			collectFromExpr(p.Value)
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				collectFromPattern(p.Payload)
+			}
+		}
+	}
 
 	collectFromExpr = func(expr ast.Expression) {
 		switch e := expr.(type) {
@@ -521,6 +549,14 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 		case *ast.IndexExpression:
 			collectFromExpr(e.Left)
 			collectFromExpr(e.Index)
+		case *ast.SliceExpression:
+			collectFromExpr(e.Seq)
+			if e.Low != nil {
+				collectFromExpr(e.Low)
+			}
+			if e.High != nil {
+				collectFromExpr(e.High)
+			}
 		case *ast.VariantExpression:
 			if e.Payload != nil {
 				collectFromExpr(e.Payload)
@@ -533,13 +569,24 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 		case *ast.MatchExpression:
 			collectFromExpr(e.Scrutinee)
 			for _, arm := range e.Arms {
-				collectFromExpr(arm.Body)
+				if arm != nil {
+					collectFromPattern(arm.Pattern)
+					collectFromExpr(arm.Body)
+				}
 			}
 		case *ast.BlockExpression:
 			if e.Block != nil {
 				for _, st := range e.Block.Statements {
 					collectFromStmt(st)
 				}
+			}
+		case *ast.QuantifierExpression:
+			if e.Body != nil {
+				collectFromExpr(e.Body)
+			}
+		case *ast.FunctionLiteral:
+			if e.Body != nil {
+				collectFromStmt(e.Body)
 			}
 		case *ast.RecordLiteral:
 			for _, fieldExpr := range e.Fields {
@@ -966,7 +1013,7 @@ func (cg *CodeGenerator) emitADTType(adt *ast.ADTType, tc *typechecker.TypeCheck
 			if variant.Payload != nil && !unitVariantPayload(variant) {
 				// Parse payload type
 				payloadType := cg.parsePayloadType(variant.Payload)
-				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, variant.Name.Value))
+				cg.write(fmt.Sprintf("    %s %s;\n", payloadType, cIdent(variant.Name.Value)))
 			}
 		}
 		cg.indentLevel--
@@ -994,7 +1041,12 @@ func (cg *CodeGenerator) emitRefinement(adt *ast.ADTType, cName string, tc *type
 	cg.write(fmt.Sprintf("typedef %s %s;\n", base, cName))
 	saved := cg.output
 	cg.output = strings.Builder{}
+	// The predicate's `value` is the guard's parameter, whatever else the
+	// program calls value: bound like a local, it is not read as a
+	// function of that name.
+	unbind := cg.bindMatchContainer("value", adt.Variants[0].Payload)
 	cg.emitExpressionFragment(adt.Refinement, tc)
+	unbind()
 	predicate := cg.output.String()
 	cg.output = saved
 	cg.write(fmt.Sprintf("static inline %s oak_refine_%s( %s value ) { if ( !( %s ) ) { __builtin_trap(); } return value; }\n\n",
@@ -1065,7 +1117,7 @@ func (cg *CodeGenerator) emitADTEquality(typeName, cName string, tc *typechecker
 			continue
 		}
 		cg.write(fmt.Sprintf("    case %s_tag_%s: return %s;\n", cName, variant.Name,
-			cg.equalityTerm(variant.Payload, "a.payload."+variant.Name, "b.payload."+variant.Name)))
+			cg.equalityTerm(variant.Payload, "a.payload."+cIdent(variant.Name), "b.payload."+cIdent(variant.Name))))
 	}
 	cg.write("    default: return oak_Bool_True;\n")
 	cg.write("  }\n")
@@ -1099,7 +1151,7 @@ func (cg *CodeGenerator) emitRecordEquality(typeName, cName string, tc *typechec
 	}
 	cg.write(fmt.Sprintf("static inline Bool oak_eq_%s( %s a, %s b ) {\n", cName, cName, cName))
 	for _, field := range order {
-		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", cg.equalityTerm(fields[field], "a."+field, "b."+field)))
+		cg.write(fmt.Sprintf("  if ( !%s ) { return oak_Bool_False; }\n", cg.equalityTerm(fields[field], "a."+cIdent(field), "b."+cIdent(field))))
 	}
 	cg.write("  return oak_Bool_True;\n")
 	cg.write("}\n\n")
@@ -1154,7 +1206,7 @@ func (cg *CodeGenerator) emitADTConstructor(typeName string, variant *ast.ADTVar
 	}
 	cg.write(fmt.Sprintf("  res.tag = %s_tag_%s;\n", typeName, variantName))
 	if variant.Payload != nil {
-		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", variantName))
+		cg.write(fmt.Sprintf("  res.payload.%s = value;\n", cIdent(variantName)))
 	}
 	cg.write("  return res;\n")
 
@@ -1303,7 +1355,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	// If method, add receiver as first parameter
 	if fn.Receiver != nil {
 		receiverType := cg.parseTypeExpression(fn.Receiver.Type)
-		receiverName := fn.Receiver.Name.Value
+		receiverName := cg.cVariable(fn.Receiver.Name.Value)
 		cg.write(fmt.Sprintf("%s %s", receiverType, receiverName))
 		if len(fn.Parameters) > 0 {
 			cg.write(", ")
@@ -1318,7 +1370,7 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 			// The body sees a read-only view of the caller-owned argument
 			// array (docs/spec/10-syntax.md, variadic parameters).
 			viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
-			cg.write(fmt.Sprintf("%s %s", viewType, cIdent(param.Name.Value)))
+			cg.write(fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 		} else {
 			cg.write(cg.cParameter(param.Type, param.Name.Value))
 		}
@@ -1353,12 +1405,15 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitBitsRealizationOpen(bitsBuiltin, returnType)
 	}
 
+	cg.emitShortStreamCopy(fn)
+
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.
 	lowered := discipline.SelfTailLoop(fn)
 	if lowered {
 		cg.tailLoopFunction = fn
+		cg.tailParamPtrs = cg.emitTailParamAliases(fn.Parameters, fn.Body)
 		cg.write("  while (1) {\n")
 	}
 
@@ -1369,8 +1424,12 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	cg.returnsVoid = savedVoid
 
 	if lowered {
+		if returnType == "void" {
+			cg.write("  return;\n")
+		}
 		cg.write("  }\n")
 		cg.tailLoopFunction = nil
+		cg.tailParamPtrs = nil
 	}
 	if hasBitsBuiltin {
 		cg.emitBitsRealizationClose()
@@ -1446,11 +1505,11 @@ func (cg *CodeGenerator) emitMatchReturn(match *ast.MatchExpression, tc *typeche
 					}
 				}
 				if payloadType == "void" {
-					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cg.cVariable(binding.Name.Value)))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
 			cg.emitMatchArmReturn(arm.Body, tc)
@@ -1627,8 +1686,11 @@ func (cg *CodeGenerator) emitCatchAllBinding(pattern ast.Pattern, scrutinee ast.
 	cType, container := cg.checkedCType(scrutinee, tc)
 	if known := cg.localContainerOf(scrutinee); known.kind != containerUnknown {
 		container = known
+		if known.kind == containerADT && known.adtName != "" {
+			cType = cg.cTypeName(known.adtName)
+		}
 	}
-	cg.write(fmt.Sprintf("    %s %s = ", cType, cIdent(name)))
+	cg.write(fmt.Sprintf("    %s %s = ", cType, cg.cVariable(name)))
 	cg.emitExpressionFragment(scrutinee, tc)
 	cg.output.WriteString(";\n")
 	if cg.localTypes == nil {
@@ -1661,6 +1723,13 @@ func (cg *CodeGenerator) checkedCType(expr ast.Expression, tc *typechecker.TypeC
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		return cg.parseTypeExpression(typeExpr), cg.classifyContainer(typeExpr)
 	}
+	if generic, isGeneric := checked.(*typechecker.GenericType); isGeneric {
+		if typeExpr, ok := typechecker.ArgumentSpelling(generic); ok {
+			if cType := cg.parseTypeExpression(typeExpr); cType != "void" {
+				return cType, cg.classifyContainer(typeExpr)
+			}
+		}
+	}
 	return fmt.Sprintf("__typeof__( %s )", cg.fragmentText(expr, tc)), localContainer{kind: containerUnknown}
 }
 
@@ -1672,7 +1741,16 @@ func (cg *CodeGenerator) emitMatchArmReturn(body ast.Expression, tc *typechecker
 		compound := len(statements) != 1
 		if len(statements) == 1 {
 			if expr, ok := statements[0].(*ast.ExpressionStatement); ok {
-				_, compound = expr.Expression.(*ast.MatchExpression)
+				if expr.Discard {
+					compound = true
+				} else {
+					switch expr.Expression.(type) {
+					case *ast.MatchExpression, *ast.BlockExpression:
+						compound = true
+					case *ast.InvocationExpression:
+						compound = cg.tailLoopFunction != nil || cg.tailGroup != nil || cg.returnsVoid
+					}
+				}
 			} else {
 				compound = true
 			}
@@ -1709,7 +1787,7 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 	}
 	cg.localTypes[tmp] = localContainer{kind: containerADT, adtName: mangled}
 	hoisted := *match
-	hoisted.Scrutinee = &ast.Identifier{Token: match.Token, Value: tmp}
+	hoisted.Scrutinee = &ast.Identifier{Token: lineToken(match.Scrutinee), Value: tmp}
 	return &hoisted
 }
 
@@ -1804,11 +1882,11 @@ func (cg *CodeGenerator) emitMatchBranches(match *ast.MatchExpression, tc *typec
 					}
 				}
 				if payloadType == "void" {
-					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cIdent(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    u8 %s = 0;\n", cg.cVariable(binding.Name.Value)))
 				} else {
-					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cIdent(binding.Name.Value)))
+					cg.write(fmt.Sprintf("    %s %s = ", payloadType, cg.cVariable(binding.Name.Value)))
 					cg.emitExpressionFragment(match.Scrutinee, tc)
-					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", variantName))
+					cg.output.WriteString(fmt.Sprintf(".payload.%s;\n", cIdent(variantName)))
 				}
 			}
 			cg.indentLevel++
@@ -2131,8 +2209,7 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 					return element
 				}
 			}
-			name := strings.TrimPrefix(base.element, "oak_")
-			if _, exists := cg.adtTypes[name]; exists {
+			if name, exists := cg.declaredTypeNamed(base.element); exists {
 				return localContainer{kind: containerADT, adtName: name}
 			}
 		}
@@ -2167,6 +2244,21 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 		return info
 	}
 	return localContainer{kind: containerUnknown}
+}
+
+// declaredTypeNamed finds the declared type whose C name is cName: the
+// inverse of cTypeName over the program's types, for an element known only
+// by its C spelling.
+func (cg *CodeGenerator) declaredTypeNamed(cName string) (string, bool) {
+	if !strings.HasPrefix(cName, "oak_") {
+		return "", false
+	}
+	for name := range cg.adtTypes {
+		if cg.cTypeName(name) == cName {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // primitiveCasts maps primitive constructor names to their C cast targets.
@@ -2234,13 +2326,13 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 	}
 	switch info.kind {
 	case containerView:
-		cg.output.WriteString(fmt.Sprintf("oak_view_index_%s( ", elementIdent(info.element)))
+		cg.output.WriteString(fmt.Sprintf("oak_view_index_%s( ", cg.elementIdent(info.element)))
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(", (u64)( ")
 		cg.emitExpressionFragment(index, tc)
 		cg.output.WriteString(" ) )")
 	case containerSpan:
-		cg.output.WriteString(fmt.Sprintf("oak_span_index_%s( ", elementIdent(info.element)))
+		cg.output.WriteString(fmt.Sprintf("oak_span_index_%s( ", cg.elementIdent(info.element)))
 		cg.emitExpressionFragment(seq, tc)
 		cg.output.WriteString(", (u64)( ")
 		cg.emitExpressionFragment(index, tc)
@@ -2616,7 +2708,7 @@ func (cg *CodeGenerator) emitFunctionPrototypes(program *ast.Program) {
 		for i, param := range fn.Parameters {
 			if param.Variadic {
 				viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
-				cg.write(fmt.Sprintf("%s %s", viewType, cIdent(param.Name.Value)))
+				cg.write(fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 			} else {
 				cg.write(cg.cParameter(param.Type, param.Name.Value))
 			}
@@ -2653,7 +2745,7 @@ func (cg *CodeGenerator) cParameterList(fn *ast.FunctionStatement) string {
 	for _, param := range fn.Parameters {
 		if param.Variadic {
 			viewType := cg.emitViewType(cg.parseTypeExpression(param.Type))
-			parts = append(parts, fmt.Sprintf("%s %s", viewType, cIdent(param.Name.Value)))
+			parts = append(parts, fmt.Sprintf("%s %s", viewType, cg.cVariable(param.Name.Value)))
 		} else {
 			parts = append(parts, cg.cParameter(param.Type, param.Name.Value))
 		}
@@ -2689,7 +2781,7 @@ func (cg *CodeGenerator) emitExportWrappers(program *ast.Program) {
 		}
 		args := make([]string, 0, len(fn.Parameters))
 		for _, param := range fn.Parameters {
-			args = append(args, cIdent(param.Name.Value))
+			args = append(args, cg.cVariable(param.Name.Value))
 		}
 		cg.write(fmt.Sprintf("%s %s( %s ) {\n", returnType, fn.ExportSymbol, cg.cParameterList(fn)))
 		if returnType == "void" {
@@ -2764,7 +2856,7 @@ func (cg *CodeGenerator) emitVariadicArguments(fixed int, elementType string, ca
 // decay to pointers; the explicit-cost copy semantics of 50-borrowing
 // section 8 for owned aggregates is tracked as backend debt.
 func (cg *CodeGenerator) cParameter(typeExpr ast.Expression, name string) string {
-	name = cIdent(name)
+	name = cg.cVariable(name)
 	if fn, ok := typeExpr.(*ast.FunctionTypeExpression); ok {
 		return cg.cFunctionPointer(fn, name)
 	}
@@ -2841,7 +2933,7 @@ func (cg *CodeGenerator) emitFieldAccessorHelpers() {
 			cg.parseTypeExpression(fieldType),
 			cg.fieldAccessorCName(accessor.ResolvedRecord, accessor.Field.Value),
 			cg.cTypeName(accessor.ResolvedRecord),
-			accessor.Field.Value))
+			cIdent(accessor.Field.Value)))
 	}
 	cg.write("\n")
 }
@@ -3386,6 +3478,13 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.write(", " + cg.cParameter(param.Type, param.Name.Value))
 	}
 	cg.write(" ) {\n")
+	memberBodies := make([]ast.Expression, 0, len(members))
+	for _, member := range members {
+		if fn := cg.programFunctions[member]; fn != nil {
+			memberBodies = append(memberBodies, fn.Body)
+		}
+	}
+	cg.tailParamPtrs = cg.emitTailParamAliases(first.Parameters, memberBodies...)
 	cg.write("  while (1) {\n")
 	cg.write("  switch (__oak_state) {\n")
 
@@ -3394,16 +3493,23 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 		cg.tailGroup[member] = engine + "_" + member
 	}
 	cg.tailGroupParams = first.Parameters
+	savedVoid := cg.returnsVoid
+	cg.returnsVoid = returnType == "void"
 	for _, member := range members {
 		fn := cg.programFunctions[member]
 		cg.localTypes = cg.buildLocalTypes(fn)
 		cg.write(fmt.Sprintf("  case %s_%s: {\n", engine, member))
 		cg.emitFunctionBody(fn.Body, tc)
+		if cg.returnsVoid {
+			cg.write("  return;\n")
+		}
 		cg.write("  }\n")
 		cg.localTypes = nil
 	}
+	cg.returnsVoid = savedVoid
 	cg.tailGroup = nil
 	cg.tailGroupParams = nil
+	cg.tailParamPtrs = nil
 
 	cg.write("  }\n")
 	cg.write("  }\n")
@@ -3421,9 +3527,13 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 			cg.write(cg.cParameter(param.Type, param.Name.Value))
 		}
 		cg.write(" ) {\n")
-		cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, member))
+		if returnType == "void" {
+			cg.write(fmt.Sprintf("  %s( %s_%s", engine, engine, member))
+		} else {
+			cg.write(fmt.Sprintf("  return %s( %s_%s", engine, engine, member))
+		}
 		for _, param := range fn.Parameters {
-			cg.write(", " + cIdent(param.Name.Value))
+			cg.write(", " + cg.cVariable(param.Name.Value))
 		}
 		cg.write(" );\n")
 		cg.write("}\n\n")
@@ -3431,6 +3541,170 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 			cg.write("#endif\n")
 		}
 	}
+}
+
+// emitTailParamAliases declares pointer aliases before a tail-call loop for
+// any parameter whose name is shadowed by an inner local or pattern binding
+// inside bodies, so parameter rebinding updates the outer parameter slot.
+func (cg *CodeGenerator) emitTailParamAliases(params []*ast.FunctionParameter, bodies ...ast.Expression) map[int]string {
+	shadowed := shadowedParameters(params, bodies...)
+	if len(shadowed) == 0 {
+		return nil
+	}
+	ptrs := make(map[int]string, len(shadowed))
+	for i, param := range params {
+		if !shadowed[i] || param == nil || param.Name == nil {
+			continue
+		}
+		if cg.parseTypeExpression(param.Type) == "void" {
+			continue
+		}
+		ptrName := fmt.Sprintf("__oak_tail_param_%d", i)
+		cg.write("  " + cg.cParameterPointer(param.Type, ptrName) + fmt.Sprintf(" = &%s;\n", cg.cVariable(param.Name.Value)))
+		ptrs[i] = ptrName
+	}
+	return ptrs
+}
+
+func (cg *CodeGenerator) cParameterPointer(typeExpr ast.Expression, ptrName string) string {
+	if fn, ok := typeExpr.(*ast.FunctionTypeExpression); ok {
+		return cg.cFunctionPointer(fn, "*"+ptrName)
+	}
+	return fmt.Sprintf("%s *%s", cg.parseTypeExpression(typeExpr), ptrName)
+}
+
+func shadowedParameters(params []*ast.FunctionParameter, bodies ...ast.Expression) map[int]bool {
+	paramIdx := make(map[string]int, len(params))
+	for i, p := range params {
+		if p != nil && p.Name != nil {
+			paramIdx[p.Name.Value] = i
+		}
+	}
+	if len(paramIdx) == 0 {
+		return nil
+	}
+	var shadowed map[int]bool
+	mark := func(name string) {
+		if name == "" || name == "_" {
+			return
+		}
+		if idx, ok := paramIdx[name]; ok {
+			if shadowed == nil {
+				shadowed = make(map[int]bool)
+			}
+			shadowed[idx] = true
+		}
+	}
+	var walkPattern func(ast.Pattern)
+	var walkExpr func(ast.Expression)
+	var walkStmt func(ast.Statement)
+	walkPattern = func(pat ast.Pattern) {
+		switch p := pat.(type) {
+		case *ast.BindingPattern:
+			if p.Name != nil {
+				mark(p.Name.Value)
+			}
+		case *ast.VariantPattern:
+			if p.Payload != nil {
+				walkPattern(p.Payload)
+			}
+		}
+	}
+	walkExpr = func(expr ast.Expression) {
+		switch e := expr.(type) {
+		case *ast.BlockExpression:
+			if e.Block != nil {
+				for _, s := range e.Block.Statements {
+					walkStmt(s)
+				}
+			}
+		case *ast.MatchExpression:
+			walkExpr(e.Scrutinee)
+			for _, arm := range e.Arms {
+				if arm != nil {
+					walkPattern(arm.Pattern)
+					walkExpr(arm.Body)
+				}
+			}
+		case *ast.InvocationExpression:
+			walkExpr(e.Function)
+			for _, a := range e.Arguments {
+				walkExpr(a)
+			}
+		case *ast.InfixExpression:
+			walkExpr(e.Left)
+			walkExpr(e.Right)
+		case *ast.PrefixExpression:
+			walkExpr(e.Right)
+		case *ast.IndexExpression:
+			walkExpr(e.Left)
+			walkExpr(e.Index)
+		case *ast.SliceExpression:
+			walkExpr(e.Seq)
+			walkExpr(e.Low)
+			walkExpr(e.High)
+		case *ast.ArrayLiteral:
+			for _, el := range e.Elements {
+				walkExpr(el)
+			}
+		case *ast.RecordLiteral:
+			for _, f := range e.OrderedFields() {
+				walkExpr(f.Value)
+			}
+		case *ast.VariantExpression:
+			walkExpr(e.Payload)
+		}
+	}
+	walkStmt = func(stmt ast.Statement) {
+		switch s := stmt.(type) {
+		case *ast.VariableDeclaration:
+			if s.Name != nil {
+				mark(s.Name.Value)
+			}
+			walkExpr(s.Value)
+		case *ast.ExpressionStatement:
+			walkExpr(s.Expression)
+		case *ast.AssignmentStatement:
+			walkExpr(s.Value)
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				walkExpr(s.Target.Left)
+				walkExpr(s.Target.Index)
+			}
+			walkExpr(s.Value)
+		case *ast.WhileStatement:
+			walkExpr(s.Condition)
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					walkStmt(inner)
+				}
+			}
+		case *ast.IfStatement:
+			walkExpr(s.Condition)
+			if s.Consequence != nil {
+				for _, inner := range s.Consequence.Statements {
+					walkStmt(inner)
+				}
+			}
+			if s.Alternative != nil {
+				walkStmt(s.Alternative)
+			}
+		case *ast.BlockStatement:
+			for _, inner := range s.Statements {
+				walkStmt(inner)
+			}
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				for _, inner := range s.Body.Statements {
+					walkStmt(inner)
+				}
+			}
+		}
+	}
+	for _, body := range bodies {
+		walkExpr(body)
+	}
+	return shadowed
 }
 
 // emitTailGroupContinue lowers a tail call between trampoline members:
@@ -3471,7 +3745,11 @@ func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args
 		if i >= len(args) {
 			break
 		}
-		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cIdent(param.Name.Value), i))
+		if ptrName := cg.tailParamPtrs[i]; ptrName != "" {
+			cg.write(fmt.Sprintf("    *%s = __oak_tail_%d;\n", ptrName, i))
+		} else {
+			cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cg.cVariable(param.Name.Value), i))
+		}
 	}
 }
 
@@ -3509,6 +3787,18 @@ func lineToken(expr ast.Expression) token.Token {
 
 // emitExpression emits C code for an expression (as a return statement)
 func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.TypeChecker) {
+	// A block expression in return position stays in return position: each
+	// statement runs in its own lexical scope and the trailing expression
+	// returns or continues a tail loop directly instead of hoisting into a
+	// sequence temporary.
+	if block, isBlock := expr.(*ast.BlockExpression); isBlock && block.Block != nil {
+		cg.write("  {\n")
+		cg.indentLevel++
+		cg.emitBlockStatement(block.Block, tc, true)
+		cg.indentLevel--
+		cg.write("  }\n")
+		return
+	}
 	// Left-to-right sequencing (codegen/sequence.go): a match keeps its
 	// arms in return position, so only its scrutinee is sequenced here.
 	if match, isMatch := expr.(*ast.MatchExpression); isMatch {
@@ -3595,7 +3885,7 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			hoisted := &ast.MatchExpression{
 				BaseNode:  match.BaseNode,
 				Token:     match.Token, // same position: resolution carries over
-				Scrutinee: &ast.Identifier{Token: match.Token, Value: tmp},
+				Scrutinee: &ast.Identifier{Token: lineToken(match.Scrutinee), Value: tmp},
 				Arms:      match.Arms,
 			}
 			if discipline.LowerableMatchShape(hoisted) {
@@ -3604,6 +3894,12 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 			}
 			expr = hoisted
 		}
+	}
+	if cg.returnsVoid {
+		cg.write("  ")
+		cg.emitExpressionFragment(expr, tc)
+		cg.write(";\n")
+		return
 	}
 	cg.write("  return ")
 	cg.emitExpressionFragment(expr, tc)
@@ -3807,7 +4103,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString(targetConstantCName(e.Value))
 			return
 		}
-		cg.output.WriteString(cIdent(e.Value))
+		cg.output.WriteString(cg.cVariable(e.Value))
 	case *ast.InfixExpression:
 		cg.emitInfixExpression(e, tc)
 	case *ast.PrefixExpression:
@@ -4028,7 +4324,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 			cg.output.WriteString("( ")
 			cg.emitExpressionFragment(e.Arguments[0], tc)
 			cg.output.WriteString(" ).")
-			cg.output.WriteString(accessor.Field.Value)
+			cg.output.WriteString(cIdent(accessor.Field.Value))
 			return
 		}
 		if cg.emitAtomicInvocation(e, tc) {
@@ -4103,7 +4399,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_SOURCE")
 					return
 				}
-				spanType := fmt.Sprintf("oak_span_%s", elementIdent(info.element))
+				spanType := fmt.Sprintf("oak_span_%s", cg.elementIdent(info.element))
 				if !cg.types[spanType] {
 					cg.output.WriteString("OAK_UNSUPPORTED_VOLATILE_ZERO_TYPE")
 					return
@@ -4120,7 +4416,7 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 }
 
 `
-				helper := fmt.Sprintf("oak_volatile_zero_%s", elementIdent(info.element))
+				helper := fmt.Sprintf("oak_volatile_zero_%s", cg.elementIdent(info.element))
 				cg.sliceHelpers[helper] = fmt.Sprintf(`static inline void %s(%s s) {
   oak_volatile_zero_bytes((void *)s.base, (size_t)s.len * sizeof(*s.base));
 }
@@ -4138,9 +4434,9 @@ static void oak_volatile_zero_bytes(void *ptr, size_t n) {
 				helper := ""
 				switch info.kind {
 				case containerView:
-					helper = fmt.Sprintf("oak_view_subslice_%s", elementIdent(info.element))
+					helper = fmt.Sprintf("oak_view_subslice_%s", cg.elementIdent(info.element))
 				case containerSpan:
-					helper = fmt.Sprintf("oak_span_subslice_%s", elementIdent(info.element))
+					helper = fmt.Sprintf("oak_span_subslice_%s", cg.elementIdent(info.element))
 				}
 				if helper == "" {
 					cg.output.WriteString("OAK_UNSUPPORTED_SUBSLICE_SOURCE")
@@ -4347,7 +4643,7 @@ func (cg *CodeGenerator) emitADTMatch(expr *ast.MatchExpression, tc *typechecker
 			if variantPattern.Payload != nil {
 				// Check if payload is a binding pattern
 				if bindingPattern, ok := variantPattern.Payload.(*ast.BindingPattern); ok {
-					payloadName := cIdent(bindingPattern.Name.Value)
+					payloadName := cg.cVariable(bindingPattern.Name.Value)
 					// Try to determine payload type from ADT definition
 					payloadType := cg.inferPayloadType(adtDef, variantName, tc)
 					if payloadType == "void" {
@@ -4564,10 +4860,10 @@ func (cg *CodeGenerator) inlineBindingExact(scrutinee, body ast.Expression, tc *
 // Helper functions for name mangling and type parsing
 
 func (cg *CodeGenerator) cTypeName(oakName string) string {
-	if cg.packageName != "" && cg.packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", cg.packageName, oakName)
+	if placed, known := cg.typeNames[oakName]; known {
+		return placed
 	}
-	return fmt.Sprintf("oak_%s", oakName)
+	return cSymbol(cg.packageName, oakName)
 }
 
 func (cg *CodeGenerator) cFunctionName(oakName string) string {
@@ -4576,12 +4872,11 @@ func (cg *CodeGenerator) cFunctionName(oakName string) string {
 
 // CFunctionName is the C symbol of an Oak function compiled as part of
 // packageName: oak_<name> for the main package, oak_<package>_<name>
-// otherwise. Exports may not take one (compiler/export_names.go).
+// otherwise, escaped when the emitter owns that spelling
+// (codegen/identifiers.go, cSymbol). Exports may not take one
+// (compiler/export_names.go).
 func CFunctionName(packageName, oakName string) string {
-	if packageName != "" && packageName != "main" {
-		return fmt.Sprintf("oak_%s_%s", packageName, oakName)
-	}
-	return fmt.Sprintf("oak_%s", oakName)
+	return cSymbol(packageName, oakName)
 }
 
 // cMethodName mangles a method Type::method into a C symbol that no
@@ -4714,13 +5009,13 @@ func (cg *CodeGenerator) elementAtHelper(info localContainer) string {
 	if info.kind == containerSpan {
 		kind, target = "span", info.element
 	}
-	name := fmt.Sprintf("oak_%s_at_%s", kind, elementIdent(info.element))
+	name := fmt.Sprintf("oak_%s_at_%s", kind, cg.elementIdent(info.element))
 	cg.sliceHelpers[name] = fmt.Sprintf(`static inline %s *%s(oak_%s_%s value, u64 i) {
   if (i >= (u64)value.len) { __builtin_trap(); }
   return &value.base[i];
 }
 
-`, target, name, kind, elementIdent(info.element))
+`, target, name, kind, cg.elementIdent(info.element))
 	return name
 }
 
@@ -4735,7 +5030,7 @@ func readOnlyElementType(element string) string {
 
 // emitViewType emits a view type struct and returns the type name
 func (cg *CodeGenerator) emitViewType(elementType string) string {
-	viewTypeName := fmt.Sprintf("oak_view_%s", elementIdent(elementType))
+	viewTypeName := fmt.Sprintf("oak_view_%s", cg.elementIdent(elementType))
 
 	// Check if already emitted
 	if cg.types[viewTypeName] {
@@ -4754,7 +5049,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 
 	// Bounds-checked element access: out-of-range is a trap, never UB
 	// (docs/spec/50-borrowing.md).
-	cg.write(fmt.Sprintf("static inline %s oak_view_index_%s(%s v, u64 i) {\n", elementType, elementIdent(elementType), viewTypeName))
+	cg.write(fmt.Sprintf("static inline %s oak_view_index_%s(%s v, u64 i) {\n", elementType, cg.elementIdent(elementType), viewTypeName))
 	cg.write("  if (i >= (u64)v.len) { __builtin_trap(); }\n")
 	cg.write("  return v.base[i];\n")
 	cg.write("}\n\n")
@@ -4782,7 +5077,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 	// subslice(v, start, n): the derived view is exactly n elements starting
 	// at start, admitted only when start + n <= len (no overflow: both
 	// comparisons stay within u64 without adding).
-	cg.write(fmt.Sprintf("static inline %s oak_view_subslice_%s(%s v, u64 start, u64 n) {\n", viewTypeName, elementIdent(elementType), viewTypeName))
+	cg.write(fmt.Sprintf("static inline %s oak_view_subslice_%s(%s v, u64 start, u64 n) {\n", viewTypeName, cg.elementIdent(elementType), viewTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
 	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", viewTypeName))
 	cg.write("}\n\n")
@@ -4792,7 +5087,7 @@ func (cg *CodeGenerator) emitViewType(elementType string) string {
 
 // emitSpanType emits a span type struct and returns the type name
 func (cg *CodeGenerator) emitSpanType(elementType string) string {
-	spanTypeName := fmt.Sprintf("oak_span_%s", elementIdent(elementType))
+	spanTypeName := fmt.Sprintf("oak_span_%s", cg.elementIdent(elementType))
 
 	// Check if already emitted
 	if cg.types[spanTypeName] {
@@ -4811,18 +5106,18 @@ func (cg *CodeGenerator) emitSpanType(elementType string) string {
 
 	// Bounds-checked element access: out-of-range is a trap, never UB
 	// (docs/spec/50-borrowing.md).
-	cg.write(fmt.Sprintf("static inline %s oak_span_index_%s(%s v, u64 i) {\n", elementType, elementIdent(elementType), spanTypeName))
+	cg.write(fmt.Sprintf("static inline %s oak_span_index_%s(%s v, u64 i) {\n", elementType, cg.elementIdent(elementType), spanTypeName))
 	cg.write("  if (i >= (u64)v.len) { __builtin_trap(); }\n")
 	cg.write("  return v.base[i];\n")
 	cg.write("}\n\n")
 
 	// Bounds-checked element store, symmetric with the load.
-	cg.write(fmt.Sprintf("static inline void oak_span_store_%s(%s v, u64 i, %s value) {\n", elementIdent(elementType), spanTypeName, elementType))
+	cg.write(fmt.Sprintf("static inline void oak_span_store_%s(%s v, u64 i, %s value) {\n", cg.elementIdent(elementType), spanTypeName, elementType))
 	cg.write("  if (i >= (u64)v.len) { __builtin_trap(); }\n")
 	cg.write("  v.base[i] = value;\n")
 	cg.write("}\n\n")
 
-	cg.write(fmt.Sprintf("static inline %s oak_span_subslice_%s(%s v, u64 start, u64 n) {\n", spanTypeName, elementIdent(elementType), spanTypeName))
+	cg.write(fmt.Sprintf("static inline %s oak_span_subslice_%s(%s v, u64 start, u64 n) {\n", spanTypeName, cg.elementIdent(elementType), spanTypeName))
 	cg.write("  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n")
 	cg.write(fmt.Sprintf("  return (%s){ start == 0 ? v.base : v.base + start, (u32)n };\n", spanTypeName))
 	cg.write("}\n\n")
@@ -5132,7 +5427,7 @@ func (cg *CodeGenerator) emitStatement(stmt ast.Statement, tc *typechecker.TypeC
 	case *ast.BlockStatement:
 		cg.write("  {\n")
 		cg.indentLevel++
-		cg.emitBlockStatement(s, tc, false)
+		cg.emitBlockStatement(s, tc, isLastInFunction)
 		cg.indentLevel--
 		cg.write("  }\n")
 	case *ast.UnsafeBlock:
@@ -5163,7 +5458,7 @@ func (cg *CodeGenerator) emitLvaluePath(expr ast.Expression, tc *typechecker.Typ
 			cg.output.WriteString("(*" + e.Value + ")")
 			return
 		}
-		cg.output.WriteString(cIdent(e.Value))
+		cg.output.WriteString(cg.cVariable(e.Value))
 	case *ast.IndexExpression:
 		if e.Dot {
 			cg.emitLvaluePath(e.Left, tc)
@@ -5274,7 +5569,7 @@ func (cg *CodeGenerator) emitIndexAssignment(stmt *ast.IndexAssignmentStatement,
 	}
 	switch info.kind {
 	case containerSpan:
-		cg.write(fmt.Sprintf("  oak_span_store_%s( ", elementIdent(info.element)))
+		cg.write(fmt.Sprintf("  oak_span_store_%s( ", cg.elementIdent(info.element)))
 		cg.emitExpressionFragment(stmt.Target.Left, tc)
 		cg.output.WriteString(", (u64)( ")
 		cg.emitExpressionFragment(stmt.Target.Index, tc)
@@ -5326,13 +5621,13 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 				cg.write("  OAK_ATOMIC_INITIALIZER_MUST_BE_ZERO_INIT;\n")
 				return
 			}
-			cg.write(fmt.Sprintf("  %s %s = 0;\n", cType, cIdent(varName)))
+			cg.write(fmt.Sprintf("  %s %s = 0;\n", cType, cg.cVariable(varName)))
 			return
 		}
 	}
 
 	if fn, ok := stmt.Type.(*ast.FunctionTypeExpression); ok {
-		cg.write("  " + cg.cFunctionPointer(fn, cIdent(varName)))
+		cg.write("  " + cg.cFunctionPointer(fn, cg.cVariable(varName)))
 		if stmt.Value != nil {
 			cg.write(" = ")
 			cg.emitExpressionFragment(stmt.Value, tc)
@@ -5348,7 +5643,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 	// is a brace initializer; any other initializer is a struct copy.
 	if stmt.Type != nil {
 		if info := cg.classifyContainer(stmt.Type); info.kind == containerOwnedArray {
-			cg.write(fmt.Sprintf("  %s %s", cg.parseTypeExpression(stmt.Type), cIdent(varName)))
+			cg.write(fmt.Sprintf("  %s %s", cg.parseTypeExpression(stmt.Type), cg.cVariable(varName)))
 			if stmt.Value == nil {
 				// A zero-length array has no element to zero: its wrapper
 				// takes the empty initializer ({0} names an element).
@@ -5375,7 +5670,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 		if signature.Return == nil {
 			signature.Return = &ast.Identifier{Token: literal.Token, Value: "()"}
 		}
-		cg.write("  " + cg.cFunctionPointer(signature, cIdent(varName)) + " = ")
+		cg.write("  " + cg.cFunctionPointer(signature, cg.cVariable(varName)) + " = ")
 		cg.emitExpressionFragment(stmt.Value, tc)
 		cg.write(";\n")
 		return
@@ -5400,7 +5695,7 @@ func (cg *CodeGenerator) emitVariableDeclaration(stmt *ast.VariableDeclaration, 
 	}
 
 	// C style: type name;
-	cg.write(fmt.Sprintf("  %s %s", varType, cIdent(varName)))
+	cg.write(fmt.Sprintf("  %s %s", varType, cg.cVariable(varName)))
 
 	if stmt.Value != nil {
 		cg.write(" = ")
@@ -5533,9 +5828,9 @@ func (cg *CodeGenerator) emitArrayLiteral(expr *ast.ArrayLiteral, tc *typechecke
 			// automatic storage lives to the end of the enclosing block —
 			// long enough for the call or initializer it appears in
 			// (docs/spec/10-syntax.md section 2c).
-			viewType := fmt.Sprintf("oak_view_%s", elementIdent(info.element))
+			viewType := fmt.Sprintf("oak_view_%s", cg.elementIdent(info.element))
 			if info.kind == containerSpan {
-				viewType = fmt.Sprintf("oak_span_%s", elementIdent(info.element))
+				viewType = fmt.Sprintf("oak_span_%s", cg.elementIdent(info.element))
 			}
 			cg.output.WriteString(fmt.Sprintf("(%s){ (%s[]){ ", viewType, info.element))
 			for i, elem := range expr.Elements {
@@ -5930,7 +6225,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 	}
 	symbol := "step.tag"
 	if l.ByteSymbol {
-		symbol = fmt.Sprintf("step.payload.%s", l.StepName)
+		symbol = fmt.Sprintf("step.payload.%s", cIdent(l.StepName))
 	}
 	if l.Bases != nil {
 		// The symbol is the step's base plus its payload's class. Every
@@ -5946,7 +6241,7 @@ func (cg *CodeGenerator) emitProtocolLoweringBody(fn *ast.FunctionStatement) {
 			if classes == nil {
 				continue
 			}
-			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, l.ClassVariant[i]))
+			cg.write(fmt.Sprintf("  payload = step.tag == %du ? (u32)step.payload.%s : payload;\n", i, cIdent(l.ClassVariant[i])))
 		}
 		classes := classTableName(tableName)
 		cg.write(fmt.Sprintf("  u32 sym = %s_bases[ step.tag ] + (u32)%s[ %s_offsets[ step.tag ] + payload ];\n", classes, classes, classes))
@@ -6121,7 +6416,7 @@ func (cg *CodeGenerator) emitVectorEntryPrototype(fn *ast.FunctionStatement) {
 	var params []string
 	for _, p := range fn.Parameters {
 		if ctype, ok := cg.vectorEntryType(p.Type, arch); ok {
-			params = append(params, fmt.Sprintf("%s %s", ctype, cIdent(p.Name.Value)))
+			params = append(params, fmt.Sprintf("%s %s", ctype, cg.cVariable(p.Name.Value)))
 		} else {
 			params = append(params, cg.cParameter(p.Type, p.Name.Value))
 		}
@@ -6158,16 +6453,16 @@ func (cg *CodeGenerator) emitVectorShim(fn *ast.FunctionStatement, arch string) 
 		switch {
 		case arch == asm.ArchRV64:
 			if rvv, ok := rvvTypeOf(p.Type); ok {
-				args = append(args, fmt.Sprintf("%s( %s.lanes, %d )", rvv.load, cIdent(p.Name.Value), rvv.lanes))
+				args = append(args, fmt.Sprintf("%s( %s.lanes, %d )", rvv.load, cg.cVariable(p.Name.Value), rvv.lanes))
 				continue
 			}
 		default:
 			if neon, ok := neonTypeOf(p.Type); ok {
-				args = append(args, fmt.Sprintf("vld1q_%s( %s.lanes )", neon.suffix, cIdent(p.Name.Value)))
+				args = append(args, fmt.Sprintf("vld1q_%s( %s.lanes )", neon.suffix, cg.cVariable(p.Name.Value)))
 				continue
 			}
 		}
-		args = append(args, cIdent(p.Name.Value))
+		args = append(args, cg.cVariable(p.Name.Value))
 	}
 	call := fmt.Sprintf("%s( %s )", cg.nativeEntryName(fn), strings.Join(args, ", "))
 	switch {

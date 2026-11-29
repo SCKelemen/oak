@@ -1,5 +1,97 @@
 # Standard library benchmark results
 
+## Short stream copies on ARM64, 2026-11-29
+
+The original limited-write result used one C reference, a call to the system
+`memcpy` for every record. On this Apple M5 Max, Apple Clang 21 at `-O2`
+emitted a call in the loop. On this macOS build, that symbol resolved to
+`_platform_memmove` in `libsystem_platform.dylib`. For disjoint copies
+shorter than 64 bytes, its ARM64 instructions loop over eight-byte chunks
+and then the individual trailing bytes.
+
+The Go 1.27.3 binary calls `runtime.memmove`. For a 27-byte record it
+loads and stores the first 16 and last 16 bytes. The five bytes in the
+middle are copied twice, and the entire copy fits in a straight-line
+sequence after the size check. The system routine handles those same
+27 bytes with three eight-byte transfers and three single-byte transfers.
+[Go ARM64 memory-copy source](https://go.dev/src/runtime/memmove_arm64.s)
+
+| Implementation | Median ns per frame |
+| --- | ---: |
+| C calling the system `memcpy` | 12.08 |
+| C copying fixed-width blocks at the two ends | 6.23 |
+| Go `copy` | 6.32 |
+| Oak `stream.write_limited` with a memory sink | 7.22 |
+| Oak with its portable byte loop, separate run | 12.41 |
+
+The two C implementations ran in the same binary on the same records.
+Switching only the copy strategy accounted for the measured C–Go gap
+on this corpus. Oak also checks the frame quota and the destination window.
+Each row is the median of 31 runs on a shared host over 65,536 records,
+with 2,069,310 accepted bytes. The portable run compiled the same generated
+C with `-DOAK_PORTABLE_INTRINSICS`. Both runs verified the complete
+destination and produced identical checksums. [Release samples](stream-short-copy-release-2026-11-29-m5max.json) · [Portable samples](stream-short-copy-portable-2026-11-29-m5max.json)
+
+```sh
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/short-copy.json
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --cflags='-O2 -DOAK_PORTABLE_INTRINSICS' --output /tmp/portable-copy.json
+```
+
+## Length-limited writes, 2026-11-29
+
+Each of 65,536 resident 64-byte records carries a quota from 0 to 64 bytes.
+Oak lends the permitted prefix to a memory sink. C and Go copy that prefix
+directly. Each backend verifies the entire destination before timing,
+including the untouched suffix of every record. The timed loop processes
+2,069,310 accepted bytes and checksums each transfer.
+
+| Median per record | Oak `stream.write_limited` | C `memcpy` | Go `copy` |
+| --- | ---: | ---: | ---: |
+| 31 runs on Apple M5 Max | 12.07 ns | 11.76 ns | 6.36 ns |
+
+Oak took 1.03 times the C reference time and 1.90 times the Go reference
+time for this memory sink. The benchmark used Apple Clang 21 at `-O2` and
+Go 1.27.3 on a shared machine. [Raw samples and checksums](stream-limited-writes-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/limited-writes.json`.
+
+## Positioned memory transfers, 2026-11-29
+
+One operation reads a four-byte header and writes it into the record at the
+mirror position. The corpus holds 65,536 resident 61-byte records. The
+preflight checks every destination byte, including the 57 bytes around each
+header. Timings are median nanoseconds per read-and-write pair across 31
+runs on a shared Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+
+| Oak `read_at` and `write_at` | Go `bytes.Reader.ReadAt` and `copy` | Fixed-size C `memcpy` |
+| ---: | ---: | ---: |
+| 2.00 ns | 3.92 ns | 1.95 ns |
+
+The C reference knows the header fits at each offset. The Oak and Go callers
+check transfer success. All three returned the same checksum.
+[Raw samples and checksums](stream-positioned-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only stream/positioned_headers --samples 31 --output /tmp/positioned.json`.
+
+## Slash path splitting, 2026-11-29
+
+Median nanoseconds per `path_split` on an Apple M5 Max, across 31 runs with
+resident inputs. Oak and the C loop used Apple Clang 21 at `-O2`. The Go
+reference used Go 1.27.3. Each implementation checksummed the directory/file
+boundary for every path.
+
+| Input | Oak | Previous Oak loop | Go `path.Split` | Scalar C loop |
+| --- | ---: | ---: | ---: | ---: |
+| 65,536 short paths averaging 12.75 bytes | 2.35 ns | 2.52 ns | 2.86 ns | 1.91 ns |
+| 4,096 paths of 1,025 bytes | 19.78 ns | 243.41 ns | 241.76 ns | 203.86 ns |
+
+The long corpus puts a slash at the beginning, middle, or end, or leaves it
+absent, in equal proportions. The former scalar loop took 12.3 times as long
+as the new split on that corpus. Short-input timings varied across runs on the
+shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
+
 ## Reverse byte search, 2026-11-29
 
 Each benchmark searches approximately 4 MiB of resident records for a
@@ -733,6 +825,61 @@ arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
 
+### crdt causal delta anti-entropy, 2026-11-29
+
+The anti-entropy layer of `stdlib/crdt_sync.oak` (`docs/spec/106-crdt.md`
+section 15) on the same machine and toolchain, scale 1, 9 samples. **The
+machine was heavily loaded** (load average between 125 and 250 from
+unrelated jobs while it ran); the table gives the **minimum** over the
+samples of each side. Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/sync_ship --samples 9 --output results/crdt-sync.json`
+(with `OAK_BENCH_CRDT_STATS=1` the bridge prints the change, slot, byte
+and message counts below).
+
+One run: a replica has applied the delta workload's 1,000 mutations to
+the base set, logging each change with `sync_record` (728 of them change
+the 1,000-entry set, 767 the 100,000-entry one; a removal of an absent
+element is not a change). Its whole log is then shipped to a replica
+that holds the base, in messages of at most 1,400 bytes: `sync_send`,
+`sync_receive` (the validating scan, each delta applied in place and
+logged again for the receiver's own neighbors), `sync_ack_encode`,
+`sync_ack`, until everything is acknowledged. The setup checks that the
+receiver ends byte-equal to the sender.
+
+| Workload | Changes | Messages | Oak ns/change | Go ns/change | Oak / Go | Message bytes/change | Log bytes/change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `crdt/sync_ship_1k` | 728 | 4 | 387 | 269 | 1.44× | 6.96 | 31.8 |
+| `crdt/sync_ship_100k` | 767 | 5 | 26,198 | 24,046 | 1.09× | 9.09 | 32.9 |
+
+The Go side (`goref/crdt_sync.go`) is the same protocol over the
+slice-based dot store of `goref/crdt.go`, not an independent design; its
+checksum covers the receiver's state, the bytes and messages sent and the
+receiver's log, so it equals Oak's only if every message does.
+
+What the numbers say:
+
+- **Memory.** A logged change is 1.32 slots of 24 bytes on average: its
+  new entry or its removed one, and both for an add that replaces an
+  entry. The log holds a change until every neighbor has acknowledged it.
+- **Bytes.** A record is its head (1 byte), and per entry the key (2
+  bytes at 1,000 entries, 3 at 100,000), the actor (1) and the sequence
+  number (1 or 2): 7 to 9 bytes per change, against 16 per entry in
+  memory. The header and the acknowledgement are 10 bytes per message.
+- **Time at 100,000 entries** is the element moves of a dense array:
+  `crdt/orset_delta_100k` applies the same deltas with `dots_apply_delta`
+  and no protocol at 19.2 µs per delta, of which three in four change the
+  store, which is 25 µs per change.
+- **Time at 1,000 entries** is where the protocol shows. Applying the
+  deltas alone is 210 ns per delta in Oak and 158 in Go (the rows above),
+  about 290 and 220 per change; the layer adds about 100 ns per change in
+  Oak and 50 in Go. Oak reads each record four times (the validating
+  scan, the fit check, the application, the copy into the log) where the
+  Go twin reads it twice, and sizes each record before writing it; one of
+  the four could be removed by logging during application, and was not,
+  to keep the check that precedes the first store a function of its own
+  (`sync_fits`, whose frame is what `sync_receive_failure_frame` rests
+  on).
+
 ### crdt canonical encoding, 2026-11-29
 
 The encoding of `stdlib/crdt_codec.oak` (`docs/spec/106-crdt.md` section
@@ -1128,6 +1275,39 @@ What the shape says:
   the skip, gave the same ordering: unconditional 33 to 86 against skipping
   24 to 50 on new keys, and 75 against 382 on present keys at twelve
   threads.
+
+## Shared version 7 generator, thread scaling
+
+`sh benchmarks/stdlib/uuid_shared/run.sh` (Apple M4 Max, 12 performance and
+4 efficiency cores, Apple clang `-O2`): values per second over all threads,
+best of five samples of 2,000,000 values per thread at a fixed clock
+reading. **The machine was heavily loaded** (load average about 350 from
+other jobs), so read the shape, not the absolute rates.
+
+| Threads | `shared_v7` Oak | `mutex_v7_monotonic` Oak | `owned_v7_monotonic` Oak | `shared_v7` Go | mutex Go | owned Go |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 288 M/s | 184 M/s | 185 M/s | 131 M/s | 111 M/s | 136 M/s |
+| 2 | 235 M/s | 157 M/s | 322 M/s | 110 M/s | 45 M/s | 242 M/s |
+| 4 | 85 M/s | 103 M/s | 697 M/s | 69 M/s | 27 M/s | 185 M/s |
+| 8 | 72 M/s | 63 M/s | 1,162 M/s | 48 M/s | 17 M/s | 287 M/s |
+| 12 | 69 M/s | 63 M/s | 1,309 M/s | 49 M/s | 15 M/s | 330 M/s |
+
+- One shared word does not scale, and is not meant to: every value is one
+  successful compare-exchange on the same cache line, so total throughput
+  falls from about 290 M/s on one thread to about 70 M/s on eight or
+  twelve. It stays above the 65.5 M/s at which the 16-bit counter starts
+  borrowing from the next millisecond.
+- Uncontended, the shared generator is faster than `uuid_v7_monotonic`
+  (288 against 184 M/s) because it draws one random word, not two, and has
+  no record to load and store.
+- Against one generator under a mutex it is ahead at 1, 2, 8 and 12
+  threads and behind at 4 in this run (85 against 103 M/s); under this load
+  that difference is not established either way. What the shared form buys
+  over the mutex is that no thread ever waits on a descheduled lock holder,
+  not a higher rate.
+- A generator per thread scales with the cores (about 7 times at 12
+  threads). When per-thread order is enough, that is the one to use; the
+  shared generator is for one totally ordered stream of identifiers.
 
 ## Hot spots, in the order they are worth pursuing
 

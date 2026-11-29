@@ -231,6 +231,12 @@ var uuidsecureSource string
 //go:embed uuidsimd.oak
 var uuidsimdSource string
 
+// uuidshared is a library package only (import("uuidshared")): a monotonic
+// version 7 generator in one atomic word, shared by threads without a lock.
+//
+//go:embed uuidshared.oak
+var uuidsharedSource string
+
 // path: slash-separated paths and glob patterns with Go's path semantics
 // (stdlib/README.md); a library package and part of the flat prelude.
 //
@@ -546,9 +552,9 @@ var ionativeSource string
 var objsimSource string
 
 // crdt is a library package only (import("crdt")): state-based replicated
-// data types with delta mutators and a canonical binary encoding over
-// caller-owned storage, built on causal_frontier's version vectors and
-// varint's LEB128 (stdlib/README.md).
+// data types with delta mutators, a canonical binary encoding and causal
+// delta anti-entropy over caller-owned storage, built on causal_frontier's
+// version vectors and varint's LEB128 (stdlib/README.md).
 //
 //go:embed crdt.oak
 var crdtBaseSource string
@@ -562,7 +568,10 @@ var crdtSeqSource string
 //go:embed crdt_codec.oak
 var crdtCodecSource string
 
-var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource + "\n" + crdtCodecSource
+//go:embed crdt_sync.oak
+var crdtSyncSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource + "\n" + crdtCodecSource + "\n" + crdtSyncSource
 
 // probabilistic/filters is a library package only
 // (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
@@ -1042,6 +1051,7 @@ var Packages = map[string]string{
 	"uuid":            uuidSource,
 	"uuidsecure":      uuidsecureSource,
 	"uuidsimd":        uuidsimdSource,
+	"uuidshared":      uuidsharedSource,
 	"path":            pathSource,
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
