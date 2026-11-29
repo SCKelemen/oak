@@ -6505,11 +6505,11 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			if !ok {
 				return nil, reason, false
 			}
-			index, reason, ok := lo.lower(e.Index, 32)
+			index, reason, ok := lo.rawElementIndex(e.Index)
 			if !ok {
 				return nil, reason, false
 			}
-			return lo.elementUnderIndexTerm(owner, viewIndex(view, index), view.length, false)
+			return lo.elementUnderIndexTerm(owner, index, &view, false)
 		}
 		base, reason, ok := lo.placeIn(e.Left, read)
 		if !ok {
@@ -6533,7 +6533,7 @@ func (lo *oakLowering) placeIn(expr ast.Expression, read bool) (*oakValue, strin
 			if !read {
 				return nil, "an element of a span-backed array as a place", false
 			}
-			index, reason, ok := lo.lower(e.Index, 32)
+			index, reason, ok := lo.elementIndex(e.Index)
 			if !ok {
 				return nil, reason, false
 			}
@@ -6610,7 +6610,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		}
 		typ = next
 	}
-	idx, reason, okIdx := lo.lower(at.Index, 32)
+	idx, reason, okIdx := lo.elementIndex(at.Index)
 	if !okIdx {
 		return "", "", nil, nil, reason, true, false
 	}
@@ -6625,7 +6625,7 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		if typ.kind != oakArray || typ.elem == nil {
 			return "", "", nil, nil, "", false, false
 		}
-		j, reason, okJ := lo.lower(arrayIndex, 32)
+		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
 		}
@@ -6704,29 +6704,65 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 	return true, "", true
 }
 
+// rawElementIndex retains significant high bits until the final bounds check.
+// Memory terms use a 32-bit element number only after the high word is zero.
+func (lo *oakLowering) rawElementIndex(expr ast.Expression) (*term, string, bool) {
+	if literal, ok := expr.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < 1<<32 {
+		return constTerm(uint64(literal.Value), 32), "", true
+	}
+	if width, signed, ok := lo.operandContract(expr); ok && !signed && width <= 32 {
+		return lo.lower(expr, 32)
+	}
+	return lo.lower(expr, 64)
+}
+
+func (lo *oakLowering) narrowElementIndex(index *term) *term {
+	if index.width > 32 {
+		lo.addTrap(cmpTerm("hs", index, constTerm(1<<32, index.width)))
+	}
+	return truncate(index, 32)
+}
+
+func (lo *oakLowering) elementIndex(expr ast.Expression) (*term, string, bool) {
+	index, reason, ok := lo.rawElementIndex(expr)
+	if !ok {
+		return nil, reason, false
+	}
+	return lo.narrowElementIndex(index), "", true
+}
+
+// Bounds use the index relative to the view. Only an admitted index is
+// translated into its owner's element number. Adding the offset before the
+// guard would reject the last valid elements and could wrap a large index.
+func (lo *oakLowering) checkedOwnerIndex(index *term, length int64, view *aggView) *term {
+	index = lo.narrowElementIndex(index)
+	if view == nil {
+		lo.addTrap(cmpTerm("hs", index, constTerm(uint64(length), 32)))
+		return index
+	}
+	lo.addTrap(cmpTerm("hs", index, view.length))
+	return viewIndex(*view, index)
+}
+
 // elementUnderIndex reads an array element at a symbolic index: the
 // elements merged leaf by leaf under `index == k`, and the index at or past
 // the length recorded as a trap obligation (the bounds check Oak keeps).
 func (lo *oakLowering) elementUnderIndex(base *oakValue, indexExpr ast.Expression, paramField bool) (*oakValue, string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return nil, reason, false
 	}
 	return lo.elementUnderIndexTerm(base, index, nil, paramField)
 }
 
-// elementUnderIndexTerm is elementUnderIndex at an index term; bound, when
-// given, is a view's length, the index checked against it as the view's
-// own bounds check (the owner's is the view's construction guard);
+// elementUnderIndexTerm is elementUnderIndex at an index term. A view carries
+// the relative bound and owner offset;
 // paramField marks an array that is a parameter's own field.
-func (lo *oakLowering) elementUnderIndexTerm(base *oakValue, index *term, bound *term, paramField bool) (*oakValue, string, bool) {
+func (lo *oakLowering) elementUnderIndexTerm(base *oakValue, index *term, view *aggView, paramField bool) (*oakValue, string, bool) {
 	if len(base.elems) == 0 {
 		return nil, "an element of an empty array", false
 	}
-	if bound == nil {
-		bound = constTerm(uint64(base.typ.length), 32)
-	}
-	lo.addTrap(cmpTerm("hs", index, bound))
+	index = lo.checkedOwnerIndex(index, base.typ.length, view)
 	if lo.witnessTrapped {
 		return nil, "an index past the array's length on this input", false
 	}
@@ -6823,29 +6859,26 @@ func (x *pathExecutor) recordArrayMemory(leaves []compositeLeaf, memory string, 
 // assignUnderIndex executes `arr[i] = e` at a symbolic index: the value is
 // lowered once, and every element takes it under `i == k`.
 func (lo *oakLowering) assignUnderIndex(base *oakValue, indexExpr ast.Expression, value ast.Expression) (string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return reason, false
 	}
 	return lo.assignUnderIndexTerm(base, index, nil, value)
 }
 
-// assignUnderIndexTerm is assignUnderIndex at an index term; bound as in
+// assignUnderIndexTerm is assignUnderIndex at an index term; view as in
 // elementUnderIndexTerm.
-func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, bound *term, value ast.Expression) (string, bool) {
+func (lo *oakLowering) assignUnderIndexTerm(base *oakValue, index *term, view *aggView, value ast.Expression) (string, bool) {
 	if len(base.elems) == 0 {
 		return "an element of an empty array", false
-	}
-	if bound == nil {
-		bound = constTerm(uint64(base.typ.length), 32)
-	}
-	lo.addTrap(cmpTerm("hs", index, bound))
-	if lo.witnessTrapped {
-		return "an index past the array's length on this input", false
 	}
 	fresh := base.elems[0].copy()
 	if reason, ok := lo.assignPlace(fresh, value); !ok {
 		return reason, false
+	}
+	index = lo.checkedOwnerIndex(index, base.typ.length, view)
+	if lo.witnessTrapped {
+		return "an index past the array's length on this input", false
 	}
 	for k, element := range base.elems {
 		cond := cmpTerm("eq", index, constTerm(uint64(k), 32))
@@ -7913,18 +7946,19 @@ func (lo *oakLowering) spanEntry(span string, index *term, width int) *term {
 // the index trap, then a write of the value at the element width under
 // the path.
 func (lo *oakLowering) assignSpanBackedElement(base *oakValue, indexExpr, value ast.Expression) (string, bool) {
-	index, reason, ok := lo.lower(indexExpr, 32)
+	index, reason, ok := lo.rawElementIndex(indexExpr)
 	if !ok {
 		return reason, false
-	}
-	lo.addTrap(cmpTerm("hs", index, constTerm(uint64(base.typ.length), 32)))
-	if lo.witnessTrapped {
-		return "an index past the array's length on this input", false
 	}
 	width := base.typ.elem.width
 	v, reason, ok := lo.lower(value, width)
 	if !ok {
 		return reason, false
+	}
+	index = lo.narrowElementIndex(index)
+	lo.addTrap(cmpTerm("hs", index, constTerm(uint64(base.typ.length), 32)))
+	if lo.witnessTrapped {
+		return "an index past the array's length on this input", false
 	}
 	lo.writes = appendWrite(lo.writes, base.span, index, truncate(v, width), lo.path)
 	return "", true
@@ -7960,7 +7994,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 		if int(elem)*8 != field.first.width {
 			return fmt.Sprintf("the span local %s over %s with %d-bit elements where %d-bit ones are declared", name, path, field.first.width, elem*8), false
 		}
-		index, reason, ok := lo.lower(indexExpr, 32)
+		index, reason, ok := lo.elementIndex(indexExpr)
 		if !ok {
 			return reason, false
 		}
@@ -8279,11 +8313,11 @@ func (lo *oakLowering) assignIndexed(s *ast.IndexAssignmentStatement) (string, b
 			if !ok {
 				return reason, false
 			}
-			idx, reason, ok := lo.lower(index.Index, 32)
+			idx, reason, ok := lo.rawElementIndex(index.Index)
 			if !ok {
 				return reason, false
 			}
-			return lo.assignUnderIndexTerm(owner, viewIndex(view, idx), view.length, s.Value)
+			return lo.assignUnderIndexTerm(owner, idx, &view, s.Value)
 		}
 	}
 	if index := s.Target; index != nil && !index.Dot {
@@ -8743,7 +8777,7 @@ func (lo *oakLowering) spanElement(expr ast.Expression) (name string, contract s
 		return "", spanContract{}, false
 	}
 	k, isConst := lo.constantIndexValue(index.Index)
-	if !isConst || k < 0 {
+	if !isConst || k < 0 || k >= 1<<32 {
 		return "", spanContract{}, false
 	}
 	return spanElemName(lo.spanRoot(ident.Value), k), contract, true
@@ -8788,7 +8822,7 @@ func (lo *oakLowering) spanElementTerm(index *ast.IndexExpression) (*term, spanC
 	if !isSpan {
 		return nil, spanContract{}, fmt.Sprintf("an index into %s (not a span parameter)", ident.Value), false
 	}
-	idx, reason, ok := lo.lower(index.Index, 32)
+	idx, reason, ok := lo.elementIndex(index.Index)
 	if !ok {
 		return nil, spanContract{}, reason, false
 	}
@@ -9218,7 +9252,7 @@ func (lo *oakLowering) enterCall(callee *ast.FunctionStatement, call *ast.Invoca
 						if int(elem)*8 != width {
 							return nil, fmt.Sprintf("a call to %s: the span argument %s has %d-bit elements where %d-bit ones are expected", name, arg.String(), width, elem*8), false
 						}
-						idx, reason, ok := lo.lower(indexExpr, 32)
+						idx, reason, ok := lo.elementIndex(indexExpr)
 						if !ok {
 							return nil, reason, false
 						}
@@ -11447,7 +11481,7 @@ func (lo *oakLowering) recordSpanPlaceOf(e *ast.IndexExpression) (place recordSp
 	if _, isLocal := lo.locals[root.Value]; isLocal {
 		return recordSpanPlace{}, false, "", false
 	}
-	idx, reason, okIdx := lo.lower(cur.Index, 32)
+	idx, reason, okIdx := lo.elementIndex(cur.Index)
 	if !okIdx {
 		return recordSpanPlace{}, true, reason, false
 	}
@@ -11461,7 +11495,7 @@ func (lo *oakLowering) recordSpanPlaceOf(e *ast.IndexExpression) (place recordSp
 		}
 	}
 	if arrayIndex != nil {
-		j, reason, okJ := lo.lower(arrayIndex, 32)
+		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return recordSpanPlace{}, true, reason, false
 		}
