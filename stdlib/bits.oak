@@ -1,0 +1,279 @@
+// Bit counting, rotation, reversal, and multiword arithmetic on fixed-width
+// unsigned integers. The package imports nothing, allocates nothing, has no
+// effects, and every operation is total: no input reaches a trapping shift,
+// a division, or a loop (docs/spec/74-bits.md).
+//
+// The bodies are straight-line definitions. Each is the meaning of its
+// operation; the shapes are also the ones an optimizing C compiler
+// recognizes as a single population-count, count-zeros, rotate, byte-swap,
+// bit-reverse, or widening-multiply instruction.
+package bits
+
+// ---- Population count -----------------------------------------------------
+
+// The number of one bits. The pairwise sums never carry between fields, so
+// the final multiply gathers the four byte counts into the top byte.
+pub count_ones_u32: (x: u32): u32 {
+  pairs: u32 = x - ((x >> 1) & 0x55555555)
+  nibbles: u32 = (pairs & 0x33333333) + ((pairs >> 2) & 0x33333333)
+  octets: u32 = (nibbles + (nibbles >> 4)) & 0x0F0F0F0F
+  (octets * 0x01010101) >> 24
+}
+
+pub count_ones_u64: (x: u64): u32 {
+  pairs: u64 = x - ((x >> 1) & 0x5555555555555555)
+  nibbles: u64 = (pairs & 0x3333333333333333) + ((pairs >> 2) & 0x3333333333333333)
+  octets: u64 = (nibbles + (nibbles >> 4)) & 0x0F0F0F0F0F0F0F0F
+  u32_trunc_u64((octets * 0x0101010101010101) >> 56)
+}
+
+pub count_ones_u8: (x: u8): u32 = count_ones_u32(u32(x))
+
+pub count_ones_u16: (x: u16): u32 = count_ones_u32(u32(x))
+
+// ---- Byte and bit reversal ------------------------------------------------
+
+// Reverses the order of the bytes.
+pub reverse_bytes_u16: (x: u16): u16 = (x << 8) | (x >> 8)
+
+pub reverse_bytes_u32: (x: u32): u32 =
+  (x << 24) | ((x << 8) & 0x00FF0000) | ((x >> 8) & 0x0000FF00) | (x >> 24)
+
+pub reverse_bytes_u64: (x: u64): u64 {
+  octets: u64 = ((x >> 8) & 0x00FF00FF00FF00FF) | ((x & 0x00FF00FF00FF00FF) << 8)
+  pairs: u64 = ((octets >> 16) & 0x0000FFFF0000FFFF) | ((octets & 0x0000FFFF0000FFFF) << 16)
+  (pairs >> 32) | (pairs << 32)
+}
+
+// Reverses the order of the bits: adjacent bits, then pairs, then nibbles
+// swap within each byte, and the bytes reverse last.
+pub reverse_bits_u8: (x: u8): u8 {
+  ones: u8 = ((x >> 1) & 0x55) | ((x & 0x55) << 1)
+  pairs: u8 = ((ones >> 2) & 0x33) | ((ones & 0x33) << 2)
+  (pairs >> 4) | (pairs << 4)
+}
+
+pub reverse_bits_u16: (x: u16): u16 {
+  ones: u16 = ((x >> 1) & 0x5555) | ((x & 0x5555) << 1)
+  pairs: u16 = ((ones >> 2) & 0x3333) | ((ones & 0x3333) << 2)
+  nibbles: u16 = ((pairs >> 4) & 0x0F0F) | ((pairs & 0x0F0F) << 4)
+  reverse_bytes_u16(nibbles)
+}
+
+pub reverse_bits_u32: (x: u32): u32 {
+  ones: u32 = ((x >> 1) & 0x55555555) | ((x & 0x55555555) << 1)
+  pairs: u32 = ((ones >> 2) & 0x33333333) | ((ones & 0x33333333) << 2)
+  nibbles: u32 = ((pairs >> 4) & 0x0F0F0F0F) | ((pairs & 0x0F0F0F0F) << 4)
+  reverse_bytes_u32(nibbles)
+}
+
+pub reverse_bits_u64: (x: u64): u64 {
+  ones: u64 = ((x >> 1) & 0x5555555555555555) | ((x & 0x5555555555555555) << 1)
+  pairs: u64 = ((ones >> 2) & 0x3333333333333333) | ((ones & 0x3333333333333333) << 2)
+  nibbles: u64 = ((pairs >> 4) & 0x0F0F0F0F0F0F0F0F) | ((pairs & 0x0F0F0F0F0F0F0F0F) << 4)
+  reverse_bytes_u64(nibbles)
+}
+
+// ---- Zero counts and bit length -------------------------------------------
+
+// The number of zero bits below the lowest one bit; the width for zero.
+// `^x & (x - 1)` keeps exactly the bits below the lowest one, and is all
+// ones when there is none. A narrow operand is widened under a sentinel bit
+// at its own width, which is the lowest one bit of a zero operand.
+pub trailing_zeros_u32: (x: u32): u32 = count_ones_u32(^x & (x - 1))
+
+pub trailing_zeros_u64: (x: u64): u32 = count_ones_u64(^x & (x - 1))
+
+pub trailing_zeros_u8: (x: u8): u32 = trailing_zeros_u32(u32(x) | 0x100)
+
+pub trailing_zeros_u16: (x: u16): u32 = trailing_zeros_u32(u32(x) | 0x10000)
+
+// The number of zero bits above the highest one bit; the width for zero.
+// Bit reversal carries the highest one bit to the lowest. A narrow operand
+// widens with zeros, which are counted and then removed.
+pub leading_zeros_u32: (x: u32): u32 = trailing_zeros_u32(reverse_bits_u32(x))
+
+pub leading_zeros_u64: (x: u64): u32 = trailing_zeros_u64(reverse_bits_u64(x))
+
+pub leading_zeros_u8: (x: u8): u32 = leading_zeros_u32(u32(x)) - 24
+
+pub leading_zeros_u16: (x: u16): u32 = leading_zeros_u32(u32(x)) - 16
+
+// The minimum number of bits that represent x; zero for zero.
+pub bit_len_u8: (x: u8): u32 = u32(32) - leading_zeros_u32(u32(x))
+
+pub bit_len_u16: (x: u16): u32 = u32(32) - leading_zeros_u32(u32(x))
+
+pub bit_len_u32: (x: u32): u32 = u32(32) - leading_zeros_u32(x)
+
+pub bit_len_u64: (x: u64): u32 = u32(64) - leading_zeros_u64(x)
+
+// ---- Rotation -------------------------------------------------------------
+
+// Rotation by `count mod width`. Both shift counts are masked below the
+// width, so no count traps: a rotation by zero or by a multiple of the
+// width returns x.
+pub rotate_left_u8: (x: u8, count: u32): u8 {
+  k: u8 = u8_trunc_u32(count & 7)
+  (x << k) | (x >> ((u8(8) - k) & 7))
+}
+
+pub rotate_right_u8: (x: u8, count: u32): u8 {
+  k: u8 = u8_trunc_u32(count & 7)
+  (x >> k) | (x << ((u8(8) - k) & 7))
+}
+
+pub rotate_left_u16: (x: u16, count: u32): u16 {
+  k: u16 = u16_trunc_u32(count & 15)
+  (x << k) | (x >> ((u16(16) - k) & 15))
+}
+
+pub rotate_right_u16: (x: u16, count: u32): u16 {
+  k: u16 = u16_trunc_u32(count & 15)
+  (x >> k) | (x << ((u16(16) - k) & 15))
+}
+
+pub rotate_left_u32: (x: u32, count: u32): u32 {
+  k: u32 = count & 31
+  (x << k) | (x >> ((u32(32) - k) & 31))
+}
+
+pub rotate_right_u32: (x: u32, count: u32): u32 {
+  k: u32 = count & 31
+  (x >> k) | (x << ((u32(32) - k) & 31))
+}
+
+pub rotate_left_u64: (x: u64, count: u32): u64 {
+  k: u64 = u64(count & 63)
+  (x << k) | (x >> ((u64(64) - k) & 63))
+}
+
+pub rotate_right_u64: (x: u64, count: u32): u64 {
+  k: u64 = u64(count & 63)
+  (x >> k) | (x << ((u64(64) - k) & 63))
+}
+
+// ---- Powers of two --------------------------------------------------------
+
+// Exactly one bit is set. Zero is not a power of two.
+pub is_power_of_two_u8: (x: u8): Bool = x != 0 && (x & (x - 1)) == 0
+
+pub is_power_of_two_u16: (x: u16): Bool = x != 0 && (x & (x - 1)) == 0
+
+pub is_power_of_two_u32: (x: u32): Bool = x != 0 && (x & (x - 1)) == 0
+
+pub is_power_of_two_u64: (x: u64): Bool = x != 0 && (x & (x - 1)) == 0
+
+// The least power of two that is at least x: 1 for zero, x for a power of
+// two, and Err(Overflow) when that power does not fit the width. The bits
+// below the highest one of x - 1 are filled, and the increment carries into
+// the next position.
+pub next_power_of_two_u8: (x: u8): Result[u8, Overflow] {
+  x > 0x80 ? .Err(.Overflow) | x <= 1 ? .Ok(u8(1)) | {
+    a: u8 = x - 1
+    b: u8 = a | (a >> 1)
+    c: u8 = b | (b >> 2)
+    d: u8 = c | (c >> 4)
+    .Ok(d + 1)
+  }
+}
+
+pub next_power_of_two_u16: (x: u16): Result[u16, Overflow] {
+  x > 0x8000 ? .Err(.Overflow) | x <= 1 ? .Ok(u16(1)) | {
+    a: u16 = x - 1
+    b: u16 = a | (a >> 1)
+    c: u16 = b | (b >> 2)
+    d: u16 = c | (c >> 4)
+    e: u16 = d | (d >> 8)
+    .Ok(e + 1)
+  }
+}
+
+pub next_power_of_two_u32: (x: u32): Result[u32, Overflow] {
+  x > 0x80000000 ? .Err(.Overflow) | x <= 1 ? .Ok(u32(1)) | {
+    a: u32 = x - 1
+    b: u32 = a | (a >> 1)
+    c: u32 = b | (b >> 2)
+    d: u32 = c | (c >> 4)
+    e: u32 = d | (d >> 8)
+    f: u32 = e | (e >> 16)
+    .Ok(f + 1)
+  }
+}
+
+pub next_power_of_two_u64: (x: u64): Result[u64, Overflow] {
+  x > (u64(1) << 63) ? .Err(.Overflow) | x <= 1 ? .Ok(u64(1)) | {
+    a: u64 = x - 1
+    b: u64 = a | (a >> 1)
+    c: u64 = b | (b >> 2)
+    d: u64 = c | (c >> 4)
+    e: u64 = d | (d >> 8)
+    f: u64 = e | (e >> 16)
+    g: u64 = f | (f >> 32)
+    .Ok(g + 1)
+  }
+}
+
+// ---- Multiword arithmetic -------------------------------------------------
+
+// a + b + carry as a full-width sum: `sum` is the low word and `carry` is
+// set exactly when the mathematical sum does not fit the width.
+pub SumU32: type = struct { sum: u32, carry: Bool }
+pub SumU64: type = struct { sum: u64, carry: Bool }
+
+// a - b - borrow as a full-width difference: `difference` is the low word
+// and `borrow` is set exactly when the mathematical difference is negative.
+pub DifferenceU32: type = struct { difference: u32, borrow: Bool }
+pub DifferenceU64: type = struct { difference: u64, borrow: Bool }
+
+// a * b as a double-width product: high * 2^width + low.
+pub ProductU32: type = struct { high: u32, low: u32 }
+pub ProductU64: type = struct { high: u64, low: u64 }
+
+// The first partial sum wraps exactly when it is below an operand and the
+// second exactly when it is below the incoming carry; at most one wraps.
+pub add_carry_u32: (a: u32, b: u32, carry: Bool): SumU32 {
+  incoming: u32 = carry ? u32(1) | u32(0)
+  partial: u32 = a + b
+  sum: u32 = partial + incoming
+  SumU32 { sum: sum, carry: partial < a || sum < incoming }
+}
+
+pub add_carry_u64: (a: u64, b: u64, carry: Bool): SumU64 {
+  incoming: u64 = carry ? u64(1) | u64(0)
+  partial: u64 = a + b
+  sum: u64 = partial + incoming
+  SumU64 { sum: sum, carry: partial < a || sum < incoming }
+}
+
+// The first partial difference wraps exactly when a < b and the second
+// exactly when it is below the incoming borrow; at most one wraps.
+pub sub_borrow_u32: (a: u32, b: u32, borrow: Bool): DifferenceU32 {
+  incoming: u32 = borrow ? u32(1) | u32(0)
+  partial: u32 = a - b
+  DifferenceU32 { difference: partial - incoming, borrow: a < b || partial < incoming }
+}
+
+pub sub_borrow_u64: (a: u64, b: u64, borrow: Bool): DifferenceU64 {
+  incoming: u64 = borrow ? u64(1) | u64(0)
+  partial: u64 = a - b
+  DifferenceU64 { difference: partial - incoming, borrow: a < b || partial < incoming }
+}
+
+pub mul_wide_u32: (a: u32, b: u32): ProductU32 {
+  product: u64 = u64(a) * u64(b)
+  ProductU32 { high: u32_trunc_u64(product >> 32), low: u32_trunc_u64(product) }
+}
+
+// Schoolbook multiplication over 32-bit halves: no intermediate exceeds 64
+// bits, so the definition needs no integer wider than the operands.
+pub mul_wide_u64: (a: u64, b: u64): ProductU64 {
+  a_low: u64 = a & 0xFFFFFFFF
+  a_high: u64 = a >> 32
+  b_low: u64 = b & 0xFFFFFFFF
+  b_high: u64 = b >> 32
+  low_low: u64 = a_low * b_low
+  middle: u64 = a_high * b_low + (low_low >> 32)
+  cross: u64 = (middle & 0xFFFFFFFF) + a_low * b_high
+  ProductU64 { high: a_high * b_high + (middle >> 32) + (cross >> 32), low: a * b }
+}
