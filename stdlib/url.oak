@@ -1,8 +1,7 @@
 // URI references (RFC 3986) over caller-owned bytes: a reference is split
 // into scheme, authority (userinfo, host, port), path, query and fragment as
 // byte ranges into the source view, each component checked against its
-// character class and a bracketed IP literal against the grammar of an
-// address; dot segments are removed and references resolved against
+// character class; dot segments are removed and references resolved against
 // a base into caller storage; query pairs are iterated as ranges. Nothing is
 // allocated or copied while parsing: a `Url` holds ranges, and callers slice
 // the source themselves (`src[range.start:range.end]`), because a function
@@ -117,90 +116,80 @@ url_first_segment_has_colon: (src: []u8, start: u32, end: u32): Bool {
   found
 }
 
-// url_ipv4_ok: the bytes of [start, end) are an IPv4address: four decimal
-// octets joined by ".", each 0 to 255 and written without a leading zero
-// (dec-octet).
-// RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
-url_ipv4_ok: (src: []u8, start: u32, end: u32): Bool {
-  i: u32 = start
-  octets: u32 = u32(0)
-  ok: Bool = true
-  while ok && i < end {
-    first: u32 = i
-    value: u32 = u32(0)
-    while i < end && i - first < u32(4) && url_is_digit(src[i]) {
-      value = value * u32(10) + u32(src[i] - u8(48))
-      i = i + u32(1)
-    }
-    width: u32 = i - first
-    octets = octets + u32(1)
-    ok = width >= u32(1) && width <= u32(3) && value <= u32(255) && (width == u32(1) || src[first] != u8(48)) && octets <= u32(4)
-    // a "." joins two octets: one precedes it and another must follow
-    ok && i < end ? {
-      ok = src[i] == u8(46) && i + u32(1) < end
-      i = i + u32(1)
+// A decimal IPv4 octet has one to three digits and no leading zero padding.
+// For three digits, compare the spelling directly with "255".
+url_dec_octet_ok: (octet: []u8): Bool {
+  n: u32 = len(octet)
+  n == u32(0) || n > u32(3) ? { false } | {
+    a: u8 = octet[0]
+    !url_is_digit(a) ? { false } | n == u32(1) ? { true } |
+    a == u8(48) || !url_is_digit(octet[1]) ? { false } | n == u32(2) ? { true } | {
+      b: u8 = octet[1]
+      c: u8 = octet[2]
+      url_is_digit(c) && (a == u8(49) || (a == u8(50) && (b < u8(53) || (b == u8(53) && c <= u8(53)))))
     }
   }
-  ok && octets == u32(4)
 }
 
-// url_ipv6_ok: the bytes of [start, end) are an IPv6address, in the three
-// text forms of RFC 4291 §2.2: eight groups of one to four hexadecimal
-// digits joined by ":" (form 1); one "::" in place of one or more groups of
-// zeros, at either end or between groups (form 2); and the last two groups
-// written as an IPv4address (form 3). That is the IPv6address rule of RFC
-// 3986 §3.2.2: a group is h16, the IPv4 tail is ls32, "::" appears at most
-// once and stands for at least one group, so a literal has eight groups, or
-// at most seven and a "::". A zone identifier ("%25eth0") is not part of it.
-// RFC 4291 §2.2 https://datatracker.ietf.org/doc/html/rfc4291#section-2.2
-// RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
-url_ipv6_ok: (src: []u8, start: u32, end: u32): Bool {
-  i: u32 = start
-  groups: u32 = u32(0)
-  elided: Bool = false
-  ok: Bool = true
-  i + u32(1) < end && src[i] == u8(58) && src[i + u32(1)] == u8(58) ? {
-    elided = true
-    i = i + u32(2)
+// Four decimal octets at the end of an IPv6 address occupy two 16-bit groups.
+url_ipv4_tail_ok: (src: []u8, start: u32, end: u32): Bool {
+  at: u32 = start
+  count: u32 = u32(0)
+  valid: Bool = true
+  while valid && count < u32(4) {
+    begin: u32 = at
+    while at < end && src[at] != u8(46) { at = at + u32(1) }
+    valid = url_dec_octet_ok(src[begin:at])
+    count = count + u32(1)
+    count < u32(4) ? {
+      valid = valid && at < end
+      valid ? { at = at + u32(1) }
+    }
   }
-  while ok && i < end {
-    stop: u32 = i
-    while stop < end && url_is_hex(src[stop]) { stop = stop + u32(1) }
-    stop < end && src[stop] == u8(46) ? {
-      // the digits run into a ".": an IPv4address is the last two groups
-      ok = url_ipv4_ok(src, i, end)
-      groups = groups + u32(2)
-      i = end
-    } | {
-      ok = stop > i && stop - i <= u32(4)
-      groups = groups + u32(1)
-      i = stop
-      // after a group: the end, ":" and another group, or the one "::"
-      ok && i < end ? {
-        i + u32(1) < end && src[i] == u8(58) && src[i + u32(1)] == u8(58) ? {
-          ok = !elided
-          elided = true
-          i = i + u32(2)
-        } | {
-          ok = src[i] == u8(58) && i + u32(1) < end
-          i = i + u32(1)
+  valid && at == end
+}
+
+url_ipv6_ok: (src: []u8, start: u32, end: u32): Bool {
+  // Six h16 groups and a dotted tail give the longest possible spelling.
+  start >= end || end - start > u32(45) ? { false } | {
+    compressed: Bool = end - start >= u32(2) && src[start] == u8(58) && src[start + u32(1)] == u8(58)
+    at: u32 = compressed ? start + u32(2) | start
+    groups: u32 = u32(0)
+    valid: Bool = true
+    while valid && at < end && groups < u32(8) {
+      begin: u32 = at
+      while at < end && url_is_hex(src[at]) { at = at + u32(1) }
+      at < end && src[at] == u8(46) ? {
+        valid = url_ipv4_tail_ok(src, begin, end)
+        groups = groups + u32(2)
+        at = end
+      } | {
+        valid = at > begin && at - begin <= u32(4)
+        groups = groups + u32(1)
+        valid && at < end ? {
+          src[at] != u8(58) ? { valid = false } | {
+            at = at + u32(1)
+            at < end && src[at] == u8(58) ? {
+              valid = !compressed
+              compressed = true
+              at = at + u32(1)
+            } | { valid = at < end }
+          }
         }
       }
     }
+    valid && at == end && (compressed ? groups < u32(8) | groups == u32(8))
   }
-  ok && (elided ? groups <= u32(7) | groups == u32(8))
 }
 
-// url_ip_literal_ok: the bytes between "[" and "]" are an IPv6address
-// (url_ipv6_ok) or an IPvFuture ("v" 1*HEXDIG "." 1*( unreserved /
-// sub-delims / ":" )).
-// RFC 3986 §3.2.2 https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
+// RFC 3986 §3.2.2 permits an IPv6 address or an IPvFuture literal in brackets.
+// https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
 url_ip_literal_ok: (src: []u8, start: u32, end: u32): Bool {
   start >= end ? { false } |
   src[start] == u8(118) || src[start] == u8(86) ? {
     i: u32 = start + u32(1)
     while i < end && url_is_hex(src[i]) { i = i + u32(1) }
-    i > start + u32(1) && i + u32(1) < end && src[i] == u8(46) ? {
+    i > start + u32(1) && end - i >= u32(2) && src[i] == u8(46) ? {
       j: u32 = i + u32(1)
       while j < end && (url_is_unreserved(src[j]) || url_is_sub_delim(src[j]) || src[j] == u8(58)) { j = j + u32(1) }
       j == end

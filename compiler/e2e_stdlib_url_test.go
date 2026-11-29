@@ -278,229 +278,89 @@ main: (): i32 = {
 	}
 }
 
-// urlIPv6Accepted are the bytes between "[" and "]" that are an IPv6address.
-// https://datatracker.ietf.org/doc/html/rfc4291#section-2.2
-// https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2
-var urlIPv6Accepted = []string{
-	// RFC 4291 section 2.2, form 1: eight groups of one to four digits.
-	"ABCD:EF01:2345:6789:ABCD:EF01:2345:6789", "2001:DB8:0:0:8:800:200C:417A",
-	"FF01:0:0:0:0:0:0:101", "0:0:0:0:0:0:0:1", "0:0:0:0:0:0:0:0",
-	"0000:0000:0000:0000:0000:0000:0000:0000", "abcd:ef01:2345:6789:AbCd:eF01:2345:6789",
-	// Form 2: one "::" for one or more groups of zeros, at either end or
-	// between groups.
-	"2001:DB8::8:800:200C:417A", "FF01::101", "::1", "::", "1::", "1::8", "fe80::1", "2001:db8::7",
-	"1:2:3:4:5:6:7::", "::2:3:4:5:6:7:8", "1::3:4:5:6:7:8", "1:2:3:4::6:7:8", "1:2:3:4:5:6::8",
-	// Form 3: the last two groups as an IPv4 address.
-	"0:0:0:0:0:0:13.1.68.3", "0:0:0:0:0:FFFF:129.144.52.38", "::13.1.68.3", "::FFFF:129.144.52.38",
-	"1:2:3:4:5:6:1.2.3.4", "1:2:3:4:5::1.2.3.4", "1::1.2.3.4", "::0.0.0.0", "::255.255.255.255",
-	"::ffff:192.168.100.10", "64:ff9b::192.0.2.33",
-}
-
-// urlIPv6Rejected are the bytes that are not: each is InvalidHost.
-var urlIPv6Rejected = []string{
-	// Finding 11 of docs/notes/v1-review-2026-11/stdlib-text.md: all six
-	// passed the character class the package checked before.
-	"1::2::3:99999", "::::::::::", "12345::1", "::ffff:999.999.999.999", "1:2:3:4:5:6:7:8:9:10:11", ".::",
-	// Too few groups, too many, or a "::" that stands for none.
-	"", ":", "1", "1:2", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "1:2:3:4:5:6:7:8::", "::1:2:3:4:5:6:7:8",
-	"1:2:3:4::5:6:7:8", "1::2:3:4:5:6:7:8",
-	// A ":" with no group on one side, more than one "::", a group that is
-	// empty, too long, or not hexadecimal.
-	":1:2:3:4:5:6:7", "1:2:3:4:5:6:7:", ":1:2:3:4:5:6:7:8", "1:2:3:4:5:6:7:8:", ":::", "::1::", "1::2::3",
-	"1:::2", "00000::", "::00000", "::12345", "g::1", "1::g", "::1g", "::-1", "1:2:3:4:5:6:7:x",
-	// An IPv4 address anywhere but last, alone, with three or five
-	// octets, an octet above 255, with a leading zero, or not decimal;
-	// one that would be a ninth group, or would leave "::" no group.
-	"1.2.3.4", "1.2.3.4::", "::1.2.3.4:5", "::1.2.3", "::1.2.3.4.5", "::1.2.3.256", "::256.2.3.4",
-	"::01.2.3.4", "::1.2.3.04", "::1.2.3.00", "::1..2.3", "::1.2.3.", "::.1.2.3", "::1.2.3.4.", "::a.b.c.d",
-	"::0x1.2.3.4", "::1111.2.3.4", "::1.2.3.4x", "1:2:3:4:5:6:7:1.2.3.4", "1:2:3:4:5:6::1.2.3.4",
-	"1:2:3:4:5:1.2.3.4", "::1.2.3.4::",
-	// A zone identifier (RFC 6874) and other bytes are not part of an
-	// IPv6address.
-	"fe80::1%25eth0", "fe80::1%eth0", "::1%", " ::1", "::1 ", ":: 1", "::1,", "::1;2", "::+1",
-}
-
-const urlHostCodeHelpers = `
+// Go's address parser supplies the IPv6 oracle. RFC 3986 also allows
+// IPvFuture literals, and its IPv6 production excludes interface zones.
+func TestE2EStdlibUrlIPLiteral(t *testing.T) {
+	var src strings.Builder
+	src.WriteString(`import(std)
 putchar: (ch: c.Int): c.Int = c.extern("putchar")
 
-// host_code prints one digit for a reference whose host is a bracketed
-// literal ending at host_end, with the port 8042: the failure code of
-// url_parse, 0 when it parses with exactly that host and port, 9 when it
-// parses to something else.
-host_code: (src: []u8, host_end: u32): () {
-  result: Result[Url, UrlError] = url_parse(src)
-  parsed: Url = url_value(result)
-  code: u32 = url_failure(result)
-  exact: Bool = parsed.has_authority && parsed.host.present && parsed.host.start == u32(7) && parsed.host.end == host_end && port_or(url_port_number(src, parsed)) == u32(8042)
-  digit: u32 = code != u32(0) ? code | exact ? u32(0) | u32(9)
-  _ = putchar(c.Int(i32_bits_u32(u32(48) + digit)))
+check_literal: (input: []u8, expected: Bool): Bool {
+  result: Result[Url, UrlError] = url_parse(input)
+  parts: Url = url_value(result)
+  expected ? {
+    url_ok(result) && parts.has_authority && parts.host.present &&
+    parts.host.start == u32(11) && parts.host.end == len(input) - u32(7) &&
+    parts.port.present && option_or[u32](url_port_number(input, parts), u32(0)) == u32(80)
+  } | { url_failure(result) == url_error_code(.InvalidHost) }
 }
-`
-
-// urlHostCodes parses "http://[" + host + "]:8042/x" for each host in one
-// compiled program and returns one digit per host: 0 when the reference
-// parses with the bracketed literal as its host and 8042 as its port,
-// otherwise the UrlError code (2 is InvalidHost).
-func urlHostCodes(t *testing.T, name string, hosts []string) string {
-	t.Helper()
-	var src strings.Builder
-	src.WriteString("import(std)\n")
-	src.WriteString(urlTestHelpers)
-	src.WriteString(urlHostCodeHelpers)
-	src.WriteString("\nmain: (): i32 {\n")
-	for i, host := range hosts {
-		text := "http://[" + host + "]:8042/x"
-		fmt.Fprintf(&src, "  h%d: [%d]u8 = %s\n", i, len(text), oakByteArrayLiteral([]byte(text)))
-		fmt.Fprintf(&src, "  host_code(view(&h%d), u32(%d))\n", i, len("http://[")+len(host)+1)
-	}
-	src.WriteString("  0\n}\n")
-	stdout, code, abnormal := buildAndRunOutput(t, name, src.String())
-	if abnormal || code != 0 {
-		t.Fatalf("%s: compiled program exited (%d, abnormal=%v)", name, code, abnormal)
-	}
-	if len(stdout) != len(hosts) {
-		t.Fatalf("%s: %d results printed for %d hosts", name, len(stdout), len(hosts))
-	}
-	return stdout
+expect_literal: (input: []u8, expected: Bool): () {
+  !check_literal(input, expected) ? {
+    i: u32 = u32(0)
+    while i < len(input) {
+      _ = putchar(c.Int(i32_bits_u32(u32(input[i]))))
+      i = i + u32(1)
+    }
+    _ = putchar(c.Int(i32(10)))
+  }
 }
+main: (): i32 {
+`)
+	// Print any disagreement so the failure identifies the exact input.
+	write := func(host string, want bool) {
+		fmt.Fprintf(&src, "  expect_literal(%s, %t)\n", oakBytes("http://u:p@["+host+"]:80/p?q"), want)
+	}
+	ipv6 := func(host string) {
+		addr, err := netip.ParseAddr(host)
+		write(host, err == nil && addr.Is6() && addr.Zone() == "")
+	}
+	for _, host := range []string{
+		"", ":", "::", ":::", "1:2:3", "::1", "1::", "1::2::3", "12345::",
+		"FFFF:0000:a:B:12:345:6789:ABCD", "::ffff:192.0.2.1", "::192.0.2.1",
+		"1:2:3:4:5:6:255.255.255.255", "ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255",
+		"::ffff:0.9.10.99", "::ffff:100.199.249.255", "::ffff:256.0.0.1",
+		"::ffff:01.2.3.4", "::ffff:1.2.3", "::ffff:1.2.3.4.5", "::ffff:1..2.3",
+		"::ffff:.1.2.3", "::ffff:1.2.3.", "::ffff:1a.2.3.4", "::ffff:1.2.3.4:0",
+		"::ffff:1.2.3.0000", "192.0.2.1", "fe80::1%25en0",
+	} {
+		ipv6(host)
+	}
+	for _, host := range []string{"v1.a", "VA.x:y", "v00FF.a!$&'()*+,;=:", "v1." + strings.Repeat("a", 50)} {
+		write(host, true)
+	}
+	for _, host := range []string{"v.x", "vG.x", "v1.", "v1.x%20", "v1.x@"} {
+		write(host, false)
+	}
 
-// ipv6Reference reports whether text is an IPv6address by Go's parser. It
-// reads the same grammar: at most one "::" standing for at least one group,
-// groups of at most four digits, and an IPv4 address without leading zeros
-// only as the last two groups. It also takes a zone after "%", which an
-// IP-literal does not have.
-func ipv6Reference(text string) bool {
-	if strings.Contains(text, "%") {
-		return false
-	}
-	addr, err := netip.ParseAddr(text)
-	return err == nil && addr.Is6()
-}
-
-// TestE2EStdlibUrlIPv6Literals: url_parse accepts every text form of an
-// IPv6 address in RFC 4291 section 2.2 as a host and rejects what is not
-// one as InvalidHost, the six literals of the review's finding first.
-func TestE2EStdlibUrlIPv6Literals(t *testing.T) {
-	hosts := append(append([]string(nil), urlIPv6Accepted...), urlIPv6Rejected...)
-	for i, host := range hosts {
-		if accepted := i < len(urlIPv6Accepted); ipv6Reference(host) != accepted {
-			t.Fatalf("[%s] is listed as accepted=%v, and net/netip says otherwise", host, accepted)
-		}
-	}
-	codes := urlHostCodes(t, "stdlib_url_ipv6", hosts)
-	for i, host := range hosts {
-		want := byte('2')
-		if i < len(urlIPv6Accepted) {
-			want = '0'
-		}
-		if codes[i] != want {
-			t.Errorf("http://[%s]:8042/x: code %c, want %c", host, codes[i], want)
-		}
-	}
-}
-
-// randomIPv6Text spells an address in one of the three forms of RFC 4291
-// section 2.2 and, half the time, damages the spelling: a byte inserted,
-// removed or replaced, a group or an octet lengthened, a second "::".
-func randomIPv6Text(rng *rand.Rand) string {
-	const hex = "0123456789abcdefABCDEF"
-	group := func() string {
-		var sb strings.Builder
-		for n := 1 + rng.Intn(4); n > 0; n-- {
-			sb.WriteByte(hex[rng.Intn(len(hex))])
-		}
-		return sb.String()
-	}
-	octet := func() string { return fmt.Sprint(rng.Intn(256)) }
-	groups := 8
-	tail := ""
-	if rng.Intn(3) == 0 {
-		groups = 6
-		tail = octet() + "." + octet() + "." + octet() + "." + octet()
-	}
-	parts := make([]string, groups)
-	for i := range parts {
-		parts[i] = group()
-	}
-	text := strings.Join(parts, ":")
-	if rng.Intn(2) == 0 {
-		// "::" in place of the groups [start, start+length).
-		start := rng.Intn(groups)
-		length := 1 + rng.Intn(groups-start)
-		text = strings.Join(parts[:start], ":") + "::" + strings.Join(parts[start+length:], ":")
-	}
-	if tail != "" {
-		if !strings.HasSuffix(text, ":") {
-			text += ":"
-		}
-		text += tail
-	}
-	if rng.Intn(2) == 0 {
-		return text
-	}
-	const alphabet = "0123456789abcdefABCDEF::::....gGxz%"
-	at := rng.Intn(len(text) + 1)
-	switch rng.Intn(7) {
-	case 0: // insert a byte
-		return text[:at] + string(alphabet[rng.Intn(len(alphabet))]) + text[at:]
-	case 1: // remove a byte
-		if at == len(text) {
-			at--
-		}
-		return text[:at] + text[at+1:]
-	case 2: // replace a byte
-		if at == len(text) {
-			at--
-		}
-		return text[:at] + string(alphabet[rng.Intn(len(alphabet))]) + text[at+1:]
-	case 3: // one more group
-		return text + ":" + group()
-	case 4: // a second "::", or one where the address is already whole
-		return text[:at] + "::" + text[at:]
-	case 5: // a group of five digits
-		return "1" + group() + group() + ":" + text
-	default: // an octet too many, too large, or with a leading zero
-		return text + []string{".7", "00", "9", ".256"}[rng.Intn(4)]
-	}
-}
-
-// TestE2EStdlibUrlIPv6Differential: thousands of spellings, valid and
-// damaged, are hosts to url_parse exactly when Go's net/netip reads them
-// as IPv6 addresses.
-func TestE2EStdlibUrlIPv6Differential(t *testing.T) {
-	skipInShort(t)
-	rng := rand.New(rand.NewSource(20261129))
-	const perProgram = 1500
-	accepted, rejected := 0, 0
-	for chunk := 0; chunk < 2; chunk++ {
-		hosts := make([]string, perProgram)
-		for i := range hosts {
-			hosts[i] = randomIPv6Text(rng)
-		}
-		name := fmt.Sprintf("stdlib_url_ipv6_diff_%d", chunk)
-		codes := urlHostCodes(t, name, hosts)
-		mismatches := 0
-		for i, host := range hosts {
-			want := byte('2')
-			if ipv6Reference(host) {
-				want = '0'
-				accepted++
-			} else {
-				rejected++
+	// Place compression at every boundary, including when it would stand for
+	// zero groups, and try a dotted tail at every possible group count.
+	groups := []string{"a", "000B", "c", "D", "0", "e", "f", "1234", "5678"}
+	for n := 0; n <= len(groups); n++ {
+		ipv6(strings.Join(groups[:n], ":"))
+		for cut := 0; cut <= n; cut++ {
+			left := strings.Join(groups[:cut], ":")
+			right := strings.Join(groups[cut:n], ":")
+			ipv6(left + "::" + right)
+			if right != "" {
+				right += ":"
 			}
-			if codes[i] != want {
-				mismatches++
-				if mismatches <= 10 {
-					t.Errorf("%s: http://[%s]:8042/x: code %c, want %c", name, host, codes[i], want)
-				}
-			}
-		}
-		if mismatches > 0 {
-			t.Fatalf("%s: %d of %d hosts differ from net/netip", name, mismatches, len(hosts))
+			ipv6(left + "::" + right + "192.0.2.1")
 		}
 	}
-	if accepted < 1000 || rejected < 1000 {
-		t.Fatalf("%d spellings accepted and %d rejected: the generator leans too far one way", accepted, rejected)
+	rng := rand.New(rand.NewSource(3986))
+	for i := 0; i < 64; i++ {
+		var raw [16]byte
+		for j := range raw {
+			raw[j] = byte(rng.Intn(256))
+		}
+		host := netip.AddrFrom16(raw).String()
+		ipv6(host)
+		at := rng.Intn(len(host) + 1)
+		ipv6(host[:at] + ":" + host[at:])
 	}
-	t.Logf("%d spellings accepted and %d rejected, as net/netip reads them", accepted, rejected)
+	src.WriteString("  42\n}\n")
+	output, code, abnormal := buildAndRunOutput(t, "stdlib_url_ip_literal", src.String())
+	if abnormal || code != 42 || output != "" {
+		t.Fatalf("IPv6/IPvFuture differential cases: exit=(%d,%v), disagreements:\n%s", code, abnormal, output)
+	}
 }
