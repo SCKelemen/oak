@@ -349,3 +349,26 @@ selected for Oak’s ARM64 backend, CPU fell by 1.64% and 0.87% respectively.
 The other three specification proofs ranged from 0.05% to 0.94% slower.
 The hosted C build and three generated one-bit controls are included in the
 [paired timing results](packed-literal-publication-arm64-2026-11-29.json).
+
+### Combined ARM64 subtype proofs with native heap insertion
+
+An Apple M5 Max ran 80 alternating pairs per proof, comparing revisions
+`ea869345` and `1661887a`. Both builds used the Oak ARM64 backend for
+`sat_heap_up`, `sat_watch`, `sat_propagate`, `sat_mark_clause` and
+`sat_analyze_from`. The later revision also compiled its new literal
+publisher, `cnf_store_literal`, through that backend. The remaining solver
+functions used the hosted C backend. Each measurement covers a complete
+request from reading the input through writing the checked LRAT record.
+
+| Specification obligation | Median paired CPU change | Faster pairs |
+| --- | ---: | ---: |
+| Subtype completeness | −1.88% | 56/80 |
+| Subtype soundness | −1.94% | 62/80 |
+| Subtraction under bounds | −0.83% | 49/80 |
+| Offset under bound | −0.72% | 47/80 |
+| Alignment minimality | +0.70% | 38/80 |
+
+The 48-pair and 32-pair batches began with opposite binary orders. Every
+timed process reproduced the reference stdout and certificate byte for byte.
+Both the Go and Oak LRAT checkers accepted all five reference records.
+[CPU and wall samples, binary hashes and proof identities](packed-terms-and-heap-arm64-2026-11-29.json).
