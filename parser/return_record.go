@@ -11,12 +11,21 @@ import (
 // a generic constructor can use the surrounding annotation or assignment.
 func (lr *returnLowering) prepareReturnInitializer(value, annotation ast.Expression, assignment *ast.Identifier) ast.Expression {
 	if record, ok := value.(*ast.RecordLiteral); ok {
-		return lr.prepareReturnRecord(record, annotation, assignment)
+		return lr.prepareReturnRecord(record, ast.ReturnFieldContext{Annotation: annotation, Binding: assignment})
 	}
 	return lr.prepareReturnValue(value)
 }
 
-func (lr *returnLowering) prepareReturnRecord(e *ast.RecordLiteral, annotation ast.Expression, assignment *ast.Identifier) ast.Expression {
+func (lr *returnLowering) prepareReturnCallArgument(value, function ast.Expression, index int) ast.Expression {
+	if record, ok := value.(*ast.RecordLiteral); ok {
+		if name, ok := function.(*ast.Identifier); ok {
+			return lr.prepareReturnRecord(record, ast.ReturnFieldContext{Binding: name, Parameter: index + 1})
+		}
+	}
+	return lr.prepareReturnValue(value)
+}
+
+func (lr *returnLowering) prepareReturnRecord(e *ast.RecordLiteral, context ast.ReturnFieldContext) ast.Expression {
 	// Parsing supplies authoritative FieldOrder. Preserve both views
 	// of the literal and all field metadata when rebuilding a path.
 	fields := e.OrderedFields()
@@ -33,12 +42,12 @@ func (lr *returnLowering) prepareReturnRecord(e *ast.RecordLiteral, annotation a
 			values[i] = field.Value
 		}
 		var hint returnOperandHint
-		if e.TypeName != nil || annotation != nil || assignment != nil {
+		context.Constructor = e.TypeName
+		if context.Constructor != nil || context.Annotation != nil || context.Binding != nil {
 			hint = func(i int, decl *ast.VariableDeclaration) {
-				decl.ReturnField = &ast.ReturnFieldContext{
-					Name: fields[i].Name, Constructor: e.TypeName,
-					Annotation: annotation, Assignment: assignment,
-				}
+				field := context
+				field.Name = fields[i].Name
+				decl.ReturnField = &field
 			}
 		}
 		return lr.sequenceReturnGroup(values, e.Token, false, hint, func(values []ast.Expression) ast.Statement {

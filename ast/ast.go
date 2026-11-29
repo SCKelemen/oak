@@ -749,7 +749,9 @@ type ReturnFieldContext struct {
 	Name        string
 	Constructor *Identifier
 	Annotation  Expression
-	Assignment  *Identifier
+	Binding     *Identifier
+	// Parameter is one-based for a named call, zero for assignment.
+	Parameter int
 }
 
 // Variable declaration: a: type = value or a: type

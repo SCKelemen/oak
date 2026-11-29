@@ -33,7 +33,10 @@ tail: (stop: Bool): Pair {
 explicit: (stop: Bool): Pair {
   return {left: 1 + 2, right: stop ? { return Pair {left: 5, right: 2} } | 39}
 }
+sum: (p: Pair): i32 = p.left + p.right
+callArgument: (stop: Bool): i32 = sum({left: 1 + 2, right: stop ? { return 7 } | 39})
 main: (): i32 {
+  assert(callArgument(true) == 7 && callArgument(false) == 42)
   assert(named(true) == 7 && named(false) == 42)
   assert(bare(true) == 7 && bare(false) == 42)
   assert(assigned(true) == 7 && assigned(false) == 42)

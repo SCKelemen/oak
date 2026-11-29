@@ -186,7 +186,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 			return lr.sequenceReturnGroup(e.Elements, e.Token, false, hint, normal)
 		}
 	case *ast.RecordLiteral:
-		return lr.prepareReturnRecord(e, nil, nil)
+		return lr.prepareReturnRecord(e, ast.ReturnFieldContext{})
 	case *ast.VariantExpression:
 		e.Payload = lr.prepareReturnValue(e.Payload)
 		if expressionReturns(e.Payload, true) {
@@ -264,7 +264,7 @@ func (lr *returnLowering) prepareReturnValue(value ast.Expression) ast.Expressio
 		}
 		found := expressionReturns(first, true)
 		for i, arg := range e.Arguments {
-			e.Arguments[i] = lr.prepareReturnValue(arg)
+			e.Arguments[i] = lr.prepareReturnCallArgument(arg, e.Function, i)
 			found = found || expressionReturns(e.Arguments[i], true)
 		}
 		if found {

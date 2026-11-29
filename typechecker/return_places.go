@@ -71,30 +71,58 @@ func returnPlaceEvaluation(tok token.Token, place ast.Expression) ast.Expression
 // Use the same nominal or contextual record field type that would have
 // reached the initializer before return lowering moved it into a binding.
 func (tc *TypeChecker) checkReturnOperandInitializer(stmt *ast.VariableDeclaration) Type {
-	if field := stmt.ReturnField; field != nil {
-		var record *RecordType
-		if field.Constructor != nil {
-			typ, _ := tc.env.GetType(field.Constructor.Value)
-			record, _ = typ.(*RecordType)
-		}
-		if record == nil {
-			var expected Type
-			if field.Annotation != nil {
-				expected = tc.parseTypeExpression(field.Annotation)
-			} else if field.Assignment != nil {
-				if scheme, ok := tc.env.Get(field.Assignment.Value); ok {
-					expected = scheme.Type
-				}
-			}
-			if field.Constructor == nil {
-				record, _ = expected.(*RecordType)
-			} else {
-				record = tc.templateLiteralInstance(field.Constructor.Value, expected)
-			}
-		}
-		if record != nil && record.Fields[field.Name] != nil {
-			return tc.checkExpression(stmt.Value, record.Fields[field.Name])
+	field := stmt.ReturnField
+	if field == nil {
+		return tc.checkExpression(stmt.Value)
+	}
+	var record *RecordType
+	if field.Constructor != nil {
+		typ, _ := tc.env.GetType(field.Constructor.Value)
+		record, _ = typ.(*RecordType)
+	}
+	if record == nil {
+		expected := tc.returnRecordContext(field)
+		if field.Constructor == nil {
+			record, _ = expected.(*RecordType)
+		} else {
+			record = tc.templateLiteralInstance(field.Constructor.Value, expected)
 		}
 	}
+	if record != nil && record.Fields[field.Name] != nil {
+		return tc.checkExpression(stmt.Value, record.Fields[field.Name])
+	}
 	return tc.checkExpression(stmt.Value)
+}
+
+func (tc *TypeChecker) returnRecordContext(field *ast.ReturnFieldContext) Type {
+	if field.Annotation != nil {
+		return tc.parseTypeExpression(field.Annotation)
+	}
+	if field.Binding == nil {
+		return nil
+	}
+	scheme, ok := tc.env.Get(field.Binding.Value)
+	if !ok {
+		return nil
+	}
+	if field.Parameter == 0 {
+		return scheme.Type
+	}
+	fn, ok := scheme.Type.(*FunctionType)
+	// A foreign boundary span occupies two physical parameters. Only ordinary
+	// Oak calls have a direct source-argument to parameter mapping here.
+	if !ok || tc.externFunctions[field.Binding.Value] || len(fn.Parameters) == 0 {
+		return nil
+	}
+	index := field.Parameter - 1
+	if fn.Variadic && index >= len(fn.Parameters)-1 {
+		if args, ok := fn.Parameters[len(fn.Parameters)-1].(*ArrayType); ok {
+			return args.ElementType
+		}
+		return nil
+	}
+	if index < len(fn.Parameters) {
+		return fn.Parameters[index]
+	}
+	return nil
 }
