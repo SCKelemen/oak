@@ -176,9 +176,16 @@ A generic `len` or indexing operator should not hide an O(n) scan where programm
 
 ## 8. Literals
 
-Ordinary source string literals are UTF-8 semantic strings after the source decoder validates them. This is enforced: compilation validates the entire source file against the well-formed byte sequences of `Oak.Utf8Validity` (Unicode Table 3-7) before scanning, via `source.ValidateUTF8`, so no literal can carry invalid bytes into `string` values. Runtime byte validation exists as `is_valid_utf8(v: []u8) -> Bool`, a zero-allocation builtin. In a module build it lowers to the standard library's `utf8.valid` (`93-simd.md` §1.5), the same predicate over the portable vectors at simdutf's speed, whose program is proved to accept exactly the valid streams of `Oak.Utf8Validity` (`Oak.Utf8Blocks.program_valid`); a program that reaches the builtin, or `str_from_utf8`, loads `utf8` implicitly. A bare source build keeps a C helper transliterating the same brackets — one fact, three projections (Lean model, Go ingestion validator, C runtime).
+Source ingestion checks the entire file with `source.ValidateUTF8` against
+Unicode Table 3-7. When a literal produces a `string`, the type checker also
+checks its decoded bytes. Hex escapes can form a multibyte scalar across
+joined literals. An ill-formed sequence reports its decoded byte offset at
+compile time. A literal projected directly to a byte view with `str_bytes`
+can represent arbitrary bytes.
 
-The compiler may emit their bytes in readonly static storage.
+Runtime byte validation exists as `is_valid_utf8(v: []u8) -> Bool`, a zero-allocation builtin. In a module build it lowers to the standard library's `utf8.valid` (`93-simd.md` §1.5), the same predicate over the portable vectors at simdutf's speed, whose program is proved to accept exactly the valid streams of `Oak.Utf8Validity` (`Oak.Utf8Blocks.program_valid`); a program that reaches the builtin, or `str_from_utf8`, loads `utf8` implicitly. A bare source build keeps a C helper transliterating the same brackets — one fact, three projections (Lean model, Go ingestion validator, C runtime).
+
+The compiler may emit literal bytes in read-only static storage.
 
 Other encoding literals should be compile-time conversions/projections when possible rather than runtime allocation.
 
@@ -253,8 +260,9 @@ validity of the decoded bytes is the caller's separate step.
 `string` (`Str[Utf8]`) over the same bytes. Invalid input traps; callers needing
 recoverable validation use `is_valid_utf8` before construction. `str_bytes` maps a
 named UTF-8 string or literal back to a read-only byte view in constant time.
-Both results require explicit new bindings. Neither operation allocates, copies
-bytes, or appends a terminator. Other encoding tags are rejected by `str_bytes`.
+Bind the result of `str_from_utf8` by name. A `str_bytes` projection can also
+appear directly as a byte-view argument. Both conversions reuse the backing
+storage and preserve its length. Other encoding tags are rejected by `str_bytes`.
 
 The borrow checker tracks the owner and region across view/string aliases and
 parameters. String rebinding, unproved borrow returns, and storage in aggregates
@@ -262,3 +270,39 @@ are rejected. Direct literal-string returns remain legal because their data has
 static lifetime. No region-aware aggregate or closure capture support is implied.
 The executable restrictions and examples are in `stdlib/STRINGS.md`.
 
+
+## 14. Matching validated strings
+
+`strings.has_prefix(src, prefix)` and `strings.has_suffix(src, suffix)` take
+two `string` values. Each returns true when the entire pattern matches that
+end of the source. `strings.match_at(src, pattern, offset)` takes two strings
+and a `u32` byte offset. All three compare exact UTF-8 bytes using the
+corresponding `bytes` operations in §3.1 of `76-bytes.md`.
+
+An empty pattern matches either end and every byte offset up to and including
+the length. Offsets past the end return false. A nonempty valid pattern that
+starts inside a multibyte scalar always fails. Matching allocates no storage
+and performs no UTF-8 validation. The string type supplies that guarantee.
+
+`typed_ends_agree` and `typed_patterns_agree` (in the Lean
+namespace `Oak.Stdlib.Strings`) connect these results to the checked view
+functions and to the byte predicates.
+
+For the extracted UTF-8 converters, `StringsUtf16SizeLaws` proves the
+UTF-16 unit count and the byte-size overflow boundary. `StringsValidatedScalarLaws`
+proves each read at a validated scalar boundary returns the Unicode value
+and the next offset. It also proves that a failed size or capacity check
+preserves the complete destination.
+
+`StringsUtf16WriteLaws.lean` proves that valid UTF-8 has one UTF-16 unit per
+source byte exactly when the entire input is ASCII. The unit and byte
+converters use this size measurement to widen ASCII directly. For other
+inputs they write one unit or a surrogate pair per scalar.
+`Oak.Stdlib.Strings.utf8_to_utf16_write_spec` proves the full UTF-16 unit
+output and return count, including preservation of the destination suffix.
+`utf16_store_bytes_spec` proves the byte order and extent of each serialized
+unit. The UTF-32 converter widens bytes directly when the validated scalar
+count equals the byte length. When the validated count equals the byte length
+divided by four with integer division, every scalar occupies four bytes and
+the writer decodes at a fixed stride. `utf8_to_utf32_write_spec` proves its complete
+output, count, and preserved suffix on all three conversion paths.

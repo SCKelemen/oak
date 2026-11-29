@@ -34,9 +34,10 @@ type Config struct {
 	target                              target.Target
 	Runs, MaxBytes, Shrink, MaxDiscards int
 	// Preemptions is a concurrent test's preemption bound: how many times
-	// a schedule may switch away from a thread that could continue
-	// (package modelcheck).
-	Preemptions                          int
+	// an execution may switch away from a thread that could continue
+	// (package modelcheck). StaleReads is its stale-read bound: how many
+	// loads of an execution may read a store older than the latest one.
+	Preemptions, StaleReads              int
 	Seed                                 uint64
 	Timeout, BuildTimeout, ShrinkTimeout time.Duration
 	// TimeoutRetries is how many times an execution that reached Timeout
@@ -69,7 +70,7 @@ type Config struct {
 }
 
 func Defaults() Config {
-	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Preemptions: 2, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
+	return Config{CC: "cc", Runs: 100, MaxBytes: 256, Shrink: 200, Seed: 1, Preemptions: 2, StaleReads: 1, Timeout: 2 * time.Second, BuildTimeout: time.Minute, ShrinkTimeout: 10 * time.Second, MaxDiscards: 1000, Workers: 1, Device: true, Resident: true, TimeoutRetries: 2}
 }
 
 type Result struct {
@@ -168,7 +169,7 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 	if cfg.TraceProcesses {
 		cfg.processTrace = &processTracer{out: stderr}
 	}
-	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
+	if cfg.Workers < 1 || cfg.Workers > 64 || cfg.Preemptions < 0 || cfg.Preemptions > 16 || cfg.StaleReads < 0 || cfg.StaleReads > 16 || cfg.Campaign != "" && cfg.Replay != "" || cfg.Runs < 1 || cfg.Runs > 1000000 || cfg.MaxBytes < 0 || cfg.MaxBytes > 1<<20 || cfg.Shrink < 0 || cfg.MaxDiscards < 0 || cfg.Timeout <= 0 || cfg.TimeoutRetries < 0 || cfg.TimeoutRetries > 16 || cfg.BuildTimeout <= 0 || cfg.ShrinkTimeout <= 0 || cfg.Fuzz != "" && cfg.Sim != "" || cfg.Replay != "" && (cfg.Fuzz != "" || cfg.Sim != "" || cfg.Run != "" || cfg.List || cfg.Cover != "") {
 		fmt.Fprintln(stderr, "invalid test configuration")
 		return 2
 	}
@@ -366,11 +367,11 @@ func Run(cfg Config, paths []string, stdout, stderr io.Writer) int {
 				retried = fmt.Sprintf(", %d timeout retries", result.TimeoutRetries)
 			}
 			if result.Kind == "concurrent" {
-				schedules := "schedules"
+				executions := "executions"
 				if result.Cases == 1 {
-					schedules = "schedule"
+					executions = "execution"
 				}
-				fmt.Fprintf(stdout, "%s %s/%s (%d %s, %d threads, preemption bound %d)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, schedules, result.Threads, cfg.Preemptions)
+				fmt.Fprintf(stdout, "%s %s/%s (%d %s, %d threads, preemption bound %d, stale-read bound %d)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, executions, result.Threads, cfg.Preemptions, cfg.StaleReads)
 			} else {
 				fmt.Fprintf(stdout, "%s %s/%s (%d cases, %d discarded, seed %d%s%s)\n", strings.ToUpper(result.Status), result.Package, result.Name, result.Cases, result.Discards, result.Seed, launches, retried)
 			}
@@ -948,8 +949,9 @@ func semanticModel(pkg Package) (*compiler.SemanticModel, error) {
 
 // runConcurrent explores a concurrent test's interleavings on the checked
 // interpreter (package modelcheck; docs/spec/110-testing.md, "Concurrent
-// tests"): every schedule within the preemption bound, each execution
-// checked for data races, the threads' assertions and the check clause.
+// tests"): every execution within the preemption and stale-read bounds,
+// each checked for data races, the threads' assertions and the check
+// clause.
 func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelErr error, cfg Config) Result {
 	result := Result{Test: test, Package: pkg.Dir, Seed: cfg.Seed}
 	if modelErr != nil {
@@ -957,11 +959,15 @@ func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelE
 		return result
 	}
 	setup, threads, check := compiler.ConcurrentFunctions(test.Name, test.Threads)
-	bound := cfg.Preemptions
-	if bound == 0 {
-		bound = -1 // no preemption; modelcheck reads zero as its default
+	// modelcheck reads a zero bound as its default and a negative one as
+	// none.
+	none := func(bound int) int {
+		if bound == 0 {
+			return -1
+		}
+		return bound
 	}
-	opts := modelcheck.Options{Threads: threads, PreemptionBound: bound}
+	opts := modelcheck.Options{Threads: threads, PreemptionBound: none(cfg.Preemptions), StaleReadBound: none(cfg.StaleReads)}
 	if test.Setup {
 		opts.Setup = setup
 	}
@@ -985,7 +991,14 @@ func runConcurrent(pkg Package, test Test, model *compiler.SemanticModel, modelE
 	}
 	result.Status = "pass"
 	if !report.Complete {
-		result.Output = fmt.Sprintf("  stopped after %d schedules, the bound on schedules; not every schedule within the preemption bound was explored", report.Executions)
+		explored := "not every sequentially consistent execution was explored"
+		switch n := report.StaleReadsExplored; {
+		case n == 0:
+			explored = "every sequentially consistent execution was explored, not every one with a stale read"
+		case n > 0:
+			explored = fmt.Sprintf("every execution with at most %d stale reads was explored, not every one within the bound", n)
+		}
+		result.Output = fmt.Sprintf("  stopped after %d executions, the bound on executions: %s", report.Executions, explored)
 	}
 	return result
 }

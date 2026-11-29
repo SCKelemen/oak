@@ -89,6 +89,8 @@ import Oak.Utf8Lookup
 import Oak.Utf8Stream
 import Oak.Utf8Flat
 import Oak.Utf8Blocks
+import Oak.Utf8Locate
+import Oak.Stdlib.Utf8VectorLocateLaws
 import Oak.JsonDigits
 import Oak.BorrowRegions
 import Oak.Reborrow
@@ -183,6 +185,8 @@ import Oak.Stdlib.CrdtCodecLaws
 import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
+import Oak.Stdlib.CrdtMutatorRefinement
+import Oak.Stdlib.CrdtDotsMutatorRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
@@ -252,7 +256,8 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.Utf8SequenceLaws
 import Oak.Stdlib.Utf8ScanLaws
 import Oak.Stdlib.StringsExtracted
-import Oak.Stdlib.StringsUtf8Laws
+import Oak.Stdlib.StringsUtf16WriteLaws
+import Oak.Stdlib.StringsUtf32WriteLaws
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws
 import Oak.Stdlib.ProtobufLaws
@@ -261,6 +266,7 @@ import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.SlicesLaws
 import Oak.Stdlib.BufioLaws
 import Oak.Stdlib.CmpLaws
 import Oak.StatefulCopy

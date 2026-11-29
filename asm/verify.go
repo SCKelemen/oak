@@ -8155,6 +8155,9 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 	if src, isIdent := s.Value.(*ast.Identifier); isIdent {
 		return bind(src.Value, lo.spanOffset[src.Value], nil)
 	}
+	if src := ast.ViewedSpan(s.Value); src != nil && !writable {
+		return bind(src.Value, lo.spanOffset[src.Value], nil)
+	}
 	if call, isCall := s.Value.(*ast.InvocationExpression); isCall && !writable {
 		// Tables are already symbolic memories on both sides. This only
 		// names an alias; it grants no authority to an arbitrary pointer,
@@ -9597,6 +9600,9 @@ func elementFieldOperand(arg ast.Expression) (root string, index ast.Expression,
 }
 
 func addressOfOperand(arg ast.Expression) string {
+	if src := ast.ViewedSpan(arg); src != nil {
+		return src.Value
+	}
 	if call, isCall := arg.(*ast.InvocationExpression); isCall && len(call.Arguments) == 1 {
 		if fn, isIdent := call.Function.(*ast.Identifier); isIdent && (fn.Value == "span" || fn.Value == "view") {
 			if prefix, isPrefix := call.Arguments[0].(*ast.PrefixExpression); isPrefix && prefix.Operator == "&" {

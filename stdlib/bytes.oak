@@ -23,11 +23,18 @@ pub copy_into: (dst: [*]u8, src: []u8): Result[u32, CopyError] {
   }
 }
 
+// Both views contain at least 16 bytes starting at i.
+block_equal: (left: []u8, right: []u8, i: u32): Bool =
+  !simd.any_u8x16(simd.xor_u8x16(simd.load_u8x16(left, i), simd.load_u8x16(right, i)))
+
 // Ordinary byte equality. This makes no constant-time claim.
 pub equal: (left: []u8, right: []u8): Bool {
   n: u32 = len(left)
   n == len(right) ? {
     i: u32 = 0
+    while n - i >= u32(16) && block_equal(left, right, i) {
+      i = i + u32(16)
+    }
     while i < n && left[i] == right[i] {
       i = i + u32(1)
     }
@@ -36,6 +43,16 @@ pub equal: (left: []u8, right: []u8): Bool {
     false
   }
 }
+
+// Match a whole binary pattern at an offset relative to this view.
+// The fit check precedes addition, including for an empty pattern.
+pub match_at: (src: []u8, needle: []u8, offset: u32): Bool =
+  range_fits(len(src), offset, len(needle)) ? equal(subslice(src, offset, len(needle)), needle) | false
+
+pub has_prefix: (src: []u8, prefix: []u8): Bool = match_at(src, prefix, u32(0))
+
+pub has_suffix: (src: []u8, suffix: []u8): Bool =
+  len(suffix) <= len(src) ? equal(subslice(src, len(src) - len(suffix), len(suffix)), suffix) | false
 
 // Returns the first matching byte position.
 pub find: (src: []u8, needle: u8): Option[u32] {

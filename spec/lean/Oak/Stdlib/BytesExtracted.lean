@@ -66,12 +66,29 @@ def copy_into (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Res
       pure ((Result_u32_CopyError.Ok n), dst)))
   pure (r1, dst)
 
+def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
+
 def equal.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    let r2 ← (
+      if (decide ((n - i) >= (16 : UInt32))) then (do
+        let r3 ← block_equal left right i fuel
+        pure r3)
+      else (do
+        pure false))
+    if r2 then do
+      let i := (i + (16 : UInt32))
+      equal.loop1 left right n i fuel
+    else pure i
+
+def equal.loop2 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((decide (i < n)) && ((left.getD i.toNat (0 : UInt8)) == (right.getD i.toNat (0 : UInt8)))) then do
       let i := (i + (1 : UInt32))
-      equal.loop1 left right n i fuel
+      equal.loop2 left right n i fuel
     else pure i
 
 def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
@@ -80,7 +97,31 @@ def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool
     if (n == (right.size.toUInt32)) then (do
       let i : UInt32 := (0 : UInt32)
       let i ← equal.loop1 left right n i fuel
+      let i ← equal.loop2 left right n i fuel
       pure (i == n))
+    else (do
+      pure false))
+  pure r1
+
+def match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← equal (src.extract offset.toNat (offset.toNat + (needle.size.toUInt32).toNat)) needle fuel
+      pure r3)
+    else (do
+      pure false))
+  pure r2
+
+def has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← match_at src prefix_ (0 : UInt32) fuel
+  pure r1
+
+def has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide ((suffix.size.toUInt32) <= (src.size.toUInt32))) then (do
+      let r2 ← equal (src.extract ((src.size.toUInt32) - (suffix.size.toUInt32)).toNat (((src.size.toUInt32) - (suffix.size.toUInt32)).toNat + (suffix.size.toUInt32).toNat)) suffix fuel
+      pure r2)
     else (do
       pure false))
   pure r1

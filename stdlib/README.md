@@ -810,6 +810,8 @@ optimization level, and what is proved.
 | --- | --- |
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
+| `bytes.has_prefix(src, pattern)`, `bytes.has_suffix(src, pattern)` | True when the complete binary pattern matches at that end. An empty pattern matches either end. |
+| `bytes.match_at(src, pattern, offset)` | True when the complete binary pattern matches at the view-relative byte offset. An offset past the end returns false. |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
 | `bytes.find_last(src, needle)` | `Option[u32]` containing the last matching index relative to the view, or `None` for an absent byte. O(length) worst case |
 | `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
@@ -825,6 +827,41 @@ The old `ByteRangeError` and `bytes_*` names remain in `import(std)` as
 compatibility spellings derived from the same source until the flat prelude is
 removed; short package names are not leaked into the flat namespace. The
 normative contract and proof status are in `docs/spec/76-bytes.md`.
+
+For a reader that receives partial frames, `bytes.match_at(frame, tag, offset)`
+returns false until the complete tag is available. The [chunked reader test](../examples/text/byte_match_test.oak)
+exercises this behavior under reproducible delivery schedules. Run it with
+`oak test --sim '^SimByteMatchChunks$' --seed 42 --runs 500 examples/text`.
+
+## Matching primitive slices (`import("slices")`)
+
+`has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
+compare elements in place. An offset counts elements from the start of the
+supplied view. An empty pattern matches at the end. Any offset past the end
+returns false.
+
+```oak
+import("slices")
+
+ends_in: (samples: [*]u16, trailer: []u16): Bool =
+  slices.has_suffix(view(samples), trailer)
+```
+
+Use `view(&array)` or `array[lo:hi]` for owned storage and `view(s)` for a
+named writable span. All three read the caller's storage without copying.
+The default comparison uses Oak's `==`. For `f32` and `f64`, signed zeros
+match and NaNs compare unequal even in the same window. Storage floats
+accept a caller-supplied comparison through the `_by` variants.
+
+```oak
+same_half: (a: f16, b: f16): Bool = f32(a) == f32(b)
+starts_with: (samples: []f16, pat: []f16): Bool =
+  slices.has_prefix_by(samples, pat, same_half)
+```
+
+The specialized byte and validated UTF-8 operations live in `bytes` and
+`strings`. Run `oak test ./examples/slices --seed 42 --runs 1000` to
+exercise the element matching laws and replay chunked writes. [Runnable tests](../examples/slices/match_test.oak)
 
 ## Ordering and comparison (`import("cmp")`)
 
@@ -2179,6 +2216,12 @@ absent: the parity and conjunct rules need unbounded lookback from the
 right, so callers walk forward from 0.
 
 ## Strings and Unicode text
+
+Import `"strings"` for `strings.has_prefix(text, prefix)`,
+`strings.has_suffix(text, suffix)`, and `strings.match_at(text, pattern, byte_offset)`.
+These take `string` arguments directly, including literals. A buffer read
+through a named byte view can be validated once with `str_from_utf8` and
+matched repeatedly without another UTF-8 scan.
 
 The [strings API](STRINGS.md) is executable through `import(std)`: strict
 UTF-8/16/32 codecs, ASCII validation, Unicode 17 full casing and case folding,

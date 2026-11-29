@@ -1,5 +1,15 @@
 # Standard library benchmarks
 
+`slices/match_u32` compares a 32-element pattern against 40-element rows at
+nine offsets. Half the rows match, one quarter differ at the first element,
+and one quarter differ at the last. The runner checks the same corpus through
+Oak views, projected writable spans, C `memcmp`, and Go `slices.Equal`.
+
+```sh
+python3 benchmarks/stdlib/run.py --only slices/match_u32 --samples 31 --output /tmp/slice-match.json
+```
+
+
 This harness times Oak's standard-library packages, compiled through the C
 backend, against the same workloads written with Go's standard library and,
 where a reference is cheap and unambiguous, against plain C (libc `qsort`,
@@ -28,6 +38,8 @@ output by SHA-256, then times a 64 MiB cached regular file copied to
 descriptors as `io.Reader` and `io.Writer` to select the userspace path in
 `io.CopyBuffer`. Each timed trial includes process startup.
 
+A zero median means the sample was below the clock resolution. The report retains the raw times and leaves derived rates and speed ratios unavailable.
+
 ## What is measured
 
 Each workload is one operation over one deterministic corpus, generated
@@ -44,11 +56,12 @@ of Oak's median time to Go's.
 
 | Workload | Oak | Go | C reference | Corpus at scale 1 |
 | --- | --- | --- | --- | --- |
+| `bytes/match_short`, `bytes/match_long` | Binary prefix, interior and suffix predicates | `bytes.HasPrefix`, `bytes.HasSuffix` | libc `memcmp` and the scalar Oak loop | About 4 MiB of records with 9- or 257-byte patterns. Half match, one quarter differ in the first byte and one quarter in the last. Byte counts measure pattern bytes offered. |
 | `bytes/find_last_short`, `bytes/find_last_long` | Reverse byte search over a view | `bytes.LastIndexByte` | Scalar reverse loop | About 4 MiB of 17- or 1,025-byte records with a varying target. Equal numbers of last-byte hits, middle hits, first-byte hits and misses to within one record |
 | `path/is_local`, `path/valid_fs_name` | Check lexical containment and UTF-8 filesystem-name syntax | `filepath.IsLocal`, `fs.ValidPath` | `memchr` for locality | 65,536 paths. Each starts with a four-digit hexadecimal component and ends with one of eight suffixes covering nested names, parents, dot elements, empty elements and malformed UTF-8. |
 | `path/split_short`, `path/split_long` | Find the directory/file boundary | `path.Split` | Previous scalar Oak loop and scalar C loop | Short uses the paths above. Long uses 4,096 paths of 1,025 bytes with the slash first, middle, last, or absent in equal proportions. |
 | `stream/limited_frames` | Read consecutive 257-byte frames into a 64-byte span with `stream.read_limited` | `io.LimitedReader` over `bytes.Reader` | bounded `memcpy` | 16,384 frames at full scale. Each read contributes its first and last byte to a checksum. Each frame ends with an EOF probe. |
-| `stream/limited_writes` | Offer a 64-byte record to `write_limited` with a memory sink | bounded `copy` | bounded `memcpy` | 65,536 records with quotas from 0 to 64. Each backend verifies every accepted byte and untouched suffix. Throughput counts accepted bytes. |
+| `stream/limited_writes` | Offer a 64-byte record to `write_limited` with a memory sink | bounded `copy` | system `memcpy` and fixed-width first/last blocks | 65,536 records with quotas from 0 to 64. Each backend verifies every accepted byte and untouched suffix. Throughput counts accepted bytes. |
 | `stream/positioned_headers` | Read an unaligned four-byte header and write it to the record at the mirror position | `bytes.Reader.ReadAt` and `copy` | fixed-size `memcpy` | 65,536 records of 61 bytes. Each backend verifies the complete destination before timing. |
 | `stream/write_17`, `stream/write_4096` | Append fixed-size blocks with `stream.write` into caller memory | builtin `copy` | bounded `memcpy` | About 4 MiB appended past a five-byte prefix. The last block is three bytes short. Each backend validates the entire destination before timing. Every call contributes its accepted count and last byte to the checksum. |
 | `bufio/short`, `bufio/long`, `bufio/mixed` | Split a byte buffer into lines and checksum the lengths | `bufio.ScanLines` | libc `memchr` | About 4 MiB of 32-byte, 4096-byte, or mixed 1–4097-byte records. The mixed widths vary alignment and cross the 32- and 64-byte scan boundaries. |
@@ -74,6 +87,8 @@ of Oak's median time to Go's.
 | `uuid/v7_format` | `uuid_v7` + `uuid_format` | a Go implementation of the same layout in the harness | — | 1,000,000 UUIDs |
 | `uuid/format`, `uuid/format_simd`, `uuid/parse` | `uuid_format` (lowercase), `uuidsimd_format` (one call), `uuid_parse` (strict) | `encoding/hex` over the five groups and a 256-entry value table, the way `github.com/google/uuid` formats and parses, written in the harness | a table-driven loop in the bridge (`c_plain`) | 1,000,000 random values and their hyphenated text |
 | `uuid/v4`, `uuid/v7_monotonic`, `uuid/v4_batch`, `uuid/v7_monotonic_batch` | `uuid_v4`, `uuid_v7_monotonic` (eight values per millisecond), and their batch forms (one call; eight per batch for the monotonic one) | a Go implementation of the same layout and counter rule in the harness | the same in C in the bridge (`c_plain`) | 1,000,000 UUIDs |
+| `strings/match_ends` | Typed string prefix/suffix | `strings.HasPrefix` and `strings.HasSuffix` | Checked Oak byte-view predicates | 16,384 prevalidated 1,024-byte UTF-8 records and a six-byte pattern. Prefix and suffix alternate, half of each match. Setup is outside the timer. |
+| `strings/utf16_ascii`, `strings/utf16_mixed` | `strings.utf8_to_utf16` | `utf8.ValidString` and `utf16.AppendRune` | — | 128 KiB of repeated ASCII or `hello λ世🙂!`, rounded to whole patterns. Both use a reusable, exact-size destination. Setup verifies every output unit before timing. |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
 | `strconv/parse_u64`, `strconv/parse_i64`, `strconv/format_u64`, `strconv/format_i64` | `strconv.parse_u64`, `parse_i64`, `format_u64`, `format_i64` at an offset | `strconv.ParseUint`, `ParseInt`, `AppendUint`, `AppendInt` | — | the same 1,000,000 numbers; the signed workloads read the text as `i64` (above the maximum is out of range) and format the bit patterns as `i64` |

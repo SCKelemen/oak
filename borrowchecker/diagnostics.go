@@ -164,7 +164,7 @@ func (bc *BorrowChecker) reportUnsafeAssumption(node ast.Node, title string, req
 func (bc *BorrowChecker) activeBorrowNames(owner string, kind borrowKind) []string {
 	names := make([]string, 0)
 	for name, info := range bc.activeBorrows {
-		if info.owner == owner && info.kind == kind {
+		if info.owner == owner && info.ownerKind() == kind {
 			names = append(names, name)
 		}
 	}

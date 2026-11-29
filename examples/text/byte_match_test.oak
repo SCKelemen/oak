@@ -1,0 +1,80 @@
+package main
+
+import(testing)
+import("bytes")
+import("strings")
+
+// A wide-index reference keeps the oracle independent of u32 offset arithmetic.
+match_model: (src: []u8, pattern: []u8, offset: u32): Bool {
+  u64(offset) + u64(len(pattern)) > u64(len(src)) ? { return false }
+  i: u32 = 0
+  while i < len(pattern) {
+    src[offset + i] != pattern[i] ? { return false }
+    i = i + u32(1)
+  }
+  true
+}
+
+check_byte_match: (src: []u8, pattern: []u8, offset: u32): () {
+  test_check(bytes.match_at(src, pattern, offset) == match_model(src, pattern, offset), u32(7520))
+  test_check(bytes.has_prefix(src, pattern) == match_model(src, pattern, u32(0)), u32(7521))
+  suffix: Bool = len(pattern) <= len(src) && match_model(src, pattern, len(src) - len(pattern))
+  test_check(bytes.has_suffix(src, pattern) == suffix, u32(7522))
+}
+
+TestByteMatch: (): () {
+  storage: [7]u8 = [77, 0, 255, 128, 0, 255, 77]
+  src: []u8 = view(&storage)[u32(1):u32(6)]
+  pattern: []u8 = src[u32(0):u32(2)]
+  empty: []u8
+  test_check(bytes.has_prefix(src, pattern) && bytes.has_suffix(src, pattern), u32(7523))
+  test_check(bytes.match_at(src, pattern, u32(3)) && !bytes.match_at(src, pattern, u32(1)), u32(7524))
+  check_byte_match(src, empty, len(src))
+  check_byte_match(src, empty, len(src) + u32(1))
+  check_byte_match(empty, empty, u32(4294967295))
+  check_byte_match(src, src, u32(4294967295))
+  check_byte_match(pattern, src, u32(0))
+  check_byte_match(empty, empty, u32(0))
+  text: []u8 = str_bytes("été")
+  test_check(strings.text_has_prefix(text, str_bytes("é")) && strings.text_has_suffix(text, str_bytes("é")), u32(7525))
+}
+
+PropertyByteMatch: (data: []u8): () {
+  choices: [1]TestChoices
+  a: u32 = test_range(span(&choices), data, u32(0), len(data))
+  b: u32 = test_range(span(&choices), data, a, len(data))
+  part: []u8 = data[a:b]
+  test_check(bytes.match_at(data, part, a), u32(7526))
+  test_check(bytes.has_prefix(data[a:len(data)], part) && bytes.has_suffix(data[u32(0):b], part), u32(7527))
+  check_byte_match(data, part, b)
+}
+
+FuzzByteMatch: (data: []u8): () {
+  len(data) < u32(2) ? { return }
+  choices: [1]TestChoices
+  cut: u32 = test_range(span(&choices), data, u32(2), len(data))
+  src: []u8 = data[u32(2):cut]
+  pattern: []u8 = data[cut:len(data)]
+  offset: u32 = data[0] == u8(255) ? u32(4294967295) | u32(data[1])
+  check_byte_match(src, pattern, offset)
+}
+
+// A framed reader sees only the bytes received so far. A trailer and embedded
+// tag become visible when their last byte arrives, regardless of chunk size.
+SimByteMatchChunks: (tape: []u8): () {
+  frame: [10]u8 = [0,255,2,7,0,255,8,13,10,0]
+  data: []u8 = view(&frame)
+  header: []u8 = data[u32(0):u32(3)]
+  tag: []u8 = data[u32(4):u32(7)]
+  trailer: []u8 = data[u32(7):u32(10)]
+  choices: [1]TestChoices
+  n: u32 = 0
+  while true {
+    window: []u8 = data[u32(0):n]
+    test_check(bytes.has_prefix(window, header) == (n >= u32(3)), u32(7528))
+    test_check(bytes.match_at(window, tag, u32(4)) == (n >= u32(7)), u32(7529))
+    test_check(bytes.has_suffix(window, trailer) == (n == len(data)), u32(7530))
+    n == len(data) ? { break }
+    n = n + test_range(span(&choices), tape, u32(1), len(data) - n)
+  }
+}

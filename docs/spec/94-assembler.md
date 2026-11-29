@@ -4172,7 +4172,9 @@ forwarded into that instruction's reads (a W copy only into W reads, the
 zero register and sp never forwarded, a call's implicit argument read
 never renamed); a definition of the retargetable set copied once to a
 destination writes that destination; a branch to the following label
-goes; a self-move goes; and an exact dead-temporary scalar
+goes. An X self-move goes. A W self-move goes when the preceding
+instruction already wrote its W destination in the same block. An exact
+dead-temporary scalar
 `mov rV,rS; mov wI,wzr; str rV,[rB,wI,uxtw #scale]` becomes
 `str rS,[rB]` with aliasing, width, addressing mode, and scale checked.
 `Oak.Forwarding.zero_index_store` proves the new local equality and states

@@ -1,0 +1,38 @@
+package slices
+
+// Match a complete pattern at an element offset, relative to the supplied view.
+// Validate the offset once, then compare in the two bounded windows.
+pub match_at[T]: (src: []T, needle: []T, offset: u32): Bool {
+  n: u32 = len(needle)
+  !index_range_fits(len(src), offset, n) ? { return false }
+  window: []T = subslice(src, offset, n)
+  i: u32 = 0
+  while i < len(window) && i < n && window[i] == needle[i] {
+    i = i + u32(1)
+  }
+  i == n
+}
+
+pub has_prefix[T]: (src: []T, prefix: []T): Bool = match_at(src, prefix, u32(0))
+
+pub has_suffix[T]: (src: []T, suffix: []T): Bool =
+  len(suffix) <= len(src) && match_at(src, suffix, len(src) - len(suffix))
+
+// A caller-supplied element relation, for example numeric or bitwise
+// equality over storage floats. Arguments to same are (source, pattern).
+pub match_at_by[T]: (src: []T, needle: []T, offset: u32, same: (T, T) -> Bool effects { }): Bool {
+  n: u32 = len(needle)
+  !index_range_fits(len(src), offset, n) ? { return false }
+  window: []T = subslice(src, offset, n)
+  i: u32 = 0
+  while i < len(window) && i < n && same(window[i], needle[i]) {
+    i = i + u32(1)
+  }
+  i == n
+}
+
+pub has_prefix_by[T]: (src: []T, prefix: []T, same: (T, T) -> Bool effects { }): Bool =
+  match_at_by(src, prefix, u32(0), same)
+
+pub has_suffix_by[T]: (src: []T, suffix: []T, same: (T, T) -> Bool effects { }): Bool =
+  len(suffix) <= len(src) && match_at_by(src, suffix, len(src) - len(suffix), same)

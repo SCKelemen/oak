@@ -73,6 +73,52 @@ private theorem scan_to (loop : UInt32 → Nat → Option UInt32) (advance : UIn
       · rw [UInt32.le_iff_toNat_le, hnext]; omega
       · rw [hnext]; omega
 
+/-- A zero XOR reduction means every corresponding byte in the block agrees. -/
+private theorem clear_xor_lane (a b : Array UInt8) (i : UInt32) (lane : Nat) (hl : lane < 16)
+    (clear : Simd.Bytes16.any (Simd.Bytes16.xorMask (Simd.Bytes16.load a i)
+      (Simd.Bytes16.load b i)) = false) : a.getD (i.toNat + lane) 0 = b.getD (i.toNat + lane) 0 := by
+  simp only [Simd.Bytes16.any, Vector.any_eq_false] at clear
+  have zero : a.getD (i.toNat + lane) 0 ^^^ b.getD (i.toNat + lane) 0 = 0 := by
+    simpa [Simd.Bytes16.xorMask, Simd.Bytes16.load, Array.getD_eq_getD_getElem?] using clear lane hl
+  exact UInt8.xor_eq_zero_iff.mp zero
+
+-- Every skipped block is within the logical view and ends at or before
+-- its first differing byte. The scalar loop can resume at that boundary.
+private theorem equal_blocks (a b : Array UInt8) (n k : UInt32) (hk : k ≤ n)
+    (stop : k = n ∨ a.getD k.toNat 0 ≠ b.getD k.toNat 0) (fuel : Nat) (i : UInt32)
+    (hi : i ≤ k) (hf : k.toNat - i.toNat < fuel) :
+    ∃ p, equal.loop1 a b n i fuel = some p ∧ p ≤ k := by
+  induction fuel generalizing i with
+  | zero => omega
+  | succ f ih =>
+    rw [equal.loop1]
+    by_cases room16 : (16 : UInt32) ≤ n - i
+    · simp only [room16, decide_true, ↓reduceIte, block_equal,
+        pure_bind, Bool.not_eq_true']
+      split
+      · rename_i clear
+        have ik := UInt32.le_iff_toNat_le.mp hi
+        have kn := UInt32.le_iff_toNat_le.mp hk
+        have room := UInt32.le_iff_toNat_le.mp room16
+        rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))] at room
+        change 16 ≤ n.toNat - i.toNat at room
+        have next : (i + 16).toNat = i.toNat + 16 := by
+          rw [UInt32.toNat_add, show (16 : UInt32).toNat = 16 by decide]
+          have := n.toNat_lt
+          exact Nat.mod_eq_of_lt (by omega)
+        have keep : i.toNat + 16 ≤ k.toNat := by
+          by_cases enough : i.toNat + 16 ≤ k.toNat
+          · exact enough
+          · exfalso
+            rcases stop with rfl | different
+            · omega
+            · have lane := clear_xor_lane a b i (k.toNat - i.toNat) (by omega) clear
+              rw [show i.toNat + (k.toNat - i.toNat) = k.toNat by omega] at lane
+              exact different lane
+        exact ih _ (UInt32.le_iff_toNat_le.mpr (by omega)) (by omega)
+      · exact ⟨i, rfl, hi⟩
+    · exact ⟨i, by simp [room16], hi⟩
+
 /-- For equal logical lengths, the first unequal index decides equality.
 When every byte agrees, the stopping index is the length. -/
 theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
@@ -82,16 +128,17 @@ theorem equal_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
     (hf : k.toNat < fuel) :
     equal left right fuel = some (k == left.size.toUInt32) := by
   let n := left.size.toUInt32
-  have run := scan_to (equal.loop1 left right n)
+  obtain ⟨p, blocks, pk⟩ := equal_blocks left right n k hk stop fuel 0 UInt32.zero_le (by simpa using hf)
+  have run := scan_to (equal.loop2 left right n)
     (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
     (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
       ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
     (by rcases stop with h | h
         · simp [n, h]
         · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
-    fuel 0 UInt32.zero_le (by simpa using hf)
-  dsimp [n] at run
-  simp [equal, ← hlen, run]
+    fuel p pk (by omega)
+  dsimp [n] at run blocks
+  simp [equal, ← hlen, blocks, run]
 
 /-- A match returns its first index. Reaching the logical length after a
 match-free prefix returns None. Both cases need only k + 1 fuel. -/
@@ -197,13 +244,7 @@ theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
     (fun _ _ => rfl) (.inl (by simp)) (by rw [hsize]; exact hf)
   simpa using h
 
-/-! ## Successful copies and destination frames
-
-Array lengths must fit the Oak `u32` length domain. The fit hypotheses are
-natural-number forms of the extracted successful guards, so they also exclude
-wrapping destination indices. Each loop needs one fuel step per copied byte
-and one final guard step, including for an empty source.
--/
+/-! ## Range guards -/
 
 private theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
     n.toUInt32.toNat = n := by
@@ -245,6 +286,112 @@ theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
       offset.toNat + width.toNat ≤ length.toNat := by
   rw [range_fits_eq_index_range_fits]
   exact index_range_fits_success_iff length offset width fuel
+
+/-! ## Binary pattern matching -/
+
+private theorem first_stop (p : Nat → Prop) (n : Nat) :
+    ∃ k, k ≤ n ∧ (∀ j < k, p j) ∧ (k = n ∨ ¬p k) := by
+  induction n with
+  | zero => exact ⟨0, by omega, by omega, .inl rfl⟩
+  | succ n ih =>
+    obtain ⟨k, le, pre, stop⟩ := ih
+    rcases stop with rfl | bad
+    · by_cases atEnd : p k
+      · exact ⟨k+1, by omega, fun j hj => by
+          by_cases h : j = k
+          · simpa [h] using atEnd
+          · exact pre j (by omega), .inl rfl⟩
+      · exact ⟨k, by omega, pre, .inr atEnd⟩
+    · exact ⟨k, by omega, pre, .inr bad⟩
+
+/-- Exact array equality for every representable pair of byte views. -/
+theorem equal_spec (a b : Array UInt8) (fuel : Nat)
+    (ha : a.size < 2^32) (hb : b.size < 2^32) (hf : a.size < fuel) :
+    equal a b fuel = some (decide (a = b)) := by
+  have aw := toUInt32_toNat_of_lt _ ha
+  have bw := toUInt32_toNat_of_lt _ hb
+  by_cases size : a.size = b.size
+  · obtain ⟨k, le, pre, stop⟩ :=
+      first_stop (fun j => a.getD j 0 = b.getD j 0) a.size
+    have kw := toUInt32_toNat_of_lt k (by omega)
+    have result := equal_at_stop a b k.toUInt32 fuel (by rw [size])
+      (by rw [UInt32.le_iff_toNat_le, kw, aw]; omega)
+      (fun j hj => pre j.toNat (by change j.toNat < k.toUInt32.toNat at hj; omega))
+      (by rcases stop with h | h
+          · exact .inl (by rw [h])
+          · exact .inr (by simpa [kw] using h))
+      (by omega)
+    by_cases endOfView : k = a.size
+    · have same : a = b := Array.ext size fun j ja jb => by
+        simpa [Array.getD_eq_getD_getElem?, ja, jb] using pre j (by omega)
+      simpa [endOfView, same] using result
+    · have diff : a ≠ b := by
+        intro h
+        exact (stop.resolve_left endOfView) (by rw [h])
+      have kn : k.toUInt32 ≠ a.size.toUInt32 := fun h => endOfView (by
+        simpa [kw, aw] using congrArg UInt32.toNat h)
+      rw [beq_eq_false_iff_ne.mpr kn] at result
+      simpa [diff] using result
+  · have unequal : a ≠ b := fun h => size (congrArg Array.size h)
+    have width : a.size.toUInt32 ≠ b.size.toUInt32 := fun h => size (by
+      simpa [aw, bw] using congrArg UInt32.toNat h)
+    simpa [unequal] using equal_length_mismatch a b fuel width
+
+/-- The fit check and the slice are relative to the supplied view. Bounds
+are expressed in natural numbers so the statement also covers u32 wraparound. -/
+theorem match_at_spec (src needle : Array UInt8) (off : UInt32) (fuel : Nat)
+    (hs : src.size < 2^32) (hn : needle.size < 2^32) (hf : needle.size < fuel) :
+    match_at src needle off fuel = some (decide
+      (off.toNat + needle.size ≤ src.size ∧
+        src.extract off.toNat (off.toNat + needle.size) = needle)) := by
+  have sw := toUInt32_toNat_of_lt _ hs
+  have nw := toUInt32_toNat_of_lt _ hn
+  have guard := range_fits_success_iff src.size.toUInt32 off needle.size.toUInt32 fuel
+  rw [sw, nw] at guard
+  by_cases fits : off.toNat + needle.size ≤ src.size
+  · have size : (src.extract off.toNat (off.toNat + needle.size)).size = needle.size := by
+      simp [Array.size_extract, Nat.min_eq_left fits]
+    simp [match_at, guard.mpr fits, nw, fits]
+    exact equal_spec _ needle fuel (by omega) hn (by omega)
+  · obtain ⟨b, total⟩ := index_range_fits_total src.size.toUInt32 off needle.size.toUInt32 fuel
+    rw [← range_fits_eq_index_range_fits] at total
+    cases b with
+    | false => simp [match_at, total, fits]
+    | true => exact (fits (guard.mp total)).elim
+
+theorem has_prefix_spec (src prefix_ : Array UInt8) (fuel : Nat)
+    (hs : src.size < 2^32) (hp : prefix_.size < 2^32) (hf : prefix_.size < fuel) :
+    has_prefix src prefix_ fuel = some (decide
+      (prefix_.size ≤ src.size ∧ src.extract 0 prefix_.size = prefix_)) := by
+  simp [has_prefix, match_at_spec src prefix_ 0 fuel hs hp hf]
+
+theorem has_suffix_spec (src suffix : Array UInt8) (fuel : Nat)
+    (hs : src.size < 2^32) (hp : suffix.size < 2^32) (hf : suffix.size < fuel) :
+    has_suffix src suffix fuel = some (decide
+      (suffix.size ≤ src.size ∧ src.extract (src.size - suffix.size) src.size = suffix)) := by
+  have sw := toUInt32_toNat_of_lt _ hs
+  have pw := toUInt32_toNat_of_lt _ hp
+  have le : suffix.size.toUInt32 ≤ src.size.toUInt32 ↔ suffix.size ≤ src.size := by
+    rw [UInt32.le_iff_toNat_le, sw, pw]
+  by_cases fits : suffix.size ≤ src.size
+  · have sub := UInt32.toNat_sub_of_le _ _ (le.mpr fits)
+    rw [sw, pw] at sub
+    have frame : (src.extract (src.size - suffix.size) src.size).size = suffix.size := by
+      simp [Array.size_extract]; omega
+    simp [has_suffix, le.mpr fits, sub, pw, Nat.sub_add_cancel fits, fits]
+    exact equal_spec _ suffix fuel (by omega) hp (by omega)
+  · have neg : decide (suffix.size.toUInt32 ≤ src.size.toUInt32) = false :=
+      decide_eq_false (fun h => fits (le.mp h))
+    simp only [has_suffix, neg, Bool.false_eq_true, ↓reduceIte, fits, false_and, decide_false]
+    rfl
+
+/-! ## Successful copies and destination frames
+
+Array lengths must fit the Oak `u32` length domain. The fit hypotheses are
+natural-number forms of the extracted successful guards, so they also exclude
+wrapping destination indices. Each loop needs one fuel step per copied byte
+and one final guard step, including for an empty source.
+-/
 
 /-- The remaining suffix of the offset-copy loop writes only its own interval. -/
 private theorem copy_at_loop_spec (src : Array UInt8) (offset : UInt32)

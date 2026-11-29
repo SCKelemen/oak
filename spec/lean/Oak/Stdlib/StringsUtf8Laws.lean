@@ -1,3 +1,4 @@
+import Oak.Stdlib.BytesLaws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.Utf8ScanLaws
 
@@ -119,5 +120,37 @@ theorem utf8_first_error_spec (src : Array UInt8) (fuel : Nat) (sizeFits : src.s
   have bridge : utf8_pkg_first_error src fuel = Utf8.utf8_pkg_first_error src fuel := by
     simp only [utf8_pkg_first_error, Utf8.utf8_pkg_first_error, locator_bridge]
   exact ⟨r, by simp [utf8_first_error, bridge, ran], offset, valid⟩
+
+/-- Removing redundant UTF-8 validation preserves the checked view result. -/
+theorem typed_ends_agree (src pat : Array UInt8) (fuel : Nat)
+    (hs : Oak.Utf8Exec.valid src = true) (hp : Oak.Utf8Exec.valid pat = true) :
+    strings_has_prefix src pat fuel = text_has_prefix src pat fuel ∧
+    strings_has_suffix src pat fuel = text_has_suffix src pat fuel := by
+  simp [strings_has_prefix, strings_has_suffix, text_has_prefix, text_has_suffix, text_require, hs, hp]
+
+private theorem equal_bridge (a b : Array UInt8) (fuel : Nat) :
+    equal a b fuel = Bytes.equal a b fuel := by
+  have blocks (n i : UInt32) (steps : Nat) : equal.loop1 a b n i steps = Bytes.equal.loop1 a b n i steps := by
+    induction steps generalizing i with
+    | zero => rfl
+    | succ f ih => simp only [equal.loop1, Bytes.equal.loop1, block_equal, Bytes.block_equal, ih]
+  have tailBytes (n i : UInt32) (steps : Nat) : equal.loop2 a b n i steps = Bytes.equal.loop2 a b n i steps := by
+    induction steps generalizing i with
+    | zero => rfl
+    | succ f ih => simp only [equal.loop2, Bytes.equal.loop2, ih]
+  simp only [equal, Bytes.equal, blocks, tailBytes]
+
+/-- All three projections preserve the byte predicates, including their fuel
+bounds and the empty-pattern result at a byte offset inside a scalar. -/
+theorem typed_patterns_agree (src pat : Array UInt8) (off : UInt32) (fuel : Nat) :
+    strings_has_prefix src pat fuel = Bytes.has_prefix src pat fuel ∧
+    strings_has_suffix src pat fuel = Bytes.has_suffix src pat fuel ∧
+    strings_match_at src pat off fuel = Bytes.match_at src pat off fuel := by
+  have atByte (i : UInt32) : match_at src pat i fuel = Bytes.match_at src pat i fuel := by
+    simp only [match_at, Bytes.match_at, range_fits, Bytes.range_fits,
+      index_range_fits, Bytes.index_range_fits, equal_bridge]
+  exact ⟨by simp [strings_has_prefix, has_prefix, Bytes.has_prefix, atByte],
+         by simp [strings_has_suffix, has_suffix, Bytes.has_suffix, equal_bridge],
+         by simp [strings_match_at, atByte]⟩
 
 end Oak.Stdlib.Strings

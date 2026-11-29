@@ -149,6 +149,15 @@ Each module passes the independent `oak.wasm.check.storage.v3` byte validator. T
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
 
+The `strings.utf8_to_utf16_size`
+and `strings.utf8_to_utf16_bytes_size` entry points accept the same byte-view
+ABI and return checked unit and byte counts respectively.
+`strings.utf8_to_utf16` and `strings.utf8_to_utf32` write to typed
+destination spans. `strings.utf8_to_utf16_bytes` writes the caller’s chosen
+byte order. Each converter validates the full input and checks capacity
+before writing. `TestWasmUTF8Transcoding` exercises exact-size, short,
+and malformed inputs through exported Wasm functions.
+
 ### 2.1 Top-level declarations
 
 Type, record and tag declarations are compile-time declarations with no code; a

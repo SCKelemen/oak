@@ -847,7 +847,10 @@ by-value arguments that may change keep their evaluation point through
 a scalar temporary or the original aggregate call. Substitution requires
 the parameter's own type spelling so the expanded body uses the same
 representation and refinements. Scalar arguments with another type spelling
-or an inferred binding go through a typed temporary. The original call
+or an inferred binding go through a typed temporary. So does a name that
+scopes of the caller declare with different types, because the pass finds
+a declaration by name and sibling blocks may reuse one (`10-syntax.md` §4c).
+The original call
 checks phantom parameters such as `Buffer[Device]` and `Buffer[Staging]`.
 Direct substitution also applies to an integer
 literal — `u32(8)` as written, or a bare literal wrapped in the parameter's
@@ -898,6 +901,21 @@ construction only inside its transition, `112-protocols.md` section 5a).
 The reserved names keep arguments and locals apart — `__inl<N>_arg<i>` for
 a copied argument, `__inl<N>_l_<name>` for a renamed local — so a helper's
 local named `a1` never meets the temporary of its second argument.
+
+A helper's body need not end in an expression. A unit helper that ends in
+a statement — an assignment, a declaration, an element write, a nested
+block, a discard — has no tail expression (`10-syntax.md` §2e: a function
+is tail-expression valued), and the pass expands its call only where the
+call stands as a statement: an expression statement, or an arm of a match
+that is one. The helper's statements take the statement's place and
+nothing takes the call's, because nothing reads it; an expression body
+that was only the call (`caller: (n: i32): () = bump(n)`) becomes the
+block of those statements. Where the call's value is stored — a
+declaration's initializer, an assignment's value — the call stays a call
+and nothing is spliced. An operand is never a unit helper's call, and a
+discard of one (`_ = f()`) is an error of the original program
+(`85-discipline.md` §6), which the check of the original calls reports
+before any expansion.
 
 ### 9.1 Optimization remarks, candidates, and admission
 

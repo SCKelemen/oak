@@ -611,21 +611,85 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    for the dot store the three vectors have one length. The refinement
    to the model's join needs less than validity (sorted entries and
    clouds); canonicity needs all of it. Validity is stated as Lean
-   propositions that say what `gset_valid`, `lwwset_valid` and
-   `dots_valid` check; the extracted checkers are not related to them by
-   a theorem, and the proposition for the dot store leaves out the one
-   check no law needs (every entry's dot is in the context). The
+   propositions, and **the extracted checkers decide them**
+   (`CrdtMutatorRefinement.lean`): for span lengths below `2^32` and fuel
+   above the lengths (for the dot store, above the sum of the entry,
+   vector and cloud lengths), `gset_valid` returns `true` exactly when
+   the words are strictly increasing (`gset_valid_spec`), `lwwset_valid`
+   exactly when `LwwValid` holds (`lwwset_valid_spec`), and `dots_valid`
+   exactly when `DotsChecked` holds (`dots_valid_spec`): the validity of
+   the merge theorems together with the clause they do not need, that
+   every entry's dot has a non-zero sequence number, an actor of the
+   vector, and is in the context. The join preserves that clause too
+   (`dotsJoinState_checked`). So the merge theorems hold with the code's
+   own check as the hypothesis (`gset_merge_checked`,
+   `lwwset_merge_checked`, `dots_merge_checked`: if the check returns
+   `true` on both sources and the result fits, the merge returns `Ok`, the
+   result is the model's join, and — for the dot store — the result
+   satisfies everything `dots_valid` checks). The
    associativity statements take the intermediate state as a span holding
    the live prefix of the first merge. This covers the merge of the
    add-wins set, the remove-wins set, the multi-value register, the flags
    and the observed-remove map, which is `dots_merge`.
+   **The sorted-set mutators refine their models**
+   (`CrdtMutatorRefinement.lean`), under the same conventions: a valid set
+   of `count` elements in storage of length below `2^32`, fuel above the
+   count. `gset_add_spec`: a word already present returns `Ok(count)` and
+   changes nothing; a new word with `count` equal to the storage length
+   returns `Err(.Full)` and changes nothing; otherwise `Ok(count + 1)`,
+   the live prefix is `gsetUnion` of the old set and the one-word delta,
+   and the words past it are untouched; a count beyond the storage is
+   `Err(.ShapeMismatch)` (`gset_add_shape`). `lwwset_touch_spec`, for
+   `lwwset_add` and `lwwset_remove` (`lwwset_add_eq`, `lwwset_remove_eq`)
+   with a non-zero timestamp: a key already held gets the later timestamp
+   in place (`Ok(count)`), a new key without room is `Err(.Full)` with
+   nothing written, otherwise the record is inserted in order
+   (`Ok(count + 1)`); in both successful cases the live prefix is
+   `lwwUnion` of the old set and the one-record delta `lwwDelta`; a zero
+   timestamp is `Err(.Invalid)` (`lwwset_touch_invalid`) and a count
+   beyond the storage `Err(.ShapeMismatch)` (`lwwset_touch_shape`), both
+   with nothing written. Since the results are the merge functions
+   applied to the delta, validity is preserved and the delta-mutator law
+   holds: in the model the result is the join of the old state with
+   `single key`, `lwwAddDelta` or `lwwRemoveDelta` (`gset_add_refines`,
+   `lwwset_add_refines`, `lwwset_remove_refines`), and over the
+   extraction a successful `gset_merge` or `lwwset_merge` of the old set
+   with the delta leaves the same live storage as the mutator
+   (`gset_add_eq_merge_delta`, `lwwset_touch_eq_merge_delta`).
 3. **Hand models**: the G-Set, 2P-Set and LWW-Element-Set lattices; the
    canonical sorted and compact layouts; the dot store with add-wins,
    removal of observed dots only, the multi-value register's maximal
    antichain, and the delta laws. The two-pointer loops of
    `gset_merge`, `lwwset_merge` and `dots_merge` and the context
    compaction inside `dots_merge` are related to these models by the
-   theorems of item 2. The in-place mutators and `dots_apply_delta` are
+   theorems of item 2, as are `gset_add`, `lwwset_add` and
+   `lwwset_remove`. **`ctx_add` adds a dot and compacts**
+   (`CrdtDotsMutatorRefinement.lean`, `ctx_add_spec`), for every input
+   under these hypotheses: span lengths below `2^32`; the first `count`
+   cloud words strictly increasing, the vector's words within
+   `DOT_SEQ_MAX`, the context compact; the dot's actor inside the vector;
+   `count` below the cloud's length (`ctx_add` does not check for room);
+   fuel above `count + 2`. Then the vector and the live cloud it leaves
+   are `compactL` of the old vector against `gsetUnion` of the old cloud
+   and the dot — the function `dots_merge` applies to a united cloud — so
+   the context holds exactly the old dots and the new one
+   (`ctx_add_has`) and is valid again (`ctx_add_valid`). The proof covers
+   the dot the vector covers, the dot that extends the vector (the absorb
+   loop and `words_shift_down`, on its window path and its general path),
+   and the dot that is or becomes a cloud dot. About the entry mutators,
+   for every input and fuel: a successful `dots_assign` returns a delta
+   with a live entry whose dot has a non-zero sequence number
+   (`dots_assign_live_seq`), and a successful `dots_clear` a delta
+   without a live entry (`dots_clear_no_live`). `dots_assign` advances
+   the actor's vector word without compacting:
+   `dots_assign_not_compact` is a kernel-checked instance — `vv = [0]`,
+   the cloud dot `(0, 2)`, no entries, assign for actor 0 — where the
+   state is accepted by `dots_valid` before the call and refused after
+   it (the cloud dot is now adjacent to the vector). A replica that
+   assigns only under its own actor holds no cloud dot of that actor, so
+   it does not reach this state; the precondition is the caller's. The
+   refinement of the entry mutators (`dots_assign`, `dots_clear`) and of
+   `dots_apply_delta` to the model is not proved: they are
    related to them by the differential tests (compiled package against
    the Go model of these definitions) and the faithfulness test
    (extraction against compiled package), not by a theorem. The
@@ -684,11 +748,13 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of the in-place mutators (`gset_add`,
-`lwwset_add`, `lwwset_remove`, `dots_assign`, `dots_clear`, `ctx_add`) and
-of `dots_apply_delta` to the models; that the extracted `gset_valid`,
-`lwwset_valid` and `dots_valid` decide the validity propositions the merge
-theorems assume; the remove-wins set's key packing, range search
+Not proved: the refinement of the dot store's entry mutators
+(`dots_assign`, `dots_clear`) and of `dots_apply_delta` to the
+models — including that `dots_apply_delta` establishes the two
+preconditions of `ctx_add` (an actor inside the vector, room in the
+cloud) before each of its two calls, which are the only calls of
+`ctx_add` in the package — and so the delta-mutator law for the types built on them; the
+remove-wins set's key packing, range search
 and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on
 the counter value at one replica, and that the model's value relation

@@ -1405,6 +1405,8 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		cg.emitBitsRealizationOpen(bitsBuiltin, returnType)
 	}
 
+	cg.emitShortStreamCopy(fn)
+
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.
@@ -1988,6 +1990,21 @@ func (cg *CodeGenerator) preEmitContainerTypes(program *ast.Program) {
 		if cg.typeChecker == nil {
 			return
 		}
+		if ast.ViewedSpan(call) != nil {
+			// An inline projection, e.g. len(view(s)), may be the only
+			// use of []T in a program that declares only [*]T.
+			typ, _ := cg.typeChecker.ExpressionTypeAt(call.Token)
+			if view, ok := typ.(*typechecker.ArrayType); ok {
+				element, known := checkedTypeExpression(view.ElementType)
+				if !known {
+					element, known = typechecker.ArgumentSpelling(view.ElementType)
+				}
+				if known {
+					cg.emitViewType(cg.parseTypeExpression(element))
+				}
+			}
+			return
+		}
 		id, ok := call.Function.(*ast.Identifier)
 		if !ok || id.Value != "view_as" && id.Value != "span_as" {
 			return
@@ -2162,6 +2179,12 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 		// expression position lowers through the same checked helpers a named
 		// view uses.
 		if id, ok := call.Function.(*ast.Identifier); ok && (id.Value == "view" || id.Value == "span") && len(call.Arguments) == 1 {
+			if source := ast.ViewedSpan(call); source != nil {
+				inner := cg.localContainerOf(source)
+				if inner.kind == containerSpan {
+					return localContainer{kind: containerView, element: inner.element}
+				}
+			}
 			if prefix, ok := call.Arguments[0].(*ast.PrefixExpression); ok && prefix.Operator == "&" {
 				inner := cg.localContainerOf(prefix.Right)
 				if inner.kind == containerOwnedArray || inner.kind == containerBuffer {
@@ -2359,6 +2382,17 @@ func (cg *CodeGenerator) emitCoreIndex(call *ast.InvocationExpression, tc *typec
 // literal over the owned array's storage with its static length. Unknown
 // owners fail closed.
 func (cg *CodeGenerator) emitBorrowConstruction(kind string, call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
+	if source := ast.ViewedSpan(call); source != nil {
+		info := cg.localContainerOf(source)
+		if info.kind == containerSpan {
+			cg.output.WriteString("(" + cg.emitViewType(info.element) + "){ ")
+			cg.emitExpressionFragment(source, tc)
+			cg.output.WriteString(".base, ")
+			cg.emitExpressionFragment(source, tc)
+			cg.output.WriteString(".len }")
+			return
+		}
+	}
 	prefix, ok := call.Arguments[0].(*ast.PrefixExpression)
 	if !ok || prefix.Operator != "&" {
 		cg.output.WriteString("OAK_UNSUPPORTED_BORROW_SOURCE")
@@ -4905,6 +4939,13 @@ func (cg *CodeGenerator) parseTypeExpression(expr ast.Expression) string {
 		switch ident.Value {
 		case "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "u128", "f32", "f64", "f16", "bf16", "f8e4m3", "f8e5m2":
 			return ident.Value
+		case "byte", "rune":
+			return primitiveCasts[ident.Value]
+		case "int", "uint", "ptr", "uptr":
+			if cg.typeChecker != nil {
+				return cg.typeChecker.FixedWidthName(ident.Value)
+			}
+			return "OAK_UNSUPPORTED_TARGET_WIDTH"
 		case "string":
 			return "string"
 		case "Bool":

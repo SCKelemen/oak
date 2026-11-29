@@ -97,6 +97,7 @@ var packagePlacements = map[string]placement{
 	"utf8":    {layerFoundation, freestanding},
 	"bits":    {layerFoundation, freestanding},
 	"cmp":     {layerFoundation, freestanding},
+	"slices":  {layerFoundation, freestanding},
 	"strconv": {layerFoundation, freestanding},
 	// atomic is the qualified namespace of the atomic builtins and the
 	// fetch-max/fetch-min compositions over them (docs/spec/89-atomic.md
@@ -238,7 +239,7 @@ var bootstrapPlacements = map[string]placement{
 
 // foundationLeaves import nothing: they build on the core prelude alone, the
 // way Go's unicode/utf8 and internal/byteorder have no dependencies.
-var foundationLeaves = []string{"bytes", "endian", "utf8", "bits", "cmp", "strconv", "atomic"}
+var foundationLeaves = []string{"bytes", "endian", "utf8", "bits", "cmp", "slices", "strconv", "atomic"}
 
 // contractLeaves are service contracts that import nothing: the pure half of
 // a service, which its realizations import from above. `stream` is the

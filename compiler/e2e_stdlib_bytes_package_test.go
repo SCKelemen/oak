@@ -56,6 +56,10 @@ main: (): i32 {
   assert(bytes.equal(empty, empty))
   empty_hit: Bool = bytes.find(empty, u8(0)) ? | .Some(i) => true | .None => false
   assert(!empty_hit)
+  assert(bytes.has_prefix(src, src[u32(0):u32(2)]))
+  assert(bytes.has_suffix(src, src[u32(1):len(src)]))
+  assert(bytes.match_at(src, empty, len(src)))
+  assert(!bytes.match_at(src, empty, u32(4294967295)))
   // The returned index is relative to the view and the first duplicate wins.
   repeats: [4]u8
   repeats[1] = u8(255)
@@ -181,6 +185,9 @@ import("bytes")
 equal: (): Bool = true
 find: (): u32 = u32(7)
 find_last: (): u32 = u32(17)
+match_at: (): Bool = true
+has_prefix: (): Bool = true
+has_suffix: (): Bool = true
 copy_into: (): u32 = u32(9)
 RangeError: type = | LocalRange
 range_fits: (): Bool = true
@@ -194,6 +201,10 @@ main: (): i32 {
   data[0] = u8(4)
   data[1] = u8(2)
   src: []u8 = view(&data)
+  assert(match_at() && has_prefix() && has_suffix())
+  assert(bytes.match_at(src, src, u32(0)) == bytes_match_at(src, src, u32(0)))
+  assert(bytes.has_prefix(src, src) == bytes_has_prefix(src, src))
+  assert(bytes.has_suffix(src, src) == bytes_has_suffix(src, src))
   assert(bytes.equal(src, src) == bytes_equal(src, src))
   package_index: Option[u32] = bytes.find(src, u8(2))
   flat_index: Option[u32] = bytes_find(src, u8(2))

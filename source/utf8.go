@@ -8,9 +8,8 @@ package source
 // sequences, stray continuations, overlong encodings, surrogates, and values
 // above U+10FFFF are all rejected — validation fails closed.
 //
-// This is the source-decoder validation of docs/spec/70-strings.md section 8:
-// string literals inherit their validity from the file having been validated
-// here, so no safe construction path can carry invalid bytes into `string`.
+// Source ingestion checks the file with this predicate. The type checker
+// also checks decoded text literals since hex escapes can introduce new bytes.
 func ValidateUTF8(text string) (int, bool) {
 	i := 0
 	n := len(text)

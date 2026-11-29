@@ -269,7 +269,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if len(args) == 1 && isAbrupt(args[0]) {
 			return args[0]
 		}
-		return applyFunction(function, args)
+		return applyFunction(function, args, env.Observer())
 
 	case *ast.IndexExpression:
 		return evalIndexExpression(node, env)
@@ -1124,7 +1124,7 @@ func evalExpressions(exps []ast.Expression, env *object.Environment) []object.Ob
 // mutate any aggregate in args that the caller retains (e.g. read-only
 // protocol guards and invariant predicates).
 func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
-	return applyFunction(fn, args)
+	return applyFunction(fn, args, nil)
 }
 
 // ApplyNoCopyCapture runs fn(args...) without snapshotting aggregates and,
@@ -1134,7 +1134,7 @@ func ApplyNoCopy(fn object.Object, args []object.Object) object.Object {
 func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName string) (object.Object, object.Object) {
 	fn, ok := fnObj.(*object.Function)
 	if !ok {
-		return applyFunction(fnObj, args), nil
+		return applyFunction(fnObj, args, nil), nil
 	}
 	if realization, selected := selectRealization(fn); selected {
 		return ApplyNoCopyCapture(realization, args, localName)
@@ -1146,7 +1146,7 @@ func ApplyNoCopyCapture(fnObj object.Object, args []object.Object, localName str
 	if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 		return newError("function expects %d fixed arguments, got %d", fixed, len(args)), nil
 	}
-	extendedEnv := extendFunctionEnv(fn, args)
+	extendedEnv := extendFunctionEnv(fn, args, nil)
 	var result object.Object = NULL
 	for _, stmt := range fn.Body.Statements {
 		result = Eval(stmt, extendedEnv)
@@ -1199,14 +1199,16 @@ func Apply(fn object.Object, args []object.Object) object.Object {
 	if snapshots != nil {
 		args = snapshots
 	}
-	return applyFunction(fn, args)
+	return applyFunction(fn, args, nil)
 }
 
-func applyFunction(fn object.Object, args []object.Object) object.Object {
+// applyFunction calls fn with args. observer is the caller's memory
+// observer, which the callee's scope reports to.
+func applyFunction(fn object.Object, args []object.Object, observer any) object.Object {
 	switch fn := fn.(type) {
 	case *object.Function:
 		if realization, selected := selectRealization(fn); selected {
-			return applyFunction(realization, args)
+			return applyFunction(realization, args, observer)
 		}
 		fixed := len(fn.Parameters)
 		if fn.Variadic {
@@ -1215,7 +1217,7 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 		if len(args) < fixed || !fn.Variadic && len(args) != fixed {
 			return newError("function expects %d fixed arguments, got %d", fixed, len(args))
 		}
-		extendedEnv := extendFunctionEnv(fn, args)
+		extendedEnv := extendFunctionEnv(fn, args, observer)
 		evaluated := Eval(fn.Body, extendedEnv)
 		object.ReleaseEnvironment(extendedEnv)
 		return unwrapReturnValue(evaluated)
@@ -1239,8 +1241,9 @@ func applyFunction(fn object.Object, args []object.Object) object.Object {
 	}
 }
 
-func extendFunctionEnv(fn *object.Function, args []object.Object) *object.Environment {
+func extendFunctionEnv(fn *object.Function, args []object.Object, observer any) *object.Environment {
 	env := object.NewEnclosedEnvironment(fn.Env)
+	env.SetObserver(observer)
 
 	fixed := len(fn.Parameters)
 	if fn.Variadic && fixed > 0 {
@@ -1538,7 +1541,7 @@ func evalMethodCall(recvExpr ast.Expression, methodName, methodKey string, args 
 	allArgs := append([]object.Object{recv}, methodArgs...)
 
 	// Call the method
-	return applyFunction(method, allArgs)
+	return applyFunction(method, allArgs, env.Observer())
 }
 
 // Evaluate while statement
@@ -1832,7 +1835,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if isAbrupt(value) {
 			return value
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Field(record, fieldName.Value, true, stmt.Target.Token)
 		}
 		record.Fields[fieldName.Value] = copyValue(value)
@@ -1857,7 +1860,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if idx >= uint64(view.Len) {
 			return newError("span index out of bounds: %s (length: %d)", index.Inspect(), view.Len)
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(view.Array, view.Start+int(idx), true, stmt.Target.Token)
 		}
 		view.Array.Elements[view.Start+int(idx)] = copyValue(value)
@@ -1870,7 +1873,7 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	if idx >= uint64(len(array.Elements)) {
 		return newError("array index out of bounds: %s (length: %d)", index.Inspect(), len(array.Elements))
 	}
-	if observer := memoryObserver(); observer != nil {
+	if observer := memoryObserver(env); observer != nil {
 		observer.Element(array, int(idx), true, stmt.Target.Token)
 	}
 	array.Elements[idx] = copyValue(value)
@@ -1920,7 +1923,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		// Record field access: record.field
 		if record, ok := left.(*object.Record); ok {
 			if fieldValue, exists := record.Fields[fieldName.Value]; exists {
-				if observer := memoryObserver(); observer != nil {
+				if observer := memoryObserver(env); observer != nil {
 					observer.Field(record, fieldName.Value, false, ie.Token)
 				}
 				return fieldValue
@@ -1959,7 +1962,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if idx >= uint64(len(array.Elements)) {
 			return newError("array index out of bounds: %s (length: %d)", indexObj.Inspect(), len(array.Elements))
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(array, int(idx), false, ie.Token)
 		}
 
@@ -1974,7 +1977,7 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if idx >= uint64(view.Len) {
 			return newError("view index out of bounds: %s (length: %d)", indexObj.Inspect(), view.Len)
 		}
-		if observer := memoryObserver(); observer != nil {
+		if observer := memoryObserver(env); observer != nil {
 			observer.Element(view.Array, view.Start+int(idx), false, ie.Token)
 		}
 		return view.Array.Elements[view.Start+int(idx)]

@@ -173,6 +173,28 @@ func runesAsU32(values []rune) []uint32 {
 	return out
 }
 
+func TestE2EStdlibTextPatternRequiresUTF8(t *testing.T) {
+	for _, name := range []string{"text_has_prefix", "text_has_suffix"} {
+		for _, args := range []string{"view(&bad), empty", "empty, view(&bad)"} {
+			t.Run(name+"/"+args, func(t *testing.T) {
+				root := writeModule(t, map[string]string{
+					"oak.mod": "module example.com/textmatch\n",
+					"main.oak": `package main
+import("strings")
+main: (): i32 {
+  bad: [1]u8 = [255]
+  empty: []u8
+  strings.` + name + "(" + args + `) ? i32(1) | i32(0)
+}`,
+				})
+				if _, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
+					t.Fatal("malformed UTF-8 must trap even with an empty peer")
+				}
+			})
+		}
+	}
+}
+
 func TestE2EStdlibTextInvalidEncoding(t *testing.T) {
 	var src strings.Builder
 	src.WriteString(textTestPrelude + "main: (): i32 {\n")

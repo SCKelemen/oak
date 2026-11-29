@@ -28,6 +28,13 @@ func evalBorrowInvocation(name string, call *ast.InvocationExpression, env *obje
 		if isAbrupt(owner) {
 			return owner, true
 		}
+		if _, named := args[0].(*ast.Identifier); named && name == "view" {
+			if span, ok := owner.(*object.View); ok && span.Writable {
+				view := *span
+				view.Writable = false
+				return &view, true
+			}
+		}
 		array, isArray := owner.(*object.Array)
 		if !isArray {
 			return newError("%s requires an owned array, got %s", name, owner.Type()), true

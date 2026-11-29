@@ -819,6 +819,21 @@ type InvocationExpression struct {
 	FrameBorrow FrameBorrow `json:"-"`
 }
 
+// ViewedSpan identifies the source of the checked read-only reborrow view(s).
+// view(&owner) constructs a descriptor from owned storage instead.
+func ViewedSpan(expr Expression) *Identifier {
+	call, ok := expr.(*InvocationExpression)
+	if !ok || call.CheckedBinding != CallIntrinsic || len(call.Arguments) != 1 {
+		return nil
+	}
+	fn, ok := call.Function.(*Identifier)
+	if !ok || fn.Value != "view" {
+		return nil
+	}
+	source, _ := call.Arguments[0].(*Identifier)
+	return source
+}
+
 // FrameBorrow says whether an argument of a call carries a view or span of
 // storage that belongs to the calling function's own frame: a local, a
 // parameter passed by value, or the unnamed array behind a literal. Such an

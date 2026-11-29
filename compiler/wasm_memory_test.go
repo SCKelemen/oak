@@ -501,3 +501,41 @@ for (let i = 0; i < 16; i++)
   if (mem[base+i] !== (i % 3 ? 0 : 255)) throw Error("equality mask lane " + i);
 `)
 }
+
+func TestWasmBytesMatch(t *testing.T) {
+	const source = `package main
+import("bytes")
+pub matches: (src: []u8, pattern: []u8, offset: u32): Bool = bytes.match_at(src, pattern, offset)
+pub prefix: (src: []u8, pattern: []u8): Bool = bytes.has_prefix(src, pattern)
+pub suffix: (src: []u8, pattern: []u8): Bool = bytes.has_suffix(src, pattern)
+main: (): i32 = 0
+`
+	dir := writeModule(t, map[string]string{"oak.mod": "module example.com/bytematch\n", "main.oak": source})
+	runStorageCompilation(t, New().WithPackageDir(dir), `
+const mem = new Uint8Array(e.memory.buffer);
+for (let size = 0; size <= 65; size++) {
+  // Both live views end at the edge of linear memory. A vector load past
+  // the final partial block traps even when neighboring bytes look equal.
+  const start = mem.length - size;
+  for (let i = 0; i < size; i++) mem[start+i] = (31*i+size) & 255;
+  for (let len = 0; len <= size; len++) {
+    const pattern = mem.length - len;
+    const equalAt = off => off+len <= size &&
+      mem.subarray(pattern).every((b,i) => b === mem[start+off+i]);
+    for (const off of [0, size-len, size, 0xffffffff]) {
+      if (!!e.matches(start, size, pattern, len, off) !== equalAt(off)) throw Error("offset match");
+    }
+    if (!!e.prefix(start, size, pattern, len) !== equalAt(0)) throw Error("prefix");
+    if (!e.suffix(start, size, pattern, len)) throw Error("suffix");
+    if (len) {
+      // Mismatch in an independent copy, including in the final short tail.
+      mem.set(mem.subarray(pattern), base);
+      const lane = size % len;
+      mem[base + lane] ^= 255;
+      if (e.suffix(start, size, base, len) || e.matches(start, size, base, len, size-len))
+        throw Error("differing byte at " + [size, len, lane]);
+    }
+  }
+}
+`)
+}

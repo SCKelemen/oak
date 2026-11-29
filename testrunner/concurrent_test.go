@@ -83,7 +83,7 @@ func TestConcurrentTestsRun(t *testing.T) {
 	}
 	for _, want := range []string{
 		"PASS " + dir + "/ReleaseAcquire (",
-		"FAIL " + dir + "/Relaxed (1 schedule, 2 threads, preemption bound 2)",
+		"FAIL " + dir + "/Relaxed (1 execution, 2 threads, preemption bound 2, stale-read bound 1)",
 		"data race: thread 0 write at handoff_test.oak:17:",
 		"FAIL " + dir + "/LostUpdate (",
 		"check: check() returned false after every thread finished",
@@ -99,15 +99,35 @@ func TestConcurrentTestsRun(t *testing.T) {
 	}
 }
 
-// The preemption bound decides what a schedule may do: with no preemption
-// the lost update needs a thread switched away from mid-increment, so
-// every schedule keeps both increments.
+// The bounds decide what an execution may do. With neither a preemption
+// nor a stale read, the lost update needs a thread switched away from
+// mid-increment, so every execution keeps both increments.
 func TestConcurrentPreemptionBound(t *testing.T) {
 	dir := writeConcurrentPackage(t, concurrentTests)
 	var stdout, stderr bytes.Buffer
+	Main([]string{"--run", "^LostUpdate$", "--preemptions", "0", "--stale-reads", "0", dir}, &stdout, &stderr)
+	if out := stdout.String(); !strings.Contains(out, "PASS "+dir+"/LostUpdate (") || !strings.Contains(out, "preemption bound 0, stale-read bound 0)") {
+		t.Fatalf("with --preemptions 0 --stale-reads 0:\n%s%s", out, stderr.String())
+	}
+}
+
+// Weak memory loses the update without a preemption: the second thread's
+// relaxed load may read the initial value after the first thread's store.
+// The two sequentially consistent orders run first, so the third execution
+// is the one with the stale read.
+func TestConcurrentStaleReads(t *testing.T) {
+	dir := writeConcurrentPackage(t, concurrentTests)
+	var stdout, stderr bytes.Buffer
 	Main([]string{"--run", "^LostUpdate$", "--preemptions", "0", dir}, &stdout, &stderr)
-	if out := stdout.String(); !strings.Contains(out, "PASS "+dir+"/LostUpdate (") || !strings.Contains(out, "preemption bound 0") {
-		t.Fatalf("with --preemptions 0:\n%s%s", out, stderr.String())
+	out := stdout.String()
+	for _, want := range []string{
+		"FAIL " + dir + "/LostUpdate (3 executions, 2 threads, preemption bound 0, stale-read bound 1)",
+		"thread 1: atomic_load_relaxed at handoff_test.oak:32:",
+		"reads the initial value 0, not the latest store",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s%s", want, out, stderr.String())
+		}
 	}
 }
 

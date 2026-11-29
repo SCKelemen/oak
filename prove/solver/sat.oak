@@ -284,6 +284,11 @@ sat_read_clause: (l: SatLayout, mem: [*]u32, words: []u32, at: u32, n: u32): u32
   }
 }
 
+// A pending root conflict names a physical clause index. Keep its clause and
+// reasons in place for sat_solve before compacting or entering another pass.
+sat_preprocessing_open: (l: SatLayout, mem: [*]u32): Bool =
+  sat_state(l, mem, ST_STATUS) == SAT_RUNNING && sat_state(l, mem, ST_PENDING) == SAT_NONE
+
 // sat_init initializes the arena and loads the formula from the word table
 // (lrat.oak's protocol: header, then `n, lit...` per clause). Units are
 // enqueued at level zero; an empty clause settles the run at once.
@@ -379,8 +384,8 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
   ok = ok && at == end
   ok ? {
     sat_set(l, mem, ST_NEXT_ID, clause_count + u32(1))
-    sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_eliminate(l, mem) } | { }
-    sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_subsume(l, mem) } | { }
+    sat_preprocessing_open(l, mem) ? { sat_eliminate(l, mem) } | { }
+    sat_preprocessing_open(l, mem) ? { sat_subsume(l, mem) } | { }
     // Surviving input clauses and preprocessing resolvents form the fixed
     // prefix. Clauses learned by search start immediately after it.
     initial: u32 = sat_state(l, mem, ST_CLAUSES)
@@ -1192,7 +1197,7 @@ sat_subsume: (l: SatLayout, mem: [*]u32): () {
     } | { }
     c = c + u32(1)
   }
-  any_marked && sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_delete_marked(l, mem) } | { }
+  any_marked && sat_preprocessing_open(l, mem) ? { sat_delete_marked(l, mem) } | { }
 }
 
 // Bounded variable elimination at load (docs/notes/provers-2026-09.md;
@@ -1454,7 +1459,7 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
     } | { }
     v = v + u32(1)
   }
-  any_marked ? { sat_delete_marked(l, mem) } | { }
+  any_marked && sat_preprocessing_open(l, mem) ? { sat_delete_marked(l, mem) } | { }
 }
 
 // sat_extend completes a model over the eliminated variables: each starts

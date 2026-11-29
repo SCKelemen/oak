@@ -56,6 +56,8 @@ the match `try` lowers to, under the generated `oak_try_err_N` binder.
 | `r.field = v` | `let r := { r with field := v }` |
 | `simd.U8x16` | `Vector UInt8 16` |
 | `simd.load_u8x16`, `splat_u8x16`, `eq_u8x16`, `and_u8x16`, `or_u8x16`, `any_u8x16` | Sixteen lanes in memory order. A load reads each byte at the natural-number offset plus the lane index, using the scalar read default of zero outside the view. Equality produces 255 or 0 in each lane. AND and OR operate on corresponding bits. `any` tests for a nonzero lane. [Executable definitions](../../spec/lean/Oak/Simd.lean) |
+| `simd.xor_u8x16`, `subs_u8x16`, `tbl_u8x16` | Lane-wise XOR, unsigned saturating subtraction, and 16-byte table lookup. Indices 16 through 255 return zero. |
+| `simd.shr_u8x16`, `prev_u8x16` | Logical right shift within each byte and shift across consecutive blocks. The extraction returns `none` for a lane shift of 8 or more or a cross-block shift above 16. A failing shift affects only the branch that evaluates it. |
 | `arr[i]` | `arr.getD i.toNat zero` |
 | `arr[lo:hi]` | `arr.extract lo hi` |
 | `len(v)` | `v.size.toUInt32` |
@@ -406,7 +408,7 @@ UTF-8, generic templates
 themselves, mutual recursion, extern functions, function literals the
 closure pass does not lift, the writable aliases section 3a refuses, the storage
 float formats and the intrinsics named in section 3, the `checked`
-float rows, SIMD operations outside the five listed in section 2, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
+float rows, SIMD operations outside the byte-vector operations listed in section 2, FFI (extern calls, `c.fn_at`, `c.msg_send`) — is an
 error naming the construct. Nothing is approximated. Assignment to a
 global is inside the subset: the global is package state, threaded
 through the functions that touch it (section 3).
@@ -1051,10 +1053,39 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `ctx_contains`), `causal_frontier_join_into`, `ctx_compact` and the
   counting passes `gset_union_count`, `lwwset_union_count`,
   `dots_join_count`. Four packing facts about dots are `bv_decide` facts
-  and carry its native-checker axioms. Not over the extraction: the
-  in-place mutators and `dots_apply_delta`, the validity checkers (the
-  theorems assume validity as propositions), and the bounded counter's
-  invariant (`CrdtBoundedLaws.lean`, a hand model).
+  and carry its native-checker axioms.
+  `Oak/Stdlib/CrdtMutatorRefinement.lean` adds, by the same method:
+  `gset_valid_spec`, `lwwset_valid_spec`, `dots_valid_spec` — for span
+  lengths below `2^32` and fuel above the lengths, the extracted validity
+  check returns `true` exactly when the validity proposition holds
+  (`GSetValid`, `LwwValid`, and `DotsChecked`: `DotsValid` with every
+  entry's dot observed), and `gset_merge_checked`, `lwwset_merge_checked`,
+  `dots_merge_checked` — the merge theorems with the check's result as
+  the hypothesis; `gset_add_spec` and `lwwset_touch_spec` (`lwwset_add`,
+  `lwwset_remove`) — on a valid set with fuel above its count, every
+  outcome of the mutator: unchanged or updated in place, `Err(.Full)` with
+  nothing written, or inserted in order, the live prefix being `gsetUnion`
+  or `lwwUnion` of the old set and the one-element delta, with
+  `gset_add_shape`, `lwwset_touch_shape`, `lwwset_touch_invalid` for the
+  refused calls; `gset_add_refines`, `lwwset_add_refines`,
+  `lwwset_remove_refines` — the result is the model's join with the
+  delta; `gset_add_eq_merge_delta`, `lwwset_touch_eq_merge_delta` — a
+  successful extracted merge of the old set with the delta leaves the
+  same live storage as the mutator. The loop proofs cover
+  `gset_lower_span`, `lwwset_lower_span`, `words_shift_up` (window and
+  write-back) and the shift loop of `lwwset_touch`. `Oak/Stdlib/CrdtDotsMutatorRefinement.lean` adds `ctx_add_spec` — for
+  a valid context, a dot whose actor is in the vector, room for one more
+  cloud word and fuel above `count + 2`, the extracted `ctx_add` leaves
+  `compactL` of the old vector against `gsetUnion` of the old cloud and
+  the dot (with `ctx_add_has`, `ctx_add_valid`), by induction over its
+  absorb loop, `gset_lower_span`, `words_shift_up` and both paths of
+  `words_shift_down`; `dots_assign_live_seq` and `dots_clear_no_live` —
+  the shape of the deltas the entry mutators return, for every input and
+  fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
+  `dots_assign` turns a state `dots_valid` accepts into one it refuses.
+  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
+  and `dots_apply_delta` to the model, and the bounded counter's invariant
+  (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,
   `…QuotientLaws.lean`, `…XorLaws.lean`, `…FuseLaws.lean`, `…BatchLaws.lean`: laws of the

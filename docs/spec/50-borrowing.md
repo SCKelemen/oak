@@ -27,6 +27,14 @@ OwnerOf(subslice(v)) = OwnerOf(v)
 
 The compiler must not forget this relation merely because the derived value has its own pointer/length representation.
 
+For a named span `s: [*]T`, `view(s): []T` lends the same element window
+for reading. The projection preserves the owner, base, element count and
+alignment, including for a span that already starts partway through an array.
+Several such readers can overlap. A writable sibling must be disjoint from
+every live reader. Direct use of the source span resumes when the last
+reader ends. An argument such as `f(view(s))` lends for the call, and a
+region-indexed result can retain that loan under the rules of section 8c.
+
 A record that holds an owned array owns that storage: `span(&record.field)`
 and `view(&record.field)` borrow the record, the way a record holding a
 `Buffer` carries its custody (`92-ffi.md` §2.8.6), and the record is

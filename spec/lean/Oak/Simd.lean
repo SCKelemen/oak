@@ -67,6 +67,23 @@ def andMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· &&& ·) a b
 
 def orMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· ||| ·) a b
 
+def xorMask (a b : Bytes16) : Bytes16 := Vector.zipWith (· ^^^ ·) a b
+
+def subSat (a b : Bytes16) : Bytes16 :=
+  Vector.zipWith (fun x y => if y ≤ x then x - y else 0) a b
+
+def tbl (table indices : Bytes16) : Bytes16 :=
+  indices.map fun i => table.toArray.getD i.toNat 0
+
+def shr (v : Bytes16) (n : UInt32) : Option Bytes16 :=
+  if n < 8 then some (v.map fun x => x >>> n.toUInt8) else none
+
+def prev (p v : Bytes16) (n : UInt32) : Option Bytes16 :=
+  if n ≤ 16 then
+    some (Vector.ofFn fun i => if i.val < n.toNat then p.toArray.getD (16 - n.toNat + i.val) 0
+                              else v.toArray.getD (i.val - n.toNat) 0)
+  else none
+
 def any (v : Bytes16) : Bool := Vector.any v (· != 0)
 
 end Bytes16

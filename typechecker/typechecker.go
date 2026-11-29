@@ -13,6 +13,7 @@ import (
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/source"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/token"
 )
@@ -1920,6 +1921,9 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 		// are f64 without one (docs/spec/20-types.md section 11.3.2).
 		return tc.checkFloatLiteral(e, expected)
 	case *ast.StringLiteral:
+		if offset, valid := source.ValidateUTF8(e.Value); !valid {
+			tc.addCodedError(e, CodeLiteralRange, "string literal contains invalid UTF-8 at decoded byte offset %d", offset)
+		}
 		return &StringType{}
 	case *ast.Boolean:
 		return &BoolType{}
@@ -2417,6 +2421,15 @@ func (tc *TypeChecker) areCompatibleTypes(left, right Type) bool {
 func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpression) Type {
 	if len(expr.Arguments) != 1 {
 		tc.addCodedError(expr, CodeArgumentCount, "%s expects exactly one argument: &owner of an owned array", name)
+		return nil
+	}
+	if id, named := expr.Arguments[0].(*ast.Identifier); named && name == "view" {
+		if span, ok := tc.checkExpression(id).(*ArrayType); ok && span.IsSpan {
+			view := *span
+			view.IsSpan, view.IsSlice = false, true
+			return &view
+		}
+		tc.addError(id, "view argument must be &owner of an owned array or Buffer, or a named writable span")
 		return nil
 	}
 	prefix, ok := expr.Arguments[0].(*ast.PrefixExpression)

@@ -1,0 +1,224 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/stdlib"
+)
+
+func slicesPackage(t *testing.T, source string) Compilation {
+	t.Helper()
+	root := writeModule(t, map[string]string{
+		"oak.mod":  "module example.com/slice-test\n",
+		"main.oak": "package main\nimport(\"slices\")\n" + source,
+	})
+	return New().WithPackageDir(root)
+}
+
+func TestStdlibPrimitiveSliceMatches(t *testing.T) {
+	var program, main strings.Builder
+	main.WriteString("main: (): i32 {\n")
+	for _, typ := range strings.Fields("Bool byte rune int uint ptr uptr u8 u16 u32 u64 u128 i8 i16 i32 i64 f32 f64") {
+		a, b := "1", "2"
+		switch typ {
+		case "Bool":
+			a, b = "true", "false"
+		case "f32", "f64":
+			a, b = "1.0", "2.0"
+		case "u128":
+			a, b = "((u128(1) << u128(64)) + u128(1))", "1"
+		}
+		fmt.Fprintf(&program, `check_%[1]s: (): () {
+  a: [4]%[1]s = [4]%[1]s{%[2]s,%[3]s,%[2]s,%[3]s}
+  s: [*]%[1]s = span(&a)
+  {
+    r: []%[1]s = view(s)
+    p: []%[1]s = r[u32(1):u32(3)]
+    assert(!slices.has_prefix(r,p) && !slices.has_suffix(r,p))
+    assert(slices.match_at(r,p,u32(1)) && !slices.match_at(r,p,u32(2)))
+  }
+  s[3] = %[2]s
+  assert(slices.has_suffix(view(s), view(s)))
+}
+`, typ, a, b)
+		fmt.Fprintf(&main, "  check_%s()\n", typ)
+	}
+	for _, typ := range strings.Fields("f16 bf16 f8e4m3 f8e5m2") {
+		fmt.Fprintf(&program, `eq_%[1]s: (x: %[1]s, y: %[1]s): Bool = f32(x) == f32(y)
+check_%[1]s: (): () {
+  a: [3]%[1]s
+  a[0] = %[1]s_round_f32(1.0)
+  a[1] = %[1]s_round_f32(-0.0)
+  a[2] = %[1]s_round_f32(0.0)
+  v: []%[1]s = view(&a)
+  p: []%[1]s = v[u32(2):u32(3)]
+  assert(!slices.has_prefix_by(v,p,eq_%[1]s) && slices.has_suffix_by(v,p,eq_%[1]s))
+  assert(slices.match_at_by(v,p,u32(1),eq_%[1]s) && !slices.match_at_by(v,p,u32(3),eq_%[1]s))
+}
+`, typ)
+		fmt.Fprintf(&main, "  check_%s()\n", typ)
+	}
+	for _, bits := range []int{32, 64} {
+		nan := "2143289344"
+		if bits == 64 {
+			nan = "9221120237041090560"
+		}
+		fmt.Fprintf(&program, `ieee_%[1]d: (): () {
+  storage: [3]f%[1]d
+  storage[0] = -0.0
+  storage[1] = 0.0
+  storage[2] = f%[1]d_bits_u%[1]d(u%[1]d(%[2]s))
+  v: []f%[1]d = view(&storage)
+  assert(slices.match_at(v, v[u32(0):u32(1)], u32(1)))
+  assert(!slices.has_suffix(v, v[u32(2):u32(3)]) && !slices.has_prefix(v,v))
+}
+`, bits, nan)
+		fmt.Fprintf(&main, "  ieee_%d()\n", bits)
+	}
+	main.WriteString("  42\n}\n")
+	comp := slicesPackage(t, program.String()+main.String())
+	checkOnEveryLane(t, "primitive_slices", func() Compilation { return comp }, 42, false)
+}
+
+// A non-symmetric predicate exercises the order of the _by arguments.
+// The source spans already start inside their owners.
+const sliceWindows = `
+Tagged[Unit]: type = struct { raw: u32 }
+same_tag: (a: Tagged[u8], b: Tagged[u8]): Bool = a.raw == b.raw
+aligned: (values: [align 64]u8): u32 = len(values)
+aligned_window: (s: [* align 64]u8): u32 = aligned(view(s))
+lent[R]: (s: Span[u16, R]): View[u16, R] = view(s)
+less: (sample: u16, limit: u16): Bool = sample < limit
+check_windows: (x: [*]u16, y: [*]u16): () {
+  {
+    src: []u16 = lent(x)
+    pat: []u16 = view(y)
+    assert(slices.has_prefix(src,pat) && !slices.has_suffix(src,pat))
+    assert(slices.match_at(src,pat,u32(0)) && !slices.match_at(src,pat,u32(1)))
+    assert(!slices.match_at(src,pat,u32(4294967295)))
+    assert(slices.has_suffix_by(src,pat,less) && !slices.has_prefix_by(src,pat,less))
+  }
+  x[2] = u16(512)
+  assert(slices.has_suffix(view(x),view(y)))
+}
+main: (): i32 {
+  tags: [2]Tagged[u8]
+  tags[0].raw = u32(1)
+  tags[1].raw = u32(2)
+  r: []Tagged[u8] = view(&tags)
+  assert(slices.has_prefix_by(r, r[0:1], same_tag))
+  a: [5]u16 = [99,512,255,256,99]
+  b: [3]u16 = [10,512,11]
+  check_windows(span(&a)[1:4], span(&b)[1:2])
+  assert(a[3] == u16(512) && a[4] == u16(99))
+  42
+}
+`
+
+func TestSliceWindowsAndMutations(t *testing.T) {
+	comp := slicesPackage(t, sliceWindows)
+	checkOnEveryLane(t, "slice_windows", func() Compilation { return comp }, 42, false)
+	for _, m := range []struct{ name, from, to string }{
+		{"offset", "window[i] == needle[i]", "src[i] == needle[i]"},
+		{"suffix", "match_at(src, suffix, len(src) - len(suffix))", "match_at(src, suffix, u32(0))"},
+		{"predicate_arguments", "same(window[i], needle[i])", "same(needle[i], window[i])"},
+	} {
+		t.Run(m.name, func(t *testing.T) {
+			source := stdlib.Packages["slices"]
+			if strings.Count(source, m.from) != 1 {
+				t.Fatal("expected one mutation site")
+			}
+			// External test packages reach the core range predicate through
+			// its public bytes.range_fits spelling.
+			source = strings.Replace(source, "package slices", "package slices\nimport(\"bytes\")", 1)
+			source = strings.ReplaceAll(source, "index_range_fits", "bytes.range_fits")
+			root := writeModule(t, map[string]string{
+				"oak.mod":           "module example.com/slice-mutant\n",
+				"slices/slices.oak": strings.Replace(source, m.from, m.to, 1),
+				"main.oak":          "package main\nimport(\"example.com/slice-mutant/slices\")\n" + sliceWindows,
+			})
+			if _, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
+				t.Fatal("window checks accepted the mutated matcher")
+			}
+		})
+	}
+}
+
+func TestProjectedSpanRejections(t *testing.T) {
+	const base = `
+Tagged[Unit]: type = struct { raw: u32 }
+same_tag: (a: Tagged[u8], b: Tagged[u8]): Bool = a.raw == b.raw
+use_slices: (r: []i32): Bool = slices.has_prefix(r,r)
+pass[R]: (s: View[i32, R]): View[i32, R] = s
+take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
+`
+	for _, c := range []struct{ name, body, want string }{
+		{"parent", "r: []i32 = view(s)\ns[0] = 5\nr[0]", "OAK-B0107"},
+		{"owner", "r: []i32 = view(s)\na[0] = 5\nr[0]", "borrow"},
+		{"through view", "r: []i32 = view(s)\nr[0] = 5\nr[0]", "read-only"},
+		{"read then write", "take(view(s), s)\n0", "OAK-B0107"},
+		{"write then read", "take_reversed(s, view(s))\n0", "OAK-B0107"},
+		{"returned alias", "r: []i32 = pass(view(s))\ns[0] = 5\nr[0]", "OAK-B0107"},
+		{"overlapping child", "r: []i32 = view(s)\nb: [*]i32 = s[0:1]\nb[0]", "OAK-B0108"},
+		{"tag mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.match_at_by(view(&b), view(&c), u32(0), same_tag) ? 1 | 0", "type"},
+		{"element mismatch", "b: [2]u32\nslices.match_at(view(s),view(&b),u32(0)) ? 1 | 0", "type"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			src := base + "take_reversed: (s: [*]i32, r: []i32): () { s[0] = r[0] }\nmain: (): i32 {\na: [2]i32\ns: [*]i32 = span(&a)\n" + c.body + "\n}"
+			_, err := slicesPackage(t, src).Check().Get()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("expected %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+// len(view(s)) is the program's only use of a read-only descriptor.
+func TestProjectedSpanWithoutViewAnnotation(t *testing.T) {
+	const src = `
+size: (s: [*]u16): u32 = len(view(s))
+main: (): i32 = 42
+`
+	if code, abnormal := buildAndRun(t, "inline_view", src); abnormal || code != 42 {
+		t.Fatalf("exit = %d, abnormal = %v", code, abnormal)
+	}
+}
+
+func TestWasmProjectedSliceMatch(t *testing.T) {
+	comp := slicesPackage(t, `
+matches: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src), pat, at)
+main: (): i32 { 42 }
+`)
+	runStorageCompilation(t, comp.WithWasmExports("matches"), `
+const words = new Uint32Array(e.memory.buffer, base, 4);
+words.set([1, 257, 2, 257]);
+if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
+  throw Error("wrong element width or offset");
+if (!e.matches(base, 3, base+16, 0, 3) || e.matches(base, 3, base, 0, -1))
+  throw Error("wrong empty-pattern bounds");
+if (words.join() !== "1,257,2,257") throw Error("match changed the span");
+`)
+}
+
+func TestRV64ProjectedSpan(t *testing.T) {
+	const src = `
+first: (r: []u32): u32 = r[0]
+named: (s: [*]u32): u32 {
+  r: []u32 = view(s)
+  first(r) + r[1]
+}
+direct: (s: [*]u32): u32 = first(view(s))
+main: (): i32 {
+  a: [2]u32 = [10,22]
+  i32_bits_u32(named(span(&a)) + direct(span(&a)))
+}
+`
+	_, infos := nativeRV64Lower(t, rv64Linux, src)
+	for _, name := range []string{"named", "direct"} {
+		if !strings.Contains(strings.Join(infos, "\n"), "asm unit "+name+": proven equal to its Oak body") {
+			t.Fatalf("unverified projection %s: %v", name, infos)
+		}
+	}
+}

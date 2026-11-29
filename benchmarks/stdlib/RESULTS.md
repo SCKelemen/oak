@@ -1,5 +1,89 @@
 # Standard library benchmark results
 
+## Validated UTF-8 to UTF-16 conversion on ARM64, 2026-11-29
+
+Oak's vector UTF-8 validator already classifies byte pairs and carries incomplete
+sequences across blocks, as simdjson does. simdutf8 measures all-ASCII input
+separately. Applying that distinction to conversion exposed a second scalar
+decode of every ASCII byte after validation. The UTF-16 writer in `10cda8b3`
+widens those bytes directly when the measured unit count equals the source byte
+length. [simdjson validator](https://github.com/simdjson/simdjson/blob/master/src/generic/stage1/utf8_lookup4_algorithm.h)
+and [simdutf8 implementation notes](https://github.com/rusticstuff/simdutf8#technical-details).
+
+The table shows end-to-end CPU time for a 128 KiB resident input, in
+microseconds. Before and after used the same compiler at `-O2`. Each median
+covers nine timed batches of 16 calls, alternating the revisions after two
+warm-up batches. The ARM64 Linux container ran on the same Apple M5 Max.
+
+| Input | macOS Clang 21 before | After | Linux GCC 12 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 322 | 6.6 | 937 | 38 |
+| Mixed ASCII, Greek, CJK and emoji | 287 | 274 | 694 | 303 |
+| Emoji | 188 | 182 | 335 | 215 |
+
+Holding Linux fixed and changing only the compiler gave 34.5 µs with GCC
+and 8.5 µs with Zig 0.15.2's Clang on the optimized ASCII workload. On the
+mixed input the same builds took 272 and 303 µs respectively.
+
+A subsequent change to the shared UTF-8 decoder subtracts the contribution
+of the validated prefix bits after adding the shifted bytes. Apple Clang's
+`-Rpass=inline -Rpass-missed=inline` reports show that the helper's cost fell
+from 225 to 190 against a threshold of 225. At `-O2` the helper then inlines
+into all three writers. In a separate paired run, mixed UTF-16 unit conversion
+fell from 265 to 123 µs on macOS and measured 314 and 313 µs on Linux GCC.
+Direct Wasmtime fuel for this mixed conversion fell a further 0.6%.
+
+The UTF-32 writer also widens a validated all-ASCII view directly. Against the
+original revision, 128 KiB of ASCII took 299 to 10 µs on macOS and 155 to 38 µs
+on Linux. Wasmtime's deterministic fuel fell 69.5% for that conversion.
+All-emoji UTF-32 on Linux showed little change. Five additional paired trials
+ranged from 3% faster to 5% slower, with a median slowdown of about 2%.
+
+Reproduce the current ASCII and mixed workloads with the standard runner.
+Setup verifies every output code unit. The Go comparison validates UTF-8
+and encodes into a reusable destination of the same capacity.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16 --samples 11 --output /tmp/oak-utf16.json
+```
+
+## Short stream copies on ARM64, 2026-11-29
+
+The original limited-write result used one C reference, a call to the system
+`memcpy` for every record. On this Apple M5 Max, Apple Clang 21 at `-O2`
+emitted a call in the loop. On this macOS build, that symbol resolved to
+`_platform_memmove` in `libsystem_platform.dylib`. For disjoint copies
+shorter than 64 bytes, its ARM64 instructions loop over eight-byte chunks
+and then the individual trailing bytes.
+
+The Go 1.27.3 binary calls `runtime.memmove`. For a 27-byte record it
+loads and stores the first 16 and last 16 bytes. The five bytes in the
+middle are copied twice, and the entire copy fits in a straight-line
+sequence after the size check. The system routine handles those same
+27 bytes with three eight-byte transfers and three single-byte transfers.
+[Go ARM64 memory-copy source](https://go.dev/src/runtime/memmove_arm64.s)
+
+| Implementation | Median ns per frame |
+| --- | ---: |
+| C calling the system `memcpy` | 12.08 |
+| C copying fixed-width blocks at the two ends | 6.23 |
+| Go `copy` | 6.32 |
+| Oak `stream.write_limited` with a memory sink | 7.22 |
+| Oak with its portable byte loop, separate run | 12.41 |
+
+The two C implementations ran in the same binary on the same records.
+Switching only the copy strategy accounted for the measured C–Go gap
+on this corpus. Oak also checks the frame quota and the destination window.
+Each row is the median of 31 runs on a shared host over 65,536 records,
+with 2,069,310 accepted bytes. The portable run compiled the same generated
+C with `-DOAK_PORTABLE_INTRINSICS`. Both runs verified the complete
+destination and produced identical checksums. [Release samples](stream-short-copy-release-2026-11-29-m5max.json) · [Portable samples](stream-short-copy-portable-2026-11-29-m5max.json)
+
+```sh
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --output /tmp/short-copy.json
+python3 benchmarks/stdlib/run.py --only stream/limited_writes --samples 31 --cflags='-O2 -DOAK_PORTABLE_INTRINSICS' --output /tmp/portable-copy.json
+```
+
 ## Length-limited writes, 2026-11-29
 
 Each of 65,536 resident 64-byte records carries a quota from 0 to 64 bytes.
@@ -54,6 +138,49 @@ as the new split on that corpus. Short-input timings varied across runs on the
 shared host. [Raw samples and checksums](path-split-2026-11-29-m5max.json)
 
 Reproduce with `python3 benchmarks/stdlib/run.py --only path/split --samples 31 --output /tmp/path-split.json`.
+
+## Matching prevalidated UTF-8 strings, 2026-11-29
+
+Each run alternates prefix and suffix checks across 16,384 resident 1,024-byte
+UTF-8 records. The six-byte pattern is `é/oak`. Half of each kind match.
+The program knows the input is valid before timing begins. The checked view
+APIs validate the record and pattern on each call. The typed APIs reuse the
+validity established during setup and compare only the pattern bytes.
+
+| Median time per lookup over 31 runs | ns |
+| --- | ---: |
+| Oak `strings.has_prefix` / `has_suffix` | 4.70 |
+| Oak `strings.text_has_prefix` / `text_has_suffix` | 101.99 |
+| Go `strings.HasPrefix` / `HasSuffix` | 3.56 |
+
+All three produced the same checksum on a shared Apple M5 Max with Apple
+Clang 21 at `-O2` and Go 1.27.3. On this corpus, the checked view API took
+21.7 times as long per lookup. Callers receiving raw bytes still pay for
+initial validation before they can reuse a `string`. [Raw samples and checksums](strings-match-ends-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only strings/match_ends --samples 31 --output /tmp/typed-ends.json`.
+
+## Binary pattern matching, 2026-11-29
+
+The benchmark rotates through prefix, interior (offset 3) and suffix matches
+over approximately 4 MiB of resident records. Half the patterns match. A
+quarter differ in the first byte and a quarter in the last. All four
+implementations produced the same checksum for each corpus.
+
+| Pattern | Oak | Scalar Oak | Go | libc `memcmp` |
+| --- | ---: | ---: | ---: | ---: |
+| 9 bytes | 3.66 ns | 4.09 ns | 2.26 ns | 2.35 ns |
+| 257 bytes | 8.31 ns | 63.07 ns | 5.53 ns | 6.36 ns |
+
+These are median nanoseconds per record over 31 runs on a shared Apple M5
+Max, with Apple Clang 21 at `-O2` for generated Oak and C, and Go 1.27.3.
+The 257-byte corpus took 7.6 times as long with Oak's scalar equality loop
+as with its 16-byte block comparison. The Go column uses `bytes.HasPrefix`
+and `bytes.HasSuffix`. The C column calls `memcmp` at the known valid
+position. Byte throughput counts pattern bytes offered per call, including
+bytes after an early mismatch. [Raw samples and checksums](bytes-match-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bytes/match --samples 31 --output /tmp/match.json`.
 
 ## Reverse byte search, 2026-11-29
 
@@ -1912,3 +2039,22 @@ walk from the leaf to the root was slower than the 24-byte tree on insert
 (1k: 31.8 against 28.4 ns, insert+erase 45.8 against 37.9 ns); counting on
 the way down removed that. The rest of this section's tree rows predate
 the change.
+
+## Matching 32-bit elements, 2026-11-29
+
+Each lookup matches 32 `u32` elements at one of nine offsets in a 40-element
+row. Half match, a quarter differ in the first element and a quarter in the
+last. Each sample visits the same 32,768 resident rows. The C reference uses
+a compile-time 128-byte `memcmp`. The Oak functions take a pattern view with
+a runtime length. The Go reference calls `slices.Equal` on the selected window.
+
+| Median per lookup, 31 samples on Apple M5 Max | ns |
+| --- | ---: |
+| Oak `slices.match_at(src, pat, at)` | 8.12 |
+| Oak `slices.match_at(view(span_arg), pat, at)` | 6.99 |
+| Go `slices.Equal` | 7.24 |
+| C `memcmp` | 3.66 |
+
+All four checksums agreed. The difference between the two Oak medians is
+specific to this run on a shared host. The span projection passes the
+original pointer and length. [Raw timings, compiler flags and checksums](slices-match-u32-2026-11-29-m5max.json)

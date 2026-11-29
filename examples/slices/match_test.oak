@@ -1,0 +1,97 @@
+package main
+
+import(testing)
+import("slices")
+
+// The model uses a wide offset and checks every element in the pattern.
+model: (src: []u16, pat: []u16, off: u32): Bool {
+  u64(off) + u64(len(pat)) > u64(len(src)) ? { return false }
+  i: u32 = 0
+  while i < len(pat) {
+    src[off+i] != pat[i] ? { return false }
+    i = i + u32(1)
+  }
+  true
+}
+
+same: (x: u16, y: u16): Bool = x == y
+
+check_matches: (src: []u16, pat: []u16, off: u32): () {
+  at: Bool = model(src, pat, off)
+  prefix: Bool = model(src, pat, u32(0))
+  suffix: Bool = len(pat) <= len(src) && model(src, pat, len(src) - len(pat))
+  test_check(slices.match_at(src, pat, off) == at && slices.match_at_by(src, pat, off, same) == at, u32(1))
+  test_check(slices.has_prefix(src, pat) == prefix && slices.has_prefix_by(src, pat, same) == prefix, u32(2))
+  test_check(slices.has_suffix(src, pat) == suffix && slices.has_suffix_by(src, pat, same) == suffix, u32(3))
+}
+
+TestSliceMatch: (): () {
+  a: [5]u16 = [257, 1, 2, 1, 257]
+  s: [*]u16 = span(&a)
+  {
+    r: []u16 = view(s)
+    check_matches(r, r[0:2], u32(0))
+    check_matches(r, r[3:5], u32(3))
+    check_matches(r, r[1:3], u32(3))
+    check_matches(r, r[0:0], len(r))
+    check_matches(r, r[0:0], len(r)+u32(1))
+    check_matches(r, r[0:0], u32(4294967295))
+    check_matches(r[1:3], r, u32(0))
+  }
+  s[0] = u16(2)
+  test_check(slices.has_prefix(view(s), view(s)), u32(4))
+}
+
+PropertySliceMatch: (data: []u8): () {
+  choices: [1]TestChoices
+  words: [64]u16
+  n: u32 = test_range(span(&choices), data, u32(0), u32(64))
+  i: u32 = 0
+  while i < n {
+    words[i] = u16_trunc_u32(test_range(span(&choices), data, u32(0), u32(65535)))
+    i = i + u32(1)
+  }
+  src: []u16 = view(&words)[0:n]
+  a: u32 = test_range(span(&choices), data, u32(0), n)
+  b: u32 = test_range(span(&choices), data, a, n)
+  pat: []u16 = src[a:b]
+  test_check(slices.match_at(src, pat, a), u32(5))
+  check_matches(src, pat, b)
+  check_matches(src[a:n], pat, u32(0))
+  check_matches(src[0:b], pat, a)
+}
+
+FuzzSliceMatch: (data: []u8): () {
+  len(data) < u32(2) ? { return }
+  words: [64]u16
+  n: u32 = (len(data)-u32(2))/u32(2)
+  n > u32(64) ? { n = u32(64) }
+  i: u32 = 0
+  while i < n {
+    pos: u32 = u32(2) + i*u32(2)
+    words[i] = (u16(data[pos]) << u16(8)) | u16(data[pos+u32(1)])
+    i = i + u32(1)
+  }
+  v: []u16 = view(&words)[0:n]
+  cut: u32 = u32(data[0]) % (n+u32(1))
+  off: u32 = data[1] == u8(255) ? u32(4294967295) | u32(data[1])
+  check_matches(v[0:cut], v[cut:n], off)
+}
+
+// Write a stream of samples in chunks, then reborrow its received prefix.
+SimSliceMatch: (tape: []u8): () {
+  choices: [1]TestChoices
+  samples: [16]u16
+  s: [*]u16 = span(&samples)
+  tail: [2]u16 = [270,271]
+  n: u32 = 0
+  while n < u32(16) {
+    end: u32 = test_range(span(&choices), tape, n+u32(1), u32(16))
+    while n < end {
+      s[n] = u16(256) + u16_trunc_u32(n)
+      n = n + u32(1)
+    }
+    r: []u16 = view(s)
+    test_check(slices.has_suffix(r[0:n], view(&tail)) == (n == u32(16)), u32(6))
+  }
+}
