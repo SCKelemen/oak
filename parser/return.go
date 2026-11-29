@@ -67,17 +67,18 @@ func (p *Parser) parseReturnStatement() ast.Statement {
 }
 
 type returnLowering struct {
-	joinExit     func(*ast.ReturnStatement) []ast.Statement
-	dynamicNames map[string]bool
-	sourceDefers map[*ast.BlockStatement]bool
-	nextValue    int
-	cellSuffix   string
-	p            *Parser
-	returnType   ast.Expression // nil: unannotated (a literal), the type inferred
-	unit         bool
-	usesCell     bool
-	usesFlag     bool
-	returnTok    token.Token
+	stableGuardParameters map[string]bool
+	joinExit              func(*ast.ReturnStatement) []ast.Statement
+	dynamicNames          map[string]bool
+	sourceDefers          map[*ast.BlockStatement]bool
+	nextValue             int
+	cellSuffix            string
+	p                     *Parser
+	returnType            ast.Expression // nil: unannotated (a literal), the type inferred
+	unit                  bool
+	usesCell              bool
+	usesFlag              bool
+	returnTok             token.Token
 }
 
 // lowerReturns rewrites every `return` in a function body. annotated is

@@ -13,21 +13,24 @@ import (
 // Count occurrences of a real final consumer: a copy for each possible
 // combination of normal choices would grow as 2^width.
 func TestReturnAggregateSharesFinalConsumer(t *testing.T) {
-	for _, shape := range []string{"array", "record", "inferred function"} {
+	for _, shape := range []string{"array", "record", "inferred function", "record with locals", "inferred function with locals"} {
 		for _, n := range []int{2, 4, 8, 16} {
 			parts, fields := make([]string, n), make([]string, n)
 			for i := range parts {
 				parts[i] = fmt.Sprintf("b ? { c ? { return 8 }; i32(%d) } | i32(%d)", i, i+1)
+				if strings.HasSuffix(shape, "with locals") {
+					parts[i] = fmt.Sprintf("b ? { local:=i32(%d); c ? { return 8 }; local } | i32(%d)", i, i+1)
+				}
 				fields[i] = fmt.Sprintf("x%d: i32", i)
 			}
 			function := fmt.Sprintf("f: (b: Bool,c: Bool): i32 { a:=[%d]i32{%s}; finish(a[0]) }", n, strings.Join(parts, ","))
 			switch shape {
-			case "record":
+			case "record", "record with locals":
 				for i := range parts {
 					parts[i] = fmt.Sprintf("x%d: %s", i, parts[i])
 				}
 				function = fmt.Sprintf("R: type = struct {%s}\nf: (b: Bool,c: Bool): i32 { a:=R{%s}; finish(a.x0) }", strings.Join(fields, ","), strings.Join(parts, ","))
-			case "inferred function":
+			case "inferred function", "inferred function with locals":
 				function = fmt.Sprintf("f := fn(b,c) { a := [%d]i32{%s}; finish(a[0]) }", n, strings.Join(parts, ","))
 			}
 			p := New(layout.New(scanner.New(function)))
