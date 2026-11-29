@@ -153,11 +153,11 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 			return true
 		}
 		machine, oak := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma))), trapOrFalse(oakTrap)
-		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) {
+		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) || termsEquivalent(machine, oak, 1) {
 			return true
 		}
 		covers := func(sourceTrap *term) bool {
-			return equalTerms(machine, sourceTrap) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
+			return equalTerms(machine, sourceTrap) || termsEquivalent(machine, sourceTrap, 1) || guardedTrapsImply(premise, machine, sourceTrap, newImplies()) ||
 				decideAbstractingShared(premise, machine, sourceTrap, widthOf, true)
 		}
 		if len(source.projectedTraps) != 0 {
@@ -347,7 +347,13 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 	for _, trap := range source.traps {
 		oakTrap = binaryTerm("or", oakTrap, truncate(trap, 1))
 	}
-	bad := binaryTerm("and", truncate(exec.trap, 1), notTerm(oakTrap))
+	machineTrap := dropUnreachableTraps(truncate(exec.trap, 1))
+	if (machineTrap.kind == termConst && machineTrap.value&1 == 0) ||
+		equalTerms(machineTrap, oakTrap) ||
+		termsEquivalent(machineTrap, oakTrap, 1) {
+		return result
+	}
+	bad := binaryTerm("and", machineTrap, notTerm(oakTrap))
 	// source.machineTrap is nil. Only well-typed input restrictions (union
 	// tags) and the decider's memory-read consistency restrict this proof.
 	//

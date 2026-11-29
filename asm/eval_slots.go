@@ -56,8 +56,9 @@ func (ev *termEvaluator) number(t *term) {
 	}
 }
 
-// evaluate is one evaluation of a root over env.
-func (ev *termEvaluator) evaluate(t *term, env map[string]uint64) uint64 {
+// begin starts one evaluation generation so multiple roots evaluated under
+// the same environment share memoized subterm values.
+func (ev *termEvaluator) begin() {
 	ev.gen++
 	if ev.gen == 0 {
 		// The stamps wrapped: clear them so no stale value reads as current.
@@ -66,20 +67,73 @@ func (ev *termEvaluator) evaluate(t *term, env map[string]uint64) uint64 {
 		}
 		ev.gen = 1
 	}
+}
+
+// evaluate is one evaluation of a root over env.
+func (ev *termEvaluator) evaluate(t *term, env map[string]uint64) uint64 {
+	ev.begin()
 	return ev.eval(t, env)
 }
 
 func (ev *termEvaluator) eval(t *term, env map[string]uint64) uint64 {
-	if t.kind == termConst || !ev.numbered(t) {
+	if t.kind == termConst {
+		return t.value & mask(t.width)
+	}
+	if !ev.numbered(t) {
 		// A term outside the numbered roots: evaluated without the memo.
-		return t.evalUncached(env, ev)
+		return ev.evalDirect(t, env)
 	}
 	id := t.id
 	if ev.stamp[id] == ev.gen {
 		return ev.value[id]
 	}
-	value := t.evalUncached(env, ev)
+	value := ev.evalDirect(t, env)
 	ev.stamp[id] = ev.gen
 	ev.value[id] = value
 	return value
+}
+
+func (ev *termEvaluator) evalDirect(t *term, env map[string]uint64) uint64 {
+	m := mask(t.width)
+	switch t.kind {
+	case termConst:
+		return t.value & m
+	case termParam:
+		if value, bound := env[t.name]; bound {
+			return value & m
+		}
+		if span, k, isElement := elementParam(t.name); isElement {
+			return elementValue(span, k, t.declaredWidth()) & m
+		}
+		return 0
+	case termSelect:
+		k := ev.eval(t.left, env) & mask(32)
+		if value, chosen := env[spanElemName(t.name, int64(k))]; chosen {
+			return value & m
+		}
+		return elementValue(t.name, k, t.width) & m
+	case termCmp:
+		if conditionHolds(t.op, ev.eval(t.left, env), ev.eval(t.right, env), t.left.width) {
+			return 1
+		}
+		return 0
+	case termIte:
+		if ev.eval(t.cond, env) != 0 {
+			return ev.eval(t.left, env) & m
+		}
+		return ev.eval(t.right, env) & m
+	case termBinary:
+		l := ev.eval(t.left, env) & m
+		r := ev.eval(t.right, env) & m
+		return evalBinary(t.op, l, r, t.width)
+	case termApply:
+		h := applicationValueStart(t.name, t.width, len(t.args))
+		for _, arg := range t.args {
+			h = applicationValueWord(h, uint64(arg.width))
+			h = applicationValueWord(h, ev.eval(arg, env)&mask(arg.width))
+		}
+		return h & m
+	default:
+		return t.evalUncached(env, ev)
+	}
 }
