@@ -16,7 +16,6 @@ package typechecker
 
 import (
 	"reflect"
-	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -200,7 +199,7 @@ func (tc *TypeChecker) bindFieldAccessorTypeParams(paramType ast.Expression, acc
 	}
 	spellings := make(map[string]ast.Expression, len(bindings))
 	for name, bound := range bindings {
-		spelling, ok := ArgumentSpelling(bound)
+		spelling, ok := tc.argumentSpelling(bound)
 		if !ok {
 			tc.addError(at, "argument %d: cannot specialize field accessor .%s for %s", argPosition, accessor.Field.Value, bound)
 			return false
@@ -272,10 +271,14 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 			return tc.bindTypeParams(t.Left, arr.ElementType, paramSet, bindings, at, argPosition)
 		}
 		// Ring[T, N] against a record instantiation Ring_u8_8: recover the
-		// arguments positionally from the recorded instantiation.
+		// arguments positionally from the recorded instantiation. They are
+		// the types the instance was built from, never its name atoms read
+		// back as identifiers: the atom of a nested instance (Box_u8 inside
+		// Box[Box[u8]]) is a symbol, and an identifier spelled like it names
+		// a different type (docs/spec/20-types.md §11.2).
 		if rec, isRec := argType.(*RecordType); isRec {
 			name, argExprs, ok := lenientFlattenApplication(t)
-			inst, known := tc.specializationNames[rec.Name]
+			inst, known := tc.recordInstantiationArgs[rec.Name]
 			if ok && known {
 				// A region record's region parameters were erased before
 				// its instantiation was named (regions.go), so Mat[R, N, K]
@@ -297,24 +300,15 @@ func (tc *TypeChecker) bindTypeParams(paramType ast.Expression, argType Type, pa
 					}
 				}
 			}
-			if !ok || !known || inst.ADT != name || len(inst.Args) != len(argExprs) {
+			if !ok || !known || inst.Template != name || len(inst.Args) != len(argExprs) {
 				return true
 			}
 			for i, argExpr := range argExprs {
 				ident, isIdent := argExpr.(*ast.Identifier)
-				if !isIdent || !paramSet[ident.Value] {
+				if !isIdent || !paramSet[ident.Value] || inst.Args[i] == nil {
 					continue
 				}
-				var argument Type
-				if value, err := strconv.ParseInt(inst.Args[i], 10, 64); err == nil {
-					argument = &ConstIntType{Value: value}
-				} else {
-					argument = tc.parseTypeExpression(&ast.Identifier{Value: inst.Args[i]})
-				}
-				if argument == nil {
-					continue
-				}
-				if !bind(ident.Value, argument) {
+				if !bind(ident.Value, inst.Args[i]) {
 					return false
 				}
 			}
@@ -447,7 +441,7 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 
 	bindings := make(map[string]ast.Expression, len(args))
 	for i, tp := range template.TypeParams {
-		spelling, ok := ArgumentSpelling(args[i])
+		spelling, ok := tc.argumentSpelling(args[i])
 		if !ok {
 			return "", false
 		}

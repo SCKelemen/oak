@@ -208,7 +208,8 @@ func (tc *TypeChecker) constraintMismatchDetail(concreteType Type, constraint Co
 				return fmt.Sprintf("`%s` requires field `%s: %s`, but the inferred type has no `%s` field", requirementName, name, requiredType, name)
 			}
 			if !latticeAtomIdentical(candidateType, requiredType) {
-				return fmt.Sprintf("`%s` requires `%s: %s`, but the inferred type provides `%s: %s`", requirementName, name, requiredType, name, candidateType)
+				required, provided := tc.spellPair(requiredType, candidateType)
+				return fmt.Sprintf("`%s` requires `%s: %s`, but the inferred type provides `%s: %s`", requirementName, name, required, name, provided)
 			}
 		}
 	}

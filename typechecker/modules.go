@@ -171,8 +171,9 @@ func (tc *TypeChecker) checkAbstractCoercion(callee string, expr *ast.Invocation
 		return nil, true
 	}
 	if !got.Equals(want) {
+		wantSpelling, gotSpelling := tc.spellPair(want, got)
 		d := tc.addTypeDiagnostic(expr, CodeSignatureType,
-			fmt.Sprintf("sealed boundary expects %s, got %s", modules.DemangleText(fmt.Sprint(want)), modules.DemangleText(fmt.Sprint(got))))
+			fmt.Sprintf("sealed boundary expects %s, got %s", modules.DemangleText(wantSpelling), modules.DemangleText(gotSpelling)))
 		d.AddNote("values cross a sealed import only through its signature's declared types")
 		return nil, true
 	}
@@ -262,8 +263,9 @@ func (tc *TypeChecker) CheckSignatureObligations(obligations []SignatureObligati
 		}
 		got := Instantiate(scheme, NewUnifier())
 		if got == nil || !signatureTypesIdentical(got, want) {
+			gotSpelling, wantSpelling := tc.spellPair(got, want)
 			d := tc.addTypeDiagnostic(obligation.Node, CodeSignatureType,
-				fmt.Sprintf("signature member %s has type %s, but the signature requires %s", obligation.Member, modules.DemangleText(fmt.Sprint(got)), modules.DemangleText(fmt.Sprint(want))))
+				fmt.Sprintf("signature member %s has type %s, but the signature requires %s", obligation.Member, modules.DemangleText(gotSpelling), modules.DemangleText(wantSpelling)))
 			d.AddNote("a sealed import checks the package against the signature exactly; the declaration must have the promised type")
 		}
 	}
@@ -284,8 +286,9 @@ func (tc *TypeChecker) checkSharedTypeMember(obligation SignatureObligation) {
 		got = &ADTType{Name: obligation.Internal}
 	}
 	if !signatureTypesIdentical(got, want) {
+		gotSpelling, wantSpelling := tc.spellPair(got, want)
 		d := tc.addTypeDiagnostic(obligation.Node, CodeSignatureType,
-			fmt.Sprintf("signature type member %s is %s, but the signature shares it as %s", obligation.Member, modules.DemangleText(fmt.Sprint(got)), modules.DemangleText(fmt.Sprint(want))))
+			fmt.Sprintf("signature type member %s is %s, but the signature shares it as %s", obligation.Member, modules.DemangleText(gotSpelling), modules.DemangleText(wantSpelling)))
 		d.AddNote("`Name: type = T` requires the package's type to be exactly T")
 	}
 }

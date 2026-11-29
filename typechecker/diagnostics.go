@@ -69,7 +69,7 @@ const (
 // error]" prefix included, is unchanged, and the code identifies the
 // condition for tools, tests and documentation.
 func (tc *TypeChecker) addCodedError(node ast.Node, code, format string, args ...interface{}) {
-	message := fmt.Sprintf("[type error] "+format, args...)
+	message := fmt.Sprintf("[type error] "+format, tc.distinctSpellings(args)...)
 	var d *diagnostic.Diagnostic
 	if node != nil {
 		d = diagnostic.NewDiagnosticFromNodeWithCode(node, "typechecker", code, message)

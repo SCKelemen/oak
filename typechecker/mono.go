@@ -217,18 +217,45 @@ func foldConstLength(operator string, left, right int64) (int64, bool) {
 // ArgumentSpelling renders a concrete type argument back to type-expression
 // syntax, for substitution into templates.
 func ArgumentSpelling(arg Type) (ast.Expression, bool) {
+	return spellArgument(arg, nil)
+}
+
+// argumentSpelling is ArgumentSpelling for a substitution this checker
+// resolves again (parseTypeExpression on the specialized declaration): an
+// instance of a record template is spelled as its application, Box[u8], not
+// as its symbol. The template and its ordered arguments identify an
+// instance, and a nested type argument retains its full type application
+// through substitution (docs/spec/20-types.md §11.2). The symbol is a
+// linker name, not a source name: an identifier spelled Box_u8 resolves
+// through the ordinary name lookup to a different type that prints alike.
+func (tc *TypeChecker) argumentSpelling(arg Type) (ast.Expression, bool) {
+	return spellArgument(arg, tc.recordInstantiationArgs)
+}
+
+// spellArgument renders arg as type syntax. instances maps the symbol of
+// each record instance to its template and arguments; without it a record
+// instance is spelled by its symbol, which is what a backend reads.
+func spellArgument(arg Type, instances map[string]RecordInstantiation) (ast.Expression, bool) {
 	// Specialization still needs the type's structure. Flattening a nested
 	// application to its linker name loses its arguments on the next check.
-	if application, ok := arg.(*GenericType); ok {
-		var expr ast.Expression = &ast.Identifier{Value: application.Name}
-		for _, inner := range application.TypeArgs {
-			spelling, ok := ArgumentSpelling(inner)
+	application := func(name string, args []Type) (ast.Expression, bool) {
+		var expr ast.Expression = &ast.Identifier{Value: name}
+		for _, inner := range args {
+			spelling, ok := spellArgument(inner, instances)
 			if !ok {
 				return nil, false
 			}
 			expr = &ast.IndexExpression{TypeForm: ast.IndexGenericType, Left: expr, Index: spelling}
 		}
 		return expr, true
+	}
+	if generic, ok := arg.(*GenericType); ok {
+		return application(generic.Name, generic.TypeArgs)
+	}
+	if record, ok := arg.(*RecordType); ok && record.Name != "" {
+		if instance, isInstance := instances[record.Name]; isInstance {
+			return application(instance.Template, instance.Args)
+		}
 	}
 	if constInt, isConst := arg.(*ConstIntType); isConst {
 		digits := strconv.FormatInt(constInt.Value, 10)
@@ -598,7 +625,7 @@ func (tc *TypeChecker) instantiateRecordTemplate(template *ast.ADTType, args []T
 		if param == nil || param.Name == nil {
 			return nil
 		}
-		spelling, okArg := ArgumentSpelling(args[i])
+		spelling, okArg := tc.argumentSpelling(args[i])
 		if !okArg {
 			return nil
 		}

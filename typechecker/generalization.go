@@ -462,6 +462,13 @@ func isNonCapturingBuiltin(name string) bool {
 		"len", "is_valid_utf8", "assert", "assert_eq", "assert_ne", "lane", "barrier", "simd_shuffle_xor":
 		return true
 	}
+	// Layout introspection and static_assert are compile-time facts of a
+	// type (docs/spec/40-records.md §6b), not values a body captures
+	// (docs/spec/25-type-inference.md §7): a template that asks
+	// size_of[T]() stays generic and instantiates at a second type.
+	if layoutBuiltinNames[name] || name == "static_assert" {
+		return true
+	}
 	if FloatIntrinsicName(name) {
 		return true
 	}

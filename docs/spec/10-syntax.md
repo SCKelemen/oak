@@ -955,7 +955,10 @@ Resolution of `recv.f(args)`, in order:
    `recv`'s type is declared by an imported package, an **exported**
    function `f` of that package, as if written `alias.f(recv, args)`.
    Unexported functions of other packages are not reachable: the `pub`
-   boundary is the same as for a qualified call.
+   boundary is the same as for a qualified call. An instance of a generic
+   type (`Box[u8]`, `Maybe[u8]`) is declared by the package that declares
+   the generic type, and `f` may be a generic function
+   (`get[T]: (b: Box[T]): T`).
 4. Nothing found is an error naming `f` and the receiver's type.
 
 The rewritten call is then checked exactly as `f(recv, args...)`: arity,

@@ -203,6 +203,25 @@ An expanded "explain" view may expose internal normalized propositions for
 compiler engineers and advanced users, but ordinary diagnostics lead with
 source-level semantics.
 
+A message that names two types says that they differ, so it never gives two
+different types one spelling. Two different types can be spelled alike: an
+instance of a generic record is spelled by its symbol (`Box[u8]` is
+`Box_u8`), and a type position that writes that symbol where nothing
+declares the name is another type. A type checker message that names such a
+pair follows each spelling with what tells it apart:
+
+```text
+argument 1: expected Box_u8 (a type name with no declaration), got Box_u8 (the instance Box[u8])
+```
+
+Where the name sits inside the type, the note names it
+(`[2]Box_u8 (Box_u8 is the instance Box[u8])`). Where nothing nameable
+tells the two apart, as with two type parameters called `T`, the message
+still says that they are different types
+(`T (type 1 of the 2 spelled this way)`). Types are told apart by the
+checker's identity judgment, never by comparing their spellings, and a
+message whose types are spelled apart is unchanged.
+
 ## 5. Inference diagnostics
 
 Because Oak intentionally minimizes routine annotations, inference failures are a
