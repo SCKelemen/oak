@@ -9,6 +9,9 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/layout"
+	"github.com/SCKelemen/oak/parser"
+	"github.com/SCKelemen/oak/scanner"
 )
 
 // functionNamed finds a top-level function of a checked program.
@@ -208,5 +211,71 @@ func TestNativeWitnessedEqualityDoesNotRealize(t *testing.T) {
 	verdict := asm.Verify(unit.Functions[0], body, body.Body)
 	if verdict.Kind != asm.VerdictWitnessed {
 		t.Errorf("umulh against top3 is %s, want witness-checked: %s", verdict.Kind, verdict.Message)
+	}
+}
+
+// keyFunctions parses top-level functions for the key test below.
+func keyFunctions(t *testing.T, source string) map[string]*ast.FunctionStatement {
+	t.Helper()
+	parsed := parser.New(layout.New(scanner.New(source)))
+	program := parsed.ParseProgram()
+	if len(parsed.Errors()) != 0 {
+		t.Fatal(parsed.Errors())
+	}
+	functions := map[string]*ast.FunctionStatement{}
+	for _, stmt := range program.Statements {
+		if fn, isFunction := stmt.(*ast.FunctionStatement); isFunction && fn.Name != nil {
+			functions[fn.Name.Value] = fn
+		}
+	}
+	return functions
+}
+
+// The verdict cache's key of a body (nativeDriver.verdictKey) covers the
+// body as written and the realization in force, on top of the compiler's
+// digest and the lowered assembly: a verdict decided with a callee standing
+// as one expression is not read where the callee stands as another or as
+// written, and a realized function's own verdict follows both its body and
+// its realization. The drivers are built as lowerNativeBodies builds them,
+// with the pass's shared spellings.
+func TestNativeVerdictKeyCoversTheRealizationInForce(t *testing.T) {
+	written := keyFunctions(t, "ones: (v: u32): u32 = (v & u32(1)) + ((v >> 1) & u32(1))\nuses: (v: u32): u32 = ones(v) + u32(1)\n")
+	realization := keyFunctions(t, "ones: (v: u32): u32 = arm64.cnt32(v)\n")["ones"]
+	other := keyFunctions(t, "ones: (v: u32): u32 = arm64.cnt32(v & u32(3))\n")["ones"]
+	rewritten := keyFunctions(t, "ones: (v: u32): u32 = (v & u32(1)) + ((v >> 1) & u32(3))\n")["ones"]
+	lowered := &asm.Function{Name: "f", Arch: asm.ArchArm64}
+	driver := func(source, reference *ast.FunctionStatement, realized bool, ones *ast.FunctionStatement) *nativeDriver {
+		functions := map[string]*ast.FunctionStatement{"ones": ones, "uses": written["uses"]}
+		shared := newNativeMaterializationShared(functions, nil, nil, nil, nil, nil, nil, "", "")
+		return &nativeDriver{source: source, reference: reference, realized: realized, functions: functions, shared: shared}
+	}
+	keys := map[string]string{}
+	add := func(name string, d *nativeDriver, compiler string) {
+		t.Helper()
+		key := d.verdictKey(compiler, lowered)
+		if !validVerdictCacheKey(key) {
+			t.Fatalf("%s: no key", name)
+		}
+		for earlier, seen := range keys {
+			if seen == key {
+				t.Errorf("%s and %s share a verdict key", name, earlier)
+			}
+		}
+		keys[name] = key
+	}
+	uses := written["uses"]
+	// A caller: the callee as written, as one realization, as another.
+	add("caller, callee as written", driver(uses, uses, false, written["ones"]), "c1")
+	add("caller, callee realized", driver(uses, uses, false, realization), "c1")
+	add("caller, callee realized otherwise", driver(uses, uses, false, other), "c1")
+	add("caller, callee realized, another compiler", driver(uses, uses, false, realization), "c2")
+	// The realized function itself: its body as written and its realization.
+	add("realized", driver(realization, written["ones"], true, realization), "c1")
+	add("realized otherwise", driver(other, written["ones"], true, other), "c1")
+	add("realized, body rewritten", driver(realization, rewritten, true, realization), "c1")
+	add("as written", driver(written["ones"], written["ones"], false, written["ones"]), "c1")
+	// The key is a function of those inputs alone.
+	if again := driver(uses, uses, false, realization).verdictKey("c1", lowered); again != keys["caller, callee realized"] {
+		t.Error("the same inputs gave two keys")
 	}
 }

@@ -380,7 +380,7 @@ and the product term for term, its by-parts high word being spelled
 A caller holds the instruction where the call was, and is compared with
 its own Oak body with the callee taken at the proved expression. A
 realization never costs a caller its proof: a caller the verifier does not
-follow in that form is lowered again with the call left a call and its
+prove in that form is lowered again with the call left a call and its
 callee as written, and keeps the verdict it had
 (`TestNativeRealizationKeepsCallersProven`). That happens to a narrow count
 or a 64-bit rotation placed beside arithmetic no diagram decides, such as a
@@ -419,8 +419,9 @@ product of two unknown words.
   every native body; the 250 lines of compiler code that ask the two
   questions and substitute the expression for the callee
   (`compiler/native_realize.go`), with the verdict cache keyed by the
-  compiler's digest, the lowered assembly, and the text of the body judged
-  against (`TestNativeRealizationCacheFollowsTheBody`); the extractor's
+  compiler's digest, the lowered assembly, the text of the body judged
+  against, and the realizations in force
+  (`TestNativeRealizationCacheFollowsTheBody`); the extractor's
   correspondence for the Lean statements (`95-extraction.md`); and
   `bv_decide`'s native-evaluation axiom under the rotation theorems.
 - **Tested:** `TestNativeShapesBitsInstructionSelection` pins the native

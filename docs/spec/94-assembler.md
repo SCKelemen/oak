@@ -11462,13 +11462,27 @@ namespace, the lane, the lowered assembly as the checker sees it, the full
 text of the function it was judged against (so f's body for the first
 question and R for the second), the program's declarations, the globals
 and composites the body uses, the decider's budget setting, and the text
-of every function that body can reach. Target features reach the key only
-through the lane and the assembly. A change to f's body is therefore a
-different key for the first question, and nothing in the cache answers it
-(`TestNativeRealizationCacheFollowsTheBody`). The substitution itself is
-about 250 lines of compiler code (`compiler/native_realize.go`) that no
-proof covers: it is trusted to ask these two questions and to substitute
-only on these two answers.
+of every function that body can reach, each as it stands in the pass: a
+realized callee is spelled there as its realization, so a verdict reached
+with a realization in force is not read where the realization is absent
+or another. The verdict of a realized function's own body is keyed on its
+body as written and on its realization both. Target features reach the
+key only through the lane and the assembly. A change to f's body is
+therefore a different key for the first question, and nothing in the cache
+answers it (`TestNativeRealizationCacheFollowsTheBody`). The substitution
+itself is about 250 lines of compiler code (`compiler/native_realize.go`)
+that no proof covers: it is trusted to ask these two questions and to
+substitute only on these two answers.
+
+*Where the search runs.* The bodies of a program are lowered and verified
+on several workers (`lowerNativeBodies`: preparation in declaration
+order, a parallel phase, a merge in declaration order). The realization
+search runs before any body is prepared, on one goroutine and to
+completion; the workers read its result and add nothing to it. A verdict
+names the spelling rules of its own run whatever runs beside it
+(`asm/rules.go`: the record is kept per verifying goroutine, on which
+every rule fires; `TestVerdictRulesAreItsOwnUnderConcurrency`,
+`TestRulesFireOnTheVerifyingGoroutine`).
 
 *What is trusted.* The verifier, as for every native body: its term
 semantics of `clz`, `rbit`, `rev`, `cnt`, `ror`, and `umulh`
@@ -11533,12 +11547,24 @@ are spelled differently by the machine's `and` on a W register and by the
 Oak side's truncation. Where nothing else stands in the way the diagrams
 settle that; beside arithmetic they cannot decide (a product of two
 unknown words) they do not, and the caller would fall from proven to
-witness-checked. So a body the verifier does not follow with realizations
+witness-checked. So a body the verifier does not prove with realizations
 in place is lowered again as it would be without any — its callees at
 their bodies as written, and a call to an instruction helper left a call,
-summarized at the written body on both sides as any call is — and that form
-is kept when it is proven (`nativegen.KeepInstructionCalls`; the report
-says "keeps its calls"). Of 32 callers written to try this, one realized
+summarized at the written body on both sides as any call is — and that
+form is the one kept, whatever its verdict
+(`nativegen.KeepInstructionCalls`; the report says "keeps its calls").
+This is the lane's rule that only a proven verdict ships a body other
+than the plain lowering of what was written (`opt.Search.RequireProven`,
+`90-backend.md` §16 rule 3) applied to realizations: a realization's
+instructions stand in a body only under a proof of that body. It holds
+for the realized function too: were the lowering of its realization not
+proven against its body as written, the function would be lowered as
+written (the report says "is lowered as written"); its callers' verdicts
+stand either way, resting on the two proofs of the search and not on how
+the function itself is emitted. The second lowering runs inside the body's
+own job in the parallel phase: it reads that job's first verdict and
+inputs fixed before the phase, so its result does not depend on the
+schedule. Of 32 callers written to try this, one realized
 operation each beside a 64-bit product, 15 hold the instruction and are
 proven, nine keep the call and are proven, one (the product read through
 `.high`, which the lane never expanded) calls as it did, proven, and seven
