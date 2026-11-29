@@ -40,9 +40,21 @@ const (
 
 // parseReturnStatement parses `return` or `return e`; the value must begin
 // on the keyword's line (docs/spec/10-syntax.md section 4a).
+// Each nested callable owns its returns. A function without a return
+// keyword bypasses expression traversal entirely.
+func (p *Parser) enterReturnScope() func() {
+	outer := p.sawReturn
+	p.sawReturn = false
+	p.functionDepth++
+	return func() { p.sawReturn = outer; p.functionDepth-- }
+}
+
+// parseReturnStatement parses `return` or `return e`; the value must begin
+// on the keyword's line (docs/spec/10-syntax.md section 4a).
 func (p *Parser) parseReturnStatement() ast.Statement {
 	tok := p.currentToken
-	if p.blockDepth == 0 {
+	p.sawReturn = true
+	if p.functionDepth == 0 {
 		p.addErrorAtCurrentToken("return is only allowed inside a function body")
 	}
 	if p.peekTokenIs(token.RBRACE) || p.peekTokenIs(token.PIPE) || p.peekTokenIs(token.SEMI) || p.peekTokenIs(token.EOF) || p.peekToken.Line != tok.Line {
@@ -70,6 +82,10 @@ type returnLowering struct {
 // is inferred: a value may be returned from a conditional (the nesting
 // needs no type) but not from inside a loop (the cell needs one).
 func (p *Parser) lowerReturns(body *ast.BlockStatement, returnType ast.Expression, annotated bool) {
+	if !p.sawReturn {
+		return
+	}
+
 	if body == nil || !blockReturns(body, true) {
 		return
 	}

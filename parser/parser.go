@@ -14,9 +14,11 @@ import (
 )
 
 type Parser struct {
-	source       token.LookaheadSource
-	currentToken token.Token
-	peekToken    token.Token
+	functionDepth int
+	sawReturn     bool
+	source        token.LookaheadSource
+	currentToken  token.Token
+	peekToken     token.Token
 	// blockDepth counts open statement blocks, so `defer` can be rejected
 	// outside one; deferCounter names the temporaries that hold a block's
 	// value while its deferred statements run.
@@ -916,6 +918,8 @@ func (p *Parser) parseFunctionLiteral() ast.Expression {
 			return nil
 		}
 	}
+	leaveReturnScope := p.enterReturnScope()
+	defer leaveReturnScope()
 	switch {
 	case p.peekTokenIs(token.LBRACE):
 		p.nextToken()
@@ -4957,6 +4961,8 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 		}
 	}
 
+	leaveReturnScope := p.enterReturnScope()
+	defer leaveReturnScope()
 	// Body: '= expr', '= { block }', or a brace block.
 	if p.peekTokenIs(token.ASSIGN) {
 		p.nextToken() // '='
@@ -4989,6 +4995,10 @@ func (p *Parser) parseFunctionDefinitionWithStyle(name *ast.Identifier, legacy b
 	if block, isBlock := stmt.Body.(*ast.BlockExpression); isBlock {
 		// A missing annotation is the unit type here (`main: () { … }`).
 		p.lowerReturns(block.Block, stmt.ReturnType, true)
+	} else if p.sawReturn {
+		body := &ast.BlockStatement{Token: stmt.Token, Statements: []ast.Statement{&ast.ExpressionStatement{Token: stmt.Token, Expression: stmt.Body}}}
+		p.lowerReturns(body, stmt.ReturnType, true)
+		stmt.Body = &ast.BlockExpression{Token: stmt.Token, Block: body}
 	}
 	if symbol, ok := externBindingSymbol(stmt.Body); ok {
 		stmt.ExternSymbol = symbol
