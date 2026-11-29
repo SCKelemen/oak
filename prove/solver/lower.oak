@@ -2078,77 +2078,67 @@ step_agg: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, f: u32): () {
   } | { fail_at(lw, w, u32(15)) } } } } } } } } } }
 }
 
-// agg_eq builds the 1-bit term of the structural equality of two blocks
-// of a type: leaf by leaf for records and arrays; for a sum type the tags
-// equal and, under each tag, that variant's payload equal (an explicit
-// stack of (type, left offset, right offset, tag guard)). NONE when a
-// view is inside.
+// Compare one child at a time. Stack space depends on nesting depth, so a
+// wide array or record cannot lose its trailing comparisons. Each frame
+// holds its type, the two leaf offsets, enclosing tag guard, and next child.
 agg_eq: (lw: Lower, w: [*]u32, b: [*]u32, sx: []u32, typ: u32, blk_l: u32, blk_r: u32): u32 {
-  stack: [256]u32
-  sp: u32 = 1
-  stack[u32(0)] = typ
-  stack[u32(1)] = blk_l
-  stack[u32(2)] = blk_r
-  stack[u32(3)] = NONE
+  stack: [320]u32
+  depth: u32 = 1
+  stack[0] = typ
+  stack[1] = blk_l
+  stack[2] = blk_r
+  stack[3] = NONE
+  stack[4] = 0
   acc: u32 = t_const(lw, w, b, u32(1), u32(1))
-  while sp > u32(0) && acc != NONE {
-    sp = sp - u32(1)
-    t: u32 = stack[sp * u32(4)]
-    ol: u32 = stack[sp * u32(4) + u32(1)]
-    orr: u32 = stack[sp * u32(4) + u32(2)]
-    guard: u32 = stack[sp * u32(4) + u32(3)]
+  while depth > u32(0) && acc != NONE {
+    frame: u32 = (depth - u32(1)) * u32(5)
+    t: u32 = stack[frame]
+    ol: u32 = stack[frame + u32(1)]
+    orr: u32 = stack[frame + u32(2)]
+    guard: u32 = stack[frame + u32(3)]
+    k: u32 = stack[frame + u32(4)]
     kind: u32 = type_kind(sx, t)
-    kind == TY_SCALAR ? {
+    // A sum's first leaf is its tag. Compare it once, on entry.
+    (kind == TY_SCALAR || (kind == TY_SUM && k == u32(0))) ? {
       eq: u32 = t_cmp(lw, w, b, CC_EQ, leaf_at(lw, w, ol, u32(0)), leaf_at(lw, w, orr, u32(0)))
       guard == NONE ? { } | { eq = t_orbit(lw, w, b, t_not1(lw, w, b, guard), eq) }
       acc = t_andbit(lw, w, b, acc, eq)
-    } | {
-    kind == TY_RECORD ? {
-      n: u32 = type_field_count(sx, t)
-      k: u32 = 0
-      while k < n && sp + u32(1) < u32(64) {
-        stack[sp * u32(4)] = field_type(sx, t, k)
-        stack[sp * u32(4) + u32(1)] = ol + field_offset(sx, t, k)
-        stack[sp * u32(4) + u32(2)] = orr + field_offset(sx, t, k)
-        stack[sp * u32(4) + u32(3)] = guard
-        sp = sp + u32(1)
-        k = k + u32(1)
-      }
-    } | {
-    kind == TY_ARRAY ? {
-      elem: u32 = type_elem(sx, t)
-      per: u32 = type_leaves(sx, elem)
-      n: u32 = type_length(sx, t)
-      k: u32 = 0
-      while k < n && sp + u32(1) < u32(64) {
-        stack[sp * u32(4)] = elem
-        stack[sp * u32(4) + u32(1)] = ol + k * per
-        stack[sp * u32(4) + u32(2)] = orr + k * per
-        stack[sp * u32(4) + u32(3)] = guard
-        sp = sp + u32(1)
-        k = k + u32(1)
-      }
-    } | {
-    kind == TY_SUM ? {
-      tag_l: u32 = leaf_at(lw, w, ol, u32(0))
-      eq: u32 = t_cmp(lw, w, b, CC_EQ, tag_l, leaf_at(lw, w, orr, u32(0)))
-      guard == NONE ? { } | { eq = t_orbit(lw, w, b, t_not1(lw, w, b, guard), eq) }
-      acc = t_andbit(lw, w, b, acc, eq)
-      n: u32 = type_field_count(sx, t)
-      v: u32 = 0
-      while v < n && sp + u32(1) < u32(64) {
-        payload: u32 = variant_payload(sx, t, v)
-        payload == NONE ? { } | {
-          under: u32 = t_cmp(lw, w, b, CC_EQ, tag_l, t_const(lw, w, b, variant_tag(sx, t, v), u32(32)))
-          stack[sp * u32(4)] = payload
-          stack[sp * u32(4) + u32(1)] = ol + variant_offset(sx, t, v)
-          stack[sp * u32(4) + u32(2)] = orr + variant_offset(sx, t, v)
-          stack[sp * u32(4) + u32(3)] = guard == NONE ? { under } | { t_andbit(lw, w, b, guard, under) }
-          sp = sp + u32(1)
+    } | { }
+    kind == TY_SCALAR ? { depth = depth - u32(1) } | {
+    (kind == TY_RECORD || kind == TY_ARRAY || kind == TY_SUM) ? {
+      n: u32 = kind == TY_ARRAY ? { type_length(sx, t) } | { type_field_count(sx, t) }
+      k == n ? { depth = depth - u32(1) } | {
+        stack[frame + u32(4)] = k + u32(1)
+        child: u32 = NONE
+        offset: u32 = 0
+        child_guard: u32 = guard
+        kind == TY_ARRAY ? {
+          child = type_elem(sx, t)
+          offset = k * type_leaves(sx, child)
+        } | { kind == TY_RECORD ? {
+          child = field_type(sx, t, k)
+          offset = field_offset(sx, t, k)
+        } | {
+          child = variant_payload(sx, t, k)
+          child == NONE ? { } | {
+            offset = variant_offset(sx, t, k)
+            under: u32 = t_cmp(lw, w, b, CC_EQ, leaf_at(lw, w, ol, u32(0)), t_const(lw, w, b, variant_tag(sx, t, k), u32(32)))
+            child_guard = guard == NONE ? { under } | { t_andbit(lw, w, b, guard, under) }
+          }
+        } }
+        child == NONE ? { } | {
+          depth == u32(64) ? { acc = NONE } | {
+            next: u32 = depth * u32(5)
+            stack[next] = child
+            stack[next + u32(1)] = ol + offset
+            stack[next + u32(2)] = orr + offset
+            stack[next + u32(3)] = child_guard
+            stack[next + u32(4)] = 0
+            depth = depth + u32(1)
+          }
         }
-        v = v + u32(1)
       }
-    } | { acc = NONE } } } }
+    } | { acc = NONE } }
   }
   acc
 }
