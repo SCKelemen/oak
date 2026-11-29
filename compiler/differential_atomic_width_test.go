@@ -1,0 +1,343 @@
+package compiler
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/semir"
+	"github.com/SCKelemen/oak/typechecker"
+)
+
+// An atomic cell holds values of its carrier, so every atomic operation
+// computes in the carrier's width (docs/spec/65-machine-memory.md sections
+// 1, 4 and 8): the interpreter and the compiled C must agree on what a cell
+// holds and what an operation returns at and across the wrap point of every
+// carrier. The interpreter's cell once had no carrier — it was an int64 —
+// so a u32 cell holding 16 that was given 2^32 - 8 held 2^32 + 8 there and 8
+// in the compiled program, and `oak prove`, which runs the interpreter,
+// refuted a theorem the program satisfies and decided one it violates.
+
+// atomicWidthCarrier is one row of the carrier table: the type T of an
+// Atomic[T], and its width.
+type atomicWidthCarrier struct {
+	name string
+	bits uint
+}
+
+// atomicWidthCarriers are the carriers a program can declare a cell of.
+// TestAtomicWidthTableCoversEveryCarrier holds the table to the type
+// checker's own list.
+var atomicWidthCarriers = []atomicWidthCarrier{
+	{"u8", 8}, {"u16", 16}, {"u32", 32}, {"u64", 64},
+	{"i8", 8}, {"i16", 16}, {"i32", 32}, {"i64", 64},
+}
+
+func (c atomicWidthCarrier) signed() bool { return c.name[0] == 'i' }
+
+// mask keeps the low bits of the carrier: the model of every operation is
+// arithmetic on N-bit patterns, which is the same for both signs.
+func (c atomicWidthCarrier) mask(pattern uint64) uint64 {
+	if c.bits >= 64 {
+		return pattern
+	}
+	return pattern & (uint64(1)<<c.bits - 1)
+}
+
+// literal spells the carrier value with the given bit pattern. A signed value
+// is written through the `bits` conversion from the unsigned type of its
+// width (docs/spec/20-types.md section 11.1), so the minimum needs no
+// negative literal.
+func (c atomicWidthCarrier) literal(pattern uint64) string {
+	pattern = c.mask(pattern)
+	if c.signed() {
+		return fmt.Sprintf("%s_bits_u%d(u%d(%d))", c.name, c.bits, c.bits, pattern)
+	}
+	return fmt.Sprintf("%s(%d)", c.name, pattern)
+}
+
+// value prints the carrier value with the given bit pattern for a message.
+func (c atomicWidthCarrier) value(pattern uint64) string {
+	pattern = c.mask(pattern)
+	if c.signed() {
+		shift := 64 - c.bits
+		return fmt.Sprint(int64(pattern<<shift) >> shift)
+	}
+	return fmt.Sprint(pattern)
+}
+
+// atomicBuiltinSurface is every atomic builtin, by operation, found by
+// asking the semantic descriptor for each operation at each order rather
+// than by repeating its list.
+type atomicBuiltinSurface struct {
+	loads, stores, fetchAdds, exchanges, compareExchanges, fences []string
+}
+
+func atomicBuiltins(t *testing.T) atomicBuiltinSurface {
+	t.Helper()
+	orders := []string{"relaxed", "acquire", "release", "acq_rel", "seq_cst"}
+	var surface atomicBuiltinSurface
+	add := func(name string) {
+		spec, isBuiltin := semir.LookupAtomicBuiltin(name)
+		if !isBuiltin {
+			return
+		}
+		switch spec.Kind {
+		case semir.AtomicBuiltinLoad:
+			surface.loads = append(surface.loads, name)
+		case semir.AtomicBuiltinStore:
+			surface.stores = append(surface.stores, name)
+		case semir.AtomicBuiltinFetchAdd:
+			surface.fetchAdds = append(surface.fetchAdds, name)
+		case semir.AtomicBuiltinExchange:
+			surface.exchanges = append(surface.exchanges, name)
+		case semir.AtomicBuiltinCompareExchange:
+			surface.compareExchanges = append(surface.compareExchanges, name)
+		case semir.AtomicBuiltinFence:
+			surface.fences = append(surface.fences, name)
+		default:
+			t.Fatalf("%s is an atomic builtin of a kind this table does not cover", name)
+		}
+	}
+	for _, order := range orders {
+		for _, operation := range []string{"load", "store", "fetch_add", "exchange", "fence"} {
+			add("atomic_" + operation + "_" + order)
+		}
+		for _, failure := range orders {
+			add("atomic_compare_exchange_" + order + "_" + failure)
+		}
+		// Fetch-add is the one arithmetic read-modify-write. Another one
+		// wraps at the carrier width too and belongs in this table.
+		for _, operation := range []string{"fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "fetch_nand", "fetch_min", "fetch_max", "add_fetch", "sub_fetch"} {
+			if _, isBuiltin := semir.LookupAtomicBuiltin("atomic_" + operation + "_" + order); isBuiltin {
+				t.Fatalf("atomic_%s_%s is a builtin: add its operation to atomicWidthProgram", operation, order)
+			}
+		}
+	}
+	// docs/spec/65-machine-memory.md sections 3 and 4: 3 loads, 3 stores, 5
+	// fetch-adds, 5 exchanges, 9 compare-exchanges, 4 fences.
+	counts := []int{len(surface.loads), len(surface.stores), len(surface.fetchAdds), len(surface.exchanges), len(surface.compareExchanges), len(surface.fences)}
+	if fmt.Sprint(counts) != "[3 3 5 5 9 4]" {
+		t.Fatalf("the atomic builtin surface is %v by operation, want [3 3 5 5 9 4]: %+v", counts, surface)
+	}
+	return surface
+}
+
+// atomicWidthProgram is one carrier's program and the description of each of
+// its checks. Every check stores a start value, performs one operation and
+// loads the cell, and holds what the operation returned and what the cell
+// then holds to the value that N-bit arithmetic gives. main returns how many
+// checks passed before the first that did not, which is the number of checks
+// when the lane is right.
+//
+// The cells are every kind of atomic storage and path: a named local cell, a
+// named global cell, an element of an array lent as a span, a field of a
+// record in an array lent as a span, and an element of a global record's
+// array. The operations rotate through every builtin spelling.
+func atomicWidthProgram(carrier atomicWidthCarrier, surface atomicBuiltinSurface) (string, []string) {
+	T := carrier.name
+	half := uint64(1) << (carrier.bits - 1) // the signed minimum's pattern
+	top := carrier.mask(^uint64(0))         // the unsigned maximum's pattern, and -1
+
+	var body strings.Builder
+	var checks []string
+	uses := map[string]int{}
+	next := func(names []string) string {
+		name := names[uses[names[0]]%len(names)]
+		uses[names[0]]++
+		return name
+	}
+	// check emits one check: store start in the cell at place, perform the
+	// operation, load the cell, and compare what the operation returned and
+	// what the cell holds with the model's values.
+	check := func(place, what string, start uint64, operation string, returned, held uint64) {
+		k := len(checks) + 1
+		fmt.Fprintf(&body, "  %s(%s, %s)\n", next(surface.stores), place, carrier.literal(start))
+		fmt.Fprintf(&body, "  r%d: %s = %s\n", k, T, operation)
+		fmt.Fprintf(&body, "  h%d: %s = %s(%s)\n", k, T, next(surface.loads), place)
+		fmt.Fprintf(&body, "  passed = tally(passed, u32(%d), r%d == %s && h%d == %s)\n", k, k, carrier.literal(returned), k, carrier.literal(held))
+		checks = append(checks, fmt.Sprintf("%s on %s holding %s: want %s returned and %s held", what, place, carrier.value(start), carrier.value(returned), carrier.value(held)))
+	}
+
+	for _, place := range []string{"local_cell", "global_cell", "cells[1]", "recs[1].hits", "global_rec.lanes[1]"} {
+		// Fetch-add at and across each wrap point: the unsigned maximum
+		// (which is -1), the signed maximum, the signed minimum, zero.
+		for _, c := range []struct{ start, delta uint64 }{
+			{top - 1, 1},    // up to the unsigned maximum; -2 + 1
+			{top, 1},        // across it to zero; -1 + 1
+			{half - 2, 1},   // up to the signed maximum
+			{half - 1, 1},   // across it to the signed minimum
+			{half + 1, top}, // down to the signed minimum: + -1
+			{half, top},     // across it to the signed maximum
+			{0, top},        // zero + -1; zero + the unsigned maximum
+			{16, top - 7},   // the reported case: 16 + (2^N - 8) is 8
+			{half, half},    // the signed minimum twice; 2^(N-1) twice
+			{top, top},      // -1 + -1; the unsigned maximum twice
+		} {
+			name := next(surface.fetchAdds)
+			check(place, fmt.Sprintf("%s adding %s", name, carrier.value(c.delta)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.delta)), c.start, c.start+c.delta)
+		}
+		for _, c := range []struct{ start, value uint64 }{
+			{0, top}, {top, half}, {half, half - 1}, {half - 1, 0}, {1, top - 1},
+		} {
+			name := next(surface.exchanges)
+			check(place, fmt.Sprintf("%s writing %s", name, carrier.value(c.value)), c.start,
+				fmt.Sprintf("%s(%s, %s)", name, place, carrier.literal(c.value)), c.start, c.value)
+		}
+		// A compare-exchange that expects what the cell holds writes the
+		// desired value; one that does not leaves the cell alone. Both
+		// return the value observed.
+		for _, c := range []struct{ start, expected, desired uint64 }{
+			{top, top, 0}, {0, 0, half}, {half, half, half - 1}, {half - 1, half - 1, top}, {1, 1, top - 1},
+			{top, top - 1, 0}, {0, top, 1}, {half, half - 1, top}, {half - 1, half, 0},
+		} {
+			name := next(surface.compareExchanges)
+			held := c.start
+			if c.expected == c.start {
+				held = c.desired
+			}
+			check(place, fmt.Sprintf("%s expecting %s, desiring %s", name, carrier.value(c.expected), carrier.value(c.desired)), c.start,
+				fmt.Sprintf("%s(%s, %s, %s)", name, place, carrier.literal(c.expected), carrier.literal(c.desired)), c.start, held)
+		}
+	}
+
+	// The reported shape: the delta is itself a wrapped value of the
+	// carrier, the operations are in functions that borrow the storage as a
+	// span, and the loaded value is used before anything narrows it.
+	for _, c := range []struct{ storage, drop, units string }{
+		{"reported_cells", "drop", "units"},
+		{"reported_recs", "drop_field", "units_field"},
+	} {
+		k := len(checks) + 1
+		place := c.storage + "[0]"
+		if c.storage == "reported_recs" {
+			place += ".hits"
+		}
+		fmt.Fprintf(&body, "  %s(%s, %s)\n", next(surface.stores), place, carrier.literal(16))
+		fmt.Fprintf(&body, "  r%d: %s = %s(span(&%s))\n", k, T, c.drop, c.storage)
+		fmt.Fprintf(&body, "  h%d: %s = %s(span(&%s))\n", k, T, c.units, c.storage)
+		fmt.Fprintf(&body, "  passed = tally(passed, u32(%d), r%d == %s && h%d == %s)\n", k, k, carrier.literal(16), k, carrier.literal(1))
+		checks = append(checks, fmt.Sprintf("%s(span(&%s)) on a cell holding 16, then %s: want 16 returned and one unit of 8 left", c.drop, c.storage, c.units))
+	}
+
+	var fences strings.Builder
+	for _, fence := range surface.fences {
+		fmt.Fprintf(&fences, "  %s()\n", fence)
+	}
+	// The report counted units with a shift; `>>` takes unsigned operands
+	// only, so a signed carrier divides.
+	units := ">> " + T + "(3)"
+	if carrier.signed() {
+		units = "/ EIGHT"
+	}
+	program := fmt.Sprintf(`
+EIGHT: %[1]s = 8
+
+Rec: type = struct {
+  pad: u32
+  hits: Atomic[%[1]s]
+  lanes: [2]Atomic[%[1]s]
+}
+
+global_cell: Atomic[%[1]s]
+global_rec: Rec
+
+tally: (passed: u32, k: u32, ok: Bool): u32 = (passed + u32(1) == k && ok) ? k | passed
+
+drop: (cells: [*]Atomic[%[1]s]): %[1]s {
+  atomic_fetch_add_relaxed(cells[0], %[1]s(0) - EIGHT)
+}
+
+units: (cells: [*]Atomic[%[1]s]): %[1]s {
+  atomic_load_relaxed(cells[0]) %[4]s
+}
+
+drop_field: (recs: [*]Rec): %[1]s {
+  atomic_fetch_add_relaxed(recs[0].hits, %[1]s(0) - EIGHT)
+}
+
+units_field: (recs: [*]Rec): %[1]s {
+  atomic_load_relaxed(recs[0].hits) %[4]s
+}
+
+main: (): i32 {
+  local_cell: Atomic[%[1]s]
+  lent_cells: [2]Atomic[%[1]s]
+  cells: [*]Atomic[%[1]s] = span(&lent_cells)
+  lent_recs: [2]Rec
+  recs: [*]Rec = span(&lent_recs)
+  reported_cells: [1]Atomic[%[1]s]
+  reported_recs: [1]Rec
+  passed: u32 = 0
+%[2]s%[3]s  i32_bits_u32(passed)
+}
+`, T, fences.String(), body.String(), units)
+	return program, checks
+}
+
+// Every carrier, every atomic builtin, every kind of atomic storage: the
+// compiled C and the interpreter pass every check of the carrier's program.
+func TestDifferentialAtomicCarrierWidth(t *testing.T) {
+	surface := atomicBuiltins(t)
+	for _, carrier := range atomicWidthCarriers {
+		t.Run(carrier.name, func(t *testing.T) {
+			src, checks := atomicWidthProgram(carrier, surface)
+			if len(checks) > 255 {
+				t.Fatalf("%d checks do not fit the exit status", len(checks))
+			}
+			report := func(lane string, passed int64) {
+				t.Helper()
+				if passed == int64(len(checks)) {
+					return
+				}
+				if passed < 0 || passed > int64(len(checks)) {
+					t.Errorf("%s: main returned %d, want %d (every check passed)", lane, passed, len(checks))
+					return
+				}
+				t.Errorf("%s: check %d of %d failed: %s", lane, passed+1, len(checks), checks[passed])
+			}
+			_, compiled, abnormal := buildAndRunOutput(t, "atomic_width_"+carrier.name, src)
+			if abnormal {
+				t.Fatalf("the compiled program trapped")
+			}
+			report("compiled C", int64(compiled))
+			report("interpreter", interpretChecked(t, src))
+		})
+	}
+}
+
+// The carrier table is held to the type checker's own list
+// (typechecker.IsAtomicCarrier), so a carrier added there fails here until
+// the table runs it. The checker folds the surface aliases onto their
+// carriers and so also admits `Atomic[byte]` and `Atomic[rune]` (and a
+// refinement of a carrier, as its base); no lane runs a cell declared that
+// way yet — the C backend and the interpreter both read the carrier by its
+// own spelling (semir.AtomicCarrierAllowed) — so those spellings have no
+// compiled result to hold the interpreter to and are not rows of the table.
+// They become rows when a lane reads them.
+func TestAtomicWidthTableCoversEveryCarrier(t *testing.T) {
+	inTable := map[string]bool{}
+	for _, carrier := range atomicWidthCarriers {
+		inTable[carrier.name] = true
+		if !typechecker.IsAtomicCarrier(&typechecker.PrimitiveType{Name: carrier.name}) {
+			t.Errorf("the type checker does not admit Atomic[%s], a row of the carrier table", carrier.name)
+		}
+		if bits := typechecker.PrimitiveBits(carrier.name); uint(bits) != carrier.bits {
+			t.Errorf("%s is %d bits wide, the carrier table says %d", carrier.name, bits, carrier.bits)
+		}
+	}
+	aliases := map[string]bool{"byte": true, "rune": true}
+	for _, name := range []string{
+		"u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
+		"int", "uint", "ptr", "uptr", "byte", "rune",
+		"f16", "bf16", "f32", "f64", "f8e4m3", "f8e5m2",
+	} {
+		if typechecker.IsAtomicCarrier(&typechecker.PrimitiveType{Name: name}) && !inTable[name] && !aliases[name] {
+			t.Errorf("the type checker admits Atomic[%s], which the carrier table does not run", name)
+		}
+		if semir.AtomicCarrierAllowed(name) != inTable[name] {
+			t.Errorf("the lanes read Atomic[%s] as a cell: %v; a row of the carrier table: %v", name, semir.AtomicCarrierAllowed(name), inTable[name])
+		}
+	}
+}

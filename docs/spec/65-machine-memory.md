@@ -197,6 +197,17 @@ source builtin: it is legal at every RMW order (the `rmw` row of
 `atomic_exchange_explicit`, and is exercised end to end by the zero-copy
 receive path (`compiler/e2e_zero_copy_test.go`, `compiler/e2e_atomic_fields_test.go`).
 
+A cell holds only values of its carrier, and a read-modify-write computes in
+the carrier's width: `atomic_fetch_add` leaves `old + value` reduced mod `2^N`
+in an `N`-bit cell, in two's complement for a signed carrier. It never traps,
+has no undefined result and never widens the cell. This is the wrap `+` has on
+the carrier itself (`20-types.md` §11.1) and the one C11 gives
+`atomic_fetch_add_explicit` on `_Atomic(T)` (C11 7.17.7.5): a `u32` cell
+holding 16 that is given `2^32 - 8` holds 8. Every realization computes it so;
+`compiler/differential_atomic_width_test.go` holds the interpreter and the
+compiled C to the same values for every carrier and operation, at and across
+each wrap point.
+
 ## 5. Effects and shared semantic authority
 
 Atomic operations project into the effect axis as:
@@ -320,8 +331,22 @@ loop is.
 
 ## 8. Reference evaluator
 
-The Go evaluator keeps one persistent `sync/atomic.Int64` cell per Oak atomic
-cell. It executes load/store/fetch-add and sequential strong-CAS value semantics.
+The Go evaluator keeps one persistent cell per Oak atomic cell
+(`object.AtomicCell`, over a `sync/atomic.Int64`). It executes
+load/store/exchange/fetch-add and sequential strong-CAS value semantics.
+
+The cell records its carrier: the `T` of the `Atomic[T]` in the declaration
+that creates it — a named cell's annotation, an array's element type, a record
+field's declared type — which is where the C lowering takes `_Atomic(T)` from.
+A cell is never copied or converted (§1), so that is the carrier of every
+operation that reaches it. Every value that enters the cell is reduced to the
+carrier first (the low `N` bits, sign-extended for a signed carrier): the value
+of a store or an exchange, both operands of a compare-exchange, and the sum of
+a fetch-add. A loaded or returned value is therefore always a carrier value,
+and a fetch-add wraps where the compiled cell wraps (§4). The evaluator's
+integers are otherwise 64 bits wide, so a cell without a carrier would hold
+`2^32 + 8` where a `u32` cell holds 8.
+
 Go atomics over-strengthen several Oak order variants, so the evaluator is not
 a weak-memory oracle. Exact order behavior belongs to generated-C/ISA tests and
 the formal memory model.
@@ -374,6 +399,9 @@ Acceptance spans the whole executable stack:
   zero-allocation;
 - evaluator tests execute both success and mismatch paths, including returned
   observed values and unchanged-on-failure storage;
+- the evaluator and the compiled C are compared on every carrier and every
+  atomic operation at and across the carrier's wrap point, for both signs, on
+  every kind of atomic storage (`compiler/differential_atomic_width_test.go`);
 - generated C is checked for strong C11 CAS, exact order constants, no heap
   calls, and no runtime order dispatch;
 - native C execution validates CAS success/failure semantics;
