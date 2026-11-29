@@ -2708,8 +2708,10 @@ the discipline requires. The AArch64 backend also emits a direct sibling jump
 for a result-position call to another member of a recursive group when its
 arguments fit in up to eight integer registers and its integer or Boolean
 result matches the caller's. The caller evaluates arguments in order, restores
-its frame and transfers control with `b`. A member whose only calls are such
-jumps can keep the incoming register homes and omit the frame. Both the system
+its frame and transfers control with `b`. A function outside the group whose
+entire result is a direct call to a member can enter the group the same way.
+A function whose only calls are such jumps can keep its incoming register
+homes and omit the frame. Both the system
 linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
 mixed native build uses the portable C trampoline.
