@@ -16,11 +16,12 @@ import (
 // A theorem that evaluates a function returning an instance of a generic
 // sum type. The checker resolves each constructor to an instantiation and
 // names it by a symbol (`Option_u32`); the interpreter holds the
-// declaration (`Option`) and finds it through the checker's record of that
-// symbol (docs/spec/30-adts-patterns.md section 1a). Handed the symbol
-// alone it had no such type, and every theorem here was left open with
-// `unknown ADT type: Option_u32`, as were five laws of the standard library
-// under spec/oak (stdlib_sort, stdlib_varint, stdlib_encoding).
+// declaration (`Option`), which the checker names beside the symbol
+// (TypeChecker.VariantNames, docs/spec/30-adts-patterns.md section 1a).
+// Handed the symbol alone the interpreter had no such type, and every
+// theorem here was left open with `unknown ADT type: Option_u32`, as were
+// five laws of the standard library under spec/oak (stdlib_sort,
+// stdlib_varint, stdlib_encoding).
 //
 // The instances are the prelude's Option and Result, the latter over an
 // error type the package declares, and a template of the package's own at
@@ -86,8 +87,9 @@ main: (): i32 = 0
 
 // Instantiations whose symbols cannot be read back as text
 // (docs/spec/20-types.md section 11.2). Label[A, B] and Label_A[B] share the
-// spelling `Label_A_B`, so one of them has an allocated symbol; the package
-// declares a Wrap_u8 of its own, so Wrap[u8] has one too; and
+// spelling `Label_A_B`, so one of them has an allocated symbol. The package
+// declares a Wrap_u8 of its own, so Wrap[u8] has an allocated symbol too
+// (TestProveGenericVariantDeclaration has that shape by itself), and
 // Wrap[Wrap[u8]] nests that symbol in its own.
 const sharedSpellingLaws = `
 A: type = First | Last
@@ -103,19 +105,12 @@ one: (x: u8): Label[A, B] = x == u8(0) ? .None | .Small(x)
 two: (x: u8): Label_A[B] = x == u8(0) ? .Missing | .Large(u16(x))
 
 sum: (x: u8): Wrap[u8] = x == u8(0) ? .Empty | .Item(x)
-local: (x: u8): Wrap_u8 = x == u8(0) ? .Other | .Local
 
 inner: (x: u8): Wrap[Wrap[u8]] = x == u8(0) ? .Empty | .Item(sum(x))
 
 shared_spelling: theorem (x: u8) {
   a: Bool = one(x) ? | .Small(n) => n == x | .None => x == u8(0)
   b: Bool = two(x) ? | .Large(n) => n == u16(x) | .Missing => x == u8(0)
-  a && b
-}
-
-declared_spelling: theorem (x: u8) {
-  a: Bool = sum(x) ? | .Item(n) => n == x | .Empty => x == u8(0)
-  b: Bool = local(x) == .Local || x == u8(0)
   a && b
 }
 
@@ -224,12 +219,10 @@ func TestGenericSumInstancesAreDecided(t *testing.T) {
 
 func TestInstantiationsThatShareASpellingAreDecided(t *testing.T) {
 	model := check(t, sharedSpellingLaws)
-	allDecided(t, model, "shared_spelling", "declared_spelling", "nested_instance")
+	allDecided(t, model, "shared_spelling", "nested_instance")
 	valuesOf(t, model,
 		[2]string{"one(u8(4))", "Label.Small(4)"},
 		[2]string{"two(u8(6))", "Label_A.Large(6)"},
-		[2]string{"sum(u8(5))", "Wrap.Item(5)"},
-		[2]string{"local(u8(1))", "Wrap_u8.Local"},
 		[2]string{"inner(u8(5))", "Wrap.Item(Wrap.Item(5))"},
 	)
 	// The fixture is what it says: the two tuples that share a spelling
