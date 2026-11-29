@@ -256,6 +256,7 @@ import Oak.Stdlib.Utf8Laws
 import Oak.Stdlib.Utf8SequenceLaws
 import Oak.Stdlib.Utf8ScanLaws
 import Oak.Stdlib.StringsExtracted
+import Oak.Stdlib.StringsUtf16WriteLaws
 import Oak.Stdlib.StringsUtf32WriteLaws
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws

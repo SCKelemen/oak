@@ -116,16 +116,26 @@ pub utf8_encode: (dst: [*]u8, offset: u32, value: u32): Result[u32, TextError] {
     }
   }
 }
+utf16_high_surrogate: (rest: u32): u16 = u16_trunc_u32(u32(55296) + (rest >> u32(10)))
+utf16_low_surrogate: (rest: u32): u16 = u16_trunc_u32(u32(56320) + (rest & u32(1023)))
+
+// The caller has checked the scalar and reserved its one or two code units.
+utf16_store_scalar: (dst: [*]u16, offset: u32, value: u32): u32 {
+  value < u32(65536) ? {
+    dst[offset] = u16_trunc_u32(value)
+    u32(1)
+  } | {
+    rest: u32 = value - u32(65536)
+    dst[offset] = utf16_high_surrogate(rest)
+    dst[offset + u32(1)] = utf16_low_surrogate(rest)
+    u32(2)
+  }
+}
 pub utf16_encode: (dst: [*]u16, offset: u32, value: u32): Result[u32, TextError] {
   !utf8.is_scalar(value) ? { .Err(.InvalidScalar) } | {
-    width: u32 = utf16_width(value)
-    !bytes.range_fits(len(dst), offset, width) ? { .Err(.DestinationTooSmall) } | {
-      width == u32(1) ? { dst[offset] = u16_trunc_u32(value) } | {
-        rest: u32 = value - u32(65536)
-        dst[offset] = u16_trunc_u32(u32(55296) + (rest >> u32(10)))
-        dst[offset + u32(1)] = u16_trunc_u32(u32(56320) + (rest & u32(1023)))
-      }
-      .Ok(width)
+    !bytes.range_fits(len(dst), offset, utf16_width(value)) ? { .Err(.DestinationTooSmall) } | {
+      written: u32 = utf16_store_scalar(dst, offset, value)
+      .Ok(written)
     }
   }
 }
@@ -219,16 +229,24 @@ pub utf8_to_utf16: (dst: [*]u16, src: []u8): Result[u32, TextError] {
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = utf8_validated_scalar(src, at)
-        written: Result[u32, TextError] = utf16_encode(dst, out, item.value)
-        assert(text_result_ok(written))
-        out = out + text_result_value(written)
-        at = item.next
+      // Only ASCII can use one UTF-16 unit per validated UTF-8 byte.
+      needed == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          dst[at] = u16(src[at])
+          at = at + u32(1)
+        }
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          written: u32 = utf16_store_scalar(dst, out, item.value)
+          out = out + written
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }
@@ -1319,34 +1337,48 @@ pub utf8_to_utf16_bytes_size: (src: []u8): Result[u32, TextError] {
   }
 }
 
+// Write one unit into the capacity already checked by the converter.
+utf16_store_bytes: (dst: [*]u8, out: u32, unit: u16, big_endian: Bool): () {
+  lo: u8 = u8_trunc_u16(unit)
+  hi: u8 = u8_trunc_u16(unit >> u16(8))
+  big_endian ? {
+    dst[out] = hi
+    dst[out + u32(1)] = lo
+  } | {
+    dst[out] = lo
+    dst[out + u32(1)] = hi
+  }
+}
+
 pub utf8_to_utf16_bytes: (dst: [*]u8, src: []u8, big_endian: Bool): Result[u32, TextError] {
   measured: Result[u32, TextError] = utf8_to_utf16_bytes_size(src)
   !text_result_ok(measured) ? { measured } | {
     needed: u32 = text_result_value(measured)
     needed > len(dst) ? { .Err(.DestinationTooSmall) } | {
-      at: u32 = 0
-      out: u32 = 0
-      while at < len(src) {
-        item: TextScalar = utf8_validated_scalar(src, at)
-        units: [2]u16
-        pair: [*]u16 = span(&units)
-        width: u32 = text_result_value(utf16_encode(pair, u32(0), item.value))
-        i: u32 = 0
-        while i < width {
-          unit: u32 = u32(pair[i])
-          big_endian ? {
-            dst[out] = u8_trunc_u32(unit >> u32(8))
-            dst[out + u32(1)] = u8_trunc_u32(unit & u32(255))
-          } | {
-            dst[out] = u8_trunc_u32(unit & u32(255))
-            dst[out + u32(1)] = u8_trunc_u32(unit >> u32(8))
-          }
-          out = out + u32(2)
-          i = i + u32(1)
+      needed / u32(2) == len(src) ? {
+        at: u32 = 0
+        while at < len(src) {
+          utf16_store_bytes(dst, at * u32(2), u16(src[at]), big_endian)
+          at = at + u32(1)
         }
-        at = item.next
+      } | {
+        at: u32 = 0
+        out: u32 = 0
+        while at < len(src) {
+          item: TextScalar = utf8_validated_scalar(src, at)
+          item.value < u32(65536) ? {
+            utf16_store_bytes(dst, out, u16_trunc_u32(item.value), big_endian)
+            out = out + u32(2)
+          } | {
+            rest: u32 = item.value - u32(65536)
+            utf16_store_bytes(dst, out, utf16_high_surrogate(rest), big_endian)
+            utf16_store_bytes(dst, out + u32(2), utf16_low_surrogate(rest), big_endian)
+            out = out + u32(4)
+          }
+          at = item.next
+        }
       }
-      .Ok(out)
+      .Ok(needed)
     }
   }
 }
