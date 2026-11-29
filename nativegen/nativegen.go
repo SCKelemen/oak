@@ -354,6 +354,7 @@ type recordLayout struct {
 	// returned by value on the native lane (AAPCS64 flattens the lane
 	// array into the composite's members, an HFA question v1 leaves to C).
 	hasVec bool
+	hfa    homogeneousFloats
 	fields map[string]recordField
 	order  []string
 	// A tagged union (ADT) is a synthetic record: the u32 field "tag" at
@@ -434,48 +435,42 @@ type recordParam struct {
 // isHFA reports a homogeneous floating-point aggregate (all fields one
 // float type, at most four): AAPCS64 passes it in v registers, which v1
 // leaves to the C backend.
-func (l *recordLayout) isHFA() bool {
-	_, members := l.hfaMembers()
-	return members != 0
+func (l *recordLayout) isHFA() bool { return l.hfa.members != 0 }
+
+// AAPCS64 counts the fundamental floats of the full composite. Nested
+// records already have their classification when their parent is placed.
+type homogeneousFloats struct {
+	bits    uint8
+	members uint8
 }
 
-// AAPCS64 counts the fundamental float members of the entire composite.
-// Nested structs and the C vector wrapper's lane array are transparent.
-func (l *recordLayout) hfaMembers() (scalar, int64) {
-	var fundamental scalar
-	var members int64
+func (l *recordLayout) classifyFloats() homogeneousFloats {
+	var aggregate homogeneousFloats
 	for _, name := range l.order {
 		field := l.fields[name]
-		member, count := hfaMember(field)
-		if !member.isFloat || count == 0 || count > 4-members || (members != 0 && member != fundamental) {
-			return scalar{}, 0
+		var element homogeneousFloats
+		switch {
+		case field.layout != nil:
+			element = field.layout.hfa
+		case field.typ.isVec && field.typ.laneFloat:
+			element = homogeneousFloats{uint8(field.typ.laneBits), uint8(field.typ.lanes)}
+		case field.typ.isFloat:
+			element = homogeneousFloats{uint8(field.typ.bits), 1}
+		default:
+			return homogeneousFloats{}
 		}
-		fundamental = member
-		members += count
-	}
-	return fundamental, members
-}
-
-func hfaMember(field recordField) (scalar, int64) {
-	if field.kind == fieldRecord {
-		return field.layout.hfaMembers()
-	}
-	count := int64(1)
-	if field.kind == fieldArray {
-		count = field.length
-	}
-	if field.typ.isVec && field.typ.laneFloat {
-		lane := scalars["f32"]
-		if field.typ.laneBits == 64 {
-			lane = scalars["f64"]
+		count := int64(1)
+		if field.kind == fieldArray {
+			count = field.length
 		}
-		lanes := int64(field.typ.lanes)
-		if count > 4/lanes {
-			return scalar{}, 0
+		if element.members == 0 || count > int64((4-aggregate.members)/element.members) ||
+			(aggregate.members != 0 && element.bits != aggregate.bits) {
+			return homogeneousFloats{}
 		}
-		return lane, count * lanes
+		aggregate.bits = element.bits
+		aggregate.members += uint8(count) * element.members
 	}
-	return field.typ, count
+	return aggregate
 }
 
 // arrayLayout is an owned array of scalars `[N]T` seen as a value: the
@@ -492,6 +487,7 @@ func (g *generator) arrayLayout(elem scalar, length int64) *recordLayout {
 	rep := fieldRepresentations[elem.name]
 	size := int64(rep.Size) * length
 	layout := &recordLayout{name: key, size: size, align: int64(rep.Alignment), hasFloat: elem.isFloat, fields: map[string]recordField{"": {kind: fieldArray, typ: elem, length: length, size: size}}, order: []string{""}}
+	layout.hfa = layout.classifyFloats()
 	g.layouts[key] = layout
 	return layout
 }
@@ -731,6 +727,7 @@ func (g *generator) layoutOf(name string) (*recordLayout, error) {
 	}
 	layout.size = int64(placed.Size)
 	layout.align = int64(placed.Alignment)
+	layout.hfa = layout.classifyFloats()
 	g.layouts[name] = layout
 	return layout, nil
 }
