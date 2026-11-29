@@ -131,8 +131,12 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibUrl' -count=1
       - name: Test sync
         run: go test ./compiler -run 'TestE2EStdlibSync|TestStdlibSync' -count=1 && go test ./testrunner -run 'TestSyncExample' -count=1
-      - name: Test path
-        run: go test ./compiler -run 'TestE2EStdlibPath' -count=1
+      - name: Test paths against Go and replay lexical directory walks
+        run: |
+          go test ./compiler -run 'TestE2EStdlibPath' -count=1
+          go run . test --sanitize --run '^(Test|Property)PathNames$' --seed 42 examples/text
+          go run . test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text
+          go run . test --sanitize --fuzz '^FuzzPathNames$' --seed 42 --runs 1000 examples/text
       - name: Test the testing packages (planted bugs, replay, determinism, real threads)
         run: go test ./compiler -run 'TestE2ETesting(Simulation|Stress)' -count=1 && go test ./testrunner -run 'TestTesting' -count=1
       - name: Check formatting

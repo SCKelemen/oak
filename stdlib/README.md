@@ -1935,6 +1935,31 @@ callers slice themselves (a function may not return a view); the base of an
 empty path is the empty range where Go spells `.`. `path_is_abs` tests the
 leading slash.
 
+`path_is_local(src)` checks a nonempty relative slash path. It tracks
+directory depth through ordinary names and parent components. A parent
+step above the starting directory returns false, even if later components
+descend again. `path_valid_fs_name(src)` accepts `.` or a UTF-8 sequence
+of nonempty slash-separated names, each different from `.` and `..`.
+Both predicates use constant working storage and read the input directly.
+
+| Input | `path_is_local` | `path_valid_fs_name` |
+| --- | --- | --- |
+| `.` or `assets/icons` | true | true |
+| `assets/../icons` or `assets//icons` | true | false |
+| `assets/../../icons` or `/icons` | false | false |
+| One byte `0xff` | true | false |
+
+Only slash separates elements on every host. Backslash, colon and NUL are
+ordinary bytes under these lexical rules. Filesystem access, symlink
+resolution, and host filename rules are separate operations.
+[Go slash locality](https://go.dev/src/internal/filepathlite/path.go) · [Go filesystem names](https://go.dev/src/io/fs/fs.go)
+
+To replay generated path walks, run
+`oak test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text`.
+For arbitrary byte inputs, run
+`oak test --sanitize --fuzz '^FuzzPathNames$' --seed 42 --runs 1000 examples/text`.
+[Runnable examples](../examples/text/path_names_test.oak)
+
 `path_match(pattern, name)` is Go's `path.Match`: `*` any run of non-slash
 characters, `?` one non-slash character (a whole UTF-8 scalar, as Go matches
 runes), `[class]` and `[^class]` with `lo-hi` ranges and `\` escapes, `\c`

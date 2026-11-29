@@ -186,6 +186,56 @@ pub path_ext: (src: []u8): PathRange {
   path_range(found, n)
 }
 
+path_component_end: (src: []u8, at: u32): u32 {
+  i: u32 = at
+  while i < len(src) && src[i] != u8(47) { i = i + u32(1) }
+  i
+}
+
+PathElement: type = Empty | Current | Parent | Name
+
+// The caller supplies the bounds of one slash-delimited element.
+path_element: (src: []u8, start: u32, end: u32): PathElement {
+  width: u32 = end - start
+  width == u32(0) ? .Empty |
+    width == u32(1) && src[start] == u8(46) ? .Current |
+    width == u32(2) && src[start] == u8(46) && src[start + u32(1)] == u8(46) ? .Parent | .Name
+}
+
+// Lexical locality under slash semantics. Depth counts ordinary components
+// that a later ".." can consume. No cleaned path or filesystem access is needed.
+pub path_is_local: (src: []u8): Bool {
+  len(src) == u32(0) || path_is_abs(src) ? { return false }
+  at: u32 = 0
+  depth: i64 = 0
+  while depth >= i64(0) && at < len(src) {
+    end: u32 = path_component_end(src, at)
+    depth = path_element(src, at, end) ?
+      | .Parent => depth - i64(1)
+      | .Name => depth + i64(1)
+      | _ => depth
+    at = end
+    at < len(src) ? { at = at + u32(1) }
+  }
+  depth >= i64(0)
+}
+
+// A Go io/fs name is "." or a sequence of ordinary UTF-8 elements.
+pub path_valid_fs_name: (src: []u8): Bool {
+  n: u32 = len(src)
+  n == u32(0) || src[n - u32(1)] == u8(47) ? { return false }
+  n == u32(1) && src[0] == u8(46) ? { return true }
+  at: u32 = 0
+  ordinary: Bool = true
+  while ordinary && at < n {
+    end: u32 = path_component_end(src, at)
+    ordinary = path_element(src, at, end) ? | .Name => true | _ => false
+    at = end
+    at < n ? { at = at + u32(1) }
+  }
+  ordinary && is_valid_utf8(src)
+}
+
 // path_next_component: the next non-empty slash-separated component at or
 // after `begin`, None when only slashes remain. Iterate with `range.end`.
 pub path_next_component: (src: []u8, begin: u32): Option[PathRange] {
@@ -193,9 +243,7 @@ pub path_next_component: (src: []u8, begin: u32): Option[PathRange] {
   start: u32 = begin
   while start < n && src[start] == u8(47) { start = start + u32(1) }
   start >= n ? { .None } | {
-    end: u32 = start
-    while end < n && src[end] != u8(47) { end = end + u32(1) }
-    .Some(path_range(start, end))
+    .Some(path_range(start, path_component_end(src, start)))
   }
 }
 
@@ -403,12 +451,6 @@ pub path_match: (pattern: []u8, name: []u8): Result[Bool, PathError] {
 // position is exhausted when it exceeds the length. Empty components count
 // (`a//b` has three, and an absolute path has an empty first one), so both
 // sides must agree on the slash structure, exactly as `path_match` does.
-
-path_component_end: (src: []u8, at: u32): u32 {
-  i: u32 = at
-  while i < len(src) && src[i] != u8(47) { i = i + u32(1) }
-  i
-}
 
 path_component_next: (src: []u8, at: u32): u32 = path_component_end(src, at) + u32(1)
 
