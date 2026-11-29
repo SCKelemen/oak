@@ -39,7 +39,9 @@ Import `"path"` for lexical operations on slash-separated paths and `"url"` for 
 
 Import `"regex"` to compile a pattern once and search multiple strings. `regex.matches(p, text)` searches for a match anywhere in the text. Anchor the expression with `^` and `$` for a whole-string match. `regex.find(p, text)` returns `.Missing` or `.Found(range)` with half-open UTF-8 byte offsets. An empty match has equal start and end offsets. Call `regex.close(p)` after the last use. Compiled expressions use the native SDK archive built by `make -C lib/net native`. [Go regexp syntax](https://pkg.go.dev/regexp/syntax)
 
-The executable Oak examples cover nested paths, malformed patterns, Unicode and closed handles. [Pattern tests](../examples/networking/pattern_test.oak)
+Run `make -C lib/net test-text` for the compiled reference comparisons, race checks, Oak properties, simulation and pattern fuzz campaign. Application tests can use the same choice-tape API. For example, `build/oak test --sim '^SimUrlNavigation$' --seed 42 --runs 100 examples/text` replays a client following relative links. Changing the seed explores other histories. The regex example uses real native handles and compares their behavior with two independent open/closed flags. [Navigation simulation](../examples/text/path_url_contract_test.oak) · [Regex properties](../examples/text/regex/regex_test.oak) · [Pattern fuzz test](../examples/networking/pattern_test.oak)
+
+Run `make -C lib/net formal` to check the extracted Lean laws and the finite TLA+ models. The verification ledger identifies the exact claims and remaining proof gaps for each package. [Verification ledger](VERIFICATION.md)
 
 ## Values and generic functions
 
@@ -106,7 +108,14 @@ over storage the caller owns and borrows as spans — a cursor record whose
 atomic cells are named through the span, plus an element array. Capacity is
 the storage span's length and must be a power of two no larger than 2^31;
 positions are monotone `u32` counters that wrap, and the slot is the
-position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`).
+position masked (`Oak.Rings.wrapped_difference`, `mask_eq_mod`). The SPSC
+ring admits a single slot. The MPSC and MPMC rings need at least two, in
+both claim styles: a sequence cell that reads `pos + 1` holds an item, and
+with one slot that is also `pos + capacity`, the value that means free for
+the next round, so a full ring would accept a push over the item it holds.
+Their checks refuse a one-slot ring instead
+(`docs/spec/65-machine-memory.md` §1; the laws are in
+`spec/oak/stdlib_rings`).
 
 ```oak
 package main
@@ -131,7 +140,7 @@ produce: (n: u32): () {
 | `spsc_push[T](cursor, storage, item)` | producer only; `true` appends, `false` leaves a full ring unchanged; the slot write is released by the store of `tail` |
 | `spsc_pop[T](cursor, storage)` | consumer only; `Some(T)` removes the oldest item, `None` leaves an empty ring unchanged; the slot read precedes the release of `head` |
 | `spsc_count(cursor)` | items between the indices as this thread sees them |
-| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line |
+| `mpsc_init(cursor, seqs)` | readies every slot (`seq = slot`) before any thread touches the ring; `seqs` is `[N]SeqCell`, one sequence cell per 64-byte line, `N` at least two |
 | `mpsc_push[T](cursor, seqs, storage, item)` | any producer, concurrently; claims a position by compare-exchange on `tail`, publishes with a release of the slot's sequence; `false` when full |
 | `mpsc_pop[T](cursor, seqs, storage)` | the single consumer; `Some(T)` for the oldest published item, `None` otherwise; recycles the slot with a release of `seq = pos + capacity` |
 
@@ -827,6 +836,13 @@ percent-encoded — decode them with the `encoding` package's
 `percent_decode`. Properties in `examples/testing/url_test.oak`: a generated
 reference parses back to the ranges it was built from, and dot-segment
 removal is idempotent and leaves no `.` or `..` segment.
+
+Bracketed hosts accept IPv6 and IPvFuture literals. For IPv6, a single
+`::` can supply one or more missing groups, and a final dotted IPv4 address
+counts as two groups. For example, `//[::ffff:192.0.2.1]:80` parses with
+the brackets in the host range. `//[1:2:3]` and `//[::ffff:192.0.02.1]`
+return `.InvalidHost`. Run `build/oak test --fuzz '^FuzzUrlIPv4Octet$' --seed 42 --runs 1000 examples/text`
+to replay the dotted-tail checks. [RFC 3986 §3.2.2](https://datatracker.ietf.org/doc/html/rfc3986#section-3.2.2)
 
 ## UUIDs
 

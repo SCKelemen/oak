@@ -675,9 +675,8 @@ the compiler compiles, up to the extractor and the compiler being correct:
   two-byte tails; `unpadded_length_spec` shows the decoder's padding strip
   counts exactly the pads written; `b64_scan_spec` shows the validation
   scan's accumulated `|||` stays below 64 on symbols; `decoded_size_spec`
-  and the group loop with its tails close the decode. The 24-bit word
-  identities are bit-vector facts (`bv_decide`); the symbol tables are read
-  in the kernel.
+  and the group loop with its tails close the decode. The kernel checks the
+  24-bit word identities at each bit position and evaluates the symbol tables directly.
 - `Oak/Stdlib/PercentLaws.lean`: `percent_round_trip` — for every source
   below the size limit and every keep set that holds no `%` (and no `+`
   when `+` decodes as a space), `percent_encode` reports the length of the
