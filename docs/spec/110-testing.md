@@ -467,9 +467,14 @@ The ledger is the scenario's contract. Durability obligations apply to trusted
 blocks; detection obligations — checksums, sequence numbers, epochs — apply to
 the rest. The bundled write-ahead-log scenario (`examples/testing`) states the
 three a single-disk log can honestly keep: no phantom record unless its block
-is untrusted, recovery is a prefix of what was appended, and every acknowledged
-record on a trusted block is recovered up to the first untrusted acknowledged
-block. Without faults the device is exact against a two-copy model.
+is untrusted, no record past the last append unless its block is untrusted, and
+every acknowledged record on a trusted block is recovered up to the first
+untrusted acknowledged block. The second is qualified like the first because
+the log truncates by writing blank records over its tail and syncing them: when
+the device tears, misdirects or drops such a write, or loses its fsync, the old
+record can stay valid in a block the ledger marks, while a log that never
+invalidates its tail leaves it in a trusted block and fails. Without faults the
+device is exact against a two-copy model.
 
 ## Crashes and scheduling
 
