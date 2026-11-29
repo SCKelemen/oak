@@ -13,6 +13,7 @@ import Oak.BitwiseSource
 import Oak.BitwiseSourceParity
 import Oak.BitwiseSourceLowering
 import Oak.AArch64BitwiseFunction
+import Oak.AArch64ScalarLeaf
 import Oak.RiscVBitwiseFunction
 import Oak.MinimalELF
 import Oak.NativeBitwiseObject
