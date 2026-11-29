@@ -2,7 +2,7 @@
 
 Status: normative for the `stream` package; a first increment, marked
 direction in `STABILITY.md`. The package, its in-memory realization, the
-progress and copy machines, `read_full`, `write_all`, `copy`, and the
+progress and copy machines, `read_limited`, `read_full`, `write_all`, `copy`, and the
 transfer-returning operations of `streamnative` and `streamsim` are
 implemented. A port in the sense of `120-io.md` is proposed in §8.
 
@@ -126,6 +126,35 @@ record.
 - **Concurrency.** Single caller; the spans are exclusive borrows.
 - **Security.** Lengths are `u32`; the destination index of `write` is
   formed in `u64`, so no index wraps. No side-channel claim.
+
+### 3.1 Reading a length-delimited region
+
+`read_limited(remaining, from, dst)` gives a consumer access to a prefix of
+a shared source. Initialize the one-element `u64` span to the declared byte
+length and reuse it across calls. The helper holds no reference to the source
+and reads directly into the caller's destination.
+
+```oak
+remaining: [1]u64 = [1024]
+chunk: [4096]u8
+t: stream.Transfer = stream.read_limited(span(&remaining), read_stdin, span(&chunk))
+```
+
+| Condition | Result |
+| --- | --- |
+| Empty destination, including an exhausted limit | `Ready(0)`. The source receives no call. |
+| Nonempty destination with zero remaining | `End(0)`. The source receives no call. |
+| Bytes remain | One call offers exactly `min(remaining[0], len(dst))` bytes. A valid count reduces the remaining budget by that count. |
+| The source stops after delivering bytes | The returned transfer keeps both the count and the source's status and cause. A short source leaves a positive remainder. |
+| The source returns `Ready(0)` on a nonempty offer | `Stalled(0)`. The budget stays intact. |
+| The source reports more than it was offered | `Failed(0)` with cause zero. The budget stays intact. Treat the callback's output for that call as unconfirmed. |
+
+A successful read that uses the last byte keeps its source status. A subsequent
+nonempty call returns EOF even if the underlying source already has the next
+message waiting. An application may retry a stopped source by passing the
+same counter back. A callback can capture a local in-memory cursor or call
+a native reader. The adapter uses constant space and performs no payload copy.
+[Framed CRC-32C example](../../examples/io/framecrc/main.oak) · [Replayable tests](../../examples/io/framecrc/tests/limited_test.oak)
 
 ## 4. Bounded helpers
 
@@ -471,6 +500,11 @@ no dynamic dispatch from a static constraint):
   the in-memory one (the machine laws are what bound them), the copy loop
   as a whole over arbitrary callbacks, anything about `streamsim` or
   `streamnative`, and substitution, which is tested.
+- **Limited reader.** Lean proves the exact window size, preservation of
+  the source outcome on valid positive reads, and conservation of the byte
+  budget for all callback results. The extracted filling source also leaves
+  the destination unchanged on empty and exhausted reads. Native tests use
+  Go's limited reader and CRC-32C as the oracle for consecutive frames.
 - **Copy driver.** `copy_resume_endpoints` proves retry preserves the held
   interval and the other endpoint's outcome. `copy_checked_eq`,
   `copy_rejects_read_overcount`, and `copy_rejects_write_overcount` prove

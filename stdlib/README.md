@@ -2741,6 +2741,27 @@ loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
 `write_all`, a function literal can capture local state and specialize to
 a direct call.
 
+Use `stream.read_limited` to read one length-prefixed message from a
+connection. Set `remaining[0]` to its length and reuse the counter with each
+read. The source sees at most that many bytes across all calls. A nonempty
+read at the limit returns EOF without consuming the next header. A source
+that reaches EOF early leaves the missing byte count in `remaining[0]`.
+
+```oak
+remaining: [1]u64 = [1024]
+chunk: [4096]u8
+t: stream.Transfer = stream.read_limited(span(&remaining), read_stdin, span(&chunk))
+```
+
+The `framecrc` example reads successive four-byte big-endian lengths,
+checksums each payload in bounded chunks, and prints one CRC-32C per
+complete frame. The following prints `e3069283`.
+
+```sh
+printf '\000\000\000\011123456789' | oak run examples/io/framecrc
+oak test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
+```
+
 For a binary stream, pass two named functions and a reusable scratch buffer.
 `read_stdin` has signature `([*]u8) -> stream.Transfer` and `write_stdout`
 has signature `([]u8) -> stream.Transfer`.

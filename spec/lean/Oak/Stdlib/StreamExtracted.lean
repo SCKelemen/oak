@@ -121,6 +121,36 @@ def write (length : Array UInt32) (dst : Array UInt8) (src : Array UInt8) (fuel 
       pure r3))
   pure (r1, length, dst)
 
+def bounded_request (left : UInt64) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
+  pure (if (decide (left < (capacity.toUInt64))) then (left.toUInt32) else capacity)
+
+def checked_count (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
+  let r1 ← (
+    if (decide (t.count > offered)) then (do
+      let r2 ← failed (0 : UInt32) (0 : Int32) fuel
+      pure r2)
+    else (do
+      pure t))
+  pure r1
+
+def finish_limited (remaining : Array UInt64) (offered : UInt32) (raw : Transfer) (fuel : Nat) : Option (Transfer × Array UInt64) := do
+  let r1 ← checked_count offered raw fuel
+  let t : Transfer := r1
+  let remaining := remaining.setIfInBounds 0 ((remaining.getD 0 (0 : UInt64)) - (t.count.toUInt64))
+  let r2 ← (
+    if (t.count == (0 : UInt32)) then (do
+      let r3 ← is_ready t.status fuel
+      pure r3)
+    else (do
+      pure false))
+  let r4 ← (
+    if r2 then (do
+      let r5 ← stalled  fuel
+      pure r5)
+    else (do
+      pure t))
+  pure (r4, remaining)
+
 def begin (goal : UInt32) (fuel : Nat) : Option (Progress) := do
   pure ({ done := (0 : UInt32), goal := goal, status := Status.Ready, cause := (0 : Int32) } : Progress)
 
@@ -189,8 +219,8 @@ def copy_active (c : Copy) (fuel : Nat) : Option (Bool) := do
   pure r2
 
 def copy_request (c : Copy) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
-  let left : UInt64 := (c.limit - c.taken)
-  pure (if (decide (left < (capacity.toUInt64))) then (left.toUInt32) else capacity)
+  let r1 ← bounded_request (c.limit - c.taken) capacity fuel
+  pure r1
 
 def copy_took (c : Copy) (request : UInt32) (t : Transfer) (fuel : Nat) : Option (Copy) := do
   let over : Bool := (decide (t.count > request))
@@ -231,15 +261,6 @@ def copy_resume_sink (c : Copy) (fuel : Nat) : Option (Copy) := do
   let next := { next with sink_cause := (0 : Int32) }
   pure next
 
-def copy_checked (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
-  let r1 ← (
-    if (decide (t.count > offered)) then (do
-      let r2 ← failed (0 : UInt32) (0 : Int32) fuel
-      pure r2)
-    else (do
-      pure t))
-  pure r1
-
 def drive_stalls (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt8) := do
   let r1 ← ready (0 : UInt32) fuel
   pure (r1, dst)
@@ -266,6 +287,34 @@ def drive_refuses (src : Array UInt8) (fuel : Nat) : Option (Transfer) := do
 def drive_accepts (src : Array UInt8) (fuel : Nat) : Option (Transfer) := do
   let r1 ← ready (src.size.toUInt32) fuel
   pure r1
+
+def oak_apply__read_ulimited__from__drive_ufills (remaining : Array UInt64) (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt64 × Array UInt8) := do
+  let () ← (if ((remaining.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let (r1, remaining, dst) ← (
+    if ((dst.size.toUInt32) == (0 : UInt32)) then (do
+      let r2 ← ready (0 : UInt32) fuel
+      pure (r2, remaining, dst))
+    else (do
+      let r3 ← bounded_request (remaining.getD 0 (0 : UInt64)) (dst.size.toUInt32) fuel
+      let offered : UInt32 := r3
+      let (r4, remaining, dst) ← (
+        if (offered == (0 : UInt32)) then (do
+          let r5 ← ended (0 : UInt32) fuel
+          pure (r5, remaining, dst))
+        else (do
+          let part : Array UInt8 := (dst.extract (0 : UInt32).toNat offered.toNat)
+          let part_lo : Nat := (0 : UInt32).toNat
+          let (r6, part) ← drive_fills part fuel
+          let t : Transfer := r6
+          let dst := ((dst.extract 0 part_lo) ++ part ++ (dst.extract (part_lo + part.size) dst.size))
+          let (r7, remaining) ← finish_limited remaining offered t fuel
+          pure (r7, remaining, dst)))
+      pure (r4, remaining, dst)))
+  pure (r1, remaining, dst)
+
+def drive_read_limited_filled (left : Array UInt64) (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt64 × Array UInt8) := do
+  let (r1, left, dst) ← oak_apply__read_ulimited__from__drive_ufills left dst fuel
+  pure (r1, left, dst)
 
 def oak_apply__read_ufull__from__drive_ustalls.loop1 (dst : Array UInt8) (p : Progress) : Nat → Option (Array UInt8 × Progress)
   | 0 => none

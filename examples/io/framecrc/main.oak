@@ -1,0 +1,44 @@
+// Input is a sequence of big-endian u32 lengths and binary payloads.
+// Print one hexadecimal CRC-32C per complete frame.
+package main
+
+import("endian")
+import("hash")
+import("strconv")
+import("stream")
+import("streamnative")
+
+read_stdin: (dst: [*]u8): stream.Transfer effects { Host.Read } =
+  streamnative.streamnative_read(streamnative.streamnative_stdin(), dst)
+
+write_stdout: (src: []u8): stream.Transfer effects { Host.Write } =
+  streamnative.streamnative_write(streamnative.streamnative_stdout(), src)
+
+main: (): i32 {
+  header: [4]u8
+  chunk: [8192]u8
+  text: [9]u8
+  while true {
+    head: stream.Progress = stream.read_full(read_stdin, span(&header))
+    head.status ? | .End => { head.done == u32(0) ? { return i32(0) } }
+      | .Ready => {} | _ => { return i32(1) }
+    !stream.complete(head) ? { return i32(1) }
+    remaining: [1]u64
+    endian.read_u32_be(view(&header), u32(0)) ?
+      | .Ok(n) => { remaining[0] = u64(n) } | .Err(e) => { return i32(1) }
+    crc: u32 = 0
+    while remaining[0] > u64(0) {
+      t: stream.Transfer = stream.read_limited(span(&remaining), read_stdin, span(&chunk))
+      crc = hash.crc32c_update(crc, view(&chunk)[u32(0):t.count])
+      t.status ? | .Ready => {} | .End => { remaining[0] > u64(0) ? { return i32(1) } }
+        | _ => { return i32(1) }
+    }
+    width: u32 = 0
+    strconv.format_hex_u32(span(&text), u32(0), crc) ?
+      | .Ok(n) => { width = n } | .Err(e) => { return i32(1) }
+    text[width] = u8(10)
+    out: stream.Progress = stream.write_all(write_stdout, view(&text)[u32(0):width + u32(1)])
+    !stream.is_ready(out.status) ? { return i32(1) }
+  }
+  0
+}
