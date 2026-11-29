@@ -11555,17 +11555,18 @@ call to such an operation is then an instruction helper, as one over
 
 | | before | after |
 | --- | ---: | ---: |
-| instructions in the 45 `bits` bodies | 730 | 446 |
+| instructions in the 45 `bits` bodies | 726 | 446 |
 | `bits` bodies emitted as their instruction | 0 | 32 |
 | `bits` verdicts weaker than "proven" | 0 | 0 |
-| instructions in the six `benchmarks/stdlib` bits loops, lowered natively | 241 | 170 |
+| instructions in the six `benchmarks/stdlib` bits loops, lowered natively | 243 | 170 |
 | calls in those loops to an operation that is now realized | 8 | 0 |
 
-The timings are `benchmarks/native/README.md` ("Bits: instruction
-realizations"): four of the six workloads now run at the C backend's
-`-O2` speed or Go's; `mul_wide` is a quarter faster and still behind, the
-record's trip through the frame being most of its loop; `carry` is
-unchanged.
+"Before" is the same compiler with the search off. The timings are
+`benchmarks/native/README.md` ("Bits: instruction realizations"), taken on
+a loaded machine and secondary to the counts above: four of the six
+workloads now run at the C backend's `-O2` speed or Go's; `mul_wide` is
+1.3 to 1.8 times faster and still behind, the record's trip through the
+frame being most of its loop; `carry` is unchanged.
 
 Other programs change only where they hold such a function. In
 `benchmarks/kernels/oak`, lowered whole (54 bodies), two bodies differ:
@@ -11575,17 +11576,25 @@ Other programs change only where they hold such a function. In
 first time, proven. No verdict moved down.
 
 In the standard-library prelude lowered whole
-(`examples/stdlib_builder.oak`, 463 bodies) the verdicts are 341 proven, 41
-witness-checked, and 81 trusted before and after, and none moved. Nine
-bodies differ. `rotl64` is realized as `arm64.rorv64(x, u64(u32(0) - k))`,
-seventeen instructions to seven. Seven hold a subtraction from zero, now a
-`neg`, and are one to nineteen instructions shorter (`random_below`,
-`dec_float_bits`, `dec_shift`, `append_i64`, `float_fmt_e`,
-`json_i64_magnitude`, `zigzag_decode`). `url_empty` is one instruction
-longer at the same cost, and not by this change: its candidate search
-picks either of two equal-cost bodies from run to run in the compiler as
-it was (the reallocation's clobber order, and with it the frontier, varies
-with the garbage collector's setting).
+(`examples/stdlib_builder.oak`, 565 bodies, against the parent revision
+with the verdict cache off) the verdicts are 429 proven, 37
+witness-checked, 97 trusted, and 2 mismatches the parent revision has
+itself (`unicode_is_cased`, `unicode_is_case_ignorable`), before and
+after; none moved. Twenty-seven bodies differ. Four functions are
+realized: `rotl64` and `uuid_rotl32` as `RORV` (17 and 16 instructions to
+7), `uuid_swap32` as `REV` (13 to 5), and `bitset_popcount_byte` as the
+population count (20 to 9); their callers hold the instruction
+(`random_next`, `uuid_sha1_block`, `uuid_v3`, `bitset_count`), and
+`uuid_md5_block`, whose rotation is now one instruction in the loop, is
+selected in a 131-instruction form where it was 419, proven in both.
+Seventeen bodies hold a subtraction from zero, now a `neg`, and are one to
+three instructions shorter. `url_empty` differs by one instruction at the
+same cost, and not by this change: its candidate search picks either of
+two equal-cost bodies from run to run in the parent compiler (the
+reallocation's clobber order, and with it the frontier, varies with the
+garbage collector's setting). That program does not import `bits`, so no
+verdict in it rests on `high_product`; 262 of its 429 proofs name a
+spelling rule, all of them rules the decider confirms.
 
 **Limits.** `ADCS`/`SBCS` have no instruction function (they read and
 write a flag), so a carry chain is not realized. A population count is

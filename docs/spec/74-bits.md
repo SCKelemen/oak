@@ -432,16 +432,20 @@ product of two unknown words.
   `u8`/`u16`, and random differential program run with the bodies and
   their callers lowered natively.
 
-Measured on the six `benchmarks/stdlib` bits workloads with the Oak side
-lowered natively (`benchmarks/native/README.md`, "Bits: instruction
-realizations"; a shared and heavily loaded machine, medians of 217
-samples): `count_ones` 1.53 to 0.45 ns a word, the zero counts and bit
-length 15.2 to 1.15, the reversals 7.61 to 1.15, the rotations 2.15 to
-1.15, the 64-bit product 12.8 to 7.12; the carry chain is unchanged. The
-reversals and rotations are then at the C backend's `-O2` speed and
-`count_ones` at Go's; the zero counts are 2.4 times behind the C backend
-and the product 1.8 times, for reasons that are not instruction selection
-(a repeated `clz`, and the record a product is returned in).
+Statically the 45 bodies fall from 726 instructions to 446, and the six
+`benchmarks/stdlib` bits loops, lowered natively, from 243 to 170 with no
+call left to a realized operation; those counts do not depend on the
+machine. Timed on a heavily loaded machine (`benchmarks/native/README.md`,
+"Bits: instruction realizations"; nanoseconds a word, median with the
+minimum in parentheses, 155 samples): `count_ones` 1.32 (1.29) to 0.41
+(0.38), the zero counts and bit length 11.0 (9.54) to 0.98 (0.97), the
+reversals 6.68 (5.69) to 0.97 (0.97), the rotations 1.96 (1.81) to 0.98
+(0.91), the 64-bit product 11.0 (7.84) to 6.28 (6.00); the carry chain is
+unchanged. The reversals and rotations are then at the C backend's `-O2`
+speed and `count_ones` at Go's; the zero counts are 2.4 times behind the C
+backend and the product 3.7 times, for reasons that are not instruction
+selection (a repeated `clz`, and the record a product is returned in), and
+the carry chain ten times, which is.
 
 Not selected, and why:
 
