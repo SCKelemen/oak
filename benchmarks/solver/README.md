@@ -135,8 +135,10 @@ The paired CPU benchmarks above measure elapsed processor time.
 
 A sixth case proves a serialized constant theorem under a 24 MiB limit.
 Its worker used 16.75 MiB on ARM64 after source parsing and lowering were
-moved into the workers that need them. Each run writes the fuel and committed
-guest-memory counts to the workflow artifact.
+moved into the workers that need them. Clearing the contiguous unique and
+operation tables reduced this case from 362,262 to 206,612 Wasmtime 51 fuel
+units at the same memory size. CI allows 250,000 units. Each run writes the
+fuel and committed guest-memory counts to the workflow artifact.
 
 From the repository root, build the module and export the checked SAT inputs
 with the commands above, then run the gate in a Python environment with the
