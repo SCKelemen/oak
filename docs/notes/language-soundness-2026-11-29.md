@@ -272,7 +272,9 @@ implication chain, nine alternating runs gave median checking times of
 741 and 603 µs. Allocations fell from 16,436 to 8,242.
 
 On ARM64, a sliced view must check an index against its own length before
-translating it to an offset in the owner. A negative machine control that
+translating it to an offset in the owner. `Oak.Extents.checkedSubviewIndex_exact`
+proves the high-word check, relative bound and final 32-bit addition give the
+mathematical owner offset for every valid view. A negative machine control that
 traps at a valid subview index now receives a mismatch. Native indexed
 stores retain source order when evaluating the receiver, index and value.
 On a physical Darwin/ARM64 host a signed index of -2 traps for both a load

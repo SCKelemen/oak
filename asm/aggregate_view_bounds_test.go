@@ -46,3 +46,16 @@ func TestSubviewBoundBeforeOwnerOffset(t *testing.T) {
 		}
 	}
 }
+
+// Adding the owner offset must also agree at the largest representable extent.
+func TestSubviewLastOwnerElement(t *testing.T) {
+	const extent = 1<<32 - 1
+	view := aggView{offset: constTerm(extent-3, 32), length: constTerm(3, 32)}
+	for _, i := range []uint64{0, 2, 3, 1<<32 + 2} {
+		lo := oakLowering{concrete: map[string]uint64{}}
+		at := lo.checkedOwnerIndex(constTerm(i, 64), extent, &view)
+		if lo.witnessTrapped != (i >= 3) || !lo.witnessTrapped && at.value != extent-3+i {
+			t.Fatalf("index %d: trap %t, offset %d", i, lo.witnessTrapped, at.value)
+		}
+	}
+}
