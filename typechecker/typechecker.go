@@ -5737,7 +5737,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	// earlier statement of the body executes again after the assignment
 	// (typechecker/extents.go).
 	conditionFacts := tc.loopConditionFacts(stmt)
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(stmt) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(stmt) {
 		// A call anywhere in the loop may write a global index on some
 		// iteration before the condition is re-evaluated: the enclosing
 		// facts over globals die, and the condition establishes none.
@@ -5866,6 +5866,13 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	for i := 0; i < len(block.Statements)-1; i++ {
+		// A statement that calls a program function may have a global
+		// index written under it: the facts over globals die first, here
+		// as in checkBlockStatement. A function body, a conditional's arm,
+		// and a value block are checked here, and they kept a guard's
+		// fact across `smash()`, which set the index past the span: the
+		// store after it was emitted unchecked.
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5880,6 +5887,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	// discard (`_ = expr`, docs/spec/85-discipline.md section 6) is a
 	// statement, never the block's value: the block is unit.
 	lastStmt := block.Statements[len(block.Statements)-1]
+	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
 		if statementPosition {
 			return tc.checkExpressionContext(exprStmt.Expression, true)
@@ -5907,6 +5915,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5929,6 +5938,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	}
 	errorsBefore := len(tc.Errors())
 	var tailType Type
+	tc.killGlobalIndexFacts(tail)
 	if expected != nil {
 		tailType = tc.checkExpression(tail.Expression, expected)
 	} else {
