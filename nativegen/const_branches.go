@@ -49,7 +49,7 @@ func meetConsts(a, b registerConsts, aKnown, bKnown bool) (registerConsts, bool)
 
 // constantWrite reads an instruction that leaves a register a known
 // constant: `movz wR, #imm[, lsl #s]`, `movk wR, #imm, lsl #s` over a known
-// register, `mov wR, wzr`. Any other instruction writing R forgets it.
+// register, an immediate MOV, or `mov wR, wzr`. Other writes forget it.
 func stepConsts(state registerConsts, ins asm.Instruction) {
 	switch ins.Mnemonic {
 	case "movz":
@@ -69,6 +69,16 @@ func stepConsts(state registerConsts, ins asm.Instruction) {
 			}
 		}
 	case "mov":
+		if dst, ok := generalReg(ins.Operands[0]); ok && len(ins.Operands) == 2 {
+			if n, ok := ins.Operands[1].(asm.Immediate); ok && n.Shift == 0 {
+				value := uint64(n.Value)
+				if dst.Class == asm.ClassW {
+					value = uint64(uint32(value))
+				}
+				state[dst.Num] = value
+				return
+			}
+		}
 		if dst, src, ok := isRegisterOrZeroMove(ins); ok && src.ZeroRegister() {
 			state[dst.Num] = 0
 			return

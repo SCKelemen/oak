@@ -7054,6 +7054,18 @@ func (g *generator) constant(r int, v uint64, s scalar) {
 		}
 	}
 	dst := reg(r, s)
+	// MOV #-1 aliases MOVN #0. A W write zero-extends the
+	// low-word mask even when the requested result occupies an X register.
+	if !g.rvLane {
+		switch v {
+		case 0xffffffff:
+			g.emit("mov", wr(r), imm(-1))
+			return
+		case ^uint64(0):
+			g.emit("mov", dst, imm(-1))
+			return
+		}
+	}
 	if v == 0 {
 		g.emit("mov", dst, reg(31, s))
 		return
