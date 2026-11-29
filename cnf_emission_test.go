@@ -16,7 +16,7 @@ import (
 // Extract from the complete production solver package, not a copied helper.
 func TestOakCNFEmissionExtraction(t *testing.T) {
 	extracted, err := compiler.New().WithPackageDir(filepath.Join("prove", "solver")).
-		EmitLeanRoots("Oak.CNFEmission", []string{"cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"}).Get()
+		EmitLeanRoots("Oak.CNFEmission", []string{"cnf_store_literal", "cnf_emit", "cnf_emit_binary", "cnf_emit_mux", "cnf_apply", "cnf_ite", "cnf_obligation", "layout_for_clauses", "cnf_allocation_fits", "bdd_allocation_fits", "sat_allocation_fits", "sat_capacity_fits", "sat_layout"}).Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,56 @@ case: (used: u32, capacity: u32, n: u32, expected: []u32): () {
  i = 0
  while i < len(mem) { assert(mem[i] == expected[i]); i = i + 1 }
 }
+// Two literal rows followed by a binary row exercise both branches of cnf_lower.
+check_literal_rows: (): () {
+ l: Layout = layout_for_clauses(u32(8), u32(4), u32(128))
+ mem: [16384]u32
+ assert(l.total <= len(mem))
+ p: [33]u32
+ p[0] = 3
+ p[2] = 1
+ p[3] = 8
+ p[8] = KIND_CONST
+ p[10] = 1
+ p[14] = 1
+ p[16] = KIND_CONST
+ p[24] = KIND_BINARY
+ p[25] = BOP_OR
+ p[27] = 1
+ p[28] = 1
+ p[32] = 2
+ values: [8]u64 = [8]u64{0, 1, 255, 2147483648, 4294967296,
+                            9223372036854775808, 11936128518282651045, 18446744073709551615}
+ w: u32 = 1
+ while w <= u32(64) {
+   p[18] = w
+   p[26] = w
+   sample: u32 = 0
+   while sample < len(values) {
+     word: u64 = values[sample]
+     p[22] = u32_trunc_u64(word)
+     p[23] = u32_trunc_u64(word >> u64(32))
+     i: u32 = 0
+     while i < u32(256) { mem[l.bits_at+i] = u32(100)+i; i = i+u32(1) }
+     verdict: u32 = (word & u64(1)) != u64(0) ? { CNF_PROVEN } | { CNF_REFUTED }
+     assert(cnf_lower(l, span(&mem), view(&p)) == verdict)
+     i = u32(0)
+     while i < u32(256) {
+       row: u32 = i / u32(64)
+       lane: u32 = i % u32(64)
+       expected: u32 = i == u32(0) ? { u32(1) } | {
+         (row == u32(1) || row == u32(2)) && lane < w ? { u32_trunc_u64((word >> u64(lane)) & u64(1)) } | { u32(100)+i }
+       }
+       assert(mem[l.bits_at+i] == expected)
+       i = i + u32(1)
+     }
+     sample = sample + u32(1)
+   }
+   w = w + u32(1)
+ }
+}
 main: (): i32 {
+check_literal_rows()
 `)
 	cases := 0
 	for _, capacity := range []uint32{0, 7, 8, 9, 10, 11, 12, 16, 32} {
@@ -155,6 +204,7 @@ func TestOakCNFEmissionLean(t *testing.T) {
 	}
 	var contract strings.Builder
 	contract.WriteString(`import Oak.CNFEmission
+import Oak.CNFTermBits
 open Oak.CNFEmission
 example (used n capacity : UInt32) (fuel : Nat) :
     cnf_clause_fits used n capacity fuel = some true ↔
@@ -204,8 +254,13 @@ example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
 	}
 
 	names := []string{"fits_iff", "refused", "emitted_exact", "writeWords_size", "writeWords_outside", "writeWords_read", "addresses_exact", "edges_length", "production_record", "production_clause", "counters_no_wrap", "production_frame"}
+	qualified := make([]string, 0, len(names)+3)
 	for _, name := range names {
-		fmt.Fprintf(&contract, "#print axioms Oak.CNFEmission.%s\n", name)
+		qualified = append(qualified, "CNFEmission."+name)
+	}
+	qualified = append(qualified, "CNFTermBits.cursor_next", "CNFTermBits.packed_digit", "CNFTermBits.store_literal_frame")
+	for _, name := range qualified {
+		fmt.Fprintf(&contract, "#print axioms Oak.%s\n", name)
 	}
 	path := filepath.Join(t.TempDir(), "CNFEmissionContract.lean")
 	if err := os.WriteFile(path, []byte(contract.String()), 0600); err != nil {
@@ -213,7 +268,7 @@ example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	for _, args := range [][]string{{"build", "Oak.CNFEmission"}, {"env", "lean", path}} {
+	for _, args := range [][]string{{"build", "Oak.CNFEmission", "Oak.CNFTermBits"}, {"env", "lean", path}} {
 		cmd := exec.CommandContext(ctx, lake, args...)
 		cmd.Dir = filepath.Join("spec", "lean")
 		out, err := cmd.CombinedOutput()
@@ -223,7 +278,7 @@ example : cnf_clause_fits 4294967290 1 16 0 = some false := by decide +kernel
 		if args[0] != "env" {
 			continue
 		}
-		if err := cnfAxiomAudit(string(out), "Oak.CNFEmission", names); err != nil {
+		if err := cnfAxiomAudit(string(out), "Oak", qualified); err != nil {
 			t.Fatalf("%v\n%s", err, out)
 		}
 	}
