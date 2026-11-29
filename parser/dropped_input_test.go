@@ -20,7 +20,8 @@ import (
 // The tests hold the rule four ways: the invariant over a table of malformed
 // sources and their well-formed neighbors; the diagnostic each malformed
 // source raises; the tree a failed child leaves behind; and the guard behind
-// the productions.
+// the productions. FuzzParse (fuzz_test.go) starts from the same sources and
+// holds the tree half of the invariant on arbitrary input.
 
 // malformedInputs each hold one statement or expression the grammar cannot
 // finish. The first group used to parse without a diagnostic, the construct
