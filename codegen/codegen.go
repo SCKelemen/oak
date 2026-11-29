@@ -127,6 +127,9 @@ type CodeGenerator struct {
 	// tailLoopFunction is set while emitting a loop-lowered self-tail-recursive
 	// function: its tail self-call emits parameter rebinding plus continue.
 	tailLoopFunction *ast.FunctionStatement
+	// bitsGatesEmitted records that the `bits` realization gates
+	// (codegen/bits_realization.go) precede the functions that test them.
+	bitsGatesEmitted bool
 	// Trampoline lowering state (docs/spec/85-discipline.md): mutual tail
 	// cycles merge into one state-machine engine so the cycle runs in one
 	// frame. trampolineMember maps a member to its group key; tailGroup maps
@@ -1101,6 +1104,16 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if fn.ExternSymbol != "" || fn.Body == nil {
 		return
 	}
+	// An operation of the standard library `bits` package with a proved
+	// builtin form (codegen/bits_realization.go): the family gates precede
+	// the first such definition, outside any lane condition, so every
+	// later definition sees them.
+	bitsBuiltin, hasBitsBuiltin := bitsRealizationFor(fn)
+	if hasBitsBuiltin && !cg.bitsGatesEmitted {
+		cg.bitsGatesEmitted = true
+		cg.writeRaw(bitsRealizationGates)
+	}
+
 	if fn.AsmBacked || fn.NativeBacked {
 		// The Oak fallback body realizes the signature where the asm unit
 		// (or the natively lowered body) does not apply: another
@@ -1259,6 +1272,12 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 		return
 	}
 
+	// The builtin form where its gate holds, the Oak body otherwise
+	// (docs/spec/74-bits.md section 3).
+	if hasBitsBuiltin {
+		cg.emitBitsRealizationOpen(bitsBuiltin, returnType)
+	}
+
 	// Self tail recursion compiles to a loop (docs/spec/85-discipline.md):
 	// the tail self-call becomes parameter rebinding plus continue, so the
 	// frame is reused and stack depth stays constant.
@@ -1274,6 +1293,9 @@ func (cg *CodeGenerator) emitFunction(fn *ast.FunctionStatement, tc *typechecker
 	if lowered {
 		cg.write("  }\n")
 		cg.tailLoopFunction = nil
+	}
+	if hasBitsBuiltin {
+		cg.emitBitsRealizationClose()
 	}
 
 	cg.indentLevel--
