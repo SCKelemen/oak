@@ -84,6 +84,11 @@ static inline void bench_fill_u32(uint32_t *dst, size_t count, uint64_t seed) {
   for (size_t i = 0; i < count; ++i) dst[i] = (uint32_t)bench_next(&state);
 }
 
+static inline void bench_fill_u64(uint64_t *dst, size_t count, uint64_t seed) {
+  uint64_t state = seed;
+  for (size_t i = 0; i < count; ++i) dst[i] = bench_next(&state);
+}
+
 /* Varint corpus: a length 1..10 bytes chosen uniformly, then a value that
    needs at most that many LEB128 bytes (exactly ten when the length is ten). */
 static inline void bench_fill_varints(uint64_t *dst, size_t count, uint64_t seed) {
