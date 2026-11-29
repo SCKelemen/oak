@@ -95,10 +95,11 @@ private theorem sift_loop {l : SatLayout} (r : HeapRegions l) (n : Nat) (capacit
     rw [sat_heap_up.loop1] at run
     split at run
     next active =>
-      let p := (i-1)/2
+      let p := (i-1)/4
       let parent := m.getD (l.heap_at+p).toNat 0
       have positive : 0 < i.toNat := UInt32.lt_iff_toNat_lt.mp (of_decide_eq_true (Bool.and_eq_true_iff.mp active).1)
-      have parentNat := Oak.SATHeap.parent_word i positive
+      have parentNat := Oak.SATHeap.parent_word i positive 4
+      change ((i-1)/4).toNat = (i.toNat-1)/4 at parentNat
       have smaller : p.toNat < n := by dsimp [p]; omega
       have parentValid : parent.toNat < l.vars.toNat := vals p smaller
       simp only [] at run
@@ -222,7 +223,7 @@ theorem insert {l : SatLayout} {m out : Array UInt32} {v : UInt32} {fuel : Nat}
     exact ⟨rfl, by intros; rfl, vals, cap, by simp only [if_neg absent, Nat.add_zero, Nat.le_refl], fun _ _ h => h⟩
 
 private theorem sift_loop_total (m : Array UInt32) (heap pos activity moving i : UInt32) (done : Bool) (fuel : Nat)
-    (enough : 2 ≤ fuel) (rank : i.toNat < 2^(fuel-2)) :
+    (enough : 2 ≤ fuel) (rank : i.toNat < 4^(fuel-2)) :
     ∃ out j stop, sat_heap_up.loop1 m heap pos activity moving i done fuel = some (out,j,stop) := by
   induction fuel generalizing m i done with
   | zero => omega
@@ -237,27 +238,28 @@ private theorem sift_loop_total (m : Array UInt32) (heap pos activity moving i :
         · omega
       have exponent : fuel+1-2 = (fuel-2)+1 := by omega
       rw [exponent, Nat.pow_succ] at rank
-      have smaller := Oak.SATHeap.parent_word i positive
+      have smaller := Oak.SATHeap.parent_word i positive 4
+      change ((i-1)/4).toNat = (i.toNat-1)/4 at smaller
       simp only []
       split
       next win =>
         apply ih _ _ _ rest
-        change ((i-1)/2).toNat < 2^(fuel-2)
+        change ((i-1)/4).toNat < 4^(fuel-2)
         omega
       next stop =>
         obtain ⟨k,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (show fuel ≠ 0 by omega)
         exact ⟨m,i,true,by simp [sat_heap_up.loop1]⟩
     next stop => exact ⟨m,i,done,rfl⟩
 
-/-- At most 32 parent ascents are possible for any UInt32 heap index. -/
-theorem insert_total (l : SatLayout) (m : Array UInt32) (v : UInt32) (fuel : Nat) (enough : 34 ≤ fuel) :
+/-- At most 16 parent ascents are possible for any UInt32 heap index. -/
+theorem insert_total (l : SatLayout) (m : Array UInt32) (v : UInt32) (fuel : Nat) (enough : 18 ≤ fuel) :
     ∃ out, sat_heap_insert l m v fuel = some ((),out) := by
   have siftAny (a : Array UInt32) (at_ : UInt32) : ∃ b, sat_heap_up a l.heap_at l.heap_pos_at l.activity_at at_ fuel = some ((),b) := by
     rw [sat_heap_up]
     split
     next active =>
-      have rank : at_.toNat < 2^(fuel-2) := Nat.lt_of_lt_of_le at_.toNat_lt
-        (Nat.pow_le_pow_right (by decide) (by omega))
+      have rank : at_.toNat < 4^(fuel-2) := Nat.lt_of_lt_of_le at_.toNat_lt
+        (show 4^16 ≤ 4^(fuel-2) from Nat.pow_le_pow_right (by decide) (by omega))
       obtain ⟨z,j,d,run⟩ := sift_loop_total a l.heap_at l.heap_pos_at l.activity_at
         (a.getD (l.heap_at+at_).toNat 0) at_ false fuel (by omega) rank
       simp only []

@@ -468,6 +468,32 @@ Lean checks that the old and new activity updates return identical arenas for
 every input and fuel in the extracted model, including when an update rescales
 all activities and rebuilds the heap. [Executable proof](activity-argument-equivalence.lean).
 
+### Four-child decision heap on ARM64
+
+The solver's downward sift scans up to four consecutive child slots before it
+moves the child with the greatest activity rank. The table gives median paired
+CPU changes for complete proof requests on an Apple M5 Max. The combined change
+includes the narrower activity arguments. The heap-only columns use the binary
+heap with those same arguments as their baseline.
+
+| Proof request | Mixed ARM64, combined | Mixed ARM64, heap only | Hosted C, combined | Hosted C, heap only |
+| --- | ---: | ---: | ---: | ---: |
+| Subtype completeness | −1.51% | −0.96% | −2.25% | −1.07% |
+| Subtype soundness | −2.52% | −1.68% | −2.20% | −2.01% |
+| Alignment minimality | −0.38% | −0.45% | −1.06% | −0.86% |
+| Subtraction under bounds | −4.65% | −3.36% | −5.08% | −4.53% |
+| Offset under bound | −4.55% | −2.82% | −4.12% | −3.76% |
+
+Summing one run of each proof per round gave a paired CPU change of −3.93%
+for mixed ARM64 and −3.88% for hosted C. Each proof ran in 120
+counterbalanced triples per build configuration. On alignment, the combined
+change’s 95% intervals include zero in both builds. The mixed executable used
+Oak ARM64 code for nine workers, including both heap sifts. The native checker proved the four-child upward and downward sifts
+equivalent to their Oak bodies. All 3,600 timed processes reproduced the
+reference result and LRAT certificate byte for byte. Both Go and Oak checked
+all five certificates. [Paired CPU samples, uncertainty intervals, executable
+hashes and fixture hashes](four-child-heap-activity-arm64-2026-11-29.json).
+
 ### Downward decision-heap sift on ARM64
 
 The downward sift packs the activity and inverted variable ID into one unsigned

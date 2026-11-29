@@ -392,6 +392,7 @@ import Oak.SATBacktrack
 import Oak.SATBacktrackLayout
 import Oak.SATReasonRemap
 import Oak.SATHeapDown
+import Oak.SATHeapRebuild
 import Oak.SATReduceLocks
 import Oak.SATCompaction
 import Oak.SATDeleteTrace
