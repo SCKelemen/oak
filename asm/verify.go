@@ -6665,6 +6665,20 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		}
 		typ = next
 	}
+	// A failed shape probe must not evaluate a source operand. Scalar
+	// indices and their effects belong to the scalar-place lowering.
+	result := typ
+	if arrayIndex != nil {
+		if typ.kind != oakArray || typ.elem == nil {
+			return "", "", nil, nil, "", false, false
+		}
+		result = typ.elem
+	} else if typ.kind == oakArray {
+		return "", "", nil, nil, "", false, false
+	}
+	if result.kind == oakScalar {
+		return "", "", nil, nil, "", false, false
+	}
 	idx, reason, okIdx := lo.elementIndex(at.Index)
 	if !okIdx {
 		return "", "", nil, nil, reason, true, false
@@ -6678,9 +6692,6 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		}
 	}
 	if arrayIndex != nil {
-		if typ.kind != oakArray || typ.elem == nil {
-			return "", "", nil, nil, "", false, false
-		}
 		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
@@ -6695,14 +6706,8 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", typ.length, path), true, false
 		}
 		idx = binaryTerm("add", binaryTerm("mul", idx, constTerm(uint64(typ.length), 32)), j)
-		typ = typ.elem
-	} else if typ.kind == oakArray {
-		return "", "", nil, nil, "", false, false // the array itself
 	}
-	if typ.kind == oakScalar {
-		return "", "", nil, nil, "", false, false
-	}
-	return span, path, idx, typ, "", true, true
+	return span, path, idx, result, "", true, true
 }
 
 // recordSpanElementValue reads a whole element of a record span as a
