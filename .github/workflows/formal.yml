@@ -362,6 +362,9 @@ jobs:
           OAK_REQUIRE_TIME_LEAN: '1'
         run: go test ./compiler -run '^Test(LeanStdlibFaithful|LeanStdlibBytesCopyCorrespondence|LeanTimeCalendarFaithful|LeanTimeCodecFaithful)$' -count=1 -timeout=20m -v
 
+      - name: Check extracted crdt package against compiled Oak
+        run: go test ./compiler -run '^TestLeanCrdtFaithful$' -count=1 -timeout=20m -v
+
       - name: Check self-hosted LRAT kernel and production extraction
         run: go test ./compiler -run '^TestLRATKernel' -count=1 -v
 
