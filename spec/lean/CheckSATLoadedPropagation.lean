@@ -88,7 +88,7 @@ example : ¬ ∃ a, ActiveDB.Completes arena (memory 3) a := by
 
 run_cmd do
   for name in [``WatchReachability.loaded, ``WatchReachability.propagate_after_loading,
-      ``WatchReachability.drains_after_loading] do
+      ``WatchReachability.drains_after_loading, ``WatchReachability.World.reachable] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"
