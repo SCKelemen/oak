@@ -348,13 +348,24 @@ func (g *generator) simdOp(member string, args []ast.Expression) (int, error) {
 		}
 		// The value expression can mutate the index's local or trap.
 		// Capture the index first, then check the store after all inputs.
-		idx, err := g.indexValue(args[1])
-		if err != nil {
-			return 0, err
+		idx := -1
+		if !g.speculable(args[1]) || operandsMayWrite(args[2]) {
+			idx, err = g.indexValue(args[1])
+			if err != nil {
+				return 0, err
+			}
 		}
 		v, vfixed, err := g.vecOperand(args[2], shape)
 		if err != nil {
 			return 0, err
+		}
+		// Delay a stable, total index until the vector is ready. Its temporary
+		// then stays beside the access for vector address sharing.
+		if idx < 0 {
+			idx, err = g.indexValue(args[1])
+			if err != nil {
+				return 0, err
+			}
 		}
 		if err := g.vecCheckIndex(sp, args[0], args[1], shape, idx); err != nil {
 			return 0, err
