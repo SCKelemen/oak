@@ -161,6 +161,48 @@ func TestREPLDirectiveIsASyntaxErrorOnEveryRoute(t *testing.T) {
 	}
 }
 
+// Most of the parser's errors carry no specific code yet, the early-return
+// and defer rules among them (docs/spec/10-syntax.md sections 2e and 4b). They
+// take the same path: whatever code the parser assigned, the error reaches
+// every route with its file and its position.
+func TestUncodedSyntaxErrorsKeepTheirPosition(t *testing.T) {
+	for _, tc := range []struct {
+		text         string
+		line, column int
+		message      string
+	}{
+		{"g: (): () {\n  return u32(1)\n}\n", 2, 3, "a unit function returns no value"},
+		{"h: (): u32 {\n  return\n}\n", 2, 3, "return needs the function's value"},
+		{"k: () = fn(n: u32) {\n  while n > u32(0) {\n    return n\n  }\n}\n", 3, 5, "inside a loop needs the function's return type annotated"},
+		{"k: () = fn(n: u8) {\n  forall (x: u8) {\n    x == n ? { return x } | {}\n    true\n  }\n}\n", 2, 3, "quantified iteration needs the function's return type annotated"},
+		{"global: i32 = true ? { return 3 } | 0\n", 1, 24, "return is only allowed inside a function body"},
+		{"f: (): () {}\ndefer f()\n", 2, 1, "defer is only allowed inside a block"},
+		{"f: (): () {}\nmain: (): i32 {\n  defer 0\n  0\n}\n", 3, 3, "defer takes a call, an assignment, or a discard"},
+		{"f: (): () {}\nmain: (): i32 {\n  defer defer f()\n  0\n}\n", 3, 3, "defer cannot be nested"},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			for _, route := range syntaxRoutes(t, tc.text) {
+				err := route.comp.Check().Err()
+				var rejected *DiagnosticError
+				if !errors.As(err, &rejected) || rejected.Phase != syntaxPhase || len(rejected.Diagnostics) != 1 {
+					t.Errorf("%s: want one syntax error, got %v", route.name, err)
+					continue
+				}
+				d := rejected.Diagnostics[0]
+				if !strings.Contains(d.Message, tc.message) || d.File != route.file || d.Range.Start.Line+1 != tc.line || d.Range.Start.Character+1 != tc.column {
+					t.Errorf("%s: want %q at %s:%d:%d, got:\n%v", route.name, tc.message, route.file, tc.line, tc.column, err)
+				}
+				if !strings.HasPrefix(d.Code, "OAK-P") {
+					t.Errorf("%s: %s is not a syntax code", route.name, d.Code)
+				}
+				if want := fmt.Sprintf("]: %s:%d:%d: ", route.file, tc.line, tc.column); !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: want %q in the rendering, got:\n%v", route.name, want, err)
+				}
+			}
+		})
+	}
+}
+
 // A package build names the file of each syntax error, whichever package
 // and file it is in, and stays in the syntax phase while syntax errors are
 // all the loader found. Once the loader has a finding of its own, the

@@ -105,13 +105,15 @@ and the package loader return the parser's diagnostics, each with its code,
 its range and the file it was found in, as a `DiagnosticError` of phase
 `syntax`; no stage reduces one to its message. So every command that compiles
 source (`oak build`, `vet`, `run`, `test`, `prove`) prints
-`error[OAK-P1xxx]: <path>:<line>:<column>: <message>` for a single file and
+`error[<code>]: <path>:<line>:<column>: <message>`, for a single file and
 for a package directory. `<path>` is the path the source was given under for
 a single file and the file's absolute path in a package build, as for any
-other diagnostic of that build. `compiler/syntax_codes_test.go` asserts the
-codes, positions and files on each route and
-`syntax_diagnostics_cli_test.go` the output of each command; each core
-syntax code also has a public-pipeline case in
+other diagnostic of that build; `oak test` names the assembled source of a
+package without clauses (`110-testing.md`). An error from a parser site that
+has no specific code yet carries the fallback `OAK-P0000` and the same
+position. `compiler/syntax_codes_test.go` asserts the codes, positions and
+files on each route and `syntax_diagnostics_cli_test.go` the output of each
+command; each core syntax code also has a public-pipeline case in
 `compiler/testdata/diagnostics`.
 
 Two lowering-shape conditions carry the `M` prefix for stability although
