@@ -922,6 +922,14 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 			checked = tc.Env().CheckedExpressionType(original)
 		}
 	}
+	// `int` has no C spelling: which C type the platform names lower to is
+	// undecided (docs/notes/v1-roadmap-2026-11.md section 6, Q4). A member
+	// of that type takes the fallback below (docs/spec/90-backend.md
+	// section 15): the temporary has the C type of the member's own
+	// expression, the type the member has where it stays inline.
+	if primitive, isPrimitive := checked.(*typechecker.PrimitiveType); isPrimitive && primitive.Name == "int" {
+		checked = nil
+	}
 	if typeExpr, ok := checkedTypeExpression(checked); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)
 		return cg.parseTypeExpression(typeExpr)

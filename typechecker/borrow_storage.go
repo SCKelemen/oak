@@ -60,11 +60,23 @@ func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
 // LoweredDeclarationAnnotation carries the checked representation across
 // the AST copy made by lowering. Distinct instantiations and shadowed
 // bindings can share a spelling or source location.
+//
+// A binding whose checked type is `int`, the type of an integer literal
+// with no context (`x := 5`; docs/spec/25-type-inference.md section 3a),
+// stays unannotated. The C backend has no spelling for `int`: which C type
+// the platform names lower to is undecided (docs/notes/v1-roadmap-2026-11.md
+// section 6, Q4), and the annotation would reach the C compiler as the
+// undeclared `oak_int`. Without one the backend declares a local by its own
+// default and refuses a global.
 func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaration) ast.Expression {
 	if stmt.Type != nil || tc == nil {
 		return stmt.Type
 	}
-	return typeExpressionFor(tc.env.CheckedDeclarationType(stmt), stmt.Token)
+	checked := tc.env.CheckedDeclarationType(stmt)
+	if primitive, ok := checked.(*PrimitiveType); ok && primitive.Name == "int" {
+		return nil
+	}
+	return typeExpressionFor(checked, stmt.Token)
 }
 
 // ContainsBorrowStorage examines storage, including instantiated ADT payloads.
