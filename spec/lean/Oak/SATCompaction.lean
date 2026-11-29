@@ -508,6 +508,77 @@ structure Compacted (l : SatLayout) (m out : Array UInt32) (n : UInt32) : Prop w
   literals : ∀ i, i<n.toNat → keptAt l m i → ∀ j, j<width l m i →
     read l out .literals (packed l m i+j)=read l m .literals (start l m i+j)
 
+/-- Every live output descriptor has a kept input row at that rank. This
+also covers zero-width rows, which increment the rank without moving the
+literal-store frontier. -/
+private theorem rank_origin {l m} (n k : Nat) (live : k < rank l m n) :
+    ∃ i, i < n ∧ keptAt l m i ∧ rank l m i = k := by
+  induction n with
+  | zero => contradiction
+  | succ n ih =>
+    by_cases kept : keptAt l m n
+    · rw [keepRank kept] at live
+      by_cases last : rank l m n = k
+      · exact ⟨n,Nat.lt_succ_self _,kept,last⟩
+      · obtain ⟨i,hi,hk,hr⟩ := ih (by omega)
+        exact ⟨i,Nat.lt_succ_of_lt hi,hk,hr⟩
+    · rw [skipRank kept] at live
+      obtain ⟨i,hi,hk,hr⟩ := ih live
+      exact ⟨i,Nat.lt_succ_of_lt hi,hk,hr⟩
+
+theorem Compacted.count_nat {l m out n} (done : Compacted l m out n) :
+    (state l out 0).toNat = rank l m n.toNat := by
+  rw [done.count]
+  change _ % 2^32 = _
+  apply Nat.mod_eq_of_lt
+  have := rank_le l m n.toNat
+  have := n.toNat_lt
+  omega
+
+/-- The surviving row's literals, width and packed start all refer to the
+same original row. This is a backward lookup for an arbitrary output row. -/
+theorem Compacted.row_origin {l m out n} (r : Ready l m n) (done : Compacted l m out n) (k : Nat)
+    (live : k < (state l out 0).toNat) :
+    ∃ i, i < n.toNat ∧ keptAt l m i ∧ rank l m i = k ∧
+      start l out k = packed l m i ∧ width l out k = width l m i ∧
+      ∀ j, j < width l out k → read l out .literals (start l out k+j) = read l m .literals (start l m i+j) := by
+  rw [done.count_nat] at live
+  obtain ⟨i,hi,kept,rfl⟩ := rank_origin _ _ live
+  have off := congrArg UInt32.toNat (done.starts i hi kept)
+  have inside := sliding r hi
+  have end_ := r.spans i hi
+  have limit := l.store_cap.toNat_lt
+  change start l out (rank l m i) = packed l m i % 2^32 at off
+  rw [Nat.mod_eq_of_lt (by omega)] at off
+  have widthEq : width l out (rank l m i) = width l m i := congrArg UInt32.toNat (done.lengths i hi kept)
+  exact ⟨i,hi,kept,rfl,off,widthEq,fun j hj => by
+    rw [off]; exact done.literals i hi kept j (by rwa [← widthEq])⟩
+
+/-- Compaction produces sorted, bounded descriptors for its published count.
+No descriptor validity assumption is needed on the post-compaction arena. -/
+theorem Compacted.ready {l m out n} (r : Ready l m n) (done : Compacted l m out n) :
+    Ready l out (state l out 0) := by
+  have count := done.count_nat
+  have room := r.physical.room
+  refine ⟨⟨r.physical.ordered,by rw [done.size]; exact room,r.physical.noWrap⟩,
+    count ▸ Nat.le_trans (rank_le l m n.toNat) r.count,?_,?_⟩
+  · intro k hk
+    obtain ⟨i,hi,_,_,hs,hw,_⟩ := done.row_origin r k hk
+    rw [hs,hw]
+    exact Nat.le_trans (Nat.add_le_add_right (sliding r hi) _) (r.spans i hi)
+  · intro k hk
+    obtain ⟨i,hi,kept,ri,si,wi,_⟩ := done.row_origin r k (by omega)
+    obtain ⟨j,hj,_,rj,sj,_,_⟩ := done.row_origin r (k+1) hk
+    have lt : i < j := by
+      by_cases lt : i < j
+      · exact lt
+      have rev : j ≤ i := by omega
+      have inv := mono (l := l) (m := m) (w := fun _ => 1) rev
+      change rank l m j ≤ rank l m i at inv
+      omega
+    rw [si,wi,sj]
+    exact past lt kept
+
 theorem compact {l m n} (r : Ready l m n) (fuel : Nat) (enough : n.toNat+l.store_cap.toNat<fuel) :
     ∃ out, sat_compact_clauses_pass l m n fuel=some ((),out) ∧ Compacted l m out n := by
   obtain ⟨a,run,s⟩ := loop r fuel m 0 0 0 (empty l m) rfl rfl (Nat.zero_le _) (by simpa using enough)
