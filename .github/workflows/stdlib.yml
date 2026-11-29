@@ -70,6 +70,8 @@ jobs:
         run: |
           go test ./compiler -run 'TestE2EStdlibKernels' -count=1
           go run . test examples/kernels
+      - name: Test intrusive
+        run: go test ./compiler -run 'TestE2EStdlibIntrusive' -count=1 && go run . test examples/intrusive
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables
