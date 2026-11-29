@@ -77,11 +77,15 @@ func decideStaticAsserts(root *ast.Program, tc *typechecker.TypeChecker) []*diag
 		switch call, isClaim := claimStatement(statement); {
 		case isFunction && len(function.TypeParams) > 0:
 			// A template is not a program: its specializations are
-			// separate statements, each checked with concrete types.
+			// separate statements, each checked with concrete types and
+			// each with layout answers of its own, since the checker
+			// records a query under the specialization's token context.
 		case isClaim:
 			holds = decider.decide(call)
 		default:
+			decider.function = function
 			decider.walk(reflect.ValueOf(statement))
+			decider.function = nil
 		}
 		if holds {
 			// A top-level claim that holds is no part of the program.
@@ -114,6 +118,10 @@ type staticAsserts struct {
 	reported map[string]bool
 	// bodies are the blocks that are a function's whole body.
 	bodies map[*ast.BlockStatement]bool
+	// function is the top-level function whose body is being walked. A
+	// specialization of a template shares the template's source positions
+	// with every other one, so a diagnostic in it names the instantiation.
+	function *ast.FunctionStatement
 }
 
 func (d *staticAsserts) layout() *layoutModel {
@@ -284,32 +292,32 @@ func (d *staticAsserts) decide(call *ast.InvocationExpression) bool {
 		facts = append(facts, fact)
 	})
 	if unplaced != nil {
-		d.report(claim, fmt.Sprintf("static_assert cannot be decided at compile time: %v", unplaced), nil)
+		d.undecided(claim, unplaced.Error(), nil)
 		return false
 	}
 	if readings := d.untypedReadings(claim); readings != "" {
-		d.report(claim, "static_assert cannot be decided at compile time: "+readings, facts)
+		d.undecided(claim, readings, facts)
 		return false
 	}
 	switch result := evaluator.Eval(claim, d.environment()).(type) {
 	case *object.Boolean:
 		if !result.Value {
-			title := fmt.Sprintf("static_assert failed: %s is false", d.render(claim))
+			detail := d.render(claim) + " is false"
 			if why := d.explain(claim); why != "" {
-				title += ": " + why
+				detail += ": " + why
 			}
-			d.report(claim, title, facts)
+			d.report(claim, "failed", detail, facts)
 			return false
 		}
 	case *object.Error:
-		d.report(claim, fmt.Sprintf("static_assert cannot be decided at compile time: evaluating %s stops with: %s", d.render(claim), result.Message), facts)
+		d.undecided(claim, fmt.Sprintf("evaluating %s stops with: %s", d.render(claim), result.Message), facts)
 		return false
 	default:
 		kind := "nothing"
 		if result != nil {
 			kind = string(result.Type())
 		}
-		d.report(claim, fmt.Sprintf("static_assert cannot be decided at compile time: %s evaluates to %s, not to a Bool", d.render(claim), kind), facts)
+		d.undecided(claim, fmt.Sprintf("%s evaluates to %s, not to a Bool", d.render(claim), kind), facts)
 		return false
 	}
 	decided := &ast.Boolean{Token: decidedToken(claim), Value: true}
@@ -431,8 +439,23 @@ func (d *staticAsserts) literalsFitInt(expr ast.Expression) bool {
 	return false
 }
 
-// report records one diagnostic at the claim, once per place and text.
-func (d *staticAsserts) report(claim ast.Expression, title string, facts []string) {
+// undecided reports a claim Oak cannot evaluate, with the reason.
+func (d *staticAsserts) undecided(claim ast.Expression, reason string, facts []string) {
+	d.report(claim, "cannot be decided at compile time", reason, facts)
+}
+
+// report records one diagnostic at the claim, once per place and text:
+// `static_assert failed: ...`, or `static_assert in f[u64] failed: ...`
+// for a claim in a specialization of the template f, which is written once
+// and decided once for each instantiation.
+func (d *staticAsserts) report(claim ast.Expression, verdict, detail string, facts []string) {
+	subject := "static_assert"
+	if d.function != nil && d.function.Name != nil {
+		if instantiation, specialized := d.tc.FunctionInstantiation(d.function.Name.Value); specialized {
+			subject += " in " + instantiation.ADT + "[" + strings.Join(instantiation.Args, ", ") + "]"
+		}
+	}
+	title := subject + " " + verdict + ": " + detail
 	diag := diagnostic.NewDiagnosticFromNodeWithCode(claim, "compiler", CodeStaticAssert, title)
 	if diag.Package == "" && strings.HasPrefix(diag.File, "inline:") {
 		// A copy of the claim in an inlined helper carries a context of its

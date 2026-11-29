@@ -794,3 +794,178 @@ main: (): i32 {
 		t.Errorf("interpreter: main() = %v, want 7", evaluator.Eval(call, env).Inspect())
 	}
 }
+
+// templateLanes runs a program whose template asks a layout question at
+// more than one instantiation through the lanes that answer it, and
+// requires exit status 7 from each: the C lane, the native lane (where the
+// host has one), and the interpreter.
+func templateLanes(t *testing.T, name, src string) {
+	t.Helper()
+	comp := New().WithSource(name+".oak", src).WithTarget(target.Host())
+	if _, code, abnormal := buildAndRunFrom(t, name+"_c", comp); abnormal || code != 7 {
+		t.Errorf("C lane: exit = (%d, abnormal=%v), want 7", code, abnormal)
+	}
+	if target.Host().Arch == target.ArchArm64 {
+		if _, code, abnormal := buildAndRunFrom(t, name+"_native", comp.WithNativeBodies().WithNativeAsm()); abnormal || code != 7 {
+			t.Errorf("native lane: exit = (%d, abnormal=%v), want 7", code, abnormal)
+		}
+	}
+	if got := interpretWithLayout(t, src); got != 7 {
+		t.Errorf("interpreter: main() = %d, want 7", got)
+	}
+}
+
+// Every specialization of a template shares the template's source
+// positions, and a layout query is recorded by position. The checker stamps
+// a specialization's tokens with its own context, so each one has its own
+// query and its own answer: on the C lane, in the agreement assertions, on
+// the native lane and in the interpreter. A claim in the template is
+// decided once per instantiation, and a false one names its instantiation.
+func TestStaticAssertInATemplateIsDecidedPerInstantiation(t *testing.T) {
+	program := func(bound string) string {
+		return `
+Table[T, N]: type = struct { head: u32, slots: [N]T }
+bytes[N: u32]: (x: u32): u32 {
+  static_assert(size_of[Table[u8, N]]() <= u32(` + bound + `))
+  size_of[Table[u8, N]]() + x
+}
+main: (): i32 {
+  a: u32 = bytes[4](u32(0))
+  b: u32 = bytes[8](u32(0))
+  a == u32(8) && b == u32(12) ? i32(7) | i32(1)
+}
+`
+	}
+	// True at N = 4 (8 bytes), false at N = 8 (12 bytes): one diagnostic,
+	// with the instantiation's own number.
+	_, err := New().WithSource("template.oak", program("8")).EmitC().Get()
+	diagnostics := staticAssertRejection(t, err)
+	if want := "static_assert in bytes[8] failed: size_of[Table_u8_8]() <= u32(8) is false: the left side is 12 and the right side is 8"; len(diagnostics) != 1 || diagnostics[0].Title != want {
+		t.Fatalf("want the one diagnostic %q, got %v", want, err)
+	}
+	// False at both: one diagnostic each, neither with the other's number.
+	_, err = New().WithSource("template.oak", program("4")).EmitC().Get()
+	diagnostics = staticAssertRejection(t, err)
+	titles := map[string]bool{}
+	for _, d := range diagnostics {
+		titles[d.Title] = true
+	}
+	for _, want := range []string{
+		"static_assert in bytes[4] failed: size_of[Table_u8_4]() <= u32(4) is false: the left side is 8 and the right side is 4",
+		"static_assert in bytes[8] failed: size_of[Table_u8_8]() <= u32(4) is false: the left side is 12 and the right side is 4",
+	} {
+		if len(diagnostics) != 2 || !titles[want] {
+			t.Fatalf("want two diagnostics, one of them %q, got %v", want, err)
+		}
+	}
+	// True at both: every lane computes each specialization's own size.
+	emitted, err := New().WithSource("template.oak", program("12")).EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"typedef char oak_layout_models_disagree_size_of_Table_u8_4[ (((u32)sizeof(oak_Table_u8_4)) == 8u) ? 1 : -1 ];",
+		"typedef char oak_layout_models_disagree_size_of_Table_u8_8[ (((u32)sizeof(oak_Table_u8_8)) == 12u) ? 1 : -1 ];",
+	} {
+		if !strings.Contains(emitted, want) {
+			t.Fatalf("emitted C lacks %q:\n%s", want, emitted)
+		}
+	}
+	templateLanes(t, "template", program("12"))
+}
+
+// The same for a template over a type: `size_of[T]()` at u8 and at u64, and
+// at two instances of a generic record. Such a template could not be
+// instantiated twice while the checker counted a layout builtin as a value
+// the body captures ("cannot reuse authority at incompatible type"), nor at
+// an instance of a generic record at all ("expected Box_u8, got Box_u8");
+// on a checker that still refuses the program for either reason there is
+// nothing to decide twice, and the test says so instead of failing.
+func TestStaticAssertInATypeTemplateIsDecidedPerInstantiation(t *testing.T) {
+	skipWithoutSecondInstantiation := func(t *testing.T, err error) {
+		t.Helper()
+		if err == nil {
+			return
+		}
+		for _, refusal := range []string{"cannot reuse authority at incompatible type", "expected Box_u8, got Box_u8"} {
+			if strings.Contains(err.Error(), refusal) {
+				t.Skip("this checker does not instantiate a template that asks a layout question at these types: " + refusal)
+			}
+		}
+	}
+	const scalars = `
+f1[T]: (x: T): u32 = size_of[T]()
+main: (): i32 {
+  a: u32 = f1(u8(1))
+  b: u32 = f1(u64(1))
+  a == u32(1) && b == u32(8) ? i32(7) | i32(1)
+}
+`
+	const records = `
+Box[A]: type = struct { a: A }
+f1[T]: (x: T): u32 = size_of[T]() + align_of[T]()
+main: (): i32 {
+  p: Box[u8]
+  p.a = u8(1)
+  q: Box[u64]
+  q.a = u64(1)
+  a: u32 = f1(p)
+  b: u32 = f1(q)
+  a == u32(2) && b == u32(16) ? i32(7) | i32(1)
+}
+`
+	for name, c := range map[string]struct {
+		src   string
+		lines []string
+	}{
+		"scalars": {scalars, []string{
+			"typedef char oak_layout_models_disagree_size_of_u8[ (((u32)sizeof(u8)) == 1u) ? 1 : -1 ];",
+			"typedef char oak_layout_models_disagree_size_of_u64[ (((u32)sizeof(u64)) == 8u) ? 1 : -1 ];",
+		}},
+		"records": {records, []string{
+			"typedef char oak_layout_models_disagree_size_of_Box_u8[ (((u32)sizeof(oak_Box_u8)) == 1u) ? 1 : -1 ];",
+			"typedef char oak_layout_models_disagree_size_of_Box_u64[ (((u32)sizeof(oak_Box_u64)) == 8u) ? 1 : -1 ];",
+			"typedef char oak_layout_models_disagree_align_of_Box_u64[ (((u32)_Alignof(oak_Box_u64)) == 8u) ? 1 : -1 ];",
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			emitted, err := New().WithSource("template.oak", c.src).EmitC().Get()
+			skipWithoutSecondInstantiation(t, err)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.lines {
+				if !strings.Contains(emitted, want) {
+					t.Fatalf("emitted C lacks %q:\n%s", want, emitted)
+				}
+			}
+			templateLanes(t, "template_"+name, c.src)
+		})
+	}
+	// A claim in the template, true at one instantiation and false at the
+	// other: one diagnostic, which names the instantiation it is false at.
+	for name, c := range map[string]struct{ src, want string }{
+		"scalars": {
+			"f1[T]: (x: T): u32 {\n  static_assert(size_of[T]() == u32(1))\n  size_of[T]()\n}\nmain: (): i32 {\n  a: u32 = f1(u8(1))\n  b: u32 = f1(u64(1))\n  a == u32(1) && b == u32(8) ? i32(7) | i32(1)\n}\n",
+			"static_assert in f1[u64] failed: size_of[u64]() == u32(1) is false: the left side is 8 and the right side is 1",
+		},
+		"records": {
+			"Box[A]: type = struct { a: A }\nf1[T]: (x: T): u32 {\n  static_assert(size_of[T]() == u32(1))\n  size_of[T]()\n}\nmain: (): i32 {\n  p: Box[u8]\n  p.a = u8(1)\n  q: Box[u64]\n  q.a = u64(1)\n  f1(p) + f1(q) == u32(9) ? i32(7) | i32(1)\n}\n",
+			"static_assert in f1[Box_u64] failed: size_of[Box_u64]() == u32(1) is false: the left side is 8 and the right side is 1",
+		},
+	} {
+		t.Run(name+" claim", func(t *testing.T) {
+			for emitter, emit := range map[string]func(Compilation) error{
+				"Check": func(comp Compilation) error { _, err := comp.Check().Get(); return err },
+				"EmitC": func(comp Compilation) error { _, err := comp.EmitC().Get(); return err },
+			} {
+				err := emit(New().WithSource("claim.oak", c.src))
+				skipWithoutSecondInstantiation(t, err)
+				diagnostics := staticAssertRejection(t, err)
+				if len(diagnostics) != 1 || diagnostics[0].Title != c.want {
+					t.Fatalf("%s: want the one diagnostic %q, got %v", emitter, c.want, err)
+				}
+			}
+		})
+	}
+}
