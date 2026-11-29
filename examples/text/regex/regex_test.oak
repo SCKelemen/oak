@@ -1,0 +1,106 @@
+package main
+
+import(testing)
+import("regex")
+
+// "a|ab" and "ab|a" distinguish two live compilations on the same input.
+// The leading é also distinguishes UTF-8 byte offsets from character offsets.
+check_regex_handle: (p: regex.Pattern, open: Bool, stop: u32): () {
+  match_ok: Bool = regex.matches(p, "éab") ?
+    | .Ok(b) => open && b
+    | .Err(.Closed) => !open
+    | _ => false
+  search: Result[regex.Search, regex.Error] = regex.find(p, "éab")
+  search ? | .Ok(s) => {
+    correct: Bool = s ? | .Found(r) => r.start == u32(2) && r.end == stop | .Missing => false
+    test_check(open && correct, u32(241))
+  } | .Err(e) => {
+    closed: Bool = e ? | .Closed => true | _ => false
+    test_check(!open && closed, u32(242))
+  }
+  test_check(match_ok, u32(240))
+}
+
+TestRegexCloseAndRecompile: (): () {
+  regex.compile("a|ab") ? | .Err(e) => { test_check(false, u32(243)) } | .Ok(old) => {
+    check_regex_handle(old, true, u32(3))
+    regex.close(old)
+    regex.compile("ab|a") ? | .Err(e) => { test_check(false, u32(244)) } | .Ok(fresh) => {
+      regex.close(old)
+      check_regex_handle(old, false, u32(3))
+      check_regex_handle(fresh, true, u32(4))
+      regex.close(fresh)
+    }
+  }
+}
+
+// A choice tape orders reads and closes of two handles. The two model bits
+// record which handles still own a registry entry. Replay with oak test --seed.
+PropertyRegexHandleTrace: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  regex.compile("a|ab") ? | .Err(e) => { test_check(false, u32(243)) } | .Ok(old) => {
+    old_open: Bool = test_bool(choices, data)
+    !old_open ? { regex.close(old) }
+    regex.compile("ab|a") ? | .Err(e) => { test_check(false, u32(244)) } | .Ok(fresh) => {
+      fresh_open: Bool = true
+      i: u32 = u32(0)
+      while i < u32(16) {
+        event: u32 = test_range(choices, data, u32(0), u32(3))
+        event == u32(0) ? { regex.close(old); old_open = false } |
+        event == u32(1) ? { regex.close(fresh); fresh_open = false } |
+        event == u32(2) ? { check_regex_handle(old, old_open, u32(3)) } |
+        { check_regex_handle(fresh, fresh_open, u32(4)) }
+        i = i + u32(1)
+      }
+      check_regex_handle(old, old_open, u32(3))
+      check_regex_handle(fresh, fresh_open, u32(4))
+      regex.close(fresh)
+    }
+    regex.close(old)
+  }
+}
+
+literal_index: (needle: []u8, text: []u8): u32 {
+  at: u32 = u32(0)
+  found: u32 = len(text) + u32(1)
+  while found > len(text) && at <= len(text) && len(needle) <= len(text) - at {
+    j: u32 = u32(0)
+    while j < len(needle) && needle[j] == text[at + j] { j = j + u32(1) }
+    j == len(needle) ? { found = at }
+    at = at + u32(1)
+  }
+  found
+}
+
+// Include empty literals, NUL, overlapping occurrences and unsuccessful searches.
+PropertyRegexLiteralFind: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  buf: [48]u8
+  n: u32 = test_range(choices, data, u32(0), u32(40))
+  i: u32 = u32(0)
+  while i < n {
+    kind: u32 = test_range(choices, data, u32(0), u32(2))
+    buf[i] = kind == u32(0) ? u8(0) | kind == u32(1) ? u8(97) | u8(98)
+    i = i + u32(1)
+  }
+  storage: []u8 = view(&buf)
+  cut: u32 = test_range(choices, data, u32(0), n)
+  text: []u8 = storage[u32(0):cut]
+  start: u32 = test_range(choices, data, u32(0), n)
+  stop: u32 = test_range(choices, data, start, n)
+  needle: []u8 = storage[start:stop]
+  pat: string = str_from_utf8(needle)
+  hay: string = str_from_utf8(text)
+  expected: u32 = literal_index(needle, text)
+  regex.compile(pat) ? | .Err(e) => { test_check(false, u32(245)) } | .Ok(p) => {
+    matched: Bool = regex.matches(p, hay) ? | .Ok(b) => b == (expected <= cut) | .Err(e) => false
+    regex.find(p, hay) ? | .Err(e) => { test_check(false, u32(246)) } | .Ok(s) => {
+      agrees: Bool = s ? | .Missing => expected > cut
+        | .Found(r) => expected <= cut && r.start == expected && r.end == expected + len(needle)
+      test_check(matched && agrees, u32(247))
+    }
+    regex.close(p)
+  }
+}

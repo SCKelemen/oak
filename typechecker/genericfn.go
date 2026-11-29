@@ -513,9 +513,12 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // non-instantiation, never a silently unsubstituted body.
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
 	specialized := &ast.FunctionStatement{
-		Token:    template.Token,
-		EndToken: template.EndToken,
-		Name:     &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Token:           template.Token,
+		EndToken:        template.EndToken,
+		Name:            &ast.Identifier{Token: template.Name.Token, Value: mangled},
+		Effects:         template.Effects,
+		EffectsDeclared: template.EffectsDeclared,
+		Forbids:         template.Forbids,
 	}
 	for _, param := range template.Parameters {
 		if param.Name != nil {
