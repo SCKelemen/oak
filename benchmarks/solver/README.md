@@ -444,3 +444,9 @@ workers used Oak's native ARM64 backend in the mixed build. The remaining
 functions used hosted C. All 1,700 timed processes matched the reference
 result and LRAT certificate byte for byte. Both the Oak and Go checkers
 accepted all five certificates. [Samples, build settings and hashes](downward-sift-arm64-2026-11-29.json).
+
+On standalone SAT requests the mixed ARM64 build used 0.64–2.54% less CPU on
+the four pigeonhole proofs, 0.45% less on the satisfiable unit chain, and
+0.43% more on planted 3-SAT. Hosted C ranged from 0.50% less to 0.68% more
+across these controls. Both returned the same checked models and certificates
+across 1,520 timed processes. [SAT control samples and fixture hashes](downward-sift-arm64-2026-11-29.json).
