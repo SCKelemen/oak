@@ -217,6 +217,12 @@ sat_watch_self_check: (): Bool {
   mem[l.learnt_at + u32(2)] = u32(5)
   mem[l.learnt_at + u32(3)] = u32(7)
   ok = ok && sat_add_learnt(l, span(&mem), u32(4), u32(2)) == u32(1)
+  sat_set(l, span(&mem), ST_WIDE_INPUT, u32(1))
+  sat_assume(l, span(&mem), u32(0))
+  ok = ok && sat_propagate(l, span(&mem)) == SAT_NONE
+  sat_backtrack(l, span(&mem), u32(0))
+  sat_reduce(l, span(&mem))
+  ok = ok && mem[l.remap_at + u32(1)] == u32(3) && sat_state(l, span(&mem), ST_DELETED) == u32(0)
   sat_assume(l, span(&mem), u32(0))
   ok = ok && sat_propagate(l, span(&mem)) == SAT_NONE
   sat_assume(l, span(&mem), u32(2))

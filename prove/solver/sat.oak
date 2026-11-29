@@ -451,7 +451,7 @@ sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
       mem[l.remap_at + c] = kept
       used = used + length
       kept = kept + u32(1)
-    } | { }
+    } | { mem[l.remap_at + c] = SAT_NONE }
     c = c + u32(1)
   }
   sat_set(l, mem, ST_CLAUSES, kept)
@@ -483,20 +483,15 @@ sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
   }
 }
 
-// sat_reduce drops learned clauses at level zero once they outnumber the
-// reduce limit: every learned clause longer than two literals that is not
-// the reason of a level-zero assignment goes, oldest half first, in one
-// LRAT deletion line carrying the last certificate id. The store is then
-// compacted in place (a kept clause never moves up), clause indices are
-// remapped through the scratch array, level-zero reasons follow, and the
-// occurrence lists are rebuilt from the kept clauses.
+// At level zero, drop unlocked learned clauses longer than two literals
+// whose activity is below the candidates' mean. If all scores tie, drop
+// the older half. Compaction records the deletions and rebuilds the watches.
 sat_reduce: (l: SatLayout, mem: [*]u32): () {
   clauses: u32 = sat_state(l, mem, ST_CLAUSES)
   initial: u32 = sat_state(l, mem, ST_INITIAL)
   c: u32 = 0
   while c < clauses {
     mem[l.lock_at + c] = u32(0)
-    mem[l.remap_at + c] = SAT_NONE
     c = c + u32(1)
   }
   n: u32 = sat_state(l, mem, ST_TRAIL_LEN)
@@ -540,6 +535,8 @@ sat_reduce: (l: SatLayout, mem: [*]u32): () {
       c = c + u32(1)
     }
   } | { }
+  // Compaction borrows the watch cursors for its remap and reinstalls
+  // every kept watch. A reduction with no deletions keeps the live cursors.
   dropped > u32(0) ? { sat_delete_marked(l, mem) } | { }
   sat_set(l, mem, ST_REDUCTIONS, sat_state(l, mem, ST_REDUCTIONS) + u32(1))
   limit: u32 = sat_state(l, mem, ST_REDUCE_LIMIT)
