@@ -22,6 +22,7 @@ const (
 )
 
 var syntaxContracts = map[string]syntaxContract{
+	"functions/verified_tail_dispatch.exit42.oak":         {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md recursive tail dispatch"},
 	"functions/verified_framed_tail_entry.exit42.oak":     {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md framed tail transfers"},
 	"functions/verified_tail_register_shuffle.exit42.oak": {Status: syntaxCanonical, Spec: "10-syntax.md §3, 94-assembler.md sibling argument forwarding"},
 
@@ -93,7 +94,7 @@ var syntaxFamilies = map[string][]string{
 	"control flow":             {"control/nested_assignment.exit42.oak"},
 	"declarations":             {"declarations/typed.exit42.oak", "declarations/inferred.exit42.oak", "declarations/inferred_or.exit42.oak", "declarations/semicolon_block.exit42.oak"},
 	"package and import":       {"packages/package.parse.oak", "packages/import.parse.oak"},
-	"function declarations":    {"functions/deep_tail_calls.exit42.oak", "functions/verified_tail_entry.exit42.oak", "functions/verified_framed_tail_entry.exit42.oak", "functions/verified_tail_register_shuffle.exit42.oak", "functions/declaration_colon.exit42.oak", "functions/declaration_arrow.exit42.oak", "functions/colonless.exit42.oak", "functions/fn_form.exit42.oak", "functions/layout_body.exit42.oak"},
+	"function declarations":    {"functions/deep_tail_calls.exit42.oak", "functions/verified_tail_entry.exit42.oak", "functions/verified_tail_dispatch.exit42.oak", "functions/verified_framed_tail_entry.exit42.oak", "functions/verified_tail_register_shuffle.exit42.oak", "functions/declaration_colon.exit42.oak", "functions/declaration_arrow.exit42.oak", "functions/colonless.exit42.oak", "functions/fn_form.exit42.oak", "functions/layout_body.exit42.oak"},
 	"function values":          {"functions/function_literal.parse.oak"},
 	"generics":                 {"functions/generic_declaration.exit42.oak", "functions/generic_optional.exit42.oak", "types/generic_application.check.oak"},
 	"variadics":                {"functions/variadic.exit42.oak"},
