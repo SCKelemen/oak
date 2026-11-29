@@ -266,4 +266,56 @@ theorem resume_eq_split (s : Array UInt8) (start k fuel : Nat) (eof : Bool)
   rw [fresh]
   exact resumed
 
+/-- A source overcount reports failure without committing any prefix. -/
+theorem read_overcount (s : ReaderState) (capacity : UInt32) (t : Transfer) (fuel : Nat)
+    (over : t.count > capacity - s.end_) :
+    after_read s capacity t fuel = some { s with last := ⟨0, .Failed, 0⟩ } := by
+  simp [after_read, failed, over]
+
+/-- An accepted refill preserves the pending cursor, commits exactly its
+prefix without wrapping, and records a zero-progress ready read as stalled. -/
+theorem read_accepted (s : ReaderState) (capacity : UInt32) (t : Transfer) (fuel : Nat)
+    (valid : s.end_ ≤ capacity) (fits : t.count ≤ capacity - s.end_) :
+    after_read s capacity t fuel = some { s with
+      end_ := s.end_ + t.count
+      last := if t.count = 0 ∧ t.status = .Ready then ⟨0, .Stalled, 0⟩ else t } ∧
+    (s.end_ + t.count).toNat = s.end_.toNat + t.count.toNat ∧ s.end_ + t.count ≤ capacity := by
+  constructor
+  · have within : ¬t.count > capacity - s.end_ := UInt32.not_lt.mpr fits
+    simp only [after_read, within, decide_false, Bool.false_eq_true, if_false]
+    cases t with
+    | mk n status cause =>
+      cases status <;> by_cases h : n = 0 <;> simp_all [is_ready, stalled]
+  · change t.count.toNat ≤ (capacity - s.end_).toNat at fits
+    rw [UInt32.toNat_sub_of_le _ _ valid] at fits
+    change s.end_.toNat ≤ capacity.toNat at valid
+    have bound := capacity.toNat_lt
+    have exactAdd : (s.end_ + t.count).toNat = s.end_.toNat + t.count.toNat := by
+      rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
+    exact ⟨exactAdd, by change (s.end_ + t.count).toNat ≤ capacity.toNat; omega⟩
+
+/-- Relocating the unread bytes preserves their length, search cursor and
+pending stream outcome. -/
+theorem relocate_unread (s : ReaderState) (fuel : Nat) (valid : s.start ≤ s.end_) :
+    relocated s fuel = some ⟨0, (s.end_.toNat - s.start.toNat).toUInt32, s.cursor, s.last⟩ := by
+  have sub := UInt32.toNat_sub_of_le _ _ valid
+  simp [relocated, ← sub]
+
+/-- Consuming a valid line advances over exactly its encoded bytes and resets
+the search cursor for the next line, preserving the source outcome. -/
+theorem consume_line (s : ReaderState) (item : Line) (fuel : Nat)
+    (valid : s.start ≤ s.end_) (fits : item.advance ≤ s.end_ - s.start) :
+    let next := s.start + item.advance
+    after_line s item fuel =
+      some (if next = s.end_ then ⟨0, 0, ⟨0⟩, s.last⟩ else ⟨next, s.end_, ⟨0⟩, s.last⟩) ∧
+      next.toNat = s.start.toNat + item.advance.toNat := by
+  dsimp only
+  constructor
+  · by_cases h : s.start + item.advance = s.end_ <;> simp [after_line, h]
+  · change item.advance.toNat ≤ (s.end_ - s.start).toNat at fits
+    rw [UInt32.toNat_sub_of_le _ _ valid] at fits
+    change s.start.toNat ≤ s.end_.toNat at valid
+    have bound := s.end_.toNat_lt
+    rw [UInt32.toNat_add, Nat.mod_eq_of_lt (by omega)]
+
 end Oak.Stdlib.Bufio

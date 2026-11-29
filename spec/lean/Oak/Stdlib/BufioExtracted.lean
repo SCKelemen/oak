@@ -10,6 +10,26 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.Bufio
 
+inductive CopyError where
+  | DestinationTooSmall
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Status where
+  | Ready
+  | End
+  | Blocked
+  | Canceled
+  | Failed
+  | Stalled
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+structure Transfer where
+  count : UInt32
+  status : Status
+  cause : Int32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited Transfer := ⟨{ count := (0 : UInt32), status := (default : Status), cause := (0 : Int32) }⟩
+
 structure Line where
   end_ : UInt32
   advance : UInt32
@@ -27,9 +47,40 @@ inductive Split where
   | End
   deriving Repr, Inhabited, BEq, DecidableEq
 
+structure ReaderState where
+  start : UInt32
+  end_ : UInt32
+  cursor : Cursor
+  last : Transfer
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited ReaderState := ⟨{ start := (0 : UInt32), end_ := (0 : UInt32), cursor := (default : Cursor), last := (default : Transfer) }⟩
+
+structure Range where
+  start : UInt32
+  end_ : UInt32
+  deriving Repr, BEq, DecidableEq
+instance : Inhabited Range := ⟨{ start := (0 : UInt32), end_ := (0 : UInt32) }⟩
+
+inductive ReadLine where
+  | Token (payload : Range)
+  | End
+  | NeedSpace (payload : UInt32)
+  | Stopped (payload : Transfer)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Poll where
+  | Line (payload : ReadLine)
+  | Fill (payload : UInt32)
+  deriving Repr, Inhabited, BEq, DecidableEq
+
 inductive Option_u32 where
   | Some (payload : UInt32)
   | None
+  deriving Repr, Inhabited, BEq, DecidableEq
+
+inductive Result_u32_CopyError where
+  | Ok (payload : UInt32)
+  | Err (payload : CopyError)
   deriving Repr, Inhabited, BEq, DecidableEq
 
 def line (src : Array UInt8) (stop : UInt32) (advance : UInt32) (fuel : Nat) : Option (Split) := do
@@ -154,5 +205,85 @@ def resume_line (src : Array UInt8) (cursor : Cursor) (at_eof : Bool) (fuel : Na
 def split_line (src : Array UInt8) (at_eof : Bool) (fuel : Nat) : Option (Split) := do
   let r1 ← resume_line src ({ searched := (0 : UInt32) } : Cursor) at_eof fuel
   pure r1
+
+def failed (count : UInt32) (cause : Int32) (fuel : Nat) : Option (Transfer) := do
+  pure ({ count := count, status := Status.Failed, cause := cause } : Transfer)
+
+def is_ready (status : Status) (fuel : Nat) : Option (Bool) := do
+  pure (match status with | .Ready => true | .End => false | .Blocked => false | .Canceled => false | .Failed => false | .Stalled => false)
+
+def stalled  (fuel : Nat) : Option (Transfer) := do
+  pure ({ count := (0 : UInt32), status := Status.Stalled, cause := (0 : Int32) } : Transfer)
+
+def after_read (s : ReaderState) (capacity : UInt32) (t : Transfer) (fuel : Nat) : Option (ReaderState) := do
+  let next : ReaderState := s
+  let next ← (if (decide (t.count > (capacity - s.end_))) then (do
+      let r1 ← failed (0 : UInt32) (0 : Int32) fuel
+      let next := { next with last := r1 }
+      pure next)
+    else (do
+      let next := { next with end_ := (s.end_ + t.count) }
+      let r2 ← (
+        if (t.count == (0 : UInt32)) then (do
+          let r3 ← is_ready t.status fuel
+          pure r3)
+        else (do
+          pure false))
+      let r4 ← (
+        if r2 then (do
+          let r5 ← stalled  fuel
+          pure r5)
+        else (do
+          pure t))
+      let next := { next with last := r4 }
+      pure next))
+  pure next
+
+def read_pending (s : ReaderState) (data : Array UInt8) (fuel : Nat) : Option (Split) := do
+  let eof : Bool := (match s.last.status with | .End => true | _ => false)
+  let r1 ← resume_line (data.extract s.start.toNat s.end_.toNat) s.cursor eof fuel
+  pure r1
+
+def after_line (s : ReaderState) (item : Line) (fuel : Nat) : Option (ReaderState) := do
+  let next : ReaderState := s
+  let next := { next with start := (s.start + item.advance) }
+  let next ← (if (next.start == s.end_) then (do
+      let next := { next with start := (0 : UInt32) }
+      let next := { next with end_ := (0 : UInt32) }
+      pure next)
+    else (do
+      pure next))
+  let next := { next with cursor := ({ searched := (0 : UInt32) } : Cursor) }
+  pure next
+
+def relocated (s : ReaderState) (fuel : Nat) : Option (ReaderState) := do
+  let next : ReaderState := s
+  let next := { next with start := (0 : UInt32) }
+  let next := { next with end_ := (s.end_ - s.start) }
+  pure next
+
+def copy_into.loop1 (dst : Array UInt8) (src : Array UInt8) (n : UInt32) (i : UInt32) : Nat → Option (Array UInt8 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (decide (i < n)) then do
+      let dst := dst.setIfInBounds i.toNat (src.getD i.toNat (0 : UInt8))
+      let i := (i + (1 : UInt32))
+      copy_into.loop1 dst src n i fuel
+    else pure (dst, i)
+
+def copy_into (dst : Array UInt8) (src : Array UInt8) (fuel : Nat) : Option (Result_u32_CopyError × Array UInt8) := do
+  let n : UInt32 := (src.size.toUInt32)
+  let (r1, dst) ← (
+    if (decide ((dst.size.toUInt32) < n)) then (do
+      pure ((Result_u32_CopyError.Err CopyError.DestinationTooSmall), dst))
+    else (do
+      let i : UInt32 := (0 : UInt32)
+      let (dst, i) ← copy_into.loop1 dst src n i fuel
+      pure ((Result_u32_CopyError.Ok n), dst)))
+  pure (r1, dst)
+
+def copy_pending (dst : Array UInt8) (src : Array UInt8) (s : ReaderState) (fuel : Nat) : Option (Unit × Array UInt8) := do
+  let (r1, dst) ← copy_into dst (src.extract s.start.toNat s.end_.toNat) fuel
+  pure ((), dst)
 
 end Oak.Stdlib.Bufio

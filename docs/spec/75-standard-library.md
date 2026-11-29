@@ -560,6 +560,31 @@ and passing the cursor to `resume_line` on an extended view yields the same
 token as scanning the entire view again. The cursor stores only an offset.
 Empty reads may repeat. Across append-only refills each new byte is examined
 a bounded number of times. Tokenizing performs no allocation or UTF-8 decoding.
+
+`LineReader[N]` owns `N` bytes and the scan state, with `N >= 1`. A zero-initialized
+reader starts empty. `next_line(reader, read)` repeatedly takes one
+`stream.Transfer` into the free tail until it can return a result.
+`.Token(range)` identifies the half-open payload in `reader[0].data`.
+Consume that range before advancing, supplying bytes or moving the reader.
+Complete lines precede a simultaneous stop. EOF also releases a final
+unterminated line and remains sticky. Each other stop is returned once as
+`.Stopped(transfer)`, including its original count and cause. Retrying
+preserves the partial line. A zero-byte ready read becomes a stall. A
+source count beyond the offered tail commits zero bytes and yields a
+failure with cause zero.
+
+When an undelimited prefix fills the buffer before EOF is known, the reader
+returns `.NeedSpace(N)` and leaves the source untouched. A successful
+`move_reader(src, dst)` copies the unread bytes into `dst`, replaces its
+state, and resets `src` to empty. If those bytes exceed the destination
+capacity it returns false and preserves both readers.
+
+`poll_line(reader)` exposes the same refill loop to applications that
+schedule their own I/O. It returns `.Line(outcome)` or `.Fill(offset)`.
+For a fill, the caller has exclusive use of `data[offset:N]` until it calls
+`supply(reader, transfer)` exactly once. The transfer reports the consecutive
+bytes written from that offset. Complete the refill before moving the reader
+or asking for another outcome.
 [Public examples](../../stdlib/README.md#buffered-lines-importbufio) · [Extracted laws](../../spec/lean/Oak/Stdlib/BufioLaws.lean)
 
 ## 14. Concurrency and parallelism
