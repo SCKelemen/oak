@@ -90,11 +90,14 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 	return err
 }
 
-// ccFlags are the fixed C compiler flags for executables: -ffp-contract=off
-// keeps floating-point semantics exactly as written (docs/spec/90-backend.md
-// section 7a); -lm links the C99 math library the float intrinsics lower to.
-// The optimization level is cOptLevel's (`--opt`, OAKOPT; default 1).
-var ccFlags = []string{"-std=c99", "-ffp-contract=off", "-Wno-parentheses-equality"}
+// ccFlags are the fixed C compiler flags for executables: the C lane's one
+// dialect, which decides what the C means and which `oak test` passes too
+// (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b), then the
+// build's own, which silences clang's warning about the parenthesized
+// comparisons the emitter writes. -lm links the C99 math library the float
+// intrinsics lower to. The optimization level is cOptLevel's (`--opt`,
+// OAKOPT; default 1).
+var ccFlags = append(toolchain.SemanticFlags(), "-Wno-parentheses-equality")
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3
 // (docs/spec/05-ergonomics-and-cost.md, "The mechanical backend"): the
