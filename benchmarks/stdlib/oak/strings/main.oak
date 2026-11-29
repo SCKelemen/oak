@@ -5,6 +5,10 @@ package main
 
 import("strings")
 
+pub bench_utf16: (dst: [*]u16, src: []u8): u32 = strings.utf8_to_utf16(dst, src) ?
+  | .Ok(n) => n
+  | .Err(reason) => u32(4294967295)
+
 pub bench_utf8_validate: (src: []u8): Bool = strings.utf8_validate(src)
 
 scalar_or_stop: (result: Result[strings.TextScalar, strings.TextError]): strings.TextScalar =

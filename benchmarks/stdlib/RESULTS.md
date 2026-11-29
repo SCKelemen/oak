@@ -1,5 +1,38 @@
 # Standard library benchmark results
 
+## Validated UTF-8 to UTF-16 conversion on ARM64, 2026-11-29
+
+Oak's vector UTF-8 validator already classifies byte pairs and carries incomplete
+sequences across blocks, as simdjson does. simdutf8 measures all-ASCII input
+separately. Applying that distinction to conversion exposed a second scalar
+decode of every ASCII byte after validation. The UTF-16 writer in `10cda8b3`
+widens those bytes directly when the measured unit count equals the source byte
+length. [simdjson validator](https://github.com/simdjson/simdjson/blob/master/src/generic/stage1/utf8_lookup4_algorithm.h)
+and [simdutf8 implementation notes](https://github.com/rusticstuff/simdutf8#technical-details).
+
+The table shows end-to-end CPU time for a 128 KiB resident input, in
+microseconds. Before and after used the same compiler at `-O2`. Each median
+covers nine timed batches of 16 calls, alternating the revisions after two
+warm-up batches. The ARM64 Linux container ran on the same Apple M5 Max.
+
+| Input | macOS Clang 21 before | After | Linux GCC 12 before | After |
+| --- | ---: | ---: | ---: | ---: |
+| ASCII | 322 | 6.6 | 937 | 38 |
+| Mixed ASCII, Greek, CJK and emoji | 287 | 274 | 694 | 303 |
+| Emoji | 188 | 182 | 335 | 215 |
+
+Holding Linux fixed and changing only the compiler gave 34.5 µs with GCC
+and 8.5 µs with Zig 0.15.2's Clang on the optimized ASCII workload. On the
+mixed input the same builds took 272 and 303 µs respectively.
+
+Reproduce the current ASCII and mixed workloads with the standard runner.
+Setup verifies every output code unit. The Go comparison validates UTF-8
+and encodes into a reusable destination of the same capacity.
+
+```sh
+python3 benchmarks/stdlib/run.py --only strings/utf16 --samples 11 --output /tmp/oak-utf16.json
+```
+
 ## Short stream copies on ARM64, 2026-11-29
 
 The original limited-write result used one C reference, a call to the system

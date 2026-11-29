@@ -97,11 +97,55 @@ static uint64_t run_match(int backend) {
 }
 static void match_teardown(void) { free(match_rows); free(match_storage); }
 
+static oak_view_u8 transcode_src;
+static oak_span_u16 transcode_dst;
+static uint8_t *transcode_storage;
+static uint16_t *transcode_units;
+
+static void transcode_setup(double scale, const char *pattern, const uint16_t *units,
+                            size_t unit_count, BenchWorkload *work) {
+  size_t width = strlen(pattern);
+  size_t copies = bench_scaled(scale, 128u << 10) / width;
+  if (copies == 0) copies = 1;
+  size_t bytes = copies * width, count = copies * unit_count;
+  transcode_storage = bench_alloc(bytes);
+  transcode_units = bench_alloc(count * sizeof *transcode_units);
+  for (size_t i = 0; i < copies; ++i) memcpy(transcode_storage + i*width, pattern, width);
+  transcode_src = (oak_view_u8){transcode_storage, (u32)bytes};
+  transcode_dst = (oak_span_u16){transcode_units, (u32)count};
+  memset(transcode_units, 0xa5, count * sizeof *transcode_units);
+  if (oak_bench_utf16(transcode_dst, transcode_src) != count) abort();
+  for (size_t i = 0; i < copies; ++i)
+    if (memcmp(transcode_units + i*unit_count, units, unit_count * sizeof *units)) abort();
+  work->items = work->bytes = bytes;
+}
+
+static void ascii_utf16_setup(double scale) {
+  static const uint16_t units[] = {'A'};
+  transcode_setup(scale, "A", units, 1, &bench_workloads[5]);
+}
+
+static void mixed_utf16_setup(double scale) {
+  static const uint16_t units[] = {'h','e','l','l','o',' ',0x03bb,0x4e16,0xd83d,0xde42,'!'};
+  transcode_setup(scale, "hello λ世🙂!", units, sizeof units / sizeof *units, &bench_workloads[6]);
+}
+
+static uint64_t run_utf16(int backend) {
+  (void)backend;
+  u32 n = oak_bench_utf16(transcode_dst, transcode_src);
+  if (n != transcode_dst.len) abort();
+  return ((uint64_t)n << 32) | transcode_units[n-1];
+}
+
+static void transcode_teardown(void) { free(transcode_storage); free(transcode_units); }
+
 BenchWorkload bench_workloads[] = {
   { "strings/utf8_validate", { "oak" }, 1, strings_setup, run_validate, teardown, 0, 0 },
   { "strings/utf8_scan", { "oak" }, 1, strings_setup, run_scan, teardown, 0, 0 },
   { "strings/parse_u64", { "oak" }, 1, strings_setup, run_parse, teardown, 0, 0 },
   { "strings/append_u64", { "oak" }, 1, strings_setup, run_append, teardown, 0, 0 },
   { "strings/match_ends", { "oak", "oak_checked_views" }, 2, match_setup, run_match, match_teardown, 0, 0 },
+  { "strings/utf16_ascii", { "oak" }, 1, ascii_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
+  { "strings/utf16_mixed", { "oak" }, 1, mixed_utf16_setup, run_utf16, transcode_teardown, 0, 0 },
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];
