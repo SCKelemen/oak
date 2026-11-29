@@ -443,8 +443,8 @@ adjacent edges fall through. Conditional edges keep lazy `if/else` transfers;
 all incoming phi values are captured before any destination local is written.
 Calls, dead-result traps, signed division overflow behavior, and all entry Bool
 guards remain. A 127-block cap reserves the byte validator's 128 control frames
-for forward labels, the function, and an internal `if`. Larger accepted CFGs and
-unmatched loops keep dispatch. Existing direct/loop/diamond fixtures are unchanged.
+for forward labels, the function, and an internal `if`. The emitter admits up to 256 CFG blocks per function. Larger
+forward graphs within this limit and unmatched loops use dispatch. Existing direct/loop/diamond fixtures are unchanged.
 
 This is generic bounded lowering, not a new optimization candidate or DAG node
 per block. The raw compatibility API consumes checked CFGs; production
@@ -461,8 +461,8 @@ formal translation verification.
 Tests execute retained pre-change bytes and current output against reference
 results. Another 64 generated graphs exercise 2,304 input pairs with shared
 joins, edge arguments, early returns, inverted polarity and shuffled blocks.
-Depth-boundary tests execute both the 127-block forward path and 128-block
-fallback, including unused trapping signed division at maximum nesting.
+Boundary tests execute the 127-block forward path and the 128- and
+256-block dispatcher paths, including unused trapping signed division at maximum nesting.
 Nested Unit calls also exposed a shared projection bug: structured DFS collected
 memory metadata in a different order from CFG scanning. The projector now sorts
 metadata by exact operation site before the unchanged authority comparison; it
