@@ -949,6 +949,11 @@ evaluation:
 - an argument already of a refinement with the same base and predicate
   (`Even(e)` with `e: Even`).
 
+A construction in a statement the parser copies to several places — a
+deferred statement, or the statements after a conditional whose arm returns
+— loses its guard only when every copy is discharged (`50-borrowing.md`,
+"One position, several copies").
+
 Conversely an index that is a construction `Name(e)` is proven below the
 predicate's upper bound — the tightest `value < K` conjunct — whether or
 not the guard was discharged: the guard trapped otherwise. So

@@ -94,13 +94,9 @@ func (tc *TypeChecker) checkRefinementConstruction(name string, call *ast.Invoca
 	// Static discharge: the facts in scope prove the predicate of the
 	// argument — by the index laws for a bound, by evaluation for a
 	// constant, by shape for divisibility (typechecker/discharge.go); the
-	// guard is then never emitted.
-	if tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name) {
-		if tc.refinementDischarged == nil {
-			tc.refinementDischarged = map[tokenKey]bool{}
-		}
-		tc.refinementDischarged[positionKey(call.Token)] = true
-	}
+	// guard is then never emitted, unless another construction at this
+	// position keeps its own (typechecker/extents.go recordRefinementDischarge).
+	tc.recordRefinementDischarge(call.Token, tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name))
 	return &PrimitiveType{Name: info.base.Name, Refinement: name}
 }
 

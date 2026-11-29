@@ -1296,10 +1296,25 @@ Facts (`typechecker/extents.go`, laws in `Oak.Extents`):
   `subtraction_under_length`), and the subtraction cannot wrap. A lower
   bound survives a following loop whose only write to `i` is the trailing
   `i = i + c` (`c` a literal) under an upper bound on `i` from the loop's
-  own condition, because the increment cannot wrap and only raises `i`
-  (`increment_keeps_lower_bound`, `increment_without_wrap`); any other
-  write to `i` kills it before the body — the SHA-256 schedule,
-  `w[i - 16]` for `16 <= i < 64`.
+  own condition (a literal bound or an index bound, above), provided the
+  sum cannot wrap: one of the condition's comparisons must put `i` at or
+  below a number `M` such that `M + c` is a value of `i`'s type. `M` is
+  `K - 1` for `i < K` with a literal `K`; for `i < len(v)` it is the
+  declared extent of an owned array less one, and `2^32 - 2` for a view
+  or span, whose length is a `u32`; for `i < n` with `n` a binding of
+  `i`'s signedness it is the largest value of `n`'s type less one. With
+  `<=` in place of `<`, `M` is one larger, and `K > i` and `K >= i` read
+  as `i < K` and `i <= K`. A value of `i`'s type is at most `2^w - 1` for
+  an unsigned `w`-bit type and `2^(w-1) - 1` for a signed one
+  (`increment_without_wrap`). The increment then only raises `i`
+  (`increment_keeps_lower_bound`). So `i: u8 = 16` under
+  `while i < u8(64)` keeps `16 <= i` through `i = i + u8(1)` and loses it
+  through `i = i + u8(255)`, which takes `i` from 16 to 15; a `u32`
+  counter under `i < len(v)` keeps its bound with a step of one and loses
+  it with any larger step. Any other write to `i` kills the bound before
+  the body — the SHA-256 schedule, `w[i - 16]` for `16 <= i < 64`
+  (`typechecker/extents_increment_test.go`,
+  `compiler/e2e_wrapping_increment_test.go`).
 - **Midpoint and decreasing bound**: a guard `a < b` between two bindings
   is kept as a relation, and a declaration `m: u32 = a + (b - a) / K` (`K`
   a literal of at least 2) under it establishes `m < b`
@@ -1372,6 +1387,28 @@ loop's trailing increment), a non-literal bound, or a condition of any
 other shape. The true arm of the `?` sugar is the fall-through under the
 check; the false arm receives nothing.
 
+**One position, several copies.** Two lowerings copy a statement. A
+deferred statement runs before every exit of its block and at the block's
+end (`10-syntax.md` §4b), and the statements after a conditional whose arm
+returns move into every arm that does not (`10-syntax.md` §2e). The copies
+share one source position, and each is checked under the facts that
+dominate it. The check of an access is removed only when every copy is
+proven; when one copy is not, every copy keeps the check. So in
+
+```oak
+while n < u32(1) {
+  defer s[i] = 9
+  i < len(s) ? { break }      // this copy of the store is in range
+  n = n + u32(1)
+}                             // this copy is not: both keep the check
+```
+
+the store at the end of the body traps when `i` is out of range. The guard
+of a refinement construction (`20-types.md` §12) follows the same rule, as
+does a vector access (`typechecker/extents.go` indexStanding,
+recordRefinementDischarge; `typechecker/extents_copies_test.go`,
+`compiler/e2e_copied_access_test.go`).
+
 A cursor that is a global (2026-09-21) — a top-level unsigned scalar
 variable such as a builder's `struct_len` — may stand in a fact's *index*
 position: `ok: Bool = struct_len <= struct_cap - u32(4)` proves
@@ -1405,6 +1442,19 @@ loop over a fixed table with a caller-supplied count; Zig's `for` over a
 bounded slice, spelled in Oak). Pinned with the guarded, folded,
 saturated, and doubly read shapes in `compiler/e2e_bounded_loops_test.go`:
 none carries `oak_index`.
+
+Each operand must be one value: a literal or a top-level integer that no
+statement writes, a local binding or a field path rooted at one, or `len`
+of a local binding or of a top-level owned array. The conditional
+evaluates the operand it yields twice, once in the condition and once in
+the arm, so it is the smaller of the two only when both evaluations agree
+and neither has an effect. `next() < len(v) ? next() | len(v)` is whatever
+the second call returns. A call, an atomic load, a global variable (which
+a call may write), and any expression that holds one are therefore not
+operands of a minimum: the declaration establishes nothing, and a loop
+under `i < limit` keeps its checks. There is no rule for a maximum
+(`typechecker/extents_minimum_test.go`,
+`compiler/e2e_minimum_operands_test.go`).
 
 **Proof through a helper.** Facts do not cross a call: `byte_at(buf, i)`
 inside a guarded loop is checked inside `byte_at`, whose parameter is
