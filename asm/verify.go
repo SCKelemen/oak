@@ -10408,11 +10408,23 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 		if infix.Operator == "||" {
 			guard = notTerm(left)
 		}
+		if lo.concrete != nil && guard.kind == termConst && guard.value&1 == 0 {
+			return left, "", true
+		}
+		// underPath guards memory effects and traps. Scalar locals, aggregate
+		// leaves, and package cells also need the value from the skipped path.
+		var skipped map[string]localSnapshot
+		if len(lo.locals) != 0 && ast.ExpressionMayWrite(infix.Right, func(*ast.InvocationExpression) bool { return false }, nil) {
+			skipped = lo.snapshotLocals()
+		}
 		restore := lo.underPath(guard)
 		right, reason, okR := lo.lowerCondition(infix.Right)
 		restore()
 		if !okR {
 			return nil, reason, false
+		}
+		if skipped != nil {
+			lo.mergeLocals(notTerm(guard), skipped)
 		}
 		op := "and"
 		if infix.Operator == "||" {
