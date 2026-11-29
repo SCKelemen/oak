@@ -5392,11 +5392,23 @@ func bindZeroTest(instr Instruction, state *symbolicState, taken bool) {
 		return
 	}
 	width := widthOf(reg.Class)
-	if taken == zeroWhenTaken {
-		state.write(reg, constTerm(0, width))
-	} else if significantBits(value) == 1 {
-		state.write(reg, constTerm(1, width))
+	var known uint64
+	if taken != zeroWhenTaken {
+		if significantBits(value) != 1 {
+			return
+		}
+		known = 1
 	}
+	refined := constTerm(known, width)
+	if reg.Class == ClassW {
+		// CBZ/CBNZ observes Wn without writing it. The decision says
+		// nothing about bits 63:32 of Xn, which survive both edges.
+		reg.Class = ClassX
+		whole, _ := state.read(reg)
+		upper := binaryTerm("and", whole, constTerm(0xffffffff00000000, 64))
+		refined = binaryTerm("or", upper, constTerm(known, 64))
+	}
+	state.write(reg, refined)
 }
 
 // branchCondition is the taken-condition of a conditional branch: b.cond
@@ -10979,6 +10991,9 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 		defer func() {
 			fmt.Fprintf(os.Stderr, "verify %s: %s\n", fn.Name, time.Since(started).Round(time.Millisecond))
 		}()
+	}
+	if verdict, ok := verifyScalarTailStep(fn, sig, oakBody); ok {
+		return verdict
 	}
 	if shape, isVector := vectorShape(sig.ReturnType); isVector {
 		return verifyVectorResult(fn, sig, oakBody, shape)

@@ -2712,8 +2712,20 @@ its frame and transfers control with `b`. A member whose only calls are such
 jumps can keep the incoming register homes and omit the frame. Both the system
 linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
-mixed native build uses the portable C trampoline. Native translation
-verification of these recursive transfers remains open.
+mixed native build uses the portable C trampoline.
+
+For frameless scalar bodies, the native verifier can prove an unconditional
+transfer to one named peer, or a Boolean choice between a return and that
+transfer. The supported signatures use Bool and 32- or 64-bit integers. The
+guard, return and arguments must be total scalar expressions. On every path
+through the forward, register-only machine code the verifier proves the
+choice of exit, the full ABI return word or every outgoing argument in order.
+It models the upper 32 bits of incoming word registers as unspecified and
+checks Boolean results and arguments across the entire low word. The verdict
+records the peer as a dependency. Closing those dependencies in the verified
+profile proves each successive transition, including in a cycle, without a
+termination assumption. Framed transfers and ordinary calls into recursion
+remain outside this rule.
 
 The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:

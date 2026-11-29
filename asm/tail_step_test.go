@@ -1,0 +1,98 @@
+package asm
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/ast"
+)
+
+func TestScalarTailStep(t *testing.T) {
+	const decl = "left: (n: u32, a: u64, b: u64) -> u64"
+	const source = "n == u32(0) ? a | right(n - u32(1), b, a)"
+	const machine = `  bind w0 = n
+  bind x1 = a
+  bind x2 = b
+  clobber x9
+  cbnz w0, transfer
+  mov x0, x1
+  ret
+transfer:
+  sub w0, w0, #1
+  mov x9, x1
+  mov x1, x2
+  mov x2, x9
+  b right`
+	peer, err := parseSignatureWithBody("right: (n: u32, a: u64, b: u64) -> u64 = left(n,a,b)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, body, code string
+		proven           bool
+	}{
+		{"forward", source, machine, true},
+		{"transfer on true", "n != u32(0) ? right(n - u32(1), b, a) | a", machine, true},
+		{"wrong branch", source, strings.Replace(machine, "cbnz", "cbz", 1), false},
+		{"wrong base", source, strings.Replace(machine, "mov x0, x1", "mov x0, x2", 1), false},
+		{"wrong step", source, strings.Replace(machine, "#1", "#2", 1), false},
+		{"wrong permutation", source, strings.Replace(machine, "mov x2, x9", "mov x2, x1", 1), false},
+		{"wrong peer", source, strings.Replace(machine, "b right", "b other", 1), false},
+		{"high word of input", source, strings.Replace(machine, "cbnz w0", "cbnz x0", 1), false},
+		{"drops high word of value", source, strings.Replace(machine, "mov x1, x2", "mov w1, w2", 1), false},
+		{"trapping argument", strings.Replace(source, "b, a", "b / a, a", 1), machine, false},
+		{"reaches end", "right(n, a, b)", "  cbz w0, end\n  b right\nend:", false},
+		{"peer shadowed by label", source, machine + "\nright:\n  ret", false},
+		{"extra call", source, strings.Replace(machine, "sub w0", "bl other\n  sub w0", 1), false},
+		{"back edge", source, strings.Replace(machine, "mov x9", "cbz w0, transfer\n  mov x9", 1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := tailTestFunction(t, decl, tc.code, peer)
+			sig, err := parseSignatureWithBody(decl + " = " + tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v := Verify(fn, sig, sig.Body)
+			if (v.Kind == VerdictProven) != tc.proven || tc.proven && strings.Join(v.Callees, ",") != "right" {
+				t.Fatalf("got %v %s (dependencies %v)", v.Kind, v.Message, v.Callees)
+			}
+		})
+	}
+}
+
+func tailTestFunction(t *testing.T, decl, code string, peer *ast.FunctionStatement) *Function {
+	t.Helper()
+	unit, errs := ParseUnit("tail.oakasm", decl+" = {\n"+code+"\n}\n")
+	if len(errs) != 0 {
+		t.Fatal(errs)
+	}
+	fn := unit.Functions[0]
+	fn.Callees = map[string]*ast.FunctionStatement{peer.Name.Value: peer}
+	return fn
+}
+
+func TestScalarTailBoolUsesWholeABIWord(t *testing.T) {
+	const decl = "first: (n: u32) -> Bool"
+	sig, err := parseSignatureWithBody(decl + " = n == u32(0) ? true | second(true)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := parseSignatureWithBody("second: (a: Bool) -> Bool = a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const code = "  bind w0 = n\n  cbnz w0, jump\n  mov w0, #1\n  ret\njump:\n  mov w0, #1\n  b second"
+	for _, tc := range []struct {
+		body   string
+		proven bool
+	}{
+		{code, true},
+		{strings.Replace(code, "#1", "#3", 1), false},
+		{strings.Replace(code, "#1\n  b second", "#3\n  b second", 1), false},
+	} {
+		fn := tailTestFunction(t, decl, tc.body, peer)
+		if v := Verify(fn, sig, sig.Body); (v.Kind == VerdictProven) != tc.proven {
+			t.Fatalf("got %s for\n%s", v.Message, tc.body)
+		}
+	}
+}
