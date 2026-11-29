@@ -28,15 +28,20 @@ const (
 	LaneFrontend = "frontend" // `oak vet`: the front end's verdict
 	LaneBuild    = "build"    // `oak build`, then the program: status and output
 	LaneSanitize = "sanitize" // the emitted C at -O0 under ASan and UBSan
+	LaneNative   = "native"   // `oak build --native`, then the program
 	LaneProve    = "prove"    // `oak prove`: the status of named theorems
 )
 
 // Lanes lists every lane in the order the test runs them.
-var Lanes = []string{LaneFrontend, LaneBuild, LaneSanitize, LaneProve}
+var Lanes = []string{LaneFrontend, LaneBuild, LaneSanitize, LaneNative, LaneProve}
 
-// ReportsDir holds the review's reports, one <report>.md per area, relative
-// to the module root.
-const ReportsDir = "docs/notes/v1-review-2026-11"
+// ReportsDir holds the review's reports, one <report>.md per area, and
+// NotesDir the notes written since, both relative to the module root. A
+// finding cites a file of one of them.
+const (
+	ReportsDir = "docs/notes/v1-review-2026-11"
+	NotesDir   = "docs/notes"
+)
 
 // Case is one regression program and the correct behavior its header states.
 type Case struct {
@@ -47,7 +52,7 @@ type Case struct {
 	Path string
 	// Title is the first line of the header: what the program checks.
 	Title string
-	// Findings are the review findings the case reproduces.
+	// Findings are the findings the case reproduces.
 	Findings []Finding
 	// Roadmap is the row of the v1 road map the finding belongs to.
 	Roadmap string
@@ -63,16 +68,28 @@ type Case struct {
 	// Sanitize says the emitted C must be clean under the sanitizers and
 	// give the Build result.
 	Sanitize bool
+	// Native is the expected result of the program built with
+	// `oak build --native`; nil when the case does not opt in. Native
+	// builds verify every body they lower, so few cases state one.
+	Native *Run
 	// Prove holds the expected status of each named theorem.
 	Prove []Theorem
 }
 
-// Finding cites one finding of the review: the report's file name under
-// ReportsDir without ".md", and the finding's label in that report ("F3";
-// the red-team memory-safety report labels its findings "MS-3").
+// Finding cites one finding: the file that writes it up, without ".md",
+// and its label there. A finding of the review names a report under
+// ReportsDir ("c-backend F3"; the red-team memory-safety report labels its
+// findings "MS-3"). A defect found after the review names a note under
+// NotesDir ("library-language-requests-2026-11 D7").
 type Finding struct {
 	Report string
 	ID     string
+}
+
+// Documents are the files that may write the finding up, relative to the
+// module root: the review report of that name, then the later note.
+func (f Finding) Documents() []string {
+	return []string{ReportsDir + "/" + f.Report + ".md", NotesDir + "/" + f.Report + ".md"}
 }
 
 func (f Finding) String() string { return f.Report + " " + f.ID }
@@ -150,6 +167,8 @@ func (c Case) HasLane(lane string) bool {
 		return c.Build != nil
 	case LaneSanitize:
 		return c.Sanitize
+	case LaneNative:
+		return c.Native != nil
 	case LaneProve:
 		return len(c.Prove) != 0
 	}
@@ -168,6 +187,10 @@ func (c Case) Expectation(lane string) string {
 	case LaneSanitize:
 		if c.Sanitize && c.Build != nil {
 			return "clean, " + c.Build.String()
+		}
+	case LaneNative:
+		if c.Native != nil {
+			return c.Native.String()
 		}
 	case LaneProve:
 		rows := make([]string, len(c.Prove))
@@ -228,7 +251,7 @@ func ParseCase(name string, source []byte) (Case, error) {
 			for cited := range strings.SplitSeq(value, ";") {
 				match := findingCite.FindStringSubmatch(strings.TrimSpace(cited))
 				if match == nil {
-					return fail("finding %q is not `<report> F<n>` (or the report's own label, such as MS-3), with `;` between findings", strings.TrimSpace(cited))
+					return fail("finding %q is not `<report> F<n>` (or the document's own label, such as MS-3 or D7), with `;` between findings", strings.TrimSpace(cited))
 				}
 				c.Findings = append(c.Findings, Finding{Report: match[1], ID: match[2]})
 			}
@@ -251,12 +274,16 @@ func ParseCase(name string, source []byte) (Case, error) {
 			default:
 				return fail("frontend %q is not accept, reject, or reject OAK-<code>", value)
 			}
-		case "build":
-			run, err := parseRun(value)
+		case "build", "native":
+			run, err := parseRun(key, value)
 			if err != nil {
 				return fail("%v", err)
 			}
-			c.Build = &run
+			if key == "build" {
+				c.Build = &run
+			} else {
+				c.Native = &run
+			}
 		case "sanitize":
 			if value != "clean" {
 				return fail("sanitize %q is not clean", value)
@@ -272,7 +299,7 @@ func ParseCase(name string, source []byte) (Case, error) {
 			}
 			c.Prove = append(c.Prove, theorem)
 		default:
-			return fail("unknown key %q (known: finding, roadmap, probe, frontend, build, sanitize, prove)", key)
+			return fail("unknown key %q (known: finding, roadmap, probe, frontend, build, sanitize, native, prove)", key)
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -289,31 +316,32 @@ func ParseCase(name string, source []byte) (Case, error) {
 		return Case{}, fmt.Errorf("%s: the header states no frontend verdict", name)
 	case c.Sanitize && c.Build == nil:
 		return Case{}, fmt.Errorf("%s: sanitize needs a build line: the sanitized program must give that result", name)
-	case !c.Frontend.Accept && (c.Build != nil || len(c.Prove) != 0):
-		return Case{}, fmt.Errorf("%s: a program the front end must reject has no build or prove expectation", name)
+	case !c.Frontend.Accept && (c.Build != nil || c.Native != nil || len(c.Prove) != 0):
+		return Case{}, fmt.Errorf("%s: a program the front end must reject has no build, native or prove expectation", name)
 	}
 	return c, nil
 }
 
-// parseRun reads `exit N`, `exit N stdout "text"` or `trap`.
-func parseRun(value string) (Run, error) {
+// parseRun reads the value of a build or native line: `exit N`,
+// `exit N stdout "text"` or `trap`.
+func parseRun(key, value string) (Run, error) {
 	if value == "trap" {
 		return Run{Trap: true}, nil
 	}
 	rest, ok := strings.CutPrefix(value, "exit ")
 	if !ok {
-		return Run{}, fmt.Errorf("build %q is not `exit N`, `exit N stdout \"text\"` or `trap`", value)
+		return Run{}, fmt.Errorf("%s %q is not `exit N`, `exit N stdout \"text\"` or `trap`", key, value)
 	}
 	status, output, hasOutput := strings.Cut(rest, " stdout ")
 	exit, err := strconv.Atoi(strings.TrimSpace(status))
 	if err != nil || exit < 0 || exit > 255 {
-		return Run{}, fmt.Errorf("build exit status %q is not a number from 0 to 255", status)
+		return Run{}, fmt.Errorf("%s exit status %q is not a number from 0 to 255", key, status)
 	}
 	run := Run{Exit: exit}
 	if hasOutput {
 		text, err := strconv.Unquote(strings.TrimSpace(output))
 		if err != nil {
-			return Run{}, fmt.Errorf("build stdout %s is not a quoted Go string", output)
+			return Run{}, fmt.Errorf("%s stdout %s is not a quoted Go string", key, output)
 		}
 		run.Stdout = &text
 	}
@@ -370,7 +398,7 @@ type Entry struct {
 	Case string
 	Lane string
 	// Note is the rest of the line: the finding and, when one is known,
-	// the pull request that fixes it ("#836").
+	// the pull request or branch that fixes it ("#836").
 	Note string
 	// Line is the entry's line number in the ledger.
 	Line int
@@ -396,7 +424,7 @@ func ParseLedger(text []byte) (Ledger, error) {
 			continue
 		}
 		if len(fields) < 3 {
-			return Ledger{}, fmt.Errorf("ledger line %d: want `case lane finding [#pull-request]`, got %q", line, scanner.Text())
+			return Ledger{}, fmt.Errorf("ledger line %d: want `case lane finding [#pull-request or branch]`, got %q", line, scanner.Text())
 		}
 		entry := Entry{Case: fields[0], Lane: fields[1], Note: strings.Join(fields[2:], " "), Line: line}
 		if !slices.Contains(Lanes, entry.Lane) {
@@ -457,18 +485,35 @@ func (v Verdict) String() string {
 type Mode struct {
 	// Strict makes a ledger entry that passes a failure: the release gate.
 	Strict bool
-	// RequireLanes makes a lane that cannot run a failure: CI.
+	// RequireLanes makes a lane that cannot run for want of a tool a
+	// failure: CI.
 	RequireLanes bool
 }
+
+// Skip says whether a lane ran on this host, and if not, why.
+type Skip int
+
+const (
+	// Ran: the lane ran.
+	Ran Skip = iota
+	// MissingTool: a tool the lane needs is not installed, such as cc or a
+	// clang with the sanitizer runtimes. Mode.RequireLanes makes it a
+	// failure.
+	MissingTool
+	// OtherHost: the lane exists only on another kind of host. The native
+	// backend lowers bodies for an AArch64 host, so the native lane does
+	// not run on x86-64. No setting makes that a failure.
+	OtherHost
+)
 
 // Judge applies the ledger's rules to one lane and says whether the lane
 // fails the test. A lane that is not listed must pass. A listed lane must
 // fail; when it passes, the default is to report it and not to fail, so a
 // fix that lands from another branch does not turn the test red.
-func Judge(passed, skipped, listed bool, mode Mode) (Verdict, bool) {
+func Judge(passed bool, skip Skip, listed bool, mode Mode) (Verdict, bool) {
 	switch {
-	case skipped:
-		return Skipped, mode.RequireLanes
+	case skip != Ran:
+		return Skipped, skip == MissingTool && mode.RequireLanes
 	case passed && listed:
 		return NowPasses, mode.Strict
 	case passed:

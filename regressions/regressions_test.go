@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -90,9 +91,11 @@ type harness struct {
 	timeout time.Duration
 	mode    Mode
 
-	// noCC and noSanitizer say why a lane cannot run here; empty when it can.
-	noCC, noSanitizer string
-	clang             string
+	// noCC and noSanitizer name the tool a lane lacks here, and noNative
+	// says why this host has no native lane; each is empty when the lane
+	// can run.
+	noCC, noSanitizer, noNative string
+	clang                       string
 
 	warm    sync.Once
 	warmErr error
@@ -110,8 +113,9 @@ type laneResult struct {
 // outcome is what one lane of one case did.
 type outcome struct {
 	pass bool
-	// skip says why the lane could not run on this host.
-	skip string
+	// skip says whether the lane ran on this host, and reason why not.
+	skip   Skip
+	reason string
 	// got is the observed behavior, in the header's vocabulary.
 	got string
 	// log is the tool output that explains a failure.
@@ -153,6 +157,15 @@ func TestCorpus(t *testing.T) {
 	}
 
 	h := newHarness(t)
+	// The native lane runs on AArch64 hosts. On x86-64 `oak build --native`
+	// lowers nothing and builds through C alone, so the lane would repeat
+	// the build lane and pass where the native backend is wrong. The
+	// comparison is in this function, where tools/hosttests looks for one:
+	// with ./regressions among its packages it selects this test for the
+	// arm64 hosts.
+	if runtime.GOARCH != "arm64" {
+		h.noNative = fmt.Sprintf("the native backend lowers bodies on an AArch64 host, and this one is %s/%s", runtime.GOOS, runtime.GOARCH)
+	}
 	started := time.Now()
 	// Cleanup runs after the parallel cases have finished.
 	t.Cleanup(func() { h.summarize(t, len(cases), time.Since(started)) })
@@ -344,6 +357,8 @@ func (h *harness) runCase(t *testing.T, c Case, ledger Ledger) {
 				result = h.build(ctx, c, dir)
 			case LaneSanitize:
 				result = h.sanitize(ctx, c, dir)
+			case LaneNative:
+				result = h.native(ctx, c, dir)
 			case LaneProve:
 				result = h.prove(ctx, c, dir)
 			}
@@ -355,16 +370,19 @@ func (h *harness) runCase(t *testing.T, c Case, ledger Ledger) {
 // judge compares one lane's outcome with the ledger (Judge has the rules).
 func (h *harness) judge(t *testing.T, c Case, lane string, ledger Ledger, result outcome) {
 	t.Helper()
-	verdict, fails := Judge(result.pass, result.skip != "", ledger.Has(c.Name, lane), h.mode)
+	verdict, fails := Judge(result.pass, result.skip, ledger.Has(c.Name, lane), h.mode)
 	h.mu.Lock()
 	h.results = append(h.results, laneResult{c.Name, lane, verdict})
 	h.mu.Unlock()
 	switch verdict {
 	case Skipped:
-		if fails {
-			t.Fatalf("%s=1, and the %s lane cannot run: %s", envRequireLanes, lane, result.skip)
+		switch {
+		case fails:
+			t.Fatalf("%s=1, and the %s lane cannot run: %s", envRequireLanes, lane, result.reason)
+		case result.skip == MissingTool:
+			t.Skipf("the %s lane did not run: %s (set %s=1 to make this a failure)", lane, result.reason, envRequireLanes)
 		}
-		t.Skipf("the %s lane did not run: %s (set %s=1 to make this a failure)", lane, result.skip, envRequireLanes)
+		t.Skipf("the %s lane did not run: %s", lane, result.reason)
 	case NowPasses:
 		// In the default mode the summary reports the line.
 		if fails {
@@ -455,14 +473,58 @@ func (h *harness) frontend(ctx context.Context, c Case, dir string) outcome {
 // build runs `oak build` at its defaults and then the program.
 func (h *harness) build(ctx context.Context, c Case, dir string) outcome {
 	if h.noCC != "" {
-		return outcome{skip: h.noCC}
+		return outcome{skip: MissingTool, reason: h.noCC}
 	}
 	binary := filepath.Join(dir, "program")
 	run := h.oakCommand(ctx, dir, "build", "-o", binary, "main.oak")
 	if run.err != nil || run.timedOut || run.signal != 0 || run.exit != 0 {
 		return outcome{got: "`oak build` failed: " + describe(run), log: run.output()}
 	}
-	return h.execute(ctx, c, dir, binary)
+	return h.execute(ctx, *c.Build, dir, binary)
+}
+
+// native runs `oak build --native` and then the program, and compares it
+// with the header's native line. The native backend verifies each body it
+// lowers against the Oak body and fails the build when the two disagree or
+// when it cannot lower one. That refusal is reported as such: it is not a
+// wrong result, and not an error of the front end or of the C compiler.
+func (h *harness) native(ctx context.Context, c Case, dir string) outcome {
+	switch {
+	case h.noNative != "":
+		return outcome{skip: OtherHost, reason: h.noNative}
+	case h.noCC != "":
+		return outcome{skip: MissingTool, reason: h.noCC + " (a native build links through it)"}
+	}
+	binary := filepath.Join(dir, "program-native")
+	run := h.oakCommand(ctx, dir, "build", "--native", "-o", binary, "main.oak")
+	if run.err != nil || run.timedOut || run.signal != 0 || run.exit != 0 {
+		if refusal := nativeRefusal(run.output()); refusal != "" && run.err == nil && !run.timedOut && run.signal == 0 {
+			return outcome{got: "the native build refused the program: " + refusal, log: run.output()}
+		}
+		return outcome{got: "`oak build --native` failed: " + describe(run), log: run.output()}
+	}
+	return h.execute(ctx, *c.Native, dir, binary)
+}
+
+var nativeFailed = regexp.MustCompile(`(?m)^native failed:?\s*$`)
+
+// nativeRefusal returns the native backend's reason for failing a build,
+// or "" when the output is not that of a native refusal. The compiler
+// prints the failing phase and then its diagnostics
+// (compiler.DiagnosticError): "native failed:" and
+// "error[OAK-0000]: native backend: asm unit f disagrees with ...".
+func nativeRefusal(output string) string {
+	at := nativeFailed.FindStringIndex(output)
+	if at == nil {
+		return ""
+	}
+	for line := range strings.SplitSeq(output[at[1]:], "\n") {
+		line = strings.TrimSpace(line)
+		if _, message, isError := strings.Cut(line, "]: "); isError && strings.HasPrefix(line, "error[") {
+			return strings.TrimPrefix(message, "native backend: ")
+		}
+	}
+	return "it names no diagnostic"
 }
 
 // sanitize compiles the C `oak build --emit-c` writes with sanitizerFlags
@@ -470,7 +532,7 @@ func (h *harness) build(ctx context.Context, c Case, dir string) outcome {
 // gives the result of the build lane.
 func (h *harness) sanitize(ctx context.Context, c Case, dir string) outcome {
 	if h.noSanitizer != "" {
-		return outcome{skip: h.noSanitizer}
+		return outcome{skip: MissingTool, reason: h.noSanitizer}
 	}
 	source := filepath.Join(dir, "program.c")
 	run := h.oakCommand(ctx, dir, "build", "--emit-c", "-o", source, "main.oak")
@@ -482,17 +544,17 @@ func (h *harness) sanitize(ctx context.Context, c Case, dir string) outcome {
 	if run := h.command(ctx, dir, h.clang, args...); run.err != nil || run.timedOut || run.exit != 0 {
 		return outcome{got: "clang rejected the emitted C: " + describe(run), log: run.output()}
 	}
-	return h.execute(ctx, c, dir, binary)
+	return h.execute(ctx, *c.Build, dir, binary)
 }
 
-// execute runs a built program and compares it with the header's build
-// line. A sanitizer report fails the lane whatever the exit status.
-func (h *harness) execute(ctx context.Context, c Case, dir, binary string) outcome {
+// execute runs a built program and compares it with want, the header's
+// line for the lane. A sanitizer report fails the lane whatever the exit
+// status.
+func (h *harness) execute(ctx context.Context, want Run, dir, binary string) outcome {
 	ctx, cancel := context.WithTimeout(ctx, programTimeout)
 	defer cancel()
 	run := h.command(ctx, dir, binary)
 	result := outcome{log: run.stderr}
-	want := *c.Build
 	switch {
 	case run.err != nil:
 		result.got = "the program did not start: " + run.err.Error()
@@ -530,7 +592,7 @@ var proveRow = regexp.MustCompile(`(?m)^(decided|proved|refuted|open)\s+([A-Za-z
 // theorem refuted or open) both carry rows; 2 is a failure to check.
 func (h *harness) prove(ctx context.Context, c Case, dir string) outcome {
 	if h.noCC != "" {
-		return outcome{skip: h.noCC + " (the prover's solver is compiled Oak)"}
+		return outcome{skip: MissingTool, reason: h.noCC + " (the prover's solver is compiled Oak)"}
 	}
 	if h.warmErr != nil {
 		return outcome{got: "the prover did not start", log: h.warmErr.Error()}
@@ -592,4 +654,25 @@ func indent(text string) string {
 		return "  (no output)"
 	}
 	return "  | " + strings.ReplaceAll(text, "\n", "\n  | ")
+}
+
+func TestNativeRefusal(t *testing.T) {
+	refused := "native: native backend: main left to the C backend (a local without an initializer)\n" +
+		"native failed:\n" +
+		"error[OAK-0000]: native backend: asm unit below disagrees with its Oak body at cells[0]=4294967294: asm yields 1, Oak yields 0\n"
+	if got, want := nativeRefusal(refused), "asm unit below disagrees with its Oak body at cells[0]=4294967294: asm yields 1, Oak yields 0"; got != want {
+		t.Errorf("refusal %q, want %q", got, want)
+	}
+	for _, output := range []string{
+		"typecheck failed:\nerror[OAK-T1101]: 3:3: expected i32, got Bool\n",
+		"program.c:12:3: error: use of undeclared identifier 'oak_int'\noak build: C compilation for darwin/arm64 failed (/usr/bin/cc): exit status 1\n",
+		"native: native backend: asm unit main: proven equal to its Oak body\nBuilt main.oak -> program\n",
+	} {
+		if got := nativeRefusal(output); got != "" {
+			t.Errorf("not a native refusal, but got %q for:\n%s", got, output)
+		}
+	}
+	if got := nativeRefusal("native failed\n"); got != "it names no diagnostic" {
+		t.Errorf("a refusal without diagnostics gave %q", got)
+	}
 }
