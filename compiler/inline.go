@@ -420,6 +420,43 @@ type callerScope struct {
 	types map[string]ast.Expression
 }
 
+// A final element store checks bounds after evaluating its value. Hoisting
+// a direct RHS helper past a local receiver and a local scalar index is safe
+// when evaluating the actuals cannot rebind either name. A callee cannot
+// access its caller's local bindings. A nested receiver could trap, and a
+// global index could be changed in the helper, so both keep their order.
+func (in *inliner) stableStoreOperands(s *ast.IndexAssignmentStatement, scope *callerScope) bool {
+	if s.Target.Dot {
+		return false
+	}
+	base, named := s.Target.Left.(*ast.Identifier)
+	if !named {
+		return false
+	}
+	if _, global := in.globalTypes[base.Value]; global || !scope.declared[base.Value] {
+		return false
+	}
+	switch index := s.Target.Index.(type) {
+	case *ast.IntegerLiteral:
+	case *ast.Identifier:
+		if _, global := in.globalTypes[index.Value]; global || !scope.declared[index.Value] {
+			return false
+		}
+	default:
+		return false
+	}
+	call, direct := s.Value.(*ast.InvocationExpression)
+	if !direct || in.candidateOf(call) == nil {
+		return false
+	}
+	for _, arg := range call.Arguments {
+		if ast.ExpressionMayWrite(arg, in.readOnlyArgumentCall, in.operators) {
+			return false
+		}
+	}
+	return true
+}
+
 // inlineBlock rewrites the statements of one block in place.
 func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 	if block == nil || block.DeferredFrom > 0 {
@@ -458,7 +495,7 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 		// statement like one in the value, so neither backend keeps the
 		// call in the loop — then the value's, in evaluation order.
 		h := hoister{in: in, scope: scope}
-		if s.Target != nil {
+		if s.Target != nil && !in.stableStoreOperands(s, scope) {
 			var target ast.Expression = s.Target
 			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
