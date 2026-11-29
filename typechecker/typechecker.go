@@ -6056,7 +6056,7 @@ func (tc *TypeChecker) checkUnsafeBlock(stmt *ast.UnsafeBlock) {
 func typeExpressionFor(t Type, tok token.Token) ast.Expression {
 	switch t := t.(type) {
 	case *PrimitiveType:
-		return &ast.Identifier{Token: tok, Value: t.Name}
+		return &ast.Identifier{Token: tok, Value: t.String()}
 	case *BoolType:
 		return &ast.Identifier{Token: tok, Value: "Bool"}
 	case *RecordType:

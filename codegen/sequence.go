@@ -954,7 +954,7 @@ func (cg *CodeGenerator) temporaryType(name string, value, original ast.Expressi
 func checkedTypeExpression(typ typechecker.Type) (ast.Expression, bool) {
 	switch t := typ.(type) {
 	case *typechecker.PrimitiveType:
-		return &ast.Identifier{Value: t.Name}, true
+		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.SimdType, *typechecker.CType:
 		return &ast.Identifier{Value: t.String()}, true
 	case *typechecker.AtomicType:
