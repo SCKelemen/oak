@@ -2610,7 +2610,7 @@ func (l *moduleLoader) collectLinks(moduleOf map[string]string) []LinkInput {
 			realization = target
 		}
 		switch realization {
-		case "net/http", "net/tcp", "net/udp", "net/quic", "net/stream":
+		case "net", "net/http", "net/tcp", "net/udp", "net/quic", "net/stream":
 			usesNetwork = true
 		}
 		if _, hasShim := stdlib.NativeShims[realization]; hasShim && !seenShim[realization] {

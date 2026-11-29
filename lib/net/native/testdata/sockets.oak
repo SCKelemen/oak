@@ -1,19 +1,13 @@
 package main
 
 import("bytes")
-import("strings")
+import("net")
 netstream := import("net/stream")
 import("net/tcp")
 import("net/udp")
 import("net/quic")
 import("net/status")
 
-endpoint: (dst: [*]u8, port: u32): u32 {
-  prefix: strings.TextBuilder = strings.append_text(strings.text_builder(), dst, str_bytes("127.0.0.1:"))
-  address: strings.TextBuilder = strings.append_u64(prefix, dst, u64(port))
-  assert(address.status == u32(0))
-  address.length
-}
 read_ping: (stream: netstream.Stream): Result[Bool, status.Code] {
   buf: [4]u8
   dst: [*]u8 = span(&buf)
@@ -30,7 +24,7 @@ check_tcp: (): Result[Bool, status.Code] {
   socket: tcp.Listener = try tcp.listen("127.0.0.1:0")
   port: u32 = try tcp.port(socket)
   store: [32]u8
-  size: u32 = endpoint(span(&store), port)
+  size: u32 = try net.join_port("127.0.0.1", port, span(&store))
   raw: []u8 = view(&store)
   addr: []u8 = subslice(raw, u32(0), size)
   address: string = str_from_utf8(addr)
@@ -53,7 +47,7 @@ check_udp: (): Result[Bool, status.Code] {
   client: udp.Socket = try udp.bind("127.0.0.1:0")
   port: u32 = try udp.port(server)
   store: [32]u8
-  size: u32 = endpoint(span(&store), port)
+  size: u32 = try net.join_port("127.0.0.1", port, span(&store))
   raw: []u8 = view(&store)
   addr: []u8 = subslice(raw, u32(0), size)
   address: string = str_from_utf8(addr)
@@ -84,7 +78,7 @@ check_quic: (): Result[Bool, status.Code] {
   assert(idle)
   port: u32 = try quic.port(socket)
   store: [32]u8
-  size: u32 = endpoint(span(&store), port)
+  size: u32 = try net.join_port("127.0.0.1", port, span(&store))
   raw: []u8 = view(&store)
   addr: []u8 = subslice(raw, u32(0), size)
   address: string = str_from_utf8(addr)

@@ -9,6 +9,7 @@ can also use TCP, UDP, and bidirectional QUIC streams directly.
 
 | Import | Use |
 | --- | --- |
+| `net` | Parse and format IPs, split and join socket endpoints, and resolve hosts and services |
 | `net/http` | HTTP clients, servers, requests, responses and streaming downloads |
 | `net/http/httptest` | Exercise an HTTP handler and inspect its response |
 | `net/grpc`, `net/grpc/grpctest` | RPC channels, streams, unary client stubs, and handler tests |
@@ -163,6 +164,41 @@ version or trust store on the HTTP client requires an HTTPS URL. HTTP/3 uses
 QUIC and TLS 1.3. Standard gRPC clients use the HTTP/2 listener.
 [HTTP/3 server](https://quic-go.net/docs/http3/server/) · [gRPC wire protocol](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md)
 
+## Addresses and name resolution
+
+`import("net")` gives TCP, UDP, QUIC, and HTTP applications the same address
+helpers. Use `net.join_port(host, port, dst)` for a numeric port (0–65535) or
+`net.join_host_port(host, service, dst)` for text such as `"https"`. Both
+bracket IPv6 hosts, including a scope such as `fe80::1%en0`. Pass an
+unbracketed host as input. `net.split_host_port(text, host_dst, port_dst)`
+returns the two byte counts and preserves service names, empty fields, and
+IPv6 scopes. These operations follow Go's host/port syntax. [Go net](https://pkg.go.dev/net#SplitHostPort)
+
+```oak
+answers: [8]net.IP
+n: u32 = try net.lookup_ip("localhost", .Any, span(&answers), u32(1000))
+text: [39]u8
+size: u32 = try net.format_ip(answers[0], span(&text))
+```
+
+`lookup_ip` returns one or more addresses in resolver order. Use `.IPv4` or
+`.IPv6` to select a family. Numeric literals skip DNS. Lookup presents
+IPv4-mapped addresses as IPv4. `parse_ip` preserves a literal's family,
+including IPv4-mapped IPv6. A `net.IP` holds an unscoped address in 20
+bytes and can be copied by value. Use `net.is_ipv4` and `net.is_ipv6`
+to inspect it. The longest formatted value fits in 39 bytes.
+
+`net.lookup_port(.Tcp, "https", timeout_ms)` looks up a service port, and
+`.Udp` selects the UDP service table. Lookups return `.NotFound` for a
+missing address or service and `.DeadlineExceeded` on timeout. A malformed
+endpoint returns `.InvalidArgument`. An undersized address array or text
+buffer returns `.ResourceExhausted` and leaves the destination intact.
+
+To test code that resolves names, pass `net.lookup_ip` as a function.
+The example substitutes a resolver that supplies a fixed address or a
+`.NotFound` result. The live socket tests use `net.join_port` with the port
+assigned by the OS. [Oak application tests](../../examples/networking/address_test.oak) · [TCP, UDP and QUIC example](native/testdata/sockets.oak)
+
 ## GET, POST, and fixed-size buffers
 
 Create an HTTP client once and share it across requests so the transport can
@@ -267,6 +303,8 @@ Run just the HTTP fuzz campaigns or the allocation benchmarks with these targets
 ```sh
 make -C lib/net fuzz-http FUZZTIME=30s
 make -C lib/net bench-http
+make -C lib/net fuzz-net FUZZTIME=30s
+make -C lib/net bench-net
 ```
 
 The HTTP campaigns vary GET and POST payloads, query strings, buffer capacities,
@@ -277,13 +315,20 @@ clients. [Benchmark and results](../../benchmarks/http/README.md)
 
 The target builds the archive and CLI, runs race-checked Go unit tests,
 executes Go coverage-guided fuzzing and Oak property and fuzz campaigns,
-then seeds six implementation faults and requires the tests to detect
+then seeds eight implementation faults and requires the tests to detect
 each one. A virtual-time simulation drives the production request dispatcher
 through cancellation, expiry, shutdown, and completion. Loopback tests build
 Oak programs, issue a temporary test certificate, and exercise both directions
 of gRPC interoperability, the HTTP/TLS combinations, stream half-close,
 UDP packet boundaries, and QUIC. The Go peer uses its normal protobuf codec
 and the standard health service.
+
+Compiled Oak join results are checked against Go and fuzzed with varied
+hosts and ports. The native fuzzer compares split, IP parsing, and IP
+formatting with Go's `net` and `net/netip`. A loopback DNS peer supplies A, AAAA, and NXDOMAIN
+responses. A virtual clock exercises resolver deadlines. The address
+benchmarks time a compiled Oak program joining one million endpoints, then
+measure native helpers and report Go heap allocations per call.
 
 ## API influences
 
@@ -297,3 +342,17 @@ bindings, message encoding, and network transports. [gRPC Swift](https://github.
 Elm and OCaml informed the explicit result cases that distinguish data, end
 of stream, and failure. Zig's caller-controlled memory model informed
 the borrowed input and output buffers. [Elm HTTP](https://guide.elm-lang.org/effects/http) · [OCaml Result](https://github.com/ocaml/ocaml/blob/trunk/stdlib/result.mli) · [Zig allocators](https://ziglang.org/documentation/master/#Choosing-an-Allocator)
+
+For the shared address API, Go supplies the host/port grammar, IP text
+format, and family-filtered lookups. Swift's `NWEndpoint.Host` distinguishes
+names from concrete addresses, and Deno's `NetAddr` exposes hostname and
+port as separate fields. Oak accepts a hostname and port individually when
+constructing an endpoint and uses a value type for resolved IPs.
+[Go net](https://pkg.go.dev/net) · [Go netip](https://pkg.go.dev/net/netip) · [Swift NWEndpoint.Host](https://developer.apple.com/documentation/network/nwendpoint/host) · [Deno NetAddr](https://docs.deno.com/api/deno/~/Deno.NetAddr)
+
+Rust's `ToSocketAddrs`, Standard ML's `NetHostDB.addrs`, and OCaml's
+`Unix.getaddrinfo` all expose multiple addresses. Oak returns the complete
+answer set in caller-owned storage. Zig's address formatting accepts an
+output writer. Oak's formatting functions accept a writable span. Elm's
+`Result` informed the explicit error cases applications can exercise by
+substituting a resolver function. [Rust ToSocketAddrs](https://doc.rust-lang.org/std/net/trait.ToSocketAddrs.html) · [Standard ML NetHostDB](https://smlfamily.github.io/Basis/net-host-db.html) · [OCaml Unix](https://github.com/ocaml/ocaml/blob/trunk/otherlibs/unix/unix.mli) · [Zig 0.14.1 net](https://github.com/ziglang/zig/blob/0.14.1/lib/std/net.zig) · [Elm Result](https://guide.elm-lang.org/error_handling/result.html)

@@ -21,6 +21,7 @@ import (
 
 // proveOptions are the flags of `oak prove`.
 type proveOptions struct {
+	solverModule                         string
 	lean, leanBinary, solver, cnf, cross string
 	synthesize, candidates               string
 	check, witness, synthesisJSON        bool
@@ -32,7 +33,7 @@ type proveOptions struct {
 func newProveCommand() *clix.Command {
 	cmd := clix.NewCommand("prove")
 	cmd.Short = "discharge the package's theorems: decided, proved by Lean, refuted, or open"
-	cmd.Usage = "oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]"
+	cmd.Usage = "oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]"
 	cmd.Long = "The exit status is 0 when every theorem is decided, 1 when one is refuted or open, 2 on usage or compilation errors."
 	var o proveOptions
 	var target string
@@ -51,9 +52,10 @@ func newProveCommand() *clix.Command {
 	str(&o.leanBinary, "lean-binary", "lean", "the Lean executable --check runs (default lean)")
 	integer(&o.cases, "cases", prove.DefaultCases, fmt.Sprintf("largest parameter domain the exhaustive decider enumerates (default %d)", prove.DefaultCases))
 	integer(&o.conflicts, "conflicts", OakSATBudget, fmt.Sprintf("conflicts the certificate rung's solver may spend on one obligation (0: 200,000 or 100 per clause, whichever is larger; default %d)", OakSATBudget))
-	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
+	str(&o.solver, "solver", "oak", "the decider: oak (the Go ladder with the solver written in Oak, prove/solver), self (frontend-checked source, proof decisions in Oak), wasm (Oak bit-level solver under WASI), go, or sat (the Go ladder, then the certificate rung: an external SAT solver's LRAT certificate checked in Go and in Oak; default oak)")
+	str(&o.solverModule, "solver-module", "", "solver.wasm for --solver wasm (default: beside the oak executable)")
 	str(&o.cnf, "cnf", "", "write every bit-level obligation's clauses to this directory as DIMACS, one name.cnf per theorem")
-	str(&o.cross, "cross", "go", "with --solver oak or self, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
+	str(&o.cross, "cross", "go", "with --solver oak, self or wasm, compare proof decisions with Go (go) or skip comparison (none); source validation always runs (default go)")
 	boolean(&o.witness, "witness", "also evaluate the exhaustively decided theorems in the compiled program")
 	str(&o.synthesize, "synthesize", "", "infer a checked inductive strengthening of this protocol theorem (one source file; --solver go)")
 	str(&o.candidates, "candidates", "", "with --synthesize, read a JSON array of candidate predicate strings instead of built-in templates")
@@ -83,9 +85,13 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 	// Invalid selectors must not silently choose a different solver or
 	// disable comparison. Validate before reading source or producing output.
 	switch *solver {
-	case "oak", "go", "sat", "self":
+	case "oak", "go", "sat", "self", "wasm":
 	default:
-		fmt.Fprintf(stderr, "oak prove: invalid --solver value %q; want oak, go, sat, or self\n", *solver)
+		fmt.Fprintf(stderr, "oak prove: invalid --solver value %q; want oak, go, sat, self, or wasm\n", *solver)
+		return 2
+	}
+	if o.solverModule != "" && *solver != "wasm" {
+		fmt.Fprintln(stderr, "oak prove: --solver-module requires --solver wasm")
 		return 2
 	}
 	switch *cross {
@@ -95,7 +101,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if *check && *leanOut == "" {
-		fmt.Fprintln(stderr, "usage: oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]")
+		fmt.Fprintln(stderr, "usage: oak prove [--lean out.lean [--check [--lean-binary lean]]] [--cases N] [--witness] [--solver oak|go|sat|self|wasm] [--solver-module FILE] [--cross go|none] [--cnf dir] [--conflicts N] [dir|file.oak]")
 		return 2
 	}
 	given := target != ""
@@ -138,7 +144,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
 	}
-	results, err := prove.TheoremsWith(model, *cases, *solver == "oak")
+	results, err := prove.TheoremsWith(model, *cases, (*solver == "oak" || *solver == "wasm"))
 	if err != nil {
 		fmt.Fprintf(stderr, "oak prove: %v\n", err)
 		return 2
@@ -153,7 +159,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		// certificate checked twice before a row changes.
 		results = certificateRung(model, results, *solver == "sat", *cnfDir, *conflicts, stdout)
 	}
-	if *solver == "oak" {
+	if *solver == "oak" || *solver == "wasm" {
 		// The Oak solver (prove/solver/bdd.oak) decides the bit-level rung:
 		// every pending theorem's variants race in one generated program,
 		// and with --cross go the Go decider replays the winning order and
@@ -168,7 +174,12 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 		// The source files go to the parser written in Oak, which finds
 		// each pending theorem by name.
-		verdicts, err := runOakSolver(theorems, lawSources(target), *cases, asm.NodeBudget)
+		var verdicts []prove.SolverVerdict
+		if *solver == "wasm" {
+			verdicts, err = runOakWASISolver(o.solverModule, theorems, lawSources(target), *cases, asm.NodeBudget)
+		} else {
+			verdicts, err = runOakSolver(theorems, lawSources(target), *cases, asm.NodeBudget)
+		}
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: %v\n", err)
 			return 2

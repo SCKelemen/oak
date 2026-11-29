@@ -46,7 +46,10 @@ as workflow artifacts. Each ARM64 host extracts its archive into a temporary
 directory and uses that compiler to build and run the standard-library ring
 example with the C backend, native backend, Oak linker, and WASI target. It
 also executes a Core Wasm loop and runs Oak's own solver on all nine rows of
-the Quantum example. It builds `oakcurl` against the packaged networking SDK
+the Quantum example. The extracted compiler proves a theorem with the bundled
+WASI solver and replays the decision in Go. The assembly job requires both
+hosts to produce identical solver bytes and includes the standalone module
+in `SHA256SUMS`. It builds `oakcurl` against the packaged networking SDK
 and exercises HTTP/1.1, HTTP/2 and HTTP/3 against local servers. The archive
 names carry Go's embedded module version. The build checks the revision in
 each compiler against the source commit.
