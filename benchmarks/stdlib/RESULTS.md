@@ -1,5 +1,26 @@
 # Standard library benchmark results
 
+## Slash-path classification, 2026-11-29
+
+Each traversal classifies 65,536 resident names in a fixed order. The corpus
+mixes ordinary ASCII and Unicode components, dot and parent steps, empty
+components, and malformed UTF-8. A rolling checksum observes every verdict.
+Oak and Go agreed on both predicates. The C locality reference uses
+`memchr` to locate the separators and a counter for directory depth.
+The table shows median nanoseconds per name across 31 traversals on an
+Apple M5 Max with Apple Clang 21 at `-O2` and Go 1.27.3.
+
+| Predicate | Oak | Go | C |
+| --- | ---: | ---: | ---: |
+| Lexical locality | 5.91 | 27.45 | 6.84 |
+| Filesystem-name syntax | 5.60 | 9.74 | — |
+
+These measurements cover short names in memory. The Go references are
+`filepath.IsLocal` on macOS and `io/fs.ValidPath`.
+[Raw samples, build revisions and checksums](path-names-2026-11-29-m5max.json)
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only path/ --samples 31 --output /tmp/path-names.json`.
+
 ## In-memory stream writes, 2026-11-29
 
 Each runner appends about 4 MiB of resident data after a five-byte prefix.
