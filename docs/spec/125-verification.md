@@ -893,7 +893,9 @@ table), folded to their IEEE value over known operand bits exactly as the
 Go constructor folds them; conditionals; matches over
 sum types and scalars with variant, literal, wildcard, and binding
 patterns, in value and statement position; variant construction; counted
-loops; field and element reads and stores, an element at a
+loops, including unsigned counters that step by one toward an unchanged
+bound under a strict comparison (the only statement in the body must be
+the counter update); field and element reads and stores, an element at a
 data-dependent index included; record and array literals; calls to
 program functions; views of local arrays (`view(&a)`, an alias of the
 array's leaves, passed to `[]T` parameters and read by element, `len`
