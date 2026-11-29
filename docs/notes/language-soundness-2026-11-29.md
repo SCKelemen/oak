@@ -516,3 +516,26 @@ mathematical values, including the inclusive slice endpoint. The ordinary
 interleaved samples measured a median of 2.45 µs before and 2.42 µs after
 for lowering, and 529.5 µs before and 518.9 µs after for source-to-C
 compilation. The sample ranges overlapped.
+
+The self-hosted bit-level solver also shortened an array selector to
+32 bits before recording its range obligation. For a two-element array,
+it could certify that a read at `2^32` returned element zero. The
+928-step LRAT certificate established the shortened formula. Both
+self-hosted modes now carry the high-word obligation into the formula.
+They refute the unsigned counterexample at 4,294,967,296 and the analogous
+signed case, and still decide properly guarded reads. Constant stores
+check the element index and the full-width leaf offset before narrowing.
+`Oak.ViewRefinement.solver_index_guard` proves the original comparison
+equivalent to the high-word and low-word obligations for every array
+length through `2^32`. The regression checks all four solver modes.
+For `u128` indexing, the Go finite evaluator now decides the in-range
+control, refutes a wrong in-range value and leaves a trapping constant
+read open. The raw-source solver leaves this width outside its subset.
+
+At `865ddca5`, the 89-package Go run recorded 9,035 passing tests and
+subtests and 15 skips. The separate assembler run recorded 2,468 passing
+tests and subtests and 104 skips, including optional external toolchains
+and saved proof fixtures. With the verdict cache disabled, the stage-two,
+literal scanner and page-map gates took 20.39 s, 196.37 s and 133.35 s
+respectively. A further six full-width differential batches checked 1,920
+cases through the interpreter, C and linked ARM64.
