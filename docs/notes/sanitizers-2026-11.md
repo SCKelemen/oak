@@ -9,7 +9,9 @@ comparison.
 
 Oak does not need its own sanitizer runtimes. The LLVM compiler-rt runtimes
 (ASan, UBSan, TSan, MSan, LSan, HWASan) are the industry's shared
-implementation. Go and Rust both build on them rather than replace them.
+implementation. Rust builds on them. Go's compiler is not LLVM, yet its race
+detector reuses ThreadSanitizer's runtime from compiler-rt rather than
+replacing it.
 
 Oak does need three things those runtimes cannot give it:
 
@@ -49,12 +51,15 @@ ASan reports it as a heap-buffer-overflow when UBSan is off.
 
 ## How Go and Rust do it
 
-**Go.** `go build -race` instruments every memory access in Go code with
-calls to `raceread` and `racewrite`, plus function entry and exit. The
-runtime adds happens-before edges for channels, mutexes and goroutine
-creation. Underneath is the ThreadSanitizer v2 runtime from compiler-rt,
-linked as a prebuilt object. The instrumentation is Go's own; the race
-algorithm is TSan's.
+**Go.** Go's standard toolchain (gc) does not use LLVM: it has its own
+compiler, assembler and linker. `go build -race` makes gc insert calls to
+`raceread` and `racewrite` at every memory access, plus function entry and
+exit. The runtime adds happens-before edges for channels, mutexes and
+goroutine creation. The race detection itself is ThreadSanitizer's runtime:
+`src/runtime/race` holds prebuilt objects (`race_<os>_<arch>.syso`) built
+from compiler-rt's `lib/tsan/go` sources, which Go's own linker links. So
+the instrumentation is Go's own, and the race algorithm is TSan's. Oak's
+native backend is in Go's position: its own compiler and linker, no LLVM.
 
 Go has no ASan for pure Go code, because Go is memory safe. `-asan` and
 `-msan` exist only so that Go code interoperates with C code built under
@@ -70,9 +75,9 @@ code and FFI. Two tools go beyond them:
 - **loom** explores the thread interleavings of a concurrent test against
   the C11 memory model.
 
-The pattern: the runtimes are shared, the instrumentation belongs to each
-compiler, and the language-specific checkers are where the language's own
-rules are enforced.
+The pattern: the runtimes are shared, even by a compiler that is not LLVM.
+The instrumentation belongs to each compiler, and the language-specific
+checkers are where the language's own rules are enforced.
 
 ## Where bugs remain in Oak
 
@@ -156,7 +161,8 @@ acquire (CS-12).
 
 If native bodies run outside the verified profile in unsafe or concurrent
 code, the native backend would call compiler-rt's stable entry points, as
-Go's compiler does:
+Go's gc compiler does without any LLVM. The runtime would be linked as a
+prebuilt object, as Go links its race `.syso`:
 - for ThreadSanitizer, `__tsan_read<n>`, `__tsan_write<n>`, function entry
   and exit, and the atomics;
 - for AddressSanitizer, `__asan_load<n>` and `__asan_store<n>`, plus
