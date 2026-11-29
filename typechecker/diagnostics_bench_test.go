@@ -13,9 +13,11 @@ func BenchmarkCheckProgramDiagnostics(b *testing.B) {
 		for _, broken := range []bool{false, true} {
 			value := "v"
 			label := "clean"
+			wantErrors := 0
 			if broken {
 				value = "true"
 				label = "errors"
+				wantErrors = count
 			}
 			var src strings.Builder
 			src.WriteString("pass: (v: u8): u8 = v\n")
@@ -32,8 +34,8 @@ func BenchmarkCheckProgramDiagnostics(b *testing.B) {
 					b.StartTimer()
 					tc.CheckProgram(program)
 					b.StopTimer()
-					if got := len(tc.Errors()); (!broken && got != 0) || (broken && got < count) {
-						b.Fatalf("got %d errors checking %d declarations (%s)", got, count, label)
+					if got := len(tc.Errors()); got != wantErrors {
+						b.Fatalf("got %d errors checking %d declarations (%s), want %d", got, count, label, wantErrors)
 					}
 					b.StartTimer()
 				}
