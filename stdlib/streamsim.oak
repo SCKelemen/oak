@@ -15,6 +15,7 @@
 package streamsim
 
 import("buffer")
+import("stream")
 import(testing)
 
 pub STREAMSIM_SHORT: u32 = 1
@@ -120,4 +121,48 @@ pub streamsim_drain: (sim: [*]StreamSim, output: [*]u8, cursor: [*]buffer.Cursor
 pub streamsim_captured: (sim: [*]StreamSim): u32 {
   assert(len(sim) == u32(1))
   sim[0].position
+}
+
+// The contract's two operations over a simulated stream
+// (docs/spec/122-stream.md section 5): streamsim_fill and streamsim_drain
+// through a call-local cursor, reported as a stream.Transfer. The tape
+// draws, faults and ledger are exactly those of fill and drain.
+
+// streamsim_read delivers the next bytes of input into dst. Ready with the
+// count (a short fault delivers fewer than fit), End with zero at the
+// script's end or an injected early end, Failed with zero and the injected
+// code as the cause. An empty dst is Ready with zero, draws nothing, and is
+// not counted as a call.
+pub streamsim_read: (sim: [*]StreamSim, input: []u8, dst: [*]u8, faults: u32, choices: [*]TestChoices, data: []u8): stream.Transfer {
+  len(dst) == u32(0) ? stream.ready(u32(0)) | {
+    local: [1]buffer.Cursor
+    cursor: [*]buffer.Cursor = span(&local)
+    buffer.reset(cursor)
+    n: i64 = streamsim_fill(sim, input, cursor, dst, faults, choices, data)
+    n > i64(0) ? stream.ready(u32_trunc_u64(u64_bits_i64(n))) | {
+      n == i64(0) ? stream.ended(u32(0)) | stream.failed(u32(0), i32_trunc_i64(n))
+    }
+  }
+}
+
+// streamsim_write captures src into output after what was captured before.
+// Ready with the count taken (a short fault takes fewer), End when the
+// capture is full — with the bytes that still fit, possibly none — and
+// Failed with zero and the injected code as the cause. An empty src is
+// Ready with zero, draws nothing, and is not counted as a call.
+pub streamsim_write: (sim: [*]StreamSim, output: [*]u8, src: []u8, faults: u32, choices: [*]TestChoices, data: []u8): stream.Transfer {
+  len(src) == u32(0) ? stream.ready(u32(0)) | {
+    assert(len(sim) == u32(1))
+    assert(sim[0].position <= len(output))
+    room: u32 = len(output) - sim[0].position
+    local: [1]buffer.Cursor
+    cursor: [*]buffer.Cursor = span(&local)
+    cursor[0].start = u32(0)
+    cursor[0].end = len(src)
+    n: i64 = streamsim_drain(sim, output, cursor, src, faults, choices, data)
+    n < i64(0) ? stream.failed(u32(0), i32_trunc_i64(n)) | {
+      took: u32 = u32_trunc_u64(u64_bits_i64(n))
+      room < len(src) && took == room ? stream.ended(took) | stream.ready(took)
+    }
+  }
 }
