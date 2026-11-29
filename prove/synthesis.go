@@ -153,7 +153,7 @@ func SynthesizeInvariant(source compiler.SourceText, property string, options Sy
 	comp = comp.WithSyntaxRewrite(func(t *compiler.SyntaxTree) error {
 		for _, stmt := range compiler.ProtocolGuardExclusivity(t) {
 			fn, ok := stmt.(*ast.FunctionStatement)
-			if ok && strings.Contains(fn.Name.Value, compiler.ExclusivityMarker+decl.Name.Value+"__") {
+			if ok && fn.ProtocolProof != nil && fn.ProtocolProof.Protocol == decl.Name.Value {
 				t.Root.Statements = append(t.Root.Statements, stmt)
 				exclusivity = append(exclusivity, fn.Name.Value)
 			}

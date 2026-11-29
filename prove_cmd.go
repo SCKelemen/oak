@@ -302,7 +302,7 @@ func compiledWitnesses(comp compiler.Compilation, results []prove.Result, cases 
 	indices := make(map[string]int, len(results))
 	var decided []prove.Result
 	for i, r := range results {
-		if r.Status == prove.Decided {
+		if r.Status == prove.Decided && !r.Invariant {
 			decided = append(decided, r)
 			indices[r.Name] = i
 		}

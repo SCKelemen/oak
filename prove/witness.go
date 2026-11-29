@@ -57,7 +57,7 @@ func WitnessRewriteWithin(results []Result, cases int, plan *WitnessPlan) func(*
 	decided := map[string]bool{}
 	exhaustive := map[string]bool{}
 	for _, r := range results {
-		if r.Status == Decided {
+		if r.Status == Decided && !r.Invariant {
 			decided[r.Name] = true
 			exhaustive[r.Name] = strings.HasPrefix(r.Detail, "all ")
 		}

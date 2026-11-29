@@ -541,8 +541,7 @@ func deepCopy(value object.Object) object.Object {
 // is small even though the domain is not, so the row is decided or
 // refuted with a reachable counterexample; a graph beyond the bound keeps
 // the inductive summary.
-func exploreInvariants(results []Result, model *compiler.SemanticModel, env *object.Environment, cases int) []Result {
-	candidates := invariantCandidates(model.Tree)
+func exploreInvariants(results []Result, model *compiler.SemanticModel, env *object.Environment, cases int, candidates map[string]*ast.ProtocolDeclaration, functions map[string]*ast.FunctionStatement) []Result {
 	if len(candidates) == 0 {
 		return results
 	}
@@ -588,8 +587,7 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 			results[i] = Result{Name: r.Name, Status: Decided,
 				Detail: fmt.Sprintf("invariant: holds on all %d reachable states (%s)", len(graph.states), r.Detail)}
 		}
-		superseded[r.Name+BaseSuffix] = true
-		superseded[r.Name+StepSuffix] = true
+		superseded[r.Name] = true
 	}
 	if len(superseded) == 0 {
 		return results
@@ -598,7 +596,8 @@ func exploreInvariants(results []Result, model *compiler.SemanticModel, env *obj
 	// summarized in the candidate's detail, no longer count on their own.
 	kept := results[:0]
 	for _, r := range results {
-		if !superseded[r.Name] {
+		fn := functions[r.Name]
+		if fn == nil || fn.ProtocolProof == nil || !superseded[fn.ProtocolProof.Invariant] {
 			kept = append(kept, r)
 		}
 	}

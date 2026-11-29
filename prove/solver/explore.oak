@@ -611,7 +611,7 @@ raw_find_string: (rx: []u32, raw: Raw, lo: u64, hi: u64, n: u32): u32 {
 // (in declaration order) and a probe per protocol to the file's bytes:
 // the new length (at0 when nothing is generated), or NONE past the
 // capacity.
-generated_source: (out: [*]u8, at0: u32, rx: []u32, raw: Raw): u32 {
+generated_source: (out: [*]u8, at0: u32, rx: []u32, raw: Raw, guard_start: [*]u32): u32 {
   at: u32 = at0
   raw.nprotos == u32(0) ? { } | {
     at = tb_lit(out, at, u64(0xA), u64(0x0), u32(1))
@@ -626,6 +626,7 @@ generated_source: (out: [*]u8, at0: u32, rx: []u32, raw: Raw): u32 {
       at = probe_text(out, at, rx, raw, pi)
       pi = pi + u32(1)
     }
+    guard_start[u32(0)] = at
     pi = u32(0)
     while pi < raw.nprotos && at != NONE {
       at = exclusivity_text(out, at, rx, raw, pi)
@@ -647,7 +648,7 @@ fold_invariants: (le: Lem, ew: [*]u32): () {
     step_name: u32 = cat2(le, ew, row_name(le, ew, i), lstr(le, ew, u64(0x706574735F5F), u64(0x0), u32(6)))
     bi: u32 = row_named(le, ew, base_name)
     si: u32 = row_named(le, ew, step_name)
-    (bi != NONE && si != NONE) ? {
+    (bi != NONE && si != NONE && row_flags(le, ew, bi) == RAW_PROOF_OBLIGATION && row_flags(le, ew, si) == RAW_PROOF_OBLIGATION) ? {
       bk: u32 = row_kind(le, ew, bi)
       sk: u32 = row_kind(le, ew, si)
       bd: u32 = row_detail(le, ew, bi)
@@ -703,9 +704,6 @@ status_word: (le: Lem, ew: [*]u32, kind: u32): u32 {
 // ROWF_ADVISORY marks a row that reports a finding, never deciding the
 // exit status (the guard-exclusivity groups).
 ROWF_ADVISORY: u32 = 1073741824
-
-// is_exclusivity_name: whether a name carries the `__exclusive__` marker.
-is_exclusivity_name: (le: Lem, ew: [*]u32, s: u32): Bool = exclusive_marker_at(le, ew, s) != NONE
 
 // exclusive_marker_at: the offset of `__exclusive__` in the string, or NONE.
 exclusive_marker_at: (le: Lem, ew: [*]u32, s: u32): u32 {
@@ -769,7 +767,7 @@ fold_exclusivity: (le: Lem, ew: [*]u32): () {
   i: u32 = 0
   while i < n && !le_failed(le, ew) {
     name: u32 = row_name(le, ew, i)
-    marker: u32 = exclusive_marker_at(le, ew, name)
+    marker: u32 = row_flags(le, ew, i) == RAW_PROOF_GUARD ? { exclusive_marker_at(le, ew, name) } | { NONE }
     marker == NONE ? { } | {
       after: u32 = marker + u32(13)
       protocol: u32 = str_field(le, ew, name, after, u32(0))
@@ -1930,8 +1928,8 @@ explore_rows: (le: Lem, ew: [*]u32, sx: []u32, pr: Probe, dom: [*]u64, ex: Exp, 
         // The obligation rows no longer count on their own.
         bi: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x657361625F5F), u64(0x0), u32(6))))
         si: u32 = row_named(le, ew, cat2(le, ew, cname, lstr(le, ew, u64(0x706574735F5F), u64(0x0), u32(6))))
-        bi == NONE ? { } | { set_row(le, ew, bi, ROW_DROPPED, row_detail(le, ew, bi)) }
-        si == NONE ? { } | { set_row(le, ew, si, ROW_DROPPED, row_detail(le, ew, si)) }
+        (bi != NONE && row_flags(le, ew, bi) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, bi, ROW_DROPPED, row_detail(le, ew, bi)) } | { }
+        (si != NONE && row_flags(le, ew, si) == RAW_PROOF_OBLIGATION) ? { set_row(le, ew, si, ROW_DROPPED, row_detail(le, ew, si)) } | { }
       } | { }
       q = q + u32(1)
     } | { }

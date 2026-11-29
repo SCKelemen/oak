@@ -73,10 +73,17 @@ enum_count: (rx: []u32, raw: Raw, texpr: u32): u32 {
 // is named; a bit-level one is passed over quietly, as the Go rewrite
 // does). Returns the covered count.
 witness_plan: (le: Lem, ew: [*]u32, rx: []u32, raw: Raw, cases: u32): u32 {
+  // Folding has consumed the generated proof roles. This pass uses the
+  // ordinary rows' flag word for its own one-based witness indices.
+  row: u32 = 0
+  while row < lst(le, ew, LN_NROWS) {
+    (row_flags(le, ew, row) & ROWF_ADVISORY) == u32(0) ? { set_row_flags(le, ew, row, u32(0)) } | { }
+    row = row + u32(1)
+  }
   covered: u32 = 0
   fi: u32 = 0
   while fi < raw.nfuncs {
-    fn_is_theorem(rx, raw, fi) ? {
+    fn_is_theorem(rx, raw, fi) && candidate_proto(rx, raw, fi) == NONE ? {
       ri: u32 = row_named(le, ew, rstr(le, ew, rx, raw, rf_word(rx, raw, fi, u32(0))))
       (ri != NONE && row_kind(le, ew, ri) == ROW_DECIDED) ? {
         pstart: u32 = rf_word(rx, raw, fi, u32(1))

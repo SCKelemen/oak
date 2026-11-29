@@ -1346,6 +1346,17 @@ func (l *LawClause) String() string {
 	return l.Name + "(" + l.Argument.String() + ")"
 }
 
+// ProtocolProofOrigin identifies a theorem emitted by the protocol generator.
+// An invariant obligation carries its owner, a guard pair its two lines.
+type ProtocolProofOrigin struct {
+	Invariant string
+	Protocol  string
+	Step      string
+	State     string
+	First     int
+	Second    int
+}
+
 type FunctionStatement struct {
 	BaseNode
 	Token      token.Token        // 'fn' token
@@ -1360,7 +1371,8 @@ type FunctionStatement struct {
 	// (docs/spec/125-verification.md): a Bool-valued function whose
 	// parameters are universally quantified. It is checked and compiled as
 	// an ordinary function; `oak prove` discharges it.
-	Theorem bool
+	Theorem       bool
+	ProtocolProof *ProtocolProofOrigin // nil for source declarations
 	// ExternSymbol, when non-empty, marks an extern C binding
 	// (docs/spec/92-ffi.md section 2.3): the definition was
 	// `c.extern("symbol")`, the function has no Oak body, and calls

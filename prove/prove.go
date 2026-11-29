@@ -53,6 +53,8 @@ type Result struct {
 	// readings of a protocol differ, not that the program is wrong — and
 	// do not decide `oak prove`'s exit status.
 	Advisory bool
+	// Invariant rows quantify over reachable protocol states.
+	Invariant bool
 	// Detail says how the status was reached: the number of cases decided,
 	// the counterexample, or why the deciders do not apply.
 	Detail string
@@ -164,9 +166,13 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	}
 	// A protocol's `eventually` entries are decided over its reachable
 	// states (prove/liveness.go), after the theorems.
-	results = summarizeInvariants(results)
-	results = summarizeExclusivity(results)
-	results = exploreInvariants(results, model, env, cases)
+	candidates := invariantCandidates(model.Tree)
+	results = summarizeInvariants(results, functions, candidates)
+	results = summarizeExclusivity(results, functions)
+	results = exploreInvariants(results, model, env, cases, candidates, functions)
+	for i := range results {
+		results[i].Invariant = candidates[results[i].Name] != nil
+	}
 	return append(results, protocolLiveness(model, env, cases)...), nil
 }
 
@@ -175,7 +181,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 // <state>`: decided when every pair is disjoint — the first-line and the
 // every-line reading coincide — and refuted with the first overlapping
 // pair's counterexample otherwise. An open pair leaves the row open.
-func summarizeExclusivity(results []Result) []Result {
+func summarizeExclusivity(results []Result, functions map[string]*ast.FunctionStatement) []Result {
 	type group struct {
 		row     Result
 		pairs   int
@@ -185,18 +191,14 @@ func summarizeExclusivity(results []Result) []Result {
 	var order []string
 	var kept []Result
 	for _, r := range results {
-		marker := strings.Index(r.Name, compiler.ExclusivityMarker)
-		if marker < 0 {
+		fn := functions[r.Name]
+		if fn == nil || fn.ProtocolProof == nil || fn.ProtocolProof.Protocol == "" {
 			kept = append(kept, r)
 			continue
 		}
-		fields := strings.Split(r.Name[marker+len(compiler.ExclusivityMarker):], "__")
-		if len(fields) != 5 {
-			kept = append(kept, r)
-			continue
-		}
-		protocol, step, from, first, second := fields[0], fields[1], fields[2], fields[3], fields[4]
-		key := fmt.Sprintf("%s: guards of %s from %s", protocol, step, from)
+		pair := fn.ProtocolProof
+		first, second := pair.First, pair.Second
+		key := fmt.Sprintf("%s: guards of %s from %s", pair.Protocol, pair.Step, pair.State)
 		g, seen := groups[key]
 		if !seen {
 			g = &group{row: Result{Name: key, Status: Decided, Advisory: true}}
@@ -206,10 +208,10 @@ func summarizeExclusivity(results []Result) []Result {
 		g.pairs++
 		switch {
 		case r.Status == Refuted && !g.settled:
-			g.row = Result{Name: key, Status: Refuted, Advisory: true, Detail: fmt.Sprintf("lines %s and %s can both fire (%s): Oak takes line %s, the model checker explores both — the readings differ there", first, second, r.Detail, first)}
+			g.row = Result{Name: key, Status: Refuted, Advisory: true, Detail: fmt.Sprintf("lines %d and %d can both fire (%s): Oak takes line %d, the model checker explores both — the readings differ there", first, second, r.Detail, first)}
 			g.settled = true
 		case r.Status != Decided && r.Status != Proved && r.Status != Refuted && !g.settled && g.row.Status != Refuted:
-			g.row = Result{Name: key, Status: r.Status, Advisory: true, Detail: fmt.Sprintf("exclusivity of lines %s and %s undecided: %s", first, second, r.Detail)}
+			g.row = Result{Name: key, Status: r.Status, Advisory: true, Detail: fmt.Sprintf("exclusivity of lines %d and %d undecided: %s", first, second, r.Detail)}
 		}
 	}
 	for _, key := range order {
@@ -226,15 +228,18 @@ func summarizeExclusivity(results []Result) []Result {
 // candidate into the candidate's own row: an invariant is a claim about
 // the reachable states, not every state, so the candidate is reported by
 // its base and step obligations rather than as a universal statement.
-func summarizeInvariants(results []Result) []Result {
-	byName := map[string]Result{}
+func summarizeInvariants(results []Result, functions map[string]*ast.FunctionStatement, candidates map[string]*ast.ProtocolDeclaration) []Result {
+	obligations := make(map[string]Result)
 	for _, r := range results {
-		byName[r.Name] = r
+		fn := functions[r.Name]
+		if fn != nil && fn.ProtocolProof != nil && fn.ProtocolProof.Invariant != "" {
+			obligations[r.Name] = r
+		}
 	}
 	for i, r := range results {
-		base, hasBase := byName[r.Name+BaseSuffix]
-		step, hasStep := byName[r.Name+StepSuffix]
-		if !hasBase || !hasStep {
+		base, hasBase := obligations[r.Name+BaseSuffix]
+		step, hasStep := obligations[r.Name+StepSuffix]
+		if candidates[r.Name] == nil || !hasBase || !hasStep {
 			continue
 		}
 		switch {

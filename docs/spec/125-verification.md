@@ -955,6 +955,13 @@ failing theorem refuted, the skips named), so the compiler is the only
 Go on that path. The guard-exclusivity theorems of `112-protocols.md` §1
 are generated and folded into their advisory rows the same way. Every
 row the Go command prints, the shell prints.
+The Go checker records which declarations the generator emitted. The Oak
+shell records the byte ranges of the generated obligations and guard pairs.
+A source theorem with a similar name retains its own claim and exit status.
+A collision with an actual generated name is a compilation error.
+The compiled witness and certificate rungs check the base and step
+obligations of a protocol invariant. Its predicate can legitimately fail on
+an unreachable state.
 `TestOakSolverAgrees` runs the default over the whole law corpus.
 
 `--witness` evaluates every decided theorem in the compiled program as
