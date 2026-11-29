@@ -57,9 +57,14 @@ if (sum(65536,1)!==77) throw Error("wrong limit after growth");
 	}
 }
 
-func runStorageModule(t *testing.T, source, script string) {
+func runStorageModule(t *testing.T, source, script string) wasm.Module {
 	t.Helper()
-	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	return runStorageCompilation(t, New().WithSource("scanner.oak", source), script)
+}
+
+func runStorageCompilation(t *testing.T, comp Compilation, script string) wasm.Module {
+	t.Helper()
+	module, err := comp.EmitWasm().Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +89,7 @@ function trap(f) {
 	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	return module
 }
 
 // Run the same full standard-library fixture as the native backend, then

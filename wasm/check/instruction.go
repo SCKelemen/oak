@@ -70,7 +70,15 @@ func (r *reader) instruction(tailCalls, memory bool) Instruction {
 				if r.u32() != 0 || r.u32() != 0 {
 					r.fail("invalid vector memory operand")
 				}
-			case 14, 15, 78, 80, 83, 109:
+			case 12: // v128.const
+				r.take(16)
+			case 13: // i8x16.shuffle
+				for _, lane := range r.take(16) {
+					if lane >= 32 {
+						r.fail("invalid shuffle lane")
+					}
+				}
+			case 14, 15, 78, 80, 81, 83, 109, 113, 115:
 			default:
 				r.fail("unsupported vector opcode")
 			}
