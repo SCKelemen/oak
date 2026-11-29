@@ -10826,27 +10826,25 @@ func (lo *oakLowering) operandContract(expr ast.Expression) (int, bool, bool) {
 		// its target's; a float intrinsic its operands' (Bool for the
 		// classifiers and total_order).
 		if ident, isIdent := e.Function.(*ast.Identifier); isIdent {
-			if callee, known := lo.functions[ident.Value]; known && callee.ReturnType != nil {
-				if w, signed, ok := contractBits(callee.ReturnType); ok {
+			if callee, known := lo.functions[ident.Value]; known {
+				// An aggregate or unit result has no scalar contract, even
+				// when this call has exactly one scalar argument.
+				return contractBits(callee.ReturnType)
+			}
+			if target, _, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
+				if w, signed, ok := contractBits(&ast.Identifier{Value: target}); ok {
 					return w, signed, true
 				}
 			}
-			if _, known := lo.functions[ident.Value]; !known {
-				if target, _, _, isConv := typechecker.ConversionParts(ident.Value); isConv {
-					if w, signed, ok := contractBits(&ast.Identifier{Value: target}); ok {
-						return w, signed, true
-					}
+			if w, signed, ok := contractBits(ident); ok && len(e.Arguments) == 1 {
+				return w, signed, true
+			}
+			if typechecker.FloatIntrinsicName(ident.Value) {
+				switch ident.Value {
+				case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
+					return 1, false, true
 				}
-				if w, signed, ok := contractBits(ident); ok && len(e.Arguments) == 1 {
-					return w, signed, true
-				}
-				if typechecker.FloatIntrinsicName(ident.Value) {
-					switch ident.Value {
-					case "is_nan", "is_finite", "is_infinite", "is_normal", "total_order":
-						return 1, false, true
-					}
-					return lo.floatArgumentWidth(e, 0), false, true
-				}
+				return lo.floatArgumentWidth(e, 0), false, true
 			}
 		}
 		if _, w, isInstruction := instructionFunction(e); isInstruction {
