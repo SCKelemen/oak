@@ -423,5 +423,57 @@
         }
       }
     }
+  },
+  "mixed_solve_profile": {
+    "executable_sha256": "b29ef1cf32f13a2b20dda7df8a347ee42d1ec3217d6543f3401beba965b4bdb3",
+    "processes_per_request": 32,
+    "method": "Start a fresh mixed solver in CNF mode with piped stdin and OAK_RECORD_FILE set. Start macOS sample <pid> 2 1 -file <path>, wait 340 ms for attachment, then send one complete request. Compare stdout and the certificate file against the checked reference bytes. Repeat in the order shown for 32 rounds. This is a separate profiling run from the CPU timings.",
+    "counting": "Count samples with oak_cnf_solve_formula on the stack. Attribute each sample to the innermost symbol by subtracting its direct child counts. This includes certificate checking and writing inside the formula solver. Request input, earlier lowering and process startup fall outside this denominator.",
+    "proofs": {
+      "is_subtype_complete": {
+        "request_sha256": "2cab3ccda66445b0e0415b1be437a71fad9464041cc0f62bf02207ce92c53050",
+        "samples_in_solve_formula": 840,
+        "top_five_exclusive_samples": {
+          "oak_sat_propagate": 481,
+          "oak_sat_analyze_from": 100,
+          "oak_sat_mark_clause": 41,
+          "oak_sat_heap_up": 33,
+          "oak_sat_heap_down": 33
+        }
+      },
+      "is_subtype_sound": {
+        "request_sha256": "828235299c8696076faf88d6f349647c2bf024406178ae931111069a39159cea",
+        "samples_in_solve_formula": 1129,
+        "top_five_exclusive_samples": {
+          "oak_sat_propagate": 678,
+          "oak_sat_analyze_from": 130,
+          "oak_sat_mark_clause": 60,
+          "oak_sat_heap_up": 48,
+          "oak_lrat_rup": 43
+        }
+      },
+      "subtraction_under_bounds": {
+        "request_sha256": "129e96f0f5c9b91d44b16e154fa0c41f6ae43c1fb062c3dc5004395d72e7ecc0",
+        "samples_in_solve_formula": 4493,
+        "top_five_exclusive_samples": {
+          "oak_sat_propagate": 2297,
+          "oak_sat_analyze_from": 505,
+          "oak_sat_heap_up": 332,
+          "oak_sat_mark_clause": 328,
+          "oak_sat_heap_down": 275
+        }
+      },
+      "offset_under_bound": {
+        "request_sha256": "7335fe6d5ac2860db7b300f919c87f427d776305bc46c639d690f4d75e965643",
+        "samples_in_solve_formula": 3809,
+        "top_five_exclusive_samples": {
+          "oak_sat_propagate": 2126,
+          "oak_sat_analyze_from": 403,
+          "oak_sat_mark_clause": 284,
+          "oak_sat_heap_up": 264,
+          "oak_lrat_rup": 193
+        }
+      }
+    }
   }
 }

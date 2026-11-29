@@ -239,6 +239,7 @@ import Oak.Stdlib.FloatKernelsExtracted
 import Oak.Stdlib.RandomExtracted
 import Oak.Stdlib.TimePeriodLaws
 import Oak.Stdlib.UuidExtracted
+import Oak.Stdlib.UuidSharedExtracted
 import Oak.Stdlib.ProbabilisticFiltersExtracted
 
 import Oak.Stdlib.TestingPropertyExtracted
@@ -288,6 +289,7 @@ import Oak.Stdlib.Base64StrictLaws
 import Oak.Stdlib.Base32StrictLaws
 import Oak.Stdlib.RandomLaws
 import Oak.Stdlib.UuidLaws
+import Oak.Stdlib.UuidSharedLaws
 import Oak.Stdlib.ProbabilisticFiltersFuseLaws
 import Oak.Stdlib.ProbabilisticFiltersQuotientLaws
 import Oak.Stdlib.ProbabilisticFiltersBatchLaws
@@ -375,6 +377,7 @@ import Oak.SATReasonRemap
 import Oak.SATHeapDown
 import Oak.SATReduceLocks
 import Oak.SATCompaction
+import Oak.SATDeleteTrace
 import Oak.SATWatchSearch
 import Oak.SATWatchRelocation
 import Oak.SATWatchLists

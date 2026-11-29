@@ -990,6 +990,20 @@ the compiler compiles, up to the extractor and the compiler being correct:
   `sum_grouping_immaterial` restates `Oak.Reduce.lanes_eq_left` beside
   the rules it licenses. Not proved: that the extracted `canonical_sum`
   loops refine `Oak.Reduce.lanes` (the same gap `reduce` has).
+- `Oak/Stdlib/UuidSharedLaws.lean`: the pure part of `uuidshared` (the
+  entry point `uuidshared_v7` is an atomic compare-exchange loop and is
+  excluded from the extraction). For every word and clock reading:
+  `pack_millis`, `pack_counter`, `pack_unpack` (the packing round-trips);
+  `next_gt` (the successor is strictly greater unless `exhausted`, which
+  `exhausted_iff` shows is only the largest word); `next_millis_ge`,
+  `next_not_behind`, `next_fresh`, `next_stale` (the timestamp never
+  decreases and is never behind the clock; a stalled or reversed clock only
+  counts); `value_eq`, `value_stamped`, `value_millis` (the UUID of a word
+  is a version 7 value carrying the word's timestamp, read by the `uuid`
+  package's own functions); `value_compare`, `value_injective` (word order
+  is `uuid_compare` order and distinct words are distinct values, whatever
+  the random bits). Not proved: every concurrent property, which is
+  model-checked in `spec/tla/uuid` and stress-tested.
 - `Oak/Stdlib/RandomLaws.lean`: `random_next_spec` — the extracted step is
   the xoshiro256** reference `refNext` on the one-cell state; `random_below_lt`
   — a successful draw is below a non-zero bound; `random_range_mem` — a
