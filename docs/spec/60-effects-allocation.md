@@ -51,14 +51,29 @@ Rules, checked after specialization over the concrete call graph
   transitively, those of every function it calls by name. Each specialization
   inherits the generic declaration’s `effects` and `forbids` clauses. Builtins and width
   conversions carry none.
+- Every call is resolved or unknown, and what a callee is comes from the
+  type checker, never from how a binding is spelled. A callee that names a
+  top-level function is that function. A callee the checker types as a
+  function value is a call through a value, whatever introduced the value:
+  a parameter, a local with or without a type annotation (`f := g`), a
+  package-level binding, a pattern binder (`.Has(f) => f(x)`), the
+  parameter of a function literal, a function declared inside the body, or
+  any other expression. Such a call is known by the effect row of the
+  value's declared type (§2a) and is unknown without one; nothing is
+  inferred from the initializer, which an assignment may replace. A pattern
+  binder and a function declared inside a body have no row, and a pattern
+  binder hides a function or an enclosing binding of its name. Only a
+  callee the checker does not type as a value at all, a builtin or a
+  conversion, carries no effect.
 - `forbids { E }` rejects the program when `E` is reachable (`OAK-E0101`,
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).
 - Facts are never guessed. An extern (`c.extern`) or asm-backed declaration
-  without an `effects` clause has unknown effects, and so does a call
-  through a function value (a parameter or local of function type); a
-  `forbids` that reaches either is rejected (`OAK-E0103`). `effects { }` on
-  an extern asserts it performs none, on the author's authority.
+  without an `effects` clause has unknown effects, and so do a call through
+  a function value whose type has no row and a call to a method, whatever
+  its receiver is named; a `forbids` that reaches any of them is rejected
+  (`OAK-E0103`). `effects { }` on an extern asserts it performs none, on the
+  author's authority.
 - Clauses have no runtime representation and no effect on layout or ABI.
 
 Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate` and
@@ -97,7 +112,11 @@ analysis:
   (`OAK-E0105`) when a caller supplies a callback argument, a declaration
   initializes a callback, a record literal initializes a callback field, or
   an assignment replaces a callback in a local, parameter, or record field.
-  The destination row belongs to the binding or field being written.
+  The destination row belongs to the binding or field being written. A
+  package-level binding is a binding like a local one: its initializer, a
+  record literal in it, and an assignment to it are checked. The callback
+  argument is that of a function called by name or of a function literal
+  called where it is written.
   The value's reachable effects — declared clauses, rows of the values
   it calls, transitively through its callees after specialization — must
   all lie in the row, and must be known: a value that reaches an undeclared
@@ -109,6 +128,23 @@ analysis:
   calls a field, so the read is bound to a rowed local and called through
   it), and a function literal (analyzed like a body) are the admitted
   forms. Calls returning callbacks remain outside the admitted value forms.
+- **A function with a rowed parameter is not followed as a value.** Its
+  effects are known on a condition: each argument for the parameter fits the
+  row. The condition is checked where the function is called by name. A row
+  is not part of type identity, so a call through a value of the function's
+  type passes arguments that nothing checks:
+
+  ```oak
+  apply: (f: (c.Int) -> c.Int effects { }, x: c.Int): c.Int = f(x)
+  hot: (x: c.Int): c.Int forbids { Os.Syscall } = {
+    k: ((c.Int) -> c.Int, c.Int) -> c.Int effects { } = apply   // OAK-E0105
+    k(sys, x)                                                   // would perform what the row excludes
+  }
+  ```
+
+  Such a function, or a function literal with a rowed parameter, therefore
+  does not enter a rowed type. It is still called by name, and it may be
+  bound to a value without a row, through which every call is unknown.
 - Rows are checked whenever the program contains one, with or without a
   `forbids`; the diagnostic names the function, the slot, the row, the
   offending effect, and the call path that reaches it.
