@@ -34,7 +34,8 @@ model's delta (`gset_add_refines`, `lwwset_add_refines`,
 old set with the delta leaves the same live storage as the mutator
 (`gset_add_eq_merge_delta`, `lwwset_touch_eq_merge_delta`).
 
-Not here: `ctx_add`, `dots_assign`, `dots_clear` and `dots_apply_delta`.
+Not here: `ctx_add` (in `CrdtDotsMutatorRefinement.lean`), `dots_assign`,
+`dots_clear` and `dots_apply_delta`.
 -/
 
 namespace Oak.Stdlib.Crdt.MutatorRefinement

@@ -1073,9 +1073,18 @@ the compiler compiles, up to the extractor and the compiler being correct:
   successful extracted merge of the old set with the delta leaves the
   same live storage as the mutator. The loop proofs cover
   `gset_lower_span`, `lwwset_lower_span`, `words_shift_up` (window and
-  write-back) and the shift loop of `lwwset_touch`. Not over the
-  extraction: `ctx_add`, `dots_assign`, `dots_clear` and
-  `dots_apply_delta`, and the bounded counter's invariant
+  write-back) and the shift loop of `lwwset_touch`. `Oak/Stdlib/CrdtDotsMutatorRefinement.lean` adds `ctx_add_spec` — for
+  a valid context, a dot whose actor is in the vector, room for one more
+  cloud word and fuel above `count + 2`, the extracted `ctx_add` leaves
+  `compactL` of the old vector against `gsetUnion` of the old cloud and
+  the dot (with `ctx_add_has`, `ctx_add_valid`), by induction over its
+  absorb loop, `gset_lower_span`, `words_shift_up` and both paths of
+  `words_shift_down`; `dots_assign_live_seq` and `dots_clear_no_live` —
+  the shape of the deltas the entry mutators return, for every input and
+  fuel; and `dots_assign_not_compact`, a kernel-checked instance on which
+  `dots_assign` turns a state `dots_valid` accepts into one it refuses.
+  Not over the extraction: the refinement of `dots_assign`, `dots_clear`
+  and `dots_apply_delta` to the model, and the bounded counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 
 - `Oak/Stdlib/ProbabilisticFiltersLaws.lean`, `…CuckooLaws.lean`,

@@ -663,8 +663,33 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `gset_merge`, `lwwset_merge` and `dots_merge` and the context
    compaction inside `dots_merge` are related to these models by the
    theorems of item 2, as are `gset_add`, `lwwset_add` and
-   `lwwset_remove`. The dot store's in-place mutators (`ctx_add`,
-   `dots_assign`, `dots_clear`) and `dots_apply_delta` are
+   `lwwset_remove`. **`ctx_add` adds a dot and compacts**
+   (`CrdtDotsMutatorRefinement.lean`, `ctx_add_spec`), for every input
+   under these hypotheses: span lengths below `2^32`; the first `count`
+   cloud words strictly increasing, the vector's words within
+   `DOT_SEQ_MAX`, the context compact; the dot's actor inside the vector;
+   `count` below the cloud's length (`ctx_add` does not check for room);
+   fuel above `count + 2`. Then the vector and the live cloud it leaves
+   are `compactL` of the old vector against `gsetUnion` of the old cloud
+   and the dot — the function `dots_merge` applies to a united cloud — so
+   the context holds exactly the old dots and the new one
+   (`ctx_add_has`) and is valid again (`ctx_add_valid`). The proof covers
+   the dot the vector covers, the dot that extends the vector (the absorb
+   loop and `words_shift_down`, on its window path and its general path),
+   and the dot that is or becomes a cloud dot. About the entry mutators,
+   for every input and fuel: a successful `dots_assign` returns a delta
+   with a live entry whose dot has a non-zero sequence number
+   (`dots_assign_live_seq`), and a successful `dots_clear` a delta
+   without a live entry (`dots_clear_no_live`). `dots_assign` advances
+   the actor's vector word without compacting:
+   `dots_assign_not_compact` is a kernel-checked instance — `vv = [0]`,
+   the cloud dot `(0, 2)`, no entries, assign for actor 0 — where the
+   state is accepted by `dots_valid` before the call and refused after
+   it (the cloud dot is now adjacent to the vector). A replica that
+   assigns only under its own actor holds no cloud dot of that actor, so
+   it does not reach this state; the precondition is the caller's. The
+   refinement of the entry mutators (`dots_assign`, `dots_clear`) and of
+   `dots_apply_delta` to the model is not proved: they are
    related to them by the differential tests (compiled package against
    the Go model of these definitions) and the faithfulness test
    (extraction against compiled package), not by a theorem. The
@@ -723,9 +748,12 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of the dot store's in-place mutators
-(`ctx_add`, `dots_assign`, `dots_clear`) and of `dots_apply_delta` to the
-models, and so the delta-mutator law for the types built on them; the
+Not proved: the refinement of the dot store's entry mutators
+(`dots_assign`, `dots_clear`) and of `dots_apply_delta` to the
+models — including that `dots_apply_delta` establishes the two
+preconditions of `ctx_add` (an actor inside the vector, room in the
+cloud) before each of its two calls, which are the only calls of
+`ctx_add` in the package — and so the delta-mutator law for the types built on them; the
 remove-wins set's key packing, range search
 and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on

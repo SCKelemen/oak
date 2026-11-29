@@ -186,6 +186,7 @@ import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtLaws
 import Oak.Stdlib.CrdtMergeRefinement
 import Oak.Stdlib.CrdtMutatorRefinement
+import Oak.Stdlib.CrdtDotsMutatorRefinement
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement
