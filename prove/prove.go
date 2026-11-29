@@ -167,7 +167,7 @@ func TheoremsWith(model *compiler.SemanticModel, cases int, deferred bool) ([]Re
 	}
 	// A protocol's `eventually` entries are decided over its reachable
 	// states (prove/liveness.go), after the theorems.
-	results = summarizeInvariants(results)
+	results = summarizeInvariants(results, invariantCandidates(model.Tree))
 	results = summarizeExclusivity(results)
 	results = exploreInvariants(results, model, env, cases)
 	return append(results, protocolLiveness(model, env, cases)...), nil
@@ -229,12 +229,19 @@ func summarizeExclusivity(results []Result) []Result {
 // candidate into the candidate's own row: an invariant is a claim about
 // the reachable states, not every state, so the candidate is reported by
 // its base and step obligations rather than as a universal statement.
-func summarizeInvariants(results []Result) []Result {
+// Only a genuine candidate folds (invariantCandidates: a theorem over a
+// protocol's state and data). Folding by name alone let any theorem `p`
+// borrow the rows of user theorems named `p__base` and `p__step`, so a
+// false `p` beside two trivial ones was reported decided.
+func summarizeInvariants(results []Result, candidates map[string]*ast.ProtocolDeclaration) []Result {
 	byName := map[string]Result{}
 	for _, r := range results {
 		byName[r.Name] = r
 	}
 	for i, r := range results {
+		if _, isCandidate := candidates[r.Name]; !isCandidate {
+			continue
+		}
 		base, hasBase := byName[r.Name+BaseSuffix]
 		step, hasStep := byName[r.Name+StepSuffix]
 		if !hasBase || !hasStep {

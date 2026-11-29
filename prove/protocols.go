@@ -2,6 +2,7 @@ package prove
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -98,6 +99,27 @@ func ProtocolObligations(tree *compiler.SyntaxTree) error {
 	candidates := invariantCandidates(tree)
 	if len(candidates) == 0 {
 		return nil
+	}
+	// An obligation's name belongs to the obligation: a user declaration
+	// that takes it would stand in for the generated theorem, whose row the
+	// candidate's verdict is folded from (summarizeInvariants).
+	declared := map[string]bool{}
+	for _, stmt := range tree.Root.Statements {
+		if fn, isFn := stmt.(*ast.FunctionStatement); isFn && fn.Name != nil {
+			declared[fn.Name.Value] = true
+		}
+	}
+	names := make([]string, 0, len(candidates))
+	for candidate := range candidates {
+		names = append(names, candidate)
+	}
+	sort.Strings(names) // the first collision in name order, on every run
+	for _, candidate := range names {
+		for _, suffix := range []string{BaseSuffix, StepSuffix} {
+			if declared[candidate+suffix] {
+				return fmt.Errorf("prove: %s%s is the name of a generated obligation of the invariant %s; rename the declaration", candidate, suffix, candidate)
+			}
+		}
 	}
 	var source strings.Builder
 	for _, stmt := range tree.Root.Statements {
