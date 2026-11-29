@@ -379,10 +379,13 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
   ok = ok && at == end
   ok ? {
     sat_set(l, mem, ST_NEXT_ID, clause_count + u32(1))
-    sat_set(l, mem, ST_INITIAL, clause_count)
-    sat_set(l, mem, ST_REDUCE_LIMIT, clause_count / u32(3) + u32(300))
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_eliminate(l, mem) } | { }
     sat_state(l, mem, ST_STATUS) == SAT_RUNNING ? { sat_subsume(l, mem) } | { }
+    // Surviving input clauses and preprocessing resolvents form the fixed
+    // prefix. Clauses learned by search start immediately after it.
+    initial: u32 = sat_state(l, mem, ST_CLAUSES)
+    sat_set(l, mem, ST_INITIAL, initial)
+    sat_set(l, mem, ST_REDUCE_LIMIT, initial / u32(3) + u32(300))
   } | {
     sat_state(l, mem, ST_STATUS) != SAT_EXCEEDED_STORE ? { sat_set(l, mem, ST_STATUS, SAT_MALFORMED) }
   }
@@ -395,7 +398,6 @@ sat_init: (l: SatLayout, mem: [*]u32, words: []u32, budget: u32, quiet: Bool): B
 // watch lists from the kept clauses.
 sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
   clauses: u32 = sat_state(l, mem, ST_CLAUSES)
-  initial: u32 = sat_state(l, mem, ST_INITIAL)
   n: u32 = sat_state(l, mem, ST_TRAIL_LEN)
   c: u32 = 0
   i: u32 = 0
@@ -456,7 +458,6 @@ sat_delete_marked: (l: SatLayout, mem: [*]u32): () {
   }
   sat_set(l, mem, ST_CLAUSES, kept)
   sat_set(l, mem, ST_STORE_USED, used)
-  sat_set(l, mem, ST_LEARNED, kept - initial)
   sat_set(l, mem, ST_DELETED, sat_state(l, mem, ST_DELETED) + (clauses - kept))
   // Reasons follow their clauses.
   i = u32(0)
@@ -537,7 +538,10 @@ sat_reduce: (l: SatLayout, mem: [*]u32): () {
   } | { }
   // Compaction borrows the watch cursors for its remap and reinstalls
   // every kept watch. A reduction with no deletions keeps the live cursors.
-  dropped > u32(0) ? { sat_delete_marked(l, mem) } | { }
+  dropped > u32(0) ? {
+    sat_delete_marked(l, mem)
+    sat_set(l, mem, ST_LEARNED, sat_state(l, mem, ST_CLAUSES) - initial)
+  } | { }
   sat_set(l, mem, ST_REDUCTIONS, sat_state(l, mem, ST_REDUCTIONS) + u32(1))
   limit: u32 = sat_state(l, mem, ST_REDUCE_LIMIT)
   sat_set(l, mem, ST_REDUCE_LIMIT, limit + limit / u32(10) + u32(100))
@@ -1410,10 +1414,6 @@ sat_eliminate: (l: SatLayout, mem: [*]u32): () {
     v = v + u32(1)
   }
   any_marked ? { sat_delete_marked(l, mem) } | { }
-  // Every clause that remains is part of the formula the search works on.
-  sat_set(l, mem, ST_INITIAL, sat_state(l, mem, ST_CLAUSES))
-  sat_set(l, mem, ST_LEARNED, u32(0))
-  sat_set(l, mem, ST_REDUCE_LIMIT, sat_state(l, mem, ST_CLAUSES) / u32(3) + u32(300))
 }
 
 // sat_extend completes a model over the eliminated variables: each starts
