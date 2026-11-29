@@ -192,7 +192,9 @@ an overly broad package. In particular:
 - paths do not perform filesystem access;
 - codecs do not perform I/O;
 - ordinary hashing is separate from cryptographic and constant-time claims;
-- portable algorithms do not expose a target ABI in their public signatures.
+- portable algorithms do not expose a target ABI in their public signatures;
+- replicated data types (`crdt`, [106-crdt.md](106-crdt.md)) depend on
+  `causal_frontier` alone: no clock, transport, allocator, or identity.
 
 The experimental crypto package plan and initial HMAC/HKDF contracts are in
 [`stdlib/CRYPTO.md`](../../stdlib/CRYPTO.md). Crypto combines pure primitives

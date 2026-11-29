@@ -96,6 +96,8 @@ import Oak.ReborrowRefinement
 import Oak.Escape
 import Oak.ReturnedMatchBorrow
 import Oak.RegionResultOrigins
+import Oak.BorrowPathCoverage
+import Oak.BorrowPresence
 import Oak.Unsafe
 import Oak.Discipline
 import Oak.Utf8Validity
@@ -162,6 +164,17 @@ import Oak.Diagnostics
 import Oak.HypervisorPOC
 import Oak.CausalFrontier
 import Oak.CausalFrontierRefinement
+import Oak.Stdlib.CrdtExtracted
+import Oak.Stdlib.CrdtLattice
+import Oak.Stdlib.CrdtRegisterLaws
+import Oak.Stdlib.CrdtCounterLaws
+import Oak.Stdlib.CrdtSetLaws
+import Oak.Stdlib.CrdtDotsLaws
+import Oak.Stdlib.CrdtRemoveWinsLaws
+import Oak.Stdlib.CrdtMapLaws
+import Oak.Stdlib.CrdtBoundedLaws
+import Oak.Stdlib.CrdtSeqLaws
+import Oak.Stdlib.CrdtLaws
 import Oak.Modules
 import Oak.ModulesRefinement
 import Oak.ArithmeticRefinement

@@ -53,7 +53,11 @@ jobs:
       - name: Test sort, varint, and random
         run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
       - name: Test uuid
-        run: go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlibUuid' -count=1
+          go run . test --runs 20 --run 'Uuid' examples/testing examples/uuidsecure
+      - name: Test crdt
+        run: go test ./compiler -run 'TestE2EStdlibCrdt|TestE2EQualifiedRecordSlice|TestE2ECausalFrontier' -count=1
       - name: Test grapheme
         run: go test ./compiler -run 'TestE2EStdlibGrapheme' -count=1
       - name: Check generated normalization tables
@@ -112,3 +116,24 @@ jobs:
           CONTENT_RESULT: ${{ needs.stdlib-content.result }}
           RACE_RESULT: ${{ needs.race-tests.result }}
         run: test "$CONTENT_RESULT" = success && test "$RACE_RESULT" = success
+
+  # The crdt replication protocols in TLA+ (docs/spec/106-crdt.md section
+  # 10): TLC on the two-replica instances, the mutation test, and Apalache's
+  # inductive invariants. TLC is the jar pinned in
+  # experiments/verification-poc/tools.lock.json; Apalache is fetched at a
+  # pinned version and checksum by the script.
+  crdt-tla:
+    name: crdt TLA+ (TLC and Apalache)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Model-check the crdt protocols with TLC
+        run: spec/tla/crdt/check.sh quick
+      - name: Mutation-test the crdt specifications
+        run: spec/tla/crdt/check_mutations.sh
+      - name: Check inductive invariants with Apalache
+        run: spec/tla/crdt/check_apalache.sh

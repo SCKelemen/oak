@@ -48,9 +48,21 @@ of Oak's median time to Go's.
 | `random/xoshiro` | `random_next` | a Go xoshiro256** in the harness | — | 100,000,000 draws |
 | `random/pcg` | — | `math/rand/v2` PCG (no Oak counterpart; context only) | — | 100,000,000 draws |
 | `uuid/v7_format` | `uuid_v7` + `uuid_format` | a Go implementation of the same layout in the harness | — | 1,000,000 UUIDs |
+| `uuid/format`, `uuid/format_simd`, `uuid/parse` | `uuid_format` (lowercase), `uuidsimd_format` (one call), `uuid_parse` (strict) | `encoding/hex` over the five groups and a 256-entry value table, the way `github.com/google/uuid` formats and parses, written in the harness | a table-driven loop in the bridge (`c_plain`) | 1,000,000 random values and their hyphenated text |
+| `uuid/v4`, `uuid/v7_monotonic`, `uuid/v4_batch`, `uuid/v7_monotonic_batch` | `uuid_v4`, `uuid_v7_monotonic` (eight values per millisecond), and their batch forms (one call; eight per batch for the monotonic one) | a Go implementation of the same layout and counter rule in the harness | the same in C in the bridge (`c_plain`) | 1,000,000 UUIDs |
 | `strings/utf8_validate`, `strings/utf8_scan` | `utf8_validate`, `utf8_decode` loop | `utf8.Valid`, `utf8.DecodeRune` loop | — | 32 MiB, 60/25/10/5% of 1..4-byte scalars |
 | `strings/parse_u64`, `strings/append_u64` | `text_parse_u64`, `append_u64` | `strconv.ParseUint`, `strconv.AppendUint` | — | 1,000,000 numbers, 1..20 digits uniform |
 | `time/format_rfc3339`, `time/parse_rfc3339` | `format_rfc3339` (9 fraction digits, `Z`), `parse_rfc3339` | `time.AppendFormat`, `time.Parse(RFC3339Nano)` | — | 1,000,000 instants in ±2^61 ns |
+| `crdt/gcounter_merge_{8,64,1024}`, `crdt/pncounter_merge_{8,64,1024}` | `gcounter_merge`, `pncounter_merge` in place | a slice loop with `max`; `go-map`: a `map[uint32]uint64` by actor | — | 2^24 words joined per run, 16 source vectors round-robin |
+| `crdt/lww_merge` | fold of `lww_merge` | the same comparison on a struct | — | 1,000,000 records, timestamps in 0..4095 |
+| `crdt/mvreg_merge` | `dots_merge` | the same two-pointer join over slices | — | 1,000,000 joins of two 8-sibling registers, 64 actors |
+| `crdt/orset_ops_{1k,100k}` | `awset_add` / `awset_remove` | the same layout with `copy` | — | 100,000 (2,000) mutations on a 1,000 (100,000) element set |
+| `crdt/orset_merge_{1k,100k}` | `dots_merge` | slices; `go-map`: maps joined by definition, then sorted | — | 2,000 (20) joins of two replicas that differ in 20% of the elements |
+| `crdt/orset_delta_{1k,100k}`, `crdt/orset_sync_full_{1k,100k}` | `dots_apply_delta` per recorded delta; one `dots_merge` of the mutated replica | the same in place with `slices.Insert`/`Delete`; the same join | — | 1,000 deltas; 2,000 (20) full merges reaching the same state |
+| `crdt/gset_merge_100k` | `gset_merge` | the same branch-light two-pointer union | — | 20 unions of two 100,000-element sets |
+| `crdt/seq_type_{1k,100k}` | `seq_insert` at the end of an empty document, by actor 0 | the same layout (`goref/crdt_seq.go`): slices, `slices.Insert` | — | 1,000,000 inserts: 1,000 documents of 1,000 elements (10 of 100,000) |
+| `crdt/seq_random_{1k,100k}` | `seq_insert` and `seq_delete` (one in four) at uniformly random visible positions, by actor 1 | the same | — | 100,000 (2,000) edits on a document of 1,000 (100,000) elements typed in runs of 64 by actors 0 and 2, so the editor's nodes go to the middle of the id-sorted array |
+| `crdt/seq_merge_{1k,100k}` | `seq_merge` of two divergent replicas, then `seq_index` of the result | the same two-pointer union and threaded walk | — | 2,000 (20) merges of two replicas of the document above that made 40 (4,000) random edits each |
 
 The Oak side of each workload is a small `package main` under `oak/<pkg>/`
 exposing `bench_*` wrappers that take views and spans and return counts or

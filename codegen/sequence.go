@@ -139,13 +139,20 @@ func (cg *CodeGenerator) callBehavior(call *ast.InvocationExpression, tc *typech
 
 // unhoistable marks the argument shapes the call site expands itself
 // (boundary spans, C strings, argv, out parameters) and the expressions
-// with no value to hold: they are never moved into a temporary.
+// with no value to hold: they are never moved into a temporary. A name is
+// not one of them: a read of a global, or of a local an effectful sibling
+// may write, holds the value it had in source order, so it is copied out
+// before the call (`buf[cursor] = next_byte()` with next_byte advancing
+// cursor read cursor after the call and stored past the array).
 func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 	switch e := expr.(type) {
 	case *ast.FunctionLiteral, *ast.StringLiteral, *ast.IntegerLiteral, *ast.FloatLiteral, *ast.Boolean, *ast.FieldAccessorExpression:
 		return true
 	case *ast.BlockExpression:
 		return e.Result() == nil
+	case *ast.Identifier:
+		// A program function named as a value has no state to read.
+		return cg.programFunctions[e.Value] != nil && !cg.isLocalName(e.Value)
 	case *ast.InvocationExpression:
 		if _, ok := boundarySpanArgument(e); ok {
 			return true

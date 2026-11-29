@@ -133,6 +133,265 @@ access must move by whole elements of the span's element type), so it waits
 on that assembler extension. Off AArch64 and under
 `-DOAK_PORTABLE_INTRINSICS` the portable rows of the baseline apply.
 
+## crdt, 2026-11-29
+
+Apple M4 Max (16 logical CPUs), Darwin 25.3.0, Apple clang
+21.0.0 at `-O2`, Go 1.27.1, scale 1, 11 samples. **The machine was heavily
+loaded during these runs** (load average near 300 from unrelated jobs), so
+the medians the driver prints moved by a factor of two to five between
+runs; the table gives the *minimum* over the samples of each side, which was
+stable to within about 10%. Rerun on a quiet machine before quoting these
+elsewhere:
+`python3 benchmarks/stdlib/run.py --only crdt/ --samples 11 --output results/crdt.json`.
+
+| Workload | Unit | Oak | Go (slices) | Oak / Go | Go (maps) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `crdt/gcounter_merge_8` | ns/word | 0.65 | 0.49 | 1.34× | 17.3 |
+| `crdt/gcounter_merge_64` | ns/word | 0.16 | 0.42 | 0.38× | 6.1 |
+| `crdt/gcounter_merge_1024` | ns/word | 0.15 | 0.41 | 0.35× | 5.8 |
+| `crdt/pncounter_merge_8` | ns/word | 0.39 | 0.48 | 0.81× | — |
+| `crdt/pncounter_merge_64` | ns/word | 0.13 | 0.47 | 0.28× | — |
+| `crdt/pncounter_merge_1024` | ns/word | 0.19 | 0.42 | 0.45× | — |
+| `crdt/lww_merge` | ns/record | 0.61 | 0.77 | 0.79× | — |
+| `crdt/mvreg_merge` | ns/merge (8 + 8 siblings, 64 actors) | 40.6 | 92.5 | 0.44× | — |
+| `crdt/gset_merge_100k` | ns/element | 2.43 | 3.54 | 0.69× | — |
+| `crdt/orset_ops_1k` | ns/add-or-remove | 310 | 259 | 1.20× | — |
+| `crdt/orset_ops_100k` | ns/add-or-remove | 9,112 | 9,056 | 1.01× | — |
+| `crdt/orset_merge_1k` | ns/entry | 0.75 | 1.08 | 0.70× | 97.5 |
+| `crdt/orset_merge_100k` | ns/entry | 1.14 | 1.44 | 0.79× | 277 |
+| `crdt/orset_delta_1k` | ns/delta applied | 210 | 158 | 1.33× | — |
+| `crdt/orset_delta_100k` | ns/delta applied | 19,159 | 16,909 | 1.13× | — |
+| `crdt/orset_sync_full_1k` | ns/full merge | 2,617 | 4,332 | 0.60× | — |
+| `crdt/orset_sync_full_100k` | ns/full merge | 162,600 | 179,242 | 0.91× | — |
+
+The Go side is a straightforward implementation of the same layouts
+(`goref/crdt.go`); the map-based column keeps the counter in a map by actor
+and joins the set in maps, then sorts into the canonical layout, and is
+there for context only. Oak and Go agree on every checksum, and the delta
+and full-sync workloads end in the same state.
+
+What the numbers say:
+
+- **Counter and vector joins vectorize.** `vv_merge` is one
+  compare-and-select per word with every index proved in range by the
+  extent checker (`len(src) == len(dst)` guards the loop), so the generated
+  C has no bounds check and clang emits NEON compare/select: 0.15 ns per
+  word against Go's scalar 0.41. At 8 actors the call overhead and the
+  vector loop's entry checks dominate: about 5 ns per merge for Oak and
+  4 ns for Go.
+- **Delta against full state.** Replicating one mutation of a 100,000
+  element set costs 19 µs as a delta and 163 µs as a full merge, 8.5×; at
+  1,000 elements 0.21 µs against 2.6 µs, 12×. Both are dominated by moving
+  memory: a delta moves the tail after one insertion or removal, a full
+  merge rewrites the set.
+- **Insertion is the remaining gap.** Closing a slot (remove) is a forward
+  overlapping copy and compiles to `memmove`; opening one (add) is a
+  backward copy, which neither the extent checker's offset form nor clang's
+  idiom recognition turns into a block move, so it stays a check-free
+  16-byte-per-iteration loop. That is the 1.2× on `orset_ops_1k` and the
+  1.3× on `orset_delta_1k`; at 100,000 elements both sides are bound by
+  memory bandwidth and level.
+
+Optimizations made while measuring (minimum ns per operation, same machine
+and load):
+
+| Workload | First version | Now | Change |
+| --- | ---: | ---: | --- |
+| `crdt/orset_ops_1k` | 452 | 310 | shifts moved into helpers over a window whose length bounds every index: no bounds check in the loops, `memmove` for the one-slot close |
+| `crdt/orset_ops_100k` | 11,612 | 9,112 | the same |
+| `crdt/orset_delta_1k` | 256 | 210 | the same, and the capacity pre-check searches for a freed slot only when the store is full |
+| `crdt/gcounter_merge_64` | 0.19 | 0.16 | loop guarded by `len(src) == len(dst)`, so the source index is proved too; the difference is within the noise of these runs, the point is that vectorization no longer depends on clang removing a check |
+
+A blocked variant of the opening shift (64 entries at a time through a
+local buffer, two non-overlapping copies) was measured and rejected: it was
+three to four times slower than the plain loop, most likely because the
+element-wise store into the buffer defeats store-to-load forwarding for
+the block load that follows (not confirmed with counters).
+
+### crdt sequence, 2026-11-29
+
+The sequence type (`stdlib/crdt_seq.oak`, Fugue) on the same machine and
+toolchain, scale 1, 7 samples, load average between 60 and 240 from
+unrelated jobs while it ran. The table gives the **minimum** over the
+samples of each side. On the Oak side the medians were within 3% of the
+minimum, except `seq_random_100k` (28% above); on the Go side within 17%.
+Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/seq --samples 7 --output results/crdt-seq.json`.
+
+| Workload | Unit | Oak | Go (slices) | Oak / Go |
+| --- | --- | ---: | ---: | ---: |
+| `crdt/seq_type_1k` | ns/insert | 11.9 | 26.2 | 0.46× |
+| `crdt/seq_type_100k` | ns/insert | 12.0 | 26.1 | 0.46× |
+| `crdt/seq_random_1k` | ns/insert-or-delete | 684 | 1,579 | 0.43× |
+| `crdt/seq_random_100k` | ns/insert-or-delete | 58,564 | 104,323 | 0.56× |
+| `crdt/seq_merge_1k` | ns/node merged and indexed | 9.26 | 7.58 | 1.22× |
+| `crdt/seq_merge_100k` | ns/node merged and indexed | 12.1 | 10.9 | 1.10× |
+
+The Go side (`goref/crdt_seq.go`) is a straightforward implementation of
+the same layout, not an independent design: sorted node slice, order
+slots, the two depth columns, block counts, `slices.Insert` for the
+shifts. Oak and Go agree on every checksum (the nodes, the vector, the
+order and the visible values).
+
+Memory: 40 bytes per element ever inserted (the node; a deleted element
+keeps its node), 8 bytes per actor, and, derived and rebuildable, 16
+bytes per node of capacity for the index; `seq_index` needs 24 bytes per
+node of scratch while it runs. For the 100,000-element document that is
+4.0 MB of state and 1.6 MB of index.
+
+What the numbers say:
+
+- **Typing is constant time**: 12 ns per character at both sizes. The
+  position is found from the end, the node is appended, the index slot is
+  appended, nothing moves.
+- **Editing in the middle is bound by moving memory.** At 100,000
+  elements an insert costs 59 µs. Most of that is the id-sorted node
+  array: the editing actor's ids sort between the two actors that typed
+  the document, so every insert moves about 50,000 records of 40 bytes
+  and renumbers the order. With an editing actor whose ids sort last the
+  same workload measured 12.4 µs per edit in Oak and 11.4 µs in Go
+  (minimum of 7), which is the index alone: three block moves of about
+  half the document's slots. This is the cost of the dense canonical
+  layout and the reason the order-statistic tree over a slab is the
+  first follow-up; it is not hidden by the choice of benchmark actor.
+- **The index columns are stored backward for a measured reason.** With
+  the columns stored forward, an insert opens a slot by a backward copy,
+  which stays a scalar loop (the finding recorded above for the dot
+  store). The top-actor variant of `seq_random_100k` took 97.7 µs per
+  edit that way (median of 5; the minimum was not recorded) against Go's
+  11.1 µs. Stored backward, the same insert closes toward lower addresses,
+  which is the forward overlapping copy that compiles to `memmove`: 12.4
+  µs. The document end is at the low end of each column, so typing still
+  moves nothing.
+- **Merge and rebuild are 10% to 22% behind the Go twin.** The union is
+  a 40-byte record copy per node on both sides; the rebuild is the same
+  threaded walk, and Oak's version indexes the scratch through
+  bounds-checked accesses. Not pursued.
+
+Not measured: documents of 1,000,000 elements, and the automerge-perf
+editing trace (259,778 single-character edits). The trace was not fetched
+or wired in; nothing here is a replay of it.
+
+Figures other projects publish for that trace, for orientation only —
+different workload, machines, languages and data structures (run-length
+encoded, tree-indexed), **published by others and not measured here**,
+all as recorded in `docs/notes/crdt-research-2026-11.md`, section 4: the
+Fugue paper reports about 23 bytes per character and 94,000 operations
+per second for its optimized implementation (618 bytes per character for
+its simple one); the Automerge 2.0 blog reports 661 ms for Automerge
+2.0.2-unstable and 1,074 ms for Yjs to insert the roughly 260,000
+operations; Gentle reports 56 ms for Diamond Types in native Rust. Per
+operation those are roughly 2.5 µs, 4.1 µs and 0.2 µs on a document that
+grows to about 100,000 characters, against 59 µs (worst-placed actor) and
+12 µs (best-placed) per random edit here at 100,000 elements: the dense
+arrays of this version are one to two orders of magnitude behind
+tree-indexed, run-length implementations on mid-document edits, and that
+gap is what the follow-ups are for.
+
+## UUID, 2026-11-29
+
+`uuid_format` and `uuid_parse` were rewritten as straight-line code: two
+table reads per byte at constant positions, the stores and loads under a
+literal length guard (`len(dst) >= u32(36) && len(src) >= u32(16)`) that
+the checker turns into extent facts, so the generated C indexes
+`( dst ).base[ k ]` without a bounds test. The parser used to scan all 36
+characters with an early-exit loop and a per-position hyphen test, then
+decode in a second loop that re-read the table; it now forms the sixteen
+byte values once, folds their invalid-digit flags and the four hyphen
+positions into one test, and stores only after it. The generators build
+two 64-bit words and store them through one sixteen-byte guarded block
+instead of byte loops with variable shifts. Four workloads were added
+(`uuid/format`, `uuid/parse`, `uuid/v4`, `uuid/v7_monotonic`); the Go twins
+of format and parse follow `github.com/google/uuid` (`encoding/hex` per
+group, a 256-entry value table).
+
+Same machine and toolchain as the baseline (Apple M4 Max, macOS 26.3.1,
+Apple clang 21.0.0 `-O2`, Go 1.27.1), but **not a quiet machine**: other
+build and test jobs held the load average between 20 and 380 for the whole
+session, and the five-sample medians of a scale-1 run swung by a factor of
+two from run to run. Two sets of numbers are therefore recorded, and
+neither is a baseline to compare against the tables above.
+
+Harness, Oak against Go. "Before" is the old package under the new
+workloads: scale 1, five samples, medians, taken while the load average was
+between 20 and 30 (the five samples of every workload lay within 4% of
+their median). "After" is the minimum of 60 samples at scale 0.2 (200,000
+values) taken at a load average above 100; the minimum of 21 samples at
+scale 1 agreed with it to within 5% for Oak and 7% for Go. The absolute
+times of the two rows are not
+comparable (the Go twins did not change and read 25–35% slower in the
+second); the ratio is the figure to read. Every time includes the FNV-1a
+checksum of the output, about 1 ns per byte, which is most of each number.
+
+| Workload | Oak ns/item before | Go before | Oak / Go before | Oak ns/item after | Go after | Oak / Go after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| uuid/format | 49.93 | 48.42 | 1.03× | 59.78 | 62.03 | 0.96× |
+| uuid/parse | 49.19 | 27.71 | 1.78× | 31.93 | 36.99 | 0.86× |
+| uuid/v4 | 21.11 | 22.17 | 0.95× | 26.91 | 29.45 | 0.91× |
+| uuid/v7_format | 51.88 | 57.81 | 0.90× | 64.98 | 78.56 | 0.83× |
+| uuid/v7_monotonic | — | — | — | 28.11 | 29.33 | 0.96× |
+
+A second run of the same 60 samples a minute later read 0.85×, 0.95×,
+1.00×, 0.83× and 1.04× in the same order (Oak 55.45, 35.02, 29.51, 64.99,
+30.82 ns/item), so the run-to-run spread under this load is about ±10%:
+only the parse change (1.78× to 0.86–0.95×) is far outside it, and
+`uuid/v4` and `uuid/v7_monotonic` are level with Go.
+
+Oak alone, without the checksum: the old and the new generated C linked
+into one timing loop each and run alternately twelve times (1,000,000
+values per run, median of nine runs inside each, minimum over the twelve),
+at a load average near 160. Raw per-call cost, so the checksum does not
+dilute it:
+
+| Operation | before ns/item | after ns/item |
+| --- | ---: | ---: |
+| `uuid_format` | 17.73 | 9.97 |
+| `uuid_parse` | 48.01 | 9.72 |
+| `uuid_v4` | 6.86 | 4.57 |
+| `uuid_v7` + `uuid_format` | 22.01 | 14.45 |
+| `uuid_v7_monotonic` | — | 6.36 |
+
+An earlier alternation at a load average near 20, before the generators
+were changed, read `uuid_format` 13.6 → 8.3 and `uuid_parse` 37.3 → 8.2.
+The timing loop is not part of the harness and is not committed.
+These loops include the benchmark wrapper's slice construction and the
+`Result` returned by value on every call. A rerun on a quiet machine should
+replace this section.
+
+### Batches, vectors, and a C ceiling (same day)
+
+Three more workloads and a plain C implementation of each operation in the
+bridge (`c_plain`, checksum-checked against Oak by the runner). Same loaded
+machine (load average 240–260), 60 samples at scale 0.2; the columns are
+the **minimum** over the 60, because the medians of this run were not
+usable (Go's format median was five times its minimum). Checksum included.
+
+| Workload | Oak ns/item | C plain | Go | Oak / C | Oak / Go |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| uuid/format | 59.78 | 61.08 | 64.89 | 0.98× | 0.92× |
+| uuid/format_simd | 52.34 | 61.08 | 60.18 | 0.86× | 0.87× |
+| uuid/parse | 31.73 | 33.94 | 37.00 | 0.93× | 0.86× |
+| uuid/v4 | 24.96 | 23.37 | 27.38 | 1.07× | 0.91× |
+| uuid/v4_batch | 23.28 | 23.34 | 27.30 | 1.00× | 0.85× |
+| uuid/v7_monotonic | 26.05 | 23.34 | 27.31 | 1.12× | 0.95× |
+| uuid/v7_monotonic_batch | 24.05 | 25.20 | 27.35 | 0.95× | 0.88× |
+| uuid/v7_format | 64.42 | — | 78.59 | — | 0.82× |
+
+The single-value generators are 7–12% behind the C loop, which keeps the
+generator in registers; the batch forms close that gap, which is what they
+are for. Per call without the checksum (the alternating timing loop
+described above, minimum of six runs, one million values):
+
+| Operation | single call ns/item | batch or vector ns/item | kept |
+| --- | ---: | ---: | --- |
+| version 4 | 4.58 | 2.80 (`uuid_v4_batch`) | yes, 1.6× |
+| monotonic version 7, eight per millisecond | 5.40 | 3.62 (`uuid_v7_monotonic_batch`) | yes, 1.5× |
+| format | 8.41–9.95 | 1.98–2.57 (`uuidsimd_format`) | yes, about 4× |
+| format, scalar batch loop inside the package | 9.10 | 9.93 | no: not faster |
+| parse, scalar batch with validation before the first store | 10.91 | 21.46 | no: two passes, slower |
+| parse over the vectors, validate-all then decode | 10.44–10.89 | 10.91–11.13 | no: not faster |
+| parse over the vectors, one pass | 10.46 | 8.80–9.37 | no: within 15%, and it would store before validating a batch |
+
 ## Hot spots, in the order they are worth pursuing
 
 1. **CRC-32C 20× and SHA-256 7.3× slower.** The portable tables are in;

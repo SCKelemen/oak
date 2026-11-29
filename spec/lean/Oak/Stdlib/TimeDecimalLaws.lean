@@ -3,8 +3,7 @@ import Std.Tactic.BVDecide
 
 /-! # Canonical decimal calendar text
 Fixed-width digit reconstruction and the ten-byte formatter/parser bridge.
-The bounded bit-vector lemmas use the pinned toolchain's native LRAT checker;
-they are not kernel-only arithmetic proofs. No grammar completeness is claimed.
+The numeric bounds and digit reconstruction use ordinary natural-number arithmetic.
 -/
 namespace Oak.Stdlib.Time
 set_option maxRecDepth 4096
@@ -13,15 +12,29 @@ set_option maxHeartbeats 4000000
 /-- One ASCII decimal digit, as written by put_digits. -/
 def decimal_byte (n : UInt32) : UInt8 := 48 + (n % 10).toUInt8
 
+private theorem decimal_byte_toNat (n : UInt32) :
+    (decimal_byte n).toNat = 48 + n.toNat % 10 := by
+  simp only [decimal_byte, UInt8.toNat_add, UInt32.toNat_toUInt8, UInt32.toNat_mod]
+  change (48 + n.toNat % 10 % 256) % 256 = 48 + n.toNat % 10
+  omega
+
 theorem decimal_byte_bounds (n : UInt32) :
     48 ≤ decimal_byte n ∧ decimal_byte n ≤ 57 := by
-  unfold decimal_byte
-  bv_decide
+  simp only [UInt8.le_iff_toNat_le, decimal_byte_toNat]
+  change 48 ≤ 48 + n.toNat % 10 ∧ 48 + n.toNat % 10 ≤ 57
+  omega
 
 theorem decimal_byte_value (n : UInt32) :
     ((decimal_byte n).toUInt32 - 48) % 256 = n % 10 := by
-  unfold decimal_byte
-  bv_decide
+  apply UInt32.toNat_inj.mp
+  have h : (48 : UInt32) ≤ (decimal_byte n).toUInt32 := by
+    rw [UInt32.le_iff_toNat_le, UInt8.toNat_toUInt32, decimal_byte_toNat]
+    change 48 ≤ 48 + n.toNat % 10
+    omega
+  simp only [UInt32.toNat_mod, UInt32.toNat_sub_of_le _ _ h, UInt8.toNat_toUInt32,
+    decimal_byte_toNat]
+  change (48 + n.toNat % 10 - 48) % 256 = n.toNat % 10
+  omega
 
 theorem decimal_byte_digit (n : UInt32) (fuel : Nat) :
     is_digit (decimal_byte n) fuel = some true := by
@@ -35,11 +48,25 @@ def calendar_text (y m d : UInt32) : Array UInt8 :=
     decimal_byte (m / 10), decimal_byte m, 45,
     decimal_byte (d / 10), decimal_byte d]
 
+private theorem decimal_step (v : UInt32) : (v / 10) * 10 + v % 10 = v := by
+  apply UInt32.toNat_inj.mp
+  simp [UInt32.toNat_add, UInt32.toNat_mul, UInt32.toNat_div, UInt32.toNat_mod,
+    Nat.mul_comm, Nat.div_add_mod, Nat.mod_eq_of_lt v.toNat_lt]
+
 theorem decimal_two (v : UInt32) (h : v < 100) :
-    (v / 10 % 10) * 10 + v % 10 = v := by bv_decide
+    (v / 10 % 10) * 10 + v % 10 = v := by
+  have hd : (v / 10) < 10 := by
+    simp [UInt32.lt_iff_toNat_lt, UInt32.toNat_div] at h ⊢
+    omega
+  rw [UInt32.mod_eq_of_lt hd, decimal_step]
+
 private theorem decimal_four (v : UInt32) (h : v < 10000) :
     (((v / 10 / 10 / 10 % 10) * 10 + v / 10 / 10 % 10) * 10 +
-      v / 10 % 10) * 10 + v % 10 = v := by bv_decide
+      v / 10 % 10) * 10 + v % 10 = v := by
+  have hd : (v / 10 / 10 / 10) < 10 := by
+    simp [UInt32.lt_iff_toNat_lt, UInt32.toNat_div, Nat.div_div_eq_div_mul] at h ⊢
+    omega
+  rw [UInt32.mod_eq_of_lt hd, decimal_step, decimal_step, decimal_step]
 
 theorem read_calendar_year (y m d : UInt32) (fuel : Nat) (hy : y < 10000) :
     read_digits (calendar_text y m d) 0 4 (fuel + 11) = some y := by
@@ -53,17 +80,19 @@ theorem write_calendar_text (d : Date) (fuel : Nat) :
     Array.replicate_succ, Array.setIfInBounds, Array.set]
 
 private theorem decimal_byte_not_week (n : UInt32) : decimal_byte n ≠ 87 := by
-  have h := decimal_byte_bounds n
-  bv_decide
+  intro he
+  have h := (decimal_byte_bounds n).2
+  rw [he] at h
+  exact (by decide : ¬ (87 : UInt8) ≤ 57) h
 
 /-- Parsing the canonical calendar spelling recovers its numeric fields. -/
 theorem parse_calendar_text (y m d : UInt32) (fuel : Nat)
     (hy : y < 10000) (hm : m < 100) (hd : d < 100) :
     parse_iso_date (calendar_text y m d) (fuel + 11) =
       date_create y.toInt32 m.toUInt8 d.toUInt8 (fuel + 11) := by
-  have ybad : y ≠ BAD_DIGITS := by unfold BAD_DIGITS; bv_decide
-  have mbad : m ≠ BAD_DIGITS := by unfold BAD_DIGITS; bv_decide
-  have dbad : d ≠ BAD_DIGITS := by unfold BAD_DIGITS; bv_decide
+  have ybad : y ≠ BAD_DIGITS := by rintro rfl; exact (by decide : ¬ BAD_DIGITS < 10000) hy
+  have mbad : m ≠ BAD_DIGITS := by rintro rfl; exact (by decide : ¬ BAD_DIGITS < 100) hm
+  have dbad : d ≠ BAD_DIGITS := by rintro rfl; exact (by decide : ¬ BAD_DIGITS < 100) hd
   simp [parse_iso_date, read_digits, read_digits.loop1, calendar_text,
     decimal_byte_digit, decimal_byte_value, decimal_four y hy,
     decimal_two m hm, decimal_two d hd, decimal_byte_not_week,
