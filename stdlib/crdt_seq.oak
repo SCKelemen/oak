@@ -1,0 +1,765 @@
+// The sequence (list) type of package crdt. Composed into the package by
+// source.go; see crdt.oak for the package contract.
+
+// ---------------------------------------------------------------------------
+// Sequence: Fugue [WK25: Weidner, Kleppmann. "The Art of the Fugue:
+// Minimizing Interleaving in Collaborative Text Editing", IEEE TPDS 36(11),
+// 2025; arXiv:2305.00583v3, section 4, Algorithm 1].
+//
+// The state is a tree. A node is one inserted element; its parent is another
+// node or the root, and it is a left or a right child. The document is the
+// in-order traversal: the left children of a node (in increasing id order,
+// each with its subtree), the node, then its right children the same way
+// [WK25 section 4.1]. Same-side siblings are ordered by id, which is the
+// lexicographic order of (actor, sequence number) because an id is a dot
+// (dot_pack). A deleted node keeps its place and loses only its visibility
+// (a tombstone): it may be the parent of live nodes and of later ones.
+//
+// Insert rule [WK25 Algorithm 1, lines 21-29], for an insert between the
+// visible element `left` (or the root, at position 0) and the node `right`
+// that follows `left` in the traversal that includes tombstones (or nothing,
+// at the end): the new node is a right child of `left` when `left` has no
+// right child, and otherwise a left child of `right`.
+//
+// CRDT state (canonical): the nodes, strictly increasing by id in the live
+// prefix of caller storage, and a version vector holding the greatest
+// sequence number issued per actor. The join is the union of the node sets
+// with the deleted bits OR-ed and the vectors' pointwise maximum
+// (seq_merge), the shape of lwwset_merge. The order of the document is a
+// function of the node set, so replicas that hold the same nodes hold the
+// same bytes and read the same sequence. The state is closed: every node's
+// parent and right origin are present. Local inserts, merges and the delta
+// applications keep it closed (a delta whose parent or right origin has not
+// arrived is refused with Err(.Invalid) and must be delivered again later).
+//
+// Tombstones are permanent: a node is 40 bytes from its insertion on,
+// deleted or not. Dropping one is sound only when no replica can still
+// insert next to it (causal stability), which needs a stability frontier
+// the caller would supply; not provided. Runs of consecutive elements are
+// not merged into one record in memory, because where a run is split would
+// depend on the editing history and equal states would stop being equal
+// bytes; run-length coding belongs in a wire format.
+//
+// Derived index (not CRDT state): the document order, in a `[*]u32` the
+// caller owns, 4 * capacity + 2 words for a node array of `capacity`
+// records (seq_index_words). It is a function of the node array: it can be
+// rebuilt at any time with seq_index and equal node arrays have equal
+// indexes. Layout, with c = (len(index) - 2) / 4:
+//   index[0]                 the node count the index describes
+//   index[1]                 the visible length
+//   index[2 + c - 1 - q]     slot q of the order: the node's array index,
+//                            bit 31 set when the node is deleted
+//   index[2 + 2c - 1 - q]    the depth of the nearest ancestor-or-self of
+//                            slot q's node that is a right child
+//   index[2 + 3c - 1 - q]    the same for a left child (0 when there is none)
+//   index[2 + 3c + b]        the visible slots in block b of 256 slots
+// The three columns are stored backward, the first slot of the document at
+// the top of each: an insert then closes the slots after it toward lower
+// addresses, the direction of copy the backend compiles to a block move,
+// and an insert at the end of the document moves nothing.
+// The two depth columns locate subtrees without walking the tree: the
+// subtree of a node at depth d ends at the first later slot whose
+// right-child depth is at most d, and starts after the last earlier slot
+// whose left-child depth is at most d. A node's own depth is the larger of
+// its two columns, and it is a right child exactly when the first is
+// larger. An all-zero index is the index of the empty sequence.
+//
+// Cost, honestly: this version keeps dense arrays, like the other types.
+// Finding a visible position is O(n / 256 + 256) word reads, from the
+// nearer end. A local insert or a delta insert moves O(n) words: the three
+// index words of every slot after the new position (a block move), and,
+// when the new id is not the greatest of the array, the 40-byte records
+// above it and a renumbering pass over the order. Typing at the end of the
+// document by the actor whose ids sort last moves nothing. Applying a delta
+// also scans the order for one node, O(n) word reads, and, when the new
+// node has concurrent siblings on its side, their subtrees. An
+// order-statistic tree over a slab with u32 links would make these
+// O(log n); it is not provided.
+// ---------------------------------------------------------------------------
+
+// flags: bit 0 set for a right child, bit 1 set for a deleted node.
+// `right` is the right origin [WK25 section 5.3]: the id of the node that
+// followed the new node at its insertion (0 at the end of the document). A
+// left child's right origin is its parent. It does not order anything in
+// this version; it is stored so the FugueMax order can be adopted later
+// without a change of format.
+pub SeqNode: type = struct { id: u64, parent: u64, right: u64, value: u64, flags: u64 }
+
+SEQ_RIGHT: u64 = 1
+SEQ_DELETED: u64 = 2
+SEQ_FLAGS: u64 = 3
+SEQ_HEAD: u32 = 2
+SEQ_BLOCK: u32 = 256
+SEQ_GONE: u32 = 2147483648
+SEQ_SLOT: u32 = 2147483647
+SEQ_NONE: u32 = 4294967295
+
+// seq_index_words is the length of an index for a node array of `capacity`
+// records; seq_scratch_words is the scratch seq_index needs for `count`
+// nodes. Both are exact in u64.
+pub seq_index_words: (capacity: u32): u64 = u64(4) * u64(capacity) + u64(2)
+
+pub seq_scratch_words: (count: u32): u64 = u64(6) * u64(count) + u64(2)
+
+seq_capacity: (words: u32): u32 = words < SEQ_HEAD ? u32(0) | (words - SEQ_HEAD) / u32(4)
+
+seq_max32: (a: u32, b: u32): u32 = a < b ? b | a
+
+// The index words of slot q in the order column and the two depth columns
+// of an index of capacity c.
+seq_o: (c: u32, q: u32): u32 = SEQ_HEAD + c - u32(1) - q
+
+seq_r: (c: u32, q: u32): u32 = SEQ_HEAD + c + c - u32(1) - q
+
+seq_l: (c: u32, q: u32): u32 = SEQ_HEAD + c + c + c - u32(1) - q
+
+seq_is_right: (node: SeqNode): Bool = (node.flags & SEQ_RIGHT) != u64(0)
+
+seq_is_deleted: (node: SeqNode): Bool = (node.flags & SEQ_DELETED) != u64(0)
+
+// seq_node_ok: the node is one a correct replica can have created. Its id
+// is a real dot; a child of the root is a right child; a left child's right
+// origin is its parent; a right child's is another node or nothing; and a
+// parent or right origin of the node's own actor was created before it.
+seq_node_ok: (node: SeqNode): Bool {
+  actor: u32 = dot_actor(node.id)
+  earlier_parent: Bool = node.parent < node.id || dot_actor(node.parent) != actor
+  earlier_right: Bool = node.right < node.id || dot_actor(node.right) != actor
+  shape: Bool = seq_is_right(node) ? (node.right == u64(0) || node.right != node.parent) | (node.parent != u64(0) && node.right == node.parent)
+  dot_seq(node.id) != u64(0) && node.flags <= SEQ_FLAGS && node.parent != node.id && node.right != node.id && earlier_parent && earlier_right && shape
+}
+
+// seq_find: the index of the node with `id`, or len(nodes) when absent.
+seq_find: (nodes: []SeqNode, id: u64): u32 {
+  lo: u32 = 0
+  hi: u32 = len(nodes)
+  while lo < hi {
+    mid: u32 = lo + (hi - lo) / u32(2)
+    nodes[mid].id < id ? { lo = mid + u32(1) } | { hi = mid }
+  }
+  lo < len(nodes) && nodes[lo].id == id ? lo | len(nodes)
+}
+
+// seq_lower_span: the first live index whose id is not below `id`. A new id
+// is most often the greatest, so the last node is tried first.
+seq_lower_span: (nodes: [*]SeqNode, count: u32, id: u64): u32 {
+  count == u32(0) || nodes[count - u32(1)].id < id ? { count } | {
+    lo: u32 = 0
+    hi: u32 = count
+    while lo < hi {
+      mid: u32 = lo + (hi - lo) / u32(2)
+      nodes[mid].id < id ? { lo = mid + u32(1) } | { hi = mid }
+    }
+    lo
+  }
+}
+
+// seq_find_span: the live index of the node with `id`, or `count`.
+seq_find_span: (nodes: [*]SeqNode, count: u32, id: u64): u32 {
+  at: u32 = seq_lower_span(nodes, count, id)
+  at < count && nodes[at].id == id ? at | count
+}
+
+// seq_valid: the shape every sequence operation produces and every merge
+// expects. Ids strictly increasing, each a real dot of an actor of the
+// vector and not above that actor's word; every node well formed
+// (seq_node_ok) with its parent and its right origin present. Run it on any
+// state that arrives from a replica you do not trust to be correct. It does
+// not walk the tree: a forged state whose parent links form a cycle passes
+// here and is refused by seq_index.
+pub seq_valid: (nodes: []SeqNode, vv: []u64): Bool {
+  ok: Bool = len(vv) <= DOT_ACTOR_LIMIT && len(nodes) <= SEQ_SLOT
+  i: u32 = 0
+  while ok && i < len(vv) {
+    ok = vv[i] <= DOT_SEQ_MAX
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while ok && i < len(nodes) {
+    node: SeqNode = nodes[i]
+    actor: u32 = dot_actor(node.id)
+    ok = seq_node_ok(node) && actor < len(vv) && (i == u32(0) || nodes[i - u32(1)].id < node.id)
+    ok = ok && dot_seq(node.id) <= vv[actor]
+    ok = ok && (node.parent == u64(0) || (i != u32(0) && nodes[i - u32(1)].id == node.parent) || seq_find(nodes, node.parent) < len(nodes))
+    ok = ok && (node.right == u64(0) || node.right == node.parent || seq_find(nodes, node.right) < len(nodes))
+    i = i + u32(1)
+  }
+  ok
+}
+
+// seq_index_fits: the index is large enough for the node storage and
+// describes exactly `count` nodes.
+seq_index_fits: (capacity: u32, count: u32, index: [*]u32): Bool {
+  len(index) >= SEQ_HEAD && count <= capacity && capacity <= seq_capacity(len(index)) && index[0] == count
+}
+
+seq_index_reads: (count: u32, index: []u32): Bool {
+  len(index) >= SEQ_HEAD && count <= seq_capacity(len(index)) && index[0] == count
+}
+
+// seq_len is the visible length. Err(.ShapeMismatch) when the index does
+// not describe `nodes` (rebuild it with seq_index).
+pub seq_len: (nodes: []SeqNode, index: []u32): Result[u32, Error] {
+  seq_index_reads(len(nodes), index) ? { .Ok(index[1]) } | { .Err(.ShapeMismatch) }
+}
+
+// seq_read writes the visible values in document order to `out` and
+// returns their number. Err(.Full), with `out` untouched, when `out` is
+// shorter than the visible length; Err(.ShapeMismatch) as for seq_len.
+pub seq_read: (nodes: []SeqNode, index: []u32, out: [*]u64): Result[u32, Error] {
+  !seq_index_reads(len(nodes), index) ? { .Err(.ShapeMismatch) } | {
+    index[1] > len(out) ? { .Err(.Full) } | {
+      // The live slots, last slot first; walked from the top down.
+      top: u32 = SEQ_HEAD + seq_capacity(len(index))
+      order: []u32 = index[top - len(nodes):top]
+      k: u32 = 0
+      q: u32 = len(order) - u32(1)
+      while q < len(order) {
+        slot: u32 = order[q]
+        (slot & SEQ_GONE) == u32(0) ? {
+          out[k] = nodes[slot].value
+          k = k + u32(1)
+        }
+        q = q - u32(1)
+      }
+      .Ok(k)
+    }
+  }
+}
+
+seq_join: (x: SeqNode, y: SeqNode): SeqNode {
+  SeqNode { id: x.id, parent: max_merge(x.parent, y.parent), right: max_merge(x.right, y.right), value: max_merge(x.value, y.value), flags: (x.flags | y.flags) }
+}
+
+seq_union_count: (a: []SeqNode, b: []SeqNode): u64 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u64 = 0
+  while i < len(a) && j < len(b) {
+    x: u64 = a[i].id
+    y: u64 = b[j].id
+    i = i + (x <= y ? u32(1) | u32(0))
+    j = j + (y <= x ? u32(1) | u32(0))
+    k = k + u64(1)
+  }
+  k + u64(len(a) - i) + u64(len(b) - j)
+}
+
+seq_union_into: (dst: [*]SeqNode, a: []SeqNode, b: []SeqNode): u32 {
+  i: u32 = 0
+  j: u32 = 0
+  k: u32 = 0
+  while i < len(a) && j < len(b) {
+    x: SeqNode = a[i]
+    y: SeqNode = b[j]
+    dst[k] = x.id < y.id ? x | (y.id < x.id ? y | seq_join(x, y))
+    i = i + (x.id <= y.id ? u32(1) | u32(0))
+    j = j + (y.id <= x.id ? u32(1) | u32(0))
+    k = k + u32(1)
+  }
+  while i < len(a) {
+    dst[k] = a[i]
+    i = i + u32(1)
+    k = k + u32(1)
+  }
+  while j < len(b) {
+    dst[k] = b[j]
+    j = j + u32(1)
+    k = k + u32(1)
+  }
+  k
+}
+
+// seq_merge writes the join of two valid states into the destination nodes
+// and vector, which are distinct from the sources, and returns the node
+// count: the union of the nodes by id, a node held by both sides deleted
+// when either side deleted it, and the pointwise maximum of the vectors.
+// (Every field of a node but the deleted bit is fixed at its creation; the
+// join of two records of one id is the fieldwise maximum with the flags
+// OR-ed, which is those fields on correct input and a semilattice join on
+// any input.) Err(.ShapeMismatch) when the three vectors disagree in
+// length; Err(.Full), with the destination untouched, when the union does
+// not fit, counted first only when len(a) + len(b) exceeds the capacity.
+// The destination's index is not written: rebuild it with seq_index.
+pub seq_merge: (dst: [*]SeqNode, dst_vv: [*]u64, a: []SeqNode, a_vv: []u64, b: []SeqNode, b_vv: []u64): Result[u32, Error] {
+  len(a_vv) != len(dst_vv) || len(b_vv) != len(dst_vv) ? { .Err(.ShapeMismatch) } | {
+    u64(len(a)) + u64(len(b)) <= u64(len(dst)) || seq_union_count(a, b) <= u64(len(dst)) ? {
+      _ = causal_frontier.causal_frontier_join_into(dst_vv, a_vv, b_vv)
+      .Ok(seq_union_into(dst, a, b))
+    } | {
+      .Err(.Full)
+    }
+  }
+}
+
+// seq_index rebuilds the index of `nodes` and returns the visible length.
+// One pass links every node under its parent (a binary search by id, skipped
+// when the parent is the node's predecessor in the array, as it is in typed
+// text), one walk visits the tree in document order without recursion and
+// without a stack (the links are threaded: the last sibling points back to
+// the parent), and one pass copies the result. O(n log n) comparisons in
+// the worst case, O(n) for typed runs. `scratch` needs
+// seq_scratch_words(len(nodes)) words and holds nothing of value afterwards.
+//
+// Err(.Full) when the index or the scratch is too short. Err(.Invalid) when
+// the nodes are not a tree under the root: a parent is absent, a child of
+// the root is a left child, or the parent links form a cycle. On error the
+// index is untouched.
+pub seq_index: (nodes: []SeqNode, index: [*]u32, scratch: [*]u32): Result[u32, Error] {
+  n: u32 = len(nodes)
+  c: u32 = seq_capacity(len(index))
+  len(index) < SEQ_HEAD || n > c || u64(len(scratch)) < seq_scratch_words(n) ? { .Err(.Full) } | {
+    // scratch: first left child [0, n], first right child [n + 1, 2n + 1]
+    // (entry n of each is the root's), next sibling [2n + 2, 3n + 2), then
+    // the three output columns.
+    fr: u32 = n + u32(1)
+    nx: u32 = fr + n + u32(1)
+    out: u32 = nx + n
+    out_r: u32 = out + n
+    out_l: u32 = out_r + n
+    i: u32 = 0
+    while i < nx {
+      scratch[i] = SEQ_NONE
+      i = i + u32(1)
+    }
+    closed: Bool = true
+    i = n
+    while closed && i > u32(0) {
+      i = i - u32(1)
+      parent: u64 = nodes[i].parent
+      p: u32 = parent == u64(0) ? n | (i != u32(0) && nodes[i - u32(1)].id == parent ? i - u32(1) | seq_find(nodes, parent))
+      p == n && parent != u64(0) ? { closed = false } | {
+        head: u32 = seq_is_right(nodes[i]) ? fr + p | p
+        scratch[nx + i] = scratch[head] == SEQ_NONE ? (p | SEQ_GONE) | scratch[head]
+        scratch[head] = i
+      }
+    }
+    // The walk. x is the current node and (r, l) its two depth columns.
+    // state 0: descend to the leftmost descendant; 1: emit x, then enter
+    // its right children; 2: x's subtree is done; 3: finished. The first
+    // child link of a node is overwritten, once used, with the column that
+    // must be restored when the walk returns to the node.
+    k: u32 = 0
+    x: u32 = scratch[fr + n]
+    r: u32 = 1
+    l: u32 = 0
+    state: u32 = closed && x != SEQ_NONE ? u32(0) | u32(3)
+    while state != u32(3) {
+      state == u32(0) ? {
+        child: u32 = scratch[x]
+        child != SEQ_NONE ? {
+          scratch[x] = l
+          l = seq_max32(r, l) + u32(1)
+          x = child
+        } | { state = u32(1) }
+      } | {
+        state == u32(1) ? {
+          scratch[out + k] = seq_is_deleted(nodes[x]) ? (x | SEQ_GONE) | x
+          scratch[out_r + k] = r
+          scratch[out_l + k] = l
+          k = k + u32(1)
+          child: u32 = scratch[fr + x]
+          child != SEQ_NONE ? {
+            scratch[fr + x] = r
+            r = seq_max32(r, l) + u32(1)
+            x = child
+            state = u32(0)
+          } | { state = u32(2) }
+        } | {
+          next: u32 = scratch[nx + x]
+          (next & SEQ_GONE) == u32(0) ? {
+            x = next
+            state = u32(0)
+          } | {
+            q: u32 = next & SEQ_SLOT
+            seq_is_right(nodes[x]) ? {
+              q == n ? { state = u32(3) } | {
+                r = scratch[fr + q]
+                x = q
+              }
+            } | {
+              l = scratch[q]
+              x = q
+              state = u32(1)
+            }
+          }
+        }
+      }
+    }
+    !closed || k != n ? { .Err(.Invalid) } | {
+      ranks: u32 = SEQ_HEAD + u32(3) * c
+      visible: u32 = 0
+      q: u32 = 0
+      while q < n {
+        slot: u32 = scratch[out + q]
+        index[seq_o(c, q)] = slot
+        index[seq_r(c, q)] = scratch[out_r + q]
+        index[seq_l(c, q)] = scratch[out_l + q]
+        q % SEQ_BLOCK == u32(0) ? { index[ranks + q / SEQ_BLOCK] = u32(0) }
+        (slot & SEQ_GONE) == u32(0) ? {
+          index[ranks + q / SEQ_BLOCK] = index[ranks + q / SEQ_BLOCK] + u32(1)
+          visible = visible + u32(1)
+        }
+        q = q + u32(1)
+      }
+      index[0] = n
+      index[1] = visible
+      .Ok(visible)
+    }
+  }
+}
+
+// seq_locate: the order slot of the visible element of rank `position`,
+// which the caller guarantees is below the visible length. The block counts
+// are summed from the nearer end, then one block is scanned.
+seq_locate: (index: [*]u32, c: u32, n: u32, position: u32): u32 {
+  ranks: u32 = SEQ_HEAD + u32(3) * c
+  total: u32 = index[1]
+  q: u32 = 0
+  position < total / u32(2) ? {
+    skip: u32 = position
+    b: u32 = 0
+    while index[ranks + b] <= skip {
+      skip = skip - index[ranks + b]
+      b = b + u32(1)
+    }
+    q = b * SEQ_BLOCK
+    found: Bool = false
+    while !found {
+      (index[seq_o(c, q)] & SEQ_GONE) != u32(0) ? { q = q + u32(1) } | {
+        skip == u32(0) ? { found = true } | {
+          skip = skip - u32(1)
+          q = q + u32(1)
+        }
+      }
+    }
+  } | {
+    back: u32 = total - position
+    b: u32 = (n - u32(1)) / SEQ_BLOCK
+    while index[ranks + b] < back {
+      back = back - index[ranks + b]
+      b = b - u32(1)
+    }
+    q = (b + u32(1)) * SEQ_BLOCK > n ? n - u32(1) | (b + u32(1)) * SEQ_BLOCK - u32(1)
+    found: Bool = false
+    while !found {
+      (index[seq_o(c, q)] & SEQ_GONE) != u32(0) ? { q = q - u32(1) } | {
+        back == u32(1) ? { found = true } | {
+          back = back - u32(1)
+          q = q - u32(1)
+        }
+      }
+    }
+  }
+  q
+}
+
+// seq_slot_of: the order slot that holds node `at`, or SEQ_NONE. Scanned
+// from the end of the document, where appended text lives (the bottom of
+// the backward column).
+seq_slot_of: (index: [*]u32, c: u32, n: u32, at: u32): u32 {
+  order: [*]u32 = index[SEQ_HEAD + c - n:SEQ_HEAD + c]
+  p: u32 = 0
+  while p < len(order) && (order[p] & SEQ_SLOT) != at {
+    p = p + u32(1)
+  }
+  p == len(order) ? SEQ_NONE | len(order) - u32(1) - p
+}
+
+// seq_words_close moves items[from:end) down by one word, onto
+// items[from - 1] (words_shift_down for u32 words and a gap of one): the
+// window's length bounds every index, and the loop compiles to a block
+// move. seq_nodes_shift_up opens one record at `at` by moving
+// nodes[at:count) up by one (words_shift_up for node records).
+seq_words_close: (items: [*]u32, from: u32, end: u32): () {
+  from != u32(0) && from < end && end <= len(items) ? {
+    w: [*]u32 = items[from - u32(1):end]
+    len(w) >= u32(1) ? {
+      i: u32 = 0
+      while i < len(w) - u32(1) {
+        w[i] = w[i + u32(1)]
+        i = i + u32(1)
+      }
+    }
+  }
+}
+
+seq_nodes_shift_up: (nodes: [*]SeqNode, at: u32, count: u32): () {
+  at < count && count < len(nodes) ? {
+    w: [*]SeqNode = nodes[at:count + u32(1)]
+    len(w) >= u32(2) ? {
+      k: u32 = len(w) - u32(2)
+      while k < len(w) - u32(1) {
+        w[k + u32(1)] = w[k]
+        k = k - u32(1)
+      }
+    }
+  }
+}
+
+// seq_bury marks slot q deleted in the index.
+seq_bury: (index: [*]u32, c: u32, q: u32): () {
+  rank: u32 = SEQ_HEAD + u32(3) * c + q / SEQ_BLOCK
+  index[seq_o(c, q)] = (index[seq_o(c, q)] | SEQ_GONE)
+  index[rank] = index[rank] - u32(1)
+  index[1] = index[1] - u32(1)
+}
+
+// seq_place inserts `node`, which the caller has checked is absent and
+// fits, into the sorted nodes and into order slot k with depth columns
+// (r, l). Node indexes at or above the new node's grow by one in every
+// slot; the three columns open at k (the slots from k on close down by one
+// word); each block boundary above k carries one slot into the next block.
+seq_place: (nodes: [*]SeqNode, count: u32, index: [*]u32, c: u32, k: u32, node: SeqNode, r: u32, l: u32): () {
+  at: u32 = seq_lower_span(nodes, count, node.id)
+  seq_nodes_shift_up(nodes, at, count)
+  nodes[at] = node
+  at < count ? {
+    order: [*]u32 = index[SEQ_HEAD + c - count:SEQ_HEAD + c]
+    i: u32 = 0
+    while i < len(order) {
+      slot: u32 = order[i]
+      order[i] = slot + ((slot & SEQ_SLOT) >= at ? u32(1) | u32(0))
+      i = i + u32(1)
+    }
+  }
+  seq_words_close(index, SEQ_HEAD + c - count, SEQ_HEAD + c - k)
+  seq_words_close(index, SEQ_HEAD + c + c - count, SEQ_HEAD + c + c - k)
+  seq_words_close(index, SEQ_HEAD + c + c + c - count, SEQ_HEAD + c + c + c - k)
+  gone: Bool = seq_is_deleted(node)
+  index[seq_o(c, k)] = gone ? (at | SEQ_GONE) | at
+  index[seq_r(c, k)] = r
+  index[seq_l(c, k)] = l
+  ranks: u32 = SEQ_HEAD + u32(3) * c
+  count % SEQ_BLOCK == u32(0) ? { index[ranks + count / SEQ_BLOCK] = u32(0) }
+  j: u32 = (k / SEQ_BLOCK + u32(1)) * SEQ_BLOCK
+  while j <= count {
+    (index[seq_o(c, j)] & SEQ_GONE) == u32(0) ? {
+      index[ranks + j / SEQ_BLOCK - u32(1)] = index[ranks + j / SEQ_BLOCK - u32(1)] - u32(1)
+      index[ranks + j / SEQ_BLOCK] = index[ranks + j / SEQ_BLOCK] + u32(1)
+    }
+    j = j + SEQ_BLOCK
+  }
+  !gone ? {
+    index[ranks + k / SEQ_BLOCK] = index[ranks + k / SEQ_BLOCK] + u32(1)
+    index[1] = index[1] + u32(1)
+  }
+  index[0] = count + u32(1)
+}
+
+// seq_insert inserts `value` as the next event of `actor` at `position`
+// among the visible elements (0 is the front, the visible length is the
+// end), choosing the parent and the side by the Fugue rule, and keeps the
+// index current. Returns the new node, which is also the delta of the
+// insert (seq_apply_insert); the node count grows by one.
+//
+// The left neighbor has a right child exactly when the slot after it has a
+// greater right-child depth than the neighbor's own depth; the right
+// neighbor, when it becomes the parent, is the leftmost node of that
+// subtree and has no left child, so in both cases the new node's slot is
+// the one after the left neighbor.
+//
+// Err(.ShapeMismatch) when the count exceeds the storage or the index does
+// not describe the nodes; Err(.ActorOutOfRange); Err(.Overflow) when the
+// actor's sequence is exhausted; Err(.Invalid) when `position` is above the
+// visible length; Err(.Full) when the storage is full.
+pub seq_insert: (nodes: [*]SeqNode, count: u32, vv: [*]u64, index: [*]u32, actor: u32, position: u32, value: u64): Result[SeqNode, Error] {
+  !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | {
+    actor >= len(vv) || actor >= DOT_ACTOR_LIMIT ? { .Err(.ActorOutOfRange) } | {
+      vv[actor] >= DOT_SEQ_MAX ? { .Err(.Overflow) } | {
+        position > index[1] ? { .Err(.Invalid) } | {
+          count == len(nodes) ? { .Err(.Full) } | {
+            c: u32 = seq_capacity(len(index))
+            k: u32 = position == u32(0) ? u32(0) | seq_locate(index, c, count, position - u32(1)) + u32(1)
+            // The left neighbor: the root, or the node of slot k - 1.
+            left_id: u64 = u64(0)
+            left_depth: u32 = 0
+            left_l: u32 = 0
+            k != u32(0) ? {
+              left_id = nodes[index[seq_o(c, k - u32(1))] & SEQ_SLOT].id
+              left_l = index[seq_l(c, k - u32(1))]
+              left_depth = seq_max32(index[seq_r(c, k - u32(1))], left_l)
+            }
+            has_next: Bool = k < count
+            next_id: u64 = has_next ? nodes[index[seq_o(c, k)] & SEQ_SLOT].id | u64(0)
+            next_r: u32 = has_next ? index[seq_r(c, k)] | u32(0)
+            next_l: u32 = has_next ? index[seq_l(c, k)] | u32(0)
+            as_right: Bool = !has_next || next_r <= left_depth
+            id: u64 = dot_pack(actor, vv[actor] + u64(1))
+            node: SeqNode = as_right ? SeqNode { id: id, parent: left_id, right: next_id, value: value, flags: SEQ_RIGHT } | SeqNode { id: id, parent: next_id, right: next_id, value: value, flags: u64(0) }
+            seq_place(nodes, count, index, c, k, node, as_right ? left_depth + u32(1) | next_r, as_right ? left_l | seq_max32(next_r, next_l) + u32(1))
+            vv[actor] = vv[actor] + u64(1)
+            .Ok(node)
+          }
+        }
+      }
+    }
+  }
+}
+
+// seq_delete deletes the visible element at `position` and returns its id,
+// which is the delta of the delete (seq_apply_delete). The node stays.
+// Err(.ShapeMismatch) as for seq_insert; Err(.Invalid) when `position` is
+// not below the visible length.
+pub seq_delete: (nodes: [*]SeqNode, count: u32, index: [*]u32, position: u32): Result[u64, Error] {
+  !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | {
+    position >= index[1] ? { .Err(.Invalid) } | {
+      c: u32 = seq_capacity(len(index))
+      q: u32 = seq_locate(index, c, count, position)
+      at: u32 = index[seq_o(c, q)] & SEQ_SLOT
+      nodes[at].flags = (nodes[at].flags | SEQ_DELETED)
+      seq_bury(index, c, q)
+      .Ok(nodes[at].id)
+    }
+  }
+}
+
+// seq_apply_delete applies the delta of a delete: the node with `id`
+// becomes deleted. Returns true when the state changed; a delete already
+// applied changes nothing. Err(.Invalid), nothing written, when the node
+// has not arrived yet: deliver the delete again after its insert.
+// Err(.ShapeMismatch) as for seq_insert.
+pub seq_apply_delete: (nodes: [*]SeqNode, count: u32, index: [*]u32, id: u64): Result[Bool, Error] {
+  !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | {
+    at: u32 = seq_find_span(nodes, count, id)
+    at == count ? { .Err(.Invalid) } | {
+      seq_is_deleted(nodes[at]) ? { .Ok(false) } | {
+        q: u32 = seq_slot_of(index, seq_capacity(len(index)), count, at)
+        q == SEQ_NONE ? { .Err(.ShapeMismatch) } | {
+          nodes[at].flags = (nodes[at].flags | SEQ_DELETED)
+          seq_bury(index, seq_capacity(len(index)), q)
+          .Ok(true)
+        }
+      }
+    }
+  }
+}
+
+// seq_right_slot: the order slot for a new right child with `id` of the
+// node in slot `p` (SEQ_NONE for the root) at depth `depth`. The right
+// children's subtrees follow the parent; each starts at a slot whose
+// right-child depth is depth + 1, the child itself is the slot of that
+// depth that is a right child, and the parent's subtree ends at the first
+// slot of right-child depth `depth` or less. The new node goes before the
+// subtree of the first sibling with a greater id, or at that end.
+seq_right_slot: (nodes: [*]SeqNode, count: u32, index: [*]u32, c: u32, p: u32, depth: u32, id: u64): u32 {
+  q: u32 = p == SEQ_NONE ? u32(0) | p + u32(1)
+  start: u32 = q
+  passed: Bool = false
+  found: Bool = false
+  while !found {
+    q == count || index[seq_r(c, q)] <= depth ? {
+      start = q
+      found = true
+    } | {
+      index[seq_r(c, q)] == depth + u32(1) ? {
+        passed ? {
+          start = q
+          passed = false
+        }
+        index[seq_l(c, q)] < depth + u32(1) ? {
+          nodes[index[seq_o(c, q)] & SEQ_SLOT].id > id ? { found = true } | { passed = true }
+        }
+      }
+      !found ? { q = q + u32(1) }
+    }
+  }
+  start
+}
+
+// seq_left_slot: the mirror for a new left child of the node in slot `p`.
+// The left children's subtrees precede the parent; scanning down from the
+// parent, each ends at a slot whose left-child depth is depth + 1, and the
+// new node goes after the subtree of the first sibling met with a smaller
+// id, or at the start of the parent's subtree.
+seq_left_slot: (nodes: [*]SeqNode, index: [*]u32, c: u32, p: u32, depth: u32, id: u64): u32 {
+  q: u32 = p
+  end: u32 = p
+  passed: Bool = false
+  found: Bool = false
+  while !found {
+    q == u32(0) || index[seq_l(c, q - u32(1))] <= depth ? {
+      end = q
+      found = true
+    } | {
+      index[seq_l(c, q - u32(1))] == depth + u32(1) ? {
+        passed ? {
+          end = q
+          passed = false
+        }
+        index[seq_r(c, q - u32(1))] < depth + u32(1) ? {
+          nodes[index[seq_o(c, q - u32(1))] & SEQ_SLOT].id < id ? { found = true } | { passed = true }
+        }
+      }
+      !found ? { q = q - u32(1) }
+    }
+  }
+  end
+}
+
+// seq_apply_insert applies the delta of an insert, the node seq_insert
+// returned, and returns the new node count. It is the join of the state
+// with the one-node state: a node already present changes nothing (its
+// deleted bit is OR-ed, so the delta may carry a later deletion), and the
+// vector word of the node's actor is raised to its sequence number. Deltas
+// may arrive any number of times and in any order, with one rule that
+// keeps the state closed:
+//
+// Err(.Invalid), nothing written, when the node's parent or right origin
+// has not arrived yet. The delta is not stored; deliver it again after
+// those nodes (delivery in causal order never meets this case, and a
+// full-state seq_merge always recovers). Err(.Invalid) also when the node
+// is not well formed (seq_node_ok) or disagrees with the node already held
+// under its id. Err(.ActorOutOfRange) when the id names an actor outside
+// the vector; Err(.Full) when the node is new and the storage is full;
+// Err(.ShapeMismatch) as for seq_insert.
+//
+// The new node's slot is found from its parent's slot by seq_right_slot or
+// seq_left_slot: one step when the parent has no child on that side, and a
+// scan of the concurrent siblings' subtrees otherwise.
+pub seq_apply_insert: (nodes: [*]SeqNode, count: u32, vv: [*]u64, index: [*]u32, node: SeqNode): Result[u32, Error] {
+  !seq_index_fits(len(nodes), count, index) ? { .Err(.ShapeMismatch) } | {
+    actor: u32 = dot_actor(node.id)
+    actor >= len(vv) ? { .Err(.ActorOutOfRange) } | {
+      !seq_node_ok(node) ? { .Err(.Invalid) } | {
+        c: u32 = seq_capacity(len(index))
+        at: u32 = seq_find_span(nodes, count, node.id)
+        at < count ? {
+          held: SeqNode = nodes[at]
+          held.parent != node.parent || held.right != node.right || held.value != node.value || seq_is_right(held) != seq_is_right(node) ? { .Err(.Invalid) } | {
+            seq_is_deleted(held) || !seq_is_deleted(node) ? { .Ok(count) } | {
+              q: u32 = seq_slot_of(index, c, count, at)
+              q == SEQ_NONE ? { .Err(.ShapeMismatch) } | {
+                nodes[at].flags = (nodes[at].flags | SEQ_DELETED)
+                seq_bury(index, c, q)
+                .Ok(count)
+              }
+            }
+          }
+        } | {
+          parent_at: u32 = node.parent == u64(0) ? count | seq_find_span(nodes, count, node.parent)
+          right_known: Bool = node.right == u64(0) || node.right == node.parent || seq_find_span(nodes, count, node.right) < count
+          (node.parent != u64(0) && parent_at == count) || !right_known ? { .Err(.Invalid) } | {
+            count == len(nodes) ? { .Err(.Full) } | {
+              p: u32 = node.parent == u64(0) ? SEQ_NONE | seq_slot_of(index, c, count, parent_at)
+              node.parent != u64(0) && p == SEQ_NONE ? { .Err(.ShapeMismatch) } | {
+                parent_r: u32 = p == SEQ_NONE ? u32(0) | index[seq_r(c, p)]
+                parent_l: u32 = p == SEQ_NONE ? u32(0) | index[seq_l(c, p)]
+                depth: u32 = seq_max32(parent_r, parent_l)
+                seq_is_right(node) ? {
+                  k: u32 = seq_right_slot(nodes, count, index, c, p, depth, node.id)
+                  seq_place(nodes, count, index, c, k, node, depth + u32(1), parent_l)
+                } | {
+                  k: u32 = seq_left_slot(nodes, index, c, p, depth, node.id)
+                  seq_place(nodes, count, index, c, k, node, parent_r, depth + u32(1))
+                }
+                vv[actor] = max_merge(vv[actor], dot_seq(node.id))
+                .Ok(count + u32(1))
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -197,3 +197,18 @@ func TestVerifyLoopRecordArrayTrapDomain(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyLoopRequiresCompletedWitness(t *testing.T) {
+	// All of the small concrete inputs trap at entry on both sides. The
+	// machine has an extra trap on iteration 1234.
+	source := strings.Replace(loopTrapCountSource, " i: u32", " assert(n > u32(100))\n i: u32", 1)
+	machine := strings.Replace(loopTrapCountMachine, "  mov w9, #0", "  cmp w0, #100\n  b.ls trap\n  mov w9, #0", 1)
+	v := verifyCase(t, "count: (n: u32) -> u32", source, machine)
+	if v.Kind != VerdictTrusted || !strings.Contains(v.Message, "no completed witness") {
+		t.Fatalf("an unresolved loop without a completed witness returned %s: %s", v.Kind, v.Message)
+	}
+	matching := strings.Replace(machine, "  cmp w9, #1234\n  b.eq trap\n", "", 1)
+	if v := verifyCase(t, "count: (n: u32) -> u32", source, matching); v.Kind != VerdictProven {
+		t.Fatalf("the matching loop induction returned %s: %s", v.Kind, v.Message)
+	}
+}

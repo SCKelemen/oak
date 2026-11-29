@@ -91,6 +91,25 @@ func TestLowerExpressionCopiesRecordLiteralCoherently(t *testing.T) {
 	}
 }
 
+// Rewrites can keep the ordered field metadata while replacing its map
+// value. Type checking visits the replacement. Lower that same node so
+// an inferred declaration inside it retains its checked representation.
+func TestLowerRecordUsesCheckedMapValueInSourceOrder(t *testing.T) {
+	stale := &ast.IntegerLiteral{Value: 3}
+	record := &ast.RecordLiteral{
+		Fields:     map[string]ast.Expression{"first": aggregateTestIndex("v"), "second": stale},
+		FieldOrder: []ast.RecordField{{Name: "second", Value: stale}, {Name: "first", Value: stale}},
+	}
+	lowered := lowerExpression(record, nil).(*ast.RecordLiteral)
+	if lowered.FieldOrder[0].Name != "second" || lowered.FieldOrder[1].Name != "first" {
+		t.Fatal("field order changed")
+	}
+	if lowered.FieldOrder[1].Value != lowered.Fields["first"] {
+		t.Fatal("the field views disagree")
+	}
+	aggregateTestCoreIndex(t, lowered.FieldOrder[1].Value)
+}
+
 func TestLowerExpressionKeepsLegacyRecordMapOnly(t *testing.T) {
 	record := &ast.RecordLiteral{
 		Fields: map[string]ast.Expression{"item": aggregateTestIndex("values")},

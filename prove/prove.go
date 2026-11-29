@@ -847,6 +847,7 @@ func declarationsOf(program *ast.Program, tc *typechecker.TypeChecker) asm.Decla
 	}
 	if tc != nil {
 		decls.Constants = compiler.ConstantGlobals(program, tc)
+		decls.CheckedTypes = tc.Env()
 	}
 	for _, stmt := range program.Statements {
 		adt, isADT := stmt.(*ast.ADTType)

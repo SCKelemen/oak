@@ -95,9 +95,10 @@ PropertySimSchedFair: (data: []u8): () {
 // client would retry); overlapping crash windows collapse into one. After every event the adapter picks one writer with
 // pending requests to append one record, so the interleaving of the two
 // writers is the tape's within the fairness bound. Invariants as in
-// SimWalRecovery (5060 no phantom, 5061 prefix, 5062 durability up to the
-// first untrusted acknowledged block), plus 5063 fairness and 5064 a chosen
-// writer had a request pending.
+// SimWalRecovery (5060 no phantom and 5061 prefix, each unless the ledger
+// marks the record's block untrusted, class 97 for a record past the last
+// append; 5062 durability up to the first untrusted acknowledged block),
+// plus 5063 fairness and 5064 a chosen writer had a request pending.
 SimWalEvents: (data: []u8): () {
   d: [1]SimDisk
   dur: [32]u64
@@ -194,7 +195,12 @@ SimWalEvents: (data: []u8): () {
         } | { scanning = false }
       }
       testing_trace(u32(521), u64(recovered), (u64(next) << u64(32)) | u64(acked))
-      test_check(recovered <= next, u32(5061))
+      past: u32 = next
+      while past < recovered {
+        test_check(!sim_disk_trusted(flags, past), u32(5061))
+        past = past + u32(1)
+      }
+      recovered > next ? { testing_classify(u32(97)) }
       clean: Bool = true
       j: u32 = u32(0)
       while j < acked {

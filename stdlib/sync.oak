@@ -1,0 +1,1014 @@
+package sync
+
+// Synchronization primitives over storage the caller owns
+// (docs/spec/65-machine-memory.md section 1, 66/67 the memory model): a
+// mutex, a counting semaphore, a reader-writer mutex, a once cell, a wait
+// group, an event, a spin lock, a sequence lock and a striped counter,
+// written — like the rings — as consumers of Oak's atomics rather than as
+// primitives of their own. A primitive is a record of `Atomic[T]` cells
+// borrowed as a span (`m: [*]Mutex`); the primitive is element 0 of the
+// span, its cells are named through the span and never copied, and the
+// zero value is ready to use (unlocked, no permits, not done, count zero,
+// unset). Nothing here allocates, and nothing here blocks.
+//
+// This package is the portable core: it needs only atomics, so it runs in
+// the interpreter, under `oak test`, and on a freestanding target. Every
+// operation that cannot wait is a plain function (`mutex_try_lock`,
+// `mutex_unlock`, `sem_try_acquire`, `sem_release`, …). Every operation
+// that may have to wait is a **step machine**: `mutex_lock_step`,
+// `sem_acquire_step`, `rw_read_lock_step`, `rw_write_lock_step`,
+// `once_wait_step`, `wg_wait_step`, `event_wait_step`. A step performs at
+// most one read-modify-write of the primitive's state and answers with a
+// `Step` telling its driver what to do before calling it again:
+//
+//   Done     the operation is complete
+//   Again    call again (the native driver executes a spin hint first)
+//   Prepare  take a parking ticket for the waiter's key, store it in
+//            `waiter.ticket`, call again
+//   Commit   park on the key with that ticket, call again after it returns
+//   Wake     wake `waiter.wake_count` waiters of the waiter's wake key,
+//            call again
+//
+// The driver is the realization of the parking port. `syncnative` drives
+// the machines on operating-system threads and parks through a host shim;
+// `syncsim` drives them one step at a time under a deterministic scheduler
+// drawn from the choice tape, so the very code that runs on threads is the
+// code whose interleavings the simulation explores. A release
+// (`mutex_unlock`, `sem_release`, …) answers with what the caller must
+// wake; the realization's wrapper performs the wake.
+//
+// The parking port (three operations on a 64-bit key) is an event count —
+// the shape Dmitry Vyukov's eventcount and folly's EventCount give a
+// condition-variable-free wait — rather than a futex, because the FFI
+// cannot hand the address of an atomic cell to a system call
+// (docs/spec/92-ffi.md section 2.5.1 admits no `Atomic[T]` span element),
+// so `futex(addr, expected)` and `__ulock_wait(addr, expected)` are not
+// expressible:
+//
+//   ticket = prepare(key)   observe the key's wake epoch
+//   commit(key, ticket)     sleep unless a wake(key) came after the prepare;
+//                           may return spuriously
+//   wake(key, n)            advance the key's epoch, wake up to n sleepers
+//
+// A waiter always re-examines the state between `prepare` and `commit`, and
+// a waker always changes the state before `wake`: either the waiter sees
+// the change and does not sleep, or the wake comes after the prepare and
+// the commit does not sleep (or is woken). That is the futex contract of
+// Drepper, "Futexes Are Tricky" (2011) sections 2-3, with the kernel's
+// compare under the queue lock replaced by the epoch comparison
+// (Oak.Sync.Mutex.no_lost_wakeup is stated over exactly this protocol). A
+// key is a nonzero even number the realization hands out once per
+// primitive, on its first contended operation (`*_key_install`); the
+// reader-writer mutex parks readers on the key and writers on key + 1.
+//
+// Misuse contracts. A primitive must not be copied or moved once any
+// thread has touched it (the language already refuses to copy a record
+// holding cells). The locks are not recursive: locking a mutex the thread
+// holds deadlocks, and a read lock taken while the same thread holds one
+// deadlocks when a writer is waiting. Unlocking is not checked against
+// the locking thread. The cheap misuses trap: unlocking an unlocked mutex,
+// spin lock or reader-writer mutex, releasing a semaphore past 2^32 - 1
+// permits, a wait group count below zero, completing a once cell that is
+// not running. Contention is part of the contract: no primitive here is
+// fair (a running thread may take a lock ahead of a woken one, so a
+// waiter can starve while others keep arriving), none donates priority
+// to a holder (the event-count port does not know who holds), and there
+// are no timeouts or cancellation. There is no poisoning: a holder that never unlocks leaves
+// the waiters waiting.
+//
+// Memory orderings are stated at each operation. The pattern throughout:
+// the acquiring read-modify-write is `acquire`, the releasing one is
+// `release` (or `acq_rel` where it must also see a key installed by a
+// waiter), so a critical section's writes happen-before the next
+// section's reads through the state cell's release sequence
+// (Oak.Sync.mutex_data_race_free, rw_reader_data_race_free). Advisory
+// loads that only decide whether to spin or retry are `relaxed`: a stale
+// answer costs a retry, never correctness, because the decision is
+// re-made by a compare-exchange. State words carry no pointers and are
+// compared whole, and every transition is a function of the word alone,
+// so a compare-exchange that succeeds against a recycled value (ABA) has
+// still made a legal transition.
+//
+// Layout (pinned by compiler/e2e_stdlib_sync_test.go; the state word is
+// always at offset 0, and the parking key, read only on a contended
+// path, at offset 8):
+//
+//   record      bytes  align  fast path: lines / atomic ops / shim calls
+//   Mutex          16      8  1 / 1 lock, 1 unlock / 0
+//   Semaphore      16      8  1 / 1 acquire, 1 release / 0
+//   RwMutex       128    128  1 / 1 lock, 1 unlock / 0
+//   Once           16      8  1 / 1 load once done / 0
+//   WaitGroup      16      8  1 / 1 add, 1 done / 0
+//   Event          16      8  1 / 1 / 0
+//   SpinLock        4      4  1 / 1 lock, 1 store unlock / 0
+//   SeqLock         4      4  1 / readers write nothing / 0
+//   Counter       128    128  1 per stripe / 1 / 0
+//
+// The small records are not padded: locks are embedded by the thousand,
+// and a lock that shares a line with the data it guards costs nothing
+// extra. `RwMutex` and `Counter` are padded because every reader and
+// every increment writes their word, so a neighbor on the same line would
+// be falsely shared by all of them. The padding is 128 bytes, not 64:
+// Apple's arm64 cores report a 128-byte line (hw.cachelinesize), and Oak
+// has no target constant for the line size to choose by (a language
+// ask), so the larger is used everywhere. To give a hot small lock a
+// line of its own, space the elements of the array that holds it.
+
+// Step is a step machine's instruction to its driver.
+pub Step: type = Done | Again | Prepare | Commit | Wake
+
+// Waiter is one thread's progress through one waiting operation: plain,
+// thread-private storage (declare `[1]Waiter` zeroed, or assign `waiter(n)`
+// for a semaphore acquisition of n permits). `lane` and `wake_lane` are
+// added to the primitive's key to name the queue to park on and the queue
+// to wake.
+pub Waiter: type = struct {
+  pc: u32
+  ticket: u32
+  spins: u32
+  want: u32
+  lane: u32
+  wake_lane: u32
+  wake_count: u32
+  registered: Bool
+}
+
+pub waiter: (want: u32): Waiter = Waiter { pc: u32(0), ticket: u32(0), spins: u32(0), want: want, lane: u32(0), wake_lane: u32(0), wake_count: u32(0), registered: false }
+
+// WAKE_ALL as a wake count means every sleeper of the key.
+pub WAKE_ALL: u32 = 4294967295
+
+// Spin budgets: how many `Again` steps a waiter takes against a held
+// primitive before it asks to park; a realization multiplies the cost of
+// one spin by its hint. Set from the benchmarks
+// (benchmarks/sync/RESULTS.md, "Tuning"): a mutex is held for a few
+// instructions, so a short spin usually outlasts the holder and saves a
+// park (40 against 0 cut the cost of a contended handoff by a fifth to
+// two fifths); a semaphore out of permits and a reader-writer mutex held the
+// other way are not about to change, and spinning for them measured no
+// better with work between operations and up to twice as slow without.
+pub MUTEX_SPINS: u32 = 40
+pub SEM_SPINS: u32 = 0
+pub RW_SPINS: u32 = 0
+
+// ---------------------------------------------------------------------
+// Mutex: Drepper's three-state lock ("Futexes Are Tricky", section 3,
+// "Mutex, Take 3"). 0 unlocked, 1 locked, 2 locked and a waiter may be
+// parked. An uncontended lock is one compare-exchange and an uncontended
+// unlock one exchange; neither reaches the parking port.
+// ---------------------------------------------------------------------
+
+pub MUTEX_UNLOCKED: u32 = 0
+pub MUTEX_LOCKED: u32 = 1
+pub MUTEX_CONTENDED: u32 = 2
+
+pub Mutex: type = struct {
+  state: Atomic[u32]
+  key: Atomic[u64]
+}
+
+// mutex_try_lock takes the lock if it is free. acquire on success: the
+// compare-exchange reads the 0 the previous unlock released, so that
+// critical section's writes happen-before this one. relaxed on failure:
+// the observed value is discarded.
+pub mutex_try_lock: (m: [*]Mutex): Bool {
+  atomic_compare_exchange_acquire_relaxed(m[0].state, MUTEX_UNLOCKED, MUTEX_LOCKED) == MUTEX_UNLOCKED
+}
+
+// mutex_unlock releases the lock and answers whether the caller must wake
+// one waiter parked on the mutex's key. Traps when the mutex is not
+// locked. acq_rel: release publishes the critical section to the next
+// holder; acquire makes the key a waiter installed before marking the
+// state contended visible to the wake that follows.
+pub mutex_unlock: (m: [*]Mutex): Bool {
+  prior: u32 = atomic_exchange_acq_rel(m[0].state, MUTEX_UNLOCKED)
+  assert(prior != MUTEX_UNLOCKED)
+  prior == MUTEX_CONTENDED
+}
+
+// mutex_is_locked is an advisory observation: stale by return.
+pub mutex_is_locked: (m: [*]Mutex): Bool {
+  atomic_load_relaxed(m[0].state) != MUTEX_UNLOCKED
+}
+
+// mutex_key reads the parking key: 0 until one is installed. acquire pairs
+// with the release of mutex_key_install.
+pub mutex_key: (m: [*]Mutex): u64 {
+  atomic_load_acquire(m[0].key)
+}
+
+// mutex_key_install installs `fresh` (nonzero, even) unless a key is
+// already there, and returns the key in force. acq_rel/acquire: a loser
+// must see the winner's key.
+pub mutex_key_install: (m: [*]Mutex, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(m[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// mutex_lock_step advances a lock attempt. The caller installs the key
+// before the first step that can answer Prepare (a driver installs it
+// before the first step).
+//   pc 0  the fast path: 0 -> 1
+//   pc 1  spin while the lock is held and nobody is parked
+//   pc 2  holding a ticket: exchange in 2. A prior 0 means the lock was
+//         free and is now ours, held as contended (a later unlock wakes
+//         once more than strictly needed); otherwise the state says
+//         contended, so the holder's unlock will wake, and we commit.
+//   pc 3  woken, or the commit declined: take a new ticket
+// The exchange at pc 2 is acq_rel: acquire for the critical section it
+// may enter, release so the unlocker's acquire sees the installed key.
+pub mutex_lock_step: (m: [*]Mutex, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    mutex_try_lock(m) ? { code = u32(0) } | { w[0].pc = u32(1) }
+  }
+  pc == u32(1) ? {
+    // relaxed: only decides between retrying the fast path, spinning
+    // and parking; each of those re-reads the state itself.
+    seen: u32 = atomic_load_relaxed(m[0].state)
+    seen == MUTEX_UNLOCKED ? { w[0].pc = u32(0) } | {
+      seen == MUTEX_LOCKED && w[0].spins < MUTEX_SPINS ? {
+        w[0].spins = w[0].spins + u32(1)
+      } | {
+        w[0].pc = u32(2)
+        w[0].lane = u32(0)
+        code = u32(2)
+      }
+    }
+  }
+  pc == u32(2) ? {
+    prior: u32 = atomic_exchange_acq_rel(m[0].state, MUTEX_CONTENDED)
+    prior == MUTEX_UNLOCKED ? { code = u32(0) } | {
+      w[0].pc = u32(3)
+      code = u32(3)
+    }
+  }
+  pc == u32(3) ? {
+    w[0].pc = u32(2)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+step_of: (code: u32): Step {
+  code == u32(0) ? .Done | (code == u32(2) ? .Prepare | (code == u32(3) ? .Commit | (code == u32(4) ? .Wake | .Again)))
+}
+
+// ---------------------------------------------------------------------
+// Semaphore: counting, with try and acquire-n; an acquisition or a
+// release of n permits is one atomic transition, not n. One 64-bit word
+// holds the permits (bits 0..31) and the number of registered waiters
+// (bits 32..63), so a waiter registers and a releaser learns of it in the
+// same atomic operation that changes the permits — there is no separate
+// waiter count to race with (no store/load Dekker pair, hence no seq_cst).
+//
+// A release wakes every waiter when any is registered. Waking only as
+// many as the permits returned is unsound once waiters may want different
+// amounts: a waiter that wants more than is there can register and fall
+// asleep between the release and its wake, take the wake, and leave a
+// waiter that could have proceeded asleep beside a free permit (TLC finds
+// the trace at four threads: spec/tla/sync, the wake-n mutation).
+// ---------------------------------------------------------------------
+
+SEM_PERMITS: u64 = 4294967295
+SEM_WAITER: u64 = 4294967296
+
+pub Semaphore: type = struct {
+  state: Atomic[u64]
+  key: Atomic[u64]
+}
+
+// sem_init sets the permits. Call it before any other thread can reach
+// the semaphore (a zeroed semaphore already has none). release: the
+// threads the caller then starts acquire it.
+pub sem_init: (s: [*]Semaphore, permits: u32): () {
+  atomic_store_release(s[0].state, u64(permits))
+}
+
+// sem_available is an advisory observation: stale by return.
+pub sem_available: (s: [*]Semaphore): u32 {
+  u32_trunc_u64(atomic_load_relaxed(s[0].state) & SEM_PERMITS)
+}
+
+// sem_try_acquire takes n permits if n are available; lock-free. acquire
+// on success so a binary semaphore used as a lock orders its sections;
+// relaxed loads and failures only feed the retry.
+pub sem_try_acquire: (s: [*]Semaphore, n: u32): Bool {
+  assert(n > u32(0))
+  cur: u64 = atomic_load_relaxed(s[0].state)
+  taken: Bool = false
+  short: Bool = false
+  while !taken && !short {
+    (cur & SEM_PERMITS) < u64(n) ? { short = true } | {
+      prior: u64 = atomic_compare_exchange_acquire_relaxed(s[0].state, cur, cur - u64(n))
+      prior == cur ? { taken = true } | { cur = prior }
+    }
+  }
+  taken
+}
+
+// sem_release returns n permits and answers whether the caller must wake
+// every waiter on the semaphore's key (some waiter is registered). Traps
+// when the permits would pass 2^32 - 1. release: publishes the releaser's
+// work to the acquirer whose compare-exchange continues this release
+// sequence.
+pub sem_release: (s: [*]Semaphore, n: u32): Bool {
+  assert(n > u32(0))
+  prior: u64 = atomic_fetch_add_release(s[0].state, u64(n))
+  assert((prior & SEM_PERMITS) + u64(n) <= SEM_PERMITS)
+  (prior >> u64(32)) != u64(0)
+}
+
+pub sem_key: (s: [*]Semaphore): u64 {
+  atomic_load_acquire(s[0].key)
+}
+
+pub sem_key_install: (s: [*]Semaphore, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(s[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// sem_acquire_step advances an acquisition of `w.want` permits.
+//   pc 0  take the permits if they are there, else spin, then ask to park
+//   pc 1  holding a ticket: take the permits (deregistering) if they are
+//         there; otherwise register as a waiter, in the same word the
+//         releaser adds to, and commit
+//   pc 2  woken, or the commit declined: take a new ticket
+// A step's load and compare-exchange act as one atomic step when the
+// exchange succeeds and as no step when it fails (the step answers Again).
+pub sem_acquire_step: (s: [*]Semaphore, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  want: u64 = u64(w[0].want)
+  assert(want > u64(0))
+  pc == u32(0) ? {
+    cur: u64 = atomic_load_relaxed(s[0].state)
+    (cur & SEM_PERMITS) >= want ? {
+      atomic_compare_exchange_acquire_relaxed(s[0].state, cur, cur - want) == cur ? { code = u32(0) }
+    } | {
+      w[0].spins < SEM_SPINS ? { w[0].spins = w[0].spins + u32(1) } | {
+        w[0].pc = u32(1)
+        w[0].lane = u32(0)
+        code = u32(2)
+      }
+    }
+  }
+  pc == u32(1) ? {
+    cur: u64 = atomic_load_relaxed(s[0].state)
+    (cur & SEM_PERMITS) >= want ? {
+      next: u64 = w[0].registered ? cur - want - SEM_WAITER | cur - want
+      atomic_compare_exchange_acquire_relaxed(s[0].state, cur, next) == cur ? {
+        w[0].registered = false
+        code = u32(0)
+      }
+    } | {
+      w[0].registered ? {
+        w[0].pc = u32(2)
+        code = u32(3)
+      } | {
+        assert((cur >> u64(32)) != u64(4294967295))
+        // relaxed: registration publishes nothing; the releaser reads it
+        // from the prior value of its own fetch-add on this word.
+        atomic_compare_exchange_relaxed_relaxed(s[0].state, cur, cur + SEM_WAITER) == cur ? {
+          w[0].registered = true
+          w[0].pc = u32(2)
+          code = u32(3)
+        }
+      }
+    }
+  }
+  pc == u32(2) ? {
+    w[0].pc = u32(1)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// ---------------------------------------------------------------------
+// RwMutex: many readers or one writer. Bit 0 a writer holds, bit 1 a
+// writer is (or may be) parked, bit 2 a reader is parked, bits 3..31 the
+// reader count.
+//
+// Policy: writer-preferring, not fair. Once a writer waits, arriving
+// readers queue behind it instead of joining the readers inside; the
+// last reader out wakes one writer. A writer's unlock wakes one waiting
+// writer and every waiting reader, which then race, so a steady stream
+// of writers can starve readers; readers cannot starve a waiting writer.
+//
+// A reader's fast path is one fetch-add, as in Go's sync.RWMutex: it
+// counts itself first and checks the prior word after. A reader that
+// counted itself while a writer held or waited is a *phantom*: it has
+// not entered, and it undoes its count with the same operation a real
+// reader unlocks with — including waking a writer when it was the last
+// one counted. The phantom's count can make a writer see a nonzero
+// reader count and park, which is why the undo carries the wake.
+// ---------------------------------------------------------------------
+
+RW_WRITER: u32 = 1
+RW_WRITER_WAITING: u32 = 2
+RW_READER_WAITING: u32 = 4
+RW_FLAGS: u32 = 7
+RW_READER: u32 = 8
+RW_READER_LIMIT: u32 = 4294967288
+
+pub RwMutex: type = struct(align: 128) {
+  state: Atomic[u32]
+  key: Atomic[u64]
+}
+
+// rw_try_read takes a read lock if no writer holds or waits; a refusal
+// leaves the word untouched (no phantom). acquire on success: the read
+// section sees the last writer's section.
+pub rw_try_read: (m: [*]RwMutex): Bool {
+  cur: u32 = atomic_load_relaxed(m[0].state)
+  taken: Bool = false
+  refused: Bool = false
+  while !taken && !refused {
+    (cur & (RW_WRITER | RW_WRITER_WAITING)) != u32(0) ? { refused = true } | {
+      assert(cur < RW_READER_LIMIT)
+      prior: u32 = atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur + RW_READER)
+      prior == cur ? { taken = true } | { cur = prior }
+    }
+  }
+  taken
+}
+
+// rw_read_enter is the read lock's fast path: count first, then look.
+// True means the read lock is held. False means the caller is a phantom
+// and must run rw_read_lock_step from pc 1 (the drivers do), which
+// undoes the count. acquire: the fetch-add continues the release
+// sequence headed by the last writer's unlock, so its section
+// happens-before this reader's.
+pub rw_read_enter: (m: [*]RwMutex): Bool {
+  prior: u32 = atomic_fetch_add_acquire(m[0].state, RW_READER)
+  assert(prior < RW_READER_LIMIT)
+  (prior & (RW_WRITER | RW_WRITER_WAITING)) == u32(0)
+}
+
+// rw_read_unlock drops a read lock and answers whether the caller must
+// wake one writer (parked on key + 1): it was the last reader counted and
+// a writer waits. Traps when no reader is counted. release: a reader may
+// have written through interior atomics or its own private state the
+// next writer reads; it also keeps the writer's acquire ordered after
+// every reader's section.
+pub rw_read_unlock: (m: [*]RwMutex): Bool {
+  prior: u32 = atomic_fetch_add_release(m[0].state, u32(0) - RW_READER)
+  assert(prior >= RW_READER)
+  (prior >> u32(3)) == u32(1) && (prior & RW_WRITER_WAITING) != u32(0)
+}
+
+// rw_try_write takes the write lock if the mutex is idle: no holder, no
+// reader, no waiter. acquire: this section sees every earlier one.
+pub rw_try_write: (m: [*]RwMutex): Bool {
+  atomic_compare_exchange_acquire_relaxed(m[0].state, u32(0), RW_WRITER) == u32(0)
+}
+
+// rw_write_unlock drops the write lock, clears both waiting flags, and
+// answers the flags that were set: the caller wakes one writer on
+// key + 1 when RW_WAKE_WRITER is in the answer and every reader on the
+// key when RW_WAKE_READERS is. Traps when no writer holds. The loop only
+// retries against waiters setting flags and phantoms counting
+// themselves, whose counts it preserves. release: publishes the write
+// section to every later reader and writer.
+pub RW_WAKE_WRITER: u32 = 2
+pub RW_WAKE_READERS: u32 = 4
+
+pub rw_write_unlock: (m: [*]RwMutex): u32 {
+  cur: u32 = atomic_load_relaxed(m[0].state)
+  released: Bool = false
+  while !released {
+    assert((cur & RW_WRITER) != u32(0))
+    prior: u32 = atomic_compare_exchange_release_relaxed(m[0].state, cur, cur & (u32(4294967295) - RW_FLAGS))
+    prior == cur ? { released = true } | { cur = prior }
+  }
+  cur & (RW_WRITER_WAITING | RW_READER_WAITING)
+}
+
+// rw_readers is an advisory observation of the reader count (phantoms
+// included): stale by return.
+pub rw_readers: (m: [*]RwMutex): u32 {
+  atomic_load_relaxed(m[0].state) >> u32(3)
+}
+
+pub rw_is_write_locked: (m: [*]RwMutex): Bool {
+  (atomic_load_relaxed(m[0].state) & RW_WRITER) != u32(0)
+}
+
+pub rw_key: (m: [*]RwMutex): u64 {
+  atomic_load_acquire(m[0].key)
+}
+
+pub rw_key_install: (m: [*]RwMutex, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(m[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// rw_read_lock_step advances a read lock. Readers park on lane 0.
+//   pc 0  the fast path (rw_read_enter)
+//   pc 1  a phantom: undo the count; Wake one writer (lane 1) when this
+//         was the last reader counted and a writer waits
+//   pc 2  spin: join by compare-exchange when no writer holds or waits
+//   pc 3  holding a ticket: join if possible; otherwise set the
+//         reader-waiting flag (the writer's unlock reads it) and commit
+//   pc 4  woken, or the commit declined: take a new ticket
+pub rw_read_lock_step: (m: [*]RwMutex, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    rw_read_enter(m) ? { code = u32(0) } | { w[0].pc = u32(1) }
+  }
+  pc == u32(1) ? {
+    w[0].pc = u32(2)
+    rw_read_unlock(m) ? {
+      w[0].wake_lane = u32(1)
+      w[0].wake_count = u32(1)
+      code = u32(4)
+    }
+  }
+  pc == u32(2) ? {
+    cur: u32 = atomic_load_relaxed(m[0].state)
+    (cur & (RW_WRITER | RW_WRITER_WAITING)) == u32(0) ? {
+      assert(cur < RW_READER_LIMIT)
+      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur + RW_READER) == cur ? { code = u32(0) }
+    } | {
+      w[0].spins < RW_SPINS ? { w[0].spins = w[0].spins + u32(1) } | {
+        w[0].pc = u32(3)
+        w[0].lane = u32(0)
+        code = u32(2)
+      }
+    }
+  }
+  pc == u32(3) ? {
+    cur: u32 = atomic_load_relaxed(m[0].state)
+    (cur & (RW_WRITER | RW_WRITER_WAITING)) == u32(0) ? {
+      assert(cur < RW_READER_LIMIT)
+      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur + RW_READER) == cur ? { code = u32(0) }
+    } | {
+      (cur & RW_READER_WAITING) != u32(0) ? {
+        w[0].pc = u32(4)
+        code = u32(3)
+      } | {
+        // relaxed: the flag is read back from this same word by the
+        // writer's unlock compare-exchange; it publishes nothing else.
+        atomic_compare_exchange_relaxed_relaxed(m[0].state, cur, cur | RW_READER_WAITING) == cur ? {
+          w[0].pc = u32(4)
+          code = u32(3)
+        }
+      }
+    }
+  }
+  pc == u32(4) ? {
+    w[0].pc = u32(3)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// rw_write_lock_step advances a write lock. Writers park on lane 1.
+//   pc 0  the fast path: idle -> writer
+//   pc 1  spin: take the lock when no writer holds and no reader is
+//         counted, keeping the waiting flags others set
+//   pc 2  holding a ticket: take the lock, keeping the writer-waiting
+//         flag set (other writers may be parked; this writer's unlock
+//         then wakes one); otherwise set the flag and commit
+//   pc 3  woken, or the commit declined: take a new ticket
+pub rw_write_lock_step: (m: [*]RwMutex, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    rw_try_write(m) ? { code = u32(0) } | { w[0].pc = u32(1) }
+  }
+  pc == u32(1) ? {
+    cur: u32 = atomic_load_relaxed(m[0].state)
+    (cur & RW_WRITER) == u32(0) && (cur >> u32(3)) == u32(0) ? {
+      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur | RW_WRITER) == cur ? { code = u32(0) }
+    } | {
+      (cur & RW_WRITER_WAITING) == u32(0) && w[0].spins < RW_SPINS ? { w[0].spins = w[0].spins + u32(1) } | {
+        w[0].pc = u32(2)
+        w[0].lane = u32(1)
+        code = u32(2)
+      }
+    }
+  }
+  pc == u32(2) ? {
+    cur: u32 = atomic_load_relaxed(m[0].state)
+    (cur & RW_WRITER) == u32(0) && (cur >> u32(3)) == u32(0) ? {
+      atomic_compare_exchange_acquire_relaxed(m[0].state, cur, cur | RW_WRITER | RW_WRITER_WAITING) == cur ? { code = u32(0) }
+    } | {
+      (cur & RW_WRITER_WAITING) != u32(0) ? {
+        w[0].pc = u32(3)
+        code = u32(3)
+      } | {
+        // relaxed: the flag is read back from this word by the unlocks.
+        atomic_compare_exchange_relaxed_relaxed(m[0].state, cur, cur | RW_WRITER_WAITING) == cur ? {
+          w[0].pc = u32(3)
+          code = u32(3)
+        }
+      }
+    }
+  }
+  pc == u32(3) ? {
+    w[0].pc = u32(2)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// ---------------------------------------------------------------------
+// Once: an initializer that runs at most once. 0 new, 1 running, 2
+// running and a waiter may be parked, 3 done. Oak has no closure to hand
+// in, so the protocol is two calls around the caller's initializer:
+//
+//   sync.once_try_begin(o) ? | .Run => { init(); wake = sync.once_complete(o) } | ...
+//
+// A caller that never completes a begun once leaves waiters waiting
+// (no poisoning).
+// ---------------------------------------------------------------------
+
+ONCE_NEW: u32 = 0
+ONCE_RUNNING: u32 = 1
+ONCE_RUNNING_WAITED: u32 = 2
+ONCE_DONE: u32 = 3
+
+pub Once: type = struct {
+  state: Atomic[u32]
+  key: Atomic[u64]
+}
+
+// OnceBegin: Run — the caller won and must run the initializer and then
+// call once_complete; Ready — it has completed; Busy — another thread is
+// running it.
+pub OnceBegin: type = Run | Ready | Busy
+
+// once_is_done is the fast path of every later use. acquire: reads the
+// release of once_complete, so the initializer's writes happen-before
+// everything the caller does next.
+pub once_is_done: (o: [*]Once): Bool {
+  atomic_load_acquire(o[0].state) == ONCE_DONE
+}
+
+// once_try_begin claims the initializer. acquire on failure as well: a
+// Ready answer must carry the initializer's writes.
+pub once_try_begin: (o: [*]Once): OnceBegin {
+  prior: u32 = atomic_compare_exchange_acquire_acquire(o[0].state, ONCE_NEW, ONCE_RUNNING)
+  prior == ONCE_NEW ? .Run | (prior == ONCE_DONE ? .Ready | .Busy)
+}
+
+// once_complete marks the initializer finished and answers whether the
+// caller must wake every waiter on the key. Traps unless the once is
+// running. acq_rel: release publishes the initializer; acquire sees the
+// key a waiter installed.
+pub once_complete: (o: [*]Once): Bool {
+  prior: u32 = atomic_exchange_acq_rel(o[0].state, ONCE_DONE)
+  assert(prior == ONCE_RUNNING || prior == ONCE_RUNNING_WAITED)
+  prior == ONCE_RUNNING_WAITED
+}
+
+pub once_key: (o: [*]Once): u64 {
+  atomic_load_acquire(o[0].key)
+}
+
+pub once_key_install: (o: [*]Once, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(o[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// once_wait_step waits for a running initializer to complete (call it
+// after once_try_begin answered Busy).
+//   pc 0  done already? otherwise ask for a ticket
+//   pc 1  holding a ticket: done -> Done; running -> mark waited, commit
+//   pc 2  woken, or the commit declined: take a new ticket
+pub once_wait_step: (o: [*]Once, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    once_is_done(o) ? { code = u32(0) } | {
+      w[0].pc = u32(1)
+      w[0].lane = u32(0)
+      code = u32(2)
+    }
+  }
+  pc == u32(1) ? {
+    // acq_rel/acquire: a Done answer carries the initializer's writes;
+    // the mark must be visible to once_complete's exchange.
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(o[0].state, ONCE_RUNNING, ONCE_RUNNING_WAITED)
+    prior == ONCE_DONE ? { code = u32(0) } | {
+      w[0].pc = u32(2)
+      code = u32(3)
+    }
+  }
+  pc == u32(2) ? {
+    w[0].pc = u32(1)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// ---------------------------------------------------------------------
+// WaitGroup: wait for a count of tasks to reach zero. The word is the
+// count shifted left one, with bit 0 set while a waiter may be parked.
+// As with Go's sync.WaitGroup, an add that raises the count from zero
+// must be ordered before the wait it is meant to hold back.
+// ---------------------------------------------------------------------
+
+WG_WAITED: u32 = 1
+WG_ONE: u32 = 2
+
+pub WaitGroup: type = struct {
+  state: Atomic[u32]
+  key: Atomic[u64]
+}
+
+// wg_add raises the count by n. Traps past 2^31 - 1. relaxed: the count
+// publishes nothing by rising.
+pub wg_add: (g: [*]WaitGroup, n: u32): () {
+  assert(n < u32(2147483648))
+  prior: u32 = atomic_fetch_add_relaxed(g[0].state, n * WG_ONE)
+  assert((prior >> u32(1)) + n < u32(2147483648))
+}
+
+// wg_done lowers the count by one and answers whether the caller must
+// wake every waiter on the key: the count reached zero with a waiter
+// marked (the mark is cleared in the same exchange). Traps when the count
+// is already zero. release: a task's writes happen-before the waiter
+// that observes the zero.
+pub wg_done: (g: [*]WaitGroup): Bool {
+  cur: u32 = atomic_load_relaxed(g[0].state)
+  lowered: Bool = false
+  wake: Bool = false
+  while !lowered {
+    assert(cur >= WG_ONE)
+    last: Bool = (cur >> u32(1)) == u32(1)
+    next: u32 = last ? u32(0) | cur - WG_ONE
+    prior: u32 = atomic_compare_exchange_release_relaxed(g[0].state, cur, next)
+    prior == cur ? {
+      lowered = true
+      wake = last && (cur & WG_WAITED) != u32(0)
+    } | { cur = prior }
+  }
+  wake
+}
+
+// wg_count is an advisory observation: stale by return.
+pub wg_count: (g: [*]WaitGroup): u32 {
+  atomic_load_relaxed(g[0].state) >> u32(1)
+}
+
+pub wg_key: (g: [*]WaitGroup): u64 {
+  atomic_load_acquire(g[0].key)
+}
+
+pub wg_key_install: (g: [*]WaitGroup, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(g[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// wg_wait_step waits for the count to be zero.
+//   pc 0  zero already? otherwise ask for a ticket
+//   pc 1  holding a ticket: zero -> Done; otherwise mark waited, commit
+//   pc 2  woken, or the commit declined: take a new ticket
+// The loads are acquire: Done must carry every finished task's writes.
+pub wg_wait_step: (g: [*]WaitGroup, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    (atomic_load_acquire(g[0].state) >> u32(1)) == u32(0) ? { code = u32(0) } | {
+      w[0].pc = u32(1)
+      w[0].lane = u32(0)
+      code = u32(2)
+    }
+  }
+  pc == u32(1) ? {
+    cur: u32 = atomic_load_acquire(g[0].state)
+    (cur >> u32(1)) == u32(0) ? { code = u32(0) } | {
+      (cur & WG_WAITED) != u32(0) ? {
+        w[0].pc = u32(2)
+        code = u32(3)
+      } | {
+        // relaxed: the mark is read back from this word by wg_done.
+        atomic_compare_exchange_relaxed_relaxed(g[0].state, cur, cur | WG_WAITED) == cur ? {
+          w[0].pc = u32(2)
+          code = u32(3)
+        }
+      }
+    }
+  }
+  pc == u32(2) ? {
+    w[0].pc = u32(1)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// ---------------------------------------------------------------------
+// Event: a manual-reset event (Zig's std.Thread.ResetEvent). 0 unset,
+// 1 set, 2 unset and a waiter may be parked. Setting wakes every waiter
+// and stays set until reset.
+// ---------------------------------------------------------------------
+
+EVENT_UNSET: u32 = 0
+EVENT_SET: u32 = 1
+EVENT_WAITED: u32 = 2
+
+pub Event: type = struct {
+  state: Atomic[u32]
+  key: Atomic[u64]
+}
+
+// event_set sets the event and answers whether the caller must wake
+// every waiter on the key. acq_rel: release publishes what the setter
+// did to the waiters; acquire sees the key a waiter installed.
+pub event_set: (e: [*]Event): Bool {
+  atomic_exchange_acq_rel(e[0].state, EVENT_SET) == EVENT_WAITED
+}
+
+// event_reset clears a set event; an unset event (with or without
+// waiters) is left as it is. relaxed: clearing publishes nothing.
+pub event_reset: (e: [*]Event): () {
+  ignored: u32 = atomic_compare_exchange_relaxed_relaxed(e[0].state, EVENT_SET, EVENT_UNSET)
+}
+
+// event_is_set: acquire, so a true answer carries the setter's writes.
+pub event_is_set: (e: [*]Event): Bool {
+  atomic_load_acquire(e[0].state) == EVENT_SET
+}
+
+pub event_key: (e: [*]Event): u64 {
+  atomic_load_acquire(e[0].key)
+}
+
+pub event_key_install: (e: [*]Event, fresh: u64): u64 {
+  assert(fresh != u64(0))
+  prior: u64 = atomic_compare_exchange_acq_rel_acquire(e[0].key, u64(0), fresh)
+  prior == u64(0) ? fresh | prior
+}
+
+// event_wait_step waits for the event to be set.
+//   pc 0  set already? otherwise ask for a ticket
+//   pc 1  holding a ticket: set -> Done; otherwise mark waited, commit
+//   pc 2  woken, or the commit declined: take a new ticket
+pub event_wait_step: (e: [*]Event, w: [*]Waiter): Step {
+  code: u32 = u32(1)
+  pc: u32 = w[0].pc
+  pc == u32(0) ? {
+    event_is_set(e) ? { code = u32(0) } | {
+      w[0].pc = u32(1)
+      w[0].lane = u32(0)
+      code = u32(2)
+    }
+  }
+  pc == u32(1) ? {
+    // acq_rel/acquire: a Done answer carries the setter's writes; the
+    // mark must be visible to event_set's exchange.
+    prior: u32 = atomic_compare_exchange_acq_rel_acquire(e[0].state, EVENT_UNSET, EVENT_WAITED)
+    prior == EVENT_SET ? { code = u32(0) } | {
+      w[0].pc = u32(2)
+      code = u32(3)
+    }
+  }
+  pc == u32(2) ? {
+    w[0].pc = u32(1)
+    code = u32(2)
+  }
+  step_of(code)
+}
+
+// ---------------------------------------------------------------------
+// SpinLock: test-and-test-and-set with bounded exponential backoff, for
+// critical sections of a few instructions where parking can never pay.
+// It never yields the processor: a holder that is descheduled stalls
+// every waiter, so prefer Mutex unless the section is tiny and the
+// holders cannot be preempted for long.
+// ---------------------------------------------------------------------
+
+SPIN_BACKOFF_LIMIT: u32 = 64
+
+pub SpinLock: type = struct {
+  state: Atomic[u32]
+}
+
+// spin_try_lock: the relaxed load keeps a failed attempt from taking the
+// line exclusive; the exchange is acquire (it reads the unlock's release).
+pub spin_try_lock: (l: [*]SpinLock): Bool {
+  atomic_load_relaxed(l[0].state) == u32(0) && atomic_exchange_acquire(l[0].state, u32(1)) == u32(0)
+}
+
+// spin_wait is one backoff round: up to `pause` relaxed reads of the
+// lock word, ending early when it reads free. Reads keep the line shared.
+spin_wait: (l: [*]SpinLock, pause: u32): () {
+  i: u32 = u32(0)
+  while i < pause && atomic_load_relaxed(l[0].state) != u32(0) {
+    i = i + u32(1)
+  }
+}
+
+// spin_lock takes the lock, waiting in rounds whose length doubles up to
+// SPIN_BACKOFF_LIMIT reads. Returns the number of rounds it waited.
+pub spin_lock: (l: [*]SpinLock): u32 {
+  rounds: u32 = u32(0)
+  pause: u32 = u32(1)
+  held: Bool = atomic_exchange_acquire(l[0].state, u32(1)) == u32(0)
+  while !held {
+    spin_wait(l, pause)
+    pause < SPIN_BACKOFF_LIMIT ? { pause = pause * u32(2) }
+    rounds = rounds + u32(1)
+    held = spin_try_lock(l)
+  }
+  rounds
+}
+
+// spin_unlock releases the lock. Traps when it is not held. release:
+// publishes the critical section to the next holder's acquire.
+pub spin_unlock: (l: [*]SpinLock): () {
+  assert(atomic_load_relaxed(l[0].state) == u32(1))
+  atomic_store_release(l[0].state, u32(0))
+}
+
+// ---------------------------------------------------------------------
+// SeqLock: a sequence lock for a small payload read far more often than
+// it is written. Readers never write shared memory; they retry when a
+// write overlapped. The sequence is odd while a write is in progress.
+//
+// Contract. Writers are serialized by the caller (one writer thread, or
+// a Mutex around the write). The payload is `Atomic[T]` cells, written
+// with atomic_store_release between seq_write_begin and seq_write_end
+// and read with atomic_load_relaxed between seq_read_begin and
+// seq_read_valid: a reader overlaps writers by design, and a plain read
+// racing a plain write is a data race however the result is used.
+//
+// Orderings (Boehm, "Can Seqlocks Get Along With Programming Language
+// Memory Models?", MSPC 2012, section 5, the fence-based reader): the
+// reader's acquire load of the sequence reads the release store that
+// ended a write, so that write's payload stores happen-before the
+// reader's payload loads; the acquire fence in seq_read_valid makes
+// every release store whose value a payload load read happen-before
+// the second sequence load, which therefore reads that write's odd
+// sequence or a later one and fails the comparison.
+// ---------------------------------------------------------------------
+
+pub SeqLock: type = struct {
+  seq: Atomic[u32]
+}
+
+// seq_write_begin opens a write. Traps when a write is already open.
+// relaxed: the odd value is ordered before the payload stores by
+// sequencing, and reaches readers through the payload's release stores.
+pub seq_write_begin: (s: [*]SeqLock): () {
+  prior: u32 = atomic_load_relaxed(s[0].seq)
+  assert((prior & u32(1)) == u32(0))
+  atomic_store_relaxed(s[0].seq, prior + u32(1))
+}
+
+// seq_write_end closes a write. release: publishes the payload.
+pub seq_write_end: (s: [*]SeqLock): () {
+  prior: u32 = atomic_load_relaxed(s[0].seq)
+  assert((prior & u32(1)) == u32(1))
+  atomic_store_release(s[0].seq, prior + u32(1))
+}
+
+// seq_read_begin returns the sequence to validate against.
+pub seq_read_begin: (s: [*]SeqLock): u32 {
+  atomic_load_acquire(s[0].seq)
+}
+
+// seq_read_valid answers whether the payload loads since `begin` saw one
+// consistent version: no write was open at `begin` and none started since.
+pub seq_read_valid: (s: [*]SeqLock, begin: u32): Bool {
+  atomic_fence_acquire()
+  (begin & u32(1)) == u32(0) && atomic_load_relaxed(s[0].seq) == begin
+}
+
+// ---------------------------------------------------------------------
+// Counter: a striped statistics counter. One stripe is one cell on its
+// own cache line; give each thread (or each core) its own stripe of a
+// `[N]Counter` and the increments never share a line. counter_sum is a
+// reduction over the stripes, not a snapshot.
+// ---------------------------------------------------------------------
+
+pub Counter: type = struct(align: 128) {
+  value: Atomic[u64]
+}
+
+// counter_add adds to stripe i. relaxed: a count orders nothing.
+pub counter_add: (c: [*]Counter, i: u32, n: u64): () {
+  ignored: u64 = atomic_fetch_add_relaxed(c[i].value, n)
+}
+
+// counter_sum is the sum of the stripes as this thread reads them: exact
+// once the writers are quiescent, a lower bound of the final total
+// otherwise.
+pub counter_sum: (c: [*]Counter): u64 {
+  total: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < len(c) {
+    total = total + atomic_load_relaxed(c[i].value)
+    i = i + u32(1)
+  }
+  total
+}

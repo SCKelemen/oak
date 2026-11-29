@@ -190,3 +190,32 @@ main: (): i32 = 0
 	}
 	t.Fatalf("no OAK-B0110 assumption recorded for the foreign borrow")
 }
+
+func TestE2EReadOnlyPointerElements(t *testing.T) {
+	helper := filepath.Join(t.TempDir(), "pointers.c")
+	if err := os.WriteFile(helper, []byte(`
+static int first = 2, second = 40;
+static void *items[] = { &first, &second };
+void *oak_test_pointer_at(int n) { return items[n]; }
+int oak_test_pointed_value(void *p) { return *(int *)p; }
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const source = `
+pointer_at: (n: c.Int): c.Ptr effects { } = c.extern("oak_test_pointer_at")
+pointed: (p: c.Ptr): c.Int effects { } = c.extern("oak_test_pointed_value")
+
+sum: (entries: []c.Ptr): i32 {
+  rest: []c.Ptr = subslice(entries, u32(1), u32(1))
+  i32(pointed(entries[0])) + i32(pointed(rest[0]))
+}
+main: (): i32 {
+  entries: [2]c.Ptr = [pointer_at(c.Int(0)), pointer_at(c.Int(1))]
+  sum(view(&entries))
+}
+`
+	_, code, abnormal := buildAndRunFrom(t, "pointer_view", New().WithSource("pointer_view.oak", source), "-Werror", helper)
+	if abnormal || code != 42 {
+		t.Fatalf("pointer view returned (%d, %v)", code, abnormal)
+	}
+}

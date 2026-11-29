@@ -1565,7 +1565,10 @@ step_expr_x: (s: Ser, w: [*]u32, rx: []u32, raw: Raw, at: u32): () {
         } | {
           left: u32 = w[at + u32(5)]
           typ: u32 = sn_type(s, w, left)
-          typ == NONE ? { typ = sn_type(s, w, ret) } | { }
+          rt: u32 = sn_type(s, w, ret)
+          // A surrounding match or block reads this result type. An
+          // arithmetic expression promotes even when its left operand is narrow.
+          (typ == NONE || (rt != NONE && code != IOP_SHL && code != IOP_SHR && ty_kind(s, w, typ) == TY_SCALAR && ty_kind(s, w, rt) == TY_SCALAR && ty_word(s, w, rt, u32(7)) > ty_word(s, w, typ, u32(7)))) ? { typ = rt } | { }
           // Float arithmetic (+ - * /) is an operation term; the other
           // integer operators have no float reading.
           ((sn_is_float(s, w, left) || sn_is_float(s, w, ret)) && code < IOP_EQ && code != IOP_ADD && code != IOP_SUB && code != IOP_MUL && code != IOP_DIV) ? { sr_fail(s, w, u32(109)) } | {
