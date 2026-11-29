@@ -80,14 +80,19 @@ func widthOrZero(t *term) int {
 
 // stripLowMask drops what leaves the low w bits alone: `t and c` when c
 // covers them, and the extension idiom `(t shl k) sar k` / `(t shl k) shr
-// k` (the RV64 lane's sext.w and zext) when the low w bits lie below k.
+// k` (the RV64 lane's sext.w and zext) when all w bits survive the shift.
+// See Oak.BitwiseCanonical.shiftLeft_then_right_eq_lowMask for the logical case.
 func stripLowMask(t *term, w int) *term {
 	for t != nil && t.kind == termBinary {
 		if t.op == "and" && t.right != nil && t.right.kind == termConst && t.right.value&mask(w) == mask(w) && t.left != nil {
 			t = t.left
 			continue
 		}
-		if (t.op == "sar" || t.op == "shr") && t.right != nil && t.right.kind == termConst && t.left != nil && t.left.kind == termBinary && t.left.width == t.width && t.left.op == "shl" && t.left.right != nil && t.left.right.kind == termConst && t.left.right.value == t.right.value && int(t.right.value) <= t.width && w <= t.width-int(t.right.value) && t.left.left != nil {
+		if (t.op == "sar" || t.op == "shr") && t.right != nil && t.right.kind == termConst &&
+			t.left != nil && t.left.kind == termBinary && t.left.width == t.width &&
+			t.left.op == "shl" && t.left.right != nil && t.left.right.kind == termConst &&
+			t.left.right.value == t.right.value && t.left.left != nil &&
+			w <= t.width && t.right.value <= uint64(t.width-w) {
 			t = t.left.left
 			continue
 		}
