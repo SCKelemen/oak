@@ -168,13 +168,19 @@ Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 
-The qualified `slices` package matches two views of the same element type.
+The qualified `slices` package compares views in place. `equal(left, right)`
+uses the element type's `==`. It returns false for different lengths, true
+for two empty views, and otherwise compares successive pairs until the first
+mismatch. `equal_by(left, right, same)` takes a pure `(A, B) -> Bool` and
+allows distinct left and right element types. It calls the predicate in
+index order with the left element first, and only when the lengths agree.
+
 `match_at(src, pattern, offset)` is true when the entire pattern fits at
 the given element offset and each source element equals its corresponding
 pattern element. An empty pattern matches every offset through `len(src)`
 inclusive. `has_prefix` tests offset zero. `has_suffix` tests the last
 possible starting offset and returns false for a longer pattern. The
-`_by` variants take a pure `(T, T) -> Bool` as their last argument
+pattern-matching `_by` variants take a pure `(T, T) -> Bool` as their last argument
 and invoke it with the source element first. A named span supplies either
 operand through `view(s)`. Each operation uses constant auxiliary space
 and takes at most one element comparison per pattern element.

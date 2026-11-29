@@ -246,7 +246,7 @@ theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
 
 /-! ## Range guards -/
 
-private theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
+theorem toUInt32_toNat_of_lt (n : Nat) (h : n < 2 ^ 32) :
     n.toUInt32.toNat = n := by
   show (UInt32.ofNat _).toNat = _
   rw [UInt32.toNat_ofNat']
@@ -289,7 +289,7 @@ theorem range_fits_success_iff (length offset width : UInt32) (fuel : Nat) :
 
 /-! ## Binary pattern matching -/
 
-private theorem first_stop (p : Nat → Prop) (n : Nat) :
+theorem first_stop (p : Nat → Prop) (n : Nat) :
     ∃ k, k ≤ n ∧ (∀ j < k, p j) ∧ (k = n ∨ ¬p k) := by
   induction n with
   | zero => exact ⟨0, by omega, by omega, .inl rfl⟩

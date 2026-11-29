@@ -835,6 +835,10 @@ exercises this behavior under reproducible delivery schedules. Run it with
 
 ## Matching primitive slices (`import("slices")`)
 
+`equal(left, right)` compares two complete views. Different lengths return
+false immediately. For equal lengths it reads pairs in order through the first
+mismatch. Two empty views compare equal.
+
 `has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
 compare elements in place. An offset counts elements from the start of the
 supplied view. An empty pattern matches at the end. Any offset past the end
@@ -857,7 +861,15 @@ accept a caller-supplied comparison through the `_by` variants.
 same_half: (a: f16, b: f16): Bool = f32(a) == f32(b)
 starts_with: (samples: []f16, pat: []f16): Bool =
   slices.has_prefix_by(samples, pat, same_half)
+
+same_count: (sample: u16, expected: u32): Bool = u32(sample) == expected
+counts_agree: (samples: [*]u16, expected: []u32): Bool =
+  slices.equal_by(view(samples), expected, same_count)
 ```
+
+`equal_by` can compare different widths or phantom tags when the predicate
+explicitly accepts both types. It uses constant space and passes individual
+elements to the predicate. The caller can keep both arrays in their original representation.
 
 The specialized byte and validated UTF-8 operations live in `bytes` and
 `strings`. Run `oak test ./examples/slices --seed 42 --runs 1000` to

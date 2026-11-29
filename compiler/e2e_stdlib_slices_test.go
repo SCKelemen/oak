@@ -36,6 +36,8 @@ func TestStdlibPrimitiveSliceMatches(t *testing.T) {
   {
     r: []%[1]s = view(s)
     p: []%[1]s = r[u32(1):u32(3)]
+    assert(slices.equal(p,r[1:3]) && !slices.equal(r[0:2],p))
+    assert(!slices.equal(r,p) && !slices.equal(p,r))
     assert(!slices.has_prefix(r,p) && !slices.has_suffix(r,p))
     assert(slices.match_at(r,p,u32(1)) && !slices.match_at(r,p,u32(2)))
   }
@@ -54,6 +56,7 @@ check_%[1]s: (): () {
   a[2] = %[1]s_round_f32(0.0)
   v: []%[1]s = view(&a)
   p: []%[1]s = v[u32(2):u32(3)]
+  assert(slices.equal_by(v[1:2],p,eq_%[1]s))
   assert(!slices.has_prefix_by(v,p,eq_%[1]s) && slices.has_suffix_by(v,p,eq_%[1]s))
   assert(slices.match_at_by(v,p,u32(1),eq_%[1]s) && !slices.match_at_by(v,p,u32(3),eq_%[1]s))
 }
@@ -71,6 +74,7 @@ check_%[1]s: (): () {
   storage[1] = 0.0
   storage[2] = f%[1]d_bits_u%[1]d(u%[1]d(%[2]s))
   v: []f%[1]d = view(&storage)
+  assert(!slices.equal(v,v) && slices.equal(v[0:1],v[1:2]))
   assert(slices.match_at(v, v[u32(0):u32(1)], u32(1)))
   assert(!slices.has_suffix(v, v[u32(2):u32(3)]) && !slices.has_prefix(v,v))
 }
@@ -87,14 +91,31 @@ check_%[1]s: (): () {
 const sliceWindows = `
 Tagged[Unit]: type = struct { raw: u32 }
 same_tag: (a: Tagged[u8], b: Tagged[u8]): Bool = a.raw == b.raw
+same_raw: (a: Tagged[u8], b: Tagged[u16]): Bool = a.raw == b.raw
 aligned: (values: [align 64]u8): u32 = len(values)
 aligned_window: (s: [* align 64]u8): u32 = aligned(view(s))
 lent[R]: (s: Span[u16, R]): View[u16, R] = view(s)
 less: (sample: u16, limit: u16): Bool = sample < limit
+same_wide: (sample: u16, wide: u32): Bool {
+  assert(sample != u16(65535))
+  u32(sample) == wide
+}
+check_equality: (): () {
+  samples: [3]u16 = [512,256,65535]
+  wide: [3]u32 = [512,257,65535]
+  a: []u16 = view(&samples)
+  b: []u32 = view(&wide)
+  assert(slices.equal_by(a[0:1],b[0:1],same_wide))
+  assert(slices.equal_by[u16,u32](a[3:3],b[0:0],same_wide))
+  assert(!slices.equal_by(a,b,same_wide))
+  assert(!slices.equal_by(a[2:3],b[1:3],same_wide))
+  assert(!slices.equal_by(a[2:3],b[0:0],same_wide))
+}
 check_windows: (x: [*]u16, y: [*]u16): () {
   {
     src: []u16 = lent(x)
     pat: []u16 = view(y)
+    assert(!slices.equal(src,pat) && slices.equal(src[0:1],pat))
     assert(slices.has_prefix(src,pat) && !slices.has_suffix(src,pat))
     assert(slices.match_at(src,pat,u32(0)) && !slices.match_at(src,pat,u32(1)))
     assert(!slices.match_at(src,pat,u32(4294967295)))
@@ -104,10 +125,14 @@ check_windows: (x: [*]u16, y: [*]u16): () {
   assert(slices.has_suffix(view(x),view(y)))
 }
 main: (): i32 {
+  check_equality()
   tags: [2]Tagged[u8]
   tags[0].raw = u32(1)
   tags[1].raw = u32(2)
   r: []Tagged[u8] = view(&tags)
+  other: [1]Tagged[u16]
+  other[0].raw = u32(2)
+  assert(slices.equal_by(r[1:2],view(&other),same_raw))
   assert(slices.has_prefix_by(r, r[0:1], same_tag))
   a: [5]u16 = [99,512,255,256,99]
   b: [3]u16 = [10,512,11]
@@ -120,15 +145,20 @@ main: (): i32 {
 func TestSliceWindowsAndMutations(t *testing.T) {
 	comp := slicesPackage(t, sliceWindows)
 	checkOnEveryLane(t, "slice_windows", func() Compilation { return comp }, 42, false)
-	for _, m := range []struct{ name, from, to string }{
-		{"offset", "window[i] == needle[i]", "src[i] == needle[i]"},
-		{"suffix", "match_at(src, suffix, len(src) - len(suffix))", "match_at(src, suffix, u32(0))"},
-		{"predicate_arguments", "same(window[i], needle[i])", "same(needle[i], window[i])"},
+	for _, m := range []struct {
+		name, from, to string
+		sites          int
+	}{
+		{"offset", "equal(subslice(src, offset, n), needle)", "equal(subslice(src, u32(0), n), needle)", 1},
+		{"suffix", "match_at(src, suffix, len(src) - len(suffix))", "match_at(src, suffix, u32(0))", 1},
+		{"predicate_arguments", "equal_by(subslice(src, offset, n), needle, same)", "equal_by(needle, subslice(src, offset, n), same)", 1},
+		{"predicate_stride", "same(left[i], right[i])", "same(left[0], right[0])", 1},
+		{"length_guard", "len(left) != n ? { return false }", "len(left) < n ? { return false }", 2},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			source := stdlib.Packages["slices"]
-			if strings.Count(source, m.from) != 1 {
-				t.Fatal("expected one mutation site")
+			if strings.Count(source, m.from) != m.sites {
+				t.Fatal("unexpected number of mutation sites")
 			}
 			// External test packages reach the core range predicate through
 			// its public bytes.range_fits spelling.
@@ -136,7 +166,7 @@ func TestSliceWindowsAndMutations(t *testing.T) {
 			source = strings.ReplaceAll(source, "index_range_fits", "bytes.range_fits")
 			root := writeModule(t, map[string]string{
 				"oak.mod":           "module example.com/slice-mutant\n",
-				"slices/slices.oak": strings.Replace(source, m.from, m.to, 1),
+				"slices/slices.oak": strings.ReplaceAll(source, m.from, m.to),
 				"main.oak":          "package main\nimport(\"example.com/slice-mutant/slices\")\n" + sliceWindows,
 			})
 			if _, abnormal := buildPackageAndRun(t, New().WithPackageDir(root)); !abnormal {
@@ -164,6 +194,8 @@ take: (r: []i32, s: [*]i32): () { s[0] = r[0] }
 		{"overlapping child", "r: []i32 = view(s)\nb: [*]i32 = s[0:1]\nb[0]", "OAK-B0108"},
 		{"tag mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.match_at_by(view(&b), view(&c), u32(0), same_tag) ? 1 | 0", "type"},
 		{"element mismatch", "b: [2]u32\nslices.match_at(view(s),view(&b),u32(0)) ? 1 | 0", "type"},
+		{"equal mismatch", "b: [2]u32\nslices.equal(view(s),view(&b)) ? 1 | 0", "type"},
+		{"equal comparator mismatch", "b: [2]Tagged[u8]\nc: [2]Tagged[u16]\nslices.equal_by(view(&b), view(&c), same_tag) ? 1 | 0", "type"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			src := base + "take_reversed: (s: [*]i32, r: []i32): () { s[0] = r[0] }\nmain: (): i32 {\na: [2]i32\ns: [*]i32 = span(&a)\n" + c.body + "\n}"
@@ -189,9 +221,10 @@ main: (): i32 = 42
 func TestWasmProjectedSliceMatch(t *testing.T) {
 	comp := slicesPackage(t, `
 matches: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src), pat, at)
+eq: (src: [*]u32, other: []u32): Bool = slices.equal(view(src), other)
 main: (): i32 { 42 }
 `)
-	runStorageCompilation(t, comp.WithWasmExports("matches"), `
+	runStorageCompilation(t, comp.WithWasmExports("matches", "eq"), `
 const words = new Uint32Array(e.memory.buffer, base, 4);
 words.set([1, 257, 2, 257]);
 if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
@@ -199,6 +232,8 @@ if (!e.matches(base, 3, base+12, 1, 1) || e.matches(base, 3, base+12, 1, 0))
 if (!e.matches(base, 3, base+16, 0, 3) || e.matches(base, 3, base, 0, -1))
   throw Error("wrong empty-pattern bounds");
 if (words.join() !== "1,257,2,257") throw Error("match changed the span");
+if (!e.eq(base+4, 1, base+12, 1) || e.eq(base, 2, base, 1))
+  throw Error("wrong whole-view equality");
 `)
 }
 

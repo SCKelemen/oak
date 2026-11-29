@@ -5,8 +5,14 @@ nine offsets. Half the rows match, one quarter differ at the first element,
 and one quarter differ at the last. The runner checks the same corpus through
 Oak views, projected writable spans, C `memcmp`, and Go `slices.Equal`.
 
+`slices/equal_u32` compares complete views with lengths cycling from zero
+through 32. Every fifth pair has different lengths. The remaining pairs
+exercise equality and mismatches at the first or last element. Each backend
+uses the same distinct buffers. The C reference checks the lengths before
+calling `memcmp` with the runtime width.
+
 ```sh
-python3 benchmarks/stdlib/run.py --only slices/match_u32 --samples 31 --output /tmp/slice-match.json
+python3 benchmarks/stdlib/run.py --only slices/ --samples 31 --output /tmp/slices.json
 ```
 
 

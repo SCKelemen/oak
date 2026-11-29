@@ -251,6 +251,7 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 
 	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
 	{name: "slices", file: "SlicesU32Extracted.lean", namespace: "Oak.Stdlib.SlicesU32", driver: `
+slices_equal: (a: []u32, b: []u32): Bool = equal(a, b)
 slices_prefix: (s: []u32, p: []u32): Bool = has_prefix(s, p)
 slices_suffix: (s: []u32, p: []u32): Bool = has_suffix(s, p)
 slices_at: (s: []u32, p: []u32, off: u32): Bool = match_at(s, p, off)

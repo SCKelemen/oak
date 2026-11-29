@@ -8,16 +8,31 @@ set_option maxRecDepth 65536
 set_option maxHeartbeats 4000000
 namespace Oak.Stdlib.SlicesU32
 
-def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
-  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
-
-def match_at_u32.loop1 (needle : Array UInt32) (n : UInt32) (window : Array UInt32) (i : UInt32) : Nat → Option (UInt32)
+def equal_u32.loop1 (left : Array UInt32) (right : Array UInt32) (n : UInt32) (i : UInt32) : Nat → Option (UInt32)
   | 0 => none
   | fuel + 1 => do
-    if (((decide (i < (window.size.toUInt32))) && (decide (i < n))) && ((window.getD i.toNat (0 : UInt32)) == (needle.getD i.toNat (0 : UInt32)))) then do
+    if (((decide (i < (left.size.toUInt32))) && (decide (i < n))) && ((left.getD i.toNat (0 : UInt32)) == (right.getD i.toNat (0 : UInt32)))) then do
       let i := (i + (1 : UInt32))
-      match_at_u32.loop1 needle n window i fuel
+      equal_u32.loop1 left right n i fuel
     else pure i
+
+def equal_u32 (left : Array UInt32) (right : Array UInt32) (fuel : Nat) : Option (Bool) := do
+  let n : UInt32 := (right.size.toUInt32)
+  let r1 ← (
+    if ((left.size.toUInt32) != n) then (do
+      pure false)
+    else (do
+      let i : UInt32 := (0 : UInt32)
+      let i ← equal_u32.loop1 left right n i fuel
+      pure (i == n)))
+  pure r1
+
+def slices_equal (a : Array UInt32) (b : Array UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← equal_u32 a b fuel
+  pure r1
+
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
 
 def match_at_u32 (src : Array UInt32) (needle : Array UInt32) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
   let n : UInt32 := (needle.size.toUInt32)
@@ -26,10 +41,8 @@ def match_at_u32 (src : Array UInt32) (needle : Array UInt32) (offset : UInt32) 
     if (!r1) then (do
       pure false)
     else (do
-      let window : Array UInt32 := (src.extract offset.toNat (offset.toNat + n.toNat))
-      let i : UInt32 := (0 : UInt32)
-      let i ← match_at_u32.loop1 needle n window i fuel
-      pure (i == n)))
+      let r3 ← equal_u32 (src.extract offset.toNat (offset.toNat + n.toNat)) needle fuel
+      pure r3))
   pure r2
 
 def has_prefix_u32 (src : Array UInt32) (prefix_ : Array UInt32) (fuel : Nat) : Option (Bool) := do
