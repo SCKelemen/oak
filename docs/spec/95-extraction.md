@@ -1102,8 +1102,26 @@ the compiler compiles, up to the extractor and the compiler being correct:
   accepts with a range holding exactly the dropped entries the state
   after satisfies `DotsChecked` and denotes `DotStore.clear`
   (`clearState_checked`, `clearState_refines`).
-  Not over the extraction: the refinement of
-  `dots_apply_delta` to the model, the public wrappers of
+  `dots_apply_delta_spec` — on a state `dots_valid` accepts, with fewer
+  than `2^32 - 1` dead entries and fuel above the entry, cloud and dead
+  lengths plus three, every outcome of `dots_apply_delta`:
+  `Err(.ActorOutOfRange)` or `Err(.Full)` (`DeltaFull`) with nothing
+  written, or `Ok` with a live state that is `Applied` (checked again,
+  the old entries not listed dead plus the fresh live entry, the context
+  enlarged by the delta's dots) — by induction over its checking loop and
+  its applying loop (`apply_loop1`, `apply_loop2`), with `dots_seek_spec`,
+  `dots_find_spec`, `ctx_contains_span_spec` and `ctx_add_room`
+  (`ctx_add_spec` with room required only for a dot that takes a cloud
+  word, which is what `dots_apply_delta` provides at its two calls);
+  `dots_apply_delta_refines` — for a delta whose dots name one event
+  each, that state denotes `DotStore.join` with the delta;
+  `dots_apply_delta_seq_zero` — a live dot the vector covers is not
+  inserted; and the kernel-checked instances
+  `dots_apply_delta_two_keys` and `dots_apply_delta_live_dead`, where
+  `dots_apply_delta` and `dots_merge` differ on deltas outside that
+  condition.
+  Not over the extraction: the delta-mutator law for the dot store, the
+  public wrappers of
   `dots_assign` and `dots_clear`, and the bounded counter's invariant
   (`CrdtBoundedLaws.lean`, a hand model).
 

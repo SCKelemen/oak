@@ -729,11 +729,52 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `DotStore.clear` (`clearState_refines`); the vector and the cloud are
    not passed to `dots_clear`. The public wrappers that
    compute `lo` and `hi` and call `dots_assign` or `dots_clear` are not
-   covered. The refinement of
-   `dots_apply_delta` to the model is not proved: it is
-   related to it by the differential tests (compiled package against
-   the Go model of these definitions) and the faithfulness test
-   (extraction against compiled package), not by a theorem. The
+   covered. **`dots_apply_delta` refines the model's delta join**, in the
+   same file. `dots_apply_delta_spec` states every outcome for a state
+   that satisfies `DotsChecked`, span lengths below `2^32`, fewer than
+   `2^32 - 1` dead entries, and fuel above the entry, cloud and dead
+   lengths plus three: `Err(.ActorOutOfRange)` exactly when the live dot
+   or a dead dot names an actor outside the vector; otherwise
+   `Err(.Full)` exactly when `DeltaFull` holds — more delta dots take a
+   cloud word (the context neither holds them nor is directly extended by
+   them, counted against the context before the call, repeats included)
+   than the cloud has free, or the live entry is fresh, the store is full
+   and it holds none of the dead entries; each with the entries, the
+   vector and the cloud unchanged (`Err(.ShapeMismatch)` for a count
+   beyond its storage is `dots_apply_delta_shape`). Otherwise `Ok`, and
+   the live state is `Applied`: it satisfies `DotsChecked` again, its
+   entries are the old ones not listed dead plus the live entry when its
+   dot was not in the context, and its context holds the old dots and
+   the delta's. `Applied.refines` and `dots_apply_delta_refines`: that
+   state denotes `DotStore.join` of the old state with the delta
+   (`deltaOf`: the live entry; its dot and the dead dots as context),
+   provided the delta's dots name one event each — an entry of the state
+   that shares its dot with the live entry or with a dead entry has that
+   entry's key, and the live entry is not also listed dead. Outside
+   these two conditions `dots_apply_delta` and `dots_merge` differ, on
+   kernel-checked inputs: `dots_apply_delta_two_keys` (the state holds
+   `(8, d)`, the delta lists `(7, d)` dead: the entry stays, the join
+   removes it; the source excludes this case) and
+   `dots_apply_delta_live_dead` (the delta lists its live entry as dead:
+   the entry is removed and not inserted again, the join keeps it; no
+   mutator produces such a delta). The two conditions `ctx_add` relies
+   on, at both of its call sites: the dot's actor is in the vector
+   (proved), and room in the cloud. `dots_apply_delta` does not establish
+   `count < cloud.size`, the hypothesis of `ctx_add_spec`: it calls
+   `ctx_add` with a full cloud whenever the dot takes no cloud word
+   (`dots_apply_delta_live_dead` runs with an empty cloud span). It
+   establishes room for every dot that takes one, which is what `ctx_add`
+   uses: `ctx_add_room` is `ctx_add_spec` under that weaker hypothesis,
+   and the applying loop keeps the number of such dots still to come
+   (`needCount`) within the free cloud words (`apply_loop2`,
+   `needCount_after_add`). Sequence 0: a live entry whose dot the vector
+   covers — one with sequence number 0 and an actor of the vector in
+   particular — is not inserted and the dead dots are still applied, for
+   every input and fuel (`dots_apply_delta_seq_zero`,
+   `dots_apply_delta_covered`). The storage past the returned counts is
+   not described, and the case of `2^32 - 1` dead entries, where the
+   32-bit count of needed cloud words could wrap, is outside the
+   theorem. The
    remove-wins set (`CrdtRemoveWinsLaws.lean`) is the dot
    store over keys `(element, polarity)`, an abstract model that does not
    mention the `2e + polarity` packing: add and remove are `assign` and
@@ -789,14 +830,14 @@ Proofs (`spec/lean/Oak/Stdlib/Crdt*.lean`):
    `seq_merge` leaves the destination nodes and vector unchanged
    (`seq_merge_failure_frame`).
 
-Not proved: the refinement of `dots_apply_delta` to the
-models, and that the public wrappers of `dots_assign` and `dots_clear`
+Not proved: that the public wrappers of `dots_assign` and `dots_clear`
 (`awset_add`, `awset_remove`, `rwset_add`, `mvreg_write`, `ormap_put`,
 `ormap_remove` and the rest) pass them a range and a key that meet the
-hypotheses of `dots_assign_refines` and `dots_clear_refines` — including that `dots_apply_delta` establishes the two
-preconditions of `ctx_add` (an actor inside the vector, room in the
-cloud) before each of its two calls, which are the only calls of
-`ctx_add` in the package — and so the delta-mutator law for the types built on them; the
+hypotheses of `dots_assign_refines` and `dots_clear_refines`; the
+delta-mutator law over the extraction for the dot store (that applying
+the delta a mutator returns to the state it started from gives the
+mutator's result) and for the types built on it; `dots_apply_delta` on a
+`dead` span of `2^32 - 1` entries; the
 remove-wins set's key packing, range search
 and `rwset_contains` against its model (tested, not proved); the map's key packing, `ormap_range`, the checked 32-bit count and the atomic
 replace of `ormap_counter_inc` against its model, an increment's effect on

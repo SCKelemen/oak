@@ -1,7 +1,7 @@
 import Oak.Stdlib.CrdtDotsMutatorRefinement
 
 /-!
-# Oak.Stdlib.CrdtDotsAssignRefinement — the dot store's entry mutators
+# Oak.Stdlib.CrdtDotsAssignRefinement — the dot store's entry mutators and delta application
 
 Continues `CrdtDotsMutatorRefinement.lean` over the same extraction, for
 every input, by induction over the fuel of each extracted loop.
@@ -38,8 +38,41 @@ every input, by induction over the fuel of each extracted loop.
   after (`clearState`) satisfies `DotsChecked` (`clearState_checked`) and
   denotes `DotStore.clear` (`clearState_refines`).
 
-Not here: `dots_apply_delta`, the delta-mutator law and the public
-wrappers.
+* **`dots_apply_delta`, every outcome** (`dots_apply_delta_spec`,
+  `dots_apply_delta_shape`). For a `DotsChecked` state, span lengths below
+  `2 ^ 32`, fewer than `2 ^ 32 - 1` dead entries and fuel above the three
+  lengths plus three: `Err(.ActorOutOfRange)` exactly when a delta dot
+  names an actor outside the vector, otherwise `Err(.Full)` exactly when
+  `DeltaFull` holds, each with nothing written; otherwise `Ok` and a live
+  state that is `Applied`: `DotsChecked` again, the old entries not listed
+  dead plus the live entry when it is fresh, the context enlarged by
+  exactly the delta's dots. The proof covers the checking loop
+  (`apply_loop1`), the applying loop (`apply_loop2`), `dots_seek`,
+  `dots_find` and `ctx_contains_span`.
+* **`ctx_add`'s conditions at its two call sites.** The actor of every dot
+  passed to `ctx_add` is in the vector. `count < cloud.size`, the
+  hypothesis of `ctx_add_spec`, is *not* established: `dots_apply_delta`
+  calls `ctx_add` with a full cloud whenever the dot takes no cloud word
+  (`dots_apply_delta_live_dead` runs with empty cloud storage). What it
+  establishes, and what `ctx_add` needs, is room for a dot that takes a
+  cloud word (`NeedsRoom`): `ctx_add_room` is `ctx_add_spec` under that
+  weaker hypothesis, and `apply_loop2` carries the count of such dots
+  (`needCount`) as its invariant.
+* **`dots_apply_delta` refines the model's delta join**
+  (`dots_apply_delta_refines`, `Applied.refines`): the state after denotes
+  `DotStore.join` of the state before with the delta (`deltaOf`), for a
+  delta whose dots name one event each — a state entry that shares its
+  dot with the live entry or a dead entry has that entry's key, and the
+  live entry is not listed dead. `dots_apply_delta_two_keys` and
+  `dots_apply_delta_live_dead` are kernel-checked inputs outside those
+  conditions on which `dots_apply_delta` and `dots_merge` differ.
+* **Sequence 0** (`dots_apply_delta_seq_zero`, from
+  `dots_apply_delta_covered`, for every input and fuel): a live entry
+  whose dot the vector covers — in particular one with sequence number 0
+  and an actor of the vector — is not inserted, and the dead dots are
+  still applied.
+
+Not here: the delta-mutator law and the public wrappers.
 -/
 
 namespace Oak.Stdlib.Crdt.DotsAssignRefinement
@@ -1031,5 +1064,1376 @@ theorem dots_clear_refines (entries : Array Dotted) (count : UInt32) (vv : Array
     clearState_refines _ _ _ drop hlo hkeep₁ hdrop hkeep₂⟩
   simp only [liveOf, clearState, hcnt, htake]
   rw [clear_live_eq _ _ _ _ hlo hhi]
+
+/-! ## Searches of `dots_apply_delta` -/
+
+/-- **`ctx_contains_span` decides `ctxHas`** on the live cloud, and returns
+the vector and the cloud as they were. -/
+theorem ctx_contains_span_spec (vv cloud : Array UInt64) (count : UInt32) (hv : vv.size < 2 ^ 32)
+    (hc : cloud.size < 2 ^ 32) (hcount : count.toNat ≤ cloud.size)
+    (hs : (cloud.toList.take count.toNat).Pairwise (· < ·)) (w : UInt64) (fuel : Nat)
+    (hf : count.toNat < fuel) :
+    ctx_contains_span vv cloud count w fuel =
+      some (decide (ctxHas vv (cloud.toList.take count.toNat) w), vv, cloud) := by
+  unfold ctx_contains_span
+  simp only [dot_actor_eq, dot_seq_eq, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  by_cases hcov : (dotActor w).toNat < vv.size ∧ dotSeq w ≤ vv.getD (dotActor w).toNat 0
+  · have hb : (decide (dotActor w < vv.size.toUInt32) &&
+        decide (dotSeq w ≤ vv.getD (dotActor w).toNat 0)) = true := by
+      rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, lt_size_iff vv hv]; exact hcov
+    simp only [hb, ↓reduceIte, Option.bind_some]
+    exact congrArg (fun b => some (b, vv, cloud)) (decide_eq_true (Or.inl hcov)).symm
+  · have hb : (decide (dotActor w < vv.size.toUInt32) &&
+        decide (dotSeq w ≤ vv.getD (dotActor w).toNat 0)) = false := by
+      rw [Bool.eq_false_iff]
+      intro h
+      rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, lt_size_iff vv hv] at h
+      exact hcov h
+    obtain ⟨at_, hlow, hat, hbelow, habove⟩ := gset_lower_span_spec cloud count hcount hc hs w fuel hf
+    have hfound := lower_found cloud count at_ w hcount
+      (take_pairwise_getD (· < ·) cloud 0 count.toNat hcount hs) hbelow habove
+    simp only [hb, Bool.false_eq_true, ↓reduceIte, hlow, Option.bind_some]
+    have : (decide (at_ < count) && (cloud.getD at_.toNat 0 == w)) =
+        decide (ctxHas vv (cloud.toList.take count.toNat) w) := by
+      rw [Bool.eq_iff_iff, Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, beq_iff_eq,
+        UInt32.lt_iff_toNat_lt, ← hfound]
+      exact ⟨Or.inr, fun h => h.elim (fun h' => absurd h' hcov) id⟩
+    rw [this]
+
+/-- The binary search of `dots_seek` over a sorted prefix of length `n`. -/
+theorem dots_seek_loop (entries : Array Dotted) (n : Nat) (hsz : entries.size < 2 ^ 32)
+    (hn : n ≤ entries.size)
+    (hs : ∀ p q, p < q → q < n →
+      dottedLess (entries.getD p default) (entries.getD q default) = true)
+    (entry : Dotted) (fuel : Nat) :
+    ∀ (lo hi : UInt32), lo.toNat ≤ hi.toNat → hi.toNat ≤ n →
+    (∀ p, p < lo.toNat → dottedLess (entries.getD p default) entry = true) →
+    (∀ p, hi.toNat ≤ p → p < n → ¬ dottedLess (entries.getD p default) entry = true) →
+    hi.toNat - lo.toNat < fuel →
+    ∃ lo' hi', dots_seek.loop1 entries entry lo hi fuel = some (lo', hi') ∧ lo'.toNat ≤ n ∧
+      (∀ p, p < lo'.toNat → dottedLess (entries.getD p default) entry = true) ∧
+      (∀ p, lo'.toNat ≤ p → p < n → ¬ dottedLess (entries.getD p default) entry = true) := by
+  induction fuel with
+  | zero => intro lo hi _ _ _ _ hf; omega
+  | succ fuel ih =>
+    intro lo hi hle hhi hbelow habove hf
+    unfold dots_seek.loop1
+    by_cases hlt : lo.toNat < hi.toNat
+    · have hc : decide (lo < hi) = true := decide_eq_true (UInt32.lt_iff_toNat_lt.mpr hlt)
+      simp only [hc, ↓reduceIte, dotted_less_eq, Option.bind_eq_bind, Option.bind_some]
+      have hsub : (hi - lo).toNat = hi.toNat - lo.toNat :=
+        UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr hle)
+      have hmid : (lo + (hi - lo) / 2).toNat = lo.toNat + (hi.toNat - lo.toNat) / 2 := by
+        rw [UInt32.toNat_add, UInt32.toNat_div, hsub, show (2 : UInt32).toNat = 2 by decide]
+        exact Nat.mod_eq_of_lt (by omega)
+      have hm1 : lo.toNat ≤ (lo + (hi - lo) / 2).toNat := by omega
+      have hm2 : (lo + (hi - lo) / 2).toNat < hi.toNat := by omega
+      by_cases hk : dottedLess (entries.getD (lo + (hi - lo) / 2).toNat default) entry = true
+      · simp only [hk, ↓reduceIte, Option.pure_def, Option.bind_some]
+        have hs1 := toNat_succ (lo + (hi - lo) / 2) (by omega)
+        refine ih _ _ (by omega) hhi ?_ habove (by omega)
+        intro p hp
+        by_cases hpm : p = (lo + (hi - lo) / 2).toNat
+        · rw [hpm]; exact hk
+        · exact dottedLess_trans _ _ _ (hs p _ (by omega) (by omega)) hk
+      · simp only [Bool.eq_false_iff.mpr hk, Bool.false_eq_true, ↓reduceIte, Option.pure_def,
+          Option.bind_some]
+        refine ih _ _ hm1 (by omega) hbelow ?_ (by omega)
+        intro p hp hps
+        by_cases hpm : p = (lo + (hi - lo) / 2).toNat
+        · rw [hpm]; exact hk
+        · exact fun h => hk (dottedLess_trans _ _ _ (hs _ p (by omega) hps) h)
+    · have hc : decide (lo < hi) = false :=
+        decide_eq_false (fun h => hlt (UInt32.lt_iff_toNat_lt.mp h))
+      simp only [hc, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨lo, hi, rfl, by omega, hbelow, ?_⟩
+      intro p hp hps
+      exact habove p (by omega) hps
+
+/-- **`dots_seek` finds the first live entry not below `entry`.** -/
+theorem dots_seek_spec (entries : Array Dotted) (count : UInt32) (hsz : entries.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hv : EntriesSorted (entries.toList.take count.toNat))
+    (entry : Dotted) (fuel : Nat) (hf : count.toNat < fuel) :
+    ∃ at_, dots_seek entries count entry fuel = some (at_, entries) ∧ at_.toNat ≤ count.toNat ∧
+      (∀ p, p < at_.toNat → dottedLess (entries.getD p default) entry = true) ∧
+      (∀ p, at_.toNat ≤ p → p < count.toNat →
+        ¬ dottedLess (entries.getD p default) entry = true) := by
+  obtain ⟨lo', hi', heq, h1, h2, h3⟩ := dots_seek_loop entries count.toNat hsz hcount
+    (take_pairwise_getD _ entries default count.toNat hcount hv) entry fuel 0 count (by simp)
+    (Nat.le_refl _) (by simp) (by intro p hp hps; omega) (by simpa using hf)
+  refine ⟨lo', ?_, h1, h2, h3⟩
+  unfold dots_seek
+  simp only [Option.bind_eq_bind, heq, Option.bind_some]
+  rfl
+
+/-- **`dots_find` finds the live index of exactly `entry`**, or returns
+`count`. -/
+theorem dots_find_spec (entries : Array Dotted) (count : UInt32) (hsz : entries.size < 2 ^ 32)
+    (hcount : count.toNat ≤ entries.size) (hv : EntriesSorted (entries.toList.take count.toNat))
+    (entry : Dotted) (fuel : Nat) (hf : count.toNat < fuel) :
+    ∃ at_, dots_find entries count entry fuel = some (at_, entries) ∧ at_.toNat ≤ count.toNat ∧
+      (at_.toNat < count.toNat ↔ entry ∈ entries.toList.take count.toNat) ∧
+      (at_.toNat < count.toNat → entries.getD at_.toNat default = entry) := by
+  obtain ⟨a, heq, ha, hbelow, habove⟩ := dots_seek_spec entries count hsz hcount hv entry fuel hf
+  have hsorted := take_pairwise_getD _ entries default count.toNat hcount hv
+  have hmem := mem_take_iff entries default count.toNat hcount entry
+  unfold dots_find
+  simp only [Option.bind_eq_bind, heq, Option.bind_some, Option.pure_def]
+  by_cases hc : a.toNat < count.toNat ∧ entries.getD a.toNat default = entry
+  · have hb : ((decide (a < count) && ((entries.getD a.toNat default).key == entry.key)) &&
+        ((entries.getD a.toNat default).dot == entry.dot)) = true := by
+      rw [Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, beq_iff_eq,
+        UInt32.lt_iff_toNat_lt, hc.2]
+      exact ⟨⟨hc.1, rfl⟩, rfl⟩
+    simp only [hb, ↓reduceIte]
+    exact ⟨a, rfl, ha, ⟨fun _ => hmem.mpr ⟨a.toNat, hc.1, hc.2⟩, fun _ => hc.1⟩, fun _ => hc.2⟩
+  · have hb : ((decide (a < count) && ((entries.getD a.toNat default).key == entry.key)) &&
+        ((entries.getD a.toNat default).dot == entry.dot)) = false := by
+      rw [Bool.eq_false_iff]
+      intro h
+      rw [Bool.and_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, beq_iff_eq,
+        UInt32.lt_iff_toNat_lt] at h
+      obtain ⟨⟨h1, h2⟩, h3⟩ := h
+      apply hc
+      refine ⟨h1, ?_⟩
+      cases hx : entries.getD a.toNat default
+      cases entry
+      rw [hx] at h2 h3
+      simp only [Dotted.mk.injEq]
+      exact ⟨h2, h3⟩
+    simp only [hb, Bool.false_eq_true, ↓reduceIte]
+    refine ⟨count, rfl, Nat.le_refl _, ⟨fun h => absurd h (Nat.lt_irrefl _), fun h => ?_⟩,
+      fun h => absurd h (Nat.lt_irrefl _)⟩
+    exfalso
+    obtain ⟨p, hp, hpe⟩ := hmem.mp h
+    by_cases h1 : p < a.toNat
+    · have := hbelow p h1
+      rw [hpe] at this
+      exact dottedLess_irrefl _ this
+    · by_cases h2 : p = a.toNat
+      · exact hc ⟨by omega, h2 ▸ hpe⟩
+      · have h3 := hsorted a.toNat p (by omega) hp
+        rw [hpe] at h3
+        exact habove a.toNat (Nat.le_refl _) (by omega) h3
+
+/-! ## `ctx_add` with room only when it is needed -/
+
+/-- The dot takes a new cloud word: the context does not hold it and it
+does not directly extend the vector. This is the condition under which
+`dots_apply_delta` counts a dot against the cloud's free space. -/
+def NeedsRoom (vv : Array UInt64) (cl : List UInt64) (d : UInt64) : Prop :=
+  ¬ ctxHas vv cl d ∧ ¬ dotSeq d - vv.getD (dotActor d).toNat 0 = 1
+
+instance (vv : Array UInt64) (cl : List UInt64) (d : UInt64) : Decidable (NeedsRoom vv cl d) := by
+  unfold NeedsRoom; infer_instance
+
+/-- **`ctx_add` needs room only for a dot that takes a new cloud word.**
+`ctx_add_spec` with its hypothesis `count < cloud.size` weakened to
+`count ≤ cloud.size` and room when `NeedsRoom` holds: the same result, and
+the count does not grow unless `NeedsRoom` holds. (The proof is that of
+`ctx_add_spec`; only the path that inserts uses the room.) -/
+theorem ctx_add_room (vv cloud : Array UInt64) (count : UInt32) (dot : UInt64)
+    (hv : vv.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hcount : count.toNat ≤ cloud.size)
+    (val : CtxValid vv (cloud.toList.take count.toNat)) (hact : (dotActor dot).toNat < vv.size)
+    (hroom : NeedsRoom vv (cloud.toList.take count.toNat) dot → count.toNat < cloud.size)
+    (fuel : Nat) (hf : count.toNat + 2 < fuel) :
+    ∃ count' cloud', ctx_add vv cloud count dot fuel =
+        some (count', (compactL vv (gsetUnion (cloud.toList.take count.toNat) [dot])).1, cloud') ∧
+      cloud'.size = cloud.size ∧ count'.toNat ≤ count.toNat + 1 ∧
+      (¬ NeedsRoom vv (cloud.toList.take count.toNat) dot → count'.toNat ≤ count.toNat) ∧
+      cloud'.toList.take count'.toNat =
+        (compactL vv (gsetUnion (cloud.toList.take count.toNat) [dot])).2 := by
+  obtain ⟨at_, hlow, hat, hbelow, habove⟩ :=
+    gset_lower_span_spec cloud count hcount hc val.cloud_sorted dot fuel (by omega)
+  have hsorted := take_pairwise_getD (· < ·) cloud 0 count.toNat hcount val.cloud_sorted
+  have hfound := lower_found cloud count at_ dot hcount hsorted hbelow habove
+  have hmemp := mem_take_iff cloud 0 count.toNat hcount
+  have hsplit := take_split cloud.toList at_.toNat count.toNat hat
+  have hkept : ∀ d, d ∈ cloud.toList.take count.toNat → Kept vv d :=
+    fun d hd => kept_of_gap vv d (val.compact d hd).2
+  have hA : ∀ x, x ∈ cloud.toList.take at_.toNat → x < dot := by
+    intro x hx
+    obtain ⟨p, hp, rfl⟩ := (mem_take_iff cloud 0 at_.toNat (by omega) x).mp hx
+    exact hbelow p hp
+  have hB : ¬ dot ∈ cloud.toList.take count.toNat →
+      ∀ x, x ∈ (cloud.toList.drop at_.toNat).take (count.toNat - at_.toNat) → dot < x := by
+    intro hnot x hx
+    obtain ⟨p, hp1, hp2, rfl⟩ := (mem_slice_iff cloud 0 at_.toNat count.toNat hcount x).mp hx
+    have hle := habove p hp1 hp2
+    rw [UInt64.lt_iff_toNat_lt]
+    rw [UInt64.le_iff_toNat_le] at hle
+    have hne : (cloud.getD p 0).toNat ≠ dot.toNat :=
+      fun h => hnot ((hmemp dot).mpr ⟨p, hp2, UInt64.toNat.inj h⟩)
+    omega
+  have hU : ¬ dot ∈ cloud.toList.take count.toNat →
+      gsetUnion (cloud.toList.take count.toNat) [dot] =
+        cloud.toList.take at_.toNat ++
+          dot :: (cloud.toList.drop at_.toNat).take (count.toNat - at_.toNat) := by
+    intro hnot
+    rw [hsplit, gsetUnion_insert dot _ _ hA (hB hnot)]
+  have hkA : ∀ d, d ∈ cloud.toList.take at_.toNat → Kept vv d := by
+    intro d hd; apply hkept; rw [hsplit]; exact List.mem_append_left _ hd
+  unfold ctx_add
+  simp only [dot_actor_eq, dot_seq_eq, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  by_cases hcov : dotSeq dot ≤ vv.getD (dotActor dot).toNat 0
+  · -- Already covered by the vector.
+    have hnot : ¬ dot ∈ cloud.toList.take count.toNat := by
+      intro hin
+      have := (val.compact dot hin).2
+      rw [UInt64.le_iff_toNat_le] at hcov; omega
+    have hres : compactL vv (gsetUnion (cloud.toList.take count.toNat) [dot]) =
+        (vv, cloud.toList.take count.toNat) := by
+      rw [hU hnot, compactL_append_kept _ _ _ hkA, compactL, if_pos hact, if_pos hcov,
+        compactL_all_kept _ _ (fun d hd => hkept d (by rw [hsplit]; exact List.mem_append_right _ hd)),
+        ← hsplit]
+    simp only [decide_eq_true hcov, ↓reduceIte, Option.bind_some, hres]
+    exact ⟨count, cloud, rfl, rfl, by omega, fun _ => Nat.le_refl _, rfl⟩
+  · simp only [decide_eq_false hcov, Bool.false_eq_true, ↓reduceIte, hlow, Option.bind_some]
+    by_cases hext : dotSeq dot - vv.getD (dotActor dot).toNat 0 = 1
+    · -- The dot extends the vector: absorb what follows it.
+      have hextn := (extends_iff _ _ hcov).mp hext
+      have hnot : ¬ dot ∈ cloud.toList.take count.toNat := by
+        intro hin
+        have := (val.compact dot hin).2
+        omega
+      have hb : (dotSeq dot - vv.getD (dotActor dot).toNat 0 == 1) = true := beq_iff_eq.mpr hext
+      obtain ⟨vv', end', more', hloop, he1, he2, hvsz, hother, hmax', hcomp, hstop⟩ :=
+        ctx_absorb_loop cloud count (dotActor dot) hcount fuel
+          (vv.setIfInBounds (dotActor dot).toNat (dotSeq dot)) at_
+          (by rw [Array.size_setIfInBounds]; exact hv) (by rw [Array.size_setIfInBounds]; exact hact)
+          (by rw [getD_setIfInBounds, if_pos ⟨rfl, hact⟩]; exact dotSeq_le dot) hat (by omega)
+      rw [Array.size_setIfInBounds] at hvsz
+      have hsub : (end' - at_).toNat = end'.toNat - at_.toNat :=
+        UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr he1)
+      obtain ⟨out, hdown, hosz, hd1, hd2⟩ := words_shift_down_spec cloud end' count (end' - at_) hc
+        (by rw [hsub]; omega) he2 hcount fuel (by omega)
+      rw [hsub] at hd1 hd2
+      have hcnt : (count - (end' - at_)).toNat = count.toNat - (end'.toNat - at_.toNat) := by
+        rw [UInt32.toNat_sub_of_le _ _ (by rw [UInt32.le_iff_toNat_le, hsub]; omega), hsub]
+      have hmaxn := hmax'
+      rw [UInt64.le_iff_toNat_le, seq_max_toNat] at hmaxn
+      have hv1 := toNat_succ64 (vv'.getD (dotActor dot).toNat 0) (by omega)
+      -- What is left of the cloud is kept under the new vector.
+      have hkR : ∀ d, d ∈ (cloud.toList.drop end'.toNat).take (count.toNat - end'.toNat) →
+          Kept vv' d := by
+        intro d hd
+        obtain ⟨q, hq1, hq2, rfl⟩ := (mem_slice_iff cloud 0 end'.toNat count.toNat hcount d).mp hd
+        have hin : cloud.getD q 0 ∈ cloud.toList.take count.toNat := (hmemp _).mpr ⟨q, hq2, rfl⟩
+        have hgap := (val.compact _ hin).2
+        apply kept_of_gap
+        by_cases ha : (dotActor (cloud.getD q 0)).toNat = (dotActor dot).toNat
+        · have ha' : dotActor (cloud.getD q 0) = dotActor dot := UInt32.toNat.inj ha
+          have hst := hstop (by omega)
+          rw [ha]
+          have hfirst : dotActor (cloud.getD end'.toNat 0) = dotActor dot →
+              (vv'.getD (dotActor dot).toNat 0).toNat + 1 < (dotSeq (cloud.getD end'.toNat 0)).toNat := by
+            intro h
+            have hn : ¬ dotSeq (cloud.getD end'.toNat 0) ≤ vv'.getD (dotActor dot).toNat 0 + 1 :=
+              fun h' => hst ⟨h, h'⟩
+            rw [UInt64.le_iff_toNat_le, hv1] at hn
+            omega
+          by_cases hqe : q = end'.toNat
+          · rw [hqe] at ha' ⊢; exact hfirst ha'
+          · have hlt := hsorted end'.toNat q (by omega) hq2
+            by_cases hae : dotActor (cloud.getD end'.toNat 0) = dotActor dot
+            · have := dot_lt_seq _ _ hlt (by rw [hae, ha'])
+              rw [UInt64.lt_iff_toNat_lt] at this
+              have := hfirst hae
+              omega
+            · exfalso
+              have h1 := actor_mono _ _ (habove end'.toNat he1 (by omega))
+              have h2 := actor_mono _ _ (UInt64.le_of_lt hlt)
+              rw [ha'] at h2
+              exact hae (UInt32.le_antisymm h2 h1)
+        · rw [hother _ ha, getD_setIfInBounds, if_neg (fun h => ha h.1.symm)]
+          exact hgap
+      have hres : compactL vv (gsetUnion (cloud.toList.take count.toNat) [dot]) =
+          (vv', cloud.toList.take at_.toNat ++
+            (cloud.toList.drop end'.toNat).take (count.toNat - end'.toNat)) := by
+        rw [hU hnot, compactL_append_kept _ _ _ hkA, compactL, if_pos hact, if_neg hcov, if_pos hext,
+          hcomp, compactL_all_kept _ _ hkR]
+      simp only [hb, ↓reduceIte, hloop, Option.bind_some, hdown, hres]
+      refine ⟨_, out, rfl, hosz, by rw [hcnt]; omega, fun _ => by rw [hcnt]; omega, ?_⟩
+      rw [hcnt]
+      exact take_eq_splice cloud out at_.toNat end'.toNat count.toNat he1 he2 hcount hosz
+        (fun p hp => hd1 p (by omega)) (fun p hp1 hp2 => hd2 p (by omega) hp2)
+    · have hb : (dotSeq dot - vv.getD (dotActor dot).toNat 0 == 1) = false := beq_false_of_ne hext
+      have hkdot : Kept vv dot := fun _ => ⟨hcov, hext⟩
+      simp only [hb, Bool.false_eq_true, ↓reduceIte]
+      by_cases hpres : at_.toNat < count.toNat ∧ cloud.getD at_.toNat 0 = dot
+      · -- Already in the cloud.
+        have hin := hfound.mpr hpres
+        have hb2 : (decide (at_ < count) && (cloud.getD at_.toNat 0 == dot)) = true := by
+          rw [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, UInt32.lt_iff_toNat_lt]; exact hpres
+        have hUeq : gsetUnion (cloud.toList.take count.toNat) [dot] = cloud.toList.take count.toNat := by
+          apply gsetOf_inj _ _ (gsetUnion_valid _ _ val.cloud_sorted (List.pairwise_singleton _ _))
+            val.cloud_sorted
+          funext x
+          apply propext
+          show x ∈ gsetUnion _ _ ↔ x ∈ _
+          rw [gsetUnion_mem, List.mem_singleton]
+          exact ⟨fun h => h.elim id (fun h => h ▸ hin), Or.inl⟩
+        simp only [hb2, ↓reduceIte, Option.bind_some, hUeq, compactL_all_kept _ _ hkept]
+        exact ⟨count, cloud, rfl, rfl, by omega, fun _ => Nat.le_refl _, rfl⟩
+      · -- A new cloud dot.
+        have hnot : ¬ dot ∈ cloud.toList.take count.toNat := fun h => hpres (hfound.mp h)
+        have hb2 : (decide (at_ < count) && (cloud.getD at_.toNat 0 == dot)) = false := by
+          rw [Bool.and_eq_false_iff, decide_eq_false_iff_not, beq_eq_false_iff_ne,
+            UInt32.lt_iff_toNat_lt]
+          by_cases h : at_.toNat < count.toNat
+          · exact Or.inr (fun h' => hpres ⟨h, h'⟩)
+          · exact Or.inl h
+        have hneeds : NeedsRoom vv (cloud.toList.take count.toNat) dot :=
+          ⟨fun h => h.elim (fun h' => hcov h'.2) hnot, hext⟩
+        have hroom' := hroom hneeds
+        obtain ⟨o1, hshift, _, _⟩ := words_shift_up_spec cloud at_ count hc hat hroom' fuel (by omega)
+        obtain ⟨hsz, htake⟩ := gset_insert_take cloud o1 count at_ dot hc hroom' val.cloud_sorted fuel
+          (by omega) hlow hshift hnot hb2
+        have hall : ∀ d, d ∈ gsetUnion (cloud.toList.take count.toNat) [dot] → Kept vv d := by
+          intro d hd
+          rcases (gsetUnion_mem _ _ d).mp hd with h | h
+          · exact hkept d h
+          · rw [List.mem_singleton.mp h]; exact hkdot
+        have hc1 := toNat_succ count (by omega)
+        simp only [hb2, Bool.false_eq_true, ↓reduceIte, hshift, Option.bind_some,
+          compactL_all_kept _ _ hall]
+        exact ⟨_, _, rfl, hsz, by rw [hc1]; omega, fun hn => absurd hneeds hn, by rw [hc1]; exact htake⟩
+
+/-! ## States under `ctx_add` -/
+
+/-- A state with one more dot in its context, as `ctx_add` leaves it. -/
+def addDot (s : DotsState) (dot : UInt64) : DotsState :=
+  ⟨s.entries, (compactL s.vv (gsetUnion s.cloud [dot])).1,
+    (compactL s.vv (gsetUnion s.cloud [dot])).2⟩
+
+theorem addDot_vv_size (s : DotsState) (dot : UInt64) : (addDot s dot).vv.size = s.vv.size :=
+  compactL_size _ _
+
+theorem addDot_has (s : DotsState) (dot w : UInt64) :
+    ctxHas (addDot s dot).vv (addDot s dot).cloud w ↔ ctxHas s.vv s.cloud w ∨ w = dot :=
+  ctx_add_has s.vv s.cloud dot w
+
+/-- **Adding a dot of an actor of the vector keeps a checked state
+checked.** -/
+theorem addDot_checked (s : DotsState) (dot : UInt64) (c : DotsChecked s)
+    (hact : (dotActor dot).toNat < s.vv.size) : DotsChecked (addDot s dot) := by
+  have cv := ctx_add_valid s.vv s.cloud dot ⟨c.1.cloud_sorted, c.1.seqs, c.1.compact⟩ hact
+  refine ⟨⟨c.1.entries_sorted, cv.cloud_sorted, ?_, cv.seqs, cv.compact⟩, ?_⟩
+  · rw [addDot_vv_size]; exact c.1.actors
+  · intro e he
+    have := c.2 e he
+    exact ⟨this.1, by rw [addDot_vv_size]; exact this.2.1, (addDot_has s dot e.dot).mpr (Or.inl this.2.2)⟩
+
+/-- A dot that takes a cloud word after another dot was added took one
+before, and is not that dot. -/
+theorem needs_after_add (s : DotsState) (c : DotsChecked s) (dot d : UInt64)
+    (hact : (dotActor dot).toNat < s.vv.size) (hd : (dotActor d).toNat < s.vv.size)
+    (h : NeedsRoom (addDot s dot).vv (addDot s dot).cloud d) : NeedsRoom s.vv s.cloud d := by
+  have h1 : ¬ ctxHas s.vv s.cloud d := fun hc => h.1 ((addDot_has s dot d).mpr (Or.inl hc))
+  refine ⟨h1, fun hext => ?_⟩
+  have hnc : ¬ dotSeq d ≤ s.vv.getD (dotActor d).toNat 0 := fun hle => h1 (Or.inl ⟨hd, hle⟩)
+  have hnat := (extends_iff _ _ hnc).mp hext
+  have hmono := ctx_vv_le s (addDot s dot) c.1 (addDot_checked s dot c hact).1
+    (addDot_vv_size s dot).symm (fun w hw => (addDot_has s dot w).mpr (Or.inl hw)) _ hd
+  by_cases heq : ((addDot s dot).vv.getD (dotActor d).toNat 0).toNat =
+      (s.vv.getD (dotActor d).toNat 0).toNat
+  · exact h.2 (by rw [UInt64.toNat.inj heq]; exact hext)
+  · exact h.1 (Or.inl ⟨by rw [addDot_vv_size]; exact hd, by rw [UInt64.le_iff_toNat_le]; omega⟩)
+
+/-- The number of dots of a list that take a cloud word, each counted
+against the same context: what the checking loop of `dots_apply_delta`
+adds up. -/
+def needCount (vv : Array UInt64) (cl : List UInt64) : List UInt64 → Nat
+  | [] => 0
+  | d :: ds => (if NeedsRoom vv cl d then 1 else 0) + needCount vv cl ds
+
+theorem needCount_append (vv : Array UInt64) (cl : List UInt64) (a b : List UInt64) :
+    needCount vv cl (a ++ b) = needCount vv cl a + needCount vv cl b := by
+  induction a with
+  | nil => simp [needCount]
+  | cons d a ih => simp only [List.cons_append, needCount, ih]; omega
+
+/-- Adding a dot does not raise the count of the dots that remain. -/
+theorem needCount_after_add (s : DotsState) (c : DotsChecked s) (dot : UInt64)
+    (hact : (dotActor dot).toNat < s.vv.size) : ∀ (ds : List UInt64),
+    (∀ d, d ∈ ds → (dotActor d).toNat < s.vv.size) →
+    needCount (addDot s dot).vv (addDot s dot).cloud ds ≤ needCount s.vv s.cloud ds := by
+  intro ds
+  induction ds with
+  | nil => intro _; exact Nat.le_refl _
+  | cons d ds ih =>
+    intro h
+    have ih' := ih (fun d' hd' => h d' (List.mem_cons_of_mem d hd'))
+    simp only [needCount]
+    by_cases hn : NeedsRoom (addDot s dot).vv (addDot s dot).cloud d
+    · rw [if_pos hn, if_pos (needs_after_add s c dot d hact (h d List.mem_cons_self) hn)]
+      omega
+    · rw [if_neg hn]
+      split <;> omega
+
+/-! ## `dots_apply_delta`: the checking loop -/
+
+theorem apply_loop1_off (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat) :
+    dots_apply_delta.loop1 entries size vv cloud dead false need tight frees i (fuel + 1) =
+      some (entries, vv, cloud, false, need, frees, i) := by
+  unfold dots_apply_delta.loop1
+  simp
+
+/-- A dead dot whose actor is outside the vector ends the checking loop. -/
+theorem apply_loop1_stop (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat)
+    (hv : vv.size < 2 ^ 32) (hd : dead.size < 2 ^ 32) (hi : i.toNat < dead.size)
+    (hact : ¬ (dotActor (dead.getD i.toNat default).dot).toNat < vv.size) :
+    dots_apply_delta.loop1 entries size vv cloud dead true need tight frees i (fuel + 2) =
+      some (entries, vv, cloud, false, need, frees, i + 1) := by
+  unfold dots_apply_delta.loop1
+  have hcd : decide (i < dead.size.toUInt32) = true :=
+    decide_eq_true ((lt_size_iff dead hd i).mpr hi)
+  have hr : decide (dotActor (dead.getD i.toNat default).dot ≥ vv.size.toUInt32) = true := by
+    apply decide_eq_true
+    show vv.size.toUInt32 ≤ _
+    rw [UInt32.le_iff_toNat_le, size_toUInt32 vv hv]; omega
+  simp only [hcd, Bool.and_self, ↓reduceIte, dot_actor_eq, Option.bind_eq_bind, Option.bind_some, hr,
+    Option.pure_def, apply_loop1_off]
+
+/-- One round of the checking loop on a dead dot whose actor is in the
+vector: the dot is counted when it takes a cloud word, and `frees` records
+a dead entry the store holds. -/
+theorem apply_loop1_step (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (dead : Array Dotted) (need : UInt32) (tight frees : Bool) (i : UInt32) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hd : dead.size < 2 ^ 32) (hcount : size.count.toNat ≤ entries.size)
+    (hcc : size.cloud.toNat ≤ cloud.size)
+    (hes : EntriesSorted (entries.toList.take size.count.toNat))
+    (hcs : (cloud.toList.take size.cloud.toNat).Pairwise (· < ·))
+    (hi : i.toNat < dead.size)
+    (hact : (dotActor (dead.getD i.toNat default).dot).toNat < vv.size)
+    (hf : size.count.toNat + size.cloud.toNat < fuel) :
+    ∃ b : Bool, (b = true ↔ dead.getD i.toNat default ∈ entries.toList.take size.count.toNat) ∧
+      dots_apply_delta.loop1 entries size vv cloud dead true need tight frees i (fuel + 1) =
+        dots_apply_delta.loop1 entries size vv cloud dead true
+          (if NeedsRoom vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot
+            then need + 1 else need) tight (frees || (tight && b)) (i + 1) fuel := by
+  have hcd : decide (i < dead.size.toUInt32) = true :=
+    decide_eq_true ((lt_size_iff dead hd i).mpr hi)
+  have hr : decide (dotActor (dead.getD i.toNat default).dot ≥ vv.size.toUInt32) = false := by
+    apply decide_eq_false
+    show ¬ vv.size.toUInt32 ≤ _
+    rw [UInt32.le_iff_toNat_le, size_toUInt32 vv hv]; omega
+  have hspan := ctx_contains_span_spec vv cloud size.cloud hv hc hcc hcs
+    (dead.getD i.toNat default).dot fuel (by omega)
+  obtain ⟨at_, hfind, _, hfiff, _⟩ := dots_find_spec entries size.count he hcount hes
+    (dead.getD i.toNat default) fuel (by omega)
+  refine ⟨decide (at_ < size.count), by rw [decide_eq_true_eq, UInt32.lt_iff_toNat_lt]; exact hfiff, ?_⟩
+  conv => lhs; unfold dots_apply_delta.loop1
+  simp only [hcd, Bool.and_self, ↓reduceIte, dot_actor_eq, dot_seq_eq, Option.bind_eq_bind,
+    Option.bind_some, hr, Bool.false_eq_true, Option.pure_def, hspan, hfind]
+  by_cases hctx : ctxHas vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot
+  · have hn : ¬ NeedsRoom vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot :=
+      fun h => h.1 hctx
+    cases frees <;> cases tight <;>
+      simp only [decide_eq_true hctx, if_neg hn, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        Option.bind_some, Bool.false_or, Bool.true_or, Bool.true_and, Bool.false_and]
+  · by_cases hext : dotSeq (dead.getD i.toNat default).dot -
+        vv.getD (dotActor (dead.getD i.toNat default).dot).toNat 0 = 1
+    · have hn : ¬ NeedsRoom vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot :=
+        fun h => h.2 hext
+      cases frees <;> cases tight <;>
+        simp only [decide_eq_false hctx, hext, bne_self_eq_false, if_neg hn, Bool.not_false,
+          Bool.false_eq_true, ↓reduceIte, Option.bind_some, Bool.false_or, Bool.true_or,
+          Bool.true_and, Bool.false_and]
+    · have hn : NeedsRoom vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot :=
+        ⟨hctx, hext⟩
+      have hb : (dotSeq (dead.getD i.toNat default).dot -
+          vv.getD (dotActor (dead.getD i.toNat default).dot).toNat 0 != 1) = true :=
+        bne_iff_ne.mpr hext
+      cases frees <;> cases tight <;>
+        simp only [decide_eq_false hctx, hb, if_pos hn, Bool.not_false, Bool.false_eq_true,
+          ↓reduceIte, Option.bind_some, Bool.false_or, Bool.true_or, Bool.true_and, Bool.false_and]
+
+/-- **The checking loop of `dots_apply_delta`**, started in range: it
+writes nothing; it ends in range exactly when every remaining dead dot
+names an actor of the vector, and then `need` has grown by the number of
+remaining dead dots that take a cloud word (`needCount`) and `frees` says
+whether, in a tight store, some remaining dead entry is held. -/
+theorem apply_loop1 (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (dead : Array Dotted) (tight : Bool)
+    (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hd : dead.size < 2 ^ 32) (hcount : size.count.toNat ≤ entries.size)
+    (hcc : size.cloud.toNat ≤ cloud.size)
+    (hes : EntriesSorted (entries.toList.take size.count.toNat))
+    (hcs : (cloud.toList.take size.cloud.toNat).Pairwise (· < ·)) (fuel : Nat) :
+    ∀ (i need : UInt32) (frees : Bool), i.toNat ≤ dead.size →
+    (dead.size - i.toNat) + size.count.toNat + size.cloud.toNat + 1 < fuel →
+    ∃ inr need' frees' i',
+      dots_apply_delta.loop1 entries size vv cloud dead true need tight frees i fuel =
+        some (entries, vv, cloud, inr, need', frees', i') ∧
+      (inr = true ↔ ∀ x, x ∈ dead.toList.drop i.toNat → (dotActor x.dot).toNat < vv.size) ∧
+      (inr = true → need.toNat + (dead.size - i.toNat) < 2 ^ 32 →
+        need'.toNat = need.toNat + needCount vv (cloud.toList.take size.cloud.toNat)
+          ((dead.toList.drop i.toNat).map (·.dot))) ∧
+      (inr = true → (frees' = true ↔ frees = true ∨ (tight = true ∧
+        ∃ x, x ∈ dead.toList.drop i.toNat ∧ x ∈ entries.toList.take size.count.toNat))) := by
+  induction fuel with
+  | zero => intro i need frees _ hf; omega
+  | succ fuel ih =>
+    intro i need frees hi hf
+    by_cases hlt : i.toNat < dead.size
+    · have hdrop := drop_cons_getD dead i.toNat default hlt
+      have hi1 := toNat_succ i (by omega)
+      by_cases hact : (dotActor (dead.getD i.toNat default).dot).toNat < vv.size
+      · obtain ⟨b, hb, hstep⟩ := apply_loop1_step entries size vv cloud dead need tight frees i fuel he
+          hv hc hd hcount hcc hes hcs hlt hact (by omega)
+        obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := ih (i + 1)
+          (if NeedsRoom vv (cloud.toList.take size.cloud.toNat) (dead.getD i.toNat default).dot
+            then need + 1 else need) (frees || (tight && b)) (by omega) (by omega)
+        rw [hi1] at h1 h2 h3
+        refine ⟨inr, need', frees', i', by rw [hstep]; exact heq, ?_, ?_, ?_⟩
+        · rw [h1, hdrop]
+          simp only [List.mem_cons, forall_eq_or_imp]
+          exact ⟨fun h => ⟨hact, h⟩, fun h => h.2⟩
+        · intro hin hov
+          rw [hdrop, List.map_cons, needCount]
+          by_cases hn : NeedsRoom vv (cloud.toList.take size.cloud.toNat)
+              (dead.getD i.toNat default).dot
+          · rw [if_pos hn] at h2 ⊢
+            have e := toNat_succ need (by omega)
+            have := h2 hin (by rw [e]; omega)
+            rw [this, e]; omega
+          · rw [if_neg hn] at h2 ⊢
+            have := h2 hin (by omega)
+            rw [this]; omega
+        · intro hin
+          rw [h3 hin, hdrop]
+          simp only [Bool.or_eq_true, Bool.and_eq_true, hb, List.mem_cons, exists_eq_or_imp]
+          grind
+      · obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+        rw [apply_loop1_stop entries size vv cloud dead need tight frees i f hv hd hlt hact]
+        refine ⟨false, need, frees, i + 1, rfl, ?_, fun h => absurd h (by simp),
+          fun h => absurd h (by simp)⟩
+        constructor
+        · intro h; cases h
+        · intro h; exact absurd (h _ (by rw [hdrop]; exact List.mem_cons_self)) hact
+    · have hcd : decide (i < dead.size.toUInt32) = false :=
+        decide_eq_false (fun h => hlt ((lt_size_iff dead hd i).mp h))
+      have hnil := drop_size dead i.toNat (by omega)
+      unfold dots_apply_delta.loop1
+      simp only [hcd, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨true, need, frees, i, rfl, ?_, ?_, ?_⟩
+      · rw [hnil]; simp
+      · intro _ _; rw [hnil]; rfl
+      · intro _; rw [hnil]; simp
+
+/-! ## `dots_apply_delta`: the dead entries -/
+
+/-- One dead entry applied to a state: the entry leaves the store and its
+dot joins the context. -/
+def applyDead (s : DotsState) (x : Dotted) : DotsState :=
+  addDot ⟨s.entries.filter (· ≠ x), s.vv, s.cloud⟩ x.dot
+
+theorem applyDead_checked (s : DotsState) (x : Dotted) (c : DotsChecked s)
+    (hact : (dotActor x.dot).toNat < s.vv.size) : DotsChecked (applyDead s x) :=
+  addDot_checked _ _
+    ⟨⟨List.Pairwise.sublist List.filter_sublist c.1.entries_sorted, c.1.cloud_sorted, c.1.actors,
+        c.1.seqs, c.1.compact⟩,
+      fun e he => c.2 e (List.mem_filter.mp he).1⟩ hact
+
+/-- **The dead entries applied one after another**: the state stays
+checked, the vector keeps its length, the entries left are those not listed
+dead, and the context has gained exactly the dead dots. -/
+theorem foldl_applyDead (ds : List Dotted) : ∀ (s : DotsState), DotsChecked s →
+    (∀ x, x ∈ ds → (dotActor x.dot).toNat < s.vv.size) →
+    DotsChecked (ds.foldl applyDead s) ∧ (ds.foldl applyDead s).vv.size = s.vv.size ∧
+    (∀ e, e ∈ (ds.foldl applyDead s).entries ↔ e ∈ s.entries ∧ ¬ e ∈ ds) ∧
+    (∀ w, ctxHas (ds.foldl applyDead s).vv (ds.foldl applyDead s).cloud w ↔
+      ctxHas s.vv s.cloud w ∨ ∃ x, x ∈ ds ∧ w = x.dot) := by
+  induction ds with
+  | nil => intro s c _; exact ⟨c, rfl, fun e => by simp, fun w => by simp⟩
+  | cons x ds ih =>
+    intro s c h
+    have hx := h x List.mem_cons_self
+    have hsz : (applyDead s x).vv.size = s.vv.size := addDot_vv_size _ _
+    obtain ⟨h1, h2, h3, h4⟩ := ih (applyDead s x) (applyDead_checked s x c hx)
+      (fun y hy => by rw [hsz]; exact h y (List.mem_cons_of_mem x hy))
+    refine ⟨h1, by rw [List.foldl_cons, h2, hsz], fun e => ?_, fun w => ?_⟩
+    · rw [List.foldl_cons, h3]
+      simp only [applyDead, addDot, List.mem_filter, decide_eq_true_eq, List.mem_cons]
+      grind
+    · rw [List.foldl_cons, h4]
+      have := addDot_has ⟨s.entries.filter (· ≠ x), s.vv, s.cloud⟩ x.dot w
+      simp only [applyDead, List.mem_cons] at this ⊢
+      rw [this]
+      grind
+
+/-- Removing the one occurrence of an entry from a sorted list. -/
+theorem filter_ne_mid (A B : List Dotted) (x : Dotted) (hs : EntriesSorted (A ++ x :: B)) :
+    (A ++ x :: B).filter (· ≠ x) = A ++ B := by
+  unfold EntriesSorted at hs
+  rw [List.pairwise_append] at hs
+  obtain ⟨_, h2, h3⟩ := hs
+  rw [List.filter_append, List.filter_cons_of_neg (by simp)]
+  congr 1 <;> apply List.filter_eq_self.mpr
+  · intro a ha
+    simp only [decide_eq_true_eq]
+    intro h
+    exact dottedLess_irrefl x (h ▸ h3 a ha x List.mem_cons_self)
+  · intro b hb
+    simp only [decide_eq_true_eq]
+    intro h
+    exact dottedLess_irrefl x (h ▸ (List.pairwise_cons.mp h2).1 b hb)
+
+theorem take_split_at (entries : Array Dotted) (n a : Nat) (hn : n ≤ entries.size) (ha : a < n) :
+    entries.toList.take n =
+      (entries.toList.take n).take a ++
+        entries.getD a default :: (entries.toList.take n).drop (a + 1) := by
+  conv => lhs; rw [← List.take_append_drop a (entries.toList.take n)]
+  congr 1
+  rw [List.drop_take, drop_cons_getD entries a default (by omega),
+    show n - a = (n - (a + 1)) + 1 by omega, List.take_succ_cons, List.drop_take]
+
+/-- One round of the applying loop: the dead entry is removed if the store
+holds it, and its dot is added to the context. `ctx_add` is called with its
+actor inside the vector and with room whenever the dot takes a cloud word:
+the two conditions it relies on. -/
+theorem apply_loop2_step (entries : Array Dotted) (vv cloud : Array UInt64) (dead : Array Dotted)
+    (i count cc : UInt32) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hv : vv.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (hd : dead.size < 2 ^ 32) (hcount : count.toNat ≤ entries.size) (hcc : cc.toNat ≤ cloud.size)
+    (c : DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)))
+    (hi : i.toNat < dead.size)
+    (hact : (dotActor (dead.getD i.toNat default).dot).toNat < vv.size)
+    (hroom : NeedsRoom vv (cloud.toList.take cc.toNat) (dead.getD i.toNat default).dot →
+      cc.toNat < cloud.size)
+    (hf : entries.size + cloud.size + 2 < fuel) :
+    ∃ entries' cloud' count' cc',
+      dots_apply_delta.loop2 entries vv cloud dead i count cc (fuel + 1) =
+        dots_apply_delta.loop2 entries'
+          (compactL vv (gsetUnion (cloud.toList.take cc.toNat) [(dead.getD i.toNat default).dot])).1
+          cloud' dead (i + 1) count' cc' fuel ∧
+      entries'.size = entries.size ∧ cloud'.size = cloud.size ∧
+      count'.toNat ≤ count.toNat ∧ cc'.toNat ≤ cloud.size ∧
+      (dead.getD i.toNat default ∈ entries.toList.take count.toNat → count'.toNat < count.toNat) ∧
+      cc'.toNat ≤ cc.toNat +
+        (if NeedsRoom vv (cloud.toList.take cc.toNat) (dead.getD i.toNat default).dot then 1 else 0) ∧
+      liveOf entries' count'
+          (compactL vv (gsetUnion (cloud.toList.take cc.toNat) [(dead.getD i.toNat default).dot])).1
+          (cloud'.toList.take cc'.toNat) =
+        applyDead (liveOf entries count vv (cloud.toList.take cc.toNat))
+          (dead.getD i.toNat default) := by
+  have hcd : decide (i < dead.size.toUInt32) = true :=
+    decide_eq_true ((lt_size_iff dead hd i).mpr hi)
+  obtain ⟨at_, hfind, _, hfiff, hget⟩ := dots_find_spec entries count he hcount c.1.entries_sorted
+    (dead.getD i.toNat default) fuel (by omega)
+  obtain ⟨cc', cloud', hadd, hcsz, hcc1, hcc2, hctake⟩ := ctx_add_room vv cloud cc
+    (dead.getD i.toNat default).dot hv hc hcc ⟨c.1.cloud_sorted, c.1.seqs, c.1.compact⟩ hact hroom
+    fuel (by omega)
+  have hccle : cc'.toNat ≤ cloud.size := by
+    by_cases hn : NeedsRoom vv (cloud.toList.take cc.toNat) (dead.getD i.toNat default).dot
+    · have := hroom hn; omega
+    · have := hcc2 hn; omega
+  have hccif : cc'.toNat ≤ cc.toNat +
+      (if NeedsRoom vv (cloud.toList.take cc.toNat) (dead.getD i.toNat default).dot then 1 else 0) := by
+    by_cases hn : NeedsRoom vv (cloud.toList.take cc.toNat) (dead.getD i.toNat default).dot
+    · rw [if_pos hn]; exact hcc1
+    · rw [if_neg hn]; exact hcc2 hn
+  by_cases hin : at_.toNat < count.toNat
+  · have ha1 := toNat_succ at_ (by omega)
+    have h1 : (1 : UInt32).toNat = 1 := rfl
+    obtain ⟨o1, hshift, hosz, hd1, hd2, _⟩ := dots_shift_down_spec entries (at_ + 1) count 1 he
+      (by rw [ha1, h1]; omega) (by rw [ha1]; omega) hcount fuel (by omega)
+    rw [ha1, h1] at hd1 hd2
+    have hc1 := toNat_pred count (by omega)
+    have t := take_eq_remove entries o1 default at_.toNat (at_.toNat + 1) count.toNat (by omega)
+      (by omega) hcount hosz (fun p hp => hd1 p (by omega))
+      (fun p hp1 hp2 => by
+        have := hd2 p (by omega) (by omega)
+        rw [this]; congr 1; omega)
+    rw [show count.toNat - (at_.toNat + 1 - at_.toNat) = count.toNat - 1 by omega,
+      clear_live_eq _ _ _ _ (by omega) (by omega)] at t
+    have hsplit := take_split_at entries count.toNat at_.toNat hcount hin
+    rw [hget hin] at hsplit
+    have hfil := filter_ne_mid _ _ (dead.getD i.toNat default)
+      (by rw [← hsplit]; exact c.1.entries_sorted)
+    rw [← hsplit] at hfil
+    refine ⟨o1, cloud', count - 1, cc', ?_, hosz, hcsz, by omega, hccle, fun _ => by omega, hccif, ?_⟩
+    · conv => lhs; unfold dots_apply_delta.loop2
+      simp only [hcd, ↓reduceIte, Option.bind_eq_bind, hfind, Option.bind_some,
+        decide_eq_true (UInt32.lt_iff_toNat_lt.mpr hin), hshift, Option.pure_def, hadd]
+    · simp only [liveOf, applyDead, addDot, hc1, t, hfil, hctake]
+  · have hnot : ¬ dead.getD i.toNat default ∈ entries.toList.take count.toNat :=
+      fun h => hin (hfiff.mpr h)
+    have hfil : (entries.toList.take count.toNat).filter (· ≠ dead.getD i.toNat default) =
+        entries.toList.take count.toNat := by
+      apply List.filter_eq_self.mpr
+      intro a ha
+      simp only [decide_eq_true_eq]
+      exact fun h => hnot (h ▸ ha)
+    refine ⟨entries, cloud', count, cc', ?_, rfl, hcsz, Nat.le_refl _, hccle,
+      fun h => absurd h hnot, hccif, ?_⟩
+    · conv => lhs; unfold dots_apply_delta.loop2
+      simp only [hcd, ↓reduceIte, Option.bind_eq_bind, hfind, Option.bind_some,
+        decide_eq_false (fun h => hin (UInt32.lt_iff_toNat_lt.mp h)), Bool.false_eq_true,
+        Option.pure_def, hadd]
+    · simp only [liveOf, applyDead, addDot, hfil, hctake]
+
+/-- **The applying loop of `dots_apply_delta`.** From a checked state, with
+every remaining dead dot's actor in the vector and free cloud words for the
+remaining dead dots and the dots of `rest` that take one (`needCount`
+against the current context): the loop ends, the live state it leaves is
+the remaining dead entries applied one after another (`applyDead`), the
+count has dropped if the store held one of them, and the cloud still has
+room for the dots of `rest` that take a word. -/
+theorem apply_loop2 (dead : Array Dotted) (hd : dead.size < 2 ^ 32) (n E C : Nat)
+    (hE : E < 2 ^ 32) (hC : C < 2 ^ 32) (hn : n < 2 ^ 32) (rest : List UInt64)
+    (hrest : ∀ d, d ∈ rest → (dotActor d).toNat < n) (fuel : Nat) :
+    ∀ (i : UInt32) (entries : Array Dotted) (vv cloud : Array UInt64) (count cc : UInt32),
+    entries.size = E → cloud.size = C → vv.size = n → i.toNat ≤ dead.size →
+    count.toNat ≤ E → cc.toNat ≤ C →
+    DotsChecked (liveOf entries count vv (cloud.toList.take cc.toNat)) →
+    (∀ x, x ∈ dead.toList.drop i.toNat → (dotActor x.dot).toNat < n) →
+    cc.toNat + needCount vv (cloud.toList.take cc.toNat)
+      ((dead.toList.drop i.toNat).map (·.dot) ++ rest) ≤ C →
+    (dead.size - i.toNat) + E + C + 2 < fuel →
+    ∃ entries' vv' cloud' i' count' cc',
+      dots_apply_delta.loop2 entries vv cloud dead i count cc fuel =
+        some (entries', vv', cloud', i', count', cc') ∧
+      entries'.size = E ∧ cloud'.size = C ∧ count'.toNat ≤ count.toNat ∧ cc'.toNat ≤ C ∧
+      ((∃ x, x ∈ dead.toList.drop i.toNat ∧ x ∈ entries.toList.take count.toNat) →
+        count'.toNat < count.toNat) ∧
+      liveOf entries' count' vv' (cloud'.toList.take cc'.toNat) =
+        (dead.toList.drop i.toNat).foldl applyDead
+          (liveOf entries count vv (cloud.toList.take cc.toNat)) ∧
+      cc'.toNat + needCount vv' (cloud'.toList.take cc'.toNat) rest ≤ C := by
+  induction fuel with
+  | zero => intro i _ _ _ _ _ _ _ _ _ _ _ _ _ _ hf; omega
+  | succ fuel ih =>
+    intro i entries vv cloud count cc hes hcs hvs hi hcount hcc c hin hneed hf
+    by_cases hlt : i.toNat < dead.size
+    · have hdrop := drop_cons_getD dead i.toNat default hlt
+      have hi1 := toNat_succ i (by omega)
+      rw [hdrop] at hin hneed ⊢
+      have hact := hin _ List.mem_cons_self
+      simp only [List.map_cons, List.cons_append, needCount] at hneed
+      obtain ⟨entries', cloud', count', cc', hstep, hes', hcs', hcnt, hccle, hfound, hccif, hlive⟩ :=
+        apply_loop2_step entries vv cloud dead i count cc fuel (by omega) (by omega) (by omega) hd
+          (by omega) (by omega) c hlt (by rw [hvs]; exact hact)
+          (fun hnr => by rw [if_pos hnr] at hneed; omega) (by omega)
+      have hT : DotsChecked ⟨(entries.toList.take count.toNat).filter (· ≠ dead.getD i.toNat default),
+          vv, cloud.toList.take cc.toNat⟩ :=
+        ⟨⟨List.Pairwise.sublist List.filter_sublist c.1.entries_sorted, c.1.cloud_sorted,
+            c.1.actors, c.1.seqs, c.1.compact⟩,
+          fun e he => c.2 e (List.mem_filter.mp he).1⟩
+      have hcl : cloud'.toList.take cc'.toNat =
+          (compactL vv (gsetUnion (cloud.toList.take cc.toNat)
+            [(dead.getD i.toNat default).dot])).2 := congrArg DotsState.cloud hlive
+      have hmono := needCount_after_add _ hT (dead.getD i.toNat default).dot
+        (by show _ < vv.size; rw [hvs]; exact hact)
+        ((dead.toList.drop (i.toNat + 1)).map (·.dot) ++ rest) (by
+          intro d hd'
+          show _ < vv.size
+          rw [hvs]
+          rcases List.mem_append.mp hd' with h | h
+          · obtain ⟨y, hy, rfl⟩ := List.mem_map.mp h
+            exact hin y (List.mem_cons_of_mem _ hy)
+          · exact hrest d h)
+      simp only [addDot] at hmono
+      rw [← hcl] at hmono
+      have hc' := applyDead_checked _ _ c (by show _ < vv.size; rw [hvs]; exact hact)
+      rw [← hlive] at hc'
+      obtain ⟨e2, v2, c2, i2, n2, k2, heq, h1, h2, h3, h4, h5, h6, h7⟩ := ih (i + 1) entries' _ cloud'
+        count' cc' (by omega) (by omega) (by rw [compactL_size]; exact hvs) (by omega) (by omega)
+        (by omega) hc' (by rw [hi1]; exact fun x hx => hin x (List.mem_cons_of_mem _ hx))
+        (by rw [hi1]; omega) (by omega)
+      rw [hi1] at h5 h6
+      refine ⟨e2, v2, c2, i2, n2, k2, by rw [hstep]; exact heq, h1, h2, by omega, h4, ?_, ?_, h7⟩
+      · rintro ⟨x, hx, hxL⟩
+        by_cases hfx : dead.getD i.toNat default ∈ entries.toList.take count.toNat
+        · have := hfound hfx; omega
+        · rcases List.mem_cons.mp hx with h | h
+          · exact absurd (h ▸ hxL) hfx
+          · have hx' : x ∈ entries'.toList.take count'.toNat := by
+              have := congrArg DotsState.entries hlive
+              simp only [applyDead, addDot] at this
+              rw [this, List.mem_filter, decide_eq_true_eq]
+              exact ⟨hxL, fun hxe => hfx (hxe ▸ hxL)⟩
+            have := h5 ⟨x, h, hx'⟩
+            omega
+      · rw [h6, hlive, List.foldl_cons]
+    · have hcd : decide (i < dead.size.toUInt32) = false :=
+        decide_eq_false (fun h => hlt ((lt_size_iff dead hd i).mp h))
+      have hnil := drop_size dead i.toNat (by omega)
+      rw [hnil] at hneed ⊢
+      unfold dots_apply_delta.loop2
+      simp only [hcd, Bool.false_eq_true, ↓reduceIte]
+      refine ⟨entries, vv, cloud, i, count, cc, rfl, hes, hcs, Nat.le_refl _, hcc, ?_, rfl, ?_⟩
+      · rintro ⟨x, hx, _⟩; cases hx
+      · simpa using hneed
+
+/-! ## `dots_apply_delta` -/
+
+/-- The live entry of a delta is new to a context: there is one, its actor
+is in the vector, and the context does not hold its dot. This is the
+`fresh` of `dots_apply_delta`. -/
+def Fresh (vv : Array UInt64) (cl : List UInt64) (has_live : Bool) (live : Dotted) : Prop :=
+  has_live = true ∧ (dotActor live.dot).toNat < vv.size ∧ ¬ ctxHas vv cl live.dot
+
+instance (vv : Array UInt64) (cl : List UInt64) (has_live : Bool) (live : Dotted) :
+    Decidable (Fresh vv cl has_live live) := by
+  unfold Fresh; infer_instance
+
+/-- Every dot of the delta names an actor of the vector. -/
+def DeltaInRange (vv : Array UInt64) (has_live : Bool) (live : Dotted) (dead : List Dotted) : Prop :=
+  (has_live = true → (dotActor live.dot).toNat < vv.size) ∧
+    ∀ x, x ∈ dead → (dotActor x.dot).toNat < vv.size
+
+/-- The dots `dots_apply_delta` counts against the cloud's free space: the
+live dot when it is fresh, and the dead dots. -/
+def deltaDots (vv : Array UInt64) (cl : List UInt64) (has_live : Bool) (live : Dotted)
+    (dead : List Dotted) : List UInt64 :=
+  (if Fresh vv cl has_live live then [live.dot] else []) ++ dead.map (·.dot)
+
+/-- `dots_apply_delta` refuses for want of room: more delta dots take a
+cloud word than the cloud has free, or the live entry is fresh, the store
+is full, and it holds none of the dead entries. -/
+def DeltaFull (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64) (has_live : Bool)
+    (live : Dotted) (dead : List Dotted) : Prop :=
+  cloud.size - size.cloud.toNat <
+      needCount vv (cloud.toList.take size.cloud.toNat)
+        (deltaDots vv (cloud.toList.take size.cloud.toNat) has_live live dead) ∨
+    (Fresh vv (cloud.toList.take size.cloud.toNat) has_live live ∧ size.count.toNat = entries.size ∧
+      ∀ x, x ∈ dead → ¬ x ∈ entries.toList.take size.count.toNat)
+
+/-- What `dots_apply_delta` makes of a state `s`, as a relation to the
+state `p` it leaves: `p` satisfies everything `dots_valid` checks, has the
+same vector length, holds the entries of `s` not listed dead and the live
+entry when it is fresh, and its context has gained exactly the delta's
+dots. -/
+structure Applied (s : DotsState) (has_live : Bool) (live : Dotted) (dead : List Dotted)
+    (p : DotsState) : Prop where
+  checked : DotsChecked p
+  vv_size : p.vv.size = s.vv.size
+  entries : ∀ e, e ∈ p.entries ↔
+    (e ∈ s.entries ∧ ¬ e ∈ dead) ∨ (Fresh s.vv s.cloud has_live live ∧ e = live)
+  ctx : ∀ w, ctxHas p.vv p.cloud w ↔
+    ctxHas s.vv s.cloud w ∨ (∃ x, x ∈ dead ∧ w = x.dot) ∨ (has_live = true ∧ w = live.dot)
+
+/-- Inserting an entry with a new dot at its place in a checked state. -/
+theorem insert_checked (s : DotsState) (c : DotsChecked s) (a : Nat) (x : Dotted)
+    (hbelow : ∀ e, e ∈ s.entries.take a → dottedLess e x = true)
+    (habove : ∀ e, e ∈ s.entries.drop a → dottedLess x e = true)
+    (hseq : dotSeq x.dot ≠ 0) (hact : (dotActor x.dot).toNat < s.vv.size) :
+    DotsChecked (addDot ⟨s.entries.take a ++ x :: s.entries.drop a, s.vv, s.cloud⟩ x.dot) := by
+  have cv := ctx_add_valid s.vv s.cloud x.dot ⟨c.1.cloud_sorted, c.1.seqs, c.1.compact⟩ hact
+  refine ⟨⟨?_, cv.cloud_sorted, ?_, cv.seqs, cv.compact⟩, ?_⟩
+  · show EntriesSorted (s.entries.take a ++ x :: s.entries.drop a)
+    unfold EntriesSorted
+    rw [List.pairwise_append]
+    refine ⟨List.Pairwise.sublist (List.take_sublist _ _) c.1.entries_sorted,
+      List.pairwise_cons.mpr ⟨habove,
+        List.Pairwise.sublist (List.drop_sublist _ _) c.1.entries_sorted⟩, ?_⟩
+    intro e he b hb
+    rcases List.mem_cons.mp hb with h | h
+    · rw [h]; exact hbelow e he
+    · exact dottedLess_trans _ _ _ (hbelow e he) (habove b h)
+  · rw [addDot_vv_size]; exact c.1.actors
+  · intro e he
+    have hsz := addDot_vv_size ⟨s.entries.take a ++ x :: s.entries.drop a, s.vv, s.cloud⟩ x.dot
+    have hhas := addDot_has ⟨s.entries.take a ++ x :: s.entries.drop a, s.vv, s.cloud⟩ x.dot e.dot
+    rw [hsz, hhas]
+    have hold : e ∈ s.entries → dotSeq e.dot ≠ 0 ∧ (dotActor e.dot).toNat < s.vv.size ∧
+        (ctxHas s.vv s.cloud e.dot ∨ e.dot = x.dot) :=
+      fun h => ⟨(c.2 e h).1, (c.2 e h).2.1, Or.inl (c.2 e h).2.2⟩
+    rcases List.mem_append.mp he with h | h
+    · exact hold (List.mem_of_mem_take h)
+    · rcases List.mem_cons.mp h with h | h
+      · rw [h]; exact ⟨hseq, hact, Or.inr rfl⟩
+      · exact hold (List.mem_of_mem_drop h)
+
+/-- A count or a cloud count beyond the storage: `Err(.ShapeMismatch)`,
+nothing written. -/
+theorem dots_apply_delta_shape (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (has_live : Bool) (live : Dotted) (dead : Array Dotted) (fuel : Nat)
+    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32)
+    (h : entries.size < size.count.toNat ∨ cloud.size < size.cloud.toNat) :
+    dots_apply_delta entries size vv cloud has_live live dead fuel =
+      some (.Err .ShapeMismatch, entries, vv, cloud) := by
+  have hshape : (decide (size.count > entries.size.toUInt32) ||
+      decide (size.cloud > cloud.size.toUInt32)) = true := by
+    rw [Bool.or_eq_true, decide_eq_true_eq, decide_eq_true_eq]
+    show entries.size.toUInt32 < size.count ∨ cloud.size.toUInt32 < size.cloud
+    rw [UInt32.lt_iff_toNat_lt, UInt32.lt_iff_toNat_lt, size_toUInt32 entries he,
+      size_toUInt32 cloud hc]
+    exact h
+  unfold dots_apply_delta
+  simp only [hshape, ↓reduceIte, Option.bind_eq_bind, Option.pure_def, Option.bind_some]
+
+/-- **`dots_apply_delta`, every outcome.** For a state `dots_valid` accepts
+in storage of lengths below `2 ^ 32`, a `dead` span of fewer than
+`2 ^ 32 - 1` entries, and fuel above the three lengths plus three:
+
+* some delta dot names an actor outside the vector: `Err(.ActorOutOfRange)`;
+* otherwise there is no room (`DeltaFull`): `Err(.Full)`;
+
+each with the entries, the vector and the cloud as they were. Otherwise
+`Ok`, and the live state it leaves is `Applied`: checked again, the entries
+of the old state not listed dead plus the live entry when it is fresh, the
+context enlarged by exactly the delta's dots. -/
+theorem dots_apply_delta_spec (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (has_live : Bool) (live : Dotted) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size + 1 < 2 ^ 32)
+    (hcount : size.count.toNat ≤ entries.size) (hcc : size.cloud.toNat ≤ cloud.size)
+    (c : DotsChecked (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)))
+    (fuel : Nat) (hf : dead.size + entries.size + cloud.size + 3 < fuel) :
+    (¬ DeltaInRange vv has_live live dead.toList →
+      dots_apply_delta entries size vv cloud has_live live dead fuel =
+        some (.Err .ActorOutOfRange, entries, vv, cloud)) ∧
+    (DeltaInRange vv has_live live dead.toList →
+      DeltaFull entries size vv cloud has_live live dead.toList →
+      dots_apply_delta entries size vv cloud has_live live dead fuel =
+        some (.Err .Full, entries, vv, cloud)) ∧
+    (DeltaInRange vv has_live live dead.toList →
+      ¬ DeltaFull entries size vv cloud has_live live dead.toList →
+      ∃ sz out out_vv out_cloud,
+        dots_apply_delta entries size vv cloud has_live live dead fuel =
+          some (.Ok sz, out, out_vv, out_cloud) ∧
+        out.size = entries.size ∧ out_cloud.size = cloud.size ∧
+        sz.count.toNat ≤ entries.size ∧ sz.cloud.toNat ≤ cloud.size ∧
+        Applied (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)) has_live live
+          dead.toList (liveOf out sz.count out_vv (out_cloud.toList.take sz.cloud.toNat))) := by
+  have hv : vv.size < 2 ^ 32 := Nat.lt_of_le_of_lt c.1.actors (by omega)
+  have hshape : (decide (size.count > entries.size.toUInt32) ||
+      decide (size.cloud > cloud.size.toUInt32)) = false := by
+    rw [Bool.or_eq_false_iff, decide_eq_false_iff_not, decide_eq_false_iff_not]
+    constructor
+    · show ¬ entries.size.toUInt32 < size.count
+      rw [UInt32.lt_iff_toNat_lt, size_toUInt32 entries he]; omega
+    · show ¬ cloud.size.toUInt32 < size.cloud
+      rw [UInt32.lt_iff_toNat_lt, size_toUInt32 cloud hc]; omega
+  have hspan := ctx_contains_span_spec vv cloud size.cloud hv hc hcc c.1.cloud_sorted live.dot fuel
+    (by omega)
+  have ifb1 : ∀ (b c : Bool), (if (!b) = true then some true else some c) = some (!b || c) := by
+    intro b c; cases b <;> rfl
+  have ifb2 : ∀ (b c : Bool) (x : Array UInt64 × Array UInt64),
+      (if b = true then some (c, x) else some (false, x)) = some (b && c, x) := by
+    intro b c x; cases b <;> rfl
+  have ifb3 : ∀ (b c : Bool), (if b = true then some c else some false) = some (b && c) := by
+    intro b c; cases b <;> rfl
+  have hz : (0 : UInt32).toNat = 0 := rfl
+  unfold dots_apply_delta
+  simp only [hshape, Bool.false_eq_true, ↓reduceIte, dot_actor_eq, dot_seq_eq, Option.bind_eq_bind,
+    Option.bind_some, Option.pure_def, hspan, ifb1, ifb2, ifb3]
+  generalize hinr : (!has_live || decide (dotActor live.dot < vv.size.toUInt32)) = inr0
+  generalize hfrb : (has_live && inr0 &&
+    !decide (ctxHas vv (List.take size.cloud.toNat cloud.toList) live.dot)) = fr
+  have hinr' : inr0 = true ↔ (has_live = true → (dotActor live.dot).toNat < vv.size) := by
+    rw [← hinr, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, lt_size_iff vv hv]
+    cases has_live <;> simp
+  have hfr' : fr = true ↔ Fresh vv (cloud.toList.take size.cloud.toNat) has_live live := by
+    rw [← hfrb, Bool.and_eq_true, Bool.and_eq_true, hinr', Bool.not_eq_true',
+      decide_eq_false_iff_not]
+    exact ⟨fun h => ⟨h.1.1, h.1.2 h.1.1, h.2⟩, fun h => ⟨⟨h.1, fun _ => h.2.1⟩, h.2.2⟩⟩
+  -- The checking loop, when the live dot is in range.
+  have hloop : inr0 = true → ∃ inr need' frees' i',
+      dots_apply_delta.loop1 entries size vv cloud dead inr0
+          (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true then 1 else 0)
+          (fr && size.count == entries.size.toUInt32) false 0 fuel =
+        some (entries, vv, cloud, inr, need', frees', i') ∧
+      (inr = true ↔ ∀ x, x ∈ dead.toList → (dotActor x.dot).toNat < vv.size) ∧
+      (inr = true → need'.toNat = needCount vv (cloud.toList.take size.cloud.toNat)
+        (deltaDots vv (cloud.toList.take size.cloud.toNat) has_live live dead.toList)) ∧
+      (inr = true → (frees' = true ↔ (fr = true ∧ size.count.toNat = entries.size) ∧
+        ∃ x, x ∈ dead.toList ∧ x ∈ entries.toList.take size.count.toNat)) := by
+    intro h0
+    obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := apply_loop1 entries size vv cloud dead
+      (fr && size.count == entries.size.toUInt32) he hv hc (by omega) hcount hcc c.1.entries_sorted
+      c.1.cloud_sorted fuel 0
+      (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true then 1 else 0)
+      false (by rw [hz]; omega) (by rw [hz]; omega)
+    rw [hz, List.drop_zero] at h1 h2 h3
+    have hneed0 : (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true
+        then (1 : UInt32) else 0).toNat =
+        needCount vv (cloud.toList.take size.cloud.toNat)
+          (if Fresh vv (cloud.toList.take size.cloud.toNat) has_live live then [live.dot] else []) := by
+      by_cases hF : Fresh vv (cloud.toList.take size.cloud.toNat) has_live live
+      · rw [if_pos hF, hfr'.mpr hF, Bool.true_and]
+        simp only [needCount]
+        by_cases hext : dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 = 1
+        · rw [if_neg (by rw [hext]; simp), if_neg (fun h => h.2 hext)]; rfl
+        · rw [if_pos (bne_iff_ne.mpr hext), if_pos ⟨hF.2.2, hext⟩]; rfl
+      · have hff : fr = false := Bool.eq_false_iff.mpr (fun h => hF (hfr'.mp h))
+        rw [if_neg hF, hff]
+        rfl
+    refine ⟨inr, need', frees', i', by rw [h0]; exact heq, h1, fun hin => ?_, fun hin => ?_⟩
+    · have hle : (if (fr && dotSeq live.dot - vv.getD (dotActor live.dot).toNat 0 != 1) = true
+          then (1 : UInt32) else 0).toNat ≤ 1 := by split <;> decide
+      rw [h2 hin (by omega), hneed0, deltaDots, needCount_append]
+    · rw [h3 hin]
+      simp only [Bool.false_eq_true, false_or, Bool.and_eq_true, beq_iff_eq]
+      have e2 : size.count = entries.size.toUInt32 ↔ size.count.toNat = entries.size := by
+        constructor
+        · intro h; rw [h, size_toUInt32 entries he]
+        · intro h; apply UInt32.toNat.inj; rw [size_toUInt32 entries he]; exact h
+      rw [e2]
+  have hsub : (cloud.size.toUInt32 - size.cloud).toNat = cloud.size - size.cloud.toNat := by
+    rw [UInt32.toNat_sub_of_le _ _ (by rw [UInt32.le_iff_toNat_le, size_toUInt32 cloud hc]; exact hcc),
+      size_toUInt32 cloud hc]
+  refine ⟨fun hnr => ?_, fun hr hfull => ?_, fun hr hnf => ?_⟩
+  · by_cases h0 : inr0 = true
+    · obtain ⟨inr, need', frees', i', heq, h1, _, _⟩ := hloop h0
+      have hin : inr = false := Bool.eq_false_iff.mpr (fun h => hnr ⟨hinr'.mp h0, h1.mp h⟩)
+      simp only [heq, Option.bind_some, hin, Bool.not_false, ↓reduceIte]
+    · have h0' : inr0 = false := Bool.eq_false_iff.mpr h0
+      obtain ⟨f, rfl⟩ : ∃ f, fuel = f + 1 := ⟨fuel - 1, by omega⟩
+      simp only [h0', apply_loop1_off, Option.bind_some, Bool.not_false, ↓reduceIte]
+  · obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := hloop (hinr'.mpr hr.1)
+    have hin : inr = true := h1.mpr hr.2
+    have hcond : (decide (need' > cloud.size.toUInt32 - size.cloud) ||
+        fr && size.count == entries.size.toUInt32 && !frees') = true := by
+      rw [Bool.or_eq_true, decide_eq_true_eq]
+      rcases hfull with h | ⟨hF, hfullc, hnone⟩
+      · left
+        show cloud.size.toUInt32 - size.cloud < need'
+        rw [UInt32.lt_iff_toNat_lt, hsub, h2 hin]; exact h
+      · right
+        have hfrees : frees' = false :=
+          Bool.eq_false_iff.mpr (fun h => by
+            obtain ⟨_, x, hx, hxL⟩ := (h3 hin).mp h
+            exact hnone x hx hxL)
+        rw [hfr'.mpr hF, hfrees, Bool.true_and, Bool.not_false, Bool.and_true, beq_iff_eq]
+        apply UInt32.toNat.inj; rw [size_toUInt32 entries he]; exact hfullc
+    simp only [heq, Option.bind_some, hin, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hcond]
+  · obtain ⟨inr, need', frees', i', heq, h1, h2, h3⟩ := hloop (hinr'.mpr hr.1)
+    have hin : inr = true := h1.mpr hr.2
+    have hcond : (decide (need' > cloud.size.toUInt32 - size.cloud) ||
+        fr && size.count == entries.size.toUInt32 && !frees') = false := by
+      rw [Bool.eq_false_iff]
+      intro hb
+      rw [Bool.or_eq_true, decide_eq_true_eq] at hb
+      apply hnf
+      rcases hb with h | h
+      · left
+        have h' : cloud.size.toUInt32 - size.cloud < need' := h
+        rw [UInt32.lt_iff_toNat_lt, hsub, h2 hin] at h'
+        exact h'
+      · right
+        rw [Bool.and_eq_true, Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at h
+        obtain ⟨⟨hfrt, hcnt⟩, hfreesf⟩ := h
+        have hcn : size.count.toNat = entries.size := by rw [hcnt, size_toUInt32 entries he]
+        refine ⟨hfr'.mp hfrt, hcn, fun x hx hxL => ?_⟩
+        have : frees' = true := (h3 hin).mpr ⟨⟨hfrt, hcn⟩, x, hx, hxL⟩
+        rw [hfreesf] at this
+        cases this
+    have hrest : ∀ d, d ∈ (if Fresh vv (cloud.toList.take size.cloud.toNat) has_live live
+        then [live.dot] else []) → (dotActor d).toNat < vv.size := by
+      intro d hd'
+      by_cases hF : Fresh vv (cloud.toList.take size.cloud.toNat) has_live live
+      · rw [if_pos hF] at hd'
+        rw [List.mem_singleton.mp hd']; exact hF.2.1
+      · rw [if_neg hF] at hd'; cases hd'
+    have hneedle : size.cloud.toNat + needCount vv (cloud.toList.take size.cloud.toNat)
+        (dead.toList.map (·.dot) ++
+          (if Fresh vv (cloud.toList.take size.cloud.toNat) has_live live then [live.dot] else [])) ≤
+        cloud.size := by
+      have : ¬ cloud.size - size.cloud.toNat < needCount vv (cloud.toList.take size.cloud.toNat)
+          (deltaDots vv (cloud.toList.take size.cloud.toNat) has_live live dead.toList) :=
+        fun h => hnf (Or.inl h)
+      rw [deltaDots, needCount_append] at this
+      rw [needCount_append]
+      omega
+    obtain ⟨e2, v2, c2, i2, n2, k2, heq2, hes2, hcs2, hn2, hk2, hfound, hlive2, hroom2⟩ :=
+      apply_loop2 dead (by omega) vv.size entries.size cloud.size he hc hv _ hrest fuel 0 entries vv
+        cloud size.count size.cloud rfl rfl rfl (by rw [hz]; omega) hcount hcc c
+        (by rw [hz, List.drop_zero]; exact hr.2) (by rw [hz, List.drop_zero]; exact hneedle)
+        (by rw [hz]; omega)
+    rw [hz, List.drop_zero] at hfound hlive2
+    obtain ⟨cS2, hvsz2, hent2, hctx2⟩ := foldl_applyDead dead.toList _ c hr.2
+    rw [← hlive2] at cS2 hvsz2 hent2 hctx2
+    have hv2 : v2.size = vv.size := hvsz2
+    simp only [heq, Option.bind_some, hin, Bool.not_true, Bool.false_eq_true, ↓reduceIte, hcond, heq2]
+    by_cases hF : Fresh vv (cloud.toList.take size.cloud.toNat) has_live live
+    · have hft : fr = true := hfr'.mpr hF
+      obtain ⟨at_, hseek, hat, hbelow, habove⟩ := dots_seek_spec e2 n2 (by omega) (by omega)
+        cS2.1.entries_sorted live fuel (by omega)
+      have hroomE : n2.toNat < entries.size := by
+        by_cases hfullc : size.count.toNat = entries.size
+        · have hex : ∃ x, x ∈ dead.toList ∧ x ∈ entries.toList.take size.count.toNat := by
+            apply Classical.byContradiction
+            intro hne
+            exact hnf (Or.inr ⟨hF, hfullc, fun x hx hxL => hne ⟨x, hx, hxL⟩⟩)
+          have := hfound hex
+          omega
+        · omega
+      obtain ⟨o1, hshift, hosz, hread⟩ := dots_shift_up_spec e2 at_ n2 (by omega) hat (by omega) fuel
+        (by omega)
+      have hroomC : NeedsRoom v2 (c2.toList.take k2.toNat) live.dot → k2.toNat < c2.size := by
+        intro hnr
+        rw [if_pos hF] at hroom2
+        simp only [needCount, if_pos hnr] at hroom2
+        omega
+      obtain ⟨k3, c3, hadd, hcsz3, hcc3a, hcc3b, hctake3⟩ := ctx_add_room v2 c2 k2 live.dot
+        (by rw [hv2]; exact hv) (by omega) (by omega)
+        ⟨cS2.1.cloud_sorted, cS2.1.seqs, cS2.1.compact⟩ (by rw [hv2]; exact hF.2.1) hroomC fuel
+        (by omega)
+      have hk3 : k3.toNat ≤ cloud.size := by
+        by_cases hnr : NeedsRoom v2 (c2.toList.take k2.toNat) live.dot
+        · have := hroomC hnr; omega
+        · have := hcc3b hnr; omega
+      have hn1 := toNat_succ n2 (by omega)
+      simp only [hft, ↓reduceIte, hseek, Option.bind_some, hshift, hadd]
+      have htk := take_eq_insert e2 (o1.setIfInBounds at_.toNat live) default live at_.toNat at_.toNat
+        n2.toNat (n2.toNat + 1) (Nat.le_refl _) hat (by omega)
+        (by rw [Array.size_setIfInBounds, hosz]) (by omega) (by omega)
+        (fun p hp => by rw [getD_set, if_neg (by omega), hread, if_neg (by omega)])
+        (by rw [getD_set, if_pos ⟨rfl, by omega⟩])
+        (fun p hp1 hp2 => by
+          rw [getD_set, if_neg (by omega), hread, if_pos (by omega)]; congr 1; omega)
+      rw [assign_live_eq _ _ _ _ _ (Nat.le_refl _) hat] at htk
+      have hP : liveOf (o1.setIfInBounds at_.toNat live) (n2 + 1)
+            (compactL v2 (gsetUnion (c2.toList.take k2.toNat) [live.dot])).1
+            (c3.toList.take k3.toNat) =
+          addDot ⟨(e2.toList.take n2.toNat).take at_.toNat ++
+              live :: (e2.toList.take n2.toNat).drop at_.toNat, v2, c2.toList.take k2.toNat⟩
+            live.dot := by
+        simp only [liveOf, addDot, hn1, htk, hctake3]
+      refine ⟨_, _, _, _, rfl, by rw [Array.size_setIfInBounds, hosz, hes2], by rw [hcsz3, hcs2],
+        by show (n2 + 1).toNat ≤ _; omega, hk3, ?_⟩
+      rw [hP]
+      have hLold : ∀ e, e ∈ e2.toList.take n2.toNat →
+          ctxHas vv (cloud.toList.take size.cloud.toNat) e.dot :=
+        fun e he => (c.2 e ((hent2 e).mp he).1).2.2
+      have hnc := hF.2.2
+      have hseq : dotSeq live.dot ≠ 0 := by
+        intro h0
+        apply hnc
+        left
+        refine ⟨hF.2.1, ?_⟩
+        rw [h0, UInt64.le_iff_toNat_le]
+        exact Nat.zero_le _
+      refine ⟨insert_checked _ cS2 at_.toNat live ?_ ?_ hseq (by show _ < v2.size; rw [hv2]; exact hF.2.1),
+        by rw [addDot_vv_size]; exact hvsz2, fun e => ?_, fun w => ?_⟩
+      · intro e he
+        have he' : e ∈ e2.toList.take at_.toNat := by
+          have : (e2.toList.take n2.toNat).take at_.toNat = e2.toList.take at_.toNat := by
+            rw [List.take_take, Nat.min_eq_left hat]
+          rw [← this]; exact he
+        obtain ⟨p, hp, rfl⟩ := (mem_take_iff e2 default at_.toNat (by omega) e).mp he'
+        exact hbelow p hp
+      · intro e he
+        have he' : e ∈ (e2.toList.drop at_.toNat).take (n2.toNat - at_.toNat) := by
+          rw [← List.drop_take]; exact he
+        obtain ⟨p, hp1, hp2, rfl⟩ := (mem_slice_iff e2 default at_.toNat n2.toNat (by omega) e).mp he'
+        apply Classical.byContradiction
+        intro hnl
+        have heq' := dottedLess_total _ _ (habove p hp1 hp2) hnl
+        have hold := hLold _ (List.mem_of_mem_drop he)
+        rw [heq'] at hold
+        exact hnc hold
+      · show e ∈ (e2.toList.take n2.toNat).take at_.toNat ++
+            live :: (e2.toList.take n2.toNat).drop at_.toNat ↔ _
+        have hsp : e ∈ e2.toList.take n2.toNat ↔ e ∈ (e2.toList.take n2.toNat).take at_.toNat ∨
+            e ∈ (e2.toList.take n2.toNat).drop at_.toNat := by
+          rw [← List.mem_append, List.take_append_drop]
+        have hold := hent2 e
+        simp only [List.mem_append, List.mem_cons]
+        grind
+      · rw [addDot_has]
+        have hold := hctx2 w
+        constructor
+        · rintro (h | h)
+          · rcases hold.mp h with h' | h'
+            · exact Or.inl h'
+            · exact Or.inr (Or.inl h')
+          · exact Or.inr (Or.inr ⟨hF.1, h⟩)
+        · rintro (h | h | h)
+          · exact Or.inl (hold.mpr (Or.inl h))
+          · exact Or.inl (hold.mpr (Or.inr h))
+          · exact Or.inr h.2
+    · have hff : fr = false := Bool.eq_false_iff.mpr (fun h => hF (hfr'.mp h))
+      simp only [hff, Bool.false_eq_true, ↓reduceIte, Option.bind_some]
+      refine ⟨_, _, _, _, rfl, hes2, hcs2, Nat.le_trans hn2 hcount, hk2,
+        ⟨cS2, hvsz2, fun e => ?_, fun w => ?_⟩⟩
+      · rw [hent2 e]
+        exact ⟨Or.inl, fun h => h.elim id (fun h' => absurd h'.1 hF)⟩
+      · rw [hctx2 w]
+        constructor
+        · rintro (h | h)
+          · exact Or.inl h
+          · exact Or.inr (Or.inl h)
+        · rintro (h | h | ⟨hl, hw⟩)
+          · exact Or.inl h
+          · exact Or.inr h
+          · left
+            rw [hw]
+            apply Classical.byContradiction
+            intro hnc
+            exact hF ⟨hl, hr.1 hl, hnc⟩
+
+/-! ## `dots_apply_delta` against the model -/
+
+/-- The delta `dots_apply_delta` is given, as a state of the model
+(`Delta` in `crdt_dots.oak`): the live entry, if any, and as context its
+dot and the dots of the dead entries. -/
+def deltaOf (has_live : Bool) (live : Dotted) (dead : List Dotted) : DotStore UInt64 where
+  entries := fun e => has_live = true ∧ e = (live.key, dotOf live.dot)
+  ctx := fun d => (has_live = true ∧ d = dotOf live.dot) ∨ ∃ x, x ∈ dead ∧ d = dotOf x.dot
+
+/-- **What `dots_apply_delta` leaves is the model's join with the delta**,
+for a delta whose dots name one event each: an entry of the state that
+shares its dot with the live entry or with a dead entry has that entry's
+key, and the live entry is not also listed dead. (The source states the
+first condition; `dots_apply_delta_live_dead` and
+`dots_apply_delta_two_keys` are the inputs outside these conditions on
+which it differs from `dots_merge`.) -/
+theorem Applied.refines {s p : DotsState} {has_live : Bool} {live : Dotted} {dead : List Dotted}
+    (h : Applied s has_live live dead p)
+    (hrange : has_live = true → (dotActor live.dot).toNat < s.vv.size)
+    (hlive : has_live = true → ∀ e, e ∈ s.entries → e.dot = live.dot → e.key = live.key)
+    (hdead : ∀ e, e ∈ s.entries → ∀ x, x ∈ dead → e.dot = x.dot → e.key = x.key)
+    (hld : has_live = true → ¬ live ∈ dead) :
+    dotsOf p = DotStore.join (dotsOf s) (deltaOf has_live live dead) := by
+  have hmk : ∀ (x y : Dotted), x.dot = y.dot → x.key = y.key → x = y := by
+    intro x y h1 h2
+    cases x; cases y
+    simp only [Dotted.mk.injEq]
+    exact ⟨h2, h1⟩
+  apply DotStore.ext
+  · intro e
+    simp only [dotsOf, DotStore.join, deltaOf]
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      rcases (h.entries x).mp hx with ⟨hxs, hxd⟩ | ⟨hF, rfl⟩
+      · by_cases hD : (has_live = true ∧ dotOf x.dot = dotOf live.dot) ∨
+            ∃ y, y ∈ dead ∧ dotOf x.dot = dotOf y.dot
+        · rcases hD with ⟨hl, hdot⟩ | ⟨y, hy, hdot⟩
+          · have hxl := hmk x live (dotOf_inj _ _ hdot) (hlive hl x hxs (dotOf_inj _ _ hdot))
+            exact Or.inl ⟨⟨x, hxs, rfl⟩, hl, by rw [hxl]⟩
+          · have hxy := hmk x y (dotOf_inj _ _ hdot) (hdead x hxs y hy (dotOf_inj _ _ hdot))
+            exact absurd (hxy ▸ hy) hxd
+        · exact Or.inr (Or.inl ⟨⟨x, hxs, rfl⟩, hD⟩)
+      · refine Or.inr (Or.inr ⟨⟨hF.1, rfl⟩, ?_⟩)
+        rintro ⟨w, hw, hc⟩
+        rw [dotOf_inj _ _ hw] at hc
+        exact hF.2.2 hc
+    · rintro (⟨⟨x, hxs, rfl⟩, hl, hxe⟩ | ⟨⟨x, hxs, rfl⟩, hnD⟩ | ⟨⟨hl, rfl⟩, hnS⟩)
+      · have hxl := entry_inj x live hxe
+        exact ⟨x, (h.entries x).mpr (Or.inl ⟨hxs, fun hd => hld hl (hxl ▸ hd)⟩), rfl⟩
+      · exact ⟨x, (h.entries x).mpr (Or.inl ⟨hxs, fun hd => hnD (Or.inr ⟨x, hd, rfl⟩)⟩), rfl⟩
+      · exact ⟨live, (h.entries live).mpr (Or.inr ⟨⟨hl, hrange hl, fun hc => hnS ⟨live.dot, rfl, hc⟩⟩, rfl⟩),
+          rfl⟩
+  · intro d
+    simp only [dotsOf, DotStore.join, deltaOf]
+    constructor
+    · rintro ⟨w, rfl, hw⟩
+      rcases (h.ctx w).mp hw with h' | ⟨x, hx, rfl⟩ | ⟨hl, rfl⟩
+      · exact Or.inl ⟨w, rfl, h'⟩
+      · exact Or.inr (Or.inr ⟨x, hx, rfl⟩)
+      · exact Or.inr (Or.inl ⟨hl, rfl⟩)
+    · rintro (⟨w, rfl, hw⟩ | ⟨hl, rfl⟩ | ⟨x, hx, rfl⟩)
+      · exact ⟨w, rfl, (h.ctx w).mpr (Or.inl hw)⟩
+      · exact ⟨live.dot, rfl, (h.ctx _).mpr (Or.inr (Or.inr ⟨hl, rfl⟩))⟩
+      · exact ⟨x.dot, rfl, (h.ctx _).mpr (Or.inr (Or.inl ⟨x, hx, rfl⟩))⟩
+
+/-- **`dots_apply_delta` refines the model's delta join.** For a state
+`dots_valid` accepts, a delta whose dots name actors of the vector and one
+event each, and room (`¬ DeltaFull`): `Ok`, a live state that `dots_valid`
+accepts again, and `DotStore.join` of the state with the delta. -/
+theorem dots_apply_delta_refines (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (has_live : Bool) (live : Dotted) (dead : Array Dotted)
+    (he : entries.size < 2 ^ 32) (hc : cloud.size < 2 ^ 32) (hd : dead.size + 1 < 2 ^ 32)
+    (hcount : size.count.toNat ≤ entries.size) (hcc : size.cloud.toNat ≤ cloud.size)
+    (c : DotsChecked (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)))
+    (hrange : DeltaInRange vv has_live live dead.toList)
+    (hroom : ¬ DeltaFull entries size vv cloud has_live live dead.toList)
+    (hlive : has_live = true → ∀ e, e ∈ entries.toList.take size.count.toNat →
+      e.dot = live.dot → e.key = live.key)
+    (hdead : ∀ e, e ∈ entries.toList.take size.count.toNat → ∀ x, x ∈ dead.toList →
+      e.dot = x.dot → e.key = x.key)
+    (hld : has_live = true → ¬ live ∈ dead.toList)
+    (fuel : Nat) (hf : dead.size + entries.size + cloud.size + 3 < fuel) :
+    ∃ sz out out_vv out_cloud,
+      dots_apply_delta entries size vv cloud has_live live dead fuel =
+        some (.Ok sz, out, out_vv, out_cloud) ∧
+      out.size = entries.size ∧ out_cloud.size = cloud.size ∧ out_vv.size = vv.size ∧
+      sz.count.toNat ≤ entries.size ∧ sz.cloud.toNat ≤ cloud.size ∧
+      DotsChecked (liveOf out sz.count out_vv (out_cloud.toList.take sz.cloud.toNat)) ∧
+      dotsOf (liveOf out sz.count out_vv (out_cloud.toList.take sz.cloud.toNat)) =
+        DotStore.join (dotsOf (liveOf entries size.count vv (cloud.toList.take size.cloud.toNat)))
+          (deltaOf has_live live dead.toList) := by
+  obtain ⟨sz, out, out_vv, out_cloud, heq, h1, h2, h3, h4, hA⟩ :=
+    (dots_apply_delta_spec entries size vv cloud has_live live dead he hc hd hcount hcc c fuel hf).2.2
+      hrange hroom
+  exact ⟨sz, out, out_vv, out_cloud, heq, h1, h2, hA.vv_size, h3, h4, hA.checked,
+    hA.refines hrange.1 hlive hdead hld⟩
+
+/-! ## A live dot the context already covers -/
+
+theorem ctx_contains_span_covered (vv cloud : Array UInt64) (count : UInt32) (w : UInt64)
+    (fuel : Nat) (hv : vv.size < 2 ^ 32) (ha : (dotActor w).toNat < vv.size)
+    (hs : dotSeq w ≤ vv.getD (dotActor w).toNat 0) :
+    ctx_contains_span vv cloud count w fuel = some (true, vv, cloud) := by
+  have hb : (decide (dotActor w < vv.size.toUInt32) &&
+      decide (dotSeq w ≤ vv.getD (dotActor w).toNat 0)) = true := by
+    rw [Bool.and_eq_true, decide_eq_true_eq, decide_eq_true_eq, lt_size_iff vv hv]; exact ⟨ha, hs⟩
+  unfold ctx_contains_span
+  simp only [dot_actor_eq, dot_seq_eq, Option.bind_eq_bind, Option.bind_some, Option.pure_def, hb,
+    ↓reduceIte]
+
+/-- **A live entry whose dot the vector covers is not inserted; the dead
+dots are still applied.** For every input and fuel: with the live dot's
+actor in the vector and its sequence number at most the actor's vector
+word, `dots_apply_delta` does what it does without a live entry. -/
+theorem dots_apply_delta_covered (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (live : Dotted) (dead : Array Dotted) (fuel : Nat) (hv : vv.size < 2 ^ 32)
+    (ha : (dotActor live.dot).toNat < vv.size)
+    (hs : dotSeq live.dot ≤ vv.getD (dotActor live.dot).toNat 0) :
+    dots_apply_delta entries size vv cloud true live dead fuel =
+      dots_apply_delta entries size vv cloud false live dead fuel := by
+  unfold dots_apply_delta
+  simp only [dot_actor_eq, dot_seq_eq, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+    ctx_contains_span_covered vv cloud size.cloud live.dot fuel hv ha hs,
+    decide_eq_true ((lt_size_iff vv hv _).mpr ha), Bool.not_true, Bool.not_false, Bool.and_self,
+    Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+
+/-- **A live dot with sequence number 0 is never inserted**: the context
+of every state covers it. With its actor in the vector, the live entry is
+ignored and the dead dots are applied; with its actor outside the vector
+the call is refused (`dots_apply_delta_spec`). -/
+theorem dots_apply_delta_seq_zero (entries : Array Dotted) (size : DotSize) (vv cloud : Array UInt64)
+    (live : Dotted) (dead : Array Dotted) (fuel : Nat) (hv : vv.size < 2 ^ 32)
+    (ha : (dotActor live.dot).toNat < vv.size) (h0 : dotSeq live.dot = 0) :
+    dots_apply_delta entries size vv cloud true live dead fuel =
+      dots_apply_delta entries size vv cloud false live dead fuel :=
+  dots_apply_delta_covered entries size vv cloud live dead fuel hv ha (by
+    rw [h0, UInt64.le_iff_toNat_le]; exact Nat.zero_le _)
+
+/-! ## Deltas outside the conditions -/
+
+/-- **A delta that lists its live entry as dead**: `dots_apply_delta`
+removes the entry and does not insert it again, where the reference join
+`dots_merge` with the delta as a state keeps it. The state holds
+`(7, (0, 1))`; the delta has that entry as live and as dead. No mutator
+produces such a delta (the live dot of a mutator is new, its dead entries
+are not). The cloud storage here is empty, so both calls of `ctx_add` run
+with `count = cloud.size`: `ctx_add` is given room only for a dot that
+takes a cloud word (`ctx_add_room`), not `count < cloud.size` always. -/
+theorem dots_apply_delta_live_dead :
+    dots_apply_delta #[⟨7, 1⟩] ⟨1, 0⟩ #[1] #[] true ⟨7, 1⟩ #[⟨7, 1⟩] 20 =
+      some (.Ok ⟨0, 0⟩, #[⟨7, 1⟩], #[1], #[]) ∧
+    dots_merge #[default] #[0] #[] #[⟨7, 1⟩] #[1] #[] #[⟨7, 1⟩] #[1] #[] 20 =
+      some (.Ok ⟨1, 0⟩, #[⟨7, 1⟩], #[1], #[]) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
+
+/-- **A dead entry under another key than the state's entry of that dot**:
+`dots_apply_delta` keeps the state's entry `(8, (0, 1))` when the delta
+lists `(7, (0, 1))` as dead, where `dots_merge` with the delta as a state
+(no entries, the dot in its context) removes it. This is the case the
+source excludes: a correct delta never lists one dot under two keys. -/
+theorem dots_apply_delta_two_keys :
+    dots_apply_delta #[⟨8, 1⟩] ⟨1, 0⟩ #[1] #[] false default #[⟨7, 1⟩] 20 =
+      some (.Ok ⟨1, 0⟩, #[⟨8, 1⟩], #[1], #[]) ∧
+    dots_merge #[default] #[0] #[] #[⟨8, 1⟩] #[1] #[] #[] #[1] #[] 20 =
+      some (.Ok ⟨0, 0⟩, #[default], #[1], #[]) := by
+  refine ⟨?_, ?_⟩ <;> decide +kernel
 
 end Oak.Stdlib.Crdt.DotsAssignRefinement
