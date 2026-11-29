@@ -251,6 +251,52 @@ func doorAndLampPackage(t *testing.T) string {
 	return dir
 }
 
+// unnamedAcrossPackages writes a module of two packages to a directory of
+// its own. Package shapes declares a generic sum type and builds it at an
+// argument that has no name; package main builds the same instantiation
+// from outside, beside a sum type of its own with a variant named alike.
+// The declaration the checker resolved is then a name of another package.
+func unnamedAcrossPackages(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"oak.mod": "module example.com/probe\n",
+		"shapes/shapes.oak": `package shapes
+
+pub Box[T]: type = Full: T | Hollow
+pub Lid: type = Full | Off
+
+pub pack: (a: u8): Box[[2]u8] = a < u8(128) ? .Full([2]u8{ a, a }) | .Hollow
+pub first: (b: Box[[2]u8]): u8 = b ?
+  | .Full(items) => items[0]
+  | .Hollow => u8(0)
+`,
+		"main.oak": `package main
+import("example.com/probe/shapes")
+
+Seal: type = Full | Broken
+
+local: (a: u8): shapes.Box[[2]u8] = a < u8(100) ? .Full([2]u8{ a, a }) | .Hollow
+seal: (ok: Bool): Seal = ok ? .Full | .Broken
+
+across: theorem (a: u8) { shapes.first(shapes.pack(a)) == (a < u8(128) ? a | u8(0)) }
+here: theorem (a: u8) { shapes.first(local(a)) == (a < u8(100) ? a | u8(0)) }
+seals: theorem (ok: Bool) { (seal(ok) == Seal.Full) == ok }
+
+main: (): i32 = 0
+`,
+	} {
+		path := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 // rowOf finds the row of one theorem.
 func rowOf(t *testing.T, rows []string, name string) string {
 	t.Helper()
@@ -345,6 +391,14 @@ func TestSharedVariantNamesKeepTheirCheckedTypes(t *testing.T) {
 			counterexample := fmt.Sprintf("counterexample s = %sState.Closed, step = %sStep.Open", machine, machine)
 			if !strings.HasPrefix(row, "refuted ") || !strings.Contains(row, "invariant fails at the reachable state Open") || !strings.Contains(row, counterexample) {
 				t.Errorf("%s: want refuted at the reachable state Open, with %q, got:\n  %s", theorem, counterexample, row)
+			}
+		}
+	})
+	t.Run("an instantiation without a symbol across packages", func(t *testing.T) {
+		rows := provedPackageRows(t, unnamedAcrossPackages(t))
+		for theorem, cases := range map[string]string{"across": "all 256 cases", "here": "all 256 cases", "seals": "all 2 cases"} {
+			if row := rowOf(t, rows, theorem); !strings.HasPrefix(row, "decided ") || !strings.Contains(row, cases) {
+				t.Errorf("%s: want decided, %s, got:\n  %s", theorem, cases, row)
 			}
 		}
 	})
