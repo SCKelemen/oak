@@ -2187,6 +2187,12 @@ right, so callers walk forward from 0.
 
 ## Strings and Unicode text
 
+Import `"strings"` for `strings.has_prefix(text, prefix)`,
+`strings.has_suffix(text, suffix)`, and `strings.match_at(text, pattern, byte_offset)`.
+These take `string` arguments directly, including literals. A buffer read
+through a named byte view can be validated once with `str_from_utf8` and
+matched repeatedly without another UTF-8 scan.
+
 The [strings API](STRINGS.md) is executable through `import(std)`: strict
 UTF-8/16/32 codecs, ASCII validation, Unicode 17 full casing and case folding,
 searching, trimming, split/fields iteration, range-based joining, replacement,

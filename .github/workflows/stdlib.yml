@@ -82,7 +82,11 @@ jobs:
           go run . test --sanitize --fuzz '^FuzzByte(SearchLast|Match)$' --seed 42 --runs 1000 examples/text
           go run . test --sim '^SimByte(Search|Match)Chunks$' --seed 42 --runs 500 examples/text
       - name: Test strings
-        run: go test ./compiler -run 'TestE2EStdlibText' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlibText|TestDecodedStringLiterals' -count=1
+          go run . test --run '^(Test|Property)StringMatch$' --seed 42 --runs 500 examples/text
+          go run . test --sanitize --fuzz '^FuzzStringMatch$' --seed 42 --runs 1000 examples/text
+          go run . test --sim '^SimStringMatchChunks$' --seed 42 --runs 500 examples/text
       - name: Test strconv
         run: go test ./compiler -run 'TestE2EStdlibStrconv' -count=1
       - name: Test deque and ID pool

@@ -13,6 +13,7 @@ import (
 	"github.com/SCKelemen/oak/lsp"
 	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/object"
+	"github.com/SCKelemen/oak/source"
 	"github.com/SCKelemen/oak/target"
 	"github.com/SCKelemen/oak/token"
 )
@@ -1915,6 +1916,9 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 		// are f64 without one (docs/spec/20-types.md section 11.3.2).
 		return tc.checkFloatLiteral(e, expected)
 	case *ast.StringLiteral:
+		if offset, valid := source.ValidateUTF8(e.Value); !valid {
+			tc.addCodedError(e, CodeLiteralRange, "string literal contains invalid UTF-8 at decoded byte offset %d", offset)
+		}
 		return &StringType{}
 	case *ast.Boolean:
 		return &BoolType{}

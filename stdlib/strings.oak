@@ -392,6 +392,14 @@ pub utf32_to_utf16: (dst: [*]u16, src: []u32): Result[u32, TextError] {
   }
 }
 
+// A string carries UTF-8 validity. These predicates only compare the requested bytes.
+pub has_prefix: (src: string, prefix: string): Bool =
+  bytes.has_prefix(str_bytes(src), str_bytes(prefix))
+pub has_suffix: (src: string, suffix: string): Bool =
+  bytes.has_suffix(str_bytes(src), str_bytes(suffix))
+pub match_at: (src: string, needle: string, offset: u32): Bool =
+  bytes.match_at(str_bytes(src), str_bytes(needle), offset)
+
 // Read operations require well-formed UTF-8 and trap on invalid input.
 pub text_require: (src: []u8): () { assert(is_valid_utf8(src)) }
 pub text_equal: (left: []u8, right: []u8): Bool {

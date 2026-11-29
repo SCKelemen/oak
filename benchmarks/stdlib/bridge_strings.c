@@ -56,10 +56,52 @@ static void teardown(void) {
   decimal_values = NULL;
 }
 
+enum { record_width = 1024 };
+static uint8_t end_pattern[] = {0xc3, 0xa9, '/', 'o', 'a', 'k'};
+static string *match_rows, match_pattern;
+static uint8_t *match_storage;
+static size_t match_count;
+
+// The C bridge owns the backing storage. Admit each immutable string once in setup.
+static string checked_string(uint8_t *data, size_t len) {
+  if (!oak_bench_utf8_validate((oak_view_u8){data, (u32)len})) abort();
+  return (string){data, (u32)len};
+}
+
+static void match_setup(double scale) {
+  match_count = bench_scaled(scale, 16384);
+  match_rows = bench_alloc(match_count * sizeof *match_rows);
+  match_storage = bench_alloc(match_count * record_width);
+  match_pattern = checked_string(end_pattern, sizeof end_pattern);
+  for (size_t i = 0; i < match_count; i++) {
+    uint8_t *row = match_storage + i * record_width;
+    for (size_t j = 0; j < record_width; j += 2) { row[j] = 0xc3; row[j+1] = 0xa9; }
+    size_t at = i % 2 ? record_width - sizeof end_pattern : 0;
+    memcpy(row + at, end_pattern, sizeof end_pattern);
+    if (i % 4 >= 2) row[at + sizeof end_pattern - 1] = 'x';
+    match_rows[i] = checked_string(row, record_width);
+  }
+  bench_workloads[4].items = match_count;
+  bench_workloads[4].bytes = match_count * sizeof end_pattern;
+}
+
+static uint64_t run_match(int backend) {
+  uint64_t sum = 0;
+  for (size_t i = 0; i < match_count; i++) {
+    Bool suffix = (Bool)(i % 2);
+    Bool hit = backend ? oak_bench_checked_end(oak_str_bytes(match_rows[i]), oak_str_bytes(match_pattern), suffix)
+                       : oak_bench_match_end(match_rows[i], match_pattern, suffix);
+    sum = 31 * sum + hit;
+  }
+  return sum;
+}
+static void match_teardown(void) { free(match_rows); free(match_storage); }
+
 BenchWorkload bench_workloads[] = {
   { "strings/utf8_validate", { "oak" }, 1, strings_setup, run_validate, teardown, 0, 0 },
   { "strings/utf8_scan", { "oak" }, 1, strings_setup, run_scan, teardown, 0, 0 },
   { "strings/parse_u64", { "oak" }, 1, strings_setup, run_parse, teardown, 0, 0 },
   { "strings/append_u64", { "oak" }, 1, strings_setup, run_append, teardown, 0, 0 },
+  { "strings/match_ends", { "oak", "oak_checked_views" }, 2, match_setup, run_match, match_teardown, 0, 0 },
 };
-const int bench_workload_count = 4;
+const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

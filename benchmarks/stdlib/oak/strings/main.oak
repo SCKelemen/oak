@@ -58,4 +58,10 @@ pub bench_append_u64: (values: []u64, dst: [*]u8): u32 {
   builder.status == u32(0) ? builder.length | u32(0)
 }
 
+pub bench_match_end: (src: string, pattern: string, suffix: Bool): Bool =
+  suffix ? strings.has_suffix(src, pattern) | strings.has_prefix(src, pattern)
+
+pub bench_checked_end: (src: []u8, pattern: []u8, suffix: Bool): Bool =
+  suffix ? strings.text_has_suffix(src, pattern) | strings.text_has_prefix(src, pattern)
+
 main: (): i32 = 0

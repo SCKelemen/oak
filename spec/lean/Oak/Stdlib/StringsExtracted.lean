@@ -1028,10 +1028,6 @@ def utf32_to_utf16 (dst : Array UInt16) (src : Array UInt32) (fuel : Nat) : Opti
       pure (r5, dst)))
   pure (r3, dst)
 
-def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
-  let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
-  pure ()
-
 def block_equal (left : Array UInt8) (right : Array UInt8) (i : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (!(Oak.Simd.Bytes16.any (Oak.Simd.Bytes16.xorMask (Oak.Simd.Bytes16.load left i) (Oak.Simd.Bytes16.load right i))))
 
@@ -1068,6 +1064,45 @@ def equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool
     else (do
       pure false))
   pure r1
+
+def match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
+  let r2 ← (
+    if r1 then (do
+      let r3 ← equal (src.extract offset.toNat (offset.toNat + (needle.size.toUInt32).toNat)) needle fuel
+      pure r3)
+    else (do
+      pure false))
+  pure r2
+
+def has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← match_at src prefix_ (0 : UInt32) fuel
+  pure r1
+
+def strings_has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← has_prefix src prefix_ fuel
+  pure r1
+
+def has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← (
+    if (decide ((suffix.size.toUInt32) <= (src.size.toUInt32))) then (do
+      let r2 ← equal (src.extract ((src.size.toUInt32) - (suffix.size.toUInt32)).toNat (((src.size.toUInt32) - (suffix.size.toUInt32)).toNat + (suffix.size.toUInt32).toNat)) suffix fuel
+      pure r2)
+    else (do
+      pure false))
+  pure r1
+
+def strings_has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
+  let r1 ← has_suffix src suffix fuel
+  pure r1
+
+def strings_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← match_at src needle offset fuel
+  pure r1
+
+def text_require (src : Array UInt8) (fuel : Nat) : Option (Unit) := do
+  let () ← (if (Oak.Utf8Exec.valid src) then pure () else none)
+  pure ()
 
 def text_equal (left : Array UInt8) (right : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← text_require left fuel
@@ -1118,22 +1153,8 @@ def text_equal_ascii_fold (left : Array UInt8) (right : Array UInt8) (fuel : Nat
   let (same, i) ← text_equal_ascii_fold.loop1 left right same i fuel
   pure same
 
-def match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
-  let r1 ← range_fits (src.size.toUInt32) offset (needle.size.toUInt32) fuel
-  let r2 ← (
-    if r1 then (do
-      let r3 ← equal (src.extract offset.toNat (offset.toNat + (needle.size.toUInt32).toNat)) needle fuel
-      pure r3)
-    else (do
-      pure false))
-  pure r2
-
 def text_match_at (src : Array UInt8) (needle : Array UInt8) (offset : UInt32) (fuel : Nat) : Option (Bool) := do
   let r1 ← match_at src needle offset fuel
-  pure r1
-
-def has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
-  let r1 ← match_at src prefix_ (0 : UInt32) fuel
   pure r1
 
 def text_has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : Option (Bool) := do
@@ -1141,15 +1162,6 @@ def text_has_prefix (src : Array UInt8) (prefix_ : Array UInt8) (fuel : Nat) : O
   let r2 ← text_require prefix_ fuel
   let r3 ← has_prefix src prefix_ fuel
   pure r3
-
-def has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
-  let r1 ← (
-    if (decide ((suffix.size.toUInt32) <= (src.size.toUInt32))) then (do
-      let r2 ← equal (src.extract ((src.size.toUInt32) - (suffix.size.toUInt32)).toNat (((src.size.toUInt32) - (suffix.size.toUInt32)).toNat + (suffix.size.toUInt32).toNat)) suffix fuel
-      pure r2)
-    else (do
-      pure false))
-  pure r1
 
 def text_has_suffix (src : Array UInt8) (suffix : Array UInt8) (fuel : Nat) : Option (Bool) := do
   let r1 ← text_require src fuel

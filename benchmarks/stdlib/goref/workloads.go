@@ -493,8 +493,24 @@ func uuidV7Monotonic() uint64 {
 
 var utf8Text, decimalText, decimalOut []byte
 var decimalValues []uint64
+var matchRows []string
+var endPattern = "é/oak"
 
 func stringsSetup(scale float64) {
+	matchRows = make([]string, scaled(scale, 16384))
+	row := []byte(strings.Repeat("é", 512))
+	for i := range matchRows {
+		at := 0
+		if i%2 != 0 {
+			at = len(row) - len(endPattern)
+		}
+		copy(row[at:], endPattern)
+		if i%4 >= 2 {
+			row[at+len(endPattern)-1] = 'x'
+		}
+		matchRows[i] = string(row)
+		copy(row[at:], "ééé")
+	}
 	utf8Text = fillUTF8(scaled(scale, 32<<20), 8)
 	n := scaled(scale, 1000000)
 	decimalValues = fillDecimals(n, 9)
@@ -502,12 +518,31 @@ func stringsSetup(scale float64) {
 	decimalOut = make([]byte, 0, n*21)
 	for _, w := range workloads {
 		switch w.name {
+		case "strings/match_ends":
+			w.items, w.bytes = uint64(len(matchRows)), uint64(len(matchRows)*len(endPattern))
 		case "strings/utf8_validate", "strings/utf8_scan":
 			w.items, w.bytes = uint64(len(utf8Text)), uint64(len(utf8Text))
 		case "strings/parse_u64", "strings/append_u64":
 			w.items, w.bytes = uint64(n), uint64(len(decimalText))
 		}
 	}
+}
+
+func matchEnds() uint64 {
+	var sum uint64
+	for i, row := range matchRows {
+		var hit bool
+		if i%2 == 0 {
+			hit = strings.HasPrefix(row, endPattern)
+		} else {
+			hit = strings.HasSuffix(row, endPattern)
+		}
+		sum *= 31
+		if hit {
+			sum++
+		}
+	}
+	return sum
 }
 
 func utf8Validate() uint64 {
@@ -746,6 +781,7 @@ func init() {
 	// one call over the whole buffer.
 	register("uuid/v4_batch", "go", uuidSetup, uuidV4)
 	register("uuid/v7_monotonic_batch", "go", uuidSetup, uuidV7Monotonic)
+	register("strings/match_ends", "go", stringsSetup, matchEnds)
 	register("strings/utf8_validate", "go", stringsSetup, utf8Validate)
 	register("strings/utf8_scan", "go", stringsSetup, utf8Scan)
 	register("strings/parse_u64", "go", stringsSetup, parseU64)
