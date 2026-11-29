@@ -1169,7 +1169,7 @@ def prefix_len.loop1 (left : Array UInt8) (right : Array UInt8) (n : UInt32) (i 
   | 0 => none
   | fuel + 1 => do
     let r1 ← (
-      if (decide ((n - i) >= (16 : UInt32))) then (do
+      if ((decide (n >= (16 : UInt32))) && (decide (i <= (n - (16 : UInt32))))) then (do
         let r2 ← block_equal left right i fuel
         pure r2)
       else (do

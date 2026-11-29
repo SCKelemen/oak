@@ -31,7 +31,7 @@ block_equal: (left: []u8, right: []u8, i: u32): Bool =
 // the first unequal byte within the block or tail where the scan stopped.
 prefix_len: (left: []u8, right: []u8, n: u32): u32 {
   i: u32 = 0
-  while n - i >= u32(16) && block_equal(left, right, i) {
+  while n >= u32(16) && i <= n - u32(16) && block_equal(left, right, i) {
     i = i + u32(16)
   }
   while i < n && left[i] == right[i] {

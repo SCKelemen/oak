@@ -92,16 +92,18 @@ private theorem equal_blocks (a b : Array UInt8) (n k : UInt32) (hk : k ≤ n)
   | zero => omega
   | succ f ih =>
     rw [prefix_len.loop1]
-    by_cases room16 : (16 : UInt32) ≤ n - i
-    · simp only [room16, decide_true, ↓reduceIte, block_equal,
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    by_cases room16 : (16 : UInt32) ≤ n ∧ i ≤ n - 16
+    · simp only [if_pos room16, block_equal,
         pure_bind, Bool.not_eq_true']
       split
       · rename_i clear
         have ik := UInt32.le_iff_toNat_le.mp hi
         have kn := UInt32.le_iff_toNat_le.mp hk
-        have room := UInt32.le_iff_toNat_le.mp room16
-        rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by omega))] at room
-        change 16 ≤ n.toNat - i.toNat at room
+        have room := UInt32.le_iff_toNat_le.mp room16.2
+        rw [UInt32.toNat_sub_of_le _ _ room16.1] at room
+        change i.toNat ≤ n.toNat - 16 at room
+        have atLeast : 16 ≤ n.toNat := UInt32.le_iff_toNat_le.mp room16.1
         have next : (i + 16).toNat = i.toNat + 16 := by
           rw [UInt32.toNat_add, show (16 : UInt32).toNat = 16 by decide]
           have := n.toNat_lt
