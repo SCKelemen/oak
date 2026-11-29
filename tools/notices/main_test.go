@@ -277,7 +277,7 @@ func TestInventory(t *testing.T) {
 	}
 
 	// A file without a rule stops the run and is named.
-	for _, extra := range []string{"oakfmt", "LICENSE", "oak-libs/linux/arm64/libextra.a", "oak-libs/liboaknet.a"} {
+	for _, extra := range []string{"oakfmt", "runtime.wasm", "oak-libs/linux/arm64/libextra.a", "oak-libs/liboaknet.a"} {
 		files := map[string]string{extra: "new"}
 		for name, text := range staged {
 			files[name] = text
@@ -799,6 +799,9 @@ func TestArchiveCarriesTheNoticesOfItsContents(t *testing.T) {
 		}
 	}
 	t.Logf("%d components, %d files under licenses/, %d bytes of notices", len(named), len(copies), len(notices))
+	if t.Failed() {
+		return
+	}
 
 	// The check above is not vacuous: without a module's license text in
 	// the notices, or with a module that ships none, it reports the module.
