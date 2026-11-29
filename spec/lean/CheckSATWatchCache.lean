@@ -20,7 +20,7 @@ private def input : Array UInt32 :=
     0,3,5, 3,2,1, 0,2,4,2,5,0,
     0,SAT_NONE,1,SAT_NONE,SAT_NONE,3,SAT_NONE,SAT_NONE,
     SAT_NONE,2,SAT_NONE,SAT_NONE,SAT_NONE,SAT_NONE,
-    2,3,5,2,77,88, 2,2,2, 3,0,0,1]
+    2,3,5,2,77,88, 2,2,2, 3,0,0,1,0,0]
 
 private def s := Queue.initial l input
 private def w : Watch := ⟨0,0,SAT_NONE,2,0,0,3,2⟩
@@ -94,8 +94,67 @@ example : sat_propagate.loop3 l bad 0 SAT_NONE 0 SAT_NONE false 0 0 3 1 2 2 =
     some (badMoved,true,0,2) ∧ cached l (badMoved.setIfInBounds 48 2) 2 ≠
       opposite l (badMoved.setIfInBounds 48 2) 2 := by decide +kernel
 
+-- Enqueue touches an assignment, a trail entry, and its state; the wrong
+-- sibling cache in the input stays wrong and the other pair stays exact.
+private def enqueued := (((input.setIfInBounds 2 1).setIfInBounds 10 1).setIfInBounds 13 4).setIfInBounds 54 2
+private theorem enq : sat_enqueue l input 4 1 2 = some ((),enqueued) := by decide +kernel
+private theorem room : SATEnqueue.Ready l input 4 := by constructor <;> decide +kernel
+example : cached l enqueued 2 = opposite l enqueued 2 ∧ cached l enqueued 1 ≠ opposite l enqueued 1 := by
+  obtain ⟨_,cache,words⟩ := enqueue_frame layout db room enq
+  have a : Watched l input 2 := by unfold Watched; decide +kernel
+  have b : Watched l input 1 := by unfold Watched; decide +kernel
+  rw [cache 2 (by decide),words 2 a,cache 1 (by decide),words 1 b]
+  decide +kernel
+
+-- Row 0 initially has no installed nodes and both cache words are bad.
+-- Inserting watch 1 links it ahead of the existing node 2 on literal 2.
+private def fresh := (((input.setIfInBounds 28 SAT_NONE).setIfInBounds 30 2).setIfInBounds 42 99).setIfInBounds 43 99
+private def first := (((fresh.setIfInBounds 48 2).setIfInBounds 36 SAT_NONE).setIfInBounds 28 0).setIfInBounds 42 2
+private def both := ((first.setIfInBounds 37 2).setIfInBounds 30 1).setIfInBounds 43 0
+private theorem firstRun : sat_watch l fresh 0 0 1 = some ((),first) := by decide +kernel
+private theorem secondRun : sat_watch l first 0 1 1 = some ((),both) := by decide +kernel
+
+example : cached l fresh 0 ≠ opposite l fresh 0 ∧ cached l fresh 1 ≠ opposite l fresh 1 ∧
+    cached l first 0 = opposite l first 0 ∧ cached l first 1 ≠ opposite l first 1 ∧
+    cached l both 0 = opposite l both 0 ∧ cached l both 1 = opposite l both 1 ∧
+    cached l both 2 = cached l fresh 2 := by decide +kernel
+
+-- Apply the abstract two-installation result directly to the two runs.
+example : Exact l both := by
+  have roomLayout (m : Array UInt32) (same : m.size = input.size) : ActiveDB.Layout l m := by
+    obtain ⟨⟨⟨s,h,n,b,space⟩,st,len,sc,cur⟩,a,ts,tl,state,room⟩ := layout
+    exact ⟨⟨⟨s,h,n,b,same ▸ space⟩,st,len,sc,⟨same ▸ cur.1,cur.2⟩⟩,a,ts,tl,state,same ▸ room⟩
+  have fl := roomLayout fresh (by decide +kernel)
+  have il := roomLayout first (by decide +kernel)
+  have fd : ActiveDB.RepresentedDB l fresh := by
+    refine ⟨by decide +kernel,?_,?_⟩
+    · intro i h; rcases three h with rfl | rfl | rfl <;> decide +kernel
+    · intro i j hi hj ne
+      rcases three hi with rfl | rfl | rfl <;> rcases three hj with rfl | rfl | rfl <;>
+        first | contradiction | decide +kernel
+  have a := install fl fd (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel) firstRun
+  have b := install il (a.headers.transport fd) (by decide +kernel) (by decide +kernel) (by decide) (by decide +kernel) secondRun
+  apply a.pair b fd
+  intro q ⟨live,wide⟩ ne0 ne1
+  have h := three (i := owner q) live
+  have half : (owner q).toNat = q.toNat / 2 := by
+    simp only [owner,UInt32.toNat_shiftRight,Nat.shiftRight_eq_div_pow]; rfl
+  have eq0 : q.toNat ≠ 0 := fun eq => ne0 (UInt32.toNat_inj.mp eq)
+  have eq1 : q.toNat ≠ 1 := fun eq => ne1 (UInt32.toNat_inj.mp eq)
+  rcases h with h | h | h
+  · rw [h] at half
+    change 0 = _ at half; omega
+  · rw [h] at half
+    change 1 = _ at half
+    have nums : q.toNat = 2 ∨ q.toNat = 3 := by omega
+    have cases : q = 2 ∨ q = 3 := nums.imp UInt32.toNat_inj.mp UInt32.toNat_inj.mp
+    rcases cases with rfl | rfl <;> decide +kernel
+  · rw [h] at wide
+    exact False.elim ((by decide +kernel : ¬2 ≤ ActiveDB.width l fresh 2) wide)
+
 run_cmd do
-  for n in [``Exact.read,``Update.agreement,``Update.preserves,``replacement,``replacement_preserves] do
+  for n in [``Exact.read,``Update.agreement,``Update.preserves,``replacement,``replacement_preserves,
+      ``enqueue_frame,``enqueue_exact_iff,``steps_preserve,``Installation.pair,``install] do
     for axiomName in ← Lean.collectAxioms n do
       unless [``propext,``Classical.choice,``Quot.sound].contains axiomName do
         throwError "{n} depends on nonstandard axiom {axiomName}"
