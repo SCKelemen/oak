@@ -240,3 +240,10 @@ After monomorphization, generic functions become direct C functions with no vtab
 4. **Multiple memberships** - One type can participate in multiple lists
 5. **No hidden costs** - Everything explicit, no runtime surprises
 
+## Status
+
+This document is a design sketch in an earlier surface syntax; pointer-typed
+hooks (`*T` fields) and the hook interface are not what the compiler
+implements today. The shipped intrusive library is index-linked and lives
+in the standard library: see "Intrusive containers" in `stdlib/README.md`
+(`import("intrusive")`).

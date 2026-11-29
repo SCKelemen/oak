@@ -1025,6 +1025,9 @@ func valuesEqual(left, right object.Object) bool {
 	case *object.U128:
 		r, ok := right.(*object.U128)
 		return ok && l.Equal(r)
+	case *object.Float:
+		r, ok := right.(*object.Float)
+		return ok && l.Value == r.Value
 	case *object.String:
 		r, ok := right.(*object.String)
 		return ok && l.Value == r.Value

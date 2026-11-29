@@ -257,7 +257,9 @@ keeps the public compatibility and word-encoding surface. The Oak kernel
 `prove/solver/lrat.oak` checks caller-owned word views and scratch arrays.
 Its header must describe the whole view, including the complete step suffix;
 all literal words must name declared variables even after a tautology is
-detected. Input counts are checked with subtraction before endpoint addition,
+detected. Every supplied hint must also name a live clause. A tautological
+target needs no propagation and can omit its hints. The extracted hint scan
+satisfies this rule by `Oak.LRATRUP.settled_hints_live`. Input counts are checked with subtraction before endpoint addition,
 and an output span shorter than three words returns `LRAT_CAPACITY` without
 writing it. `TestLRATKernelRawWords` sends raw records directly through the
 compiled Oak implementation, bypassing the Go encoder and allocating driver,

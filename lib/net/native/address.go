@@ -132,14 +132,32 @@ func lookupIP(resolver ipResolver, host string, family uint32, dst []ipValue, ti
 	if err != nil {
 		return 0, resolverError(err)
 	}
-	if len(addrs) == 0 {
-		return 0, noAddress
+	// A mapped AAAA record has the same family as its numeric spelling after
+	// unmapping. Check capacity before publishing any matching addresses.
+	matches := func(a netip.Addr) bool {
+		a = a.Unmap()
+		return family == 0 || family == 4 && a.Is4() || family == 6 && a.Is6()
 	}
 	if len(addrs) > len(dst) {
-		return 0, tooLarge
+		count := 0
+		for _, a := range addrs {
+			if matches(a) {
+				count++
+				if count > len(dst) {
+					return 0, tooLarge
+				}
+			}
+		}
 	}
-	for i, a := range addrs {
-		dst[i] = encodeIP(a.Unmap())
+	i := 0
+	for _, a := range addrs {
+		if matches(a) {
+			dst[i] = encodeIP(a.Unmap())
+			i++
+		}
 	}
-	return len(addrs), nil
+	if i == 0 {
+		return 0, noAddress
+	}
+	return i, nil
 }

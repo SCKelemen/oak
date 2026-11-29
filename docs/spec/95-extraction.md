@@ -1039,6 +1039,39 @@ the compiler compiles, up to the extractor and the compiler being correct:
 All of these hold with `propext`, `Classical.choice`, and `Quot.sound` at
 most; the kernel-decided facts use no axioms.
 
+- `Oak/Stdlib/IntrusiveListLaws.lean` over `IntrusiveExtracted.lean`, with
+  the abstract ring model `Oak/Stdlib/IntrusiveRing.lean`: for every hook
+  array, index and fuel. `Ring links` is the whole-array invariant (`next`
+  and `prev` are inverse bijections on the indices: a disjoint union of
+  rings) and `ListAt links s xs` says the list with sentinel `s` denotes
+  the sequence `xs`. `links_init_spec` establishes both; `ring_unlink`,
+  `InsertedAfter.ring` and `ring_splice` preserve the invariant;
+  `list_push_front_refines` (cons), `list_push_back_refines` (snoc),
+  `list_insert_after_refines`, `list_insert_before_refines`,
+  `unlink_refines` (removes exactly that element), `list_pop_front_cons`,
+  `list_pop_back_snoc` and `list_splice_refines` (append at a split point)
+  are the refinements; `unlink_frame`, `InsertedAfter.frame`,
+  `unlink_hooks_frame` are the frames; `unlink_noop` is totality of the
+  auto-unlink; the `list_try_*` theorems characterize safe mode (the error
+  and an unchanged array, or `Ok` and the normal-mode result). The loops
+  `list_reverse`, `list_sort`, `list_merge` are decided by `native_decide`
+  on every permutation of up to five elements under every assignment of
+  three keys (`Decided.list_sort_is_stable_sort` and its neighbors), not
+  proved universally.
+- `Oak/Stdlib/IntrusiveTreeLaws.lean`: a hand model (inductive tree with
+  the red-black invariant) proving `rb_height_bound` (height at most
+  `2 * log2 (n + 1)`) and that rotations preserve the in-order sequence;
+  on the extraction, the safe-mode error frames (`rb_try_*`) universally
+  and, decided by `native_decide`, every insertion order of up to five
+  elements followed by every removal order keeps `rb_validate` true and
+  the in-order walk equal to the sorted-multiset model after each
+  operation. There is no refinement from the extracted
+  insert and erase to the hand model.
+- `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
+  the hash set and the heap universally; heap push, erase by handle,
+  decrease-key, pop order and `heap_build` decided on every push order of
+  up to five elements.
+
 ## 7. Next
 
 - The SHA-256 and CRC-32C

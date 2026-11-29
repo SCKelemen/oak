@@ -1,0 +1,622 @@
+// Layout and bulk-operation comparisons for the intrusive package. Every
+// workload has an "oak" form through the package's simple operations and
+// one or two variants (hooks embedded in the element record, an implicit
+// array layout, a bulk operation) that must return the same checksum.
+package main
+
+import("intrusive")
+import("sort")
+import("hash_table")
+
+SEED: u64 = 14695981039346656037
+
+fnv: (acc: u64, v: u64): u64 = (acc ^ v) * u64(1099511628211)
+
+// ---- list: hooks in a parallel array (the package) ----------------------------
+
+// The list holds len(order) elements in the given order; the sentinel is
+// hook len(order).
+pub bench_soa_build: (links: [*]intrusive.Link, order: []u32): () {
+  n: u32 = len(order)
+  intrusive.list_init(links, n)
+  k: u32 = 0
+  while k < n {
+    intrusive.list_push_back(links, n, order[k])
+    k = k + u32(1)
+  }
+}
+
+pub bench_soa_traverse: (links: [*]intrusive.Link): u64 {
+  n: u32 = len(links) - u32(1)
+  acc: u64 = SEED
+  x: u32 = intrusive.list_next(links, n)
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = intrusive.list_next(links, x)
+  }
+  acc
+}
+
+// payload holds `stride` u64 words per element; the walk reads the first.
+pub bench_soa_traverse_read: (links: [*]intrusive.Link, payload: []u64, stride: u32): u64 {
+  n: u32 = len(links) - u32(1)
+  acc: u64 = SEED
+  x: u32 = intrusive.list_next(links, n)
+  while x != n {
+    acc = fnv(acc, payload[x * stride])
+    x = intrusive.list_next(links, x)
+  }
+  acc
+}
+
+// Build, then unlink and push to the front every element named by touch;
+// the checksum is the first 1024 elements of the result.
+pub bench_soa_churn: (links: [*]intrusive.Link, order: []u32, touch: []u32): u64 {
+  n: u32 = len(order)
+  bench_soa_build(links, order)
+  m: u32 = len(touch)
+  k: u32 = 0
+  while k < m {
+    j: u32 = touch[k]
+    intrusive.list_erase(links, j)
+    intrusive.list_push_front(links, n, j)
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  x: u32 = intrusive.list_next(links, n)
+  steps: u32 = 0
+  while x != n && steps < u32(1024) {
+    acc = fnv(acc, u64(x))
+    x = intrusive.list_next(links, x)
+    steps = steps + u32(1)
+  }
+  acc
+}
+
+// ---- list: hooks inside the element record -------------------------------------
+// A benchmark-local list over a record with an embedded
+// `link: intrusive.Link` and a `value: u64`, reached as nodes[i].link the way
+// the legacy prelude's dlist reaches nodes[i].dlist. Records of 24, 72 and
+// 264 bytes: an 8-byte hook plus 16, 64 and 256 bytes of payload. The three
+// copies are textual: one generic template over the record type is refused
+// at its second instantiation ("cannot reuse authority at incompatible
+// type", typechecker/genericfn.go), so a program can embed the hook in one
+// record type per template.
+
+pub Rec16: type = struct { link: intrusive.Link, value: u64, rest: [1]u64 }
+pub Rec64: type = struct { link: intrusive.Link, value: u64, rest: [7]u64 }
+pub Rec256: type = struct { link: intrusive.Link, value: u64, rest: [31]u64 }
+
+pub bench_aos16_build: (nodes: [*]Rec16, order: []u32): () {
+  n: u32 = len(order)
+  nodes[n].link = intrusive.Link { next: n, prev: n }
+  k: u32 = 0
+  while k < n {
+    i: u32 = order[k]
+    before: u32 = nodes[n].link.prev
+    nodes[i].link = intrusive.Link { next: n, prev: before }
+    nodes[before].link.next = i
+    nodes[n].link.prev = i
+    k = k + u32(1)
+  }
+}
+
+pub bench_aos16_traverse: (nodes: [*]Rec16): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos16_traverse_read: (nodes: [*]Rec16): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, nodes[x].value)
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos16_churn: (nodes: [*]Rec16, order: []u32, touch: []u32): u64 {
+  n: u32 = len(order)
+  bench_aos16_build(nodes, order)
+  m: u32 = len(touch)
+  k: u32 = 0
+  while k < m {
+    j: u32 = touch[k]
+    node: intrusive.Link = nodes[j].link
+    nodes[node.prev].link.next = node.next
+    nodes[node.next].link.prev = node.prev
+    after: u32 = nodes[n].link.next
+    nodes[j].link = intrusive.Link { next: after, prev: n }
+    nodes[after].link.prev = j
+    nodes[n].link.next = j
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  steps: u32 = 0
+  while x != n && steps < u32(1024) {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+    steps = steps + u32(1)
+  }
+  acc
+}
+
+pub bench_aos64_build: (nodes: [*]Rec64, order: []u32): () {
+  n: u32 = len(order)
+  nodes[n].link = intrusive.Link { next: n, prev: n }
+  k: u32 = 0
+  while k < n {
+    i: u32 = order[k]
+    before: u32 = nodes[n].link.prev
+    nodes[i].link = intrusive.Link { next: n, prev: before }
+    nodes[before].link.next = i
+    nodes[n].link.prev = i
+    k = k + u32(1)
+  }
+}
+
+pub bench_aos64_traverse: (nodes: [*]Rec64): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos64_traverse_read: (nodes: [*]Rec64): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, nodes[x].value)
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos64_churn: (nodes: [*]Rec64, order: []u32, touch: []u32): u64 {
+  n: u32 = len(order)
+  bench_aos64_build(nodes, order)
+  m: u32 = len(touch)
+  k: u32 = 0
+  while k < m {
+    j: u32 = touch[k]
+    node: intrusive.Link = nodes[j].link
+    nodes[node.prev].link.next = node.next
+    nodes[node.next].link.prev = node.prev
+    after: u32 = nodes[n].link.next
+    nodes[j].link = intrusive.Link { next: after, prev: n }
+    nodes[after].link.prev = j
+    nodes[n].link.next = j
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  steps: u32 = 0
+  while x != n && steps < u32(1024) {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+    steps = steps + u32(1)
+  }
+  acc
+}
+
+pub bench_aos256_build: (nodes: [*]Rec256, order: []u32): () {
+  n: u32 = len(order)
+  nodes[n].link = intrusive.Link { next: n, prev: n }
+  k: u32 = 0
+  while k < n {
+    i: u32 = order[k]
+    before: u32 = nodes[n].link.prev
+    nodes[i].link = intrusive.Link { next: n, prev: before }
+    nodes[before].link.next = i
+    nodes[n].link.prev = i
+    k = k + u32(1)
+  }
+}
+
+pub bench_aos256_traverse: (nodes: [*]Rec256): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos256_traverse_read: (nodes: [*]Rec256): u64 {
+  n: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  while x != n {
+    acc = fnv(acc, nodes[x].value)
+    x = nodes[x].link.next
+  }
+  acc
+}
+
+pub bench_aos256_churn: (nodes: [*]Rec256, order: []u32, touch: []u32): u64 {
+  n: u32 = len(order)
+  bench_aos256_build(nodes, order)
+  m: u32 = len(touch)
+  k: u32 = 0
+  while k < m {
+    j: u32 = touch[k]
+    node: intrusive.Link = nodes[j].link
+    nodes[node.prev].link.next = node.next
+    nodes[node.next].link.prev = node.prev
+    after: u32 = nodes[n].link.next
+    nodes[j].link = intrusive.Link { next: after, prev: n }
+    nodes[after].link.prev = j
+    nodes[n].link.next = j
+    k = k + u32(1)
+  }
+  acc: u64 = SEED
+  x: u32 = nodes[n].link.next
+  steps: u32 = 0
+  while x != n && steps < u32(1024) {
+    acc = fnv(acc, u64(x))
+    x = nodes[x].link.next
+    steps = steps + u32(1)
+  }
+  acc
+}
+
+// ---- tree: hooks beside a payload array (the package) -------------------------
+
+pub bench_tree_build: (nodes: [*]intrusive.TreeNode, keys: []u64): () {
+  n: u32 = len(keys)
+  intrusive.tree_init(nodes, n)
+  i: u32 = 0
+  while i < n {
+    intrusive.tree_node_init(nodes, i, keys[i])
+    intrusive.rb_insert_equal(nodes, n, i)
+    i = i + u32(1)
+  }
+}
+
+// Find, then read the first payload word of the element found.
+pub bench_tree_find_payload: (nodes: [*]intrusive.TreeNode, payload: []u64, stride: u32, queries: []u64, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    k: u32 = 0
+    while k < m {
+      x: u32 = intrusive.tree_find(nodes, h, queries[k])
+      acc = fnv(acc, x == intrusive.NIL ? u64(1) | payload[x * stride])
+      k = k + u32(1)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+pub bench_tree_scan_payload: (nodes: [*]intrusive.TreeNode, payload: []u64, stride: u32, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    x: u32 = intrusive.tree_first(nodes, h)
+    while x != intrusive.NIL {
+      acc = fnv(acc, payload[x * stride])
+      x = intrusive.tree_next(nodes, h, x)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// ---- implicit layouts ----------------------------------------------------------
+
+// tree_find over the same queries; the checksum is the key found, or 1.
+pub bench_find_tree: (nodes: [*]intrusive.TreeNode, queries: []u64, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    k: u32 = 0
+    while k < m {
+      x: u32 = intrusive.tree_find(nodes, h, queries[k])
+      acc = fnv(acc, x == intrusive.NIL ? u64(1) | intrusive.tree_key(nodes, x))
+      k = k + u32(1)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// Binary search of a sorted span (the stdlib's sort_lower_bound).
+pub bench_find_sorted_span: (sorted: []u64, queries: []u64, rounds: u32): u64 {
+  n: u32 = len(sorted)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    k: u32 = 0
+    while k < m {
+      at: u32 = sort.sort_lower_bound[u64](sorted, queries[k])
+      acc = fnv(acc, at < n && sorted[at] == queries[k] ? queries[k] | u64(1))
+      k = k + u32(1)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// Eytzinger layout (Khuong and Morin, "Array Layouts for Comparison-Based
+// Searching", 2017): the sorted keys in breadth-first order of the implicit
+// complete tree, tree[1..n]; the children of slot i are 2i and 2i + 1. The
+// descent is one compare and one shift per level; the lower bound is found
+// by undoing the trailing right turns.
+pub bench_find_eytzinger: (tree: []u64, queries: []u64, rounds: u32): u64 {
+  n: u32 = len(tree) - u32(1)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    k: u32 = 0
+    while k < m {
+      key: u64 = queries[k]
+      i: u32 = 1
+      while i <= n {
+        i = tree[i] < key ? i * u32(2) + u32(1) | i * u32(2)
+      }
+      while i & u32(1) != u32(0) {
+        i = i >> u32(1)
+      }
+      i = i >> u32(1)
+      acc = fnv(acc, i != u32(0) && tree[i] == key ? key | u64(1))
+      k = k + u32(1)
+    }
+    r = r + u32(1)
+  }
+  acc
+}
+
+// ---- bulk against a fold of singles --------------------------------------------
+
+tree_summary: (nodes: [*]intrusive.TreeNode, h: u32, acc: u64): u64 {
+  a: u64 = fnv(acc, u64(intrusive.tree_size(nodes, h)))
+  b: u64 = fnv(a, intrusive.tree_key(nodes, intrusive.tree_first(nodes, h)))
+  fnv(b, intrusive.tree_key(nodes, intrusive.tree_last(nodes, h)))
+}
+
+// keys are sorted. mode 0: n rb_insert_equal; 1: rb_build_sorted; 2:
+// rb_insert_after with the previous element as the finger.
+pub bench_tree_sorted_fill: (nodes: [*]intrusive.TreeNode, keys: []u64, order: []u32, mode: u32, rounds: u32): u64 {
+  n: u32 = len(keys)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    intrusive.tree_init(nodes, n)
+    i: u32 = 0
+    mode == u32(0) ? {
+      while i < n {
+        intrusive.tree_node_init(nodes, i, keys[i])
+        intrusive.rb_insert_equal(nodes, n, i)
+        i = i + u32(1)
+      }
+    }
+    mode == u32(1) ? {
+      while i < n {
+        intrusive.tree_node_init(nodes, i, keys[i])
+        i = i + u32(1)
+      }
+      intrusive.rb_build_sorted(nodes, n, order)
+    }
+    mode == u32(2) ? {
+      finger: u32 = intrusive.NIL
+      while i < n {
+        intrusive.tree_node_init(nodes, i, keys[i])
+        intrusive.rb_insert_after(nodes, n, finger, i)
+        finger = i
+        i = i + u32(1)
+      }
+    }
+    acc = tree_summary(nodes, n, acc)
+    r = r + u32(1)
+  }
+  acc
+}
+
+// The heap is left full; the next run starts over from heap_init.
+pub bench_heap_fill: (slots: [*]intrusive.HeapSlot, pos: [*]u32, items: []u32, keys: []u64, bulk: Bool): u64 {
+  n: u32 = len(keys)
+  intrusive.heap_init(slots)
+  bulk ? { intrusive.heap_build(slots, pos, items, keys) } | {
+    i: u32 = 0
+    while i < n {
+      intrusive.heap_push(slots, pos, i, keys[i])
+      i = i + u32(1)
+    }
+  }
+  fnv(fnv(SEED, u64(intrusive.heap_size(slots))), slots[1].key)
+}
+
+out_sum: (out: [*]u32, queries: []u64, acc: u64): u64 {
+  m: u32 = len(queries)
+  a: u64 = acc
+  k: u32 = 0
+  while k < m {
+    a = fnv(a, out[k] == intrusive.NIL ? u64(1) | queries[k])
+    k = k + u32(1)
+  }
+  a
+}
+
+// Both forms write every result to out and then fold it.
+pub bench_tree_find_out: (nodes: [*]intrusive.TreeNode, queries: []u64, out: [*]u32, batch: Bool, rounds: u32): u64 {
+  h: u32 = len(nodes) - u32(1)
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  r: u32 = 0
+  while r < rounds {
+    batch ? { intrusive.tree_find_batch(nodes, h, queries, out) } | {
+      k: u32 = 0
+      while k < m {
+        out[k] = intrusive.tree_find(nodes, h, queries[k])
+        k = k + u32(1)
+      }
+    }
+    acc = out_sum(out, queries, acc)
+    r = r + u32(1)
+  }
+  acc
+}
+
+pub bench_hash_build: (buckets: [*]u32, nodes: [*]intrusive.HashNode, hashes: []u64): () {
+  n: u32 = len(nodes)
+  intrusive.hash_buckets_init(buckets)
+  i: u32 = 0
+  while i < n {
+    intrusive.hash_node_init(nodes, i, hashes[i])
+    intrusive.hash_insert(buckets, nodes, i)
+    i = i + u32(1)
+  }
+}
+
+pub bench_hash_find_out: (buckets: [*]u32, nodes: [*]intrusive.HashNode, hashes: []u64, out: [*]u32): u64 {
+  m: u32 = len(hashes)
+  k: u32 = 0
+  while k < m {
+    out[k] = intrusive.hash_find(buckets, nodes, hashes[k])
+    k = k + u32(1)
+  }
+  out_sum(out, hashes, SEED)
+}
+
+// Open addressing with linear probing (stdlib hash_table) over the same
+// keys: no hooks and no chains, the keys live in the table.
+pub bench_open_build: (slots: [*]hash_table.HashSetSlot, keys: []u64): () {
+  n: u32 = len(keys)
+  i: u32 = 0
+  while i < n {
+    _ = hash_table.hash_set_insert(slots, keys[i])
+    i = i + u32(1)
+  }
+}
+
+pub bench_open_find: (slots: []hash_table.HashSetSlot, queries: []u64): u64 {
+  m: u32 = len(queries)
+  acc: u64 = SEED
+  k: u32 = 0
+  while k < m {
+    acc = fnv(acc, hash_table.hash_set_contains(slots, queries[k]) ? queries[k] | u64(1))
+    k = k + u32(1)
+  }
+  acc
+}
+
+// Build a list of n elements, then empty it in O(1) or with the O(n)
+// reset of every hook.
+pub bench_list_clear: (links: [*]intrusive.Link, unlink: Bool): u64 {
+  n: u32 = len(links) - u32(1)
+  intrusive.list_init(links, n)
+  i: u32 = 0
+  while i < n {
+    intrusive.list_push_back(links, n, i)
+    i = i + u32(1)
+  }
+  unlink ? { _ = intrusive.list_clear_unlink(links, n) } | { intrusive.list_clear(links, n) }
+  fnv(SEED, intrusive.list_is_empty(links, n) ? u64(n) | u64(0))
+}
+
+// Rehash the whole set into `to` and back into `from`.
+pub bench_hash_rehash: (from: [*]u32, to: [*]u32, nodes: [*]intrusive.HashNode): u64 {
+  intrusive.hash_buckets_init(to)
+  intrusive.hash_rehash_all(from, to, nodes)
+  intrusive.hash_buckets_init(from)
+  intrusive.hash_rehash_all(to, from, nodes)
+  fnv(SEED, u64(intrusive.hash_count(from, nodes)))
+}
+
+// ---- timers: hierarchical wheel against the addressable heap -------------------
+// Every tick arms eight timers (those of ids[] not already armed, at
+// now + 1 + delta), cancels four (if armed), and expires what is due. The
+// checksum is a commutative sum over (timer, tick) so the two structures,
+// which expire a tick's timers in different orders, agree.
+
+pub bench_timer_wheel: (links: [*]intrusive.Link, deadlines: [*]u64, ids: []u32, deltas: []u32, ticks: u32): u64 {
+  n: u32 = len(deadlines)
+  expired: u32 = n + intrusive.WHEEL_SENTINELS
+  state: [1]intrusive.Wheel
+  intrusive.links_init(links)
+  intrusive.wheel_init(span(&state), links, n, u64(0))
+  acc: u64 = SEED
+  at: u32 = 0
+  t: u32 = 0
+  while t < ticks {
+    now: u64 = u64(t)
+    a: u32 = 0
+    while a < u32(8) {
+      j: u32 = ids[at]
+      !intrusive.list_is_linked(links, j) ? { intrusive.wheel_add(span(&state), links, deadlines, j, now + u64(1) + u64(deltas[at])) }
+      at = at + u32(1)
+      a = a + u32(1)
+    }
+    a = u32(0)
+    while a < u32(4) {
+      intrusive.wheel_cancel(links, ids[at])
+      at = at + u32(1)
+      a = a + u32(1)
+    }
+    intrusive.wheel_tick(span(&state), links, deadlines, expired)
+    x: u32 = intrusive.list_pop_front(links, expired)
+    while x != intrusive.NIL {
+      acc = acc + intrusive.hash_mix(u64(x) ^ (now << u64(20)))
+      x = intrusive.list_pop_front(links, expired)
+    }
+    t = t + u32(1)
+  }
+  acc
+}
+
+pub bench_timer_heap: (slots: [*]intrusive.HeapSlot, pos: [*]u32, ids: []u32, deltas: []u32, ticks: u32): u64 {
+  intrusive.heap_init(slots)
+  intrusive.heap_hooks_init(pos)
+  acc: u64 = SEED
+  at: u32 = 0
+  t: u32 = 0
+  while t < ticks {
+    now: u64 = u64(t)
+    a: u32 = 0
+    while a < u32(8) {
+      j: u32 = ids[at]
+      !intrusive.heap_contains(pos, j) ? { intrusive.heap_push(slots, pos, j, now + u64(1) + u64(deltas[at])) }
+      at = at + u32(1)
+      a = a + u32(1)
+    }
+    a = u32(0)
+    while a < u32(4) {
+      j: u32 = ids[at]
+      intrusive.heap_contains(pos, j) ? { intrusive.heap_erase(slots, pos, j) }
+      at = at + u32(1)
+      a = a + u32(1)
+    }
+    while !intrusive.heap_is_empty(slots) && slots[1].key <= now {
+      x: u32 = intrusive.heap_pop(slots, pos)
+      acc = acc + intrusive.hash_mix(u64(x) ^ (now << u64(20)))
+    }
+    t = t + u32(1)
+  }
+  acc
+}
+
+main: (): i32 = 0

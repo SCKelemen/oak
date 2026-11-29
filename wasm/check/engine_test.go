@@ -22,8 +22,8 @@ func TestWasmEngineValidation(t *testing.T) {
 	}
 	var corpus []row
 	accepted := 0
-	add := func(data []byte, exact bool) {
-		_, err := Validate(data)
+	add := func(data []byte, profile string, exact bool) {
+		_, err := ValidateProfile(data, profile)
 		if err == nil {
 			accepted++
 		}
@@ -33,21 +33,24 @@ func TestWasmEngineValidation(t *testing.T) {
 		base := scalarFixture(tt.result, tt.code...)
 		// Type-indexed blocks and the named opcodes are valid Core Wasm,
 		// intentionally outside the profile: the implication stays one-way.
-		add(base, tt.name != "unsupported block index" && !strings.HasPrefix(tt.name, "outside profile"))
+		add(base, Profile, tt.name != "unsupported block index" && !strings.HasPrefix(tt.name, "outside profile"))
 		for i := range base {
 			for _, mask := range []byte{1, 0x40, 0x80, 0xff} {
 				mutated := append([]byte(nil), base...)
 				mutated[i] ^= mask
-				add(mutated, false)
+				add(mutated, Profile, false)
 			}
 		}
 	}
 	for _, tt := range multiValueFixtures() {
-		add(tt.data, true)
+		add(tt.data, Profile, true)
+	}
+	for _, tt := range tailCallFixtures() {
+		add(tt.data, TailCallProfile, true)
 	}
 	// Well-formed non-minimal signed LEB encodings must remain accepted.
-	add(scalarFixture(0x7f, 0x41, 0xaa, 0, 0x0b), true)
-	add(scalarFixture(0x7e, 0x42, 0xff, 0x7f, 0x0b), true)
+	add(scalarFixture(0x7f, 0x41, 0xaa, 0, 0x0b), Profile, true)
+	add(scalarFixture(0x7e, 0x42, 0xff, 0x7f, 0x0b), Profile, true)
 	data, err := json.Marshal(corpus)
 	if err != nil {
 		t.Fatal(err)
