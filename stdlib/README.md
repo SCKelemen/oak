@@ -1196,7 +1196,9 @@ the links live in a hook array the caller also owns, indexed by the same
 element index. New code should prefer this package to the prelude's
 `slist_*`/`dlist_*`/`min_heap_*` (which stay as they are): it unlinks by
 handle in O(1) without a search, lets one element be in several containers,
-has a safe mode, and its lists are proved against the extraction.
+has a safe mode, and its lists and the tree's queries, links, rotations and
+insert are proved against the extraction (see "Verification" below for
+what is and is not).
 
 The package imports nothing beyond the core prelude, so any package can
 build on it. It keeps no global state.
@@ -1515,10 +1517,43 @@ See the `intrusive` row of [VERIFICATION.md](VERIFICATION.md). In short:
 the doubly linked list's loop-free operations are proved for every hook
 array against the Lean extraction (the ring invariant is preserved; push,
 insert, unlink, pop and splice refine the sequence operation; the frame;
-safe mode); the list loops, the tree and the heap are decided on the
-extraction for every order of up to five elements (not proved for every
-input); everything is tested
-against independent models with `validate` after every operation.
+safe mode); the list loops and the heap are decided on the extraction for
+every order of up to five elements (not proved for every input);
+everything is tested against independent models with `validate` after
+every operation.
+
+For the red-black tree, `IntrusiveTreeRefinement.lean` proves statements
+about the extracted functions for every well-formed hook array, by
+induction over a binary-tree abstraction of the links (indices in range,
+parent links consistent, no hook reachable twice), with fuel bounds in the
+tree height:
+
+- the queries: `tree_first`, `tree_last`, `tree_next` and `tree_prev`
+  return the first, last, next and previous hook of the in-order sequence;
+  on a search tree `tree_find` returns a hook with the key exactly when
+  one exists and `tree_lower_bound`/`tree_upper_bound` return the first
+  hook whose key is not less/greater; `tree_select` and `tree_rank` agree
+  with positions in the in-order weight sequence for arbitrary weights,
+  given the count invariant with a total below 2^32;
+- the rotations keep well-formedness, the in-order sequence and the count
+  invariant, and change exactly the fields they name;
+- the link steps `tree_attach_after`, `tree_attach_before` and
+  `tree_link_equal` add exactly one element at the stated position and
+  keep the count invariant and the cached first element, and
+  `tree_set_weight` changes one weight and keeps the count invariant;
+- `rb_insert_equal`, `rb_link_after` and `rb_link_before`, fix-up
+  included, add exactly one element at the stated position and keep
+  well-formedness, the search order (for the key-ordered insert) and the
+  count invariant, and leave the header and the root black.
+
+Not proved for every tree: that the insert fix-up restores the red-black
+coloring (no red hook with a red child, equal black counts on every path),
+so the balance of the tree after an insert, unlike its order and counts,
+is decided for every order of up to five elements and tested beyond;
+`rb_insert_unique` and the hinted `rb_insert_after`; and erase
+(`tree_unlink`, the erase fix-up), which is decided for every order of up
+to five elements and tested beyond. The checkers `tree_validate` and
+`rb_validate` are not related to the Lean predicates.
 
 ## Intrusive lists and queues
 
