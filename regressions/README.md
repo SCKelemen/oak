@@ -210,3 +210,4 @@ in the same shape, so the corpus does not repeat them.
 | redteam-arith-types F6 and optimizer F1, the order of two calls in one argument list | `compiler/e2e_inline_evaluation_order_test.go`, `TestInlineOperandEvaluationOrder` |
 | prove-engine F1 | `solver_proof_origin_test.go`, `TestProofRowsRetainTheirSourceMeaning` |
 | prove-engine F6, types-as-proofs F2 | `prove/package_state_test.go`, `TestProofInputsExcludeHiddenPackageState`; `solver_package_state_test.go` |
+| type-system F3, `oak vet`, `oak doc`, `oak mod api`, the single-file mode and the REPL at the build's `int` | `prove_data_model_test.go`, `TestCommandsShareTheBuildDataModel` |

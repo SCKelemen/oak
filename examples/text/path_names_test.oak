@@ -36,6 +36,32 @@ check_path_clean_name: (src: []u8): () {
   parent: Bool = size >= u32(2) && cleaned[0] == u8(46) && cleaned[1] == u8(46) && (size == u32(2) || cleaned[2] == u8(47))
   local: Bool = n > u32(0) && raw[0] != u8(47) && !parent
   check_path_name(raw, local, local && is_valid_utf8(raw) && bytes.equal(raw, cleaned))
+  check_path_parts(raw)
+  split: path.PathSplit = path.path_split(raw)
+  dest: [512]u8
+  expected: [512]u8
+  actual_n: u32 = path.path_written(path.path_dir(span(&dest), raw))
+  expected_n: u32 = path.path_written(path.path_clean(span(&expected), raw[u32(0):split.dir.end]))
+  test_check(actual_n > u32(0) && bytes.equal(view(&dest)[u32(0):actual_n], view(&expected)[u32(0):expected_n]), u32(539))
+}
+
+// A forward walk remembers the beginning and end of each nonempty
+// component. All offsets are relative to the supplied view.
+check_path_parts: (src: []u8): () {
+  cut: u32 = u32(0)
+  start: u32 = u32(0)
+  end: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(src) {
+    src[i] == u8(47) ? { cut = i + u32(1) } | { start = cut; end = i + u32(1) }
+    i = i + u32(1)
+  }
+  end == u32(0) && len(src) > u32(0) ? { end = u32(1) }
+  split: path.PathSplit = path.path_split(src)
+  base: path.PathRange = path.path_base(src)
+  test_check(split.dir.start == u32(0) && split.dir.end == cut, u32(536))
+  test_check(split.file.start == cut && split.file.end == len(src), u32(537))
+  test_check(base.start == start && base.end == end, u32(538))
 }
 
 FuzzPathNames: (src: []u8): () { check_path_clean_name(src) }
@@ -74,7 +100,9 @@ SimPathNameWalk: (tape: []u8): () {
     ordinary = ordinary && pick == u8(0)
     local: Bool = n > u32(0) && storage[0] != u8(47) && !escaped
     valid: Bool = ordinary || (i == u32(0) && pick == u8(1))
-    check_path_name(view(&storage)[u32(0):n], local, valid)
+    current: []u8 = view(&storage)[u32(0):n]
+    check_path_name(current, local, valid)
+    check_path_parts(current)
     i = i + u32(1)
   }
 }

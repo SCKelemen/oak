@@ -142,6 +142,31 @@ theorem shiftLeft_then_right_eq_lowMask {w k : Nat} (hi : BitVec w)
   simp [lowMask, ← BitVec.getLsbD_eq_getElem, hiw, hnot, hbound,
     Bool.and_comm]
 
+/-- Both equal-count shift pairs preserve the requested low bits when the
+shift count fits in the part of the input discarded by truncation. These are
+the two unsigned bounds checked by the verifier's `stripLowMask`. -/
+theorem shiftPair_truncate {w bits k : Nat} (x : BitVec w)
+    (hbits : bits ≤ w) (hshift : k ≤ w - bits) :
+    ((x <<< k) >>> k).truncate bits = x.truncate bits ∧
+    ((x <<< k).sshiftRight k).truncate bits = x.truncate bits := by
+  constructor
+  · apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    have hkw : k < w := by omega
+    have hkeep : i < w - k := by omega
+    have hiw : i < w := by omega
+    rw [shiftLeft_then_right_eq_lowMask x hkw]
+    simp [lowMask, hi, hkeep, hiw]
+  · apply BitVec.eq_of_getLsbD_eq
+    intro i hi
+    have hiw : i < w := by omega
+    have hsource : k + i < w := by omega
+    have hsub : k + i - k = i := by omega
+    have hnot : ¬ k + i < k := by omega
+    simp [BitVec.getLsbD_sshiftRight, hi, hsource, hsub, hnot,
+      Nat.not_le_of_lt hiw]
+    exact (BitVec.getLsbD_eq_getElem hiw).symm
+
 /-- Packing `lo` below `hi` and shifting the packed word right recovers the
 masked high contribution when `lo` has no significant bits at or above `k`. -/
 theorem packed_shiftRight_eq_masked_hi {w k : Nat} (lo hi : BitVec w)

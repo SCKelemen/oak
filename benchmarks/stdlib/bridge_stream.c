@@ -92,9 +92,84 @@ static uint64_t write_blocks(int backend) {
 
 static void teardown_write(void) { free(input); free(output); }
 
+static void setup_headers(double scale) {
+  size_t frames = bench_scaled(scale, 65536);
+  length = frames * 61;
+  input = bench_alloc(length);
+  output = bench_alloc(length);
+  bench_fill_bytes(input, length, 42);
+  checked[0] = checked[1] = 0;
+  bench_workloads[3].items = frames;
+  bench_workloads[3].bytes = frames * 8;
+}
+
+static uint64_t headers_run(int backend) {
+  uint64_t sum = 0;
+  if (!checked[backend]) memset(output, 0, length);
+  if (backend == 0) {
+    sum = oak_positioned_headers((oak_view_u8){input, (u32)length},
+        (oak_span_u8){output, (u32)length});
+  } else {
+    for (size_t at = 0; at < length; at += 61) {
+      uint8_t header[4];
+      memcpy(header, input + at + 3, sizeof header);
+      memcpy(output + length - 61 - at + 3, header, sizeof header);
+      sum = sum * 31 + header[0] + header[3];
+    }
+  }
+  if (!checked[backend]) {
+    uint8_t expected[61] = {0};
+    for (size_t at = 0; at < length; at += 61) {
+      memcpy(expected + 3, input + length - 61 - at + 3, 4);
+      if (memcmp(output + at, expected, sizeof expected)) abort();
+    }
+    checked[backend] = 1;
+  }
+  return sum;
+}
+
+static void setup_limited_writes(double scale) {
+  size_t frames = bench_scaled(scale, 65536);
+  length = frames * 64;
+  input = bench_alloc(length);
+  output = bench_alloc(length);
+  bench_fill_bytes(input, length, 42);
+  checked[0] = checked[1] = 0;
+  uint64_t bytes = 0;
+  for (size_t at = 0; at < length; at += 64) bytes += input[at] % 65;
+  bench_workloads[4].items = frames;
+  bench_workloads[4].bytes = bytes;
+}
+
+static uint64_t limited_writes_run(int backend) {
+  if (!checked[backend]) memset(output, 0xa5, length);
+  uint64_t sum = 0;
+  if (backend == 0) {
+    sum = oak_limited_writes((oak_view_u8){input, (u32)length},
+        (oak_span_u8){output, (u32)length});
+  } else {
+    for (size_t at = 0; at < length; at += 64) {
+      size_t n = input[at] % 65;
+      memcpy(output + at, input + at, n);
+      sum = sum * 31 + n + output[at];
+    }
+  }
+  if (!checked[backend]) {
+    for (size_t at = 0; at < length; at += 64) {
+      size_t n = input[at] % 65;
+      if (memcmp(output + at, input + at, n)) abort();
+      for (size_t i = n; i < 64; ++i) if (output[at + i] != 0xa5) abort();
+    }
+    checked[backend] = 1;
+  }
+  return sum;
+}
+
 BenchWorkload bench_workloads[] = {
   {"stream/limited_frames", {"oak", "c_memcpy"}, 2, setup, run, teardown, 0, 0},
   {"stream/write_17", {"oak", "c_memcpy"}, 2, setup_small, write_blocks, teardown_write, 0, 0},
   {"stream/write_4096", {"oak", "c_memcpy"}, 2, setup_large, write_blocks, teardown_write, 0, 0},
+  {"stream/positioned_headers", {"oak", "c_memcpy"}, 2, setup_headers, headers_run, teardown_write, 0, 0},
+  {"stream/limited_writes", {"oak", "c_memcpy"}, 2, setup_limited_writes, limited_writes_run, teardown_write, 0, 0},
 };
 const int bench_workload_count = sizeof bench_workloads / sizeof bench_workloads[0];

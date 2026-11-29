@@ -5,7 +5,8 @@
 # bug is expected to survive, and says something about Algorithm 2: garbage
 # collecting an unacknowledged delta is masked by the full-state fallback
 # (it costs a full-state send, not correctness); it is caught as soon as the
-# fallback is weakened as well.
+# fallback is weakened as well. In CausalSync, where the log's base is kept
+# explicitly as the Oak code keeps it, the same bug is caught on its own.
 #
 #   spec/tla/crdt/check_mutations.sh
 set -euo pipefail
@@ -85,4 +86,40 @@ mutate "full-state fallback only on an empty buffer" DeltaReplication.tla \
 mutate "unacknowledged delta collected (masked by the fallback)" DeltaReplication.tla \
   'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n >= low}]' 'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n > low}]' \
   DRGCounter "Replicas = {1, 2};MaxOps = 2" "NoInvention SEC TypeProperty AckSound" ok
+# The causal delta anti-entropy layer (CausalSync.tla). Each bug is checked
+# against the statement it breaks, not against the whole list, so the table
+# says what the bug costs.
+cs_set="Replicas = {1, 2};Writers = {1};MaxOps = 3;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
+cs_two="Replicas = {1, 2};Writers = {1};MaxOps = 2;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
+cs_three="Replicas = {1, 2, 3};Writers = {1};MaxOps = 1;Elems = {1};SeenDurable = FALSE;Loss = FALSE;MaxFaults = 1"
+mutate "receiver applies an interval wherever it starts (no causal delta-merging check)" CausalSync.tla \
+  'Refuses(j, m) == m.lo > S[j][m.from]' 'Refuses(j, m) == FALSE' \
+  CSOrSet "$cs_set" "Bound" violated
+mutate "receiver applies an interval wherever it starts: the condition itself" CausalSync.tla \
+  'Refuses(j, m) == m.lo > S[j][m.from]' 'Refuses(j, m) == FALSE' \
+  CSOrSet "$cs_two" "CausalMerging" violated
+mutate "interval sent although the log starts after the acknowledged counter (no full-state fallback)" CausalSync.tla \
+  'Covers(i, lo) == base[i] <= lo' 'Covers(i, lo) == TRUE' \
+  CSOrSet "$cs_two" "SeenSound QuiescentEqual" violated
+mutate "log collected before the acknowledgement (one record too many)" CausalSync.tla \
+  'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n >= low}]' 'D'"'"' = [D EXCEPT ![i] = {e \in @ : e.n > low}]' \
+  CSOrSet "$cs_two" "SeenSound QuiescentEqual" violated
+mutate "interval acknowledged without being applied" CausalSync.tla \
+  'ELSE LET x == Join(X[j], m.d) IN' 'ELSE LET x == X[j] IN' \
+  CSOrSet "$cs_two" "SeenSound QuiescentEqual" violated
+mutate "a full state that changes the receiver does not cut its log" CausalSync.tla \
+  '/\ D'"'"' = [D EXCEPT ![j] = {}]
+                  /\ base'"'"' = [base EXCEPT ![j] = c[j] + 1]' '/\ UNCHANGED <<D, base>>' \
+  CSOrSet "$cs_three" "SeenSound QuiescentEqual" violated
+mutate "a crash loses the sequence number (the counter is not durable)" CausalSync.tla \
+  '/\ base'"'"' = [base EXCEPT ![i] = c[i]]
+  /\ A'"'"' = [A EXCEPT ![i] = [j \in Replicas |-> 0]]
+  /\ \/ UNCHANGED S
+     \/ ~SeenDurable /\ S'"'"' = [S EXCEPT ![i] = [j \in Replicas |-> 0]]
+  /\ UNCHANGED <<X, c, net, seen, log, Hist, causal>>' '/\ base'"'"' = [base EXCEPT ![i] = 0]
+  /\ c'"'"' = [c EXCEPT ![i] = 0]
+  /\ Hist'"'"' = [Hist EXCEPT ![i] = <<X[i]>>]
+  /\ A'"'"' = [A EXCEPT ![i] = [j \in Replicas |-> 0]]
+  /\ UNCHANGED <<X, S, net, seen, log, causal>>' \
+  CSOrSet "$cs_two" "QuiescentEqual" violated
 [ "$failures" -eq 0 ] || { echo "$failures mutations behaved unexpectedly" >&2; exit 1; }

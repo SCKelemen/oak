@@ -1,0 +1,12 @@
+// The planted-bug switch for this directory's simulation of the causal
+// delta anti-entropy layer (sync_test.oak). Zero selects the correct
+// receiver, which `oak test examples/crdt` must pass;
+// testrunner/crdt_sync_planted_test.go rewrites this constant and requires
+// SimCrdtSyncCausal to find the bug.
+//
+//   1 the receiver applies an interval wherever it starts: it skips the
+//     causal delta-merging condition (lo <= seen) and joins deltas whose
+//     predecessors it has not applied
+package main
+
+PLANT: u32 = 0

@@ -15,15 +15,12 @@ exactly their Unicode definitions for every `u32`; the three lookup tables
 hold exactly the lead classes, widths, and second-byte ranges of Unicode
 Table 3-7, for all 256 lead bytes; the kernel's verdict on one representative
 of each kind of row and of each ill-formed class. The ASCII run scan
-terminates at the first high byte or the view end. Both public scans have
-the specified empty-input results.
+terminates at the first high byte or the view end. The error offset is the
+view length for every ASCII suffix and every start at or past the end.
+Both public scans have the specified empty-input results.
 
-What is not proved here: the composition, that `utf8_sequence_width` is
-nonzero exactly on the well-formed sequences of `Oak.Utf8Validity.Seq` for
-all four-byte inputs, and that `first_error_at` and `count` therefore accept
-exactly the valid streams.
-The vector validator has that theorem (`Oak.Utf8Blocks.program_valid`); the
-scalar scans are held to it by differential tests, not by proof.
+The full kernel theorem is `sequence_width_spec` in `Utf8SequenceLaws.lean`.
+It compares the returned width with `Oak.Utf8Validity.Seq` on every byte window.
 -/
 
 set_option maxRecDepth 65536
@@ -221,7 +218,7 @@ theorem sequence_width_truncated (fuel : Nat) :
     utf8_sequence_width 0xE2 0x82 0 0 fuel = some 0 := by
   rw [sequence_width_fuel]; decide +kernel
 
-/-! ## The ASCII run consumed by count -/
+/-! ## The ASCII run consumed by the scans -/
 
 private theorem high_bit_clear (b : UInt8) : b &&& 128 = 0 ↔ b < 128 := by
   bv_decide
@@ -345,13 +342,53 @@ theorem ascii_end_spec (src : Array UInt8) (a : UInt32) (fuel : Nat)
   have span := span_trans first second
   exact ⟨b, by simp [utf8_pkg_ascii_end, blocks, tail_], span.1, span.2.1, span.2.2, stop⟩
 
+/-- An all-ASCII suffix has no encoding error, at every valid starting offset. -/
+theorem first_error_at_ascii (src : Array UInt8) (start : UInt32) (fuel : Nat)
+    (sizeFits : src.size < 2^32) (within : start.toNat ≤ src.size)
+    (enough : src.size - start.toNat < fuel + 1)
+    (ascii : ∀ i, start.toNat ≤ i → i < src.size → src.getD i 0 < 128) :
+    utf8_pkg_first_error_at src start (fuel + 1) = some src.size.toUInt32 := by
+  obtain ⟨b, scanned, ordered, fits, _, stop⟩ :=
+    ascii_end_spec src start (fuel + 1) sizeFits within enough
+  have atEnd : b.toNat = src.size := by
+    rcases stop with h | high
+    · exact h
+    · by_cases eq : b.toNat = src.size
+      · exact eq
+      · have low := ascii b.toNat ordered (by omega)
+        rw [UInt8.lt_iff_toNat_lt] at low
+        rw [UInt8.le_iff_toNat_le] at high
+        omega
+  have sizeEq : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
+  have same : b = src.size.toUInt32 := UInt32.toNat_inj.mp (atEnd.trans sizeEq.symm)
+  simp [utf8_pkg_first_error_at, scanned, same, utf8_pkg_scalar_error_at, utf8_pkg_scalar_error_at.loop1]
+
+/-- Starting at or past the end returns the length without decoding a byte. -/
+theorem first_error_at_past_end (src : Array UInt8) (start : UInt32) (fuel : Nat)
+    (sizeFits : src.size < 2^32) (past : src.size ≤ start.toNat) :
+    utf8_pkg_first_error_at src start (fuel + 1) = some src.size.toUInt32 := by
+  have sizeEq : src.size.toUInt32.toNat = src.size := Nat.mod_eq_of_lt sizeFits
+  have done_ : ¬start < UInt32.ofNat src.size := by
+    change ¬start < src.size.toUInt32
+    simp [UInt32.lt_iff_toNat_lt, sizeEq, Nat.not_lt.mpr past]
+  obtain ⟨flag, block⟩ : ∃ flag, utf8_pkg_ascii_block src start fuel = some flag := by
+    unfold utf8_pkg_ascii_block
+    split <;> simp
+  cases flag with
+  | true =>
+    have fits := ((ascii_block_iff src start fuel sizeFits).mp block).1
+    omega
+  | false =>
+    simp [utf8_pkg_first_error_at, utf8_pkg_ascii_end, utf8_pkg_ascii_end.loop1,
+      utf8_pkg_ascii_end.loop2, block, done_, utf8_pkg_scalar_error_at,
+      utf8_pkg_scalar_error_at.loop1]
+
 /-! ## The scans on empty input -/
 
-/-- Nothing is ill-formed in an empty view: the first error is its length,
-whatever the starting offset. One fuel step evaluates the loop guard. -/
+/-- Nothing is ill-formed in an empty view, whatever the starting offset. -/
 theorem first_error_at_empty (start : UInt32) (fuel : Nat) :
     utf8_pkg_first_error_at #[] start (fuel + 1) = some 0 := by
-  simp [utf8_pkg_first_error_at, utf8_pkg_first_error_at.loop1]
+  exact first_error_at_past_end #[] start fuel (by decide) (Nat.zero_le _)
 
 /-- An empty view holds zero scalar values. -/
 theorem count_empty (fuel : Nat) :

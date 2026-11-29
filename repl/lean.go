@@ -53,7 +53,7 @@ func (s *Session) LeanObligations() (string, error) {
 	count := 0
 
 	// OAK-D0103: loops without a statically evident bound.
-	for index, unbounded := range discipline.UnboundedLoops(model.Tree.Root) {
+	for index, unbounded := range discipline.UnboundedLoopsWithTypes(model.Tree.Root, model.TypeChecker) {
 		count++
 		name := fmt.Sprintf("loop_%s_%d", identifierPart(unbounded.Function), index+1)
 		line := unbounded.Loop.Token.Line
@@ -78,7 +78,7 @@ func (s *Session) LeanObligations() (string, error) {
 	}
 
 	// OAK-D0102: tail-only cycles, discharged by the recorded certificate.
-	analysis := discipline.AnalyzeProgram(model.Tree.Root)
+	analysis := discipline.AnalyzeProgramWithTypes(model.Tree.Root, model.TypeChecker)
 	for index, cycle := range analysis.TailCycles {
 		count++
 		members := map[string]int{}

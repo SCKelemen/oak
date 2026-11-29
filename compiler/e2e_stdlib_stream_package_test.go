@@ -81,6 +81,16 @@ writes: (w: [*]u32, window: [*]u8, src: []u8): () {
   assert(is(stream.write(w, window, subslice(src, u32(0), u32(1))), u32(0), .End))
 }
 
+positioned: (): () {
+  frame: [6]u8
+  assert(is(stream.write_at(span(&frame), str_bytes("oak"), u64(2)), u32(3), .Ready))
+  output: [4]u8 = [1, 2, 3, 4]
+  assert(is(stream.read_at(view(&frame), span(&output), u64(4)), u32(2), .End))
+  assert(output[0] == u8(107) && output[1] == u8(0) && output[2] == u8(3))
+  assert(is(stream.write_at(span(&frame), str_bytes("z"), u64(4294967296)), u32(0), .End))
+  assert(frame[0] == u8(0) && frame[2] == u8(111))
+}
+
 // The progress machine alone: every status keeps its exact prefix, a Ready
 // zero is named, a count above the request is clamped and failed, and
 // neither the count nor the rest can wrap at the top of u32.
@@ -295,6 +305,7 @@ copying: (): () {
 
 main: (): i32 {
   single()
+  positioned()
   machine()
   helpers()
   adversarial()

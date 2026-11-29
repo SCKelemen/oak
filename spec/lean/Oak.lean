@@ -180,6 +180,7 @@ import Oak.Stdlib.CrdtMapLaws
 import Oak.Stdlib.CrdtBoundedLaws
 import Oak.Stdlib.CrdtSeqLaws
 import Oak.Stdlib.CrdtCodecLaws
+import Oak.Stdlib.CrdtSyncLaws
 import Oak.Stdlib.CrdtLaws
 import Oak.Modules
 import Oak.ModulesRefinement
@@ -247,6 +248,7 @@ import Oak.Stdlib.SortU32Extracted
 import Oak.Stdlib.UnicodeExtracted
 import Oak.Stdlib.Utf8Extracted
 import Oak.Stdlib.Utf8Laws
+import Oak.Stdlib.Utf8SequenceLaws
 import Oak.Stdlib.StringsExtracted
 import Oak.Stdlib.UrlExtracted
 import Oak.Stdlib.NetTextLaws

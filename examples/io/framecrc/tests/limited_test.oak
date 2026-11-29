@@ -111,8 +111,8 @@ SimLimitedReader: (tape: []u8): () {
   exercise_reads(str_bytes("message\x00bytes\r\nnext-frame"), tape, u64(15))
 }
 
-FuzzLimitedReader: (bytes: []u8): () {
-  cut: u32 = len(bytes) / u32(2)
-  limit: u64 = cut > u32(0) ? u64(bytes[0]) | u64(0)
-  exercise_reads(bytes[cut:len(bytes)], bytes[u32(0):cut], limit)
+FuzzLimitedReader: (data: []u8): () {
+  cut: u32 = len(data) / u32(2)
+  limit: u64 = cut > u32(0) ? u64(data[0]) | u64(0)
+  exercise_reads(data[cut:len(data)], data[u32(0):cut], limit)
 }

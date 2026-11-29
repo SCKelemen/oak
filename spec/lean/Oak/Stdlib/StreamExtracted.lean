@@ -120,6 +120,39 @@ def write (length : Array UInt32) (dst : Array UInt8) (src : Array UInt8) (fuel 
 def bounded_request (left : UInt64) (capacity : UInt32) (fuel : Nat) : Option (UInt32) := do
   pure (if (decide (left < (capacity.toUInt64))) then (left.toUInt32) else capacity)
 
+def read_at (src : Array UInt8) (dst : Array UInt8) (offset : UInt64) (fuel : Nat) : Option (Transfer × Array UInt8) := do
+  let r1 ← bounded_request offset (src.size.toUInt32) fuel
+  let at_ : UInt32 := r1
+  let n : UInt32 := (dst.size.toUInt32)
+  let (r2, dst) ← (
+    if (decide (n <= ((src.size.toUInt32) - at_))) then (do
+      let (r3, dst) ← copy_prefix dst (src.extract at_.toNat (at_ + n).toNat) fuel
+      let r4 ← ready r3 fuel
+      pure (r4, dst))
+    else (do
+      let position : Array UInt32 := (#[at_] : Array UInt32)
+      let (r5, position, dst) ← read position src dst fuel
+      pure (r5, dst)))
+  pure (r2, dst)
+
+def write_at (dst : Array UInt8) (src : Array UInt8) (offset : UInt64) (fuel : Nat) : Option (Transfer × Array UInt8) := do
+  let r1 ← bounded_request offset (dst.size.toUInt32) fuel
+  let at_ : UInt32 := r1
+  let n : UInt32 := (src.size.toUInt32)
+  let (r2, dst) ← (
+    if (decide (n <= ((dst.size.toUInt32) - at_))) then (do
+      let window : Array UInt8 := (dst.extract at_.toNat (at_ + n).toNat)
+      let window_lo : Nat := at_.toNat
+      let (r3, window) ← copy_prefix window src fuel
+      let r4 ← ready r3 fuel
+      let dst := ((dst.extract 0 window_lo) ++ window ++ (dst.extract (window_lo + window.size) dst.size))
+      pure (r4, dst))
+    else (do
+      let position : Array UInt32 := (#[at_] : Array UInt32)
+      let (r5, position, dst) ← write position dst src fuel
+      pure (r5, dst)))
+  pure (r2, dst)
+
 def checked_count (offered : UInt32) (t : Transfer) (fuel : Nat) : Option (Transfer) := do
   let r1 ← (
     if (decide (t.count > offered)) then (do
@@ -283,6 +316,31 @@ def drive_refuses (src : Array UInt8) (fuel : Nat) : Option (Transfer) := do
 def drive_accepts (src : Array UInt8) (fuel : Nat) : Option (Transfer) := do
   let r1 ← ready (src.size.toUInt32) fuel
   pure r1
+
+def oak_apply__write_ulimited__into__drive_uaccepts (remaining : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt64) := do
+  let () ← (if ((remaining.size.toUInt32) == (1 : UInt32)) then pure () else none)
+  let (r1, remaining) ← (
+    if ((src.size.toUInt32) == (0 : UInt32)) then (do
+      let r2 ← ready (0 : UInt32) fuel
+      pure (r2, remaining))
+    else (do
+      let r3 ← bounded_request (remaining.getD 0 (0 : UInt64)) (src.size.toUInt32) fuel
+      let offered : UInt32 := r3
+      let (r4, remaining) ← (
+        if (offered == (0 : UInt32)) then (do
+          let r5 ← ended (0 : UInt32) fuel
+          pure (r5, remaining))
+        else (do
+          let r6 ← drive_accepts (src.extract (0 : UInt32).toNat offered.toNat) fuel
+          let t : Transfer := r6
+          let (r7, remaining) ← finish_limited remaining offered t fuel
+          pure (r7, remaining)))
+      pure (r4, remaining)))
+  pure (r1, remaining)
+
+def drive_write_limited_accepted (left : Array UInt64) (src : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt64) := do
+  let (r1, left) ← oak_apply__write_ulimited__into__drive_uaccepts left src fuel
+  pure (r1, left)
 
 def oak_apply__read_ulimited__from__drive_ufills (remaining : Array UInt64) (dst : Array UInt8) (fuel : Nat) : Option (Transfer × Array UInt64 × Array UInt8) := do
   let () ← (if ((remaining.size.toUInt32) == (1 : UInt32)) then pure () else none)

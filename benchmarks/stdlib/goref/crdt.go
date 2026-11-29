@@ -238,6 +238,13 @@ type crdtSet struct {
 	ops, deltaOps                        []uint64
 	has                                  []bool
 	offsets                              []int
+	// Anti-entropy (crdt_sync.go): the sender's log, the receiver's
+	// storage, and the message bytes of one run.
+	shipLog   crdtSyncLog
+	shipB     []crdtDotted
+	shipPeer  []crdtSyncSlot
+	shipDead  []crdtDotted
+	shipBytes uint64
 }
 
 var crdtSets [2]*crdtSet
@@ -319,6 +326,7 @@ func crdtSetSetup(n, opsM, deltaM, mergeReps, syncReps int) *crdtSet {
 		}
 	}
 	s.offsets[deltaM] = len(s.dead)
+	crdtShipSetup(s, capacity)
 	return s
 }
 
@@ -394,6 +402,7 @@ func crdtSetup(scale float64) {
 		crdtSetItems("crdt/orset_merge_"+suffix, merged, merged*16)
 		crdtSetItems("crdt/orset_delta_"+suffix, uint64(s.deltaM), uint64(s.deltaM)*16)
 		crdtSetItems("crdt/orset_sync_full_"+suffix, uint64(s.syncReps), uint64(s.syncReps*(s.n+len(s.replica)))*16)
+		crdtSetItems("crdt/sync_ship_"+suffix, s.shipLog.next, s.shipBytes)
 	}
 	crdtSeqSetup(scale)
 	crdtCodecSetup()
@@ -575,6 +584,7 @@ func init() {
 		register("crdt/orset_merge_"+suffix, "go-map", crdtSetup, func() uint64 { return crdtMergeMapRun(crdtSets[k]) })
 		register("crdt/orset_delta_"+suffix, "go", crdtSetup, func() uint64 { return crdtDeltaRun(crdtSets[k]) })
 		register("crdt/orset_sync_full_"+suffix, "go", crdtSetup, func() uint64 { return crdtSyncRun(crdtSets[k]) })
+		register("crdt/sync_ship_"+suffix, "go", crdtSetup, func() uint64 { return crdtShipRun(crdtSets[k]) })
 	}
 	register("crdt/gset_merge_100k", "go", crdtSetup, crdtGSetRun)
 }

@@ -290,7 +290,11 @@ count_bytes: (src: []u8): u32 = utf8.count(src) ?
   | .Ok(n) => n
   | .Err(reason) => u32(4294967295)
 main: (): i32 {
-  count_bytes(view(&DATA)) == u32(19) && count_bytes(view(&BAD)) == u32(4294967295) ? i32(0) | i32(1)
+  good: []u8 = view(&DATA)
+  bad: []u8 = view(&BAD)
+  counts: Bool = count_bytes(good) == u32(19) && count_bytes(bad) == u32(4294967295)
+  offsets: Bool = utf8.first_error_at(good, u32(0)) == len(good) && utf8.first_error_at(good, u32(17)) == u32(17) && utf8.first_error_at(bad, u32(0)) == u32(0)
+  counts && offsets ? i32(0) | i32(1)
 }
 `
 	root := writeModule(t, map[string]string{"oak.mod": helloManifest, "main.oak": src})

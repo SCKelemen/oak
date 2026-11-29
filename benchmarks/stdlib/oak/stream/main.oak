@@ -21,4 +21,40 @@ pub limited_frames: (src: []u8): u64 {
   sum
 }
 
+// Read each unaligned four-byte header and backfill its mirror record.
+pub positioned_headers: (src: []u8, dst: [*]u8): u64 {
+  frames: u32 = len(src) / u32(61)
+  header: [4]u8
+  sum: u64 = 0
+  i: u32 = 0
+  while i < frames {
+    from: u64 = u64(i) * u64(61) + u64(3)
+    to: u64 = u64(frames - u32(1) - i) * u64(61) + u64(3)
+    read: stream.Transfer = stream.read_at(src, span(&header), from)
+    wrote: stream.Transfer = stream.write_at(dst, view(&header), to)
+    assert(stream.is_ready(read.status) && stream.is_ready(wrote.status))
+    sum = sum * u64(31) + u64(header[0]) + u64(header[3])
+    i = i + u32(1)
+  }
+  sum
+}
+
+// Each 64-byte record offers its payload to a fixed slot with a varying quota.
+pub limited_writes: (src: []u8, dst: [*]u8): u64 {
+  frames: u32 = len(src) / u32(64)
+  sum: u64 = 0
+  i: u32 = 0
+  while i < frames {
+    at: u32 = i * u32(64)
+    record: []u8 = src[at:at + u32(64)]
+    slot: [*]u8 = dst[at:at + u32(64)]
+    left: [1]u64 = [u64(record[0]) % u64(65)]
+    t: stream.Transfer = stream.write_limited(span(&left), fn(part: []u8): stream.Transfer =
+      stream.write_at(slot, part, u64(0)), record)
+    sum = sum * u64(31) + u64(t.count) + u64(slot[0])
+    i = i + u32(1)
+  }
+  sum
+}
+
 main: (): i32 = 0
