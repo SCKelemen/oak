@@ -146,13 +146,25 @@ the next argument, so `oak test --sanitize ./...` keeps its pattern.
 | `memory` | reads of uninitialized memory | no | yes | yes |
 | `leak` | memory never freed | no | yes | yes |
 | `hwaddress` | what `address` finds, through pointer tags | no | yes | no |
+| `elision` | an unsound check elision, a compiler bug | yes | yes | yes |
 
 **Combinations.** At most one of `address`, `hwaddress`, `thread` and
 `memory` instruments a program, since each owns its memory layout. `leak`
 combines only with `address` and `undefined`.
 
-**Other targets.** A foreign target, a freestanding image or a WASI module
-offers `undefined` only, in trap mode with no runtime. A failed check
+**The elision audit.** `elision` is Oak's own sanitizer and needs no
+runtime. Every element check the checker proved unnecessary stays in the
+program, in every backend: the C reads through the checked helper instead
+of the direct access, and native bodies keep their guards and still verify.
+A correct program means the same. If a check fails where the plain build
+elided it, the proof was unsound, which is a compiler bug; this is the bug
+class behind #838, #846 and #884. The audit is compiled in, so it combines
+with every sanitizer and every target, including `core/wasm32`, `--native`,
+`--link oak` and `--emit-c`. The refusals below apply to the runtime
+sanitizers only.
+
+**Other targets.** Besides `elision`, a foreign target, a freestanding image
+or a WASI module offers `undefined` only, in trap mode with no runtime. A failed check
 there ends the program as a failed Oak check does. `core/wasm32` emits Wasm
 directly and has no C to instrument.
 

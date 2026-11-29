@@ -763,22 +763,37 @@ func (l *moduleLoader) readManifest(path string) (modules.Manifest, bool) {
 func (l *moduleLoader) locateDependencies() bool {
 	requirements := append([]modules.Requirement(nil), l.root.Manifest.Requires...)
 	versions := map[string]packageapi.Version{}
+	digests := map[string]string{}
 	for iteration := 0; iteration < 1000; iteration++ {
 		selected := modules.Select(requirements)
 		stable := true
 		for _, path := range modules.SelectedPaths(selected) {
 			version := selected[path]
-			if have, seen := versions[path]; seen && have == version {
+			pinnedDigest := ""
+			for _, req := range requirements {
+				if req.Path == path && req.Version == version && req.Digest != "" {
+					if pinnedDigest != "" && pinnedDigest != req.Digest {
+						l.report(CodeManifest, nil, "module %s v%s has conflicting pinned digests %s and %s", path, version, pinnedDigest, req.Digest)
+						return false
+					}
+					pinnedDigest = req.Digest
+				}
+			}
+			have, seen := versions[path]
+			if seen && have == version && digests[path] == pinnedDigest {
 				continue
 			}
 			stable = false
 			versions[path] = version
-			root, ok := l.locateModule(path, version)
+			digests[path] = pinnedDigest
+			root, ok := l.locateModule(path, version, pinnedDigest)
 			if !ok {
 				return false
 			}
 			l.located[path] = root
-			requirements = append(requirements, root.Manifest.Requires...)
+			if !seen || have != version {
+				requirements = append(requirements, root.Manifest.Requires...)
+			}
 		}
 		if stable {
 			return true
@@ -788,8 +803,9 @@ func (l *moduleLoader) locateDependencies() bool {
 	return false
 }
 
-func (l *moduleLoader) locateModule(path string, version packageapi.Version) (*moduleRoot, bool) {
+func (l *moduleLoader) locateModule(path string, version packageapi.Version, pinnedDigest string) (*moduleRoot, bool) {
 	var dir string
+	fromCache := false
 	if vendored := filepath.Join(l.root.Dir, modules.VendorDir, filepath.FromSlash(path)); directoryHasManifest(vendored) {
 		// A vendored copy (oak mod vendor) takes precedence over replace
 		// directives and the cache, so a build from a vendored tree needs
@@ -806,6 +822,7 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version) (*m
 			return nil, false
 		}
 		dir = filepath.Join(l.cache, filepath.FromSlash(path)+"@v"+version.String())
+		fromCache = true
 	}
 	dir, err := filepath.Abs(dir)
 	if err != nil {
@@ -816,6 +833,18 @@ func (l *moduleLoader) locateModule(path string, version packageapi.Version) (*m
 	if _, err := os.Stat(manifestPath); err != nil {
 		l.report(CodeManifest, nil, "module %s v%s: %s has no %s", path, version, dir, modules.ManifestFile)
 		return nil, false
+	}
+	if fromCache {
+		_, hasRecord := os.Stat(filepath.Join(dir, modules.RecordFile))
+		if pinnedDigest != "" || hasRecord == nil {
+			if state, detail := modules.VerifyCachedEntry(dir, pinnedDigest); state != "ok" {
+				l.report(CodeManifest, nil, "module %s v%s: cached entry failed verification (%s: %s)", path, version, state, detail)
+				return nil, false
+			}
+		} else if _, err := modules.TreeHash(dir); err != nil {
+			l.report(CodeManifest, nil, "module %s v%s: %v", path, version, err)
+			return nil, false
+		}
 	}
 	manifest, ok := l.readManifest(manifestPath)
 	if !ok {

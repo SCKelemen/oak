@@ -282,6 +282,30 @@ theorem prev_lane_from_cur (n : Nat) (prevBlock cur : Vec)
   congr 1
   omega
 
+/-- The immediate byte shuffle selects lane `16 - n + i` of the concatenation. -/
+theorem prev_wasm_shuffle_lane (p c : Vec) (hp : p.length = 16) (hc : c.length = 16)
+    (n i : Nat) (hn : n ≤ 16) (hi : i < 16) :
+    (prev n p c)[i]'(by rw [prev_length n p c hp hc hn]; omega) =
+      (p ++ c)[16 - n + i]'(by simp [hp, hc]; omega) := by
+  simp [prev]
+
+/-- Dynamic counts use two Wasm swizzles. A byte index wraps modulo 256 on
+subtraction and a swizzle yields zero at indices outside 0..15. -/
+theorem prev_wasm_swizzles_lane (p c : Vec) (hp : p.length = 16) (hc : c.length = 16)
+    (n i : Nat) (hn : n ≤ 16) (hi : i < 16) :
+    ((p[(256 + 16 + i - n) % 256]?).getD 0 ||| (c[(256 + i - n) % 256]?).getD 0) =
+      (prev n p c)[i]'(by rw [prev_length n p c hp hc hn]; omega) := by
+  have left : (256 + 16 + i - n) % 256 = 16 - n + i := by omega
+  rw [left]
+  by_cases h : i < n
+  · rw [prev_lane_from_prev n p c hp hc hn i h, List.getElem?_eq_getElem (by omega),
+        List.getElem?_eq_none (by omega)]
+    simp
+  · have right : (256 + i - n) % 256 = i - n := by omega
+    rw [right, prev_lane_from_cur n p c hp hc hn i (by omega) hi,
+        List.getElem?_eq_none (by omega), List.getElem?_eq_getElem (by omega)]
+    simp
+
 /-- `prev 0` is the current block and `prev 16` the previous one. -/
 theorem prev_zero (prevBlock cur : Vec) (hp : prevBlock.length = 16) (hc : cur.length = 16) :
     prev 0 prevBlock cur = cur := by

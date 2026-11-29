@@ -1,0 +1,140 @@
+package main
+
+import(testing)
+import("protobuf")
+import("bytes")
+
+TestSignedScalars: (): () {
+  // The same -1 uses ten payload bytes as int32 and one as sint32.
+  buf: [16]u8
+  wide: Result[u32, protobuf.Error] = protobuf.put_int32(span(&buf), u32(0), u32(1), i32(-1))
+  test_check(wide ? | .Ok(n) => n == u32(11) | _ => false, u32(7180))
+  test_check(bytes.equal(view(&buf)[u32(0):u32(11)], str_bytes("\x08\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01")), u32(7181))
+  narrow: Result[u32, protobuf.Error] = protobuf.put_sint32(span(&buf), u32(11), u32(2), i32(-1))
+  test_check(narrow ? | .Ok(n) => n == u32(13) | _ => false, u32(7182))
+  test_check(buf[11] == u8(16) && buf[12] == u8(1), u32(7183))
+
+  // 2^32 + 1 narrows to 1 before sint32 ZigZag decoding.
+  msg: []u8 = str_bytes("\x08\x81\x80\x80\x80\x10")
+  delta: Result[i32, protobuf.Error] = protobuf.get_sint32(msg, u32(1))
+  test_check(delta ? | .Ok(v) => v == i32(-1) | _ => false, u32(7184))
+  // Padded input, duplicate fields, and unrelated fixed-width fields.
+  mixed: []u8 = str_bytes("\x08\x02\x15\x01\x02\x03\x04\x08\x83\x00")
+  final: Result[i64, protobuf.Error] = protobuf.get_sint64(mixed, u32(1))
+  missing: Result[i32, protobuf.Error] = protobuf.get_int32(mixed, u32(2))
+  test_check(final ? | .Ok(v) => v == i64(-2) | _ => false, u32(7185))
+  test_check(missing ? | .Ok(v) => v == i32(0) | _ => false, u32(7186))
+  bad: Result[i64, protobuf.Error] = protobuf.get_int64(str_bytes("\x08\x01\x10\x80"), u32(1))
+  test_check(bad ? | .Err(.Malformed) => true | _ => false, u32(7187))
+}
+
+PropertySignedFieldCapacity: (data: []u8): () {
+  state: [1]TestChoices
+  choices: [*]TestChoices = span(&state)
+  hi: u64 = u64(test_u32(choices, data))
+  lo: u32 = test_u32(choices, data)
+  val: i64 = i64_bits_u64((hi << u64(32)) | u64(lo))
+  field: u32 = test_range(choices, data, u32(1), u32(536870911))
+  at: u32 = test_range(choices, data, u32(0), u32(8))
+  buf: [24]u8
+  expected: [24]u8
+  bytes.fill(span(&buf), u8(173))
+  bytes.fill(span(&expected), u8(173))
+  full: Result[u32, protobuf.Error] = protobuf.put_sint64(span(&expected), at, field, val)
+  end: u32 = full ? | .Ok(n) => n | _ => u32(0)
+  test_check(end > at && end < len(view(&buf)), u32(7190))
+  short: Result[u32, protobuf.Error] = protobuf.put_sint64(span(&buf)[u32(0):end - u32(1)], at, field, val)
+  test_check(short ? | .Err(.NoSpace) => true | _ => false, u32(7191))
+  invalid: Result[u32, protobuf.Error] = protobuf.put_int64(span(&buf), at, u32(0), val)
+  test_check(invalid ? | .Err(.Malformed) => true | _ => false, u32(7192))
+  i: u32 = 0
+  while i < len(view(&buf)) { test_check(buf[i] == u8(173), u32(7193)); i = i + u32(1) }
+  exact: Result[u32, protobuf.Error] = protobuf.put_sint64(span(&buf)[u32(0):end], at, field, val)
+  test_check(exact ? | .Ok(n) => n == end | _ => false, u32(7194))
+  test_check(bytes.equal(view(&buf), view(&expected)), u32(7195))
+  i = u32(0)
+  while i < len(view(&buf)) {
+    i < at || i >= end ? { test_check(buf[i] == u8(173), u32(7196)) }
+    i = i + u32(1)
+  }
+  read: Result[i64, protobuf.Error] = protobuf.get_sint64(view(&buf)[at:end], field)
+  test_check(read ? | .Ok(v) => v == val | _ => false, u32(7197))
+}
+
+// Check field semantics on arbitrary wire bytes and on inputs seeded with a
+// signed field. Malformed tails remain visible even after a matching field.
+FuzzSignedFields: (data: []u8): () {
+  fuzz_signed_message(data)
+  buf: [80]u8
+  buf[0] = u8(8)
+  n: u32 = len(data) < u32(79) ? len(data) | u32(79)
+  _ = bytes.copy_at(span(&buf), u32(1), data[u32(0):n])
+  fuzz_signed_message(view(&buf)[u32(0):u32(1) + n])
+}
+
+fuzz_signed_message: (src: []u8): () {
+  delta: Result[i32, protobuf.Error] = protobuf.get_sint32(src, u32(1))
+  protobuf.get_uint(src, u32(1)) ?
+    | .Ok(bits) => {
+      low: u32 = u32_trunc_u64(bits)
+      half: i32 = i32_bits_u32(low >> u32(1))
+      want: i32 = (low & u32(1)) == u32(0) ? half | i32(-1) - half
+      test_check(delta ? | .Ok(v) => v == want | _ => false, u32(7198))
+    }
+    | .Err(.Malformed) => { test_check(delta ? | .Err(.Malformed) => true | _ => false, u32(7199)) }
+    | .Err(.UnsupportedWireType) => { test_check(delta ? | .Err(.UnsupportedWireType) => true | _ => false, u32(7200)) }
+    | _ => { test_check(false, u32(7201)) }
+}
+
+// Concatenating complete protobuf messages merges their singular fields in
+// arrival order. Replay updates, duplicates and explicit zeros in one buffer.
+SimSignedFieldMerge: (tape: []u8): () {
+  wire: [192]u8
+  used: u32 = 0
+  last_plain: i32 = 0
+  last_delta: i64 = 0
+  step: u32 = 0
+  while step < u32(12) {
+    action: u32 = step < len(tape) ? u32(tape[step]) | step
+    change: i32 = i32_bits_u32(action) - i32(128)
+    update: Result[u32, protobuf.Error] = action % u32(3) == u32(0) ? {
+      last_plain = change
+      protobuf.put_int32(span(&wire), used, u32(1), change)
+    } | action % u32(3) == u32(1) ? {
+      last_delta = (action & u32(4)) == u32(0) ? i64(0) | i64(change)
+      protobuf.put_sint64(span(&wire), used, u32(2), last_delta)
+    } | {
+      // An unknown length-delimited occurrence shares field number two.
+      protobuf.put_bytes(span(&wire), used, u32(2), str_bytes("other"))
+    }
+    used = update ? | .Ok(n) => n | .Err(e) => u32(0)
+    test_check(used > u32(0), u32(7202))
+    src: []u8 = view(&wire)[u32(0):used]
+    plain: Result[i32, protobuf.Error] = protobuf.get_int32(src, u32(1))
+    delta: Result[i64, protobuf.Error] = protobuf.get_sint64(src, u32(2))
+    test_check(plain ? | .Ok(v) => v == last_plain | _ => false, u32(7203))
+    test_check(delta ? | .Ok(v) => v == last_delta | _ => false, u32(7204))
+    step = step + u32(1)
+  }
+}
+
+// Deliver a known value, an unknown value (300), then an explicit reset to
+// zero. Decode every delivered prefix against the independent field boundaries.
+SimOpenEnumUpdates: (tape: []u8): () {
+  wire: []u8 = str_bytes("\x08\x01\x08\xac\x02\x08\x00")
+  end: u32 = 0
+  step: u32 = 0
+  while true {
+    result: Result[i32, protobuf.Error] = protobuf.get_int32(wire[u32(0):end], u32(1))
+    end == u32(0) || end == u32(2) || end == u32(5) || end == u32(7) ? {
+      want: i32 = end == u32(2) ? i32(1) | (end == u32(5) ? i32(300) | i32(0))
+      test_check(result ? | .Ok(v) => v == want | _ => false, u32(7406))
+    } | {
+      test_check(result ? | .Err(.Malformed) => true | _ => false, u32(7407))
+    }
+    end == len(wire) ? { return }
+    chunk: u32 = step < len(tape) ? u32(1) + u32(tape[step]) % u32(3) | u32(1)
+    end = chunk < len(wire) - end ? end + chunk | len(wire)
+    step = step + u32(1)
+  }
+}

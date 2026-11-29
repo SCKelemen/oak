@@ -61,6 +61,7 @@ func NewCommand() *clix.Command {
 	integer(&cfg.Shrink, "shrink", defaults.Shrink, "maximum minimization executions; 0 disables")
 	integer(&cfg.MaxDiscards, "max-discards", defaults.MaxDiscards, "maximum rejected generated cases")
 	duration(&cfg.Timeout, "timeout", defaults.Timeout, "per-case process timeout")
+	integer(&cfg.TimeoutRetries, "timeout-retries", defaults.TimeoutRetries, "re-executions, alone, of a case that reached --timeout with almost no processor time used, before it is reported as a timeout (0..16); 0 reports every timeout at once")
 	duration(&cfg.BuildTimeout, "build-timeout", defaults.BuildTimeout, "per-package C compiler timeout")
 	duration(&cfg.ShrinkTimeout, "shrink-timeout", defaults.ShrinkTimeout, "minimization time budget (plus at most one case timeout)")
 	str(&cfg.Run, "run", "test name regular expression")
@@ -87,7 +88,7 @@ func NewCommand() *clix.Command {
 	fs.ArgsVar(clix.ArgsVarOptions{Name: "packages", Usage: "package directories or ./... patterns", Value: &paths})
 	cmd.Run = func(ctx *clix.Context) error {
 		cfg.Sanitize = len(cfg.Sanitizers) > 0
-		if cfg.Sanitize && !fs.Changed("timeout") {
+		if len(cfg.Sanitizers.Runtime()) > 0 && !fs.Changed("timeout") {
 			cfg.Timeout = sanitizedTimeout(cfg.Timeout)
 		}
 		return cliapp.Status(Run(cfg, paths, ctx.App.Out, ctx.App.Err))

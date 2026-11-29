@@ -1,0 +1,25 @@
+package main
+
+svc := import("example.com/check/svc_numbersapi")
+import("endian")
+import("protobuf")
+
+normalize: (src: []u8, dst: [*]u8): Result[u32, protobuf.Error] {
+  a: svc.EnumNumbers_Mode = try svc.get_numbers_primary(src)
+  b: svc.EnumNumbers_Mode = try svc.get_numbers_fallback(src)
+  c: svc.Enumremote_Mode = try svc.get_numbers_peer(src)
+  present: Bool = try svc.has_numbers_fallback(src)
+  assert(svc.EnumNumbers_Mode_READ == svc.EnumNumbers_Mode_OBSERVE)
+  assert(svc.EnumNumbers_Mode_READ.number == i32(2) && svc.Enumremote_Mode_READ.number == i32(23))
+  assert(svc.EnumNumbers_Mode_BACK.number == i32(-1))
+  assert(svc.EnumNumbers_Mode_LOW.number == i32_bits_u32(u32(0x80000000)))
+  assert(svc.EnumNumbers_Mode_HIGH.number == i32(2147483647))
+  _ = endian.write_u32_le(dst, u32(0), u32_bits_i32(a.number))
+  _ = endian.write_u32_le(dst, u32(4), u32_bits_i32(b.number))
+  _ = endian.write_u32_le(dst, u32(8), u32_bits_i32(c.number))
+  primary: Result[u32, protobuf.Error] = a == svc.EnumNumbers_Mode_IDLE ? .Ok(u32(12)) | svc.put_numbers_primary(dst, u32(12), a)
+  next: u32 = try primary
+  fallback: Result[u32, protobuf.Error] = present ? svc.put_numbers_fallback(dst, next, b) | .Ok(next)
+  end: u32 = try fallback
+  c == svc.Enumremote_Mode_IDLE ? .Ok(end) | svc.put_numbers_peer(dst, end, c)
+}

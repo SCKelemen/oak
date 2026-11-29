@@ -528,6 +528,40 @@ type ArrayLiteral struct {
 	Type     Expression // Optional: array type for typed literals like [4]u8{ ... }
 }
 
+// LiteralByte reads a byte literal or a checked intrinsic u8 constructor with
+// an in-range literal operand. Callers establish the checked element type.
+func LiteralByte(e Expression) (byte, bool) {
+	if call, ok := e.(*InvocationExpression); ok {
+		id, named := call.Function.(*Identifier)
+		if !named || id.Value != "u8" || call.CheckedBinding != CallIntrinsic || len(call.Arguments) != 1 {
+			return 0, false
+		}
+		e = call.Arguments[0]
+	}
+	b, ok := e.(*IntegerLiteral)
+	if !ok || b.Magnitude() > 255 {
+		return 0, false
+	}
+	return byte(b.Magnitude()), true
+}
+
+// PackedByteWord reads eight consecutive byte literals in little-endian order.
+// Callers must establish that the array's checked element type is u8.
+func (al *ArrayLiteral) PackedByteWord(i int) (uint64, bool) {
+	if i < 0 || len(al.Elements)-i < 8 {
+		return 0, false
+	}
+	var word uint64
+	for lane, e := range al.Elements[i : i+8] {
+		b, ok := LiteralByte(e)
+		if !ok {
+			return 0, false
+		}
+		word |= uint64(b) << (8 * lane)
+	}
+	return word, true
+}
+
 func (al *ArrayLiteral) expressionNode()      {}
 func (al *ArrayLiteral) TokenLiteral() string { return al.Token.Literal }
 func (al *ArrayLiteral) String() string {

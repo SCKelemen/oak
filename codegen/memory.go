@@ -27,12 +27,24 @@ func cMemoryOrder(order semir.MemoryOrder) (string, error) {
 
 // cMemoryOrderFor spells the order an operation kind uses. Acquire is
 // spelled through a macro: the emitted C is one translation unit for every
-// target, and on RISC-V Oak's OS-profile acquire (RCsc,
-// docs/spec/69-riscv-memory-refinement.md §2) is stronger than the C11
-// acquire mapping the ISA recommends (`ld; fence r,rw` and `amo.aq` are
-// RCpc, the analogue of LDAPR), so the prelude defines the macro as
-// seq_cst for loads and acq_rel for read-modify-writes there, and as
-// memory_order_acquire everywhere else.
+// target, and Oak's OS-profile acquire is RCsc — ordered after an earlier
+// release store of the same thread — where C11 acquire is only RCpc.
+//
+// On RISC-V (docs/spec/69-riscv-memory-refinement.md §2) the ISA's C11
+// acquire mapping (`ld; fence r,rw`, `amo.aq`) is RCpc, so the prelude
+// defines the macros as seq_cst for loads and acq_rel for
+// read-modify-writes there.
+//
+// On AArch64 (docs/spec/69-aarch64-memory-refinement.md §2) a C compiler
+// targeting a processor with FEAT_LRCPC — Apple silicon, Cortex-A76,
+// Neoverse N1, every Armv8.3-A processor — implements a C11 acquire load as
+// LDAPR, which Oak.AArch64Memory.ldapr_does_not_satisfy_oak_acquire rejects.
+// The seq_cst load is LDAR on every AArch64 processor, so the prelude
+// defines the load macro as seq_cst there. Read-modify-writes and
+// compare-exchanges keep their C11 orders: their acquire forms (LDAXR, the
+// LSE `A` suffix) are RCsc already.
+//
+// Everywhere else the macros are the C11 orders.
 func cMemoryOrderFor(kind semir.AtomicOperation, order semir.MemoryOrder) (string, error) {
 	switch {
 	case order == semir.MemoryOrderAcquire && kind == semir.AtomicLoad:
@@ -51,14 +63,24 @@ func cMemoryOrderFor(kind semir.AtomicOperation, order semir.MemoryOrder) (strin
 
 // atomicOrderMacros is the prelude that selects the acquire spelling per
 // target (docs/spec/69-riscv-memory-refinement.md §2).
-const atomicOrderMacros = `/* Oak acquire orders per target: RISC-V's C11 acquire mapping is RCpc, so the
-   OS profile's RCsc acquire takes the seq_cst load sequence and .aqrl RMWs
-   there (docs/spec/69-riscv-memory-refinement.md section 2) */
+const atomicOrderMacros = `/* Oak acquire orders per target. Oak's OS-profile acquire is RCsc; C11's is
+   RCpc. RISC-V's C11 acquire mapping is RCpc, so acquire takes the seq_cst
+   load sequence and .aqrl RMWs there
+   (docs/spec/69-riscv-memory-refinement.md section 2). On AArch64 a C11
+   acquire load is LDAPR (RCpc) for any processor with FEAT_LRCPC, so the
+   acquire load takes the seq_cst load, which is LDAR on every processor
+   (docs/spec/69-aarch64-memory-refinement.md section 2); LDAXR and the LSE
+   acquire forms are RCsc as C11 spells them. */
 #if defined(__riscv)
 #define OAK_ORDER_LOAD_ACQUIRE memory_order_seq_cst
 #define OAK_ORDER_RMW_ACQUIRE memory_order_acq_rel
 #define OAK_ORDER_CAS_ACQUIRE memory_order_seq_cst
 #define OAK_ORDER_CAS_ACQ_REL memory_order_seq_cst
+#elif defined(__aarch64__) || defined(_M_ARM64)
+#define OAK_ORDER_LOAD_ACQUIRE memory_order_seq_cst
+#define OAK_ORDER_RMW_ACQUIRE memory_order_acquire
+#define OAK_ORDER_CAS_ACQUIRE memory_order_acquire
+#define OAK_ORDER_CAS_ACQ_REL memory_order_acq_rel
 #else
 #define OAK_ORDER_LOAD_ACQUIRE memory_order_acquire
 #define OAK_ORDER_RMW_ACQUIRE memory_order_acquire
@@ -470,6 +492,21 @@ func (cg *CodeGenerator) noteAtomicCarrier(typeExpr ast.Expression) {
 		cg.atomicCarriers = make(map[string]bool)
 	}
 	cg.atomicCarriers[carrier] = true
+	for _, seen := range cg.atomicCells {
+		if seen == typeExpr {
+			return
+		}
+	}
+	cg.atomicCells = append(cg.atomicCells, typeExpr)
+}
+
+// AtomicCells returns the Atomic[T] type expressions the generated program
+// declares storage for — named cells, record fields, locals — in emission
+// order, each once. They are the declarations the lock-free admission
+// block asserts for, so a target-level refusal can name them
+// (docs/spec/65-machine-memory.md §6).
+func (cg *CodeGenerator) AtomicCells() []ast.Expression {
+	return append([]ast.Expression(nil), cg.atomicCells...)
 }
 
 // lockFreeConditionC is the C integer constant expression that holds when

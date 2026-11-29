@@ -31,10 +31,14 @@ func floatOf(value float64, bits int) *object.Float {
 }
 
 // quietNaN is the NaN an IEEE operation delivers for a NaN operand: the
-// operand with its quiet bit set (docs/spec/20-types.md section 11.3.3, NaN
-// payloads). Numbers pass through. The conversions between formats and the
-// integer roundings apply it, so their result does not depend on whether
-// the host computes them with an instruction (which quiets) or in software.
+// operand with its quiet bit set. Numbers pass through. The language leaves
+// which NaN an operation yields to the implementation (docs/spec/20-types.md
+// section 11.3.3: some NaN, signaling only if an operand is); quieting is
+// this interpreter's choice, the one the compiled lanes make wherever they
+// compute. The conversions between formats and the integer roundings apply
+// it, so their result does not depend on whether the host computes them
+// with an instruction (which quiets) or in software, and one test
+// (compiler/differential_float_nan_test.go) can hold the interpreter to it.
 func quietNaN(value float64) float64 {
 	if value != value {
 		return math.Float64frombits(math.Float64bits(value) | 1<<51)

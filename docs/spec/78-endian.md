@@ -76,11 +76,14 @@ the portable signature does not expose an architecture ABI.
 - **Proved:** `EndianLaws.lean` proves every rejected write preserves arbitrary
   destination storage, rejected reads return `BufferTooSmall`, and fixes
   representative little- and big-endian decoding results.
+  `write_read_u32_le` and `write_read_u64_le` prove that writing and reading
+  at the same fitting offset recovers every bit of the input value.
   `index_range_fits_success_iff` proves the guard accepts exactly when
   `offset + width <= length` over the natural numbers, for every `u32`
   length, offset, and width: it never wraps.
 - **Refined:** not yet; scalar-to-target-load/store correspondence is the next
   proof-directed performance increment.
 
-Universal read/write round trips and exact successful destination-frame
-theorems remain open before a target-specific implementation is admitted.
+The remaining round-trip obligations cover 16-bit little-endian and all
+big-endian widths. Exact successful destination-frame theorems also remain
+open before a target-specific implementation is admitted.

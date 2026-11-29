@@ -1,0 +1,188 @@
+// Operation outcomes and keys in histories (testing/simulation): a failed
+// operation is known not to have taken effect, an indeterminate one may or
+// may not have, and a keyed history is checked object by object. The cases
+// where the checker must reject come first; then two properties hold the
+// checker to the brute-force definition of linearizable_test.oak on
+// histories with every outcome, and hold the per-key check to the
+// whole-history check under a product model.
+package main
+
+import(std)
+import(testing)
+import("testing/simulation")
+
+WRITE: u32 = 0
+READ: u32 = 1
+
+decide: (h: [*]simulation.History, lin: [*]simulation.Linearizer): u32 =
+  simulation.linearizable(h, lin, u64(0), register, u32(100000))
+
+// One completed operation by thread 0: invoked and answered at once.
+done_op: (h: [*]simulation.History, kind: u32, key: u64, arg: u64, ret: u64): u32 {
+  op: u32 = simulation.invoke_key(h, u32(0), kind, key, arg)
+  simulation.respond(h, op, ret)
+  op
+}
+
+// 8420 a failed write is not observed: a later read of its value is a
+// violation, a read of the earlier value is not, and the witness never
+// holds the failed operation. 8421 a witness that places the failed
+// operation is refused by `witness_valid`.
+TestFailedWriteIsNotObserved: (): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  simulation.history_init(h)
+  first: u32 = done_op(h, WRITE, u64(0), u64(1), u64(0))
+  refused: u32 = simulation.invoke(h, u32(1), WRITE, u64(2))
+  simulation.respond_failed(h, refused)
+  read: u32 = done_op(h, READ, u64(0), u64(0), u64(2))
+  test_check_eq_u32(decide(h, lin), simulation.VIOLATION, u32(8420))
+  // The same history with the read seeing the write that did happen.
+  h[0].ops[read].ret = u64(1)
+  test_check_eq_u32(decide(h, lin), simulation.LINEARIZABLE, u32(8420))
+  test_check(lin[0].length == u32(2) && u32(lin[0].order[0]) == first && u32(lin[0].order[1]) == read, u32(8420))
+  // Had the write succeeded, the read of 1 after it would be the violation.
+  h[0].ops[refused].outcome = simulation.OK
+  test_check_eq_u32(decide(h, lin), simulation.VIOLATION, u32(8420))
+  h[0].ops[refused].outcome = simulation.FAILED
+  // A hand-made witness that slips the failed write in is not a witness.
+  h[0].ops[read].ret = u64(2)
+  lin[0].length = u32(3)
+  lin[0].order[0] = u8_trunc_u32(first)
+  lin[0].order[1] = u8_trunc_u32(refused)
+  lin[0].order[2] = u8_trunc_u32(read)
+  test_check(!simulation.witness_valid(h, lin, u64(0), register), u32(8421))
+}
+
+// 8430 an indeterminate write that no one observes, one that is observed,
+// and one that is observed and then unobserved (a violation). 8431 an
+// indeterminate write may take effect after the time its caller gave up;
+// the same history with the write completed at that time is a violation.
+TestIndeterminateWriteMayOrMayNotApply: (): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  simulation.history_init(h)
+  first: u32 = done_op(h, WRITE, u64(0), u64(1), u64(0))
+  lost: u32 = simulation.invoke(h, u32(1), WRITE, u64(2))
+  // Leave an instant free between the invocation and the first read.
+  h[0].clock = h[0].clock + u64(1)
+  early: u32 = done_op(h, READ, u64(0), u64(0), u64(1))
+  late: u32 = done_op(h, READ, u64(0), u64(0), u64(1))
+  // Never observed.
+  test_check_eq_u32(decide(h, lin), simulation.LINEARIZABLE, u32(8430))
+  test_check_eq_u32(lin[0].length, u32(3), u32(8430))
+  // Observed by the later read only: it took effect between the reads.
+  h[0].ops[late].ret = u64(2)
+  test_check_eq_u32(decide(h, lin), simulation.LINEARIZABLE, u32(8430))
+  test_check_eq_u32(lin[0].length, u32(4), u32(8430))
+  // Observed and then gone: no single point explains both reads.
+  h[0].ops[early].ret = u64(2)
+  h[0].ops[late].ret = u64(1)
+  test_check_eq_u32(decide(h, lin), simulation.VIOLATION, u32(8430))
+  // The caller gave up before the first read; the write landed after it.
+  h[0].ops[early].ret = u64(1)
+  h[0].ops[late].ret = u64(2)
+  h[0].ops[lost].done = h[0].ops[lost].call + u64(1)
+  h[0].ops[lost].outcome = simulation.INDETERMINATE
+  test_check(h[0].ops[lost].done < h[0].ops[early].call, u32(8431))
+  test_check_eq_u32(decide(h, lin), simulation.LINEARIZABLE, u32(8431))
+  h[0].ops[lost].outcome = simulation.OK
+  test_check_eq_u32(decide(h, lin), simulation.VIOLATION, u32(8431))
+}
+
+// 8440 two registers interleaved: each key's operations are linearizable,
+// so the keyed check passes, while the single-register check of the whole
+// history — which takes the keys for one object — does not. 8441 a
+// violation on one key is found and named. 8442 a search out of budget on
+// one key is UNKNOWN, never a pass.
+TestKeysAreCheckedSeparately: (): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  simulation.history_init(h)
+  a: u32 = done_op(h, WRITE, u64(7), u64(1), u64(0))
+  b: u32 = done_op(h, WRITE, u64(9), u64(2), u64(0))
+  ra: u32 = done_op(h, READ, u64(7), u64(0), u64(1))
+  rb: u32 = done_op(h, READ, u64(9), u64(0), u64(2))
+  test_check_eq_u32(simulation.linearizable_per_key(h, lin, u64(0), register, u32(100000)), simulation.LINEARIZABLE, u32(8440))
+  test_check_eq_u32(decide(h, lin), simulation.VIOLATION, u32(8440))
+  h[0].ops[rb].ret = u64(1)
+  test_check_eq_u32(simulation.linearizable_per_key(h, lin, u64(0), register, u32(100000)), simulation.VIOLATION, u32(8441))
+  test_check_eq_u64(lin[0].key, u64(9), u32(8441))
+  test_check_eq_u32(simulation.linearizable_per_key(h, lin, u64(0), register, u32(1)), simulation.UNKNOWN, u32(8442))
+  test_check_eq_u64(lin[0].key, u64(7), u32(8442))
+}
+
+// Gives the operations of a built history outcomes from the tape: one in
+// four completed operations fails, one in four becomes indeterminate with
+// its response time kept.
+scatter_outcomes: (h: [*]simulation.History, choices: [*]TestChoices, data: []u8): () {
+  i: u32 = u32(0)
+  while i < h[0].count {
+    roll: u32 = test_range(choices, data, u32(0), u32(3))
+    roll == u32(3) && h[0].ops[i].done != simulation.PENDING ? { h[0].ops[i].outcome = simulation.FAILED }
+    roll == u32(2) ? { h[0].ops[i].outcome = simulation.INDETERMINATE }
+    i = i + u32(1)
+  }
+}
+
+// 8400..8402 (compare, linearizable_test.oak): on histories with failed
+// and indeterminate operations the checker still decides, agrees with the
+// definition, and returns a witness that is a linearization.
+PropertyOutcomesAgreeWithDefinition: (data: []u8): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  n: u32 = test_range(choices, data, u32(1), u32(6))
+  build(h, ex, false, choices, data, n, u32(2))
+  scatter_outcomes(h, choices, data)
+  testing_classify(compare(h, lin) ? u32(1) | u32(2))
+}
+
+// Two registers in one state word, a byte each: the product model of the
+// keyed history, for the whole-history check.
+two_registers: (state: u64, op: simulation.Op): Option[u64] {
+  shift: u64 = op.key * u64(8)
+  mine: u64 = (state >> shift) & u64(255)
+  allowed: Bool = op.kind == WRITE ? op.ret == u64(0) | (op.done == simulation.PENDING || op.ret == mine)
+  cleared: u64 = state & (u64(18446744073709551615) ^ (u64(255) << shift))
+  next: u64 = op.kind == WRITE ? (cleared | (op.arg << shift)) | state
+  allowed ? { .Some(next) } | { .None }
+}
+
+// 8450 locality: checking each key against the one-register model gives
+// the verdict of checking the whole history against the product of two
+// registers, on histories with every outcome.
+PropertyPerKeyAgreesWithProductModel: (data: []u8): () {
+  history: [1]simulation.History
+  h: [*]simulation.History = span(&history)
+  linearizer: [1]simulation.Linearizer
+  lin: [*]simulation.Linearizer = span(&linearizer)
+  explore: [1]simulation.Explore
+  ex: [*]simulation.Explore = span(&explore)
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  n: u32 = test_range(choices, data, u32(1), u32(8))
+  build(h, ex, false, choices, data, n, u32(2))
+  i: u32 = u32(0)
+  while i < h[0].count {
+    h[0].ops[i].key = u64(test_range(choices, data, u32(0), u32(1)))
+    i = i + u32(1)
+  }
+  scatter_outcomes(h, choices, data)
+  whole: u32 = simulation.linearizable(h, lin, u64(0), two_registers, u32(1000000))
+  keyed: u32 = simulation.linearizable_per_key(h, lin, u64(0), register, u32(1000000))
+  test_check(whole != simulation.UNKNOWN && keyed != simulation.UNKNOWN, u32(8450))
+  test_check_eq_u32(keyed, whole, u32(8450))
+  testing_classify(whole == simulation.LINEARIZABLE ? u32(1) | u32(2))
+}

@@ -1,0 +1,6 @@
+syntax = "proto3";
+package remote;
+enum Mode {
+  IDLE = 0;
+  READ = 23;
+}

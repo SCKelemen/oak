@@ -1,0 +1,24 @@
+package main
+
+import("stream")
+
+pub limited_frames: (src: []u8): u64 {
+  storage: [1]u32
+  pos: [*]u32 = span(&storage)
+  chunk: [64]u8
+  sum: u64 = 0
+  while pos[0] < len(src) {
+    left: [1]u64 = [257]
+    while true {
+      t: stream.Transfer = stream.read_limited(span(&left), fn(dst: [*]u8): stream.Transfer =
+        stream.read(pos, src, dst), span(&chunk))
+      t.count > u32(0) ? {
+        sum = sum * u64(31) + u64(chunk[0]) + u64(chunk[t.count - u32(1)])
+      }
+      !stream.is_ready(t.status) ? { break }
+    }
+  }
+  sum
+}
+
+main: (): i32 = 0

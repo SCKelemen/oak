@@ -1,0 +1,107 @@
+// Concurrent Bloom filters. Composed into package probabilistic/filters by
+// source.go.
+//
+// `bloom_add_shared`, `bloom_contains_shared`, `blocked_add_shared` and
+// `blocked_contains_shared` are the Bloom and blocked Bloom filters over a
+// span of atomic words, `[*]Atomic[u64]`, which any number of threads may
+// insert into and query at once without a lock. The bit positions are
+// exactly those of `bloom_add` and `blocked_add` (`shared_word`,
+// `shared_bit` and `blocked_bit` are the definitions of a probe), so a
+// filter built through the shared functions holds, word for word, the bits
+// the plain functions would have set.
+//
+// An insert sets each of its bits with one atomic fetch-or at relaxed
+// order (docs/spec/89-atomic.md): an atomic read-modify-write never loses
+// another thread's bits in the same word, and bits are only ever set. The
+// fetch-or is unconditional. Loading the word first and skipping the write
+// when the bit is set was measured: it makes inserting new keys slower (the
+// load and the branch delay the write) and only helps when the key is
+// already present, and for that a caller asks `*_contains_shared` first and
+// skips the whole insert, which takes no cache line for writing at all
+// (benchmarks/stdlib/RESULTS.md).
+//
+// Guarantee. No false negatives: once `*_add_shared(storage, cfg, h)` has
+// returned, every `*_contains_shared(storage, cfg, h)` that starts
+// afterwards, on any thread, answers `.Ok(true)`, provided the two calls
+// are ordered by something that carries a happens-before edge (the insert
+// returned on this thread, a mutex, a join, a channel); the relaxed order
+// itself creates none. A query that runs concurrently with an insert of
+// the same key may answer either way. A query never reports a key absent
+// whose insert completed before the query began, and the bits it reads are
+// always a subset of the bits of the inserts begun so far. False positives
+// are those of the plain filter holding the same bits. The property is
+// model-checked (spec/tla/filters), not machine-proved.
+//
+// Atomic words are a storage type of their own in Oak: a cell is never
+// copied or converted, so a shared filter lives in `[N]Atomic[u64]` storage
+// from the start and is not interchangeable with a `[*]u64` filter. There
+// is no shared reset, union or intersection; those need every writer
+// stopped, and storage starts zeroed. A blocked filter's block stays 512
+// bits (eight words) whatever the target's cache-line size: it is the
+// storage format, an insert touches one block, and on a 128-byte-line
+// machine two neighbouring blocks share a line.
+
+// shared_word, shared_bit: the word index and the bit mask of the probe
+// value `g`; the probe of bloom_add.
+pub shared_word: (cfg: Bloom, g: u64): u32 = reduce32(u32_trunc_u64(g >> u64(32)), cfg.words)
+pub shared_bit: (g: u64): u64 = u64(1) << (g & u64(63))
+
+pub bloom_add_shared: (storage: [*]Atomic[u64], cfg: Bloom, hash: u64): Result[Bool, Error] {
+  !bloom_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      prior: u64 = atomic_fetch_or_relaxed(storage[shared_word(cfg, g)], shared_bit(g))
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok(true)
+  }
+}
+
+pub bloom_contains_shared: (storage: [*]Atomic[u64], cfg: Bloom, hash: u64): Result[Bool, Error] {
+  !bloom_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < cfg.words ? { .Err(.StorageTooSmall) } | {
+    g: u64 = mix64(hash ^ cfg.seed)
+    d: u64 = probe_stride(g)
+    all: u64 = u64(1)
+    p: u32 = u32(0)
+    while p < cfg.probes {
+      all = all & (atomic_load_relaxed(storage[shared_word(cfg, g)]) >> (g & u64(63)))
+      p = p + u32(1)
+      g = g + d
+      d = d + u64(p)
+    }
+    .Ok(all != u64(0))
+  }
+}
+
+pub blocked_add_shared: (storage: [*]Atomic[u64], cfg: Blocked, hash: u64): Result[Bool, Error] {
+  !blocked_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < blocked_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    base: u32 = blocked_base(cfg, h)
+    f: u64 = blocked_fields(h)
+    lane: u32 = u32(0)
+    while lane < u32(8) {
+      prior: u64 = atomic_fetch_or_relaxed(storage[base + lane], blocked_bit(f, u64(lane)))
+      lane = lane + u32(1)
+    }
+    .Ok(true)
+  }
+}
+
+pub blocked_contains_shared: (storage: [*]Atomic[u64], cfg: Blocked, hash: u64): Result[Bool, Error] {
+  !blocked_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < blocked_words(cfg) ? { .Err(.StorageTooSmall) } | {
+    h: u64 = mix64(hash ^ cfg.seed)
+    base: u32 = blocked_base(cfg, h)
+    f: u64 = blocked_fields(h)
+    missing: u64 = u64(0)
+    lane: u32 = u32(0)
+    while lane < u32(8) {
+      missing = missing | (blocked_bit(f, u64(lane)) & (atomic_load_relaxed(storage[base + lane]) ^ u64(0xFFFFFFFFFFFFFFFF)))
+      lane = lane + u32(1)
+    }
+    .Ok(missing == u64(0))
+  }
+}

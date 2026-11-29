@@ -20,7 +20,7 @@ const (
 	MemoryProfile     = "oak.wasm.memory.v1"
 	MemoryValidator   = "oak.wasm.check.memory.v1"
 	StorageProfile    = "oak.wasm.storage.v1"
-	StorageValidator  = "oak.wasm.check.storage.v1"
+	StorageValidator  = "oak.wasm.check.storage.v2"
 	CoreSpecRevision  = "779957d81feca2ec6a372c40a9130e28ef390645"
 	MaxModuleBytes    = 1 << 20
 	maxFunctions      = 128

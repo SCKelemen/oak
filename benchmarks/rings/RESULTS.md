@@ -49,6 +49,41 @@ the same threads.
   took about twenty nanoseconds off the MPSC ring and nothing off the MPMC
   ring: neighboring cells were not the problem.
 
+## SPSC cursor line size, 2026-11-29
+
+Not a rerun of the table above (the machine was under heavy load from other
+work, load average 60 to 150, so absolute figures are not comparable): a
+placement experiment for one question, whether `SpscCursor`'s two indices,
+then 64 bytes apart in an unaligned 128-byte record, share a cache line on
+Apple silicon (`hw.cachelinesize` 128) and whether it costs anything.
+Apple M4 Max, macOS 26.3, Apple clang 21.0.0 `-O2`; one producer and one
+consumer, 4·10⁵ items per transfer through 1024 slots, timed from a start
+gate to the consumer's last pop, 600 transfers per row, rows of a run
+interleaved. The cursor is placed at a chosen offset of a 256-byte-aligned
+block.
+
+| Run | Cursor | Offset | Indices on | min | p10 | p25 | median ns/item |
+| --- | --- | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 64-byte sides | 0 | one 128-byte line | 2.72 | 6.36 | 11.85 | 17.64 |
+| 1 | 64-byte sides | 128 | one line | 2.59 | 5.25 | 10.27 | 18.51 |
+| 1 | 64-byte sides | 64 | two lines | 2.73 | 4.36 | 7.14 | 11.35 |
+| 1 | 64-byte sides | 192 | two lines | 2.73 | 4.66 | 7.24 | 11.89 |
+| 2 | 64-byte sides | 0 | one line | 2.74 | 5.67 | 9.96 | 16.31 |
+| 2 | 64-byte sides | 64 | two lines | 2.71 | 4.77 | 7.26 | 11.70 |
+| 2 | 128-byte sides, `align: 128` | 0 | two lines | 2.73 | 4.23 | 7.04 | 11.24 |
+| 2 | 128-byte sides, `align: 128` | 128 | two lines | 2.76 | 4.59 | 7.06 | 11.48 |
+
+Two earlier runs of offsets 0 and 64 gave medians of 14.53 against 9.80
+(240 transfers each, load average about 260) and 16.87 against 11.09 (1000
+each). The shared-line placement is 1.4 to 1.6 times slower at the median
+in all four runs; the minimums are equal. `SpscCursor` is now 256 bytes
+aligned to 128 (docs/spec/65-machine-memory.md §1, "Line size").
+
+The same experiment on the MPSC ring with one producer and one consumer
+showed nothing: medians of 59.19 (one line), 57.62 (two lines) and 58.62
+(128-byte record), minimums 32.0, 33.4 and 34.3. `MpscCursor` is
+unchanged. The MPMC and intrusive cursors were not measured.
+
 ## What would move the multi-producer numbers further
 
 Claiming a batch of positions per fetch-add (one claim per several items)

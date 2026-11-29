@@ -146,7 +146,7 @@ async function compile(runAfter) {
       ["oak.wasm.scalar.v2", "oak.wasm.check.v2"],
       ["oak.wasm.scalar.v3", "oak.wasm.check.v3"],
       ["oak.wasm.memory.v1", "oak.wasm.check.memory.v1"],
-      ["oak.wasm.storage.v1", "oak.wasm.check.storage.v1"],
+      ["oak.wasm.storage.v1", "oak.wasm.check.storage.v2"],
     ]);
     if (
       response.sourceChecked !== true ||

@@ -114,7 +114,7 @@ func LinearStorageEffects(code, intrinsic string) []Effect {
 			return []Effect{EffectReadMemory, EffectTrap}
 		case "store_u8x16":
 			return []Effect{EffectWriteMemory, EffectTrap}
-		case "shr_u8x16":
+		case "shr_u8x16", "prev_u8x16":
 			return []Effect{EffectTrap}
 		}
 	}

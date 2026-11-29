@@ -23,16 +23,33 @@ pub bench_varint_decode: (src: []u8, count: u32): u64 {
   acc: u64 = u64(14695981039346656037)
   at: u32 = u32(0)
   i: u32 = u32(0)
-  failed: Bool = false
-  while i < count && !failed {
-    decoded: varint.VarintValue = varint.varint_value(varint.varint_decode(src, at))
-    decoded.next == at ? { failed = true } | {
-      acc = (acc ^ decoded.value) * u64(1099511628211)
-      at = decoded.next
-    }
+  while i < count {
+    varint.varint_decode(src, at) ?
+      | .Err(reason) => { return u64(0) }
+      | .Ok(item) => {
+        acc = (acc ^ item.value) * u64(1099511628211)
+        at = item.next
+      }
     i = i + u32(1)
   }
-  failed || at != len(src) ? u64(0) | acc
+  at == len(src) ? acc | u64(0)
+}
+
+// The same canonical bytes also exercise every signed encoding width.
+pub bench_varint_decode_signed: (src: []u8, count: u32): u64 {
+  acc: u64 = u64(14695981039346656037)
+  at: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < count {
+    varint.varint_decode_signed(src, at) ?
+      | .Err(reason) => { return u64(0) }
+      | .Ok(item) => {
+        acc = (acc ^ u64_bits_i64(item.value)) * u64(1099511628211)
+        at = item.next
+      }
+    i = i + u32(1)
+  }
+  at == len(src) ? acc | u64(0)
 }
 
 main: (): i32 = 0

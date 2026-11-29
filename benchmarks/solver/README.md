@@ -223,6 +223,70 @@ solver before timing. The `solver-cpu-ns/op` column measures the child process.
 go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=3x -count=5
 ```
 
+### Decoding watch words in the native propagation loop
+
+Oak stores the variable or clause index above bit zero. The low bit selects
+the literal polarity or watch slot. Reading those bits directly removed four
+unsigned divisions from the ARM64 `sat_propagate` body and reduced it from
+362 to 350 instructions. The hosted C build emitted identical bytes for this
+function before and after the change.
+
+On an Apple M5 Max, the complete native proof requests for subtype completeness,
+subtype soundness, subtraction and offset used 3.6–6.2% less CPU in two
+independent batches of 20 and 32 pairs. The short alignment proof improved by
+0.6% and 1.1%. Hosted changes were within 0.6%. All five proof records and
+outputs matched across all four executables. The Lean checks in
+`spec/lean/CheckStrengthReduction.lean` establish the quotient and remainder
+identities for every unsigned 32-bit word. Verification of the complete native
+propagation loop compared its behavior on 92 inputs.
+[Paired CPU samples and binary, function and proof hashes](watch-word-decoding-arm64-2026-11-29.json).
+
+To run the same obligations on either revision, use the clause-engine
+benchmark above with this native function selection.
+
+```sh
+OAK_SOLVER_NATIVE=1 OAK_NATIVE_ONLY=sat_watch,sat_propagate,sat_mark_clause,sat_analyze_from \
+  go test . -run '^$' -bench '^BenchmarkOakClauseEngine$' -benchtime=1x -count=20
+```
+
+Conflict analysis uses the same unsigned shift to read the variable index
+from an encoded literal. This removed ten ARM64 divide instructions from
+`sat_mark_clause` and `sat_analyze_from` together. Across 64 native pairs
+with the function selection above, median CPU fell 2.78% for subtype soundness,
+2.71% for subtraction and 2.26% for offset. Subtype completeness used 1.47%
+less CPU overall, with mixed results between batches. The short alignment
+proof used 1.06% more CPU. Hosted C emitted identical bytes for both functions.
+[Paired CPU samples and artifact hashes](conflict-index-arm64-2026-11-29.json).
+
+### Complete proof runs with literal masks and SAT word decoding
+
+The baseline is `5b0e00f7` and the final revision is `1d5ab0d9`. The
+mixed ARM64 build uses the four native
+SAT workers above. Each timed process lowered a production obligation,
+solved it, checked its LRAT record, and wrote the record to disk.
+Every output and every certificate byte matched the baseline. On the
+Apple M5 Max, the final column counts faster runs across two independent batches of 48 and 32
+alternating pairs per proof. The timing statistic is the median CPU reduction within
+each pair.
+
+| Specification proof | Baseline CPU (median ms) | Final CPU (median ms) | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 6.07 | 5.93 | 3.8% | 66/80 |
+| Subtype completeness | 38.52 | 35.46 | 9.4% | 80/80 |
+| Subtype soundness | 46.48 | 42.20 | 8.4% | 79/80 |
+| Subtraction under bounds | 154.64 | 142.33 | 8.2% | 78/80 |
+| Offset under bound | 136.37 | 122.67 | 8.2% | 79/80 |
+
+The mask fold and propagation changes alone used 6.1–7.7% less CPU on
+subtype completeness and 6.4–6.6% less on subtype soundness over two
+earlier batches. The final build also decodes literal indices during
+conflict analysis and counts learned clauses from the end of the
+preprocessed formula. The final hosted C build used 6.4–14.3% less CPU
+than the mixed build in 22 direct pairs per proof. Search-heavy pigeonhole
+controls used 8.4–9.7% less CPU with the final mixed build. In 200 pairs
+per short control, planted 3-SAT used 0.25% less CPU and the unit chain
+used 1.25% more. [Paired CPU samples, backend comparisons, SAT controls and executable hashes](clause-proofs-and-watch-decoding-arm64-2026-11-29.json).
+
 ### Gate table growth on ARM64
 
 The clause engine starts with at most 8,192 active hash slots and doubles
@@ -275,3 +339,114 @@ workload by median CPU. The short SAT-only controls showed little or
 inconsistent change. Each timed proof reproduced the same stdout and
 independently checked certificate.
 [Two paired batches, backend comparison, SAT controls and memory samples](combined-proof-runtime-arm64-2026-11-29.json).
+
+### Publishing packed constants to CNF term rows
+
+On the M5 Max, writing the packed literal directly into its term row reduced
+CNF lowering CPU by 9.0% on subtype completeness and 11.2% on subtype
+soundness. Across 82 paired complete proof processes with the publisher
+selected for Oak’s ARM64 backend, CPU fell by 1.64% and 0.87% respectively.
+The other three specification proofs ranged from 0.05% to 0.94% slower.
+The hosted C build and three generated one-bit controls are included in the
+[paired timing results](packed-literal-publication-arm64-2026-11-29.json).
+
+### Combined ARM64 subtype proofs with native heap insertion
+
+An Apple M5 Max ran 80 alternating pairs per proof, comparing revisions
+`ea869345` and `1661887a`. Both builds used the Oak ARM64 backend for
+`sat_heap_up`, `sat_watch`, `sat_propagate`, `sat_mark_clause` and
+`sat_analyze_from`. The later revision also compiled its new literal
+publisher, `cnf_store_literal`, through that backend. The remaining solver
+functions used the hosted C backend. Each measurement covers a complete
+request from reading the input through writing the checked LRAT record.
+
+| Specification obligation | Median paired CPU change | Faster pairs |
+| --- | ---: | ---: |
+| Subtype completeness | −1.88% | 56/80 |
+| Subtype soundness | −1.94% | 62/80 |
+| Subtraction under bounds | −0.83% | 49/80 |
+| Offset under bound | −0.72% | 47/80 |
+| Alignment minimality | +0.70% | 38/80 |
+
+The 48-pair and 32-pair batches began with opposite binary orders. Every
+timed process reproduced the reference stdout and certificate byte for byte.
+Both the Go and Oak LRAT checkers accepted all five reference records.
+[CPU and wall samples, binary hashes and proof identities](packed-terms-and-heap-arm64-2026-11-29.json).
+
+### Native ARM64 certificate writing
+
+The bounded record writer copies each run of learned literals or hints before
+publishing its length. On an Apple M5 Max, with the record writer and four SAT
+workers compiled by Oak's ARM64 backend, median paired CPU fell 1.01% for
+subtype completeness and 0.57% for subtype soundness. The candidate was faster
+in 70 and 62 of 110 pairs respectively. Alignment, offset and subtraction used
+1.44–1.94% less CPU. Each measurement ran a fresh process on a complete proof
+request. All 1,100 outputs and LRAT records matched the baseline oracle.
+
+The native validator checked the new copy loop on 120 inputs and the enclosing
+writer on 138. Machine-code equivalence for those loops remains open. Lean also proves equality of the
+extracted bulk and scalar writers across the entire arena under the layout
+and fuel bounds, including partial writes on overflow. [Configuration, binary hashes and paired CPU samples](native-record-writer-arm64-2026-11-29.json).
+
+With compact root replay enabled as well, subtype completeness used 2.39% less
+CPU and soundness used 2.28% less than the pre-writer baseline. They were
+faster in 80 and 78 of 110 pairs. Subtraction and offset used 2.06% and 1.64%
+less CPU. Alignment changed by 0.16%, with 58 faster pairs.
+[Combined samples and executable hashes](native-record-writer-arm64-2026-11-29.json).
+
+### SAT decision heap on ARM64
+
+The Oak solver now moves each parent down one slot while sifting a variable up
+the decision heap. It writes the moving variable and its inverse position once.
+Passing the three arena offsets directly also removes a 144-byte layout copy
+from hosted callers. The native sift shrank from 424 to 236 bytes.
+
+The table gives median paired changes in solver process CPU on an Apple M5 Max.
+Each sample ran a complete proof request. The combined change includes compact
+root replay, batched certificate writing, and the new sift. The sift columns
+compare with the build that already had the first two changes.
+
+| Proof request | Mixed ARM64, combined | Mixed ARM64, sift alone | Hosted, combined | Hosted, sift alone |
+| --- | ---: | ---: | ---: | ---: |
+| Subtype completeness | −4.07% | −3.79% | −3.25% | −1.53% |
+| Subtype soundness | −5.13% | −3.18% | −3.56% | −1.54% |
+| Alignment minimality | −2.56% | −2.48% | −2.41% | −2.61% |
+| Subtraction under bounds | −6.14% | −4.11% | −1.27% | −1.02% |
+| Offset under bound | −5.75% | −3.98% | −2.22% | −1.57% |
+
+Each request ran in 100 matched triples with Oak ARM64 code for the selected
+SAT and certificate workers, and 85 with the entire solver compiled through C.
+All 2,775 timed processes reproduced the reference output and LRAT certificate
+byte for byte. Both the Oak and Go certificate checkers accepted the reference
+records. [CPU samples, build configuration and hashes](upward-sift-arm64-2026-11-29.json).
+
+### Downward decision-heap sift on ARM64
+
+The downward sift packs the activity and inverted variable ID into one unsigned
+64-bit rank. On equal activity the smaller ID still wins. The sift shifts the
+winning child into each vacant slot and writes the saved variable once. Oak's
+ARM64 backend proved the resulting 364-byte routine equivalent to the Oak loop,
+including every write to the heap arena. The prior routine occupied 672 bytes.
+
+The table gives median paired changes in solver CPU for complete proof requests
+on an Apple M5 Max.
+
+| Proof request | Mixed ARM64 | Hosted C |
+| --- | ---: | ---: |
+| Subtype completeness | −2.26% | −0.93% |
+| Subtype soundness | −2.54% | +0.18% |
+| Alignment minimality | −2.13% | −1.15% |
+| Subtraction under bounds | −6.32% | −1.21% |
+| Offset under bound | −4.29% | −0.84% |
+
+Each request ran in 88 native pairs and 82 hosted pairs. Nine SAT and record
+workers used Oak's native ARM64 backend in the mixed build. The remaining
+functions used hosted C. All 1,700 timed processes matched the reference
+result and LRAT certificate byte for byte. Both the Oak and Go checkers
+accepted all five certificates. [Samples, build settings and hashes](downward-sift-arm64-2026-11-29.json).
+
+On standalone SAT requests the mixed ARM64 build used 0.64–2.54% less CPU on
+the four pigeonhole proofs, 0.45% less on the satisfiable unit chain, and
+0.43% more on planted 3-SAT. Hosted C ranged from 0.50% less to 0.68% more
+across these controls. Both returned the same checked models and certificates
+across 1,520 timed processes. [SAT control samples and fixture hashes](downward-sift-arm64-2026-11-29.json).

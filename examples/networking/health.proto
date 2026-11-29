@@ -1,0 +1,19 @@
+// Copyright 2015 The gRPC Authors
+// SPDX-License-Identifier: Apache-2.0
+// Unary Check subset of github.com/grpc/grpc-proto/blob/master/grpc/health/v1/health.proto.
+syntax = "proto3";
+package grpc.health.v1;
+
+message HealthCheckRequest { string service = 1; }
+message HealthCheckResponse {
+  enum ServingStatus {
+    UNKNOWN = 0;
+    SERVING = 1;
+    NOT_SERVING = 2;
+    SERVICE_UNKNOWN = 3;
+  }
+  ServingStatus status = 1;
+}
+service Health {
+  rpc Check(HealthCheckRequest) returns (HealthCheckResponse);
+}

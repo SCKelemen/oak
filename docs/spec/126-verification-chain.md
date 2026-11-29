@@ -21,6 +21,10 @@ weakest hop below it is worth, and that hop differs by target.
   or excluded by name with a reason).
 - **differential**: two or more realizations execute the same program and
   must agree bit for bit (interpreter, compiled C, extracted Lean, silicon).
+  One class of result is compared more coarsely because the language leaves
+  it open: the NaN an operation produces is some NaN (`20-types.md`
+  §11.3.3), so realizations must agree that it is a NaN and need not agree
+  on its sign, quiet bit, or payload.
 - **trusted**: an assumption the chain rests on without a check of its own,
   named as such (the constitution's visible unsafe boundary).
 
@@ -1747,7 +1751,8 @@ Done on 2026-09-13:
 2. **Translation validation of the trusted core** (§2.4):
    `codegen/translation_validation_test.go`, arm64 through clang — at
    armv8.0, at armv8.1-a (LSE), and as the Apple cores' compilers build it
-   (`-mcpu=apple-m1`: LSE atomics, `ldapr` for an acquire load) — and rv64
+   (`-mcpu=apple-m1`: LSE atomics; an acquire load is `ldar` there too,
+   `69-aarch64-memory-refinement.md` §3a) — and rv64
    through GCC. Every helper is decided on arm64 (73 proven, 20
    witnessed: the multiplications and the narrow and signed divisions);
    what it does not decide

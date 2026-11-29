@@ -59,6 +59,25 @@ ret_2:
 	if v := verifyCase(t, decl, oak("acc - v[i]"), body); v.Kind != VerdictMismatch {
 		t.Fatalf("a difference against fadd must be a mismatch, got %s: %s", v.Kind, v.Message)
 	}
+
+	// Only the second lane is carried. The same machine accumulator also
+	// implements this loop, but it cannot implement an indexed scatter.
+	array := `{
+  acc: [2]f32 = [2]f32{0.0, 0.0}
+  i: u32 = u32(0)
+  while i < len(v) {
+    acc[1] = acc[1] + v[i]
+    i = i + u32(1)
+  }
+  acc[1]
+}`
+	if v := verifyCase(t, decl, array, body); v.Kind != VerdictProven {
+		t.Fatalf("the single array accumulator must be proven, got %s: %s", v.Kind, v.Message)
+	}
+	scatter := strings.Replace(array, "acc[1] = acc[1]", "acc[i & u32(1)] = acc[i & u32(1)]", 1)
+	if v := verifyCase(t, decl, scatter, body); v.Kind != VerdictMismatch {
+		t.Fatalf("the dynamic scatter must disagree with a single sum, got %s: %s", v.Kind, v.Message)
+	}
 }
 
 // The RV64 lane: `flw` through the span element address, the accumulator

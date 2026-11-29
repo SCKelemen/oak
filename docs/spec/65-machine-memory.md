@@ -66,6 +66,79 @@ section 2), and the memory-model facts they rely on are stated over the
 happens-before relation of chapter 66 (`Oak.Rings`, and
 `stdlib/README.md` for the contracts).
 
+**Line size.** A record that keeps two cells apart so that the cores
+writing them do not share a cache line has to know the line's size, and the
+language has no name for it: `struct(align: N)` takes an integer literal
+(`40-records.md` §6a) and a field's array length is a literal or the
+record's own `u32` parameter — a named constant is refused in both
+places — so no record can be laid out by a target's line size. Until
+there is such a constant the standard library uses one literal, **128
+bytes**, on every target, for the records it gives a line of their own:
+`sync.RwMutex`, `sync.Counter`, the stress harness's `Gate` and
+`ThreadLog`, and `rings.SpscCursor` (256 bytes, aligned to 128, the two
+sides at offsets 0 and 128). The other `rings` records still separate by
+64 bytes, for the reasons measured below. What the literal is measured
+against:
+
+| Target | Line size | Toolchain's destructive-interference size (`__GCC_DESTRUCTIVE_SIZE`) |
+| --- | --- | --- |
+| `darwin/arm64` | 128 (`sysctl hw.cachelinesize` on Apple silicon; measured below) | 256 |
+| `linux/arm64`, `freestanding/arm64` | 64 on the Cortex-A and Neoverse cores, reported by the processor in `CTR_EL0`; not measured here | 256 |
+| `darwin/amd64`, `linux/amd64`, `freestanding/amd64` | 64; not measured here | 64 |
+| `linux/riscv64`, `freestanding/riscv64` | implementation-defined, 64 on current application cores; not measured here | 32 |
+| `freestanding/arm`, `freestanding/riscv32`, `wasip1/wasm32` | none, or not observable | 64, 32, — |
+
+The third column is what Apple clang 21 and the clang of zig 0.16 define
+for each target. 128 covers every line size in the second column; it does
+not cover a 256-byte line (which the AArch64 toolchain figure allows for),
+and no machine with one has been measured.
+
+`SpscCursor` had 64-byte sides and no alignment until this was measured,
+so its two indices shared a 128-byte line whenever the record began in the
+first half of one (on a 128-byte boundary, for instance: half of all
+placements). On an Apple M4 Max (macOS 26.3, Apple clang 21.0.0
+`-O2`; load average 60 to 150 on 16 cores from other work, cores not
+pinned), one producer and one consumer move 4·10⁵ `u32` items through a
+1024-slot ring; each row is 600 transfers, the rows of a run interleaved,
+in nanoseconds per item:
+
+| Run | Cursor | Placement in a 256-aligned block | min | 10th pct. | 25th pct. | median |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| 1 | 64-byte sides | offset 0: both indices on one 128-byte line | 2.72 | 6.36 | 11.85 | 17.64 |
+| 1 | 64-byte sides | offset 128: one line | 2.59 | 5.25 | 10.27 | 18.51 |
+| 1 | 64-byte sides | offset 64: two lines | 2.73 | 4.36 | 7.14 | 11.35 |
+| 1 | 64-byte sides | offset 192: two lines | 2.73 | 4.66 | 7.24 | 11.89 |
+| 2 | 64-byte sides | offset 0: one line | 2.74 | 5.67 | 9.96 | 16.31 |
+| 2 | 64-byte sides | offset 64: two lines | 2.71 | 4.77 | 7.26 | 11.70 |
+| 2 | 128-byte sides, aligned | offset 0 | 2.73 | 4.23 | 7.04 | 11.24 |
+| 2 | 128-byte sides, aligned | offset 128 | 2.76 | 4.59 | 7.06 | 11.48 |
+
+The same code is 1.4 to 1.6 times slower at the median when its two indices
+share a 128-byte line (ratios 1.39 to 1.56 over four runs), and the
+128-byte record behaves as the two-line placements do wherever it lands.
+The minimums do not differ. The likely reason, not established, is that
+the fastest transfers are those in which one thread runs ahead of the
+other and the two do not write at the same time. A direct probe agrees:
+two threads each incrementing their own cell took a median of 2.27 ns per
+increment with the cells 64 bytes apart and 1.36 ns with them 128 bytes
+apart (12 runs each, minimums equal at 1.21;
+`benchmarks/sync`, `false_sharing`).
+
+The same placement experiment on the MPSC ring (one producer, one
+consumer, 600 transfers per row) showed no difference: medians of 59.2 ns
+per item with the cursor's sides on one line, 57.6 on two, and 58.6 with a
+128-byte record. That ring's cost per item is the sequence cell both
+threads write, not the cursor. `MpscCursor` is therefore unchanged, and
+`MpmcCursor` and `IntrusiveCursor`, which were not measured, are too.
+
+The cost is memory: `SpscCursor` grows from 128 to 256 bytes, once per
+ring. `rings.SeqCell` (one per slot of an MPSC or MPMC ring) is left at 64
+bytes: at 128 it would double the sequence array of every ring on every
+target — 64 KiB more for 1024 slots — and nothing measured here says it
+would pay. No layout changed here is a wire or persistent format: a cursor
+is caller-owned memory shared between threads of one program
+(`compiler/e2e_rings_test.go` pins the layouts).
+
 **What an atomic operation accesses.** Under the borrow rules
 (`50-borrowing.md` §2) an atomic operation is an access of the cell its
 operand names and of no other storage; a fence names no cell and accesses
@@ -307,7 +380,11 @@ instead of linking a hidden lock. A build that has audited the fallback and
 accepts it defines `OAK_ATOMIC_ACCEPT_LOCKED`; that define is the "accepted
 bounded implementation" and is visible in the build line, not in the
 program. Under the strict profile the block has no opt-out: the
-zero-warning posture reaches the C build (`85-discipline.md` §7). Carriers the program never declares are not asserted, so a
+zero-warning posture reaches the C build (`85-discipline.md` §7). One case is
+reported by Oak before the C compiler runs: a RISC-V processor known to lack
+the A extension, which admits no carrier, is refused against each cell's
+declaration as `OAK-R0402` (`69-riscv-memory-refinement.md` §3); the same
+opt-out lifts it. Carriers the program never declares are not asserted, so a
 `u32`-only program still builds on a core without 64-bit exclusives.
 (`codegen/memory.go` `emitAtomicAdmission`; `compiler/e2e_atomic_admission_test.go`
 cross-compiles the same C for Cortex-M4, where it builds, and Cortex-M0+,
@@ -372,7 +449,12 @@ storage path names and a write into the span's log — `atomic_store` the
 value, `atomic_fetch_add` and `atomic_exchange` the sum or the value with
 the old value as the result, `atomic_compare_exchange` the desired value
 under the guard `old = expected` with the old value as the result (the
-strong CAS's observed value); on the machine side `ldar`/`ldxr`/`ldaxr`
+strong CAS's observed value), in the source's order for every operation:
+the storage path is evaluated once, with its bounds trap, then the value
+operands, then the operation, which reads the cell as the operands left
+it — so an index with an effect counts once, a store past its span traps
+as a load there does, and an operand that writes the cell is seen by the
+read; on the machine side `ldar`/`ldxr`/`ldaxr`
 are the element's value, `cas*` the same guarded write with the compare
 register receiving the observed value, `ldadd*`/`swp*`/`ldset*`/`ldclr*`/
 `ldeor*` and their `st*` forms the read-modify-write, and `stxr`/`stlxr`

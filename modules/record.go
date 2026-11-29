@@ -8,6 +8,7 @@ package modules
 
 import (
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"io/fs"
@@ -28,26 +29,42 @@ type Record struct {
 	Tree string
 }
 
-// TreeHash hashes the regular files under dir: for each, in sorted
-// slash-separated relative path order, the path, a NUL, the content, and a
-// NUL, all fed to SHA-256. The record file itself and symbolic links are
-// excluded, so the hash describes exactly the module's content.
+// TreeHash hashes every regular file under dir in sorted slash-separated
+// relative path order using length-prefixed path and content framing so
+// distinct file trees cannot collide. Symbolic links and non-regular files
+// are refused so an attacker cannot smuggle an unhashed file into a cache
+// entry that the module loader would later compile.
 func TreeHash(dir string) (string, error) {
 	root, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
+	}
+	if info, err := os.Lstat(root); err != nil {
+		return "", err
+	} else if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("cached module root is a symbolic link")
 	}
 	var files []string
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if entry.IsDir() || !entry.Type().IsRegular() {
-			return nil
-		}
 		rel, err := filepath.Rel(root, path)
 		if err != nil {
 			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		mode := entry.Type()
+		if mode&os.ModeSymlink != 0 {
+			return fmt.Errorf("cached module contains symbolic link %s", filepath.ToSlash(rel))
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !mode.IsRegular() {
+			return fmt.Errorf("cached module contains non-regular entry %s", filepath.ToSlash(rel))
 		}
 		if rel == RecordFile {
 			return nil
@@ -60,15 +77,19 @@ func TreeHash(dir string) (string, error) {
 	}
 	sort.Strings(files)
 	hash := sha256.New()
+	var lenBuf [8]byte
+	writeFramed := func(b []byte) {
+		binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(b)))
+		hash.Write(lenBuf[:])
+		hash.Write(b)
+	}
 	for _, name := range files {
 		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
 		if err != nil {
 			return "", err
 		}
-		hash.Write([]byte(name))
-		hash.Write([]byte{0})
-		hash.Write(data)
-		hash.Write([]byte{0})
+		writeFramed([]byte(name))
+		writeFramed(data)
 	}
 	return "sha256:" + hex.EncodeToString(hash.Sum(nil)), nil
 }
@@ -118,8 +139,41 @@ type VerifyResult struct {
 	Detail string
 }
 
+// VerifyCachedEntry verifies one cached module directory against its download
+// record and, when pinnedDigest is non-empty, against the manifest's pinned
+// archive digest. It returns ("ok", "") only when the record exists, its
+// archive digest matches any pin, no symlinks or non-regular entries exist,
+// and the tree hash matches the recorded tree.
+func VerifyCachedEntry(dir, pinnedDigest string) (state, detail string) {
+	info, err := os.Lstat(dir)
+	if err != nil {
+		return "missing", ""
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "modified", "cached module root is a symbolic link"
+	}
+	if !info.IsDir() {
+		return "missing", ""
+	}
+	record, err := ReadRecord(dir)
+	if err != nil {
+		return "unrecorded", "downloaded before records were kept; re-download to record it"
+	}
+	if pinnedDigest != "" && record.Archive != pinnedDigest {
+		return "modified", fmt.Sprintf("archive %s, pinned %s", record.Archive, pinnedDigest)
+	}
+	tree, err := TreeHash(dir)
+	if err != nil {
+		return "modified", err.Error()
+	}
+	if tree != record.Tree {
+		return "modified", fmt.Sprintf("tree %s, recorded %s", tree, record.Tree)
+	}
+	return "ok", ""
+}
+
 // VerifyCache checks every requirement of a manifest that the cache holds
-// against its download record.
+// against its download record and any pinned archive digest.
 func VerifyCache(cache string, manifest Manifest) []VerifyResult {
 	var results []VerifyResult
 	for _, requirement := range manifest.Requires {
@@ -128,28 +182,7 @@ func VerifyCache(cache string, manifest Manifest) []VerifyResult {
 		}
 		result := VerifyResult{Path: requirement.Path, Version: requirement.Version.String()}
 		dir := CacheDir(cache, requirement.Path, requirement.Version)
-		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-			result.State = "missing"
-			results = append(results, result)
-			continue
-		}
-		record, err := ReadRecord(dir)
-		if err != nil {
-			result.State, result.Detail = "unrecorded", "downloaded before records were kept; re-download to record it"
-			results = append(results, result)
-			continue
-		}
-		tree, err := TreeHash(dir)
-		if err != nil {
-			result.State, result.Detail = "modified", err.Error()
-			results = append(results, result)
-			continue
-		}
-		if tree != record.Tree {
-			result.State, result.Detail = "modified", fmt.Sprintf("tree %s, recorded %s", tree, record.Tree)
-		} else {
-			result.State = "ok"
-		}
+		result.State, result.Detail = VerifyCachedEntry(dir, requirement.Digest)
 		results = append(results, result)
 	}
 	return results

@@ -1,0 +1,25 @@
+package main
+
+import("example.com/check/svc_numbersapi")
+import("endian")
+import("protobuf")
+
+// Normalize to the schema's known fields, omitting proto3 defaults.
+normalize: (src: []u8, dst: [*]u8): Result[u32, protobuf.Error] {
+  a: i32 = try svc_numbersapi.get_numbers_plain32(src)
+  b: i64 = try svc_numbersapi.get_numbers_plain64(src)
+  c: i32 = try svc_numbersapi.get_numbers_delta32(src)
+  d: i64 = try svc_numbersapi.get_numbers_delta64(src)
+  // Return the decoded values independently of the re-encoded wire bytes.
+  _ = endian.write_u32_le(dst, u32(0), u32_bits_i32(a))
+  _ = endian.write_u64_le(dst, u32(4), u64_bits_i64(b))
+  _ = endian.write_u32_le(dst, u32(12), u32_bits_i32(c))
+  _ = endian.write_u64_le(dst, u32(16), u64_bits_i64(d))
+  one: Result[u32, protobuf.Error] = a == i32(0) ? .Ok(u32(24)) | svc_numbersapi.put_numbers_plain32(dst, u32(24), a)
+  end_a: u32 = try one
+  two: Result[u32, protobuf.Error] = b == i64(0) ? .Ok(end_a) | svc_numbersapi.put_numbers_plain64(dst, end_a, b)
+  end_b: u32 = try two
+  three: Result[u32, protobuf.Error] = c == i32(0) ? .Ok(end_b) | svc_numbersapi.put_numbers_delta32(dst, end_b, c)
+  end_c: u32 = try three
+  d == i64(0) ? .Ok(end_c) | svc_numbersapi.put_numbers_delta64(dst, end_c, d)
+}

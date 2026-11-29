@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+message Numbers {
+  int32 plain32 = 1;
+  int64 plain64 = 2;
+  sint32 delta32 = 16;
+  sint64 delta64 = 536870911;
+}
+service NumbersAPI { rpc Check(Numbers) returns (Numbers); }

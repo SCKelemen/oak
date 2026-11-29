@@ -135,12 +135,19 @@ acquire (CS-12).
 
 ### Layer 2: checkers only Oak can build
 
-1. **Elision audit** (`--sanitize=elision`, size S). Every check the
-   compiler elided under a proof stays in the program. If one fires, the
-   program reports "elided check fired: proof <id> at file:line": that is a
-   compiler bug, not a program bug. It works on the C and native backends
-   alike, because both consult `IndexProven`. It targets the soundness bug
-   class the review found most often.
+1. **Elision audit** (`--sanitize=elision`, size S; first version landed
+   with this note's second PR). Every check the compiler elided under a proof
+   stays in the program: `IndexProven` answers false under the audit, so the
+   C, Metal and native backends all keep their checks through their ordinary
+   checked paths, and the index is evaluated exactly as in any build. A
+   check that fails where the plain build elided it is an unsound proof, a
+   compiler bug. It targets the soundness bug class the review found most
+   often.
+   - Next: give such a failure its own message ("an elided check failed at
+     file:line: the compiler proved it in range") rather than the ordinary
+     trap.
+   - Next: extend the audit to the native backend's own reduction rewrites
+     (`rewriteProvenIndex`).
 2. **Unsafe and FFI checker** (size M to L; the Miri analog). Tests run
    under the checked interpreter with ownership and provenance kept for
    `c.Ptr`, `Buffer` and `c.borrow`, and models for allocation and
@@ -148,7 +155,51 @@ acquire (CS-12).
    claims 8 bytes of a 4-byte allocation". It needs a foreign-function model
    in the interpreter, which today refuses externs.
 3. **Systematic concurrency checker** (size L; the loom analog,
-   generalizing CS-10).
+   generalizing CS-10). Version 1 is the `modelcheck` package. Its
+   `Explore` takes:
+   - the thread bodies, each a function or an Oak call such as
+     `consume(span(&cursor), span(&storage), u32(3))`;
+   - an optional setup call and a final check function.
+
+   It runs every schedule within a preemption bound on the checked
+   interpreter and checks each execution:
+   - Atomic operations are the scheduling points (`evaluator.MemoryObserver`),
+     and plain element and field accesses are recorded.
+   - Each execution becomes a `semir.MemoryExecution`, with reads-from,
+     modification order and release, release-sequence and fence edges, and
+     `FirstDataRace` decides its races.
+   - The threads' assertions and the final check run.
+   - A thread re-reading unchanged cells spins and runs only when no other
+     thread can, and every thread spinning at once is reported as a
+     livelock.
+
+   Its tests check that:
+   - release/acquire publication is race-free, and the relaxed version
+     races on its payload;
+   - a split load and store loses an update, and `fetch_add` keeps both;
+   - a spin-wait completes, and a spin with no writer is a livelock;
+   - the standard SPSC ring (226 schedules) and the MPSC ring with two
+     producers (426 schedules at bound 1) are race-free and deliver in
+     order;
+   - a hand-written ring is race-free with release/acquire and races on a
+     slot with relaxed orders.
+
+   Limits of version 1:
+   - Only sequentially consistent interleavings are explored. Outcomes only
+     weak memory allows (relaxed store buffering) need reads-from
+     exploration.
+   - Plain accesses are tracked for array and span elements and record
+     fields, not for scalar globals.
+   - A bounded spin loses the schedules where the spinner runs while
+     another thread could.
+
+   Next steps:
+   - an `oak test` form for thread tests;
+   - reads-from exploration;
+   - partial-order reduction;
+   - checked certificates for `Never` verdicts (CS-10).
+
+   The parts of the design:
    - Thread bodies are compiled from Oak source.
    - The checker enumerates their interleavings and reads-from choices.
    - Each execution is checked with chapter 66's happens-before and

@@ -698,6 +698,8 @@ type TypeChecker struct {
 	instantiationDepth     int
 	extentFacts            []extentFact
 	provenIndices          map[tokenKey]bool
+	// auditElision keeps every proven access checked (SetElisionAudit).
+	auditElision bool
 	// indexProofs retains the checked proposition behind a proven index.
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
@@ -1471,6 +1473,9 @@ func (tc *TypeChecker) checkOperatorCall(expr *ast.InfixExpression, callee strin
 		tc.operatorCalls = make(map[tokenKey]string)
 	}
 	tc.operatorCalls[positionKey(expr.Token)] = callee
+	if len(tc.globalIndexNames) > 0 {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return fnType.ReturnType
 }
 
@@ -3316,6 +3321,9 @@ func (tc *TypeChecker) checkInvocationExpression(expr *ast.InvocationExpression)
 		}
 		tc.custodyInitializer = nil
 	}
+	if len(tc.globalIndexNames) > 0 && tc.isProgramCall(expr) {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return result
 }
 
@@ -4136,6 +4144,9 @@ func (tc *TypeChecker) checkMethodCall(recvExpr ast.Expression, methodName strin
 		}
 	}
 
+	if len(tc.globalIndexNames) > 0 {
+		tc.killFacts(tc.globalIndexNames)
+	}
 	return fnType.ReturnType
 }
 

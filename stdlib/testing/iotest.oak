@@ -1,0 +1,52 @@
+// Deterministic readers and writers for tests of byte-stream consumers.
+package iotest
+
+import("bytes")
+import("stream")
+
+// Start each endpoint with a zero-initialized Script. Reuse it with the
+// same schedule and backing bytes when retrying a stopped operation.
+pub Script: type = struct { position: u32, step: u32, ended: Bool }
+
+// Each instruction caps one callback's count and selects its status.
+reply: (instruction: stream.Transfer, request: u32, available: u32): stream.Transfer {
+  want: u32 = instruction.count < request ? instruction.count | request
+  n: u32 = want < available ? want | available
+  stream.is_ready(instruction.status) && n < want ? stream.ended(n) |
+    stream.Transfer { count: n, status: instruction.status, cause: instruction.cause }
+}
+
+next_transfer: (state: [*]Script, plan: []stream.Transfer, request: u32, capacity: u32): stream.Transfer {
+  assert(len(state) == u32(1))
+  assert(state[0].position <= capacity && state[0].step <= len(plan))
+  request == u32(0) ? { return stream.ready(u32(0)) }
+  state[0].ended ? { return stream.ended(u32(0)) }
+  instruction: stream.Transfer = stream.ready(request)
+  state[0].step < len(plan) ? {
+    instruction = plan[state[0].step]
+    state[0].step = state[0].step + u32(1)
+  }
+  t: stream.Transfer = reply(instruction, request, capacity - state[0].position)
+  state[0].position = state[0].position + t.count
+  state[0].ended = t.status ? | .End => true | _ => false
+  t
+}
+
+// Deliver the confirmed prefix from input directly into dst.
+pub read: (state: [*]Script, plan: []stream.Transfer, input: []u8, dst: [*]u8): stream.Transfer {
+  assert(len(state) == u32(1))
+  start: u32 = state[0].position
+  t: stream.Transfer = next_transfer(state, plan, len(dst), len(input))
+  _ = bytes.copy_into(dst, input[start:state[0].position])
+  t
+}
+
+// Append the confirmed prefix from src to the caller's capture buffer.
+pub write: (state: [*]Script, plan: []stream.Transfer, capture: [*]u8, src: []u8): stream.Transfer {
+  assert(len(state) == u32(1))
+  start: u32 = state[0].position
+  t: stream.Transfer = next_transfer(state, plan, len(src), len(capture))
+  window: [*]u8 = capture[start:state[0].position]
+  _ = bytes.copy_into(window, src[u32(0):t.count])
+  t
+}

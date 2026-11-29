@@ -1,4 +1,5 @@
 import Oak.RupCheck
+import Oak.SATHeap
 
 /-!
 # The solver's laws
@@ -226,6 +227,48 @@ theorem replayed_skip_unmarked_prefix (marked : Literal → Bool) (root rest : T
     | some r =>
       have hu := unmarked u r List.mem_cons_self
       simpa [replayed, hu] using ih tailUnmarked
+
+/-- Close root marks from the newest trail position down and prepend a marked
+    position to the chronological replay while unwinding. `close` adds the
+    antecedents of a marked reason to the set of required root positions. -/
+def compactRoots (close : Nat → (Nat → Bool) → Nat → Bool) :
+    Nat → (Nat → Bool) → (Nat → Bool) × List Nat
+  | 0, marked => (marked, [])
+  | i + 1, marked =>
+    let next := if marked i then close i marked else marked
+    let (final, earlier) := compactRoots close i next
+    (final, if marked i then earlier ++ [i] else earlier)
+
+/-- Unit propagation reasons depend on earlier trail entries. Under that
+    chronology, gathering a root when the backward scan visits it agrees with
+    filtering the completed closure in a separate forward scan. -/
+theorem compactRoots_forward (close : Nat → (Nat → Bool) → Nat → Bool)
+    (chronological : ∀ i marked j, i ≤ j → close i marked j = marked j)
+    (n : Nat) (marked : Nat → Bool) :
+    let result := compactRoots close n marked
+    result.2 = (List.range n).filter result.1 ∧ ∀ j, n ≤ j → result.1 j = marked j := by
+  induction n generalizing marked with
+  | zero => simp [compactRoots]
+  | succ i ih =>
+    dsimp only [compactRoots]
+    split <;> rename_i h
+    · obtain ⟨filter, stable⟩ := ih (close i marked)
+      have atI := (stable i (by omega)).trans (chronological i marked i (by omega))
+      constructor
+      · simp [List.range_succ, List.filter_append, filter, atI, h]
+      · intro j hj
+        exact (stable j (by omega)).trans (chronological i marked j (by omega))
+    · obtain ⟨filter, stable⟩ := ih marked
+      constructor
+      · simp [List.range_succ, List.filter_append, filter, stable i (by omega), h]
+      · intro j hj
+        exact stable j (by omega)
+
+/-- The SAT trail assigns each variable at most once. Its collected roots
+    fit in the far end of the hints arena, disjoint from the emitted prefix. -/
+theorem compactRoots_scratch (vars roots : Nat) (bound : roots ≤ vars) :
+    roots < 2 * (vars + 1) + 4 - roots ∧
+      (2 * (vars + 1) + 4 - roots) + roots = 2 * (vars + 1) + 4 := by omega
 
 /-- Prepending the marked reasons encountered from newest to oldest emits
 the same sequence as replaying the current level in trail order. -/
@@ -620,5 +663,35 @@ theorem elimination_step_models {x : Nat} {a : Assignment} (stack : Stack) (rest
       (agreeOff_refl x a) (by simp) c p (by simpa using h)
   · intro c h
     exact satisfies_of_agreeOff (reconstruct_agreeOff stack onx a) (avoid c h) (hrest c h)
+
+/-- The record producer's scalar append: once the next word would exceed
+    capacity, remember overflow and leave the recorded prefix intact. -/
+def recordWords {α : Type} (capacity : Nat) (record : List α) (overflow : Bool) :
+    List α → List α × Bool
+  | [] => (record, overflow)
+  | x :: xs =>
+    if record.length < capacity then recordWords capacity (record ++ [x]) overflow xs
+    else recordWords capacity record true xs
+
+/-- The batch producer copies precisely the available prefix and updates its
+    overflow flag once. This is a law of the record word sequence; the SAT
+    arena stores its cursor at the length of that sequence. -/
+theorem recordWords_prefix {α : Type} (capacity : Nat) (record : List α) (overflow : Bool) (xs : List α) :
+    recordWords capacity record overflow xs =
+      (record ++ xs.take (capacity - record.length),
+       overflow || decide (capacity - record.length < xs.length)) := by
+  induction xs generalizing record overflow with
+  | nil => simp [recordWords]
+  | cons x xs ih =>
+    simp only [recordWords]
+    split
+    next fits =>
+      rw [ih]
+      have room : capacity - record.length = (capacity - (record.length + 1)) + 1 := by omega
+      simp [room, List.append_assoc]
+    next full =>
+      rw [ih]
+      have room : capacity - record.length = 0 := by omega
+      simp [room]
 
 end Oak.SolverLaws

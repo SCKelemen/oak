@@ -568,7 +568,7 @@ var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource +
 // (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
 // cuckoo, quotient, xor and binary fuse filters over caller-owned storage
 // (stdlib/README.md). It is the designed successor of the flat `filters`
-// package and is composed from six files, as `time` is.
+// package and is composed from seven files, as `time` is.
 //
 //go:embed probabilistic/filters.oak
 var probabilisticFiltersBaseSource string
@@ -585,10 +585,13 @@ var probabilisticFiltersXorSource string
 //go:embed probabilistic/filters_fuse.oak
 var probabilisticFiltersFuseSource string
 
+//go:embed probabilistic/filters_concurrent.oak
+var probabilisticFiltersConcurrentSource string
+
 //go:embed probabilistic/filters_batch.oak
 var probabilisticFiltersBatchSource string
 
-var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource + "\n" + probabilisticFiltersConcurrentSource
 
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
@@ -925,6 +928,9 @@ var simSchedSource string
 //go:embed testing/property.oak
 var testingPropertySource string
 
+//go:embed testing/iotest.oak
+var testingIOTestSource string
+
 //go:embed testing/differential.oak
 var testingDifferentialSource string
 
@@ -1088,6 +1094,7 @@ var Packages = map[string]string{
 	"probabilistic/filters": probabilisticFiltersSource,
 
 	"testing/property":     testingPropertySource,
+	"testing/iotest":       testingIOTestSource,
 	"testing/differential": testingDifferentialSource,
 	"testing/simulation":   testingSimulationSource,
 	"testing/emulation":    testingEmulationSource,

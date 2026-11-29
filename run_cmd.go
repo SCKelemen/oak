@@ -99,7 +99,7 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 	}
 	// A sanitized program's reports name Oak lines: line directives and -g
 	// (trap mode prints none). The driver state is this run's alone.
-	reports := sanitized && !o.sanitize.Trapping(tgt)
+	reports := len(o.sanitize.Runtime()) > 0 && !o.sanitize.Trapping(tgt)
 	applyDebugInfo(reports)
 	defer applyDebugInfo(false)
 	applySanitizers(o.sanitize)
@@ -119,6 +119,9 @@ func runPackage(stdin io.Reader, stdout, stderr io.Writer, o runOptions, dir str
 	}
 	if reports {
 		comp = comp.WithDebugInfo()
+	}
+	if o.sanitize.Has(toolchain.Elision) {
+		comp = comp.WithElisionAudit()
 	}
 	comp = comp.WithEntryReachable() // oak run builds an executable
 	code, object, err := emitFor(comp, asmMode, tgt, o.cpu)

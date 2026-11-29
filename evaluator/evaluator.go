@@ -179,7 +179,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 			if value, answered := evalLayoutQuery(ident, env); answered {
 				return value
 			}
-			if result, recognized := evalAtomicInvocation(ident.Value, node.Arguments, env); recognized {
+			if result, recognized := evalAtomicInvocation(ident.Value, node.Arguments, env, node.Token); recognized {
 				return result
 			}
 			// Borrow construction and derivation (docs/spec/50-borrowing.md):
@@ -1832,6 +1832,9 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if isAbrupt(value) {
 			return value
 		}
+		if observer := memoryObserver(); observer != nil {
+			observer.Field(record, fieldName.Value, true, stmt.Target.Token)
+		}
 		record.Fields[fieldName.Value] = copyValue(value)
 		return NULL
 	}
@@ -1854,6 +1857,9 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 		if idx >= uint64(view.Len) {
 			return newError("span index out of bounds: %s (length: %d)", index.Inspect(), view.Len)
 		}
+		if observer := memoryObserver(); observer != nil {
+			observer.Element(view.Array, view.Start+int(idx), true, stmt.Target.Token)
+		}
 		view.Array.Elements[view.Start+int(idx)] = copyValue(value)
 		return NULL
 	}
@@ -1863,6 +1869,9 @@ func evalIndexAssignmentStatement(stmt *ast.IndexAssignmentStatement, env *objec
 	}
 	if idx >= uint64(len(array.Elements)) {
 		return newError("array index out of bounds: %s (length: %d)", index.Inspect(), len(array.Elements))
+	}
+	if observer := memoryObserver(); observer != nil {
+		observer.Element(array, int(idx), true, stmt.Target.Token)
 	}
 	array.Elements[idx] = copyValue(value)
 	return NULL
@@ -1911,6 +1920,9 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		// Record field access: record.field
 		if record, ok := left.(*object.Record); ok {
 			if fieldValue, exists := record.Fields[fieldName.Value]; exists {
+				if observer := memoryObserver(); observer != nil {
+					observer.Field(record, fieldName.Value, false, ie.Token)
+				}
 				return fieldValue
 			}
 			return newError("field '%s' not found in record", fieldName.Value)
@@ -1947,6 +1959,9 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		if idx >= uint64(len(array.Elements)) {
 			return newError("array index out of bounds: %s (length: %d)", indexObj.Inspect(), len(array.Elements))
 		}
+		if observer := memoryObserver(); observer != nil {
+			observer.Element(array, int(idx), false, ie.Token)
+		}
 
 		return array.Elements[idx]
 	}
@@ -1958,6 +1973,9 @@ func evalIndexExpression(ie *ast.IndexExpression, env *object.Environment) objec
 		}
 		if idx >= uint64(view.Len) {
 			return newError("view index out of bounds: %s (length: %d)", indexObj.Inspect(), view.Len)
+		}
+		if observer := memoryObserver(); observer != nil {
+			observer.Element(view.Array, view.Start+int(idx), false, ie.Token)
 		}
 		return view.Array.Elements[view.Start+int(idx)]
 	}

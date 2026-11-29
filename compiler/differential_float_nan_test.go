@@ -1,21 +1,28 @@
 package compiler
 
 // Differential test for NaN bit patterns (docs/spec/20-types.md section
-// 11.3.3, NaN payloads): an operation that only copies a float, reinterprets
-// its bits, or edits its sign bit keeps the whole pattern — the sign, the
-// quiet bit, and the payload — so a signaling NaN stays signaling. Every
-// case is evaluated by a reference over the bit patterns, the compiled C
-// program, the native lane on an arm64 host, and the interpreter, and the
-// four must agree bit for bit. A conversion between formats or an
-// arithmetic operation is an operation: its NaN result is a quiet NaN whose
-// payload is unspecified, so those cases compare as "a quiet NaN" in the
-// interpreter and as "a NaN" in the compiled lanes, where the C compiler
-// may remove an operation that changes nothing but a signaling NaN's quiet
-// bit (x * 1.0, a widening narrowed again) and the f16/bf16 widening helper
-// shifts the fraction without setting it; the test logs how many did.
+// 11.3.3, copies and operations). A copy — a binding, a call, a load or a
+// store, a bits conversion, a sign-bit operation — keeps the whole pattern:
+// the sign, the quiet bit, and the payload, so a signaling NaN stays
+// signaling. Every copy is evaluated by a reference over the bit patterns,
+// the compiled C program at optimization levels 1 and 0, the native lane on
+// an arm64 host, and the interpreter, and all must agree bit for bit.
+//
+// An operation — arithmetic, a rounding, min and max, a conversion between
+// formats — computes, and its NaN result is some NaN: every lane must
+// return a NaN exactly where the reference does and the reference's bits
+// everywhere else, so a lane that returns a number where another returns a
+// NaN fails. Which NaN is unspecified within one bound the test also holds:
+// the result is signaling only if the operand is. So the C compiler may
+// remove an operation that changes nothing but a signaling NaN's quiet bit
+// (x * 1.0, x + -0.0, a widening narrowed again), and the f16/bf16 widening
+// helper may shift the fraction without setting the bit; the test reports
+// how many NaN results each lane left signaling and holds the interpreter
+// to its own choice, which is to quiet every one.
 
 import (
 	"fmt"
+	"math"
 	"runtime"
 	"strconv"
 	"strings"
@@ -41,6 +48,39 @@ func (s nanShape) isNaN(bits uint64) bool {
 	return bits&s.exponent() == s.exponent() && bits&(uint64(1)<<s.fraction-1) != 0
 }
 func (s nanShape) isQuietNaN(bits uint64) bool { return s.isNaN(bits) && bits&s.quietBit() != 0 }
+func (s nanShape) isSignalingNaN(bits uint64) bool {
+	return s.isNaN(bits) && bits&s.quietBit() == 0
+}
+
+// value is the number a pattern of the shape encodes, read from its fields
+// (so the storage formats decode without a host type); every NaN is NaN.
+func (s nanShape) value(bits uint64) float64 {
+	fraction := bits & (uint64(1)<<s.fraction - 1)
+	exponentBits := uint(s.width-1) - s.fraction
+	field := int(bits >> s.fraction & (uint64(1)<<exponentBits - 1))
+	bias := 1<<(exponentBits-1) - 1
+	sign := 1.0
+	if bits&s.signBit() != 0 {
+		sign = -1.0
+	}
+	switch {
+	case field == 1<<exponentBits-1 && fraction != 0:
+		return math.NaN()
+	case field == 1<<exponentBits-1:
+		return math.Inf(int(sign))
+	case field == 0:
+		return sign * math.Ldexp(float64(fraction), 1-bias-int(s.fraction))
+	}
+	return sign * math.Ldexp(float64(fraction|uint64(1)<<s.fraction), field-bias-int(s.fraction))
+}
+
+// encode rounds a number to the shape's pattern; the shape is f32 or f64.
+func (s nanShape) encode(x float64) uint64 {
+	if s.width == 32 {
+		return uint64(math.Float32bits(float32(x)))
+	}
+	return math.Float64bits(x)
+}
 
 // totalOrderKey is the IEEE 754-2019 totalOrder key over a bit pattern:
 // negative patterns reverse, so the keys compare as signed integers.
@@ -74,12 +114,17 @@ func (s nanShape) patterns() []uint64 {
 }
 
 // nanCase is one function of the generated program. exact gives the bit
-// pattern every lane must produce; a nil exact marks an operation, whose
-// NaN result is only required to be a quiet NaN of the result shape.
+// pattern every lane must produce: the case is a copy. A nil exact marks an
+// operation, and op is its reference over the operand's value: where op
+// yields a NaN every lane must yield some NaN, and elsewhere op's bits.
+// numberOrNaN marks min_num and max_num, whose result beside a signaling
+// NaN is the number op yields or some NaN.
 type nanCase struct {
-	name  string
-	body  string // Oak body over the parameter p (the pattern as an integer)
-	exact func(s nanShape, p uint64) uint64
+	name        string
+	body        string // Oak body over the parameter p (the pattern as an integer)
+	exact       func(s nanShape, p uint64) uint64
+	op          func(x float64) float64
+	numberOrNaN bool
 }
 
 func nanIdentity(_ nanShape, p uint64) uint64 { return p }
@@ -152,21 +197,64 @@ var nanCases = []nanCase{
   $U_bits_$T(simd.extract_$v(v, 1))`},
 	{name: "simd_neg", exact: func(s nanShape, p uint64) uint64 { return p ^ s.signBit() }, body: `$U_bits_$T(simd.extract_$v(simd.neg_$v(simd.splat_$v($T_bits_$U(p))), 0))`},
 	{name: "simd_abs", exact: func(s nanShape, p uint64) uint64 { return p &^ s.signBit() }, body: `$U_bits_$T(simd.extract_$v(simd.abs_$v(simd.splat_$v($T_bits_$U(p))), 1))`},
-	// Operations: a NaN result is quiet, its payload unspecified.
-	{name: "add_zero", body: `z: $T = 0.0
-  $U_bits_$T($T_bits_$U(p) + z)`},
-	{name: "mul_one", body: `o: $T = 1.0
+	// Operations: a NaN result is some NaN. The first four return every
+	// number unchanged, which is what lets a compiler replace them by their
+	// operand; x + 0.0 does not (it turns -0.0 into +0.0) and is computed.
+	{name: "mul_one", op: func(x float64) float64 { return x }, body: `o: $T = 1.0
   $U_bits_$T($T_bits_$U(p) * o)`},
-	{name: "sqrt", body: `$U_bits_$T(sqrt(abs($T_bits_$U(p))))`},
-	{name: "floor", body: `$U_bits_$T(floor($T_bits_$U(p)))`},
-	{name: "trunc", body: `$U_bits_$T(trunc($T_bits_$U(p)))`},
-	{name: "round_even", body: `$U_bits_$T(round_even($T_bits_$U(p)))`},
-	{name: "min", body: `o: $T = 1.0
+	{name: "div_one", op: func(x float64) float64 { return x }, body: `o: $T = 1.0
+  $U_bits_$T($T_bits_$U(p) / o)`},
+	{name: "add_neg_zero", op: func(x float64) float64 { return x }, body: `z: $T = -0.0
+  $U_bits_$T($T_bits_$U(p) + z)`},
+	{name: "sub_zero", op: func(x float64) float64 { return x }, body: `z: $T = 0.0
+  $U_bits_$T($T_bits_$U(p) - z)`},
+	{name: "add_zero", op: func(x float64) float64 { return x + nanZero }, body: `z: $T = 0.0
+  $U_bits_$T($T_bits_$U(p) + z)`},
+	// The invalid operations over numbers: infinity minus infinity, zero
+	// and infinity divided by themselves, the root of a negative.
+	{name: "sub_self", op: func(x float64) float64 { return x - x }, body: `x: $T = $T_bits_$U(p)
+  $U_bits_$T(x - x)`},
+	{name: "div_self", op: func(x float64) float64 { return x / x }, body: `x: $T = $T_bits_$U(p)
+  $U_bits_$T(x / x)`},
+	{name: "sqrt_neg", op: func(x float64) float64 { return math.Sqrt(-math.Abs(x)) }, body: `$U_bits_$T(sqrt(-abs($T_bits_$U(p))))`},
+	{name: "sqrt", op: func(x float64) float64 { return math.Sqrt(math.Abs(x)) }, body: `$U_bits_$T(sqrt(abs($T_bits_$U(p))))`},
+	{name: "floor", op: math.Floor, body: `$U_bits_$T(floor($T_bits_$U(p)))`},
+	{name: "trunc", op: math.Trunc, body: `$U_bits_$T(trunc($T_bits_$U(p)))`},
+	{name: "round_even", op: math.RoundToEven, body: `$U_bits_$T(round_even($T_bits_$U(p)))`},
+	{name: "min", op: func(x float64) float64 { return math.Min(x, 1) }, body: `o: $T = 1.0
   $U_bits_$T(min($T_bits_$U(p), o))`},
+	{name: "max", op: func(x float64) float64 { return math.Max(x, 1) }, body: `o: $T = 1.0
+  $U_bits_$T(max($T_bits_$U(p), o))`},
+	// min against -0.0 reaches the helper's a + b with a zero the compiler
+	// knows: the sum is removed and a signaling NaN comes back signaling.
+	{name: "min_neg_zero", op: func(x float64) float64 { return math.Min(x, math.Copysign(0, -1)) }, body: `z: $T = -0.0
+  $U_bits_$T(min($T_bits_$U(p), z))`},
+	// The number-preferring forms: a quiet NaN loses to the number in every
+	// lane; a signaling one loses or yields a NaN (Arm's fminnm quiets it).
+	{name: "min_num", numberOrNaN: true, op: func(x float64) float64 {
+		if x != x {
+			return 1
+		}
+		return math.Min(x, 1)
+	}, body: `o: $T = 1.0
+  $U_bits_$T(min_num($T_bits_$U(p), o))`},
+	{name: "max_num", numberOrNaN: true, op: func(x float64) float64 {
+		if x != x {
+			return 1
+		}
+		return math.Max(x, 1)
+	}, body: `o: $T = 1.0
+  $U_bits_$T(max_num($T_bits_$U(p), o))`},
 }
 
+// nanZero is +0.0 held in a variable, so the reference adds it at run time.
+var nanZero = 0.0
+
 // nanConversionCases cross the formats, so they are written once: f32
-// patterns widened, f64 patterns narrowed, and the two round trips.
+// patterns widened, f64 patterns narrowed, and the two round trips. Each is
+// an operation whose reference is the operand's value rounded to the result
+// shape; the round trip through f64 returns every f32 number unchanged, so
+// a compiler may remove it.
 var nanConversionCases = []struct {
 	name   string
 	source int // width of the parameter
@@ -217,31 +305,61 @@ func shapeOfWidth(width int) nanShape {
 }
 
 // nanProbe is one printed line of the program: a call, and what it must
-// produce.
+// produce. A copy is exact and want is its pattern. An operation has a
+// reference: wantNaN, or want, the bits of its number.
 type nanProbe struct {
-	call   string // Oak expression of type u64
-	label  string
-	exact  bool
-	want   uint64   // when exact
-	source nanShape // the shape of the input pattern
-	input  uint64
-	shape  nanShape // the shape of the result
+	call        string // Oak expression of type u64
+	label       string
+	exact       bool
+	want        uint64
+	wantNaN     bool     // an operation whose reference result is a NaN
+	numberOrNaN bool     // min_num/max_num: beside a signaling NaN, want or some NaN
+	quiet       bool     // the format defines its NaN result quiet in every lane
+	source      nanShape // the shape of the input pattern
+	input       uint64
+	shape       nanShape // the shape of the result
 }
 
-// check reports why got is wrong for the probe, or "". An operation over a
-// NaN yields a NaN, and a quiet one when quiet is set; its non-NaN controls
-// are held to the compiled C lane by the caller.
+// operation fills the probe's reference from the value op yields.
+func (p nanProbe) operation(result float64) nanProbe {
+	if result != result {
+		p.wantNaN = true
+	} else {
+		p.want = p.shape.encode(result)
+	}
+	return p
+}
+
+// check reports why got is wrong for the probe, or "". A copy matches its
+// pattern. An operation is a NaN exactly where its reference is and the
+// reference's bits elsewhere; its NaN result is quiet unless the operand
+// was signaling, and always when quiet is set (the lane's own choice, or
+// the format's definition).
 func (p nanProbe) check(got uint64, quiet bool) string {
+	digits := p.shape.width / 4
+	signaling := p.source.isSignalingNaN(p.input)
 	switch {
 	case p.exact:
 		if got != p.want {
-			return fmt.Sprintf("got %0*x, want %0*x", p.shape.width/4, got, p.shape.width/4, p.want)
+			return fmt.Sprintf("got %0*x, want %0*x", digits, got, digits, p.want)
 		}
-	case !p.source.isNaN(p.input):
+	case p.numberOrNaN && signaling:
+		if got != p.want && !p.shape.isNaN(got) {
+			return fmt.Sprintf("got %0*x, want %0*x or a NaN", digits, got, digits, p.want)
+		}
+	case !p.wantNaN:
+		if p.shape.isNaN(got) {
+			return fmt.Sprintf("got the NaN %0*x where the reference has the number %0*x", digits, got, digits, p.want)
+		}
+		if got != p.want {
+			return fmt.Sprintf("got %0*x, want %0*x", digits, got, digits, p.want)
+		}
 	case !p.shape.isNaN(got):
-		return fmt.Sprintf("got %0*x, want a NaN", p.shape.width/4, got)
-	case quiet && !p.shape.isQuietNaN(got):
-		return fmt.Sprintf("got %0*x, want a quiet NaN", p.shape.width/4, got)
+		return fmt.Sprintf("got the number %0*x where the reference has a NaN", digits, got)
+	case !p.shape.isQuietNaN(got) && !signaling:
+		return fmt.Sprintf("got the signaling NaN %0*x from an operand that is not one", digits, got)
+	case !p.shape.isQuietNaN(got) && (quiet || p.quiet):
+		return fmt.Sprintf("got %0*x, want a quiet NaN", digits, got)
 	}
 	return ""
 }
@@ -330,6 +448,9 @@ key_order$W: (a: $U, b: $U): u64 {
 				}
 				if c.exact != nil {
 					probe.exact, probe.want = true, c.exact(s, p)
+				} else {
+					probe.numberOrNaN = c.numberOrNaN
+					probe = probe.operation(c.op(s.value(p)))
 				}
 				probes = append(probes, probe)
 			}
@@ -352,6 +473,15 @@ key_order$W: (a: $U, b: $U): u64 {
 					exact: true, want: constant.want, source: s, input: p, shape: s,
 				})
 			}
+			// An operation in a constant initializer: the compiler folds it,
+			// and its NaN is some NaN like the running program's.
+			fmt.Fprintf(&src, "KOP%d_%d: f%d = f%d_bits_u%d(u%d(%d)) * 1.0\n\n", w, k, w, w, w, w, p)
+			fmt.Fprintf(&src, "global_op_%d_%d: (): u%d = u%d_bits_f%d(KOP%d_%d)\n\n", w, k, w, w, w, w, k)
+			probes = append(probes, nanProbe{
+				call:   widen(fmt.Sprintf("global_op_%d_%d()", w, k), w),
+				label:  fmt.Sprintf("global constant times one f%d %0*x", w, w/4, p),
+				source: s, input: p, shape: s,
+			}.operation(s.value(p)))
 		}
 		// Total order, as the intrinsic and as a comparison keyed on the
 		// bits, over every pair: signaling and quiet NaNs order by their
@@ -401,15 +531,18 @@ key_order$W: (a: $U, b: $U): u64 {
 		if format.patterns != nil {
 			continue
 		}
-		// Widening to f32 is the format's one conversion: a NaN arrives a
-		// NaN (quiet in the interpreter), a number exactly.
+		// Widening to f32 is an operation: a number arrives exactly and a
+		// NaN some NaN, which the helper for f16 and bf16 leaves signaling
+		// when it was. The 8-bit format defines its NaN quiet in every lane
+		// (section 11.3.1).
 		src.WriteString(replace.Replace("storage_widen_$F: (p: $U): u32 = u32_bits_f32(f32($F_bits_$U(p)))\n\n"))
 		for _, p := range patterns {
 			probes = append(probes, nanProbe{
 				call:   fmt.Sprintf("u64(storage_widen_%s(u%d(%d)))", format.name, w, p),
 				label:  fmt.Sprintf("widen over %s %0*x", format.name, w/4, p),
+				quiet:  w == 8,
 				source: shape, input: p, shape: nanShapes[0],
-			})
+			}.operation(shape.value(p)))
 		}
 	}
 	for _, c := range nanConversionCases {
@@ -419,7 +552,7 @@ key_order$W: (a: $U, b: $U): u64 {
 				call:   widen(fmt.Sprintf("%s(u%d(%d))", c.name, c.source, p), c.result),
 				label:  fmt.Sprintf("%s over f%d %0*x", c.name, c.source, c.source/4, p),
 				source: source, input: p, shape: result,
-			})
+			}.operation(source.value(p)))
 		}
 	}
 
@@ -443,20 +576,16 @@ key_order$W: (a: $U, b: $U): u64 {
 func TestDifferentialFloatNaNBits(t *testing.T) {
 	source, probes := nanProgram()
 
-	// reportLane checks one lane's results against the probes and, for the
-	// operations, against the compiled C lane's non-NaN results. It returns
+	// reportLane checks one lane's results against the probes and returns
 	// how many operations left a NaN signaling.
-	reportLane := func(lane string, got, compiled []uint64, quiet bool) int {
+	reportLane := func(lane string, got []uint64, quiet bool) int {
 		t.Helper()
 		wrong, signaling := 0, 0
 		for k, probe := range probes {
-			if !probe.exact && probe.shape.isNaN(got[k]) && !probe.shape.isQuietNaN(got[k]) {
+			if !probe.exact && probe.shape.isSignalingNaN(got[k]) {
 				signaling++
 			}
 			reason := probe.check(got[k], quiet)
-			if reason == "" && !probe.exact && compiled != nil && !probe.source.isNaN(probe.input) && got[k] != compiled[k] {
-				reason = fmt.Sprintf("got %x, the compiled C program %x", got[k], compiled[k])
-			}
 			if reason == "" {
 				continue
 			}
@@ -470,9 +599,9 @@ func TestDifferentialFloatNaNBits(t *testing.T) {
 		}
 		return signaling
 	}
-	runCompiled := func(name string, comp Compilation) []uint64 {
+	runCompiled := func(name string, comp Compilation, ccFlags ...string) []uint64 {
 		t.Helper()
-		stdout, code, abnormal := buildAndRunFrom(t, name, comp)
+		stdout, code, abnormal := buildAndRunFrom(t, name, comp, ccFlags...)
 		if abnormal || code != 0 {
 			t.Fatalf("%s: the program exited (%d, abnormal=%v)", name, code, abnormal)
 		}
@@ -491,17 +620,24 @@ func TestDifferentialFloatNaNBits(t *testing.T) {
 		return out
 	}
 
-	compiled := runCompiled("nanbits", New().WithSource("nanbits.oak", source))
-	lanes := "the reference, compiled C"
-	if signaling := reportLane("compiled C", compiled, nil, false); signaling != 0 {
-		t.Logf("compiled C: %d operations returned a signaling NaN", signaling)
+	// The compiled C program at the default optimization level, where the
+	// C compiler removes the identities, and without optimization, where it
+	// computes them: both conform, and they differ only in which NaN.
+	operations := 0
+	for _, probe := range probes {
+		if !probe.exact {
+			operations++
+		}
 	}
+	lanes := "the reference, compiled C at -O1 and -O0"
+	compiled := runCompiled("nanbits", New().WithSource("nanbits.oak", source))
+	t.Logf("compiled C at -O1: %d of %d operations returned a signaling NaN", reportLane("compiled C at -O1", compiled, false), operations)
+	unoptimized := runCompiled("nanbits_o0", New().WithSource("nanbits.oak", source), "-O0")
+	t.Logf("compiled C at -O0: %d of %d operations returned a signaling NaN", reportLane("compiled C at -O0", unoptimized, false), operations)
 
 	if runtime.GOARCH == "arm64" {
 		native := runCompiled("nanbits_native", New().WithSource("nanbits.oak", source).WithNativeBodies().WithNativeAsm())
-		if signaling := reportLane("native", native, compiled, false); signaling != 0 {
-			t.Logf("native: %d operations returned a signaling NaN", signaling)
-		}
+		t.Logf("native: %d of %d operations returned a signaling NaN", reportLane("native", native, false), operations)
 		lanes += ", the native lane"
 	}
 
@@ -529,6 +665,8 @@ func TestDifferentialFloatNaNBits(t *testing.T) {
 		}
 		interpreted[k] = uint64(integer.Value)
 	}
-	reportLane("interpreter", interpreted, compiled, true)
-	t.Logf("NaN bit patterns: %d cases agree across %s, and the interpreter", len(probes), lanes)
+	// The interpreter quiets every NaN result (evaluator/floats.go
+	// quietNaN): one conforming choice, held here so it stays one choice.
+	reportLane("interpreter", interpreted, true)
+	t.Logf("NaN bit patterns: %d copies agree bit for bit and %d operations by NaN class across %s, and the interpreter", len(probes)-operations, operations, lanes)
 }

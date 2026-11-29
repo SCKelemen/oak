@@ -19,3 +19,6 @@ func killProcessGroup(cmd *exec.Cmd) {
 }
 
 func signalNumber(value int) syscall.Signal { return syscall.Signal(value) }
+
+// stopProcess is the starve test hook, which needs a stop signal.
+func stopProcess(cmd *exec.Cmd) {}

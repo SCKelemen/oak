@@ -50,10 +50,10 @@ pub varint_decode: (src: []u8, offset: u32): Result[VarintValue, VarintError] {
   failed: Bool = false
   overlong: Bool = false
   while !done && !failed {
-    at >= len(src) ? { failed = true } |
-    shift >= u32(70) ? { failed = true; overlong = true } | {
+    at >= len(src) ? { failed = true } | {
       lead: u32 = u32(src[at])
-      shift == u32(63) && (lead & u32(127)) > u32(1) ? { failed = true; overlong = true } | {
+      // Only one data bit remains in byte ten. A continuation can never fit.
+      shift == u32(63) && lead > u32(1) ? { failed = true; overlong = true } | {
         value = value | (u64(lead & u32(127)) << u64(shift))
         at = at + u32(1)
         shift = shift + u32(7)
@@ -75,6 +75,13 @@ pub zigzag_encode: (value: i64): u64 {
 }
 
 pub zigzag_decode: (value: u64): i64 = i64_bits_u64((value >> u64(1)) ^ (u64(0) - (value & u64(1))))
+
+// ZigZag at 32-bit width for schema-declared signed fields.
+pub zigzag_encode_i32: (value: i32): u32 = u32_trunc_u64(zigzag_encode(i64(value)))
+pub zigzag_decode_i32: (value: u32): i32 = i32_trunc_i64(zigzag_decode(u64(value)))
+
+// Exact size of the canonical signed encoding, in bytes (1..10).
+pub varint_size_signed: (value: i64): u32 = varint_size(zigzag_encode(value))
 
 pub varint_encode_signed: (dst: [*]u8, offset: u32, value: i64): Result[u32, VarintError] = varint_encode(dst, offset, zigzag_encode(value))
 

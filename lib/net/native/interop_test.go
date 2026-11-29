@@ -356,7 +356,9 @@ func TestOakNetworking(t *testing.T) {
 		t.Fatal(err)
 	}
 	peer := grpc.NewServer()
-	healthpb.RegisterHealthServer(peer, health.NewServer())
+	healthService := health.NewServer()
+	healthService.SetServingStatus("future", healthpb.HealthCheckResponse_ServingStatus(-37))
+	healthpb.RegisterHealthServer(peer, healthService)
 	go func() { _ = peer.Serve(goListener) }()
 	defer peer.Stop()
 	t.Run("http_tls_and_grpc", func(t *testing.T) {

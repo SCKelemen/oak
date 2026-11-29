@@ -238,9 +238,17 @@ func oakSolverCached(key string, build func(work, binary string) error) (string,
 // for the solver many times (once per certificate obligation), so the
 // directory is kept for the run and holds one entry per key, laid out as
 // the cache's.
+//
+// The directory outlives every function that uses it, and compiling a
+// solver into it takes seconds of the command's own code, so it is
+// recorded as scratch when it is made, once: a signal or a time limit
+// that ends the process there removes it (internal/childproc). remove is
+// the function that the record gave back, which removes the directory and
+// forgets it.
 var oakSolverPrivate struct {
 	sync.Mutex
-	dir string
+	dir    string
+	remove func()
 }
 
 func oakSolverPrivateDir() (string, error) {
@@ -251,7 +259,7 @@ func oakSolverPrivateDir() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		oakSolverPrivate.dir = dir
+		oakSolverPrivate.dir, oakSolverPrivate.remove = dir, childproc.Scratch(dir)
 	}
 	return oakSolverPrivate.dir, nil
 }
@@ -262,8 +270,8 @@ func removeOakSolverPrivateDir() {
 	oakSolverPrivate.Lock()
 	defer oakSolverPrivate.Unlock()
 	if oakSolverPrivate.dir != "" {
-		_ = os.RemoveAll(oakSolverPrivate.dir)
-		oakSolverPrivate.dir = ""
+		oakSolverPrivate.remove()
+		oakSolverPrivate.dir, oakSolverPrivate.remove = "", nil
 	}
 }
 
