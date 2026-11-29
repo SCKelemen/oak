@@ -55,3 +55,34 @@ func TestLoopReturnRunsReachedDefersInSourceOrder(t *testing.T) {
 		t.Fatalf("C: %d", got)
 	}
 }
+
+func TestBreakDrainsReachedBlockDefers(t *testing.T) {
+	source := returnTracePrelude + `
+main: (): i32 {
+  while true {
+    defer _ = mark(1)
+    defer _ = mark(2)
+    break
+    defer _ = mark(9)
+  }
+  assert(trace == 21)
+  trace = 0
+  while true {
+    defer _ = mark(1)
+    true ? {
+      defer _ = mark(2)
+      break
+      defer _ = mark(9)
+    }
+    defer _ = mark(8)
+  }
+  assert(trace == 21)
+  42
+}`
+	if got := interpretChecked(t, source); got != 42 {
+		t.Fatalf("interpreter returned %d", got)
+	}
+	if got := buildAndReturn(t, "break_cleanup", source); got != 42 {
+		t.Fatalf("C returned %d", got)
+	}
+}

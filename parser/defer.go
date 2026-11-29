@@ -31,15 +31,19 @@ func (p *Parser) parseDeferStatement() ast.Statement {
 		p.addErrorAtToken(&deferToken, "defer requires a statement to run at the end of the block")
 		return nil
 	}
-	switch body.(type) {
+	switch stmt := body.(type) {
 	case *ast.DeferStatement:
 		p.addErrorAtToken(&deferToken, "defer cannot be nested; write one defer per statement")
 		return nil
-	case *ast.BreakStatement, *ast.WhileStatement, *ast.VariableDeclaration:
-		p.addErrorAtToken(&deferToken, fmt.Sprintf("defer takes a call, an assignment, or a discard, not %s", body.TokenLiteral()))
-		return nil
+	case *ast.AssignmentStatement, *ast.IndexAssignmentStatement:
+		return &ast.DeferStatement{Token: deferToken, Body: body}
+	case *ast.ExpressionStatement:
+		if _, call := stmt.Expression.(*ast.InvocationExpression); stmt.Discard || call {
+			return &ast.DeferStatement{Token: deferToken, Body: body}
+		}
 	}
-	return &ast.DeferStatement{Token: deferToken, Body: body}
+	p.addErrorAtToken(&deferToken, fmt.Sprintf("defer takes a call, an assignment, or a discard, not %s", body.TokenLiteral()))
+	return nil
 }
 
 // desugarDefers rewrites a block containing `defer` statements into the
@@ -72,7 +76,9 @@ func (p *Parser) desugarDefers(block *ast.BlockStatement) {
 			registrations = append(registrations, len(out))
 			continue
 		}
-		if len(pending) > 0 {
+		if _, isBreak := stmt.(*ast.BreakStatement); isBreak {
+			out = appendCleanup(out, pending)
+		} else if len(pending) > 0 {
 			insertBeforeBreaks(stmt, pending)
 		}
 		out = append(out, stmt)
@@ -121,6 +127,13 @@ func insertBeforeBreaks(stmt ast.Statement, pending []ast.Statement) {
 	}
 }
 
+func appendCleanup(stmts, pending []ast.Statement) []ast.Statement {
+	for i := len(pending) - 1; i >= 0; i-- {
+		stmts = append(stmts, cloneStatement(pending[i]))
+	}
+	return stmts
+}
+
 func insertInBlock(block *ast.BlockStatement, pending []ast.Statement) {
 	if block == nil {
 		return
@@ -128,9 +141,16 @@ func insertInBlock(block *ast.BlockStatement, pending []ast.Statement) {
 	out := make([]ast.Statement, 0, len(block.Statements)+len(pending))
 	for _, stmt := range block.Statements {
 		if _, isBreak := stmt.(*ast.BreakStatement); isBreak {
-			for _, deferred := range reverseStatements(pending) {
-				out = append(out, cloneStatement(deferred))
+			at := len(out)
+			if block.DeferredFrom > at {
+				block.DeferredFrom += len(pending)
 			}
+			for i, position := range block.DeferredAt {
+				if position > at {
+					block.DeferredAt[i] += len(pending)
+				}
+			}
+			out = appendCleanup(out, pending)
 			out = append(out, stmt)
 			continue
 		}
