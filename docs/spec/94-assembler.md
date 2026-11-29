@@ -8255,6 +8255,14 @@ analysis, and term budgets preserve those predicates. Source lowering
 collects separate root, header, and body scopes. A hypothetical trap in a
 nested loop cannot justify an unrelated trap in its parent or outside it.
 
+A loop reached through the right operand of `&&` or `||` may call a read-only
+helper in its header. Each helper in that call chain must be loop-free.
+For example, `utf8.count` can probe a borrowed view for a complete ASCII
+block while evaluating a guarded call. The helper's bounds checks belong to
+the header under the caller's short-circuit condition, including the final
+test that exits the loop. The existing checks for writes, mutable globals
+and external calls apply throughout the helper chain.
+
 After selecting the loop coupling, `decideLoopTrapDomains` checks header
 traps even on exiting iterations and body traps only under the source
 continue condition. A machine body trap must imply a collected source
