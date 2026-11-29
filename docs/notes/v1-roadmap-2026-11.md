@@ -189,7 +189,7 @@ this note's; the Sources column gives the reports' IDs.
 | A16 | Memory model: coherence and an irreflexive happens-before; one `acquire` mapping across the spec and both lanes. | CS-01, CS-02 | M, S |
 | A17 | Library and target defects the review confirmed: one-slot rings, `host_write` reporting success on failure, the WASI page shim, `SimWalRecovery`, `float_parse`, slice helpers of imported records, the linux/riscv64 dispatch probe, tail calls in Core Wasm, a WASI link that fails closed. | SC-07, SC-08, hosted H1, H5, H10, TXT-10, targets T3, WASM-03, WASM-04, DS-08, AR-08 | S each |
 | A18 | The standing gates: emitted C under both sanitizers at `-O0` and `-O2`; a lane differential on values and output over the corpus and generated programs; a build mode that keeps and asserts every elided check; the review's probe sets committed as regression suites; a lane harness that compares output and keeps every program. | CB-11, MS-W11, MS-W12, BO-7, BO-8, BO-10, APR-5, optimizer W3, N-03, SH-08, TS-16, AR-14 | M each |
-| A19 | Defects found after the review: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given, so a global array of cells can be lent; an unannotated integer binding on the C lane, broken by #835. | [requests](library-language-requests-2026-11.md) D1–D3, SC-20 | S each |
+| A19 | Defects and regressions found after the review, D1–D14 of the requests note: the interpreter's atomic cells reduced to their carrier; an atomic operation charged only with the cell it is given; four regressions from #835 and #845 (an unannotated integer binding on the C lane, `oak prove` on functions that return an instance of a generic type, two stale golden files, 21 theorems of the native law suite no longer decided); a signed atomic load read as unsigned on the native lane; a panic on a zero-length array of records that hold a cell; atomic cells of alias and refined carriers that reach C as `void`; untyped zero values in a record that holds a cell; a zero-length array field that fails in C. | [requests](library-language-requests-2026-11.md) D1–D14, SC-20 | S each |
 
 A18 is what keeps the rest fixed. Without it the same classes of defect
 return with the next hundred commits.
@@ -417,7 +417,9 @@ gate's sentence stops being true. A finding is closed when its reproduction is
 in a regression suite and passes on `specification`. Until the review's probe
 sets are committed (A18), "re-run" means the reviewer's program was run again
 by hand with a compiler built from the named commit, which shows one shape and
-not the whole item.
+not the whole item. "Corpus of #854" means the regression corpus proposed in
+that pull request was run against a compiler built from the named commit and
+the lanes of the finding's cases passed.
 
 ### Landed since the review
 
@@ -426,7 +428,7 @@ not the whole item.
 | A1 | CB-01, a store whose index is a global | The index is read once, before the value. An index that is a call is still evaluated twice. | #835 | re-run at `1086c07e` |
 | A3 | optimizer W1, a global passed to an inlined callee that writes it | The argument is evaluated before the callee's write. | #835 | re-run at `1086c07e` |
 | A4 | CB-05, inferred declarations | The C lane takes the declared type from the checker. That broke unannotated integer bindings (A19). | #835 | re-run at `1086c07e` |
-| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | #835 | re-run at `1086c07e` |
+| A4 | TXT-01, hex escapes in string literals | `"\x012"` and non-ASCII bytes keep their bytes. A trigraph in a literal (`"what??!"`) is still replaced by the C compiler, which leaves the object shorter than its recorded length (CB-02). | `b0137e6d` | re-run at `1086c07e` |
 | A12 | CP-01, instance names | `pick[u8, u16]` and `pick_u8[u16]` no longer collide. | #835 | re-run at `1086c07e` |
 | A13 | CP-04 and DG-04, duplicate top-level names | A coded error, `OAK-T1003`, without a file name. A missing or ill-shaped `main` still reaches the linker. | #835 | re-run at `1086c07e` |
 | B3 | PE-01, obligations folded by name | A false theorem beside `<name>__base` and `<name>__step` is `refuted`. | #835 | re-run at `1086c07e` |
@@ -434,3 +436,41 @@ not the whole item.
 | A5 | TP-01, bound arithmetic that wraps | The reviewer's program traps. | #835 | reported at `82645c09`, not re-run |
 | B1 | PE-03, traps under a quantifier binder | The Oak enumerator refuses such bodies, so guarded ones (`x == 0 \|\| y / x <= y`) are `open` on that path. | #835 | reported at `82645c09`, not re-run |
 | B5 | PE-07, a Lean binary that checks nothing | `--lean-binary /usr/bin/true` gives `open`. | #835 | reported at `82645c09`, not re-run |
+| A2 | `c-backend` F6 and `redteam-memory-safety` MS-2, the scrutinee of a scalar or literal match | The scrutinee is evaluated once. | #845 | corpus of #854 against `297d02fd` |
+| A2 | `c-backend` F12, an ADT match used as an operand or a call argument | It builds; it failed in the C compiler. | #845 | corpus of #854 against `297d02fd` |
+| A12 | `compiler-pipeline` F1, instances of generic types | Two instances whose names collided are distinct. A generic function at an instance of a generic type (F3) is still rejected. | #845 | corpus of #854 against `297d02fd` |
+| B1 | `prove-engine` F2 and `redteam-arith-types` F7, a shift count at or past the width | The theorem is no longer `decided`. | #845 | corpus of #854 against `297d02fd` |
+| A2 | `adt-patterns-records` F1, F2 and F6, `c-backend` F12, `prove-engine` F5 and `dogfood-systems` F1: a match that runs more than one arm, a unit function whose body is a match, a payload binder named like the declaration the match initializes, string literal patterns | Exactly one arm runs, the binder is the arm's own, and string patterns compare contents; the two match theorems of `prove-engine` F5 hold in the built program. | #833 | corpus at `2d7ba437` |
+| A1 | `c-backend` F1 and F2 and MS-1 (`redteam-memory-safety`): a store whose index is a call, a slice bound, and the slice under an element read, each evaluated twice | Each is evaluated once, the index before the value. | #836, #872 | corpus at `2d7ba437` |
+| A4 | `c-backend` F4 and F5, `redteam-arith-types` F1 to F4: constant arithmetic folded in C's widths, `^x` on `u8` and `u16`, mixed-width comparisons and sums | Folded and promoted in Oak's widths on the C lane, the native lane and in `oak prove`. | #841, #851 | corpus at `2d7ba437` |
+| A4 | CB-02 (`c-backend` F3), a trigraph in a string literal | String literals are emitted as byte arrays, so the C compiler reads no escape or trigraph in them. | #857 | corpus at `2d7ba437`; golden files |
+| A5 | MS-4 and MS-5 (`redteam-memory-safety`), `type-system` F1 and `effects-discipline-memory` F1: a signed index that loses its check, facts about a global index that survive a call | A signed index needs a lower bound; a call kills the facts in every block form, a call to a user function named like a builtin included. | #838, #846 | corpus at `2d7ba437` |
+| A5 | MS-3, MS-6 and MS-9 (`redteam-memory-safety`): three bounds checks removed without a proof (a copied access, a wrapping increment, a minimum with an effectful operand) | The checks stay. | #884 | corpus at `2d7ba437`; the library suite at `59991b7b` |
+| A6 | TS-02 (`type-system` F2), a refined type entered without a check | A literal or an arithmetic result enters a refinement through its construction or a compile-time proof (`OAK-T0603`). | #848 | corpus at `2d7ba437`; the library suite at `59991b7b` |
+| A6 | MS-10 to MS-12 (`redteam-memory-safety`), refined storage filled at the base type | `span_as` over refined fields, `view_as` to a refinement and `Atomic` of a refinement are refused (`OAK-T0604`); the zero value of a sum with a refined payload is decided. | #876 | corpus at `2d7ba437` |
+| A9 | `adt-patterns-records` F3, a nested pattern that leaves variants uncovered | Rejected as not exhaustive (`OAK-T0201`). | not attributed to one change | corpus at `2d7ba437` |
+| A9 | `type-system` F5, a type name that nothing declares | An error where the name is written; it reached the C compiler as an undeclared type. | #853 | corpus at `2d7ba437` |
+| A10 | `effects-discipline-memory` F2 and F3, a forbidden effect reached through an inferred binding or a generic function | Rejected. A misspelled effect name and four further callee shapes are still accepted (#914, in review). | `15f8e3ea`, `19eb524e` | corpus at `2d7ba437` |
+| A13 | `adt-patterns-records` F5, a sum type whose payload is a sum type | The C types are emitted in dependency order. | not attributed to one change | corpus at `2d7ba437` |
+| A13, L9 | DG-04, CP-04 and ECH-2, a missing or ill-shaped `main` that reaches the linker | `OAK-C0201` to `OAK-C0203` before any backend runs. Three shapes of `main` are refused; the owner confirms or reverses that. | #869 | its tests at `59991b7b` |
+| A14 | DG-02 (`diagnostics` F2), a compiler panic that prints a Go stack | One `OAK-I0001` line that names the phase, exit status 70; `OAK_BACKTRACE=1` adds the stack. | #874 | its tests at its head |
+| A17 | SC-07 (`stdlib-core` F1), one-slot MPSC and MPMC rings | Refused by assertion; the law file states the bound. | #852 | its tests at its head |
+| A17 | SC-08 (`stdlib-core` F2), a slice of a record from another package | The helper is named by its typedef. #883 adds the acceptance tests over 38 library packages. | #878, #883 | corpus at `2d7ba437` |
+| A17 | AR-08 (`redteam-arith-types` F8), a radix literal after a float literal | It scans. `0xFF.double()` still does not parse: which reading wins is a lexical-grammar decision (L2). | #860 | corpus at `2d7ba437` |
+| A17 | hosted H1 (`stdlib-hosted` F1, F6), `host_write` reports success for a failed write | It reports the failure. | #864 | its tests at `59991b7b` |
+| A17 | hosted H5 (`stdlib-hosted` F5), the WASI page shim | A length or a block the shim cannot map is refused before the allocator sees it. | #880 | its tests at `59991b7b` |
+| A17 | hosted H10 (`stdlib-hosted` F10), `SimWalRecovery` fails at seed 11 | The example's invariant is qualified by the fault ledger. The log is unchanged: the pull request records that as the owner's decision. | #881 | 1000 cases of both scenarios at its head |
+| A18 | The review's probe sets as a regression suite | `regressions/`, with a ledger of the lanes that still fail: 22, each the subject of an open pull request or an open row. | #854 | strict run at `a2537fb9` |
+| A18, G10 | `testing-infra`: tests compiled as C11, builds as C99 | One dialect list for both. | #868 | its tests at `59991b7b` |
+| A19 | D1, D8 and D10 of the requests note, the interpreter's atomic cells | A cell is reduced to its carrier's width and signedness; a zero-length array of cell records and the other fields of such a record are right. | #863 | its tests and the library suite at `59991b7b` |
+| A19 | D2 and SC-20 (`stdlib-core` F5), an atomic operation charged with every global | Charged with the cell it is given. A function that reaches a foreign function is still charged with every global (requests note, R11). | #859 | re-run at `59991b7b` |
+| A19 | D3, an unannotated integer binding on the C lane | Builds again for `int`; the C lane keeps its earlier type for this case until Q4 is decided. The other platform type names (`b := byte(65)`) still fail (D14). | #867 | corpus at `2d7ba437` |
+| A19 | D4, `oak prove` on a function that returns an instance of a generic sum | The interpreter is given the declaration through the checker's record. #875 adds tests and a paragraph of `30-adts-patterns.md`. | `d0141be6`, #875 | tests at `59991b7b` |
+| A19 | D7, a signed atomic load read as unsigned on the native lane | Widened by signedness. | #870 | corpus at `2d7ba437` |
+| A19, C1 | D13, six law files that lost 21 decided theorems | All 82 are decided again. #903 adds 49 false theorems that no solver mode decides. | `8d0d4466`, #903 | tests at `7cc58fb0` |
+| B6 | TI-03 (`testing-infra` F3), theorems in test files that nothing proves | `oak prove <dir>` loads the package as the test runner does. `oak test` reports their count and does not discharge them. | #862 | its tests at `59991b7b` |
+| B7 | CLI-02, CP-08, N-04, optimizer W7, PP-07 and PE-08, proof caches in the shared temporary directory | Verdict and solver caches live under `OAKCACHE` in private directories; `oak clean` and `oak env` know them. | #849 | its tests at `59991b7b` |
+| B7 | CP-08 (`compiler-pipeline` F1, F19, F23), a build that compiles into its output path | The C compiler writes a staging file; the output appears complete or not at all. | #850 | its tests at `59991b7b` |
+| B8, T | CLI-06 (`cli-dx` F6) and PP-04, children that outlive `oak` | A signal ends what the command started and removes its scratch; `oak prove --timeout` exits 124. `oak test` is not covered. | #873 | its tests at `59991b7b` |
+| F | PERF-1 and CP-05 (`performance` F1), generalization that walks every scope for each binding | A type without variables returns at once. Types with variables and forward call chains are still quadratic. | #858 | its tests at its head |
+| R | RH-01 (`repo-hygiene-governance` F1), release archives without third-party notices | An archive carries the notices and license texts of what it contains. Nothing about Oak's own terms is added. | #856 | the generated texts compared with their sources |

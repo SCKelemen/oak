@@ -1,0 +1,21 @@
+// A unit function whose body ends in a match runs exactly one arm: bump(0)
+// adds 1. The review found the arms emitted as free-standing `if`s followed by
+// the default arm, which added 1 and then 100.
+// finding: adt-patterns-records F2; prove-engine F5
+// roadmap: A2
+// probe: adt-patterns-records/p/w2.oak
+// frontend: accept
+// build: exit 1
+// sanitize: clean
+bump: (n: u32, out: [*]i32): () {
+  n ?
+    | 0 => { out[0] = out[0] + 1 }
+    | 1 => { out[0] = out[0] + 10 }
+    | _ => { out[0] = out[0] + 100 }
+}
+
+main: (): i32 {
+  acc: [1]i32 = [0]
+  bump(u32(0), span(&acc))
+  acc[0]
+}

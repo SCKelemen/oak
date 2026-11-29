@@ -1,0 +1,4 @@
+pub step(n: u32): u32 = n - u32(1)
+left(n: u32, a: i32, b: i32): i32 = n == u32(0) ? a | right(step(n), b, a)
+right(n: u32, a: i32, b: i32): i32 = left(n, a, b)
+main(): i32 = right(u32(4000001), i32(7), i32(42))

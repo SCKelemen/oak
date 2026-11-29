@@ -1,0 +1,266 @@
+// The sequence type of package crdt (docs/spec/106-crdt.md section 6.1,
+// the Fugue list) held to the ready-made lattice properties and to the
+// convergence the chapter actually claims
+// (docs/spec/111-test-properties.md section 4.3).
+//
+// The wrapper. The CRDT state is the node array and the version vector;
+// `Text` holds 12 nodes and 3 actors in one record (512 bytes) so that a
+// state is a value. The document order index is derived data: every
+// operation here rebuilds it (50 words, with 74 words of scratch), which
+// is the price of a value wrapper — a rebuild for each insert, delete,
+// delivery and read.
+//
+// What is and is not a lattice here. The states with seq_merge are a
+// join semilattice, and the laws hold as for every other type. The
+// *deltas* are not freely reorderable: an insert whose parent has not
+// arrived is refused and must be delivered again, so the convergence
+// claimed is under causal delivery, or under any delivery that retries.
+// That is what is checked, in place of law_converges. The document read
+// from a state is a function of the node set; which interleavings Fugue
+// avoids is a property of the order, outside what a lattice law says.
+//
+// Invariant ids 796x and 797x: 7960 every state is valid; 7961 join
+// semilattice; 7962 the empty text is the bottom; 7963 the join is the
+// least upper bound in the node-set order; 7964 that order is a partial
+// order; 7965 every insert and delete is an inflation; 7966 deltas in the
+// order they were produced are all accepted; 7967 deltas delivered in
+// reverse rotation with retries reach the same state; 7968 which is the
+// join of the full states; 7969 equal states read the same document, and
+// the join reads every element that no replica deleted and every replica
+// that has it reads; 7970 the joins are valid.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+import("crdt")
+
+Text: type = struct { n: u32, nodes: [12]crdt.SeqNode, vv: [3]u64 }
+
+// A delta: the node of an insert, or the id of a delete.
+Edit: type = struct { deletes: Bool, node: crdt.SeqNode, id: u64 }
+
+Edited: type = struct { state: Text, edit: Edit, accepted: Bool }
+
+fugue_empty: (): Text {
+  nodes: [12]crdt.SeqNode
+  Text { n: u32(0), nodes: nodes, vv: [u64(0), u64(0), u64(0)] }
+}
+
+node_eq: (a: crdt.SeqNode, b: crdt.SeqNode): Bool =
+  a.id == b.id && a.parent == b.parent && a.right == b.right && a.value == b.value && a.flags == b.flags
+
+fugue_eq: (a: Text, b: Text): Bool {
+  same: Bool = a.n == b.n && a.vv[0] == b.vv[0] && a.vv[1] == b.vv[1] && a.vv[2] == b.vv[2]
+  i: u32 = u32(0)
+  while same && i < a.n {
+    same = node_eq(a.nodes[i], b.nodes[i])
+    i = i + u32(1)
+  }
+  same
+}
+
+fugue_valid: (s: Text): Bool {
+  state: Text = s
+  crdt.seq_valid(view(&state.nodes)[u32(0):state.n], view(&state.vv))
+}
+
+fugue_join: (a: Text, b: Text): Text {
+  nodes: [12]crdt.SeqNode
+  vv: [3]u64
+  left: Text = a
+  right: Text = b
+  n: u32 = crdt.seq_merge(span(&nodes), span(&vv), view(&left.nodes)[u32(0):left.n], view(&left.vv), view(&right.nodes)[u32(0):right.n], view(&right.vv)) ?
+    | .Ok(count) => count
+    | .Err(e) => {
+      assert(false)
+      u32(0)
+    }
+  Text { n: n, nodes: nodes, vv: vv }
+}
+
+// The order of the lattice, from its definition: every node of a is a
+// node of b, deleted in b if deleted in a, and the vectors are ordered.
+fugue_le: (a: Text, b: Text): Bool {
+  below: Bool = a.vv[0] <= b.vv[0] && a.vv[1] <= b.vv[1] && a.vv[2] <= b.vv[2]
+  i: u32 = u32(0)
+  while i < a.n {
+    held: Bool = false
+    j: u32 = u32(0)
+    while j < b.n {
+      b.nodes[j].id == a.nodes[i].id && (a.nodes[i].flags & b.nodes[j].flags) == a.nodes[i].flags ? { held = true }
+      j = j + u32(1)
+    }
+    !held ? { below = false }
+    i = i + u32(1)
+  }
+  below
+}
+
+// The visible document: its length in the low word of the result and up
+// to twelve values written to `out`.
+fugue_read: (s: Text, out: [*]u64): u32 {
+  state: Text = s
+  index: [50]u32
+  scratch: [74]u32
+  built: Bool = crdt.seq_index(view(&state.nodes)[u32(0):state.n], span(&index), span(&scratch)) ? | .Ok(n) => true | .Err(e) => false
+  assert(built)
+  crdt.seq_read(view(&state.nodes)[u32(0):state.n], view(&index), out) ? | .Ok(length) => length | .Err(e) => u32(0)
+}
+
+// One local edit by `actor` at its own replica: operation 0 inserts
+// `value` at `position`, operation 1 deletes the element at `position`.
+// A position outside the document is refused and changes nothing.
+fugue_edit: (s: Text, actor: u32, operation: u32, position: u32, value: u64): Edited {
+  nodes: [12]crdt.SeqNode = s.nodes
+  vv: [3]u64 = s.vv
+  index: [50]u32
+  scratch: [74]u32
+  built: Bool = crdt.seq_index(view(&nodes)[u32(0):s.n], span(&index), span(&scratch)) ? | .Ok(n) => true | .Err(e) => false
+  assert(built)
+  none: crdt.SeqNode = crdt.SeqNode { id: u64(0), parent: u64(0), right: u64(0), value: u64(0), flags: u64(0) }
+  result: Edited = Edited { state: s, edit: Edit { deletes: false, node: none, id: u64(0) }, accepted: false }
+  operation == u32(0) && s.n < u32(12) ? {
+    crdt.seq_insert(span(&nodes), s.n, span(&vv), span(&index), actor, position, value) ?
+      | .Ok(node) => { result = Edited { state: Text { n: s.n + u32(1), nodes: nodes, vv: vv }, edit: Edit { deletes: false, node: node, id: node.id }, accepted: true } }
+      | .Err(e) => { }
+  }
+  operation == u32(1) ? {
+    crdt.seq_delete(span(&nodes), s.n, span(&index), position) ?
+      | .Ok(id) => { result = Edited { state: Text { n: s.n, nodes: nodes, vv: vv }, edit: Edit { deletes: true, node: none, id: id }, accepted: true } }
+      | .Err(e) => { }
+  }
+  result
+}
+
+// A command for the laws: kind the operation, target the actor, value
+// the position in its high bits and the element in its low four.
+fugue_step: (s: [*]Text, c: TestCommand): u64 {
+  s[0] = fugue_edit(s[0], c.target, c.kind, c.value / u32(16), u64(c.value % u32(16))).state
+  u64(s[0].n)
+}
+
+// Deliver one delta. The result says whether it was accepted: an insert
+// whose parent or right origin is missing, or a delete whose node is
+// missing, is refused and leaves the state as it was.
+fugue_deliver: (s: Text, edit: Edit): Edited {
+  nodes: [12]crdt.SeqNode = s.nodes
+  vv: [3]u64 = s.vv
+  index: [50]u32
+  scratch: [74]u32
+  built: Bool = crdt.seq_index(view(&nodes)[u32(0):s.n], span(&index), span(&scratch)) ? | .Ok(n) => true | .Err(e) => false
+  assert(built)
+  result: Edited = Edited { state: s, edit: edit, accepted: false }
+  edit.deletes ? {
+    crdt.seq_apply_delete(span(&nodes), s.n, span(&index), edit.id) ?
+      | .Ok(changed) => { result = Edited { state: Text { n: s.n, nodes: nodes, vv: vv }, edit: edit, accepted: true } }
+      | .Err(e) => { }
+  } | {
+    crdt.seq_apply_insert(span(&nodes), s.n, span(&vv), span(&index), edit.node) ?
+      | .Ok(count) => { result = Edited { state: Text { n: count, nodes: nodes, vv: vv }, edit: edit, accepted: true } }
+      | .Err(e) => { }
+  }
+  result
+}
+
+PropertySequenceLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  // Three replicas; replica i is the only one that edits as actor i.
+  replicas: [3]Text
+  replicas[0] = fugue_empty()
+  replicas[1] = fugue_empty()
+  replicas[2] = fugue_empty()
+  log: [8]Edit
+  logged: u32 = u32(0)
+  inserted: u32 = u32(0)
+  steps: u32 = test_range(choices, data, u32(0), u32(12))
+  step: u32 = u32(0)
+  while step < steps {
+    at: u32 = test_range(choices, data, u32(0), u32(2))
+    action: u32 = test_range(choices, data, u32(0), u32(3))
+    // At most eight edits and eight nodes in all, so every join fits.
+    action <= u32(1) && logged < u32(8) ? {
+      done: Edited = fugue_edit(replicas[at], at, action, test_range(choices, data, u32(0), u32(4)), u64(inserted + u32(1)))
+      done.accepted ? {
+        replicas[at] = done.state
+        log[logged] = done.edit
+        logged = logged + u32(1)
+        action == u32(0) ? { inserted = inserted + u32(1) } | { testing_classify(u32(796)) }
+      }
+    }
+    action == u32(2) ? {
+      replicas[at] = fugue_join(replicas[at], replicas[test_range(choices, data, u32(0), u32(2))])
+    }
+    action == u32(3) && logged > u32(0) ? {
+      // One earlier delta arrives; it may be refused.
+      replicas[at] = fugue_deliver(replicas[at], log[test_range(choices, data, u32(0), logged - u32(1))]).state
+    }
+    step = step + u32(1)
+  }
+  a: Text = replicas[0]
+  b: Text = replicas[1]
+  c: Text = replicas[2]
+  test_check(fugue_valid(a) && fugue_valid(b) && fugue_valid(c), u32(7960))
+  laws.law_join_semilattice(a, b, c, fugue_join, fugue_eq, u32(7961))
+  laws.law_bounded_join(fugue_empty(), a, fugue_join, fugue_eq, u32(7962))
+  laws.law_join_order(a, b, c, fugue_join, fugue_le, fugue_eq, u32(7963))
+  laws.law_partial_order(a, b, c, fugue_le, fugue_eq, u32(7964))
+  everything: Text = fugue_join(a, fugue_join(b, c))
+  test_check(fugue_valid(everything) && fugue_valid(fugue_join(a, b)), u32(7970))
+  // Every edit moves its replica upward.
+  mover: u32 = test_range(choices, data, u32(0), u32(2))
+  state: [1]Text
+  state[0] = replicas[mover]
+  laws.law_inflationary(span(&state), TestCommand { kind: test_range(choices, data, u32(0), u32(1)), target: mover, value: test_range(choices, data, u32(0), u32(79)) }, fugue_step, fugue_join, fugue_eq, u32(7965))
+  // Causal delivery: in the order they were produced, every delta is
+  // accepted.
+  causal: Text = fugue_empty()
+  i: u32 = u32(0)
+  while i < logged {
+    delivered: Edited = fugue_deliver(causal, log[i])
+    test_check(delivered.accepted, u32(7966))
+    causal = delivered.state
+    i = i + u32(1)
+  }
+  // Any delivery that retries: `logged` sweeps, each in reverse order
+  // from a tape-drawn start, with whatever is refused delivered again by
+  // the next sweep. Reverse order is the worst case — every child before
+  // its parent — and each sweep still lands at least one more delta.
+  retried: Text = fugue_empty()
+  refused: u32 = u32(0)
+  sweep: u32 = u32(0)
+  while sweep < logged {
+    start: u32 = test_range(choices, data, u32(0), logged - u32(1))
+    k: u32 = u32(0)
+    while k < logged {
+      delivered: Edited = fugue_deliver(retried, log[(start + logged - u32(1) - k) % logged])
+      !delivered.accepted ? { refused = refused + u32(1) }
+      retried = delivered.state
+      k = k + u32(1)
+    }
+    sweep = sweep + u32(1)
+  }
+  refused > u32(0) ? { testing_classify(u32(797)) }
+  test_check(fugue_eq(retried, causal), u32(7967))
+  test_check(fugue_eq(causal, everything), u32(7968))
+  // Equal states read the same document; and the join shows an element
+  // exactly when some replica holds it and no replica has deleted it.
+  first: [12]u64
+  second: [12]u64
+  length: u32 = fugue_read(causal, span(&first))
+  test_check(fugue_read(retried, span(&second)) == length, u32(7969))
+  i = u32(0)
+  while i < length {
+    test_check(first[i] == second[i], u32(7969))
+    i = i + u32(1)
+  }
+  visible: u32 = u32(0)
+  i = u32(0)
+  while i < everything.n {
+    (everything.nodes[i].flags & u64(2)) == u64(0) ? { visible = visible + u32(1) }
+    i = i + u32(1)
+  }
+  test_check(visible == length, u32(7969))
+  logged > u32(4) ? { testing_classify(u32(798)) }
+}

@@ -101,6 +101,9 @@ def main():
                 ("len(zone) > len(name)", "len(zone) >= len(name)", "/exact"),
                 ("len(data) > len(dst)", "false", "/short_data"),
             ]),
+            ("udp.go", "TestUDPExpiredReadKeepsDatagram", [
+                ("s.SetReadDeadline(until)", "s.SetReadDeadline(until.Add(time.Second))", ""),
+            ]),
             ("mailto.go", "TestMailto", [
                 ("if i == at {", "if i != at {", ""),
                 ('if seen[key] {', 'if false {', ""),

@@ -22,6 +22,7 @@
 // and W bytes per message.
 package simulation
 
+import("intrusive")
 import(testing)
 
 // Fault kinds for `net_init` (draw the mix with test_swarm_mask(choices,
@@ -44,10 +45,9 @@ pub PARTITION: u32 = 5
 pub HEAL: u32 = 6
 
 NEVER: u64 = 18446744073709551615
-NONE: u32 = 4294967295
 
-// One message or timer in flight. `next` links the free slots.
-pub Message: type = struct { src: u32, dst: u32, len: u32, tag: u32, epoch: u32, next: u32 }
+// One message or timer in flight.
+pub Message: type = struct { src: u32, dst: u32, len: u32, tag: u32, epoch: u32 }
 
 // What happened in one step: a delivery (`node` receives `len` bytes from
 // `from`), a timer (`node`, `tag`), a crash or restart of `node`, a
@@ -57,9 +57,10 @@ pub Event: type = struct { kind: u32, node: u32, from: u32, len: u32, tag: u32 }
 // The simulated network. Layout: the delivery times are one dense array, so
 // the scan for the next event reads timestamps only (a free slot holds
 // NEVER); message headers and bodies are touched for the chosen slot alone;
-// free slots are index-linked through `Message.next`. Size in bytes, for
-// the memory a simulation needs: 32 * CAP + CAP * W + N * (2 * N + 5) + 64,
-// rounded to the alignment of u64.
+// free slots are an `intrusive` forward list over the hook array `free`,
+// whose last hook, CAP, is the sentinel. Size in bytes, for the memory a
+// simulation needs: 32 * CAP + CAP * W + N * (2 * N + 5) + 68, rounded to
+// the alignment of u64.
 //
 // The ledger: `sent` counts sends, `delivered` deliveries, `lost` messages
 // dropped by a loss draw or addressed to a node that was down, `severed`
@@ -69,7 +70,6 @@ pub Net[N: u32, CAP: u32, W: u32]: type = struct {
   now: u64
   faults: u32
   in_flight: u32
-  free: u32
   high: u32
   down: u32
   sent: u32
@@ -86,6 +86,7 @@ pub Net[N: u32, CAP: u32, W: u32]: type = struct {
   at: [CAP]u64
   msgs: [CAP]Message
   body: [CAP][W]u8
+  free: [CAP + 1]u32
 }
 
 // net_init: every node up, every link whole, nothing in flight, time zero.
@@ -96,7 +97,6 @@ pub net_init[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], faults: u32): (
   net[0].now = u64(0)
   net[0].faults = faults
   net[0].in_flight = u32(0)
-  net[0].free = u32(0)
   net[0].high = u32(0)
   net[0].down = u32(0)
   net[0].sent = u32(0)
@@ -119,11 +119,13 @@ pub net_init[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], faults: u32): (
     }
     i = i + u32(1)
   }
-  i = u32(0)
-  while i < CAP {
+  // Every slot is free, slot 0 first.
+  intrusive.forward_init(span(&net[0].free), CAP)
+  i = CAP
+  while i > u32(0) {
+    i = i - u32(1)
     net[0].at[i] = NEVER
-    net[0].msgs[i].next = i + u32(1) < CAP ? i + u32(1) | NONE
-    i = i + u32(1)
+    intrusive.forward_push_front(span(&net[0].free), CAP, i)
   }
 }
 
@@ -133,13 +135,12 @@ pub net_set_loss[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, d
 }
 
 enqueue[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, dst: u32, tag: u32, payload: []u8, at: u64): Bool {
-  slot: u32 = net[0].free
-  slot == NONE ? {
+  slot: u32 = intrusive.forward_pop_front(span(&net[0].free), CAP)
+  slot == intrusive.NIL ? {
     net[0].overflowed = net[0].overflowed + u32(1)
     false
   } | {
-    net[0].free = net[0].msgs[slot].next
-    net[0].msgs[slot] = Message { src: src, dst: dst, len: len(payload), tag: tag, epoch: net[0].epoch[dst], next: NONE }
+    net[0].msgs[slot] = Message { src: src, dst: dst, len: len(payload), tag: tag, epoch: net[0].epoch[dst] }
     i: u32 = u32(0)
     while i < len(payload) {
       net[0].body[slot][i] = payload[i]
@@ -154,8 +155,7 @@ enqueue[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], src: u32, dst: u32, 
 
 release[N: u32, CAP: u32, W: u32]: (net: [*]Net[N, CAP, W], slot: u32): () {
   net[0].at[slot] = NEVER
-  net[0].msgs[slot].next = net[0].free
-  net[0].free = slot
+  intrusive.forward_push_front(span(&net[0].free), CAP, slot)
   net[0].in_flight = net[0].in_flight - u32(1)
   while net[0].high > u32(0) && net[0].at[net[0].high - u32(1)] == NEVER {
     net[0].high = net[0].high - u32(1)

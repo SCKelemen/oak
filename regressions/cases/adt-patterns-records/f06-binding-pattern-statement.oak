@@ -1,0 +1,19 @@
+// A binding pattern in a statement match binds the scrutinee: f(4) is 5. The
+// review found the binder undeclared in the emitted C.
+// finding: adt-patterns-records F6; c-backend F12
+// roadmap: A2
+// probe: adt-patterns-records/p/b1.oak
+// frontend: accept
+// build: exit 5
+// sanitize: clean
+f: (n: i32): i32 {
+  r: i32 = 0
+  n ?
+    | 0 -> { r = 1 }
+    | k -> { r = k + 1 }
+  r
+}
+
+main: (): i32 {
+  f(4)
+}

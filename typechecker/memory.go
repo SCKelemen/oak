@@ -31,7 +31,9 @@ func (t *AtomicType) Equals(other Type) bool {
 
 func IsAtomicCarrier(typ Type) bool {
 	prim, ok := typ.(*PrimitiveType)
-	if !ok || prim == nil {
+	// A refinement is not a carrier (docs/spec/65-machine-memory.md section
+	// 1): a cell holds a base value, never one a construction must check.
+	if !ok || prim == nil || prim.Refinement != "" {
 		return false
 	}
 	switch normalizePrimitiveName(prim.Name) {

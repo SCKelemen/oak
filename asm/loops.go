@@ -36,6 +36,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 )
 
 // loopShape is a recognized asm loop: a header label, an exit test (`cmp`
@@ -1384,7 +1385,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 			freshState.regs[reg] = zeroExtend(fresh, 64)
 			continue
 		}
-		if width == 32 && !upperClear(value, x.declared) {
+		if width == 32 && !upperClear(value, x.declared) && !x.loopWordOnly(reg) {
 			if os.Getenv("OAK_VERIFY_TRACE") != "" {
 				fmt.Fprintf(os.Stderr, "verify %s: loop %d: %s written as w only but its header value is not known zero-extended: %s\n", x.fn.Name, ev.index, name, value)
 			}
@@ -6896,6 +6897,10 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 	var stop atomic.Bool
 	type attempt struct{ holds, decided bool }
 	results := make(chan attempt, len(blasters))
+	// A racer that panics answers as an order that did not decide, and its
+	// panic continues on this goroutine once every racer has answered, where
+	// a command reports it (internal/ice).
+	var crash ice.Relay
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		if budget != nil {
@@ -6911,6 +6916,7 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			}
 		}
 		go func(bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{} })
 			holds, decided := impliesEqualUnder(bl, premise, a, b, width)
 			results <- attempt{holds, decided}
 		}(bl)
@@ -6924,6 +6930,7 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 			stop.Store(true)
 		}
 	}
+	crash.Rethrow()
 	if budget != nil {
 		// The decision cost the proof its largest diagram: undecided ones
 		// near the per-decision budget exhaust the proof's in a few tries.

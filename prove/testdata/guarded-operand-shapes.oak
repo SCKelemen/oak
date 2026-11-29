@@ -1,0 +1,394 @@
+// Negative cases for a call or a write under a symbolic guard
+// (docs/spec/125-verification.md section 4): the right operand of `&&` or
+// `||`, and the body of a quantifier. Every theorem named false_* is false:
+// at the input `main` evaluates it at, or, for the two named *_reached_*,
+// because its body traps on an input that reaches the trap. No solver may
+// decide one. The theorem before each is its true control, which must be
+// decided wherever the shape is lowered, so that a false row does not pass
+// only because its shape is refused. The parameters of every row are too
+// wide for the exhaustive rung (a u32, three u8, or a record with an array
+// field), so the bit-level rung answers.
+// TestGuardedOperandShapes (solver_guarded_operands_test.go) states the
+// verdict of every row in every solver mode.
+
+List: type = struct { field: [4]u8, count: u8 }
+Pick: type = struct { some: Bool, at: u8, value: u8 }
+
+// --- A guarded call that writes only its own locals -----------------------
+// The shapes of the law suite (spec/oak: adts, effects, lattice, mono,
+// patterns, shapes). The callee's frame is private to the operand, so
+// nothing it writes is visible where the guard skips the call.
+
+// A counted loop over scalar locals.
+count_bits: (d: u8): u8 {
+  n: u8 = 0
+  c: u32 = 0
+  while c < u32(8) {
+    n = ((u32(d) >> c) & u32(1)) == u32(1) ? { n + u8(1) } | { n }
+    c = c + u32(1)
+  }
+  n
+}
+scalar_loop: theorem (flag: Bool, d: u8, pad: u32) { !flag || count_bits(d) <= u8(8) }
+false_scalar_loop_taken: theorem (flag: Bool, d: u8, pad: u32) { !flag || count_bits(d) < u8(8) }
+false_scalar_loop_skipped: theorem (flag: Bool, d: u8, pad: u32) { flag && count_bits(d) <= u8(8) }
+
+// An assignment whose value short-circuits, inside the callee's loop.
+any_bit_in: (d: u8, mask: u8): Bool {
+  found: Bool = false
+  c: u32 = 0
+  while c < u32(8) {
+    found = found || ((((u32(d) >> c) & u32(1)) == u32(1)) && (((u32(mask) >> c) & u32(1)) == u32(1)))
+    c = c + u32(1)
+  }
+  found
+}
+guarded_assignment: theorem (d: u8, mask: u8, pad: u32) { (d & mask) == u8(0) || any_bit_in(d, mask) }
+false_guarded_assignment: theorem (d: u8, mask: u8, pad: u32) { (d & mask) != u8(0) || any_bit_in(d, mask) }
+
+// A loop whose body calls, under a guard, a function with its own loop.
+all_covered: (d1: u8, d2: u8): Bool {
+  ok: Bool = true
+  c: u32 = 0
+  while c < u32(8) {
+    ok = ok && (!(((u32(d1) >> c) & u32(1)) == u32(1)) || any_bit_in(d2, u8_trunc_u32(u32(1) << c)))
+    c = c + u32(1)
+  }
+  ok
+}
+nested_loops: theorem (a: u8, b: u8, c: u8) { !(all_covered(a, b) && all_covered(b, c)) || all_covered(a, c) }
+false_nested_loops: theorem (a: u8, b: u8, c: u8) { !(all_covered(a, b) && all_covered(c, b)) || all_covered(a, c) }
+
+// A parameter record with an array field, and a record local whose array
+// field is stored at the loop counter and read at an index the data picks.
+reverse: (list: List): List {
+  n: u8 = list.count & u8(7)
+  n = n > u8(4) ? { u8(4) } | { n }
+  out: List = List { field: [4]u8{ 0, 0, 0, 0 }, count: n }
+  i: u8 = 0
+  while i < u8(4) {
+    out.field[u32(i)] = i < n ? { list.field[u32(n - u8(1) - i)] } | { u8(0) }
+    i = i + u8(1)
+  }
+  out
+}
+first: (list: List): u8 = list.field[u32(0)]
+last_live: (list: List): u8 = list.count == u8(1) ? { list.field[u32(0)] } | { list.count == u8(2) ? { list.field[u32(1)] } | { list.count == u8(3) ? { list.field[u32(2)] } | { list.field[u32(3)] } } }
+element_stores: theorem (list: List) { list.count == u8(0) || list.count > u8(4) || first(reverse(list)) == last_live(list) }
+false_element_stores: theorem (list: List) { list.count == u8(0) || list.count > u8(4) || first(reverse(list)) == first(list) }
+
+// A record local assigned whole in the loop, and a parameter's element read
+// at the index the call returns.
+find: (list: List, key: u8): Pick {
+  out: Pick = Pick { some: false, at: u8(0), value: u8(0) }
+  k: u8 = 0
+  while k < u8(4) {
+    hit: Bool = !out.some && k < list.count && list.field[u32(k)] == key
+    out = hit ? { Pick { some: true, at: k, value: list.field[u32(k)] ^ key } } | { out }
+    k = k + u8(1)
+  }
+  out
+}
+record_assignment: theorem (list: List, key: u8) { !find(list, key).some || list.field[u32(find(list, key).at)] == key }
+false_record_assignment: theorem (list: List, key: u8) { !find(list, key).some || list.field[u32(find(list, key).at)] != key }
+
+// A statement conditional that assigns, inside the callee's loop.
+count_big: (a: u8, b: u8): u8 {
+  n: u8 = 0
+  k: u32 = 0
+  while k < u32(2) {
+    v: u8 = k == u32(0) ? { a } | { b }
+    v > u8(100) ? { n = n + u8(1) } | { }
+    k = k + u32(1)
+  }
+  n
+}
+loop_conditional: theorem (flag: Bool, a: u8, b: u8, pad: u32) { !flag || count_big(a, b) <= u8(2) }
+false_loop_conditional: theorem (flag: Bool, a: u8, b: u8, pad: u32) { !flag || count_big(a, b) < u8(2) }
+
+// The caller and the callee use the same local names: the callee's are its own.
+bump_twice: (x: u32): u32 {
+  acc: u32 = x
+  i: u32 = 0
+  while i < u32(2) { acc = acc + u32(1); i = i + u32(1) }
+  acc
+}
+private_locals: theorem (flag: Bool, x: u32) {
+  acc: u32 = x
+  i: u32 = 7
+  ok: Bool = flag && bump_twice(acc) == x + u32(2)
+  acc == x && i == u32(7) && ok == flag
+}
+false_private_locals: theorem (flag: Bool, x: u32) {
+  acc: u32 = x
+  i: u32 = 7
+  ok: Bool = flag && bump_twice(acc) == x + u32(2)
+  !ok || (acc == x + u32(2) && i == u32(2))
+}
+
+// --- A trap in a guarded call ----------------------------------------------
+// An obligation only for the inputs that reach it.
+
+checked: (x: u32): Bool { i: u32 = 0; i = i + u32(1); assert(x != u32(0)); i == u32(1) }
+skipped_assert: theorem (x: u32) { x == u32(0) || checked(x) }
+false_reached_assert: theorem (x: u32) { x != u32(0) || checked(x) }
+
+// An index read past the array inside the callee's loop.
+fold_live: (list: List): u8 {
+  s: u8 = 0
+  i: u8 = 0
+  while i < u8(4) {
+    s = i < list.count ? { s ^ list.field[u32(list.count - u8(1) - i)] } | { s }
+    i = i + u8(1)
+  }
+  s
+}
+skipped_index: theorem (list: List) { list.count > u8(4) || fold_live(list) == fold_live(list) }
+false_reached_index: theorem (list: List) { list.count > u8(5) || fold_live(list) == fold_live(list) }
+
+// --- A guarded write that outlives the operand -----------------------------
+// The value where the guard skips the write is the one before it. Before
+// #845 both lowerings applied these writes unconditionally and decided the
+// false rows.
+
+write_through: (a: [*]u32): Bool { a[0] = u32(7); true }
+forward_write: (a: [*]u32): Bool = write_through(a)
+
+// Through a span of the guarded frame's array.
+span_write: theorem (flag: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  used: Bool = flag && write_through(span(&a))
+  used == flag && a[0] == (flag ? { u32(7) } | { x })
+}
+false_span_write: theorem (flag: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  used: Bool = flag && write_through(span(&a))
+  a[0] == u32(7) || used
+}
+
+// The same under `||`.
+span_write_or: theorem (flag: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  used: Bool = flag || write_through(span(&a))
+  used && a[0] == (flag ? { x } | { u32(7) })
+}
+false_span_write_or: theorem (flag: Bool, x: u32) {
+  a: [1]u32 = [1]u32{x}
+  used: Bool = flag || write_through(span(&a))
+  a[0] == u32(7)
+}
+
+// Through the span, inside the callee's counted loop.
+fill: (a: [*]u32, v: u32): Bool {
+  i: u32 = 0
+  while i < u32(2) { a[i] = v; i = i + u32(1) }
+  true
+}
+loop_span_write: theorem (flag: Bool, x: u32) {
+  a: [2]u32 = [2]u32{x, x}
+  used: Bool = flag && fill(span(&a), u32(9))
+  a[1] == (flag ? { u32(9) } | { x })
+}
+false_loop_span_write: theorem (flag: Bool, x: u32) {
+  a: [2]u32 = [2]u32{x, x}
+  used: Bool = flag && fill(span(&a), u32(9))
+  a[1] == u32(9) || used
+}
+
+// Through a span that a second call forwards, in a callee that owns the array.
+nested_path: (flag: Bool, x: u32): Bool {
+  a: [1]u32 = [1]u32{x}
+  used: Bool = flag && forward_write(span(&a))
+  a[0] == u32(7) || used
+}
+forwarded_span_write: theorem (g: Bool, flag: Bool, x: u32) { !g || !flag || nested_path(flag, x) }
+false_forwarded_span_write: theorem (g: Bool, flag: Bool, x: u32) { !g || nested_path(flag, x) }
+
+// An assignment to the guarded frame's local inside the operand.
+frame_assignment: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  used: Bool = flag && ((true ? { y = u32(42); u32(7) } | { u32(0) }) == u32(7))
+  used == flag && y == (flag ? { u32(42) } | { x })
+}
+false_frame_assignment: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  used: Bool = flag && ((true ? { y = u32(42); u32(7) } | { u32(0) }) == u32(7))
+  y == u32(42) || used
+}
+
+// A counted loop written in the operand, over the guarded frame's locals.
+frame_loop: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  i: u32 = 0
+  used: Bool = flag && ((true ? { while i < u32(2) { y = y + u32(1); i = i + u32(1) }; u32(7) } | { u32(0) }) == u32(7))
+  y == (flag ? { x + u32(2) } | { x }) && i == (flag ? { u32(2) } | { u32(0) })
+}
+false_frame_loop: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  i: u32 = 0
+  used: Bool = flag && ((true ? { while i < u32(2) { y = y + u32(1); i = i + u32(1) }; u32(7) } | { u32(0) }) == u32(7))
+  (y == x + u32(2) && i == u32(2)) || used
+}
+
+// Three nested guards around one write.
+nested_guards: theorem (a: Bool, b: Bool, c: Bool, x: u32) {
+  arr: [1]u32 = [1]u32{x}
+  r: Bool = a && (b || (c && write_through(span(&arr))))
+  arr[0] == ((a && !b && c) ? { u32(7) } | { x })
+}
+false_nested_guards: theorem (a: Bool, b: Bool, c: Bool, x: u32) {
+  arr: [1]u32 = [1]u32{x}
+  r: Bool = a && (b || (c && write_through(span(&arr))))
+  arr[0] == ((!b && c) ? { u32(7) } | { x })
+}
+
+// The operand reads back what it wrote.
+read_back: theorem (flag: Bool, x: u32) {
+  arr: [1]u32 = [1]u32{x}
+  r: Bool = flag && (write_through(span(&arr)) && arr[0] == u32(7))
+  r == flag && arr[0] == (flag ? { u32(7) } | { x })
+}
+false_read_back: theorem (flag: Bool, x: u32) {
+  arr: [1]u32 = [1]u32{x}
+  r: Bool = flag && (write_through(span(&arr)) && arr[0] == u32(7))
+  r == flag && arr[0] == u32(7)
+}
+
+// --- A loop whose test does not fold ---------------------------------------
+// Refused in every mode today: the rows are open, the false ones included.
+
+// After the operand, counted from a local the operand assigned.
+loop_after_guard: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  i: u32 = 0
+  used: Bool = flag && ((true ? { while i < u32(2) { y = y + u32(1); i = i + u32(1) }; u32(7) } | { u32(0) }) == u32(7))
+  while i < u32(3) { y = y + u32(10); i = i + u32(1) }
+  y == (flag ? { x + u32(12) } | { x + u32(30) })
+}
+false_loop_after_guard: theorem (flag: Bool, x: u32) {
+  y: u32 = x
+  i: u32 = 0
+  used: Bool = flag && ((true ? { while i < u32(2) { y = y + u32(1); i = i + u32(1) }; u32(7) } | { u32(0) }) == u32(7))
+  while i < u32(3) { y = y + u32(10); i = i + u32(1) }
+  y == x + u32(12)
+}
+
+// In the guarded callee, bounded by an argument the data picks.
+sum_below: (n: u32): u32 {
+  s: u32 = 0
+  i: u32 = 0
+  while i < n { s = s + i; i = i + u32(1) }
+  s
+}
+symbolic_bound: theorem (flag: Bool, n: u32) { !flag || sum_below(n & u32(3)) <= u32(3) }
+false_symbolic_bound: theorem (flag: Bool, n: u32) { !flag || sum_below(n & u32(3)) == u32(3) }
+
+// --- A guarded store at an index the data picks ----------------------------
+// Refused in every mode today: the rows are open, the false ones included.
+
+put: (x: u8, i: u8): u8 {
+  a: [4]u8 = [4]u8{ 0, 0, 0, 0 }
+  a[u32(i & u8(3))] = x
+  a[0] ^ a[1] ^ a[2] ^ a[3]
+}
+indexed_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) { !flag || put(x, i) == x }
+false_indexed_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) { !flag || put(x, i) == u8(0) }
+
+// Into the guarded frame's own array.
+indexed_frame_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) {
+  a: [4]u8 = [4]u8{ 0, 0, 0, 0 }
+  used: Bool = flag && ((true ? { a[u32(i & u8(3))] = x; u32(7) } | { u32(0) }) == u32(7))
+  (a[0] ^ a[1] ^ a[2] ^ a[3]) == (flag ? { x } | { u8(0) })
+}
+false_indexed_frame_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) {
+  a: [4]u8 = [4]u8{ 0, 0, 0, 0 }
+  used: Bool = flag && ((true ? { a[u32(i & u8(3))] = x; u32(7) } | { u32(0) }) == u32(7))
+  (a[0] ^ a[1] ^ a[2] ^ a[3]) == x
+}
+
+// Through a span of the guarded frame's array.
+poke: (a: [*]u8, i: u8, x: u8): Bool { a[u32(i & u8(3))] = x; true }
+indexed_span_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) {
+  a: [4]u8 = [4]u8{ 0, 0, 0, 0 }
+  used: Bool = flag && poke(span(&a), i, x)
+  (a[0] ^ a[1] ^ a[2] ^ a[3]) == (flag ? { x } | { u8(0) })
+}
+false_indexed_span_store: theorem (flag: Bool, x: u8, i: u8, pad: u32) {
+  a: [4]u8 = [4]u8{ 0, 0, 0, 0 }
+  used: Bool = flag && poke(span(&a), i, x)
+  (a[0] ^ a[1] ^ a[2] ^ a[3]) == x
+}
+
+// --- Writes and iteration under a quantifier -------------------------------
+// Refused in every mode, before #845 and since: the rows are open.
+
+has: (list: List, key: u8): Bool {
+  found: Bool = false
+  k: u8 = 0
+  while k < u8(4) {
+    found = found || (k < list.count && list.field[u32(k)] == key)
+    k = k + u8(1)
+  }
+  found
+}
+
+// A call with a counted loop in the quantifier's body.
+quantified_loop: theorem (pad: u32) { forall (d: u8) { count_bits(d) <= u8(8) } }
+false_quantified_loop: theorem (pad: u32) { forall (d: u8) { count_bits(d) < u8(8) } }
+false_quantified_loop_exists: theorem (pad: u32) { exists (d: u8) { count_bits(d) > u8(8) } }
+
+// The call under a guard inside the body.
+quantified_guard: theorem (pad: u32) { forall (d: u8) { d != u8(255) || count_bits(d) == u8(8) } }
+false_quantified_guard: theorem (pad: u32) { forall (d: u8) { d == u8(0) || count_bits(d) < u8(8) } }
+
+// The quantifier under a guard, over a parameter record with an array field.
+quantified_record: theorem (list: List) { list.count != u8(0) || forall (k: u8) { !has(list, k) } }
+false_quantified_record: theorem (list: List) { list.count == u8(0) || forall (k: u8) { !has(list, k) } }
+
+// An assignment to an outer local in the body: every binder value runs it.
+quantified_write: theorem (pad: u32) {
+  n: u8 = 0
+  holds: Bool = forall (b: Bool) { n = n + u8(1); true }
+  holds && n == u8(2)
+}
+false_quantified_write: theorem (pad: u32) {
+  n: u8 = 0
+  holds: Bool = forall (b: Bool) { n = n + u8(1); true }
+  holds && n == u8(1)
+}
+
+// The compiled oracle: every control holds and every false row fails at the
+// input written here, the two that trap aside. The result is the number of
+// the first pair that does not, zero when all do.
+main: (): i32 {
+  empty: List = List { field: [4]u8{ 0, 0, 0, 0 }, count: u8(0) }
+  two: List = List { field: [4]u8{ 1, 2, 0, 0 }, count: u8(2) }
+  bad: i32 = 0
+  bad = (bad == 0 && !(scalar_loop(true, u8(255), u32(0)) && !false_scalar_loop_taken(true, u8(255), u32(0)))) ? { 1 } | { bad }
+  bad = (bad == 0 && !(scalar_loop(false, u8(0), u32(0)) && !false_scalar_loop_skipped(false, u8(0), u32(0)))) ? { 2 } | { bad }
+  bad = (bad == 0 && !(guarded_assignment(u8(0), u8(0), u32(0)) && !false_guarded_assignment(u8(0), u8(0), u32(0)))) ? { 3 } | { bad }
+  bad = (bad == 0 && !(nested_loops(u8(1), u8(3), u8(2)) && !false_nested_loops(u8(1), u8(3), u8(2)))) ? { 4 } | { bad }
+  bad = (bad == 0 && !(element_stores(two) && !false_element_stores(two))) ? { 5 } | { bad }
+  bad = (bad == 0 && !(record_assignment(two, u8(2)) && !false_record_assignment(two, u8(2)))) ? { 6 } | { bad }
+  bad = (bad == 0 && !(loop_conditional(true, u8(200), u8(200), u32(0)) && !false_loop_conditional(true, u8(200), u8(200), u32(0)))) ? { 7 } | { bad }
+  bad = (bad == 0 && !(private_locals(true, u32(0)) && !false_private_locals(true, u32(0)))) ? { 8 } | { bad }
+  bad = (bad == 0 && !(skipped_assert(u32(1)) && skipped_index(empty))) ? { 9 } | { bad }
+  bad = (bad == 0 && !(span_write(false, u32(0)) && !false_span_write(false, u32(0)))) ? { 10 } | { bad }
+  bad = (bad == 0 && !(span_write_or(true, u32(0)) && !false_span_write_or(true, u32(0)))) ? { 11 } | { bad }
+  bad = (bad == 0 && !(loop_span_write(false, u32(0)) && !false_loop_span_write(false, u32(0)))) ? { 12 } | { bad }
+  bad = (bad == 0 && !(forwarded_span_write(true, false, u32(0)) && !false_forwarded_span_write(true, false, u32(0)))) ? { 13 } | { bad }
+  bad = (bad == 0 && !(frame_assignment(false, u32(0)) && !false_frame_assignment(false, u32(0)))) ? { 14 } | { bad }
+  bad = (bad == 0 && !(frame_loop(false, u32(0)) && !false_frame_loop(false, u32(0)))) ? { 15 } | { bad }
+  bad = (bad == 0 && !(nested_guards(false, false, true, u32(0)) && !false_nested_guards(false, false, true, u32(0)))) ? { 16 } | { bad }
+  bad = (bad == 0 && !(read_back(false, u32(0)) && !false_read_back(false, u32(0)))) ? { 17 } | { bad }
+  bad = (bad == 0 && !(loop_after_guard(false, u32(0)) && !false_loop_after_guard(false, u32(0)))) ? { 18 } | { bad }
+  bad = (bad == 0 && !(symbolic_bound(true, u32(0)) && !false_symbolic_bound(true, u32(0)))) ? { 19 } | { bad }
+  bad = (bad == 0 && !(indexed_store(true, u8(1), u8(0), u32(0)) && !false_indexed_store(true, u8(1), u8(0), u32(0)))) ? { 20 } | { bad }
+  bad = (bad == 0 && !(indexed_frame_store(false, u8(1), u8(0), u32(0)) && !false_indexed_frame_store(false, u8(1), u8(0), u32(0)))) ? { 21 } | { bad }
+  bad = (bad == 0 && !(indexed_span_store(false, u8(1), u8(0), u32(0)) && !false_indexed_span_store(false, u8(1), u8(0), u32(0)))) ? { 22 } | { bad }
+  bad = (bad == 0 && !(quantified_loop(u32(0)) && !false_quantified_loop(u32(0)) && !false_quantified_loop_exists(u32(0)))) ? { 23 } | { bad }
+  bad = (bad == 0 && !(quantified_guard(u32(0)) && !false_quantified_guard(u32(0)))) ? { 24 } | { bad }
+  bad = (bad == 0 && !(quantified_record(two) && !false_quantified_record(two))) ? { 25 } | { bad }
+  bad = (bad == 0 && !(quantified_write(u32(0)) && !false_quantified_write(u32(0)))) ? { 26 } | { bad }
+  bad
+}

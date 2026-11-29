@@ -1,0 +1,27 @@
+// A deferred store keeps its bounds check on the exit no guard dominates. The
+// deferred statement is cloned before the `break` (under `i < len(s)`) and at
+// the end of the loop body; with i = 6 only the second copy runs, and it
+// traps. The review found the proof for the guarded copy removing the check of
+// both.
+// finding: redteam-memory-safety MS-3
+// roadmap: A5
+// probe: redteam-memory-safety/p/d01.oak
+// frontend: accept
+// build: trap
+// sanitize: clean
+IDX: u32 = 6
+
+poke: (s: [*]u8, i: u32): () {
+  n: u32 = 0
+  while n < u32(1) {
+    defer s[i] = 9
+    i < len(s) ? { break }
+    n = n + u32(1)
+  }
+}
+
+main: (): i32 {
+  a: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+  poke(span(&a), IDX)
+  i32(a[0])
+}
