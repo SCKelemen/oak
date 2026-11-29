@@ -437,8 +437,8 @@ func (comp Compilation) Parse() Stage[*SyntaxTree] {
 		tokens := layout.New(scanner.NewFile(file))
 		p := parser.New(tokens)
 		root, original := parseWithSourceNameChecks(p, text.Text, "", false)
-		if errors := p.Errors(); len(errors) != 0 {
-			return nil, phaseError("parse", errors)
+		if errors := syntaxErrors(p, text.Path); len(errors) != 0 {
+			return nil, &DiagnosticError{Phase: syntaxPhase, Diagnostics: errors}
 		}
 		return &SyntaxTree{Source: text, File: file, Root: root, returnSourceDiagnostics: original}, nil
 	})
