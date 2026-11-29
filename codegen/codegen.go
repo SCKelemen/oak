@@ -3330,7 +3330,9 @@ func (cg *CodeGenerator) emitCondition(expr ast.Expression, tc *typechecker.Type
 func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typechecker.TypeChecker) {
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
-		if e.Wide {
+		if e.CheckedU128 {
+			cg.output.WriteString(fmt.Sprintf("((u128)%dULL)", e.Magnitude()))
+		} else if e.Wide {
 			cg.output.WriteString(fmt.Sprintf("%dULL", e.Magnitude()))
 		} else {
 			cg.output.WriteString(fmt.Sprintf("%d", e.Value))

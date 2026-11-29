@@ -46,6 +46,9 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		return Eval(node.Expression, env)
 
 	case *ast.IntegerLiteral:
+		if node.CheckedU128 {
+			return &object.U128{Lo: node.Magnitude()}
+		}
 		return &object.Integer{Value: node.Value}
 
 	case *ast.FloatLiteral:
@@ -77,7 +80,14 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(right) {
 			return right
 		}
-		return wrapToWidth(evalPrefixExpression(node.Operator, right), node.Token, env)
+		if n, ok := right.(*object.Integer); ok {
+			width, _ := env.ArithmeticWidth(node.Token)
+			if width == "u128" {
+				right = &object.U128{Lo: uint64(n.Value)}
+			}
+			return wrapToWidth(evalPrefixExpression(node.Operator, right), width)
+		}
+		return evalPrefixExpression(node.Operator, right)
 
 	case *ast.InfixExpression:
 		left := Eval(node.Left, env)
@@ -118,13 +128,7 @@ func Eval(node ast.Node, env *object.Environment) object.Object {
 		if isAbrupt(right) {
 			return right
 		}
-		if unsigned := evalUnsignedInfix(node.Operator, left, right, node.Token, env); unsigned != nil {
-			return unsigned
-		}
-		if trap := shiftCountTrap(node.Operator, right, node.Token, env); trap != nil {
-			return trap
-		}
-		return wrapToWidth(evalInfixExpression(node.Operator, left, right), node.Token, env)
+		return evalInfixExpression(node.Operator, left, right, node.Token, env)
 
 	case *ast.IndexAssignmentStatement:
 		return evalIndexAssignmentStatement(node, env)
@@ -737,19 +741,13 @@ func evalBangOperatorExpression(right object.Object) object.Object {
 // unsigned width the checker recorded for the operator, so u64 values above
 // 2^63 divide and compare as the compiled code does; it returns nil when the
 // operator or the recorded width does not call for it.
-func evalUnsignedInfix(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
+func evalUnsignedInfix(operator string, l, r *object.Integer, width string) object.Object {
 	switch operator {
 	case "/", "%", "<", ">", "<=", ">=", "<<", ">>":
 	default:
 		return nil
 	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known || len(width) == 0 || width[0] != 'u' {
-		return nil
-	}
-	l, lok := left.(*object.Integer)
-	r, rok := right.(*object.Integer)
-	if !lok || !rok {
+	if len(width) == 0 || width[0] != 'u' {
 		return nil
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -797,16 +795,8 @@ func evalUnsignedInfix(operator string, left, right object.Object, tok token.Tok
 // that traps when compiled evaluated to a value here, and the prover's
 // exhaustive rung, which runs this evaluator, decided a theorem the program
 // refutes by trapping.
-func shiftCountTrap(operator string, right object.Object, tok token.Token, env *object.Environment) object.Object {
+func shiftCountTrap(operator string, count *object.Integer, width string) object.Object {
 	if operator != "<<" && operator != ">>" {
-		return nil
-	}
-	count, isInt := right.(*object.Integer)
-	if !isInt {
-		return nil
-	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known {
 		return nil
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -823,13 +813,12 @@ func shiftCountTrap(operator string, right object.Object, tok token.Token, env *
 // recorded for this operator token (docs/spec/20-types.md section 11.1):
 // unsigned by masking, signed by masking and sign extension. Without a
 // record, or without an oracle, the value stays as computed.
-func wrapToWidth(result object.Object, tok token.Token, env *object.Environment) object.Object {
+func wrapToWidth(result object.Object, width string) object.Object {
 	integer, isInt := result.(*object.Integer)
 	if !isInt {
 		return result
 	}
-	width, known := env.ArithmeticWidth(tok)
-	if !known || len(width) < 2 {
+	if len(width) < 2 {
 		return result
 	}
 	bits, ok := primitiveWidthBits(width)
@@ -875,7 +864,7 @@ func evalMinusPrefixOperatorExpression(right object.Object) object.Object {
 	return &object.Integer{Value: -value}
 }
 
-func evalInfixExpression(operator string, left, right object.Object) object.Object {
+func evalInfixExpression(operator string, left, right object.Object, tok token.Token, env *object.Environment) object.Object {
 	// A u128 operand: the other side is a u128 too, or the literal the
 	// checker typed as one (evaluator/u128.go).
 	if wide, isWide := left.(*object.U128); isWide {
@@ -889,7 +878,21 @@ func evalInfixExpression(operator string, left, right object.Object) object.Obje
 	}
 	switch {
 	case left.Type() == object.INTEGER_OBJ && right.Type() == object.INTEGER_OBJ:
-		return evalIntegerInfixExpression(operator, left, right)
+		l, r := left.(*object.Integer), right.(*object.Integer)
+		width, _ := env.ArithmeticWidth(tok)
+		// A value may widen implicitly on assignment or parameter binding.
+		// Use the operation's checked width even when both incoming carriers
+		// still contain only the low word.
+		if width == "u128" {
+			return evalU128Infix(operator, &object.U128{Lo: uint64(l.Value)}, &object.U128{Lo: uint64(r.Value)})
+		}
+		if unsigned := evalUnsignedInfix(operator, l, r, width); unsigned != nil {
+			return unsigned
+		}
+		if trap := shiftCountTrap(operator, r, width); trap != nil {
+			return trap
+		}
+		return wrapToWidth(evalIntegerInfixExpression(operator, l.Value, r.Value), width)
 	case left.Type() == object.FLOAT_OBJ && right.Type() == object.FLOAT_OBJ:
 		// Before the identity fallbacks below: float equality is IEEE
 		// (NaN != NaN, +0.0 == -0.0), never object identity.
@@ -907,10 +910,7 @@ func evalInfixExpression(operator string, left, right object.Object) object.Obje
 	}
 }
 
-func evalIntegerInfixExpression(operator string, left, right object.Object) object.Object {
-	leftVal := left.(*object.Integer).Value
-	rightVal := right.(*object.Integer).Value
-
+func evalIntegerInfixExpression(operator string, leftVal, rightVal int64) object.Object {
 	switch operator {
 	case "+":
 		return &object.Integer{Value: leftVal + rightVal}
@@ -960,7 +960,7 @@ func evalIntegerInfixExpression(operator string, left, right object.Object) obje
 	case "!=":
 		return nativeBoolToBooleanObject(leftVal != rightVal)
 	default:
-		return newError("unknown operator: %s %s %s", left.Type(), operator, right.Type())
+		return newError("unknown operator: %s %s %s", object.INTEGER_OBJ, operator, object.INTEGER_OBJ)
 	}
 }
 
@@ -992,10 +992,15 @@ func valuesEqual(left, right object.Object) bool {
 		r, ok := right.(*object.Boolean)
 		return ok && l.Value == r.Value
 	case *object.Integer:
-		r, ok := right.(*object.Integer)
-		return ok && l.Value == r.Value
+		switch r := right.(type) {
+		case *object.Integer:
+			return l.Value == r.Value
+		case *object.U128:
+			return r.Hi == 0 && r.Lo == uint64(l.Value)
+		}
+		return false
 	case *object.U128:
-		r, ok := right.(*object.U128)
+		r, ok := asU128(right)
 		return ok && l.Equal(r)
 	case *object.Float:
 		r, ok := right.(*object.Float)

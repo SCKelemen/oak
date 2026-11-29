@@ -1843,6 +1843,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 
 	switch e := expr.(type) {
 	case *ast.IntegerLiteral:
+		e.CheckedU128 = false
 		// Integer literals take the expected integer type from their context:
 		// declarations, assignments, arguments, returns, indices, and the peer
 		// operand of an arithmetic, comparison, or bitwise operator. A literal
@@ -1858,6 +1859,7 @@ func (tc *TypeChecker) checkExpressionContext(expr ast.Expression, statementPosi
 					return primType
 				}
 				if tc.literalFits(e, primType.Name) {
+					e.CheckedU128 = primType.Name == "u128"
 					return primType
 				}
 				if tc.isNumericType(primType) {
