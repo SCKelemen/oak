@@ -234,7 +234,8 @@ apart, so they share no cache line with each other or a neighbor on any
 supported target — 128 because Apple's arm64 cores have 128-byte lines and
 Oak has no target constant for the line size, the same choice `sync` makes;
 with 64-byte sides the SPSC ring ran about 1.5 times slower at the median on
-an Apple M4 Max whenever the cursor landed on a 128-byte boundary
+an Apple M4 Max whenever the cursor began in the first half of a 128-byte
+line
 (`docs/spec/65-machine-memory.md` §1, "Line size"). The other cursor
 records keep 64-byte sides (the MPSC ring measured no difference; the MPMC
 and intrusive cursors were not measured), and each MPSC/MPMC sequence cell

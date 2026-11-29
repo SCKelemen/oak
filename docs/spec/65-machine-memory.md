@@ -94,8 +94,9 @@ not cover a 256-byte line (which the AArch64 toolchain figure allows for),
 and no machine with one has been measured.
 
 `SpscCursor` had 64-byte sides and no alignment until this was measured,
-so its two indices shared a 128-byte line whenever the record began on a
-128-byte boundary. On an Apple M4 Max (macOS 26.3, Apple clang 21.0.0
+so its two indices shared a 128-byte line whenever the record began in the
+first half of one (on a 128-byte boundary, for instance: half of all
+placements). On an Apple M4 Max (macOS 26.3, Apple clang 21.0.0
 `-O2`; load average 60 to 150 on 16 cores from other work, cores not
 pinned), one producer and one consumer move 4·10⁵ `u32` items through a
 1024-slot ring; each row is 600 transfers, the rows of a run interleaved,
