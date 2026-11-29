@@ -121,7 +121,13 @@ func (comp Compilation) lowerNativeBodies(root *ast.Program, tc *typechecker.Typ
 	if comp.options.EntryReachable {
 		live = graph.ReachableFromEntry(entryName)
 	}
-	baseLane := nativegen.Lane{Arch: comp.options.Target.AsmArch(), SoftFloat: comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64, Tables: tables, PackedStackArgs: comp.options.Target.OS == target.OSDarwin}
+	baseLane := nativegen.Lane{
+		Arch:            comp.options.Target.AsmArch(),
+		SoftFloat:       comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchRiscv64,
+		NoSIMD:          comp.options.Target.Freestanding() && comp.options.Target.Arch == target.ArchArm64,
+		Tables:          tables,
+		PackedStackArgs: comp.options.Target.OS == target.OSDarwin,
+	}
 	baseLane.Globals = globals
 	baseLane.Aggregates = aggregates
 	// Instruction realizations (compiler/native_realize.go): a function the

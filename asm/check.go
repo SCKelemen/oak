@@ -872,13 +872,14 @@ type compositeParam struct {
 
 // stackParam is a parameter placed in the caller's outgoing area.
 type stackParam struct {
-	name     string
-	bytes    int64 // the argument's size there (a span 16, a reference 8, a vector 16)
-	span     *spanParam
-	comp     *compositeParam
-	scalar   bool
-	scalarSz int64
-	vector   bool // a vector-class parameter past v0–v7: loaded whole by a q load
+	name       string
+	bytes      int64 // the argument's slot size there (a span 16, a reference 8, a vector 16, AAPCS64 f32 8)
+	valueBytes int64 // natural value size for vector-class loads (f32 4, f64 8, vector 16)
+	span       *spanParam
+	comp       *compositeParam
+	scalar     bool
+	scalarSz   int64
+	vector     bool // a vector-class parameter past v0–v7: loaded whole at valueBytes into a v register
 }
 
 type region struct {
@@ -1256,7 +1257,7 @@ func (c *checker) bindContract() {
 		place := places[i]
 		if place.OnStack {
 			c.paramRegister[name] = -1
-			sp := stackParam{name: name, bytes: stackSize(c.fn.PackedStackArgs, ip.class), scalarSz: ip.scalarSz}
+			sp := stackParam{name: name, bytes: stackSize(c.fn.PackedStackArgs, ip.class), valueBytes: ip.class.Bytes, scalarSz: ip.scalarSz}
 			switch {
 			case ip.class.Vector:
 				sp.vector = true
@@ -1436,9 +1437,14 @@ func (c *checker) incomingRead(instr Instruction, mem Memory, regs []Register, s
 			continue
 		}
 		if sp.vector {
-			// A vector parameter past v0–v7: its sixteen bytes load whole
-			// into a vector register (`ldr qN`), the parameter's value.
-			if dest.Class != ClassV || addr != off || size != sp.bytes {
+			// A vector-class parameter past v0–v7: its value bytes (4 for f32,
+			// 8 for f64, 16 for a 128-bit vector) load whole from the start of
+			// its stack slot into a vector/FP register (`ldr sN`/`dN`/`qN`).
+			wantSize := sp.valueBytes
+			if wantSize <= 0 {
+				wantSize = sp.bytes
+			}
+			if dest.Class != ClassV || addr != off || size != wantSize {
 				c.errorf(instr.Line, "%s reads the vector parameter %s other than whole into a vector register", instr.Mnemonic, sp.name)
 				return true
 			}

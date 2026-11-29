@@ -453,6 +453,27 @@ arrives before its causal predecessors leaves its dots in the cloud until
 the gap closes (for the sequence, it is refused until they arrive). A replica that may have lost deltas recovers with a
 full-state `dots_merge` (anti-entropy).
 
+What out-of-order delivery does not preserve is the per-actor entry bound.
+A removal consumes no dot, so the delta of an actor's next update of the
+same element or key covers only what that actor still held, which is
+nothing: only the removal's own delta covers the earlier entry. A replica
+that has received an actor's update, not yet the removal that followed
+it, and already the update after that, holds two entries of that actor
+for the one element or key until the removal's delta arrives (add,
+remove, add for the add-wins set; update, remove key, update for a
+register-valued or counter-valued map key). Such a state is the join of
+the deltas the replica has, and reads as that set of operations does: the
+element is present; a register-valued key shows both values; a
+counter-valued key reads the sum of both contributions (an increment of
+5, a removal and an increment of 2 read 7, then 2 once the removal
+arrives). Convergence is unaffected. The bound of one entry per actor
+holds wherever every earlier event of that actor has been observed: at a
+replica for its own actor, under causal delivery of an actor's deltas,
+after a full-state merge, and in the join of all replicas
+(`TestOrMapRemovalInFlight` in `examples/testing/laws` pins the reduced
+history; [111-test-properties.md](111-test-properties.md) section 4.3).
+Section 11 gives the consequence for sizing.
+
 ## 8. Security
 
 A merge accepts any state of the right shape: convergence is a property of
@@ -764,10 +785,10 @@ which is what the mutation shows.
 | G-Set | 8 bytes per element | elements ever added | everything (grow-only) |
 | 2P-Set | 8 bytes per element added plus 8 per element removed | elements ever added | tombstones |
 | LWW-Element-Set | 24 bytes per element ever touched | elements ever touched | removed elements keep their record |
-| OR-Set | 16 bytes per entry, 8 per actor, 8 per cloud dot | live elements; at most one entry per actor per element | nothing: a removal frees its entries |
-| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element | one entry per element ever touched: a removal is an entry |
+| OR-Set | 16 bytes per entry, 8 per actor, 8 per cloud dot | live elements; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7) | nothing: a removal frees its entries |
+| Remove-wins set | 16 bytes per entry, 8 per actor, 8 per cloud dot | elements ever added or removed; at most one entry per actor per element once that actor's earlier deltas have arrived (section 7) | one entry per element ever touched: a removal is an entry |
 | MV-Register | 16 bytes per sibling (at most one per actor), 8 per actor | concurrent writers | nothing |
-| OR-Map | 16 bytes per entry, 8 per actor, 8 per cloud dot, for the whole map (one shared context) | live keys times: concurrent writers (register), live elements times concurrent adders (set), contributing actors (counter); at most one entry per actor per key, or per key and element | nothing: a key removal frees the key's entries |
+| OR-Map | 16 bytes per entry, 8 per actor, 8 per cloud dot, for the whole map (one shared context) | live keys times: concurrent writers (register), live elements times concurrent adders (set), contributing actors (counter); at most one entry per actor per key, or per key and element, once that actor's earlier deltas have arrived (section 7) | nothing: a key removal frees the key's entries |
 | Sequence | 40 bytes per node, 8 per actor; derived, not state: an index of 16 bytes per node of capacity plus 8, and 24 bytes per node of scratch during a rebuild | elements ever inserted | every node: a deleted element keeps its 40 bytes (tombstone) |
 
 The observed-remove set keeps no tombstones: a removed element costs
@@ -800,6 +821,16 @@ key holds at most one entry per actor, a set-valued key at most one per
 actor and element (the roomy traces of `TestE2EStdlibCrdtORMap`, over
 three keys and three elements, run in `9 * actors + 2` entries without a
 `Full`).
+
+Those bounds are for states in which each actor's deltas have been applied
+in that actor's order (section 7). A replica fed deltas out of order can
+hold one more entry per actor and element, or per actor and key, for each
+of that actor's removals whose delta is still in flight. A store sized
+exactly to the bound can therefore refuse a delta with `Full` in that
+window; the refused call leaves the state unchanged and the delta is
+delivered again once the removal has arrived, when it fits. A deployment
+that does not deliver an actor's deltas in order sizes its stores with
+that headroom, or falls back to a full-state merge on `Full`.
 
 The sequence pays 32 bytes of metadata per 8-byte element (the id, the
 parent, the right origin and the flags), 4:1, for every element ever

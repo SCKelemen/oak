@@ -6656,7 +6656,8 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		return "", "", nil, nil, reason, true, false
 	}
 	span = lo.spanRoot(root.Value)
-	if lo.concrete != nil {
+	checkTrap := lo.concrete != nil || lo.trapDomainTracked || lo.trapsTracked
+	if checkTrap {
 		lo.addTrap(cmpTerm("hs", idx, lo.spanLenTerm(root.Value, 32)))
 		if lo.witnessTrapped {
 			return "", "", nil, nil, fmt.Sprintf("an index past len(%s) on this input", root.Value), true, false
@@ -6669,6 +6670,12 @@ func (lo *oakLowering) recordSpanElementPlace(e *ast.IndexExpression) (span, pat
 		j, reason, okJ := lo.elementIndex(arrayIndex)
 		if !okJ {
 			return "", "", nil, nil, reason, true, false
+		}
+		if checkTrap {
+			lo.addTrap(cmpTerm("hs", j, constTerm(uint64(typ.length), 32)))
+			if lo.witnessTrapped {
+				return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s on this input", typ.length, path), true, false
+			}
 		}
 		if j.kind == termConst && int64(j.value) >= typ.length {
 			return "", "", nil, nil, fmt.Sprintf("an index past the %d elements of %s", typ.length, path), true, false
@@ -6694,10 +6701,16 @@ func (lo *oakLowering) recordSpanElementValue(e *ast.IndexExpression) (value *oa
 	if !handled || !okPlace {
 		return nil, reason, handled, false
 	}
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	agg, okAgg := aggregateFrom(typ, path, func(name string, leaf *oakType) *term {
-		memory := span + name
-		entry := recordFieldTerm(span, idx, name, leaf.width, lo.concrete != nil)
-		return lo.noteRead(memory, len(lo.writes[memory]), idx, lo.spanReader.memoryAt(lo.writes[memory], idx, entry))
+		memory, leafName, at := span+name, name, idx
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, leafName, at = arg.leafMemory(span, idx, recLeaf)
+			}
+		}
+		entry := recordFieldTerm(span, at, leafName, leaf.width, lo.concrete != nil)
+		return lo.noteRead(memory, len(lo.writes[memory]), at, lo.spanReader.memoryAt(lo.writes[memory], at, entry))
 	})
 	if !okAgg {
 		return nil, fmt.Sprintf("%s as a value", e.String()), true, false
@@ -6735,12 +6748,24 @@ func (lo *oakLowering) assignRecordSpanElement(s *ast.IndexAssignmentStatement) 
 		names = append(names, name)
 	}
 	sort.Strings(names)
+	arg, _, isRecord := lo.recordSpanAtRoot(span)
 	for _, name := range names {
-		contract, okContract := lo.memoryContract(span + name)
-		if !okContract {
-			return true, fmt.Sprintf("%s%s is no memory of the span", span, name), false
+		memory, at := span+name, idx
+		width := 0
+		if isRecord {
+			if recLeaf, okLeaf := arg.leafNamed(name); okLeaf {
+				memory, _, at = arg.leafMemory(span, idx, recLeaf)
+				width = recLeaf.width
+			}
 		}
-		lo.writes = appendWrite(lo.writes, span+name, idx, truncate(leaves[name], contract.elemWidth), lo.path)
+		if width == 0 {
+			contract, okContract := lo.memoryContract(memory)
+			if !okContract {
+				return true, fmt.Sprintf("%s is no memory of the span", memory), false
+			}
+			width = contract.elemWidth
+		}
+		lo.writes = appendWrite(lo.writes, memory, at, truncate(leaves[name], width), lo.path)
 	}
 	return true, "", true
 }

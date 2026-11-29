@@ -11584,7 +11584,10 @@ it was (the reallocation's clobber order, and with it the frontier, varies
 with the garbage collector's setting).
 
 **Limits.** `ADCS`/`SBCS` have no instruction function (they read and
-write a flag), so a carry chain is not realized. A realized function of
+write a flag), so a carry chain is not realized. A population count is
+NEON: on a lane without SIMD (freestanding/arm64) a body that would hold
+one is not lowered natively, so nothing is realized as a count there
+(`TestScalarCountNeedsSIMD`). A realized function of
 two words returned in a record keeps the record's lowering around its two
 instructions. The search runs on the AArch64 lane only: the expressions
 are `arm64` functions, and the RV64 lane's assembler has no Zbb, only

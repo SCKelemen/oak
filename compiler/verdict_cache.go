@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-11-read-only-induction-headers"
+	verdictCacheNamespace     = "verdict-cache-12-sound-native-model"
 	verdictCacheFormatVersion = 3 // 3: the spelling rules a verdict used
 )
 

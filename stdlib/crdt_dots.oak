@@ -678,7 +678,11 @@ pub dwflag_value: (count: u32): Bool = count == u32(0)
 //   counter   ormap_counter_inc: the causal counter, a DotFun [ASB18
 //             section 7.2] from dots to counts as in the `ccounter` of the
 //             authors' reference implementation (Baquero,
-//             delta-enabled-crdts, delta-crdts.cc). One entry per actor;
+//             delta-enabled-crdts, delta-crdts.cc). One entry per actor
+//             once that actor's earlier deltas have arrived (a replica
+//             that has an increment, not yet the key removal after it,
+//             and already the next increment holds two; docs/spec/
+//             106-crdt.md section 7);
 //             the low 32 bits are that actor's accumulated count; the value
 //             is the sum over the range (ormap_counter_value).
 //

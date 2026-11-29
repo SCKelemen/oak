@@ -173,3 +173,91 @@ func TestVerifyAcquireLoadRCpc(t *testing.T) {
 		t.Errorf("the verdict names the unit: %s", v.Message)
 	}
 }
+
+// A trapping float-to-integer conversion must match the source's exact
+// admitted interval and NaN traps: b.lt at -2^31 for i32_trunc_f32 proves,
+// while b.le (which falsely traps on -2^31) is refuted.
+func TestVerifyFloatTruncTrapDomain(t *testing.T) {
+	sig := "low: (x: f32) -> i32"
+	source := "i32_trunc_f32(x)"
+	good := strings.Join([]string{
+		"  bind s0 = x",
+		"  clobber w9, s1",
+		"  movz w9, #52992, lsl #16", // 0xcf000000 = -2^31 as f32
+		"  fmov s1, w9",
+		"  fcmp s0, s1",
+		"  b.lt trap",
+		"  movz w9, #20224, lsl #16", // 0x4f000000 = +2^31 as f32
+		"  fmov s1, w9",
+		"  fcmp s0, s1",
+		"  b.ge trap",
+		"  fcvtzs w0, s0",
+		"  ret",
+		"trap:",
+		"  brk #1",
+	}, "\n")
+	if v := verifyCase(t, sig, source, good); v.Kind != VerdictProven {
+		t.Fatalf("matching i32_trunc_f32 trap domain returned %s: %s", v.Kind, v.Message)
+	}
+	// Red Team Arith F10: b.le at -2^31 traps on -2^31 where Oak yields -2^31.
+	badLow := strings.Replace(good, "b.lt trap", "b.le trap", 1)
+	if v := verifyCase(t, sig, source, badLow); v.Kind == VerdictProven {
+		t.Fatalf("over-trapping i32_trunc_f32 (b.le at -2^31) must not prove, got %s: %s", v.Kind, v.Message)
+	}
+}
+
+// A 64-bit span index must trap when its upper 32 bits are nonzero in both
+// the symbolic trap collector and concrete witness evaluation, so the
+// machine's full 64-bit guard proves equal to Oak's v[i].
+func TestVerifyU64IndexTrapDomain(t *testing.T) {
+	sig, err := parseSignatureWithBody("at64: (v: []u32, i: u64) -> u32 = v[i]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, concrete := range []bool{false, true} {
+		for _, test := range []struct {
+			index uint64
+			trap  bool
+		}{
+			{0, false},
+			{3, false},
+			{4, true},
+			{1 << 32, true},
+			{(1 << 32) + 1, true},
+			{^uint64(0), true},
+		} {
+			env := map[string]uint64{spanLenName("v"): 4, "i": test.index}
+			var input map[string]uint64
+			if concrete {
+				input = env
+			}
+			lo := prepareLowering(&Function{Arch: "arm64"}, sig, input)
+			lo.trapDomainTracked = true
+			_, reason, lowered := lo.lower(sig.Body, 32)
+			trapped := lo.witnessTrapped
+			for _, trap := range lo.traps {
+				trapped = trapped || trap.eval(env)&1 != 0
+			}
+			if trapped != test.trap || (!lowered && !(concrete && test.trap)) {
+				t.Fatalf("concrete=%v i=%#x: trap=%v want %v, lowered=%v (%s)", concrete, test.index, trapped, test.trap, lowered, reason)
+			}
+		}
+	}
+	good := strings.Join([]string{
+		"  bind x0, w1 = v",
+		"  bind x2 = i",
+		"  clobber x9, x10",
+		"  mov x9, x2",
+		"  lsr x10, x9, #32",
+		"  cbnz x10, trap",
+		"  cmp w9, w1",
+		"  b.hs trap",
+		"  ldr w0, [x0, w9, uxtw #2]",
+		"  ret",
+		"trap:",
+		"  brk #1",
+	}, "\n")
+	if v := verifyCase(t, "at64: (v: []u32, i: u64) -> u32", "v[i]", good); v.Kind != VerdictProven {
+		t.Fatalf("full 64-bit guarded v[i] returned %s: %s", v.Kind, v.Message)
+	}
+}

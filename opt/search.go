@@ -104,6 +104,11 @@ type Search struct {
 	// RefineRounds bounds checker-driven refinement of one candidate
 	// (default 8).
 	RefineRounds int
+	// RequireProven requires a Proven verdict to select any transformed
+	// candidate: when set, any non-identity candidate with Outcome < Proven
+	// falls back to the plain identity lowering (docs/spec/90-backend.md §16
+	// rule 3).
+	RequireProven bool
 	// Report receives the remarks; nil drops them.
 	Report *Report
 	// Refused, when set, sees every candidate the checker refused with
@@ -389,7 +394,22 @@ func (s *Search) Run(function string, identity *Candidate, facts *Facts, d Drive
 			s.Report.Missed(function, "verify", fmt.Sprintf("the %s form was not verified: %d of %d validations spent on cheaper candidates", c.Name(), len(sel.Validations), budget))
 		}
 	}
-	if best.Verdict.Outcome <= Trusted && s.gated(best.Candidate) {
+	if s.RequireProven && best.Verdict.Outcome < Proven && !best.Candidate.IsIdentity() {
+		// Only a proven verdict authorizes shipping a transformed body
+		// (docs/spec/90-backend.md §16 rule 3). Identity was already
+		// validated above when no candidate proved.
+		var replacement *Validated
+		for i := range sel.Validations {
+			if sel.Validations[i].Candidate.IsIdentity() {
+				replacement = &sel.Validations[i]
+				break
+			}
+		}
+		if replacement != nil {
+			s.Report.Missed(function, "verify", fmt.Sprintf("the %s form was judged %s (only proven selects an optimized body): the identity form is kept", best.Candidate.Name(), best.Verdict.Outcome))
+			best = replacement
+		}
+	} else if best.Verdict.Outcome <= Trusted && s.gated(best.Candidate) {
 		// No candidate was judged, and the best carries a transform that
 		// ships only on a verdict: the cheapest candidate without one takes
 		// its place — validated already, or validated now — at worst the
@@ -423,7 +443,7 @@ func (s *Search) Run(function string, identity *Candidate, facts *Facts, d Drive
 		s.Report.Missed(function, "verify", fmt.Sprintf("the %s form was not verified (a trusted verdict) and %s ships only on a verdict: the %s form is kept", best.Candidate.Name(), s.gatedNames(best.Candidate), replacement.Candidate.Name()))
 		best = replacement
 	}
-	choice, err := pipeline.choose(sel.Validations, order, artifacts, s.gated)
+	choice, err := pipeline.choose(sel.Validations, order, artifacts, s.gated, s.RequireProven)
 	if err != nil {
 		return nil, err
 	}
