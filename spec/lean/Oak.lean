@@ -250,6 +250,12 @@ import Oak.Stdlib.EndianLaws
 import Oak.Stdlib.BufferLaws
 import Oak.Stdlib.SortLaws
 import Oak.Stdlib.TensorLaws
+import Oak.Views
+import Oak.Stdlib.StridedExtracted
+import Oak.Stdlib.StridedLaws
+import Oak.Stdlib.CanonExtracted
+import Oak.Stdlib.CanonBitsExtracted
+import Oak.Stdlib.CanonLaws
 import Oak.Stdlib.PdqsortLaws
 import Oak.Stdlib.PdqsortWindows
 import Oak.Stdlib.PdqsortHelpers
@@ -277,6 +283,11 @@ import Oak.Stdlib.Blake3AbsorbLaws
 import Oak.Stdlib.Blake3UpdateLaws
 import Oak.Stdlib.Sha256Laws
 import Oak.Stdlib.KeyTree
+import Oak.Stdlib.IntrusiveExtracted
+import Oak.Stdlib.IntrusiveRing
+import Oak.Stdlib.IntrusiveListLaws
+import Oak.Stdlib.IntrusiveTreeLaws
+import Oak.Stdlib.IntrusiveHeapHashLaws
 import Oak.Stdlib.NormalizeTables
 import Oak.Stdlib.Normalize17
 import Oak.Typestate

@@ -71,6 +71,13 @@ def main():
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
             ]),
+            ("address.go", "TestNetLookupLocalFamilies", [
+                ("a = a.Unmap()", 'a = a.WithZone("")', "/mapped_as_ipv4"),
+            ]),
+            ("mailto.go", "TestMailto", [
+                ("if i == at {", "if i != at {", ""),
+                ('if seen[key] {', 'if false {', ""),
+            ]),
             ("transport.go", "TestUnaryCardinality", [
                 ("len(msg) > len(into)", "len(msg) >= len(into)", "/exact_fit"),
                 ('return 0, status.Error(codes.InvalidArgument, "multiple unary requests")',

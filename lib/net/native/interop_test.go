@@ -15,6 +15,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,6 +119,26 @@ func TestOakNetworking(t *testing.T) {
 		for _, host := range []string{"", "127.0.0.1", "host.test", "::", "2001:db8::1", "fe80::1%lo0", "café.test", "[::1]", ":misc:", strings.Repeat("a", 128)} {
 			for _, port := range []string{"", "0", "65535", "https", "a:b"} {
 				fmt.Fprintf(&cases, "  ok = check(%q, %q, %q) && ok\n", host, port, net.JoinHostPort(host, port))
+			}
+		}
+		emitScopes := func(a netip.Addr) {
+			fmt.Fprintf(&cases, "  ok = scopes(%q, %t, %t, %t, %t, %t, %t) && ok\n", a.String(), a.IsLoopback(), a.IsPrivate(), a.IsLinkLocalUnicast(), a.IsLinkLocalMulticast(), a.IsInterfaceLocalMulticast(), a.IsUnspecified())
+		}
+		// Both sides of each CIDR boundary, including mapped IPv4 spellings.
+		for _, raw := range []string{
+			"0.0.0.0", "9.255.255.255", "10.0.0.0", "10.255.255.255", "11.0.0.0",
+			"126.255.255.255", "127.0.0.0", "127.255.255.255", "128.0.0.0",
+			"169.253.255.255", "169.254.0.0", "169.254.255.255", "169.255.0.0",
+			"172.15.255.255", "172.16.0.0", "172.31.255.255", "172.32.0.0",
+			"192.167.255.255", "192.168.0.0", "192.168.255.255", "192.169.0.0",
+			"224.0.0.0", "224.0.0.255", "224.0.1.0",
+			"::", "::1", "::2", "fbff::", "fc00::", "fdff:ffff::", "fe00::", "fe7f:ffff::", "fe80::", "febf:ffff::", "fec0::",
+			"ff01::1", "ff02::1", "ff12::1", "fff1::1", "ff05::1",
+		} {
+			a := netip.MustParseAddr(raw)
+			emitScopes(a)
+			if a.Is4() {
+				emitScopes(netip.AddrFrom16(a.As16()))
 			}
 		}
 		run(t, build(t, "address", "// GO_JOIN_CASES", cases.String()))

@@ -326,7 +326,7 @@ func TestE2EStdlibCrdtUnit(t *testing.T) {
 		t.Fatalf("check failed: %v", err)
 	}
 	env := object.NewEnvironment()
-	env.SetArithmeticWidths(model.TypeChecker.ArithmeticType)
+	env.SetCheckedTypes(model.TypeChecker)
 	if result := evaluator.Eval(model.Tree.Root, env); result != nil {
 		if e, isErr := result.(*object.Error); isErr {
 			t.Fatalf("interpreter error evaluating program: %s", e.Message)
@@ -335,16 +335,6 @@ func TestE2EStdlibCrdtUnit(t *testing.T) {
 	call := parser.New(layout.New(scanner.New("main()"))).ParseProgram()
 	result := evaluator.Eval(call, env)
 	if e, isErr := result.(*object.Error); isErr {
-		// Known interpreter regression on `specification` (not specific to
-		// crdt): a variant whose name another type also declares — here
-		// crdt.Error's Overflow and the prelude's `Overflow: type = | Overflow`
-		// — is no longer resolved from the checker's record in
-		// `.Err(.Overflow)`, and `E::Overflow` does not check either. The
-		// compiled half above has already passed; the interpreted half is
-		// skipped, loudly, until the interpreter resolves it again.
-		if strings.Contains(e.Message, "cannot infer unique type for variant") {
-			t.Skipf("interpreted half skipped on a known interpreter regression: %s", e.Message)
-		}
 		t.Fatalf("interpreter error in main(): %s", e.Message)
 	}
 	integer, ok := result.(*object.Integer)

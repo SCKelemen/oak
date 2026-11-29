@@ -1,0 +1,548 @@
+// The chained hash set, the addressable heap and the timer wheel of package
+// intrusive. Composed into the package by source.go.
+
+// ---------------------------------------------------------------------------
+// Unordered set and multiset: chaining through the hooks over a bucket
+// array the caller supplies (Boost.Intrusive `unordered_set` /
+// `unordered_multiset`; Linux hlist). The hook is a HashNode: the element's
+// 64-bit hash and the two chain links, 16 bytes. buckets is a `[*]u32` of
+// chain heads whose length is a power of two; an element is in bucket
+// `hash & (len(buckets) - 1)`. The caller supplies the hash (hash_mix
+// spreads an integer key); the container compares hashes only, so it is a
+// set of 64-bit hashes: a caller whose keys are wider walks the candidates
+// with hash_find / hash_find_next and compares the keys itself.
+//
+// The hash is always stored in the hook (Boost's `store_hash<true>`): it is
+// what lets hash_erase unlink a known element in O(1) with no key and no
+// search, and lets a rehash move elements without calling back into the
+// caller. The functions keep no element count: every insert and erase
+// states whether it changed the set, and the caller that sizes its bucket
+// array keeps the count.
+//
+// A chain is NIL-terminated and doubly linked: prev is the previous element
+// of the chain, or NIL for the first, whose predecessor is the bucket
+// slot. An element hook that is in no set has itself as prev; every erase
+// restores that state.
+//
+// Incremental rehash moves a set into a new bucket array a few buckets at
+// a time (hash_rehash_step). While it runs the set is the triple (old,
+// new, cursor): buckets of old below cursor have been moved. An element
+// whose old bucket index is below the cursor lives in new, any other in
+// old; the hash_split_* functions apply that rule, so lookups, inserts and
+// erases interleave freely with the steps and every hash lives in exactly
+// one of the two arrays at any time.
+// ---------------------------------------------------------------------------
+
+pub HashNode: type = struct { hash: u64, next: u32, prev: u32 }
+
+// hash_mix is the SplitMix64 finalizer (Steele, Lea and Flood, "Fast
+// Splittable Pseudorandom Number Generators", 2014; Stafford's variant
+// 13): a bijection on u64 whose low bits depend on every input bit, for
+// integer keys that are not already well mixed.
+pub hash_mix: (x: u64): u64 {
+  a: u64 = (x ^ (x >> u64(30))) * u64(13787848793156543929)
+  b: u64 = (a ^ (a >> u64(27))) * u64(10723151780598845931)
+  b ^ (b >> u64(31))
+}
+
+// hash_buckets_init empties every bucket.
+pub hash_buckets_init: (buckets: [*]u32): () {
+  n: u32 = len(buckets)
+  b: u32 = 0
+  while b < n {
+    buckets[b] = NIL
+    b = b + u32(1)
+  }
+}
+
+// hash_node_init sets hook i's hash and puts it in the unlinked state.
+// Precondition: i is in no set. A hash changes only while unlinked.
+pub hash_node_init: (nodes: [*]HashNode, i: u32, hash: u64): () {
+  nodes[i] = HashNode { hash: hash, next: NIL, prev: i }
+}
+
+pub hash_is_linked: (nodes: [*]HashNode, i: u32): Bool = nodes[i].prev != i
+pub hash_of: (nodes: [*]HashNode, i: u32): u64 = nodes[i].hash
+
+// hash_bucket: the bucket index of a hash. Precondition: len(buckets) is a
+// power of two (any nonzero length stays in range).
+pub hash_bucket: (buckets: [*]u32, hash: u64): u32 = u32_trunc_u64(hash) & (len(buckets) - u32(1))
+
+// hash_insert links hook i at the head of its bucket's chain without
+// looking for an equal hash (multiset insert). O(1).
+// Preconditions: i is initialized and unlinked.
+pub hash_insert: (buckets: [*]u32, nodes: [*]HashNode, i: u32): () {
+  b: u32 = hash_bucket(buckets, nodes[i].hash)
+  head: u32 = buckets[b]
+  nodes[i].next = head
+  nodes[i].prev = NIL
+  head != NIL ? { nodes[head].prev = i }
+  buckets[b] = i
+}
+
+// hash_find: an element with this hash, or NIL. Expected O(1) at a bounded
+// load factor.
+pub hash_find: (buckets: [*]u32, nodes: [*]HashNode, hash: u64): u32 {
+  x: u32 = buckets[hash_bucket(buckets, hash)]
+  while x != NIL && nodes[x].hash != hash {
+    x = nodes[x].next
+  }
+  x
+}
+
+// hash_find_next: the next element after i in its chain with the same
+// hash as i, or NIL: the rest of an equal range, or the next candidate for
+// a caller comparing wider keys.
+pub hash_find_next: (nodes: [*]HashNode, i: u32): u32 {
+  hash: u64 = nodes[i].hash
+  x: u32 = nodes[i].next
+  while x != NIL && nodes[x].hash != hash {
+    x = nodes[x].next
+  }
+  x
+}
+
+// hash_insert_unique links hook i unless an element with its hash exists;
+// it returns i when inserted, else the existing element (nothing changed).
+pub hash_insert_unique: (buckets: [*]u32, nodes: [*]HashNode, i: u32): u32 {
+  existing: u32 = hash_find(buckets, nodes, nodes[i].hash)
+  existing != NIL ? existing | {
+    hash_insert(buckets, nodes, i)
+    i
+  }
+}
+
+// hash_erase unlinks element i knowing only its index. O(1): no search and
+// no hashing, the bucket comes from the stored hash and only when i heads
+// its chain. The hook is left unlinked.
+// Precondition: i is an element of the set over `buckets`.
+pub hash_erase: (buckets: [*]u32, nodes: [*]HashNode, i: u32): () {
+  node: HashNode = nodes[i]
+  node.prev == NIL ? { buckets[hash_bucket(buckets, node.hash)] = node.next } | {
+    nodes[node.prev].next = node.next
+  }
+  node.next != NIL ? { nodes[node.next].prev = node.prev }
+  nodes[i].prev = i
+}
+
+// hash_count: the number of elements, by walking every chain.
+pub hash_count: (buckets: [*]u32, nodes: [*]HashNode): u32 {
+  n: u32 = len(buckets)
+  bound: u32 = len(nodes)
+  count: u32 = 0
+  b: u32 = 0
+  while b < n {
+    x: u32 = buckets[b]
+    while x != NIL && count < bound {
+      count = count + u32(1)
+      x = nodes[x].next
+    }
+    b = b + u32(1)
+  }
+  count
+}
+
+// hash_validate checks the full invariant without trapping on any hook
+// contents: every chain stays in range and ends within len(nodes) steps in
+// total, every element is in the bucket of its hash, and prev is the
+// inverse of next (NIL at the head of a chain).
+pub hash_validate: (buckets: [*]u32, nodes: [*]HashNode): Bool {
+  n: u32 = len(buckets)
+  bound: u32 = len(nodes)
+  ok: Bool = n != u32(0)
+  steps: u32 = 0
+  b: u32 = 0
+  while ok && b < n {
+    previous: u32 = NIL
+    x: u32 = buckets[b]
+    while ok && x != NIL {
+      x >= bound || steps >= bound ? { ok = false } | {
+        nodes[x].prev != previous || hash_bucket(buckets, nodes[x].hash) != b ? { ok = false } | {
+          previous = x
+          x = nodes[x].next
+          steps = steps + u32(1)
+        }
+      }
+    }
+    b = b + u32(1)
+  }
+  ok
+}
+
+// hash_rehash_step moves up to `budget` buckets of old, starting at bucket
+// `cursor`, into new, and returns the cursor to pass to the next step; the
+// rehash is complete when the result is len(old). Start with cursor 0 and
+// a new array emptied by hash_buckets_init. Each step is O(budget) at a
+// bounded load factor, so a table grows without a pause proportional to
+// its size.
+pub hash_rehash_step: (old: [*]u32, new: [*]u32, nodes: [*]HashNode, cursor: u32, budget: u32): u32 {
+  n: u32 = len(old)
+  bound: u32 = len(nodes)
+  c: u32 = cursor
+  moved: u32 = 0
+  while c < n && moved < budget {
+    x: u32 = old[c]
+    steps: u32 = 0
+    while x != NIL && steps < bound {
+      following: u32 = nodes[x].next
+      hash_insert(new, nodes, x)
+      x = following
+      steps = steps + u32(1)
+    }
+    old[c] = NIL
+    c = c + u32(1)
+    moved = moved + u32(1)
+  }
+  c
+}
+
+// The set during an incremental rehash. Each function picks the array that
+// holds the hash (old when its old bucket has not been moved yet) and is
+// the plain function on that array.
+pub hash_split_find: (old: [*]u32, new: [*]u32, nodes: [*]HashNode, cursor: u32, hash: u64): u32 {
+  hash_bucket(old, hash) >= cursor ? { hash_find(old, nodes, hash) } | { hash_find(new, nodes, hash) }
+}
+pub hash_split_insert: (old: [*]u32, new: [*]u32, nodes: [*]HashNode, cursor: u32, i: u32): () {
+  hash_bucket(old, nodes[i].hash) >= cursor ? { hash_insert(old, nodes, i) } | { hash_insert(new, nodes, i) }
+}
+pub hash_split_insert_unique: (old: [*]u32, new: [*]u32, nodes: [*]HashNode, cursor: u32, i: u32): u32 {
+  hash_bucket(old, nodes[i].hash) >= cursor ? { hash_insert_unique(old, nodes, i) } | { hash_insert_unique(new, nodes, i) }
+}
+pub hash_split_erase: (old: [*]u32, new: [*]u32, nodes: [*]HashNode, cursor: u32, i: u32): () {
+  hash_bucket(old, nodes[i].hash) >= cursor ? { hash_erase(old, nodes, i) } | { hash_erase(new, nodes, i) }
+}
+
+// Safe mode.
+pub hash_try_insert: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Result[u32, Error] {
+  i >= len(nodes) || len(buckets) == u32(0) ? { .Err(.OutOfBounds) } | {
+    nodes[i].prev != i ? { .Err(.AlreadyLinked) } | {
+      hash_insert(buckets, nodes, i)
+      .Ok(i)
+    }
+  }
+}
+// hash_try_insert_unique: Err(Duplicate) when the hash is present
+// (hash_find names the element holding it).
+pub hash_try_insert_unique: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Result[u32, Error] {
+  i >= len(nodes) || len(buckets) == u32(0) ? { .Err(.OutOfBounds) } | {
+    nodes[i].prev != i ? { .Err(.AlreadyLinked) } | {
+      hash_insert_unique(buckets, nodes, i) == i ? { .Ok(i) } | { .Err(.Duplicate) }
+    }
+  }
+}
+pub hash_try_erase: (buckets: [*]u32, nodes: [*]HashNode, i: u32): Result[u32, Error] {
+  i >= len(nodes) || len(buckets) == u32(0) ? { .Err(.OutOfBounds) } | {
+    nodes[i].prev == i ? { .Err(.NotLinked) } | {
+      hash_erase(buckets, nodes, i)
+      .Ok(i)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Addressable binary min-heap (Go container/heap with the index
+// back-reference its documentation's PriorityQueue example keeps; Boost
+// heaps with handles). The heap array holds (key, element) pairs, so a
+// sift compares keys inside the contiguous array and never touches an
+// element; the hook is one u32 per element, its position in the heap
+// array, which is what makes erase and re-keying of a known element
+// O(log n) instead of a search. The legacy prelude's min_heap_* has no
+// such back-reference and cannot erase by handle.
+//
+// slots[0] is the header: its `node` field is the size, and the heap
+// occupies slots[1..size], so the children of slot k are 2k and 2k + 1 and
+// the capacity is len(slots) - 1. Position 0 therefore never names an
+// element, and a zero-initialized hook array is all-unlinked. Equal keys
+// pop in an unspecified order.
+// ---------------------------------------------------------------------------
+
+pub HeapSlot: type = struct { key: u64, node: u32 }
+
+// heap_init empties the heap. Precondition: len(slots) >= 1. The hook
+// array must be all zero (heap_hooks_init, or a fresh array).
+pub heap_init: (slots: [*]HeapSlot): () {
+  slots[0] = HeapSlot { key: u64(0), node: u32(0) }
+}
+pub heap_hooks_init: (pos: [*]u32): () {
+  n: u32 = len(pos)
+  i: u32 = 0
+  while i < n {
+    pos[i] = u32(0)
+    i = i + u32(1)
+  }
+}
+
+pub heap_size: (slots: [*]HeapSlot): u32 = slots[0].node
+pub heap_is_empty: (slots: [*]HeapSlot): Bool = slots[0].node == u32(0)
+pub heap_contains: (pos: [*]u32, i: u32): Bool = pos[i] != u32(0)
+
+// heap_top: the element with the least key, or NIL when empty. O(1).
+pub heap_top: (slots: [*]HeapSlot): u32 {
+  slots[0].node == u32(0) ? NIL | slots[1].node
+}
+// heap_key: the key element i was pushed or last re-keyed with.
+// Precondition: i is in the heap.
+pub heap_key: (slots: [*]HeapSlot, pos: [*]u32, i: u32): u64 = slots[pos[i]].key
+
+// heap_sift_up places (key, node) at or above slot `start`, moving larger
+// ancestors down into the hole (one store per level instead of a swap).
+// The loop stops at the root because slot 1's parent index is 0.
+heap_sift_up: (slots: [*]HeapSlot, pos: [*]u32, start: u32, key: u64, node: u32): () {
+  hole: u32 = start
+  parent: u32 = hole >> u32(1)
+  while parent != u32(0) && key < slots[parent].key {
+    moved: HeapSlot = slots[parent]
+    slots[hole] = moved
+    pos[moved.node] = hole
+    hole = parent
+    parent = hole >> u32(1)
+  }
+  slots[hole] = HeapSlot { key: key, node: node }
+  pos[node] = hole
+}
+
+// heap_sift_down places (key, node) at or below slot `start`, moving the
+// smaller child up into the hole.
+heap_sift_down: (slots: [*]HeapSlot, pos: [*]u32, start: u32, key: u64, node: u32): () {
+  n: u32 = slots[0].node
+  half: u32 = n >> u32(1)
+  hole: u32 = start
+  going: Bool = true
+  while going && hole <= half {
+    child: u32 = hole << u32(1)
+    child < n && slots[child + u32(1)].key < slots[child].key ? { child = child + u32(1) }
+    moved: HeapSlot = slots[child]
+    moved.key < key ? {
+      slots[hole] = moved
+      pos[moved.node] = hole
+      hole = child
+    } | { going = false }
+  }
+  slots[hole] = HeapSlot { key: key, node: node }
+  pos[node] = hole
+}
+
+// heap_push inserts element i with a key. O(log n), O(1) expected for
+// random keys. Preconditions: i is not in the heap; size < len(slots) - 1.
+pub heap_push: (slots: [*]HeapSlot, pos: [*]u32, i: u32, key: u64): () {
+  n: u32 = slots[0].node + u32(1)
+  slots[0].node = n
+  heap_sift_up(slots, pos, n, key, i)
+}
+
+// heap_pop removes and returns the element with the least key, or returns
+// NIL and changes nothing when the heap is empty. O(log n).
+pub heap_pop: (slots: [*]HeapSlot, pos: [*]u32): u32 {
+  n: u32 = slots[0].node
+  n == u32(0) ? NIL | {
+    top: u32 = slots[1].node
+    last: HeapSlot = slots[n]
+    slots[0].node = n - u32(1)
+    pos[top] = u32(0)
+    n > u32(1) ? { heap_sift_down(slots, pos, u32(1), last.key, last.node) }
+    top
+  }
+}
+
+// heap_erase removes element i knowing only its index. O(log n).
+// Precondition: i is in the heap.
+pub heap_erase: (slots: [*]HeapSlot, pos: [*]u32, i: u32): () {
+  p: u32 = pos[i]
+  n: u32 = slots[0].node
+  last: HeapSlot = slots[n]
+  removed: u64 = slots[p].key
+  slots[0].node = n - u32(1)
+  pos[i] = u32(0)
+  p != n ? {
+    last.key < removed ? { heap_sift_up(slots, pos, p, last.key, last.node) } | {
+      heap_sift_down(slots, pos, p, last.key, last.node)
+    }
+  }
+}
+
+// heap_update gives element i a new key, smaller or larger. O(log n).
+// Precondition: i is in the heap.
+pub heap_update: (slots: [*]HeapSlot, pos: [*]u32, i: u32, key: u64): () {
+  p: u32 = pos[i]
+  key < slots[p].key ? { heap_sift_up(slots, pos, p, key, i) } | {
+    heap_sift_down(slots, pos, p, key, i)
+  }
+}
+
+// heap_decrease_key is heap_update for a key known not to be larger: one
+// sift toward the root, the Dijkstra and timer hot path.
+// Preconditions: i is in the heap; key <= heap_key(slots, pos, i).
+pub heap_decrease_key: (slots: [*]HeapSlot, pos: [*]u32, i: u32, key: u64): () {
+  heap_sift_up(slots, pos, pos[i], key, i)
+}
+
+// heap_validate checks the full invariant without trapping: the size fits
+// the array, every occupied slot names an in-range element whose hook
+// points back at the slot, no key is smaller than its parent's, and
+// exactly `size` hooks are nonzero.
+pub heap_validate: (slots: [*]HeapSlot, pos: [*]u32): Bool {
+  cap: u32 = len(slots)
+  hooks: u32 = len(pos)
+  cap == u32(0) ? false | {
+    n: u32 = slots[0].node
+    ok: Bool = n < cap
+    k: u32 = 1
+    while ok && k <= n {
+      slot: HeapSlot = slots[k]
+      slot.node >= hooks ? { ok = false } | {
+        pos[slot.node] != k ? { ok = false }
+        k > u32(1) && slot.key < slots[k >> u32(1)].key ? { ok = false }
+      }
+      k = k + u32(1)
+    }
+    linked: u32 = 0
+    i: u32 = 0
+    while i < hooks {
+      pos[i] != u32(0) ? { linked = linked + u32(1) }
+      i = i + u32(1)
+    }
+    ok && linked == n
+  }
+}
+
+// Safe mode.
+pub heap_try_push: (slots: [*]HeapSlot, pos: [*]u32, i: u32, key: u64): Result[u32, Error] {
+  i >= len(pos) || len(slots) == u32(0) ? { .Err(.OutOfBounds) } | {
+    pos[i] != u32(0) ? { .Err(.AlreadyLinked) } | {
+      slots[0].node + u32(1) >= len(slots) ? { .Err(.Full) } | {
+        heap_push(slots, pos, i, key)
+        .Ok(i)
+      }
+    }
+  }
+}
+pub heap_try_pop: (slots: [*]HeapSlot, pos: [*]u32): Result[u32, Error] {
+  len(slots) == u32(0) ? { .Err(.OutOfBounds) } | {
+    top: u32 = heap_pop(slots, pos)
+    top == NIL ? { .Err(.Empty) } | { .Ok(top) }
+  }
+}
+pub heap_try_erase: (slots: [*]HeapSlot, pos: [*]u32, i: u32): Result[u32, Error] {
+  i >= len(pos) || len(slots) == u32(0) ? { .Err(.OutOfBounds) } | {
+    pos[i] == u32(0) ? { .Err(.NotLinked) } | {
+      heap_erase(slots, pos, i)
+      .Ok(i)
+    }
+  }
+}
+pub heap_try_update: (slots: [*]HeapSlot, pos: [*]u32, i: u32, key: u64): Result[u32, Error] {
+  i >= len(pos) || len(slots) == u32(0) ? { .Err(.OutOfBounds) } | {
+    pos[i] == u32(0) ? { .Err(.NotLinked) } | {
+      heap_update(slots, pos, i, key)
+      .Ok(i)
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Hierarchical timer wheel (Varghese and Lauck, "Hashed and Hierarchical
+// Timing Wheels", 1987; the cascading wheel of Linux kernel/timer.c before
+// 4.8). It is lists of lists: WHEEL_SENTINELS consecutive hooks of the
+// Link array, starting at the wheel's base, are the sentinels of four
+// levels of 64 slots plus one scratch list; a timer is an element hook of
+// the same array, in the slot list of its deadline. Level 0 has one slot
+// per tick, level k one slot per 64^k ticks. Adding and cancelling a timer
+// are O(1) — cancelling is list_unlink on the timer's own hook, with no
+// reference to the wheel — and a tick is O(1) plus the timers it expires
+// or cascades down one level.
+//
+// deadlines[i] is timer i's absolute deadline in ticks. A deadline at or
+// before the current tick expires on the next wheel_tick; one further than
+// 64^4 ticks ahead waits in the farthest slot and is placed again when the
+// wheel reaches it, so any u64 deadline is exact.
+// ---------------------------------------------------------------------------
+
+pub WHEEL_SENTINELS: u32 = 257
+
+pub Wheel: type = struct { now: u64, base: u32 }
+
+// wheel_init makes links[base .. base + WHEEL_SENTINELS) the empty slot
+// lists of a wheel whose current tick is `now`.
+pub wheel_init: (w: [*]Wheel, links: [*]Link, base: u32, now: u64): () {
+  k: u32 = 0
+  while k < WHEEL_SENTINELS {
+    links[base + k] = Link { next: base + k, prev: base + k }
+    k = k + u32(1)
+  }
+  w[0] = Wheel { now: now, base: base }
+}
+
+pub wheel_now: (w: [*]Wheel): u64 = w[0].now
+
+// wheel_slot: the sentinel of the slot a deadline belongs in at tick `now`.
+wheel_slot: (base: u32, now: u64, deadline: u64): u32 {
+  deadline <= now ? base + u32_trunc_u64(now & u64(63)) | {
+    delta: u64 = deadline - now
+    delta < u64(64) ? base + u32_trunc_u64(deadline & u64(63)) | {
+      delta < u64(4096) ? base + u32(64) + u32_trunc_u64((deadline >> u64(6)) & u64(63)) | {
+        delta < u64(262144) ? base + u32(128) + u32_trunc_u64((deadline >> u64(12)) & u64(63)) | {
+          far: u64 = delta < u64(16777216) ? deadline | now + u64(16777215)
+          base + u32(192) + u32_trunc_u64((far >> u64(18)) & u64(63))
+        }
+      }
+    }
+  }
+}
+
+// wheel_add arms unlinked timer hook i for an absolute deadline. O(1).
+// Precondition: i is in no list, and is not one of the wheel's sentinels.
+pub wheel_add: (w: [*]Wheel, links: [*]Link, deadlines: [*]u64, i: u32, deadline: u64): () {
+  deadlines[i] = deadline
+  list_insert_before(links, wheel_slot(w[0].base, w[0].now, deadline), i)
+}
+
+// wheel_cancel disarms timer i. O(1); a no-op on a timer that is not
+// armed. It needs only the hook: this is list_unlink.
+pub wheel_cancel: (links: [*]Link, i: u32): () {
+  list_unlink(links, i)
+}
+
+// wheel_cascade re-places every timer of one upper-level slot by its
+// deadline. The slot is first moved onto the scratch list, so a far timer
+// placed back into the same slot is not visited twice.
+wheel_cascade: (w: [*]Wheel, links: [*]Link, deadlines: [*]u64, slot: u32): () {
+  base: u32 = w[0].base
+  now: u64 = w[0].now
+  scratch: u32 = base + u32(256)
+  list_splice(links, scratch, slot)
+  bound: u32 = len(links)
+  steps: u32 = 0
+  i: u32 = links[scratch].next
+  while i != scratch && steps < bound {
+    list_unlink(links, i)
+    list_insert_before(links, wheel_slot(base, now, deadlines[i]), i)
+    i = links[scratch].next
+    steps = steps + u32(1)
+  }
+}
+
+// wheel_tick expires the current tick and advances the wheel by one: every
+// timer whose deadline is at or before the current tick is appended to the
+// list `expired` (a sentinel the caller owns, outside the wheel's), in slot
+// order, and `now` becomes now + 1. The caller drains `expired` with
+// list_pop_front. When the level-0 index wraps, the next slot of level 1
+// is cascaded down first, and so on up the levels (Linux __run_timers).
+pub wheel_tick: (w: [*]Wheel, links: [*]Link, deadlines: [*]u64, expired: u32): () {
+  base: u32 = w[0].base
+  now: u64 = w[0].now
+  index: u32 = u32_trunc_u64(now & u64(63))
+  index == u32(0) ? {
+    i1: u32 = u32_trunc_u64((now >> u64(6)) & u64(63))
+    wheel_cascade(w, links, deadlines, base + u32(64) + i1)
+    i1 == u32(0) ? {
+      i2: u32 = u32_trunc_u64((now >> u64(12)) & u64(63))
+      wheel_cascade(w, links, deadlines, base + u32(128) + i2)
+      i2 == u32(0) ? {
+        i3: u32 = u32_trunc_u64((now >> u64(18)) & u64(63))
+        wheel_cascade(w, links, deadlines, base + u32(192) + i3)
+      }
+    }
+  }
+  list_splice(links, expired, base + index)
+  w[0].now = now + u64(1)
+}
