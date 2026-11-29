@@ -51,6 +51,21 @@ Append `--stream` to also measure `http_feed` on the first 256 KiB in
 16-, 64-, and 1024-byte chunks. Each pass starts with an empty carry and
 must return all 64 matches in that prefix.
 
+## Native ARM64
+
+On macOS or Linux ARM64, use the same corpus and chunk sizes to time the
+native backend. From the repository root, with `tmp` and `input.bin`
+from the commands above, run:
+
+```sh
+go run . build --native --opt 2 -o "$tmp/literals.c" benchmarks/scanning/literals.oak
+cp benchmarks/scanning/scan_oak.c benchmarks/scanning/timing.h "$tmp/"
+(cd "$tmp" && cc -O2 scan_oak.c -o scan_oak && ./scan_oak --stream)
+```
+
+The runner checks every count and reports the best wall time per byte
+across five passes. Each streaming pass starts with an empty carry.
+
 ## What the numbers say
 
 - The winning structure is Hyperscan's Teddy: literals hashed into eight
