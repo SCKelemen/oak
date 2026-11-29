@@ -372,7 +372,12 @@ storage path names and a write into the span's log — `atomic_store` the
 value, `atomic_fetch_add` and `atomic_exchange` the sum or the value with
 the old value as the result, `atomic_compare_exchange` the desired value
 under the guard `old = expected` with the old value as the result (the
-strong CAS's observed value); on the machine side `ldar`/`ldxr`/`ldaxr`
+strong CAS's observed value), in the source's order for every operation:
+the storage path is evaluated once, with its bounds trap, then the value
+operands, then the operation, which reads the cell as the operands left
+it — so an index with an effect counts once, a store past its span traps
+as a load there does, and an operand that writes the cell is seen by the
+read; on the machine side `ldar`/`ldxr`/`ldaxr`
 are the element's value, `cas*` the same guarded write with the compare
 register receiving the observed value, `ldadd*`/`swp*`/`ldset*`/`ldclr*`/
 `ldeor*` and their `st*` forms the read-modify-write, and `stxr`/`stlxr`
