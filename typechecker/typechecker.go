@@ -570,7 +570,13 @@ type TypeChecker struct {
 	// recordDecls keeps each declared record's literal, for the layout
 	// facts the checker reads without computing a layout: a declared
 	// struct(align: N) and per-field align (borrowAlignment).
-	recordDecls  map[string]*ast.RecordLiteral
+	recordDecls map[string]*ast.RecordLiteral
+	// unresolvedTypeNames are the type-position identifiers the type
+	// fallback read as undeclared sum types (unknown_types.go).
+	unresolvedTypeNames []*ast.Identifier
+	// typeMarkers are protocol states and facts a type position may name
+	// without a type declaration (DeclareTypeMarkers).
+	typeMarkers  map[string]bool
 	deferResults int // temporaries binding deferred blocks' values (10-syntax section 4b)
 	intSize      int // Platform size for int/uint (default: 64)
 	ptrSize      int // Platform size for ptr/uptr (default: 64)
@@ -1036,6 +1042,8 @@ func (tc *TypeChecker) CheckProgram(program *ast.Program) {
 	// Refinements specialized on demand while checking join the program
 	// (typechecker/refinement_templates.go).
 	tc.appendLateRefinementInstances(program)
+	// Names a type position used without any declaration (unknown_types.go).
+	tc.reportUnknownTypeNames(program)
 }
 
 // recordGlobalOwners notes, for every package-level function and binding,
@@ -6314,7 +6322,11 @@ func (tc *TypeChecker) parseTypeExpression(expr ast.Expression) Type {
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}
@@ -6504,7 +6516,11 @@ func (tc *TypeChecker) parseTypeExpressionNonIntersection(expr ast.Expression) T
 			if aliasType, ok := tc.env.GetType(ident.Value); ok {
 				return aliasType
 			}
-			// Assume it's an ADT type
+			// Assume it's an ADT type, and report it at the end of the
+			// program if no such type was ever declared (unknown_types.go).
+			if !tc.namesAType(ident.Value) {
+				tc.noteUnresolvedTypeName(ident)
+			}
 			return &ADTType{Name: ident.Value}
 		}
 	}

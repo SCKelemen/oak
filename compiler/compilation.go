@@ -537,6 +537,9 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 			// The spliced bootstrap library is stamped `std` (compiler/stdlib.go)
 			// and is a package of its own for scoping purposes.
 			tc.AddPackagePaths("std")
+			// A protocol's states and facts may index a type as phantom
+			// markers (typechecker/unknown_types.go).
+			tc.DeclareTypeMarkers(protocolMarkerNames(Protocols(tree)))
 			return tc
 		}
 		checkTypes := func(tc *typechecker.TypeChecker, program *ast.Program) {
