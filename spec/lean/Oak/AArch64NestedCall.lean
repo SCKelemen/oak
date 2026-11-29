@@ -169,7 +169,9 @@ private theorem absolute_return (origin addr : BitVec 64) : origin + (addr - ori
   rw [BitVec.add_comm, BitVec.sub_add_cancel]
 
 private theorem low32 (x : BitVec 32) :
-    (x.zeroExtend 64).extractLsb' 0 32 = x := by bv_decide
+    (x.zeroExtend 64).extractLsb' 0 32 = x := by
+  ext i hi
+  simp [BitVec.getElem_extractLsb', hi, show i < 64 by omega]
 
 private theorem calleeSavedCases : ∀ r : Reg, 19 ≤ r.toNat → r.toNat ≤ 29 →
     r = 19#5 ∨ r = 20#5 ∨ r = 21#5 ∨ r = 22#5 ∨ r = 23#5 ∨ r = 24#5 ∨ r = 25#5 ∨ r = 26#5 ∨ r = 27#5 ∨ r = 28#5 ∨ r = 29#5 := by decide +kernel

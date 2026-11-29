@@ -82,7 +82,10 @@ open Oak.AArch64NestedCall
 set_option maxRecDepth 100000
 set_option maxHeartbeats 1000000
 def emitted : List UInt8 := [%s]
-example : CorrectAt emitted %d := correctAt emitted _ (by decide +kernel) (by decide +kernel)
+theorem compiledNested : CorrectAt emitted %d := correctAt emitted _ (by decide +kernel) (by decide +kernel)
+/-- info: 'compiledNested' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms compiledNested
 `, strings.Join(byteList, ","), mix)
 	path := filepath.Join(t.TempDir(), "CompiledNestedCall.lean")
 	if err := os.WriteFile(path, []byte(lean), 0600); err != nil {
