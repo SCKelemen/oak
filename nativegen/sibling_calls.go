@@ -81,6 +81,23 @@ func (g *generator) siblingTailCall(call *ast.InvocationExpression) bool {
 	return true
 }
 
+// registerSiblingArgs reports whether every actual is a read of a GPR home.
+// Outgoing registers are written in increasing order. A home below the
+// destination must be captured before those writes (including in a cycle).
+func (g *generator) registerSiblingArgs(args []ast.Expression) bool {
+	for _, arg := range args {
+		id, ok := arg.(*ast.Identifier)
+		if !ok {
+			return false
+		}
+		r, ok := g.regs[id.Value]
+		if !ok || r < 0 || r >= vecBase {
+			return false
+		}
+	}
+	return true
+}
+
 // If every incoming arm jumped to another function, the join has no
 // entry state. A forward branch to the join records its state in definedAt.
 func (g *generator) reachesJoin(label string) bool {

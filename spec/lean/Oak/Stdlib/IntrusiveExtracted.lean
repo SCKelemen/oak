@@ -41,8 +41,10 @@ structure TreeNode where
   left : UInt32
   right : UInt32
   meta_ : UInt32
+  count : UInt32
+  weight : UInt32
   deriving Repr, BEq, DecidableEq
-instance : Inhabited TreeNode := ⟨{ key := (0 : UInt64), parent := (0 : UInt32), left := (0 : UInt32), right := (0 : UInt32), meta_ := (0 : UInt32) }⟩
+instance : Inhabited TreeNode := ⟨{ key := (0 : UInt64), parent := (0 : UInt32), left := (0 : UInt32), right := (0 : UInt32), meta_ := (0 : UInt32), count := (0 : UInt32), weight := (0 : UInt32) }⟩
 
 structure Unlinked where
   child : UInt32
@@ -924,11 +926,11 @@ def queue_try_pop_front (q : Array Queue) (next : Array UInt32) (fuel : Nat) : O
   pure ((if (f == NIL) then (Result_u32_Error.Err Error.Empty) else (Result_u32_Error.Ok f)), q, next)
 
 def tree_init (nodes : Array TreeNode) (h : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
-  let nodes := nodes.setIfInBounds h.toNat ({ key := (0 : UInt64), parent := h, left := h, right := h, meta_ := (0 : UInt32) } : TreeNode)
+  let nodes := nodes.setIfInBounds h.toNat ({ key := (0 : UInt64), parent := h, left := h, right := h, meta_ := (0 : UInt32), count := (0 : UInt32), weight := (0 : UInt32) } : TreeNode)
   pure ((), nodes)
 
 def tree_node_init (nodes : Array TreeNode) (i : UInt32) (key : UInt64) (fuel : Nat) : Option (Unit × Array TreeNode) := do
-  let nodes := nodes.setIfInBounds i.toNat ({ key := key, parent := i, left := i, right := i, meta_ := (0 : UInt32) } : TreeNode)
+  let nodes := nodes.setIfInBounds i.toNat ({ key := key, parent := i, left := i, right := i, meta_ := (0 : UInt32), count := (1 : UInt32), weight := (1 : UInt32) } : TreeNode)
   pure ((), nodes)
 
 def tree_is_linked (nodes : Array TreeNode) (i : UInt32) (fuel : Nat) : Option (Bool × Array TreeNode) := do
@@ -1111,6 +1113,7 @@ def tree_attach (nodes : Array TreeNode) (h : UInt32) (p : UInt32) (go_left : Bo
   let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with left := h }
   let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with right := h }
   let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with meta_ := meta_ }
+  let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with count := (nodes.getD i.toNat (default : TreeNode)).weight }
   let nodes ← (if go_left then (do
       let nodes := nodes.setIfInBounds p.toNat { (nodes.getD p.toNat (default : TreeNode)) with left := i }
       pure nodes)
@@ -1125,11 +1128,26 @@ def tree_attach (nodes : Array TreeNode) (h : UInt32) (p : UInt32) (go_left : Bo
   let nodes := nodes.setIfInBounds h.toNat { (nodes.getD h.toNat (default : TreeNode)) with key := ((nodes.getD h.toNat (default : TreeNode)).key + (1 : UInt64)) }
   pure ((), nodes)
 
-def tree_link_equal.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) (p : UInt32) (x : UInt32) (go_left : Bool) (leftmost : Bool) : Nat → Option (UInt32 × UInt32 × Bool × Bool)
+def tree_count_path.loop1 (nodes : Array TreeNode) (h : UInt32) (delta : UInt32) (a : UInt32) : Nat → Option (Array TreeNode × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (a != h) then do
+      let nodes := nodes.setIfInBounds a.toNat { (nodes.getD a.toNat (default : TreeNode)) with count := ((nodes.getD a.toNat (default : TreeNode)).count + delta) }
+      let a := (nodes.getD a.toNat (default : TreeNode)).parent
+      tree_count_path.loop1 nodes h delta a fuel
+    else pure (nodes, a)
+
+def tree_count_path (nodes : Array TreeNode) (h : UInt32) (from_ : UInt32) (delta : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let a : UInt32 := from_
+  let (nodes, a) ← tree_count_path.loop1 nodes h delta a fuel
+  pure ((), nodes)
+
+def tree_link_equal.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) (p : UInt32) (x : UInt32) (go_left : Bool) (leftmost : Bool) (weight : UInt32) : Nat → Option (Array TreeNode × UInt32 × UInt32 × Bool × Bool)
   | 0 => none
   | fuel + 1 => do
     if (x != h) then do
       let p := x
+      let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with count := ((nodes.getD x.toNat (default : TreeNode)).count + weight) }
       let go_left := (decide (key < (nodes.getD x.toNat (default : TreeNode)).key))
       let (x, leftmost) ← (if go_left then (do
           let x := (nodes.getD x.toNat (default : TreeNode)).left
@@ -1138,8 +1156,8 @@ def tree_link_equal.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) (
           let x := (nodes.getD x.toNat (default : TreeNode)).right
           let leftmost := false
           pure (x, leftmost)))
-      tree_link_equal.loop1 nodes h key p x go_left leftmost fuel
-    else pure (p, x, go_left, leftmost)
+      tree_link_equal.loop1 nodes h key p x go_left leftmost weight fuel
+    else pure (nodes, p, x, go_left, leftmost)
 
 def tree_link_equal (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (meta_ : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
   let key : UInt64 := (nodes.getD i.toNat (default : TreeNode)).key
@@ -1147,20 +1165,22 @@ def tree_link_equal (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (meta_ : 
   let x : UInt32 := (nodes.getD h.toNat (default : TreeNode)).left
   let go_left : Bool := true
   let leftmost : Bool := true
-  let (p, x, go_left, leftmost) ← tree_link_equal.loop1 nodes h key p x go_left leftmost fuel
+  let weight : UInt32 := (nodes.getD i.toNat (default : TreeNode)).weight
+  let (nodes, p, x, go_left, leftmost) ← tree_link_equal.loop1 nodes h key p x go_left leftmost weight fuel
   let (r1, nodes) ← tree_attach nodes h p go_left leftmost i meta_ fuel
   pure ((), nodes)
 
-def tree_link_unique.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) (p : UInt32) (x : UInt32) (go_left : Bool) (leftmost : Bool) (existing : UInt32) : Nat → Option (UInt32 × UInt32 × Bool × Bool × UInt32)
+def tree_link_unique.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) (p : UInt32) (x : UInt32) (go_left : Bool) (leftmost : Bool) (existing : UInt32) (weight : UInt32) : Nat → Option (Array TreeNode × UInt32 × UInt32 × Bool × Bool × UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((x != h) && (existing == NIL)) then do
       let k : UInt64 := (nodes.getD x.toNat (default : TreeNode)).key
-      let (p, x, go_left, leftmost, existing) ← (if (key == k) then (do
+      let (nodes, p, x, go_left, leftmost, existing) ← (if (key == k) then (do
           let existing := x
-          pure (p, x, go_left, leftmost, existing))
+          pure (nodes, p, x, go_left, leftmost, existing))
         else (do
           let p := x
+          let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with count := ((nodes.getD x.toNat (default : TreeNode)).count + weight) }
           let go_left := (decide (key < k))
           let (x, leftmost) ← (if go_left then (do
               let x := (nodes.getD x.toNat (default : TreeNode)).left
@@ -1169,9 +1189,9 @@ def tree_link_unique.loop1 (nodes : Array TreeNode) (h : UInt32) (key : UInt64) 
               let x := (nodes.getD x.toNat (default : TreeNode)).right
               let leftmost := false
               pure (x, leftmost)))
-          pure (p, x, go_left, leftmost, existing)))
-      tree_link_unique.loop1 nodes h key p x go_left leftmost existing fuel
-    else pure (p, x, go_left, leftmost, existing)
+          pure (nodes, p, x, go_left, leftmost, existing)))
+      tree_link_unique.loop1 nodes h key p x go_left leftmost existing weight fuel
+    else pure (nodes, p, x, go_left, leftmost, existing)
 
 def tree_link_unique (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (meta_ : UInt32) (fuel : Nat) : Option (UInt32 × Array TreeNode) := do
   let key : UInt64 := (nodes.getD i.toNat (default : TreeNode)).key
@@ -1180,12 +1200,14 @@ def tree_link_unique (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (meta_ :
   let go_left : Bool := true
   let leftmost : Bool := true
   let existing : UInt32 := NIL
-  let (p, x, go_left, leftmost, existing) ← tree_link_unique.loop1 nodes h key p x go_left leftmost existing fuel
+  let weight : UInt32 := (nodes.getD i.toNat (default : TreeNode)).weight
+  let (nodes, p, x, go_left, leftmost, existing) ← tree_link_unique.loop1 nodes h key p x go_left leftmost existing weight fuel
   let (r1, nodes) ← (
     if (existing != NIL) then (do
+      let (r2, nodes) ← tree_count_path nodes h p ((0 : UInt32) - weight) fuel
       pure (existing, nodes))
     else (do
-      let (r2, nodes) ← tree_attach nodes h p go_left leftmost i meta_ fuel
+      let (r3, nodes) ← tree_attach nodes h p go_left leftmost i meta_ fuel
       pure (i, nodes)))
   pure (r1, nodes)
 
@@ -1204,6 +1226,8 @@ def tree_rotate_left (nodes : Array TreeNode) (x : UInt32) (fuel : Nat) : Option
       pure nodes))
   let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with left := x }
   let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with parent := y }
+  let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with count := (nodes.getD x.toNat (default : TreeNode)).count }
+  let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with count := (((nodes.getD x.toNat (default : TreeNode)).weight + (nodes.getD (nodes.getD x.toNat (default : TreeNode)).left.toNat (default : TreeNode)).count) + (nodes.getD inner.toNat (default : TreeNode)).count) }
   pure ((), nodes)
 
 def tree_rotate_right (nodes : Array TreeNode) (x : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
@@ -1221,6 +1245,8 @@ def tree_rotate_right (nodes : Array TreeNode) (x : UInt32) (fuel : Nat) : Optio
       pure nodes))
   let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with right := x }
   let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with parent := y }
+  let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with count := (nodes.getD x.toNat (default : TreeNode)).count }
+  let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with count := (((nodes.getD x.toNat (default : TreeNode)).weight + (nodes.getD inner.toNat (default : TreeNode)).count) + (nodes.getD (nodes.getD x.toNat (default : TreeNode)).right.toNat (default : TreeNode)).count) }
   pure ((), nodes)
 
 def tree_unlink.loop1 (nodes : Array TreeNode) (h : UInt32) (y : UInt32) (yl : UInt32) : Nat → Option (UInt32 × UInt32)
@@ -1231,6 +1257,15 @@ def tree_unlink.loop1 (nodes : Array TreeNode) (h : UInt32) (y : UInt32) (yl : U
       let yl := (nodes.getD y.toNat (default : TreeNode)).left
       tree_unlink.loop1 nodes h y yl fuel
     else pure (y, yl)
+
+def tree_unlink.loop2 (nodes : Array TreeNode) (y : UInt32) (yw : UInt32) (b : UInt32) : Nat → Option (Array TreeNode × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (b != y) then do
+      let nodes := nodes.setIfInBounds b.toNat { (nodes.getD b.toNat (default : TreeNode)) with count := ((nodes.getD b.toNat (default : TreeNode)).count - yw) }
+      let b := (nodes.getD b.toNat (default : TreeNode)).parent
+      tree_unlink.loop2 nodes y yw b fuel
+    else pure (nodes, b)
 
 def tree_unlink (nodes : Array TreeNode) (h : UInt32) (z : UInt32) (fuel : Nat) : Option (Unlinked × Array TreeNode) := do
   let nodes ← (if ((nodes.getD h.toNat (default : TreeNode)).right == z) then (do
@@ -1271,6 +1306,9 @@ def tree_unlink (nodes : Array TreeNode) (h : UInt32) (z : UInt32) (fuel : Nat) 
           let nodes := nodes.setIfInBounds child.toNat { (nodes.getD child.toNat (default : TreeNode)) with parent := yp }
           let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with right := zr }
           let nodes := nodes.setIfInBounds zr.toNat { (nodes.getD zr.toNat (default : TreeNode)) with parent := y }
+          let yw : UInt32 := (nodes.getD y.toNat (default : TreeNode)).weight
+          let b : UInt32 := yp
+          let (nodes, b) ← tree_unlink.loop2 nodes y yw b fuel
           pure (nodes, parent)))
       let nodes ← (if ((nodes.getD zp.toNat (default : TreeNode)).left == z) then (do
           let nodes := nodes.setIfInBounds zp.toNat { (nodes.getD zp.toNat (default : TreeNode)) with left := y }
@@ -1282,8 +1320,12 @@ def tree_unlink (nodes : Array TreeNode) (h : UInt32) (z : UInt32) (fuel : Nat) 
       let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with left := zl }
       let nodes := nodes.setIfInBounds zl.toNat { (nodes.getD zl.toNat (default : TreeNode)) with parent := y }
       let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with meta_ := (nodes.getD z.toNat (default : TreeNode)).meta_ }
+      let nodes := nodes.setIfInBounds y.toNat { (nodes.getD y.toNat (default : TreeNode)) with count := ((nodes.getD z.toNat (default : TreeNode)).count - (nodes.getD z.toNat (default : TreeNode)).weight) }
       pure (nodes, child, parent, meta_)))
   let nodes := nodes.setIfInBounds h.toNat { (nodes.getD h.toNat (default : TreeNode)) with key := ((nodes.getD h.toNat (default : TreeNode)).key - (1 : UInt64)) }
+  let zw : UInt32 := (nodes.getD z.toNat (default : TreeNode)).weight
+  let (r2, nodes) ← tree_count_path nodes h zp ((0 : UInt32) - zw) fuel
+  let nodes := nodes.setIfInBounds z.toNat { (nodes.getD z.toNat (default : TreeNode)) with count := zw }
   let nodes := nodes.setIfInBounds z.toNat { (nodes.getD z.toNat (default : TreeNode)) with parent := z }
   pure (({ child := child, parent := parent, meta_ := meta_ } : Unlinked), nodes)
 
@@ -1348,6 +1390,11 @@ def tree_validate.loop1 (nodes : Array TreeNode) (h : UInt32) (n : UInt32) (ok :
                       pure (ok, cur, state)))
                   pure (ok, cur, state, count, first, last_key))
                 else (do
+                  let ok ← (if (node.count != ((node.weight + (nodes.getD node.left.toNat (default : TreeNode)).count) + (nodes.getD node.right.toNat (default : TreeNode)).count)) then (do
+                      let ok := false
+                      pure ok)
+                    else (do
+                      pure ok))
                   let up : UInt32 := node.parent
                   let (ok, cur, state) ← (if (up == h) then (do
                       let cur := h
@@ -1388,7 +1435,7 @@ def tree_validate (nodes : Array TreeNode) (h : UInt32) (fuel : Nat) : Option (B
       let first : UInt32 := h
       let last_key : UInt64 := (0 : UInt64)
       let (ok, steps, cur, state, count, first, last_key) ← tree_validate.loop1 nodes h n ok limit steps cur state count first last_key fuel
-      pure (((ok && (count == (nodes.getD h.toNat (default : TreeNode)).key)) && ((nodes.getD h.toNat (default : TreeNode)).right == first)) && ((nodes.getD h.toNat (default : TreeNode)).meta_ == (0 : UInt32)))))
+      pure ((((ok && (count == (nodes.getD h.toNat (default : TreeNode)).key)) && ((nodes.getD h.toNat (default : TreeNode)).right == first)) && ((nodes.getD h.toNat (default : TreeNode)).meta_ == (0 : UInt32))) && ((nodes.getD h.toNat (default : TreeNode)).count == (0 : UInt32)))))
   pure (r1, nodes)
 
 def tree_height.loop2 (nodes : Array TreeNode) (h : UInt32) (depth : UInt32) (y : UInt32) : Nat → Option (UInt32 × UInt32)
@@ -2444,14 +2491,19 @@ def tree_bits (m : UInt32) (fuel : Nat) : Option (UInt32) := do
   let (bits, x) ← tree_bits.loop1 bits x fuel
   pure bits
 
-def rb_build_sorted.loop2 (nodes : Array TreeNode) (h : UInt32) (child : UInt32) (p : UInt32) : Nat → Option (UInt32 × UInt32)
+def rb_build_sorted.loop2 (nodes : Array TreeNode) (h : UInt32) (child : UInt32) (p : UInt32) : Nat → Option (Array TreeNode × UInt32 × UInt32)
   | 0 => none
   | fuel + 1 => do
     if ((p != h) && (((nodes.getD p.toNat (default : TreeNode)).right == child) || ((nodes.getD p.toNat (default : TreeNode)).right == h))) then do
       let child := p
       let p := (nodes.getD child.toNat (default : TreeNode)).parent
+      let nodes ← (if (p != h) then (do
+          let nodes := nodes.setIfInBounds p.toNat { (nodes.getD p.toNat (default : TreeNode)) with count := ((nodes.getD p.toNat (default : TreeNode)).count + (nodes.getD child.toNat (default : TreeNode)).count) }
+          pure nodes)
+        else (do
+          pure nodes))
       rb_build_sorted.loop2 nodes h child p fuel
-    else pure (child, p)
+    else pure (nodes, child, p)
 
 def rb_build_sorted.loop1 (nodes : Array TreeNode) (h : UInt32) (order : Array UInt32) (full : UInt32) (x : UInt32) : Nat → Option (Array TreeNode × UInt32)
   | 0 => none
@@ -2484,20 +2536,26 @@ def rb_build_sorted.loop1 (nodes : Array TreeNode) (h : UInt32) (order : Array U
       let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with left := l }
       let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with right := r }
       let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with meta_ := (if (decide (depth > full)) then (1 : UInt32) else (0 : UInt32)) }
-      let x ← (if (l != h) then (do
+      let nodes := nodes.setIfInBounds x.toNat { (nodes.getD x.toNat (default : TreeNode)) with count := (nodes.getD x.toNat (default : TreeNode)).weight }
+      let (nodes, x) ← (if (l != h) then (do
           let x := l
-          pure x)
+          pure (nodes, x))
         else (do
-          let x ← (if (r != h) then (do
+          let (nodes, x) ← (if (r != h) then (do
               let x := r
-              pure x)
+              pure (nodes, x))
             else (do
               let child : UInt32 := x
               let p : UInt32 := (nodes.getD child.toNat (default : TreeNode)).parent
-              let (child, p) ← rb_build_sorted.loop2 nodes h child p fuel
+              let nodes ← (if (p != h) then (do
+                  let nodes := nodes.setIfInBounds p.toNat { (nodes.getD p.toNat (default : TreeNode)) with count := ((nodes.getD p.toNat (default : TreeNode)).count + (nodes.getD child.toNat (default : TreeNode)).count) }
+                  pure nodes)
+                else (do
+                  pure nodes))
+              let (nodes, child, p) ← rb_build_sorted.loop2 nodes h child p fuel
               let x := (if (p == h) then h else (nodes.getD p.toNat (default : TreeNode)).right)
-              pure x))
-          pure x))
+              pure (nodes, x)))
+          pure (nodes, x)))
       rb_build_sorted.loop1 nodes h order full x fuel
     else pure (nodes, x)
 
@@ -2521,45 +2579,68 @@ def rb_build_sorted (nodes : Array TreeNode) (h : UInt32) (order : Array UInt32)
       pure nodes))
   pure ((), nodes)
 
+def tree_attach_after (nodes : Array TreeNode) (h : UInt32) (finger : UInt32) (i : UInt32) (meta_ : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let nodes ← (if (finger == NIL) then (do
+      let first : UInt32 := (nodes.getD h.toNat (default : TreeNode)).right
+      let (r1, nodes) ← tree_attach nodes h first true true i meta_ fuel
+      pure nodes)
+    else (do
+      let nodes ← (if ((nodes.getD finger.toNat (default : TreeNode)).right == h) then (do
+          let (r2, nodes) ← tree_attach nodes h finger false false i meta_ fuel
+          pure nodes)
+        else (do
+          let (r3, nodes) ← tree_after nodes h finger fuel
+          let (r4, nodes) ← tree_attach nodes h r3 true false i meta_ fuel
+          pure nodes))
+      pure nodes))
+  let (r5, nodes) ← tree_count_path nodes h (nodes.getD i.toNat (default : TreeNode)).parent (nodes.getD i.toNat (default : TreeNode)).weight fuel
+  pure ((), nodes)
+
+def tree_attach_before (nodes : Array TreeNode) (h : UInt32) (pos : UInt32) (i : UInt32) (meta_ : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let nodes ← (if (pos == NIL) then (do
+      let (r1, nodes) ← tree_last nodes h fuel
+      let last : UInt32 := r1
+      let nodes ← (if (last == NIL) then (do
+          let (r2, nodes) ← tree_attach nodes h h true true i meta_ fuel
+          pure nodes)
+        else (do
+          let (r3, nodes) ← tree_attach nodes h last false false i meta_ fuel
+          pure nodes))
+      pure nodes)
+    else (do
+      let nodes ← (if ((nodes.getD pos.toNat (default : TreeNode)).left == h) then (do
+          let (r4, nodes) ← tree_attach nodes h pos true ((nodes.getD h.toNat (default : TreeNode)).right == pos) i meta_ fuel
+          pure nodes)
+        else (do
+          let (r5, nodes) ← tree_before nodes h pos fuel
+          let (r6, nodes) ← tree_attach nodes h r5 false false i meta_ fuel
+          pure nodes))
+      pure nodes))
+  let (r7, nodes) ← tree_count_path nodes h (nodes.getD i.toNat (default : TreeNode)).parent (nodes.getD i.toNat (default : TreeNode)).weight fuel
+  pure ((), nodes)
+
 def tree_link_after (nodes : Array TreeNode) (h : UInt32) (finger : UInt32) (i : UInt32) (meta_ : UInt32) (fuel : Nat) : Option (Bool × Array TreeNode) := do
   let key : UInt64 := (nodes.getD i.toNat (default : TreeNode)).key
-  let (r1, nodes) ← (
-    if (finger == NIL) then (do
+  let fits : Bool := false
+  let (nodes, fits) ← (if (finger == NIL) then (do
       let first : UInt32 := (nodes.getD h.toNat (default : TreeNode)).right
-      let (r2, nodes) ← (
-        if (first == h) then (do
-          let (r3, nodes) ← tree_attach nodes h h true true i meta_ fuel
-          pure (true, nodes))
-        else (do
-          let (r4, nodes) ← (
-            if (decide (key < (nodes.getD first.toNat (default : TreeNode)).key)) then (do
-              let (r5, nodes) ← tree_attach nodes h first true true i meta_ fuel
-              pure (true, nodes))
-            else (do
-              pure (false, nodes)))
-          pure (r4, nodes)))
-      pure (r2, nodes))
+      let fits := ((first == h) || (decide (key < (nodes.getD first.toNat (default : TreeNode)).key)))
+      pure (nodes, fits))
     else (do
-      let (r6, nodes) ← (
-        if (decide (key < (nodes.getD finger.toNat (default : TreeNode)).key)) then (do
-          pure (false, nodes))
+      let (nodes, fits) ← (if (!(decide (key < (nodes.getD finger.toNat (default : TreeNode)).key))) then (do
+          let (r1, nodes) ← tree_after nodes h finger fuel
+          let following : UInt32 := r1
+          let fits := ((following == h) || (decide (key < (nodes.getD following.toNat (default : TreeNode)).key)))
+          pure (nodes, fits))
         else (do
-          let (r7, nodes) ← tree_after nodes h finger fuel
-          let following : UInt32 := r7
-          let (r8, nodes) ← (
-            if ((following != h) && (!(decide (key < (nodes.getD following.toNat (default : TreeNode)).key)))) then (do
-              pure (false, nodes))
-            else (do
-              let nodes ← (if ((nodes.getD finger.toNat (default : TreeNode)).right == h) then (do
-                  let (r9, nodes) ← tree_attach nodes h finger false false i meta_ fuel
-                  pure nodes)
-                else (do
-                  let (r10, nodes) ← tree_attach nodes h following true false i meta_ fuel
-                  pure nodes))
-              pure (true, nodes)))
-          pure (r8, nodes)))
-      pure (r6, nodes)))
-  pure (r1, nodes)
+          pure (nodes, fits)))
+      pure (nodes, fits)))
+  let nodes ← (if fits then (do
+      let (r2, nodes) ← tree_attach_after nodes h finger i meta_ fuel
+      pure nodes)
+    else (do
+      pure nodes))
+  pure (fits, nodes)
 
 def rb_insert_after (nodes : Array TreeNode) (h : UInt32) (finger : UInt32) (i : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
   let (r1, nodes) ← tree_link_after nodes h finger i (1 : UInt32) fuel
@@ -2569,6 +2650,85 @@ def rb_insert_after (nodes : Array TreeNode) (h : UInt32) (finger : UInt32) (i :
     else (do
       let (r3, nodes) ← rb_insert_equal nodes h i fuel
       pure nodes))
+  pure ((), nodes)
+
+def tree_weight (nodes : Array TreeNode) (i : UInt32) (fuel : Nat) : Option (UInt32 × Array TreeNode) := do
+  pure ((nodes.getD i.toNat (default : TreeNode)).weight, nodes)
+
+def tree_total_weight (nodes : Array TreeNode) (h : UInt32) (fuel : Nat) : Option (UInt32 × Array TreeNode) := do
+  pure ((nodes.getD (nodes.getD h.toNat (default : TreeNode)).left.toNat (default : TreeNode)).count, nodes)
+
+def tree_set_weight (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (weight : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let old : UInt32 := (nodes.getD i.toNat (default : TreeNode)).weight
+  let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with weight := weight }
+  let nodes ← (if ((nodes.getD i.toNat (default : TreeNode)).parent == i) then (do
+      let nodes := nodes.setIfInBounds i.toNat { (nodes.getD i.toNat (default : TreeNode)) with count := weight }
+      pure nodes)
+    else (do
+      let (r1, nodes) ← tree_count_path nodes h i (weight - old) fuel
+      pure nodes))
+  pure ((), nodes)
+
+def tree_select.loop1 (nodes : Array TreeNode) (x : UInt32) (r : UInt32) (found : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (found == NIL) then do
+      let before : UInt32 := (nodes.getD (nodes.getD x.toNat (default : TreeNode)).left.toNat (default : TreeNode)).count
+      let (x, r, found) ← (if (decide (r < before)) then (do
+          let x := (nodes.getD x.toNat (default : TreeNode)).left
+          pure (x, r, found))
+        else (do
+          let (x, r, found) ← (if (decide ((r - before) < (nodes.getD x.toNat (default : TreeNode)).weight)) then (do
+              let found := x
+              pure (x, r, found))
+            else (do
+              let r := ((r - before) - (nodes.getD x.toNat (default : TreeNode)).weight)
+              let x := (nodes.getD x.toNat (default : TreeNode)).right
+              pure (x, r, found)))
+          pure (x, r, found)))
+      tree_select.loop1 nodes x r found fuel
+    else pure (x, r, found)
+
+def tree_select (nodes : Array TreeNode) (h : UInt32) (rank : UInt32) (fuel : Nat) : Option (UInt32 × Array TreeNode) := do
+  let x : UInt32 := (nodes.getD h.toNat (default : TreeNode)).left
+  let r : UInt32 := rank
+  let found : UInt32 := NIL
+  let (x, r, found) ← (if (decide (r < (nodes.getD x.toNat (default : TreeNode)).count)) then (do
+      let (x, r, found) ← tree_select.loop1 nodes x r found fuel
+      pure (x, r, found))
+    else (do
+      pure (x, r, found)))
+  pure (found, nodes)
+
+def tree_rank.loop1 (nodes : Array TreeNode) (h : UInt32) (r : UInt32) (x : UInt32) (p : UInt32) : Nat → Option (UInt32 × UInt32 × UInt32)
+  | 0 => none
+  | fuel + 1 => do
+    if (p != h) then do
+      let r ← (if ((nodes.getD p.toNat (default : TreeNode)).right == x) then (do
+          let r := ((r + (nodes.getD (nodes.getD p.toNat (default : TreeNode)).left.toNat (default : TreeNode)).count) + (nodes.getD p.toNat (default : TreeNode)).weight)
+          pure r)
+        else (do
+          pure r))
+      let x := p
+      let p := (nodes.getD x.toNat (default : TreeNode)).parent
+      tree_rank.loop1 nodes h r x p fuel
+    else pure (r, x, p)
+
+def tree_rank (nodes : Array TreeNode) (h : UInt32) (i : UInt32) (fuel : Nat) : Option (UInt32 × Array TreeNode) := do
+  let r : UInt32 := (nodes.getD (nodes.getD i.toNat (default : TreeNode)).left.toNat (default : TreeNode)).count
+  let x : UInt32 := i
+  let p : UInt32 := (nodes.getD x.toNat (default : TreeNode)).parent
+  let (r, x, p) ← tree_rank.loop1 nodes h r x p fuel
+  pure (r, nodes)
+
+def rb_link_after (nodes : Array TreeNode) (h : UInt32) (finger : UInt32) (i : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let (r1, nodes) ← tree_attach_after nodes h finger i (1 : UInt32) fuel
+  let (r2, nodes) ← rb_insert_fixup nodes h i fuel
+  pure ((), nodes)
+
+def rb_link_before (nodes : Array TreeNode) (h : UInt32) (pos : UInt32) (i : UInt32) (fuel : Nat) : Option (Unit × Array TreeNode) := do
+  let (r1, nodes) ← tree_attach_before nodes h pos i (1 : UInt32) fuel
+  let (r2, nodes) ← rb_insert_fixup nodes h i fuel
   pure ((), nodes)
 
 def tree_find_batch.loop2 (cur : Array UInt32) (root : UInt32) (width : UInt32) (g : UInt32) : Nat → Option (Array UInt32 × UInt32)

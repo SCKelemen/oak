@@ -1,6 +1,9 @@
 package lowering
 
 import (
+	"reflect"
+	"strconv"
+
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/hostform"
 	"github.com/SCKelemen/oak/typechecker"
@@ -361,6 +364,8 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		if !(branchCarriesStatements(trueBody) || branchCarriesStatements(falseBody)) {
 			return nil, false
 		}
+		unshadowArm(trueBody, name.Value, name.Value+"__then")
+		unshadowArm(falseBody, name.Value, name.Value+"__else")
 		trueBlock, trueOK := branchAssignBlock(name, trueBody, tc)
 		falseBlock, falseOK := branchAssignBlock(name, falseBody, tc)
 		if !trueOK || !falseOK {
@@ -394,14 +399,27 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 		Token:     match.Token,
 		Scrutinee: lowerExpression(match.Scrutinee, tc),
 	}
-	for _, arm := range match.Arms {
-		armBlock, ok := branchAssignBlock(name, arm.Body, tc)
+	for i, arm := range match.Arms {
+		// The arm ends in `name = value`. A pattern binding the same name
+		// (`n: u32 = f() ? | .Ok(n) => n + u32(1)`) would shadow the target
+		// there, so the assignment wrote the binding and the declaration
+		// kept its zero. The binding is renamed within its arm to a name
+		// the compiler reserves (`__`), which no source name can take.
+		pattern, body := arm.Pattern, arm.Body
+		if patternBinds(pattern, name.Value) {
+			fresh := name.Value + "__arm" + strconv.Itoa(i)
+			renameBinding(reflect.ValueOf(pattern), name.Value, fresh)
+			renameBinding(reflect.ValueOf(body), name.Value, fresh)
+		} else {
+			unshadowArm(body, name.Value, name.Value+"__arm"+strconv.Itoa(i))
+		}
+		armBlock, ok := branchAssignBlock(name, body, tc)
 		if !ok {
 			return nil, false
 		}
 		rewritten.Arms = append(rewritten.Arms, &ast.MatchArm{
 			Token:   arm.Token,
-			Pattern: arm.Pattern,
+			Pattern: pattern,
 			Body:    &ast.BlockExpression{Token: arm.Token, Block: armBlock},
 		})
 	}
@@ -412,12 +430,103 @@ func hoistBoolMatchValue(stmt ast.Statement, tc *typechecker.TypeChecker) ([]ast
 	return []ast.Statement{hoisted}, true
 }
 
+// unshadowArm renames a local the arm's own block declares with the
+// target's name (`v: u32 = n ? | .Ok(x) => { v: u32 = x + u32(1); v } |
+// ...`): the arm ends in `v = value`, which the inner local would take,
+// leaving the target at zero. The declaration's name and every later
+// statement are renamed; its initializer and the statements before it
+// still read the target.
+func unshadowArm(body ast.Expression, name, fresh string) {
+	block, ok := body.(*ast.BlockExpression)
+	if !ok || block.Block == nil {
+		return
+	}
+	for k, stmt := range block.Block.Statements {
+		decl, isDecl := stmt.(*ast.VariableDeclaration)
+		if !isDecl || decl.Name == nil || decl.Name.Value != name {
+			continue
+		}
+		decl.Name.Value = fresh
+		decl.Name.Token.Literal = fresh
+		for _, later := range block.Block.Statements[k+1:] {
+			renameBinding(reflect.ValueOf(later), name, fresh)
+		}
+		return
+	}
+}
+
+// patternBinds reports whether a match pattern binds name: a catch-all
+// binding, or a variant's payload binding.
+func patternBinds(pattern ast.Pattern, name string) bool {
+	switch p := pattern.(type) {
+	case *ast.BindingPattern:
+		return p.Name != nil && p.Name.Value == name
+	case *ast.VariantPattern:
+		if p.Payload != nil {
+			return patternBinds(p.Payload, name)
+		}
+	}
+	return false
+}
+
+// renameBinding renames the references to a binding in a pattern or arm
+// body: identifiers in value position and binding names, never a member
+// label (`p.n`), a variant name (`.n`) or a record literal's field.
+func renameBinding(v reflect.Value, from, to string) {
+	switch v.Kind() {
+	case reflect.Interface, reflect.Pointer:
+		if v.IsNil() {
+			return
+		}
+		switch n := v.Interface().(type) {
+		case *ast.Identifier:
+			if n.Value == from {
+				n.Value = to
+				n.Token.Literal = to
+			}
+			return
+		case *ast.IndexExpression:
+			renameBinding(reflect.ValueOf(n.Left), from, to)
+			if !n.Dot {
+				renameBinding(reflect.ValueOf(n.Index), from, to)
+			}
+			return
+		case *ast.VariantExpression:
+			renameBinding(reflect.ValueOf(n.Payload), from, to)
+			return
+		case *ast.VariantPattern:
+			renameBinding(reflect.ValueOf(n.Payload), from, to)
+			return
+		}
+		renameBinding(v.Elem(), from, to)
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			if v.Type().Field(i).IsExported() {
+				renameBinding(v.Field(i), from, to)
+			}
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			renameBinding(v.Index(i), from, to)
+		}
+	}
+}
+
 // matchNeedsHoist reports whether a value-position match cannot inline as a
-// C expression: variant patterns need tag guards and payload bindings, and
+// C expression: variant patterns need tag guards and payload bindings, a
+// named catch-all (`| other => ...`) needs its binding declared, and
 // statement-bearing block arms need statement position.
 func matchNeedsHoist(match *ast.MatchExpression) bool {
+	// A call scrutinee is evaluated once in statement position (a
+	// temporary); the inline ternary chain would call it once per arm.
+	if _, isCall := match.Scrutinee.(*ast.InvocationExpression); isCall {
+		return true
+	}
 	for _, arm := range match.Arms {
 		if _, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant {
+			return true
+		}
+		if binding, isBinding := arm.Pattern.(*ast.BindingPattern); isBinding && binding.Name != nil && binding.Name.Value != "_" {
 			return true
 		}
 		if branchCarriesStatements(arm.Body) {

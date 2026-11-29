@@ -53,3 +53,51 @@ wrong_type: (): u64 = 17
 		}
 	}
 }
+
+func TestSelectedDriverChecksTheSelectedSignature(t *testing.T) {
+	for _, test := range []struct {
+		name, program, driver string
+		appendDriver          bool
+	}{
+		{"explicit entry with parameterized main", "main: (n: i32): i32 = n", "driver: (): i32 = main(42)", false},
+		{"generated entry with record-valued main", "Point: type = struct { x: i32 }\nmain: (): Point = Point { x: 42 }", "driver: (): i32 = main().x", true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			comp := New().WithSource("program.oak", test.program+"\n"+test.driver).WithEntryFunction("driver")
+			if test.appendDriver {
+				comp = New().WithSource("program.oak", test.program).WithSyntaxRewrite(func(tree *SyntaxTree) error {
+					driver, err := New().WithSource("driver.oak", test.driver).Parse().Get()
+					if err != nil {
+						return err
+					}
+					tree.AppendEntry("driver", driver.Root)
+					return nil
+				})
+			}
+			t.Run("system", func(t *testing.T) {
+				if got, abnormal := buildPackageAndRun(t, comp.WithEntryReachable()); got != 42 || abnormal {
+					t.Fatalf("system-linked driver returned %d, abnormal=%v", got, abnormal)
+				}
+			})
+			t.Run("oak", func(t *testing.T) {
+				image, err := comp.WithTarget(darwinArm64).WithVerifiedProfile().EmitExecutable().Get()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+					if got, abnormal := runOakMachO(t, "driver", image); got != 42 || abnormal {
+						t.Fatalf("Oak-linked driver returned %d, abnormal=%v", got, abnormal)
+					}
+				}
+			})
+		})
+	}
+	// Bool is a valid default entry result on either linker; an explicitly
+	// selected main must still satisfy the driver's portable i32 contract.
+	comp := New().WithSource("original.oak", "main: (): Bool = true").WithEntryFunction("main")
+	for _, err := range []error{comp.WithEntryReachable().EmitC().Err(), comp.WithTarget(darwinArm64).EmitExecutable().Err()} {
+		if err == nil || !strings.Contains(err.Error(), "must name a top-level function of type (): i32") {
+			t.Errorf("selected main returning Bool: %v", err)
+		}
+	}
+}

@@ -18,8 +18,8 @@ func TestScalarCastRefinementAccess(t *testing.T) {
 		{"read base through refined span", "u8", "Positive", true, false},
 		{"write different refinement", "Small", "Positive", true, false},
 		{"read refined as base", "[2]Positive", "u8", false, true},
-		{"read exact refinement", "Positive", "Positive", false, true},
-		{"write exact refinement", "[2]Positive", "Positive", true, true},
+		{"read exact refinement", "Positive", "Positive", false, false},
+		{"write exact refinement", "[2]Positive", "Positive", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			mode, op := "[]", "view_as"
@@ -31,8 +31,14 @@ func TestScalarCastRefinementAccess(t *testing.T) {
 			if tc.ok && err != nil {
 				t.Fatal(err)
 			}
-			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "field cell") || !strings.Contains(err.Error(), "refinement")) {
-				t.Fatalf("expected a field refinement diagnostic, got %v", err)
+			if !tc.ok {
+				cause := "field cell of Row holds the refinement"
+				if tc.target != "u8" {
+					cause = "not the refinement " + tc.target
+				}
+				if err == nil || !strings.Contains(err.Error(), "OAK-T0604") || !strings.Contains(err.Error(), cause) {
+					t.Fatalf("expected OAK-T0604 for %q, got %v", cause, err)
+				}
 			}
 		})
 	}
@@ -75,12 +81,11 @@ func TestScalarCastRefinedCStorage(t *testing.T) {
 Positive: type = u8 where value > u8(0)
 Row: type = struct { a: Positive, b: Positive }
 write: (rows: [*]Row): () {
-  flat: [*]Positive = span_as[Positive](rows)
-  flat[1] = Positive(u8(32))
+  rows[0].b = Positive(u8(32))
 }
 read: (rows: []Row): u8 {
-  flat: []Positive = view_as[Positive](rows)
-  flat[0] + view_as[Positive](rows)[1]
+  flat: []u8 = view_as[u8](rows)
+  flat[0] + view_as[u8](rows)[1]
 }
 main: (): i32 {
   rows: [1]Row = [Row { a: Positive(u8(10)), b: Positive(u8(1)) }]

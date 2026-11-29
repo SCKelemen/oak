@@ -148,6 +148,9 @@ type Compilation struct {
 	// a driver adds declarations the program did not write, such as the
 	// prover's protocol obligations (docs/spec/125-verification.md §2a).
 	syntaxRewrites []func(*SyntaxTree) error
+	// entry is the entry code a stage or a driver says the output carries
+	// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+	entry entryCode
 }
 
 // WithSyntaxRewrite returns a compilation that applies rewrite to the
@@ -220,27 +223,6 @@ func (tree *SyntaxTree) entryName() string {
 		return tree.EntryFunction
 	}
 	return "main"
-}
-
-func (tree *SyntaxTree) validateEntry(tc *typechecker.TypeChecker) error {
-	name := tree.EntryFunction
-	if name == "" {
-		return nil
-	}
-	for _, stmt := range tree.Root.Statements {
-		fn, ok := stmt.(*ast.FunctionStatement)
-		if !ok || fn.Receiver != nil || fn.Name == nil || fn.Name.Value != name {
-			continue
-		}
-		// A global holding a function value does not declare an entry symbol.
-		typ, _ := tc.Env().GetType(name)
-		sig, ok := typ.(*typechecker.FunctionType)
-		if len(fn.TypeParams) == 0 && ok && len(sig.Parameters) == 0 && (&typechecker.PrimitiveType{Name: "i32"}).Equals(sig.ReturnType) {
-			return nil
-		}
-		break
-	}
-	return fmt.Errorf("entry: %q must name a top-level function of type (): i32", name)
 }
 
 // AppendEntry adds a generated driver and selects its entry name. Its tokens
@@ -645,6 +627,12 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 				return nil, err
 			}
 		}
+		// A build that links an executable needs an entry point its entry
+		// code can serve; reported here, before any backend runs
+		// (compiler/entry_point.go, docs/spec/90-backend.md §3a).
+		if err := comp.checkEntryPoint(tree, publicRoot, tc); err != nil {
+			return nil, err
+		}
 		// Generic specialization happens during the first checked pass. Cheap
 		// canonicalization can now use concrete bodies and authoritative Bool
 		// resolutions without multiplying generic IR. A fresh checker validates
@@ -684,9 +672,6 @@ func (comp Compilation) check(resourceProtocols []typechecker.ResourceProtocolDe
 		// lowering, codegen, and the interpreter never see an operator.
 		if sourceCheck.unchanged == nil {
 			rewriteOperatorCalls(tree.Root, tc)
-		}
-		if err := tree.validateEntry(tc); err != nil {
-			return nil, err
 		}
 
 		// The native backend lowers the ordinary functions it reaches into
@@ -996,6 +981,7 @@ func (comp Compilation) EmitExecutable() Stage[[]byte] {
 	comp.options.NativeAsm = true
 	comp.options.NativeBodies = true
 	comp.options.EntryReachable = true // lower the selected entry and its callees
+	comp.entry = entryOakStart         // the Oak linker's start code consumes the integer result register
 	return comp.Lower().Then(func(lowered *LoweredProgram) ([]byte, error) {
 		tgt := comp.options.Target
 		darwin := tgt.OS == target.OSDarwin && tgt.Arch == target.ArchArm64
