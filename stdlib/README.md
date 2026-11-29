@@ -886,8 +886,8 @@ DestinationTooSmall` with `path_ok`, `path_written`, `path_failure`,
 f64 and f32 to and from decimal text exactly, with the algorithm Go's
 `strconv` uses on its slow path: an 800-digit decimal in caller storage,
 shifted by powers of two, so no floating-point arithmetic takes part and
-every backend agrees byte for byte with `strconv.FormatFloat` and
-`strconv.ParseFloat`.
+every backend agrees byte for byte with `strconv.FormatFloat`, and with
+`strconv.ParseFloat` wherever that is correctly rounded.
 
 - `float_format(dst, value)` writes the shortest digit string that parses
   back to the same f64, in Go's `'g'`/-1 spelling: the exponent form when
@@ -910,7 +910,10 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
   (`float_parse_saturating` returns the signed infinity instead); underflow
   rounds to zero or a subnormal without error. `float_parse_f32` rounds once
   from the decimal to f32 (never through an f64), with the same saturating
-  variant.
+  variant. The value is exact however long the text is: the decimal keeps
+  the first 800 significant digits and whether a later one is nonzero, and
+  the decimal point is placed by every digit read and by the whole exponent,
+  so `1` followed by 800 zeros and `e-800` is 1.
 - Errors are the closed `FloatError = InvalidSyntax | OutOfRange |
   DestinationTooSmall`; every format checks the destination before its
   first store. Unwrappers: `float_ok`/`float_written`/`float_failure` for
@@ -922,11 +925,20 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
 rounding to even, `1e23`, the exponent-form threshold, specials, the
 subnormal boundary midpoints, thousand-digit inputs) in every form against
 Go, compiled and interpreted, and a differential test formats and parses
-thousands of random bit patterns, random decimal spellings, and exact
-midpoints between adjacent doubles, comparing every line with `strconv`.
-`examples/testing/float_test.oak` states the round trips as properties.
+thousands of random bit patterns, random decimal spellings, exact midpoints
+between adjacent doubles, and integer parts of more than 800 digits with a
+negative exponent, comparing every line with `strconv`. Where `strconv` is
+no reference (below) the expectation is the exact rational value rounded by
+`math/big`, which the tests show equal to `strconv` everywhere else.
+`examples/testing/float_test.oak` states the round trips as properties, and
+that a decimal parses to the same value wherever its point is written.
 Deviations from Go: digit-separating underscores and hexadecimal floats are
-rejected rather than accepted.
+rejected rather than accepted, and two kinds of text that
+`strconv.ParseFloat` misreads (as of Go 1.27.1) are read exactly. Its slow
+path places the decimal point by the 800 digits it kept, so
+`10000000000000001048576` followed by 778 zeros and `e-778` parses there as
+1.0000000000000001e+21; and it stops reading an exponent at 10000, so `1`
+followed by 9999 zeros and `e-100000` (1e-90001) parses there as 0.1.
 
 ## Unicode normalization
 

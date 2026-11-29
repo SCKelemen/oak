@@ -5,6 +5,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,7 +20,9 @@ import (
 // The float package (stdlib/float.oak): shortest round-trip and fixed-digit
 // decimal text for f64/f32 and correctly rounded parsing, through an exact
 // 800-digit decimal. Every expectation here is Go's strconv, the reference
-// implementation of the same algorithm.
+// implementation of the same algorithm, except for the spellings strconv
+// itself misreads (longSpelling): there the expectation is the exact
+// rational value rounded by math/big (exactParseBits).
 
 // floatTestPrelude declares the helpers the check programs use: each helper
 // renders or parses through the package and compares with an expected view
@@ -116,6 +119,7 @@ type floatChecks struct {
 	entries []floatCheck
 	pending strings.Builder
 	arrays  int
+	prelude string // the helpers the checks call; floatTestPrelude when empty
 }
 
 type floatCheck struct {
@@ -154,7 +158,11 @@ func (b *floatChecks) program(n int) string {
 		body.WriteString(e.decls)
 		fmt.Fprintf(&body, "  fail = fail == u32(0) && !(%s) ? { u32(%d) } | { fail }\n", e.cond, 100+i)
 	}
-	return floatTestPrelude + "\nmain: (): i32 {\n  fail: u32 = 0\n" + body.String() +
+	prelude := b.prelude
+	if prelude == "" {
+		prelude = floatTestPrelude
+	}
+	return prelude + "\nmain: (): i32 {\n  fail: u32 = 0\n" + body.String() +
 		"  fail == u32(0) ? { i32(42) } | { i32_bits_u32(fail) }\n}\n"
 }
 
@@ -236,14 +244,23 @@ func goFixed(v float64, d int) string  { return strconv.FormatFloat(v, 'f', d, 6
 func goExp(v float64, d int) string    { return strconv.FormatFloat(v, 'e', d, 64) }
 func goParse64(s string) (uint64, int) { return goParseBits(s, 64) }
 
-// goParseBits returns Go's parse result as bits plus the package's error
-// code (0 ok, 1 syntax, 2 range).
+// goParseBits returns the reference parse result as bits plus the package's
+// error code (0 ok, 1 syntax, 2 range): strconv's, or the exact value for a
+// spelling strconv misreads.
 func goParseBits(s string, size int) (uint64, int) {
 	// Go accepts digit-separating underscores and hexadecimal floats; the
 	// package accepts neither.
 	if strings.Contains(s, "_") || strings.Contains(strings.ToLower(s), "0x") {
 		return 0, 1
 	}
+	if longSpelling(s) {
+		return exactParseBits(s, size)
+	}
+	return strconvParseBits(s, size)
+}
+
+// strconvParseBits is strconv.ParseFloat in goParseBits' terms.
+func strconvParseBits(s string, size int) (uint64, int) {
 	v, err := strconv.ParseFloat(s, size)
 	if err != nil {
 		if numErr, ok := err.(*strconv.NumError); ok && numErr.Err == strconv.ErrRange {
@@ -258,6 +275,168 @@ func goParseBits(s string, size int) (uint64, int) {
 		return uint64(math.Float32bits(float32(v))), 0
 	}
 	return math.Float64bits(v), 0
+}
+
+// splitDecimal splits a decimal spelling into its sign, the digits before
+// and after the point, and the exponent's sign and digits. ok is false when
+// s is not the package's grammar: an optional sign, digits with an optional
+// fraction (at least one digit in all), and an optional exponent of "e" or
+// "E", an optional sign and at least one digit.
+func splitDecimal(s string) (neg bool, whole, frac string, expNeg bool, exp string, ok bool) {
+	i := 0
+	digits := func() string {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return s[start:i]
+	}
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		neg = s[i] == '-'
+		i++
+	}
+	whole = digits()
+	if i < len(s) && s[i] == '.' {
+		i++
+		frac = digits()
+	}
+	if whole == "" && frac == "" {
+		return
+	}
+	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		i++
+		if i < len(s) && (s[i] == '+' || s[i] == '-') {
+			expNeg = s[i] == '-'
+			i++
+		}
+		if exp = digits(); exp == "" {
+			return
+		}
+	}
+	ok = i == len(s)
+	return
+}
+
+// longSpelling reports whether s is a decimal that strconv.ParseFloat is no
+// reference for: one whose integer part has more than 800 significant
+// digits, or whose exponent has six or more. strconv's slow path keeps 800
+// digits and places the decimal point by the digits it kept, so a longer
+// integer part loses the rest of its magnitude whenever the fast path
+// cannot decide the rounding; and both paths stop reading an exponent once
+// it reaches 10000, so a longer one is taken for its first five digits.
+// Go 1.27.1 parses "10000000000000001048576" + 778 zeros + "e-778" as
+// 1.0000000000000001e+21 and "1" + 9999 zeros + "e-100000" (1e-90001) as
+// 0.1. The float package had the first defect and the second in its
+// leading-zero form ("0." + 9999 zeros + "1e100000" parsed as 1); finding 4
+// of docs/notes/v1-review-2026-11/stdlib-text.md is the first.
+func longSpelling(s string) bool {
+	_, whole, _, _, exp, ok := splitDecimal(s)
+	return ok && (len(strings.TrimLeft(whole, "0")) > 800 || len(strings.TrimLeft(exp, "0")) > 5)
+}
+
+// exactParseBits is the correctly rounded value of a decimal spelling in
+// goParseBits' terms, computed from the exact rational value: math/big
+// rounds a Rat to the nearest float, ties to even, and returns an infinity
+// for a magnitude that rounds past the largest finite value.
+func exactParseBits(s string, size int) (uint64, int) {
+	neg, whole, frac, expNeg, expText, ok := splitDecimal(s)
+	if !ok {
+		return 0, 1
+	}
+	var sign, infinity uint64 = 0, 0x7FF0000000000000
+	if size == 32 {
+		infinity = 0x7F800000
+	}
+	if neg {
+		sign = 1 << (size - 1)
+	}
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return sign, 0
+	}
+	// The value is 0.digits x 10^point.
+	point := new(big.Int)
+	if expText != "" {
+		point.SetString(expText, 10)
+		if expNeg {
+			point.Neg(point)
+		}
+	}
+	point.Add(point, big.NewInt(int64(len(digits)-len(frac))))
+	// A value of at least 10^400 is past both formats and one below
+	// 10^-400 is nearer zero than half the smallest subnormal of either,
+	// so only the positions between need the digits.
+	if point.Cmp(big.NewInt(400)) > 0 {
+		return sign | infinity, 2
+	}
+	if point.Cmp(big.NewInt(-400)) < 0 {
+		return sign, 0
+	}
+	mantissa, _ := new(big.Int).SetString(digits, 10)
+	scale := point.Int64() - int64(len(digits)) // the value is mantissa x 10^scale
+	power := new(big.Int).Exp(big.NewInt(10), big.NewInt(max(scale, -scale)), nil)
+	value := new(big.Rat)
+	if scale >= 0 {
+		value.SetInt(mantissa.Mul(mantissa, power))
+	} else {
+		value.SetFrac(mantissa, power)
+	}
+	if size == 32 {
+		f, _ := value.Float32()
+		if math.IsInf(float64(f), 0) {
+			return sign | infinity, 2
+		}
+		return sign | uint64(math.Float32bits(f)), 0
+	}
+	f, _ := value.Float64()
+	if math.IsInf(f, 0) {
+		return sign | infinity, 2
+	}
+	return sign | math.Float64bits(f), 0
+}
+
+// floatHardParses are decimal inputs with hard rounding, the forms the
+// package rejects, and integer parts longer than the decimal's 800 digits.
+var floatHardParses = []string{
+	"9007199254740993", "9007199254740993.0", "9007199254740992.5", "9007199254740993.5",
+	"2.2250738585072011e-308", "2.2250738585072012e-308", "4.9406564584124654e-324",
+	"2.4703282292062327e-324", "2.4703282292062328e-324", "1e-400", "1e-324", "3e-324",
+	"1.7976931348623157e308", "1.7976931348623158e308", "0.1", ".5", "5.", "1e", "+.5e-2",
+	"000000.0000001", "1_0", "0x1p3", "1e+", "e5", "", ".", "-", "+", " 1", "1 ", "1.2.3", "1e5e5",
+	"--1", "1e100000", "1e-100000", "0.000e5", "-0", "-0.0e-5", "1" + strings.Repeat("0", 400),
+	"0." + strings.Repeat("0", 400) + "1", "1." + strings.Repeat("0", 900) + "1", "1" + strings.Repeat("0", 900),
+	"7.038531e-26", "1.00000005960464477550", "1.0000000596046448", "3.4028235677973366e38", "3.4028235e38", "1e39",
+	"1e-46", "1.4e-45", "7e-46", "0.7e-45", "infi", "+nan", "nan1", "9999999999999999999999999999",
+	// An exponent has one sign.
+	"1e+-5", "1e-+5", "1e++5", "1e--5",
+	// Integer parts of more than 800 digits with the exponent that brings
+	// the value back (finding 4 of
+	// docs/notes/v1-review-2026-11/stdlib-text.md): the digits past the
+	// 800th are not kept, and still count toward the magnitude. Exactly 1
+	// three ways and the 800-digit control, 1 and a little, 12345, -0.1.
+	"1" + strings.Repeat("0", 800) + "e-800", "1" + strings.Repeat("0", 900) + "e-900",
+	"1" + strings.Repeat("0", 1200) + "E-1200", "1" + strings.Repeat("0", 799) + "e-799",
+	"1" + strings.Repeat("0", 900) + ".5e-900", "12345" + strings.Repeat("0", 900) + "e-900",
+	"-1" + strings.Repeat("0", 800) + "e-801",
+	// The midpoint between 1e22 and the next double (ties to even), then
+	// just above it by a digit past the 800th (rounds up); 2^53 + 1 the
+	// same two ways. Go 1.27.1 misreads all but the tie at 2^53 + 1, which
+	// its fast path decides.
+	"10000000000000001048576" + strings.Repeat("0", 778) + "e-778",
+	"10000000000000001048576" + strings.Repeat("0", 800) + "1e-801",
+	"9007199254740993" + strings.Repeat("0", 785) + "e-785",
+	"9007199254740993" + strings.Repeat("0", 784) + "1e-785",
+	// The ends of the range: the largest double and the first spelling
+	// past it, the smallest subnormal, and the two sides of half of it;
+	// then the largest f32 from just under its midpoint to overflow, and
+	// the smallest f32 subnormal.
+	"17976931348623157" + strings.Repeat("0", 900) + "e-608",
+	"17976931348623159" + strings.Repeat("0", 900) + "e-608",
+	"49" + strings.Repeat("0", 900) + "e-1225",
+	"24703282292062327" + strings.Repeat("0", 900) + "e-1240",
+	"24703282292062328" + strings.Repeat("0", 900) + "e-1240",
+	"34028235677973366" + strings.Repeat("0", 900) + "e-878",
+	"14" + strings.Repeat("0", 900) + "e-946",
 }
 
 // TestE2EStdlibFloatHardCases: the values that break naive conversions,
@@ -301,18 +480,7 @@ func TestE2EStdlibFloatHardCases(t *testing.T) {
 		b.check(fmt.Sprintf("parse_nan(%s)", b.text(s)))
 	}
 	// Parsing: exact decimal inputs with hard rounding.
-	parses := []string{
-		"9007199254740993", "9007199254740993.0", "9007199254740992.5", "9007199254740993.5",
-		"2.2250738585072011e-308", "2.2250738585072012e-308", "4.9406564584124654e-324",
-		"2.4703282292062327e-324", "2.4703282292062328e-324", "1e-400", "1e-324", "3e-324",
-		"1.7976931348623157e308", "1.7976931348623158e308", "0.1", ".5", "5.", "1e", "+.5e-2",
-		"000000.0000001", "1_0", "0x1p3", "1e+", "e5", "", ".", "-", "+", " 1", "1 ", "1.2.3", "1e5e5",
-		"--1", "1e100000", "1e-100000", "0.000e5", "-0", "-0.0e-5", "1" + strings.Repeat("0", 400),
-		"0." + strings.Repeat("0", 400) + "1", "1." + strings.Repeat("0", 900) + "1", "1" + strings.Repeat("0", 900),
-		"7.038531e-26", "1.00000005960464477550", "1.0000000596046448", "3.4028235677973366e38", "3.4028235e38", "1e39",
-		"1e-46", "1.4e-45", "7e-46", "0.7e-45", "infi", "+nan", "nan1", "9999999999999999999999999999",
-	}
-	for _, s := range parses {
+	for _, s := range floatHardParses {
 		bits, code := goParse64(s)
 		if code == 0 {
 			b.check(fmt.Sprintf("parse_is(%s, u64(%d))", b.text(s), bits))
@@ -334,6 +502,160 @@ func TestE2EStdlibFloatHardCases(t *testing.T) {
 		b.check(fmt.Sprintf("fmt_short(%s, u32(%d))", oakF64(math.Float64bits(v)), len(goShortest(v))-1))
 	}
 	runFloatChecks(t, "float_hard", b, true)
+}
+
+// floatLongPrelude checks the parse of a spelling too long for an array
+// literal: lead, then count "0" bytes, then tail, assembled in a buffer. It
+// imports the package alone, by name.
+const floatLongPrelude = `import("float")
+
+long_text: (dst: [*]u8, lead: []u8, count: u32, tail: []u8): u32 {
+  n: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < len(lead) {
+    dst[n] = lead[i]
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < count {
+    dst[n] = u8(48)
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  i = u32(0)
+  while i < len(tail) {
+    dst[n] = tail[i]
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  n
+}
+
+long_parse_is: (lead: []u8, count: u32, tail: []u8, bits: u64): Bool {
+  buffer: [100100]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&buffer)
+    n = long_text(dst, lead, count, tail)
+  }
+  whole: []u8 = view(&buffer)
+  r: Result[f64, float.FloatError] = float.float_parse(whole[u32(0):n])
+  r ? | .Ok(v) => { u64_bits_f64(v) == bits } | .Err(e) => { false }
+}
+
+long_parse_sat_is: (lead: []u8, count: u32, tail: []u8, bits: u64): Bool {
+  buffer: [100100]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&buffer)
+    n = long_text(dst, lead, count, tail)
+  }
+  whole: []u8 = view(&buffer)
+  r: Result[f64, float.FloatError] = float.float_parse_saturating(whole[u32(0):n])
+  r ? | .Ok(v) => { u64_bits_f64(v) == bits } | .Err(e) => { false }
+}
+
+long_parse_code: (lead: []u8, count: u32, tail: []u8): u32 {
+  buffer: [100100]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&buffer)
+    n = long_text(dst, lead, count, tail)
+  }
+  whole: []u8 = view(&buffer)
+  float.float_parse_failure(float.float_parse(whole[u32(0):n]))
+}
+
+long_parse32_is: (lead: []u8, count: u32, tail: []u8, bits: u32): Bool {
+  buffer: [100100]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&buffer)
+    n = long_text(dst, lead, count, tail)
+  }
+  whole: []u8 = view(&buffer)
+  r: Result[f32, float.FloatError] = float.float_parse_f32(whole[u32(0):n])
+  r ? | .Ok(v) => { u32_bits_f32(v) == bits } | .Err(e) => { false }
+}
+
+long_parse32_code: (lead: []u8, count: u32, tail: []u8): u32 {
+  buffer: [100100]u8
+  n: u32 = u32(0)
+  true ? {
+    dst: [*]u8 = span(&buffer)
+    n = long_text(dst, lead, count, tail)
+  }
+  whole: []u8 = view(&buffer)
+  float.float_parse_failure_f32(float.float_parse_f32(whole[u32(0):n]))
+}
+`
+
+// TestE2EStdlibFloatLongSpellings: the decimal point is placed by every
+// digit and by the whole exponent, so a number is read exactly however long
+// its spelling is. Each case is lead, a run of zeros and tail, compiled and
+// interpreted. The expectation is the exact rational value: strconv is no
+// reference for these (longSpelling), the last four cases apart.
+func TestE2EStdlibFloatLongSpellings(t *testing.T) {
+	skipInShort(t)
+	cases := []struct {
+		lead  string
+		zeros int
+		tail  string
+	}{
+		// Finding 4 of docs/notes/v1-review-2026-11/stdlib-text.md: integer
+		// parts of 801 and more digits, which parsed as 0.1, 1e-101 and
+		// 1.2345e-101 when the digits past the 800th were not counted.
+		{"1", 800, "e-800"}, {"1", 900, "e-900"}, {"12345", 900, "e-900"}, {"1", 900, ".5e-900"},
+		{"1", 1200, "E-1200"}, {"-1", 800, "e-801"},
+		// The midpoint between 1e22 and the next double (ties to even) and a
+		// digit past the 800th above it (rounds up); 2^53 + 1 the same.
+		{"10000000000000001048576", 778, "e-778"}, {"10000000000000001048576", 800, "1e-801"},
+		{"9007199254740993", 785, "e-785"}, {"9007199254740993", 784, "1e-785"},
+		// The ends of the range: the largest double and the first spelling
+		// past it, the smallest subnormal and the two sides of half of it,
+		// then the largest f32 from just under its midpoint to overflow, and
+		// the smallest f32 subnormal.
+		{"17976931348623157", 900, "e-608"}, {"17976931348623159", 900, "e-608"},
+		{"49", 900, "e-1225"}, {"24703282292062327", 900, "e-1240"}, {"24703282292062328", 900, "e-1240"},
+		{"34028235677973366", 900, "e-878"}, {"14", 900, "e-946"},
+		// A six-digit exponent against ten thousand zeros, where reading
+		// only its first five digits gives 0.1 and 1 for 1e-90001 and
+		// 1e90000; then a hundred thousand zeros either side of the point.
+		{"1", 9999, "e-100000"}, {"0.", 9999, "1e100000"},
+		{"1", 100000, "e-100000"}, {"0.", 100000, "1e100001"},
+		{"123", 99999, "e-100000"}, {"-0.", 100000, "25e100000"},
+		{"9007199254740993", 99984, "1e-99985"},
+		// An exponent no digit count can offset decides alone, at the
+		// widths where an accumulator would wrap and past every width.
+		{"1", 0, "e4294967296"}, {"1", 0, "e-4294967296"},
+		{"1", 0, "e1099511627776"}, {"1", 0, "e-1099511627776"},
+		{"1", 0, "e18446744073709551616"}, {"1", 0, "e-18446744073709551616"},
+		{"1", 100000, "e-99999999999999999999"}, {"0.", 100000, "1e99999999999999999999"},
+		{"0", 100000, "e99999999999999999999"},
+		// An exponent has one sign: "1e+-5" is not 1e-5.
+		{"1e+", 0, "-5"}, {"1e-", 0, "+5"}, {"1e+", 0, "+5"}, {"1e-", 0, "-5"},
+	}
+	b := &floatChecks{prelude: floatLongPrelude}
+	for _, c := range cases {
+		s := c.lead + strings.Repeat("0", c.zeros) + c.tail
+		bits, code := goParse64(s)
+		if code == 0 {
+			b.check(fmt.Sprintf("long_parse_is(%s, u32(%d), %s, u64(%d))", b.text(c.lead), c.zeros, b.text(c.tail), bits))
+		} else {
+			b.check(fmt.Sprintf("long_parse_code(%s, u32(%d), %s) == u32(%d)", b.text(c.lead), c.zeros, b.text(c.tail), code))
+		}
+		if code == 2 {
+			b.check(fmt.Sprintf("long_parse_sat_is(%s, u32(%d), %s, u64(%d))", b.text(c.lead), c.zeros, b.text(c.tail), bits))
+		}
+		bits32, code32 := goParseBits(s, 32)
+		if code32 == 0 {
+			b.check(fmt.Sprintf("long_parse32_is(%s, u32(%d), %s, u32(%d))", b.text(c.lead), c.zeros, b.text(c.tail), bits32))
+		} else {
+			b.check(fmt.Sprintf("long_parse32_code(%s, u32(%d), %s) == u32(%d)", b.text(c.lead), c.zeros, b.text(c.tail), code32))
+		}
+	}
+	runFloatChecks(t, "float_long", b, true)
 }
 
 // TestE2EStdlibFloatQualifiedImport: the package through the module loader.
@@ -512,7 +834,7 @@ func (d *floatDiff) run(t *testing.T, name string) {
 		}
 	}
 	if mismatches > 0 {
-		t.Fatalf("%s: %d of %d lines differ from strconv", name, mismatches, len(d.expected))
+		t.Fatalf("%s: %d of %d lines differ from the reference", name, mismatches, len(d.expected))
 	}
 }
 
@@ -573,10 +895,11 @@ func randomF32Bits(rng *rand.Rand) uint32 {
 
 // randomDecimal spells a random decimal: digits with an optional fraction
 // and exponent, sometimes long enough to exercise truncation, sometimes
-// exactly at a rounding boundary of a random double.
+// exactly at a rounding boundary of a random double, sometimes with an
+// integer part longer than the decimal keeps.
 func randomDecimal(rng *rand.Rand) string {
 	var sb strings.Builder
-	switch rng.Intn(4) {
+	switch rng.Intn(5) {
 	case 0: // the exact midpoint between two doubles, to force the tie rule
 		bits := randomF64Bits(rng)
 		v := math.Float64frombits(bits)
@@ -607,6 +930,8 @@ func randomDecimal(rng *rand.Rand) string {
 	case 2: // short numbers around the ends of the range
 		fmt.Fprintf(&sb, "%d.%de%d", rng.Intn(100), rng.Intn(1000), []int{-330, -324, -320, -310, -308, -300, 300, 305, 308, 309, 310, 38, 39, -38, -45, -46}[rng.Intn(16)])
 		return sb.String()
+	case 3: // an integer part of more than 800 digits and a negative exponent
+		return randomLongInteger(rng)
 	default: // a random double's shortest text with a digit appended
 		s := goShortest(math.Float64frombits(randomF64Bits(rng)))
 		if i := strings.IndexByte(s, 'e'); i >= 0 {
@@ -614,6 +939,71 @@ func randomDecimal(rng *rand.Rand) string {
 		}
 		return s + string(rune('0'+rng.Intn(10)))
 	}
+}
+
+// randomLongInteger spells a number whose integer part has more than 800
+// significant digits, so the decimal cannot keep them all, with the negative
+// exponent that brings the value back to where the formats have values (or
+// just past either end). The digits past the 800th must still count toward
+// the magnitude (finding 4 of docs/notes/v1-review-2026-11/stdlib-text.md).
+// Three shapes: a short head followed by zeros, which strconv's fast path
+// decides; random digits throughout, which set the truncation flag; and the
+// exact midpoint between two adjacent doubles padded with zeros, alone (the
+// tie rule) or with a nonzero digit after the zeros (just above the tie).
+func randomLongInteger(rng *rand.Rand) string {
+	var sb strings.Builder
+	if rng.Intn(4) == 0 {
+		sb.WriteByte('-')
+	}
+	// place is the decimal exponent of the value, 0.d1d2... x 10^place: near
+	// the f32 range half the time, across and past the f64 range otherwise.
+	place := rng.Intn(96) - 50
+	if rng.Intn(2) == 0 {
+		place = rng.Intn(666) - 345
+	}
+	digit := func(low int) byte { return byte('0' + low + rng.Intn(10-low)) }
+	switch rng.Intn(3) {
+	case 0: // a head of up to 19 digits, then zeros
+		head := 1 + rng.Intn(19)
+		total := 801 + rng.Intn(400)
+		sb.WriteByte(digit(1))
+		for i := 1; i < head; i++ {
+			sb.WriteByte(digit(0))
+		}
+		sb.WriteString(strings.Repeat("0", total-head))
+		fmt.Fprintf(&sb, "e%d", place-total)
+	case 1: // random digits, sometimes with a fraction
+		total := 801 + rng.Intn(400)
+		sb.WriteByte(digit(1))
+		for i := 1; i < total; i++ {
+			sb.WriteByte(digit(0))
+		}
+		if rng.Intn(3) == 0 {
+			sb.WriteByte('.')
+			for i := rng.Intn(30); i > 0; i-- {
+				sb.WriteByte(digit(0))
+			}
+		}
+		fmt.Fprintf(&sb, "e%d", place-total)
+	default: // a midpoint, its point moved right past 800 digits
+		v := math.Abs(math.Float64frombits(randomF64Bits(rng)))
+		next := math.Nextafter(v, math.Inf(1))
+		if math.IsInf(next, 0) {
+			v, next = 1, math.Nextafter(1, 2)
+		}
+		whole, frac, _ := strings.Cut(exactMidpoint(v, next), ".")
+		digits := strings.TrimLeft(whole+frac, "0")
+		pad := max(0, 801-len(digits)) + rng.Intn(100)
+		sb.WriteString(digits)
+		sb.WriteString(strings.Repeat("0", pad))
+		exponent := -len(frac) - pad
+		if rng.Intn(2) == 0 {
+			sb.WriteByte(digit(1))
+			exponent--
+		}
+		fmt.Fprintf(&sb, "e%d", exponent)
+	}
+	return sb.String()
 }
 
 // exactMidpoint spells (v + next) / 2 exactly: the denominator is a power of
@@ -659,4 +1049,52 @@ func TestE2EStdlibFloatDifferential(t *testing.T) {
 		}
 		d.run(t, fmt.Sprintf("float_diff_parse_%d", chunk))
 	}
+}
+
+// TestFloatParseReferences: the exact reference is strconv wherever strconv
+// is one, so an expectation is the same whichever computes it. The hard
+// cases and thousands of the differential test's spellings are parsed both
+// ways at both sizes. The generator's long integer parts must be what their
+// name says; for those and the other spellings strconv is no reference for,
+// the log reports how many this Go release reads otherwise than exactly.
+func TestFloatParseReferences(t *testing.T) {
+	rng := rand.New(rand.NewSource(20261129))
+	spellings := append([]string(nil), floatHardParses...)
+	for i := 0; i < 4000; i++ {
+		spellings = append(spellings, randomDecimal(rng))
+	}
+	for i := 0; i < 400; i++ {
+		s := randomLongInteger(rng)
+		_, whole, _, expNeg, _, ok := splitDecimal(s)
+		if !ok || len(strings.TrimLeft(whole, "0")) <= 800 || !expNeg {
+			t.Fatalf("randomLongInteger spelled %.40q...: not a decimal with more than 800 integer digits and a negative exponent", s)
+		}
+		spellings = append(spellings, s)
+	}
+	agreed, long, misread := 0, 0, 0
+	for _, s := range spellings {
+		if _, _, _, _, _, ok := splitDecimal(s); !ok {
+			continue // a rejected form or a special: strconv's alone
+		}
+		for _, size := range []int{64, 32} {
+			exactBits, exactCode := exactParseBits(s, size)
+			goBits, goCode := strconvParseBits(s, size)
+			same := exactBits == goBits && exactCode == goCode
+			switch {
+			case longSpelling(s):
+				long++
+				if !same {
+					misread++
+				}
+			case same:
+				agreed++
+			default:
+				t.Errorf("%.60q (%d bytes) as f%d: exact value %016x code %d, strconv %016x code %d", s, len(s), size, exactBits, exactCode, goBits, goCode)
+			}
+		}
+	}
+	if agreed < 4000 || long < 800 {
+		t.Fatalf("%d results compared and %d of long spellings: the corpus is too small to mean anything", agreed, long)
+	}
+	t.Logf("%d results agree with strconv; of %d results for long spellings, strconv (%s) differs from the exact value on %d", agreed, long, runtime.Version(), misread)
 }

@@ -2,8 +2,9 @@ import(std)
 import(testing)
 
 // Properties of the float package: shortest text round-trips bit for bit,
-// fixed text is within half a unit of the requested digit, and f32 text
-// round-trips through the f32 parser.
+// fixed text is within half a unit of the requested digit, f32 text
+// round-trips through the f32 parser, and a decimal parses to the same value
+// wherever its point is written.
 
 // f64 bit patterns from the tape: exponent class chosen first so subnormals
 // and the range ends appear often; NaN is discarded.
@@ -115,4 +116,98 @@ PropertyFloat32RoundTrip: (data: []u8): () {
   test_check(n > u32(0) && float_parse_ok_f32(back) && u32_bits_f32(float_parse_value_f32(back, 0.0)) == bits, u32(7320))
   wide: f64 = float_parse_value(float_parse(text), 0.0)
   test_check(u32_bits_f32(f32_round_f64(wide)) == bits, u32(7321))
+}
+
+// float_fill_digits writes count digits from a generator seeded by the
+// tape: the first is nonzero, and the ones from index head on are zero.
+float_fill_digits: (dst: [*]u8, count: u32, head: u32, seed: u32): () {
+  state: u32 = seed
+  i: u32 = u32(0)
+  while i < count {
+    state = state * u32(1664525) + u32(1013904223)
+    digit: u32 = i < head ? (state >> u32(16)) % u32(10) | u32(0)
+    i == u32(0) ? { digit = u32(1) + (state >> u32(16)) % u32(9) }
+    dst[i] = u8(48) + u8_trunc_u32(digit)
+    i = i + u32(1)
+  }
+}
+
+// float_spell writes digits[0:split], a point, digits[split:count] and a
+// signed four-digit exponent, with a 0 ahead of the point when split is 0
+// and no point when split is count; returns the length.
+float_spell: (dst: [*]u8, digits: []u8, count: u32, split: u32, exponent: i32): u32 {
+  n: u32 = u32(0)
+  split == u32(0) ? {
+    dst[0] = u8(48)
+    n = u32(1)
+  }
+  i: u32 = u32(0)
+  while i < count {
+    i == split ? {
+      dst[n] = u8(46)
+      n = n + u32(1)
+    }
+    dst[n] = digits[i]
+    n = n + u32(1)
+    i = i + u32(1)
+  }
+  magnitude: u32 = exponent < i32(0) ? u32_bits_i32(i32(0) - exponent) | u32_bits_i32(exponent)
+  dst[n] = u8(101)
+  dst[n + u32(1)] = exponent < i32(0) ? u8(45) | u8(43)
+  dst[n + u32(2)] = u8(48) + u8_trunc_u32((magnitude / u32(1000)) % u32(10))
+  dst[n + u32(3)] = u8(48) + u8_trunc_u32((magnitude / u32(100)) % u32(10))
+  dst[n + u32(4)] = u8(48) + u8_trunc_u32((magnitude / u32(10)) % u32(10))
+  dst[n + u32(5)] = u8(48) + u8_trunc_u32(magnitude % u32(10))
+  n + u32(6)
+}
+
+// A decimal is the same number wherever its point is written: the digits
+// d1...dn with the point after the first k and the exponent x - k are
+// 0.d1...dn x 10^x for every k. The digit strings run to 1200 digits, past
+// the 800 the conversion keeps, so the digits ahead of the point that are
+// not kept must still count toward the magnitude (finding 4 of
+// docs/notes/v1-review-2026-11/stdlib-text.md).
+// 7330 the two spellings parse or fail alike as f64, 7331 to the same bits,
+// 7332 and 7333 the same through the f32 parser.
+PropertyFloatPointPlacement: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  past: Bool = test_bool(choices, data)
+  count: u32 = past ? test_range(choices, data, u32(801), u32(1200)) | test_range(choices, data, u32(1), u32(800))
+  split: u32 = past ? test_range(choices, data, u32(801), count) | test_range(choices, data, u32(1), count)
+  head: u32 = test_bool(choices, data) ? test_range(choices, data, u32(1), u32(20)) | count
+  place: i32 = i32_bits_u32(test_range(choices, data, u32(0), u32(680))) - i32(350)
+  seed: u32 = test_u32(choices, data)
+  digits: [1200]u8
+  fraction: [1216]u8
+  moved: [1216]u8
+  true ? {
+    d: [*]u8 = span(&digits)
+    float_fill_digits(d, count, head, seed)
+  }
+  source: []u8 = view(&digits)
+  n1: u32 = u32(0)
+  n2: u32 = u32(0)
+  true ? {
+    dst1: [*]u8 = span(&fraction)
+    n1 = float_spell(dst1, source, count, u32(0), place)
+  }
+  true ? {
+    dst2: [*]u8 = span(&moved)
+    n2 = float_spell(dst2, source, count, split, place - i32_bits_u32(split))
+  }
+  whole1: []u8 = view(&fraction)
+  whole2: []u8 = view(&moved)
+  text1: []u8 = whole1[u32(0):n1]
+  text2: []u8 = whole2[u32(0):n2]
+  wide1: Result[f64, FloatError] = float_parse(text1)
+  wide2: Result[f64, FloatError] = float_parse(text2)
+  test_check(float_parse_failure(wide1) == float_parse_failure(wide2), u32(7330))
+  test_check(u64_bits_f64(float_parse_value(wide1, 0.0)) == u64_bits_f64(float_parse_value(wide2, 0.0)), u32(7331))
+  narrow1: Result[f32, FloatError] = float_parse_f32(text1)
+  narrow2: Result[f32, FloatError] = float_parse_f32(text2)
+  test_check(float_parse_failure_f32(narrow1) == float_parse_failure_f32(narrow2), u32(7332))
+  test_check(u32_bits_f32(float_parse_value_f32(narrow1, 0.0)) == u32_bits_f32(float_parse_value_f32(narrow2, 0.0)), u32(7333))
+  past ? { testing_classify(u32(193)) }
+  float_parse_ok(wide1) && float_parse_value(wide1, 0.0) != 0.0 ? { testing_classify(u32(194)) }
 }

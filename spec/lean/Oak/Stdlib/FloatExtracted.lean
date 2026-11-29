@@ -40,6 +40,10 @@ def DP_BIAS : Int32 := (65536 : Int32)
 
 def MAX_SHIFT : UInt32 := (27 : UInt32)
 
+def DP_LIMIT : Int64 := (65535 : Int64)
+
+def DEC_EXP_LIMIT : UInt64 := (1099511627776 : UInt64)
+
 def float_error_code (reason : FloatError) (fuel : Nat) : Option (UInt32) := do
   pure (match reason with | .InvalidSyntax => (1 : UInt32) | .OutOfRange => (2 : UInt32) | .DestinationTooSmall => (3 : UInt32))
 
@@ -1000,29 +1004,43 @@ def float_special (src : Array UInt8) (fuel : Nat) : Option (UInt32) := do
   let is_nan : Bool := (((((!has_sign) && (rest == (3 : UInt32))) && (r12 == (110 : UInt8))) && (r13 == (97 : UInt8))) && (r14 == (110 : UInt8)))
   pure (if (inf3 || inf8) then (if neg then (2 : UInt32) else (1 : UInt32)) else (if is_nan then (3 : UInt32) else (0 : UInt32)))
 
-def dec_set.loop1 (digits : Array UInt8) (meta_ : Array UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) (sawdot : Bool) (sawdigits : Bool) (bad : Bool) (nd : UInt32) (dp : Int32) (scanning : Bool) : Nat → Option (Array UInt8 × Array UInt32 × UInt32 × Bool × Bool × Bool × UInt32 × Int32 × Bool)
+def dec_point (whole : UInt32) (zeros : UInt32) (e : UInt64) (eneg : Bool) (fuel : Nat) : Option (Int32) := do
+  let point : Int64 := (((whole.toUInt64).toInt64) - ((zeros.toUInt64).toInt64))
+  let moved : Int64 := (if eneg then (point - (e.toInt64)) else (point + (e.toInt64)))
+  let low : Int64 := ((0 : Int64) - DP_LIMIT)
+  pure ((if (decide (moved > DP_LIMIT)) then DP_LIMIT else (if (decide (moved < low)) then low else moved)).toInt32)
+
+def dec_set.loop1 (digits : Array UInt8) (meta_ : Array UInt32) (src : Array UInt8) (n : UInt32) (i : UInt32) (sawdot : Bool) (sawdigits : Bool) (bad : Bool) (nd : UInt32) (whole : UInt32) (zeros : UInt32) (scanning : Bool) : Nat → Option (Array UInt8 × Array UInt32 × UInt32 × Bool × Bool × Bool × UInt32 × UInt32 × UInt32 × Bool)
   | 0 => none
   | fuel + 1 => do
     if (scanning && (decide (i < n))) then do
       let c : UInt8 := (src.getD i.toNat (0 : UInt8))
-      let (digits, meta_, i, sawdot, sawdigits, bad, nd, dp, scanning) ← (if (c == (46 : UInt8)) then (do
-          let (i, sawdot, bad, dp, scanning) ← (if sawdot then (do
+      let (digits, meta_, i, sawdot, sawdigits, bad, nd, whole, zeros, scanning) ← (if (c == (46 : UInt8)) then (do
+          let (i, sawdot, bad, scanning) ← (if sawdot then (do
               let bad := true
               let scanning := false
-              pure (i, sawdot, bad, dp, scanning))
+              pure (i, sawdot, bad, scanning))
             else (do
               let sawdot := true
-              let dp := (nd.toInt32)
               let i := (i + (1 : UInt32))
-              pure (i, sawdot, bad, dp, scanning)))
-          pure (digits, meta_, i, sawdot, sawdigits, bad, nd, dp, scanning))
+              pure (i, sawdot, bad, scanning)))
+          pure (digits, meta_, i, sawdot, sawdigits, bad, nd, whole, zeros, scanning))
         else (do
-          let (digits, meta_, i, sawdigits, nd, dp, scanning) ← (if ((decide (c >= (48 : UInt8))) && (decide (c <= (57 : UInt8)))) then (do
+          let (digits, meta_, i, sawdigits, nd, whole, zeros, scanning) ← (if ((decide (c >= (48 : UInt8))) && (decide (c <= (57 : UInt8)))) then (do
               let sawdigits := true
-              let (digits, meta_, nd, dp) ← (if ((c == (48 : UInt8)) && (nd == (0 : UInt32))) then (do
-                  let dp := (dp - (1 : Int32))
-                  pure (digits, meta_, nd, dp))
+              let (digits, meta_, nd, whole, zeros) ← (if ((c == (48 : UInt8)) && (nd == (0 : UInt32))) then (do
+                  let zeros ← (if sawdot then (do
+                      let zeros := (zeros + (1 : UInt32))
+                      pure zeros)
+                    else (do
+                      pure zeros))
+                  pure (digits, meta_, nd, whole, zeros))
                 else (do
+                  let whole ← (if (!sawdot) then (do
+                      let whole := (whole + (1 : UInt32))
+                      pure whole)
+                    else (do
+                      pure whole))
                   let (digits, meta_, nd) ← (if (decide (nd < DEC_DIGITS)) then (do
                       let digits := digits.setIfInBounds nd.toNat c
                       let nd := (nd + (1 : UInt32))
@@ -1034,22 +1052,22 @@ def dec_set.loop1 (digits : Array UInt8) (meta_ : Array UInt32) (src : Array UIn
                         else (do
                           pure meta_))
                       pure (digits, meta_, nd)))
-                  pure (digits, meta_, nd, dp)))
+                  pure (digits, meta_, nd, whole, zeros)))
               let i := (i + (1 : UInt32))
-              pure (digits, meta_, i, sawdigits, nd, dp, scanning))
+              pure (digits, meta_, i, sawdigits, nd, whole, zeros, scanning))
             else (do
               let scanning := false
-              pure (digits, meta_, i, sawdigits, nd, dp, scanning)))
-          pure (digits, meta_, i, sawdot, sawdigits, bad, nd, dp, scanning)))
-      dec_set.loop1 digits meta_ src n i sawdot sawdigits bad nd dp scanning fuel
-    else pure (digits, meta_, i, sawdot, sawdigits, bad, nd, dp, scanning)
+              pure (digits, meta_, i, sawdigits, nd, whole, zeros, scanning)))
+          pure (digits, meta_, i, sawdot, sawdigits, bad, nd, whole, zeros, scanning)))
+      dec_set.loop1 digits meta_ src n i sawdot sawdigits bad nd whole zeros scanning fuel
+    else pure (digits, meta_, i, sawdot, sawdigits, bad, nd, whole, zeros, scanning)
 
-def dec_set.loop2 (src : Array UInt8) (n : UInt32) (i : UInt32) (e : Int32) : Nat → Option (UInt32 × Int32)
+def dec_set.loop2 (src : Array UInt8) (n : UInt32) (i : UInt32) (e : UInt64) : Nat → Option (UInt32 × UInt64)
   | 0 => none
   | fuel + 1 => do
     if (((decide (i < n)) && (decide ((src.getD i.toNat (0 : UInt8)) >= (48 : UInt8)))) && (decide ((src.getD i.toNat (0 : UInt8)) <= (57 : UInt8)))) then do
-      let e ← (if (decide (e < (10000 : Int32))) then (do
-          let e := ((e * (10 : Int32)) + ((((src.getD i.toNat (0 : UInt8)).toUInt32) - (48 : UInt32)).toInt32))
+      let e ← (if (decide (e < DEC_EXP_LIMIT)) then (do
+          let e := (((e * (10 : UInt64)) + ((src.getD i.toNat (0 : UInt8)).toUInt64)) - (48 : UInt64))
           pure e)
         else (do
           pure e))
@@ -1075,41 +1093,37 @@ def dec_set (digits : Array UInt8) (meta_ : Array UInt32) (src : Array UInt8) (f
   let sawdigits : Bool := false
   let bad : Bool := false
   let nd : UInt32 := (0 : UInt32)
-  let dp : Int32 := (0 : Int32)
+  let whole : UInt32 := (0 : UInt32)
+  let zeros : UInt32 := (0 : UInt32)
   let scanning : Bool := true
-  let (digits, meta_, i, sawdot, sawdigits, bad, nd, dp, scanning) ← dec_set.loop1 digits meta_ src n i sawdot sawdigits bad nd dp scanning fuel
-  let dp ← (if (!sawdot) then (do
-      let dp := (nd.toInt32)
-      pure dp)
-    else (do
-      pure dp))
-  let (i, bad, dp) ← (if ((((!bad) && sawdigits) && (decide (i < n))) && (((src.getD i.toNat (0 : UInt8)) == (101 : UInt8)) || ((src.getD i.toNat (0 : UInt8)) == (69 : UInt8)))) then (do
+  let (digits, meta_, i, sawdot, sawdigits, bad, nd, whole, zeros, scanning) ← dec_set.loop1 digits meta_ src n i sawdot sawdigits bad nd whole zeros scanning fuel
+  let eneg : Bool := false
+  let e : UInt64 := (0 : UInt64)
+  let (i, bad, eneg, e) ← (if ((((!bad) && sawdigits) && (decide (i < n))) && (((src.getD i.toNat (0 : UInt8)) == (101 : UInt8)) || ((src.getD i.toNat (0 : UInt8)) == (69 : UInt8)))) then (do
       let i := (i + (1 : UInt32))
-      let esign : Int32 := (1 : Int32)
-      let i ← (if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) == (43 : UInt8))) then (do
+      let (i, eneg) ← (if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) == (43 : UInt8))) then (do
           let i := (i + (1 : UInt32))
-          pure i)
+          pure (i, eneg))
         else (do
-          pure i))
-      let (i, esign) ← (if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) == (45 : UInt8))) then (do
-          let i := (i + (1 : UInt32))
-          let esign := (0 - (1 : Int32))
-          pure (i, esign))
-        else (do
-          pure (i, esign)))
-      let (i, bad, dp) ← (if (((decide (i >= n)) || (decide ((src.getD i.toNat (0 : UInt8)) < (48 : UInt8)))) || (decide ((src.getD i.toNat (0 : UInt8)) > (57 : UInt8)))) then (do
+          let (i, eneg) ← (if ((decide (i < n)) && ((src.getD i.toNat (0 : UInt8)) == (45 : UInt8))) then (do
+              let i := (i + (1 : UInt32))
+              let eneg := true
+              pure (i, eneg))
+            else (do
+              pure (i, eneg)))
+          pure (i, eneg)))
+      let (i, bad, e) ← (if (((decide (i >= n)) || (decide ((src.getD i.toNat (0 : UInt8)) < (48 : UInt8)))) || (decide ((src.getD i.toNat (0 : UInt8)) > (57 : UInt8)))) then (do
           let bad := true
-          pure (i, bad, dp))
+          pure (i, bad, e))
         else (do
-          let e : Int32 := (0 : Int32)
           let (i, e) ← dec_set.loop2 src n i e fuel
-          let dp := (dp + (e * esign))
-          pure (i, bad, dp)))
-      pure (i, bad, dp))
+          pure (i, bad, e)))
+      pure (i, bad, eneg, e))
     else (do
-      pure (i, bad, dp)))
+      pure (i, bad, eneg, e)))
   let meta_ := meta_.setIfInBounds 0 nd
-  let (r1, meta_) ← dec_set_dp meta_ dp fuel
+  let r1 ← dec_point whole zeros e eneg fuel
+  let (r2, meta_) ← dec_set_dp meta_ r1 fuel
   pure ((((!bad) && sawdigits) && (i == n)), digits, meta_)
 
 def dec_float_bits.loop1 (digits : Array UInt8) (meta_ : Array UInt32) (powtab : Array Int32) (bexp : Int32) : Nat → Option (Array UInt8 × Array UInt32 × Int32)
