@@ -289,7 +289,7 @@ run: (dst: [*]u8, x: u8): u32 {
   u32(dst[6])
 }`},
 	// ---- records holding spans ----
-	{name: "record_span_field_local", unchecked: true, source: `
+	{name: "record_span_field_local", refused: "holds a writable span in a record, which is outside the extracted subset", source: `
 Holder: type = struct { data: [*]u8, n: u32 }
 run: (dst: [*]u8, x: u8): u32 {
   local: [4]u8
