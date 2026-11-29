@@ -60,7 +60,11 @@ Storage declared without an initializer holds a sum type's **first variant**
 with a zero payload — tag zero, what the backend's zero-initialized storage
 reads and what the interpreter constructs — so a `[1]NameMonitor` or a
 `[N]NameState` array starts in the declaration's first state before the
-program writes it (`compiler/e2e_protocol_monitor_test.go`).
+program writes it (`compiler/e2e_protocol_monitor_test.go`). That zero
+payload must be a value of the payload's type: a first variant whose
+payload holds a refinement zero does not satisfy needs an explicit
+constructor (`OAK-T0602`, `20-types.md` §12), as does a sum with a function
+value in any payload (`OAK-T0801`).
 
 ## 3. Payload defaults
 
