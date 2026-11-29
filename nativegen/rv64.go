@@ -545,7 +545,7 @@ func compileRV64Body(fn *ast.FunctionStatement, functions map[string]*ast.Functi
 	// The loop header a tail self-call re-enters: after the parameters are
 	// in their homes.
 	prologue = append(prologue, asm.Label{Name: g.head, Line: fn.Token.Line})
-	out.Items = append(prologue, body...)
+	out.Items = pruneUnreachableItems(append(prologue, body...))
 	out.StackArgs = g.stackArgs
 	out.OutgoingArgs = g.outgoing
 	// Clobbers: the scratch registers, and the argument registers a call

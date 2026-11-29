@@ -2924,7 +2924,7 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 	if rotate {
 		body, g.bottomTested = rotateLoops(body)
 	}
-	out.Items = append(prologue, body...)
+	out.Items = pruneUnreachableItems(append(prologue, body...))
 	// Clobbers: the scratch registers, the argument registers a call
 	// writes beyond the bound parameters, and the link register.
 	for r := scratchLow; r <= scratchHigh; r++ {
@@ -3069,6 +3069,72 @@ func compileArm64Pass(fn *ast.FunctionStatement, recursiveGroup []string, scalar
 		facts.loopResultHomes = g.resultHomesCount
 	}
 	return out, g.peakScratch, hoistWanted, nil
+}
+
+// pruneUnreachableItems drops basic-block items that no control path from
+// entry can reach (for example the dead `done:` label and epilogue after an
+// unconditional `while true` loop or unconditional tail jump). Every branch
+// target label inside items is preserved, and normal functions with no dead
+// blocks are returned unchanged.
+func pruneUnreachableItems(items []asm.Item) []asm.Item {
+	if len(items) == 0 {
+		return items
+	}
+	labelIndex := make(map[string]int)
+	for i, item := range items {
+		if lbl, ok := item.(asm.Label); ok {
+			labelIndex[lbl.Name] = i
+		}
+	}
+	reachable := make([]bool, len(items))
+	queue := []int{0}
+	reachable[0] = true
+	enqueue := func(idx int) {
+		if idx >= 0 && idx < len(items) && !reachable[idx] {
+			reachable[idx] = true
+			queue = append(queue, idx)
+		}
+	}
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		switch it := items[i].(type) {
+		case asm.Label:
+			enqueue(i + 1)
+		case asm.Instruction:
+			for _, op := range it.Operands {
+				if sym, ok := op.(asm.Symbol); ok {
+					if target, isLabel := labelIndex[sym.Name]; isLabel {
+						enqueue(target)
+					}
+				}
+			}
+			switch it.Mnemonic {
+			case "b", "ret", "brk", "eret", "j", "ebreak":
+				// Unconditional terminators do not fall through.
+			default:
+				enqueue(i + 1)
+			}
+		default:
+			enqueue(i + 1)
+		}
+	}
+	allReachable := true
+	for _, r := range reachable {
+		if !r {
+			allReachable = false
+			break
+		}
+	}
+	if allReachable {
+		return items
+	}
+	pruned := make([]asm.Item, 0, len(items))
+	for i, item := range items {
+		if reachable[i] {
+			pruned = append(pruned, item)
+		}
+	}
+	return pruned
 }
 
 // copyIn copies a record from the memory a register addresses into a
