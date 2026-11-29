@@ -246,3 +246,32 @@ this shared host. Lowering generated inputs with 4,000 to 68,000 XOR gates
 took 23–30% less CPU, including runs that grew the table several times.
 Use the clause benchmark above to repeat the specification workload.
 [Raw CPU pairs, peak RSS, inputs and binary hashes](gate-table-arm64-2026-11-29.json).
+
+### Variable-map validation and combined solver measurements
+
+Oak validates large maps of independent variable IDs with a 4 KiB bitmap
+for dense ranges and a hash table for wider ranges. The validator alone took
+2.2–3.4 microseconds on the five production inputs, down from 344–734
+microseconds. Standalone calls on small sparse maps took up to 14 nanoseconds
+longer in the recorded run. [Variable-map measurements](variable-map-admission-arm64-2026-11-29.json).
+
+The table compares revision `6d2c86d5` with the growing gate table, variable-map
+validator, streaming proof reader and ARM64 inliner changes together. The
+native backend compiled the four SAT workers listed above. The times are CPU
+for a complete proof request. The last two columns compare each request with
+its baseline in each of 66 alternating pairs on the same Apple M5 Max.
+
+| Specification proof | Before, median ms | After, median ms | Paired CPU reduction | Faster pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Alignment minimality | 6.86 | 5.20 | 23.6% | 66/66 |
+| Subtype completeness | 37.61 | 34.85 | 6.8% | 66/66 |
+| Subtype soundness | 43.19 | 40.18 | 7.3% | 66/66 |
+| Subtraction under bounds | 139.22 | 133.09 | 5.5% | 65/66 |
+| Offset under bound | 122.18 | 115.70 | 5.0% | 64/66 |
+
+Subtype completeness peak RSS went from 29.74 to 13.77 MiB. The default
+hosted C build was faster than the four-worker native build on each final
+workload by median CPU. The short SAT-only controls showed little or
+inconsistent change. Each timed proof reproduced the same stdout and
+independently checked certificate.
+[Two paired batches, backend comparison, SAT controls and memory samples](combined-proof-runtime-arm64-2026-11-29.json).
