@@ -1366,10 +1366,83 @@ func (tc *TypeChecker) recordIndexProof(expr *ast.IndexExpression, arr *ArrayTyp
 	if !isPath || arr == nil {
 		return
 	}
+	if tc.indexMayBeNegative(expr.Index) {
+		return
+	}
 	if !tc.indexUnder(expr.Index, name, arr) {
 		return
 	}
 	tc.recordCheckedIndexProof(expr.Token, name, arr, "index-in-extent", "Oak.ExtentsRefinement.indexUnder_sound")
+}
+
+// indexMayBeNegative reports whether an index may be negative here: it
+// reads a binding or field of signed type that no live fact bounds below
+// by zero. The extent laws are stated over naturals
+// (Oak.ExtentsRefinement.indexUnder_sound quantifies over Nat), so they
+// discharge a signed index only once it is known to be non-negative; an
+// upper bound alone (`i < 4`) kept i = -1 inside the extent, and the
+// unchecked store wrote p.b[-1] over the neighbouring field. A constant
+// and a mask by a non-negative constant carry their own bound.
+func (tc *TypeChecker) indexMayBeNegative(index ast.Expression) bool {
+	if k, isConst := constantIndex(index); isConst {
+		return k < 0
+	}
+	if _, isMasked := maskedIndex(index); isMasked {
+		return false
+	}
+	var paths []string
+	if name, _, isOffset := offsetIndex(index); isOffset {
+		paths = []string{name}
+	} else if name, _, _, isScaled := scaledIndex(index); isScaled {
+		paths = []string{name}
+	} else if first, _, second, _, _, isScaled2 := scaledIndex2(index); isScaled2 {
+		paths = []string{first, second}
+	}
+	for _, path := range paths {
+		if tc.signedPath(path) && !tc.boundedBelowByZero(path) {
+			return true
+		}
+	}
+	return false
+}
+
+// signedPath reports whether a binding or field path (`i`, `p.idx`) has a
+// signed integer type.
+func (tc *TypeChecker) signedPath(path string) bool {
+	parts := strings.Split(path, ".")
+	typ, ok := tc.env.GetType(parts[0])
+	if !ok {
+		return false
+	}
+	for _, field := range parts[1:] {
+		record, isRecord := typ.(*RecordType)
+		if !isRecord {
+			return false
+		}
+		if typ, ok = record.Fields[field]; !ok {
+			return false
+		}
+	}
+	primitive, isPrimitive := typ.(*PrimitiveType)
+	if !isPrimitive {
+		return false
+	}
+	switch normalizePrimitiveName(primitive.Name) {
+	case "i8", "i16", "i32", "i64", "int":
+		return true
+	}
+	return false
+}
+
+// boundedBelowByZero reports a live literal lower bound of at least zero on
+// a binding (`i >= 0`, or a larger bound).
+func (tc *TypeChecker) boundedBelowByZero(path string) bool {
+	for _, fact := range tc.extentFacts {
+		if !fact.dead && fact.kind == factLowerLit && fact.other == path && fact.bound >= 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // provenBelow reports whether the live facts prove `index < bound` for a
