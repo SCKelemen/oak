@@ -129,11 +129,67 @@ theorem move_invalid_destination_atomic (storage : Array UInt8)
       some (.Err .OutOfBounds, storage) := by
   simp [move_within, range_fits, h]
 
-/-- Empty byte sequences compare equal. One fuel step evaluates the loop
+/-- Empty byte sequences are `Equal`. One fuel step evaluates the loop
 guard, independently of the remaining budget. -/
+theorem order_empty (fuel : Nat) :
+    order #[] #[] (fuel + 1) = some .Equal := by
+  simp [order, order.loop1]
+
+/-- Empty byte sequences compare equal in the integer spelling too. -/
 theorem compare_empty (fuel : Nat) :
     compare #[] #[] (fuel + 1) = some 0 := by
-  simp [compare, compare.loop1]
+  simp [compare, order, order.loop1]
+
+/-- `compare` is the -1, 0, 1 spelling of `order`: one scan, two result types. -/
+theorem compare_eq_order (left right : Array UInt8) (fuel : Nat) :
+    compare left right fuel = (order left right fuel).map (fun o =>
+      match o with | .Less => (-1 : Int32) | .Equal => 0 | .Greater => 1) := by
+  simp only [compare, Option.pure_def, Option.bind_eq_bind]
+  cases order left right fuel with
+  | none => rfl
+  | some o => cases o <;> rfl
+
+/-- Lexicographic order, characterized at the first deciding index. With `k`
+the first index at which the bytes differ (or the shorter length when one
+sequence is a prefix of the other), `order` is the unsigned order of the two
+bytes at `k`, or else the order of the lengths. An index of `k` needs at most
+`k + 1` loop-fuel steps. -/
+theorem order_at_stop (left right : Array UInt8) (k : UInt32) (fuel : Nat)
+    (hk : k ≤ (if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
+      else right.size.toUInt32))
+    (hprefix : ∀ j : UInt32, j < k → left.getD j.toNat 0 = right.getD j.toNat 0)
+    (stop : k = (if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
+        else right.size.toUInt32) ∨ left.getD k.toNat 0 ≠ right.getD k.toNat 0)
+    (hf : k.toNat < fuel) :
+    order left right fuel = some
+      (if k < (if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
+          else right.size.toUInt32) then
+        (if left.getD k.toNat 0 < right.getD k.toNat 0 then .Less else .Greater)
+      else if left.size.toUInt32 < right.size.toUInt32 then .Less
+      else if left.size.toUInt32 = right.size.toUInt32 then .Equal
+      else .Greater) := by
+  let n := if left.size.toUInt32 < right.size.toUInt32 then left.size.toUInt32
+    else right.size.toUInt32
+  have run := scan_to (order.loop1 left right n)
+    (fun j => decide (j < n) && (left.getD j.toNat 0 == right.getD j.toNat 0))
+    (fun _ _ => rfl) k (fun j hj => Bool.and_eq_true_iff.mpr
+      ⟨decide_eq_true (UInt32.lt_of_lt_of_le hj hk), beq_iff_eq.mpr (hprefix j hj)⟩)
+    (by rcases stop with h | h
+        · simp [n, ← h]
+        · exact Bool.and_eq_false_iff.mpr (.inr (beq_eq_false_iff_ne.mpr h)))
+    fuel 0 UInt32.zero_le (by simpa using hf)
+  dsimp [n] at run
+  simp [order, run]
+
+/-- A sequence is `Equal` to itself. -/
+theorem order_reflexive (bytes : Array UInt8) (fuel : Nat)
+    (hfit : bytes.size < 2 ^ 32) (hf : bytes.size < fuel) :
+    order bytes bytes fuel = some .Equal := by
+  have hsize : bytes.size.toUInt32.toNat = bytes.size := by
+    simp [Nat.toUInt32, UInt32.toNat_ofNat', Nat.mod_eq_of_lt hfit]
+  have h := order_at_stop bytes bytes bytes.size.toUInt32 fuel (by simp)
+    (fun _ _ => rfl) (.inl (by simp)) (by rw [hsize]; exact hf)
+  simpa using h
 
 /-! ## Successful copies and destination frames
 

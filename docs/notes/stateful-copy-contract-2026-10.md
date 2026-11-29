@@ -74,9 +74,17 @@ Frozen SHA-256 identities:
 | Input | SHA-256 |
 |---|---|
 | Caller file | `b7e0745da1b388e29c281c2f15d89ef4061ab33f1c5eb55f8dda7297d87f95f5` |
-| `stdlib/bytes.oak` | `cc6c98c65c951d24df2c1e307d806069d1b49b91cde40ca78aabeba65233c712` |
-| `stdlib/std.oak` | `10bbc09408ba76fccbac59f06936411e29eff8b81777c788b2b77b8e57eaa0e7` |
-| `BytesExtracted.lean` | `c5a917e2b9d8ee9e8e3bcec0aaecbb609f042fb2143e6a6c577ef8666cab1b0d` |
+| `stdlib/bytes.oak` | `7d64cf6a98d1e55b8f842e04ad16d3f29c074ce3a8f286606a8a03129c97ac59` |
+| `stdlib/std.oak` | `833d4bedc58c9c286ece18ad748ecd31766bf4c63f23e0dca2a88c3eec558ba9` |
+| `BytesExtracted.lean` | `c5061f229827dac9e4f9d4de80023807006990210d2a51a7141e2af9da748493` |
+
+The `stdlib/bytes.oak`, `stdlib/std.oak`, and `BytesExtracted.lean` identities
+were re-frozen on 2026-11-29 when the core prelude gained `Ordering` and
+`bytes` gained `order`, with `compare` derived from it (`docs/spec/84-cmp.md`).
+`copy_into`, `CopyError`, and the `Result[T, E]` template are textually
+unchanged, the extracted `copy_into` and its loop are unchanged, and the
+closure test below still compares the resolved callee body with a fresh parse
+of the package.
 
 `TestStatefulCopySourceClosure` checks embedded bytes against disk and these
 dependency hashes, real module resolution, the production monomorphic

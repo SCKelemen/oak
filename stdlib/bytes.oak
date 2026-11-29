@@ -93,19 +93,23 @@ pub move_within: (storage: [*]u8, dst: u32, src: u32, count: u32): Result[u32, R
   } | { .Err(.OutOfBounds) }
 }
 
-// Unsigned-byte lexicographic order, with a shorter equal prefix first.
-pub compare: (left: []u8, right: []u8): i32 {
+// Unsigned-byte lexicographic comparison as the core Ordering: the first differing
+// byte decides, and otherwise the shorter sequence is Less.
+pub order: (left: []u8, right: []u8): Ordering {
   limit: u32 = len(left) < len(right) ? len(left) | len(right)
-  order: i32 = 0
   i: u32 = 0
-  while i < limit && order == 0 {
-    left[i] < right[i] ? { order = -1 }
-    left[i] > right[i] ? { order = 1 }
+  while i < limit && left[i] == right[i] {
     i = i + u32(1)
   }
-  order == 0 ? {
-    len(left) < len(right) ? { order = -1 }
-    len(left) > len(right) ? { order = 1 }
+  i < limit ? {
+    left[i] < right[i] ? .Less | .Greater
+  } | {
+    len(left) < len(right) ? .Less | (len(left) == len(right) ? .Equal | .Greater)
   }
-  order
 }
+
+// The -1, 0, 1 spelling of `order`, kept for callers that carry an integer.
+pub compare: (left: []u8, right: []u8): i32 = order(left, right) ?
+  | .Less => -1
+  | .Equal => 0
+  | .Greater => 1

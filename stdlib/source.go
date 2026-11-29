@@ -24,6 +24,15 @@ var bytesSource string
 //go:embed bitset.oak
 var bitsetSource string
 
+// cmp is three-way comparison over the core Ordering type: the Ordering
+// algebra, machine-integer compare/min/max/clamp, and the explicit total and
+// partial float orders. It is a library package only (import("cmp")), never
+// spliced into import(std): compare, reverse, and then stay behind the
+// qualifier.
+//
+//go:embed cmp.oak
+var cmpSource string
+
 // endian is the fixed-width integer codec over caller-owned byte storage.
 // The compatibility flat import is derived below.
 //
@@ -404,7 +413,7 @@ var NativeShims = map[string]NativeShim{
 	"ionative": {File: "oak_io_host.c", Source: ioHostShimSource},
 }
 
-// Prelude is the bootstrap core (std.oak): Option, Result, Overflow, and the
+// Prelude is the bootstrap core (std.oak): Option, Result, Ordering, Overflow, and the
 // helpers not yet cut into qualified packages. Every standard library package
 // builds on it unqualified, and the loader splices it into any program that
 // imports a library package.
@@ -427,7 +436,7 @@ var (
 	// a `.` it is a field named like a package (the `Url` record's `path`), so
 	// the leading context is kept and only the qualifier is dropped.
 	qualification     = regexp.MustCompile(`(^|[^.\w])(bytes|bitset|endian|buffer|array_list|unicode|strings|json|filters|hash_table|bitset_algebra|causal_frontier|encoding|sort|varint|random|url|uuid|path|grapheme|float|normalize)\.`)
-	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|compare)\b`)
+	bytesFlatName     = regexp.MustCompile(`\b(RangeError|range_fits|copy_into|equal|find|fill|copy_at|move_within|order|compare)\b`)
 	bitsetFlatName    = regexp.MustCompile(`\b(Error|storage_bytes|contains|set|count_ones)\b`)
 	endianFlatName    = regexp.MustCompile(`\b(Error|read_u16_le|write_u16_le|read_u16_be|write_u16_be|read_u32_le|write_u32_le|read_u32_be|write_u32_be|read_u64_le|write_u64_le|read_u64_be|write_u64_be)\b`)
 	bufferFlatType    = regexp.MustCompile(`\b(Cursor|Error|Builder)\b`)
@@ -460,6 +469,7 @@ func flattenLegacy(text string) string {
 		"bytes.fill", "bytes_fill",
 		"bytes.copy_at", "bytes_copy_at",
 		"bytes.move_within", "bytes_move_within",
+		"bytes.order", "bytes_order",
 		"bytes.compare", "bytes_compare",
 		"bitset.Error", "BitSetError",
 		"bitset.storage_bytes", "bitset_storage_bytes",
@@ -616,6 +626,7 @@ var Packages = map[string]string{
 	"net/grpc/grpctest":    grpcTestSource,
 
 	"bytes":           bytesSource,
+	"cmp":             cmpSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
 	"buffer":          bufferSource,

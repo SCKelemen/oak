@@ -98,6 +98,42 @@ var leanStdlibPackages = []struct {
 	excludeRoots []string
 }{
 	{name: "bytes", file: "BytesExtracted.lean", namespace: "Oak.Stdlib.Bytes"},
+	// cmp's integer operations are templates; the driver instantiates each
+	// at every fixed-width integer the Lean carriers cover (u128 has none).
+	{name: "cmp", file: "CmpExtracted.lean", namespace: "Oak.Stdlib.Cmp", driver: `
+drive_compare_u8: (a: u8, b: u8): Ordering = compare[u8](a, b)
+drive_minimum_u8: (a: u8, b: u8): u8 = minimum[u8](a, b)
+drive_maximum_u8: (a: u8, b: u8): u8 = maximum[u8](a, b)
+drive_clamp_u8: (x: u8, low: u8, high: u8): u8 = clamp[u8](x, low, high)
+drive_compare_u16: (a: u16, b: u16): Ordering = compare[u16](a, b)
+drive_minimum_u16: (a: u16, b: u16): u16 = minimum[u16](a, b)
+drive_maximum_u16: (a: u16, b: u16): u16 = maximum[u16](a, b)
+drive_clamp_u16: (x: u16, low: u16, high: u16): u16 = clamp[u16](x, low, high)
+drive_compare_u32: (a: u32, b: u32): Ordering = compare[u32](a, b)
+drive_minimum_u32: (a: u32, b: u32): u32 = minimum[u32](a, b)
+drive_maximum_u32: (a: u32, b: u32): u32 = maximum[u32](a, b)
+drive_clamp_u32: (x: u32, low: u32, high: u32): u32 = clamp[u32](x, low, high)
+drive_compare_u64: (a: u64, b: u64): Ordering = compare[u64](a, b)
+drive_minimum_u64: (a: u64, b: u64): u64 = minimum[u64](a, b)
+drive_maximum_u64: (a: u64, b: u64): u64 = maximum[u64](a, b)
+drive_clamp_u64: (x: u64, low: u64, high: u64): u64 = clamp[u64](x, low, high)
+drive_compare_i8: (a: i8, b: i8): Ordering = compare[i8](a, b)
+drive_minimum_i8: (a: i8, b: i8): i8 = minimum[i8](a, b)
+drive_maximum_i8: (a: i8, b: i8): i8 = maximum[i8](a, b)
+drive_clamp_i8: (x: i8, low: i8, high: i8): i8 = clamp[i8](x, low, high)
+drive_compare_i16: (a: i16, b: i16): Ordering = compare[i16](a, b)
+drive_minimum_i16: (a: i16, b: i16): i16 = minimum[i16](a, b)
+drive_maximum_i16: (a: i16, b: i16): i16 = maximum[i16](a, b)
+drive_clamp_i16: (x: i16, low: i16, high: i16): i16 = clamp[i16](x, low, high)
+drive_compare_i32: (a: i32, b: i32): Ordering = compare[i32](a, b)
+drive_minimum_i32: (a: i32, b: i32): i32 = minimum[i32](a, b)
+drive_maximum_i32: (a: i32, b: i32): i32 = maximum[i32](a, b)
+drive_clamp_i32: (x: i32, low: i32, high: i32): i32 = clamp[i32](x, low, high)
+drive_compare_i64: (a: i64, b: i64): Ordering = compare[i64](a, b)
+drive_minimum_i64: (a: i64, b: i64): i64 = minimum[i64](a, b)
+drive_maximum_i64: (a: i64, b: i64): i64 = maximum[i64](a, b)
+drive_clamp_i64: (x: i64, low: i64, high: i64): i64 = clamp[i64](x, low, high)
+`},
 	{name: "bitset", file: "BitsetExtracted.lean", namespace: "Oak.Stdlib.Bitset"},
 	{name: "endian", file: "EndianExtracted.lean", namespace: "Oak.Stdlib.Endian", deps: []string{"bytes"}},
 	{name: "buffer", file: "BufferExtracted.lean", namespace: "Oak.Stdlib.Buffer", driver: `
