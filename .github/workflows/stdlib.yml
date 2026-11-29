@@ -82,6 +82,8 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibTime(Source|Native)' -count=1 && go test ./testrunner -run 'TestTimesimExample' -count=1
       - name: Test url
         run: go test ./compiler -run 'TestE2EStdlibUrl' -count=1
+      - name: Test sync
+        run: go test ./compiler -run 'TestE2EStdlibSync|TestStdlibSync' -count=1 && go test ./testrunner -run 'TestSyncExample' -count=1
       - name: Test path
         run: go test ./compiler -run 'TestE2EStdlibPath' -count=1
       - name: Check formatting
@@ -107,6 +109,24 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_package_shards.py' -v
       - name: Test non-compiler packages under the race detector
         run: python3 .github/scripts/package_shards.py "${{ matrix.shard }}"
+
+  # The TLA+ modules of the sync package (spec/tla/sync): TLC for safety and
+  # liveness at 2 to 4 threads, Apalache for the inductive invariants, and
+  # the seeded defects TLC must refute. TLC is the jar pinned by
+  # experiments/verification-poc; Apalache is fetched and checksum-verified
+  # by the script.
+  sync-models:
+    name: Sync TLA+ models (TLC and Apalache)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check the sync models
+        run: sh spec/tla/sync/check.sh
 
   # Retain the original required check name; an always() aggregate must
   # explicitly reject failed, cancelled, and skipped dependencies.

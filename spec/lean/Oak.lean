@@ -292,6 +292,7 @@ import Oak.SailRiscVBridge
 import Oak.Target
 import Oak.Freestanding
 import Oak.Rings
+import Oak.Sync
 import Oak.BinaryCodec
 import Oak.BddComplement
 import Oak.IndexCongruence

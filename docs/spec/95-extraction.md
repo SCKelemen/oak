@@ -534,6 +534,18 @@ laws are proved universally, which are decided, what the faithfulness
 harness covers, and the benchmark ratios — is kept as one table in
 `stdlib/VERIFICATION.md`; this section holds the theorems themselves.
 
+`sync` does not extract: its operations are atomic read-modify-writes, and
+the extractor fails closed on the first one (`call to
+atomic_compare_exchange_acquire_relaxed is outside the extracted subset`).
+`Oak/Sync.lean` is therefore a hand model of the algorithms, in the manner
+of `Oak/Rings.lean`: transition systems whose steps are the package's
+atomic steps, with mutual exclusion and no lost wakeup for the mutex,
+exclusion for the reader-writer mutex, conservation for the semaphore,
+at-most-once for the once cell and the wait group's count proved as
+invariants of every reachable state, and the publication each primitive
+relies on stated over `Oak.HappensBefore`. Nothing relates the compiled
+code to the model but the tests (`stdlib/VERIFICATION.md`, the `sync` row).
+
 `Oak/Stdlib/BytesLaws.lean` proves `copy_into_spec` and `copy_at_spec`:
 for representable array lengths, a source that fits, and fuel above its length,
 each extracted copy returns its length, preserves destination size, and gives

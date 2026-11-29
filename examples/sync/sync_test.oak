@@ -1,0 +1,671 @@
+// Deterministic simulations of the `sync` step machines, run with
+// `oak test examples/sync`. The machines that run on operating-system
+// threads through `syncnative` run here one instruction at a time through
+// `syncsim`: the choice tape picks which actor moves next (within the fair
+// scheduling adapter's bound), which parked actor a wake unparks, and —
+// when the fault bit is drawn — spurious returns from a park. Every
+// scenario checks three things:
+//
+//   safety      the primitive's exclusion or counting invariant, at the
+//               step that would break it
+//   no lost     some unfinished actor is always runnable: an unfinished
+//   wakeup      scenario with every remaining actor parked is a lost wakeup
+//   liveness    under the fair schedule every actor finishes its rounds
+//               within the step budget
+//
+// These are `Property` targets, not `Sim` targets: a `Sim` package may not
+// touch `Atomic` storage (docs/spec/110-testing.md), and exercising the
+// atomic state words is the point. One thread executes every step, so the
+// interleavings explored are those of whole steps under sequential
+// consistency — the model `Oak.Sync` (spec/lean) proves the invariants
+// for — not weak-memory executions; the orderings are exercised by the
+// pthread stress tests under ThreadSanitizer (compiler/e2e_stdlib_sync_test.go).
+package main
+
+import("sync")
+import("syncsim")
+import(testing)
+
+STEP_BUDGET: u32 = 20000
+
+// pick makes one scheduling decision: an injected spurious return, then
+// the tape's choice among the actors that are neither finished nor parked.
+// Answers len(actors) when none is runnable.
+pick: (lot: [*]syncsim.SimLot, actors: [*]syncsim.SimActor, sched: [*]SimSched, waits: [*]u32, choices: [*]TestChoices, data: []u8, finished: u32): u32 {
+  syncsim.lot_spurious(lot, actors, choices, data)
+  everyone: u32 = (u32(1) << len(actors)) - u32(1)
+  runnable: u32 = everyone - (finished | syncsim.lot_parked(actors))
+  sim_sched_pick(sched, waits, choices, data, runnable)
+}
+
+// fresh is a waiter for a new attempt. Three times in four the tape hands
+// it an exhausted spin budget, so it asks to park at its first failed
+// look instead of after `limit` turns — without that, a fair schedule
+// lets the holder finish long before anyone reaches the parking protocol.
+fresh: (want: u32, limit: u32, choices: [*]TestChoices, data: []u8): sync.Waiter {
+  w: sync.Waiter = sync.waiter(want)
+  test_range(choices, data, u32(0), u32(3)) != u32(0) ? { w.spins = limit }
+  w
+}
+
+classify_lot: (lot: [*]syncsim.SimLot): () {
+  lot[0].parks > u32(0) ? { testing_classify(u32(810)) }
+  lot[0].declined > u32(0) ? { testing_classify(u32(811)) }
+  lot[0].empty_wakes > u32(0) ? { testing_classify(u32(812)) }
+  lot[0].spurious > u32(0) ? { testing_classify(u32(813)) }
+}
+
+// mutex_turn gives actor `id` one turn at locking `m`: its pending port
+// call if it has one, otherwise one step of the machine. True when the
+// lock is taken.
+mutex_turn: (lot: [*]syncsim.SimLot, epochs: [*]u32, actors: [*]syncsim.SimActor, id: u32, m: [*]sync.Mutex, w: [*]sync.Waiter, key: u64, choices: [*]TestChoices, data: []u8): Bool {
+  syncsim.lot_settle(lot, epochs, actors, id, choices, data) ? { false } | {
+    syncsim.lot_drive(lot, epochs, actors, id, sync.mutex_lock_step(m, w), key, w)
+  }
+}
+
+// A fixed schedule through the parking protocol: B parks behind A, A's
+// unlock asks for a wake, and until that wake is delivered B stays parked
+// — the state a scenario reports as a lost wakeup. 8100 the lock is
+// exclusive, 8101 B parked, 8102 the unlock asked for a wake, 8103 the
+// undelivered wake leaves B parked, 8104 the wake unparks B, 8105 B then
+// takes the lock.
+TestMutexParkAndWake: (): () {
+  ms: [1]sync.Mutex
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [2]syncsim.SimActor
+  wa: [1]sync.Waiter
+  wb: [1]sync.Waiter
+  tape: [1]TestChoices
+  zeros: [4]u8
+  m: [*]sync.Mutex = span(&ms)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  a: [*]sync.Waiter = span(&wa)
+  b: [*]sync.Waiter = span(&wb)
+  choices: [*]TestChoices = span(&tape)
+  data: []u8 = view(&zeros)
+  syncsim.lot_init(lot, epochs, actors, u32(0))
+  key: u64 = sync.mutex_key_install(m, syncsim.lot_key(lot, epochs))
+  test_check(mutex_turn(lot, epochs, actors, u32(0), m, a, key, choices, data), u32(8100))
+  steps: u32 = u32(0)
+  while syncsim.lot_parked(actors) == u32(0) && steps < u32(200) {
+    test_check(!mutex_turn(lot, epochs, actors, u32(1), m, b, key, choices, data), u32(8100))
+    steps = steps + u32(1)
+  }
+  test_check(syncsim.lot_parked(actors) == u32(2), u32(8101))
+  test_check(sync.mutex_unlock(m), u32(8102))
+  test_check(syncsim.lot_parked(actors) == u32(2), u32(8103))
+  test_check(syncsim.lot_wake(lot, epochs, actors, key, u32(1), choices, data) == u32(1), u32(8104))
+  test_check(syncsim.lot_parked(actors) == u32(0), u32(8104))
+  taken: Bool = false
+  steps = u32(0)
+  while !taken && steps < u32(10) {
+    taken = mutex_turn(lot, epochs, actors, u32(1), m, b, key, choices, data)
+    steps = steps + u32(1)
+  }
+  test_check(taken && sync.mutex_is_locked(m), u32(8105))
+}
+
+// The race the ticket exists for: the unlock and its wake land after B
+// has marked the state contended and before B's commit. The commit must
+// decline rather than park. 8106 B's commit is pending, 8107 the commit
+// declined and B is runnable, 8108 B takes the lock.
+TestMutexWakeBeforeCommit: (): () {
+  ms: [1]sync.Mutex
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [2]syncsim.SimActor
+  wa: [1]sync.Waiter
+  wb: [1]sync.Waiter
+  tape: [1]TestChoices
+  zeros: [4]u8
+  m: [*]sync.Mutex = span(&ms)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  a: [*]sync.Waiter = span(&wa)
+  b: [*]sync.Waiter = span(&wb)
+  choices: [*]TestChoices = span(&tape)
+  data: []u8 = view(&zeros)
+  syncsim.lot_init(lot, epochs, actors, u32(0))
+  key: u64 = sync.mutex_key_install(m, syncsim.lot_key(lot, epochs))
+  test_check(mutex_turn(lot, epochs, actors, u32(0), m, a, key, choices, data), u32(8100))
+  steps: u32 = u32(0)
+  while actors[1].pending != u32(1) && steps < u32(200) {
+    test_check(!mutex_turn(lot, epochs, actors, u32(1), m, b, key, choices, data), u32(8100))
+    steps = steps + u32(1)
+  }
+  test_check(actors[1].pending == u32(1), u32(8106))
+  // A unlocks and wakes: nobody is parked yet, the epoch moves.
+  test_check(sync.mutex_unlock(m), u32(8102))
+  test_check(syncsim.lot_wake(lot, epochs, actors, key, u32(1), choices, data) == u32(0), u32(8106))
+  // B's commit, with the ticket taken before the wake, declines.
+  test_check(!mutex_turn(lot, epochs, actors, u32(1), m, b, key, choices, data), u32(8107))
+  test_check(syncsim.lot_parked(actors) == u32(0) && lot[0].declined == u32(1), u32(8107))
+  taken: Bool = false
+  steps = u32(0)
+  while !taken && steps < u32(10) {
+    taken = mutex_turn(lot, epochs, actors, u32(1), m, b, key, choices, data)
+    steps = steps + u32(1)
+  }
+  test_check(taken, u32(8108))
+}
+
+// Three actors, three rounds each, of lock / read the plain counter /
+// write it back plus one / unlock / wake. 8110 two actors inside at once,
+// 8111 lost wakeup, 8112 an actor did not finish within the budget, 8113
+// an update was lost.
+PropertyMutexInterleavings: (data: []u8): () {
+  ms: [1]sync.Mutex
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [3]syncsim.SimActor
+  ws: [3]sync.Waiter
+  ss: [1]SimSched
+  wt: [3]u32
+  phase: [3]u32
+  rounds: [3]u32
+  local: [3]u64
+  tape: [1]TestChoices
+  m: [*]sync.Mutex = span(&ms)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  key: u64 = sync.mutex_key_install(m, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(3), u32(4))
+  i: u32 = u32(0)
+  while i < u32(3) {
+    waiters[i] = fresh(u32(0), sync.MUTEX_SPINS, choices, data)
+    i = i + u32(1)
+  }
+  counter: u64 = u64(0)
+  inside: u32 = u32(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(7) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(3) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      p: u32 = phase[a]
+      p == u32(0) ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.mutex_lock_step(m, w), key, w) ? {
+          test_check(inside == u32(0), u32(8110))
+          inside = inside + u32(1)
+          phase[a] = u32(1)
+        }
+      }
+      p == u32(1) ? {
+        local[a] = counter
+        phase[a] = u32(2)
+      }
+      p == u32(2) ? {
+        counter = local[a] + u64(1)
+        inside = inside - u32(1)
+        phase[a] = u32(3)
+      }
+      p == u32(3) ? {
+        sync.mutex_unlock(m) ? { phase[a] = u32(4) } | { phase[a] = u32(5) }
+      }
+      p == u32(4) ? {
+        ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, u32(1), choices, data)
+        phase[a] = u32(5)
+      }
+      p == u32(5) ? {
+        rounds[a] = rounds[a] + u32(1)
+        rounds[a] == u32(3) ? { finished = finished | (u32(1) << a) } | {
+          waiters[a] = fresh(u32(0), sync.MUTEX_SPINS, choices, data)
+          phase[a] = u32(0)
+        }
+      }
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8111))
+  test_liveness(finished == u32(7), u32(8112))
+  test_check(counter == u64(9) && !sync.mutex_is_locked(m), u32(8113))
+  classify_lot(lot)
+}
+
+// Four actors over two permits; actor 0 takes two at a time, the others
+// one. 8120 more permits held than exist, 8121 lost wakeup, 8122 an actor
+// did not finish, 8123 permits held plus permits available is not two.
+PropertySemaphoreInterleavings: (data: []u8): () {
+  sm: [1]sync.Semaphore
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [4]syncsim.SimActor
+  ws: [4]sync.Waiter
+  ss: [1]SimSched
+  wt: [4]u32
+  phase: [4]u32
+  rounds: [4]u32
+  owed: [4]Bool
+  tape: [1]TestChoices
+  s: [*]sync.Semaphore = span(&sm)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  sync.sem_init(s, u32(2))
+  key: u64 = sync.sem_key_install(s, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(4), u32(4))
+  i: u32 = u32(0)
+  while i < u32(4) {
+    waiters[i] = fresh(i == u32(0) ? u32(2) | u32(1), sync.SEM_SPINS, choices, data)
+    i = i + u32(1)
+  }
+  held: u32 = u32(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(15) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(4) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      want: u32 = a == u32(0) ? u32(2) | u32(1)
+      p: u32 = phase[a]
+      p == u32(0) ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.sem_acquire_step(s, w), key, w) ? {
+          held = held + want
+          test_check(held <= u32(2), u32(8120))
+          phase[a] = u32(1)
+        }
+      }
+      p == u32(1) ? {
+        held = held - want
+        owed[a] = sync.sem_release(s, want)
+        owed[a] ? { phase[a] = u32(2) } | { phase[a] = u32(3) }
+      }
+      p == u32(2) ? {
+        ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data)
+        phase[a] = u32(3)
+      }
+      p == u32(3) ? {
+        rounds[a] = rounds[a] + u32(1)
+        rounds[a] == u32(2) ? { finished = finished | (u32(1) << a) } | {
+          waiters[a] = fresh(want, sync.SEM_SPINS, choices, data)
+          phase[a] = u32(0)
+        }
+      }
+      test_check(held + sync.sem_available(s) == u32(2), u32(8123))
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8121))
+  test_liveness(finished == u32(15), u32(8122))
+  test_check(sync.sem_available(s) == u32(2), u32(8123))
+  classify_lot(lot)
+}
+
+// sem_turn gives actor `id` one turn at acquiring: its pending port call
+// if it has one, otherwise one step. True when the permits are taken.
+sem_turn: (lot: [*]syncsim.SimLot, epochs: [*]u32, actors: [*]syncsim.SimActor, id: u32, s: [*]sync.Semaphore, w: [*]sync.Waiter, key: u64, choices: [*]TestChoices, data: []u8): Bool {
+  syncsim.lot_settle(lot, epochs, actors, id, choices, data) ? { false } | {
+    syncsim.lot_drive(lot, epochs, actors, id, sync.sem_acquire_step(s, w), key, w)
+  }
+}
+
+// Why a release wakes every waiter rather than as many as it returned
+// permits. Both
+// permits are held; actor 0 parks wanting two, actor 1 parks wanting one.
+// One permit comes back. Waking a single waiter could pick actor 0, which
+// cannot proceed, and leave actor 1 asleep beside a free permit for as
+// long as the other holder keeps its permit. 8124 both parked, 8125 the
+// release asks for a wake, 8126 both are unparked, 8127 actor 1 takes
+// the permit and actor 0 parks again.
+TestSemaphoreWideWaiterDoesNotAbsorbWake: (): () {
+  sm: [1]sync.Semaphore
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [2]syncsim.SimActor
+  w0: [1]sync.Waiter
+  w1: [1]sync.Waiter
+  tape: [1]TestChoices
+  zeros: [4]u8
+  s: [*]sync.Semaphore = span(&sm)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  wide: [*]sync.Waiter = span(&w0)
+  unit: [*]sync.Waiter = span(&w1)
+  choices: [*]TestChoices = span(&tape)
+  data: []u8 = view(&zeros)
+  syncsim.lot_init(lot, epochs, actors, u32(0))
+  sync.sem_init(s, u32(2))
+  key: u64 = sync.sem_key_install(s, syncsim.lot_key(lot, epochs))
+  test_check(sync.sem_try_acquire(s, u32(1)) && sync.sem_try_acquire(s, u32(1)), u32(8124))
+  wide[0] = sync.waiter(u32(2))
+  unit[0] = sync.waiter(u32(1))
+  steps: u32 = u32(0)
+  while syncsim.lot_parked(actors) != u32(3) && steps < u32(400) {
+    !actors[0].parked ? { test_check(!sem_turn(lot, epochs, actors, u32(0), s, wide, key, choices, data), u32(8124)) }
+    !actors[1].parked ? { test_check(!sem_turn(lot, epochs, actors, u32(1), s, unit, key, choices, data), u32(8124)) }
+    steps = steps + u32(1)
+  }
+  test_check(syncsim.lot_parked(actors) == u32(3), u32(8124))
+  test_check(sync.sem_release(s, u32(1)), u32(8125))
+  test_check(syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data) == u32(2), u32(8126))
+  taken: Bool = false
+  steps = u32(0)
+  while !taken && steps < u32(10) {
+    taken = sem_turn(lot, epochs, actors, u32(1), s, unit, key, choices, data)
+    steps = steps + u32(1)
+  }
+  test_check(taken && sync.sem_available(s) == u32(0), u32(8127))
+  steps = u32(0)
+  while !actors[0].parked && steps < u32(10) {
+    test_check(!sem_turn(lot, epochs, actors, u32(0), s, wide, key, choices, data), u32(8127))
+    steps = steps + u32(1)
+  }
+  test_check(actors[0].parked, u32(8127))
+}
+
+// Two writers and two readers over a plain pair the writers update in two
+// steps. 8130 a writer entered with anyone inside, 8131 a reader entered
+// with a writer inside, 8132 a reader saw the pair torn, 8133 lost
+// wakeup, 8134 an actor did not finish, 8135 a write was lost.
+PropertyRwMutexInterleavings: (data: []u8): () {
+  ms: [1]sync.RwMutex
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [4]syncsim.SimActor
+  ws: [4]sync.Waiter
+  ss: [1]SimSched
+  wt: [4]u32
+  phase: [4]u32
+  rounds: [4]u32
+  seen: [4]u64
+  owed: [4]u32
+  tape: [1]TestChoices
+  m: [*]sync.RwMutex = span(&ms)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  key: u64 = sync.rw_key_install(m, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(4), u32(4))
+  i: u32 = u32(0)
+  while i < u32(4) {
+    waiters[i] = fresh(u32(0), sync.RW_SPINS, choices, data)
+    i = i + u32(1)
+  }
+  first: u64 = u64(0)
+  second: u64 = u64(0)
+  writers: u32 = u32(0)
+  readers: u32 = u32(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(15) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(4) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      writer: Bool = a < u32(2)
+      p: u32 = phase[a]
+      p == u32(0) && writer ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.rw_write_lock_step(m, w), key, w) ? {
+          test_check(writers == u32(0) && readers == u32(0), u32(8130))
+          writers = writers + u32(1)
+          phase[a] = u32(1)
+        }
+      }
+      p == u32(0) && !writer ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.rw_read_lock_step(m, w), key, w) ? {
+          test_check(writers == u32(0), u32(8131))
+          readers = readers + u32(1)
+          phase[a] = u32(1)
+        }
+      }
+      p == u32(1) && writer ? {
+        first = first + u64(1)
+        phase[a] = u32(2)
+      }
+      p == u32(1) && !writer ? {
+        seen[a] = first
+        phase[a] = u32(2)
+      }
+      p == u32(2) && writer ? {
+        second = second + u64(1)
+        writers = writers - u32(1)
+        owed[a] = sync.rw_write_unlock(m)
+        phase[a] = u32(3)
+      }
+      p == u32(2) && !writer ? {
+        test_check(seen[a] == second, u32(8132))
+        readers = readers - u32(1)
+        owed[a] = sync.rw_read_unlock(m) ? sync.RW_WAKE_WRITER | u32(0)
+        phase[a] = u32(3)
+      }
+      p == u32(3) ? {
+        (owed[a] & sync.RW_WAKE_WRITER) != u32(0) ? {
+          ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key + u64(1), u32(1), choices, data)
+        }
+        phase[a] = u32(4)
+      }
+      p == u32(4) ? {
+        (owed[a] & sync.RW_WAKE_READERS) != u32(0) ? {
+          ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data)
+        }
+        phase[a] = u32(5)
+      }
+      p == u32(5) ? {
+        rounds[a] = rounds[a] + u32(1)
+        rounds[a] == u32(2) ? { finished = finished | (u32(1) << a) } | {
+          waiters[a] = fresh(u32(0), sync.RW_SPINS, choices, data)
+          phase[a] = u32(0)
+        }
+      }
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8133))
+  test_liveness(finished == u32(15), u32(8134))
+  test_check(first == u64(4) && second == u64(4) && sync.rw_readers(m) == u32(0) && !sync.rw_is_write_locked(m), u32(8135))
+  classify_lot(lot)
+}
+
+// Four actors race to initialize. 8140 the initializer ran twice, 8141 an
+// actor returned before the initializer completed, 8142 lost wakeup, 8143
+// an actor did not finish, 8144 the initializer never ran.
+PropertyOnceInterleavings: (data: []u8): () {
+  os: [1]sync.Once
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [4]syncsim.SimActor
+  ws: [4]sync.Waiter
+  ss: [1]SimSched
+  wt: [4]u32
+  phase: [4]u32
+  owed: [4]u32
+  tape: [1]TestChoices
+  o: [*]sync.Once = span(&os)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  key: u64 = sync.once_key_install(o, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(4), u32(4))
+  runs: u32 = u32(0)
+  value: u64 = u64(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(15) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(4) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      p: u32 = phase[a]
+      p == u32(0) ? {
+        next: u32 = sync.once_try_begin(o) ? | .Run => u32(1) | .Ready => u32(5) | .Busy => u32(4)
+        phase[a] = next
+      }
+      p == u32(1) ? {
+        runs = runs + u32(1)
+        test_check(runs == u32(1), u32(8140))
+        value = u64(7)
+        phase[a] = u32(2)
+      }
+      p == u32(2) ? {
+        sync.once_complete(o) ? { phase[a] = u32(3) } | { phase[a] = u32(5) }
+      }
+      p == u32(3) ? {
+        ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data)
+        phase[a] = u32(5)
+      }
+      p == u32(4) ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.once_wait_step(o, w), key, w) ? { phase[a] = u32(5) }
+      }
+      p == u32(5) ? {
+        test_check(value == u64(7) && sync.once_is_done(o), u32(8141))
+        finished = finished | (u32(1) << a)
+      }
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8142))
+  test_liveness(finished == u32(15), u32(8143))
+  test_check(runs == u32(1), u32(8144))
+  classify_lot(lot)
+}
+
+// Three tasks and two waiters. 8150 a waiter returned before every task
+// was done, 8151 lost wakeup, 8152 an actor did not finish, 8153 the count
+// did not return to zero.
+PropertyWaitGroupInterleavings: (data: []u8): () {
+  gs: [1]sync.WaitGroup
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [5]syncsim.SimActor
+  ws: [5]sync.Waiter
+  ss: [1]SimSched
+  wt: [5]u32
+  phase: [5]u32
+  tape: [1]TestChoices
+  g: [*]sync.WaitGroup = span(&gs)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  key: u64 = sync.wg_key_install(g, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(5), u32(8))
+  sync.wg_add(g, u32(3))
+  done: u32 = u32(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(31) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(5) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      task: Bool = a < u32(3)
+      p: u32 = phase[a]
+      p == u32(0) && task ? {
+        done = done + u32(1)
+        phase[a] = u32(1)
+      }
+      p == u32(1) && task ? {
+        sync.wg_done(g) ? { phase[a] = u32(2) } | { finished = finished | (u32(1) << a) }
+      }
+      p == u32(2) && task ? {
+        ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data)
+        finished = finished | (u32(1) << a)
+      }
+      p == u32(0) && !task ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.wg_wait_step(g, w), key, w) ? {
+          test_check(done == u32(3) && sync.wg_count(g) == u32(0), u32(8150))
+          finished = finished | (u32(1) << a)
+        }
+      }
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8151))
+  test_liveness(finished == u32(31), u32(8152))
+  test_check(sync.wg_count(g) == u32(0), u32(8153))
+  classify_lot(lot)
+}
+
+// Three waiters and one setter, which writes the plain value and then
+// sets the event. 8160 a waiter returned before the set, 8161 lost
+// wakeup, 8162 an actor did not finish.
+PropertyEventInterleavings: (data: []u8): () {
+  ev: [1]sync.Event
+  ls: [1]syncsim.SimLot
+  es: [8]u32
+  as: [4]syncsim.SimActor
+  ws: [4]sync.Waiter
+  ss: [1]SimSched
+  wt: [4]u32
+  phase: [4]u32
+  tape: [1]TestChoices
+  e: [*]sync.Event = span(&ev)
+  lot: [*]syncsim.SimLot = span(&ls)
+  epochs: [*]u32 = span(&es)
+  actors: [*]syncsim.SimActor = span(&as)
+  waiters: [*]sync.Waiter = span(&ws)
+  sched: [*]SimSched = span(&ss)
+  waits: [*]u32 = span(&wt)
+  choices: [*]TestChoices = span(&tape)
+  syncsim.lot_init(lot, epochs, actors, u32(test_byte(choices, data)) & syncsim.SYNCSIM_SPURIOUS)
+  key: u64 = sync.event_key_install(e, syncsim.lot_key(lot, epochs))
+  sim_sched_init(sched, waits, u32(4), u32(4))
+  value: u64 = u64(0)
+  finished: u32 = u32(0)
+  steps: u32 = u32(0)
+  stuck: Bool = false
+  while finished != u32(15) && steps < STEP_BUDGET && !stuck {
+    a: u32 = pick(lot, actors, sched, waits, choices, data, finished)
+    a >= u32(4) ? { stuck = true } | { syncsim.lot_settle(lot, epochs, actors, a, choices, data) ? { } | {
+      setter: Bool = a == u32(3)
+      p: u32 = phase[a]
+      p == u32(0) && setter ? {
+        value = u64(9)
+        phase[a] = u32(1)
+      }
+      p == u32(1) && setter ? {
+        sync.event_set(e) ? { phase[a] = u32(2) } | { finished = finished | (u32(1) << a) }
+      }
+      p == u32(2) && setter ? {
+        ignored: u32 = syncsim.lot_wake(lot, epochs, actors, key, sync.WAKE_ALL, choices, data)
+        finished = finished | (u32(1) << a)
+      }
+      p == u32(0) && !setter ? {
+        w: [*]sync.Waiter = waiters[a:a + u32(1)]
+        syncsim.lot_drive(lot, epochs, actors, a, sync.event_wait_step(e, w), key, w) ? {
+          test_check(value == u64(9) && sync.event_is_set(e), u32(8160))
+          finished = finished | (u32(1) << a)
+        }
+      }
+    } }
+    steps = steps + u32(1)
+  }
+  test_check(!stuck, u32(8161))
+  test_liveness(finished == u32(15), u32(8162))
+  classify_lot(lot)
+}
