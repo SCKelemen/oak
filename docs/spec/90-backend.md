@@ -89,7 +89,12 @@ Freestanding RISC-V objects are compiled with the medium-any code model
 so they link at the user's address (RAM at `0x80000000` on the `virt`
 machines). The asm lane reads the same processor: an rv64 unit that uses the
 vector extension needs a `--cpu` with V, and units compress under C
-(`94-assembler.md` §9).
+(`94-assembler.md` §9). So does atomic admission: the freestanding RISC-V
+defaults are RV64IM and RV32IM, without the A extension, and a program that
+declares an atomic cell is refused for them by Oak against the cell
+(`OAK-R0402`), naming the extension and `--cpu generic_rv64+m+a`; the
+hosted `linux/riscv64` baseline is `rv64gc`, which has it
+(`69-riscv-memory-refinement.md` §3).
 
 The compiler emits the same C translation unit for every target; what the
 target decides is:
@@ -193,7 +198,9 @@ are always lock-free (`65-machine-memory.md` §6), so a `--cpu cortex_m0`
 build of a program with a `u32` fetch-add fails in the C compiler rather
 than pulling a locked `__atomic_fetch_add_4` from libatomic;
 `-DOAK_ATOMIC_ACCEPT_LOCKED` in `OAK_CFLAGS` accepts the fallback
-knowingly. A freestanding program prints through `import("host")`
+knowingly. For a RISC-V processor known to lack the A extension the same
+refusal is Oak's own located diagnostic, before any C compiler runs
+(`69-riscv-memory-refinement.md` §3). A freestanding program prints through `import("host")`
 (`stdlib/host.oak`: `host_write` hands a view to the hook below through a
 null-checked shim) and manages bounded object storage through
 `import("slab")` (`stdlib/slab.oak`; `60-effects-allocation.md` §7) — the

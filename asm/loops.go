@@ -28,6 +28,7 @@ import (
 	"math/bits"
 	"os"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -181,6 +182,15 @@ func invariantEntryTests(items []Item, labels map[string]int, end, exitLabel, he
 	return start
 }
 
+// These integer tests update NZCV and leave every operand register intact.
+func integerFlagsOnly(mnemonic string) bool {
+	switch mnemonic {
+	case "cmp", "cmn", "tst", "ccmp", "ccmn":
+		return true
+	}
+	return false
+}
+
 // writesRegisterIn reports whether an instruction in items [from, to]
 // writes general register reg: a destination, a pair load's second, a
 // writeback base, or a call's caller-saved clobber.
@@ -199,7 +209,7 @@ func writesRegisterIn(items []Item, from, to, reg int) bool {
 		if mem, isMem := instr.Operands[len(instr.Operands)-1].(Memory); isMem && mem.Mode != MemOffset && mem.Base.Num == reg {
 			return true
 		}
-		if instr.Mnemonic == "cmp" || instr.Mnemonic == "cmn" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
+		if integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) {
 			continue
 		}
 		n := 1
@@ -1175,7 +1185,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for at := shape.header + 1; at < shape.bodyEnd; at++ {
 		instr, isInstr := x.items[at].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || len(instr.Operands) == 0 {
 			continue
 		}
 		if instr.Mnemonic == "bl" || instr.Mnemonic == "call" {
@@ -1222,7 +1232,7 @@ func (x *pathExecutor) summarizeLoop(shape loopShape, exit Instruction, state *s
 	}
 	for i := shape.bodyStart; i < shape.bodyEnd; i++ {
 		instr, isInstr := x.items[i].(Instruction)
-		if !isInstr || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
+		if !isInstr || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic) || isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || len(instr.Operands) == 0 {
 			continue // no register written: compares, branches, stores
 		}
 		dest, isReg := instr.Operands[0].(Register)
@@ -2609,7 +2619,7 @@ func (x *pathExecutor) callCarriedResults(shape loopShape, resultRegs []int) map
 		}
 		reads := instr.Operands
 		writes := false
-		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || instr.Mnemonic == "cmp" || instr.Mnemonic == "tst" || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
+		if !(isStoreMnemonic(instr.Mnemonic) || rv64Stores[instr.Mnemonic] != 0 || integerFlagsOnly(instr.Mnemonic) || isConditionalBranch(instr.Mnemonic) || isUnconditionalJump(instr.Mnemonic)) {
 			reads = instr.Operands[1:]
 			writes = true
 		}
@@ -3369,13 +3379,19 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// The Oak path condition at the loop (an arm the loop sits in): a call
 	// summary's callee loops carry it as their reaching condition, with the
 	// machine's path at the call (summarizeCall).
-	ev := &loopEvent{index: lo.loopBase + len(lo.loops) + 1, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, oakPath: lo.path}
+	ev := &loopEvent{index: lo.loopBase + len(lo.loops) + 1, header: map[string]*term{}, fresh: map[string]*term{}, width: map[string]int{}, next: map[string]*term{}, floats: map[string]bool{}, oakPath: lo.path}
 	if n := len(lo.loopStack); n > 0 {
 		ev.parent = lo.loopStack[n-1]
 	}
 	var carried []string
 	for name := range assigned {
 		if !declared[name] {
+			if view, ok := lo.views[name]; ok {
+				// A view may reach any leaf of its owner, even when
+				// the loop also writes the owner at a literal index.
+				name = view.owner
+				assignedPaths[name] = []string{name}
+			}
 			carried = append(carried, name)
 		}
 	}
@@ -3385,16 +3401,7 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 	// with the term each held at the header; they must hold it still after
 	// the body (checked below), else the event fails closed.
 	uncarried := map[string]*term{}
-	for _, name := range carried {
-		if view, isView := lo.views[name]; isView {
-			// A store through a view: its owner is the carried aggregate,
-			// whole (the view reaches any of its leaves).
-			if aggregates[view.owner] {
-				continue
-			}
-			name = view.owner
-			assignedPaths[name] = []string{name}
-		}
+	for _, name := range slices.Compact(carried) {
 		local, isLocal := lo.locals[name]
 		if !isLocal {
 			if _, isSpan := lo.spans[name]; isSpan {
@@ -3422,6 +3429,9 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 				leaf := leaves[path]
 				ev.vars = append(ev.vars, path)
 				ev.width[path] = leaf.typ.width
+				if leaf.typ.float {
+					ev.floats[path] = true
+				}
 				ev.header[path] = leaf.scalar
 				fresh := paramTerm(ev.freshName(path), leaf.typ.width)
 				lo.fresh[fresh.name] = leaf.typ.width
@@ -3434,9 +3444,6 @@ func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
 		ev.width[name] = local.width
 		ev.header[name] = local.value
 		if _, isFloat := lo.floats[name]; isFloat {
-			if ev.floats == nil {
-				ev.floats = map[string]bool{}
-			}
 			ev.floats[name] = true
 		}
 		fresh := paramTerm(ev.freshName(name), local.width)
@@ -3889,8 +3896,8 @@ func assignedLocalsInArms(match *ast.MatchExpression, into map[string]bool) {
 
 // assignedFieldPaths collects, for each local a loop body assigns into, the
 // access paths of the assignments: the local itself for `r = …`, `r.f` for
-// `r.f = …` and for `r.f[i] = …` (the element index is dynamic: the whole
-// field), `r.f.g` through nested fields — the same scopes assignedLocals
+// `r.f = …` and for `r.f[i] = …` with a dynamic index, and the precise
+// leaf for literal indices and nested fields — the same scopes assignedLocals
 // walks (nested loops, the arms of statement conditionals).
 func assignedFieldPaths(body *ast.BlockStatement, into map[string][]string) {
 	if body == nil {
@@ -3927,8 +3934,8 @@ func assignedFieldPathsInArms(match *ast.MatchExpression, into map[string][]stri
 }
 
 // indexFieldPath is the root local of an assignment target and the static
-// field path from it: `r.f.g` for `r.f.g = …`, `r.f` for `r.f[i] = …` and
-// for `r.f[i].x = …` (past an element index the path is the array field).
+// path from it. A literal subscript selects one element. A dynamic
+// subscript stops the path at the array because any element may change.
 func indexFieldPath(e ast.Expression) (root string, path string) {
 	var chain []*ast.IndexExpression
 	for e != nil {
@@ -3948,11 +3955,14 @@ func indexFieldPath(e ast.Expression) (root string, path string) {
 	}
 	path = root
 	for k := len(chain) - 1; k >= 0; k-- {
-		field, isField := chain[k].Index.(*ast.Identifier)
-		if !chain[k].Dot || !isField {
-			break // an element index: the whole array field from here
+		index := chain[k]
+		if field, ok := index.Index.(*ast.Identifier); index.Dot && ok {
+			path += "." + field.Value
+		} else if literal, ok := index.Index.(*ast.IntegerLiteral); !index.Dot && ok && literal.Value >= 0 {
+			path += fmt.Sprintf("[%d]", literal.Value)
+		} else {
+			break
 		}
-		path += "." + field.Value
 	}
 	return root, path
 }
@@ -6929,6 +6939,17 @@ func impliesEqualDepthUncached(premise, a, b *term, widthOf func(string) int, bu
 		}
 		return false, true
 	}
+	// A successful split proves the equality under both possible guard
+	// values. Unsettled cases leave the ordinary proof search available.
+	if depth == 0 && branching && budget.loop && !budget.optimistic {
+		if guard := loopMemoryReadGuard(a); guard != nil {
+			if holds, decided := budget.bounded(optimisticNodeBudget, func(attempt *nodeBudget) (bool, bool) {
+				return splitDecideOn(premise, a, b, guard, widthOf, attempt, depth)
+			}); holds && decided {
+				return true, true
+			}
+		}
+	}
 	if premise.kind != termConst && termSize(a, map[*term]int{})+termSize(b, map[*term]int{}) <= smallSides {
 		// Small sides may agree without any premise (`g < n` against
 		// `¬(g ≥ n)`, a loop's continue conditions): decided on their own
@@ -8184,6 +8205,23 @@ func laneTests(t *term) (lanes []*term, negated bool, ok bool) {
 		return nil, false, false
 	}
 	return lanes, negated, true
+}
+
+const loopReadChoiceNodeLimit = 512
+
+// A loop that reads values through a second memory read can carry both the
+// entry and loop memories under the same input test. Splitting this small
+// predicate avoids a separate alias decision for each possible combination
+// of nested reads. Limit the search to modest terms and a plain input test.
+func loopMemoryReadGuard(t *term) *term {
+	if _, large := dagNodes(loopReadChoiceNodeLimit, t); large {
+		return nil
+	}
+	guard := premiseSelectCondition(canonical(t))
+	if guard == nil || guard.kind != termCmp || guard.left.kind != termParam || guard.right.kind != termConst {
+		return nil
+	}
+	return guard
 }
 
 // splitCondition chooses the truth value of the smaller whole side for two

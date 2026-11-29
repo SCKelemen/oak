@@ -11,7 +11,8 @@ import (
 )
 
 // Exercise the projected API through the verified linker's complete callee
-// check. Both overlapping matches in "abab" cross the chunk boundary.
+// check. In each 17-byte chunk "aba" starts in the last active SIMD lane
+// and "bab" at the remaining scalar position. Two more matches cross the join.
 func TestE2EVerifiedLiteralStream(t *testing.T) {
 	requireArm64Host(t)
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
@@ -19,12 +20,12 @@ func TestE2EVerifiedLiteralStream(t *testing.T) {
 	}
 	const source = `package main
 Hits: literals = { "aba", "bab" }
-chunk: [2]u8 = [97, 98]
+chunk: [17]u8 = [97, 98, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 98, 97, 98]
 main: (): u32 {
   state: [1]LiteralsCarry = [hits_carry()]
   first: u32 = hits_feed(span(&state), view(&chunk))
   second: u32 = hits_feed(span(&state), view(&chunk))
-  first + second
+  first * u32(10) + second
 }
 `
 	image, err := New().WithSource("stream.oak", source).WithVerifiedProfile().EmitExecutable().Get()
@@ -35,8 +36,8 @@ main: (): u32 {
 	if err := os.WriteFile(path, image, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if _, hits, abnormal := runE2EBinary(t, path); abnormal || hits != 2 {
-		t.Fatalf("stream returned %d, abnormal %v, want two matches", hits, abnormal)
+	if _, hits, abnormal := runE2EBinary(t, path); abnormal || hits != 24 {
+		t.Fatalf("stream returned %d, abnormal %v, want 24 (two matches then four)", hits, abnormal)
 	}
 }
 
@@ -109,7 +110,7 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	// Count scans the bulk once per group. Find keeps the earliest
 	// position across all groups before advancing to another step.
 	for _, tc := range []struct{ fn, loops string }{
-		{"count", "18"}, {"find_from", "32"}, {"step_first_neon_abi", "13"},
+		{"count_tail_block", "4"}, {"count", "13"}, {"find_from", "32"}, {"step_first_neon_abi", "13"},
 	} {
 		if !strings.Contains(joined, "asm unit "+tc.fn+": proven equal to its Oak body at the bit level — "+tc.loops+" nested data-dependent loops coupled inductively") {
 			t.Errorf("%s must be proven by coupling its %s loops; diagnostics:\n%s", tc.fn, tc.loops, joined)

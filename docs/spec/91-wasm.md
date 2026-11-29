@@ -86,8 +86,8 @@ scalar operations keep their existing profiles.
 The direct emitter selects `oak.wasm.storage.v1` for programs that borrow
 fixed arrays, slice views, write spans, or use the supported byte-vector
 operations. The module owns one growable, unshared wasm32 memory. Its active
-data segment contains folded integer tables, and its immutable `__heap_base`
-export gives the first byte available to the host.
+data segment holds folded integer tables and shared byte-array initializers.
+Its immutable `__heap_base` export gives the first byte available to the host.
 
 Hosts place inputs and outputs at or above `__heap_base.value`. A slice or
 span takes two i32 arguments, the byte offset and the **element count**.
@@ -104,7 +104,11 @@ Arrays are contiguous. Named structs use declaration order, natural alignment,
 and trailing padding. The supported elements are fixed-width integers up to
 64 bits, fixed arrays, and nested structs of these types. Local objects occupy
 fixed per-function slots. Declarations initialize their storage on each
-execution. The emitter rejects call cycles that would reenter a function
+execution. Large constant byte-array declarations copy from a shared template
+or fill an all-zero array in place. For medium templates, the emitter can use
+16-byte moves within the known source and destination bounds. Each declaration
+owns its writable bytes.
+The emitter rejects call cycles that would reenter a function
 with live slots. Each object is limited to 1 MiB and total reserved storage
 to 16 MiB. Explicit layout attributes and storage-backed variant payloads
 are outside this profile.
@@ -115,8 +119,20 @@ index exceeds 15. A vector load or store checks all 16 bytes before accessing
 memory. Shifts by 8 or more trap. The direct emitter can inline small
 register-only SIMD helpers when their arguments have already been evaluated.
 A shift qualifies only if its count is a constant below eight. The size
-budget limits expansion across the module. Each module passes the independent
-`oak.wasm.check.storage.v1` byte validator. The full stdlib literal scanner
+budget limits expansion across the module.
+
+The storage profile also supports byte-wise XOR, unsigned saturating subtraction
+and `simd.prev_u8x16(prev, cur, n)`. A count in 0..16 selects the 16 bytes
+of `prev ++ cur` starting at lane `16 - n`. A larger count traps. Literal
+in-range counts lower to one immediate shuffle. Runtime counts use two
+swizzles after the bounds check. The lane equations for both sequences are
+proved in `Oak.Simd`.
+
+A package can import `utf8` and call `utf8.valid` or `utf8.locate` on a byte
+view. The `is_valid_utf8` builtin in a package build resolves to the same
+standard-library validator. `TestWasmDirectUTF8` checks verdicts and first
+error offsets against Go at vector boundaries and at the end of memory.
+Each module passes the independent `oak.wasm.check.storage.v2` byte validator. The full stdlib literal scanner
 is exercised against an independent host oracle and across streaming chunk
 boundaries by `TestWasmDirectLiteralsScanner`.
 

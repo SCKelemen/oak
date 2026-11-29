@@ -1,10 +1,44 @@
 package asm
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/ast"
 )
+
+func TestLoopCarriesOwnerWrittenThroughView(t *testing.T) {
+	const source = `sum: (n: u32) -> u32 = {
+  buf: [2]u32
+  alias: [*]u32 = span(&buf)
+  i: u32 = u32(0)
+  while i < n {
+    buf[0] = i
+    alias[1] = i
+    i = i + u32(1)
+  }
+  buf[0] + buf[1]
+}`
+	// The view can sort before or after its owner. Each owner leaf
+	// must have exactly one induction variable in either case.
+	for _, alias := range []string{"a", "z"} {
+		fn, err := parseSignatureWithBody(strings.ReplaceAll(source, "alias", alias))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lo := newLowering(fn)
+		if _, why, ok := lo.lower(fn.Body, 32); !ok {
+			t.Fatalf("view %s: %s", alias, why)
+		}
+		if len(lo.loops) != 1 {
+			t.Fatalf("view %s: got %d loop events", alias, len(lo.loops))
+		}
+		if vars := lo.loops[0].vars; !slices.Equal(vars, []string{"buf[0]", "buf[1]", "i"}) {
+			t.Fatalf("view %s: carried %v", alias, vars)
+		}
+	}
+}
 
 // Views over aggregates (docs/spec/94-assembler.md §8, views over
 // aggregates): a span local over an owned array is the array at an

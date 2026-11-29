@@ -1,0 +1,19 @@
+syntax = "proto3";
+package fixture;
+import "remote.proto";
+
+message Numbers {
+  enum Mode {
+    option allow_alias = true;
+    IDLE = 0;
+    READ = 2;
+    OBSERVE = 2;
+    BACK = -1;
+    LOW = -2147483648;
+    HIGH = 2147483647;
+  }
+  Mode primary = 1;
+  optional Mode fallback = 16;
+  remote.Mode peer = 2048;
+}
+service NumbersAPI { rpc Check(Numbers) returns (Numbers); }

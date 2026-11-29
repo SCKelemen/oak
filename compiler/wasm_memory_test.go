@@ -1,7 +1,9 @@
 package compiler
 
 import (
+	"bytes"
 	"encoding/base64"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -57,9 +59,14 @@ if (sum(65536,1)!==77) throw Error("wrong limit after growth");
 	}
 }
 
-func runStorageModule(t *testing.T, source, script string) {
+func runStorageModule(t *testing.T, source, script string) wasm.Module {
 	t.Helper()
-	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	return runStorageCompilation(t, New().WithSource("scanner.oak", source), script)
+}
+
+func runStorageCompilation(t *testing.T, comp Compilation, script string) wasm.Module {
+	t.Helper()
+	module, err := comp.EmitWasm().Get()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,6 +91,7 @@ function trap(f) {
 	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
+	return module
 }
 
 // Run the same full standard-library fixture as the native backend, then
@@ -136,7 +144,7 @@ Hits: literals = { "aaa", "aaaa", "aaab", "aba", "bab", "abc", "abcd", "abx", "a
 	runStorageModule(t, source, `
 const pats=["aaa","aaaa","aaab","aba","bab","abc","abcd","abx","aaaba"];
 const heap=new Uint8Array(e.memory.buffer), data=new TextEncoder();
-for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
+for(const n of [0,1,2,3,15,16,17,18,19,31,32,33,34,47,48,49,50,63,64,65,66,67,127,128,129,130]) {
   for(const pos of [0,14,15,16,30,31,32,46,47,48,62,63,64]) {
     const txt=("z".repeat(pos)+"aaaaababcabcdaba".repeat(9)+"abc").slice(0,n);
     const at=heap.length-txt.length;
@@ -245,7 +253,7 @@ for(const total of [0,1,8,16,17,33,256]) {
       if(e.literals_teddy_find_from(at,n,start,...args)!==first) throw Error("binary tail find "+[total,n,start]);
     }
   }
-  for(const n of [0,1,2,3,4,15,16,17,63,64,65,66,67,128,129,130]) {
+  for(const n of [0,1,2,3,4,15,16,17,18,19,31,32,33,34,49,50,63,64,65,66,67,128,129,130]) {
     const at=bytes.length-n;
     bytes.fill(0xcc,at);
     check(n,at);
@@ -262,6 +270,23 @@ for(const total of [0,1,8,16,17,33,256]) {
         bytes[at+n-1]^=255;
         check(n,at);
       }
+    }
+  }
+  // Place a three-byte literal in each complete prefix of the final
+  // window. With 17 bytes its last valid start is handled by the scalar loop.
+  if(total===17) {
+    for(const [start,n] of [[0,16],[0,17],[16,32],[16,33]]) {
+      const at=bytes.length-n;
+      for(let pos=start;pos+3<=n;pos++) {
+        bytes.fill(0xcc,at);
+        bytes.set(pats[0],at+pos);
+        check(n,at);
+        bytes[at+pos+2]^=1;
+        check(n,at);
+      }
+      bytes.fill(0xcc,at);
+      bytes.set(pats[0].slice(0,2),bytes.length-2);
+      check(n,at);
     }
   }
 }
@@ -301,6 +326,106 @@ if (a[end-1]!==0) throw Error("trapping store modified memory");
 e.fill16(end-16,16,0,4);
 if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
 `)
+}
+
+func TestWasmLocalByteArrayInitializer(t *testing.T) {
+	source := `
+take: (s: [*]u8): u8 {
+  value: u8 = s[0]
+  s[0] = value + u8(1)
+  value
+}
+make: (s: [*]u8, i: u32): [52]u8 {
+  a: [52]u8 = [` + strings.Repeat("u8(9), ", 32) + `take(s), 0, 1, 32, 63, 127, 128, 254, 255, 255, 254, 253, 252, 3, 2, 1, 128, s[i], take(s), 61]
+  a
+}
+`
+	runStorageModule(t, source, `
+const mem=new Uint8Array(e.memory.buffer);
+mem[base]=19;
+for(const n of [19,21]) {
+  const addr=e.make(base,1,0);
+  const want=[...Array(32).fill(9),n,0,1,32,63,127,128,254,255,255,254,253,252,3,2,1,128,n+1,n+1,61];
+  if(!want.every((v,i)=>mem[addr+i]===v) || mem[base]!==n+2) throw Error("byte initializer");
+  mem.fill(0,addr,addr+want.length);
+}
+trap(()=>e.make(base,1,1));
+if(mem[base]!==24) throw Error("effect order before the trapping element");
+trap(()=>e.make(base,0,0));
+`)
+}
+
+func TestWasmByteArrayTemplates(t *testing.T) {
+	// Mix contextual literals and explicit byte constructors in two locals.
+	data := make([]byte, 97)
+	elements := make([]string, len(data))
+	for i := range elements {
+		data[i] = byte(91*i + 37)
+		elements[i] = strconv.Itoa(int(data[i]))
+		if i%2 == 0 {
+			elements[i] = "u8(" + elements[i] + ")"
+		}
+	}
+	const decl = "a: [97]u8 = [%s]"
+	source := fmt.Sprintf(`make: (i: u32, value: u8): [97]u8 {
+		`+decl+`
+		a[i] = value
+		a
+	}
+	original: (i: u32): u8 {
+		`+decl+`
+		v: []u8 = view(&a)
+		v[i]
+	}
+	zeroes: (): [41]u8 = [%s]
+	swap: (): u8 {
+		p: [2]u8 = [17,33]
+		p = [p[1], p[0]]
+		p[1]
+	}`, strings.Join(elements, ","), strings.Join(elements, ","), strings.Repeat("u8(0),", 40)+"0")
+	module := runStorageModule(t, source, `
+const mem = new Uint8Array(e.memory.buffer);
+const expected = i => (91*i + 37) & 255;
+for(const k of [0, 96, 48]) {
+  const at = e.make(k, 255);
+  for(let i = 0; i < 97; i++)
+    if(mem[at+i] !== (i === k ? 255 : expected(i))) throw Error("owned result at "+i);
+  mem.fill(0, at, at+97);
+  for(let i = 0; i < 97; i++)
+    if(e.original(i) !== expected(i)) throw Error("modified template at "+i);
+  const zero = e.zeroes();
+  if(!mem.subarray(zero, zero+41).every(x => x === 0)) throw Error("stale zero array");
+  mem.fill(255, zero, zero+41);
+}
+trap(() => e.make(97, 1));
+if(e.swap() !== 17) throw Error("assignment overwrote its own initializer");
+`)
+	if count := bytes.Count(module.Bytes, data); count != 1 {
+		t.Fatalf("module contains %d copies of the byte template, want one", count)
+	}
+}
+
+func TestWasmLargeLocalByteInitializer(t *testing.T) {
+	// Per-word stores for this array alone exceed the structured node limit.
+	const length = 32768
+	var source strings.Builder
+	fmt.Fprintf(&source, "at: (i: u32): u8 { a: [%d]u8 = [", length)
+	for i := range length {
+		if i > 0 {
+			source.WriteByte(',')
+		}
+		source.WriteString(strconv.Itoa((i*37 + i/256) & 255))
+	}
+	source.WriteString("]; v: []u8 = view(&a); v[i] }")
+	module := runStorageModule(t, source.String(), `
+for(let i = 0; i < 32768; i += 31)
+  if(e.at(i) !== ((i*37+(i>>>8)) & 255)) throw Error("byte at "+i);
+if(e.at(32767) !== ((32767*37+127) & 255)) throw Error("final byte");
+trap(() => e.at(32768));
+`)
+	if len(module.Bytes) > length+512 {
+		t.Fatalf("32 KiB table module is %d bytes, want at most %d", len(module.Bytes), length+512)
+	}
 }
 
 func TestWasmVectorCallPreservesEvaluation(t *testing.T) {

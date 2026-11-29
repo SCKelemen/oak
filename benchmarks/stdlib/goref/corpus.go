@@ -30,14 +30,6 @@ func fnvBytes(data []byte) uint64 {
 	return acc
 }
 
-func fnvU64(values []uint64) uint64 {
-	acc := uint64(fnvOffset)
-	for _, v := range values {
-		acc = (acc ^ v) * fnvPrime
-	}
-	return acc
-}
-
 func fnvU32(values []uint32) uint64 {
 	acc := uint64(fnvOffset)
 	for _, v := range values {

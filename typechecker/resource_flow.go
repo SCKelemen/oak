@@ -394,6 +394,12 @@ func (a *typedResourceAnalysis) reassign(s *ast.AssignmentStatement) {
 		return
 	}
 	name := s.Name.Value
+	targetScope := a.scopeOf(name)
+	if targetScope < 0 && a.checkGlobalRetention(s.Value) {
+		a.flow.Forget(name)
+		a.unknownResources[name] = true
+		return
+	}
 	tracked := a.flow.Registered(name) || a.unknownResources[name]
 	if !tracked && !a.isResourceValue(s.Value) {
 		// A whole-record reassignment b = c rebinds every tracked field
@@ -446,7 +452,6 @@ func (a *typedResourceAnalysis) reassign(s *ast.AssignmentStatement) {
 	// Rebinding a borrowed result releases its own dependency; the new
 	// right-hand side decides what it depends on now.
 	a.clearDependent(name)
-	targetScope := a.scopeOf(name)
 	// Rebinding the only live name of an owned resource loses its custody.
 	if typeName, isOwned := a.owned[name]; isOwned && a.flow.Registered(name) {
 		if authority, _ := a.flow.AuthorityOf(name); authority != resourceflow.AuthorityConsumed && len(a.flow.ClassMates(name)) == 0 {
@@ -1424,6 +1429,28 @@ func (a *typedResourceAnalysis) checkRetention(ident *ast.Identifier, how string
 	}
 	d.AddNote("only a consumed parameter may be returned or stored: consumption transfers custody, borrowing never does (docs/spec/50-borrowing.md section 9)")
 	d.AddHelp("declare the parameter consumed in this function's contract, or return a fresh resource from a consuming operation")
+}
+
+// checkGlobalRetention rejects storing a borrowed or borrowed-mut parameter,
+// a borrowed result, or a record carrying one into a global binding or global
+// aggregate: a global outlives the call that lent the authority.
+func (a *typedResourceAnalysis) checkGlobalRetention(value ast.Expression) bool {
+	if value == nil {
+		return false
+	}
+	before := len(a.tc.Diagnostics())
+	for _, ident := range tailIdentifiers(value) {
+		a.checkRetention(ident, "stored in a global binding")
+		if paths := a.dependentPathsUnder(ident.Value); len(paths) > 0 {
+			a.reportDependent(ident, fmt.Sprintf("%q holds the borrowed result %q and cannot be stored in a global binding", ident.Value, paths[0]), paths[0], a.dependents[paths[0]])
+		}
+	}
+	if call, ok := value.(*ast.InvocationExpression); ok {
+		if owners, isBorrow := a.borrowCalls[call]; isBorrow && len(owners) > 0 {
+			a.reportDependent(call, fmt.Sprintf("a borrowed result of %s cannot be stored in a global binding", describeOwners(owners)), "", owners)
+		}
+	}
+	return len(a.tc.Diagnostics()) > before
 }
 
 type typedResourceAnalysis struct {
@@ -2415,8 +2442,33 @@ func (a *typedResourceAnalysis) statement(stmt ast.Statement) {
 		// provenance (docs/spec/50-borrowing.md section 9); writes through
 		// indices or to untracked records leave nothing tracked.
 		if s.Target != nil && s.Target.Dot {
-			if path, isPath := resourceName(s.Target); isPath && (a.flow.Registered(path) || a.unknownResources[path] || a.isResourceValue(s.Value)) {
-				a.bindPath(path, s.Value, s.Target)
+			if path, isPath := resourceName(s.Target); isPath {
+				root, _, _ := strings.Cut(path, ".")
+				if a.scopeOf(root) < 0 {
+					if a.checkGlobalRetention(s.Value) {
+						a.flow.Forget(path)
+						a.unknownResources[path] = true
+						break
+					}
+				} else {
+					for _, ident := range tailIdentifiers(s.Value) {
+						if _, _, isDependent := a.dependentOf(ident.Value); !isDependent {
+							a.checkRetention(ident, "stored in a record")
+						}
+					}
+				}
+				if a.flow.Registered(path) || a.unknownResources[path] || a.isResourceValue(s.Value) {
+					a.bindPath(path, s.Value, s.Target)
+				}
+			}
+		} else if s.Target != nil && !s.Target.Dot {
+			for _, ident := range tailIdentifiers(s.Value) {
+				a.checkRetention(ident, "stored in an array")
+			}
+			if call, ok := s.Value.(*ast.InvocationExpression); ok {
+				if owners, isBorrow := a.borrowCalls[call]; isBorrow && len(owners) > 0 {
+					a.reportDependent(call, fmt.Sprintf("a borrowed result of %s cannot be stored in an array", describeOwners(owners)), "", owners)
+				}
 			}
 		}
 	case *ast.ExpressionStatement:
@@ -2779,6 +2831,11 @@ func (a *typedResourceAnalysis) expression(expr ast.Expression) {
 			sort.Strings(names)
 			for _, name := range names {
 				a.expression(e.Fields[name])
+				if ident, isIdent := e.Fields[name].(*ast.Identifier); isIdent {
+					if _, _, isDependent := a.dependentOf(ident.Value); !isDependent {
+						a.checkRetention(ident, "stored in a record")
+					}
+				}
 			}
 		}
 	case *ast.ArrayLiteral:

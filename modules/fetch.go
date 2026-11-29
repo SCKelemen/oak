@@ -146,6 +146,9 @@ func (f *Fetcher) Download(ctx context.Context, manifest Manifest) error {
 		}
 		target := CacheDir(f.Cache, requirement.Path, requirement.Version)
 		if _, err := os.Stat(filepath.Join(target, ManifestFile)); err == nil {
+			if state, detail := VerifyCachedEntry(target, requirement.Digest); state != "ok" {
+				return fmt.Errorf("%s v%s: cached entry failed verification (%s: %s)", requirement.Path, requirement.Version, state, detail)
+			}
 			f.log("%s v%s: cached", requirement.Path, requirement.Version)
 			continue
 		}

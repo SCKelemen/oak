@@ -16,6 +16,13 @@ register: (state: u64, op: simulation.Op): Option[u64] {
   allowed ? { .Some(next) } | { .None }
 }
 
+// An indeterminate operation reaches the model as a pending one.
+seen_by_model: (op: simulation.Op): simulation.Op {
+  seen: simulation.Op = op
+  seen.done = simulation.settled(op)
+  seen
+}
+
 // Is order[0 .. m) a linearization of the chosen operations?
 is_linearization: (h: [*]simulation.History, order: [*]u32, m: u32): Bool {
   ok: Bool = true
@@ -24,10 +31,10 @@ is_linearization: (h: [*]simulation.History, order: [*]u32, m: u32): Bool {
   while ok && p < m {
     q: u32 = u32(0)
     while q < p {
-      h[0].ops[order[p]].done < h[0].ops[order[q]].call ? { ok = false }
+      simulation.settled(h[0].ops[order[p]]) < h[0].ops[order[q]].call ? { ok = false }
       q = q + u32(1)
     }
-    register(state, h[0].ops[order[p]]) ? | .Some(next) => { state = next } | .None => { ok = false }
+    register(state, seen_by_model(h[0].ops[order[p]])) ? | .Some(next) => { state = next } | .None => { ok = false }
     p = p + u32(1)
   }
   ok
@@ -75,8 +82,10 @@ brute_force: (h: [*]simulation.History): Bool {
     i: u32 = u32(0)
     while i < n {
       chosen: Bool = ((subset >> i) & u32(1)) != u32(0)
-      pending: Bool = h[0].ops[i].done == simulation.PENDING
-      !pending && !chosen ? { usable = false }
+      // Completed operations must be chosen, failed ones must not be, and
+      // the indeterminate ones are the subset's to choose.
+      simulation.completed(h[0].ops[i]) && !chosen ? { usable = false }
+      h[0].ops[i].outcome == simulation.FAILED && chosen ? { usable = false }
       chosen ? {
         order[m] = i
         m = m + u32(1)
@@ -162,7 +171,8 @@ compare: (h: [*]simulation.History, lin: [*]simulation.Linearizer): Bool {
     test_check(is_linearization(h, order, lin[0].length), u32(8402))
     i: u32 = u32(0)
     while i < h[0].count {
-      test_check(placed[i] || h[0].ops[i].done == simulation.PENDING, u32(8402))
+      test_check(placed[i] || !simulation.completed(h[0].ops[i]), u32(8402))
+      test_check(!placed[i] || h[0].ops[i].outcome != simulation.FAILED, u32(8402))
       i = i + u32(1)
     }
   }

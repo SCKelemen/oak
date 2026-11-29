@@ -1,0 +1,159 @@
+{
+  "metadata": {
+    "schema": "oak-stdlib-benchmark-v1",
+    "mode": "resident corpus, steady state",
+    "scale": 1.0,
+    "samples": 31,
+    "only": "path/",
+    "machine": "arm64",
+    "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M5 Max",
+    "logical_cpu_count": 18,
+    "oak": {
+      "sha": "86bc75fc184f58f60dcfa8ed42e6a96ce15ccfe5",
+      "tracked_changes": false
+    },
+    "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "go": "go version go1.27.3 darwin/arm64",
+    "flags": [
+      "-O2"
+    ],
+    "allocation_counts": null,
+    "core_affinity": "not controlled",
+    "cache_flush": false,
+    "generated_c_sha256": {
+      "path": "61ce0e6ff309d62f01c1ed75da6ac15f15277f8a4b5e2c7797c32741f352f3c7"
+    },
+    "commands": [
+      [
+        "go",
+        "run",
+        ".",
+        "build",
+        "-o",
+        "<build>/oak_path.c",
+        "<repo>/benchmarks/stdlib/oak/path"
+      ],
+      [
+        "cc",
+        "-std=c99",
+        "-O2",
+        "-I<build>",
+        "-I<repo>/benchmarks/stdlib",
+        "<repo>/benchmarks/stdlib/runner.c",
+        "<repo>/benchmarks/stdlib/bridge_path.c",
+        "-o",
+        "<build>/bench_path"
+      ],
+      [
+        "<build>/bench_path",
+        "1.0",
+        "31",
+        "path/"
+      ],
+      [
+        "go",
+        "run",
+        "./benchmarks/stdlib/goref",
+        "1.0",
+        "31",
+        "path/"
+      ]
+    ]
+  },
+  "summary": {
+    "path/is_local": {
+      "oak": {
+        "median_ns": 387000,
+        "median_ns_per_item": 5.9051513671875,
+        "median_mb_per_second": 2159.1317829457366,
+        "items": 65536,
+        "bytes": 835584,
+        "runs": 31
+      },
+      "c_memchr": {
+        "median_ns": 448000,
+        "median_ns_per_item": 6.8359375,
+        "median_mb_per_second": 1865.1428571428573,
+        "items": 65536,
+        "bytes": 835584,
+        "runs": 31
+      },
+      "go": {
+        "median_ns": 1799125,
+        "median_ns_per_item": 27.452468872070312,
+        "median_mb_per_second": 464.43910234141595,
+        "items": 65536,
+        "bytes": 835584,
+        "runs": 31
+      },
+      "oak_over_go_time": 0.2151045647189606
+    },
+    "path/valid_fs_name": {
+      "oak": {
+        "median_ns": 367000,
+        "median_ns_per_item": 5.5999755859375,
+        "median_mb_per_second": 2276.7956403269754,
+        "items": 65536,
+        "bytes": 835584,
+        "runs": 31
+      },
+      "go": {
+        "median_ns": 638625,
+        "median_ns_per_item": 9.744644165039062,
+        "median_mb_per_second": 1308.411039342337,
+        "items": 65536,
+        "bytes": 835584,
+        "runs": 31
+      },
+      "oak_over_go_time": 0.5746721471912312
+    }
+  },
+  "preflight": {
+    "oak": {
+      "path/is_local": {
+        "event": "preflight",
+        "workload": "path/is_local",
+        "items": 65536,
+        "bytes": 835584,
+        "checksum": 10552798731714945024,
+        "side": "oak"
+      },
+      "path/valid_fs_name": {
+        "event": "preflight",
+        "workload": "path/valid_fs_name",
+        "items": 65536,
+        "bytes": 835584,
+        "checksum": 8859026433071382528,
+        "side": "oak"
+      }
+    },
+    "go": {
+      "path/is_local": {
+        "event": "preflight",
+        "workload": "path/is_local",
+        "items": 65536,
+        "bytes": 835584,
+        "checksum": 10552798731714945024
+      },
+      "path/valid_fs_name": {
+        "event": "preflight",
+        "workload": "path/valid_fs_name",
+        "items": 65536,
+        "bytes": 835584,
+        "checksum": 8859026433071382528
+      }
+    }
+  },
+  "samples_ns": {
+    "path/is_local": {
+      "oak": [368000, 421000, 584000, 398000, 401000, 353000, 441000, 387000, 398000, 351000, 372000, 372000, 378000, 393000, 394000, 399000, 382000, 359000, 378000, 372000, 372000, 372000, 372000, 372000, 373000, 401000, 394000, 391000, 392000, 391000, 391000],
+      "c_memchr": [555000, 560000, 482000, 394000, 442000, 546000, 564000, 501000, 387000, 384000, 396000, 396000, 448000, 378000, 392000, 393000, 392000, 468000, 548000, 546000, 544000, 544000, 545000, 701000, 554000, 488000, 401000, 404000, 412000, 412000, 411000],
+      "go": [1772709, 2089292, 1771166, 1858750, 1916042, 1894667, 1774625, 1813458, 2235000, 1642375, 1600500, 1601250, 1855583, 1787875, 1735667, 1767333, 2009792, 1799125, 1765708, 1769500, 2032417, 1815167, 1637375, 1592084, 2025291, 1766083, 1808875, 2142333, 1807042, 1793958, 1820333]
+    },
+    "path/valid_fs_name": {
+      "oak": [360000, 362000, 369000, 366000, 367000, 367000, 357000, 355000, 356000, 362000, 367000, 367000, 367000, 367000, 367000, 366000, 357000, 358000, 367000, 370000, 373000, 368000, 375000, 376000, 378000, 354000, 370000, 355000, 356000, 356000, 356000],
+      "go": [657834, 651416, 644125, 644333, 640750, 641250, 635208, 644208, 638625, 644833, 632917, 643583, 646000, 653958, 650125, 636041, 637375, 635000, 633958, 631208, 635584, 642625, 635625, 637541, 637000, 655584, 629583, 629416, 629334, 627167, 644083]
+    }
+  }
+}

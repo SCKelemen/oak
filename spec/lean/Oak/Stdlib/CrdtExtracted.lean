@@ -3254,26 +3254,20 @@ def varint_decode.loop1 (src : Array UInt8) (value : UInt64) (shift : UInt32) (a
           let failed := true
           pure (value, shift, at_, done, failed, overlong))
         else (do
-          let (value, shift, at_, done, failed, overlong) ← (if (decide (shift >= (70 : UInt32))) then (do
+          let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
+          let (value, shift, at_, done, failed, overlong) ← (if ((shift == (63 : UInt32)) && (decide (lead > (1 : UInt32)))) then (do
               let failed := true
               let overlong := true
               pure (value, shift, at_, done, failed, overlong))
             else (do
-              let lead : UInt32 := ((src.getD at_.toNat (0 : UInt8)).toUInt32)
-              let (value, shift, at_, done, failed, overlong) ← (if ((shift == (63 : UInt32)) && (decide ((lead &&& (127 : UInt32)) > (1 : UInt32)))) then (do
-                  let failed := true
-                  let overlong := true
-                  pure (value, shift, at_, done, failed, overlong))
+              let value := (value ||| (((lead &&& (127 : UInt32)).toUInt64) <<< (shift.toUInt64)))
+              let at_ := (at_ + (1 : UInt32))
+              let shift := (shift + (7 : UInt32))
+              let done ← (if ((lead &&& (128 : UInt32)) == (0 : UInt32)) then (do
+                  let done := true
+                  pure done)
                 else (do
-                  let value := (value ||| (((lead &&& (127 : UInt32)).toUInt64) <<< (shift.toUInt64)))
-                  let at_ := (at_ + (1 : UInt32))
-                  let shift := (shift + (7 : UInt32))
-                  let done ← (if ((lead &&& (128 : UInt32)) == (0 : UInt32)) then (do
-                      let done := true
-                      pure done)
-                    else (do
-                      pure done))
-                  pure (value, shift, at_, done, failed, overlong)))
+                  pure done))
               pure (value, shift, at_, done, failed, overlong)))
           pure (value, shift, at_, done, failed, overlong)))
       varint_decode.loop1 src value shift at_ done failed overlong fuel

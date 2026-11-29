@@ -148,7 +148,9 @@ the portable lane loop; `reduce_add` is emitted as the explicit pairwise
 expression in both, so the grouping is identical on every target. The
 interpreter holds lanes as IEEE bit patterns and matches bit for bit
 (`compiler/e2e_float_simd_test.go`, compiled with and without
-`OAK_PORTABLE_INTRINSICS`).
+`OAK_PORTABLE_INTRINSICS`); a lane that an operation leaves NaN is some
+NaN in each (`20-types.md` §11.3.3), while `splat`, `insert`, `extract`,
+`neg`, and `abs` copy a lane's pattern exactly.
 
 ### 1.3 Formal model
 

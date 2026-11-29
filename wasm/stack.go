@@ -52,6 +52,9 @@ func (f *function) planStackExpressions() {
 	f.stackDefinitions = map[optir.ValueID]optir.Operation{}
 	for id, definition := range definitions {
 		operation := definition.operation
+		if operation.Code == optir.OpLinearSIMD {
+			f.planSIMDCount(operation, definitions)
+		}
 		valueUses := uses[id]
 		if len(valueUses) != 1 || valueUses[0].block != definition.block ||
 			len(operation.Effects) != 0 || operation.MemoryAccessID != "" || operation.MemoryCallID != "" ||

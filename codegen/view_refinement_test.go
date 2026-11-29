@@ -12,10 +12,10 @@ import (
 // emitted helpers to it, so a change to either side has to visit the other.
 var viewHelperLines = []string{
 	"static inline u32 oak_view_index_u32(oak_view_u32 v, u64 i) {\n  if (i >= (u64)v.len) { __builtin_trap(); }\n  return v.base[i];\n}\n",
-	"static inline oak_view_u32 oak_view_subslice_u32(oak_view_u32 v, u64 start, u64 n) {\n  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n  return (oak_view_u32){ v.base + start, (u32)n };\n}\n",
+	"static inline oak_view_u32 oak_view_subslice_u32(oak_view_u32 v, u64 start, u64 n) {\n  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n  return (oak_view_u32){ start == 0 ? v.base : v.base + start, (u32)n };\n}\n",
 	"static inline u32 oak_span_index_u32(oak_span_u32 v, u64 i) {\n  if (i >= (u64)v.len) { __builtin_trap(); }\n  return v.base[i];\n}\n",
 	"static inline void oak_span_store_u32(oak_span_u32 v, u64 i, u32 value) {\n  if (i >= (u64)v.len) { __builtin_trap(); }\n  v.base[i] = value;\n}\n",
-	"static inline oak_span_u32 oak_span_subslice_u32(oak_span_u32 v, u64 start, u64 n) {\n  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n  return (oak_span_u32){ v.base + start, (u32)n };\n}\n",
+	"static inline oak_span_u32 oak_span_subslice_u32(oak_span_u32 v, u64 start, u64 n) {\n  if (start > (u64)v.len || n > (u64)v.len - start) { __builtin_trap(); }\n  return (oak_span_u32){ start == 0 ? v.base : v.base + start, (u32)n };\n}\n",
 }
 
 // The owned-array bounds macros share the view index guard

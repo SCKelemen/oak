@@ -365,3 +365,53 @@ done:
 		t.Fatalf("a false initial condition must not authorize header induction, got %s: %s", wrong.Kind, wrong.Message)
 	}
 }
+
+// The outer countdown is tested by CMN and read by the inner accumulator.
+// The initial W write zero-extends the incoming word before the first iteration.
+func TestVerifyNestedLoopReadsCMNSentinel(t *testing.T) {
+	const decl = "grid: (n, m: u32) -> u32"
+	const source = `{
+    i: u32 = n
+    sum: u32 = u32(0)
+    while i != u32(0xffffffff) {
+      j: u32 = u32(0)
+      while j < m { sum = sum + i; j = j + u32(1) }
+      i = i - u32(1)
+    }
+    sum
+  }`
+	const body = `  bind w0 = n
+  bind w1 = m
+  clobber w9, w10
+  mov w9, #0
+  mov w0, w0
+outer:
+  cmn w0, #1
+  b.eq done
+  mov w10, #0
+inner:
+  cmp w10, w1
+  b.hs next
+  add w9, w9, w0
+  add w10, w10, #1
+  b inner
+next:
+  sub w0, w0, #1
+  b outer
+done:
+  mov w0, w9
+  ret`
+	t.Run("correct", func(t *testing.T) {
+		v := verifyCase(t, decl, source, body)
+		if v.Kind != VerdictProven || !strings.Contains(v.Message, "2 nested data-dependent loops coupled inductively") {
+			t.Fatalf("%s: %s", v.Kind, v.Message)
+		}
+	})
+	t.Run("wrong inner addend", func(t *testing.T) {
+		wrong := strings.Replace(body, "add w9, w9, w0", "add w9, w9, #1", 1)
+		v := verifyCase(t, decl, source, wrong)
+		if v.Kind != VerdictMismatch {
+			t.Fatalf("%s: %s", v.Kind, v.Message)
+		}
+	})
+}

@@ -29,34 +29,98 @@ import (
 // The ordering is the checker's concern and the memory-model chapters'
 // (65 §7a, 69); the values are these terms.
 
-// atomicCell recognizes the cell argument `v[i]` of an atomic builtin: an
-// element of a span parameter of cells, the index lowered at 32 bits.
-func (lo *oakLowering) atomicCell(arg ast.Expression) (root string, contract spanContract, index *term, reason string, ok bool) {
+// atomicPlace is the cell an atomic builtin names, after its storage path
+// has been evaluated: the span, and the element's index in the root span.
+type atomicPlace struct {
+	root     string
+	contract spanContract
+	index    *term
+	// element is the element parameter's name when the index is a constant
+	// of a span that is not derived: the entry value of `v[k]` is that
+	// parameter, as spanElementTerm reads it.
+	element string
+}
+
+// atomicCell evaluates the cell argument `v[i]` of an atomic builtin, an
+// element of a span parameter of cells, exactly once: the index, and the
+// bounds check of the path, which Oak performs when it evaluates the path —
+// before the value operands, whatever the operation (evaluator/memory.go,
+// evalAtomicInvocation; docs/spec/65-machine-memory.md section 1). An index
+// with an effect (`cells[next(count)]`) is therefore counted once, and a
+// store past the span traps as a load or a read-modify-write there does.
+func (lo *oakLowering) atomicCell(arg ast.Expression) (place atomicPlace, reason string, ok bool) {
 	cell, isIndex := arg.(*ast.IndexExpression)
 	if !isIndex || cell.Dot {
-		return "", spanContract{}, nil, "an atomic on a cell that is not a span element", false
+		return atomicPlace{}, "an atomic on a cell that is not a span element", false
 	}
 	ident, isIdent := cell.Left.(*ast.Identifier)
 	if !isIdent {
-		return "", spanContract{}, nil, "an atomic on a cell that is not a span element", false
+		return atomicPlace{}, "an atomic on a cell that is not a span element", false
 	}
 	if _, shadowed := lo.locals[ident.Value]; shadowed {
-		return "", spanContract{}, nil, fmt.Sprintf("an atomic on %s (a local, not a span parameter)", ident.Value), false
+		return atomicPlace{}, fmt.Sprintf("an atomic on %s (a local, not a span parameter)", ident.Value), false
 	}
 	contract, isSpan := lo.spans[ident.Value]
 	if !isSpan {
-		return "", spanContract{}, nil, fmt.Sprintf("an atomic on %s (not a span parameter)", ident.Value), false
+		return atomicPlace{}, fmt.Sprintf("an atomic on %s (not a span parameter)", ident.Value), false
 	}
-	index, reason, ok = lo.lower(cell.Index, 32)
-	if !ok {
-		return "", spanContract{}, nil, reason, false
+	place = atomicPlace{root: lo.spanRoot(ident.Value), contract: contract}
+	var index *term
+	if name, _, isConst := lo.spanElement(cell); isConst && lo.spanOffset[ident.Value] == nil {
+		_, k, _ := elementParam(name)
+		place.element = name
+		index = constTerm(k, 32)
+	} else {
+		index, reason, ok = lo.elementIndex(cell.Index)
+		if !ok {
+			return atomicPlace{}, reason, false
+		}
 	}
-	return lo.spanRoot(ident.Value), contract, index, "", true
+	if lo.concrete != nil || lo.trapDomainTracked {
+		// Past the span's own length (a derived span's, when derived): Oak
+		// traps on this input, which the witness run notes under the path.
+		lo.addTrap(cmpTerm("hs", index, lo.witnessBound(ident.Value)))
+		if lo.witnessTrapped {
+			return atomicPlace{}, fmt.Sprintf("an index past len(%s) on this input", ident.Value), false
+		}
+	}
+	if place.element == "" {
+		index = lo.spanIndex(ident.Value, index) // a derived span: start + i in the root
+	}
+	place.index = index
+	return place, "", true
+}
+
+// atomicValue reads the cell at an evaluated place: the element over the
+// writes so far, as spanElementTerm reads `v[i]`, without evaluating the
+// path again.
+func (lo *oakLowering) atomicValue(place atomicPlace) *term {
+	span, index, w := place.root, place.index, place.contract.elemWidth
+	var entry *term
+	switch {
+	case lo.zeroSpans[span]:
+		entry = constTerm(0, w)
+	case place.element != "" && lo.concrete != nil, lo.concrete != nil && index.kind == termConst:
+		entry = constTerm(elementValue(span, index.value, w), w)
+	case place.element != "":
+		entry = paramTerm(place.element, w)
+	case !lo.trapsTracked:
+		// The asm verifier's side: reads split over a conditional in the
+		// index, as the machine's branches read (selectSplit).
+		entry = selectSplit(span, index, w, 0)
+	default:
+		entry = selectTerm(span, index, w)
+	}
+	return lo.noteRead(span, len(lo.writes[span]), index, lo.spanReader.memoryAt(lo.writes[span], index, entry))
 }
 
 // lowerAtomic lowers an atomic builtin call: its write into the span's log
 // under the path condition, and the value it returns at width — the cell's
 // value before the operation (nil for a store or a fence).
+//
+// The order is the source's: the storage path and its bounds check, then
+// the value operands, then the operation, which reads the cell as the
+// operands left it.
 func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.InvocationExpression, width int) (*term, string, bool) {
 	if spec.Kind == semir.AtomicBuiltinFence {
 		return nil, "", true
@@ -67,47 +131,35 @@ func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.Invoc
 	if spec.Kind == semir.AtomicBuiltinLoad {
 		return lo.lower(call.Arguments[0], width)
 	}
-	root, contract, index, reason, ok := lo.atomicCell(call.Arguments[0])
+	place, reason, ok := lo.atomicCell(call.Arguments[0])
 	if !ok {
 		return nil, reason, false
 	}
-	w := contract.elemWidth
-	var old *term
-	if spec.Kind != semir.AtomicBuiltinStore {
-		element, _, reason, ok := lo.spanElementTerm(call.Arguments[0].(*ast.IndexExpression))
+	w := place.contract.elemWidth
+	operands := make([]*term, 0, 2)
+	for _, argument := range call.Arguments[1:] {
+		v, reason, ok := lo.lower(argument, w)
 		if !ok {
 			return nil, reason, false
 		}
-		old = element
+		operands = append(operands, v)
+	}
+	var old *term
+	if spec.Kind != semir.AtomicBuiltinStore {
+		old = lo.atomicValue(place)
 	}
 	guard := lo.path
 	var value *term
 	switch spec.Kind {
 	case semir.AtomicBuiltinStore, semir.AtomicBuiltinExchange:
-		v, reason, ok := lo.lower(call.Arguments[1], w)
-		if !ok {
-			return nil, reason, false
-		}
-		value = v
+		value = operands[0]
 	case semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
-		v, reason, ok := lo.lower(call.Arguments[1], w)
-		if !ok {
-			return nil, reason, false
-		}
 		// The fetch operator's name is the term operator's.
 		operator, _ := spec.Kind.FetchOperator()
-		value = binaryTerm(operator, old, v)
+		value = binaryTerm(operator, old, operands[0])
 	case semir.AtomicBuiltinCompareExchange:
-		expected, reason, ok := lo.lower(call.Arguments[1], w)
-		if !ok {
-			return nil, reason, false
-		}
-		desired, reason, ok := lo.lower(call.Arguments[2], w)
-		if !ok {
-			return nil, reason, false
-		}
-		value = desired
-		equal := truncate(cmpTerm("eq", old, expected), 1)
+		value = operands[1]
+		equal := truncate(cmpTerm("eq", old, operands[0]), 1)
 		if guard == nil {
 			guard = equal
 		} else {
@@ -116,7 +168,7 @@ func (lo *oakLowering) lowerAtomic(spec semir.AtomicBuiltinSpec, call *ast.Invoc
 	default:
 		return nil, "the atomic " + spec.Name, false
 	}
-	lo.writes = appendWrite(lo.writes, root, index, truncate(value, w), guard)
+	lo.writes = appendWrite(lo.writes, place.root, place.index, truncate(value, w), guard)
 	if old == nil {
 		return nil, "", true
 	}

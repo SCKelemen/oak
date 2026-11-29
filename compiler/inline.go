@@ -20,7 +20,7 @@ package compiler
 // its tail expression takes the call's place. A call in operand position
 // binds the tail to a typed result temporary first. A unit helper whose
 // body ends in a statement has no tail: its statements replace a call that
-// stands as a statement, and a call whose value is read stays a call.
+// stands as a statement, and a call whose value is stored stays a call.
 // Nothing moves across a short-circuit operator, a match arm, a loop
 // condition, or a function literal, and a helper that writes through a
 // span parameter is inlined only where nothing else in the statement is
@@ -212,11 +212,18 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration, a
 			collectDeclaredNames(reflect.ValueOf(fn), scope.declared)
 			collectDeclaredTypes(reflect.ValueOf(fn), scope.types)
 			in.inlineBlock(body.Block, scope)
-			if wrapped && !holdsOnly(body.Block, fn.Body) {
-				// An expression body (`f: (...) = expr`) that received hoisted
-				// statements becomes the block it now is; one untouched stays as
-				// written.
-				fn.Body = body
+			if wrapped {
+				unchanged := len(body.Block.Statements) == 1
+				if unchanged {
+					only, isExpr := body.Block.Statements[0].(*ast.ExpressionStatement)
+					unchanged = isExpr && only.Expression == fn.Body
+				}
+				if !unchanged {
+					// An expression body (`f: (...) = expr`) that received hoisted
+					// statements or expanded into non-expression statements becomes
+					// the block it now is; one untouched stays as written.
+					fn.Body = body
+				}
 			}
 		}
 		if in.rewrites == before {
@@ -280,21 +287,6 @@ func functionBlock(fn *ast.FunctionStatement) (*ast.BlockExpression, bool) {
 	}
 	tok, _ := ast.ExpressionToken(fn.Body)
 	return &ast.BlockExpression{Token: tok, Block: &ast.BlockStatement{Token: tok, Statements: []ast.Statement{&ast.ExpressionStatement{Token: tok, Expression: fn.Body}}}}, true
-}
-
-// holdsOnly reports whether block is still the wrapping functionBlock gave
-// an expression body: one expression statement holding expr itself. After
-// the pass the block may hold anything a helper's body holds. The call
-// that was the whole body of `caller: (n: i32): () = bump(n)` is replaced
-// by the statements of bump, and a unit helper ends in an assignment, a
-// declaration, an element write or a nested block as readily as in an
-// expression, so the one statement left is asked what it is, not assumed.
-func holdsOnly(block *ast.BlockStatement, expr ast.Expression) bool {
-	if block == nil || len(block.Statements) != 1 {
-		return false
-	}
-	only, isExpression := block.Statements[0].(*ast.ExpressionStatement)
-	return isExpression && only.Expression == expr
 }
 
 // candidate applies the forced-inline rule and the pass's own body
@@ -571,16 +563,14 @@ func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 }
 
 // inlineStatement returns the statements that replace stmt: the hoisted
-// callee statements followed by the rewritten statement, or the callee's
-// statements alone when the statement was a call to a unit helper whose
-// body has no tail expression.
+// callee statements followed by the rewritten statement, or nothing when
+// the statement was a unit call whose body has no tail expression.
 func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast.Statement {
 	switch s := stmt.(type) {
 	case *ast.VariableDeclaration:
 		if s.Value == nil {
 			return []ast.Statement{s}
 		}
-		// A stored slot is never dropped (rewriteSlot): the statement stays.
 		hoisted, _ := in.rewriteSlot(&s.Value, scope, false)
 		return append(hoisted, s)
 	case *ast.AssignmentStatement:
@@ -949,10 +939,11 @@ func (in *inliner) expand(call *ast.InvocationExpression, cand *inlineCandidate,
 	}
 	bodyStmts := body.Block.Statements
 	var tail ast.Expression
-	if result := body.Result(); result != nil {
-		// The same question candidate asked of the helper (valued).
-		tail = unwrapArms(result)
-		bodyStmts = bodyStmts[:len(bodyStmts)-1]
+	if len(bodyStmts) > 0 {
+		if last, ok := bodyStmts[len(bodyStmts)-1].(*ast.ExpressionStatement); ok && !last.Discard {
+			tail = unwrapArms(last.Expression)
+			bodyStmts = bodyStmts[:len(bodyStmts)-1]
+		}
 	}
 	stmts = append(stmts, bodyStmts...)
 	for name := range cand.declared {

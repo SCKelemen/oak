@@ -54,16 +54,23 @@ jobs:
           go run . test --fuzz '^FuzzBufio(Lines|Reader|Writer)$' --seed 42 --runs 1000 examples/text
       - name: Check stream copying across short transfers and retries
         run: |
-          go test ./compiler -run '^TestE2EStdlibStreamCopy' -count=1
-          go run . test --run '^(Test|Property)StreamCopy' --seed 42 examples/io/streamcopy/tests
-          go run . test --sim '^SimStreamCopyStops$' --seed 42 --runs 500 examples/io/streamcopy/tests
-          go run . test --fuzz '^FuzzStreamCopy$' --seed 42 --runs 1000 examples/io/streamcopy/tests
+          go test ./compiler -run '^TestE2EStdlibStream(Copy|Package)' -count=1
+          go test . -run '^TestStreamWriteWindowMutations$' -count=1
+          go run . test --sanitize --run '^(Test|Property)Stream(Copy|Write)' --seed 42 examples/io/streamcopy/tests
+          go run . test --sim '^SimStream(CopyStops|WriteChunks)$' --seed 42 --runs 500 examples/io/streamcopy/tests
+          go run . test --sanitize --fuzz '^FuzzStream(Copy|WriteWindow)$' --seed 42 --runs 1000 examples/io/streamcopy/tests
       - name: Check limited readers across adjacent frames and source stops
         run: |
           go test ./compiler -run '^TestE2E(StdlibStreamLimited|ClosureCaptureNamesAcrossCalls)' -count=1
           go run . test --run '^(Test|Property)LimitedReader$' --seed 42 examples/io/framecrc/tests
           go run . test --sim '^SimLimitedReader$' --seed 42 --runs 500 examples/io/framecrc/tests
           go run . test --sanitize --fuzz '^FuzzLimitedReader$' --seed 42 --runs 1000 examples/io/framecrc/tests
+      - name: Check scripted streams and borrowed callback state
+        run: |
+          go test ./compiler -run '^(TestE2EStdlibScriptedStreams|TestE2ERecordSpanCaptureGuards|TestStreamSimulatedFaultsKeepExactPrefix)$' -count=1
+          go run . test --run '^(Test|Property)Scripted' --seed 42 examples/testing/iotest
+          go run . test --sim '^SimScriptedStreams$' --seed 42 --runs 500 examples/testing/iotest
+          go run . test --sanitize --fuzz '^FuzzScriptedStreams$' --seed 42 --runs 1000 examples/testing/iotest
       - name: Test strings
         run: go test ./compiler -run 'TestE2EStdlibText' -count=1
       - name: Test strconv
@@ -75,7 +82,12 @@ jobs:
           go test ./codegen ./stdlib -run 'TestBitsRealization' -count=1
           go test ./compiler -run 'TestE2EStdlibBitsPackage|TestStdlibBits' -count=1
       - name: Test sort, varint, and random
-        run: go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
+        run: |
+          go test ./compiler -run 'TestE2EStdlib(SortAndSearch|SortMatchesGo|Varint|Random)|TestE2EGeneric(NestedTemplate|TemplateRecordLiteral)' -count=1
+          go run . prove spec/oak/stdlib_varint
+          go run . test --run '^(Test|Property)SignedVarint' --seed 42 --runs 300 examples/varint
+          go run . test --sim '^SimSignedVarintStream$' --seed 42 --runs 500 examples/varint
+          go run . test --sanitize --fuzz '^FuzzSignedVarintWire$' --seed 42 --runs 1000 examples/varint
       - name: Test uuid
         run: |
           go test ./compiler -run 'TestE2EStdlibUuid' -count=1
@@ -124,8 +136,12 @@ jobs:
         run: go test ./compiler -run 'TestE2EStdlibUrl' -count=1
       - name: Test sync
         run: go test ./compiler -run 'TestE2EStdlibSync|TestStdlibSync' -count=1 && go test ./testrunner -run 'TestSyncExample' -count=1
-      - name: Test path
-        run: go test ./compiler -run 'TestE2EStdlibPath' -count=1
+      - name: Test paths against Go and replay lexical directory walks
+        run: |
+          go test ./compiler -run 'TestE2EStdlibPath' -count=1
+          go run . test --sanitize --run '^(Test|Property)PathNames$' --seed 42 examples/text
+          go run . test --sim '^SimPathNameWalk$' --seed 42 --runs 500 examples/text
+          go run . test --sanitize --fuzz '^FuzzPathNames$' --seed 42 --runs 1000 examples/text
       - name: Test the testing packages (planted bugs, replay, determinism, real threads)
         run: go test ./compiler -run 'TestE2ETesting(Simulation|Stress)' -count=1 && go test ./testrunner -run 'TestTesting' -count=1
       - name: Check formatting

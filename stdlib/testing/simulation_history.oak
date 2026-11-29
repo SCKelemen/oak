@@ -21,9 +21,30 @@
 
 pub PENDING: u64 = 18446744073709551615
 
-// `call` and `done` are the invocation and response times; an operation
-// that never responded has done == PENDING and may be linearized or not.
-pub Op: type = struct { thread: u32, kind: u32, arg: u64, ret: u64, call: u64, done: u64 }
+// How an operation ended. OK: it took effect and `ret` is its result.
+// FAILED: it is known not to have taken effect (a rejected request, an
+// aborted transaction); it stays in the history as a record and no checker
+// places it. INDETERMINATE: the caller stopped waiting and does not know —
+// the operation may have taken effect at any time after its invocation,
+// even after the caller gave up, or never. An operation that never
+// responded (done == PENDING) is indeterminate whatever its outcome says.
+pub OK: u32 = 0
+pub FAILED: u32 = 1
+pub INDETERMINATE: u32 = 2
+
+// `call` and `done` are the invocation and response times. `key` names the
+// object the operation acts on, for models whose objects are independent
+// (`linearizable_per_key`); a single-object history leaves it 0.
+pub Op: type = struct { thread: u32, kind: u32, arg: u64, ret: u64, call: u64, done: u64, key: u64, outcome: u32 }
+
+// settled is the time by which the operation is known to have taken
+// effect: its response time when it responded OK, PENDING when it is
+// indeterminate. A failed operation never takes effect; callers exclude it
+// before asking.
+pub settled: (op: Op): u64 = op.outcome == OK ? op.done | PENDING
+
+// completed: the operation responded OK, so its result is a fact.
+pub completed: (op: Op): Bool = op.outcome == OK && op.done != PENDING
 
 pub History: type = struct { count: u32, clock: u64, ops: [64]Op }
 
@@ -33,16 +54,19 @@ pub history_init: (h: [*]History): () {
   h[0].clock = u64(0)
 }
 
-// invoke records an invocation at the next logical time and returns the
-// operation's index for `respond`.
-pub invoke: (h: [*]History, thread: u32, kind: u32, arg: u64): u32 {
+// invoke_key records an invocation on object `key` at the next logical
+// time and returns the operation's index for `respond`; `invoke` is the
+// single-object form, key 0.
+pub invoke_key: (h: [*]History, thread: u32, kind: u32, key: u64, arg: u64): u32 {
   assert(h[0].count < u32(64))
   index: u32 = h[0].count
   h[0].clock = h[0].clock + u64(1)
-  h[0].ops[index] = Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: h[0].clock, done: PENDING }
+  h[0].ops[index] = Op { thread: thread, kind: kind, arg: arg, ret: u64(0), call: h[0].clock, done: PENDING, key: key, outcome: OK }
   h[0].count = index + u32(1)
   index
 }
+
+pub invoke: (h: [*]History, thread: u32, kind: u32, arg: u64): u32 = invoke_key(h, thread, kind, u64(0), arg)
 
 pub respond: (h: [*]History, op: u32, ret: u64): () {
   assert(op < h[0].count && h[0].ops[op].done == PENDING)
@@ -51,12 +75,22 @@ pub respond: (h: [*]History, op: u32, ret: u64): () {
   h[0].ops[op].done = h[0].clock
 }
 
+// respond_failed records that the operation was refused and did not take
+// effect. An operation whose fate the caller never learns is simply not
+// responded to: it stays pending.
+pub respond_failed: (h: [*]History, op: u32): () {
+  assert(op < h[0].count && h[0].ops[op].done == PENDING)
+  h[0].clock = h[0].clock + u64(1)
+  h[0].ops[op].done = h[0].clock
+  h[0].ops[op].outcome = FAILED
+}
+
 // history_add appends an operation timestamped elsewhere (a real-thread
 // log): call < done. One operation precedes another only when its response
 // time is strictly less than the other's invocation time; equal times are
 // concurrent.
 pub history_add: (h: [*]History, op: Op): () {
-  assert(h[0].count < u32(64) && op.call < op.done)
+  assert(h[0].count < u32(64) && op.call < op.done && op.outcome <= INDETERMINATE)
   h[0].ops[h[0].count] = op
   h[0].count = h[0].count + u32(1)
 }
@@ -69,6 +103,9 @@ pub UNKNOWN: u32 = 2
 // the witness: operation indices in linearization order. On VIOLATION,
 // `stuck` is the longest prefix of a linearization any branch reached
 // before every extension was refused — where to look, not a minimal window.
+// After `linearizable_per_key`, `key` is the object whose operations decided
+// a result other than LINEARIZABLE; on VIOLATION `stuck` counts that
+// object's operations, and on UNKNOWN it is zero.
 pub Linearizer: type = struct {
   length: u32
   stuck: u32
@@ -77,6 +114,26 @@ pub Linearizer: type = struct {
   saved: [64]u64
   memo_mask: [4096]u64
   memo_state: [4096]u64
+  key: u64
+}
+
+// The failed operations as a set: placed before the search starts, so
+// nothing ever places them, waits for them or orders anything after them.
+failed_set: (h: [*]History): u64 {
+  set: u64 = u64(0)
+  i: u32 = u32(0)
+  while i < h[0].count {
+    h[0].ops[i].outcome == FAILED ? { set = set | (u64(1) << u64(i)) }
+    i = i + u32(1)
+  }
+  set
+}
+
+// The operation as a model sees it: an indeterminate one is pending.
+as_seen: (op: Op): Op {
+  seen: Op = op
+  seen.done = settled(op)
+  seen
 }
 
 // True when (mask, state) was not seen before. A full neighborhood is
@@ -103,33 +160,34 @@ memo_new: (lin: [*]Linearizer, mask: u64, state: u64): Bool {
 
 // witness_valid: order[0 .. length) is a linearization of the history — the
 // definition, checked directly (Oak.Linearizability.witnessValid_iff): indices
-// are distinct operations, every completed operation appears, no operation
-// is placed before one that responded before it was invoked, and the model
-// accepts the sequence from `init`.
+// are distinct operations, none of them failed, every completed operation
+// appears, no operation is placed before one that responded before it was
+// invoked, and the model accepts the sequence from `init`.
 pub witness_valid: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }): Bool {
   n: u32 = h[0].count
   length: u32 = lin[0].length
   ok: Bool = length <= n
-  mask: u64 = u64(0)
+  mask: u64 = failed_set(h)
   state: u64 = init
+  latest: u64 = u64(0)
   p: u32 = u32(0)
   while ok && p < length {
     i: u32 = u32(lin[0].order[p])
     ok = i < n && ((mask >> u64(i)) & u64(1)) == u64(0)
     ok ? {
       mask = mask | (u64(1) << u64(i))
-      q: u32 = u32(0)
-      while q < p {
-        h[0].ops[i].done < h[0].ops[u32(lin[0].order[q])].call ? { ok = false }
-        q = q + u32(1)
-      }
-      model(state, h[0].ops[i]) ? | .Some(next) => { state = next } | .None => { ok = false }
+      // It responded before some earlier-placed operation was invoked
+      // exactly when it responded before the latest of their invocations.
+      op: Op = as_seen(h[0].ops[i])
+      op.done < latest ? { ok = false }
+      op.call > latest ? { latest = op.call }
+      model(state, op) ? | .Some(next) => { state = next } | .None => { ok = false }
     }
     p = p + u32(1)
   }
   i: u32 = u32(0)
   while ok && i < n {
-    h[0].ops[i].done != PENDING && ((mask >> u64(i)) & u64(1)) == u64(0) ? { ok = false }
+    completed(h[0].ops[i]) && ((mask >> u64(i)) & u64(1)) == u64(0) ? { ok = false }
     i = i + u32(1)
   }
   ok
@@ -140,6 +198,9 @@ pub witness_valid: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, O
 // given a state and an operation it returns the next state when the
 // operation with its recorded result is allowed there, and None otherwise;
 // for a pending operation (done == PENDING) it must not constrain `ret`.
+// A failed operation is never placed and never shown to the model; an
+// indeterminate one is shown as pending and may be placed anywhere after
+// its invocation, or not at all.
 // LINEARIZABLE is returned only with a witness that `witness_valid`
 // accepts; VIOLATION only after the whole search space is exhausted;
 // UNKNOWN when `budget` steps were not enough.
@@ -151,13 +212,19 @@ pub linearizable: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op
     lin[0].memo_mask[i] = u64(0)
     i = i + u32(1)
   }
+  // The invocation and settled times, dense: the scans of every step read
+  // these and not the operations.
+  calls: [64]u64
+  ends: [64]u64
   complete: u64 = u64(0)
   i = u32(0)
   while i < n {
-    h[0].ops[i].done != PENDING ? { complete = complete | (u64(1) << u64(i)) }
+    completed(h[0].ops[i]) ? { complete = complete | (u64(1) << u64(i)) }
+    calls[i] = h[0].ops[i].call
+    ends[i] = settled(h[0].ops[i])
     i = i + u32(1)
   }
-  mask: u64 = u64(0)
+  mask: u64 = failed_set(h)
   state: u64 = init
   depth: u32 = u32(0)
   start: u32 = u32(0)
@@ -172,14 +239,16 @@ pub linearizable: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op
       frontier: u64 = PENDING
       i = u32(0)
       while i < n {
-        ((mask >> u64(i)) & u64(1)) == u64(0) && h[0].ops[i].done < frontier ? { frontier = h[0].ops[i].done }
+        ((mask >> u64(i)) & u64(1)) == u64(0) && ends[i] < frontier ? { frontier = ends[i] }
         i = i + u32(1)
       }
       found: Bool = false
       i = start
       while i < n && !found {
-        ((mask >> u64(i)) & u64(1)) == u64(0) && h[0].ops[i].call <= frontier ? {
-          model(state, h[0].ops[i]) ? | .Some(next) => {
+        ((mask >> u64(i)) & u64(1)) == u64(0) && calls[i] <= frontier ? {
+          shown: Op = h[0].ops[i]
+          shown.done = ends[i]
+          model(state, shown) ? | .Some(next) => {
             memo_new(lin, mask | (u64(1) << u64(i)), next) ? {
               lin[0].saved[depth] = state
               lin[0].order[depth] = u8_trunc_u32(i)
@@ -218,6 +287,83 @@ pub check_linearizable: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u
   result: u32 = linearizable(h, lin, init, model, budget)
   result != LINEARIZABLE ? {
     testing_trace(id, u64(result), u64(lin[0].stuck))
+    testing_fail(id)
+  }
+}
+
+// linearizable_per_key checks each object's operations on their own: the
+// operations with one `key`, in history order, against `model` from `init`.
+// Linearizability is local (Herlihy and Wing 1990, Theorem 1): a history
+// is linearizable exactly when each object's sub-history is, provided the
+// model's objects are independent — an operation reads and changes only
+// the state of its own key. That is the caller's declaration; a model with
+// an operation spanning keys (a transfer, a multi-key transaction) must
+// use `linearizable` on the whole history. `model` and `init` are those of
+// one object, and `budget` is per object.
+//
+// The search is exponential in the operations open at once on one object,
+// not across objects, so a keyed history that a whole-history search
+// cannot finish is decided key by key. VIOLATION when some object's
+// operations are not linearizable, else UNKNOWN when some search ran out
+// of budget, else LINEARIZABLE; `lin[0].key` names the deciding object and
+// `lin[0].steps` is the total over the objects checked. No single witness
+// order is produced.
+pub linearizable_per_key: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }, budget: u32): u32 {
+  assert(len(h) == u32(1) && len(lin) == u32(1))
+  n: u32 = h[0].count
+  part_store: [1]History
+  part: [*]History = span(&part_store)
+  result: u32 = LINEARIZABLE
+  undecided: u64 = u64(0)
+  steps: u32 = u32(0)
+  i: u32 = u32(0)
+  while i < n && result != VIOLATION {
+    key: u64 = h[0].ops[i].key
+    // The first operation of each key starts that key's check.
+    first: Bool = true
+    j: u32 = u32(0)
+    while j < i {
+      h[0].ops[j].key == key ? { first = false }
+      j = j + u32(1)
+    }
+    first ? {
+      part[0].count = u32(0)
+      j = i
+      while j < n {
+        h[0].ops[j].key == key ? {
+          part[0].ops[part[0].count] = h[0].ops[j]
+          part[0].count = part[0].count + u32(1)
+        }
+        j = j + u32(1)
+      }
+      part_result: u32 = linearizable(part, lin, init, model, budget)
+      steps = steps + lin[0].steps
+      part_result == VIOLATION ? {
+        result = VIOLATION
+        lin[0].key = key
+      }
+      part_result == UNKNOWN && result == LINEARIZABLE ? {
+        result = UNKNOWN
+        undecided = key
+      }
+    }
+    i = i + u32(1)
+  }
+  result == UNKNOWN ? {
+    lin[0].key = undecided
+    lin[0].stuck = u32(0)
+    lin[0].length = u32(0)
+  }
+  lin[0].steps = steps
+  result
+}
+
+// check_linearizable_per_key is check_linearizable for a keyed history; the
+// trace event carries the result with `stuck` in its high half, and the key.
+pub check_linearizable_per_key: (h: [*]History, lin: [*]Linearizer, init: u64, model: (u64, Op) -> Option[u64] effects { }, budget: u32, id: u32): () {
+  result: u32 = linearizable_per_key(h, lin, init, model, budget)
+  result != LINEARIZABLE ? {
+    testing_trace(id, u64(result) | (u64(lin[0].stuck) << u64(32)), lin[0].key)
     testing_fail(id)
   }
 }

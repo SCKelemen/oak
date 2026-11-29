@@ -4,6 +4,7 @@ import (
 	"github.com/SCKelemen/oak/ast"
 	"github.com/SCKelemen/oak/object"
 	"github.com/SCKelemen/oak/semir"
+	"github.com/SCKelemen/oak/token"
 )
 
 // atomicCarrier resolves the type expression `Atomic[T]` to its carrier: T's
@@ -68,7 +69,11 @@ func evalAtomicInteger(name string, expr ast.Expression, env *object.Environment
 // carrier (object.AtomicCell), so a fetch-add wraps at the carrier width and
 // every loaded or returned value is a carrier value, as in the compiled
 // program (docs/spec/65-machine-memory.md sections 4 and 8).
-func evalAtomicInvocation(name string, args []ast.Expression, env *object.Environment) (object.Object, bool) {
+//
+// A thread under a systematic concurrency checker reports each operation to
+// its MemoryObserver: before it (the scheduling point, after the operands
+// are evaluated) and after it, with whether it wrote and the value.
+func evalAtomicInvocation(name string, args []ast.Expression, env *object.Environment, pos token.Token) (object.Object, bool) {
 	spec, recognized := semir.LookupAtomicBuiltin(name)
 	if !recognized {
 		return nil, false
@@ -76,7 +81,12 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 	if len(args) != int(spec.Arity) {
 		return newError("%s expects %d arguments, got %d", name, spec.Arity, len(args)), true
 	}
+	observer := memoryObserver()
 	if spec.Kind == semir.AtomicBuiltinFence {
+		if observer != nil {
+			observer.BeforeAtomic(nil, spec, pos)
+			observer.AfterAtomic(nil, spec, false, 0, pos)
+		}
 		return NULL, true
 	}
 	// The cell argument is a storage path: a named cell, a record field,
@@ -100,10 +110,32 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 	if !ok || cell == nil {
 		return newError("%s first argument must be an Atomic[T] cell (storage path)", name), true
 	}
+	if observer == nil {
+		return applyAtomic(name, spec, cell, args, env, nil, pos)
+	}
+	return applyAtomic(name, spec, cell, args, env, observer, pos)
+}
 
+// applyAtomic performs one atomic operation on cell. With an observer, the
+// operands are evaluated first, then BeforeAtomic schedules the operation,
+// and AfterAtomic reports it once it has happened.
+func applyAtomic(name string, spec semir.AtomicBuiltinSpec, cell *object.AtomicCell, args []ast.Expression, env *object.Environment, observer MemoryObserver, pos token.Token) (object.Object, bool) {
+	before := func() {
+		if observer != nil {
+			observer.BeforeAtomic(cell, spec, pos)
+		}
+	}
+	after := func(wrote bool, value int64) {
+		if observer != nil {
+			observer.AfterAtomic(cell, spec, wrote, value, pos)
+		}
+	}
 	switch spec.Kind {
 	case semir.AtomicBuiltinLoad:
-		return &object.Integer{Value: cell.Load()}, true
+		before()
+		loaded := cell.Load()
+		after(false, loaded)
+		return &object.Integer{Value: loaded}, true
 
 	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
 		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
@@ -111,27 +143,35 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		if errObj != nil {
 			return errObj, true
 		}
+		before()
 		if spec.Kind == semir.AtomicBuiltinStore {
 			cell.Store(integer.Value)
+			after(true, cell.Load())
 			return NULL, true
 		}
-		if spec.Kind == semir.AtomicBuiltinExchange {
-			return &object.Integer{Value: cell.Exchange(integer.Value)}, true
-		}
+		var prior int64
+		switch spec.Kind {
+		case semir.AtomicBuiltinExchange:
+			prior = cell.Exchange(integer.Value)
 		// The fetch family: the prior value, and the cell replaced by
 		// `prior op value` in the carrier's width.
-		operand := integer.Value
-		switch spec.Kind {
 		case semir.AtomicBuiltinFetchSub:
-			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior - operand })}, true
+			operand := integer.Value
+			prior = cell.FetchUpdate(func(prior int64) int64 { return prior - operand })
 		case semir.AtomicBuiltinFetchAnd:
-			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior & operand })}, true
+			operand := integer.Value
+			prior = cell.FetchUpdate(func(prior int64) int64 { return prior & operand })
 		case semir.AtomicBuiltinFetchOr:
-			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior | operand })}, true
+			operand := integer.Value
+			prior = cell.FetchUpdate(func(prior int64) int64 { return prior | operand })
 		case semir.AtomicBuiltinFetchXor:
-			return &object.Integer{Value: cell.FetchUpdate(func(prior int64) int64 { return prior ^ operand })}, true
+			operand := integer.Value
+			prior = cell.FetchUpdate(func(prior int64) int64 { return prior ^ operand })
+		default:
+			prior = cell.FetchAdd(integer.Value)
 		}
-		return &object.Integer{Value: cell.FetchAdd(operand)}, true
+		after(true, prior)
+		return &object.Integer{Value: prior}, true
 
 	case semir.AtomicBuiltinCompareExchange:
 		expected, errObj := evalAtomicInteger(name+" expected", args[1], env)
@@ -148,7 +188,10 @@ func evalAtomicInvocation(name string, args []ast.Expression, env *object.Enviro
 		// mirroring C11's updated expected.
 		// The evaluator is exercised sequentially; concurrent weak-memory
 		// behavior belongs to generated C/ISA tests rather than Go's model.
-		return &object.Integer{Value: cell.CompareExchange(expected.Value, desired.Value)}, true
+		before()
+		observed := cell.CompareExchange(expected.Value, desired.Value)
+		after(observed == cell.Carrier(expected.Value), observed)
+		return &object.Integer{Value: observed}, true
 
 	default:
 		return newError("unsupported atomic builtin: %s", name), true
