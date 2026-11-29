@@ -555,6 +555,12 @@ func (em *emitter) needsDoIn(body ast.Expression, allowTotalScalar bool) bool {
 				return
 			}
 			if callee, ok := x.Function.(*ast.Identifier); ok {
+				// These constructors emit a failing Option bind. Its guard
+				// belongs to the arm that evaluates the construction.
+				if _, _, refined := em.tc.Refinement(callee.Value); refined || callee.Value == "str_from_utf8" {
+					needs = true
+					return
+				}
 				if fn := em.functions[callee.Value]; fn != nil && !(allowTotalScalar && em.totalScalarLeaf(fn.Body, 32)) {
 					needs = true
 				}
