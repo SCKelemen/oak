@@ -6,7 +6,7 @@ import Oak.Stdlib.TimeDecimalLaws
 Universal canonical date round trips through a ten-byte destination, valid
 results from successful date/time/local-datetime parsing, and imported storage
 contracts for all six formatters. The date parser's ordinal/week branches use
-the Gregorian certificates; decimal field bounds use native LRAT certificates.
+the Gregorian certificates. Decimal field bounds are proved in the kernel.
 See 114-temporal.md for the remaining grammar and arithmetic proof obligations.
 -/
 namespace Oak.Stdlib.Time
@@ -28,7 +28,7 @@ theorem format_date_canonical (d : Date) (dst : Array UInt8) (fuel : Nat)
   rfl
 
 /-- All valid dates round-trip, including year zero. Eleven units of extraction
-    fuel suffice. Decimal identities inherit the native LRAT trust boundary. -/
+    fuel suffice. -/
 theorem date_codec_roundtrip (d : Date) (dst : Array UInt8) (fuel : Nat)
     (hv : date_valid d fuel = some true) (hs : dst.size = 10) :
     ∃ text, format_iso_date dst d (fuel + 11) = some (.Ok 10, text) ∧

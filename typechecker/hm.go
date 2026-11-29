@@ -2,6 +2,7 @@ package typechecker
 
 import (
 	"fmt"
+	"sync/atomic"
 )
 
 // TypeScheme represents a polymorphic type scheme: ∀α₁...αₙ. C => τ
@@ -355,18 +356,41 @@ func makeMonomorphicSchemeFor(typ Type, constraints []Constraint, variables []*T
 	}
 }
 
+// generalizationWalks counts the types generalization has walked for their
+// variables: each type it was asked to generalize, and each environment
+// scheme it then inspected. The count depends on the programs checked and
+// not on the machine, so a test can hold the cost of generalization to the
+// size of the program without timing anything
+// (TestGeneralizationCostIsLinearInDeclarations).
+var generalizationWalks atomic.Uint64
+
 // findFreeTypeVars finds all type variables in a type that are not bound in the environment
 // freeTypeVarBinders implements FV(type) minus FV(environment) by binder
-// identity. Variables quantified by an environment scheme are not free in
+// identity (docs/spec/25-type-inference.md §6 and §13, obligation 5).
+// Variables quantified by an environment scheme are not free in
 // that scheme; for legacy explicit schemes, TypeVars names identify only
 // that scheme's own quantified variables.
+//
+// A type without variables has nothing to quantify whatever the environment
+// holds, so the environment is not consulted for it. That is the common
+// case: fully annotated bindings have closed types, and walking every
+// scheme of every enclosing scope for each of them made type checking
+// quadratic in the number of declarations. A type with variables still pays
+// for the whole chain: proving a variable free takes every scope.
 func freeTypeVarBinders(typ Type, env *TypeEnvironment) []*TypeVar {
+	candidates := typeVarsIn(typ)
+	if len(candidates) == 0 {
+		generalizationWalks.Add(1)
+		return nil
+	}
+	walks := uint64(1)
 	bound := make(map[*TypeVar]bool)
 	for current := env; current != nil; current = current.outer {
 		for _, scheme := range current.store {
 			if scheme == nil {
 				continue
 			}
+			walks++
 			quantified := make(map[*TypeVar]bool)
 			if len(scheme.QuantifiedBinders) != 0 {
 				for _, binder := range scheme.QuantifiedBinders {
@@ -390,8 +414,9 @@ func freeTypeVarBinders(typ Type, env *TypeEnvironment) []*TypeVar {
 			}
 		}
 	}
+	generalizationWalks.Add(walks)
 	var free []*TypeVar
-	for _, binder := range typeVarsIn(typ) {
+	for _, binder := range candidates {
 		if !bound[binder] {
 			free = append(free, binder)
 		}

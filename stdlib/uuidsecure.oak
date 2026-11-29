@@ -1,0 +1,75 @@
+// Unpredictable UUIDs (stdlib/README.md, "UUIDs"): version 4 and version 7
+// values whose random bits come from a `crypto/drbg` generator (HMAC_DRBG
+// over HMAC-SHA-256, NIST SP 800-90A) instead of `random`'s xoshiro256**.
+// This is the entry point for a value that an adversary must not be able to
+// predict from the values they have seen.
+//
+// The package reads no entropy itself. The platform layer seeds the
+// generator once (`entropynative.entropynative_drbg`) and hands it down; a
+// test or a simulation seeds it from the choice tape
+// (`entropysim.entropysim_drbg`) or from fixed bytes
+// (`drbg.drbg_instantiate`), so code that mints identifiers runs
+// reproducibly from a seed and never names the operating system.
+//
+// What is and is not claimed:
+//   - The random bits are the generator's output, so they are as
+//     unpredictable as its seed is secret: 122 bits in a version 4 value, 74
+//     in a version 7 value, 32 in a monotonic version 7 value (which spends
+//     41 more on the counter's starting point each millisecond). A version 7
+//     value still discloses its creation time, and two values of one
+//     monotonic generator disclose how many were made between them.
+//   - A UUID is an identifier. 122 unpredictable bits resist guessing, but a
+//     bearer credential should be a dedicated random token compared with
+//     `crypto/subtle`; RFC 9562 §8 advises against UUIDs as credentials.
+//   - `crypto/drbg` is experimental (stdlib/CRYPTO.md): no constant-time or
+//     secure-erasure claim is made for it or for this package.
+//
+// Every function returns RandomUnavailable, writing nothing, when the
+// generator is not instantiated or must be reseeded; the other errors are
+// those of the `uuid` functions it feeds. A refused call leaves the
+// destination and the monotonic state unchanged; apart from
+// DestinationTooSmall, which is checked first, it may already have drawn
+// from the generator.
+//
+// https://datatracker.ietf.org/doc/html/rfc9562#section-6.9
+package uuidsecure
+
+import("uuid")
+import("crypto/drbg")
+
+// draw fills `out` from the generator with no additional input.
+draw: (state: [*]drbg.Drbg, out: [*]u8): Bool {
+  none: [1]u8
+  whole: []u8 = view(&none)
+  drbg.drbg_generate(state, out, subslice(whole, u32(0), u32(0)))
+}
+
+// uuidsecure_v4: a version 4 value from sixteen generator bytes.
+// RFC 9562 §5.4 https://datatracker.ietf.org/doc/html/rfc9562#section-5.4
+pub uuidsecure_v4: (state: [*]drbg.Drbg, dst: [*]u8): Result[u32, uuid.UuidError] {
+  len(dst) < uuid.UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    bytes: [16]u8
+    draw(state, span(&bytes)) ? { uuid.uuid_v4_from_bytes(view(&bytes), dst) } | { .Err(.RandomUnavailable) }
+  }
+}
+
+// uuidsecure_v7: a version 7 value from a timestamp and ten generator bytes.
+// RFC 9562 §5.7 https://datatracker.ietf.org/doc/html/rfc9562#section-5.7
+pub uuidsecure_v7: (unix_millis: u64, state: [*]drbg.Drbg, dst: [*]u8): Result[u32, uuid.UuidError] {
+  len(dst) < uuid.UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    bytes: [10]u8
+    draw(state, span(&bytes)) ? { uuid.uuid_v7_from_bytes(unix_millis, view(&bytes), dst) } | { .Err(.RandomUnavailable) }
+  }
+}
+
+// uuidsecure_v7_monotonic: the next value of a monotonic version 7
+// generator (uuid.uuid_v7_monotonic_from_bytes) from ten generator bytes:
+// strictly increasing for one `gen`, with an unpredictable counter start
+// each millisecond and an unpredictable 32-bit tail.
+// RFC 9562 §6.2 https://datatracker.ietf.org/doc/html/rfc9562#section-6.2
+pub uuidsecure_v7_monotonic: (gen: [*]uuid.UuidV7State, unix_millis: u64, state: [*]drbg.Drbg, dst: [*]u8): Result[u32, uuid.UuidError] {
+  len(dst) < uuid.UUID_SIZE ? { .Err(.DestinationTooSmall) } | {
+    bytes: [10]u8
+    draw(state, span(&bytes)) ? { uuid.uuid_v7_monotonic_from_bytes(gen, unix_millis, view(&bytes), dst) } | { .Err(.RandomUnavailable) }
+  }
+}

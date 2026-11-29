@@ -158,3 +158,63 @@ main: (): i32 = i32_bits_u32(apply(peek, u32(41)))
 		t.Fatal("two rows on one type must be rejected")
 	}
 }
+
+func TestReassignedEffectRows(t *testing.T) {
+	const prelude = `
+Step: type = struct { run: (u32) -> u32 effects { } }
+grow: (x: u32): u32 effects { Memory.Allocate } = x
+pure: (x: u32): u32 = x
+`
+	for _, tc := range []struct{ name, function, slot string }{
+		{"local", `hot: (x: u32): u32 forbids { Memory.Allocate } {
+  f: (u32) -> u32 effects { } = pure
+  f = grow
+  f(x)
+}`, "assignment to f"},
+		{"parameter", `hot: (f: (u32) -> u32 effects { }, x: u32): u32 {
+  f = grow
+  f(x)
+}`, "assignment to f"},
+		{"field", `hot: (x: u32): u32 {
+  step: Step = Step { run: pure }
+  step.run = grow
+  f: (u32) -> u32 effects { } = step.run
+  f(x)
+}`, "field run of Step"},
+		{"sibling_blocks", `hot: (n: u32): u32 {
+  n == u32(0) ? {
+    f: (u32) -> u32 effects { } = pure
+    f = grow
+    f(n)
+  } | {
+    f: (u32) -> u32 effects { Memory.Allocate } = grow
+    f(n)
+  }
+}`, "assignment to f"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message := effectError(t, "reassigned_"+tc.name, prelude+tc.function+"\nmain: (): i32 = 0\n", CodeEffectRow)
+			if !strings.Contains(message, tc.slot) || !strings.Contains(message, "Memory.Allocate") {
+				t.Fatal(message)
+			}
+		})
+	}
+	valid := prelude + `
+hot: (n: u32): u32 {
+  n == u32(0) ? {
+    f: (u32) -> u32 effects { } = pure
+    f = pure
+    f(n)
+  } | {
+    f: (u32) -> u32 effects { Memory.Allocate } = pure
+    f = grow
+    f(n)
+  }
+}
+main: (): i32 = i32_bits_u32(hot(u32(42)))
+`
+	code, abnormal := buildAndRun(t, "permitted_reassignment", valid)
+	if abnormal || code != 42 {
+		t.Fatalf("permitted assignment exited (%d, abnormal=%v)", code, abnormal)
+	}
+}

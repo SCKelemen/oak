@@ -1,0 +1,304 @@
+// Quotient filter. Composed into package probabilistic/filters by source.go.
+//
+// Bender, Farach-Colton, Johnson, Kraner, Kuszmaul, Medjedovic, Montes,
+// Shetty, Spillane and Zadok, "Don't Thrash: How to Cache Your Hash on
+// Flash", VLDB 2012, section 3. A key's fingerprint is the top q + r bits of
+// its mixed hash: the quotient (q bits) names a canonical slot and the
+// remainder (r bits) is stored. Remainders with the same quotient form a
+// run, kept sorted; runs are stored in quotient order and shifted right
+// past earlier runs, forming clusters. Three metadata bits per slot recover
+// the quotients (section 3.1):
+//
+//   is_occupied      (1): this slot is the canonical slot of some stored key
+//   is_continuation  (2): this entry belongs to the same run as the previous
+//   is_shifted       (4): this entry is not in its canonical slot
+//
+// A slot is a u16: the remainder in the upper thirteen bits, the metadata in
+// the lower three; a slot with all three bits clear is empty and is stored
+// as zero. Storage is 2^q slots followed by two cells holding the entry
+// count (low sixteen bits, then high). The table is a multiset: adding a
+// fingerprint twice stores it twice, so removing one copy cannot make
+// another added key disappear. The layout is canonical: the slots are a
+// function of the multiset of stored fingerprints alone, whatever order
+// they were added and removed in, so removing everything restores the
+// initial all-zero storage.
+//
+// At most 2^q - 1 entries are stored (one slot stays empty so every scan
+// terminates); `quotient_add` returns `.Full` beyond that. Cluster lengths
+// grow sharply past 75% load (section 3.3), which is what `quotient_sized`
+// targets. Expected false-positive rate with n entries: 1 - e^(-n / 2^(q+r)),
+// at most n / 2^(q+r), which is load / 2^r (section 3); stated and
+// measured, not proved.
+//
+// `quotient_remove` requires that the key was added and not yet removed.
+
+pub Quotient: type = struct { qbits: u32, rbits: u32, seed: u64 }
+
+pub QUOTIENT_MAX_QBITS: u32 = 28
+pub QUOTIENT_MAX_RBITS: u32 = 13
+QF_OCCUPIED: u16 = 1
+QF_CONTINUATION: u16 = 2
+QF_SHIFTED: u16 = 4
+QF_META: u16 = 7
+
+pub quotient_valid: (cfg: Quotient): Bool = cfg.qbits >= u32(1) && cfg.qbits <= QUOTIENT_MAX_QBITS && cfg.rbits >= u32(1) && cfg.rbits <= QUOTIENT_MAX_RBITS
+
+pub quotient_slots: (cfg: Quotient): u32 = u32(1) << cfg.qbits
+
+// quotient_cells: the storage length the configuration needs.
+pub quotient_cells: (cfg: Quotient): u32 = (u32(1) << cfg.qbits) + u32(2)
+
+// quotient_sized: the smallest table that holds `keys` entries at 75% load
+// with `rbits` remainder bits.
+pub quotient_sized: (keys: u32, rbits: u32, seed: u64): Result[Quotient, Error] {
+  qbits: u32 = u32(1)
+  while qbits < QUOTIENT_MAX_QBITS && ((u64(3) << u64(qbits)) >> u64(2)) < u64(keys) {
+    qbits = qbits + u32(1)
+  }
+  cfg: Quotient = Quotient { qbits: qbits, rbits: rbits, seed: seed }
+  !quotient_valid(cfg) || ((u64(3) << u64(qbits)) >> u64(2)) < u64(keys) ? { .Err(.InvalidConfig) } | { .Ok(cfg) }
+}
+
+// quotient_of, remainder_of: the two halves of the fingerprint.
+pub quotient_of: (cfg: Quotient, h: u64): u32 = u32_trunc_u64(h >> u64(u32(64) - cfg.qbits))
+pub remainder_of: (cfg: Quotient, h: u64): u16 = u16_trunc_u64((h >> u64(u32(64) - cfg.qbits - cfg.rbits)) & ((u64(1) << u64(cfg.rbits)) - u64(1)))
+
+quotient_load: (storage: [*]u16, slots: u32): u32 = u32(storage[slots]) | (u32(storage[slots + u32(1)]) << u32(16))
+
+quotient_store_load: (storage: [*]u16, slots: u32, count: u32): () {
+  storage[slots] = u16_trunc_u32(count & u32(65535))
+  storage[slots + u32(1)] = u16_trunc_u32(count >> u32(16))
+}
+
+// quotient_count: the number of stored entries.
+pub quotient_count: (storage: []u16, cfg: Quotient): Result[u32, Error] {
+  !quotient_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < quotient_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    slots: u32 = quotient_slots(cfg)
+    .Ok(u32(storage[slots]) | (u32(storage[slots + u32(1)]) << u32(16)))
+  }
+}
+
+// quotient_run_start: the slot where the run of quotient `q` starts; the
+// caller guarantees `q` is occupied. Walk left to the start of the cluster,
+// then pair off runs with occupied quotients (section 3.2, figure 2).
+quotient_run_start: (table: [*]u16, mask: u32, q: u32): u32 {
+  b: u32 = q
+  while (table[b] & QF_SHIFTED) != u16(0) {
+    b = (b - u32(1)) & mask
+  }
+  s: u32 = b
+  while b != q {
+    s = (s + u32(1)) & mask
+    while (table[s] & QF_CONTINUATION) != u16(0) {
+      s = (s + u32(1)) & mask
+    }
+    b = (b + u32(1)) & mask
+    while (table[b] & QF_OCCUPIED) == u16(0) {
+      b = (b + u32(1)) & mask
+    }
+  }
+  s
+}
+
+// quotient_run_start_view: quotient_run_start over a read-only view (a span
+// does not convert to a view, so the read path has its own copy).
+quotient_run_start_view: (table: []u16, mask: u32, q: u32): u32 {
+  b: u32 = q
+  while (table[b] & QF_SHIFTED) != u16(0) {
+    b = (b - u32(1)) & mask
+  }
+  s: u32 = b
+  while b != q {
+    s = (s + u32(1)) & mask
+    while (table[s] & QF_CONTINUATION) != u16(0) {
+      s = (s + u32(1)) & mask
+    }
+    b = (b + u32(1)) & mask
+    while (table[b] & QF_OCCUPIED) == u16(0) {
+      b = (b + u32(1)) & mask
+    }
+  }
+  s
+}
+
+// quotient_shift_in writes `entry` at slot `at` and moves the entries from
+// there to the end of the cluster one slot right. is_occupied belongs to
+// the slot, not the entry, so it stays behind; a moved entry is shifted.
+quotient_shift_in: (table: [*]u16, mask: u32, at: u32, entry: u16): () {
+  s: u32 = at
+  curr: u16 = entry
+  going: Bool = true
+  while going {
+    prev: u16 = table[s]
+    going = (prev & QF_META) != u16(0)
+    going ? {
+      prev = prev | QF_SHIFTED
+      (prev & QF_OCCUPIED) != u16(0) ? {
+        curr = curr | QF_OCCUPIED
+        prev = prev ^ QF_OCCUPIED
+      }
+    }
+    table[s] = curr
+    curr = prev
+    s = (s + u32(1)) & mask
+  }
+}
+
+// quotient_shift_out removes the entry at slot `at` (whose run belongs to
+// quotient `quot`) and moves the rest of the cluster one slot left, clearing
+// is_shifted on an entry that lands in its canonical slot.
+quotient_shift_out: (table: [*]u16, mask: u32, at: u32, quot: u32): () {
+  s: u32 = at
+  curr: u16 = table[s]
+  sp: u32 = (s + u32(1)) & mask
+  owner: u32 = quot
+  going: Bool = true
+  while going {
+    next: u16 = table[sp]
+    curr_occupied: Bool = (curr & QF_OCCUPIED) != u16(0)
+    // Stop at an empty slot, at the start of the next cluster, or after a
+    // full turn.
+    (next & QF_META) == u16(0) || (next & QF_META) == QF_OCCUPIED || sp == at ? {
+      table[s] = u16(0)
+      going = false
+    } | {
+      updated: u16 = next
+      (next & QF_CONTINUATION) == u16(0) ? {
+        // `next` starts a run: find the quotient that owns it.
+        owner = (owner + u32(1)) & mask
+        while (table[owner] & QF_OCCUPIED) == u16(0) {
+          owner = (owner + u32(1)) & mask
+        }
+        curr_occupied && owner == s ? { updated = next & (QF_SHIFTED ^ u16(65535)) }
+      }
+      table[s] = curr_occupied ? (updated | QF_OCCUPIED) | (updated & (QF_OCCUPIED ^ u16(65535)))
+      s = sp
+      sp = (sp + u32(1)) & mask
+      curr = next
+    }
+  }
+}
+
+// quotient_find: the slot of the first entry of q's run whose remainder is
+// at least `r`, scanning from the run's first slot `start`; one past the
+// run when every remainder is smaller.
+quotient_find: (table: [*]u16, mask: u32, start: u32, r: u16): u32 {
+  s: u32 = start
+  scanning: Bool = true
+  while scanning {
+    (table[s] >> u16(3)) >= r ? { scanning = false } | {
+      s = (s + u32(1)) & mask
+      scanning = (table[s] & QF_CONTINUATION) != u16(0)
+    }
+  }
+  s
+}
+
+// quotient_find_view: quotient_find over a read-only view.
+quotient_find_view: (table: []u16, mask: u32, start: u32, r: u16): u32 {
+  s: u32 = start
+  scanning: Bool = true
+  while scanning {
+    (table[s] >> u16(3)) >= r ? { scanning = false } | {
+      s = (s + u32(1)) & mask
+      scanning = (table[s] & QF_CONTINUATION) != u16(0)
+    }
+  }
+  s
+}
+
+// quotient_add stores one copy of the key's fingerprint.
+pub quotient_add: (storage: [*]u16, cfg: Quotient, hash: u64): Result[Bool, Error] {
+  !quotient_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < quotient_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    slots: u32 = quotient_slots(cfg)
+    mask: u32 = slots - u32(1)
+    count: u32 = quotient_load(storage, slots)
+    count >= mask ? { .Err(.Full) } | {
+      h: u64 = mix64(hash ^ cfg.seed)
+      q: u32 = quotient_of(cfg, h)
+      r: u16 = remainder_of(cfg, h)
+      home: u16 = storage[q]
+      entry: u16 = r << u16(3)
+      (home & QF_META) == u16(0) ? { storage[q] = entry | QF_OCCUPIED } | {
+        had_run: Bool = (home & QF_OCCUPIED) != u16(0)
+        storage[q] = home | QF_OCCUPIED
+        start: u32 = quotient_run_start(storage, mask, q)
+        s: u32 = start
+        had_run ? {
+          s = quotient_find(storage, mask, start, r)
+          // Inserting before the head makes the old head a continuation;
+          // anywhere else the new entry is the continuation.
+          s == start ? { storage[start] = storage[start] | QF_CONTINUATION } | { entry = entry | QF_CONTINUATION }
+        }
+        s != q ? { entry = entry | QF_SHIFTED }
+        quotient_shift_in(storage, mask, s, entry)
+      }
+      quotient_store_load(storage, slots, count + u32(1))
+      .Ok(true)
+    }
+  }
+}
+
+pub quotient_contains: (storage: []u16, cfg: Quotient, hash: u64): Result[Bool, Error] {
+  !quotient_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < quotient_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    mask: u32 = quotient_slots(cfg) - u32(1)
+    h: u64 = mix64(hash ^ cfg.seed)
+    q: u32 = quotient_of(cfg, h)
+    r: u16 = remainder_of(cfg, h)
+    (storage[q] & QF_OCCUPIED) == u16(0) ? { .Ok(false) } | {
+      start: u32 = quotient_run_start_view(storage, mask, q)
+      s: u32 = quotient_find_view(storage, mask, start, r)
+      // `s` is inside the run (and holds r) or one past it.
+      .Ok((storage[s] >> u16(3)) == r && (s == start || (storage[s] & QF_CONTINUATION) != u16(0)))
+    }
+  }
+}
+
+// quotient_remove deletes one copy of the key's fingerprint; `.NotPresent`
+// (nothing changed) when none is stored.
+pub quotient_remove: (storage: [*]u16, cfg: Quotient, hash: u64): Result[Bool, Error] {
+  !quotient_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < quotient_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    slots: u32 = quotient_slots(cfg)
+    mask: u32 = slots - u32(1)
+    h: u64 = mix64(hash ^ cfg.seed)
+    q: u32 = quotient_of(cfg, h)
+    r: u16 = remainder_of(cfg, h)
+    (storage[q] & QF_OCCUPIED) == u16(0) ? { .Err(.NotPresent) } | {
+      start: u32 = quotient_run_start(storage, mask, q)
+      s: u32 = quotient_find(storage, mask, start, r)
+      kill: u16 = storage[s]
+      (kill >> u16(3)) != r || (s != start && (kill & QF_CONTINUATION) == u16(0)) ? { .Err(.NotPresent) } | {
+        head: Bool = (kill & QF_CONTINUATION) == u16(0)
+        // Removing the only entry of a run frees the quotient.
+        head && (storage[(s + u32(1)) & mask] & QF_CONTINUATION) == u16(0) ? {
+          storage[q] = storage[q] & (QF_OCCUPIED ^ u16(65535))
+        }
+        quotient_shift_out(storage, mask, s, q)
+        head ? {
+          // The entry now at `s`, if it continues the run, is its new head.
+          next: u16 = storage[s]
+          updated: u16 = next
+          (next & QF_CONTINUATION) != u16(0) ? { updated = next ^ QF_CONTINUATION }
+          s == q && (updated & QF_CONTINUATION) == u16(0) && (updated & (QF_OCCUPIED | QF_SHIFTED)) != u16(0) ? {
+            updated = updated & (QF_SHIFTED ^ u16(65535))
+          }
+          storage[s] = updated
+        }
+        quotient_store_load(storage, slots, quotient_load(storage, slots) - u32(1))
+        .Ok(true)
+      }
+    }
+  }
+}
+
+pub quotient_reset: (storage: [*]u16, cfg: Quotient): Result[u32, Error] {
+  !quotient_valid(cfg) ? { .Err(.InvalidConfig) } | len(storage) < quotient_cells(cfg) ? { .Err(.StorageTooSmall) } | {
+    cells: u32 = quotient_cells(cfg)
+    i: u32 = u32(0)
+    while i < cells {
+      storage[i] = u16(0)
+      i = i + u32(1)
+    }
+    .Ok(cells)
+  }
+}
