@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	verdictCacheNamespace     = "verdict-cache-9-element-index-domain"
+	verdictCacheNamespace     = "verdict-cache-10-guarded-call-domains"
 	verdictCacheFormatVersion = 2
 )
 

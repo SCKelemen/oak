@@ -2207,9 +2207,9 @@ func (x *pathExecutor) cellsStoredIn(shape loopShape) []string {
 // callee's result is a term over the iteration's fresh symbols; a callee
 // with memory effects (stores through spans, package cells) is refused,
 // since the loop summary carries registers and frame slots, not memories.
-func (x *pathExecutor) summarizeCallInLoop(instr Instruction, st *symbolicState) (string, bool) {
+func (x *pathExecutor) summarizeCallInLoop(instr Instruction, st *symbolicState, traps **term, path *term) (string, bool) {
 	cellsBefore := st.clone().globals
-	reason, ok := x.summarizeCall(instr, st)
+	reason, ok := x.summarizeCallAt(instr, st, traps, path)
 	if !ok {
 		return reason, false
 	}
@@ -2369,7 +2369,7 @@ func (x *pathExecutor) headerCondition(shape loopShape, fresh *symbolicState, tr
 				}
 				reason, ok = "", true
 			case instr.Mnemonic == "bl" || instr.Mnemonic == "call":
-				reason, ok = x.summarizeCallInLoop(instr, st)
+				reason, ok = x.summarizeCallInLoop(instr, st, traps, cond)
 			case x.arch == ArchRV64:
 				reason, ok = x.stepRV64(instr, st)
 			case isFrameMemory(instr):
@@ -3080,7 +3080,7 @@ func (x *pathExecutor) runBody(shape loopShape, state *symbolicState, traps **te
 				// A program function in the body: summarized on the path's
 				// state, its result a term over the fresh symbols.
 				x.callAt = pc
-				if reason, ok := x.summarizeCallInLoop(instr, st); !ok {
+				if reason, ok := x.summarizeCallInLoop(instr, st, traps, cond); !ok {
 					return nil, reason, false
 				}
 				pc++
@@ -3274,9 +3274,10 @@ func (lo *oakLowering) recordSpanAtRoot(root string) (recordSpanArg, string, boo
 // loopEvent summarizes the Oak `while` whose condition did not fold, then
 // leaves the locals at their fresh symbols for the code after the loop.
 func (lo *oakLowering) loopEvent(loop *ast.WhileStatement) (string, bool) {
-	// A symbolic short-circuit operand can unroll a counted loop and
-	// merge its local writes. An induction summary would outlive that path.
-	if lo.conditionalOperand {
+	// A guarded callee can contribute an event to the native induction:
+	// its reach and trap domains are checked against the machine. Other
+	// clients cannot discharge those obligations. Keep their fallback.
+	if lo.conditionalOperand && (len(lo.inlining) == 0 || !lo.trapDomainTracked) {
 		return "a loop requiring an induction summary under a short-circuit guard", false
 	}
 	if lo.concrete != nil {
@@ -4674,7 +4675,10 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			}
 		}
 		runs := truncate(substitute(ev.cond, headerSigma), 1)
-		if k < len(asmLoops) && asmLoops[k] != nil {
+		// Dropping the reach conjunct weakens this premise. The abstract
+		// search can use that stronger obligation without traversing the
+		// entire caller guard for every candidate pairing.
+		if !abstractReach && k < len(asmLoops) && asmLoops[k] != nil {
 			if reached := asmLoops[k].reached; reached != nil {
 				runs = binaryTerm("and", runs, truncate(substitute(reached, sigma), 1))
 			}
@@ -5324,12 +5328,6 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 	// a nested event is compared while its parent iteration is active.
 	for k, oakEv := range oakLoops {
 		asmEv := asmLoops[k]
-		if asmEv.oakDerived && len(asmEv.entry) == 0 && len(asmEv.writes) == 0 {
-			// A callee's loop that stores nothing carries no reach condition
-			// (summarizeCall): the same summary on both sides, its values
-			// coupled below, its result under each side's path in the terms.
-			continue
-		}
 		premise := constTerm(1, 1)
 		if oakEv.parent > 0 {
 			premise = binaryTerm("and", premise, bodyPremise(oakEv.parent-1, sigma, true))
@@ -5343,7 +5341,11 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 		}
 		oakReached = truncate(substitute(oakReached, sigma), 1)
 		asmReached = truncate(substitute(asmReached, sigma), 1)
-		equal, decided := implies(premise, oakReached, asmReached)
+		equal := decideAbstractingShared(premise, oakReached, asmReached, widthOfName, false)
+		decided := equal
+		if !equal {
+			equal, decided = implies(premise, oakReached, asmReached)
+		}
 		if (!decided || !equal) && domainPremise != nil {
 			premise = binaryTerm("and", domainPremise, premise)
 			equal, decided = implies(premise, oakReached, asmReached)
@@ -5384,7 +5386,7 @@ func verifyLoopsWith(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expre
 			return impliesEqualWithin(premise, a, b, widthOfName, trapBudget)
 		}
 	}
-	if reason, ok := decideLoopTrapDomains(exec, lowering, sigma, newTrapImplies); !ok {
+	if reason, ok := decideLoopTrapDomains(exec, lowering, sigma, widthOfName, newTrapImplies); !ok {
 		return evidence(reason)
 	}
 	// The iterations' stores: each event's two sides store through the

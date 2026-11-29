@@ -5281,14 +5281,23 @@ is unguarded on the machine's path and guarded by `ok` on the Oak side,
 and the two agree exactly there (the OS pilot's `alloc_table`). A callee's
 loop taken from its Oak body at a call summary is reached where the
 machine's path reached the call and the callee's own arm holds, and the
-premises assume both (`walk_leaf` calling `alloc_table` under `create`) —
-for a loop that stores, whose entry memories agree only there. A callee
-loop that stores nothing carries no reach condition and its reach is not
-compared: the two sides hold the same summary of the same body, its values
-couple by identity, and the call's result stands under each side's own
-path in the terms the verdict compares. Carrying the caller's path — a
-select over sixteen lanes in `literals.oak`'s `verify_first` — into every
-premise of the nest cost the proof five seconds of six (2026-09-23). A loop proof is first tried with every
+proof checks that the machine and source reach the same iterations. A
+read-only callee can still trap on a span read or assertion. The caller
+checks the callee's entry traps at its invocation guard and phase, and the
+loop's header and body traps at the corresponding induction phases.
+For an opaque pure call the complete input tuple also determines an
+uninterpreted trap bit. A skipped call supplies no source trap.
+
+Two reductions bound the cost of checking these guards. A common typed
+subexpression can be replaced by one fresh input in the query. A proof
+for every assignment includes the assignment of its original value
+(`Oak.Uninterpreted.instantiate_shared`). Small positive Boolean trap
+formulas may be distributed into cases. Each feasible machine case must
+imply a source case at the same entry (`Oak.TrapDomainAdmission.guard_cases_exact`,
+`guard_coverage`). The Go lowering, normalization and equality decisions
+remain implementation obligations.
+
+A loop proof is first tried with every
 loop's reach condition — the Oak arm it sits in, the machine's path to
 the call it came through — replaced in the coupling's premises by a
 fresh one-bit symbol, under a sixteenth of the proof's allowances

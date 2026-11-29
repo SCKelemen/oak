@@ -2587,6 +2587,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		exec.joins = joinPoints(fn.Items, labels)
 	}
 	result, effects, reason, ok := exec.runAll(state)
+	if exec.concreteCallTrapped {
+		return trapPath, exec, "", true
+	}
 	if effects != nil {
 		exec.cells, exec.writes, exec.trap = effects.cells, effects.writes, effects.trap
 	}
@@ -2765,8 +2768,10 @@ type pathExecutor struct {
 	freshSyms  map[string]int
 	// trap is the condition under which the machine traps (pathEffects.trap
 	// of the whole body): the equivalence is decided outside it.
-	trap      *term
-	callSites int
+	trap                *term
+	callTraps           *term
+	concreteCallTrapped bool
+	callSites           int
 	// notes is the record every path shares (pathNotes): the shift
 	// count guards, read by the verdict's lowering.
 	notes *pathNotes
@@ -4259,7 +4264,7 @@ func (x *pathExecutor) runAll(state *symbolicState) (*term, *pathEffects, string
 	}
 	chains := make([][]*pathNode, len(x.ends))
 	all := make([]int, len(x.ends))
-	var trap *term
+	trap := x.callTraps
 	for k, e := range x.ends {
 		all[k] = k
 		var chain []*pathNode

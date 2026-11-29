@@ -52,6 +52,10 @@ func (x *pathExecutor) forgetCallerSaved(state *symbolicState) {
 }
 
 func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (string, bool) {
+	return x.summarizeCallAt(instr, state, &x.callTraps, state.pathCondition())
+}
+
+func (x *pathExecutor) summarizeCallAt(instr Instruction, state *symbolicState, traps **term, path *term) (string, bool) {
 	if _, ok := verifierISAFor(x.arch); !ok {
 		return fmt.Sprintf("unsupported native verifier architecture %q", x.arch), false
 	}
@@ -147,6 +151,15 @@ func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (s
 	// More parameters than the registers hold are read from the caller's
 	// outgoing area below (the shared layout), so their count is no bar.
 	lo := newLowering(callee)
+	lo.trapDomainTracked = true
+	if x.env != nil && traps == &x.callTraps && (path == nil || path.kind == termConst && path.value&1 != 0) {
+		// A failed concrete bounds check can stop lowering before the
+		// callee produces a value. It is a machine witness only on a
+		// definitely reached native call, never a speculative fork.
+		defer func() {
+			x.concreteCallTrapped = x.concreteCallTrapped || lo.witnessTrapped
+		}()
+	}
 	if x.env == nil {
 		if x.appliedCallees == nil {
 			x.appliedCallees = make(map[string]bool)
@@ -572,6 +585,15 @@ func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (s
 			return fmt.Sprintf("a call to %s whose body contains %s", name, reason), false
 		}
 	}
+	// A call can trap even when its result is unused and it writes no
+	// memory. Its root traps belong to the caller's current phase. The
+	// callee's loop headers and bodies retain their own trap predicates.
+	if trap := disjoinTraps(lo.traps); trap != nil && (trap.kind != termConst || trap.value&1 != 0) {
+		if path == nil {
+			path = constTerm(1, 1)
+		}
+		recordLoopTrap(traps, path, trap)
+	}
 	// The callee's data-dependent loops are the caller's events: numbered
 	// after the caller's (loopBase), nested under the loop being executed,
 	// their fresh symbols declared for the verdict; the Oak side inlines
@@ -589,15 +611,6 @@ func (x *pathExecutor) summarizeCall(instr Instruction, state *symbolicState) (s
 		// store before the loop inside `ok ? { … }` is unguarded on the
 		// machine's side and guarded by ok on the Oak side, and the two
 		// agree exactly there (walk_leaf calling alloc_table).
-		if len(ev.entry) == 0 && len(ev.writes) == 0 {
-			// A loop that stores nothing couples on its values alone: the
-			// same summary stands on both sides, and the call's result is
-			// under each side's own path in the terms the verdict compares.
-			// The caller's path — a select over sixteen lanes in
-			// literals.oak's verify_first — would only weigh on every
-			// premise of the nest (docs/spec/94-assembler.md §8).
-			continue
-		}
 		ev.reached = ev.oakPath
 		if callPath := state.pathCondition(); callPath != nil {
 			if ev.reached != nil {

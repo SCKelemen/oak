@@ -77,7 +77,7 @@ func firstIterationTrap(ev *loopEvent, lastLoop int) (*term, bool) {
 // decideLoopTrapDomains uses the selected coupling, but no machine path
 // condition, no !machineTrap premise, and no loop exit premise. Its
 // deliberately stronger source-only premises avoid circular admission.
-func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[string]*term, newImplies func() func(*term, *term, *term) (bool, bool)) (string, bool) {
+func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[string]*term, widthOf func(string) int, newImplies func() func(*term, *term, *term) (bool, bool)) (string, bool) {
 	if !source.trapDomainTracked {
 		return "source loop traps were not collected", false
 	}
@@ -116,7 +116,16 @@ func decideLoopTrapDomains(exec *pathExecutor, source *oakLowering, sigma map[st
 	// literals.oak's count came back undecided with nothing left).
 	implies := newImplies()
 	check := func(premise, machineTrap, oakTrap *term) bool {
+		if machineTrap == nil {
+			return true
+		}
 		machine, oak := dropUnreachableTraps(trapOrFalse(substitute(machineTrap, sigma))), trapOrFalse(oakTrap)
+		if machine.kind == termConst && machine.value&1 == 0 || equalTerms(machine, oak) {
+			return true
+		}
+		if decideAbstractingShared(premise, machine, oak, widthOf, true) || guardedTrapsImply(premise, machine, oak, newImplies()) {
+			return true
+		}
 		bad := binaryTerm("and", machine, notTerm(oak))
 		if holds, decided := implies(premise, bad, constTerm(0, 1)); decided && holds {
 			return true
@@ -248,6 +257,8 @@ func verifyTrapDomain(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expr
 		}, result.Callees)
 	}
 	source := prepareLowering(fn, sig, nil)
+	source.expandCallApplications = len(exec.appliedCallees) == 0
+	source.allowedApplications = exec.appliedCallees
 	source.trapDomainTracked = true
 	source.resultChunk = exec.resultChunk
 	if exec.notes != nil {

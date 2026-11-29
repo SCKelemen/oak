@@ -76,6 +76,12 @@ func (lo *oakLowering) callApplicationArguments(callee *ast.FunctionStatement) (
 	if lo.recordApplications != nil {
 		lo.recordApplications[name] = true
 	}
+	if lo.trapDomainTracked {
+		// The argument tuple determines whether this pure call returns
+		// normally as well as its result. Its trap bit is uninterpreted:
+		// equal calls share it, and a speculated call must still justify it.
+		lo.addTrap(applyTerm("call:"+name+":trap", 1, args...))
+	}
 	return args, true
 }
 
