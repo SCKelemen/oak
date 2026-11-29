@@ -7728,18 +7728,31 @@ var commutative = map[string]bool{"add": true, "mul": true, "and": true, "orr": 
 // source, and the verifier's terms are the same.
 func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic string) (int, error) {
 	left, right := e.Left, e.Right
-	if _, leftConst := g.constantOperand(left, typ); leftConst && commutative[mnemonic] {
-		if _, rightConst := g.constantOperand(right, typ); !rightConst {
+	c, constant := g.constantOperand(right, typ)
+	if !constant && commutative[mnemonic] {
+		if v, ok := g.constantOperand(left, typ); ok {
 			left, right = right, left
+			c, constant = v, true
 		}
 	}
 	l, lfixed, err := g.operand(left, typ, right)
 	if err != nil {
 		return 0, err
 	}
-	src, r, rfixed, err := g.sourceOperand(right, typ, mnemonic)
-	if err != nil {
-		return 0, err
+	// Multiplication by 1 + 2^k needs only a shifted add. Read the
+	// nonconstant operand once even when its evaluation has effects.
+	var src asm.Operand
+	r, rfixed := -1, false
+	if mnemonic == "mul" && g.strength && !g.rvLane && constant &&
+		c > 2 && c <= mask64(typ.bits) && bits.OnesCount64(c-1) == 1 {
+		mnemonic = "add"
+		src = asm.Shifted{Reg: reg(l, typ), Kind: "lsl", Amount: int64(bits.TrailingZeros64(c - 1))}
+		g.reduced++
+	} else {
+		src, r, rfixed, err = g.sourceOperand(right, typ, mnemonic)
+		if err != nil {
+			return 0, err
+		}
 	}
 	out := l
 	if lfixed {
@@ -7753,7 +7766,7 @@ func (g *generator) directInfix(e *ast.InfixExpression, typ scalar, mnemonic str
 	}
 	// A bitwise operation with a constant inside the type's mask leaves a
 	// normalized unsigned operand normalized: no mask after it.
-	if c, isConst := g.constantOperand(right, typ); !(isConst && !typ.signed && (mnemonic == "and" || mnemonic == "orr" || mnemonic == "eor") && c <= mask64(typ.bits)) {
+	if !(constant && !typ.signed && (mnemonic == "and" || mnemonic == "orr" || mnemonic == "eor") && c <= mask64(typ.bits)) {
 		g.normalize(out, typ)
 	}
 	return out, nil
@@ -7914,6 +7927,11 @@ func (g *generator) constantOperand(expr ast.Expression, typ scalar) (uint64, bo
 		return uint64(v), true
 	}
 	switch e := expr.(type) {
+	case *ast.IntegerLiteral:
+		// The parser stores a wide u64 literal's bits in the signed Value.
+		if e.Wide && typ.bits == 64 && !typ.signed {
+			return uint64(e.Value), true
+		}
 	case *ast.Identifier:
 		if c, isConst := g.constantOf(e.Value); isConst {
 			return c.Value & mask64(scalars[c.Type].bits), true

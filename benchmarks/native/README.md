@@ -2714,6 +2714,14 @@ What the rows say:
   cannot produce (a negative sum of squares); reproduced there, gone at
   30ca36eb — a false alarm an upstream verifier fix closed.
 
+## Multiplication by a record stride or hash constant
+
+On Apple M5 Max, using a shifted add for multiplication by three reduced
+median paired CPU time by 10.93% in a checked walk through three-word records.
+Multiplication by 33 reduced it by 19.81% in a rolling hash. Each kernel
+ran in 96 before/after pairs and both native loops passed the inductive
+verifier. [Workloads and measurements](results/shifted-products-arm64-2026-11-30.json).
+
 ## Values stored at computed indices
 
 The scalar-index workload performs 6,291,456 stores and checks every affected
