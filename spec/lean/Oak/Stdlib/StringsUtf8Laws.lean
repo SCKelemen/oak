@@ -128,17 +128,21 @@ theorem typed_ends_agree (src pat : Array UInt8) (fuel : Nat)
     strings_has_suffix src pat fuel = text_has_suffix src pat fuel := by
   simp [strings_has_prefix, strings_has_suffix, text_has_prefix, text_has_suffix, text_require, hs, hp]
 
+private theorem prefix_bridge (a b : Array UInt8) (limit : UInt32) (fuel : Nat) :
+    prefix_len a b limit fuel = Bytes.prefix_len a b limit fuel := by
+  have blocks (n i : UInt32) (steps : Nat) : prefix_len.loop1 a b n i steps = Bytes.prefix_len.loop1 a b n i steps := by
+    induction steps generalizing i with
+    | zero => rfl
+    | succ f ih => simp only [prefix_len.loop1, Bytes.prefix_len.loop1, block_equal, Bytes.block_equal, ih]
+  have tailBytes (n i : UInt32) (steps : Nat) : prefix_len.loop2 a b n i steps = Bytes.prefix_len.loop2 a b n i steps := by
+    induction steps generalizing i with
+    | zero => rfl
+    | succ f ih => simp only [prefix_len.loop2, Bytes.prefix_len.loop2, ih]
+  simp only [prefix_len, Bytes.prefix_len, blocks, tailBytes]
+
 private theorem equal_bridge (a b : Array UInt8) (fuel : Nat) :
     equal a b fuel = Bytes.equal a b fuel := by
-  have blocks (n i : UInt32) (steps : Nat) : equal.loop1 a b n i steps = Bytes.equal.loop1 a b n i steps := by
-    induction steps generalizing i with
-    | zero => rfl
-    | succ f ih => simp only [equal.loop1, Bytes.equal.loop1, block_equal, Bytes.block_equal, ih]
-  have tailBytes (n i : UInt32) (steps : Nat) : equal.loop2 a b n i steps = Bytes.equal.loop2 a b n i steps := by
-    induction steps generalizing i with
-    | zero => rfl
-    | succ f ih => simp only [equal.loop2, Bytes.equal.loop2, ih]
-  simp only [equal, Bytes.equal, blocks, tailBytes]
+  simp only [equal, Bytes.equal, prefix_bridge]
 
 /-- All three projections preserve the byte predicates, including their fuel
 bounds and the empty-pattern result at a byte offset inside a scalar. -/
@@ -152,5 +156,39 @@ theorem typed_patterns_agree (src pat : Array UInt8) (off : UInt32) (fuel : Nat)
   exact ⟨by simp [strings_has_prefix, has_prefix, Bytes.has_prefix, atByte],
          by simp [strings_has_suffix, has_suffix, Bytes.has_suffix, equal_bridge],
          by simp [strings_match_at, atByte]⟩
+
+/-- A string comparison uses the same first differing byte or prefix length
+as the byte-view comparison, at the same loop fuel. -/
+theorem typed_order_agrees (a b : Array UInt8) (fuel : Nat) :
+    strings_order a b fuel = (Bytes.order a b fuel).map (fun o => match o with
+      | .Less => Ordering.Less | .Equal => Ordering.Equal | .Greater => Ordering.Greater) := by
+  let w (s : Array UInt8) (i : UInt32) := (Bytes.order_word s i fuel).getD 0
+  have read (s : Array UInt8) (i : UInt32) : order_word s i fuel = some (w s i) := rfl
+  have leaf (s : Array UInt8) (i : UInt32) : Bytes.order_word s i fuel = some (w s i) := rfl
+  simp only [strings_order, order, Bytes.order, prefix_bridge, read, leaf,
+    Bool.and_eq_true, decide_eq_true_eq]
+  generalize (if a.size.toUInt32 < b.size.toUInt32 then a.size.toUInt32 else b.size.toUInt32) = n
+  by_cases short : 8 ≤ n ∧ n ≤ 16
+  · simp only [if_pos short, Option.pure_def, Option.bind_eq_bind, Option.bind_some]
+    split <;> simp only [Option.bind_some]
+    all_goals repeat' first | rfl | split
+  · simp only [short, ↓reduceIte]
+    cases Bytes.prefix_len a b n fuel with
+    | none => rfl
+    | some i =>
+      by_cases inPrefix : i < n
+      · by_cases byteLt : a[i.toNat]?.getD 0 < b[i.toNat]?.getD 0 <;> simp [inPrefix, byteLt]
+      · by_cases shorter : a.size.toUInt32 < b.size.toUInt32 <;>
+          by_cases same : a.size.toUInt32 = b.size.toUInt32 <;> simp [inPrefix, shorter, same]
+
+/-- The checked byte-view API returns the sign of the typed string ordering. -/
+theorem typed_order_checked (a b : Array UInt8) (fuel : Nat)
+    (ha : Oak.Utf8Exec.valid a = true) (hb : Oak.Utf8Exec.valid b = true) :
+    text_compare a b fuel = (strings_order a b fuel).map (fun o => match o with
+      | .Less => (-1 : Int32) | .Equal => 0 | .Greater => 1) := by
+  simp only [text_compare, text_require, ha, hb, strings_order, compare]
+  cases order a b fuel with
+  | none => rfl
+  | some o => cases o <;> rfl
 
 end Oak.Stdlib.Strings

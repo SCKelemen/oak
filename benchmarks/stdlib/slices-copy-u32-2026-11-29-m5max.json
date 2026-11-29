@@ -1,0 +1,1363 @@
+{
+  "metadata": {
+    "schema": "oak-stdlib-benchmark-v1",
+    "mode": "resident corpus, steady state",
+    "scale": 1.0,
+    "samples": 31,
+    "only": "slices/copy_u32",
+    "machine": "arm64",
+    "platform": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "cpu": "Apple M5 Max",
+    "logical_cpu_count": 18,
+    "oak": {
+      "sha": "d29fc44ce4e2273d14aeb4941984af3413b32ac8",
+      "tracked_changes": false
+    },
+    "cc": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+    "go": "go version go1.27.3 darwin/arm64",
+    "flags": [
+      "-O2"
+    ],
+    "allocation_counts": null,
+    "core_affinity": "not controlled",
+    "cache_flush": false,
+    "generated_c_sha256": {
+      "slices": "e4795c21874ec34140548fca50735a3a4eef073969c5b7cdc11637dc517eba51"
+    },
+    "commands": [
+      [
+        "go",
+        "run",
+        ".",
+        "build",
+        "-o",
+        "/var/folders/yb/49985qk164n074nsbg2jjhyr0000gn/T/oak-stdlib-bench-s207cth3/oak_slices.c",
+        "/Users/samuel/oakgrpc/oak/benchmarks/stdlib/oak/slices"
+      ],
+      [
+        "cc",
+        "-std=c99",
+        "-O2",
+        "-I/var/folders/yb/49985qk164n074nsbg2jjhyr0000gn/T/oak-stdlib-bench-s207cth3",
+        "-I/Users/samuel/oakgrpc/oak/benchmarks/stdlib",
+        "/Users/samuel/oakgrpc/oak/benchmarks/stdlib/runner.c",
+        "/Users/samuel/oakgrpc/oak/benchmarks/stdlib/bridge_slices.c",
+        "-o",
+        "/var/folders/yb/49985qk164n074nsbg2jjhyr0000gn/T/oak-stdlib-bench-s207cth3/bench_slices"
+      ],
+      [
+        "/var/folders/yb/49985qk164n074nsbg2jjhyr0000gn/T/oak-stdlib-bench-s207cth3/bench_slices",
+        "1.0",
+        "31",
+        "slices/copy_u32"
+      ],
+      [
+        "go",
+        "run",
+        "./benchmarks/stdlib/goref",
+        "1.0",
+        "31",
+        "slices/copy_u32"
+      ]
+    ]
+  },
+  "summary": {
+    "slices/copy_u32": {
+      "oak": {
+        "median_ns": 400000,
+        "median_ns_per_item": 12.20703125,
+        "median_mb_per_second": 21183.71,
+        "items": 32768,
+        "bytes": 8473484,
+        "runs": 31
+      },
+      "oak_prefix": {
+        "median_ns": 386000,
+        "median_ns_per_item": 11.77978515625,
+        "median_mb_per_second": 21952.031088082902,
+        "items": 32768,
+        "bytes": 8473484,
+        "runs": 31
+      },
+      "c_memcpy": {
+        "median_ns": 394000,
+        "median_ns_per_item": 12.02392578125,
+        "median_mb_per_second": 21506.30456852792,
+        "items": 32768,
+        "bytes": 8473484,
+        "runs": 31
+      },
+      "go": {
+        "median_ns": 392458,
+        "median_ns_per_item": 11.97686767578125,
+        "median_mb_per_second": 21590.804621131432,
+        "items": 32768,
+        "bytes": 8473484,
+        "runs": 31
+      },
+      "oak_over_go_time": 1.0192173430023086
+    }
+  },
+  "preflight": {
+    "oak": {
+      "slices/copy_u32": {
+        "event": "preflight",
+        "workload": "slices/copy_u32",
+        "items": 32768,
+        "bytes": 8473484,
+        "checksum": 3866727829628657393,
+        "side": "oak"
+      }
+    },
+    "go": {
+      "slices/copy_u32": {
+        "event": "preflight",
+        "workload": "slices/copy_u32",
+        "items": 32768,
+        "bytes": 8473484,
+        "checksum": 3866727829628657393
+      }
+    }
+  },
+  "samples": [
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 0,
+      "ns": 399000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 0,
+      "ns": 379000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 0,
+      "ns": 383000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 1,
+      "ns": 377000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 1,
+      "ns": 378000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 1,
+      "ns": 394000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 2,
+      "ns": 384000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 2,
+      "ns": 375000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 2,
+      "ns": 372000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 3,
+      "ns": 370000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 3,
+      "ns": 374000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 3,
+      "ns": 384000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 4,
+      "ns": 380000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 4,
+      "ns": 372000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 4,
+      "ns": 370000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 5,
+      "ns": 367000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 5,
+      "ns": 371000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 5,
+      "ns": 385000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 6,
+      "ns": 383000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 6,
+      "ns": 386000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 6,
+      "ns": 361000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 7,
+      "ns": 354000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 7,
+      "ns": 353000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 7,
+      "ns": 373000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 8,
+      "ns": 365000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 8,
+      "ns": 348000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 8,
+      "ns": 420000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 9,
+      "ns": 441000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 9,
+      "ns": 464000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 9,
+      "ns": 492000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 10,
+      "ns": 477000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 10,
+      "ns": 454000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 10,
+      "ns": 427000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 11,
+      "ns": 417000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 11,
+      "ns": 445000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 11,
+      "ns": 431000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 12,
+      "ns": 418000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 12,
+      "ns": 436000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 12,
+      "ns": 412000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 13,
+      "ns": 405000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 13,
+      "ns": 431000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 13,
+      "ns": 419000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 14,
+      "ns": 412000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 14,
+      "ns": 433000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 14,
+      "ns": 404000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 15,
+      "ns": 399000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 15,
+      "ns": 429000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 15,
+      "ns": 416000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 16,
+      "ns": 412000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 16,
+      "ns": 428000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 16,
+      "ns": 400000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 17,
+      "ns": 397000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 17,
+      "ns": 429000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 17,
+      "ns": 410000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 18,
+      "ns": 400000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 18,
+      "ns": 428000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 18,
+      "ns": 399000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 19,
+      "ns": 395000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 19,
+      "ns": 429000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 19,
+      "ns": 411000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 20,
+      "ns": 400000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 20,
+      "ns": 428000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 20,
+      "ns": 398000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 21,
+      "ns": 394000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 21,
+      "ns": 427000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 21,
+      "ns": 411000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 22,
+      "ns": 409000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 22,
+      "ns": 431000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 22,
+      "ns": 398000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 23,
+      "ns": 394000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 23,
+      "ns": 446000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 23,
+      "ns": 404000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 24,
+      "ns": 393000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 24,
+      "ns": 381000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 24,
+      "ns": 388000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 25,
+      "ns": 382000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 25,
+      "ns": 386000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 25,
+      "ns": 402000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 26,
+      "ns": 394000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 26,
+      "ns": 381000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 26,
+      "ns": 378000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 27,
+      "ns": 373000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 27,
+      "ns": 378000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 27,
+      "ns": 390000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 28,
+      "ns": 387000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 28,
+      "ns": 376000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 28,
+      "ns": 372000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 29,
+      "ns": 368000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 29,
+      "ns": 375000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 29,
+      "ns": 387000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak",
+      "sample": 30,
+      "ns": 384000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "oak_prefix",
+      "sample": 30,
+      "ns": 374000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "c_memcpy",
+      "sample": 30,
+      "ns": 370000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "ns": 432209,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 1,
+      "ns": 395542,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 2,
+      "ns": 377125,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 3,
+      "ns": 422083,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 4,
+      "ns": 366125,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 5,
+      "ns": 360959,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 6,
+      "ns": 358542,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 7,
+      "ns": 357750,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 8,
+      "ns": 358792,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 9,
+      "ns": 358584,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 10,
+      "ns": 356792,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 11,
+      "ns": 359209,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 12,
+      "ns": 420125,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 13,
+      "ns": 441416,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 14,
+      "ns": 579750,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 15,
+      "ns": 559916,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 16,
+      "ns": 487958,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 17,
+      "ns": 395083,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 18,
+      "ns": 657000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 19,
+      "ns": 396833,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 20,
+      "ns": 691084,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 21,
+      "ns": 493375,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 22,
+      "ns": 453542,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 23,
+      "ns": 415500,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 24,
+      "ns": 392458,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 25,
+      "ns": 378000,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 26,
+      "ns": 366666,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 27,
+      "ns": 359667,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 28,
+      "ns": 353625,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 29,
+      "ns": 349709,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    },
+    {
+      "event": "sample",
+      "workload": "slices/copy_u32",
+      "backend": "go",
+      "sample": 30,
+      "ns": 346750,
+      "items": 32768,
+      "bytes": 8473484,
+      "checksum": 3866727829628657393
+    }
+  ]
+}

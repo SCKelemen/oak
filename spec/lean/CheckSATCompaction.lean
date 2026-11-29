@@ -126,8 +126,16 @@ example : sat_compact_clauses_pass l original 0 1 =
 example : (sat_compact_clauses_pass l original 1 5).map (fun v =>
     (read l v.2 .ids 0, read l v.2 .literals 0, state l v.2 0, state l v.2 1)) = some (10,5,1,3) := by decide +kernel
 
+-- A running solver with pending clause zero retains the original rows. The
+-- same arena admits preprocessing once the pending slot holds SAT_NONE.
+example : sat_preprocessing_open l original 0 = some (false, original) := by decide +kernel
+example : let clear := original.setIfInBounds 71 SAT_NONE
+          sat_preprocessing_open l clear 0 = some (true, clear) := by decide +kernel
+example : let stopped := (original.setIfInBounds 71 SAT_NONE).setIfInBounds 77 1
+          sat_preprocessing_open l stopped 0 = some (false, stopped) := by decide +kernel
+
 run_cmd do
-  for name in [``Compaction.allocated, ``copy_loop, ``compact, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
+  for name in [``preprocessing_guard, ``pending_preserves_arena, ``Compaction.allocated, ``copy_loop, ``compact, ``survivor, ``kept_reasons, ``protected_reasons, ``protected_ordered] do
     for axiomName in ← Lean.collectAxioms name do
       unless [``propext, ``Classical.choice, ``Quot.sound].contains axiomName do
         throwError "{name} depends on nonstandard axiom {axiomName}"

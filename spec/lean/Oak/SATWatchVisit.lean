@@ -75,19 +75,16 @@ theorem moved (l : SatLayout) (m : Array UInt32) (count hits f prev node : UInt3
   rw [sat_propagate.loop2]
   simp [readWatch, live, sat_lit_true, unsatisfied, scan]
 
-/-- A unit watch enqueues its other literal, then continues at the saved
-successor. The enqueue theorem gives the exact trail, reason and memory frame. -/
-theorem unit (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt32)
+/-- The watch-list loop resumes at its saved successor with the exact arena
+returned by the extracted enqueue. -/
+theorem unit_of_run {out : Array UInt32} (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt32)
     (circular : Bool) (fuel : Nat) (live : node ≠ SAT_NONE)
     (w : Watch) (read : readWatch l m circular node = w)
     (closed : Exhausted l m w) (enough : w.width.toNat - 2 < fuel)
-    (unassigned : w.value = 0) (ready : Oak.SATEnqueue.Ready l m w.other) :
-    ∃ out, Oak.SATEnqueue.Enqueued l m out w.other w.clause ∧
-      sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
-        sat_propagate.loop2 l out SAT_NONE (visits + 1) hits circular f node w.next fuel := by
+    (unassigned : w.value = 0) (added : sat_enqueue l m w.other w.clause fuel = some ((),out)) :
+    sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
+      sat_propagate.loop2 l out SAT_NONE (visits + 1) hits circular f node w.next fuel := by
   have doneScan := exhausted_run l m f prev node w fuel closed enough
-  obtain ⟨out, added, writes⟩ := Oak.SATEnqueue.enqueue l m w.other w.clause fuel ready
-  refine ⟨out, writes, ?_⟩
   have miss (lit : UInt32) : (0 : UInt32) ≠ 1 + (lit &&& 1) := by
     have code := (Oak.SATEnqueue.literal_true lit 0).1
     change some (1 + (lit &&& 1)) = some _ at code
@@ -99,6 +96,27 @@ theorem unit (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt3
   rw [sat_propagate.loop2]
   simp [readWatch, live, sat_lit_true, miss, doneScan, unassigned, added]
 
+/-- A unit watch enqueues its other literal, then continues at the saved
+successor. The enqueue theorem gives the exact trail, reason and memory frame. -/
+theorem unit (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt32)
+    (circular : Bool) (fuel : Nat) (live : node ≠ SAT_NONE)
+    (w : Watch) (read : readWatch l m circular node = w)
+    (closed : Exhausted l m w) (enough : w.width.toNat - 2 < fuel)
+    (unassigned : w.value = 0) (ready : Oak.SATEnqueue.Ready l m w.other) :
+    ∃ out, Oak.SATEnqueue.Enqueued l m out w.other w.clause ∧
+      sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
+        sat_propagate.loop2 l out SAT_NONE (visits + 1) hits circular f node w.next fuel := by
+  obtain ⟨out, added, writes⟩ := Oak.SATEnqueue.enqueue l m w.other w.clause fuel ready
+  exact ⟨out, writes, unit_of_run l m visits hits f prev node circular fuel live w read closed enough unassigned added⟩
+
+/-- The watch-node encoding cannot produce the no-conflict sentinel as its clause index. -/
+theorem clause_index_ne_none (node : UInt32) : node >>> (1 : UInt32) ≠ SAT_NONE := by
+  intro eq
+  have bound := node.toNat_lt
+  have sentinel := congrArg UInt32.toNat eq
+  simp [SAT_NONE, Nat.shiftRight_eq_div_pow] at sentinel
+  omega
+
 /-- A conflicting watch returns the clause in this iteration. Earlier visits
 to the list contribute their existing counters and the arena stays intact. -/
 theorem conflict (l : SatLayout) (m : Array UInt32) (visits hits f prev node : UInt32)
@@ -109,18 +127,12 @@ theorem conflict (l : SatLayout) (m : Array UInt32) (visits hits f prev node : U
     sat_propagate.loop2 l m SAT_NONE visits hits circular f prev node (fuel + 1) =
       some (m, w.clause, visits + 1, hits, node, w.next) := by
   have doneScan := exhausted_run l m f prev node w fuel closed enough
-  have realClause : node >>> (1 : UInt32) ≠ SAT_NONE := by
-    intro eq
-    have bound := node.toNat_lt
-    have sentinel := congrArg UInt32.toNat eq
-    simp [SAT_NONE, Nat.shiftRight_eq_div_pow] at sentinel
-    omega
   cases fuel with
   | zero => omega
   | succ fuel =>
     subst w
     simp [readWatch] at doneScan assigned unsatisfied
     rw [sat_propagate.loop2]
-    simp [readWatch, live, sat_lit_true, unsatisfied, assigned, doneScan, sat_propagate.loop2, realClause]
+    simp [readWatch, live, sat_lit_true, unsatisfied, assigned, doneScan, sat_propagate.loop2, clause_index_ne_none]
 
 end Oak.SATPropagation.WatchVisit

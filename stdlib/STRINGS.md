@@ -88,6 +88,7 @@ and single-scalar decoding are bounded constant work.
 | --- | --- |
 | `strings.has_prefix(text, prefix)`, `strings.has_suffix(text, suffix)` | Accept two `string` values. Compare the UTF-8 bytes at the requested end. |
 | `strings.match_at(text, pattern, offset)` | Accept two `string` values and a `u32` byte offset. Match the entire pattern at that offset. |
+| `strings.order(a, b)` | Compare two validated strings by their unsigned UTF-8 bytes. Returns `.Less`, `.Equal`, or `.Greater`. |
 | `text_equal(a, b)`, `text_compare(a, b)` | UTF-8 byte equality / lexicographic -1, 0, 1 |
 | `text_equal_ascii_fold(a, b)` | ASCII A–Z folding only; other UTF-8 bytes unchanged |
 | `text_equal_fold(a, b)` | Streaming Unicode default full case-fold equality |

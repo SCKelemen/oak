@@ -51,6 +51,20 @@ for (const n of [15,16,17,63,64,65,127,128,129]) {
   checkText(prefix);
   for (const c of ["λ","界","😀"]) checkText(prefix+c+prefix);
 }
+// Replace one four-byte scalar at either end. Each of the three shorter
+// widths must leave the fixed-stride path, including just across a block.
+for (const n of [1,4,16,32]) {
+  const wide=String.fromCodePoint(0x10ffff).repeat(n);
+  checkText(wide);
+  for (const c of ["a","λ","界"]) {
+    checkText(c+wide);
+    checkText(wide+c);
+  }
+}
+// Put a supplementary lead in every lane, then vary the scalar tail.
+for (let i=0;i<16;++i) {
+  for (const tail of ["","λ","界","😀"]) checkText("x".repeat(i)+"😀"+"x".repeat(30-i)+tail);
+}
 checkText("λ".repeat(17)+"😀"+"界".repeat(29));
 // Keep input and output disjoint in the module's initial memory while
 // checking all scalar values against the engine's standard text encoding.

@@ -1,7 +1,35 @@
 package main
 
 import("slices")
+import("cmp")
 
 pub match_view: (src: []u32, pat: []u32, at: u32): Bool = slices.match_at(src,pat,at)
 pub match_span: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src),pat,at)
+pub equal_view: (a: []u32, b: []u32): Bool = slices.equal(a,b)
+pub equal_span: (a: [*]u32, b: []u32): Bool = slices.equal(view(a),b)
+same_word: (a: u32, b: u32): Bool = a == b
+pub mismatch_words: (a: []u32, b: []u32): u32 =
+  slices.first_mismatch(a,b) ? | .Some(i) => i+u32(1) | .None => u32(0)
+pub mismatch_words_by: (a: []u32, b: []u32): u32 =
+  slices.first_mismatch_by(a,b,same_word) ? | .Some(i) => i+u32(1) | .None => u32(0)
+word_order: (a: u32, b: u32): Ordering = cmp.compare(a, b)
+pub order_words: (a: []u32, b: []u32): i32 = cmp.sign(slices.order(a, b))
+pub order_words_by: (a: []u32, b: []u32): i32 = cmp.sign(slices.order_by(a, b, word_order))
+pub first_position: (src: []u32, value: u32): u32 =
+  slices.find(src, value) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub last_position: (src: []u32, value: u32): u32 =
+  slices.find_last(src, value) ? | .Some(i) => i + u32(1) | .None => u32(0)
+same_wide: (element: u32, key: u64): Bool = u64(element) == key
+pub first_position_by: (src: []u32, key: u64): u32 =
+  slices.find_by(src, key, same_wide) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub last_position_by: (src: []u32, key: u64): u32 =
+  slices.find_last_by(src, key, same_wide) ? | .Some(i) => i + u32(1) | .None => u32(0)
+pub move_words: (storage: [*]u32, dst: u32, src: u32, count: u32): u32 =
+  slices.move_within(storage, dst, src, count) ? | .Ok(n) => n | .Err(e) => u32(0)
+pub copy_at_words: (dst: [*]u32, offset: u32, src: []u32): u32 =
+  slices.copy_at(dst, offset, src) ? | .Ok(n) => n | .Err(e) => u32(0)
+pub copy_prefix_words: (dst: [*]u32, src: []u32): u32 = slices.copy_prefix(dst, src)
+pub fill_words: (dst: [*]u32, value: u32): () { slices.fill(dst, value) }
+pub fill_at_words: (dst: [*]u32, offset: u32, n: u32, value: u32): u32 =
+  slices.fill_at(dst, offset, n, value) ? | .Ok(k) => k | .Err(e) => u32(0)
 main: (): i32 = 0

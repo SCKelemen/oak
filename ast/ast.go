@@ -792,6 +792,7 @@ const (
 	CallIntrinsic
 	CallPackageBinding
 	CallValue
+	CallRefinement
 )
 
 type InvocationExpression struct {
