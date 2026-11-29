@@ -372,7 +372,7 @@ review holds about 340 more, each with a recommended answer.
 | Q14 | The default optimization level. | 2 for `build` and `install`, 1 for `run` and `test`. |
 | Q15 | Is `--native` in the promise? | `--verified` is; `--native` is a preview until only `proven` selects a body (A15). |
 | Q16 | Is the interpreter the normative reference? | Name one executable semantics (B4) and hold every lane to it; today the specification names the interpreter. |
-| Q17 | The name. Homebrew core already has `oak` (another language using `.oak` files) and `oakc`, both installing an `oak` binary; `oak` is taken on npm, crates.io, PyPI and JSR. | Decide before the first tag: keep the name and choose distribution identifiers, or rename. A tag fixes the module path. |
+| Q17 | The name. Homebrew core already has `oak` (another language using `.oak` files) and `oakc`, both installing an `oak` binary; `oak` is taken on npm, crates.io, PyPI and JSR. This repository has carried the name since June 2019 and the other Oak, by its own account, since July 2021, but the package names are held by the other projects. | Decide before the first tag: keep the name and choose distribution identifiers, or rename. A tag fixes the module path. |
 | Q18 | The basis for the tables generated from Arm's XML. | Record it, or regenerate from a redistributable source (E2), before the first tag. |
 
 ## 7. Risks
