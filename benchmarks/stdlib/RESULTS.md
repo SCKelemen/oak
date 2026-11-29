@@ -788,6 +788,61 @@ arrays of this version are one to two orders of magnitude behind
 tree-indexed, run-length implementations on mid-document edits, and that
 gap is what the follow-ups are for.
 
+### crdt causal delta anti-entropy, 2026-11-29
+
+The anti-entropy layer of `stdlib/crdt_sync.oak` (`docs/spec/106-crdt.md`
+section 15) on the same machine and toolchain, scale 1, 9 samples. **The
+machine was heavily loaded** (load average between 125 and 250 from
+unrelated jobs while it ran); the table gives the **minimum** over the
+samples of each side. Rerun on a quiet machine before quoting:
+`python3 benchmarks/stdlib/run.py --only crdt/sync_ship --samples 9 --output results/crdt-sync.json`
+(with `OAK_BENCH_CRDT_STATS=1` the bridge prints the change, slot, byte
+and message counts below).
+
+One run: a replica has applied the delta workload's 1,000 mutations to
+the base set, logging each change with `sync_record` (728 of them change
+the 1,000-entry set, 767 the 100,000-entry one; a removal of an absent
+element is not a change). Its whole log is then shipped to a replica
+that holds the base, in messages of at most 1,400 bytes: `sync_send`,
+`sync_receive` (the validating scan, each delta applied in place and
+logged again for the receiver's own neighbors), `sync_ack_encode`,
+`sync_ack`, until everything is acknowledged. The setup checks that the
+receiver ends byte-equal to the sender.
+
+| Workload | Changes | Messages | Oak ns/change | Go ns/change | Oak / Go | Message bytes/change | Log bytes/change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `crdt/sync_ship_1k` | 728 | 4 | 387 | 269 | 1.44× | 6.96 | 31.8 |
+| `crdt/sync_ship_100k` | 767 | 5 | 26,198 | 24,046 | 1.09× | 9.09 | 32.9 |
+
+The Go side (`goref/crdt_sync.go`) is the same protocol over the
+slice-based dot store of `goref/crdt.go`, not an independent design; its
+checksum covers the receiver's state, the bytes and messages sent and the
+receiver's log, so it equals Oak's only if every message does.
+
+What the numbers say:
+
+- **Memory.** A logged change is 1.32 slots of 24 bytes on average: its
+  new entry or its removed one, and both for an add that replaces an
+  entry. The log holds a change until every neighbor has acknowledged it.
+- **Bytes.** A record is its head (1 byte), and per entry the key (2
+  bytes at 1,000 entries, 3 at 100,000), the actor (1) and the sequence
+  number (1 or 2): 7 to 9 bytes per change, against 16 per entry in
+  memory. The header and the acknowledgement are 10 bytes per message.
+- **Time at 100,000 entries** is the element moves of a dense array:
+  `crdt/orset_delta_100k` applies the same deltas with `dots_apply_delta`
+  and no protocol at 19.2 µs per delta, of which three in four change the
+  store, which is 25 µs per change.
+- **Time at 1,000 entries** is where the protocol shows. Applying the
+  deltas alone is 210 ns per delta in Oak and 158 in Go (the rows above),
+  about 290 and 220 per change; the layer adds about 100 ns per change in
+  Oak and 50 in Go. Oak reads each record four times (the validating
+  scan, the fit check, the application, the copy into the log) where the
+  Go twin reads it twice, and sizes each record before writing it; one of
+  the four could be removed by logging during application, and was not,
+  to keep the check that precedes the first store a function of its own
+  (`sync_fits`, whose frame is what `sync_receive_failure_frame` rests
+  on).
+
 ### crdt canonical encoding, 2026-11-29
 
 The encoding of `stdlib/crdt_codec.oak` (`docs/spec/106-crdt.md` section

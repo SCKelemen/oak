@@ -1,7 +1,8 @@
 /* crdt: counter joins, register merges, dot-store (observed-remove set,
    multi-value register) mutation, full-state merge and delta application,
-   and the sequence: typing, editing at random positions, merge with index
-   rebuild.
+   causal delta anti-entropy (a log shipped in messages, applied, logged
+   again and acknowledged), and the sequence: typing, editing at random
+   positions, merge with index rebuild.
    Every corpus is generated here from SplitMix64 (bench_next); the Go twin
    in goref/crdt.go builds the same words. */
 #define main oak_bench_unused_main
@@ -10,6 +11,7 @@
 #include "runner.h"
 
 typedef oak_crdt__Dotted Dotted;
+typedef oak_crdt__SyncSlot SyncSlot;
 
 enum { CRDT_SOURCES = 16, CRDT_ACTORS = 8 };
 
@@ -122,9 +124,17 @@ typedef struct {
   uint64_t *ops, *delta_ops, *cloud;
   uint8_t *has;
   uint32_t *offsets;
+  /* Anti-entropy: the sender's state and log after the delta workload's
+     mutations, the receiver's store and log, and what one run shipped. */
+  Dotted *ship_a, *ship_b, *ship_scratch;
+  SyncSlot *ship_slots, *ship_peer;
+  size_t ship_a_n, ship_slot_n, ship_log_cap, ship_count;
+  uint64_t ship_a_vv[CRDT_ACTORS], ship_b_vv[CRDT_ACTORS], ship_scratch_vv[CRDT_ACTORS];
+  uint64_t ship_next, ship_bytes, ship_messages;
 } CrdtSet;
 
 static CrdtSet sets[2];
+static uint64_t set_ship_run(CrdtSet *s);
 
 static void set_setup_one(CrdtSet *s, size_t n, size_t ops_m, size_t delta_m, size_t merge_reps, size_t sync_reps) {
   s->n = n; s->ops_m = ops_m; s->delta_m = delta_m; s->merge_reps = merge_reps; s->sync_reps = sync_reps;
@@ -172,11 +182,42 @@ static void set_setup_one(CrdtSet *s, size_t n, size_t ops_m, size_t delta_m, si
   oak_span_u32 offsets = { s->offsets, (u32)(delta_m + 1) };
   s->replica_n = oak_bench_awset_deltas(entries, (u32)n, vv, 0, ops, lives, has, dead, offsets);
   if (s->replica_n == UINT32_MAX) { fprintf(stderr, "crdt: recording deltas failed\n"); exit(1); }
+  /* The anti-entropy workload: the same mutations by a replica that logs
+     each delta (sync_record). One slot per entry a delta names: its new
+     entry and at most one replaced entry per actor. */
+  s->ship_log_cap = delta_m * (CRDT_ACTORS + 1) + 1;
+  s->ship_a = bench_alloc(s->capacity * sizeof(Dotted));
+  s->ship_b = bench_alloc(s->capacity * sizeof(Dotted));
+  s->ship_scratch = bench_alloc(sizeof(Dotted));
+  s->ship_slots = bench_alloc(s->ship_log_cap * sizeof(SyncSlot));
+  s->ship_peer = bench_alloc(s->ship_log_cap * sizeof(SyncSlot));
+  memcpy(s->ship_a, s->base, n * sizeof(Dotted));
+  memcpy(s->ship_a_vv, s->base_vv, sizeof s->ship_a_vv);
+  uint64_t log_state[3] = { 0, 0, 0 };
+  oak_span_oak_crdt_Dotted ship_a = { s->ship_a, (u32)s->capacity };
+  oak_span_u64 ship_vv = { s->ship_a_vv, CRDT_ACTORS }, ship_state = { log_state, 3 };
+  oak_span_oak_crdt_SyncSlot ship_slots = { s->ship_slots, (u32)s->ship_log_cap };
+  s->ship_a_n = oak_bench_sync_record(ship_a, (u32)n, ship_vv, 0, ops, ship_slots, ship_state);
+  if (s->ship_a_n == UINT32_MAX || log_state[1] != 0) { fprintf(stderr, "crdt: recording the log failed\n"); exit(1); }
+  s->ship_next = log_state[0];
+  s->ship_slot_n = (size_t)log_state[2];
+  /* One run, to learn the message bytes and to check that the receiver
+     ends in the sender's state. */
+  if (set_ship_run(s) == 0 || s->ship_count != s->ship_a_n
+      || memcmp(s->ship_b, s->ship_a, s->ship_a_n * sizeof(Dotted)) != 0
+      || memcmp(s->ship_b_vv, s->ship_a_vv, sizeof s->ship_a_vv) != 0) {
+    fprintf(stderr, "crdt: the shipped replica differs from the sender\n"); exit(1);
+  }
+  if (getenv("OAK_BENCH_CRDT_STATS"))
+    fprintf(stderr, "crdt/sync_ship n=%zu: %llu changes, %zu log slots (%zu bytes), %llu message bytes in %llu messages\n",
+            n, (unsigned long long)s->ship_next, s->ship_slot_n, s->ship_slot_n * sizeof(SyncSlot),
+            (unsigned long long)s->ship_bytes, (unsigned long long)s->ship_messages);
 }
 
 static void set_teardown_one(CrdtSet *s) {
   free(s->base); free(s->work); free(s->a); free(s->b); free(s->dst); free(s->replica);
   free(s->ops); free(s->delta_ops); free(s->lives); free(s->dead); free(s->has); free(s->offsets); free(s->cloud);
+  free(s->ship_a); free(s->ship_b); free(s->ship_scratch); free(s->ship_slots); free(s->ship_peer);
   memset(s, 0, sizeof *s);
 }
 
@@ -228,6 +269,29 @@ static uint64_t set_sync_run(CrdtSet *s) {
   oak_view_u64 a_vv = { s->base_vv, CRDT_ACTORS }, b_vv = { s->replica_vv, CRDT_ACTORS };
   u32 count = oak_bench_dots_merge(dst, dst_vv, a, a_vv, b, b_vv, (u32)s->sync_reps);
   return set_checksum(s->dst, count, s->dst_vv);
+}
+
+/* Causal delta anti-entropy: the sender's log shipped to a copy of the base
+   in messages of at most 1400 bytes; the receiver applies every delta,
+   logs it for its own neighbors and acknowledges. The checksum covers the
+   receiver's state, the bytes and messages sent and the receiver's log
+   size, so it agrees with the Go twin only if every message does. */
+static uint64_t set_ship_run(CrdtSet *s) {
+  memcpy(s->ship_b, s->base, s->n * sizeof(Dotted));
+  memcpy(s->ship_b_vv, s->base_vv, sizeof s->ship_b_vv);
+  uint64_t stats[4] = { 0, 0, 0, 0 };
+  oak_view_oak_crdt_Dotted a = { s->ship_a, (u32)s->ship_a_n };
+  oak_view_u64 a_vv = { s->ship_a_vv, CRDT_ACTORS };
+  oak_view_oak_crdt_SyncSlot a_slots = { s->ship_slots, (u32)s->ship_slot_n };
+  oak_span_oak_crdt_Dotted b = { s->ship_b, (u32)s->capacity }, scratch = { s->ship_scratch, 1 };
+  oak_span_u64 b_vv = { s->ship_b_vv, CRDT_ACTORS }, scratch_vv = { s->ship_scratch_vv, CRDT_ACTORS }, out = { stats, 4 };
+  oak_span_oak_crdt_SyncSlot b_slots = { s->ship_peer, (u32)s->ship_log_cap };
+  u32 count = oak_bench_sync_ship(a, a_vv, a_slots, s->ship_next, b, (u32)s->n, b_vv, b_slots, scratch, scratch_vv, out);
+  if (count == UINT32_MAX) return 0;
+  s->ship_count = count;
+  s->ship_bytes = stats[0];
+  s->ship_messages = stats[1];
+  return crdt_fnv_words(set_checksum(s->ship_b, count, s->ship_b_vv), stats, 4);
 }
 
 /* ---- multi-value register -------------------------------------------------- */
@@ -567,7 +631,8 @@ static uint64_t codec_decode_run(int k) {
 
 enum {
   W_G8, W_G64, W_G1024, W_PN8, W_PN64, W_PN1024, W_LWW, W_MV,
-  W_OPS_1K, W_OPS_100K, W_MERGE_1K, W_MERGE_100K, W_DELTA_1K, W_DELTA_100K, W_SYNC_1K, W_SYNC_100K, W_GSET,
+  W_OPS_1K, W_OPS_100K, W_MERGE_1K, W_MERGE_100K, W_DELTA_1K, W_DELTA_100K, W_SYNC_1K, W_SYNC_100K,
+  W_SHIP_1K, W_SHIP_100K, W_GSET,
   W_SEQ_TYPE_1K, W_SEQ_TYPE_100K, W_SEQ_RANDOM_1K, W_SEQ_RANDOM_100K, W_SEQ_MERGE_1K, W_SEQ_MERGE_100K,
   W_ENCODE, W_DECODE = W_ENCODE + C_COUNT, W_COUNT = W_DECODE + C_COUNT
 };
@@ -600,6 +665,9 @@ static void crdt_setup(double scale) {
     bench_workloads[W_DELTA_1K + k].bytes = s->delta_m * 16;
     bench_workloads[W_SYNC_1K + k].items = s->sync_reps;
     bench_workloads[W_SYNC_1K + k].bytes = s->sync_reps * (s->n + s->replica_n) * 16;
+    /* Items are changes shipped, bytes are message bytes. */
+    bench_workloads[W_SHIP_1K + k].items = s->ship_next;
+    bench_workloads[W_SHIP_1K + k].bytes = s->ship_bytes;
   }
   bench_workloads[W_GSET].items = gset_reps * 2 * gset_n;
   bench_workloads[W_GSET].bytes = bench_workloads[W_GSET].items * 8;
@@ -655,6 +723,8 @@ static uint64_t run_delta_1k(int b) { (void)b; return set_delta_run(&sets[0]); }
 static uint64_t run_delta_100k(int b) { (void)b; return set_delta_run(&sets[1]); }
 static uint64_t run_sync_1k(int b) { (void)b; return set_sync_run(&sets[0]); }
 static uint64_t run_sync_100k(int b) { (void)b; return set_sync_run(&sets[1]); }
+static uint64_t run_ship_1k(int b) { (void)b; return set_ship_run(&sets[0]); }
+static uint64_t run_ship_100k(int b) { (void)b; return set_ship_run(&sets[1]); }
 static uint64_t run_gset(int b) { (void)b; return gset_run(); }
 static uint64_t run_seq_type_1k(int b) { (void)b; return seq_type_run(&seqs[0]); }
 static uint64_t run_seq_type_100k(int b) { (void)b; return seq_type_run(&seqs[1]); }
@@ -688,6 +758,8 @@ BenchWorkload bench_workloads[] = {
   { "crdt/orset_delta_100k", { "oak" }, 1, crdt_setup, run_delta_100k, crdt_teardown, 0, 0 },
   { "crdt/orset_sync_full_1k", { "oak" }, 1, crdt_setup, run_sync_1k, crdt_teardown, 0, 0 },
   { "crdt/orset_sync_full_100k", { "oak" }, 1, crdt_setup, run_sync_100k, crdt_teardown, 0, 0 },
+  { "crdt/sync_ship_1k", { "oak" }, 1, crdt_setup, run_ship_1k, crdt_teardown, 0, 0 },
+  { "crdt/sync_ship_100k", { "oak" }, 1, crdt_setup, run_ship_100k, crdt_teardown, 0, 0 },
   { "crdt/gset_merge_100k", { "oak" }, 1, crdt_setup, run_gset, crdt_teardown, 0, 0 },
   { "crdt/seq_type_1k", { "oak" }, 1, crdt_setup, run_seq_type_1k, crdt_teardown, 0, 0 },
   { "crdt/seq_type_100k", { "oak" }, 1, crdt_setup, run_seq_type_100k, crdt_teardown, 0, 0 },
