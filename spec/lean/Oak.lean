@@ -367,6 +367,7 @@ import Oak.SATModel
 import Oak.SATModelSoundness
 import Oak.SATEnqueue
 import Oak.SATWatchSearch
+import Oak.SATWatchVisit
 import Oak.SolverLaws
 import Oak.Tseitin
 import Oak.TseitinCNF
