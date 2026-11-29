@@ -3098,21 +3098,7 @@ func (cg *CodeGenerator) emitTrampolineGroup(members []string, tc *typechecker.T
 // same frame.
 func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, stateTag string, tc *typechecker.TypeChecker) {
 	cg.write("  {\n")
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
-		cg.output.WriteString(";\n")
-	}
-	for i, param := range cg.tailGroupParams {
-		if i >= len(call.Arguments) {
-			break
-		}
-		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cIdent(param.Name.Value), i))
-	}
+	cg.emitTailArguments(cg.tailGroupParams, call.Arguments, tc)
 	cg.write(fmt.Sprintf("    __oak_state = %s;\n", stateTag))
 	cg.write("    continue;\n")
 	cg.write("  }\n")
@@ -3122,25 +3108,30 @@ func (cg *CodeGenerator) emitTailGroupContinue(call *ast.InvocationExpression, s
 // arguments are evaluated into temporaries first so parameter rebinding is
 // order-independent, then the loop continues in the same frame.
 func (cg *CodeGenerator) emitTailLoopContinue(call *ast.InvocationExpression, tc *typechecker.TypeChecker) {
-	fn := cg.tailLoopFunction
 	cg.write("  {\n")
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	cg.emitTailArguments(cg.tailLoopFunction.Parameters, call.Arguments, tc)
+	cg.write("    continue;\n")
+	cg.write("  }\n")
+}
+
+// Stage all actual arguments before rebinding any parameter. The declaration
+// is the same as the formal's, including the name inside a C function pointer.
+func (cg *CodeGenerator) emitTailArguments(params []*ast.FunctionParameter, args []ast.Expression, tc *typechecker.TypeChecker) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
-		paramType := cg.parseTypeExpression(param.Type)
-		cg.write(fmt.Sprintf("    %s __oak_tail_%d = ", paramType, i))
-		cg.emitExpressionFragment(call.Arguments[i], tc)
+		name := fmt.Sprintf("__oak_tail_%d", i)
+		cg.write("    " + cg.cParameter(param.Type, name) + " = ")
+		cg.emitExpressionFragment(args[i], tc)
 		cg.output.WriteString(";\n")
 	}
-	for i, param := range fn.Parameters {
-		if i >= len(call.Arguments) {
+	for i, param := range params {
+		if i >= len(args) {
 			break
 		}
 		cg.write(fmt.Sprintf("    %s = __oak_tail_%d;\n", cIdent(param.Name.Value), i))
 	}
-	cg.write("    continue;\n")
-	cg.write("  }\n")
 }
 
 // emitFunctionBody emits the body of a function (expression or block)

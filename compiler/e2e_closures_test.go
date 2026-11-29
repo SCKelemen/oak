@@ -343,3 +343,22 @@ main: (): i32 {
 		t.Fatalf("want OAK-T0401, got %v", err)
 	}
 }
+
+// A mutual tail call swaps two function parameters. Both pointers must stay
+// callable and the new values must come from the old parameter bindings.
+func TestMutualTailCallSwapsFunctions(t *testing.T) {
+	const src = `plus: (x: i32): i32 = x + 1
+twice: (x: i32): i32 = x * 2
+ping: (f: (i32) -> i32, g: (i32) -> i32, n: u32, x: i32): i32 =
+  n == 0 ? f(x) | pong(g, f, n - 1, f(x))
+pong: (f: (i32) -> i32, g: (i32) -> i32, n: u32, x: i32): i32 =
+  n == 0 ? f(x) | ping(g, f, n - 1, f(x))
+main: (): i32 = ping(plus, twice, 2, 19) + 1
+`
+	if got := interpretChecked(t, src); got != 42 {
+		t.Fatalf("interpreter returned %d", got)
+	}
+	if got := buildAndReturn(t, "tail_functions", src); got != 42 {
+		t.Fatalf("C returned %d", got)
+	}
+}
