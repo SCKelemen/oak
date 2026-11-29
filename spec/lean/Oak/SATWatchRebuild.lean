@@ -188,7 +188,7 @@ private theorem liveNode {l m c k} (r : Ready l m) (live : c.toNat < ActiveDB.co
 
 abbrev cursorAt (l : SatLayout) (m : Array UInt32) (c : UInt32) := m.getD (l.remap_at.toNat+c.toNat) 0
 
-private theorem installWrites {l m out c k fuel} (r : Ready l m) (live : c.toNat < ActiveDB.count l m)
+theorem installWrites {l m out c k fuel} (r : Ready l m) (live : c.toNat < ActiveDB.count l m)
     (wide : 2 ≤ ActiveDB.width l m c) (side : k ≤ 1) (ran : sat_watch l m c k fuel = some ((),out)) :
     Frame l m out ∧ ∀ q : UInt32, q.toNat < l.clause_cap.toNat →
       cursorAt l out q = if k = 0 ∧ q = c then 2 else cursorAt l m q := by
@@ -252,12 +252,12 @@ private theorem lengthRead {l m c} (r : Ready l m) (live : c.toNat < ActiveDB.co
 def Earlier (l : SatLayout) (m : Array UInt32) (c n : UInt32) :=
   Watched l m n ∧ (owner n).toNat < c.toNat
 
-private structure Installed (l : SatLayout) (m : Array UInt32) (nodes : UInt32 → Prop) : Prop where
+structure Installed (l : SatLayout) (m : Array UInt32) (nodes : UInt32 → Prop) : Prop where
   lists : ∃ lists, State l m nodes lists
   cache : ∀ q, nodes q → cached l m q = opposite l m q
   cursors : ∀ q, nodes q → q &&& 1 = 0 → cursorAt l m (owner q) = 2
 
-private theorem Installed.congr {l m nodes nodes'} (h : Installed l m nodes)
+theorem Installed.congr {l m nodes nodes'} (h : Installed l m nodes)
     (same : ∀ q, nodes q ↔ nodes' q) : Installed l m nodes' := by
   obtain ⟨lists,state⟩ := h.lists
   exact ⟨⟨lists,state.congr same (fun _ _ => rfl)⟩,
@@ -364,6 +364,23 @@ structure Rebuilt (l : SatLayout) (m : Array UInt32) : Prop where
   cache : Exact l m
   cursors : ∀ c, c.toNat < ActiveDB.count l m → 2 ≤ ActiveDB.width l m c → cursorAt l m c = 2
 
+/-- Finish any suffix of an already partially installed database. -/
+theorem Rows.complete {l m out kept c} (trace : Rows l kept c m out) (r : Ready l m)
+    (count : kept.toNat = ActiveDB.count l m) (before : Installed l m (Earlier l m c)) :
+    Frame l m out ∧ Rebuilt l out := by
+  obtain ⟨fr,final⟩ := trace.finish r count before
+  have outReady := fr.ready r
+  have cap := (fr.headers r.layout r.db).count_eq.trans count.symm
+  have all : ∀ q, Earlier l out kept q ↔ Watched l out q := by
+    intro q
+    exact ⟨And.left,fun w => ⟨w,by rw [← cap]; exact w.1⟩⟩
+  have complete := final.congr all
+  refine ⟨fr,complete.lists,complete.cache,?_⟩
+  intro c live wide
+  have pair := encoded outReady.layout outReady.db live (k := 0) (by decide)
+  have cell := complete.cursors _ (liveNode outReady live wide (k := 0) (by decide)) pair.2.2.1
+  simpa only [pair.2.1] using cell
+
 theorem rebuilt {l m kept fuel} (r : Ready l m) (count : kept.toNat = ActiveDB.count l m)
     (heads : headCount l < fuel) (clauses : kept.toNat < fuel) :
     ∃ out, sat_rebuild_watches_pass l m kept fuel = some ((),out) ∧ Frame l m out ∧ Rebuilt l out := by
@@ -373,18 +390,7 @@ theorem rebuilt {l m kept fuel} (r : Ready l m) (count : kept.toNat = ActiveDB.c
   have start : Installed l empty (fun _ => False) :=
     ⟨⟨_,State.empty cleared⟩,by simp,by simp⟩
   have none : ∀ q, False ↔ Earlier l empty 0 q := by simp [Earlier]
-  obtain ⟨inst,final⟩ := trace.finish emptyReady (count.trans header.count_eq.symm) (start.congr none)
-  have fr := clearFrame.trans inst
-  have outReady := fr.ready r
-  have cap := (fr.headers r.layout r.db).count_eq.trans count.symm
-  have all : ∀ q, Earlier l out kept q ↔ Watched l out q := by
-    intro q
-    exact ⟨And.left,fun w => ⟨w,by rw [← cap]; exact w.1⟩⟩
-  have complete := final.congr all
-  refine ⟨out,ran,fr,complete.lists,complete.cache,?_⟩
-  intro c live wide
-  have pair := encoded outReady.layout outReady.db live (k := 0) (by decide)
-  have cell := complete.cursors _ (liveNode outReady live wide (k := 0) (by decide)) pair.2.2.1
-  simpa only [pair.2.1] using cell
+  obtain ⟨inst,final⟩ := trace.complete emptyReady (count.trans header.count_eq.symm) (start.congr none)
+  exact ⟨out,ran,clearFrame.trans inst,final⟩
 
 end Oak.SATPropagation.WatchRebuild
