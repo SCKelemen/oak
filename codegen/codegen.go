@@ -98,7 +98,10 @@ type CodeGenerator struct {
 	seqCounter         int
 	seqTypeofFallbacks int
 	noSequence         bool
-	quantifierCounter  int
+	// seqReceiver is the callee operand of the call being sequenced: the
+	// one group member that is never read into a copy (sequenceGroup).
+	seqReceiver       ast.Expression
+	quantifierCounter int
 	// globalTypes classifies top-level bindings (static globals) the same
 	// way localTypes classifies function locals.
 	globalTypes map[string]localContainer
@@ -1580,17 +1583,26 @@ func (cg *CodeGenerator) prepareADTMatch(match *ast.MatchExpression, tc *typeche
 // emitMatchReturn with bodies in statement position. Produced by the
 // lowering hoist for value matches and by statement-position ADT matches.
 func (cg *CodeGenerator) emitMatchStatement(match *ast.MatchExpression, tc *typechecker.TypeChecker) {
-	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
-		sequenced := *match
-		sequenced.Scrutinee = scrutinee
-		match = &sequenced
-	}
-	emitBody := func(body ast.Expression) {
+	cg.emitMatchStatementWith(match, tc, func(body ast.Expression) {
 		if block, ok := body.(*ast.BlockExpression); ok && block.Block != nil {
 			cg.emitBlockStatement(block.Block, tc, false)
 		} else {
 			cg.emitStatementExpression(body, tc)
 		}
+	})
+}
+
+// emitMatchStatementWith emits the guard structure of a statement-position
+// match — the scrutinee evaluated once, exactly one arm selected, payload
+// and catch-all bindings declared inside their arm — and hands each selected
+// arm's body to emitBody at statement position inside the arm's block. The
+// statement form of a value-position match (codegen/sequence.go assignTo)
+// passes a body emitter that assigns the arm's value to its temporary.
+func (cg *CodeGenerator) emitMatchStatementWith(match *ast.MatchExpression, tc *typechecker.TypeChecker, emitBody func(ast.Expression)) {
+	if scrutinee := cg.sequence(match.Scrutinee, tc); scrutinee != match.Scrutinee {
+		sequenced := *match
+		sequenced.Scrutinee = scrutinee
+		match = &sequenced
 	}
 	// Nested statement matches can reach codegen without IfStatement lowering.
 	// Evaluate a Boolean condition once, before either arm can mutate its inputs.
@@ -4147,7 +4159,15 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 		// reaching here has a shape nothing lowers yet, such as a nested
 		// payload pattern. It used to emit a placeholder comment the C
 		// compiler then rejected without naming the Oak source.
-		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		// A match in value position inside a larger expression is moved
+		// into statement form by the sequencing pass (codegen/sequence.go),
+		// so what is left here is either a nested payload pattern or a
+		// position with no statement to hoist to.
+		if nestedPayloadPattern(expr) {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type nests a pattern inside a payload, which the C backend does not lower yet; bind the payload and match it in its own arm", expr.Token.Line, expr.Token.Column))
+		} else {
+			cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this match on a sum type is the value of an expression the C backend has no statement position for; bind the match to a local on its own line first", expr.Token.Line, expr.Token.Column))
+		}
 		cg.output.WriteString("0")
 	} else if trueBody, falseBody, isBool := boolMatchBranches(expr); isBool {
 		// Bool condition match: a plain C ternary, condition evaluated once.
@@ -4192,6 +4212,22 @@ func (cg *CodeGenerator) emitMatchExpressionInline(expr *ast.MatchExpression, tc
 	}
 
 	cg.output.WriteString(" )")
+}
+
+// nestedPayloadPattern reports a sum-type match with a pattern nested inside
+// a payload (`.Some(.Ok(v))`): anything but a binding, a wildcard or a
+// literal there (emitPayloadLiteralGuard).
+func nestedPayloadPattern(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if variant, ok := arm.Pattern.(*ast.VariantPattern); ok {
+			switch variant.Payload.(type) {
+			case nil, *ast.BindingPattern, *ast.WildcardPattern, *ast.LiteralPattern:
+			default:
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // emitInlineArmBody emits an arm of an expression-position match. A C

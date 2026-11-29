@@ -749,12 +749,35 @@ compiler prefers. The backend closes the gap at every statement position
   sequencing becomes `for ( ;; ) { temporaries; if ( !( cond ) ) {
   break; } body }`, so its operands are re-evaluated every iteration in
   order.
+- **Statement-only values.** Two value forms have no C expression and
+  always take the statement form, whatever their operands do: a match on
+  a sum type, whose arms need tag guards and payload bindings, and a
+  block with statements ahead of its value. Wherever one is an operand —
+  an argument of `assert` or of any call or builtin, an operand of an
+  operator, the right side of `&&`/`||`, a `while` condition, an index, a
+  field or element initializer, another match's scrutinee, a theorem's
+  or a quantifier's body — the enclosing statement declares `T
+  oak__seq_N;`, fills it by the statement-position match structure
+  (the scrutinee evaluated once, exactly one arm selected, payload and
+  catch-all bindings declared inside their arm, each arm ending in the
+  assignment of its value), and reads the temporary. The temporary's
+  name is the backend's own, so no binding of an arm can capture it. A
+  variable named bare ahead of such a member, which the member may
+  assign, is read into a temporary first. A quantifier's body in this
+  form is evaluated inside the quantifier's loop, once per assignment of
+  the binders. Where no statement position exists (an index inside an
+  assigned field path, `ps[m].a = v`), the build stops with an error at
+  the match's line and column; the C compiler never sees a placeholder.
 
 The lowering is proportional to the risk: a program with at most one
-effectful operand per group emits exactly the C it did before. The
-differential test `compiler/e2e_evaluation_order_test.go` holds the
-interpreter and the compiled C to the specified value for every
-construct above and for the expression that exposed the gap.
+effectful operand per group, and no statement-only value inside an
+expression, emits exactly the C it did before. The differential test
+`compiler/e2e_evaluation_order_test.go` holds the interpreter and the
+compiled C to the specified value for every construct above and for the
+expression that exposed the gap; `compiler/e2e_match_value_position_test.go`
+crosses every expression context with every statement-only shape and
+requires each program to agree with the interpreter or be refused with a
+located error.
 
 ## 16. The optimization system
 

@@ -42,6 +42,18 @@ import (
 // emitted as `for (;;) { temporaries; if ( !( cond ) ) { break; } body }`,
 // so the temporaries are re-evaluated on every iteration.
 //
+// Two value forms have no C expression at all and always take the statement
+// form, whatever their operands do: a match on a sum type (its arms need tag
+// guards and payload bindings, which are declarations) and a block that
+// carries statements ahead of its value. Wherever one of them is an operand
+// — an argument of `assert` or of any call or builtin, an operand of an
+// operator, the right side of `&&`/`||`, a `while` condition, an index, a
+// field or element initializer, another match's scrutinee — the statement
+// that holds it declares a temporary first, fills it in statement form
+// (statementOnly, hoistStatementForm), and reads the temporary. The
+// temporary's name is the backend's own (`oak__seq_N`), so no payload or
+// catch-all binding of an arm can capture it.
+//
 // The temporary's C type is the type the checker recorded for the member
 // (tc.Env().CheckedExpressionType); when it has no C spelling the backend
 // falls back to `__typeof__` (counted in seqTypeofFallbacks, which the
@@ -176,15 +188,73 @@ func (cg *CodeGenerator) unhoistable(expr ast.Expression) bool {
 		if cg.custodyTransitionOperand(e) != nil {
 			return true
 		}
-	case *ast.MatchExpression:
-		// An ADT match has no expression-position lowering to hoist into.
-		if len(e.Arms) > 0 {
-			if _, isVariant := e.Arms[0].Pattern.(*ast.VariantPattern); isVariant {
-				return true
-			}
+	}
+	return false
+}
+
+// sumTypeMatch reports a match with a variant pattern among its arms: the
+// shape whose arms need tag guards and payload bindings.
+func sumTypeMatch(match *ast.MatchExpression) bool {
+	for _, arm := range match.Arms {
+		if _, isVariant := arm.Pattern.(*ast.VariantPattern); isVariant {
+			return true
 		}
 	}
 	return false
+}
+
+// statementOnly reports a value expression C has no expression for, which
+// therefore always evaluates into a temporary in statement form: a match on
+// a sum type, and a block whose value follows statements (or is itself such
+// a form, or needs sequencing).
+func (cg *CodeGenerator) statementOnly(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	switch e := expr.(type) {
+	case *ast.MatchExpression:
+		return sumTypeMatch(e)
+	case *ast.BlockExpression:
+		if e.Block == nil || len(e.Block.Statements) == 0 {
+			return false
+		}
+		statements := e.Block.Statements
+		tail, isExpr := statements[len(statements)-1].(*ast.ExpressionStatement)
+		if !isExpr || tail.Discard {
+			// No value to hold: not a value-position block.
+			return false
+		}
+		return len(statements) > 1 || cg.needsSequencing(tail.Expression, tc)
+	}
+	return false
+}
+
+// takesStatementForm reports a member sequence() evaluates ahead of the
+// statement in statement form: a statement-only value, or a conditional
+// whose chosen part needs sequencing.
+func (cg *CodeGenerator) takesStatementForm(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	if cg.noSequence {
+		return false
+	}
+	switch e := expr.(type) {
+	case *ast.MatchExpression:
+		if sumTypeMatch(e) {
+			return true
+		}
+		for _, arm := range e.Arms {
+			if cg.needsSequencing(arm.Body, tc) {
+				return true
+			}
+		}
+		return false
+	case *ast.InfixExpression:
+		return (e.Operator == "&&" || e.Operator == "||") && cg.needsSequencing(e.Right, tc)
+	}
+	return cg.statementOnly(expr, tc)
+}
+
+// pinned reports a member the pass never moves into a temporary: an
+// unhoistable one that is not a statement-only value form (which moves by
+// taking its statement form).
+func (cg *CodeGenerator) pinned(expr ast.Expression, tc *typechecker.TypeChecker) bool {
+	return cg.unhoistable(expr) && !cg.statementOnly(expr, tc)
 }
 
 // writeRoot names the variable an argument lets the callee write through:
@@ -273,11 +343,59 @@ func (cg *CodeGenerator) summarize(expr ast.Expression, tc *typechecker.TypeChec
 		for _, child := range expressionChildren(expr) {
 			e.merge(cg.summarize(child, tc))
 		}
-		if _, isBlock := expr.(*ast.BlockExpression); isBlock {
+		if block, isBlock := expr.(*ast.BlockExpression); isBlock {
 			e.effectful = true
+			if block.Block != nil {
+				cg.blockWrites(block.Block.Statements, &e)
+			}
 		}
 	}
 	return e
+}
+
+// blockWrites records the variables the statements of a value-position
+// block assign, at any depth, so an operand that reads one of them ahead of
+// the block is evaluated first (conflicts).
+func (cg *CodeGenerator) blockWrites(statements []ast.Statement, e *effects) {
+	for _, stmt := range statements {
+		switch s := stmt.(type) {
+		case *ast.AssignmentStatement:
+			if s.Name != nil {
+				e.write(s.Name.Value)
+			}
+		case *ast.IndexAssignmentStatement:
+			if s.Target != nil {
+				if root, ok := rootIdentifier(s.Target.Left); ok {
+					e.write(root)
+				}
+			}
+		case *ast.BlockStatement:
+			cg.blockWrites(s.Statements, e)
+		case *ast.UnsafeBlock:
+			if s.Body != nil {
+				cg.blockWrites(s.Body.Statements, e)
+			}
+		case *ast.WhileStatement:
+			if s.Body != nil {
+				cg.blockWrites(s.Body.Statements, e)
+			}
+		case *ast.IfStatement:
+			if s.Consequence != nil {
+				cg.blockWrites(s.Consequence.Statements, e)
+			}
+			if s.Alternative != nil {
+				cg.blockWrites([]ast.Statement{s.Alternative}, e)
+			}
+		case *ast.ExpressionStatement:
+			if match, isMatch := s.Expression.(*ast.MatchExpression); isMatch {
+				for _, arm := range match.Arms {
+					if block, isBlock := arm.Body.(*ast.BlockExpression); isBlock && block.Block != nil {
+						cg.blockWrites(block.Block.Statements, e)
+					}
+				}
+			}
+		}
+	}
 }
 
 // expressionChildren lists every subexpression of a node, conditional
@@ -378,7 +496,7 @@ func (cg *CodeGenerator) groupNeedsSequencing(members []ast.Expression, tc *type
 	count := 0
 	sensitive, _ := cg.sensitiveMembers(members, tc)
 	for i, s := range sensitive {
-		if s && !cg.unhoistable(members[i]) {
+		if s && !cg.pinned(members[i], tc) {
 			count++
 		}
 	}
@@ -400,11 +518,8 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 			return cg.needsSequencing(e.Left, tc) || cg.needsSequencing(e.Right, tc)
 		}
 	case *ast.MatchExpression:
-		if cg.needsSequencing(e.Scrutinee, tc) {
+		if sumTypeMatch(e) || cg.needsSequencing(e.Scrutinee, tc) {
 			return true
-		}
-		if cg.unhoistable(e) {
-			return false
 		}
 		for _, arm := range e.Arms {
 			if cg.needsSequencing(arm.Body, tc) {
@@ -413,7 +528,7 @@ func (cg *CodeGenerator) needsSequencing(expr ast.Expression, tc *typechecker.Ty
 		}
 		return false
 	case *ast.BlockExpression:
-		return false
+		return cg.statementOnly(e, tc)
 	}
 	members := cg.groupOf(expr)
 	if len(members) > 1 && cg.groupNeedsSequencing(members, tc) {
@@ -550,7 +665,11 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		members := make([]ast.Expression, 0, len(e.Arguments)+1)
 		members = append(members, operand)
 		members = append(members, e.Arguments...)
+		// The receiver or callee is the object itself, never a copy.
+		outerReceiver := cg.seqReceiver
+		cg.seqReceiver = operand
 		sequenced := cg.sequenceGroup(members, tc)
+		cg.seqReceiver = outerReceiver
 		changed := sequenced[0] != operand
 		for i, arg := range e.Arguments {
 			changed = changed || sequenced[i+1] != arg
@@ -619,20 +738,27 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 		rebuilt.Payload = payload
 		return &rebuilt
 	case *ast.MatchExpression:
+		if sumTypeMatch(e) {
+			// The statement form sequences the scrutinee itself and
+			// evaluates it once (emitMatchStatementWith).
+			return cg.hoistStatementForm(e, e, tc)
+		}
 		scrutinee := cg.sequence(e.Scrutinee, tc)
 		rebuilt := *e
 		rebuilt.Scrutinee = scrutinee
-		if !cg.unhoistable(e) {
-			for _, arm := range e.Arms {
-				if cg.needsSequencing(arm.Body, tc) {
-					return cg.hoistStatementForm(&rebuilt, e, tc)
-				}
+		for _, arm := range e.Arms {
+			if cg.needsSequencing(arm.Body, tc) {
+				return cg.hoistStatementForm(&rebuilt, e, tc)
 			}
 		}
 		if scrutinee == e.Scrutinee {
 			return e
 		}
 		return &rebuilt
+	case *ast.BlockExpression:
+		if cg.statementOnly(e, tc) {
+			return cg.hoistStatementForm(e, e, tc)
+		}
 	}
 	return expr
 }
@@ -643,16 +769,42 @@ func (cg *CodeGenerator) sequence(expr ast.Expression, tc *typechecker.TypeCheck
 // members are sequenced individually and stay in place.
 func (cg *CodeGenerator) sequenceGroup(members []ast.Expression, tc *typechecker.TypeChecker) []ast.Expression {
 	out := make([]ast.Expression, len(members))
-	if !cg.groupNeedsSequencing(members, tc) {
+	// A statement-only member (a sum-type match, a block with statements)
+	// runs ahead of the statement whatever else the group holds. A variable
+	// named bare before it, which it may write, is read first.
+	lastStatementOnly := -1
+	for i, m := range members {
+		if m != nil && cg.takesStatementForm(m, tc) {
+			lastStatementOnly = i
+		}
+	}
+	snapshot := func(i int, sensitive []bool) bool {
+		if i >= lastStatementOnly || !sensitive[i] || members[i] == cg.seqReceiver {
+			return false
+		}
+		ident, isIdent := members[i].(*ast.Identifier)
+		return isIdent && cg.programFunctions[ident.Value] == nil
+	}
+	needsGroup := cg.groupNeedsSequencing(members, tc)
+	sensitive, summaries := cg.sensitiveMembers(members, tc)
+	if !needsGroup && lastStatementOnly > 0 {
+		for i := range members {
+			needsGroup = needsGroup || snapshot(i, sensitive)
+		}
+	}
+	if !needsGroup {
 		for i, m := range members {
 			out[i] = cg.sequence(m, tc)
 		}
 		return out
 	}
-	sensitive, summaries := cg.sensitiveMembers(members, tc)
 	for i, m := range members {
+		if snapshot(i, sensitive) {
+			out[i] = cg.hoist(m, m, tc)
+			continue
+		}
 		inner := cg.sequence(m, tc)
-		if !sensitive[i] || cg.unhoistable(m) {
+		if !sensitive[i] || cg.pinned(m, tc) {
 			out[i] = inner
 			continue
 		}
@@ -690,7 +842,17 @@ func (cg *CodeGenerator) hoist(value, original ast.Expression, tc *typechecker.T
 func (cg *CodeGenerator) hoistStatementForm(value, original ast.Expression, tc *typechecker.TypeChecker) ast.Expression {
 	name, cType := cg.sequenceTemporary(value, original, tc)
 	cg.write(fmt.Sprintf("  %s %s;\n", cType, name))
-	cg.assignTo(name, value, tc)
+	if _, isBlock := value.(*ast.BlockExpression); isBlock {
+		// The block is a scope of its own (docs/spec/10-syntax.md §4c): its
+		// bindings end with it and may reuse a name of the enclosing scope.
+		cg.write("  {\n")
+		cg.indentLevel++
+		cg.assignTo(name, value, tc)
+		cg.indentLevel--
+		cg.write("  }\n")
+	} else {
+		cg.assignTo(name, value, tc)
+	}
 	return &ast.Identifier{Token: tokenOf(original), Value: name}
 }
 
@@ -712,6 +874,10 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 			cg.assignTo(name, falseBody, tc)
 			cg.indentLevel--
 			cg.write("  }\n")
+			return
+		}
+		if sumTypeMatch(e) {
+			cg.assignMatchTo(name, e, tc)
 			return
 		}
 		if cg.scalarMatch(e) {
@@ -750,6 +916,12 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 			}
 			return
 		}
+		// Any other match (a catch-all arm that binds the scrutinee): the
+		// statement-position structure declares the binding in its arm.
+		// Falling through to the plain assignment below would sequence the
+		// same match again, without end.
+		cg.assignMatchTo(name, e, tc)
+		return
 	case *ast.InfixExpression:
 		if e.Operator == "&&" || e.Operator == "||" {
 			left := cg.sequence(e.Left, tc)
@@ -793,6 +965,16 @@ func (cg *CodeGenerator) assignTo(name string, expr ast.Expression, tc *typechec
 	cg.output.WriteString(";\n")
 }
 
+// assignMatchTo emits a match in statement form with each arm ending in the
+// assignment of its value to name: tag and literal guards, payload and
+// catch-all bindings declared inside their arm, the scrutinee evaluated
+// once, exactly one arm selected (emitMatchStatementWith).
+func (cg *CodeGenerator) assignMatchTo(name string, match *ast.MatchExpression, tc *typechecker.TypeChecker) {
+	cg.emitMatchStatementWith(match, tc, func(body ast.Expression) {
+		cg.assignTo(name, body, tc)
+	})
+}
+
 // scalarMatch reports a match whose arms are literal or wildcard patterns —
 // the shape the inline ternary chain lowers.
 func (cg *CodeGenerator) scalarMatch(match *ast.MatchExpression) bool {
@@ -815,22 +997,53 @@ func (cg *CodeGenerator) sequenceTemporary(value, original ast.Expression, tc *t
 	if cg.localTypes == nil {
 		cg.localTypes = map[string]localContainer{}
 	}
-	var checked typechecker.Type
-	if tc != nil {
-		if tok, positioned := ast.ExpressionToken(original); positioned {
-			checked, _ = tc.ExpressionTypeAt(tok)
-		}
-		if checked == nil && tc.Env() != nil {
-			checked = tc.Env().CheckedExpressionType(original)
-		}
-	}
-	if typeExpr, ok := checkedTypeExpression(checked); ok {
+	if typeExpr, ok := cg.valueTypeExpression(original, tc); ok {
 		cg.localTypes[name] = cg.classifyContainer(typeExpr)
 		return name, cg.parseTypeExpression(typeExpr)
 	}
-	cg.seqTypeofFallbacks++
 	cg.localTypes[name] = localContainer{kind: containerUnknown}
+	if cg.statementOnly(value, tc) {
+		// A statement-only value has no C expression to take the type of.
+		tok := tokenOf(original)
+		cg.globalErrors = append(cg.globalErrors, fmt.Errorf("codegen: %d:%d: this value is evaluated ahead of the statement that holds it, and its type has no C spelling to declare the temporary with; bind it to a local with a type annotation on its own line first", tok.Line, tok.Column))
+		return name, "int"
+	}
+	cg.seqTypeofFallbacks++
 	return name, fmt.Sprintf("__typeof__( %s )", cg.fragmentText(value, tc))
+}
+
+// valueTypeExpression spells the type the checker recorded for a value. A
+// block's type is its trailing value's, and a match the checker recorded no
+// type for has the type of its arms.
+func (cg *CodeGenerator) valueTypeExpression(expr ast.Expression, tc *typechecker.TypeChecker) (ast.Expression, bool) {
+	if tc == nil || expr == nil {
+		return nil, false
+	}
+	var checked typechecker.Type
+	if tok, positioned := ast.ExpressionToken(expr); positioned {
+		checked, _ = tc.ExpressionTypeAt(tok)
+	}
+	if checked == nil && tc.Env() != nil {
+		checked = tc.Env().CheckedExpressionType(expr)
+	}
+	if typeExpr, ok := checkedTypeExpression(checked); ok {
+		return typeExpr, true
+	}
+	switch e := expr.(type) {
+	case *ast.BlockExpression:
+		if e.Block != nil && len(e.Block.Statements) > 0 {
+			if tail, isExpr := e.Block.Statements[len(e.Block.Statements)-1].(*ast.ExpressionStatement); isExpr {
+				return cg.valueTypeExpression(tail.Expression, tc)
+			}
+		}
+	case *ast.MatchExpression:
+		for _, arm := range e.Arms {
+			if typeExpr, ok := cg.valueTypeExpression(arm.Body, tc); ok {
+				return typeExpr, true
+			}
+		}
+	}
+	return nil, false
 }
 
 // checkedTypeExpression spells a checked type as the type AST the C type
@@ -851,6 +1064,12 @@ func checkedTypeExpression(typ typechecker.Type) (ast.Expression, bool) {
 	case *typechecker.RecordType:
 		if t.Name != "" && !strings.ContainsAny(t.Name, "[] ,") {
 			return &ast.Identifier{Value: t.Name}, true
+		}
+	case *typechecker.GenericType:
+		// A generic instantiation is its monomorphized name
+		// (typechecker/mono.go), the name its C typedef carries.
+		if spelled, ok := typechecker.ArgumentSpelling(t); ok {
+			return spelled, true
 		}
 	case *typechecker.ArrayType:
 		element, ok := checkedTypeExpression(t.ElementType)

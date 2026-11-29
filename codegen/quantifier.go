@@ -23,9 +23,17 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 	if !expr.Universal {
 		initial, settled = "oak_Bool_False", "oak_Bool_True"
 	}
+	// The loop body is a statement position of its own. A body C has no
+	// expression for — statements ahead of its value, a match on a sum
+	// type, operands that need sequencing (codegen/sequence.go) — is
+	// evaluated there into a temporary, once per assignment of the binders;
+	// any other body stays the inline condition it always was.
 	outerNoSequence := cg.noSequence
-	cg.noSequence = true
 	defer func() { cg.noSequence = outerNoSequence }()
+	cg.noSequence = false
+	var body ast.Expression = expr.Body
+	statementBody := expr.Body != nil && cg.statementOnly(body, tc)
+	cg.noSequence = !statementBody
 
 	var out strings.Builder
 	out.WriteString(fmt.Sprintf("({ Bool %s = %s; ", result, initial))
@@ -59,13 +67,36 @@ func (cg *CodeGenerator) emitQuantifierExpression(expr *ast.QuantifierExpression
 		closers++
 	}
 	cg.output.WriteString(out.String())
-	if expr.Universal {
-		cg.output.WriteString("if (!( ")
+	if statementBody {
+		value := fmt.Sprintf("oak__seq_%d", cg.seqCounter)
+		cg.seqCounter++
+		outerTypes := cg.localTypes
+		cg.localTypes = make(map[string]localContainer, len(outerTypes)+len(expr.Binders)+1)
+		for name, info := range outerTypes {
+			cg.localTypes[name] = info
+		}
+		for _, binder := range expr.Binders {
+			cg.localTypes[binder.Name.Value] = cg.classifyContainer(binder.Type)
+		}
+		cg.localTypes[value] = localContainer{kind: containerUnknown}
+		cg.output.WriteString("\n")
+		cg.write(fmt.Sprintf("  Bool %s;\n", value))
+		cg.assignTo(value, body, tc)
+		cg.localTypes = outerTypes
+		if expr.Universal {
+			cg.write(fmt.Sprintf("  if (!( %s )) { %s = %s; } ", value, result, settled))
+		} else {
+			cg.write(fmt.Sprintf("  if (( %s )) { %s = %s; } ", value, result, settled))
+		}
 	} else {
-		cg.output.WriteString("if (( ")
+		if expr.Universal {
+			cg.output.WriteString("if (!( ")
+		} else {
+			cg.output.WriteString("if (( ")
+		}
+		cg.emitExpressionFragment(expr.Body, tc)
+		cg.output.WriteString(fmt.Sprintf(" )) { %s = %s; } ", result, settled))
 	}
-	cg.emitExpressionFragment(expr.Body, tc)
-	cg.output.WriteString(fmt.Sprintf(" )) { %s = %s; } ", result, settled))
 	for ; closers > 0; closers-- {
 		cg.output.WriteString("} ")
 	}
