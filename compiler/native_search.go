@@ -227,7 +227,7 @@ func nativeSearch(arch string, report *opt.Report) (*opt.Search, error) {
 		}
 		registry = opt.NewRegistry(kept...)
 	}
-	search := &opt.Search{Registry: registry, Costs: costs, Report: report}
+	search := &opt.Search{Registry: registry, Costs: costs, RequireProven: true, Report: report}
 	if beam, err := strconv.Atoi(os.Getenv("OAK_OPT_BEAM")); err == nil && beam > 0 {
 		search.Beam = beam
 	}
