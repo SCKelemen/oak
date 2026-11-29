@@ -224,8 +224,10 @@ therefore exercises the program that ships.
   (§7a).
 - `-fno-finite-loops`, for a compiler that accepts it: the loop rule below
   said directly, so that it does not rest on the choice of standard. The
-  driver asks the compiler once, by compiling a one-line unit with the flag,
-  and leaves the flag out where it is refused.
+  driver asks the compiler once in a process, by preprocessing a one-line
+  unit with the flag, a command that writes no file. A compiler that rejects
+  the flag, fails, or exits without writing the unit back (a stub) is given
+  the list without it, and the build goes on.
 
 **Loops.** An Oak loop is never assumed to terminate. A loop that does not
 terminate keeps running, whatever its body does or does not do and at every

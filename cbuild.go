@@ -93,9 +93,9 @@ func compileBinaryTo(stdout, stderr io.Writer, comp compiler.Compilation, binary
 // ccFlags are the executable build's own fixed C compiler flags. What the C
 // means is not decided here: that is the C lane's one dialect
 // (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b), which
-// compileC passes before these and `oak test` passes too. -lm links the C99
-// math library the float intrinsics lower to. The optimization level is
-// cOptLevel's (`--opt`, OAKOPT; default 1).
+// precedes these on the command line and which `oak test` passes too. -lm
+// links the C99 math library the float intrinsics lower to. The
+// optimization level is cOptLevel's (`--opt`, OAKOPT; default 1).
 var ccFlags = []string{"-Wno-parentheses-equality"}
 
 // cOptLevel is the C compiler's optimization level for executables, 0..3

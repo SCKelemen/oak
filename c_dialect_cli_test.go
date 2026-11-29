@@ -122,7 +122,7 @@ TestSettleOdd: (): () {
 	if build == nil || test == nil {
 		t.Fatalf("expected one compile of program.c and one of test.c, recorded:\n%s", data)
 	}
-	want := toolchain.SemanticFlags(context.Background(), standIn, nil)
+	want := toolchain.SemanticFlags(context.Background(), standIn, nil, nil)
 	if len(want) < 2 || !strings.HasPrefix(want[0], "-std=") {
 		t.Fatalf("the dialect must name a standard first: %v", want)
 	}

@@ -2,6 +2,13 @@ package testrunner
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/SCKelemen/oak/toolchain"
@@ -11,7 +18,7 @@ import (
 // compiler cc (docs/spec/90-backend.md section 2b), for a test that
 // compiles exported C itself.
 func dialectFlags(cc string) []string {
-	return toolchain.SemanticFlags(context.Background(), cc, nil)
+	return toolchain.SemanticFlags(context.Background(), cc, nil, nil)
 }
 
 // divergingTimeout is the per-case budget of the tests below. Their
@@ -91,5 +98,61 @@ TestHangs: (): () {
 				t.Fatalf("a timeout reports no output the test did not write, got %q", hangs.Output)
 			}
 		})
+	}
+}
+
+// The question the dialect puts to the compiler is a compiler launch, so
+// --trace-processes records it (docs/spec/110-testing.md, "Process
+// diagnostics"), and once: the answer is kept for the rest of the run.
+func TestProcessTraceRecordsTheDialectQuestion(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the stand-in compiler is a shell script")
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	cc, err := exec.LookPath("cc")
+	if err != nil {
+		t.Skip("requires cc")
+	}
+	// A compiler path no earlier test has asked, since the answer is kept
+	// per compiler.
+	standIn := filepath.Join(t.TempDir(), "cc")
+	if err := os.WriteFile(standIn, []byte("#!/bin/sh\nexec \""+cc+"\" \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := fixture(t, map[string]string{"a_test.oak": "import(testing)\nTestPass: (): () { test_check(true, u32(1)) }\n"})
+	questions := func() int {
+		t.Helper()
+		code, results, stderr := runCLI(t, "--trace-processes", "--cc", standIn, dir)
+		// Do not dump stderr: a process trace includes the host's full
+		// environment.
+		if code != 0 || len(results) != 1 {
+			t.Fatalf("code %d, %d results; want one passing test", code, len(results))
+		}
+		count := 0
+		for _, line := range strings.Split(strings.TrimSpace(stderr), "\n") {
+			var record struct {
+				Phase, Executable string
+				Argv              []string
+			}
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatal("process trace contains a malformed JSON line")
+			}
+			if record.Phase != "compiler-dialect" {
+				continue
+			}
+			count++
+			if record.Executable != standIn || !slices.Contains(record.Argv, "-fno-finite-loops") || !slices.Contains(record.Argv, "-E") {
+				t.Fatalf("the dialect question was traced as %s %q", record.Executable, record.Argv)
+			}
+		}
+		return count
+	}
+	if count := questions(); count != 1 {
+		t.Fatalf("the first build traced %d dialect questions, want 1", count)
+	}
+	if count := questions(); count != 0 {
+		t.Fatalf("the second build traced %d dialect questions, want none: the answer is kept", count)
 	}
 }

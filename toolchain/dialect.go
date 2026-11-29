@@ -1,12 +1,13 @@
 package toolchain
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"sync"
+	"time"
 )
 
 // The C dialect (docs/spec/90-backend.md §2b). What the emitted C means is
@@ -46,7 +47,8 @@ var optionalFlags = []string{
 	// accepts the flag and reports the assumption off for C at every
 	// level, so there it restates the default. A compiler that does not
 	// know the flag rejects it, which is why it is asked (accepts) and
-	// not assumed; where it is refused the standard alone holds the rule.
+	// not assumed; where it is not accepted the standard alone holds the
+	// rule.
 	"-fno-finite-loops",
 }
 
@@ -54,11 +56,16 @@ var optionalFlags = []string{
 // for the compiler cc invoked with args (the driver's own arguments: the
 // target selection, OAK_CFLAGS). Callers put them after args, so a user's
 // arguments cannot select another dialect, and add their own build flags
-// after them. ctx bounds the question asked of the compiler.
-func SemanticFlags(ctx context.Context, cc string, args []string) []string {
+// after them. The result is always a complete list: a compiler that cannot
+// be asked, or does not answer as a compiler does, gets the flags every
+// driver passes and no optional one (accepts). ctx bounds the question;
+// asked, when not nil, is given that command before it runs, so a caller
+// that records every compiler launch records this one (`oak test
+// --trace-processes`).
+func SemanticFlags(ctx context.Context, cc string, args []string, asked func(*exec.Cmd)) []string {
 	flags := append([]string{}, dialectFlags...)
 	for _, flag := range optionalFlags {
-		if accepts(ctx, cc, args, flag) {
+		if accepts(ctx, cc, args, flag, asked) {
 			flags = append(flags, flag)
 		}
 	}
@@ -68,7 +75,7 @@ func SemanticFlags(ctx context.Context, cc string, args []string) []string {
 // SemanticFlags is the dialect for this driver: SemanticFlags for its path
 // and arguments, with no deadline, as the compile that follows has none.
 func (d Driver) SemanticFlags() []string {
-	return SemanticFlags(context.Background(), d.Path, d.Args)
+	return SemanticFlags(context.Background(), d.Path, d.Args, nil)
 }
 
 var (
@@ -76,39 +83,91 @@ var (
 	accepted   = map[string]bool{}
 )
 
-// accepts reports whether cc, invoked with args, takes flag. The answer is
-// the compiler's own: one compile of a one-line translation unit with the
-// flag, asked once per compiler and argument list in a process. The probe
-// compiles to an object (-c -o) because that is the one form every driver
-// implements; `zig cc -fsyntax-only` fails on any input. A compiler that
-// cannot be run, or a probe cut short by ctx, counts as a refusal for this
-// call, and only a completed probe is remembered.
-func accepts(ctx context.Context, cc string, args []string, flag string) bool {
+// questionUnit is the translation unit a compiler is asked to preprocess,
+// and questionMark the name it must write back. The mark occurs in the
+// unit's text only, never in a path or an argument, so a program that
+// echoes its arguments does not answer.
+const (
+	questionMark = "oak_dialect_question"
+	questionUnit = "int " + questionMark + ";\n"
+)
+
+// questionTimeout bounds one question. A compiler preprocesses the unit in
+// milliseconds; a stand-in that waits for something else is not waited for.
+var questionTimeout = 30 * time.Second
+
+// accepts reports whether the compiler cc takes flag, and never guesses:
+// the compiler is asked to preprocess a one-line unit with the flag
+// (`cc args flag -E unit.c`), and the flag is accepted only when it exits 0
+// and writes the unit back. A compiler that rejects the flag, fails, is cut
+// short by ctx or the bound, or exits 0 without the unit (a stub such as
+// true(1), a script that only writes its -o file) is not asked to take it:
+// the build goes on with the flags every driver passes.
+//
+// The question writes no file and names no output, so it cannot disturb
+// what a build is about to write, and a stand-in compiler that acts on its
+// -o argument has nothing to act on. Preprocessing is also the one form
+// every driver answers: `zig cc -fsyntax-only` fails on any input.
+//
+// A compiler is asked at most once in a process, whatever the outcome and
+// whichever driver asks first: the answer is kept under the executable's
+// path, and the question carries that driver's arguments (`zig cc` is not
+// a compiler without its first one).
+func accepts(ctx context.Context, cc string, args []string, flag string, asked func(*exec.Cmd)) bool {
 	if cc == "" {
 		return false
 	}
-	key := strings.Join(append(append([]string{cc}, args...), flag), "\x00")
+	key := cc + "\x00" + flag
 	acceptedMu.Lock()
 	defer acceptedMu.Unlock()
 	if known, ok := accepted[key]; ok {
 		return known
 	}
+	answer := ask(ctx, cc, args, flag, asked)
+	accepted[key] = answer
+	return answer
+}
+
+// ask puts the question to the compiler once and reads the answer.
+func ask(ctx context.Context, cc string, args []string, flag string, asked func(*exec.Cmd)) bool {
 	dir, err := os.MkdirTemp("", "oak-cc-probe-")
 	if err != nil {
 		return false
 	}
 	defer os.RemoveAll(dir)
-	source := filepath.Join(dir, "probe.c")
-	if err := os.WriteFile(source, []byte("int oak_probe;\n"), 0o600); err != nil {
+	unit := filepath.Join(dir, "unit.c")
+	if err := os.WriteFile(unit, []byte(questionUnit), 0o600); err != nil {
 		return false
 	}
-	argv := append(append([]string{}, args...), flag, "-c", "-o", filepath.Join(dir, "probe.o"), source)
-	probe := exec.CommandContext(ctx, cc, argv...)
-	probe.Dir = dir // any stray output a driver writes lands in the probe directory
-	err = probe.Run()
-	if ctx.Err() != nil {
-		return false
+	ctx, cancel := context.WithTimeout(ctx, questionTimeout)
+	defer cancel()
+	question := exec.CommandContext(ctx, cc, append(append([]string{}, args...), flag, "-E", unit)...)
+	question.Dir = dir // any stray output a driver writes lands in this directory
+	var answer unitEcho
+	question.Stdout = &answer
+	// A descendant that keeps the pipe open must not keep the build waiting.
+	question.WaitDelay = time.Second
+	if asked != nil {
+		asked(question)
 	}
-	accepted[key] = err == nil
-	return err == nil
+	return question.Run() == nil && answer.found
+}
+
+// unitEcho is the question's standard output: it notes whether the unit's
+// mark came back and keeps nothing else, however much a compiler writes.
+type unitEcho struct {
+	tail  []byte
+	found bool
+}
+
+func (e *unitEcho) Write(p []byte) (int, error) {
+	if !e.found {
+		window := append(append([]byte{}, e.tail...), p...)
+		e.found = bytes.Contains(window, []byte(questionMark))
+		if keep := len(questionMark) - 1; len(window) > keep {
+			window = window[len(window)-keep:]
+		}
+		e.tail = window
+	}
+	return len(p), nil
 }

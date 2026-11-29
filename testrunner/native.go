@@ -230,10 +230,14 @@ int main(int argc, char **argv) {
 	// passes (toolchain.SemanticFlags; docs/spec/90-backend.md section 2b),
 	// so a test exercises the program that ships. It follows the driver's
 	// arguments and precedes the harness's flags; asking the compiler which
-	// optional flag it accepts is bounded as the compile is.
+	// optional flag it accepts is bounded as the compile is, and traced as
+	// every compiler launch is.
 	probe, stop := context.WithTimeout(context.Background(), cfg.BuildTimeout)
-	flags = append(append(append([]string{}, driverArgs...), toolchain.SemanticFlags(probe, cc, driverArgs)...), flags...)
+	dialect := toolchain.SemanticFlags(probe, cc, driverArgs, func(question *exec.Cmd) {
+		cfg.processTrace.command("compiler-dialect", pkg.Dir, question)
+	})
 	stop()
+	flags = append(append(append([]string{}, driverArgs...), dialect...), flags...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
