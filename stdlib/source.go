@@ -133,8 +133,9 @@ var protobufSource string
 //go:embed random.oak
 var randomSource string
 
-// uuid: RFC 9562 version 4 and 7 values over the random and encoding
-// packages (stdlib/README.md); a library package and part of the flat prelude.
+// uuid: RFC 9562 values (versions 1, 3, 4, 5, 6, 7, 8 and a monotonic
+// version 7 generator) over the random and encoding packages
+// (stdlib/README.md); a library package and part of the flat prelude.
 //
 // AsmUnit is an AArch64 `.oakasm` translation unit beside a library
 // package (docs/spec/94-assembler.md section 7): the loader attaches it when
@@ -161,6 +162,18 @@ var AsmUnits = map[string][]AsmUnit{
 
 //go:embed uuid.oak
 var uuidSource string
+
+// uuidsecure is a library package only (import("uuidsecure")): version 4 and
+// 7 UUIDs whose random bits come from a crypto/drbg generator.
+//
+//go:embed uuidsecure.oak
+var uuidsecureSource string
+
+// uuidsimd is a library package only (import("uuidsimd")): the hyphenated
+// text of a buffer of UUIDs over the portable 128-bit vectors.
+//
+//go:embed uuidsimd.oak
+var uuidsimdSource string
 
 // path: slash-separated paths and glob patterns with Go's path semantics
 // (stdlib/README.md); a library package and part of the flat prelude.
@@ -367,6 +380,26 @@ var slabSource string
 //go:embed rings.oak
 var ringsSource string
 
+// sync is a library package only (import("sync")): mutex, semaphore,
+// reader-writer mutex, once, wait group, event, spin lock, sequence lock
+// and atomic helpers over caller-owned storage, as consumers of the memory
+// model (docs/spec/65-machine-memory.md section 1). The waiting operations
+// are step machines; syncnative drives them on operating-system threads
+// through a parking shim (stdlib/native/oak_sync_host.c), syncsim under
+// the deterministic scheduler of the testing module.
+//
+//go:embed sync.oak
+var syncSource string
+
+//go:embed syncnative.oak
+var syncnativeSource string
+
+//go:embed syncsim.oak
+var syncsimSource string
+
+//go:embed native/oak_sync_host.c
+var syncHostShimSource string
+
 // arena is a library package only (import("arena")): bump reservations of
 // element ranges over an owner such as a Buffer[T]
 // (docs/spec/60-effects-allocation.md section 6).
@@ -393,6 +426,47 @@ var ionativeSource string
 //go:embed objsim.oak
 var objsimSource string
 
+// crdt is a library package only (import("crdt")): state-based replicated
+// data types with delta mutators over caller-owned storage, built on
+// causal_frontier's version vectors (stdlib/README.md).
+//
+//go:embed crdt.oak
+var crdtBaseSource string
+
+//go:embed crdt_dots.oak
+var crdtDotsSource string
+
+//go:embed crdt_seq.oak
+var crdtSeqSource string
+
+var crdtSource = crdtBaseSource + "\n" + crdtDotsSource + "\n" + crdtSeqSource
+
+// probabilistic/filters is a library package only
+// (import("probabilistic/filters")): Bloom, blocked Bloom, counting Bloom,
+// cuckoo, quotient, xor and binary fuse filters over caller-owned storage
+// (stdlib/README.md). It is the designed successor of the flat `filters`
+// package and is composed from six files, as `time` is.
+//
+//go:embed probabilistic/filters.oak
+var probabilisticFiltersBaseSource string
+
+//go:embed probabilistic/filters_cuckoo.oak
+var probabilisticFiltersCuckooSource string
+
+//go:embed probabilistic/filters_quotient.oak
+var probabilisticFiltersQuotientSource string
+
+//go:embed probabilistic/filters_xor.oak
+var probabilisticFiltersXorSource string
+
+//go:embed probabilistic/filters_fuse.oak
+var probabilisticFiltersFuseSource string
+
+//go:embed probabilistic/filters_batch.oak
+var probabilisticFiltersBatchSource string
+
+var probabilisticFiltersSource = probabilisticFiltersBaseSource + "\n" + probabilisticFiltersCuckooSource + "\n" + probabilisticFiltersQuotientSource + "\n" + probabilisticFiltersXorSource + "\n" + probabilisticFiltersFuseSource + "\n" + probabilisticFiltersBatchSource
+
 // NativeShim is the C source a library package's realization links: the
 // native IO port (ionative) is completion rings over host bindings
 // (stdlib/native/oak_io_host.c). `oak build` and `oak test` link the shim
@@ -410,7 +484,8 @@ var ioHostShimSource string
 
 // NativeShims maps a library package to the shim its realization links.
 var NativeShims = map[string]NativeShim{
-	"ionative": {File: "oak_io_host.c", Source: ioHostShimSource},
+	"ionative":   {File: "oak_io_host.c", Source: ioHostShimSource},
+	"syncnative": {File: "oak_sync_host.c", Source: syncHostShimSource},
 }
 
 // Prelude is the bootstrap core (std.oak): Option, Result, Overflow, and the
@@ -649,6 +724,8 @@ var Packages = map[string]string{
 	"protobuf":        protobufSource,
 	"random":          randomSource,
 	"uuid":            uuidSource,
+	"uuidsecure":      uuidsecureSource,
+	"uuidsimd":        uuidsimdSource,
 	"path":            pathSource,
 	"reduce":          reduceSource,
 	"tensor":          tensorSource,
@@ -682,7 +759,13 @@ var Packages = map[string]string{
 	"pagesnative":     pagesnativeSource,
 	"slab":            slabSource,
 	"rings":           ringsSource,
+	"sync":            syncSource,
+	"syncnative":      syncnativeSource,
+	"syncsim":         syncsimSource,
 	"objc":            objcSource,
+	"crdt":            crdtSource,
+
+	"probabilistic/filters": probabilisticFiltersSource,
 }
 
 // CompatibilityName relates a generated or legacy flat spelling to the real
