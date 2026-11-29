@@ -2348,6 +2348,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 			declared[upperBitsName(param.Name.Value)] = 32 - bits
 		}
 	}
+	entryWord := func(name string, low *term) *term {
+		return arm64EntryWord(name, low, declared, input)
+	}
 	for _, binding := range fn.Bindings {
 		if fn.Arch == ArchRV64 {
 			break
@@ -2425,7 +2428,8 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 				return nil, nil, "span binding of a non-span parameter", false
 			}
 			state.regs[binding.Register.Num] = paramTerm(spanBaseName(binding.Param), 64)
-			state.regs[binding.Length.Num] = zeroExtend(input(spanLenName(binding.Param), 32), 64)
+			length := spanLenName(binding.Param)
+			state.regs[binding.Length.Num] = entryWord(length, input(length, 32))
 			continue
 		}
 		if shape, isVector := vectors[binding.Param]; isVector {
@@ -2446,14 +2450,14 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		case class == ClassX:
 			state.regs[binding.Register.Num] = input(binding.Param, 64)
 		case boolParams[binding.Param]:
-			state.regs[binding.Register.Num] = zeroExtend(input(binding.Param, 1), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, input(binding.Param, 1))
 		case bits < 32:
 			// The narrow value in the low bits, unspecified bits above it.
 			low := zeroExtend(input(binding.Param, bits), 32)
 			high := binaryTerm("shl", zeroExtend(input(upperBitsName(binding.Param), 32-bits), 32), constTerm(uint64(bits), 32))
-			state.regs[binding.Register.Num] = zeroExtend(binaryTerm("or", high, low), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, binaryTerm("or", high, low))
 		default:
-			state.regs[binding.Register.Num] = zeroExtend(input(binding.Param, 32), 64)
+			state.regs[binding.Register.Num] = entryWord(binding.Param, input(binding.Param, 32))
 		}
 	}
 	// The program's constant tables read as spans named by their Oak
@@ -2656,7 +2660,10 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
-	spanReader spanReader
+	checkTailFrame  bool // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
+	spanReader      spanReader
+	wordOnlyChecked bool
+	wordOnlyRegs    uint32 // GPRs for which only the low word is observable throughout this body
 	// appliedCallees records opaque calls in the machine execution, including
 	// calls encountered while expanding another callee's Oak body.
 	appliedCallees map[string]bool
@@ -3841,6 +3848,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 		}
 		switch instr.Mnemonic {
 		case "ret":
+			if x.checkTailFrame && !tailFrameRestored(state) {
+				return nil, nil, "caller frame or saved register not restored", false
+			}
 			if !x.hasResult {
 				return x.end(unitResult, state)
 			}
@@ -5392,11 +5402,23 @@ func bindZeroTest(instr Instruction, state *symbolicState, taken bool) {
 		return
 	}
 	width := widthOf(reg.Class)
-	if taken == zeroWhenTaken {
-		state.write(reg, constTerm(0, width))
-	} else if significantBits(value) == 1 {
-		state.write(reg, constTerm(1, width))
+	var known uint64
+	if taken != zeroWhenTaken {
+		if significantBits(value) != 1 {
+			return
+		}
+		known = 1
 	}
+	refined := constTerm(known, width)
+	if reg.Class == ClassW {
+		// CBZ/CBNZ observes Wn without writing it. The decision says
+		// nothing about bits 63:32 of Xn, which survive both edges.
+		reg.Class = ClassX
+		whole, _ := state.read(reg)
+		upper := binaryTerm("and", whole, constTerm(0xffffffff00000000, 64))
+		refined = binaryTerm("or", upper, constTerm(known, 64))
+	}
+	state.write(reg, refined)
 }
 
 // branchCondition is the taken-condition of a conditional branch: b.cond
@@ -8006,7 +8028,7 @@ func (lo *oakLowering) declareSpanLocal(s *ast.VariableDeclaration) (string, boo
 		}
 		delete(lo.locals, name)
 		delete(lo.views, name)
-		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(typeText(s.Type.(*ast.IndexExpression).Left), "i")}
+		lo.spans[name] = spanContract{elemWidth: field.first.width, signed: strings.HasPrefix(cellValueType(typeText(s.Type.(*ast.IndexExpression).Left)), "i")}
 		if lo.spanAlias == nil {
 			lo.spanAlias = map[string]string{}
 		}
@@ -10613,6 +10635,18 @@ func (lo *oakLowering) lowerCondition(expr ast.Expression) (*term, string, bool)
 	return cmpTerm(code, left, right), "", true
 }
 
+// cellValueType is the value type a span element holds: T for an atomic
+// cell `Atomic[T]` (docs/spec/65-machine-memory.md section 7a), the type
+// itself otherwise. The element's signedness is T's: an `Atomic[i16]`
+// holding -16 loads as -16, and read as unsigned by its spelling it
+// compared as 65520, the zero-extended reading the native load had too.
+func cellValueType(elemType string) string {
+	if strings.HasPrefix(elemType, "Atomic[") && strings.HasSuffix(elemType, "]") {
+		return elemType[len("Atomic[") : len(elemType)-1]
+	}
+	return elemType
+}
+
 // signExtendBits sign-extends the low w bits of v to 64 bits.
 func signExtendBits(v uint64, w int) uint64 {
 	if w <= 0 || w >= 64 {
@@ -10967,6 +11001,9 @@ func Verify(fn *Function, sig *ast.FunctionStatement, oakBody ast.Expression) Ve
 		defer func() {
 			fmt.Fprintf(os.Stderr, "verify %s: %s\n", fn.Name, time.Since(started).Round(time.Millisecond))
 		}()
+	}
+	if verdict, ok := verifyScalarTailStep(fn, sig, oakBody); ok {
+		return verdict
 	}
 	if shape, isVector := vectorShape(sig.ReturnType); isVector {
 		return verifyVectorResult(fn, sig, oakBody, shape)
@@ -11911,7 +11948,7 @@ func newLowering(sig *ast.FunctionStatement) *oakLowering {
 				lowering.writableSpans[param.Name.Value] = true
 				lowering.rootContracts[param.Name.Value] = lowering.spans[param.Name.Value]
 			}
-			elemType := typeText(param.Type.(*ast.IndexExpression).Left)
+			elemType := cellValueType(typeText(param.Type.(*ast.IndexExpression).Left))
 			lowering.spans[param.Name.Value] = spanContract{elemWidth: int(elem) * 8, signed: strings.HasPrefix(elemType, "i"), float: elemType == "f32" || elemType == "f64"}
 			continue
 		}
@@ -11958,6 +11995,16 @@ func contractBits(expr ast.Expression) (bits int, signed bool, ok bool) {
 		return 64, false, true
 	}
 	return 0, false, false
+}
+
+// AAPCS64 assigns the low word of a scalar or span length. Reading Xn
+// before a real Wn write also observes 32 independent bits of padding.
+const arm64UpperWordSuffix = "#upper32"
+
+func arm64EntryWord(name string, low *term, widths map[string]int, input func(string, int) *term) *term {
+	high := name + arm64UpperWordSuffix
+	widths[high] = 32
+	return binaryTerm("or", zeroExtend(low, 64), binaryTerm("shl", zeroExtend(input(high, 32), 64), constTerm(32, 64)))
 }
 
 // upperBitsName names the unspecified register bits above a narrow
@@ -12700,6 +12747,9 @@ func collectParamsVisited(t *term, into map[string]bool, visited map[*term]bool)
 func (lo *oakLowering) declaredWidth(name string) int {
 	if w, isScalar := lo.params[name]; isScalar {
 		return w
+	}
+	if strings.HasSuffix(name, arm64UpperWordSuffix) {
+		return 32
 	}
 	if strings.HasPrefix(name, globalParamPrefix) {
 		if global, isGlobal := lo.globals[name[len(globalParamPrefix):]]; isGlobal {

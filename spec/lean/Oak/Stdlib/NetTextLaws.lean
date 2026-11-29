@@ -17,7 +17,29 @@ theorem insufficient_capacity_preserves_destination (host port dst : Array UInt8
     (short : host.size.toUInt32.toUInt64 + port.size.toUInt32.toUInt64 +
       (match found with | .Some _ => (3 : UInt64) | .None => 1) > dst.size.toUInt32.toUInt64) :
     net__join_uhost_uport host port dst fuel = some (.Err .ResourceExhausted, dst) := by
-  cases found <;> simp_all [net__join_uhost_uport, net__join_uparts, bind, Option.bind]
+  cases found <;> simp_all [net__join_uhost_uport, net__join_uparts, net__write_uhost_uport, bind, Option.bind]
+
+/-- A scoped IPv6 endpoint includes the brackets, percent sign and port separator. -/
+theorem scoped_endpoint_short_preserves_destination (host port zone dst : Array UInt8) (fuel : Nat)
+    (z : zone.size.toUInt32 ≠ 0)
+    (short : host.size.toUInt32.toUInt64 + port.size.toUInt32.toUInt64 + 3 +
+      (1 + zone.size.toUInt32.toUInt64) > dst.size.toUInt32.toUInt64) :
+    net__write_uhost_uport host port true zone dst fuel = some (.Err .ResourceExhausted, dst) := by
+  simp [net__write_uhost_uport, z, short]
+
+/-- Compare the extracted formatter with Lean's decimal spelling and feed the
+    exact written bytes into the extracted socket port parser. -/
+def portDecimalRoundTrip (p : UInt16) : Bool := Id.run do
+  let some (start, digits) := net__port_udigits p (Array.replicate 5 0) 6 | return false
+  let text := digits.extract start.toNat 5
+  return text == (toString p.toNat).toUTF8.data &&
+    net__decimal_uport text 6 == some (.Ok p)
+
+theorem port_decimal_round_trip (p : UInt16) : portDecimalRoundTrip p = true := by
+  have allPorts : (List.range 65536).all (fun n => portDecimalRoundTrip n.toUInt16) = true := by
+    native_decide
+  have h := List.all_eq_true.mp allPorts p.toNat (List.mem_range.mpr p.toNat_lt)
+  simpa using h
 
 example : net__join_uport #[58,58,49] 65535 (Array.replicate 12 255) 16 =
     some (.Ok 11, #[91,58,58,49,93,58,54,53,53,51,53,255]) := by decide

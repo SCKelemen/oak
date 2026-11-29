@@ -108,13 +108,9 @@ func (tc *TypeChecker) checkRefinementConstruction(name string, call *ast.Invoca
 	// Static discharge: the facts in scope prove the predicate of the
 	// argument — by the index laws for a bound, by evaluation for a
 	// constant, by shape for divisibility (typechecker/discharge.go); the
-	// guard is then never emitted.
-	if tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name) {
-		if tc.refinementDischarged == nil {
-			tc.refinementDischarged = map[tokenKey]bool{}
-		}
-		tc.refinementDischarged[positionKey(call.Token)] = true
-	}
+	// guard is then never emitted, unless another construction at this
+	// position keeps its own (typechecker/extents.go recordRefinementDischarge).
+	tc.recordRefinementDischarge(call.Token, tc.dischargePredicate(info.predicate, call.Arguments[0], argType, info.base.Name))
 	return &PrimitiveType{Name: info.base.Name, Refinement: name}
 }
 
@@ -193,6 +189,21 @@ func predicateBound(predicate ast.Expression) (int64, bool) {
 		}
 	}
 	return upperBoundOf(infix)
+}
+
+// predicateNonNegative reports a refinement predicate that bounds its
+// value below by zero: a conjunct `value >= K` (or its mirror forms) with
+// K at least 0, anywhere in an && chain.
+func predicateNonNegative(predicate ast.Expression) bool {
+	infix, isInfix := predicate.(*ast.InfixExpression)
+	if !isInfix {
+		return false
+	}
+	if infix.Operator == "&&" {
+		return predicateNonNegative(infix.Left) || predicateNonNegative(infix.Right)
+	}
+	low, ok := lowerBoundOf(infix)
+	return ok && low >= 0
 }
 
 // RefinementDischarged reports whether the construction at tok was proven
@@ -319,6 +330,14 @@ func (tc *TypeChecker) recordRefinedIndexProof(expr *ast.IndexExpression, arr *A
 	}
 	bound, ok := predicateBound(info.predicate)
 	if !ok || bound > arr.Length {
+		return
+	}
+	if info.base != nil && isSignedName(info.base.Name) && !predicateNonNegative(info.predicate) {
+		// An upper bound alone does not keep a signed value in range:
+		// `S: type = i32 where value < 4` admits S(-3), and TABLE[S(-3)]
+		// was emitted unchecked (review: redteam-memory-safety MS-5). The
+		// extent laws are stated over naturals, so the predicate must
+		// also bound the value below by zero.
 		return
 	}
 	name, _ := extentContainerPath(expr.Left)

@@ -81,6 +81,13 @@ def main():
             ("n > len(dst) ? { .Err(.ResourceExhausted) }", "false ? { .Err(.ResourceExhausted) }", "371"),
         ])
 
+        check_oak_mutations(args.oak, scratch / "endpoint", "net", "examples/networking/addr_port_test.oak",
+                            "TestAddrPort", [
+            ("is_ipv6(ip) != bracket", "false", "385"),
+            ("at != len(src) || value > u32(65535)", "at != len(src)", "384"),
+            ("dst[at] = u8(37)", "dst[at] = u8(38)", "380"),
+        ])
+
         native = ROOT / "native"
         for filename, test, changes in [
             ("address.go", "TestNetLookup", [
@@ -89,6 +96,10 @@ def main():
             ]),
             ("address.go", "TestNetLookupLocalFamilies", [
                 ("a = a.Unmap()", 'a = a.WithZone("")', "/mapped_as_ipv4"),
+            ]),
+            ("udp.go", "TestUDPPeerDelivery", [
+                ("len(zone) > len(name)", "len(zone) >= len(name)", "/exact"),
+                ("len(data) > len(dst)", "false", "/short_data"),
             ]),
             ("mailto.go", "TestMailto", [
                 ("if i == at {", "if i != at {", ""),

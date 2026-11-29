@@ -690,6 +690,10 @@ type TypeChecker struct {
 	// Native lowering may refer to its opaque ID, but cannot manufacture
 	// authority by merely setting provenIndices.
 	indexProofs map[tokenKey]IndexProof
+	// indexStandings tracks, per position, whether every element access
+	// checked there was proven: one position can hold several accesses
+	// (typechecker/extents.go indexStanding).
+	indexStandings map[tokenKey]indexStanding
 	// scalarGlobalDeclarations and scalarGlobalWrites retain the checked
 	// declaration-region and direct-write authority consumed by the first
 	// MemorySSA native-lowering slice (scalar_global_writes.go).
@@ -4278,6 +4282,14 @@ func (tc *TypeChecker) checkPattern(pattern ast.Pattern, expectedType Type) Type
 			tc.addError(p.Value, "pattern literal type %s does not match expected type %s", litType, expectedType)
 			return nil
 		}
+		if str, isString := p.Value.(*ast.StringLiteral); isString {
+			// A string pattern compares contents: the backend tests it with
+			// the string equality, which it emits when one is recorded.
+			if tc.equalityTypes == nil {
+				tc.equalityTypes = map[tokenKey]string{}
+			}
+			tc.equalityTypes[positionKey(str.Token)] = "string"
+		}
 		return expectedType
 	case *ast.VariantPattern:
 		adtName, _, typeArgs, isADT := adtInstantiation(expectedType)
@@ -5760,7 +5772,7 @@ func (tc *TypeChecker) checkWhileStatement(stmt *ast.WhileStatement) {
 	// earlier statement of the body executes again after the assignment
 	// (typechecker/extents.go).
 	conditionFacts := tc.loopConditionFacts(stmt)
-	if len(tc.globalIndexNames) > 0 && containsProgramCall(stmt) {
+	if len(tc.globalIndexNames) > 0 && tc.containsProgramCall(stmt) {
 		// A call anywhere in the loop may write a global index on some
 		// iteration before the condition is re-evaluated: the enclosing
 		// facts over globals die, and the condition establishes none.
@@ -5889,6 +5901,13 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	for i := 0; i < len(block.Statements)-1; i++ {
+		// A statement that calls a program function may have a global
+		// index written under it: the facts over globals die first, here
+		// as in checkBlockStatement. A function body, a conditional's arm,
+		// and a value block are checked here, and they kept a guard's
+		// fact across `smash()`, which set the index past the span: the
+		// store after it was emitted unchecked.
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5903,6 +5922,7 @@ func (tc *TypeChecker) checkBlockExpressionContext(block *ast.BlockStatement, st
 	// discard (`_ = expr`, docs/spec/85-discipline.md section 6) is a
 	// statement, never the block's value: the block is unit.
 	lastStmt := block.Statements[len(block.Statements)-1]
+	tc.killGlobalIndexFacts(lastStmt)
 	if exprStmt, ok := lastStmt.(*ast.ExpressionStatement); ok && !exprStmt.Discard {
 		if statementPosition {
 			return tc.checkExpressionContext(exprStmt.Expression, true)
@@ -5930,6 +5950,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	mark := len(tc.extentFacts)
 	defer tc.popExtentFacts(mark)
 	checkAsStatement := func(i int) {
+		tc.killGlobalIndexFacts(block.Statements[i])
 		tc.checkStatement(block.Statements[i])
 		tc.killFactsAfterStatement(block.Statements[i])
 		if decl, isDecl := block.Statements[i].(*ast.VariableDeclaration); isDecl {
@@ -5952,6 +5973,7 @@ func (tc *TypeChecker) checkDeferredBlock(block *ast.BlockStatement, expected Ty
 	}
 	errorsBefore := len(tc.Errors())
 	var tailType Type
+	tc.killGlobalIndexFacts(tail)
 	if expected != nil {
 		tailType = tc.checkExpression(tail.Expression, expected)
 	} else {

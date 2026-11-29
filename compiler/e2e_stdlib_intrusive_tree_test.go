@@ -37,7 +37,7 @@ main: (): i32 {
     a: u32 = ARGA[k]
     hh: u32 = ARGB[k]
     key: u64 = KEYS[k]
-    op == u32(0) || op == u32(1) ? { NODEINIT }
+    op == u32(0) || op == u32(1) || op == u32(11) || op == u32(12) ? { NODEINIT }
     op >= u32(6) && op <= u32(7) && a < u32(NE) ? {
       !intrusive.tree_is_linked(nodes, a) ? { NODEINIT }
     }
@@ -56,19 +56,25 @@ main: (): i32 {
     op == u32(6) ? { r = res(intrusive.KIND_try_insert_equal(nodes, hh, a)) }
     op == u32(7) ? { r = res(intrusive.KIND_try_insert_unique(nodes, hh, a)) }
     op == u32(8) ? { r = res(intrusive.KIND_try_erase(nodes, hh, a)) }
+    op == u32(9) ? { r = u64(intrusive.tree_select(nodes, u32(NE), hh)) }
+    op == u32(10) ? { r = u64(intrusive.tree_rank(nodes, u32(NE), a)) }
+    op == u32(11) ? { intrusive.KIND_link_after(nodes, u32(NE), hh, a) }
+    op == u32(12) ? { intrusive.KIND_link_before(nodes, u32(NE), hh, a) }
+    op == u32(13) ? { intrusive.tree_set_weight(nodes, u32(NE), a, hh) }
     assert(intrusive.KIND_validate(nodes, u32(NE)))
     assert(intrusive.KIND_validate(nodes, u32(NE) + u32(1)))
     assert(intrusive.tree_is_empty(nodes, u32(NE) + u32(1)))
     changed: u64 = 0
     j = u32(0)
     while j < u32(NH) {
-      nodes[j].key != snap[j].key || nodes[j].parent != snap[j].parent || nodes[j].left != snap[j].left || nodes[j].right != snap[j].right || nodes[j].meta != snap[j].meta ? { changed = u64(1) }
+      nodes[j].key != snap[j].key || nodes[j].parent != snap[j].parent || nodes[j].left != snap[j].left || nodes[j].right != snap[j].right || nodes[j].meta != snap[j].meta || nodes[j].count != snap[j].count || nodes[j].weight != snap[j].weight ? { changed = u64(1) }
       j = j + u32(1)
     }
     put(r)
     put(changed)
     put(u64(intrusive.tree_size(nodes, u32(NE))))
     put(u64(intrusive.tree_height(nodes, u32(NE))))
+    put(u64(intrusive.tree_total_weight(nodes, u32(NE))))
     put(u64(intrusive.tree_root(nodes, u32(NE))))
     put(u64(intrusive.tree_first(nodes, u32(NE))))
     put(u64(intrusive.tree_last(nodes, u32(NE))))
@@ -92,6 +98,8 @@ main: (): i32 {
       put(u64(nodes[j].left))
       put(u64(nodes[j].right))
       put(u64(nodes[j].meta))
+      put(u64(nodes[j].count))
+      put(u64(nodes[j].weight))
       j = j + u32(1)
     }
     nl()
@@ -112,10 +120,15 @@ type treeModel struct {
 	entries []treeEntry
 	keyOf   []uint64
 	linked  []bool
+	weight  []uint64
 }
 
 func newTreeModel(ne int) *treeModel {
-	return &treeModel{ne: ne, keyOf: make([]uint64, ne), linked: make([]bool, ne)}
+	m := &treeModel{ne: ne, keyOf: make([]uint64, ne), linked: make([]bool, ne), weight: make([]uint64, ne)}
+	for i := range m.weight {
+		m.weight[i] = 1
+	}
+	return m
 }
 
 func (m *treeModel) lowerBound(key uint64) int {
@@ -139,9 +152,41 @@ func (m *treeModel) upperBound(key uint64) int {
 }
 
 func (m *treeModel) insertEqual(i int, key uint64) {
-	m.entries = slices.Insert(m.entries, m.upperBound(key), treeEntry{key, i})
+	m.insertAt(m.upperBound(key), i, key)
+}
+
+// insertAt links element i at a position; the driver re-initializes the
+// hook first, which resets its weight to one.
+func (m *treeModel) insertAt(position, i int, key uint64) {
+	m.entries = slices.Insert(m.entries, position, treeEntry{key, i})
 	m.keyOf[i] = key
 	m.linked[i] = true
+	m.weight[i] = 1
+}
+
+func (m *treeModel) position(i int) int {
+	return slices.IndexFunc(m.entries, func(e treeEntry) bool { return e.idx == i })
+}
+
+// rank is the total weight before a position; selectRank the element
+// covering a rank, or NIL.
+func (m *treeModel) rank(position int) uint64 {
+	var total uint64
+	for _, e := range m.entries[:position] {
+		total += m.weight[e.idx]
+	}
+	return total
+}
+
+func (m *treeModel) selectRank(rank uint64) uint64 {
+	var before uint64
+	for _, e := range m.entries {
+		if rank < before+m.weight[e.idx] {
+			return uint64(e.idx)
+		}
+		before += m.weight[e.idx]
+	}
+	return intrusiveNil
 }
 
 func (m *treeModel) contains(key uint64) bool {
@@ -192,6 +237,7 @@ type treeExpectation struct {
 	unchanged bool
 	order     []int
 	linked    []bool
+	weight    []uint64
 }
 
 func (tr *treeTrace) emit(op, a, hh int, key, result uint64, check int, unchanged bool) {
@@ -199,7 +245,12 @@ func (tr *treeTrace) emit(op, a, hh int, key, result uint64, check int, unchange
 	tr.argA = append(tr.argA, uint64(a))
 	tr.argB = append(tr.argB, uint64(hh))
 	tr.keys = append(tr.keys, key)
-	e := treeExpectation{op: op, arg: a, key: key, result: result, check: check, unchanged: unchanged, linked: slices.Clone(tr.m.linked)}
+	if (op == 1 || op == 6 || op == 7) && a < tr.m.ne && !tr.m.linked[a] {
+		// The driver re-initializes an unlinked hook before an insert
+		// attempt, refused or not: its weight is one again.
+		tr.m.weight[a] = 1
+	}
+	e := treeExpectation{op: op, arg: a, key: key, result: result, check: check, unchanged: unchanged, linked: slices.Clone(tr.m.linked), weight: slices.Clone(tr.m.weight)}
 	for _, entry := range tr.m.entries {
 		e.order = append(e.order, entry.idx)
 	}
@@ -225,6 +276,42 @@ func (tr *treeTrace) erase(i int) {
 	tr.emit(2, i, tr.m.ne, 0, 0, 0, false)
 }
 
+// positions emits a select for a rank and a rank for an element.
+func (tr *treeTrace) positions(rng *rand.Rand) {
+	total := tr.m.rank(len(tr.m.entries))
+	rank := uint64(rng.Intn(int(total) + 3))
+	tr.emit(9, 0, int(rank), 0, tr.m.selectRank(rank), 1, true)
+	if len(tr.m.entries) > 0 {
+		at := rng.Intn(len(tr.m.entries))
+		tr.emit(10, tr.m.entries[at].idx, tr.m.ne, 0, tr.m.rank(at), 1, true)
+	}
+}
+
+// linkAt inserts element i at a position of the sequence without a key
+// comparison, after its predecessor or before its successor.
+func (tr *treeTrace) linkAt(position, i int, key uint64, after bool) {
+	neighbor := int(intrusiveNil)
+	if after && position > 0 {
+		neighbor = tr.m.entries[position-1].idx
+	}
+	if !after && position < len(tr.m.entries) {
+		neighbor = tr.m.entries[position].idx
+	}
+	if after && position == 0 || !after && position == len(tr.m.entries) || neighbor != int(intrusiveNil) {
+		tr.m.insertAt(position, i, key)
+		op := 12
+		if after {
+			op = 11
+		}
+		tr.emit(op, i, neighbor, key, 0, 0, false)
+	}
+}
+
+func (tr *treeTrace) setWeight(i int, weight uint64) {
+	tr.m.weight[i] = weight
+	tr.emit(13, i, int(weight), 0, 0, 0, false)
+}
+
 func (tr *treeTrace) queries(key uint64) {
 	tr.emit(3, 0, tr.m.ne, key, 0, 2, true)
 	tr.emit(4, 0, tr.m.ne, key, tr.m.at(tr.m.lowerBound(key)), 1, true)
@@ -234,7 +321,7 @@ func (tr *treeTrace) queries(key uint64) {
 // checkTreeDump rebuilds the tree from the raw hook fields and checks the
 // structure and the kind's balance invariant; it returns the in-order
 // elements and the height.
-func checkTreeDump(t *testing.T, step int, kind string, ne int, key []uint64, parent, left, right, meta []int) ([]int, int) {
+func checkTreeDump(t *testing.T, step int, kind string, ne int, key []uint64, parent, left, right, meta, count, weight []int) ([]int, int) {
 	t.Helper()
 	h := ne
 	var order []int
@@ -263,6 +350,9 @@ func checkTreeDump(t *testing.T, step int, kind string, ne int, key []uint64, pa
 		order = append(order, x)
 		rh, rb := walk(right[x], x)
 		height := 1 + max(lh, rh)
+		if want := weight[x] + subtreeCount(left[x], h, count) + subtreeCount(right[x], h, count); count[x] != want {
+			fail("hook %d stores count %d, its subtree weighs %d", x, count[x], want)
+		}
 		black := lb
 		switch kind {
 		case "rb":
@@ -302,8 +392,8 @@ func checkTreeDump(t *testing.T, step int, kind string, ne int, key []uint64, pa
 	if key[h] != uint64(len(order)) {
 		fail("cached size is %d, want %d", key[h], len(order))
 	}
-	if meta[h] != 0 {
-		fail("header balance word is %d", meta[h])
+	if meta[h] != 0 || count[h] != 0 {
+		fail("header balance word is %d, count %d", meta[h], count[h])
 	}
 	n := float64(len(order))
 	switch kind {
@@ -319,6 +409,13 @@ func checkTreeDump(t *testing.T, step int, kind string, ne int, key []uint64, pa
 		}
 	}
 	return order, height
+}
+
+func subtreeCount(x, h int, count []int) int {
+	if x == h {
+		return 0
+	}
+	return count[x]
 }
 
 func runTreeTrace(t *testing.T, name, kind string, tr *treeTrace) {
@@ -337,18 +434,32 @@ func runTreeTrace(t *testing.T, name, kind string, tr *treeTrace) {
 	key := make([]uint64, ne+1)
 	current := make([]uint64, ne) // the key each element was last inserted with
 	parent, left, right, meta := make([]int, ne+1), make([]int, ne+1), make([]int, ne+1), make([]int, ne+1)
+	count, weight := make([]int, ne+1), make([]int, ne+1)
 	for step, row := range rows {
 		e := tr.want[step]
 		r := &rowReader{t: t, row: row, step: step}
 		result, changed := r.next(), r.next()
-		size, height, root, first, last, empty := r.next(), r.next(), r.next(), r.next(), r.next(), r.next()
+		size, height, total, root, first, last, empty := r.next(), r.next(), r.next(), r.next(), r.next(), r.next(), r.next()
 		forward, backward := r.seq(), r.seq()
 		for j := 0; j <= ne; j++ {
 			key[j] = r.next()
 			parent[j], left[j], right[j], meta[j] = int(r.next()), int(r.next()), int(r.next()), int(r.next())
+			count[j], weight[j] = int(r.next()), int(r.next())
 		}
 		r.end()
-		order, wantHeight := checkTreeDump(t, step, kind, ne, key, parent, left, right, meta)
+		order, wantHeight := checkTreeDump(t, step, kind, ne, key, parent, left, right, meta, count, weight)
+		var wantTotal uint64
+		for _, i := range e.order {
+			wantTotal += e.weight[i]
+		}
+		if total != wantTotal {
+			t.Fatalf("step %d op %d: total weight %d, want %d", step, e.op, total, wantTotal)
+		}
+		for i := 0; i < ne; i++ {
+			if uint64(weight[i]) != e.weight[i] {
+				t.Fatalf("step %d op %d: hook %d has weight %d, want %d", step, e.op, i, weight[i], e.weight[i])
+			}
+		}
 		if !slices.Equal(order, e.order) {
 			t.Fatalf("step %d op %d: in-order is %v, want %v", step, e.op, order, e.order)
 		}
@@ -367,7 +478,7 @@ func runTreeTrace(t *testing.T, name, kind string, tr *treeTrace) {
 			t.Fatalf("step %d op %d: size %d height %d root %d first %d last %d empty %d; want %d %d %d %d %d %d",
 				step, e.op, size, height, root, first, last, empty, len(e.order), wantHeight, wantRoot, wantFirst, wantLast, wantEmpty)
 		}
-		if e.arg < ne && (e.op == 0 || ((e.op == 1 || e.op == 6 || e.op == 7) && e.check == 1 && e.result == uint64(e.arg))) {
+		if e.arg < ne && (e.op == 0 || e.op == 11 || e.op == 12 || ((e.op == 1 || e.op == 6 || e.op == 7) && e.check == 1 && e.result == uint64(e.arg))) {
 			current[e.arg] = e.key
 		}
 		for i, linked := range e.linked {
@@ -424,6 +535,10 @@ func randomTreeTrace(ne, nops int, keyRange int, seed int64) *treeTrace {
 			}
 		case 5:
 			tr.queries(key)
+			tr.positions(rng)
+			if i := rng.Intn(ne); rng.Intn(3) == 0 {
+				tr.setWeight(i, uint64(rng.Intn(4)))
+			}
 		case 6, 7:
 			// Safe-mode inserts with any index, linked or not, in range or not.
 			i := rng.Intn(ne + 6)
@@ -666,4 +781,44 @@ func TestE2EStdlibIntrusiveTreeExhaustive(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A tree ordered by position alone: every hook has the same key and is
+// placed with rb_link_after / rb_link_before, which compare nothing. The
+// model is a plain sequence with a weight per element; select and rank
+// are checked against prefix sums of the weights, including weight 0
+// ("not visible") elements, after every operation.
+func TestE2EStdlibIntrusiveTreeOrderStatistic(t *testing.T) {
+	skipInShort(t)
+	const ne, nops = 48, 5000
+	rng := rand.New(rand.NewSource(1414))
+	tr := &treeTrace{m: newTreeModel(ne)}
+	m := tr.m
+	for len(tr.ops) < nops {
+		switch op := rng.Intn(10); {
+		case op < 4:
+			if i, ok := m.pick(rng, false); ok {
+				tr.linkAt(rng.Intn(len(m.entries)+1), i, 0, rng.Intn(2) == 0)
+			}
+		case op < 5:
+			// The key-ordered insert of an equal key appends.
+			if i, ok := m.pick(rng, false); ok {
+				tr.insertEqual(i, 0)
+			}
+		case op < 7:
+			if i, ok := m.pick(rng, true); ok {
+				tr.erase(i)
+			}
+		case op < 8:
+			tr.setWeight(rng.Intn(ne), uint64(rng.Intn(3)))
+		default:
+			tr.positions(rng)
+		}
+		if rng.Intn(400) == 0 {
+			for len(m.entries) > 0 && len(tr.ops) < nops {
+				tr.erase(m.entries[rng.Intn(len(m.entries))].idx)
+			}
+		}
+	}
+	runTreeTrace(t, "intrusive_rb_positional", "rb", tr)
 }

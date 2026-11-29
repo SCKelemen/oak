@@ -1577,7 +1577,7 @@ const vecCalleeLow, vecCalleeHigh = 8, 15
 // the lowering depends on beyond the architecture.
 type Lane struct {
 	// RecursiveGroup is the sorted multi-function call graph component
-	// containing this body. It limits sibling jumps to recursive functions.
+	// containing this body, or the single member a direct entry wrapper calls.
 	RecursiveGroup []string
 	// OptIR is the verified optimized SSA candidate available to the native
 	// selectors. UseOptIR is the candidate-search toggle;
@@ -1968,7 +1968,7 @@ func (session *CompileSession) CompileFor(lane Lane, fn *ast.FunctionStatement, 
 	switch native.Arch() {
 	case asm.ArchArm64:
 		if lane.RecursiveGroup == nil {
-			lane.RecursiveGroup = standaloneRecursiveGroup(fn, functions)
+			lane.RecursiveGroup = standaloneSiblingTargets(fn, functions)
 		}
 		var out *asm.Function
 		var err error
@@ -2190,7 +2190,7 @@ func (lane Lane) machineOptIRRegionGlobals() map[optir.RegionID]machine.OptIRReg
 // constant globals (docs/spec/90-backend.md §8a); tc is the checker that
 // typed the program.
 func Compile(fn *ast.FunctionStatement, functions map[string]*ast.FunctionStatement, records map[string]*ast.RecordLiteral, adts map[string]*ast.ADTType, constants map[string]asm.Constant, tc *typechecker.TypeChecker) (*asm.Function, error) {
-	group := standaloneRecursiveGroup(fn, functions)
+	group := standaloneSiblingTargets(fn, functions)
 	out, err := (*CompileSession)(nil).compileArm64(fn, group, functions, records, adts, constants, nil, nil, tc, false, nil, false, false, false, false, false, nil, false, true, false, false, false, false, false, false, false, false, false, false, false, false, false, false)
 	if err == nil {
 		err = checkSiblingCalls(out, group, functions)

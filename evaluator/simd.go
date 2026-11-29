@@ -375,13 +375,13 @@ func evalSimdFloatOp(member, opName string, layout simdLayout, evaluated []objec
 	bits := layout.FloatBits
 	lane := func(v *object.Vector, i int) float64 {
 		if bits == 32 {
-			return float64(math.Float32frombits(uint32(layout.getLane(v, i))))
+			return object.Float32FromBits(uint32(layout.getLane(v, i)))
 		}
 		return math.Float64frombits(layout.getLane(v, i))
 	}
 	setLane := func(v *object.Vector, i int, x float64) {
 		if bits == 32 {
-			layout.setLane(v, i, uint64(math.Float32bits(float32(x))))
+			layout.setLane(v, i, uint64(object.Float32Bits(x)))
 			return
 		}
 		layout.setLane(v, i, math.Float64bits(x))

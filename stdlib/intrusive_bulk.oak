@@ -139,16 +139,21 @@ pub rb_build_sorted: (nodes: [*]TreeNode, h: u32, order: []u32): () {
       nodes[x].left = l
       nodes[x].right = r
       nodes[x].meta = depth > full ? u32(1) | u32(0)
+      nodes[x].count = nodes[x].weight
       // Preorder successor: the left child, else the right child, else
       // the right child of the nearest ancestor reached from its left
       // that has one.
       l != h ? { x = l } | {
         r != h ? { x = r } | {
+          // Each step up leaves a finished subtree: its count joins its
+          // parent's.
           child: u32 = x
           p: u32 = nodes[child].parent
+          p != h ? { nodes[p].count = nodes[p].count + nodes[child].count }
           while p != h && (nodes[p].right == child || nodes[p].right == h) {
             child = p
             p = nodes[child].parent
+            p != h ? { nodes[p].count = nodes[p].count + nodes[child].count }
           }
           x = p == h ? h | nodes[p].right
         }
@@ -157,37 +162,60 @@ pub rb_build_sorted: (nodes: [*]TreeNode, h: u32, order: []u32): () {
   }
 }
 
+// tree_attach_after attaches hook i directly after element `finger` in
+// order (NIL: before the first element) without looking at any key.
+tree_attach_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32, meta: u32): () {
+  finger == NIL ? {
+    first: u32 = nodes[h].right
+    tree_attach(nodes, h, first, true, true, i, meta)
+  } | {
+    nodes[finger].right == h ? { tree_attach(nodes, h, finger, false, false, i, meta) } | {
+      // The successor is the leftmost hook of finger's right subtree, so
+      // its left child is missing.
+      tree_attach(nodes, h, tree_after(nodes, h, finger), true, false, i, meta)
+    }
+  }
+  tree_count_path(nodes, h, nodes[i].parent, nodes[i].weight)
+}
+
+// tree_attach_before attaches hook i directly before element `pos` in
+// order (NIL: after the last element) without looking at any key.
+tree_attach_before: (nodes: [*]TreeNode, h: u32, pos: u32, i: u32, meta: u32): () {
+  pos == NIL ? {
+    last: u32 = tree_last(nodes, h)
+    last == NIL ? { tree_attach(nodes, h, h, true, true, i, meta) } | {
+      tree_attach(nodes, h, last, false, false, i, meta)
+    }
+  } | {
+    nodes[pos].left == h ? { tree_attach(nodes, h, pos, true, nodes[h].right == pos, i, meta) } | {
+      // The predecessor is the rightmost hook of pos's left subtree, so
+      // its right child is missing.
+      tree_attach(nodes, h, tree_before(nodes, h, pos), false, false, i, meta)
+    }
+  }
+  tree_count_path(nodes, h, nodes[i].parent, nodes[i].weight)
+}
+
 // tree_link_after attaches hook i directly after element `finger` in
 // order (NIL: before the first element) when that is where its key
 // belongs under insert_equal's rule (after every key not greater, before
 // every greater key); otherwise it changes nothing and returns false.
-// O(1) amortized over a run of ascending insertions.
+// O(1) amortized over a run of ascending insertions, plus the count
+// update along the path to the root.
 tree_link_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32, meta: u32): Bool {
   key: u64 = nodes[i].key
+  fits: Bool = false
   finger == NIL ? {
     first: u32 = nodes[h].right
-    first == h ? {
-      tree_attach(nodes, h, h, true, true, i, meta)
-      true
-    } | {
-      key < nodes[first].key ? {
-        tree_attach(nodes, h, first, true, true, i, meta)
-        true
-      } | false
-    }
+    fits = first == h || key < nodes[first].key
   } | {
-    key < nodes[finger].key ? false | {
+    !(key < nodes[finger].key) ? {
       following: u32 = tree_after(nodes, h, finger)
-      following != h && !(key < nodes[following].key) ? false | {
-        nodes[finger].right == h ? { tree_attach(nodes, h, finger, false, false, i, meta) } | {
-          // The successor is the leftmost hook of finger's right subtree,
-          // so its left child is missing.
-          tree_attach(nodes, h, following, true, false, i, meta)
-        }
-        true
-      }
+      fits = following == h || key < nodes[following].key
     }
   }
+  fits ? { tree_attach_after(nodes, h, finger, i, meta) }
+  fits
 }
 
 // rb_insert_after is rb_insert_equal with a finger (Boost's insert with a
@@ -200,6 +228,90 @@ pub rb_insert_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32): () {
   tree_link_after(nodes, h, finger, i, u32(1)) ? { rb_insert_fixup(nodes, h, i) } | {
     rb_insert_equal(nodes, h, i)
   }
+}
+
+// ---------------------------------------------------------------------------
+// Order statistics. Every hook carries a weight (1 unless set) and the
+// tree keeps in `count` the total weight of the hook's subtree, updated on
+// every link, unlink and rotation. That makes the tree an order-statistic
+// tree (CLRS 14.1) with no second structure: tree_select finds the element
+// at a position and tree_rank the position of an element, both O(log n).
+// With every weight 1 a position is an index in the in-order sequence. A
+// client that wants positions over a subset (the visible elements of an
+// edit sequence) gives the others weight 0: one field and one sum serve
+// both, where a separate "visible" flag would need a second count.
+//
+// A tree can also be ordered by position alone: give every hook the same
+// key and insert with rb_link_after / rb_link_before, which compare no
+// keys. Such a tree is a sequence with O(log n) insert, erase, select and
+// rank; do not mix the positional and the key-ordered inserts in one tree
+// unless the keys agree with the positions.
+// ---------------------------------------------------------------------------
+
+// tree_weight: the weight of hook i. tree_total_weight: the sum over the
+// tree, O(1).
+pub tree_weight: (nodes: [*]TreeNode, i: u32): u32 = nodes[i].weight
+pub tree_total_weight: (nodes: [*]TreeNode, h: u32): u32 = nodes[nodes[h].left].count
+
+// tree_set_weight changes the weight of hook i and, when it is linked,
+// the count of every ancestor. O(log n) linked, O(1) unlinked.
+pub tree_set_weight: (nodes: [*]TreeNode, h: u32, i: u32, weight: u32): () {
+  old: u32 = nodes[i].weight
+  nodes[i].weight = weight
+  nodes[i].parent == i ? { nodes[i].count = weight } | {
+    tree_count_path(nodes, h, i, weight - old)
+  }
+}
+
+// tree_select: the element that covers position `rank`, counting weights
+// in order from 0: the element x with tree_rank(x) <= rank <
+// tree_rank(x) + weight(x). NIL when rank is not below the total weight.
+// Elements of weight 0 are never selected.
+pub tree_select: (nodes: [*]TreeNode, h: u32, rank: u32): u32 {
+  x: u32 = nodes[h].left
+  r: u32 = rank
+  found: u32 = NIL
+  r < nodes[x].count ? {
+    while found == NIL {
+      before: u32 = nodes[nodes[x].left].count
+      r < before ? { x = nodes[x].left } | {
+        r - before < nodes[x].weight ? { found = x } | {
+          r = r - before - nodes[x].weight
+          x = nodes[x].right
+        }
+      }
+    }
+  }
+  found
+}
+
+// tree_rank: the total weight of the elements before element i in order.
+// With unit weights, i's index in the in-order sequence.
+pub tree_rank: (nodes: [*]TreeNode, h: u32, i: u32): u32 {
+  r: u32 = nodes[nodes[i].left].count
+  x: u32 = i
+  p: u32 = nodes[x].parent
+  while p != h {
+    nodes[p].right == x ? { r = r + nodes[nodes[p].left].count + nodes[p].weight }
+    x = p
+    p = nodes[x].parent
+  }
+  r
+}
+
+// rb_link_after inserts hook i directly after element `finger` in order
+// (NIL: at the front), comparing no keys. O(log n). Preconditions: finger
+// is an element of tree h or NIL; i is initialized and unlinked.
+pub rb_link_after: (nodes: [*]TreeNode, h: u32, finger: u32, i: u32): () {
+  tree_attach_after(nodes, h, finger, i, u32(1))
+  rb_insert_fixup(nodes, h, i)
+}
+
+// rb_link_before inserts hook i directly before element `pos` in order
+// (NIL: at the back), comparing no keys. O(log n).
+pub rb_link_before: (nodes: [*]TreeNode, h: u32, pos: u32, i: u32): () {
+  tree_attach_before(nodes, h, pos, i, u32(1))
+  rb_insert_fixup(nodes, h, i)
 }
 
 // tree_find_batch looks up keys[k] for every k and writes out[k], the
@@ -287,7 +399,8 @@ pub heap_build: (slots: [*]HeapSlot, pos: [*]u32, items: []u32, keys: []u64): ()
 //
 //   Link      8 bytes, align 4: next 0, prev 4            (16 per 128-byte line)
 //   u32 hook  4 bytes (slist and queue next, heap position)
-//   TreeNode 24 bytes, align 8: key 0, parent 8, left 12, right 16, meta 20
+//   TreeNode 32 bytes, align 8: key 0, parent 8, left 12, right 16, meta 20,
+//            count 24, weight 28                         (4 per 128-byte line)
 //   HashNode 16 bytes, align 8: hash 0, next 8, prev 12   (8 per 128-byte line)
 //   HeapSlot 16 bytes, align 8: key 0, node 8
 // ---------------------------------------------------------------------------

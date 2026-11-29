@@ -1,0 +1,277 @@
+// The standard library's replicated types held to the ready-made lattice
+// and convergence properties (docs/spec/111-test-properties.md section
+// 4.3): causal_frontier (docs/spec/105-causal-frontier.md, "Required
+// laws") and crdt's G-Counter, PN-Counter and LWW register
+// (docs/spec/106-crdt.md). The span-based types are wrapped in a record
+// with a fixed array so that a state is a value the laws can copy.
+//
+// For each type: its merge is a join semilattice (the three laws), the
+// type's own comparison is the order the merge induces and the merge is
+// the least upper bound in it, the empty state is the bottom, every
+// update is an inflation, and replicas that deliver the same updates in
+// any order, with redeliveries, converge.
+//
+// Invariant ids: 770x causal frontier, 771x G-Counter, 772x PN-Counter,
+// 773x LWW register, 774x max and min registers.
+package main
+
+import(std)
+import(testing)
+import("testing/laws")
+import("causal_frontier")
+import("crdt")
+
+// Four actors; a PN-Counter is two G-Counters side by side.
+Vector: type = struct { c: [4]u64 }
+Pn: type = struct { c: [8]u64 }
+
+vector_eq: (a: Vector, b: Vector): Bool = a.c[0] == b.c[0] && a.c[1] == b.c[1] && a.c[2] == b.c[2] && a.c[3] == b.c[3]
+
+pn_eq: (a: Pn, b: Pn): Bool {
+  same: Bool = true
+  i: u32 = u32(0)
+  while i < u32(8) {
+    a.c[i] != b.c[i] ? { same = false }
+    i = i + u32(1)
+  }
+  same
+}
+
+vector_draw: (choices: [*]TestChoices, data: []u8): Vector {
+  v: Vector = Vector { c: [u64(0), u64(0), u64(0), u64(0)] }
+  i: u32 = u32(0)
+  while i < u32(4) {
+    v.c[i] = u64(test_range(choices, data, u32(0), u32(1000)))
+    i = i + u32(1)
+  }
+  v
+}
+
+pn_draw: (choices: [*]TestChoices, data: []u8): Pn {
+  v: Pn = Pn { c: [u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0)] }
+  i: u32 = u32(0)
+  while i < u32(8) {
+    v.c[i] = u64(test_range(choices, data, u32(0), u32(1000)))
+    i = i + u32(1)
+  }
+  v
+}
+
+// --- causal_frontier ---------------------------------------------------
+
+frontier_join: (a: Vector, b: Vector): Vector {
+  out: Vector = a
+  left: Vector = a
+  right: Vector = b
+  joined: Bool = causal_frontier.causal_frontier_join_into(span(&out.c), view(&left.c), view(&right.c)) ? | .Ok(n) => true | .Err(e) => false
+  assert(joined)
+  out
+}
+
+frontier_le: (a: Vector, b: Vector): Bool {
+  left: Vector = a
+  right: Vector = b
+  causal_frontier.causal_frontier_le(view(&left.c), view(&right.c)) ? | .Ok(ordered) => ordered | .Err(e) => false
+}
+
+// A command observes the event dot (actor target, sequence value).
+frontier_observe: (s: [*]Vector, c: TestCommand): u64 {
+  v: Vector = s[0]
+  advanced: Bool = causal_frontier.causal_frontier_observe(span(&v.c), c.target, u64(c.value)) ? | .Ok(moved) => moved | .Err(e) => false
+  s[0] = v
+  advanced ? u64(1) | u64(0)
+}
+
+dot: (choices: [*]TestChoices, data: []u8): TestCommand =
+  TestCommand { kind: u32(0), target: test_range(choices, data, u32(0), u32(3)), value: test_range(choices, data, u32(0), u32(1000)) }
+
+PropertyCausalFrontierLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: Vector = vector_draw(choices, data)
+  b: Vector = vector_draw(choices, data)
+  c: Vector = vector_draw(choices, data)
+  bottom: Vector = Vector { c: [u64(0), u64(0), u64(0), u64(0)] }
+  // Chapter 105, "Required laws", one line each.
+  laws.law_join_semilattice(a, b, c, frontier_join, vector_eq, u32(7701))
+  laws.law_bounded_join(bottom, a, frontier_join, vector_eq, u32(7702))
+  laws.law_join_order(a, b, c, frontier_join, frontier_le, vector_eq, u32(7703))
+  laws.law_partial_order(a, b, c, frontier_le, vector_eq, u32(7704))
+  // Observing a dot only moves the frontier upward, and replicas that
+  // observe the same dots in any order, with repeats, agree.
+  state: [1]Vector
+  state[0] = a
+  laws.law_state_convergent(span(&state), b, c, dot(choices, data), frontier_observe, frontier_join, vector_eq, u32(7705))
+  dots: [6]TestCommand
+  i: u32 = u32(0)
+  while i < u32(6) {
+    dots[i] = dot(choices, data)
+    i = i + u32(1)
+  }
+  replicas: [2]Vector
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&dots), choices, data, frontier_observe, vector_eq, u32(7706))
+}
+
+// --- G-Counter ---------------------------------------------------------
+
+gcounter_join: (a: Vector, b: Vector): Vector {
+  out: Vector = a
+  source: Vector = b
+  merged: Bool = crdt.gcounter_merge(span(&out.c), view(&source.c)) ? | .Ok(n) => true | .Err(e) => false
+  assert(merged)
+  out
+}
+
+gcounter_le: (a: Vector, b: Vector): Bool {
+  left: Vector = a
+  right: Vector = b
+  crdt.vv_le(view(&left.c), view(&right.c)) ? | .Ok(ordered) => ordered | .Err(e) => false
+}
+
+gcounter_value: (v: Vector): u64 {
+  state: Vector = v
+  crdt.gcounter_value(view(&state.c))
+}
+
+le_u64_value: (a: u64, b: u64): Bool = a <= b
+
+// Kind 0: actor `target` increments by `value`. Kind 1: the delta
+// (actor target, word value) of someone's increment arrives.
+gcounter_step: (s: [*]Vector, c: TestCommand): u64 {
+  v: Vector = s[0]
+  result: u64 = u64(0)
+  c.kind == u32(0) ? {
+    result = crdt.gcounter_inc(span(&v.c), c.target, u64(c.value)) ? | .Ok(word) => word | .Err(e) => u64(0)
+  } | {
+    result = crdt.gcounter_apply_delta(span(&v.c), c.target, u64(c.value)) ? | .Ok(moved) => (moved ? u64(1) | u64(0)) | .Err(e) => u64(0)
+  }
+  s[0] = v
+  result
+}
+
+PropertyGCounterLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: Vector = vector_draw(choices, data)
+  b: Vector = vector_draw(choices, data)
+  c: Vector = vector_draw(choices, data)
+  bottom: Vector = Vector { c: [u64(0), u64(0), u64(0), u64(0)] }
+  laws.law_join_semilattice(a, b, c, gcounter_join, vector_eq, u32(7711))
+  laws.law_bounded_join(bottom, a, gcounter_join, vector_eq, u32(7712))
+  laws.law_join_order(a, b, c, gcounter_join, gcounter_le, vector_eq, u32(7713))
+  // The query is monotone on the lattice.
+  laws.law_monotone_by(a, gcounter_join(a, b), gcounter_value, gcounter_le, le_u64_value, u32(7714))
+  // Convergence of a state-based type: semilattice merge and inflationary
+  // update, in one call.
+  state: [1]Vector
+  state[0] = a
+  increment: TestCommand = TestCommand { kind: u32(0), target: test_range(choices, data, u32(0), u32(3)), value: test_range(choices, data, u32(0), u32(500)) }
+  laws.law_state_convergent(span(&state), b, c, increment, gcounter_step, gcounter_join, vector_eq, u32(7715))
+  // Deltas delivered in any order, with redeliveries, converge.
+  deltas: [6]TestCommand
+  i: u32 = u32(0)
+  while i < u32(6) {
+    deltas[i] = TestCommand { kind: u32(1), target: test_range(choices, data, u32(0), u32(3)), value: test_range(choices, data, u32(0), u32(1000)) }
+    i = i + u32(1)
+  }
+  replicas: [2]Vector
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&deltas), choices, data, gcounter_step, vector_eq, u32(7716))
+}
+
+// --- PN-Counter --------------------------------------------------------
+
+pn_join: (a: Pn, b: Pn): Pn {
+  out: Pn = a
+  source: Pn = b
+  merged: Bool = crdt.pncounter_merge(span(&out.c), view(&source.c)) ? | .Ok(n) => true | .Err(e) => false
+  assert(merged)
+  out
+}
+
+// Kind 0 increments, kind 1 decrements, actor `target` by `value`.
+pn_step: (s: [*]Pn, c: TestCommand): u64 {
+  v: Pn = s[0]
+  result: u64 = u64(0)
+  c.kind == u32(0) ? {
+    result = crdt.pncounter_inc(span(&v.c), c.target, u64(c.value)) ? | .Ok(word) => word | .Err(e) => u64(0)
+  } | {
+    result = crdt.pncounter_dec(span(&v.c), c.target, u64(c.value)) ? | .Ok(word) => word | .Err(e) => u64(0)
+  }
+  s[0] = v
+  result
+}
+
+PropertyPNCounterLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: Pn = pn_draw(choices, data)
+  b: Pn = pn_draw(choices, data)
+  c: Pn = pn_draw(choices, data)
+  bottom: Pn = Pn { c: [u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0), u64(0)] }
+  laws.law_join_semilattice(a, b, c, pn_join, pn_eq, u32(7721))
+  laws.law_bounded_join(bottom, a, pn_join, pn_eq, u32(7722))
+  state: [1]Pn
+  state[0] = a
+  update: TestCommand = TestCommand { kind: test_range(choices, data, u32(0), u32(1)), target: test_range(choices, data, u32(0), u32(3)), value: test_range(choices, data, u32(0), u32(500)) }
+  laws.law_state_convergent(span(&state), b, c, update, pn_step, pn_join, pn_eq, u32(7723))
+}
+
+// --- LWW register ------------------------------------------------------
+
+lww_eq: (a: crdt.Lww, b: crdt.Lww): Bool = a.ts == b.ts && a.actor == b.actor && a.value == b.value
+
+lww_le: (a: crdt.Lww, b: crdt.Lww): Bool = !crdt.lww_less(b, a)
+
+lww_draw: (choices: [*]TestChoices, data: []u8): crdt.Lww =
+  crdt.Lww { ts: u64(test_range(choices, data, u32(0), u32(3))), actor: u64(test_range(choices, data, u32(0), u32(2))), value: u64(test_range(choices, data, u32(0), u32(3))) }
+
+// A command writes value `value & 3` at time `kind` as actor `target`.
+lww_step: (s: [*]crdt.Lww, c: TestCommand): u64 {
+  s[0] = crdt.lww_set(s[0], u64(c.kind), u64(c.target), u64(c.value))
+  s[0].value
+}
+
+PropertyLwwLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: crdt.Lww = lww_draw(choices, data)
+  b: crdt.Lww = lww_draw(choices, data)
+  c: crdt.Lww = lww_draw(choices, data)
+  laws.law_join_semilattice(a, b, c, crdt.lww_merge, lww_eq, u32(7731))
+  laws.law_bounded_join(crdt.lww_new(), a, crdt.lww_merge, lww_eq, u32(7732))
+  laws.law_total_order(a, b, c, lww_le, lww_eq, u32(7733))
+  laws.law_join_order(a, b, c, crdt.lww_merge, lww_le, lww_eq, u32(7734))
+  state: [1]crdt.Lww
+  state[0] = a
+  write: TestCommand = TestCommand { kind: test_range(choices, data, u32(0), u32(3)), target: test_range(choices, data, u32(0), u32(2)), value: test_range(choices, data, u32(0), u32(3)) }
+  laws.law_state_convergent(span(&state), b, c, write, lww_step, crdt.lww_merge, lww_eq, u32(7735))
+  writes: [5]TestCommand
+  i: u32 = u32(0)
+  while i < u32(5) {
+    writes[i] = TestCommand { kind: test_range(choices, data, u32(0), u32(3)), target: test_range(choices, data, u32(0), u32(2)), value: test_range(choices, data, u32(0), u32(3)) }
+    i = i + u32(1)
+  }
+  replicas: [2]crdt.Lww
+  replicas[0] = a
+  replicas[1] = a
+  laws.law_converges(span(&replicas), view(&writes), choices, data, lww_step, lww_eq, u32(7736))
+}
+
+// --- max and min registers --------------------------------------------
+
+eq_word: (a: u64, b: u64): Bool = a == b
+
+PropertyMaxMinRegisterLaws: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  a: u64 = u64(test_u32(choices, data))
+  b: u64 = u64(test_u32(choices, data))
+  c: u64 = u64(test_u32(choices, data))
+  laws.law_lattice(a, b, c, crdt.max_merge, crdt.min_merge, eq_word, u32(7741))
+  laws.law_bounded_lattice(u64(0), u64(18446744073709551615), a, crdt.max_merge, crdt.min_merge, eq_word, u32(7742))
+  laws.law_distributive_lattice(a, b, c, crdt.max_merge, crdt.min_merge, eq_word, u32(7743))
+}

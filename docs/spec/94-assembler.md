@@ -2708,12 +2708,30 @@ the discipline requires. The AArch64 backend also emits a direct sibling jump
 for a result-position call to another member of a recursive group when its
 arguments fit in up to eight integer registers and its integer or Boolean
 result matches the caller's. The caller evaluates arguments in order, restores
-its frame and transfers control with `b`. A member whose only calls are such
-jumps can keep the incoming register homes and omit the frame. Both the system
+its frame and transfers control with `b`. A function outside the group whose
+entire result is a direct call to a member can enter the group the same way.
+A function whose only calls are such jumps can keep its incoming register
+homes and omit the frame. Both the system
 linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
-mixed native build uses the portable C trampoline. Native translation
-verification of these recursive transfers remains open.
+mixed native build uses the portable C trampoline.
+
+For scalar AArch64 bodies, the native verifier can prove an unconditional
+transfer to one named peer, or a Boolean choice between a return and that
+transfer. The supported signatures use Bool and 32- or 64-bit integers. The
+guard, return and arguments must be total scalar expressions. On every path
+through the forward machine code the verifier proves the
+choice of exit, the full ABI return word or every outgoing argument in order.
+It models the upper 32 bits of incoming word registers as unspecified and
+checks Boolean results and arguments across the entire low word. A body can
+allocate one 16-byte-aligned frame and access its private slots at fixed
+offsets. At each return and tail transfer the verifier checks the entry stack
+pointer, the full values of x19–x29 and the caller's return address in x30.
+An ordinary call inside the frame can invoke a scalar integer helper whose
+Oak body is a single total expression over its parameters and constants.
+The verdict records the peer and each summarized helper as dependencies.
+Closing these dependencies in the verified profile proves each successive
+transition, including in a cycle, without a termination assumption.
 
 The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:
@@ -3076,10 +3094,13 @@ conditionals (merged leaf-wise), and matches, and decides matches in value
 and statement position as chains of selects on the tag or literal equality
 (each arm on a copy of the locals, the wildcard — or, exhaustively, the
 last arm — standing for the rest). A Bool parameter is the C enum, an int
-holding 0 or 1 with every bit of the low word defined (the earlier model
-of unspecified upper bits produced an impossible counterexample for
-`pick`). Bool fields at the boundary, two-chunk and `x8`-area results, and
-aggregates across data-dependent loops stay trusted. Proven now: `shift`,
+holding 0 or 1 with every bit of the low word defined. For every AArch64
+word-sized integer argument, Boolean, and register-passed span length, bits
+63:32 of the incoming X register are independent of the Oak value. A W write
+clears them. A W comparison leaves them intact. A register-only loop may
+couple just the low word when the entire function, including its return,
+observes only that word. Bool fields at the boundary, two-chunk and `x8`-area
+results, and aggregates across data-dependent loops stay trusted. Proven now: `shift`,
 `wide_sum` (a 24-byte record by reference), `pick` (a one-chunk result
 chosen by a Bool), `small_total`, `sum_cell` (a 12-byte record in two
 chunks), `classify` (a union built by nested conditionals and returned),

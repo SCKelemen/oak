@@ -1,0 +1,26 @@
+package main
+
+import("net")
+import("bytes")
+
+rejected: (raw: string): Bool =
+  net.parse_scoped_addr_port(raw) ? | .Err(e) => e == .InvalidArgument | .Ok(v) => false
+
+check: (raw: string, expected: string, zone: string, port: u16): Bool {
+  net.parse_scoped_addr_port(raw) ? | .Err(e) => false | .Ok(parsed) => {
+    src: []u8 = str_bytes(raw)
+    name: []u8 = src[parsed.zone_start:parsed.zone_end]
+    scope: string = str_from_utf8(name)
+    buf: [512]u8
+    n: u32 = net.format_scoped_addr_port(parsed.peer, scope, span(&buf)) ? | .Ok(n) => n | .Err(e) => u32(0)
+    dst: []u8 = view(&buf)
+    plain: Bool = net.parse_addr_port(raw) ? | .Ok(peer) => len(name) == u32(0) && peer.port == port
+      | .Err(e) => e == .InvalidArgument && len(name) > u32(0)
+    plain && parsed.peer.port == port && bytes.equal(name, str_bytes(zone)) && bytes.equal(dst[u32(0):n], str_bytes(expected))
+  }
+}
+
+main: (): i32 {
+  // GO_ADDRPORT_CASES
+  i32(0)
+}
