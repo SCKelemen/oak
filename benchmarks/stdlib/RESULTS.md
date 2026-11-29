@@ -392,6 +392,174 @@ described above, minimum of six runs, one million values):
 | parse over the vectors, validate-all then decode | 10.44–10.89 | 10.91–11.13 | no: not faster |
 | parse over the vectors, one pass | 10.46 | 8.80–9.37 | no: within 15%, and it would store before validating a batch |
 
+## Probabilistic filters, 2026-11-29
+
+`probabilistic/filters` (stdlib/probabilistic/filters*.oak) against the same
+algorithms written over Go slices (`goref/probabilistic_filters.go`; every
+count must be identical, and is) and against the flat `filters` package's
+Bloom filter (`legacy_` rows, Oak only). Apple M4 Max (16 MiB L2 per
+performance cluster, no L3), macOS 26.3, Apple clang 21.0.0 `-O2`, Go
+1.27.1, scale 1.0, seven samples per backend. Raw data:
+[probabilistic-filters-2026-11-29-m4max.json](probabilistic-filters-2026-11-29-m4max.json).
+
+**Read this before the numbers.** The machine was running several other
+build and proof jobs during the run (load average between 150 and 240 on
+16 cores). The `_l2` workloads (750,000 keys) were stable between samples
+and their minima are usable. The `_mem` workloads (24,000,000 keys, every
+filter beyond the cache) depend on memory bandwidth that the other jobs
+were consuming; their samples vary by a factor of two to three, the Oak and
+Go sides ran minutes apart, and the Oak / Go column for `_mem` rows is not a
+meaningful comparison. They are recorded as measured, not as a baseline; a
+run on an idle machine should replace them. Count is the wrapper's result:
+keys stored, keys reported present (for `_miss` rows the number of false
+positives out of the same number of absent keys), keys removed, keys built
+over. Add and build rows include clearing the storage; remove rows include
+restoring the filled filter with `memcpy`.
+
+| Workload | Oak median ns/key | Oak min | Go median | Go min | Oak / Go (minima) | Count | Bits per key |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| blocked_add_l2 | 3.54 | 3.49 | 6.72 | 6.66 | 0.52× | 750000 | 12.00 |
+| blocked_add_mem | 54.44 | 38.62 | 22.54 | 18.07 | 2.14× | 24000000 | 12.00 |
+| blocked_hit_l2 | 3.63 | 3.62 | 11.43 | 7.87 | 0.46× | 750000 | 12.00 |
+| blocked_hit_mem | 50.33 | 31.60 | 30.94 | 26.21 | 1.21× | 24000000 | 12.00 |
+| blocked_miss_l2 | 3.96 | 3.91 | 7.92 | 7.90 | 0.49× | 3138 | 12.00 |
+| blocked_miss_mem | 64.88 | 46.00 | 34.95 | 27.13 | 1.70× | 101121 | 12.00 |
+| bloom_add_l2 | 8.61 | 8.10 | 11.54 | 11.50 | 0.70× | 750000 | 12.00 |
+| bloom_add_mem | 57.78 | 35.31 | 38.38 | 34.87 | 1.01× | 24000000 | 12.00 |
+| bloom_hit_l2 | 8.31 | 8.25 | 11.08 | 10.38 | 0.79× | 750000 | 12.00 |
+| bloom_hit_mem | 74.27 | 64.09 | 51.38 | 41.67 | 1.54× | 24000000 | 12.00 |
+| bloom_miss_l2 | 8.85 | 7.61 | 11.11 | 11.04 | 0.69× | 2276 | 12.00 |
+| bloom_miss_mem | 122.69 | 44.91 | 37.69 | 32.69 | 1.37× | 75284 | 12.00 |
+| counting_add_l2 | 13.51 | 12.49 | 14.07 | 14.02 | 0.89× | 750000 | 48.00 |
+| counting_add_mem | 137.03 | 104.10 | 90.34 | 81.41 | 1.28× | 24000000 | 48.00 |
+| counting_hit_l2 | 11.68 | 11.53 | 15.44 | 14.53 | 0.79× | 750000 | 48.00 |
+| counting_hit_mem | 133.90 | 115.30 | 73.57 | 66.58 | 1.73× | 24000000 | 48.00 |
+| counting_miss_l2 | 12.81 | 11.63 | 15.15 | 13.88 | 0.84× | 2287 | 48.00 |
+| counting_miss_mem | 166.46 | 131.04 | 68.88 | 62.80 | 2.09× | 75992 | 48.00 |
+| counting_remove_l2 | 13.75 | 13.75 | 18.17 | 15.56 | 0.88× | 750000 | 48.00 |
+| counting_remove_mem | 232.70 | 189.38 | 95.64 | 79.54 | 2.38× | 24000000 | 48.00 |
+| cuckoo_add_l2 | 16.36 | 15.65 | 24.01 | 19.44 | 0.81× | 750000 | 22.37 |
+| cuckoo_add_mem | 166.15 | 115.90 | 65.31 | 49.59 | 2.34× | 24000000 | 22.37 |
+| cuckoo_hit_l2 | 3.89 | 3.83 | 5.22 | 4.94 | 0.78× | 750000 | 22.37 |
+| cuckoo_hit_mem | 72.33 | 39.97 | 25.26 | 20.82 | 1.92× | 24000000 | 22.37 |
+| cuckoo_miss_l2 | 4.42 | 4.33 | 5.17 | 5.09 | 0.85× | 68 | 22.37 |
+| cuckoo_miss_mem | 60.24 | 29.71 | 23.03 | 21.89 | 1.36× | 1943 | 22.37 |
+| cuckoo_remove_l2 | 9.62 | 9.56 | 20.60 | 20.02 | 0.48× | 750000 | 22.37 |
+| cuckoo_remove_mem | 90.18 | 65.97 | 38.74 | 35.08 | 1.88× | 24000000 | 22.37 |
+| legacy_blocked_add_l2 | 37.50 | 33.23 | — | — | — | 749025 | 12.00 |
+| legacy_blocked_add_mem | 59.29 | 53.69 | — | — | — | 23968667 | 12.00 |
+| legacy_blocked_hit_l2 | 13.17 | 11.95 | — | — | — | 750000 | 12.00 |
+| legacy_blocked_hit_mem | 32.46 | 29.72 | — | — | — | 24000000 | 12.00 |
+| legacy_blocked_miss_l2 | 20.94 | 20.46 | — | — | — | 4308 | 12.00 |
+| legacy_blocked_miss_mem | 31.60 | 29.19 | — | — | — | 135887 | 12.00 |
+| legacy_bloom_add_l2 | 35.45 | 35.26 | — | — | — | 749648 | 12.00 |
+| legacy_bloom_add_mem | 83.54 | 75.96 | — | — | — | 23989008 | 12.00 |
+| legacy_bloom_hit_l2 | 14.03 | 14.02 | — | — | — | 750000 | 12.00 |
+| legacy_bloom_hit_mem | 35.18 | 30.20 | — | — | — | 24000000 | 12.00 |
+| legacy_bloom_miss_l2 | 27.22 | 27.03 | — | — | — | 2369 | 12.00 |
+| legacy_bloom_miss_mem | 58.86 | 50.54 | — | — | — | 75586 | 12.00 |
+| quotient_add_l2 | 21.43 | 21.04 | 47.83 | 22.53 | 0.93× | 750000 | 22.37 |
+| quotient_add_mem | 121.51 | 106.32 | 62.14 | 50.25 | 2.12× | 24000000 | 22.37 |
+| quotient_hit_l2 | 41.84 | 41.33 | 58.26 | 38.91 | 1.06× | 750000 | 22.37 |
+| quotient_hit_mem | 189.69 | 154.51 | 88.98 | 76.15 | 2.03× | 24000000 | 22.37 |
+| quotient_miss_l2 | 159.32 | 34.73 | 40.29 | 33.51 | 1.04× | 67 | 22.37 |
+| quotient_miss_mem | 147.10 | 107.40 | 80.15 | 53.84 | 1.99× | 2068 | 22.37 |
+| quotient_remove_l2 | 26.84 | 25.25 | 32.83 | 31.63 | 0.80× | 750000 | 22.37 |
+| quotient_remove_mem | 173.32 | 97.29 | 71.16 | 63.50 | 1.53× | 24000000 | 22.37 |
+| xor16_build_l2 | 145.96 | 39.87 | 134.88 | 49.85 | 0.80× | 750000 | 19.68 |
+| xor16_build_mem | 120.65 | 111.90 | 171.34 | 140.29 | 0.80× | 24000000 | 19.68 |
+| xor16_hit_l2 | 3.84 | 3.06 | 4.75 | 4.69 | 0.65× | 750000 | 19.68 |
+| xor16_hit_mem | 9.32 | 8.49 | 28.86 | 21.42 | 0.40× | 24000000 | 19.68 |
+| xor16_miss_l2 | 3.12 | 3.08 | 4.69 | 4.64 | 0.66× | 10 | 19.68 |
+| xor16_miss_mem | 21.54 | 9.68 | 29.67 | 22.26 | 0.44× | 392 | 19.68 |
+| xor8_build_l2 | 235.25 | 40.11 | 44.11 | 43.80 | 0.92× | 750000 | 9.84 |
+| xor8_build_mem | 296.50 | 252.19 | 276.54 | 237.34 | 1.06× | 24000000 | 9.84 |
+| xor8_hit_l2 | 2.65 | 2.64 | 5.59 | 4.74 | 0.56× | 750000 | 9.84 |
+| xor8_hit_mem | 23.22 | 15.82 | 19.07 | 14.73 | 1.07× | 24000000 | 9.84 |
+| xor8_miss_l2 | 2.68 | 2.60 | 5.15 | 4.69 | 0.55× | 2940 | 9.84 |
+| xor8_miss_mem | 18.31 | 8.53 | 29.41 | 16.87 | 0.51× | 93953 | 9.84 |
+
+Measured false-positive rates from the `_miss` counts (750,000 and
+24,000,000 absent keys) against the expectation: Bloom at 12 bits per key
+and 8 probes 0.303% and 0.314% (theory 0.314%); blocked Bloom at 12 bits
+0.418% and 0.421% (0.422%); counting Bloom 0.305% and 0.317% (0.314%);
+cuckoo at 71.5% load 0.0091% and 0.0081% (0.0087%); quotient at 71.5% load
+and 13 remainder bits 0.0089% and 0.0086% (0.0087%); xor8 0.392% and 0.391%
+(0.391%); xor16 0.0013% and 0.0016% (0.0015%).
+
+What the `_l2` rows say. Against the flat `filters` package at the same
+bits and probes: Bloom insert 8.1 against 35.3 ns (4.4x), hit 8.3 against
+14.0 ns, miss 7.6 against 27.0 ns (3.6x); blocked insert 3.5 against 33.2 ns
+(9.5x), hit 3.6 against 12.0 ns, miss 3.9 against 20.5 ns (5.2x). The old
+package pays a 64-bit remainder and two mixer calls per probe and, in the
+counting case, a quadratic duplicate scan. Against Go the Oak side is
+between 0.45x and 1.06x on every `_l2` row (minima). Xor queries are the fastest
+(2.6 ns), then blocked Bloom and cuckoo (3.5 to 4.4 ns), classic Bloom
+(8 ns), counting Bloom (12 ns); the quotient filter's lookups walk a
+cluster through data-dependent branches and cost 35 to 41 ns at 71.5% load.
+
+Optimizations made from measurements (the same bridge, minima over seven to
+nine samples, same loaded machine, so indicative):
+
+| Change | Workload | Before ns/key | After ns/key |
+| --- | --- | ---: | ---: |
+| `bloom_contains` without the early exit (all probes, no data-dependent branch) | `bloom_miss_l2` | 18.0 | 8.3 |
+| | `bloom_miss_mem` | 64.2 | 19.7 |
+| `blocked_add` no longer computes whether the key was new | `blocked_add_l2` | 8.0 | 4.4 |
+| | `blocked_add_mem` | 70.3 | 32.5 |
+| `counting_contains` by borrow accumulation instead of an early exit | `counting_miss_l2` | 21.3 | 12.7 |
+| | `counting_miss_mem` | 61.3 | 36.2 |
+| `counting_remove` advances the probe sequence unconditionally (the address chain no longer depends on the loaded counter) | `counting_remove_l2` | 60.7 | 15.7 |
+
+A C microbenchmark of the blocked insert isolated the second row: with the
+"was it new" result the per-key cost on a 36 MiB filter was 38 to 56 ns,
+without it 16 to 22 ns; the result adds some fifteen operations that wait on
+the cache miss, and the number of keys in flight falls accordingly. That is
+why `bloom_add` and `blocked_add` return `.Ok(true)` unconditionally.
+
+Batch forms (validate once; per chunk of 32 keys, first read the words each
+key needs into chunk-local arrays, then probe) were built for five
+operations and measured against the single-key loop with the same bridge,
+minima over five to nine samples. Only the cuckoo query was kept:
+
+| Batch form | `_l2` single / batch ns/key | `_mem` single / batch ns/key | Kept |
+| --- | ---: | ---: | --- |
+| `cuckoo_contains_batch`, hit | 4.05 / 3.09 | 14.6 / 23.0 (medians 48.0 / 27.5) | yes |
+| `cuckoo_contains_batch`, miss | 4.15 / 3.16 | 34.0 / 11.7 | yes |
+| blocked Bloom query, hit | 3.97 / 4.66 | 12.0 / 21.5 | no |
+| blocked Bloom insert | 3.90 / 4.22 | 10.4 / 15.6 | no |
+| Bloom query, hit | 7.55 / 9.19 | 208 / 99 (one noisy run) | no |
+| xor8 query, hit | 2.77 / 3.00 | 4.78 / 6.77 | no |
+
+The `_mem` column is from the loaded machine and is not conclusive in
+either direction; the `_l2` column is stable. The single-key Bloom, blocked
+and xor queries are already branch-free with independent loads, so the
+processor overlaps their misses without help, and the batch form only adds
+the chunk arrays and the byte per key. Oak has no prefetch primitive, so the
+first pass is an early load rather than a hint. The C compiler already
+vectorizes `blocked_add`, `blocked_contains` and the union loop with NEON
+(checked in the arm64 assembly), so no hand-written vector form was added.
+
+Binary fuse against xor (added after the table above; same bridge and
+loaded machine, minima over five to seven samples, Oak only):
+
+| Workload | fuse8 ns/key | xor8 ns/key | fuse8 bits per key | xor8 bits per key |
+| --- | ---: | ---: | ---: | ---: |
+| build, 750,000 keys | 35.6 | 40.1 | 9.09 | 9.84 |
+| hit, 750,000 keys | 3.76 | 2.83 | | |
+| miss, 750,000 keys | 3.77 | 2.80 | | |
+| build, 24,000,000 keys | 209 | 252 | 9.00 | 9.84 |
+| hit, 24,000,000 keys | 8.4 | 15.9 (4.8 in another run) | | |
+
+fuse8 false positives: 2,923 of 750,000 (0.390%) and 94,372 of 24,000,000
+(0.393%). The fuse filter is 8% smaller and builds as fast or faster; its
+in-cache query is a third slower than xor's because the second and third
+indices depend on the first, which itself takes two multiplies (the exact
+high half of a 64 by 32 bit product; Oak's `u128` is outside the Lean
+extraction's subset). The 24,000,000-key query rows are not conclusive.
+No C transcription of the reference implementations was added to the
+bridge, and there is no Go twin for the fuse rows.
+
 ## Hot spots, in the order they are worth pursuing
 
 1. **CRC-32C 20× and SHA-256 7.3× slower.** The portable tables are in;

@@ -48,25 +48,24 @@ Rules, checked after specialization over the concrete call graph
 (compiler/effects.go):
 
 - The effects reachable from a function are its own `effects` clause and,
-  transitively, those of every function it calls by name. Each specialization
-  inherits the generic declaration’s `effects` and `forbids` clauses. Builtins and width
-  conversions carry none.
-- Every call is resolved or unknown. A callee that names a top-level
-  function is that function, and `recv.name(...)` that the checker resolved
-  to a method (`10-syntax.md` §13) is a call to that method, whatever the
-  receiver is named. A callee that names a function value is a call
-  through the value, whatever binds it: a parameter, a local with or without
-  a type annotation (`f := g`), a package-level binding, a pattern binder
-  (`.Has(f) => f(x)`), the parameter of a function literal, or a function
-  declared inside the body. Whether a binding without a written type holds a
-  function is the type checker's recorded type. Such a call is known by the
-  effect row of the value's declared type (§2a) and is unknown without one;
-  nothing is inferred from the initializer, which an assignment may replace.
-  A pattern binder and a function declared inside a body have no row, and a
-  pattern binder hides a function or an enclosing binding of its name. A
-  callee that is not a name (an element of an array, the result of a call)
-  is unknown. A name that nothing above binds is a builtin or a conversion
-  and carries no effect.
+  transitively, those of every named function or receiver method it calls.
+  A method has its own clauses, and calls use the receiver type selected by
+  type checking. Callback arguments to methods obey the same row checks as
+  arguments to free functions. Each specialization inherits the generic
+  declaration’s `effects` and `forbids` clauses. Builtins and width conversions
+  carry none.
+- A callee that names a function value is a call through the value,
+  whatever binds it: a parameter, a local with or without a type annotation
+  (`f := g`), a package-level binding, a pattern binder (`.Has(f) => f(x)`),
+  the parameter of a function literal, or a function declared inside the
+  body. Whether a binding without a written type holds a function is the
+  type checker's recorded type, a foreign function pointer included. Such a
+  call is known by the effect row of the value's declared type (§2a) and is
+  unknown without one; nothing is inferred from the initializer, which an
+  assignment may replace. A pattern binder and a function declared inside a
+  body have no row, and a pattern binder hides a function or an enclosing
+  binding of its name. A name that nothing binds is a builtin or a
+  conversion.
 - `forbids { E }` rejects the program when `E` is reachable (`OAK-E0101`,
   naming the call path that carries it), and when the function itself
   declares `E` (`OAK-E0102`, the static contradiction).
@@ -75,19 +74,6 @@ Rules, checked after specialization over the concrete call graph
   through a function value whose type has no row; a `forbids` that reaches
   either is rejected (`OAK-E0103`). `effects { }` on an extern asserts it
   performs none, on the author's authority.
-- A method is a function of the call graph. Its clauses are checked like any
-  function's, its effects reach its callers, and a path names it
-  `Type::name`:
-  `hot forbids Os.Syscall, which sys performs: hot -> Dev::emit -> sys`.
-- A generic function is checked as its specializations, for an inferred or
-  a written type argument, an extensible-record parameter and a constrained
-  type parameter alike. Each specialization has its own copy of the
-  clauses, so its diagnostic names it and is reported at the clause of the
-  declaration:
-  `main.oak:5:32: ghot_u32 forbids Os.Syscall, which sys performs: ghot_u32 -> sys`.
-  A generic function nothing instantiates is not compiled and has no
-  specialization to check; the names in its clauses are checked all the same
-  (§2c).
 - Clauses have no runtime representation and no effect on layout or ABI.
 
 Ordinary Oak allocates nothing (section 3), so today `Memory.Allocate` and
@@ -129,8 +115,8 @@ analysis:
   The destination row belongs to the binding or field being written. A
   package-level binding is a binding like a local one: its initializer, a
   record literal in it, and an assignment to it are checked. The callback
-  argument is that of a function called by name or of a function literal
-  called where it is written.
+  argument is that of a function or method called by name, or of a function
+  literal called where it is written.
   The value's reachable effects — declared clauses, rows of the values
   it calls, transitively through its callees after specialization — must
   all lie in the row, and must be known: a value that reaches an undeclared

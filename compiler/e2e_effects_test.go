@@ -166,3 +166,61 @@ main: (): i32 = 0
 		}
 	}
 }
+
+func TestReceiverMethodEffects(t *testing.T) {
+	const types = `
+Counter: type = Small | Large
+Other: type = First | Second
+grow: (n: u32): u32 effects { Memory.Allocate } = n
+`
+	for _, test := range []struct{ name, decls, code, want string }{
+		{"method_body", `
+fn (c: Counter) next(): u32 forbids { Memory.Allocate } = grow(u32(1))
+`, CodeEffectForbidden, "Counter::next -> grow"},
+		{"contradiction", `
+fn (c: Counter) next(): u32 effects { Host.Read } forbids { Host.Read } = u32(0)
+`, CodeEffectContradiction, "Counter::next declares Host.Read"},
+		{"transitive_method", `
+fn (o: Other) next(): u32 effects { Host.Read } = u32(0)
+fn (c: Counter) next(): u32 = Other.First.next()
+run: (c: Counter): u32 forbids { Host.Read } = c.next()
+`, CodeEffectForbidden, "run -> Counter::next -> Other::next"},
+		{"receiver_expression", `
+make: (): Counter effects { Host.Read } = .Small
+fn (c: Counter) next(): u32 = u32(42)
+run: (): u32 forbids { Host.Read } = make().next()
+`, CodeEffectForbidden, "run -> make"},
+		{"callback_argument", `
+fn (c: Counter) apply(n: u32, f: (u32) -> u32 effects { }): u32 = f(n)
+run: (c: Counter): u32 = c.apply(u32(1), grow)
+`, CodeEffectRow, "parameter f of Counter::apply"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			msg := effectError(t, test.name, types+test.decls+"\nmain: (): u32 = 0", test.code)
+			if !strings.Contains(msg, test.want) {
+				t.Fatalf("missing %q in %s", test.want, msg)
+			}
+		})
+	}
+	// Only the method selected for Counter is reached, even when an
+	// unrelated receiver and a free function use the same member name.
+	source := types + `
+fn (c: Counter) next(): u32 = u32(42)
+fn (s: Counter) ctz_u32(n: u32): u32 = n + u32(2)
+fn (o: Other) next(): u32 effects { Host.Read } = u32(7)
+next: (): u32 effects { Host.Read } = u32(3)
+run: (c: Counter): u32 forbids { Host.Read } = c.next()
+main: (): u32 {
+  simd: Counter = .Small
+  assert(simd.ctz_u32(u32(40)) == u32(42))
+  run(simd)
+}
+`
+	if got := interpretChecked(t, source); got != 42 {
+		t.Fatalf("interpreted method returned %d", got)
+	}
+	code, abnormal := buildAndRun(t, "pure_receiver_method", source)
+	if abnormal || code != 42 {
+		t.Fatalf("pure method exited (%d, abnormal=%v)", code, abnormal)
+	}
+}
