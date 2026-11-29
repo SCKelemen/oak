@@ -9206,6 +9206,12 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 	return asm.Memory{Base: xr(state.addressReg), Offset: info.offset * int64(state.elementBytes)}, release, true, nil
 }
 
+// The checker's fallback is keyed by the emitted instruction's line.
+func (g *generator) spanIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] &&
+		(g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // guardedIndexAt is guardedIndex for the access at tok: when the checker
 // proved the index in range (IndexProven) and the lowering elides, the
 // guard is left out and the index is read from the variable's own
@@ -9213,16 +9219,14 @@ func (g *generator) fillBlockAddressAt(sp span, index, value ast.Expression, tok
 // test compared, so the checker's fact from that test admits the access
 // without a second compare.
 func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Token) (int, error) {
-	// GuardLines is keyed by the line the emitted instructions carry (the
-	// statement's, g.line), the line a checker finding names.
-	if g.elide && tok != nil && g.tc != nil && !g.guardLines[g.line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok)) {
+	if g.spanIndexProven(tok) {
 		// A constant index the typechecker proved (`state[0]` under
 		// `assert(len(state) == u32(1))`, `src[3]` under `len(src) >= 4`):
 		// the constant in a register with no guard; the checker knows the
 		// register's value and admits the access from the span's proven
 		// minimum (Oak.Assembler.constant_index_bound, exact_length_min).
 		if k, isConst := constantValue(index); isConst && k >= 0 && k < 1<<32 {
-			r, err := g.indexValue(index)
+			r, err := g.indexValueAtBound(index, sp.frameLen)
 			if err != nil {
 				return 0, err
 			}
@@ -9239,7 +9243,7 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 					return -v - 2, nil // encoded: a fixed register, not a scratch
 				}
 			}
-			r, err := g.indexValue(index)
+			r, err := g.indexValueAtBound(index, sp.frameLen)
 			if err != nil {
 				return 0, err
 			}
@@ -9265,10 +9269,15 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 			}
 		}
 	}
-	r, err := g.indexValue(index)
+	r, err := g.indexValueAtBound(index, sp.frameLen)
 	if err != nil {
 		return 0, err
 	}
+	g.guardSpanIndex(sp, r)
+	return r, nil
+}
+
+func (g *generator) guardSpanIndex(sp span, r int) {
 	g.usedTrap = true
 	if immediate, ok := g.frameLengthImmediate(sp.frameLen); ok {
 		// A span over a frame array: the frame idiom's constant guard, so
@@ -9278,7 +9287,6 @@ func (g *generator) guardedIndexAt(sp span, index ast.Expression, tok *token.Tok
 		g.emit("cmp", wr(r), wr(sp.lenReg))
 	}
 	g.branch("hs", g.trap)
-	return r, nil
 }
 
 func (g *generator) frameLengthImmediate(length int64) (asm.Immediate, bool) {
@@ -9288,46 +9296,81 @@ func (g *generator) frameLengthImmediate(length int64) (asm.Immediate, bool) {
 	return g.addSubImmediate(uint64(length))
 }
 
-// indexValue evaluates an element index into a 32-bit register: a u32 as
-// is; a u64 after checking its high word is zero (an index of 2^32 or more
-// is past every span and array, so it traps), leaving the low word for the
-// checker's 32-bit index idiom.
+// indexValue checks that the index is representable in the memory model's
+// unsigned 32-bit element register.
 func (g *generator) indexValue(index ast.Expression) (int, error) {
+	return g.indexValueAtBound(index, 0)
+}
+
+func (g *generator) indexValueAtBound(index ast.Expression, bound int64) (int, error) {
+	r, typ, err := g.rawIndexValue(index)
+	if err == nil {
+		err = g.checkIndexRange(r, typ, bound)
+	}
+	return r, err
+}
+
+// A store consumes the index expression before its value expression. Keep
+// the whole index until both have run: a high word is a bounds failure of
+// the store, not a failure of evaluating the index itself.
+func (g *generator) rawIndexValue(index ast.Expression) (int, scalar, error) {
 	if k, isConst := constantValue(index); isConst && k >= 0 && k < 1<<32 {
 		// A bare literal index (`cursor[0]`) is the unsigned constant it
 		// spells, whatever type inference would default it to.
 		r, err := g.alloc(scalars["u32"])
 		if err != nil {
-			return 0, err
+			return 0, scalar{}, err
 		}
 		g.constant(r, uint64(k), scalars["u32"])
-		return r, nil
+		return r, scalars["u32"], nil
 	}
 	idxType, err := g.typeOf(index, nil)
 	if err != nil {
-		return 0, err
+		return 0, scalar{}, err
 	}
 	if idxType.isBool || idxType.isFloat || (idxType.signed && idxType.bits != 32) {
-		return 0, unsupported("an element index of type %s (indices are unsigned or i32)", idxType.name)
+		return 0, scalar{}, unsupported("an element index of type %s (indices are unsigned or i32)", idxType.name)
 	}
-	// An i32 index guards as its 32-bit pattern: a negative one is a huge
-	// unsigned value `cmp wI, wLen; b.hs` traps, as the C backend's
-	// `(u64)(i)` does, and a non-negative one is its own zero-extension.
 	r, err := g.expr(index, &idxType)
 	if err != nil {
-		return 0, err
+		return 0, scalar{}, err
 	}
-	if idxType.wide() {
-		high, err := g.alloc(scalars["u64"])
-		if err != nil {
-			return 0, err
+	return r, idxType, nil
+}
+
+func (g *generator) checkIndexRange(r int, typ scalar, bound int64) error {
+	if typ.signed {
+		// With a short extent, the unsigned bounds comparison already
+		// rejects every negative i32. A longer span can otherwise admit
+		// -2 as element 0xfffffffe.
+		if bound <= 0 || bound > 1<<31 {
+			g.emit("cmp", wr(r), imm(0))
+			g.usedTrap = true
+			g.branch("lt", g.trap)
 		}
-		g.emit("lsr", xr(high), xr(r), imm(32))
-		g.usedTrap = true
-		g.emit("cbnz", xr(high), asm.Symbol{Name: g.trap})
-		g.release(high)
+		return nil
 	}
-	return r, nil
+	if !typ.wide() {
+		return nil
+	}
+	high, err := g.alloc(scalars["u64"])
+	if err != nil {
+		return err
+	}
+	g.emit("lsr", xr(high), xr(r), imm(32))
+	g.usedTrap = true
+	g.emit("cbnz", xr(high), asm.Symbol{Name: g.trap})
+	g.release(high)
+	return nil
+}
+
+// A stable, total scalar index can stay beside the final access. Otherwise
+// evaluate it now into a private scratch, preserved across calls in the RHS.
+func (g *generator) captureStoreIndex(index, value ast.Expression) (int, scalar, error) {
+	if _, literal := constantValue(index); literal || (g.speculable(index) && !operandsMayWrite(value)) {
+		return -1, scalar{}, nil
+	}
+	return g.rawIndexValue(index)
 }
 
 func log2Bytes(bytes int) int {
@@ -9434,7 +9477,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 		idx := wr(home)
 		return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, -1, releaseBase, nil
 	}
-	r, err := g.indexValue(index)
+	r, err := g.indexValueAtBound(index, arr.length)
 	if err != nil {
 		return asm.Memory{}, 0, 0, err
 	}
@@ -9671,25 +9714,6 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		g.releaseTemps(sc.temps)
 		return r, nil
 	}
-	if _, _, _, isArray := g.staticArrayOf(e.Left); isArray && g.callsProgramFunction(e.Index) {
-		// The index calls: evaluate it before the place, so the call's
-		// clobber of the scratch registers precedes the element address
-		// and the facts the checker holds about it (the OS pilot's N8).
-		if _, isConst := constantValue(e.Index); !isConst {
-			r, err := g.indexValue(e.Index)
-			if err != nil {
-				return 0, err
-			}
-			arr, err := g.arrayOperand(e.Left)
-			if err != nil {
-				return 0, err
-			}
-			if arr == nil {
-				return 0, unsupported("an index into %s (not an array)", e.Left.String())
-			}
-			return g.arrayElementReg(arr, e.Index, r, &e.Token)
-		}
-	}
 	if hidden, elem, isScalar := g.scalarElement(e); isScalar {
 		// An element of a scalar-replaced array: its hidden local.
 		r, err := g.alloc(elem)
@@ -9704,6 +9728,23 @@ func (g *generator) element(e *ast.IndexExpression) (int, error) {
 		return 0, err
 	}
 	if arr != nil {
+		if arr.inReg && g.callsProgramFunction(e.Index) {
+			// Check the receiver before a calling subscript. Restore its
+			// address provenance from stable inputs after the call.
+			if !g.refreshableArray(e.Left, e.Index) {
+				return 0, unsupported("a computed array receiver that cannot be restored after its index call")
+			}
+			g.releaseTemps(arr.temps)
+			r, err := g.indexValueAtBound(e.Index, arr.length)
+			if err != nil {
+				return 0, err
+			}
+			arr, err = g.arrayOperand(e.Left)
+			if err != nil {
+				return 0, err
+			}
+			return g.arrayElementReg(arr, e.Index, r, &e.Token)
+		}
 		return g.arrayElement(arr, e.Index, &e.Token)
 	}
 	sp, err := g.spanOperand(e.Left)
@@ -9851,6 +9892,40 @@ func (g *generator) placeStore(s *ast.IndexAssignmentStatement) error {
 	return g.storeToPlace(target, s)
 }
 
+// A call preserves the local span descriptor and scalar used by
+// records[i].field, but the checker loses the derived pointer's provenance
+// when the scratch register goes through a call spill. Rebuild the address
+// from those bindings after the call. Its first bounds check stays before
+// both operands. Local assignments in either operand could rebind the names.
+func (g *generator) refreshableArray(receiver ast.Expression, operands ...ast.Expression) bool {
+	// Every native record field and array element is embedded in its
+	// owner. Its location depends on the root binding and the indices,
+	// so a call may change the data without changing the location.
+	for {
+		path, ok := receiver.(*ast.IndexExpression)
+		if !ok {
+			break
+		}
+		if !path.Dot && !g.speculable(path.Index) {
+			return false
+		}
+		receiver = path.Left
+	}
+	if _, named := receiver.(*ast.Identifier); !named {
+		return false
+	}
+	stable := true
+	for _, operand := range operands {
+		walk(operand, func(n ast.Node) {
+			switch n.(type) {
+			case *ast.AssignmentStatement, *ast.VariableDeclaration:
+				stable = false
+			}
+		})
+	}
+	return stable
+}
+
 // elementStore lowers `v[i] = e` through a writable span.
 func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if s.Target.Dot {
@@ -9892,25 +9967,6 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		}
 		return g.storeToPlace(target, s)
 	}
-	// Operands that call are evaluated before the place: a `bl` clobbers
-	// the scratch registers and, to the checker, every fact about them,
-	// so an element address computed first would come back from its spill
-	// slot without provenance (the OS pilot's N8, `s[dom].pages[cell(i, j)]`).
-	value, idxReg := -1, -1
-	if elem, _, _, isArray := g.staticArrayOf(s.Target.Left); isArray && (g.callsProgramFunction(s.Value) || g.callsProgramFunction(s.Target.Index)) {
-		v, err := g.expr(s.Value, &elem)
-		if err != nil {
-			return err
-		}
-		value = v
-		if _, isConst := constantValue(s.Target.Index); !isConst {
-			r, err := g.indexValue(s.Target.Index)
-			if err != nil {
-				return err
-			}
-			idxReg = r
-		}
-	}
 	// A synthetic local span over a record field also has an underlying
 	// array, so the ordinary path below deliberately uses the array idiom.
 	// Give a blocked fill its checked 32-byte region first; metadata that
@@ -9944,16 +10000,31 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		if arr.readOnly {
 			return unsupported("a store into %s through a view", s.Target.Left.String())
 		}
+		refresh := arr.inReg && (g.callsProgramFunction(s.Target.Index) || g.callsProgramFunction(s.Value)) && g.refreshableArray(s.Target.Left, s.Target.Index, s.Value)
+		if refresh {
+			g.releaseTemps(arr.temps)
+		}
+		idxReg, idxType, err := g.captureStoreIndex(s.Target.Index, s.Value)
+		if err != nil {
+			return err
+		}
+		value := -1
 		storeValue := asm.Register{}
 		zero, isZero := constantValue(s.Value)
-		if value < 0 && isZero && zero == 0 && !arr.elem.isFloat && !arr.elem.isVec {
+		if isZero && zero == 0 && !arr.elem.isFloat && !arr.elem.isVec {
 			storeValue = zeroReg(arr.elem)
-		} else if value < 0 {
+		} else {
 			v, err := g.expr(s.Value, &arr.elem)
 			if err != nil {
 				return err
 			}
 			value = v
+		}
+		if refresh {
+			arr, err = g.arrayOperand(s.Target.Left)
+			if err != nil {
+				return err
+			}
 		}
 		if value >= 0 {
 			storeValue = reg(value, arr.elem)
@@ -9961,6 +10032,9 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 		var address asm.Memory
 		var idx, base int
 		if idxReg >= 0 {
+			if err := g.checkIndexRange(idxReg, idxType, arr.length); err != nil {
+				return err
+			}
 			address, idx, base, err = g.arrayAddressReg(arr, idxReg)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
@@ -9984,13 +10058,30 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 	if !sp.writable {
 		return unsupported("a store through the view %s", s.Target.Left.String())
 	}
-	value, err = g.expr(s.Value, &sp.elem)
+	r, idxType, err := g.captureStoreIndex(s.Target.Index, s.Value)
 	if err != nil {
 		return err
 	}
-	r, err := g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
+	value, err := g.expr(s.Value, &sp.elem)
 	if err != nil {
 		return err
+	}
+	if r < 0 {
+		r, err = g.guardedIndexAt(sp, s.Target.Index, &s.Target.Token)
+		if err != nil {
+			return err
+		}
+	} else {
+		if err := g.checkIndexRange(r, idxType, sp.frameLen); err != nil {
+			return err
+		}
+		// Capturing a field's value in a scratch register preserves its
+		// source bound. The machine checker must still admit the access.
+		if !idxType.signed && !idxType.wide() && g.spanIndexProven(&s.Target.Token) {
+			g.elided++
+		} else {
+			g.guardSpanIndex(sp, r)
+		}
 	}
 	fixed := r < -1
 	if fixed {

@@ -74,4 +74,27 @@ theorem shl8_in_32_beyond (x n : BitVec 8) (h8 : 8 ≤ n) (h32 : n < 32) :
     (x.setWidth 32 <<< n.setWidth 32).setWidth 8 = 0 := by
   bv_decide
 
+/-- The theorem lowerers omit the guard for an in-range folded count,
+emit a constant trap for an out-of-range folded count, and otherwise
+compare the run-time word with its operand width. -/
+def shiftTrapGuard {w : Nat} (folded : Option (BitVec w)) (count : BitVec w) : Option Bool :=
+  match folded with
+  | some n => if n.toNat < w then none else some true
+  | none => some (decide (BitVec.ofNat w w ≤ count))
+
+/-- Under the current short-circuit or match path, the trap obligation is
+exactly the source shift's out-of-range condition. A folded constant must
+denote the actual count. -/
+theorem shiftTrapGuard_exact {w : Nat} (folded : Option (BitVec w)) (count : BitVec w)
+    (agrees : ∀ n, folded = some n → n = count) (reached : Bool) :
+    (reached && (shiftTrapGuard folded count).getD false) =
+    (reached && decide (w ≤ count.toNat)) := by
+  cases folded with
+  | none =>
+    simp [shiftTrapGuard, BitVec.le_def, BitVec.toNat_ofNat, Nat.mod_eq_of_lt Nat.lt_two_pow_self]
+  | some n =>
+    have := agrees n rfl
+    subst n
+    by_cases h : count.toNat < w <;> simp [shiftTrapGuard, Nat.not_le_of_gt, Nat.le_of_not_gt, *]
+
 end Oak.Shifts
