@@ -18,6 +18,34 @@ def summarize(samples):
     return {"p50_ms": ordered[49] / 1e6, "p99_ms": ordered[98] / 1e6, "samples_wall_ns": samples}
 
 
+# Wasmtime 51 consumes 53,874 units for the packaged 4 KiB read.
+GET_FUEL_LIMIT = 70_000
+
+
+def measure_get_fuel(module_path, directory, expected):
+    import wasmtime
+
+    settings = wasmtime.Config()
+    settings.consume_fuel = True
+    engine = wasmtime.Engine(settings)
+    module = wasmtime.Module.from_file(engine, str(module_path))
+    linker = wasmtime.Linker(engine)
+    linker.define_wasi()
+    with wasmtime.Store(engine) as store:
+        wasi = wasmtime.WasiConfig()
+        wasi.preopen_dir(str(directory), ".")
+        store.set_wasi(wasi)
+        store.set_fuel(1_000_000)
+        guest = linker.instantiate(store, module).exports(store)
+        guest["_initialize"](store)
+        start = guest["checkpoint_buffer"](store)
+        store.set_fuel(GET_FUEL_LIMIT)
+        size = guest["checkpoint_get_bytes"](store)
+        if size != len(expected) or guest["memory"].read(store, start, start + size) != expected:
+            raise ValueError("metered get returned an incorrect payload")
+        return GET_FUEL_LIMIT - store.get_fuel()
+
+
 def main(bundle, native, report):
     sys.path.insert(0, str(bundle.resolve()))
     from checkpoint_wasmtime import Checkpoint, CheckpointError
@@ -83,6 +111,7 @@ def main(bundle, native, report):
                 put.append(middle - begin)
                 get.append(end - middle)
 
+            get_fuel = measure_get_fuel(bundle / "checkpoint-reactor.wasm", directory, value)
             directory.rename(Path(root, "moved"))
             directory.mkdir()
             for operation in (handle.get, lambda: handle.put(snapshot)):
@@ -99,6 +128,7 @@ def main(bundle, native, report):
     report.write_text(json.dumps({
         "engine": "wasmtime " + version("wasmtime"), "host": platform.system(), "arch": platform.machine(),
         "open_ns": open_ns, "sha256": hashlib.sha256(binary).hexdigest(), "payload_bytes": 4096,
+        "get_guest_fuel": get_fuel, "get_guest_fuel_limit": GET_FUEL_LIMIT,
         "samples_per_operation": len(put), "timings": {"put": summarize(put), "get": summarize(get)},
     }, indent=2) + "\n")
 

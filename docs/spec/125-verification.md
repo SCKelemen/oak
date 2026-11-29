@@ -618,7 +618,11 @@ the last parameter fastest), the row reading `all N cases; enumerated in
 Oak` with the Go interpreter's enumeration as the cross-check. The finite
 rung admits a refined value when its predicate evaluates to true. A predicate
 evaluation error leaves membership undecided. A universal theorem over an
-empty domain holds in zero cases. The Oak solver bounds every aggregate
+empty domain holds in zero cases. An empty parameter or record field makes
+the whole product empty, including when an earlier factor exceeds the case
+budget. The standalone source parser currently declines a type declaration
+with a `where` predicate (reason 378). The checked frontend retains the
+predicate for enumeration and bit-level lowering. The Oak solver bounds every aggregate
 cardinality by its unsigned 32-bit case budget and decodes record fields in
 mixed radix. `Oak.SolverDomain` proves the sum and product checks extracted
 from the solver and the arithmetic used to split a record rank. Package state

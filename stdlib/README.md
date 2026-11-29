@@ -1743,6 +1743,8 @@ one consumer under both).
   errors are the closed set `io_err_*` in `IoCompletion.error`, 0 for
   success. A request with `link` set must complete before the next one
   starts, and its failure cancels the rest of the chain (`io_err_canceled`).
+Use `io_op_open_read()` to read an existing file. A missing path completes with `NotFound`. A write or truncate on that slot completes with `Access`.
+
 - `iosim` is pure Oak over `SimDisk` (this module): a 64-block, 64-byte
   device holding up to 8 files of 512 bytes; bytes are packed into words,
   writes tear at block boundaries exactly as the device's mask allows,

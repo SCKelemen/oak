@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -352,7 +353,16 @@ func certificateSteps(text string) []certificateStep {
 func TestOakSATAgainstBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewSource(20260913))
 	variables := 12
-	for seed := 0; seed < 24; seed++ {
+	countCases := 24
+	if value := os.Getenv("OAK_SAT_DIFFERENTIAL_CASES"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 1 {
+			t.Fatalf("case count %q", value)
+		}
+		countCases = parsed
+	}
+	sat, unsat, rejected, limitedUnknown := 0, 0, 0, 0
+	for seed := 0; seed < countCases; seed++ {
 		count := 40 + rng.Intn(25)
 		clauses := make([][]int, count)
 		for i := range clauses {
@@ -375,11 +385,46 @@ func TestOakSATAgainstBruteForce(t *testing.T) {
 			t.Fatalf("instance %d: solver says satisfiable=%v, brute force %v", seed, outcome.Satisfiable, want)
 		}
 		if outcome.Satisfiable {
+			sat++
 			if !satisfies(clauses, outcome.Model) {
 				t.Fatalf("instance %d: the model does not satisfy the clauses", seed)
 			}
 		} else {
+			unsat++
 			checkBoth(t, fmt.Sprintf("instance %d", seed), cnf, outcome.Certificate)
+			if unsat%16 == 1 {
+				// Preserve every clause number and width, but make the same
+				// formula satisfiable by assigning every variable true.
+				positive := make([][]int, len(clauses))
+				for i, c := range clauses {
+					for _, lit := range c {
+						positive[i] = append(positive[i], abs(lit))
+					}
+				}
+				other := cnfOf(variables, positive)
+				if _, err := prove.CheckLRAT(other.Text, outcome.Certificate); err == nil {
+					t.Fatalf("instance %d: the Go checker admitted an UNSAT proof of a satisfiable formula", seed)
+				}
+				checked, err := runOakLRAT(other.Text, outcome.Certificate)
+				if err != nil || checked.Status == 0 {
+					t.Fatalf("instance %d: Oak checker result %+v for a satisfiable formula: %v", seed, checked, err)
+				}
+				rejected++
+			}
+		}
+		if seed%32 == 0 {
+			limited, err := runOakSATWithin(cnf, 1)
+			if err != nil {
+				if !strings.Contains(err.Error(), "s UNKNOWN 3 ") {
+					t.Fatalf("instance %d, limit 1: %v", seed, err)
+				}
+				limitedUnknown++
+			} else if limited.Satisfiable != want {
+				t.Fatalf("instance %d, limit 1: incorrect verdict", seed)
+			}
+		}
+		if (seed+1)%256 == 0 || seed+1 == countCases {
+			t.Logf("%d instances: %d SAT models, %d dual-checked UNSAT proofs, %d satisfiable substitutions rejected by both kernels, %d unknown at one conflict", seed+1, sat, unsat, rejected, limitedUnknown)
 		}
 	}
 }
