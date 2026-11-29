@@ -129,8 +129,16 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 	// before checking (prove/protocols.go), and declared operator laws
 	// their theorems (prove/laws.go).
 	comp := compiler.New().WithSyntaxRewrite(prove.Obligations)
+	witnesses := compiledWitnesses
 	if info, err := os.Stat(target); err == nil && info.IsDir() {
-		comp = comp.WithPackageDir(target)
+		// A directory is proved with its *_test.oak files
+		// (docs/spec/125-verification.md section 4.2; prove_package.go).
+		pkg, err := loadProofPackage(target)
+		if err != nil {
+			fmt.Fprintf(stderr, "oak prove: %v\n", err)
+			return 2
+		}
+		comp, witnesses = pkg.comp.WithSyntaxRewrite(prove.Obligations), pkg.witnesses
 	} else {
 		source, err := os.ReadFile(target)
 		if err != nil {
@@ -283,7 +291,7 @@ func proveCommand(o proveOptions, target string, stdout, stderr io.Writer) int {
 		}
 	}
 	if *witness {
-		skips, err := compiledWitnesses(comp, results, *cases, stdout, stderr)
+		skips, err := witnesses(comp, results, *cases, stdout, stderr)
 		if err != nil {
 			fmt.Fprintf(stderr, "oak prove: witness: %v\n", err)
 			return 2

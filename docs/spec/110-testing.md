@@ -51,6 +51,36 @@ unless it is `package main`; the harness uses the same renaming as
 `compiler/modules.go`. Only the root package's test files join the build:
 imported packages are compiled as their clients see them.
 
+## Theorems in test files
+
+A `theorem` (`125-verification.md` §2) may be declared in a `*_test.oak`
+file. It is part of the test build like any other declaration there, so it
+names what a test names — the package's private functions, the helpers the
+test files declare — and a test may call it as the `Bool` function it is.
+
+`oak test` does not discharge theorems: `oak prove <directory>` does, over
+the program `oak test` compiles (`125-verification.md` §4.2). So that a run
+does not pass over a statement nobody checked, `oak test` reports the
+theorems the test files declare:
+
+- `--list` lists each one after the package's tests as `LIST
+  <directory>/<name> (theorem, checked by oak prove)`; its JSON record has
+  `kind` `theorem` with the declaration's file and line. `--run` narrows the
+  listing by name as it does for every kind; `--fuzz` and `--sim` select
+  tests only. A package whose test files declare theorems and no test is
+  listed too.
+- Every other run that discovers its packages ends with one line for each
+  whose test files declare theorems, whatever tests were selected, naming
+  how many and the command that checks them: `oak test: 18 theorems in test
+  files are not checked by oak test; run: oak prove "<directory>"`. The
+  line goes to standard output, and to standard error under `--json`, whose
+  standard output carries only results. It follows `no matching Oak tests`
+  as well.
+
+The exit status is that of the tests: a refuted theorem fails `oak prove`,
+not `oak test`. A test prefix still makes a declaration a test, so a
+theorem named `TestX` or `PropertyX` rejects for its signature.
+
 ## Isolation, outcomes, and reporting
 
 Every normal runner case runs in a fresh native child process. Assertions and
@@ -636,6 +666,8 @@ pilot and requires the model to detect invariant 2011 with the four-command
 counterexample `enable, inject, acknowledge, inject`. Go fuzz targets exercise
 reducer invariants and mutation bounds. The dedicated workflow
 runs the native Oak examples and a coverage-guided libFuzzer smoke campaign.
+`testrunner/theorems_test.go` pins the loader shared with `oak prove`, the
+listing of a test file's theorems, and the line a run ends with.
 
 ## Stateful command properties
 

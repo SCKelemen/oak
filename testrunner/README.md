@@ -34,6 +34,11 @@ PropertyRange: (data: []u8): () {
 }
 ```
 
+A `theorem` may be declared in a test file and names what a test names. `oak
+test` does not check it: `--list` shows it, a run ends by saying how many the
+test files declare, and `oak prove <directory>` discharges it over the same
+program (`docs/spec/125-verification.md` section 4.2).
+
 A failure prints an exact replay command and saves its minimized input under
 `testdata/oak/<TestName>/`. Keep useful failures in version control. Ordinary
 runs execute the corpus before exploring new inputs. `--replay` checks the exact

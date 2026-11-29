@@ -19,7 +19,7 @@ func NewCommand() *clix.Command {
 	cmd := clix.NewCommand("test")
 	cmd.Short = "run the tests of a package"
 	cmd.Usage = "oak test [flags] [directory | ./... ...]"
-	cmd.Long = "Tests live in *_test.oak files."
+	cmd.Long = "Tests live in *_test.oak files. A theorem declared there is listed by --list and counted at the end of a run; oak prove discharges it."
 	defaults := Defaults()
 	var cfg Config
 	var paths []string
@@ -72,7 +72,7 @@ func NewCommand() *clix.Command {
 	integer(&cfg.Workers, "workers", defaults.Workers, "concurrent case executions (1..64); results are identical for every value")
 	str(&cfg.Campaign, "campaign", "directory of resumable campaign state per test; rerun with a larger --runs to continue")
 	boolean(&cfg.JSON, "json", false, "emit one JSON result per test")
-	boolean(&cfg.List, "list", false, "list matching tests without compilation")
+	boolean(&cfg.List, "list", false, "list matching tests, and the theorems of the test files, without compilation")
 	// -v, as in go test. Before the command name -v is the global
 	// --version; after `test` it is this flag (clix resolves a flag on the
 	// innermost command that defines it).
