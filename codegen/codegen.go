@@ -1610,7 +1610,7 @@ func (cg *CodeGenerator) emitCatchAllBinding(pattern ast.Pattern, scrutinee ast.
 	if known := cg.localContainerOf(scrutinee); known.kind != containerUnknown {
 		container = known
 	}
-	cg.write(fmt.Sprintf("    %s %s = ", cType, cIdent(name)))
+	cg.write(fmt.Sprintf("    %s %s = ", cType, cg.cVariable(name)))
 	cg.emitExpressionFragment(scrutinee, tc)
 	cg.output.WriteString(";\n")
 	if cg.localTypes == nil {

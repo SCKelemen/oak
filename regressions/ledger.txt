@@ -23,12 +23,6 @@ borrowing-ownership/f03-region-elision-through-function-value            fronten
 borrowing-ownership/f05-borrow-through-match-scrutinee                   frontend  borrowing-ownership F5
 borrowing-ownership/f05-borrow-through-try                               frontend  borrowing-ownership F5
 
-c-backend/11-user-function-named-like-helper                             build     c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-helper                             sanitize  c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-macro                              build     c-backend F11; compiler-pipeline F4
-c-backend/11-user-function-named-like-macro                              sanitize  c-backend F11; compiler-pipeline F4
-c-backend/11-user-global-named-like-libc                                 build     c-backend F11
-c-backend/11-user-global-named-like-libc                                 sanitize  c-backend F11
 
 compiler-pipeline/f03-generic-function-at-generic-type                   frontend  compiler-pipeline F3
 compiler-pipeline/f03-generic-function-at-generic-type                   build     compiler-pipeline F3

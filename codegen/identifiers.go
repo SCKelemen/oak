@@ -334,6 +334,12 @@ func decimal(text string) bool {
 // escaped names differ where the Oak names do, two unescaped names are
 // the Oak names, and an escaped spelling starts with oak_, which no
 // unescaped one does because reservedValue takes every oak_ name.
+//
+// It spells fields and payload members. A variable (a top-level binding,
+// a local, a parameter, a receiver, a binder) is spelled by cVariable,
+// where it is declared as where it is used: a declaration written with
+// cIdent is not the variable its uses name in a unit that escapes the
+// name, and they would read the top-level binding instead.
 func cIdent(name string) string {
 	if compilerName(name) || !reservedValue(name) {
 		return name

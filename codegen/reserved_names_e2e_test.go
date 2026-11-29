@@ -638,10 +638,10 @@ var namePositions = []namePosition{
 		value: func(n int) int { return n + 1 },
 	},
 	{
-		// A match binder and a quantifier binder may be spelled like a
-		// top-level binding of their package and hide it: the binding is
-		// read before them, inside them the binder is, and after them the
-		// binding again.
+		// A payload binder, a quantifier binder and the binder of a
+		// catch-all arm may be spelled like a top-level binding of their
+		// package and hide it: the binding is read before them, inside
+		// them the binder is, and after them the binding again.
 		name: "shadowed",
 		declare: func(name string, n int, _ map[string]bool) []string {
 			return []string{
@@ -653,12 +653,18 @@ var namePositions = []namePosition{
 				fmt.Sprintf("    | .ZqFull(%s) => %s + zq_base", name, name),
 				"    | .ZqEmpty => zq_base",
 				"}",
+				fmt.Sprintf("zq_k%d: (zq_x: u32): u32 {", n),
+				"  zq_x ?",
+				fmt.Sprintf("    | 0 => %s", name),
+				fmt.Sprintf("    | %s => %s + 1", name, name),
+				"}",
 			}
 		},
 		use: func(name string, n int, _ map[string]bool) []string {
-			return []string{fmt.Sprintf("  zq_total = zq_total + zq_h%d(.ZqFull(1)) + %s", n, name)}
+			return []string{fmt.Sprintf("  zq_total = zq_total + zq_h%d(.ZqFull(1)) + %s + zq_k%d(0) + zq_k%d(5)", n, name, n, n)}
 		},
-		value: func(n int) int { return 2*n + 1 },
+		// (1 + n) + n + n + (5 + 1)
+		value: func(n int) int { return 3*n + 7 },
 	},
 	{
 		// The binder of a match arm and of a quantifier.
