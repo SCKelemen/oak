@@ -1,5 +1,15 @@
 # Standard library benchmarks
 
+`slices/match_u32` compares a 32-element pattern against 40-element rows at
+nine offsets. Half the rows match, one quarter differ at the first element,
+and one quarter differ at the last. The runner checks the same corpus through
+Oak views, projected writable spans, C `memcmp`, and Go `slices.Equal`.
+
+```sh
+python3 benchmarks/stdlib/run.py --only slices/match_u32 --samples 31 --output /tmp/slice-match.json
+```
+
+
 This harness times Oak's standard-library packages, compiled through the C
 backend, against the same workloads written with Go's standard library and,
 where a reference is cheap and unambiguous, against plain C (libc `qsort`,

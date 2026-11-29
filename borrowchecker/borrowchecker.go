@@ -59,16 +59,25 @@ type borrowInfo struct {
 	origins *borrowOrigins
 	// backing holds additional live loans taken by this descriptor. Derived
 	// descriptors share its origins but do not own its cleanup.
-	backing    *[]string
-	kind       borrowKind // Whether this is a view or span
-	blockDepth int        // Block depth where this borrow was created
-	region     *Region    // Exact absolute owner region, or nil when not statically known
-	origin     ast.Node   // Source expression that created this borrow, when known
-	parent     string     // Immediate source borrow for a derived view/span
-	// reborrows lists live writable children, in creation order. While non-empty,
-	// direct use of this span is suspended; siblings coexist only when their
-	// regions are statically proven pairwise disjoint.
+	backing        *[]string
+	kind           borrowKind // Whether this is a view or span
+	spanBackedView bool       // Read-only reborrow under an exclusive owner loan
+	blockDepth     int        // Block depth where this borrow was created
+	region         *Region    // Exact absolute owner region, or nil when not statically known
+	origin         ast.Node   // Source expression that created this borrow, when known
+	parent         string     // Immediate source borrow for a derived view/span
+	// reborrows lists the live children of a span in creation order. Direct
+	// use resumes when the last child ends. Overlapping readers may coexist.
 	reborrows []string
+}
+
+// Access through a projected descriptor is read-only. The original span
+// still holds its exclusive loan on the owner, including for subviews.
+func (info borrowInfo) ownerKind() borrowKind {
+	if info.spanBackedView {
+		return BorrowSpan
+	}
+	return info.kind
 }
 
 // BorrowChecker tracks borrow states and enforces borrowing rules
@@ -627,7 +636,7 @@ func (bc *BorrowChecker) recomputeOwnerStatesFromActiveBorrows() {
 	hasSpans := make(map[string]bool)
 
 	for _, info := range bc.activeBorrows {
-		switch info.kind {
+		switch info.ownerKind() {
 		case BorrowSpan:
 			hasSpans[info.owner] = true
 		case BorrowView:
@@ -1254,6 +1263,9 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 	// A borrow named as the first argument of a bound derive builtin is a
 	// derivation source, not a direct use; createSubsliceWithRegion is the
 	// single authority for whether the derivation is allowed.
+	// view(s) derives a read-only loan from the named span. Its argument
+	// supplies the borrow provenance rather than another argument loan.
+	namedView := ast.ViewedSpan(call) != nil
 	skipDerivationSource := false
 	if ident, ok := call.Function.(*ast.Identifier); ok && targetVar != "" && len(call.Arguments) > 0 {
 		switch ident.Value {
@@ -1265,7 +1277,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 			// &owner in a borrow-creation position is not a direct use of the
 			// owner; createViewBorrowWithRegion/createSpanBorrowWithRegion is
 			// the single authority for whether the borrow is allowed.
-			skipDerivationSource = bc.extractOwnerName(call.Arguments[0]) != ""
+			skipDerivationSource = namedView || bc.extractOwnerName(call.Arguments[0]) != ""
 		}
 	}
 
@@ -1310,7 +1322,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 			bc.checkExpression(fnExpr, env)
 		}
 	}
-	ordinaryCall := true
+	ordinaryCall := !namedView
 	if callee, named := call.Function.(*ast.Identifier); named {
 		// A builtin that derives or observes a descriptor checks its
 		// source itself. An ordinary callee receives the loan.
@@ -1648,6 +1660,16 @@ func outOperand(arg ast.Expression, env *typechecker.TypeEnvironment) (operand *
 func (bc *BorrowChecker) checkViewCall(call *ast.InvocationExpression, env *typechecker.TypeEnvironment, targetVar string) {
 	if len(call.Arguments) != 1 {
 		bc.addError("view() expects exactly one argument")
+		return
+	}
+
+	if source := ast.ViewedSpan(call); source != nil {
+		info, tracked := bc.activeBorrows[source.Value]
+		if !tracked || info.kind != BorrowSpan {
+			bc.reportBorrow(call, CodeBorrowGeneric, "view needs a tracked span")
+		} else if targetVar != "" {
+			bc.createDerivedBorrow(source.Value, targetVar, info.region, call, BorrowView)
+		}
 		return
 	}
 
@@ -2085,6 +2107,11 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 		bc.addError(fmt.Sprintf("cannot create subslice '%s': source '%s' is not a borrow", borrowDisplayName(subsliceName), sourceBorrowName))
 		return
 	}
+	bc.createDerivedBorrow(sourceBorrowName, subsliceName, newRegion, origin, sourceInfo.kind)
+}
+
+func (bc *BorrowChecker) createDerivedBorrow(sourceBorrowName, subsliceName string, newRegion *Region, origin ast.Node, kind borrowKind) {
+	sourceInfo := bc.activeBorrows[sourceBorrowName]
 	if origin == nil {
 		origin = sourceInfo.origin
 	}
@@ -2094,13 +2121,17 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 		siblingRegions := make([]*Region, 0, len(sourceInfo.reborrows))
 		for _, siblingName := range sourceInfo.reborrows {
 			sibling, ok := bc.activeBorrows[siblingName]
-			if !ok {
+			if !ok || (sibling.kind == BorrowView && kind == BorrowView) {
 				continue
 			}
 			siblingNames = append(siblingNames, siblingName)
 			siblingRegions = append(siblingRegions, sibling.region)
 		}
 		if conflict, ok := admitReborrow(siblingRegions, newRegion); !ok {
+			access := "writable"
+			if kind == BorrowView {
+				access = "read-only"
+			}
 			siblingName := siblingNames[conflict]
 			sibling := bc.activeBorrows[siblingName]
 			siblingName = borrowDisplayName(siblingName)
@@ -2109,7 +2140,7 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 				// Oak.Unsafe: the unprovable sibling-disjointness obligation
 				// is admitted inside an unsafe boundary, not proven.
 				d := bc.reportUnsafeAssumption(origin,
-					fmt.Sprintf("unsafe assumption: writable reborrow %q is assumed disjoint from live reborrow %q of span %q", borrowDisplayName(subsliceName), siblingName, sourceDisplay),
+					fmt.Sprintf("unsafe assumption: %s reborrow %q is assumed disjoint from live reborrow %q of span %q", access, borrowDisplayName(subsliceName), siblingName, sourceDisplay),
 					borrowDisplayName(subsliceName), newRegion, siblingName, sibling.region)
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
@@ -2117,14 +2148,14 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 				d.AddNote("Oak cannot prove the reborrowed regions are disjoint; this unsafe block takes responsibility for that fact")
 			} else {
 				d := bc.reportBorrow(origin, CodeReborrowOverlap,
-					fmt.Sprintf("writable reborrow %q may overlap live reborrow %q of span %q", borrowDisplayName(subsliceName), siblingName, sourceDisplay))
+					fmt.Sprintf("%s reborrow %q may overlap live reborrow %q of span %q", access, borrowDisplayName(subsliceName), siblingName, sourceDisplay))
 				d.AddNote(fmt.Sprintf("requested region: %s", describeRegion(newRegion)))
 				bc.addBorrowContext(d, siblingName, sibling,
 					fmt.Sprintf("reborrow %q is still live here", siblingName))
 				if newRegion == nil || sibling.region == nil {
 					d.AddNote("Oak could not prove the reborrowed regions are disjoint, so it rejects the alias conservatively")
 				}
-				d.AddHelp("reborrow statically disjoint regions, or let the live child span leave scope first")
+				d.AddHelp("reborrow statically disjoint regions, or let the live child borrow leave scope first")
 				return
 			}
 		}
@@ -2132,13 +2163,14 @@ func (bc *BorrowChecker) createSubsliceWithRegion(sourceBorrowName, subsliceName
 		bc.activeBorrows[sourceBorrowName] = sourceInfo
 	}
 	bc.activeBorrows[subsliceName] = borrowInfo{
-		owner:      sourceInfo.owner,
-		origins:    sourceInfo.origins,
-		kind:       sourceInfo.kind,
-		blockDepth: bc.currentBlockDepth,
-		region:     newRegion,
-		origin:     origin,
-		parent:     sourceBorrowName,
+		owner:          sourceInfo.owner,
+		origins:        sourceInfo.origins,
+		kind:           kind,
+		spanBackedView: kind == BorrowView && sourceInfo.ownerKind() == BorrowSpan,
+		blockDepth:     bc.currentBlockDepth,
+		region:         newRegion,
+		origin:         origin,
+		parent:         sourceBorrowName,
 	}
 }
 

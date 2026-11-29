@@ -59,6 +59,22 @@ def admitReborrow : List (Option ConcreteRegion) → Option ConcreteRegion → B
   | sibling :: rest, newRegion =>
     !regionsOverlap newRegion sibling && admitReborrow rest newRegion
 
+/-- A projected reader can share with another reader. The remaining live
+siblings go through the compiler's ordinary region-disjointness decision. -/
+def admitWithAccess (write : Bool) (siblings : List (Bool × Option ConcreteRegion))
+    (region : Option ConcreteRegion) : Bool :=
+  admitReborrow ((siblings.filter (fun s => write || s.1)).map Prod.snd) region
+
+theorem admitWithAccess_iff (write : Bool) (siblings : List (Bool × Option ConcreteRegion))
+    (r : Option ConcreteRegion) :
+    admitWithAccess write siblings r = true ↔
+      ∀ s ∈ siblings, (write || s.1) = true → regionsOverlap r s.2 = false := by
+  induction siblings with
+  | nil => simp [admitWithAccess, admitReborrow]
+  | cons s rest ih =>
+    by_cases h : (write || s.1) = true <;>
+      simp [admitWithAccess, h, admitReborrow] at ih ⊢ <;> simp_all
+
 /-- The compiler's validity predicate for a stored region: exactly the
     inputs `regionEnd?` accepts. -/
 def Valid (r : ConcreteRegion) : Prop :=

@@ -2374,6 +2374,9 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		if len(call.Arguments) != 1 {
 			return "", fmt.Errorf("%s takes one argument", callee.Value)
 		}
+		if source := ast.ViewedSpan(call); source != nil {
+			return em.expr(source, "")
+		}
 		owner := addressOf(call.Arguments[0])
 		if owner == "" {
 			return "", fmt.Errorf("%s of %s is outside the extracted subset", callee.Value, call.Arguments[0].String())

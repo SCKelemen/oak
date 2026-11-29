@@ -5135,6 +5135,14 @@ func (g *generator) lowerSpanDeclaration(s *ast.VariableDeclaration, target span
 // is produced there; otherwise in fresh scratch registers the caller
 // releases. target, when non-nil, is the expected shape.
 func (g *generator) spanValue(expr ast.Expression, target *span, baseReg, lenReg int) (span, bool, error) {
+	if source := ast.ViewedSpan(expr); source != nil {
+		if target != nil && target.writable {
+			return span{}, false, unsupported("a view where a span is expected")
+		}
+		value, named, err := g.spanValue(source, target, baseReg, lenReg)
+		value.writable = false
+		return value, named, err
+	}
 	if ident, isIdent := expr.(*ast.Identifier); isIdent {
 		sp, isSpan := g.spans[ident.Value]
 		if !isSpan {

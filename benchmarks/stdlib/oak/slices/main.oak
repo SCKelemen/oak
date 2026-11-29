@@ -1,0 +1,7 @@
+package main
+
+import("slices")
+
+pub match_view: (src: []u32, pat: []u32, at: u32): Bool = slices.match_at(src,pat,at)
+pub match_span: (src: [*]u32, pat: []u32, at: u32): Bool = slices.match_at(view(src),pat,at)
+main: (): i32 = 0

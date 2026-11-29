@@ -265,6 +265,7 @@ import Oak.Stdlib.GraphemeExtracted
 import Oak.Stdlib.NormalizeExtracted
 import Oak.Stdlib.VarintLaws
 import Oak.Stdlib.BytesLaws
+import Oak.Stdlib.SlicesLaws
 import Oak.Stdlib.BufioLaws
 import Oak.Stdlib.CmpLaws
 import Oak.StatefulCopy

@@ -833,6 +833,36 @@ returns false until the complete tag is available. The [chunked reader test](../
 exercises this behavior under reproducible delivery schedules. Run it with
 `oak test --sim '^SimByteMatchChunks$' --seed 42 --runs 500 examples/text`.
 
+## Matching primitive slices (`import("slices")`)
+
+`has_prefix(src, pat)`, `has_suffix(src, pat)`, and `match_at(src, pat, offset)`
+compare elements in place. An offset counts elements from the start of the
+supplied view. An empty pattern matches at the end. Any offset past the end
+returns false.
+
+```oak
+import("slices")
+
+ends_in: (samples: [*]u16, trailer: []u16): Bool =
+  slices.has_suffix(view(samples), trailer)
+```
+
+Use `view(&array)` or `array[lo:hi]` for owned storage and `view(s)` for a
+named writable span. All three read the caller's storage without copying.
+The default comparison uses Oak's `==`. For `f32` and `f64`, signed zeros
+match and NaNs compare unequal even in the same window. Storage floats
+accept a caller-supplied comparison through the `_by` variants.
+
+```oak
+same_half: (a: f16, b: f16): Bool = f32(a) == f32(b)
+starts_with: (samples: []f16, pat: []f16): Bool =
+  slices.has_prefix_by(samples, pat, same_half)
+```
+
+The specialized byte and validated UTF-8 operations live in `bytes` and
+`strings`. Run `oak test ./examples/slices --seed 42 --runs 1000` to
+exercise the element matching laws and replay chunked writes. [Runnable tests](../examples/slices/match_test.oak)
+
 ## Ordering and comparison (`import("cmp")`)
 
 `Ordering: type = Less | Equal | Greater` is declared in the core prelude, so

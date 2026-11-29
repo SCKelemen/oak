@@ -2418,6 +2418,15 @@ func (tc *TypeChecker) checkBorrowBuiltin(name string, expr *ast.InvocationExpre
 		tc.addCodedError(expr, CodeArgumentCount, "%s expects exactly one argument: &owner of an owned array", name)
 		return nil
 	}
+	if id, named := expr.Arguments[0].(*ast.Identifier); named && name == "view" {
+		if span, ok := tc.checkExpression(id).(*ArrayType); ok && span.IsSpan {
+			view := *span
+			view.IsSpan, view.IsSlice = false, true
+			return &view
+		}
+		tc.addError(id, "view argument must be &owner of an owned array or Buffer, or a named writable span")
+		return nil
+	}
 	prefix, ok := expr.Arguments[0].(*ast.PrefixExpression)
 	if !ok || prefix.Operator != "&" {
 		tc.addError(expr.Arguments[0], "%s argument must be &owner of an owned array", name)

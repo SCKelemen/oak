@@ -250,6 +250,12 @@ drive_shuffle_u32: (state: [*]Xoshiro, items: [*]u32): () { random_shuffle[u32](
 	{name: "crdt", file: "CrdtExtracted.lean", namespace: "Oak.Stdlib.Crdt", deps: []string{"causal_frontier", "bytes", "varint"}},
 
 	{name: "intrusive", file: "IntrusiveExtracted.lean", namespace: "Oak.Stdlib.Intrusive"},
+	{name: "slices", file: "SlicesU32Extracted.lean", namespace: "Oak.Stdlib.SlicesU32", driver: `
+slices_prefix: (s: []u32, p: []u32): Bool = has_prefix(s, p)
+slices_suffix: (s: []u32, p: []u32): Bool = has_suffix(s, p)
+slices_at: (s: []u32, p: []u32, off: u32): Bool = match_at(s, p, off)
+slices_span_at: (s: [*]u32, p: []u32, off: u32): Bool = match_at(view(s), p, off)
+`},
 	{name: "sort", file: "SortU32Extracted.lean", namespace: "Oak.Stdlib.SortU32", driver: `
 sort_u32_is_sorted: (items: []u32): Bool = sort_is_sorted[u32](items)
 sort_u32_insertion: (items: [*]u32): () { sort_insertion[u32](items) }

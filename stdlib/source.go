@@ -19,6 +19,9 @@ var baseSource string
 //go:embed bytes.oak
 var bytesSource string
 
+//go:embed slices.oak
+var slicesSource string
+
 // bitset is the second freestanding foundation package cut out of the flat
 // bootstrap prelude. Its compatibility spelling is derived below.
 //
@@ -1042,6 +1045,7 @@ var Packages = map[string]string{
 	"bufio":           bufioSource,
 	"bytes":           bytesSource,
 	"cmp":             cmpSource,
+	"slices":          slicesSource,
 	"bitset":          bitsetSource,
 	"endian":          endianSource,
 	"bits":            bitsSource,

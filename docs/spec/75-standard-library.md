@@ -168,6 +168,17 @@ Retiring the bootstrap compatibility spellings and cutting the remaining
 operations into qualified packages are explicit pre-v1 work; documentation
 must not claim the complete migration is already done.
 
+The qualified `slices` package matches two views of the same element type.
+`match_at(src, pattern, offset)` is true when the entire pattern fits at
+the given element offset and each source element equals its corresponding
+pattern element. An empty pattern matches every offset through `len(src)`
+inclusive. `has_prefix` tests offset zero. `has_suffix` tests the last
+possible starting offset and returns false for a longer pattern. The
+`_by` variants take a pure `(T, T) -> Bool` as their last argument
+and invoke it with the source element first. A named span supplies either
+operand through `view(s)`. Each operation uses constant auxiliary space
+and takes at most one element comparison per pattern element.
+
 The core carries one function beside those types: the non-wrapping range
 predicate `index_range_fits(length, offset, width)` of section 8. It is the
 guard every range-checked foundation package states, so it sits below them
@@ -215,7 +226,7 @@ uniformly distributed key hashes and make no claim against chosen keys, so
 untrusted keys are hashed with a keyed function first
 ([`stdlib/README.md`](../../stdlib/README.md)).
 
-The foundation packages `bytes`, `endian`, `utf8`, `bits`, `cmp`, `strconv`,
+The foundation packages `bytes`, `slices`, `endian`, `utf8`, `bits`, `cmp`, `strconv`,
 and `atomic` are leaves: each imports no package and builds on the core
 prelude alone, so every other package may depend on any of them. `bits` is
 specified by `74-bits.md`, `strconv` by `73-strconv.md`, `cmp` and the core
