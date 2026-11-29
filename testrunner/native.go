@@ -62,6 +62,10 @@ type nativeProgram struct {
 	// emulated processor has, so a realization is selected — and its claim
 	// checked — from a test on any host (docs/spec/93-simd.md section 6.2).
 	emulator []string
+	// env is the cases' environment: nil inherits the runner's; a
+	// sanitized build adds the runtime option defaults the user did not
+	// set (toolchain.Sanitizers.Environment).
+	env []string
 	// resident runs cases through resident harness workers (nativeServe);
 	// idle holds the workers not running a case, workers every one alive.
 	resident bool
@@ -228,9 +232,7 @@ int main(int argc, char **argv) {
 			flags = append(flags, "-static")
 		}
 	}
-	if cfg.Sanitize {
-		flags = append(flags, "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer")
-	}
+	flags = append(flags, cfg.sanitizers().CompileFlags(target.Host())...)
 	args := append(append([]string{}, flags...), "-o", filepath.Join(dir, "test"), cpath)
 	args = append(args, linkArgs...)
 	args = append(args, "-lm")
@@ -301,7 +303,7 @@ int main(int argc, char **argv) {
 	for i, test := range pkg.Registry {
 		names[i] = test.Name
 	}
-	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace}, nil
+	return &nativeProgram{bin: filepath.Join(dir, "test"), dir: dir, build: hex.EncodeToString(hash[:]), maxBytes: inputLimit, timeout: cfg.Timeout, metal: kernels, resident: resident, workers: map[*residentWorker]bool{}, packageDir: pkg.Dir, testNames: names, processTrace: cfg.processTrace, env: sanitizerEnvironment(cfg)}, nil
 }
 
 // linkArguments spells the manifests' native inputs as C compiler arguments
@@ -546,6 +548,7 @@ func (p *nativeProgram) run(index int, input []byte) (result outcome) {
 		defer cancel()
 		argv := append(append([]string{}, p.emulator...), p.bin, strconv.Itoa(index), reportPath)
 		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.Env = p.env
 		cmd.Stdin = bytes.NewReader(input)
 		var output limitedBuffer
 		cmd.Stdout, cmd.Stderr = &output, &output
@@ -743,4 +746,14 @@ func identifierLike(name string) bool {
 		}
 	}
 	return true
+}
+
+// sanitizerEnvironment is the environment of a sanitized test build's
+// cases, or nil (inherit) without sanitizers.
+func sanitizerEnvironment(cfg Config) []string {
+	set := cfg.sanitizers()
+	if len(set) == 0 {
+		return nil
+	}
+	return set.Environment(target.Host(), os.Environ())
 }

@@ -485,7 +485,9 @@ typedef char oak_layout_off_Pair_tag[ (offsetof(oak_Pair, tag) == 8u) ? 1 : -1 ]
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 OAK_INLINE oak_Point oak_shift( oak_Point p, i32 dx );
 i32 oak_main( void );
 

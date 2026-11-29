@@ -497,7 +497,9 @@ static inline oak_view_u8 oak_arr_slice_u8(u8 *base, u64 low, u64 high, u64 len)
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external
    definition is still emitted: C99 extern inline) */
+#ifndef OAK_INLINE
 #define OAK_INLINE extern inline __attribute__((always_inline))
+#endif
 u32 oak_sum( oak_arr_u8_8 buf );
 
 // @source: unknown.oak:1:0-11:1
