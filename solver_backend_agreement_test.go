@@ -33,7 +33,7 @@ func TestWasmSolverBackendAgreement(t *testing.T) {
 			var output bytes.Buffer
 			code := oakCLI(&output, &output, append(append([]string{"prove"}, mode.args...), source)...)
 			text := output.String()
-			if code != 0 || !strings.Contains(text, "advance_step:") || !strings.Contains(text, mode.certificate) || !strings.Contains(text, "oak prove: 1 decided") {
+			if code != 0 || !strings.Contains(text, "decided   advance_step:") || !strings.Contains(text, "decided   advance_flips_low_bit:") || !strings.Contains(text, mode.certificate) || !strings.Contains(text, "oak prove: 2 decided") {
 				t.Fatalf("exit %d\n%s", code, text)
 			}
 		})

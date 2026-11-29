@@ -200,6 +200,44 @@ func oak_udp_send(id C.int64_t, a unsafe.Pointer, an C.size_t, p unsafe.Pointer,
 	return result(int64(sent), err)
 }
 
+//export oak_udp_dial
+func oak_udp_dial(p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, err := dialUDP(textAt(p, n), uint32(ms))
+	return addHandle(&udpSockets, s, err)
+}
+
+//export oak_udp_send_connected
+func oak_udp_send_connected(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	sent, err := s.send(netip.AddrPort{}, bytesAt(p, n), uint32(ms))
+	return result(int64(sent), err)
+}
+
+//export oak_udp_receive_payload
+func oak_udp_receive_payload(id C.int64_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	return result(s.receive(bytesAt(p, n), nil, uint32(ms)))
+}
+
+//export oak_udp_batch
+func oak_udp_batch(id C.int64_t, writing C.uint32_t, p unsafe.Pointer, n C.size_t, width C.uint32_t, sizes unsafe.Pointer, count C.size_t, ms C.uint32_t) C.int64_t {
+	s, ok := udpSockets.get(int64(id))
+	if !ok {
+		return result(0, expired)
+	}
+	if count > maxUDPBatch {
+		return result(0, invalid)
+	}
+	done, err := s.batch(writing != 0, bytesAt(p, n), uint32(width), unsafe.Slice((*uint32)(sizes), int(count)), uint32(ms))
+	return result(int64(done), err)
+}
+
 //export oak_udp_send_addr_port
 func oak_udp_send_addr_port(id C.int64_t, peer unsafe.Pointer, count C.size_t, zone unsafe.Pointer, zn C.size_t, p unsafe.Pointer, n C.size_t, ms C.uint32_t) C.int64_t {
 	s, ok := udpSockets.get(int64(id))
@@ -223,7 +261,7 @@ func oak_udp_receive(id C.int64_t, p unsafe.Pointer, n C.size_t, peer unsafe.Poi
 	if !ok {
 		return result(0, expired)
 	}
-	return result(s.receive(bytesAt(p, n), bytesAt(peer, pn), nil, uint32(ms)))
+	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(peer, pn)}, uint32(ms)))
 }
 
 //export oak_udp_receive_addr_port
@@ -235,7 +273,7 @@ func oak_udp_receive_addr_port(id C.int64_t, p unsafe.Pointer, n C.size_t, peer 
 	if count != 1 {
 		return result(0, invalid)
 	}
-	return result(s.receive(bytesAt(p, n), bytesAt(zone, zn), (*addrPortValue)(peer), uint32(ms)))
+	return result(s.receive(bytesAt(p, n), &udpSource{name: bytesAt(zone, zn), peer: (*addrPortValue)(peer)}, uint32(ms)))
 }
 
 //export oak_udp_close

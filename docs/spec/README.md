@@ -61,8 +61,11 @@ Use these terms precisely:
 - `56-kernels.md` — kernels: the kernel subset, its Metal and C realizations, fault semantics, launch descriptors
 - `60-effects-allocation.md` — effects, arenas, slabs, handles, realtime prohibitions
 - `70-strings.md` — encoded text, validation, borrowing and representation
+- `72-utf8.md` — the UTF-8 leaf: scalar values, widths, counting, and the first ill-formed byte over byte views
+- `73-strconv.md` — machine integers to and from decimal, hexadecimal, and binary ASCII text in caller-owned storage, with exact failure causes and scan positions
+- `74-bits.md` — total bit counting, rotation, reversal, powers of two, and carry/borrow/double-width arithmetic on fixed-width unsigned integers; the import-free leaf of the standard library
 - `75-standard-library.md` — standard-library architecture, package layers, API contracts, proof-directed performance, and the v1 bootstrap boundary
-- `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, ordering, and search over caller-owned views and spans
+- `76-bytes.md` — allocation-free byte ranges, copying, movement, equality, lexicographic `Ordering`, and search over caller-owned views and spans
 - `77-bitset.md` — bounded allocation-free logical bitsets over caller-owned byte storage
 - `78-endian.md` — explicit fixed-width little- and big-endian integers over caller-owned byte storage
 - `79-buffer.md` — allocation-free contiguous byte queues and fluent value-state builders over explicit storage
@@ -70,6 +73,8 @@ Use these terms precisely:
 - `81-array-list.md` — bounded generic array lists over caller-owned storage, with atomic failures and ordered or constant-time removal
 - `82-package-semver.md` — checked public API snapshots and automatic SemVer
 - `83-modules.md` — packages, modules (`oak.mod`), imports, `pub`/`pub(opaque)` visibility, sealed imports, injective internal naming
+- `84-cmp.md` — the core `Ordering` type and the `cmp` package: three-way comparison, minimum, maximum, and clamp over machine integers, the `Ordering` algebra, and the explicit total and partial floating-point orders
+- `89-atomic.md` — the `atomic` package: the qualified namespace of the atomic builtins, the fetch family, fetch-max/fetch-min compositions, and the per-target admission and progress table
 - `71-codecs.md` — phantom-typed producer/consumer codecs: formats, encodings, policies, and validation state as erased type parameters (normative design)
 - `90-backend.md` — executable lowering and C-backend requirements
 - `91-wasm.md` — experimental Core Wasm scalar profile and explicit verification boundary
@@ -90,6 +95,9 @@ Use these terms precisely:
 - [94-rv64-comparison-proofs.md](94-rv64-comparison-proofs.md) — decoded i64/u64 comparison producers composed with successor routing
 - `112-protocols.md` — protocol declarations: machines, guards, projections, lowering, typestate, model checking
 - `113-literals.md` — literal sets: the `literals` declaration and the Teddy scanner it projects
+- `120-io.md` — the `io` port: completion rings over positioned storage, its simulated and native realizations, and how the port path resolves
+- `121-object-store.md` — the object-store port: keyed objects with generation preconditions
+- `122-stream.md` — byte streams: the transfer contract, the freestanding in-memory realization, and the bounded `read_full`, `write_all` and copy machines
 - `STATUS.md` — implementation and proof coverage matrix
 - `../targets.md` — per-target code generation, formal verification and optimization maturity
 

@@ -31,7 +31,9 @@ func (t *AtomicType) Equals(other Type) bool {
 
 func IsAtomicCarrier(typ Type) bool {
 	prim, ok := typ.(*PrimitiveType)
-	if !ok || prim == nil {
+	// A refinement is not a carrier (docs/spec/65-machine-memory.md section
+	// 1): a cell holds a base value, never one a construction must check.
+	if !ok || prim == nil || prim.Refinement != "" {
 		return false
 	}
 	switch normalizePrimitiveName(prim.Name) {
@@ -176,7 +178,8 @@ func (tc *TypeChecker) checkAtomicInvocation(name string, expr *ast.InvocationEx
 	}
 
 	switch spec.Kind {
-	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange:
+	case semir.AtomicBuiltinStore, semir.AtomicBuiltinFetchAdd, semir.AtomicBuiltinExchange,
+		semir.AtomicBuiltinFetchSub, semir.AtomicBuiltinFetchAnd, semir.AtomicBuiltinFetchOr, semir.AtomicBuiltinFetchXor:
 		if !tc.checkAtomicValueArgument(name, expr.Arguments[1], cell.Element) {
 			return nil, true
 		}

@@ -286,3 +286,77 @@ PropertyIntrusiveHashFindsMembers: (data: []u8): () {
   }
   test_check(intrusive.hash_count(grown, nodes) == live, u32(7642))
 }
+
+// A tree ordered by position: 7650 it validates (counts included) after
+// every positional insert, erase and weight change, 7651 tree_rank of
+// each element is the total weight before it in the model sequence, 7652
+// tree_select inverts tree_rank on every element of nonzero weight and
+// returns NIL at the total weight.
+PropertyIntrusiveTreeSelectRank: (data: []u8): () {
+  tape: [1]TestChoices
+  choices: [*]TestChoices = span(&tape)
+  hooks: [17]intrusive.TreeNode
+  model: [16]u32
+  count: u32 = u32(0)
+  nodes: [*]intrusive.TreeNode = span(&hooks)
+  intrusive.tree_init(nodes, u32(16))
+  i: u32 = u32(0)
+  while i < u32(16) {
+    intrusive.tree_node_init(nodes, i, u64(0))
+    i = i + u32(1)
+  }
+  steps: u32 = test_range(choices, data, u32(0), u32(50))
+  k: u32 = u32(0)
+  while k < steps {
+    op: u32 = test_range(choices, data, u32(0), u32(3))
+    i = test_range(choices, data, u32(0), u32(15))
+    linked: Bool = intrusive.tree_is_linked(nodes, i)
+    op <= u32(1) && !linked ? {
+      // Insert at a model position, after the predecessor or before the
+      // successor.
+      at: u32 = test_range(choices, data, u32(0), count)
+      intrusive.tree_node_init(nodes, i, u64(0))
+      op == u32(0) ? {
+        intrusive.rb_link_after(nodes, u32(16), at == u32(0) ? intrusive.NIL | model[at - u32(1)], i)
+      } | {
+        intrusive.rb_link_before(nodes, u32(16), at == count ? intrusive.NIL | model[at], i)
+      }
+      j: u32 = count
+      while j > at {
+        model[j] = model[j - u32(1)]
+        j = j - u32(1)
+      }
+      model[at] = i
+      count = count + u32(1)
+    }
+    op == u32(2) && linked ? {
+      intrusive.rb_erase(nodes, u32(16), i)
+      at: u32 = u32(0)
+      while model[at] != i {
+        at = at + u32(1)
+      }
+      while at + u32(1) < count {
+        model[at] = model[at + u32(1)]
+        at = at + u32(1)
+      }
+      count = count - u32(1)
+    }
+    op == u32(3) ? { intrusive.tree_set_weight(nodes, u32(16), i, test_range(choices, data, u32(0), u32(3))) }
+    test_check(intrusive.rb_validate(nodes, u32(16)), u32(7650))
+    before: u32 = u32(0)
+    at: u32 = u32(0)
+    while at < count {
+      x: u32 = model[at]
+      test_check(intrusive.tree_rank(nodes, u32(16), x) == before, u32(7651))
+      intrusive.tree_weight(nodes, x) > u32(0) ? {
+        test_check(intrusive.tree_select(nodes, u32(16), before) == x, u32(7652))
+        test_check(intrusive.tree_select(nodes, u32(16), before + intrusive.tree_weight(nodes, x) - u32(1)) == x, u32(7652))
+      }
+      before = before + intrusive.tree_weight(nodes, x)
+      at = at + u32(1)
+    }
+    test_check(intrusive.tree_total_weight(nodes, u32(16)) == before, u32(7651))
+    test_check(intrusive.tree_select(nodes, u32(16), before) == intrusive.NIL, u32(7652))
+    k = k + u32(1)
+  }
+}

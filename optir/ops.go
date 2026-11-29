@@ -47,6 +47,18 @@ const (
 	// opaque MemoryAccessID must resolve against separate checked authority.
 	OpLoadRegion = "memory.region-load"
 
+	// Checked linear-memory byte views use a wasm32 byte offset and length.
+	OpViewCheck   = "memory.view-check"
+	OpViewRead8   = "memory.view-read-u8"
+	OpLinearSIMD  = "memory.linear-simd"
+	OpLinearSlot  = "memory.linear-slot"
+	OpLinearData  = "memory.linear-data"
+	OpLinearIndex = "memory.linear-index"
+	OpLinearLoad  = "memory.linear-load"
+	OpLinearStore = "memory.linear-store"
+	OpLinearCopy  = "memory.linear-copy"
+	OpLinearZero  = "memory.linear-zero"
+
 	// OpStoreRegion replaces one complete checked semantic memory region with
 	// its sole operand. Region identity and exactness live in
 	// RegionMemoryMetadata; partial stores remain extension operations until
@@ -70,3 +82,41 @@ const (
 	AttributeValue  = "value"
 	AttributeCallee = "callee"
 )
+
+// Linear-memory operations belong to the Wasm profile and have no native
+// static-region authority. Their effects still order reads, stores and traps.
+func IsLinearMemoryOp(code string) bool {
+	switch code {
+	case OpViewCheck, OpViewRead8, OpLinearSIMD, OpLinearSlot, OpLinearData, OpLinearIndex,
+		OpLinearLoad, OpLinearStore, OpLinearCopy, OpLinearZero:
+		return true
+	}
+	return false
+}
+
+// LinearStorageEffects names all observable effects of a linear-memory
+// operation. Effects on ordinary calls remain those of their checked callee.
+func LinearStorageEffects(code, intrinsic string) []Effect {
+	switch code {
+	case OpLinearLoad:
+		return []Effect{EffectReadMemory, EffectTrap}
+	case OpLinearStore, OpLinearZero:
+		return []Effect{EffectWriteMemory, EffectTrap}
+	case OpLinearCopy:
+		return []Effect{EffectReadMemory, EffectWriteMemory, EffectTrap}
+	case OpLinearSlot:
+		return []Effect{EffectAllocate}
+	case OpLinearIndex, OpViewCheck:
+		return []Effect{EffectTrap}
+	case OpLinearSIMD:
+		switch intrinsic {
+		case "load_u8x16":
+			return []Effect{EffectReadMemory, EffectTrap}
+		case "store_u8x16":
+			return []Effect{EffectWriteMemory, EffectTrap}
+		case "shr_u8x16":
+			return []Effect{EffectTrap}
+		}
+	}
+	return nil
+}

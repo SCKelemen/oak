@@ -3,6 +3,7 @@ package wasm
 import (
 	"slices"
 
+	"github.com/SCKelemen/oak/internal/callgraph"
 	"github.com/SCKelemen/oak/optir"
 )
 
@@ -10,43 +11,46 @@ import (
 // structured function is already bound to the emitted CFG by exact projection.
 // Operation result IDs identify the same call in either emission plan.
 func planTailCalls(functions []*function) bool {
-	sites := make(map[string][]optir.Operation)
-	callers := make(map[string][]string)
+	type site struct {
+		callee string
+		result optir.ValueID
+	}
+	sites := make(map[string][]site)
+	var callers []string
 	for _, f := range functions {
 		if f.structured == nil {
 			continue
 		}
 		name := f.cfg.Name
 		findTailCalls(f.structured.Body, f.structured.Body.Yield, func(op optir.Operation) {
-			callee := op.Attributes[0].Value
-			sites[name] = append(sites[name], op)
-			callers[callee] = append(callers[callee], name)
+			sites[name] = append(sites[name], site{callee: op.Attributes[0].Value, result: op.Results[0].ID})
 		})
+		if len(sites[name]) > 0 {
+			callers = append(callers, name)
+		}
+	}
+	if len(callers) == 0 {
+		return false
+	}
+	// An edge closes a tail-call cycle exactly when both ends belong to the
+	// same component of the graph of tail sites. Ordinary calls have
+	// continuations and must not supply a return path in this graph.
+	group := make(map[string]int, len(functions))
+	for id, members := range callgraph.Components(callers, func(name string) []site { return sites[name] },
+		func(s site) string { return s.callee }) {
+		for _, member := range members {
+			group[member] = id
+		}
 	}
 	used := false
 	for _, f := range functions {
-		if len(sites[f.cfg.Name]) == 0 {
-			continue
-		}
-		// A tail edge closes a cycle if its target can tail-call back to us.
-		seen := map[string]bool{f.cfg.Name: true}
-		work := []string{f.cfg.Name}
-		for len(work) != 0 {
-			name := work[len(work)-1]
-			work = work[:len(work)-1]
-			for _, parent := range callers[name] {
-				if !seen[parent] {
-					seen[parent] = true
-					work = append(work, parent)
-				}
-			}
-		}
-		for _, op := range sites[f.cfg.Name] {
-			if seen[op.Attributes[0].Value] {
+		name := f.cfg.Name
+		for _, s := range sites[name] {
+			if group[name] == group[s.callee] {
 				if f.tailCalls == nil {
 					f.tailCalls = make(map[optir.ValueID]bool)
 				}
-				f.tailCalls[op.Results[0].ID] = true
+				f.tailCalls[s.result] = true
 				used = true
 			}
 		}

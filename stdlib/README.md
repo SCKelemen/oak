@@ -31,7 +31,10 @@ Use `import("net")` for IP values, typed socket endpoints, CIDR prefixes, and na
 `import("net/grpc")` for RPCs. Each has a sibling test package,
 `net/http/httptest` and `net/grpc/grpctest`. The lower-level packages are
 `net/tcp`, `net/udp`, `net/quic`, `net/stream`, `net/status` and `net/tls`.
-[Build instructions and examples](../lib/net/README.md)
+The public Oak sources for these imports live here. For changes to sockets,
+TLS, or other host-backed operations, look in `lib/net/native`, where the Go
+implementation is built into `liboaknet.a`.
+[Oak network packages](net/) · [Native build and examples](../lib/net/README.md)
 
 ## Paths, URLs and patterns
 
@@ -133,6 +136,33 @@ destruction or cursor/storage pairing through typestate.
 A future owning `Ring[T,N]` wrapper can bind storage and cursor once borrowing of
 aggregate storage is fully supported. The current API exposes both borrows rather
 than accidentally passing a whole fixed-size ring by value.
+
+## Atomics (`import("atomic")`)
+
+`atomic` is the qualified spelling of the language's atomic builtins and the
+home of the read-modify-writes that are compositions. The cell type is the
+language's `Atomic[T]` and a cell is named by storage path, so nothing is
+wrapped: `atomic.load_acquire(cursor[0].tail)` *is*
+`atomic_load_acquire(cursor[0].tail)`, substituted by the module loader, and
+emits the same instructions.
+
+- `atomic.load_<order>`, `atomic.store_<order>`, `atomic.exchange_<order>`,
+  `atomic.compare_exchange_<success>_<failure>`, `atomic.fence_<order>`, and
+  the fetch family `atomic.fetch_add_`, `fetch_sub_`, `fetch_and_`,
+  `fetch_or_`, `fetch_xor_<order>`: the builtins, at exactly the orders the
+  language defines. Fetch operations and exchange return the prior value;
+  compare-exchange returns the observed value.
+- `atomic.fetch_max_u32_relaxed(cells, index, value)` and the `_acq_rel` and
+  `_seq_cst` forms, with `fetch_min_u32`, `fetch_max_u64`, `fetch_min_u64`:
+  the cell `cells[index]` becomes the unsigned maximum (minimum) of its value
+  and `value`; the prior value is returned. Lock-free compare-exchange
+  loops. The `_relaxed` form writes nothing when the cell already holds the
+  result; the other two complete a compare-exchange on every call, so every
+  call is a publication point.
+
+No allocation, no blocking, no dependency. Which carriers a target admits,
+and which operations are wait-free there, is the table in
+`docs/spec/89-atomic.md` §6.
 
 ## Concurrent rings (`import("rings")`)
 
@@ -595,6 +625,36 @@ last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) 
   | .Err(reason) => .Err(reason)
 ```
 
+## Buffered lines (`import("bufio")`)
+
+Use `bufio.split_line(bytes, at_eof)` to read a file or a stream one line at a
+time. It accepts arbitrary bytes, including NUL and invalid UTF-8. The caller
+owns the buffer and chooses how much of a pending line to retain. The splitter
+performs no allocation or copying.
+
+| Result | Caller action |
+| --- | --- |
+| `.Token(line)` | Read `bytes[0:line.end]`, consume `line.advance` bytes, then call `split_line` on the remainder. |
+| `.NeedMore(cursor)` | Retain the whole pending prefix, append new bytes, and call `bufio.resume_line(bytes, cursor, at_eof)`. The cursor skips the bytes already checked. |
+| `.End` | The final buffer is empty and all lines have been consumed. |
+
+LF ends a line. One CR immediately before LF or at the end of the final
+unterminated line is stripped. Adjacent LFs yield empty tokens. An LF at the
+end of input consumes the last line. Empty nonfinal reads leave a pending line
+open. A cursor stays valid when its retained prefix moves to a new allocation.
+Begin with `split_line` whenever you replace or discard that prefix.
+[Go ScanLines](https://pkg.go.dev/bufio#ScanLines)
+
+The compiled example splits a CRLF pair across reads and handles a line longer
+than 64 KiB. Run the generated short-read schedules or the fuzzer with a seed
+to reproduce a failure. [Oak tests](../examples/text/bufio_test.oak)
+
+```sh
+oak test --run '^TestBufio' examples/text
+oak test --sim '^SimBufioShortReads$' --seed 42 --runs 500 examples/text
+oak test --fuzz '^FuzzBufioLines$' --seed 42 --runs 2000 examples/text
+```
+
 ## UTF-8 validation (`import("utf8")`)
 
 `utf8.valid(bytes: []u8): Bool` is the well-formedness predicate of Unicode
@@ -609,7 +669,15 @@ to it in every module build. Measured at 13.1 GB/s beside simdutf's 13.3
 `utf8.locate(bytes: []u8): u32` is its positioned form: the offset of the
 first ill-formed byte, or `len(bytes)` when well-formed — reject fast per
 step, then the scalar decoder from a sequence boundary (`70-strings.md`
-§4a). It agrees with `strings.utf8_first_error` on every input.
+§4a). It agrees with `utf8.first_error` on every input.
+
+The package is a leaf: it imports nothing, and `strings` builds on it
+(`docs/spec/72-utf8.md`). Its scalar operations are `utf8.is_scalar(value)`,
+`utf8.scalar_width(value)`, `utf8.count(src): Result[u32, utf8.Error]`,
+`utf8.first_error(src)`, and `utf8.first_error_at(src, start)`; the
+`strings` names `unicode_is_scalar`, `utf8_width`, `utf8_count`,
+`utf8_validate`, `utf8_first_error`, and `utf8_first_error_at` are derived
+from them.
 
 | Function | Semantics |
 | --- | --- |
@@ -642,6 +710,34 @@ tokens, the hand-written C ceiling, ahead of Vectorscan (0.18) and RE2
 | `Carry`, `carry()` | the state of a stream: the last bytes so far (one less than the longest literal, at most 63) |
 | `feed` | the occurrences ending in one more chunk; the carry advances. Feeds over an input's chunks sum to `count` of the whole |
 
+## Bit operations (`import("bits")`)
+
+`bits` is the leaf of the library: it imports nothing, allocates nothing, and
+every function is total. Each operation names its width; `W` below is `u8`,
+`u16`, `u32`, or `u64` unless noted.
+
+| Function | Result |
+| --- | --- |
+| `bits.count_ones_W(x)` | `u32` number of one bits |
+| `bits.leading_zeros_W(x)`, `bits.trailing_zeros_W(x)` | `u32` zero bits above the highest / below the lowest one bit; the width for zero |
+| `bits.bit_len_W(x)` | `u32` bits needed to represent `x`; 0 for zero |
+| `bits.rotate_left_W(x, count)`, `bits.rotate_right_W(x, count)` | `x` rotated by `count mod width`; `count` is any `u32` |
+| `bits.reverse_bits_W(x)` | the bits in the opposite order |
+| `bits.reverse_bytes_W(x)` | the bytes in the opposite order (`u16`, `u32`, `u64`) |
+| `bits.is_power_of_two_W(x)` | `Bool`; false for zero |
+| `bits.next_power_of_two_W(x)` | `Result[W, Overflow]`: the least power of two at or above `x`, 1 for zero |
+| `bits.add_carry_W(a, b, carry)` | `bits.SumU32` / `SumU64` `{ sum, carry }` (`u32`, `u64`) |
+| `bits.sub_borrow_W(a, b, borrow)` | `bits.DifferenceU32` / `DifferenceU64` `{ difference, borrow }` (`u32`, `u64`) |
+| `bits.mul_wide_W(a, b)` | `bits.ProductU32` / `ProductU64` `{ high, low }` (`u32`, `u64`) |
+
+No count traps: a rotation by zero, by the width, or by `u32(4294967295)` is
+defined, and the zero counts of zero are the width. Carries and borrows are
+`Bool`. `next_power_of_two` reports `Overflow` above `2^(width-1)` instead of
+wrapping to zero. The bodies are portable shift-and-mask definitions that an
+optimizing C compiler selects as `cnt`, `clz`, `rbit`, `rev`, `ror`, `adcs`,
+and `umull`; `docs/spec/74-bits.md` records exactly which, at which
+optimization level, and what is proved.
+
 ## Bytes (`import("bytes")`)
 
 | Function | Result and work |
@@ -649,11 +745,12 @@ tokens, the hand-written C ceiling, ahead of Vectorscan (0.18) and RE2
 | `bytes.copy_into(dst, src)` | `Result[u32,bytes.CopyError]`; copies all bytes in O(length), or returns `DestinationTooSmall` before any write |
 | `bytes.equal(left, right)` | Bool; O(length) when lengths agree; not a cryptographic constant-time comparison |
 | `bytes.find(src, needle)` | `Option[u32]` containing the first matching index; O(length) |
-| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end |
+| `bytes.range_fits(length, offset, width)` | Non-wrapping complete-range predicate; zero width fits at the end. The package spelling of the core prelude's `index_range_fits` |
 | `bytes.fill(dst, value)` | Initializes every byte of the mutable span |
 | `bytes.copy_at(dst, offset, src)` | Whole-source offset copy or atomic `bytes.OutOfBounds` failure |
 | `bytes.move_within(storage, dst, src, count)` | Overlap-safe move within one exclusive span or atomic failure |
-| `bytes.compare(left, right)` | -1, 0, or 1 in unsigned-byte lexicographic order |
+| `bytes.order(left, right)` | The core `Ordering` in unsigned-byte lexicographic order; a shorter equal prefix is `Less` |
+| `bytes.compare(left, right)` | -1, 0, or 1: the integer spelling of `bytes.order` |
 
 Byte functions allocate nothing. Copy requires the normal nonconflicting
 source/destination borrows; it is not an overlapping-memory move primitive.
@@ -661,6 +758,43 @@ The old `ByteRangeError` and `bytes_*` names remain in `import(std)` as
 compatibility spellings derived from the same source until the flat prelude is
 removed; short package names are not leaked into the flat namespace. The
 normative contract and proof status are in `docs/spec/76-bytes.md`.
+
+## Ordering and comparison (`import("cmp")`)
+
+`Ordering: type = Less | Equal | Greater` is declared in the core prelude, so
+`derive.compare`, `bytes.order`, and this package share one type. `cmp` holds
+its operations; it depends on the core only and allocates nothing.
+
+| Function | Result |
+| --- | --- |
+| `cmp.compare(a, b)` | `Ordering` of two machine integers of one type; generic, instantiated per type |
+| `cmp.min(a, b)`, `cmp.max(a, b)` | The lesser and the greater machine integer |
+| `cmp.clamp(x, low, high)` | `min(max(x, low), high)`; total, and `high` when the bounds are inverted |
+| `cmp.reverse(o)` | Exchanges `Less` and `Greater` |
+| `cmp.then(first, second)` | Lexicographic composition: `second` when `first` is `Equal` |
+| `cmp.sign(o)` | -1, 0, or 1 as `i32` |
+| `cmp.is_less(o)`, `is_equal`, `is_greater`, `is_less_or_equal`, `is_greater_or_equal`, `is_not_equal` | The six relations as `Bool` |
+| `cmp.total_f32(a, b)`, `cmp.total_f64(a, b)` | IEEE 754 totalOrder: every NaN and both zeros ordered, `Equal` only for identical bit patterns |
+| `cmp.total_bits_u32(a, b)`, `cmp.total_bits_u64(a, b)` | The same order over stored bit patterns |
+| `cmp.total_key_f32(x)`, `cmp.total_key_f64(x)`, `cmp.total_key_bits_u32(p)`, `cmp.total_key_bits_u64(p)` | The signed integer key whose order is the total order |
+| `cmp.partial_f32(a, b)`, `cmp.partial_f64(a, b)` | `Option[Ordering]` under `<` and `==`; `None` exactly when an operand is NaN |
+
+```oak
+import("cmp")
+
+Version: type = struct { major: u32, minor: u32 }
+
+newer: (a: Version, b: Version): Bool =
+  cmp.is_greater(cmp.then(cmp.compare(a.major, b.major), cmp.compare(a.minor, b.minor)))
+```
+
+The integer operations reject `f32` and `f64` operands at compile time: under
+`<` a NaN has no `Ordering`, so a float comparison names its order,
+`total_*` or `partial_*`. The float intrinsics `min`, `max`, and `abs` are
+unchanged beside the package: its integer `cmp.min` and `cmp.max` are reached
+only through the qualifier. `cmp` is a qualified package only; it is not part
+of `import(std)`. The normative contract, emitted-instruction shapes, and proof
+status are in `docs/spec/84-cmp.md`.
 
 ## Bounded bitsets (`import("bitset")`)
 
@@ -711,6 +845,37 @@ The old `EndianError` and `bytes_read_*` / `bytes_write_*` names remain as
 derived `import(std)` compatibility spellings. See `docs/spec/78-endian.md` for
 the normative contract and proof-directed optimization requirements.
 
+## Integer text (`import("strconv")`)
+
+`strconv` converts machine integers to and from ASCII text in caller-owned
+bytes. It imports nothing, so a package that only needs digits does not pull
+in `strings` and its Unicode tables. Width, signedness, and radix are in every
+name; there is no runtime radix or width.
+
+| Function | Result |
+| --- | --- |
+| `strconv.format_u8` … `format_u64`, `format_i8` … `format_i64` `(dst, offset, value)` | Decimal at `dst[offset]`; `Ok(count)`, or `Err(BufferTooSmall)` with `dst` unchanged |
+| `strconv.format_hex_uN`, `format_hex_upper_uN`, `format_binary_uN` | The same shape in hexadecimal (lower or upper case) and binary, without prefix or leading zeros |
+| `strconv.MAX_DECIMAL_U64`, `MAX_DECIMAL_I32`, `MAX_HEX_U32`, `MAX_BINARY_U8`, … | The exact largest count of each formatter, for sizing a buffer |
+| `strconv.parse_u8` … `parse_u64`, `parse_i8` … `parse_i64`, `parse_hex_u8` … `parse_hex_u64` `(src)` | The whole input as one number: `Ok(value)`, or `Err` of `Empty`, `InvalidDigit(position)`, or `OutOfRange` |
+| `strconv.scan_uN`, `scan_iN`, `scan_hex_uN` `(src, start)` | The longest number at `start`: a record of `value`, `end`, and `Digits`, `NoDigits`, or `OutOfRange` |
+
+A formatter checks that the whole numeral fits before it stores anything, so
+a refused call changes no byte, and the fit check cannot wrap for any `u32`
+offset. A parser accepts digits only, with an optional `-` for the signed
+types: no `+`, whitespace, prefix, or separator. Leading zeros are accepted.
+The value is never wrapped or truncated: a number outside the named type is
+`OutOfRange`, and the first failure in input order is the one reported.
+A scan is the same engine without the requirement that the input end at the
+number; larger parsers use it to consume a field and continue at `end`.
+
+Formatting a value below 2^32 uses only 32-bit division by a constant, and
+parsing uses none, so the package suits 32-bit freestanding targets. The
+`strconv_*`, `Strconv*`, and `STRCONV_*` names are the derived `import(std)`
+compatibility spellings. See `docs/spec/73-strconv.md` for the normative
+contract, the differences from the other digit routines in the library, and
+the proofs.
+
 ## Byte ranges
 
 `bytes.fill(dst, value)` initializes every byte in a mutable span.
@@ -718,9 +883,10 @@ the normative contract and proof-directed optimization requirements.
 `bytes.move_within(storage, dst, src, count)` moves bytes within one exclusive
 span, handling both overlap directions. The latter two return
 `Result[u32,bytes.RangeError]`; `OutOfBounds` leaves all bytes unchanged. A zero
-count permits offsets at the end, but not beyond it. `bytes.compare(left, right)`
-returns -1, 0, or 1 in unsigned-byte lexicographic order, with shorter equal
-prefixes first. None of these functions allocates.
+count permits offsets at the end, but not beyond it. `bytes.order(left, right)`
+returns the core `Ordering` in unsigned-byte lexicographic order, with shorter
+equal prefixes first; `bytes.compare(left, right)` is the same result as -1, 0,
+or 1. None of these functions allocates.
 
 ## Contiguous buffers (`import("buffer")`)
 
@@ -959,7 +1125,7 @@ or safe mode will look at the hook again.
 | Counted list | the same `Link` | `Counted { sentinel, size }` | `counted_init`, `counted_size`, `counted_push_front/back`, `counted_insert_before/after`, `counted_erase`, `counted_pop_front/back`, `counted_splice` |
 | Singly linked list | one `u32` | a sentinel hook | `forward_links_init`, `forward_init`, `forward_push_front`, `forward_insert_after`, `forward_erase_after`, `forward_pop_front`, `forward_erase`, `forward_previous`, `forward_reverse`, `forward_splice_after`, `forward_front`, `forward_next`, `forward_size`, `forward_validate`, `forward_try_*` |
 | FIFO queue | one `u32` | `Queue { head, tail }` | `queue_init`, `queue_push_back`, `queue_push_front`, `queue_pop_front`, `queue_append`, `queue_front/back`, `queue_size`, `queue_validate`, `queue_try_*` |
-| Red-black tree | `TreeNode { key, parent, left, right, meta }`, 24 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
+| Red-black tree (order-statistic) | `TreeNode { key, parent, left, right, meta, count, weight }`, 32 bytes | a header hook | `tree_init`, `tree_node_init`, `rb_insert_equal`, `rb_insert_unique`, `rb_insert_after`, `rb_link_after`, `rb_link_before`, `tree_select`, `tree_rank`, `tree_weight`, `tree_set_weight`, `tree_total_weight`, `rb_erase`, `rb_build_sorted`, `tree_find`, `tree_find_batch`, `tree_lower_bound`, `tree_upper_bound`, `tree_first/last`, `tree_next/prev`, `tree_root`, `tree_size`, `tree_height`, `tree_key`, `tree_is_linked`, `tree_clear`, `tree_clear_unlink`, `tree_validate`, `rb_validate`, `rb_try_*` |
 | Hash set / multiset | `HashNode { hash, next, prev }`, 16 bytes | a `[*]u32` bucket array | `hash_buckets_init`, `hash_node_init`, `hash_mix`, `hash_insert`, `hash_insert_unique`, `hash_erase`, `hash_find`, `hash_find_next`, `hash_count`, `hash_rehash_step`, `hash_rehash_all`, `hash_split_find/insert/insert_unique/erase`, `hash_validate`, `hash_try_*` |
 | Timer wheel | the same `Link`, plus `deadlines: [*]u64` | `Wheel { now, base }` and 257 sentinel hooks | `wheel_init`, `wheel_add`, `wheel_cancel`, `wheel_tick`, `wheel_now` |
 | Addressable min-heap | one `u32` position | `[*]HeapSlot { key, node }`, slot 0 the header | `heap_init`, `heap_push`, `heap_pop`, `heap_top`, `heap_key`, `heap_erase`, `heap_update`, `heap_decrease_key`, `heap_build`, `heap_contains`, `heap_size`, `heap_validate`, `heap_try_*` |
@@ -983,6 +1149,22 @@ missing child, so the color of a missing child reads as black with no test.
 Erase is by index with no search and never moves another element, so
 handles stay valid. In-order iteration uses the parent links: no recursion,
 no stack. Height is at most `2 * log2(n + 1)`.
+
+The tree is an order-statistic tree. Every hook has a weight (1 unless
+set) and the tree keeps the total weight of each subtree in the hook,
+updated on every link, unlink and rotation and checked by `tree_validate`.
+`tree_select(nodes, h, rank)` is the element covering a position and
+`tree_rank(nodes, h, i)` the total weight before an element, both
+O(log n); with unit weights these are index-to-element and
+element-to-index in the in-order sequence. `tree_set_weight` changes one
+hook's weight and fixes its ancestors, so a client that needs positions
+over a subset (the visible elements of an edit sequence) gives the others
+weight 0; one field and one sum serve both, where a "visible" flag would
+need a second count. A tree can also be ordered by position alone: give
+every hook the same key and insert with `rb_link_after(nodes, h, finger,
+i)` (`NIL`: at the front) or `rb_link_before(nodes, h, pos, i)` (`NIL`: at
+the back), which compare no keys. That is a sequence with O(log n) insert,
+erase, select and rank and stable element handles.
 
 The hash set stores the 64-bit hash in the hook and compares hashes only.
 For `u64` keys that makes it an exact map with no comparison step:
@@ -1052,10 +1234,11 @@ ns for a pointer `list_head` in C; erase by handle 19.3 ns against 57.4
 map at 1M (30.7 ns) while insert plus erase is 12 times faster than the
 map; a timer wheel event 16.5 ns against 37.5 ns through the heap. The
 red-black tree is the exception: a pointer-linked C tree of the same
-algorithm is 1.9 times faster in L1 (find 9.8 against 18.9 ns) and 1.3 to
-1.5 times at 1M, from the multiply by the 24-byte hook size on each link
-and one bounds check per level (`benchmarks/stdlib/RESULTS.md`, "Intrusive
-containers", has every row and the experiments).
+algorithm (with no subtree counts) is 1.6 times faster in L1 (find 9.3
+against 15.0 ns, insert 13.5 against 25.5 ns) and about 1.2 to 1.5 times
+at 1M, from one bounds check per level and the count maintenance
+(`benchmarks/stdlib/RESULTS.md`, "Intrusive containers" and "Order-statistic
+tree", has every row and the experiments).
 
 `ring_push`/`ring_pop` (and `rings` between threads) remain the tool for a
 bounded FIFO of small copyable values: they store the values themselves and
@@ -1091,18 +1274,24 @@ Both examples are compiled, interpreted and run by
 | --- | --- | --- | --- | --- |
 | `Link` | 8 | 4 | next 0, prev 4 | 16 |
 | forward list / queue hook, heap position | 4 | 4 | — | 32 |
-| `TreeNode` | 24 | 8 | key 0, parent 8, left 12, right 16, meta 20 | 5.3 |
+| `TreeNode` | 32 | 8 | key 0, parent 8, left 12, right 16, meta 20, count 24, weight 28 | 4 |
 | `HashNode` | 16 | 8 | hash 0, next 8, prev 12 | 8 |
 | `HeapSlot` | 16 | 8 | key 0, node 8 | 8 |
 
 `TestE2EStdlibIntrusiveLayout` pins these with `static_assert` over
 `size_of`, `align_of` and `offset_of`. Overhead per element against the
 pointer designs on a 64-bit target: list 8 bytes (Linux `list_head` and
-Boost `list_member_hook` 16), singly linked 4 (8), tree links and color 16
-(Linux `rb_node` 24, Boost `set_member_hook` 24 or 32), hash chain 8 plus
+Boost `list_member_hook` 16), singly linked 4 (8), tree links, color, subtree count and weight 24
+(Linux `rb_node` 24 and Boost `set_member_hook` 24 or 32, neither with a
+count), hash chain 8 plus
 the cached 8-byte hash (`hlist_node` 16), heap handle 4. The tree hook
 keeps the color in its own word: the `u64` key aligns the hook to 8 bytes,
-so packing the color into a link bit would not shrink it. A tree descent
+so packing the color into a link bit would not shrink it. At 32 bytes a
+link is scaled by a shift instead of a multiply, which is why the hook
+grew from 24 bytes to carry the count and the weight: in L1 the
+order-statistic tree is faster than the 24-byte tree without counts was
+(find 15.0 against 17.8 ns, insert 25.5 against 29.0 ns), and it uses a
+third more memory. A tree descent
 reads one hook per level and nothing else; with the key beside the links a
 level is one cache line at most. Keep payload that is not needed during
 traversal in the element array, and split rarely used payload fields into
@@ -1500,8 +1689,9 @@ hold `len(base) + len(reference) + 1` bytes). `url_query_next(query, begin)`
 iterates `&`-separated `key=value` pairs as ranges; keys and values stay
 percent-encoded — decode them with the `encoding` package's
 `percent_decode`. Properties in `examples/testing/url_test.oak`: a generated
-reference parses back to the ranges it was built from, and dot-segment
-removal is idempotent and leaves no `.` or `..` segment.
+reference parses back to the ranges it was built from, dot-segment
+removal is idempotent and leaves no `.` or `..` segment, and a generated
+IPv6 literal is a host while the same literal damaged is not.
 
 Bracketed hosts accept IPv6 and IPvFuture literals. For IPv6, a single
 `::` can supply one or more missing groups, and a final dotted IPv4 address
@@ -1709,8 +1899,8 @@ DestinationTooSmall` with `path_ok`, `path_written`, `path_failure`,
 f64 and f32 to and from decimal text exactly, with the algorithm Go's
 `strconv` uses on its slow path: an 800-digit decimal in caller storage,
 shifted by powers of two, so no floating-point arithmetic takes part and
-every backend agrees byte for byte with `strconv.FormatFloat` and
-`strconv.ParseFloat`.
+every backend agrees byte for byte with `strconv.FormatFloat`, and with
+`strconv.ParseFloat` wherever that is correctly rounded.
 
 - `float_format(dst, value)` writes the shortest digit string that parses
   back to the same f64, in Go's `'g'`/-1 spelling: the exponent form when
@@ -1733,7 +1923,10 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
   (`float_parse_saturating` returns the signed infinity instead); underflow
   rounds to zero or a subnormal without error. `float_parse_f32` rounds once
   from the decimal to f32 (never through an f64), with the same saturating
-  variant.
+  variant. The value is exact however long the text is: the decimal keeps
+  the first 800 significant digits and whether a later one is nonzero, and
+  the decimal point is placed by every digit read and by the whole exponent,
+  so `1` followed by 800 zeros and `e-800` is 1.
 - Errors are the closed `FloatError = InvalidSyntax | OutOfRange |
   DestinationTooSmall`; every format checks the destination before its
   first store. Unwrappers: `float_ok`/`float_written`/`float_failure` for
@@ -1745,11 +1938,20 @@ every backend agrees byte for byte with `strconv.FormatFloat` and
 rounding to even, `1e23`, the exponent-form threshold, specials, the
 subnormal boundary midpoints, thousand-digit inputs) in every form against
 Go, compiled and interpreted, and a differential test formats and parses
-thousands of random bit patterns, random decimal spellings, and exact
-midpoints between adjacent doubles, comparing every line with `strconv`.
-`examples/testing/float_test.oak` states the round trips as properties.
+thousands of random bit patterns, random decimal spellings, exact midpoints
+between adjacent doubles, and integer parts of more than 800 digits with a
+negative exponent, comparing every line with `strconv`. Where `strconv` is
+no reference (below) the expectation is the exact rational value rounded by
+`math/big`, which the tests show equal to `strconv` everywhere else.
+`examples/testing/float_test.oak` states the round trips as properties, and
+that a decimal parses to the same value wherever its point is written.
 Deviations from Go: digit-separating underscores and hexadecimal floats are
-rejected rather than accepted.
+rejected rather than accepted, and two kinds of text that
+`strconv.ParseFloat` misreads (as of Go 1.27.1) are read exactly. Its slow
+path places the decimal point by the 800 digits it kept, so
+`10000000000000001048576` followed by 778 zeros and `e-778` parses there as
+1.0000000000000001e+21; and it stops reading an exponent at 10000, so `1`
+followed by 9999 zeros and `e-100000` (1e-90001) parses there as 0.1.
 
 ## Unicode normalization
 
@@ -2400,14 +2602,18 @@ uint8_t *buf, size_t len)`, as a pointer and a length for that call
 (`92-ffi.md` §2.5), and returns how many bytes the host took;
 `host_write_all` retries short writes and reports whether every byte went;
 `host_stdout()`/`host_stderr()` are the two descriptors a host is expected
-to tell apart. Hosted builds define the hook over the C library (weak, so a
-harness may still supply its own), a freestanding build takes the kernel's
-or firmware's definition, and a build with neither writes nothing and
-reports zero — the binding goes through a null-checked shim, never the
-weak address itself. Text formatting stays in caller storage (`float`,
-`strings`); this package is the one place a program admits it writes to
-the host. `compiler/e2e_host_test.go` runs it hosted and cross-compiles it
-for a Cortex-M4 with no libc symbol.
+to tell apart. Hosted builds define the hook as `write(2)` on the descriptor
+the caller names (weak, so a harness may still supply its own): nothing is
+buffered, the count is what the host took, and a write the host refuses is
+a negative count, so `host_write_all` is false when a byte did not go. A
+freestanding build takes the kernel's or firmware's definition, and a build
+with neither writes nothing and reports zero — the binding goes through a
+null-checked shim, never the weak address itself. Text formatting stays in
+caller storage (`float`, `strings`); this package is the one place a
+program admits it writes to the host. `compiler/e2e_host_test.go` runs it
+hosted and cross-compiles it for a Cortex-M4 with no libc symbol;
+`host_capabilities_cli_test.go` (`TestHostWriteReportsFailure`) closes and
+fills standard output and writes to descriptor 4.
 
 ## Host capabilities: process inputs, streams and entropy
 
@@ -2460,6 +2666,24 @@ including invalid UTF-8, long arguments — and decides set or unset for a
 named variable with a word, empty, long, raw or `=`-holding value. A zero
 tape is the name alone and nothing set.
 
+### `stream`: the byte-stream contract (`import("stream")`)
+
+`stdlib/stream.oak` is what one read or one write reports
+(`docs/spec/122-stream.md`): a `Transfer` of a count, a `Status` (`Ready`,
+`End`, `Blocked`, `Canceled`, `Failed`, `Stalled`) and a cause, with the
+count and the status together on every outcome. It is freestanding — no
+import, no effect, no allocation — and the two edges below depend on it.
+`read(position, src, dst)` and `write(length, dst, src)` are the in-memory
+realization: a reader over a byte view and a writer into a byte span, each
+with one `u32` of caller state. `Progress` (`begin`, `pending`, `rest`,
+`advance`, `resume`) is the bounded machine behind `read_full(from, dst)`
+and `write_all(into, src)`: it never waits, keeps the exact prefix on every
+stop, cannot overflow, and names a zero-progress answer `Stalled` so no
+loop spins. `Copy` (`copy_begin`, `copy_active`, `copy_writes`,
+`copy_request`, `copy_took`, `copy_gave`) is the same for a copy of at most
+`limit` bytes through scratch the consumer owns. A function literal that
+captures its realization is specialized into a direct call.
+
 ### `streamnative`: the byte-stream edge (`import("streamnative")`)
 
 `stdlib/streamnative.oak` fills a `buffer.Cursor`'s free tail from a
@@ -2468,9 +2692,14 @@ host error, 0 without reading when the tail is full — compact first) and
 drains its live bytes to one (`streamnative_drain`, possibly short;
 `streamnative_drain_all` retries), declaring `Host.Read` and `Host.Write`.
 Reads use the generated `oak_host_read` shim, read(2) with EINTR retried
-behind a weak hook; writes use the host boundary's write hook. A
-freestanding build reads through the firmware's hook or sees end of input.
+behind a weak hook; writes use the host boundary's write hook, write(2) on
+the same terms, so a failed drain is a negative count. A freestanding
+build reads through the firmware's hook or sees end of input.
 The code between parses and formats bytes in the buffers, sans-I/O.
+`streamnative_read(fd, dst)` and `streamnative_write(fd, src)` are the same
+two hooks reported as a `stream.Transfer`: `End` at the end of the input,
+`Failed` with the hook's negative result as the cause, `Stalled` when the
+host took nothing.
 
 ### `streamsim`: simulated streams (`import("streamsim")`)
 
@@ -2479,6 +2708,9 @@ tape-drawn chunks and captures drained output into caller storage, with
 faults from the tape — short reads and writes, EIO, an early end of input —
 one roll in eight among the kinds the mask enables, counted in the
 `StreamSim` ledger. A zero tape delivers whole chunks with no faults.
+`streamsim_read` and `streamsim_write` are the same simulation reported as
+a `stream.Transfer`, with the same draws and ledger; a full capture is
+`End` with the bytes that still fit.
 
 ### `crypto/drbg`: a seedable generator (`import("crypto/drbg")`)
 
@@ -2516,7 +2748,15 @@ a test hands the same code a fixed array and an arena with a failure plan.
 The shims the code generator defines map anonymous pages on macOS and Linux
 (zero and committed lazily), take 64 KiB-aligned zeroed memory from
 wasi-libc's allocator in a WASI module, and call a kernel's weak hooks on a
-freestanding target, failing without them.
+freestanding target, failing without them. A request the host cannot map
+fails and does nothing else. The WASI shim does not leave that to its
+allocator, whose arithmetic near the top of the address space wraps or
+aborts (`docs/spec/90-backend.md` §2a): it asks for no more than
+`PTRDIFF_MAX` less three pages, so a WASI region is smaller than
+2 GiB - 192 KiB, and it frees without writing to it a block that does not
+lie inside the module's memory. `host_capabilities_cli_test.go`
+(`TestPagesMappedAtTheEdge`) asks the host and a WASI module for
+4 GiB - 1 bytes, and a module over an allocator that wraps.
 
 ### `entropysim`: entropy from the tape (`import("entropysim")`)
 
@@ -2830,8 +3070,8 @@ Use `io_op_open_read()` to read an existing file. A missing path completes with 
 
 ## `crdt`: replicated data types (`import("crdt")`)
 
-`stdlib/crdt.oak`, `stdlib/crdt_dots.oak` and `stdlib/crdt_seq.oak` (one
-package; qualified import only) are state-based replicated data types: values that replicas change
+`stdlib/crdt.oak`, `stdlib/crdt_dots.oak`, `stdlib/crdt_seq.oak` and
+`stdlib/crdt_codec.oak` (one package; qualified import only) are state-based replicated data types: values that replicas change
 independently and reconcile with a `merge` that is the join of a
 semilattice, so replicas that have seen the same updates hold the same
 bytes whatever the order or duplication of deliveries. The semantics, the
@@ -2936,6 +3176,27 @@ call that returns one has written nothing.
   `seq_valid(nodes, vv)`. Inserts and delta applications move O(n) words
   in this version (dense arrays); typing at the end by the actor whose ids
   sort last moves none.
+- **Canonical encoding** — one byte format per state type, the same bytes
+  for equal states at every replica whatever their histories, with a
+  decoder that accepts exactly what an encoder writes, checks everything
+  before its first store and never traps
+  ([106-crdt.md](../docs/spec/106-crdt.md) section 14 has the format byte
+  by byte). For each type `T`: `T_encoded_size(state…)` (the exact
+  length), `T_encode(dst, state…)` (bytes written; `Invalid` for a state
+  that is not `T_valid`, `Full` for a short buffer) and `T_decode(state…,
+  src)` (`Invalid` when `src` is not an encoding of the type, then
+  `ShapeMismatch` for another replica count, then `Full`), with `T` one of
+  `gcounter` (also any version vector), `pncounter`, `bcounter`, `lww`
+  (`lww_decode(src)` returns the register), `reg` (a max or min register
+  or a clock: one `u64`), `gset` (a 2P-Set is two), `lwwset`, `dots`
+  (`dots_encode(dst, entries, vv, cloud)`, `dots_decode(entries, vv,
+  cloud, src)` returning `DotSize`: every dot-store type) and `seq`
+  (`seq_encode(dst, nodes, vv)`, `seq_decode(nodes, vv, src)`; the index
+  is rebuilt with `seq_index`). Integers are LEB128; sorted keys are
+  written as gaps. Measured: 1.0 byte per G-Set element with small gaps,
+  4.0 per dot-store entry (16 in memory), 3.9 per node of a typed
+  sequence and 8.5 per node of one edited at random with 63-bit values
+  (40 in memory).
 
 Elements and register values are `u64`, map keys and the values embedded
 in a map `u32` (an entry is 16 bytes; wider map keys need a dot store
@@ -2945,23 +3206,29 @@ generic in its value type (Oak's templates are first-order), a G- or
 PN-Counter embedded in a map (a key removal cannot cover a state without
 dots, so old counts would return: the reset anomaly); for the sequence, an
 order-statistic tree (positions in O(log n)), the FugueMax order,
-tombstone reclamation, a run-length wire format, rich-text marks, a move
-operation and a JSON document type.
+tombstone reclamation, run-length coding in the encoding, rich-text marks,
+a move operation and a JSON document type; and a sync handshake or a
+frontier protocol over the encoding.
 
 Security: a merge accepts any well-formed state, so a replica that can
 submit states can inflate a counter, forge another actor's dots, or pin an
 LWW register with the maximum timestamp. The library checks shapes, actor
 ranges, and overflow, and `gset_valid`, `lwwset_valid`, `dots_valid` and
-`seq_valid` check structure on request; authenticating the sender, binding it to its
+`seq_valid` check structure on request, and the decoders make the same
+checks on bytes before they store anything; authenticating the sender, binding it to its
 actor index, and bounding timestamps are the caller's
 ([106-crdt.md](../docs/spec/106-crdt.md) section 8).
 
 Evidence: differential tests against Go models over generated traces
-(`compiler/e2e_stdlib_crdt*_test.go`), choice-tape properties and a gossip
-simulation (`examples/crdt`), and Lean proofs — over the extraction for the
+(`compiler/e2e_stdlib_crdt*_test.go`), for the encoding against a Go codec
+in both directions, with mutated bytes; choice-tape properties, a gossip
+simulation and one fuzz target per decoder (`examples/crdt`); and Lean
+proofs — over the extraction for the
 counters, registers and clocks, as hand models for the sorted sets, the
 dot store and the sequence's state (the sequence's order is tested and
-model-checked, not proved). [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
+model-checked, not proved), and for the encoding the failure frames over
+the extraction and the round trip of the counters, registers and G-Set on
+a model. [VERIFICATION.md](VERIFICATION.md) lists the theorems and what is
 not proved.
 
 ## The `testing/*` packages

@@ -1,0 +1,37 @@
+Pair: type = struct { a: u8, b: u8 }
+
+false_wide_read: theorem (i: u64) {
+  xs: [2]u8 = [2]u8{11,22}
+  i != u64(4294967296) || xs[i] == u8(11)
+}
+false_signed_read: theorem (i: i64) {
+  xs: [2]u8 = [2]u8{11,22}
+  i != -i64(4294967296) || xs[i] == u8(11)
+}
+guarded_read: theorem (i: i64) {
+  xs: [2]u8 = [2]u8{11,22}
+  i < i64(0) || i >= i64(2) || xs[i] == (i == i64(0) ? u8(11) | u8(22))
+}
+false_pair_read: theorem (i: u64) {
+  xs: [2]Pair = [2]Pair{Pair { a: 1, b: 9 }, Pair { a: 2, b: 8 }}
+  i != u64(4294967297) || xs[i].a == u8(2)
+}
+false_high_store: theorem () {
+  xs: [2]u8 = [2]u8{11,22}
+  i: u64 = u64(4294967297)
+  xs[i] = u8(33)
+  xs[1] == u8(33)
+}
+false_stride_store: theorem () {
+  xs: [2]Pair = [2]Pair{Pair { a: 1, b: 9 }, Pair { a: 2, b: 8 }}
+  v: [*]Pair = span(&xs)
+  v[2147483648].a = u8(33)
+  v[0].a == u8(33)
+}
+valid_store: theorem () {
+  xs: [2]Pair = [2]Pair{Pair { a: 1, b: 9 }, Pair { a: 2, b: 8 }}
+  v: [*]Pair = span(&xs)
+  v[1].a = u8(33)
+  v[1].a == u8(33)
+}
+main: (): i32 = 0

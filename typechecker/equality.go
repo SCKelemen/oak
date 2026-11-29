@@ -217,6 +217,39 @@ func (tc *TypeChecker) RecordFields(name string) ([]string, map[string]Type, boo
 	return record.Order, record.Fields, true
 }
 
+// HasNaturalStructLayout reports whether a named struct uses declaration order
+// and natural alignment throughout its own fields.
+func (tc *TypeChecker) HasNaturalStructLayout(name string) bool {
+	shape, ok := tc.recordDeclaration(name)
+	if !ok || shape.Layout != nil || shape.Token.TokenKind != token.STRUCT {
+		return false
+	}
+	for _, field := range shape.FieldOrder {
+		if field.Align != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// ScalarViewLayout gives the interpreter the checked physical field order
+// and the u32 extent multiplier for this view_as call.
+func (tc *TypeChecker) ScalarViewLayout(call *ast.InvocationExpression) ([]string, int64) {
+	cast, ok := tc.ReinterpretationAt(call.Token)
+	if !ok || len(call.Arguments) != 1 {
+		return nil, 0
+	}
+	view, ok := tc.env.CheckedExpressionType(call.Arguments[0]).(*ArrayType)
+	if !ok || !view.IsSlice {
+		return nil, 0
+	}
+	record, ok := view.ElementType.(*RecordType)
+	if !ok {
+		return nil, 0
+	}
+	return record.Order, cast.Factor
+}
+
 // EqualityTypes lists the named aggregates whose equality functions the
 // program needs: every type an `==`/`!=` compares, closed under the
 // aggregates nested in their payloads and fields.

@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/internal/ice"
 	"github.com/SCKelemen/oak/semir"
 )
 
@@ -2591,6 +2592,9 @@ func executeBodyChunkJoining(fn *Function, sig *ast.FunctionStatement, concrete 
 		exec.joins = joinPoints(fn.Items, labels)
 	}
 	result, effects, reason, ok := exec.runAll(state)
+	if exec.concreteCallTrapped {
+		return trapPath, exec, "", true
+	}
 	if effects != nil {
 		exec.cells, exec.writes, exec.trap = effects.cells, effects.writes, effects.trap
 	}
@@ -2660,6 +2664,8 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
+	tailJumps       []tailJump // non-nil only after tailStepLabels has checked every nonlocal branch
+	checkTailFrame  bool       // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
 	spanReader      spanReader
 	wordOnlyChecked bool
 	wordOnlyRegs    uint32 // GPRs for which only the low word is observable throughout this body
@@ -2771,8 +2777,10 @@ type pathExecutor struct {
 	freshSyms  map[string]int
 	// trap is the condition under which the machine traps (pathEffects.trap
 	// of the whole body): the equivalence is decided outside it.
-	trap      *term
-	callSites int
+	trap                *term
+	callTraps           *term
+	concreteCallTrapped bool
+	callSites           int
 	// notes is the record every path shares (pathNotes): the shift
 	// count guards, read by the verdict's lowering.
 	notes *pathNotes
@@ -3847,6 +3855,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 		}
 		switch instr.Mnemonic {
 		case "ret":
+			if x.checkTailFrame && !tailFrameRestored(state) {
+				return nil, nil, "caller frame or saved register not restored", false
+			}
 			if !x.hasResult {
 				return x.end(unitResult, state)
 			}
@@ -3921,8 +3932,13 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 			state.write(dest, paramTerm(spanBaseName(TableName(sym.Name)), 64))
 			continue
 		case "b", "j":
-			target, ok := x.labels[instr.Operands[0].(Symbol).Name]
+			name := instr.Operands[0].(Symbol).Name
+			target, ok := x.labels[name]
 			if !ok {
+				if x.tailJumps != nil {
+					x.tailJumps = append(x.tailJumps, tailJump{target: name, state: state})
+					return nil, nil, "", true
+				}
 				return nil, nil, "a branch to an unknown label", false
 			}
 			pc = target - 1 // backward: a loop, bounded by the budgets
@@ -4265,7 +4281,7 @@ func (x *pathExecutor) runAll(state *symbolicState) (*term, *pathEffects, string
 	}
 	chains := make([][]*pathNode, len(x.ends))
 	all := make([]int, len(x.ends))
-	var trap *term
+	trap := x.callTraps
 	for k, e := range x.ends {
 		all[k] = k
 		var chain []*pathNode
@@ -5696,6 +5712,13 @@ type oakLowering struct {
 	// machine-trap admission checks. Unlike trapsTracked, it
 	// retains the assembler lowering's loop and value policies.
 	trapDomainTracked bool
+	// importingMachineLoops retains each summarized native callee's header and
+	// body traps in its own induction event. First-iteration projections are
+	// additional source evidence for hoisted guards, not new machine guards.
+	importingMachineLoops bool
+	// projectedTraps records optional first-iteration evidence in a source
+	// scope. Direct guards usually suffice for an unhoisted machine check.
+	projectedTraps map[*term]bool
 	// witnessTrapped: in a witness run (concrete), a trap condition held
 	// on the input — Oak traps there (addTrap). The witness comparisons
 	// skip such an input, and the machine trapping on an input without it
@@ -10179,9 +10202,13 @@ func (lo *oakLowering) lower(expr ast.Expression, width int) (*term, string, boo
 					target = t // a bit move, below
 				case (floatSource || floatTarget) && (op == "trunc" || op == "round" || op == "saturating") && len(e.Arguments) == 1:
 					// A float converted toward zero (trunc: the backend traps
-					// out of range, so the value on the non-trapping paths is
-					// the conversion's; saturating: it saturates, as fcvtz*
-					// does), or a float rounded to another width (round).
+					// out of range, an obligation here, and the value on the
+					// other paths is the conversion's; saturating: it
+					// saturates, as fcvtz* does), or a float rounded to
+					// another width (round).
+					if op == "trunc" && floatSource && !floatTarget {
+						return lo.truncConversion(t, e.Arguments[0], width)
+					}
 					return lo.floatConversion(t, e.Arguments[0], width)
 				case op == "trunc" || op == "bits":
 					target = t
@@ -12486,6 +12513,13 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body (the same term on both sides)%s", fn.Name, note)}
 	}
 
+	// The values read at shared symbolic addresses can be universally
+	// quantified. Equality for all values also holds when those values
+	// are the actual loads from memory.
+	if escalatedNodeBudget() > 0 && decideAbstractingShared(constTerm(1, 1), asmTerm, oakTerm, lowering.declaredWidth, false) {
+		return Verdict{Kind: VerdictProven, Message: fmt.Sprintf("asm unit %s: proven equal to its Oak body for all shared subexpression values%s", fn.Name, note)}
+	}
+
 	// Beyond the linear form: bit-blast both sides. Equal canonical nodes
 	// for every bit is a proof at the bit level; a differing bit gives a
 	// concrete counterexample; exceeding the node budget under every
@@ -12501,9 +12535,16 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		exceeded bool
 	}
 	results := make(chan attempt, len(blasters))
+	// A racer that panics, here or under the escalated budget below, answers
+	// as an order that did not decide, and its panic continues on this
+	// goroutine when the function returns, where a command reports it
+	// (internal/ice).
+	var crash ice.Relay
+	defer crash.Rethrow()
 	for _, bl := range blasters {
 		bl.bdd.stop = &stop
 		go func(bl *blaster) {
+			defer crash.Catch(func() { results <- attempt{exceeded: true} })
 			verdict, exceeded := blastEqual(bl, fn, names, asmTerm, oakTerm, domain, width, note)
 			results <- attempt{verdict, exceeded}
 		}(bl)
@@ -12548,6 +12589,7 @@ func decideEqual(fn *Function, lowering *oakLowering, asmTerm, oakTerm *term, wi
 		processors := make(chan struct{}, runtime.GOMAXPROCS(0))
 		for _, bl := range escalated {
 			go func(bl *blaster) {
+				defer crash.Catch(func() { escalatedResults <- attempt{exceeded: true} })
 				processors <- struct{}{}
 				defer func() { <-processors }()
 				if stopEscalated.Load() {

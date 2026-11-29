@@ -2700,7 +2700,7 @@ through the checker's own idiom — the index in a 32-bit scratch register,
 `cmp wI, wL` then `b.hs <trap>` immediately before the access, then
 `ldr`/`ldrb`/`ldrsh`/`str`/… `[xBase, wI, uxtw #log2(elem)]` — so every
 element access is bounds-checked (out of range traps, as the C backend's
-`oak_index` does), stores need a writable span, and the checker's
+`oak_0index` does), stores need a writable span, and the checker's
 index-fact rule admits the access rather than trusting it. A self-call in
 result position lowers to a loop: the arguments into the parameter slots,
 then a jump to the header after the prologue — constant stack depth, as
@@ -2711,23 +2711,30 @@ result matches the caller's. The caller evaluates arguments in order, restores
 its frame and transfers control with `b`. A function outside the group whose
 entire result is a direct call to a member can enter the group the same way.
 A function whose only calls are such jumps can keep its incoming register
-homes and omit the frame. Both the system
-linker and the Oak linker accept the jump relocation. When the discipline
+homes and omit the frame. When all arguments live in integer registers, the
+backend leaves matching arguments in place and captures values that an
+earlier outgoing move could overwrite. An identity forwarding function
+therefore consists of one branch. Both the system linker and the Oak linker accept the jump relocation. When the discipline
 requires constant stack and a recursive call still needs a new frame, the
 mixed native build uses the portable C trampoline.
 
-For frameless scalar bodies, the native verifier can prove an unconditional
-transfer to one named peer, or a Boolean choice between a return and that
-transfer. The supported signatures use Bool and 32- or 64-bit integers. The
-guard, return and arguments must be total scalar expressions. On every path
-through the forward, register-only machine code the verifier proves the
+For scalar AArch64 bodies, the native verifier can prove a transfer to a
+named peer or a tree of Boolean choices whose leaves return a value or
+transfer to a peer. Different leaves can enter the same peer with different
+arguments. The supported signatures use Bool and 32- or 64-bit integers.
+Guards, return values and arguments must be total scalar expressions. On every path
+through the forward machine code the verifier proves the
 choice of exit, the full ABI return word or every outgoing argument in order.
 It models the upper 32 bits of incoming word registers as unspecified and
-checks Boolean results and arguments across the entire low word. The verdict
-records the peer as a dependency. Closing those dependencies in the verified
-profile proves each successive transition, including in a cycle, without a
-termination assumption. Framed transfers and ordinary calls into recursion
-remain outside this rule.
+checks Boolean results and arguments across the entire low word. A body can
+allocate one 16-byte-aligned frame and access its private slots at fixed
+offsets. At each return and tail transfer the verifier checks the entry stack
+pointer, the full values of x19–x29 and the caller's return address in x30.
+An ordinary call inside the frame can invoke a scalar integer helper whose
+Oak body is a single total expression over its parameters and constants.
+The verdict records every peer and each summarized helper as dependencies.
+Closing these dependencies in the verified profile proves each successive
+transition, including in a cycle, without a termination assumption.
 
 The verifier now drops a path that ends in `brk`
 from the fork that reached it (the Oak body traps on the same inputs:
@@ -4425,7 +4432,7 @@ against a constant register (`li`) proves `idx < K`; the fall-through of
 element size makes `r` the address of one element — a region of `2^s`
 bytes, writable iff the span is; `r` may be the base register itself (the
 write forgets the span, the region takes its place). GCC's shape for the
-prelude's `oak_index` at `-O1` is admitted as well: `bgeu idx, len` on the
+prelude's `oak_0index` at `-O1` is admitted as well: `bgeu idx, len` on the
 *raw* pair, with both registers unmodified widened `u32` parameters (the
 index a scalar, the length a span's), proves the low halves' order
 (`index_guard_widened`: sign extension preserves the unsigned order of
@@ -4740,7 +4747,7 @@ guarded idiom right before the memory instruction: the index zero-extended
 (a canonical u32 is sign-extended; the guard compares 64-bit values), `bgeu
 idx, n, trap`, `slli` by the element's log, `add` to the bound base, then
 `lw`/`lh`/`lhu`/`lb`/`lbu`/`ld` (or `sw`/`sh`/`sb`/`sd` through a writable
-span) at offset 0 — so an index at or past the length traps as `oak_index`
+span) at offset 0 — so an index at or past the length traps as `oak_0index`
 does and the checker's own rule admits the access. `len(v)` is `sext.w` of
 the normalized length. A span kernel is a leaf on this lane for now: a
 call clobbers the bound pair and the checker keys the span's facts on it
@@ -5284,14 +5291,41 @@ is unguarded on the machine's path and guarded by `ok` on the Oak side,
 and the two agree exactly there (the OS pilot's `alloc_table`). A callee's
 loop taken from its Oak body at a call summary is reached where the
 machine's path reached the call and the callee's own arm holds, and the
-premises assume both (`walk_leaf` calling `alloc_table` under `create`) —
-for a loop that stores, whose entry memories agree only there. A callee
-loop that stores nothing carries no reach condition and its reach is not
-compared: the two sides hold the same summary of the same body, its values
-couple by identity, and the call's result stands under each side's own
-path in the terms the verdict compares. Carrying the caller's path — a
-select over sixteen lanes in `literals.oak`'s `verify_first` — into every
-premise of the nest cost the proof five seconds of six (2026-09-23). A loop proof is first tried with every
+proof checks that the machine and source reach the same iterations. A
+read-only callee can still trap on a span read or assertion. The caller
+checks the callee's entry traps at its invocation guard and phase, and the
+loop's header and body traps at the corresponding induction phases.
+The induction rule replays the entry test over symbolic loop variables and
+therefore requires a header that preserves storage, including on the final
+false test. Assertions and read-only span predicates can qualify. A loop
+whose condition mutates a caller local, package cell, or span stays outside
+induction. A bounded loop that fully unrolls executes every test directly.
+For an opaque pure call the complete input tuple also determines an
+uninterpreted trap bit. A skipped call supplies no source trap.
+
+Two reductions bound the cost of checking these guards. A common typed
+subexpression can be replaced by one fresh input in the query. A proof
+for every assignment includes the assignment of its original value
+(`Oak.Uninterpreted.instantiate_shared`). Small positive Boolean trap
+formulas may be distributed into cases. Each feasible machine case must
+imply a source case at the same entry (`Oak.TrapDomainAdmission.guard_cases_exact`,
+`guard_coverage`). Before the case split, the checker simplifies guards
+under the source entry facts. It tries direct source checks before adding
+optional first-iteration evidence to cover a hoisted guard. Proving coverage
+against either subset suffices. A caller path that includes a disjunction of callee
+traps can also be checked one alternative at a time under the other
+path facts. Every alternative must establish a source trap. The path
+checker shares its 511-visit allowance across conditional and
+disjunctive branches. With an escalated verification budget, the result
+and written values can be checked for every value of a shared typed
+subexpression. This lets two copies of a page-table walk agree without
+constructing a diagram for the address of each shared load. Masks with a
+clear low bit discard a comparison result at every register width
+(`Oak.BitwiseCanonical.comparison_and_high_mask`). The Go
+lowering, normalization and equality decisions remain implementation
+obligations.
+
+A loop proof is first tried with every
 loop's reach condition — the Oak arm it sits in, the machine's path to
 the call it came through — replaced in the coupling's premises by a
 fresh one-bit symbol, under a sixteenth of the proof's allowances
@@ -5915,7 +5949,11 @@ do (`20-types.md`), the float operations round once per lane as the
 scalar operators do — so the blocked map is the element-wise map for any
 function of the elements (`Oak.Map.blocked_eq`, `block_eq`); nothing
 reassociates, no fact of the body is required, and the remainder loop is
-the source loop itself. The lowering sees the rewritten body and the
+the source loop itself. An in-place map may also use `while i < n`
+after `n: u32 = len(a)` or `n := len(a)` in the same block. Only a
+constant declaration of the induction variable may separate the bound
+from the loop. The recognized loop body updates the index and span
+elements, preserving the captured extent. The lowering sees the rewritten body and the
 verifier proves the assembly against it: the two loops coupled
 inductively and the span memory of `dst` compared after them (§9 "Span
 memories through loops", "Loops that never ran keep the entry memory",
@@ -10640,6 +10678,11 @@ own entry condition (`entryCondition`: the continue test at the header
 values): a loop that does not run leaves every variable and memory at
 its header, as the unreached loop does. The rule is tried in both
 directions after the direct comparison fails, under the same premise.
+When the machine enters a header the source skips, the checker also proves
+that the machine's first header cannot trap on that path. A zero body count
+still permits a header assertion to fail. The phase rule on the remaining
+paths composes with this check in
+`Oak.TrapDomainAdmission.admit_extra_machine_entry`.
 
 **Loops that never ran keep their variables (2026-09-16).** The scalar
 counterpart: the Oak side's summary of a loop leaves each variable at

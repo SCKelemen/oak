@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/internal/wasmtest"
 )
 
 // Host capabilities (docs/notes/host-capabilities-2026-11.md): every host
@@ -212,6 +214,208 @@ func TestStreamEdgesPipeThroughAPureCore(t *testing.T) {
 	if out, code := runWith(t, input, os.Environ(), wasmtime, "run", module); out != strings.ToUpper(input) || code != 0 {
 		t.Fatalf("WASI pipe: exit %d, %d bytes out for %d in", code, len(out), len(input))
 	}
+}
+
+// writeFailureApp writes five bytes to standard output and exits 0 only when
+// the host took them all (docs/notes/v1-review-2026-11/stdlib-hosted.md, F1).
+const writeFailureApp = `import("host")
+
+main: (): i32 {
+  host.host_write_all(host.host_stdout(), str_bytes("hello")) ? i32(0) | i32(1)
+}
+`
+
+// descriptorApp copies descriptor 3 to descriptor 4 through a cursor and
+// writes a line to descriptor 4 (the same review, F6). Its exit status has a
+// bit for each thing that went wrong: 1 the copy, 2 the line, and 4 and 8 a
+// read and a write on values that are not descriptors, which narrowed to 32
+// bits would be standard input and standard output.
+const descriptorApp = `import("buffer")
+import("host")
+import("streamnative")
+
+main: (): i32 {
+  cur: [1]buffer.Cursor
+  c: [*]buffer.Cursor = span(&cur)
+  buffer.reset(c)
+  store: [256]u8
+  got: i64 = streamnative.streamnative_fill(c, span(&store), i64(3))
+  copied: Bool = got > i64(0) && streamnative.streamnative_drain_all(c, view(&store), i64(4))
+  wrote: i64 = host.host_write(i64(4), text_literal("host_write to descriptor 4\n"))
+  stray_read: i64 = streamnative.streamnative_fill(c, span(&store), i64(4294967296))
+  stray_write: i64 = host.host_write(i64(4294967297), text_literal("not standard output\n"))
+  (copied ? i32(0) | i32(1)) + (wrote > i64(0) ? i32(0) | i32(2)) + (stray_read < i64(0) ? i32(0) | i32(4)) + (stray_write < i64(0) ? i32(0) | i32(8))
+}
+`
+
+// wasiWriteHost runs a WASI preview 1 command whose descriptor 1 takes at
+// most two bytes for each fd_write and fails with ENOSPC (51) once it has
+// taken as many bytes as the second argument says; every other descriptor is
+// EBADF (8) and every other import ENOSYS (52). It prints the exit status
+// and the bytes descriptor 1 took.
+const wasiWriteHost = `
+const args = typeof Deno === "undefined" ? process.argv.slice(1) : Deno.args;
+const bytes = Uint8Array.from(atob(args[0]), c => c.charCodeAt(0));
+const room = Number(args[1]);
+let memory, taken = "", status = "none";
+const wasi = {
+  proc_exit(code) { status = code; throw wasi; },
+  fd_write(fd, iovs, count, nwritten) {
+    if (fd !== 1) return 8;
+    const view = new DataView(memory.buffer);
+    let n = 0;
+    for (let i = 0; i < count && n === 0; i++) {
+      const base = view.getUint32(iovs + 8 * i, true), len = view.getUint32(iovs + 8 * i + 4, true);
+      if (len === 0) continue;
+      if (taken.length >= room) return 51;
+      n = Math.min(len, 2, room - taken.length);
+      taken += String.fromCharCode(...new Uint8Array(memory.buffer, base, n));
+    }
+    view.setUint32(nwritten, n, true);
+    return 0;
+  },
+};
+const command = new WebAssembly.Module(bytes);
+const imports = {};
+for (const imp of WebAssembly.Module.imports(command)) {
+  (imports[imp.module] ??= {})[imp.name] = wasi[imp.name] ?? (() => 52);
+}
+try {
+  const instance = new WebAssembly.Instance(command, imports);
+  memory = instance.exports.memory;
+  instance.exports._start();
+  status = 0;
+} catch (e) {
+  if (e !== wasi) throw e;
+}
+console.log(status + " " + taken);`
+
+// exitWithStdout runs name with descriptor 1 set to stdout, closed when
+// stdout is nil, and returns the exit status.
+func exitWithStdout(t *testing.T, stdout *os.File, name string, args ...string) int {
+	t.Helper()
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer null.Close()
+	process, err := os.StartProcess(name, append([]string{name}, args...), &os.ProcAttr{Files: []*os.File{null, stdout, os.Stderr}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	timer := time.AfterFunc(30*time.Second, func() { _ = process.Kill() })
+	defer timer.Stop()
+	state, err := process.Wait()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return state.ExitCode()
+}
+
+// A write the host refuses is a failure the program sees, and bytes go to
+// the descriptor the program names: the hosted hook is write(2) on that
+// descriptor and returns its result (docs/spec/90-backend.md §2a).
+func TestHostWriteReportsFailure(t *testing.T) {
+	app := writeApp(t, "writefailure", writeFailureApp)
+	binary := filepath.Join(t.TempDir(), "writefailure")
+	if code, out := oak(t, "build", "-o", binary, app); code != 0 {
+		t.Fatalf("build exited %d\n%s", code, out)
+	}
+	if out, code := runWith(t, "", []string{}, binary); out != "hello" || code != 0 {
+		t.Fatalf("open standard output: output %q exit %d, want hello and exit 0", out, code)
+	}
+	if code := exitWithStdout(t, nil, binary); code != 1 {
+		t.Errorf("standard output closed: exit %d, want 1", code)
+	}
+	readOnly, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	if code := exitWithStdout(t, readOnly, binary); code != 1 {
+		t.Errorf("standard output opened for reading only: exit %d, want 1", code)
+	}
+	// Linux has a device that is always full.
+	if full, err := os.OpenFile("/dev/full", os.O_WRONLY, 0); err == nil {
+		defer full.Close()
+		if code := exitWithStdout(t, full, binary); code != 1 {
+			t.Errorf("standard output on /dev/full: exit %d, want 1", code)
+		}
+	}
+
+	copier := filepath.Join(t.TempDir(), "descriptors")
+	descriptors := writeApp(t, "descriptors", descriptorApp)
+	if code, out := oak(t, "build", "-o", copier, descriptors); code != 0 {
+		t.Fatalf("build exited %d\n%s", code, out)
+	}
+	const sent = "bytes that arrived on descriptor 3\n"
+	work := t.TempDir()
+	if err := os.WriteFile(filepath.Join(work, "in"), []byte(sent), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.Open(filepath.Join(work, "in"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	sink, err := os.Create(filepath.Join(work, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, copier)
+	cmd.Stdin = strings.NewReader("standard input\n")
+	cmd.ExtraFiles = []*os.File{source, sink} // descriptors 3 and 4
+	stdout, err := cmd.Output()
+	arrived, readErr := os.ReadFile(filepath.Join(work, "out"))
+	if err != nil || readErr != nil || len(stdout) != 0 || string(arrived) != sent+"host_write to descriptor 4\n" {
+		t.Errorf("descriptors: %v, %v; standard output %q, descriptor 4 %q", err, readErr, stdout, arrived)
+	}
+
+	// Under WASI the hook is wasi-libc's write over fd_write. This host's
+	// descriptor 1 takes two bytes at a time, so each count is short and
+	// host_write_all carries on; then it fails after three bytes, and at once.
+	t.Run("wasip1", func(t *testing.T) {
+		requireWASIZig(t)
+		engine := wasmtest.Require(t)
+		module := filepath.Join(t.TempDir(), "writefailure.wasm")
+		if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, app); code != 0 {
+			t.Fatalf("WASI build exited %d\n%s", code, log)
+		}
+		data, err := os.ReadFile(module)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct{ room, want string }{{"5", "0 hello\n"}, {"3", "1 hel\n"}, {"0", "1 \n"}} {
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			out, err := engine.Command(ctx, wasiWriteHost, base64.StdEncoding.EncodeToString(data), c.room).CombinedOutput()
+			cancel()
+			if err != nil || string(out) != c.want {
+				t.Errorf("room for %s bytes: %v, %q, want %q", c.room, err, out, c.want)
+			}
+		}
+	})
+	// Wasmtime opens no descriptor past 2 for a command without preopened
+	// directories, so the copy and the line both fail (1 + 2) and nothing
+	// reaches standard output.
+	t.Run("wasmtime", func(t *testing.T) {
+		wasmtime := wasmtimeOrSkip(t)
+		dir := t.TempDir()
+		module, copierModule := filepath.Join(dir, "writefailure.wasm"), filepath.Join(dir, "descriptors.wasm")
+		for path, source := range map[string]string{module: app, copierModule: descriptors} {
+			if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", path, source); code != 0 {
+				t.Fatalf("WASI build exited %d\n%s", code, log)
+			}
+		}
+		if out, code := runWith(t, "", os.Environ(), wasmtime, "run", module); out != "hello" || code != 0 {
+			t.Errorf("WASI open standard output: output %q exit %d, want hello and exit 0", out, code)
+		}
+		if out, code := runWith(t, "standard input\n", os.Environ(), wasmtime, "run", copierModule); out != "" || code != 3 {
+			t.Errorf("WASI descriptors: output %q exit %d, want no output and exit 3", out, code)
+		}
+	})
 }
 
 // hmacDRBG is an independent HMAC_DRBG (NIST SP 800-90A Rev. 1 §10.1.2)
@@ -422,7 +626,12 @@ func TestEntropySeedsAGeneratorAtTheEdge(t *testing.T) {
 
 // pagesApp maps a megabyte at the edge, owns it as a Buffer, and hands a
 // core that forbids Memory.Allocate an arena over it; the memory arrives
-// zeroed and goes back to the host.
+// zeroed and goes back to the host. Then it asks for the two regions of
+// docs/notes/v1-review-2026-11/stdlib-hosted.md, F5: 4 GiB - 1 bytes, the
+// most a Buffer holds, and 4 GiB - 128 KiB. It exits 0 when the host
+// refuses both, 3 when a region it was granted held that many zeroed bytes
+// from the first to the last and went back, 1 when the megabyte went wrong,
+// and 2 when a granted region was not whole.
 const pagesApp = `import("arena")
 import("pagesnative")
 
@@ -454,6 +663,33 @@ expected: (n: u32): u64 {
 
 ends_zero: (bytes: []u8): Bool = bytes[0] == u8(0) && bytes[len(bytes) - u32(1)] == u8(0)
 
+// ends_hold writes the first and the last byte of a region and reads them
+// back.
+ends_hold: (bytes: [*]u8): Bool {
+  last: u32 = len(bytes) - u32(1)
+  bytes[0] = u8(1)
+  bytes[last] = u8(2)
+  bytes[0] == u8(1) && bytes[last] == u8(2)
+}
+
+// edge asks for a region and returns 0 when the host refuses, 1 when it
+// hands over that many zeroed bytes, the program's from the first to the
+// last, and takes them back, and 2 for any other answer.
+edge: (size: u32): i32 {
+  okb: [1]Bool
+  p: c.Ptr = pagesnative.pagesnative_map(size, span(&okb))
+  answer: i32 = i32(0)
+  okb[0] ? {
+    unsafe {
+      heap: Buffer[u8] = c.own[u8](p, size)
+      whole: Bool = len(heap) == size && ends_zero(view(&heap)) && ends_hold(span(&heap))
+      freed: Bool = pagesnative.pagesnative_unmap(c.disown(heap), size)
+      answer = whole && freed ? i32(1) | i32(2)
+    }
+  }
+  answer
+}
+
 main: (): i32 {
   okb: [1]Bool
   size: u32 = u32(1048576)
@@ -472,27 +708,98 @@ main: (): i32 {
   }
   refused: [1]Bool
   _ = pagesnative.pagesnative_map(u32(0), span(&refused))
-  okb[0] && zeroed && freed && !refused[0] && got == expected(u32(65536)) ? i32(0) | i32(1)
+  largest: i32 = edge(u32(4294967295))
+  near: i32 = edge(u32(4294836224))
+  status: i32 = i32(0)
+  largest != i32(0) || near != i32(0) ? { status = i32(3) }
+  largest == i32(2) || near == i32(2) ? { status = i32(2) }
+  !(okb[0] && zeroed && freed && !refused[0] && got == expected(u32(65536))) ? { status = i32(1) }
+  status
 }
 `
 
+// unmappableApp asks a WASI module for three lengths it cannot map and
+// exits 0 when each is refused: 4 GiB - 1, 2 GiB, and 2 GiB - 256 KiB, the
+// one of them that the shim passes on to its allocator.
+const unmappableApp = `import("pagesnative")
+
+refused: (size: u32): Bool {
+  ok: [1]Bool
+  _ = pagesnative.pagesnative_map(size, span(&ok))
+  !ok[0]
+}
+
+main: (): i32 {
+  refused(u32(4294967295)) && refused(u32(2147483648)) && refused(u32(2147221504)) ? i32(0) | i32(1)
+}
+`
+
+// wrappingAllocator stands in for the allocators zig ships for WASI, which
+// do not answer a length near the top of the address space cleanly
+// (docs/spec/90-backend.md §2a). Included ahead of the generated C, it takes
+// posix_memalign's place there. Where the length and the alignment, rounded
+// up to a page, are no increment sbrk can express, it traps, as emmalloc
+// does through wasi-libc's sbrk. Above a megabyte it reports success for a
+// block of 64 KiB, as emmalloc and zig 0.16's allocator do for a block that
+// is too small once their size arithmetic has wrapped.
+const wrappingAllocator = `#define _DEFAULT_SOURCE 1
+#include <stdint.h>
+#include <stdlib.h>
+static int oak_test_memalign(void **out, size_t alignment, size_t n) {
+  if (n > (size_t)PTRDIFF_MAX - alignment - 65535) { __builtin_trap(); }
+  return posix_memalign(out, alignment, n > 1048576 ? 65536 : n);
+}
+#define posix_memalign oak_test_memalign
+`
+
+// Every target answers the largest requests cleanly: it refuses, or it
+// hands over the whole region, and it never traps or grants a length it
+// wrapped (docs/spec/90-backend.md §2a).
 func TestPagesMappedAtTheEdge(t *testing.T) {
 	app := writeApp(t, "pages", pagesApp)
 	binary := filepath.Join(t.TempDir(), "pages")
 	if code, out := oak(t, "build", "-o", binary, app); code != 0 {
 		t.Fatalf("build exited %d\n%s", code, out)
 	}
-	if out, code := runWith(t, "", []string{}, binary); code != 0 {
-		t.Fatalf("pages: exit %d\n%s", code, out)
+	// A 64-bit host has the address space for both regions, so it may grant
+	// them (3) or refuse them (0).
+	if out, code := runWith(t, "", []string{}, binary); code != 0 && code != 3 {
+		t.Fatalf("pages: exit %d, want 0 or 3\n%s", code, out)
 	}
-	wasmtime := wasmtimeOrSkip(t)
+	requireWASIZig(t)
 	module := filepath.Join(t.TempDir(), "pages.wasm")
 	if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, app); code != 0 {
 		t.Fatalf("WASI build exited %d\n%s", code, log)
 	}
-	if out, code := runWith(t, "", os.Environ(), wasmtime, "run", module); code != 0 {
-		t.Fatalf("WASI pages: exit %d\n%s", code, out)
+	// A wasm32 module's 4 GiB hold the module as well, so there a grant of
+	// either region is a wrapped length and the refusal is the only clean
+	// answer. The program asks nothing of its host but proc_exit, so without
+	// Wasmtime it runs under the JavaScript engine's minimal host.
+	if status := runWASIModule(t, module); status != 0 {
+		t.Fatalf("WASI pages: exit status %d, want 0", status)
 	}
+	// Whichever allocator the toolchain ships, the shim neither asks it for
+	// a length it cannot take from the host nor believes a block that does
+	// not hold the length.
+	t.Run("wrapping allocator", func(t *testing.T) {
+		header := filepath.Join(t.TempDir(), "wrapping.h")
+		if err := os.WriteFile(header, []byte(wrappingAllocator), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if strings.ContainsAny(header, " \t\n") {
+			t.Skipf("OAK_CFLAGS is split at white space, which %q contains", header)
+		}
+		t.Setenv("OAK_CC", "zig")
+		t.Setenv("OAK_CFLAGS", "cc --target=wasm32-wasi -Wl,--strip-debug -include "+header)
+		t.Setenv("OAKCACHE", "off") // the build cache's key does not cover the header's bytes
+		module := filepath.Join(t.TempDir(), "unmappable.wasm")
+		if code, log := oak(t, "build", "--target", "wasip1/wasm32", "-o", module, writeApp(t, "unmappable", unmappableApp)); code != 0 {
+			t.Fatalf("WASI build exited %d\n%s", code, log)
+		}
+		if status := runWASIModule(t, module); status != 0 {
+			t.Fatalf("WASI unmappable: exit status %d, want 0", status)
+		}
+	})
 }
 
 // The simulated realizations under `oak test`: the same tape draws the same
@@ -507,6 +814,7 @@ import("crypto/drbg")
 import("entropysim")
 import("process")
 import("processsim")
+import("stream")
 import("streamsim")
 import(testing)
 
@@ -590,6 +898,74 @@ PropertyStreamSimLosesNothing: (data: []u8): () {
     i = i + u32(1)
   }
   test_check(ok, u32(8302))
+}
+
+// 8310 read_full and write_all over the simulated transfers keep the exact
+// prefix through every fault (docs/spec/122-stream.md section 5): an error
+// is resumed from the count it reported, an early end stops the read, a
+// full capture stops the write, and the bytes are the script's, in order.
+stream_code: (s: stream.Status): u32 = s ? | .Ready => u32(0) | .End => u32(1) | .Blocked => u32(2) | .Canceled => u32(3) | .Failed => u32(4) | .Stalled => u32(5)
+
+PropertyStreamTransfersKeepPrefix: (data: []u8): () {
+  script: [40]u8
+  i: u32 = u32(0)
+  while i < u32(40) {
+    script[i] = u8_trunc_u32((i * u32(13) + u32(5)) & u32(255))
+    i = i + u32(1)
+  }
+  t: [1]TestChoices
+  choices: [*]TestChoices = span(&t)
+  choices[0] = TestChoices { offset: u32(0) }
+  si: [1]streamsim.StreamSim
+  so: [1]streamsim.StreamSim
+  sim_in: [*]streamsim.StreamSim = span(&si)
+  sim_out: [*]streamsim.StreamSim = span(&so)
+  sim_in[0] = streamsim.streamsim_new()
+  sim_out[0] = streamsim.streamsim_new()
+  got: [40]u8
+  capture: [32]u8
+  ok: Bool = true
+  total: u32 = u32(0)
+  ended: Bool = false
+  rounds: u32 = u32(0)
+  while ok && !ended && total < u32(40) && rounds < u32(1000) {
+    rounds = rounds + u32(1)
+    want: u32 = u32(40) - total < u32(16) ? u32(40) - total | u32(16)
+    p: stream.Progress = stream.begin(want)
+    while stream.pending(p) {
+      p = stream.advance(p, streamsim.streamsim_read(sim_in, view(&script), span(&got)[total + p.done:total + want], u32(7), choices, data))
+    }
+    status: u32 = stream_code(p.status)
+    ok = streamsim.streamsim_captured(sim_in) == total + p.done && (status == u32(0) && stream.complete(p) || status == u32(1) || status == u32(4) && p.cause == i32(0) - i32(5))
+    ended = status == u32(1)
+    total = total + p.done
+  }
+  ok = ok && rounds < u32(1000) && (total == u32(40) || sim_in[0].early_ends == u32(1))
+  i = u32(0)
+  while ok && i < u32(40) {
+    ok = got[i] == (i < total ? script[i] | u8(0))
+    i = i + u32(1)
+  }
+  sent: u32 = u32(0)
+  full: Bool = false
+  while ok && !full && sent < total && rounds < u32(2000) {
+    rounds = rounds + u32(1)
+    q: stream.Progress = stream.begin(total - sent)
+    while stream.pending(q) {
+      q = stream.advance(q, streamsim.streamsim_write(sim_out, span(&capture), view(&got)[sent + q.done:total], u32(7), choices, data))
+    }
+    status: u32 = stream_code(q.status)
+    ok = streamsim.streamsim_captured(sim_out) == sent + q.done && (status == u32(0) && stream.complete(q) || status == u32(1) || status == u32(4) && q.cause == i32(0) - i32(5))
+    full = status == u32(1)
+    sent = sent + q.done
+  }
+  ok = ok && rounds < u32(2000) && sent == (total < u32(32) ? total | u32(32)) && (!full || sent == u32(32))
+  i = u32(0)
+  while ok && i < sent {
+    ok = capture[i] == script[i]
+    i = i + u32(1)
+  }
+  test_check(ok, u32(8310))
 }
 
 seeded_token: (data: []u8, out: [*]u8): Bool {
@@ -708,7 +1084,7 @@ func TestSimulatedHostCapabilities(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("oak test exited %d\n%s", code, out)
 	}
-	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
+	for _, name := range []string{"PropertyProcessSimReplays", "TestProcessSimZeroTape", "PropertyStreamSimLosesNothing", "PropertyStreamTransfersKeepPrefix", "PropertyEntropySimReplays", "TestEntropySimUnavailable", "TestEveryAllocationFailure", "PropertyAllocationFailurePlan"} {
 		if !strings.Contains(out, "PASS "+filepath.Join(dir, name)+" (") {
 			t.Fatalf("%s did not pass\n%s", name, out)
 		}

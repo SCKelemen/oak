@@ -3914,17 +3914,18 @@ func (g *generator) resultRecordInto(expr ast.Expression, outs []int) error {
 	return nil
 }
 
-// frameSize is the frame in bytes: the [x29, x30] pair when the body
-// calls, the slots, rounded up to 16.
+// frameSize includes the outgoing arguments, saved registers and local slots.
+// Only the end of the frame may be trimmed: slot and vector offsets have
+// already been emitted relative to the reserved GPR save area.
 func (g *generator) frameSize() int64 {
-	// saveArea is provisioned conservatively before lowering when a function
-	// has scalar parameters. A leaf whose values all remain in their argument
-	// registers consumes none of that reservation and needs no stack movement.
-	if !g.hasCalls && g.usedCallee == 0 && g.usedCalleeV == 0 && g.nslots == 0 &&
-		len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
-		return 0
+	end := g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots
+	if g.nslots == 0 && g.usedCalleeV == 0 && len(g.stackParams) == 0 && len(g.frameObjects) == 0 {
+		if !g.hasCalls && g.usedCallee == 0 {
+			return 0
+		}
+		end = g.saveBase() + 8*int64(g.usedCallee)
 	}
-	return (g.saveBase() + g.saveArea + g.saveAreaV + 8*g.nslots + 15) / 16 * 16
+	return (end + 15) / 16 * 16
 }
 
 // saveBaseV is the frame offset of the d8–d15 save area: past the
@@ -7369,7 +7370,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 				op = "lsr"
 			}
 			g.emit(op, reg(l, typ), reg(l, typ), imm(count))
-			g.normalize(l, typ)
+			if e.Operator == "<<" {
+				g.normalize(l, typ)
+			}
 			return l, nil
 		}
 		r, err := g.expr(e.Right, &typ)
@@ -7386,7 +7389,9 @@ func (g *generator) infix(e *ast.InfixExpression, typ scalar) (int, error) {
 		}
 		g.emit(op, reg(l, typ), reg(l, typ), reg(r, typ))
 		g.release(r)
-		g.normalize(l, typ)
+		if e.Operator == "<<" {
+			g.normalize(l, typ)
+		}
 		return l, nil
 	}
 	// Strength reduction (Lane.Strength, docs/spec/90-backend.md §16): a
@@ -7602,9 +7607,10 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 	if left.Operator != ">>" || right.Operator != "<<" {
 		return nil, 0, false
 	}
-	rightCount, rightConst := constantValue(left.Right)
-	leftCount, leftConst := constantValue(right.Right)
-	if !rightConst || !leftConst || rightCount <= 0 || rightCount >= int64(typ.bits) || rightCount+leftCount != int64(typ.bits) {
+	rightCount, rightConst := g.constantOperand(left.Right, typ)
+	leftCount, leftConst := g.constantOperand(right.Right, typ)
+	width := uint64(typ.bits)
+	if !rightConst || !leftConst || rightCount == 0 || rightCount >= width || leftCount != width-rightCount {
 		return nil, 0, false
 	}
 	x := left.Left
@@ -7616,7 +7622,7 @@ func (g *generator) rotate(e *ast.InfixExpression, typ scalar) (ast.Expression, 
 			return nil, 0, false
 		}
 	}
-	return x, rightCount, true
+	return x, int64(rightCount), true
 }
 
 func (g *generator) operand(expr ast.Expression, typ scalar, following ...ast.Expression) (int, bool, error) {
@@ -8440,6 +8446,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		args = append(args, a)
 	}
+	// Sibling calls use only scalar GPR arguments. When all actuals live
+	// in registers, evaluating them cannot change any of their homes.
+	registerArgs := tail && g.registerSiblingArgs(e.Arguments)
 	lastWrite := lastArgumentWrite(e.Arguments)
 	for i, arg := range e.Arguments {
 		p := callee.Parameters[i]
@@ -8448,14 +8457,14 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 		}
 		if s, ok := scalarOf(p.Type); ok {
 			if !s.isFloat && !s.isVec {
-				// A constant, or a variable whose home is no argument
-				// register, is read at the move itself: no scratch held.
+				// Constants and homes that survive earlier outgoing moves
+				// can be read when their argument is placed.
 				if v, isConst := g.constantOperand(arg, s); isConst {
 					push(i, argument{types: []scalar{s}, isConst: true, constant: v})
 					continue
 				}
 				if ident, isIdent := arg.(*ast.Identifier); isIdent && i >= lastWrite {
-					if v, inReg := g.regs[ident.Value]; inReg && v > 7 && v < vecBase {
+					if v, inReg := g.regs[ident.Value]; inReg && v < vecBase && (v > 7 || registerArgs && v >= places[i].Reg) {
 						if t, known := g.types[ident.Value]; known && t == s {
 							push(i, argument{regs: []int{v}, types: []scalar{s}, fixed: true})
 							continue
@@ -8619,7 +8628,9 @@ func (g *generator) callWith(e *ast.InvocationExpression, recordResult *recordLo
 			case typ.isFloat:
 				g.emit("fmov", reg(vecBase+place.Reg, typ), reg(r, typ))
 			case !place.OnStack:
-				g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				if !registerArgs || place.Reg+j != r {
+					g.emit("mov", reg(place.Reg+j, typ), reg(r, typ))
+				}
 			default:
 				g.emit(stackStoreOf(typ, len(arg.regs) == 1), reg(r, typ), mem(place.Offset+int64(8*j)))
 			}
@@ -9461,6 +9472,10 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 	return scalar{}, nil, 0, false
 }
 
+func (g *generator) arrayIndexProven(tok *token.Token) bool {
+	return g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+}
+
 // arrayAddress lowers `buf[i]` to a memory operand: a literal index inside
 // the array addresses its slot directly through sp; any other index goes
 // through the frame address of the array under the constant guard
@@ -9469,7 +9484,7 @@ func (g *generator) staticArrayOf(expr ast.Expression) (elem scalar, elemLayout 
 // load's destination, so it is returned separately).
 func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *token.Token) (address asm.Memory, indexReg, baseReg int, err error) {
 	size := int64(arr.elem.bits / 8)
-	elide := g.elide && tok != nil && g.tc != nil && !g.guardLines[tok.Line] && (g.tc.IndexProven(*tok) || rewriteProvenIndex(*tok))
+	elide := g.arrayIndexProven(tok)
 	if k, isConst := constantValue(index); isConst && k >= 0 && k < arr.length {
 		// A constant element: its place — rebased through a temporary when
 		// the offset is past the load's immediate (a field far into a large
@@ -9520,12 +9535,7 @@ func (g *generator) arrayAddress(arr *arrayLocal, index ast.Expression, tok *tok
 	// checker admits the access from the facts on the path (the mask's
 	// bound, Oak.Assembler.masked_index_bound) or the compiler keeps this
 	// line's guards.
-	guard := true
-	if elide {
-		guard = false
-		g.elided++
-	}
-	return g.arrayAddressAt(arr, r, guard)
+	return g.arrayAddressAt(arr, r, !elide)
 }
 
 // indexHome is the register a 32-bit unsigned (or i32) index already lives
@@ -9585,6 +9595,8 @@ func (g *generator) arrayAddressAt(arr *arrayLocal, r int, guard bool) (address 
 		if err := g.constantGuard(r, arr.length); err != nil {
 			return asm.Memory{}, 0, 0, err
 		}
+	} else {
+		g.elided++
 	}
 	idx := wr(r)
 	return asm.Memory{Base: xr(base), Index: &idx, Shift: log2Bytes(int(size)), Extend: "uxtw"}, r, releaseBase, nil
@@ -10067,7 +10079,10 @@ func (g *generator) elementStore(s *ast.IndexAssignmentStatement) error {
 			if err := g.checkIndexRange(idxReg, idxType, arr.length); err != nil {
 				return err
 			}
-			address, idx, base, err = g.arrayAddressReg(arr, idxReg)
+			// A captured unsigned word is the same source index. Keep the
+			// machine checker's veto at this line, just as for a direct load.
+			elide := !idxType.signed && !idxType.wide() && g.arrayIndexProven(&s.Target.Token)
+			address, idx, base, err = g.arrayAddressAt(arr, idxReg, !elide)
 		} else {
 			address, idx, base, err = g.arrayAddress(arr, s.Target.Index, &s.Target.Token)
 		}

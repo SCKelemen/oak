@@ -46,6 +46,9 @@ if __name__ == "__main__":
     ])
     check_model("UDPDeadlines", [
         ("owner[Dir(i)] = Idle", "TRUE", "Exclusive"),
+        (r"UNCHANGED <<deadline, owner>>",
+         "UNCHANGED owner /\\ deadline' = [deadline EXCEPT ![\"read\"] = <<i, \"renewed\">>]", "DeadlineIsolation"),
+        ("deadline' = deadline", "deadline' = [deadline EXCEPT ![\"read\"] = <<i, \"renewed\">>]", "DeadlineIsolation"),
         (r"UNCHANGED <<owner, deadline>>",
          r"UNCHANGED owner /\ deadline' = [deadline EXCEPT ![Dir(i)] = i]", "DeadlineIsolation"),
     ])

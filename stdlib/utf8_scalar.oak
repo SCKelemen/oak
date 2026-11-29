@@ -1,0 +1,99 @@
+// Scalar UTF-8 over byte views: the second file of package utf8, beside the
+// vector validator in utf8.oak and the Table 3-7 kernel in utf8_table.oak
+// (stdlib/source.go joins the three). The package owns the encoding's
+// well-formedness: which scalar values exist, how many bytes one takes, how
+// many scalar values a byte view holds, and where its first ill-formed byte
+// is. It builds on the core prelude alone, so the text packages build on it
+// and it builds on none of them (docs/spec/72-utf8.md). No operation
+// allocates.
+
+pub Error: type = | InvalidEncoding
+
+// is_scalar: a Unicode scalar value, that is, a code point outside the
+// surrogate range.
+pub is_scalar: (value: u32): Bool = value <= u32(1114111) && (value < u32(55296) || value > u32(57343))
+
+// scalar_width: the number of bytes that encode a scalar value, by magnitude
+// alone. The argument is not checked to be a scalar value.
+pub scalar_width: (value: u32): u32 = value < u32(128) ? u32(1) | value < u32(2048) ? u32(2) | value < u32(65536) ? u32(3) | u32(4)
+
+// step_tail: the step for a position fewer than five bytes from the
+// end, where the loads stay checked and missing bytes read as zero (which
+// no table range accepts).
+step_tail: (src: []u8, at: u32): u32 {
+  remaining: u32 = len(src) - at
+  second: u32 = remaining > u32(1) ? u32(src[at + u32(1)]) | u32(0)
+  third: u32 = remaining > u32(2) ? u32(src[at + u32(2)]) | u32(0)
+  fourth: u32 = remaining > u32(3) ? u32(src[at + u32(3)]) | u32(0)
+  width: u32 = utf8_sequence_width(u32(src[at]), second, third, fourth)
+  width > remaining ? at | at + width
+}
+
+// step: the offset just past the well-formed scalar at `at`, or `at`
+// itself when the bytes there are not well-formed (a scalar always advances,
+// so equality is the failure signal). `at` must be below len(src). Away
+// from the end the four loads are proven in bounds by the guard.
+step: (src: []u8, at: u32): u32 {
+  len(src) >= u32(4) ? {
+    at < len(src) - u32(4) ? {
+      at + utf8_sequence_width(u32(src[at]), u32(src[at + u32(1)]), u32(src[at + u32(2)]), u32(src[at + u32(3)]))
+    } | { step_tail(src, at) }
+  } | { step_tail(src, at) }
+}
+
+// ascii_word: the eight bytes at `at` are all ASCII; false when fewer
+// than nine bytes remain, so the loads are proven in bounds by the guard.
+ascii_word: (src: []u8, at: u32): Bool {
+  len(src) >= u32(8) ? {
+    at < len(src) - u32(8) ? {
+      word: u64 = u64(src[at]) | (u64(src[at + u32(1)]) << u64(8)) | (u64(src[at + u32(2)]) << u64(16)) | (u64(src[at + u32(3)]) << u64(24)) | (u64(src[at + u32(4)]) << u64(32)) | (u64(src[at + u32(5)]) << u64(40)) | (u64(src[at + u32(6)]) << u64(48)) | (u64(src[at + u32(7)]) << u64(56))
+      (word & u64(9259542123273814144)) == u64(0)
+    } | { false }
+  } | { false }
+}
+
+// first_error_at: the offset of the first ill-formed byte at or after
+// `start` — the lead of a sequence that is truncated, overlong, a
+// surrogate, too large, or a stray continuation — or len(src) when the
+// bytes from `start` on are well-formed (a `start` past the end included).
+// Total; one bounds-checked step per sequence. `locate` is its vector twin
+// and must agree with it byte for byte.
+pub first_error_at: (src: []u8, start: u32): u32 {
+  at: u32 = start
+  found: u32 = len(src)
+  stop: Bool = at >= len(src)
+  while !stop {
+    next: u32 = step(src, at)
+    next == at ? {
+      found = at
+      stop = true
+    } | {
+      at = next
+      stop = at >= len(src)
+    }
+  }
+  found
+}
+
+pub first_error: (src: []u8): u32 = first_error_at(src, u32(0))
+
+// count: the number of scalar values in well-formed UTF-8, or
+// InvalidEncoding. Eight ASCII bytes are consumed per step where they occur.
+pub count: (src: []u8): Result[u32, Error] {
+  at: u32 = 0
+  total: u32 = 0
+  well_formed: Bool = true
+  while at < len(src) && well_formed {
+    ascii_word(src, at) ? {
+      at = at + u32(8)
+      total = total + u32(8)
+    } | {
+      next: u32 = step(src, at)
+      next == at ? { well_formed = false } | {
+        at = next
+        total = total + u32(1)
+      }
+    }
+  }
+  well_formed ? { .Ok(total) } | { .Err(.InvalidEncoding) }
+}

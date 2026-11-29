@@ -37,6 +37,10 @@ type optIRShape struct {
 	name     string     // the declared aggregate name, for diagnostics
 	fields   []optIRShapeField
 	variants []optIRShapeVariant
+	object   *linearLayout
+	element  *linearLayout
+	vector   bool
+	byteView bool
 	sum      bool
 }
 
@@ -100,7 +104,7 @@ func (shape *optIRShape) describe() string {
 }
 
 func sameOptIRShape(left, right *optIRShape) bool {
-	if left == nil || right == nil {
+	if left == nil || right == nil || ((left.object != nil || right.object != nil || left.element != nil || right.element != nil) && left.name != right.name) {
 		return false
 	}
 	leftPaths, rightPaths := left.leafPaths(), right.leafPaths()
@@ -140,8 +144,18 @@ func (lowerer *optIRLowerer) shapeWithin(typ typechecker.Type, tok token.Token, 
 		}
 		return &optIRShape{leaf: scalar}, nil
 	}
+	if vector, ok := typ.(*typechecker.SimdType); lowerer.profile.linearStorage && ok && vector.Name == "U8x16" {
+		return linearVectorShape(), nil
+	}
 	switch current := typ.(type) {
 	case *typechecker.ArrayType:
+		if lowerer.profile.linearStorage {
+			return lowerer.linearShape(current, tok)
+		}
+		if current.IsSlice && !current.IsSpan && current.ElementType.String() == "u8" {
+			word := &optIRShape{leaf: "u32"}
+			return &optIRShape{name: current.String(), byteView: true, fields: []optIRShapeField{{"base", word}, {"length", word}}}, nil
+		}
 		if current.IsSpan || current.IsSlice {
 			break
 		}
@@ -161,6 +175,9 @@ func (lowerer *optIRLowerer) shapeWithin(typ typechecker.Type, tok token.Token, 
 		}
 		return shape, nil
 	case *typechecker.RecordType:
+		if lowerer.profile.linearStorage {
+			return lowerer.linearShape(current, tok)
+		}
 		if current.Open || len(current.Order) == 0 || len(current.Order) != len(current.Fields) {
 			return nil, refuseOptIR(tok, "record %s has no closed declared field order", current.DisplayName())
 		}
@@ -202,6 +219,9 @@ func (lowerer *optIRLowerer) shapeWithin(typ typechecker.Type, tok token.Token, 
 					if err != nil {
 						return nil, err
 					}
+					if lowerer.profile.linearStorage && (payload.object != nil || payload.element != nil || payload.vector) {
+						return nil, refuseOptIR(tok, "storage-backed sum payloads are outside the Wasm profile")
+					}
 					entry.payload = payload
 				}
 			}
@@ -225,6 +245,9 @@ func (lowerer *optIRLowerer) checkedAggregateType(expression ast.Expression) (ty
 	}
 	if _, scalar := checkedOptIRType(lowerer.tc, typ); scalar {
 		return nil, tok, false
+	}
+	if vector, ok := typ.(*typechecker.SimdType); lowerer.profile.linearStorage && ok && vector.Name == "U8x16" {
+		return typ, tok, true
 	}
 	switch typ.(type) {
 	case *typechecker.ArrayType, *typechecker.RecordType, *typechecker.ADTType, *typechecker.GenericType, *typechecker.NarrowedADTVariantType:
@@ -266,6 +289,11 @@ func (lowerer *optIRLowerer) lowerValueAs(expression ast.Expression, shape *optI
 // lowerAggregate lowers an expression of fixed array, record or sum type. Evaluation
 // order and effects are those of the source; only constants are added.
 func (lowerer *optIRLowerer) lowerAggregate(expression ast.Expression, shape *optIRShape, region *optir.Region) (optIRValue, error) {
+	if lowerer.profile.linearStorage {
+		if value, handled, err := lowerer.linearAggregate(expression, shape, region); handled {
+			return value, err
+		}
+	}
 	if lowerer.breakFlag != "" {
 		flag := lowerer.breakFlag
 		lowerer.breakFlag = ""
@@ -551,11 +579,31 @@ func (lowerer *optIRLowerer) lowerMember(expression *ast.IndexExpression, region
 	if err != nil {
 		return optIRValue{}, err
 	}
+	if baseShape.object != nil || baseShape.element != nil {
+		address, layout, err := lowerer.linearPlace(expression, region)
+		if err != nil {
+			return optIRValue{}, err
+		}
+		return lowerer.linearRead(address, layout, expression.Token, region)
+	}
 	if baseShape.sum || baseShape.leaf != "" {
 		return optIRValue{}, refuseOptIR(expression.Token, "field %s of %s is outside the OptIR profile", name, baseShape.describe())
 	}
 	if !expression.Dot {
 		array, ok := baseType.(*typechecker.ArrayType)
+		if baseShape.byteView {
+			view, err := lowerer.lowerAggregate(expression.Left, baseShape, region)
+			if err != nil {
+				return optIRValue{}, err
+			}
+			index, err := lowerer.arrayIndex(expression, region, maxWasmViewElements)
+			if err != nil {
+				return optIRValue{}, err
+			}
+			result := lowerer.emitPlain(region, optir.OpViewRead8, "u8", "byte", expression.Token,
+				[]optir.ValueID{view.leaves[0].ID, view.leaves[1].ID, index.ID}, []optir.Effect{optir.EffectReadMemory, optir.EffectTrap}, nil)
+			return scalarOptIRValue(result), nil
+		}
 		if !ok || array.IsSlice || array.IsSpan {
 			return optIRValue{}, refuseOptIR(expression.Token, "index requires an owned fixed array")
 		}
@@ -595,7 +643,7 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *op
 	if literal, ok := expr.Index.(*ast.IntegerLiteral); ok && !literal.Wide && literal.Value >= 0 && literal.Value < int64(n) {
 		return at(region, int(literal.Value)), nil
 	}
-	index, err := lowerer.arrayIndex(expr, region)
+	index, err := lowerer.arrayIndex(expr, region, uint64(n))
 	if err != nil {
 		return optIRValue{}, err
 	}
@@ -624,7 +672,7 @@ func (lowerer *optIRLowerer) lowerArrayRead(expr *ast.IndexExpression, shape *op
 
 // Keep every input bit until the unsigned bounds check, including the sign
 // bit of a signed index. This also rejects negative inputs.
-func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir.Region) (optir.Value, error) {
+func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir.Region, maxLength uint64) (optir.Value, error) {
 	index, err := lowerer.lowerExpression(expr.Index, region)
 	if err != nil {
 		return optir.Value{}, err
@@ -634,6 +682,13 @@ func (lowerer *optIRLowerer) arrayIndex(expr *ast.IndexExpression, region *optir
 		return optir.Value{}, refuseOptIR(expr.Token, "array index requires an integer of at most 64 bits")
 	}
 	if index.Type[0] == 'i' {
+		// Reinterpreting a signed index at its original width is sufficient
+		// only if every negative bit pattern lies beyond the maximum length.
+		// Sign extension preserves that property for larger wasm32 views.
+		if width < 64 && uint64(1)<<(width-1) < maxLength {
+			index = lowerer.emitPlain(region, optir.OpCastInt, "i64", "index.signed", expr.Token, []optir.ValueID{index.ID}, nil, nil)
+			width = 64
+		}
 		unsigned := optir.Type("u" + strconv.Itoa(width))
 		index = lowerer.emitPlain(region, optir.OpIntBits, unsigned, "index.bits", expr.Token, []optir.ValueID{index.ID}, nil, nil)
 	}
@@ -694,7 +749,7 @@ func (lowerer *optIRLowerer) lowerAggregateCall(call *ast.InvocationExpression, 
 		Source:     optIRSource(call.Token), MemoryCallID: callID,
 	}
 	region.Nodes = append(region.Nodes, optir.Node{Operation: operation})
-	return out, nil
+	return lowerer.snapshotObject(region, call.Token, out), nil
 }
 
 // lowerBlockValue is a block whose final expression statement is its value.
@@ -809,23 +864,17 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 	arm := arms[0]
 	if arm.test == nil || len(arms) == 1 {
 		// The default arm, or the last arm of an exhaustive sum match.
-		var bound []string
-		if arm.bind != nil {
-			bound = arm.bind(lowerer)
-		}
+		unbind := lowerer.bindArm(arm)
 		value, err := lowerer.lowerValueAs(arm.body, shape, region)
-		for _, name := range bound {
-			delete(lowerer.env, name) // pattern variables end with their arm
-		}
+		unbind()
 		return value, err
 	}
 	condition := arm.test(lowerer, region)
 	thenLowerer, elseLowerer := lowerer.clone(), lowerer.clone()
 	thenRegion, elseRegion := optir.Region{}, optir.Region{}
-	if arm.bind != nil {
-		arm.bind(thenLowerer)
-	}
+	unbind := thenLowerer.bindArm(arm)
 	thenValue, err := thenLowerer.lowerValueAs(arm.body, shape, &thenRegion)
+	unbind()
 	if err != nil {
 		return optIRValue{}, err
 	}
@@ -834,6 +883,32 @@ func (lowerer *optIRLowerer) lowerArmChain(arms []optIRArm, shape *optIRShape, r
 		return optIRValue{}, err
 	}
 	return lowerer.finishConditionalLeaves(condition, thenValue, elseValue, thenLowerer, elseLowerer, thenRegion, elseRegion, tok, region)
+}
+
+// bindArm introduces an arm's pattern variables and returns the function
+// that ends them with the arm (docs/spec/10-syntax.md §4c: the arms of a `?`
+// are scopes). A variable that shadows an outer name gives the name back to
+// the outer value: leaving the binding in place let the merge after the
+// match read the payload as the outer variable, and deleting it lost the
+// outer variable altogether.
+func (lowerer *optIRLowerer) bindArm(arm optIRArm) func() {
+	if arm.bind == nil {
+		return func() {}
+	}
+	outer := make(map[string]optir.Value, len(lowerer.env))
+	for name, value := range lowerer.env {
+		outer[name] = value
+	}
+	bound := arm.bind(lowerer)
+	return func() {
+		for _, name := range bound {
+			if value, shadowed := outer[name]; shadowed {
+				lowerer.env[name] = value
+			} else {
+				delete(lowerer.env, name)
+			}
+		}
+	}
 }
 
 func bindPattern(name string, value optIRValue) func(*optIRLowerer) []string {
@@ -1011,6 +1086,18 @@ func (lowerer *optIRLowerer) emitTagGuards(region *optir.Region, name string, sh
 	var guard func(prefix string, s *optIRShape)
 	guard = func(prefix string, s *optIRShape) {
 		switch {
+		case s.object != nil:
+			key := name + prefix + "#address"
+			value := optIRValue{s, []optir.Value{lowerer.env[key]}}
+			// memory.copy checks the complete source and destination ranges.
+			lowerer.env[key] = lowerer.snapshotObject(region, tok, value).leaves[0]
+		case s.element != nil:
+			base, length := lowerer.env[name+prefix+"#base"], lowerer.env[name+prefix+"#length"]
+			lowerer.linearOp(region, optir.OpViewCheck, "()", tok, []optir.ValueID{base.ID, length.ID}, s.element.size)
+		case s.byteView:
+			base := lowerer.env[name+prefix+"#base"]
+			length := lowerer.env[name+prefix+"#length"]
+			lowerer.emitPlain(region, optir.OpViewCheck, "()", "view.guard", tok, []optir.ValueID{base.ID, length.ID}, []optir.Effect{optir.EffectTrap}, nil)
 		case s.leaf != "":
 		case s.sum:
 			tag := lowerer.env[name+prefix+"#tag"]
@@ -1057,6 +1144,11 @@ func (lowerer *optIRLowerer) declaredAggregateShape(declaration *ast.VariableDec
 // assignments of flattened values. handled=false leaves scalar statements to
 // the established lowering.
 func (lowerer *optIRLowerer) lowerAggregateStatement(statement ast.Statement, region *optir.Region) (bool, error) {
+	if lowerer.profile.linearStorage {
+		if handled, err := lowerer.linearStatement(statement, region); handled {
+			return true, err
+		}
+	}
 	switch current := statement.(type) {
 	case *ast.VariableDeclaration:
 		if current.Name == nil {
@@ -1164,7 +1256,7 @@ func (lowerer *optIRLowerer) storeLocalMember(stmt *ast.IndexAssignmentStatement
 			if part.Dot || !ok || array.IsSpan || array.IsSlice || len(shape.fields) == 0 {
 				return refuseOptIR(part.Token, "store requires a flattened field or owned fixed array")
 			}
-			index, err := lowerer.arrayIndex(part, region)
+			index, err := lowerer.arrayIndex(part, region, uint64(len(shape.fields)))
 			if err != nil {
 				return err
 			}

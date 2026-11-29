@@ -234,7 +234,7 @@ Known slice/subslice bounds are translated into the same absolute owner coordina
 
 Bounds must be proved statically or checked dynamically in safe code. Out-of-range access is never undefined behavior. This is enforced in the C backend: view/span indexing lowers to trapping bounds-checked helpers, owned-array indexing to a static-length guard, and unknown containers fail closed at compile time. Stores are symmetric: `s[i] = value` writes through spans and owners via bounds-checked trapping stores, and writing through a read-only view is rejected by the type checker.
 
-Exact index-normalization policy (including whether negative indices remain in Oak) is a separate sequence/indexing decision; it does not alter the ownership model.
+Bracket indices and slice endpoints, and the start and count in `subslice`, accept integer operands. Bounds checks use the full mathematical value of the operand, including both words of a `u128`. A negative signed operand is out of range. Bracket slices accept `0 <= lo <= hi <= len`, including an empty slice at the end. The named form accepts `0 <= start <= len` and `0 <= count <= len - start`.
 
 ## 8. Symbolic extents
 
@@ -395,6 +395,12 @@ borrow. Storing it in a global, returning it from a function without a
 matching region, or letting it outlive the argument's owner are the
 existing rules applied to a borrow the checker already knows how to
 track.
+
+A result that is not bound is still a borrow. When the call is the value
+a match inspects (`parse(buf) ? | .Ok(f) => ...`, which is also what
+`f: Frame = try parse(buf)` lowers to, `10-syntax.md` §2d), the match
+holds the result until its last arm ends, exactly as a binding declared
+just before the match would (increment 7).
 
 ### Records carrying regions
 
@@ -585,10 +591,73 @@ they landed and the shape each admits.
    rules apply field by field; no new implementation-refinement proof is
    claimed for the field-path traversal.
 
+7. The value a match inspects (2026-11-29). A match evaluates its
+   scrutinee once (`30-adts-patterns.md` §5) and keeps the value until
+   its last arm ends. An arm's binder is a copy of the whole value or of
+   one payload, and a view or span in the copy still addresses the owner
+   the scrutinee borrowed. A scrutinee that is a binding, or a field of
+   one, is held by that binding for the binding's own block (increment
+   4). A scrutinee that is a temporary carrying borrows is held by the
+   match:
+
+   ```oak
+   parse(view(&data)) ? | .Ok(f) => {
+     data[1] = 99            // OAK-B0103: f.payload views data
+     u32(f.payload[0])
+   } | .Err(e) => u32(0)
+   ```
+
+   The temporary's borrows are taken as a declaration of the same value
+   would take them: a region-indexed call reborrows its region argument
+   path by path, a view or span expression borrows what it denotes, and a
+   record literal of the section 8b form borrows field by field. They are
+   live in every arm, whether or not the arm binds anything, and they end
+   with the match. While any arm runs, the owner cannot be written
+   (`OAK-B0103`) or spanned (`OAK-B0105`), no view can be taken beside a
+   span the value carries (`OAK-B0104`), and a span passed as the region
+   argument stays suspended (`OAK-B0107`). After the match the owner is
+   free again. A temporary of a type that carries no view or span holds
+   nothing: the arguments of the call that produced it were released when
+   it returned. A string temporary is outside this rule: the conversions
+   that give a string an owner are admitted only as the initializer of a
+   named binding (section 12), and that binding holds the loan.
+
+   `try` nests the rest of its block into the `Ok` arm (`10-syntax.md`
+   §2d), so `f: Frame = try parse(view(&data))` keeps `data` borrowed to
+   the end of that block, as the binding `f` would if it were declared
+   from the call directly. `_ = try parse(view(&data))` holds it as long:
+   the lifetime is lexical (section 4), not a liveness analysis.
+
+   A temporary whose borrows no rule traces is rejected at the scrutinee
+   with `OAK-B0109`: a conditional or a block that builds an aggregate
+   (`(c ? parse(a) | parse(b)) ? ...`), a variant literal, a field of a
+   call's result. Match a region-indexed call or a binding made from one,
+   or move the conditional outside the match. A conditional between views
+   or spans is traced as a declaration traces it (section 2), one loan
+   per alternative.
+
+   Every binder reborrows the part of the scrutinee it names, for its arm
+   only: a variant's payload (increment 4), the payload below nested
+   variants (`.Some(.Ok(f))` takes the paths under `$Some.$Ok`), and the
+   whole value for a catch-all (`| other => ...`). A binder's views can
+   therefore be sliced, bound, and passed on inside the arm, and a
+   writable path of the scrutinee is suspended while a binder that copies
+   it is live. Returned-borrow provenance is unchanged: only a direct
+   variant payload traces statically to its scrutinee.
+
+   The rejected forms, including the two programs of the review that
+   read a write through a read-only view, and the accepted ones executed
+   in emitted C and in the interpreter with equal results:
+   `compiler/scrutinee_borrow_test.go`, `borrowchecker/scrutinee_test.go`.
+   No Lean statement is claimed for this increment: it places the
+   existing reborrow (`Oak.Escape.reborrow_wf`) at a scope the checker
+   did not open before, and changes no decision procedure.
+
 What stays rejected: borrows in globals and statics, borrows in records
 without a region crossing a call, a returned borrow whose provenance the
-checker cannot establish, an ambiguous region source, mutable multiple-region
-records, and any borrow outliving its owner. Qualified
+checker cannot establish, a temporary carrying borrows that a match
+inspects and no rule traces, an ambiguous region source, mutable
+multiple-region records, and any borrow outliving its owner. Qualified
 package calls are elaborated to the declaration identity before region
 erasure. Ordinary imports preserve explicit and elided return contracts,
 including forwarding through another package; the module regression covers
@@ -609,26 +678,52 @@ flat: []f32 = view_as[f32](view(&cache))          // 18 f32, the same storage
 ks: Tensor2 = tensor_strided(flat, 3, 2, 6, 1, 2)   // k across positions, no copy
 ```
 
-- **Rule.** The source is a view `[]R` of a declared record `R` whose
-  every field is `U` or a fixed array `[N]U`, `U` a fixed-width integer or
-  floating-point type; the result is `[]U` over the same storage with
-  `len(rows) * K` elements, `K` the scalars per record (fields in
-  declaration order, fixed arrays spliced). Any other field type, a
-  non-record element, a missing target (`view_as(v)`), or a target that is
-  not a scalar is a type error naming the field. `span_as[U](s)` is the
-  writable form over a span; the interpreter has no aliasing storage for
-  it and rejects it, so it is a native-backend form until it does.
+- **Rule.** The source is a view `[]R` of a declared record. Each
+  field must be a scalar of type `U` or a nonempty fixed array `[N]U`,
+  where `U` is a fixed-width integer or floating-point scalar supported
+  by the cast. In declaration order, the fields must occupy a contiguous
+  sequence of `K` scalars including across adjacent records. The checker
+  applies the record and field layout attributes and rejects interior or
+  tail padding. The record alignment or the source view's explicit
+  alignment must guarantee the natural alignment of `U`. For example,
+  two `u32` fields in `struct(align: 8)` are dense and aligned. Raising
+  that record to alignment 16 introduces eight bytes of tail padding.
+  A packed record of two `u32` fields needs an alignment guarantee of
+  at least four bytes.
+- **Access and refinements.** The record's fields must be visible to
+  the package performing the cast. The target `U` must be a base scalar
+  type. A refined target is rejected even when every field holds that
+  refinement (`OAK-T0604`, `20-types.md` §12). A read-only view can
+  expose a refined field or fixed-array element at its base type.
+  A writable span requires every field element to have exactly the base
+  type `U`. A record's own span can write refined fields through their
+  declared types.
+- **Length and evaluation.** The source expression runs once. The cast
+  yields a `[]U` over the same storage when `len(rows) * K` fits in a
+  `u32`. A larger length traps at the cast. A zero-length view stays
+  empty. A nonempty view with a misaligned base traps before any scalar
+  access. This can occur when an outer packed record embeds the source
+  array at an unaligned offset. The writable form `span_as[U](s)` applies
+  the same rules to a span `[*]R` and yields `[*]U`. A direct
+  `span_as[U](span(&owner))` holds the exclusive loan of `owner` until
+  the scalar span leaves scope. The interpreter rejects this writable
+  form because it does not represent its aliased storage.
 - **Borrowing.** The scalar view is a view of the same owner — of the
   named view's owner, or of `owner` in `view_as[U](view(&owner))` — with
   the same rules as `view(&owner)`: the owner cannot be written while it
   lives, and it ends with its block. Region records take it as any view
   (`tensor_strided`, `tensor_of`).
-- **Lowering.** `{ (const U *) rows.base, rows.len * K }`: a cast of the
-  base and a multiplication of the length, nothing else; the record's
-  layout assertions (`40-records.md`) are what make the cast exact. The
-  interpreter reads the fields of every record in declaration order into
-  the view; the extraction is `(rows.toList.flatMap (fun r => [r.f1] ++
-  r.f2.toList ++ …)).toArray` (`95-extraction.md`).
+- **Lowering.** The generated C passes the descriptor by value, checks
+  `rows.len <= UINT32_MAX / K` and the base alignment, casts the base to
+  the scalar pointer and multiplies its length by `K`. An empty descriptor
+  with an unaligned base uses a null scalar pointer. The layout assertions in
+  `40-records.md` check the chosen C layout. The interpreter reads the
+  fields in declaration order. The Lean extraction checks the maximum
+  source length before flattening the fields into an array. The interpreter
+  and the extraction represent arrays as values and model aligned storage
+  (`95-extraction.md`). `Oak.ViewRefinement.scalar_flat_fits` and
+  `scalar_flat_get` prove the length guard and the row/lane indexing rule
+  for a fixed number of scalars per row.
 
 This is the ml pilot's F6 — the `[q | k | v]` cache row as a record, `k`
 across positions as a column view of a field — with the stride arithmetic
@@ -1296,10 +1391,25 @@ Facts (`typechecker/extents.go`, laws in `Oak.Extents`):
   `subtraction_under_length`), and the subtraction cannot wrap. A lower
   bound survives a following loop whose only write to `i` is the trailing
   `i = i + c` (`c` a literal) under an upper bound on `i` from the loop's
-  own condition, because the increment cannot wrap and only raises `i`
-  (`increment_keeps_lower_bound`, `increment_without_wrap`); any other
-  write to `i` kills it before the body — the SHA-256 schedule,
-  `w[i - 16]` for `16 <= i < 64`.
+  own condition (a literal bound or an index bound, above), provided the
+  sum cannot wrap: one of the condition's comparisons must put `i` at or
+  below a number `M` such that `M + c` is a value of `i`'s type. `M` is
+  `K - 1` for `i < K` with a literal `K`; for `i < len(v)` it is the
+  declared extent of an owned array less one, and `2^32 - 2` for a view
+  or span, whose length is a `u32`; for `i < n` with `n` a binding of
+  `i`'s signedness it is the largest value of `n`'s type less one. With
+  `<=` in place of `<`, `M` is one larger, and `K > i` and `K >= i` read
+  as `i < K` and `i <= K`. A value of `i`'s type is at most `2^w - 1` for
+  an unsigned `w`-bit type and `2^(w-1) - 1` for a signed one
+  (`increment_without_wrap`). The increment then only raises `i`
+  (`increment_keeps_lower_bound`). So `i: u8 = 16` under
+  `while i < u8(64)` keeps `16 <= i` through `i = i + u8(1)` and loses it
+  through `i = i + u8(255)`, which takes `i` from 16 to 15; a `u32`
+  counter under `i < len(v)` keeps its bound with a step of one and loses
+  it with any larger step. Any other write to `i` kills the bound before
+  the body — the SHA-256 schedule, `w[i - 16]` for `16 <= i < 64`
+  (`typechecker/extents_increment_test.go`,
+  `compiler/e2e_wrapping_increment_test.go`).
 - **Midpoint and decreasing bound**: a guard `a < b` between two bindings
   is kept as a relation, and a declaration `m: u32 = a + (b - a) / K` (`K`
   a literal of at least 2) under it establishes `m < b`
@@ -1372,6 +1482,28 @@ loop's trailing increment), a non-literal bound, or a condition of any
 other shape. The true arm of the `?` sugar is the fall-through under the
 check; the false arm receives nothing.
 
+**One position, several copies.** Two lowerings copy a statement. A
+deferred statement runs before every exit of its block and at the block's
+end (`10-syntax.md` §4b), and the statements after a conditional whose arm
+returns move into every arm that does not (`10-syntax.md` §2e). The copies
+share one source position, and each is checked under the facts that
+dominate it. The check of an access is removed only when every copy is
+proven; when one copy is not, every copy keeps the check. So in
+
+```oak
+while n < u32(1) {
+  defer s[i] = 9
+  i < len(s) ? { break }      // this copy of the store is in range
+  n = n + u32(1)
+}                             // this copy is not: both keep the check
+```
+
+the store at the end of the body traps when `i` is out of range. The guard
+of a refinement construction (`20-types.md` §12) follows the same rule, as
+does a vector access (`typechecker/extents.go` indexStanding,
+recordRefinementDischarge; `typechecker/extents_copies_test.go`,
+`compiler/e2e_copied_access_test.go`).
+
 A cursor that is a global (2026-09-21) — a top-level unsigned scalar
 variable such as a builder's `struct_len` — may stand in a fact's *index*
 position: `ok: Bool = struct_len <= struct_cap - u32(4)` proves
@@ -1388,7 +1520,7 @@ bound: `free_stack[u32(i)]` under `i < max_pages` for `i: u16` is proven
 (widenedIndex; the widening is the identity on the value).
 
 In the emitted C a proven access is `( v ).base[ i ]` or `regs[ i ]`; an
-unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_index`, or
+unproven one keeps `oak_view_index_*`, `oak_span_index_*`, `oak_0index`, or
 `oak_store` — asserted by tests on both sides, with an out-of-range
 unproven access still trapping. This is roadmap milestone 8's first
 increment (`docs/notes/roadmap-authority-resources.md`) and the seed of
@@ -1404,7 +1536,20 @@ bounds. A loop `while i < limit` then proves `v[i]` (the OS pilot's resync
 loop over a fixed table with a caller-supplied count; Zig's `for` over a
 bounded slice, spelled in Oak). Pinned with the guarded, folded,
 saturated, and doubly read shapes in `compiler/e2e_bounded_loops_test.go`:
-none carries `oak_index`.
+none carries `oak_0index`.
+
+Each operand must be one value: a literal or a top-level integer that no
+statement writes, a local binding or a field path rooted at one, or `len`
+of a local binding or of a top-level owned array. The conditional
+evaluates the operand it yields twice, once in the condition and once in
+the arm, so it is the smaller of the two only when both evaluations agree
+and neither has an effect. `next() < len(v) ? next() | len(v)` is whatever
+the second call returns. A call, an atomic load, a global variable (which
+a call may write), and any expression that holds one are therefore not
+operands of a minimum: the declaration establishes nothing, and a loop
+under `i < limit` keeps its checks. There is no rule for a maximum
+(`typechecker/extents_minimum_test.go`,
+`compiler/e2e_minimum_operands_test.go`).
 
 **Proof through a helper.** Facts do not cross a call: `byte_at(buf, i)`
 inside a guarded loop is checked inside `byte_at`, whose parameter is

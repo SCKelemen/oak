@@ -71,7 +71,8 @@ Rules (diagnostic `OAK-M0103`):
 - an importable package is named after the last segment of its import path
   (`example.com/hello/geometry` is `package geometry`) — there is no Go-style
   gap between directory name and package name;
-- `package main` cannot be imported; it is the root of an executable build.
+- `package main` cannot be imported; it is the root of an executable build,
+  which starts at its function `main` (`90-backend.md` §3a).
 
 Files are a storage spelling of a package, not a semantic boundary (the
 constitution's syntax-equivalence rule applied to file boundaries). All
@@ -580,7 +581,10 @@ point_hash: (v: Point): u64 = derive.hash
   and payload, with shift-xor steps that never overflow-trap.
 - `derive.compare` requires `(a: T, b: T): Ordering` with
   `Ordering: type = Less | Equal | Greater` in scope, and orders records
-  lexicographically by field and ADTs by variant index then payload.
+  lexicographically by field and ADTs by variant index then payload. The core
+  prelude declares `Ordering` (`84-cmp.md`), so a program that imports any
+  standard library package, or `import(std)`, has it in scope and must not
+  declare its own; a program that imports none declares it.
 - `derive.format` requires `(v: T, dst: [*]u8): Result[u32, TextError]`
   (the strings library's `TextError`) and renders `Point { x: -3, y: 42 }`
   or `Line(3)` into the caller's span through the library's text builder —
@@ -781,10 +785,11 @@ rejected as before. Contextual codec forms (`from`, `encode`, `decode`,
 reserve ordinary declaration names (`71-codecs.md` §12).
 
 **Standard library packages.** The library files are real packages:
-`bytes`, `bitset`, `endian`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
+`bytes`, `bitset`, `endian`, `utf8`, `strconv`, `buffer`, `array_list`, `varint`, `strings`, `unicode`, `json`, `filters`, `hash_table`, `bitset_algebra`,
 `causal_frontier`, `math`, `hash`, `mx`, and `arena` each carry a package clause, import the
-library packages they use (`endian` and `varint` import `bytes`, `strings`
-imports `bytes` and `unicode`, `json` imports `bytes` and `strings`, `filters`
+library packages they use (`bytes`, `endian`, `utf8`, and `strconv` import nothing,
+`varint` imports `bytes`, `strings`
+imports `bytes`, `strconv`, `unicode`, and `utf8`, `json` imports `bytes` and `strings`, `filters`
 and `bitset_algebra` import `bitset`, and
 `hash_table` imports `filters`), qualify their cross-references,
 and mark their exports `pub`. `math` (`20-types.md` §11.3.6), `hash`
@@ -793,15 +798,27 @@ MXFP4 blocks), and `arena` (`92-ffi.md` §2.8.4: reservations over a
 buffer) are packages only: their names
 (`exp`, `log`, `sha256`, …) are too common to enter every program
 unqualified, so they are never part of the flat prelude below. `import("json")`
-loads json, strings, bytes, unicode, and the **core prelude**
-(`std.oak`: Option, Result, Overflow, and remaining bootstrap helpers), which every
+loads json, strings, bytes, unicode, utf8, and the **core prelude**
+(`std.oak`: Option, Result, Overflow, the range predicate `index_range_fits`,
+and remaining bootstrap helpers), which every
 library package builds on unqualified — and nothing else. The legacy flat
 prelude of `import(std)` is *derived* from the same sources at build time:
 clauses and imports dropped, cross-references de-qualified, concatenated in
 dependency order. One source, two spellings; the flat one cannot drift from
-the packages. A program may use both: the core types are shared, so a value
+the packages. The direction of those imports is itself checked: the layers
+of `75-standard-library.md` §6 are held by `stdlib/layering_test.go`. A program may use both: the core types are shared, so a value
 from `strings.utf8_decode` and one from the flat `utf8_decode` have the same
 `Result` type.
+
+**Builtin namespaces.** One standard library package names language
+builtins: with `import("atomic")`, a reference `atomic.M` to a name the
+package does not declare, where `atomic_M` is an atomic builtin
+(`65-machine-memory.md`, `89-atomic.md` §3), elaborates to that builtin's
+identifier rather than to a mangled member. Nothing is wrapped: the
+elaborated program is the one the flat spelling produces. A name that is
+neither a member nor a builtin is `OAK-M0105` as for any package; a sealed
+import exposes only its signature; the rule applies to the embedded standard
+library package and to no user package of the same name.
 
 **Library sugar on package spellings.** Derived JSON codecs
 (`encode[T, Json]`, `from[T](v).to[Json](dst)`), typed text literals

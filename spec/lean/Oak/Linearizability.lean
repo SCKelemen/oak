@@ -431,4 +431,49 @@ theorem search_witnessValid (h : List (Op α)) (step : σ → Op α → Option �
     witnessValid h step init order = true :=
   witnessValid_complete h step init order (search_sound h step init fuel order hs)
 
+/-- The stress counter returns the new state after each increment. Its
+    histories start at zero and have at most 64 entries, within u64. -/
+def increment (s : Nat) (op : Op Nat) : Option Nat :=
+  if op.payload = s + 1 then some (s + 1) else none
+
+private theorem increment_result_at (h : List (Op Nat)) (order : List Nat)
+    (s p i : Nat) (op : Op Nat) (valid : (runModel increment h s order).isSome)
+    (pos : order[p]? = some i) (obs : h[i]? = some op) :
+    op.payload = s + p + 1 := by
+  induction order generalizing s p with
+  | nil => simp at pos
+  | cons head tail ih =>
+    cases found : h[head]? with
+    | none => simp [runModel, found] at valid
+    | some first =>
+      by_cases step : first.payload = s + 1
+      · simp only [runModel, found, increment, step, ↓reduceIte] at valid
+        cases p with
+        | zero =>
+          simp at pos
+          subst i
+          rw [found] at obs
+          cases obs
+          simpa using step
+        | succ p =>
+          have result := ih (s+1) p valid pos
+          omega
+      · simp [runModel, found, increment, step] at valid
+
+/-- Two different completed increments with the same returned value refute
+    every linearization, including when the bounded search was inconclusive. -/
+theorem duplicate_increment_refutes (h : List (Op Nat)) (order : List Nat)
+    (i j : Nat) (different : i ≠ j) (ci : Complete h i) (cj : Complete h j)
+    (a b : Op Nat) (ha : h[i]? = some a) (hb : h[j]? = some b)
+    (same : a.payload = b.payload) : ¬IsLinearization h increment 0 order := by
+  intro lin
+  obtain ⟨p, hp⟩ := List.getElem?_of_mem (lin.complete i ci)
+  obtain ⟨q, hq⟩ := List.getElem?_of_mem (lin.complete j cj)
+  have ra := increment_result_at h order 0 p i a lin.runs hp ha
+  have rb := increment_result_at h order 0 q j b lin.runs hq hb
+  have eq : p = q := by omega
+  subst q
+  rw [hp] at hq
+  exact different (Option.some.inj hq)
+
 end Oak.Linearizability

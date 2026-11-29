@@ -143,6 +143,11 @@ subtyping rule. The elaborated program contains only precisely typed
 constants, so later phases (lowering, the C backend, and the machine-integer
 refinement obligations in §13) never see an untyped literal.
 
+Where the context's type is a refinement (`20-types.md` §12), context 1
+also decides the refinement's predicate of the literal at compile time
+(`OAK-T0603` when it is not proven), and context 3 types the literal at the
+refinement's base, because an operator reads a refined operand at its base.
+
 The ranges are those of `20-types.md` §11: the fixed widths exactly, and the
 machine-sized `int`, `uint`, `ptr`, `uptr` at the widths the target's data
 model supplies (`90-backend.md` §2a) — on an ILP32 target `x: uint =
@@ -276,6 +281,16 @@ capture authority at the function binding. Such helpers may specialize for
 multiple concrete input types; each caller still supplies separately checked
 storage and borrowing obligations. Writes rooted in outer bindings retain the
 corresponding captured-authority barriers.
+
+A package-level generic function's declared type parameters are fixed at their
+first instantiation only by evidence that can depend on them. Reading or
+writing a package-level binding is not such evidence: a global's type is
+declared or comes from its constant initializer, so no specialization reaches
+that state at a type that depends on the parameters, and each specialization's
+body is checked at its concrete types. An unsafe assumption, an unresolved name
+or a method of unknown authority still fixes them, whether it is in the
+function's own body or in a package-level function it calls. The barriers a
+caller sees are unchanged.
 
 ## 8. Constraints and refinements extend inference
 

@@ -366,7 +366,7 @@ func Start(in io.Reader, out io.Writer) {
 				continue
 			}
 			lxr := scanner.New(currentInput)
-			p := parser.New(lxr)
+			p := parser.NewREPL(lxr)
 			_ = p.ParseProgram()
 
 			// If parsing succeeds, we're done
@@ -443,9 +443,11 @@ func Start(in io.Reader, out io.Writer) {
 			continue
 		}
 
-		// Parse and evaluate
+		// Parse and evaluate. Only this parser reads directives
+		// (parser.NewREPL); the session compiles everything else as Oak
+		// source.
 		lxr := scanner.New(input)
-		p := parser.New(lxr)
+		p := parser.NewREPL(lxr)
 		program := p.ParseProgram()
 
 		if len(p.Errors()) != 0 {

@@ -1,0 +1,271 @@
+package compiler
+
+import (
+	"encoding/base64"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/SCKelemen/oak/internal/wasmtest"
+	"github.com/SCKelemen/oak/wasm"
+	"github.com/SCKelemen/oak/wasm/check"
+)
+
+func TestWasmDirectByteViews(t *testing.T) {
+	const source = `
+at: (s: []u8, i: u64): u8 = s[i]
+at_i8: (s: []u8, i: i8): u8 = s[i]
+at_i16: (s: []u8, i: i16): u8 = s[i]
+len_of: (s: []u8): u32 = len(s)
+sum: (s: []u8): u32 {
+  n: u32 = 0
+  i: u32 = 0
+  while i < len(s) { n = n + u32(at(s,u64(i))); i = i + 1 }
+  n
+}
+`
+	module, err := New().WithSource("bytes.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.MemoryProfile || module.TranslationVerified || module.ByteValidation == nil {
+		t.Fatalf("unexpected module profile %s", module.Profile)
+	}
+	if _, err := check.Validate(module.Bytes); err == nil {
+		t.Fatal("scalar validator admitted linear memory")
+	}
+	engine := wasmtest.Require(t)
+	const script = `
+const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
+const module = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
+if (WebAssembly.Module.imports(module).length) throw Error("unexpected import");
+const {memory, sum, at, at_i8, at_i16, len_of} = new WebAssembly.Instance(module).exports;
+new Uint8Array(memory.buffer).set([2,251,3],65533);
+if (sum(65533,3)!==256 || sum(65536,0)!==0) throw Error("incorrect byte sum");
+if(at_i8(65533,3,1)!==251 || at_i16(65533,3,2)!==3) throw Error("signed positive index");
+for (const f of [()=>at_i8(0,256,-1),()=>at_i8(0,256,-128),()=>at_i16(0,65536,-1),()=>at(65533,3,3n),()=>at(65533,3,1n<<32n),()=>len_of(0xffffffff,3),()=>len_of(65536,1)]) {
+  let trapped = false;
+  try {f()} catch(e) {if (!(e instanceof WebAssembly.RuntimeError)) throw e; trapped=true}
+  if (!trapped) throw Error("expected bounds trap");
+}
+memory.grow(1);
+new Uint8Array(memory.buffer)[65536]=77;
+if (sum(65536,1)!==77) throw Error("wrong limit after growth");
+`
+	if out, err := engine.Command(t.Context(), script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+func runStorageModule(t *testing.T, source, script string) {
+	t.Helper()
+	module, err := New().WithSource("scanner.oak", source).EmitWasm().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if module.Profile != wasm.StorageProfile || module.TranslationVerified || module.ByteValidation == nil {
+		t.Fatalf("unexpected storage module %s", module.Profile)
+	}
+	if _, err := check.ValidateProfile(module.Bytes, wasm.MemoryProfile); err == nil {
+		t.Fatal("byte-view profile admitted storage module")
+	}
+	const setup = `
+const arg = typeof Deno === "undefined" ? process.argv[1] : Deno.args[0];
+const mod = new WebAssembly.Module(Uint8Array.from(atob(arg), c => c.charCodeAt(0)));
+if (WebAssembly.Module.imports(mod).length) throw Error("unexpected import");
+const e = new WebAssembly.Instance(mod).exports;
+const base = e.__heap_base.value;
+function trap(f) {
+  try { f() } catch (err) { if (err instanceof WebAssembly.RuntimeError) return; throw err }
+  throw Error("expected Wasm trap");
+}
+`
+	engine := wasmtest.Require(t)
+	if out, err := engine.Command(t.Context(), setup+script, base64.StdEncoding.EncodeToString(module.Bytes)).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// Run the same full standard-library fixture as the native backend, then
+// independently check the exported API on unaligned host-owned input.
+func TestWasmDirectLiteralsScanner(t *testing.T) {
+	runStorageModule(t, "package main\n"+literalsProgram, `
+if (e.main() !== 0) throw Error("count/find/stream disagreement in Oak fixture");
+for (const n of [0,1,15,16,17,0xfffffff0,0xfffffff1,0xffffffff]) {
+  if(e.literals_teddy_groups_of(n)!==Math.ceil(n/16)) throw Error("group count "+n);
+}
+const text = "x".repeat(63) + "GET POST PUT DELETE Host: User-Agent Content-Length Content-Type " +
+  "Accept: Cookie: HTTP/1.1 Connection Referer: Location: Set-Cookie X-Forwarded";
+const patterns = ["GET ", "POST ", "PUT ", "DELETE ", "Host: ", "User-Agent", "Content-Length",
+  "Content-Type", "Accept: ", "Cookie: ", "HTTP/1.1", "Connection", "Referer: ", "Location: ",
+  "Set-Cookie", "X-Forwarded"];
+const at = base + 97;
+const bytes = new Uint8Array(e.memory.buffer);
+bytes.set(new TextEncoder().encode(text),at);
+for (let n=0;n<=text.length;n++) {
+  const prefix=text.slice(0,n);
+  const hits=patterns.flatMap(p=>{const i=prefix.indexOf(p);return i<0?[]:[i]}).sort((a,b)=>a-b);
+  if (e.http_count(at,n)!==hits.length) throw Error("prefix count "+n);
+  const i=hits[0] ?? n;
+  if (e.http_find(at,n,0)!==i) throw Error("first match "+n);
+}
+for (let chunk of [1,15,16,17,63,64,65]) {
+  const empty=e.http_carry();
+  bytes.copyWithin(base,empty,empty+68);
+  let total=0;
+  for(let i=0;i<text.length;i+=chunk) {
+    const n=Math.min(chunk,text.length-i);
+    total+=e.http_feed(base,1,at+i,n);
+    const suffix=text.slice(Math.max(0,i+n-13),i+n);
+    if(new DataView(bytes.buffer).getUint32(base+64,true)!==suffix.length) throw Error("carry length");
+    for(let j=0;j<64;j++) {
+      if(bytes[base+j] !== (suffix.charCodeAt(j)||0)) throw Error("carry contents");
+    }
+  }
+  if(total!==patterns.length) throw Error("streaming chunks of "+chunk);
+}
+trap(()=>e.http_count(base-1,2));
+if(e.http_count(0,0)!==0 || e.main()!==0) throw Error("invalid result after a trap");
+`)
+}
+
+func TestWasmDirectLiteralOverlaps(t *testing.T) {
+	const source = `package main
+Hits: literals = { "aaa", "aaaa", "aaab", "aba", "bab", "abc", "abcd", "abx", "aaaba" }
+`
+	runStorageModule(t, source, `
+const pats=["aaa","aaaa","aaab","aba","bab","abc","abcd","abx","aaaba"];
+const heap=new Uint8Array(e.memory.buffer), data=new TextEncoder();
+for(const n of [0,1,2,3,15,16,17,31,32,47,48,63,64,65,66,67,127,128,129,130]) {
+  for(const pos of [0,14,15,16,30,31,32,46,47,48,62,63,64]) {
+    const txt=("z".repeat(pos)+"aaaaababcabcdaba".repeat(9)+"abc").slice(0,n);
+    const at=heap.length-txt.length;
+    heap.set(data.encode(txt),at);
+    const hits=[];
+    for(let i=0;i<txt.length;i++) for(const pat of pats) if(txt.startsWith(pat,i)) hits.push(i);
+    if(e.hits_count(at,txt.length)!==hits.length) throw Error("overlap count "+[n,pos]);
+    for(const start of [0,pos,pos+1,txt.length,0xffffffff]) {
+      const first=hits.find(i=>i>=start) ?? txt.length;
+      if(e.hits_find(at,txt.length,start)!==first) throw Error("overlap find "+[n,pos,start]);
+    }
+  }
+}
+`)
+}
+
+func TestWasmDirectLiteralCrossingCounts(t *testing.T) {
+	const short = `"aaa", "aaaa", "aaab", "aab", "aba"`
+	source := "package main\nHits: literals = { " + short + ", \"" + strings.Repeat("a", 63) + "b\" }\n"
+	runStorageModule(t, source, `
+const pats=["aaa","aaaa","aaab","aab","aba","a".repeat(63)+"b"];
+const text="a".repeat(64)+"baababa"+"a".repeat(63)+"baaa";
+const bytes=new Uint8Array(e.memory.buffer), at=base+96;
+bytes.set(new TextEncoder().encode(text),at);
+const ends=Array(text.length+1).fill(0);
+for(let i=0;i<text.length;i++) for(const p of pats) if(text.startsWith(p,i)) ends[i+p.length]++;
+function run(sizes) {
+  const empty=e.hits_carry();
+  bytes.copyWithin(base,empty,empty+68);
+  let pos=0;
+  for(const size of sizes) {
+    const stop=Math.min(text.length,pos+size);
+    const want=ends.slice(pos+1,stop+1).reduce((sum,n)=>sum+n,0);
+    const got=e.hits_feed(base,1,at+pos,stop-pos);
+    if(got!==want) throw Error("crossing count "+[pos,stop,got,want]);
+    pos=stop;
+  }
+  if(pos!==text.length) throw Error("incomplete fixture");
+}
+for(let split=0;split<=text.length;split++) run([split,0,text.length]);
+run(Array(text.length).fill(1));
+run([0,1,63,0,1,2,0,63,text.length]);
+`)
+}
+
+// Exercise the first multi-group case and the maximum supported pattern count.
+func TestWasmDirectLiteralGroups(t *testing.T) {
+	for _, count := range []int{17, 256} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			runStorageModule(t, bigLiteralsProgram(count, 8192), `if(e.main()!==0) throw Error("multi-group scanner disagrees with scalar reference");`)
+		})
+	}
+}
+
+func TestWasmStorageValuesAndBounds(t *testing.T) {
+	const source = `Pair: type = struct { value: u32 }
+make: (x: u32): Pair = Pair { value: x }
+mix: (a: Pair, b: Pair): u32 = a.value * u32(10) + b.value
+change: (a: Pair): u32 { a.value = u32(99); a.value }
+owned: (): u32 {
+  p: Pair = make(u32(4))
+  n: u32 = change(p)
+  n + p.value + mix(make(u32(2)), make(u32(3)))
+}
+wide: (v: []u32, index: u64): u32 = v[index]
+put: (s: [*]u8, i: i8): () { s[i] = u8(91) }
+part: (v: []u32, start: u32, size: u32): u32 = len(subslice(v,start,size))
+fill16: (s: [*]u8, off: u32, shift: u32): () = simd.store_u8x16(s,off,simd.shr_u8x16(simd.splat_u8x16(u8(240)),shift))
+`
+	runStorageModule(t, source, `
+const a=new Uint8Array(e.memory.buffer);
+const end=a.length;
+new DataView(a.buffer).setUint32(base+1,0xedadbab1,true);
+if(e.wide(base+1,1,0n)>>>0 !== 0xedadbab1) throw Error("unaligned read");
+if(e.owned()!==126 || e.part(end-4,1,1,0)!==0) throw Error("copy or empty suffix");
+e.put(base,256,127);
+if(a[base+127]!==91) throw Error("signed positive store");
+trap(()=>e.put(base,256,-1));
+if(a[base+255]!==0) throw Error("negative index wrote into the span");
+for (const f of [()=>e.wide(base,1,1n<<32n),()=>e.part(end-4,2,0,0),
+    ()=>e.part(base,3,4,0),()=>e.part(base,3,2,2),()=>e.change(base-1),
+    ()=>e.change(end-1),()=>e.fill16(end-16,15,0,0),()=>e.fill16(end-16,16,0xffffffff,0),
+    ()=>e.fill16(end-16,16,0,8)]) trap(f);
+if (a[end-1]!==0) throw Error("trapping store modified memory");
+e.fill16(end-16,16,0,4);
+if (!a.slice(end-16).every(x=>x===15)) throw Error("SIMD store or shift");
+`)
+}
+
+func TestWasmVectorCallPreservesEvaluation(t *testing.T) {
+	const source = `
+combine: (x: simd.U8x16, y: simd.U8x16, unused: simd.U8x16): simd.U8x16 =
+  simd.or_u8x16(simd.shr_u8x16(x,u32(4)), y)
+shift: (x: simd.U8x16, bits: u32): simd.U8x16 {
+  discarded: simd.U8x16 = simd.shr_u8x16(x,bits)
+  x
+}
+scan: (s: []u8, dst: [*]u8, off: u32, bits: u32): () {
+  x: simd.U8x16 = simd.load_u8x16(s,u32(0))
+  y: simd.U8x16 = simd.load_u8x16(s,u32(16))
+  v: simd.U8x16 = combine(x,y,simd.load_u8x16(s,off))
+  simd.store_u8x16(dst,u32(0),shift(v,bits))
+}
+`
+	runStorageModule(t, source, `
+const a=new Uint8Array(e.memory.buffer);
+for(let i=0;i<32;i++) a[base+i]=(i*19+67)&255;
+const original=a.slice(base,base+32);
+trap(()=>e.scan(base,32,base,32,17,4));
+trap(()=>e.scan(base,32,base,32,16,8));
+if(!original.every((v,i)=>v===a[base+i])) throw Error("store ran after trapping argument or shift");
+e.scan(base,32,base,32,16,7);
+for(let i=0;i<16;i++) if(a[base+i]!==((original[i]>>>4)|original[i+16])) throw Error("wrong vector operands");
+`)
+}
+
+func TestWasmStorageRefusals(t *testing.T) {
+	for _, test := range []struct{ src, want string }{
+		{`recur: (n: u32): u32 {
+           data: [1]u32 = [n]
+           v: []u32 = view(&data)
+           n == u32(0) ? v[u32(0)] | recur(n - u32(1))
+       }`, "recursive function"},
+		{`Pair: type = struct(packed) { small: u8, wide: u32 }
+          first: (s: []Pair): u32 = s[u32(0)].wide`, "no supported linear-memory layout"},
+	} {
+		_, err := New().WithSource("refuse.oak", test.src).EmitWasm().Get()
+		if err == nil || !strings.Contains(err.Error(), test.want) {
+			t.Errorf("expected %q, got %v", test.want, err)
+		}
+	}
+}

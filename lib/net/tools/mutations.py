@@ -3,6 +3,7 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,7 +90,7 @@ def main():
         ])
 
         native = ROOT / "native"
-        for filename, test, changes in [
+        native_mutations = [
             ("address.go", "TestNetLookup", [
                 ("dst[i] = encodeIP(a.Unmap())", "dst[i] = encodeIP(a)", ""),
                 ("if family != 0 && ip[0] != family", "if family != 0 && ip[0] == family", ""),
@@ -100,6 +101,18 @@ def main():
             ("udp.go", "TestUDPPeerDelivery", [
                 ("len(zone) > len(name)", "len(zone) >= len(name)", "/exact"),
                 ("len(data) > len(dst)", "false", "/short_data"),
+            ]),
+            ("udp.go", "TestUDPExpiredReadKeepsDatagram", [
+                ("s.SetReadDeadline(until)", "s.SetReadDeadline(until.Add(time.Second))", ""),
+            ]),
+            ("udp.go", "FuzzUDPConnectedDelivery", [
+                ("if n > len(dst)", "if n >= len(dst)", "/seed#2"),
+            ]),
+            ("udp_batch.go", "TestUDPBatchWire", [
+                ("uint64(len(sizes)) > uint64(len(data))", "uint64(len(sizes)) >= uint64(len(data))", "/udp4"),
+            ]),
+            ("udp_batch.go", "TestUDPBatchPartialSend", [
+                ("return done, nil", "return 0, nil", ""),
             ]),
             ("mailto.go", "TestMailto", [
                 ("if i == at {", "if i != at {", ""),
@@ -121,7 +134,15 @@ def main():
             ("http_reply.go", "TestHTTPHeaderValues", [
                 ("value := values[index]", "value := values[0]", ""),
             ]),
-        ]:
+        ]
+        if sys.platform.startswith("linux"):
+            native_mutations.append(("udp_wait_linux.go", "TestUDPConnectedReadHandoff", [
+                ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
+                 "if w.err == unix.EINTR {", "/deliver"),
+                ("if w.err == unix.EAGAIN || w.err == unix.EINTR {",
+                 "if w.err == unix.EAGAIN || w.err == unix.EINTR {\n\t\t_ = s.SetReadDeadline(time.Now().Add(time.Second))", "/expire"),
+            ]))
+        for filename, test, changes in native_mutations:
             original = native / filename
             source = original.read_text()
             mutant = scratch / filename

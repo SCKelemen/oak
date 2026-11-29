@@ -22,7 +22,7 @@ import (
 // buildOptions are the flags of `oak build`.
 type buildOptions struct {
 	output, header, lean, leanNamespace, leanFloats, metal string
-	profile, target, cpu, opt, asm, link                   string
+	profile, target, cpu, opt, asm, link, entry            string
 	emitC, metalCheck, lines, native, verifyFresh, debug   bool
 	optReport, verified                                    bool
 	// cpuGiven and optGiven report --cpu and --opt on the command line, as
@@ -44,6 +44,7 @@ func newBuildCommand() *clix.Command {
 	boolean := func(value *bool, name, usage string) {
 		fs.BoolVar(clix.BoolVarOptions{FlagOptions: clix.FlagOptions{Name: name, Usage: usage}, Value: value})
 	}
+	str(&o.entry, "entry", "", "process entry: a top-level function of type (): i32 (default main)")
 	str(&o.output, "output", "o", "output file: an executable, or C when it ends in .c")
 	cliapp.TargetFlag(fs, &o.target, "platform os/arch, e.g. linux/riscv64, freestanding/arm, or core/wasm32 (default: $OAKOS/$OAKARCH, else the host; docs/spec/90-backend.md section 2a)")
 	cliapp.CPUFlag(fs, &o.cpu)
@@ -134,7 +135,7 @@ func buildPackage(stdout, stderr io.Writer, o buildOptions, packages []string) i
 	if o.asm == "" {
 		o.asm = defaultAsmMode(tgt)
 	}
-	if tgt.CoreWasm() && (o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines || o.debug) {
+	if tgt.CoreWasm() && (o.entry != "" || o.verified || o.native || asmGiven || o.link != "c" || o.cpuGiven || o.optGiven || o.emitC || strings.HasSuffix(o.output, ".c") || o.header != "" || o.lean != "" || o.metal != "" || o.metalCheck || o.lines || o.debug) {
 		fmt.Fprintln(stderr, "oak build: core/wasm32 scalar profile does not support --verified, native/C/link/CPU/optimization/extraction options")
 		return 2
 	}
@@ -189,7 +190,7 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 		fmt.Fprintf(stderr, "oak build: %v\n", err)
 		return 1
 	}
-	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt)
+	comp = comp.WithProfile(o.profile).WithDiagnosticSink(asmVerdicts(stderr)).WithTarget(tgt).WithEntryFunction(o.entry)
 	output := o.output
 	if tgt.CoreWasm() {
 		module, err := comp.EmitWasm().Get()
@@ -388,6 +389,11 @@ func buildOne(stdout, stderr io.Writer, dir string, o buildOptions, tgt target.T
 	if !objectOutput {
 		// An executable: native lowering covers what main reaches.
 		comp = comp.WithEntryReachable()
+	} else {
+		// An object needs no main, but the C entry wrapper of a
+		// parameterless main is compiled into it
+		// (docs/spec/90-backend.md §3a).
+		comp = comp.WithEntryWrapper()
 	}
 	code, object, err = emitFor(comp, asmMode, tgt, o.cpu)
 	if err != nil {

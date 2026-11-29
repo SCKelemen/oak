@@ -1,0 +1,91 @@
+package server
+
+// The language server's internal-error boundary
+// (docs/spec/15-diagnostics.md §13.1). A compiler panic ends neither the
+// session nor the diagnostics of the package it happened in: the analysis
+// of a package reports it as an OAK-I0001 diagnostic, a request is answered
+// with a JSON-RPC internal error, and the next message is served.
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/SCKelemen/oak/compiler"
+	"github.com/SCKelemen/oak/diagnostic"
+	"github.com/SCKelemen/oak/internal/ice"
+)
+
+// jsonRPCInternalError is the JSON-RPC 2.0 error code "Internal error"
+// (https://www.jsonrpc.org/specification#error_object).
+const jsonRPCInternalError = -32603
+
+// internalError is a compiler panic the server recovered, as the error of
+// the analysis or the request it ended.
+type internalError struct {
+	report *ice.Report
+}
+
+func (e *internalError) Error() string { return e.report.Summary(ice.Version()) }
+
+// diagnostic is the error as the OAK-I0001 diagnostic a command would
+// print, placed in file.
+func (e *internalError) diagnostic(file string) *diagnostic.Diagnostic {
+	d := diagnostic.NewInternal(diagnostic.CodeInternalPanic, e.Error())
+	d.File = file
+	return d
+}
+
+// recovered turns the value a deferred function has just recovered into
+// the server's error, back in the phase the boundary started in, and
+// writes the line a command would print (and the Go stack, when
+// OAK_BACKTRACE asks for it) to the log.
+func (s *Server) recovered(value any, outer ice.Phase) *internalError {
+	failure := &internalError{ice.Recovered(value)}
+	ice.Resume(outer)
+	fmt.Fprintln(s.log, failure.diagnostic("").PlainText())
+	failure.report.WriteBacktrace(s.log)
+	return failure
+}
+
+// handle is dispatch behind the boundary. A message whose handling panics
+// does not end the session: a request is answered with an internal error,
+// a notification with nothing.
+func (s *Server) handle(id json.RawMessage, method string, params json.RawMessage) (exit bool) {
+	outer := ice.Current()
+	defer func() {
+		if value := recover(); value != nil {
+			s.replyError(id, jsonRPCInternalError, s.recovered(value, outer).Error())
+			exit = false
+		}
+	}()
+	ice.Enter(ice.Driver)
+	exit = s.dispatch(id, method, params)
+	ice.Resume(outer)
+	return exit
+}
+
+// checkPackage compiles the package at dir with the open documents
+// overlaid. A panic in the compiler is the error of the analysis, so the
+// package's documents still get diagnostics: the internal error itself.
+func (s *Server) checkPackage(dir string, overlay map[string]string) (model *compiler.SemanticModel, err error) {
+	outer := ice.Current()
+	defer func() {
+		if value := recover(); value != nil {
+			model, err = nil, s.recovered(value, outer)
+		}
+	}()
+	return compiler.New().WithPackageDir(dir).WithOverlay(overlay).SemanticModel().Get()
+}
+
+// failureDiagnostic is the diagnostic of an analysis that failed without
+// diagnostics of its own, placed in an open document: an internal error as
+// OAK-I0001, anything else (a manifest problem, an unreadable dependency)
+// under the server's own code.
+func failureDiagnostic(file string, err error) *diagnostic.Diagnostic {
+	var crashed *internalError
+	if errors.As(err, &crashed) {
+		return crashed.diagnostic(file)
+	}
+	return &diagnostic.Diagnostic{File: file, Severity: diagnostic.SeverityError, Code: "OAK-LSP", Message: err.Error()}
+}

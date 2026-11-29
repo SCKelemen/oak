@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -38,7 +39,13 @@ func TestWASISolver(t *testing.T) {
 	t.Run("CLI", func(t *testing.T) {
 		source := filepath.Join("prove", "testdata", "solver-backends.oak")
 		code, out := oak(t, "prove", "--solver", "wasm", "--solver-module", module, "--cross", "go", source)
-		if code != 0 || !strings.Contains(out, "the Go lowering and decider agree") || !strings.Contains(out, "1 decided") {
+		var bitwise string
+		for line := range strings.SplitSeq(out, "\n") {
+			if strings.HasPrefix(line, "decided   advance_flips_low_bit:") {
+				bitwise = line
+			}
+		}
+		if code != 0 || !strings.Contains(bitwise, "the Go lowering and decider agree") || !strings.Contains(out, "oak prove: 2 decided") {
 			t.Fatalf("proof exited %d: %s", code, out)
 		}
 		missing := filepath.Join(t.TempDir(), "missing.wasm")
@@ -116,6 +123,24 @@ func TestWASISolver(t *testing.T) {
 	if err != nil || !model.Satisfiable || !satisfies(chain, model.Model) {
 		t.Fatalf("invalid model for implication chain: %v", err)
 	}
+	// A verdict that standard output did not take is exit status 1: the
+	// command's write hook (tools/solver-wasi/main.c) records the write the
+	// host refused, here on a descriptor opened for reading only.
+	t.Run("undelivered verdict", func(t *testing.T) {
+		readOnly, err := os.Open(os.DevNull)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer readOnly.Close()
+		cmd := exec.CommandContext(t.Context(), "node", "--no-warnings", filepath.Join("tools", "solver-wasi", "run.mjs"), module, "sat")
+		cmd.Stdin = bytes.NewReader(sat)
+		cmd.Stdout = readOnly
+		cmd.Stderr = os.Stderr
+		var exit *exec.ExitError
+		if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 1 {
+			t.Fatalf("standard output opened for reading only: %v, want exit status 1", err)
+		}
+	})
 
 	variables, clauses := pigeonhole(6)
 	cnf := cnfOf(variables, clauses)

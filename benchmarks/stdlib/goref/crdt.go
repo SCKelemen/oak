@@ -396,6 +396,7 @@ func crdtSetup(scale float64) {
 		crdtSetItems("crdt/orset_sync_full_"+suffix, uint64(s.syncReps), uint64(s.syncReps*(s.n+len(s.replica)))*16)
 	}
 	crdtSeqSetup(scale)
+	crdtCodecSetup()
 }
 
 func itoa(n int) string {

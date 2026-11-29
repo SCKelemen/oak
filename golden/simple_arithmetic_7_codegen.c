@@ -53,9 +53,9 @@ typedef struct oak_string {
 } string;
 
 /* String literals */
-static const u8 str_lit_0[] = "five";
-static const u8 str_lit_1[] = "eight";
-static const u8 str_lit_2[] = "other";
+static const u8 str_lit_0[5] = { 102, 105, 118, 101, 0 };
+static const u8 str_lit_1[6] = { 101, 105, 103, 104, 116, 0 };
+static const u8 str_lit_2[6] = { 111, 116, 104, 101, 114, 0 };
 
 typedef enum oak_Bool {
     oak_Bool_False = 0,
@@ -369,13 +369,9 @@ static inline oak_view_u8 oak_view_subslice_u8(oak_view_u8 v, u64 start, u64 n) 
   return (oak_view_u8){ v.base + start, (u32)n };
 }
 
-/* core_slice: view construction as a brace initializer (declaration
-   position); field order matches the view/span structs {base, len} */
-#define core_slice(arr, lo, hi) { (arr) + (lo), (u32)((hi) - (lo)) }
-
 /* bounds-checked owned-array indexing: out-of-range traps, never UB */
 static inline u64 oak_bounds_trap(void) { __builtin_trap(); return 0; }
-#define oak_index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
+#define oak_0index(base, len, i) ((base)[oak_lv_idx((u64)(i), (u64)(len))])
 /* checked index in lvalue position: pool[ oak_lv_idx(i, len) ].field = v */
 static inline u64 oak_lv_idx(u64 i, u64 len) { if (i >= len) { __builtin_trap(); } return i; }
 

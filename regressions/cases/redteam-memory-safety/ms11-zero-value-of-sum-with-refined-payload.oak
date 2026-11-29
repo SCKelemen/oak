@@ -1,0 +1,20 @@
+// A value-less binding is admitted only when zero satisfies every refinement
+// its type holds (docs/spec/20-types.md section 12, OAK-T0602). The zero value
+// of V is the variant A with payload 0, and 0 is not a Pos. The review found
+// the binding accepted.
+// finding: redteam-memory-safety MS-11
+// roadmap: A6
+// probe: redteam-memory-safety/p/r15.oak
+// frontend: reject OAK-T0602
+Pos: type = u32 where value >= u32(1) && value < u32(5)
+
+TABLE: [4]u8 = [4]u8{ 1, 2, 3, 4 }
+
+get: (i: Pos): u8 = TABLE[i - u32(1)]
+
+V: type = A: Pos | B: u32
+
+main: (): i32 {
+  v: V
+  v ? | .A(p) => i32(get(p)) | .B(n) => 7
+}

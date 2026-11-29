@@ -31,6 +31,9 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 		t.Fatalf("compilation failed: %v", err)
 	}
 	joined := strings.Join(infos, "\n")
+	if !strings.Contains(joined, "asm unit candidate_at: proven equal to its Oak body at the bit level") {
+		t.Errorf("the masked literal comparison must be proven; diagnostics:\n%s", joined)
+	}
 	for _, fn := range []string{"verify_first_neon_abi", "verify_count_neon_abi"} {
 		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 3 nested data-dependent loops coupled inductively") {
 			t.Errorf("%s must be proven by loop coupling; diagnostics:\n%s", fn, joined)
@@ -66,9 +69,10 @@ func TestE2ENativeLiteralsVerdicts(t *testing.T) {
 	// Oak variable is, and a wrong pairing is refuted by a valuation
 	// settled through the premise's exit facts (docs/spec/94-assembler.md
 	// §8, "count and find_from").
+	// Reusing the single group's masks removes one group loop from each proof.
 	for _, fn := range []string{"count", "find_from"} {
-		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 32 nested data-dependent loops coupled inductively") {
-			t.Errorf("%s must be proven by coupling its thirty-two loops; diagnostics:\n%s", fn, joined)
+		if !strings.Contains(joined, "asm unit "+fn+": proven equal to its Oak body at the bit level — 31 nested data-dependent loops coupled inductively") {
+			t.Errorf("%s must be proven by coupling its thirty-one loops; diagnostics:\n%s", fn, joined)
 		}
 	}
 	// The scanner's step functions: their group loop calls classify four

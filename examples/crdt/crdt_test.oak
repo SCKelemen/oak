@@ -13,7 +13,8 @@
 // duplication reaches the state a full merge reaches. SimCrdtGossip runs
 // three replicas of an observed-remove set over a network that drops,
 // duplicates, delays and reorders deltas, and checks that anti-entropy
-// makes the replicas byte-equal.
+// makes the replicas byte-equal. The canonical encoding's tests are in
+// codec_test.oak.
 package main
 
 import("crdt")

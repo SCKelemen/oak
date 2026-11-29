@@ -32,7 +32,7 @@ Everything else — call results, literals, match results, arithmetic — is a
 value. The two directions have different machinery all the way down to the
 emitted C:
 
-- **Reads** lower through *rvalue* forms: `oak_index(base, len, i)` is a
+- **Reads** lower through *rvalue* forms: `oak_0index(base, len, i)` is a
   bounds-checked ternary that produces a value.
 - **Writes** lower through *lvalue paths*: `pool[ oak_lv_idx(i, len) ].next
   = v` keeps the whole access path assignable while every index in it is

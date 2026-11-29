@@ -316,15 +316,124 @@ replicas agree. It reports through `test_liveness`, because nothing false was
 observed if they do not — something true had not yet arrived
 (`110-testing.md`, "Failure classes").
 
-**The standard library's replicated types** are the first customers.
-`examples/testing/laws/crdt_test.oak` holds `causal_frontier` and `crdt`'s
-G-Counter, PN-Counter, LWW register and max/min registers to these laws:
-semilattice, bottom, induced order against the type's own comparison,
-inflation of every update, and convergence under reordered and repeated
-delivery. Where Lean already proves a law (`Oak.CausalFrontier`: join
-idempotent, commutative, associative, bottom identity, upper bound, least,
-monotone, covers preserved), the property is the executable counterpart on
-the compiled Oak function, not a second claim.
+**The standard library's replicated types** are the first customers
+(`examples/testing/laws/crdt_test.oak`, `crdt_dots_test.oak`,
+`crdt_ormap_test.oak`, `crdt_sets_test.oak`, `crdt_seq_test.oak`). Every type of
+`105-causal-frontier.md` and `106-crdt.md` is
+held to the same statement: its merge is a join semilattice; the empty state
+is the bottom; the merge is the least upper bound in the type's own order,
+written from that order's definition and not from the merge; every mutator
+is an inflation; and replicas that receive the same updates, in any order
+and any number of times, converge — for the delta-state types, to exactly
+the join of the full states.
+
+| Type | Wrapper (bytes) | Order checked against | Convergence checked |
+| --- | --- | --- | --- |
+| `causal_frontier` | `[4]u64` (32) | `causal_frontier_le` | dots observed in any order |
+| G-Counter, PN-Counter | `[4]u64`, `[8]u64` | `vv_le` | increment deltas in any order |
+| LWW register, max/min | the record itself | `lww_less` | writes in any order |
+| G-Set, 2P-Set | count and `[8]u64` (72, 144) | inclusion | add and remove deltas in any order |
+| LWW-element set | count and `[8]LwwElem` (200) | both timestamps pointwise | adds and removes in any order |
+| Bounded counter | `[12]u64` (96) | `vv_le` | single-word deltas in any order |
+| Add-wins and remove-wins sets, multi-value register, both flags | counts, `[16]Dotted`, `[3]u64`, `[16]u64` (408) | the dot store order: contexts included, and no removal undone | deltas in any order, equal to the join |
+| Observed-remove map: register-valued, set-valued, counter-valued | the dot store's wrapper (408); two map keys, three embedded values | the dot store order | deltas of every mutator and of the key removal in any order, equal to the join |
+| Sequence | count, `[12]SeqNode`, `[3]u64` (512) | node sets included, deleted bits ordered | deltas under causal delivery and under delivery with retries, equal to the join |
+
+**Wrappers.** The package's types are spans over caller storage, and the
+laws copy values, so each type is wrapped in a record of a count and a fixed
+array. The cost is copying: the arrays are taken out of the record before a
+mutator runs and put back after it, because one owner cannot lend two
+writable spans; the sequence also rebuilds its derived index for every
+operation.
+
+**Reachable states.** For the plain lattices (counters, registers, sets)
+any well-formed state is an operand. For the dot store and the sequence the
+join is a semilattice on states that replicas can *reach*: a dot names one
+event, so two states invented independently could give one dot two meanings.
+Those properties therefore run a small system — three replicas, each the only
+issuer of its actor's dots, mutating, merging full states, and receiving one
+another's deltas out of order — and take the three replica states as the
+operands.
+
+**Where the plain statement is not what the chapter claims**, the chapter's
+claim is checked instead:
+
+- *Bounded counter* (`106-crdt.md` section 3.1). The merge is a plain
+  lattice; what the type adds is the invariant `value >= 0`. Checked: every
+  operation, accepted or refused, keeps the queries defined at the replica
+  that makes it (`law_preserves`); every full-state merge does; an actor
+  never overestimates its own rights (what replica `i` believes actor `i`
+  holds is at most what it holds in the join of everything); single-word
+  deltas in any order end at the join; and in the order they were produced
+  every intermediate state is one the queries accept. That a replica may
+  pass through refused states under non-causal delivery is claimed by the
+  chapter and not contradicted here; it is not asserted.
+- *2P-Set*. "A removed element never returns" is monotonicity of "removed"
+  on the lattice (`law_monotone_by`), and absence in every state above.
+- *Observed-remove map* (section 6). The map is the dot store under a
+  packed key, so the lattice statement is the dot store's and holds for
+  all three value kinds, with the key removal among the mutators. Checked
+  in addition, because the chapter claims them: a key is present exactly
+  when its range is not empty and the ranges partition the store; a
+  counter-valued key reads the sum of its range; and "at most one entry
+  per actor" under a register-valued or counter-valued key. **That last
+  claim failed as the chapter states it** (register-valued at case 3,728,
+  counter-valued at case 227, seed 1), and reduces to three mutations and
+  two deliveries: an actor updates a key, removes the key, and updates it
+  again; another replica receives the two updates' deltas and not yet the
+  removal's. A key removal consumes no dot, so the second update's delta
+  does not cover the first entry — only the removal's delta does — and
+  until that arrives the lagging replica holds two entries of the one
+  actor under the key. A counter-valued key there reads the sum of both
+  (an increment of 5, a removal and an increment of 2 read 7, then 2 once
+  the removal arrives). The state is admitted by the chapter: deltas "may
+  be delivered in any order" (section 7). Convergence is unaffected — the
+  replica equals the join as soon as the removal is delivered, by delta or
+  by a full-state merge — but the bound is the one section 11 sizes a
+  store by, so a store sized to it can refuse a delta with `Full` in that
+  window, and the over-read is visible to a reader of the counter. The
+  same history breaks "at most one entry per actor per element" for the
+  add-wins set (add, remove, add; found by the same check added to its
+  property, case 6,994), where membership is not affected. The bound
+  holds, and is what the target checks, in the join of the replicas and at
+  each replica for its own actor: wherever every event of the actor has
+  been observed. `TestOrMapRemovalInFlight` is the reduced history,
+  asserted as it behaves today. Whether the chapter's bound is restated
+  for causally delivered deltas or the removal is made to leave a mark is
+  open; neither the chapter nor the package is changed here.
+- *Sequence* (section 6.1). States are a lattice, but a delta whose parent
+  has not arrived is refused, so `law_converges` — any order, no retry — is
+  not a property the type has. Checked instead: in the order they were
+  produced every delta is accepted; delivered in reverse order with retries
+  the same state is reached; both equal the join of the full states; equal
+  states read the same document; and the join shows exactly the nodes no
+  replica has deleted. Which interleavings Fugue avoids is a property of the
+  document order and outside what a lattice law states.
+
+Apart from the map's per-actor bound, no property failed on any of these
+types (5,000 cases a target).
+
+**What this adds to the package's own tests, and what it misses.** The
+package is tested against Go models of the textbook semantics, state by
+state, and `examples/crdt` writes the merge laws out by hand for each type
+(`106-crdt.md` section 9). The properties add a uniform statement those
+tests do not make: the least-upper-bound clauses against an order written
+independently of the merge, the bottom, inflation of every mutator, and
+"deltas from nothing, in any order, equal the join" for all five dot store
+families and the bounded counter; and they cost a line each once the
+wrapper exists. They miss everything that is not lattice structure: what a
+set contains after an add and a concurrent remove (the laws hold equally for
+a set that got add-wins and remove-wins backward), the sequence's order,
+capacity and error paths, forged states, states larger than the wrappers,
+the incremental index, and for the observed-remove map which update wins
+against a concurrent key removal. The model tests remain
+the evidence for semantics.
+
+Where Lean already proves a law (`Oak.CausalFrontier`: join idempotent,
+commutative, associative, bottom identity, upper bound, least, monotone,
+covers preserved, and `le_iff_join_eq`, that the order is the one the join
+induces), the property is the executable counterpart on the compiled Oak
+function, not a second claim.
 
 ## 5. Histories
 
@@ -553,7 +662,12 @@ of `simulation.linearizable`).
   classes require both verdicts of every checker.
 - *Differential, definitions* (`PropertyObservationCheckersAgreeWithDefinitions`):
   each session guarantee and consistent prefix against the definition of
-  section 7 written as quantifiers over triples of operations.
+  section 7 written as quantifiers over triples of operations; and `causal`
+  against an oracle that shares nothing with the checker — direct
+  dependencies in an eight-by-eight matrix, reachability by relaxation, and
+  the two conditions read off as quantifiers, where the checker folds bit
+  masks to a fixpoint. 20,000 generated histories agree, with at least 500
+  of each verdict.
 - *Differential, Go reference* (`TestConsistencyAgreesWithGoReference`): 240
   generated histories of up to 14 operations, checked by an independent
   recursive Wing-Gong-Lowe implementation in Go and by the Oak checkers
@@ -562,11 +676,17 @@ of `simulation.linearizable`).
 - *Implications*: linearizable implies sequential implies serializable, and
   causal implies each session guarantee, on every generated history (ids
   8300, 8301, 8310); the Go reference is held to the same.
-- *Laws, known-good*: `examples/testing/laws` (15 targets) — integers under
+- *Laws, known-good*: `examples/testing/laws` (25 targets) — integers under
   max and min, bit sets under union and intersection, wrapping arithmetic,
-  the standard library's replicated types, a partition of the bytes, a door
-  state machine, a recognizer and its reference, a ledger, a crash-safe
-  store.
+  a partition of the bytes, a door state machine, a recognizer and its
+  reference, a ledger, a crash-safe store, and fifteen targets over the
+  standard library's replicated types (section 4.3).
+- *Replicated types, adapters broken*
+  (`TestLawsCatchReplicatedTypeMutations`, 5 mutants): the package cannot be
+  mutated from a fixture, so the adapter is — a delta delivered without its
+  removed entries, a dot store order that ignores removals, a set order read
+  backward, a counter join that keeps one side, sequence deltas delivered
+  without retry — and each must fail one of its stated invariants.
 - *Laws, known-bad, and mutation of a system under test*
   (`TestLawsCatchMutations`, 24 mutants): each changes one line — subtraction
   for addition, xor for union, a last-writer-wins merge without a total
@@ -588,10 +708,13 @@ prefix-closed, on which the witness search relies (it is also tested, above);
 that `causal` coincides with causal consistency of visibility in the cited
 sense.
 
-**Not checked.** No differential test covers `causal` against an independent
-implementation of the closure; it is covered by the anomalies and the
-implication test only. No test exercises histories of exactly 64 operations
-against a second implementation other than the cost test.
+**Not checked.** No test exercises histories of exactly 64 operations
+against a second implementation other than the cost test. The causal
+oracle also agrees when its reachability step is removed, on the same
+20,000 histories: once every read contains the direct dependencies of
+everything it must contain, the transitive ones follow, so the closure in
+the checker appears to be redundant for the verdict. That is an observation
+from testing, not a proof, and the checker keeps the closure.
 
 ## 11. Cost and limits
 
@@ -646,6 +769,15 @@ sets differ in their high bits — costing five times the steps at 8 threads
 and exhausting the budget at 16; the cost test now asserts every history
 is decided.
 
+**Per-case cost of the example targets.** The two differential properties
+of `examples/testing/consistency` cost 0.27 ms and 0.15 ms of processor time
+a case (the difference in user time between 3,000 cases and one, 2026-11-29),
+four orders of magnitude under the runner's default two-second case limit,
+and in 20,000 cases each no input reproducibly took 5 ms. A case of these
+targets that times out has been starved by the machine, not delayed by the
+checker; there is nothing in the target to cut. Under load, run them with a
+larger `--timeout`, as the Go tests do.
+
 Limits of this version, each a decision someone may want to revisit:
 
 - **64 operations a history**, from `simulation.History`'s fixed array and
@@ -667,11 +799,6 @@ Limits of this version, each a decision someone may want to revisit:
   "Deterministic event simulation"), so histories of code that synchronizes
   with atomics come from real threads through `history_add`, not from the
   simulator.
-- **Generic laws spell out their failure** instead of sharing a helper, and
-  no law calls another, because the bootstrap compiler cannot specialize a
-  library package's generic function at two types once its body refers to
-  another member of the package. The codes are literals with a comment
-  naming them.
 
 ## References
 
@@ -712,13 +839,15 @@ simulation (crash points drawn from the seed; liveness as its own class).
 - `stdlib/testing/laws.oak`, `stdlib/testing/consistency.oak` — the packages.
 - `examples/testing/laws/` — `algebra_test.oak` (sections 3.1 to 3.5),
   `ledger.oak` and `ledger_test.oak` (4.1, 4.3), `store.oak` and
-  `store_test.oak` (4.2), `crdt_test.oak` (4.3, the standard library's
+  `store_test.oak` (4.2), `crdt_test.oak`, `crdt_dots_test.oak`,
+  `crdt_ormap_test.oak`, `crdt_sets_test.oak` and `crdt_seq_test.oak` (4.3, the standard library's
   types), `oak-trace.json`.
 - `examples/testing/consistency/consistency_test.oak` — anomalies,
   brute-force and definitional differentials, implications;
   `oak-trace.json`.
 - `testrunner/laws_example_test.go` — `TestLawsExample`,
-  `TestLawsCatchMutations`, `TestLawsEventualAgreementIsLiveness`.
+  `TestLawsCatchMutations`, `TestLawsCatchReplicatedTypeMutations`,
+  `TestLawsEventualAgreementIsLiveness`.
 - `testrunner/consistency_example_test.go` — `TestConsistencyExample`,
   `TestConsistencyAgreesWithGoReference`,
   `TestConsistencyCostAgainstGoReference`.

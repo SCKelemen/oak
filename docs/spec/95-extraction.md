@@ -1065,7 +1065,11 @@ most; the kernel-decided facts use no axioms.
   and, decided by `native_decide`, every insertion order of up to five
   elements followed by every removal order keeps `rb_validate` true and
   the in-order walk equal to the sorted-multiset model after each
-  operation. There is no refinement from the extracted
+  operation, with `tree_select` and `tree_rank` equal to positions in that
+  walk. The order-statistic augmentation has a hand model (`CTree`):
+  rotations and leaf insertion preserve the count invariant, select by
+  counts is select on the in-order weights, and select and rank are
+  inverse on a weight sequence. There is no refinement from the extracted
   insert and erase to the hand model.
 - `Oak/Stdlib/IntrusiveHeapHashLaws.lean`: the safe-mode error frames of
   the hash set and the heap universally; heap push, erase by handle,

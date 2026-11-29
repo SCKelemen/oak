@@ -56,8 +56,12 @@ def varint_size (value : UInt64) (fuel : Nat) : Option (UInt32) := do
   let (n, rest) ← varint_size.loop1 n rest fuel
   pure n
 
-def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+def index_range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
   pure (if (decide (offset > length)) then false else (decide (width <= (length - offset))))
+
+def range_fits (length : UInt32) (offset : UInt32) (width : UInt32) (fuel : Nat) : Option (Bool) := do
+  let r1 ← index_range_fits length offset width fuel
+  pure r1
 
 def varint_encode.loop1 (dst : Array UInt8) (offset : UInt32) (n : UInt32) (rest : UInt64) (i : UInt32) : Nat → Option (Array UInt8 × UInt64 × UInt32)
   | 0 => none
