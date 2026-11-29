@@ -2062,9 +2062,13 @@ func (cg *CodeGenerator) localContainerOf(expr ast.Expression) localContainer {
 		}
 		if isCoreSlice(call) {
 			info := cg.localContainerOf(call.Arguments[0])
-			if info.kind == containerView || info.kind == containerSpan {
+			switch info.kind {
+			case containerOwnedArray:
+				return localContainer{kind: containerView, element: info.element, elementType: info.elementType}
+			case containerView, containerSpan:
 				return info
 			}
+			return localContainer{kind: containerUnknown}
 		}
 		if isCoreIndex(call) {
 			return cg.localContainerOf(&ast.IndexExpression{Left: call.Arguments[0], Index: call.Arguments[1]})

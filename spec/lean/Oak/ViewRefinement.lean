@@ -134,6 +134,13 @@ theorem subslice_index (v : View) (start n i : Nat) :
     indexAt (subslice v start n) i = indexAt v (start + i) := by
   unfold indexAt subslice; simp; omega
 
+/-- An open upper bound uses the evaluated receiver's length. Its guard
+    accepts exactly the corresponding subslice, including the empty end. -/
+theorem suffix_guard_iff (v : View) (low : Nat) :
+    subsliceGuard v low (v.len - low) = true ↔ low ≤ v.len := by
+  rw [subslice_guard_iff]
+  omega
+
 /-- The narrowing `(u32)n` in the helper is exact: under the guard `n` fits
     the parent's `u32` length. -/
 theorem subslice_len_fits (v : View) (start n : Nat) (hg : start + n ≤ v.len) (hlen : v.len < 2 ^ 32) :
@@ -244,6 +251,12 @@ theorem scalar_span_iff (field target : Option String) :
     · exact he
   · rintro rfl
     exact ⟨Or.inr rfl, Or.inr rfl⟩
+
+/-- The source cast rule chooses a base target. All fields can flow to a
+    base read, and a read/write view is sound exactly for base fields. -/
+theorem scalar_base_cast (field : Option String) :
+    ScalarFlow field none ∧ ((ScalarFlow field none ∧ ScalarFlow none field) ↔ field = none) :=
+  ⟨(scalar_read_iff field none).2 (Or.inl rfl), scalar_span_iff field none⟩
 
 /-- Flattening each row in declaration order gives exactly the descriptor
     length computed by the C helper, in unbounded arithmetic. -/

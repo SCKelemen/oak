@@ -50,3 +50,15 @@ main: (): i32 {
 		t.Fatalf("exit=(%d,%v), want 42", code, abnormal)
 	}
 }
+
+func TestE2EOwnedArraySliceInExpression(t *testing.T) {
+	const source = `
+main: (): i32 {
+  a: [3]u8 = [10,20,21]
+  i32_bits_u32(u32(a[1:][1]) + u32(a[0:2][1]) + len(a[2:]))
+}
+`
+	if code, abnormal := buildAndRun(t, "owned_slice_value", source); abnormal || code != 42 {
+		t.Fatalf("exit=(%d,%v), want 42", code, abnormal)
+	}
+}
