@@ -792,6 +792,11 @@ const (
 	CallIntrinsic
 	CallPackageBinding
 	CallValue
+	// CallSelf is the call of the package function whose body holds it: the
+	// callee resolved to the signature the checker binds there for
+	// recursion. Any other binding in scope that carries the function's
+	// name, such as the parameter of a function literal, is a CallValue.
+	CallSelf
 )
 
 type InvocationExpression struct {
@@ -807,7 +812,32 @@ type InvocationExpression struct {
 	// receiver as its first parameter (docs/spec/90-backend.md).
 	ResolvedMethod string      `json:",omitempty"`
 	CheckedBinding CallBinding `json:"-"`
+	// FrameBorrow is what the borrow checker found about the arguments
+	// (borrowchecker/frame_borrow.go). A backend that turns a tail call
+	// into a jump within the caller's frame reads it
+	// (docs/spec/85-discipline.md §2).
+	FrameBorrow FrameBorrow `json:"-"`
 }
+
+// FrameBorrow says whether an argument of a call carries a view or span of
+// storage that belongs to the calling function's own frame: a local, a
+// parameter passed by value, or the unnamed array behind a literal. Such an
+// argument is valid for as long as the caller's frame is, so the call cannot
+// be given that frame. A borrow of the caller's caller (through a view, span
+// or region parameter) or of static storage outlives the frame and does not
+// count.
+type FrameBorrow uint8
+
+const (
+	// FrameBorrowUnchecked: the borrow checker has not seen this call. A
+	// reader decides from the syntax, conservatively.
+	FrameBorrowUnchecked FrameBorrow = iota
+	// FrameBorrowNone: no argument borrows the calling frame.
+	FrameBorrowNone
+	// FrameBorrowLocal: an argument borrows the calling frame, or carries a
+	// borrow whose source the checker could not trace.
+	FrameBorrowLocal
+)
 
 func (ie InvocationExpression) expressionNode()      {}
 func (ie InvocationExpression) TokenLiteral() string { return ie.Token.Literal }

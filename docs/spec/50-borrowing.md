@@ -215,6 +215,8 @@ A borrowed value may not outlive its owner.
 
 Initially, returning/storing a borrow beyond the lexical region that proves the owner lifetime is rejected. The compiler enforces this conservatively by rejecting any function signature whose return type is a view or span (`OAK-B0109`), except the region-indexed signatures of section 8c, whose returned view is proven to borrow a parameter's owner. `Oak.Escape` proves the discipline: dropping scope-local borrows on exit preserves owner liveness, an escaping borrow of a scope-local owner dangles, and an escape of a strictly longer-lived owner would be safe — the headroom the region-indexed forms below can claim without changing the ownership model.
 
+A borrow passed to a call lives for the call, because the caller's frame outlives the callee. A tail call that the backend runs in the caller's frame has no such frame under it, so a call that is handed a borrow of the calling function's own storage is never lowered that way: it stays a call (`85-discipline.md` §2). The borrow checker records the fact on the call, by the owner each argument's loan traces to.
+
 Future region-indexed forms can make escape explicit:
 
 ```oak

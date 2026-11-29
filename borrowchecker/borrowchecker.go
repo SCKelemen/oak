@@ -1322,7 +1322,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 	var namedSpans []string
 	for i, arg := range call.Arguments {
 		if inner, ok := arg.(*ast.InvocationExpression); ok && isStringViewConversion(inner) {
-			name := fmt.Sprintf("$argument:%d:%p", i, call)
+			name := argumentLoan(call, i)
 			bc.checkStringViewCall(inner, env, name)
 			temporaries = append(temporaries, name)
 			continue
@@ -1391,7 +1391,7 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 					continue
 				}
 			}
-			name := fmt.Sprintf("$argument:%d:%p", i, call)
+			name := argumentLoan(call, i)
 			before := len(bc.Diagnostics())
 			bc.checkExpression(arg, env, name)
 			temporaries = append(temporaries, name)
@@ -1423,6 +1423,10 @@ func (bc *BorrowChecker) checkInvocationExpression(call *ast.InvocationExpressio
 			bc.checkIdentifierUse(call, path, env, false)
 		}
 	}
+
+	// The arguments are checked and their loans are live: note whether one
+	// of them borrows this frame (borrowchecker/frame_borrow.go).
+	bc.recordFrameBorrow(call, env)
 
 	// An inbound buffer borrow (docs/spec/92-ffi.md section 2.7): the
 	// binding borrows a foreign owner that lives exactly as long as the

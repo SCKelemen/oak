@@ -3813,24 +3813,23 @@ func (cg *CodeGenerator) emitExpression(expr ast.Expression, tc *typechecker.Typ
 		expr = cg.sequence(expr, tc)
 	}
 	// In a loop-lowered function, the tail self-call in return position is
-	// the loop's next iteration, not a call.
+	// the loop's next iteration, not a call. Which call that is, is the
+	// analyzer's answer by the declaration the call reaches, never the name
+	// alone: a call through a value, or one to a function that only shares
+	// the name, stays a call (discipline/callee.go).
 	if cg.tailLoopFunction != nil {
-		if inv, ok := expr.(*ast.InvocationExpression); ok {
-			if ident, ok := inv.Function.(*ast.Identifier); ok && ident.Value == cg.tailLoopFunction.Name.Value {
-				cg.emitTailLoopContinue(inv, tc)
-				return
-			}
+		if inv, ok := expr.(*ast.InvocationExpression); ok && discipline.SelfCall(cg.tailLoopFunction, inv) {
+			cg.emitTailLoopContinue(inv, tc)
+			return
 		}
 	}
 	// In a trampoline engine, a tail call to any group member is a state
 	// switch inside the same frame, not a call.
 	if cg.tailGroup != nil {
 		if inv, ok := expr.(*ast.InvocationExpression); ok {
-			if ident, ok := inv.Function.(*ast.Identifier); ok {
-				if stateTag, isMember := cg.tailGroup[ident.Value]; isMember {
-					cg.emitTailGroupContinue(inv, stateTag, tc)
-					return
-				}
+			if stateTag, isMember := cg.tailGroup[discipline.Callee(inv)]; isMember {
+				cg.emitTailGroupContinue(inv, stateTag, tc)
+				return
 			}
 		}
 	}
