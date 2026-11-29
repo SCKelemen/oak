@@ -127,7 +127,7 @@ func inlineHelpers(program *ast.Program, protocols []*ast.ProtocolDeclaration) (
 				in.refinements[decl.Name.Value] = true
 			}
 		case *ast.VariableDeclaration:
-			if decl.Name != nil && decl.Type != nil {
+			if decl.Name != nil {
 				in.globalTypes[decl.Name.Value] = decl.Type
 			}
 		}
@@ -457,6 +457,75 @@ func (in *inliner) stableStoreOperands(s *ast.IndexAssignmentStatement, scope *c
 	return true
 }
 
+// A read-only receiver can trap before an index helper runs. A total
+// integer expression changes no state and has no trap of its own, so its
+// result temporary can still be emitted before the store. Keeping that
+// typed temporary exposes its arithmetic bounds to both backends.
+func (h *hoister) totalStoreIndex(target *ast.IndexExpression) {
+	if target.Dot || ast.ExpressionMayWrite(target.Left, h.in.readOnlyArgumentCall, h.in.operators) {
+		return
+	}
+	call, ok := target.Index.(*ast.InvocationExpression)
+	if !ok {
+		return
+	}
+	cand := h.in.candidateOf(call)
+	if cand == nil || cand.mayWriteCaller || len(cand.body.Block.Statements) != 1 {
+		return
+	}
+	result, ok := cand.body.Block.Statements[0].(*ast.ExpressionStatement)
+	if !ok || !h.in.totalIntegerExpression(result.Expression) {
+		return
+	}
+	for i, arg := range call.Arguments {
+		if !storeIndexIntegerType(cand.fn.Parameters[i].Type) {
+			return
+		}
+		switch arg.(type) {
+		case *ast.Identifier, *ast.IntegerLiteral:
+		default:
+			return
+		}
+	}
+	index := hoister{in: h.in, scope: h.scope}
+	index.walkCall(&target.Index, call)
+	h.hoisted = append(h.hoisted, index.hoisted...)
+}
+
+func storeIndexIntegerType(expr ast.Expression) bool {
+	name, ok := expr.(*ast.Identifier)
+	if ok {
+		switch name.Value {
+		case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64":
+			return true
+		}
+	}
+	return false
+}
+
+func (in *inliner) totalIntegerExpression(expr ast.Expression) bool {
+	switch e := expr.(type) {
+	case *ast.Identifier, *ast.IntegerLiteral:
+		return true
+	case *ast.InvocationExpression:
+		name, ok := e.Function.(*ast.Identifier)
+		if !ok || e.ResolvedMethod != "" || len(e.Arguments) != 1 || in.functions[name.Value] != nil || !storeIndexIntegerType(name) {
+			return false
+		}
+		_, global := in.globalTypes[name.Value]
+		return !global && in.totalIntegerExpression(e.Arguments[0])
+	case *ast.InfixExpression:
+		if in.operators[e.Operator] {
+			return false
+		}
+		switch e.Operator {
+		case "+", "-", "*", "&", "|", "^":
+			return in.totalIntegerExpression(e.Left) && in.totalIntegerExpression(e.Right)
+		}
+	}
+	return false
+}
+
 // inlineBlock rewrites the statements of one block in place.
 func (in *inliner) inlineBlock(block *ast.BlockStatement, scope *callerScope) {
 	if block == nil || block.DeferredFrom > 0 {
@@ -500,6 +569,9 @@ func (in *inliner) inlineStatement(stmt ast.Statement, scope *callerScope) []ast
 			h.walk(&target)
 			if rewritten, isIndex := target.(*ast.IndexExpression); isIndex {
 				s.Target = rewritten
+				if h.blocked {
+					h.totalStoreIndex(s.Target)
+				}
 			}
 		}
 		h.walk(&s.Value)

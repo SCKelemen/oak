@@ -76,3 +76,43 @@ main: (): i32 {
 		}
 	}
 }
+
+func TestInlineNestedStoreIndexKeepsPriorReceiver(t *testing.T) {
+	const source = `
+Row: type = struct { cells: [2]u32 }
+offset: u32 = 0
+pub choose: (n: u32): u32 { offset = n; u32(0) }
+offset_by: (n: u32): u32 = offset + n
+quotient: (n: u32): u32 = u32(1) / n
+pub changing_receiver: (rows: [*]Row): () {
+  rows[choose(1)].cells[offset_by(0)] = 7
+}
+pub checked_receiver: (rows: [*]Row, n: u32): () {
+  rows[n].cells[quotient(n)] = 7
+}
+main: (): i32 {
+  rows: [1]Row
+  changing_receiver(span(&rows))
+  i32_bits_u32(rows[0].cells[0] * 10 + rows[0].cells[1])
+}
+`
+	if got := interpretChecked(t, source); got != 7 {
+		t.Fatalf("source index must observe offset=1: got %d", got)
+	}
+	comp := New().WithSource("store_index.oak", source)
+	c, err := comp.EmitC().Get()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, code, abnormal := buildAndRunFrom(t, "store_index", comp); abnormal || code != 7 {
+		t.Fatalf("C exit %d, abnormal %t, want 7", code, abnormal)
+	}
+	for _, tc := range []struct{ caller, callee string }{
+		{"oak_changing_receiver", "oak_offset_by("},
+		{"oak_checked_receiver", "oak_quotient("},
+	} {
+		if body := cFunctionBody(t, c, tc.caller); !strings.Contains(body, tc.callee) {
+			t.Fatalf("%s moved out of index position in %s", tc.callee, body)
+		}
+	}
+}
