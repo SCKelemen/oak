@@ -15,3 +15,10 @@ pub equal: (a: []u8, b: []u8): Bool {
     difference == u8(0)
   }
 }
+
+// Optimization-resistant zeroization: overwrites every byte of dst with zero
+// through a volatile store loop and compiler memory barrier so dead-store
+// elimination cannot elide the erasure.
+pub zero: (dst: [*]u8): () {
+  volatile_zero(dst)
+}

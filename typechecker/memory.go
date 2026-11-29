@@ -55,17 +55,28 @@ func NewAtomicType(element Type) (*AtomicType, error) {
 }
 
 func ContainsAtomicStorage(typ Type) bool {
+	return containsAtomicStorageSeen(typ, map[Type]bool{})
+}
+
+func containsAtomicStorageSeen(typ Type, seen map[Type]bool) bool {
+	if typ == nil || seen[typ] {
+		return false
+	}
 	switch t := typ.(type) {
 	case *AtomicType:
 		return true
 	case *ArrayType:
-		return t != nil && ContainsAtomicStorage(t.ElementType)
+		if t == nil {
+			return false
+		}
+		return containsAtomicStorageSeen(t.ElementType, seen)
 	case *RecordType:
 		if t == nil {
 			return false
 		}
+		seen[t] = true
 		for _, field := range t.Fields {
-			if ContainsAtomicStorage(field) {
+			if containsAtomicStorageSeen(field, seen) {
 				return true
 			}
 		}
@@ -73,8 +84,9 @@ func ContainsAtomicStorage(typ Type) bool {
 		if t == nil {
 			return false
 		}
+		seen[t] = true
 		for _, arg := range t.TypeArgs {
-			if ContainsAtomicStorage(arg) {
+			if containsAtomicStorageSeen(arg, seen) {
 				return true
 			}
 		}

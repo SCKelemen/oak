@@ -70,13 +70,24 @@ func (e *TypeEnvironment) EnumDomainSize(name string) (int, bool) {
 // section 6, Q4), and the annotation would reach the C compiler as the
 // undeclared `oak_int`. Without one the backend declares a local by its own
 // default and refuses a global.
+//
+// An alias is annotated with its carrier, as ArgumentSpelling spells a type
+// argument. The value of `byte(65)` keeps the name `byte` in its checked
+// type and the value of `rune(66)` the name `rune`; they are `u8` and `u32`
+// (docs/spec/90-backend.md section 3a), and the C backend has no spelling
+// for the alias names either.
 func (tc *TypeChecker) LoweredDeclarationAnnotation(stmt *ast.VariableDeclaration) ast.Expression {
 	if stmt.Type != nil || tc == nil {
 		return stmt.Type
 	}
 	checked := tc.env.CheckedDeclarationType(stmt)
-	if primitive, ok := checked.(*PrimitiveType); ok && primitive.Name == "int" {
-		return nil
+	if primitive, ok := checked.(*PrimitiveType); ok {
+		if primitive.Name == "int" {
+			return nil
+		}
+		if carrier := normalizePrimitiveName(primitive.Name); carrier != primitive.Name {
+			return &ast.Identifier{Token: stmt.Token, Value: carrier}
+		}
 	}
 	return typeExpressionFor(checked, stmt.Token)
 }

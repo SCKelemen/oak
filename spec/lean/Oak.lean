@@ -434,6 +434,7 @@ import Oak.CNFRoots
 import Oak.CNFLayout
 import Oak.CNFAllocation
 import Oak.SolverAllocation
+import Oak.ProblemVariableWindows
 import Oak.SolverDomain
 import Oak.WitnessEvidence
 

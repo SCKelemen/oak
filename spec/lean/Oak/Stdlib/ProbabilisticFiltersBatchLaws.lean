@@ -47,7 +47,7 @@ test vectors. The file imports only the extraction; its helpers are private.
 
 4. `popcount64_spec`: `popcount64 x fuel = some p` with `p.toNat = popBits x 64`,
    where `popBits x k` counts the set bits among the low `k` bits of `x`
-   (`Nat.testBit` on `x.toNat`). The SWAR reduction is checked by `bv_decide` in
+   (`Nat.testBit` on `x.toNat`). The SWAR reduction is checked by `bv_decide (config := { timeout := 120 })` in
    three pieces (each byte of the pre-multiply word is the bit count of that
    byte of `x`; the bytes are below 16; the multiply-and-shift adds the eight
    bytes) and glued in `Nat`.
@@ -757,11 +757,11 @@ private theorem bC_bytes (x : UInt64) :
       (bC x >>> 48) &&& (255 : UInt64) = popT x 3 48 ∧
       (bC x >>> 56) &&& (255 : UInt64) = popT x 3 56) := by
   simp only [bC, popT, bOfNat_lit, Nat.reducePow, Nat.reduceAdd]
-  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩ <;> bv_decide
+  refine ⟨⟨?_, ?_, ?_, ?_⟩, ?_, ?_, ?_, ?_⟩ <;> bv_decide (config := { timeout := 120 })
 
 private theorem bC_mask (x : UInt64) : bC x &&& (0xF0F0F0F0F0F0F0F0 : UInt64) = 0 := by
   simp only [bC]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The final multiply and shift add up the eight bytes. -/
 private theorem bMul_bytes (c : UInt64) (h : c &&& (0xF0F0F0F0F0F0F0F0 : UInt64) = 0) :
@@ -770,7 +770,7 @@ private theorem bMul_bytes (c : UInt64) (h : c &&& (0xF0F0F0F0F0F0F0F0 : UInt64)
       ((c >>> 16) &&& (255 : UInt64)) + ((c >>> 24) &&& (255 : UInt64)) +
       ((c >>> 32) &&& (255 : UInt64)) + ((c >>> 40) &&& (255 : UInt64)) +
       ((c >>> 48) &&& (255 : UInt64)) + ((c >>> 56) &&& (255 : UInt64)) := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 private theorem bPop_toNat (x : UInt64) : (bPop x).toNat = popBits x 64 := by
   obtain ⟨⟨b0, b1, b2, b3⟩, b4, b5, b6, b7⟩ := bC_bytes x

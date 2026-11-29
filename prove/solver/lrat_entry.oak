@@ -16,25 +16,17 @@ lrat_main: (): i32 {
         body_words: u32 = h[u32(3)] + h[u32(4)]
         total: u32 = LRAT_HEADER_WORDS + body_words
         // The header guard bounds total * 4, and total is at least eight.
-        bytes_raw: c.Ptr = malloc(c.Size(total * u32(4)))
         words_raw: c.Ptr = malloc(c.Size(total * u32(4)))
         unsafe {
-          bytes_raw != c.null() && words_raw != c.null() ? {
-            body: Buffer[u8] = c.own[u8](bytes_raw, total * u32(4))
+          words_raw != c.null() ? {
             words: Buffer[u32] = c.own[u32](words_raw, total)
-            body_ok: Bool = read_fully(chunk_raw, span(&body), body_words * u32(4))
-            // A raw stream is exactly one record, including byte framing.
-            body_ok = body_ok && u64(c_read(c.Int(0), chunk_raw, c.Size(1))) == u64(0)
-            body_ok ? {
-              lrat_fill(span(&words), view(&h), LRAT_HEADER_WORDS)
-              lrat_words_at(view(&body), span(&words), LRAT_HEADER_WORDS, body_words)
+            lrat_fill(span(&words), view(&h), LRAT_HEADER_WORDS)
+            read_final_words(chunk_raw, span(&words), LRAT_HEADER_WORDS) ? {
               status = lrat_check_allocated(view(&words), span(&out))
             } | { status = LRAT_MALFORMED }
             released_words: c.Ptr = c.disown(words)
-            released_body: c.Ptr = c.disown(body)
           } | { }
           free(words_raw)
-          free(bytes_raw)
         }
       } | { }
       } | { status = LRAT_MALFORMED }

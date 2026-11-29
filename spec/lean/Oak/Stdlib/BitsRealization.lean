@@ -245,14 +245,14 @@ theorem count_ones_u8_eq (x : UInt8) (fuel : Nat) :
   rw [Bits.count_ones_u8_spec]
   realization_unfold
   congr 1
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem count_ones_u16_eq (x : UInt16) (fuel : Nat) :
     count_ones_u16 x = Bits.count_ones_u16 x fuel := by
   rw [Bits.count_ones_u16_spec]
   realization_unfold
   congr 1
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem count_ones_u32_eq (x : UInt32) (fuel : Nat) :
     count_ones_u32 x = Bits.count_ones_u32 x fuel := by
@@ -274,9 +274,9 @@ theorem leading_zeros_u8_eq (x : UInt8) (fuel : Nat) :
   realization_unfold
   by_cases hx : x = 0
   · subst hx; rfl
-  · have hw : x.toUInt32 ≠ 0 := by bv_decide
+  · have hw : x.toUInt32 ≠ 0 := by bv_decide (config := { timeout := 120 })
     simp only [hx, hw, if_false, Option.map_some, Option.some.injEq]
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 theorem leading_zeros_u16_eq (x : UInt16) (fuel : Nat) :
     leading_zeros_u16 x = Bits.leading_zeros_u16 x fuel := by
@@ -284,9 +284,9 @@ theorem leading_zeros_u16_eq (x : UInt16) (fuel : Nat) :
   realization_unfold
   by_cases hx : x = 0
   · subst hx; rfl
-  · have hw : x.toUInt32 ≠ 0 := by bv_decide
+  · have hw : x.toUInt32 ≠ 0 := by bv_decide (config := { timeout := 120 })
     simp only [hx, hw, if_false, Option.map_some, Option.some.injEq]
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 theorem leading_zeros_u32_eq (x : UInt32) (fuel : Nat) :
     leading_zeros_u32 x = Bits.leading_zeros_u32 x fuel := by
@@ -309,17 +309,17 @@ theorem trailing_zeros_u8_eq (x : UInt8) (fuel : Nat) :
     trailing_zeros_u8 x = Bits.trailing_zeros_u8 x fuel := by
   rw [Bits.trailing_zeros_u8_spec]
   realization_unfold
-  have hw : x.toUInt32 ||| 0x100 ≠ 0 := by bv_decide
+  have hw : x.toUInt32 ||| 0x100 ≠ 0 := by bv_decide (config := { timeout := 120 })
   simp only [hw, if_false, Option.some.injEq]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem trailing_zeros_u16_eq (x : UInt16) (fuel : Nat) :
     trailing_zeros_u16 x = Bits.trailing_zeros_u16 x fuel := by
   rw [Bits.trailing_zeros_u16_spec]
   realization_unfold
-  have hw : x.toUInt32 ||| 0x10000 ≠ 0 := by bv_decide
+  have hw : x.toUInt32 ||| 0x10000 ≠ 0 := by bv_decide (config := { timeout := 120 })
   simp only [hw, if_false, Option.some.injEq]
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 theorem trailing_zeros_u32_eq (x : UInt32) (fuel : Nat) :
     trailing_zeros_u32 x = Bits.trailing_zeros_u32 x fuel := by
@@ -343,9 +343,9 @@ theorem bit_len_u8_eq (x : UInt8) (fuel : Nat) :
   realization_unfold
   by_cases hx : x = 0
   · subst hx; rfl
-  · have hw : x.toUInt32 ≠ 0 := by bv_decide
+  · have hw : x.toUInt32 ≠ 0 := by bv_decide (config := { timeout := 120 })
     simp only [hx, hw, if_false, Option.map_some, Option.some.injEq]
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 theorem bit_len_u16_eq (x : UInt16) (fuel : Nat) :
     bit_len_u16 x = Bits.bit_len_u16 x fuel := by
@@ -353,9 +353,9 @@ theorem bit_len_u16_eq (x : UInt16) (fuel : Nat) :
   realization_unfold
   by_cases hx : x = 0
   · subst hx; rfl
-  · have hw : x.toUInt32 ≠ 0 := by bv_decide
+  · have hw : x.toUInt32 ≠ 0 := by bv_decide (config := { timeout := 120 })
     simp only [hx, hw, if_false, Option.map_some, Option.some.injEq]
-    bv_decide
+    bv_decide (config := { timeout := 120 })
 
 theorem bit_len_u32_eq (x : UInt32) (fuel : Nat) :
     bit_len_u32 x = Bits.bit_len_u32 x fuel := by

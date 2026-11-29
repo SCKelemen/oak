@@ -437,6 +437,14 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	if tc.functionInstantiations[mangled] != nil {
 		return mangled, true
 	}
+	if tc.instantiationDepth >= maxFunctionInstantiationDepth {
+		tc.addError(template, "generic instantiation depth limit (%d) exceeded while instantiating %s (polymorphic recursion is not supported)", maxFunctionInstantiationDepth, template.Name.Value)
+		return "", false
+	}
+	if len(tc.functionInstantiationOrder) >= maxFunctionInstantiations {
+		tc.addError(template, "generic instantiation limit (%d) exceeded while instantiating %s", maxFunctionInstantiations, template.Name.Value)
+		return "", false
+	}
 	// The mangled name must be free: a user declaration spelled like an
 	// instantiation (identity_i32) would silently merge with it in C.
 	if tc.globalEnv != nil {
@@ -489,8 +497,10 @@ func (tc *TypeChecker) instantiateFunctionTemplate(template *ast.FunctionStateme
 	}
 	wasSpecializing := tc.checkingSpecialization
 	tc.checkingSpecialization = true
+	tc.instantiationDepth++
 	tc.predeclareFunctionSignature(specialized)
 	tc.checkFunctionStatement(specialized)
+	tc.instantiationDepth--
 	tc.checkingSpecialization = wasSpecializing
 	tc.env = callerEnv
 	return mangled, true
@@ -512,13 +522,19 @@ func (tc *TypeChecker) InstantiatedFunctions() []*ast.FunctionStatement {
 // kinds fail closed — a construct the walk does not cover is a diagnosed
 // non-instantiation, never a silently unsubstituted body.
 func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]ast.Expression, mangled string) (*ast.FunctionStatement, bool) {
+	// The effect clauses are the declaration's, so every instantiation
+	// declares and forbids what the generic function does
+	// (docs/spec/60-effects-allocation.md section 2). Each gets its own
+	// copy: an instantiation's tokens are stamped with its name, and a
+	// clause shared between instantiations ends up stamped for the last one
+	// only, which loses the file of a diagnostic reported at the clause.
 	specialized := &ast.FunctionStatement{
 		Token:           template.Token,
 		EndToken:        template.EndToken,
 		Name:            &ast.Identifier{Token: template.Name.Token, Value: mangled},
-		Effects:         template.Effects,
+		Effects:         cloneEffectNames(template.Effects),
 		EffectsDeclared: template.EffectsDeclared,
-		Forbids:         template.Forbids,
+		Forbids:         cloneEffectNames(template.Forbids),
 	}
 	for _, param := range template.Parameters {
 		if param.Name != nil {
@@ -545,6 +561,20 @@ func substituteFunctionAST(template *ast.FunctionStatement, bindings map[string]
 	}
 	specialized.Body = body
 	return specialized, true
+}
+
+// cloneEffectNames copies an effect clause for one instantiation. A clause
+// that is absent stays absent (nil), which an empty one is not.
+func cloneEffectNames(names []*ast.EffectName) []*ast.EffectName {
+	if names == nil {
+		return nil
+	}
+	clones := make([]*ast.EffectName, len(names))
+	for i, name := range names {
+		clone := *name
+		clones[i] = &clone
+	}
+	return clones
 }
 
 func substituteStmt(stmt ast.Statement, bindings map[string]ast.Expression) (ast.Statement, bool) {

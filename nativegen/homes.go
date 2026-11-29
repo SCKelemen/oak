@@ -20,7 +20,10 @@ package nativegen
 // calls. Names declared more than once (sibling scopes) merge
 // conservatively: the earliest declaration, the latest read.
 
-import "github.com/SCKelemen/oak/ast"
+import (
+	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/semir"
+)
 
 type callLiveness struct {
 	decl    map[string]int
@@ -108,6 +111,24 @@ func (lv *callLiveness) keepPlace(place ast.Expression, end int) {
 			return
 		}
 	}
+}
+
+// atomicRebuildsPlace reports an atomic builtin with a value operand that
+// may call: a superset of the invocations atomicOperandsCall answers for.
+func atomicRebuildsPlace(e *ast.InvocationExpression) bool {
+	ident, isIdent := e.Function.(*ast.Identifier)
+	if !isIdent || len(e.Arguments) < 2 {
+		return false
+	}
+	if _, isAtomic := semir.LookupAtomicBuiltin(ident.Value); !isAtomic {
+		return false
+	}
+	for _, operand := range e.Arguments[1:] {
+		if mentionsCall(operand) {
+			return true
+		}
+	}
+	return false
 }
 
 // inner visits a node's children: nested statements get frames of their
@@ -204,6 +225,11 @@ func (lv *callLiveness) inner(node ast.Node) {
 		lv.calls[e] = lv.next() // the call runs after its arguments
 		for _, name := range deferred {
 			lv.noteUse(name, lv.next())
+		}
+		if atomicRebuildsPlace(e) {
+			// The cell's address is formed again after the value operands'
+			// calls (atomicOperandsCall): its local inputs are read there.
+			lv.keepPlace(e.Arguments[0], lv.next())
 		}
 	case *ast.ArrayLiteral:
 		for _, a := range e.Elements {

@@ -627,8 +627,31 @@ last_two[R]: (m: t.Tensor2[R]): Result[sv.Strided, sv.Error] = t.tensor_view(m) 
 
 ## Buffered lines (`import("bufio")`)
 
-Use `bufio.split_line(bytes, at_eof)` to read a file or a stream one line at a
-time. It accepts arbitrary bytes, including NUL and invalid UTF-8. The caller
+To read from a stream, declare a zero-initialized `[1]bufio.LineReader[8192]`
+and call `bufio.next_line(span(&reader), read)` in a loop. The named `read`
+function takes a writable byte span and returns a `stream.Transfer`. The
+reader uses the storage you provide. A token is a range into that storage.
+
+| Result | Caller action |
+| --- | --- |
+| `.Token(line)` | Bind `data: []u8 = view(&reader[0].data)` and use `data[line.start:line.end]` before advancing the reader. |
+| `.End` | Finish. Further calls return `.End` without reading the source. |
+| `.Stopped(t)` | Inspect the stream status and cause. Complete buffered lines have been returned. Calling again resumes the partial line. |
+| `.NeedSpace(n)` | The pending line fills all `n` bytes. Apply a line-length limit or move to a larger reader with `bufio.move_reader(span(&reader), span(&larger))` and continue there. |
+
+Choose a positive buffer capacity that includes the delimiter. A final line that exactly fills the
+buffer fits if its transfer also reports EOF. A source that reports EOF on
+a subsequent read needs one more byte of room.
+
+A program that owns its file descriptor, event loop or simulated source can
+drive refills itself. Call `bufio.poll_line(span(&reader))`. On `.Fill(at)`,
+read into the tail of `reader[0].data` starting at `at`, then call
+`bufio.supply(span(&reader), transfer)` once and poll again. On `.Line(r)`,
+handle `r` using the table above.
+[Read lines from stdin](../examples/text/readlines/main.oak) · [Drive a simulated source](../examples/text/bufio_reader_test.oak)
+
+For bytes already in memory, use `bufio.split_line(bytes, at_eof)`. It
+accepts arbitrary bytes, including NUL and invalid UTF-8. The caller
 owns the buffer and chooses how much of a pending line to retain. The splitter
 performs no allocation or copying.
 
@@ -650,10 +673,43 @@ than 64 KiB. Run the generated short-read schedules or the fuzzer with a seed
 to reproduce a failure. [Oak tests](../examples/text/bufio_test.oak)
 
 ```sh
-oak test --run '^TestBufio' examples/text
-oak test --sim '^SimBufioShortReads$' --seed 42 --runs 500 examples/text
-oak test --fuzz '^FuzzBufioLines$' --seed 42 --runs 2000 examples/text
+oak run examples/text/readlines < input.log
+oak test --run '^(Test|Property)Bufio' examples/text
+oak test --sim '^SimBufio' --seed 42 --runs 500 examples/text
+oak test --fuzz '^FuzzBufio' --seed 42 --runs 2000 examples/text
 ```
+
+## Buffered output (`import("bufio")`)
+
+Use `bufio.Writer[N]` to batch small writes to a file or stream. Pick a
+positive capacity in bytes and keep the writer across records. A named
+`write_stdout` sink takes a byte view and returns a `stream.Transfer`.
+
+```oak
+write_line: (w: [*]bufio.Writer[8192], line: []u8): Bool {
+  t: stream.Transfer = bufio.write(w, write_stdout, line)
+  !stream.is_ready(t.status) ? { return false }
+  stream.is_ready(bufio.write(w, write_stdout, str_bytes("\n")).status)
+}
+```
+
+Declare `w: [1]bufio.Writer[8192]` in the caller, pass `span(&w)` for each
+record, then call `bufio.flush(span(&w), write_stdout)` and check its status.
+A write larger than the
+capacity goes directly to the sink when the buffer is empty. An exact fit
+can stay buffered. After `bufio.write` stops, its count tells you where to
+resume in the **input of that call**. After `bufio.flush` stops, its count
+tells you how much **buffered output reached the sink** in that flush.
+Retrying flush offers the remaining bytes in order. A ready transfer with
+zero bytes on a nonempty request returns `.Stalled`.
+
+To drive a stateful or asynchronous sink yourself, call `bufio.stage(w, src)`
+and advance the input by its return count. Send the read-only view from
+`bufio.pending_bytes(w)`, release the view, and pass the resulting
+`stream.Transfer` to `bufio.acknowledge(w, transfer)`. A partially drained
+buffer retains its unsent suffix in place. Draining the last byte makes the
+whole buffer available again.
+[Buffered stdout example](../examples/text/readlines/main.oak) · [Replayable writer tests](../examples/text/bufio_writer_test.oak)
 
 ## UTF-8 validation (`import("utf8")`)
 

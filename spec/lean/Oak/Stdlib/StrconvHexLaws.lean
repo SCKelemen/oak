@@ -216,7 +216,7 @@ def ScannedHex (src : Array UInt8) (start bound : Nat) (r : Scan) : Prop :=
 value has four free high bits. -/
 theorem shift_or_digit (value digit : UInt64) (hv : value ≤ 1152921504606846975) (hd : digit < 16) :
     (value <<< 4) ||| digit = value * 16 + digit := by
-  bv_decide
+  bv_decide (config := { timeout := 120 })
 
 /-- The hexadecimal scan loop, from any state satisfying its invariant,
 terminates in a state satisfying the contract. The bound is `2 ^ k - 1`

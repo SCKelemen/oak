@@ -44,7 +44,6 @@ theorem scan_loop_extraction_eq : lrat_rup.loop3 = LRATRUP.lrat_rup.loop3 := by
       lrat_true_value, LRATRUP.lrat_true_value,
       LRAT_UNASSIGNED, LRATRUP.LRAT_UNASSIGNED, LRAT_ACCEPTED, LRATRUP.LRAT_ACCEPTED,
       LRAT_SATISFIED, LRATRUP.LRAT_SATISFIED, ih]
-    rfl
 
 theorem hints_loop_extraction_eq : lrat_rup.loop2 = LRATRUP.lrat_rup.loop2 := by
   funext words at_ n starts lengths alive store assign trail max_id status settled used h fuel

@@ -104,6 +104,7 @@ main_body: (): i32 {
   failures = resume_fairness_check() ? { failures } | { failures + u32(8192) }
   failures = sat_arena_self_check() ? { failures } | { failures + u32(16384) }
   failures = sat_watch_self_check() ? { failures } | { failures + u32(32768) }
+  failures = sat_replay_self_check() ? { failures } | { failures + u32(65536) }
   failures == u32(0) ? { i32(0) } | {
     write_u32(failures)
     write_byte(u8(10))
@@ -227,6 +228,43 @@ sat_watch_self_check: (): Bool {
   sat_assume(l, span(&mem), u32(4))
   ok && sat_propagate(l, span(&mem)) == SAT_NONE &&
     mem[l.assign_at + u32(3)] == u32(2) && mem[l.reason_at + u32(3)] == u32(0)
+}
+
+// At level one a implies b. At level three p implies t, which implies u.
+// The conflict mentions a, b, p and u. Minimizing b must replay its reason
+// before the two current-level reasons, even across an unrelated decision.
+sat_replay_self_check: (): Bool {
+  l: SatLayout = sat_layout(u32(6), u32(8), u32(16), u32(0))
+  mem: [512]u32
+  header: [8]u32 = [8]u32{LRAT_MAGIC, 6, 0, 0, 0, 0, 0, 0}
+  ok: Bool = sat_init(l, span(&mem), view(&header), u32(100), true)
+  mem[l.learnt_at] = u32(0)
+  mem[l.learnt_at + u32(1)] = u32(3)
+  b: u32 = sat_add_learnt(l, span(&mem), u32(2), u32(1))
+  mem[l.learnt_at] = u32(6)
+  mem[l.learnt_at + u32(1)] = u32(9)
+  t: u32 = sat_add_learnt(l, span(&mem), u32(2), u32(2))
+  mem[l.learnt_at] = u32(8)
+  mem[l.learnt_at + u32(1)] = u32(11)
+  u: u32 = sat_add_learnt(l, span(&mem), u32(2), u32(3))
+  mem[l.learnt_at] = u32(0)
+  mem[l.learnt_at + u32(1)] = u32(2)
+  mem[l.learnt_at + u32(2)] = u32(6)
+  mem[l.learnt_at + u32(3)] = u32(10)
+  conflict: u32 = sat_add_learnt(l, span(&mem), u32(4), u32(4))
+  sat_assume(l, span(&mem), u32(1))
+  sat_enqueue(l, span(&mem), u32(3), b)
+  sat_assume(l, span(&mem), u32(5))
+  sat_assume(l, span(&mem), u32(7))
+  sat_enqueue(l, span(&mem), u32(9), t)
+  sat_enqueue(l, span(&mem), u32(11), u)
+  back: u32 = sat_analyze(l, span(&mem), conflict)
+  ok && back == u32(1) && mem[l.state_at + ST_LEARNT_LEN] == u32(2) &&
+    mem[l.learnt_at] == u32(6) && mem[l.learnt_at + u32(1)] == u32(0) &&
+    mem[l.state_at + ST_HINTS_LEN] == u32(4) &&
+    mem[l.hints_at] == u32(1) && mem[l.hints_at + u32(1)] == u32(2) &&
+    mem[l.hints_at + u32(2)] == u32(3) && mem[l.hints_at + u32(3)] == u32(4) &&
+    mem[l.seen_at + u32(1)] == u32(0) && mem[l.seen_at + u32(4)] == u32(0) && mem[l.seen_at + u32(5)] == u32(0)
 }
 
 // Solve twice in dirty storage. A stale deletion mark (2) would discard

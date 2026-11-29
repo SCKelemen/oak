@@ -1,5 +1,51 @@
 # Standard library benchmark results
 
+## Buffered stdout, 2026-11-29
+
+The `readlines` example normalized 262,144 copies of `oak\r\n` from a regular
+file into 1 MiB of LF-terminated output. Each binary produced the expected
+SHA-256 before timing. With stdout redirected to `/dev/null`, the previous
+example wrote each payload and newline separately. The updated example
+batched them in an 8 KiB writer. Medians include process startup across 12
+trials per executable on an Apple M5 Max, macOS 26.6, Apple clang 21 at
+`-O2`. [Raw samples, code hashes and methodology](bufio-writer-2026-11-29-m5max.json)
+
+| Output strategy | Median elapsed |
+| --- | ---: |
+| Write each payload and newline | 4,296.53 ms |
+| Batch with `bufio.Writer[8192]` | 11.91 ms |
+
+To repeat the comparison from the repository root at `e8165192`, use the
+same Oak compiler for both examples.
+
+```sh
+work=$(mktemp -d)
+mkdir "$work/before"
+git show bb3936ea:examples/text/readlines/main.oak > "$work/before/main.oak"
+cp examples/text/readlines/oak.mod "$work/before/"
+go build -o "$work/oak" .
+"$work/oak" build --opt 2 -o "$work/unbuffered" "$work/before"
+"$work/oak" build --opt 2 -o "$work/buffered" examples/text/readlines
+python3 -c 'import sys; sys.stdout.buffer.write(b"oak\r\n" * 262144)' > "$work/input"
+time "$work/unbuffered" < "$work/input" > /dev/null
+time "$work/buffered" < "$work/input" > /dev/null
+```
+
+## Buffered stream reader, 2026-11-29
+
+Both readers consumed 9,828 mixed-length records from a 4 MiB memory source
+through an 8 KiB buffer. The timed loop includes copying refills, scanning,
+compaction and checksumming payload lengths. The checksums agreed. Medians
+are from 11 traversals on an Apple M5 Max running macOS 26.6, with Apple
+clang 21 at `-O2` and Go 1.27.3. [Raw samples and checksums](bufio-reader-2026-11-29-m5max.json)
+
+| Reader | ns/line | GB/s |
+| --- | ---: | ---: |
+| Oak `bufio.poll_line` with `stream.read` | 25.13 | 16.96 |
+| Go `bufio.Scanner` with `bytes.Reader` | 26.65 | 16.00 |
+
+Reproduce with `python3 benchmarks/stdlib/run.py --only bufio/reader_mixed --samples 11 --output /tmp/reader.json`.
+
 ## Buffered line splitting, 2026-11-29
 
 Median nanoseconds per line on an Apple M5 Max, macOS 26.6, Apple clang 21
