@@ -374,6 +374,40 @@ global initializer are the plain operator at the checked width, so
 `(u32(0xFFFF) << 16) | u32(0xFFFF)` is a C integer constant expression
 (R5); the checker has already bounded the shift count.
 
+## 8b. String literals
+
+Each distinct string literal is emitted as one static constant byte array
+and is used by that array's address and the literal's length. The array
+holds the bytes the scanner decoded (`10-syntax.md` §2a), in order, and then
+one NUL, which the length does not count and which ends the C string that
+`c.String` makes of a literal (`92-ffi.md` §2.5.3). The C backend writes the
+array's bound and spells each byte as a number, the way a `text_literal`
+array is spelled, so `"éa"` is
+
+```c
+static const u8 str_lit_0[4] = { 195, 169, 97, 0 };
+```
+
+The bytes are never spelled as a C string literal, because the C lexer
+would read them and what it reads depends on what follows and on the
+dialect. `??!` is a trigraph, one character, in the ISO dialects before
+C23, and `oak build` compiles with one (`-std=c99`). A hexadecimal escape
+has no length limit: `"\x01"` before `2` is the one byte `0x12`, and
+`"\xc3\xa9"` before `a` is an error in clang and, with a warning, one
+truncated byte in GCC. Either leaves the array shorter than the length its
+uses carry, so a read of the literal runs past the array's end. As numbers
+with a written bound, the array has the literal's length and its bytes
+whatever the dialect.
+
+Where C accepts only a string literal — the source file name a trap helper
+prints, and the file of a `#line` directive (§10) — the backend writes the
+name's bytes as they are, except the ones that cannot stand for themselves:
+`\"`, `\\` and `\?` for those three characters, and `\a`, `\b`, `\f`,
+`\n`, `\r`, `\t` and `\v` for the control characters C names. Escaping each
+`?` leaves no `??` to begin a trigraph. It writes no numeric escape: a
+hexadecimal one has no length limit, and clang 23 rejects every numeric
+escape in the file name of a `#line` directive.
+
 ## 9. Function values/closures
 
 A plain function value may lower to a function pointer.

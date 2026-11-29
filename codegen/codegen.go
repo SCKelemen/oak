@@ -5,7 +5,6 @@ import (
 	"github.com/SCKelemen/oak/asm"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
@@ -612,47 +611,72 @@ func (cg *CodeGenerator) collectStringLiterals(program *ast.Program) {
 	}
 }
 
-// emitStringLiterals emits static arrays for all string literals
+// emitStringLiterals emits one static array per interned string literal
+// (docs/spec/90-backend.md section 8b): the bytes the scanner decoded
+// (docs/spec/10-syntax.md section 2a), each spelled as a decimal constant
+// the way a text_literal array is, then the NUL that c.String and c.cstr
+// hand to C (docs/spec/92-ffi.md section 2.5.3). The bound is written out,
+// so the array holds the `.len` bytes every use of it states, and the
+// terminator, whatever a C compiler makes of the initializer.
+//
+// The bytes are never spelled inside a C string literal, where the C lexer
+// reads them: `??!` is a trigraph in the ISO dialects before C23, so
+// "what??!" was an array of six bytes under a length of seven, and "\x01"
+// before "2" was once the single byte 0x12.
 func (cg *CodeGenerator) emitStringLiterals() {
 	if len(cg.stringLiterals) == 0 {
 		return
 	}
 	cg.write("/* String literals */\n")
 	for i, str := range cg.stringLiterals {
-		// Escape the string for C
-		escaped := cg.escapeCString(str)
-		cg.write(fmt.Sprintf("static const u8 str_lit_%d[] = \"%s\";\n", i, escaped))
+		var elements strings.Builder
+		for j := 0; j < len(str); j++ {
+			fmt.Fprintf(&elements, "%d, ", str[j])
+		}
+		cg.write(fmt.Sprintf("static const u8 str_lit_%d[%d] = { %s0 };\n", i, len(str)+1, elements.String()))
 	}
 	cg.write("\n")
 }
 
-// escapeCString escapes a string for use in a C string literal
-// Operates on bytes to preserve UTF-8 encoding correctly
-func (cg *CodeGenerator) escapeCString(s string) string {
-	var result strings.Builder
-	for i := 0; i < len(s); i++ {
-		b := s[i]
-		switch b {
+// sourceNameLiteral spells a source file's name as a C string literal,
+// quotes included: the argument a trap helper prints and the file of a
+// #line directive (docs/spec/90-backend.md section 8b). Each byte stands
+// for itself, except the ones that cannot: `"` and `\` are escaped, so is
+// every `?`, which leaves no `??` to begin a trigraph, and the control
+// characters C has a name for are written by it.
+//
+// That is Go's %q with every `?` escaped and with the bytes %q wrote as \x,
+// \u or \U escapes left as they are. A hexadecimal escape has no length
+// limit in C, so %q's \x01 before "b" was the byte 0x1b, and clang 23
+// rejects every numeric escape in the file name of a #line directive.
+func sourceNameLiteral(name string) string {
+	var out strings.Builder
+	out.WriteByte('"')
+	for i := 0; i < len(name); i++ {
+		switch b := name[i]; b {
+		case '"', '\\', '?':
+			out.WriteByte('\\')
+			out.WriteByte(b)
+		case '\a':
+			out.WriteString(`\a`)
+		case '\b':
+			out.WriteString(`\b`)
+		case '\f':
+			out.WriteString(`\f`)
 		case '\n':
-			result.WriteString("\\n")
+			out.WriteString(`\n`)
 		case '\r':
-			result.WriteString("\\r")
+			out.WriteString(`\r`)
 		case '\t':
-			result.WriteString("\\t")
-		case '\\':
-			result.WriteString("\\\\")
-		case '"':
-			result.WriteString("\\\"")
+			out.WriteString(`\t`)
+		case '\v':
+			out.WriteString(`\v`)
 		default:
-			if b < 32 || b > 126 {
-				// Three octal digits end the escape even when a digit follows.
-				result.WriteString(fmt.Sprintf("\\%03o", b))
-			} else {
-				result.WriteByte(b)
-			}
+			out.WriteByte(b)
 		}
 	}
-	return result.String()
+	out.WriteByte('"')
+	return out.String()
 }
 
 // emitHeader emits the standard header with includes and type aliases
@@ -3915,7 +3939,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 				cg.emitExpressionFragment(e.Arguments[0], tc)
 				cg.output.WriteString(", ")
 				cg.emitExpressionFragment(e.Arguments[1], tc)
-				cg.output.WriteString(fmt.Sprintf(", %q, %d )", cg.tokenSourceFile(ident.Token), ident.Token.Line))
+				cg.output.WriteString(fmt.Sprintf(", %s, %d )", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 				return
 			}
 			if cg.emitStringViewCall(e, tc) {
@@ -4067,7 +4091,7 @@ func (cg *CodeGenerator) emitExpressionFragment(expr ast.Expression, tc *typeche
 		}
 		// assert carries its source position so a trap can be attributed.
 		if ident, ok := e.Function.(*ast.Identifier); ok && ident.Value == "assert" && len(e.Arguments) == 1 {
-			cg.output.WriteString(fmt.Sprintf(", %q, %d", cg.tokenSourceFile(ident.Token), ident.Token.Line))
+			cg.output.WriteString(fmt.Sprintf(", %s, %d", sourceNameLiteral(cg.tokenSourceFile(ident.Token)), ident.Token.Line))
 		}
 		cg.output.WriteString(" )")
 	case *ast.BlockExpression:
@@ -4737,7 +4761,7 @@ func (cg *CodeGenerator) emitLineDirective(tok token.Token) {
 	if !cg.lineDirectives || tok.Line <= 0 || tok.SemanticContext == "std" {
 		return
 	}
-	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, strconv.Quote(cg.lineFile(tok))))
+	cg.output.WriteString(fmt.Sprintf("#line %d %s\n", tok.Line, sourceNameLiteral(cg.lineFile(tok))))
 }
 
 // endLineMapping hands the lines after a function back to generated code:
