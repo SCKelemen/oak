@@ -3276,6 +3276,16 @@ func (cg *CodeGenerator) emitInfixExpression(expr *ast.InfixExpression, tc *type
 		cg.output.WriteString(" )")
 		return
 	}
+	// An operator over literal-only operands takes its type from context
+	// and wraps in it (docs/spec/25-type-inference.md section 3a): `255 + 1`
+	// beside a u8 is 0. C would compute it in int (256, and a signed
+	// overflow for `2147483647 + 1`), so it is folded here, as the
+	// interpreter evaluates it, to a constant of the recorded type, which
+	// stays a C constant expression.
+	if folded, ok := cg.foldLiteralOnly(expr, tc); ok {
+		cg.output.WriteString(folded)
+		return
+	}
 	// Fixed-width arithmetic routes through the total helpers (oak_add_u8
 	// and friends): the checker recorded the result width. Constant contexts
 	// and literal-only operands keep the plain operator so C integer constant

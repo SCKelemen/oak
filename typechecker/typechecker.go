@@ -1974,7 +1974,12 @@ func (tc *TypeChecker) checkPrefixExpression(expr *ast.PrefixExpression, expecte
 		if lit, isLiteral := expr.Right.(*ast.IntegerLiteral); isLiteral {
 			if prim, ok := expected.(*PrimitiveType); ok && tc.isNumericType(prim) {
 				if !lit.Wide && tc.literalFitsInType(-lit.Value, prim.Name) {
-					return prim
+					// Record the expected type as the negation's width. A
+					// constructor checks its argument once untyped, which
+					// recorded the literal's default int (32 bits in a
+					// build), and again at its own type: without this,
+					// `i64(-4294967297)` kept the int record and folded to -1.
+					return tc.recordNegation(expr, prim)
 				}
 				tc.addCodedError(expr, CodeLiteralRange, "literal -%s does not fit in type %s", lit.Token.Literal, prim.Name)
 				return prim

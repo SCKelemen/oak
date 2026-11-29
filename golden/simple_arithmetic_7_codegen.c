@@ -521,7 +521,7 @@ static inline oak_Status oak_Status_Unauthorized(  ) {
 }
 
 /* static globals: constant-initialized, zero otherwise */
-static const i32 x = ( 5 + 3 );
+static const i32 x = ((i32)(8));
 
 /* forward declarations; OAK_INLINE marks private leaf helpers the C
    compiler must inline at every optimization level (the external

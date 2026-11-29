@@ -625,7 +625,7 @@ i32 oak_main(  ) {
     }
     else if ( oak__scrutinee_0.tag == oak_Result_u8_Overflow_tag_Err ) {
       oak_Overflow e = oak__scrutinee_0.payload.Err;
-      byteRange     = ( 0 - 1 )    ;
+      byteRange     = ((i32)(-1))    ;
     }
     else { __builtin_trap(); /* unreachable: exhaustive match */ }
     if ( found.tag == oak_Option_u32_tag_Some ) {
