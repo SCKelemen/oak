@@ -511,6 +511,10 @@ func (em *emitter) pattern(p ast.Pattern, typeName string) (string, error) {
 			if inner.Name == nil || inner.Name.Value == "_" {
 				return fmt.Sprintf("(.%s _)", ident(variant.Name.Value)), nil
 			}
+			if em.isThreadedType(variant.Payload) {
+				// The payload aliases storage the pattern does not name.
+				return "", fmt.Errorf("pattern %s binds a writable span, which is outside the extracted subset (its owner is not tracked)", pat.String())
+			}
 			em.scope.declare(inner.Name.Value, payloadType)
 			return fmt.Sprintf("(.%s %s)", ident(variant.Name.Value), ident(inner.Name.Value)), nil
 		case *ast.VariantPattern:
@@ -750,7 +754,13 @@ func (em *emitter) armResult(body ast.Expression, want string, lines *[]string) 
 	if err := em.block(statements[:len(statements)-1], lines); err != nil {
 		return "", err
 	}
-	// The result's own hoisted calls belong inside the arm.
+	// The result's own hoisted calls belong inside the arm, and so do the
+	// write-backs of the windows those calls wrote.
 	em.hoisted = lines
-	return em.expr(last.Expression, want)
+	term, err := em.expr(last.Expression, want)
+	if err != nil {
+		return "", err
+	}
+	em.writeBack(em.assignedOuter(last.Expression), lines)
+	return term, nil
 }

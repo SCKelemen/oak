@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/SCKelemen/oak/ast"
+	"github.com/SCKelemen/oak/modules"
 	"github.com/SCKelemen/oak/typechecker"
 )
 
@@ -195,7 +196,11 @@ func EmitWith(program *ast.Program, tc *typechecker.TypeChecker, namespace strin
 			break
 		}
 	}
-	for _, name := range em.orderedTypes(typeRoots) {
+	typeNames := em.orderedTypes(typeRoots)
+	if err := em.checkLeanNames(ordered, typeNames); err != nil {
+		return "", err
+	}
+	for _, name := range typeNames {
 		adt := em.adts[name]
 		var text string
 		if isRecordADT(adt) {
@@ -347,6 +352,10 @@ type emitter struct {
 	helpers []string // loop helpers, innermost first
 	loops   int
 	temps   int
+	// userNames holds every name the function's source declares (parameters,
+	// locals, pattern binders, the package state it touches): the names the
+	// translation generates for itself (`rN`, `<window>_lo`) must miss them.
+	userNames map[string]bool
 	// hoisted collects the do-lines a statement's expressions need before
 	// the statement itself (calls bound with <-).
 	hoisted *[]string
@@ -358,15 +367,23 @@ type scope struct {
 	names   []string
 	types   map[string]string
 	aliases map[string]spanAlias
-	outer   *scope
+	// spans marks the bindings that are writable borrows in Oak — a span, or
+	// a record holding one — as opposed to owned arrays, which share their
+	// Lean type. A borrow is never rebound, and every local one has an
+	// alias entry naming its owner (docs/spec/95-extraction.md section 3a).
+	spans map[string]bool
+	outer *scope
 }
 
 // spanAlias records that a writable span variable is a window of another
-// array in scope: `s: [*]T = owner[lo:hi]` or `s: [*]T = span(&owner)`.
-// In Oak the window aliases the owner's storage; the extraction models it
-// as a copy, so every write to the alias is written back into the owner
-// (docs/spec/95-extraction.md section 2). low is the Lean variable holding
-// the window's start; whole marks a span of the entire owner.
+// array in scope: `s: [*]T = owner[lo:hi]`, `subslice(owner, lo, n)`,
+// `span(&owner)`, or a span variable. In Oak the window aliases the
+// owner's storage; the extraction models it as a copy, so every write to
+// the alias is written back into the owner (docs/spec/95-extraction.md
+// sections 2 and 3a). Every local span has one: a span whose owner cannot
+// be named is refused at its declaration, never left as an untracked copy.
+// low is the Lean variable holding the window's start; whole marks a span
+// of the entire owner.
 type spanAlias struct {
 	owner string
 	low   string
@@ -374,7 +391,35 @@ type spanAlias struct {
 }
 
 func newScope(outer *scope) *scope {
-	return &scope{types: map[string]string{}, aliases: map[string]spanAlias{}, outer: outer}
+	return &scope{types: map[string]string{}, aliases: map[string]spanAlias{}, spans: map[string]bool{}, outer: outer}
+}
+
+func (s *scope) markSpan(name string) { s.spans[name] = true }
+
+// isSpan reports whether the innermost binding of a name is a writable
+// borrow.
+func (s *scope) isSpan(name string) bool {
+	for cur := s; cur != nil; cur = cur.outer {
+		if _, declared := cur.types[name]; declared {
+			return cur.spans[name]
+		}
+	}
+	return false
+}
+
+// aliasDepth counts the windows between a span variable and the storage
+// that owns it: 0 for an owner, 1 for a window of an owner, and so on.
+func (s *scope) aliasDepth(name string) int {
+	depth := 0
+	for depth < 1024 {
+		alias, ok := s.alias(name)
+		if !ok {
+			break
+		}
+		depth++
+		name = alias.owner
+	}
+	return depth
 }
 
 func (s *scope) declareAlias(name string, alias spanAlias) { s.aliases[name] = alias }
@@ -774,6 +819,10 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 	em.loops = 0
 	em.temps = 0
 
+	if err := em.collectUserNames(fn); err != nil {
+		return "", err
+	}
+
 	// A method's receiver is its first parameter (docs/spec/90-backend.md),
 	// and the definition lives under the receiver type's name.
 	var params []string
@@ -786,6 +835,9 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 			return "", fmt.Errorf("lean: %s: parameter %s: %w", fn.Name.Value, p.Name.Value, err)
 		}
 		em.scope.declare(p.Name.Value, typ)
+		if em.isThreadedType(p.Type) {
+			em.scope.markSpan(p.Name.Value)
+		}
 		params = append(params, fmt.Sprintf("(%s : %s)", ident(p.Name.Value), typ))
 	}
 	returnType := "Unit"
@@ -797,10 +849,12 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 	}
 	resultTypes := []string{returnType}
 	var spanNames []string
+	// Indexed in functionParams order: a method's receiver is parameter 0.
+	allParams := functionParams(fn)
 	for _, i := range em.threadedParams(fn) {
-		typ, _ := em.scope.lookup(fn.Parameters[i].Name.Value)
+		typ, _ := em.scope.lookup(allParams[i].Name.Value)
 		resultTypes = append(resultTypes, typ)
-		spanNames = append(spanNames, ident(fn.Parameters[i].Name.Value))
+		spanNames = append(spanNames, ident(allParams[i].Name.Value))
 	}
 	// Package state (docs/spec/95-extraction.md section 3): every mutable
 	// global the function touches is a parameter, and every one it writes
@@ -844,6 +898,9 @@ func (em *emitter) emitFunction(fn *ast.FunctionStatement) (string, error) {
 			return "", fmt.Errorf("lean: %s: result: %w", fn.Name.Value, err)
 		}
 		lines = append(lines, hoisted...)
+		// A call in the result expression may write through a window; the
+		// owner the function returns must hold that write.
+		em.writeBack(em.assignedOuter(result), &lines)
 		resultTerm = term
 	}
 	lines = append(lines, em.indent+"pure "+tuple(append([]string{resultTerm}, spanNames...)))
@@ -992,9 +1049,20 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string) error {
 	if err := em.statementInner(stmt, lines); err != nil {
 		return err
 	}
-	written := em.assignedOuter(&ast.BlockExpression{Block: &ast.BlockStatement{Statements: []ast.Statement{stmt}}})
+	em.writeBack(em.assignedOuter(&ast.BlockExpression{Block: &ast.BlockStatement{Statements: []ast.Statement{stmt}}}), lines)
+	return nil
+}
+
+// writeBack emits the write-back of every window among the written names
+// into its owner, and of that owner into its own owner, innermost window
+// first: a window of a window must reach its parent before the parent is
+// copied outward, or the outer owner receives the parent's stale value.
+// Windows at one depth are siblings the borrow checker proved disjoint
+// (docs/spec/50-borrowing.md section 7), so their order does not matter.
+func (em *emitter) writeBack(written []string, lines *[]string) {
 	pending := append([]string(nil), written...)
 	seen := map[string]bool{}
+	var windows []string
 	for len(pending) > 0 {
 		name := pending[0]
 		pending = pending[1:]
@@ -1006,15 +1074,21 @@ func (em *emitter) statement(stmt ast.Statement, lines *[]string) error {
 		if !ok {
 			continue
 		}
+		windows = append(windows, name)
+		pending = append(pending, alias.owner)
+	}
+	sort.SliceStable(windows, func(i, j int) bool {
+		return em.scope.aliasDepth(windows[i]) > em.scope.aliasDepth(windows[j])
+	})
+	for _, name := range windows {
+		alias, _ := em.scope.alias(name)
 		if alias.whole {
 			*lines = append(*lines, fmt.Sprintf("%slet %s := %s", em.indent, ident(alias.owner), ident(name)))
 		} else {
 			*lines = append(*lines, fmt.Sprintf("%slet %s := ((%s.extract 0 %s) ++ %s ++ (%s.extract (%s + %s.size) %s.size))",
 				em.indent, ident(alias.owner), ident(alias.owner), alias.low, ident(name), ident(alias.owner), alias.low, ident(name), ident(alias.owner)))
 		}
-		pending = append(pending, alias.owner)
 	}
-	return nil
 }
 
 func (em *emitter) statementInner(stmt ast.Statement, lines *[]string) error {
@@ -1050,28 +1124,56 @@ func (em *emitter) statementInner(stmt ast.Statement, lines *[]string) error {
 			emit("let %s : %s := %s", ident(s.Name.Value), typ, term)
 		}
 		em.scope.declare(s.Name.Value, typ)
-		if s.Type != nil && isSpanType(s.Type) {
-			if owner, low, whole := spanWindow(s.Value); owner != "" {
-				if _, known := em.scope.lookup(owner); known {
-					alias := spanAlias{owner: owner, whole: whole}
-					if !whole {
-						alias.low = ident(s.Name.Value) + "_lo"
-						lowTerm, err := em.indexTerm(low)
-						if err != nil {
-							return err
-						}
-						emit("let %s : Nat := %s", alias.low, lowTerm)
-						em.scope.declare(s.Name.Value+"_lo", "Nat")
-					}
-					em.scope.declareAlias(s.Name.Value, alias)
-				}
+		switch em.declaredBorrow(s) {
+		case borrowRecord:
+			// A record holding a span aliases the storage its field was
+			// built from; a local one would be a copy whose stores never
+			// reach that storage (docs/spec/95-extraction.md section 3a).
+			return fmt.Errorf("local %s holds a writable span in a record, which is outside the extracted subset (its stores would not reach the storage the span borrows; take the record as a parameter)", s.Name.Value)
+		case borrowSpan:
+			em.scope.markSpan(s.Name.Value)
+			if s.Value == nil {
+				// The zero span: no storage, so nothing to alias.
+				return nil
 			}
+			owner, low, whole := spanWindow(s.Value)
+			if owner == "" {
+				return fmt.Errorf("span %s = %s is outside the extracted subset: its owner is not tracked (a writable window is `owner[a:b]`, `subslice(owner, a, n)`, `span(&owner)`, or a span variable; a span returned by a call, chosen by a conditional, or read from a field is not modeled)", s.Name.Value, s.Value.String())
+			}
+			if _, known := em.scope.lookup(owner); !known {
+				return fmt.Errorf("span %s = %s is outside the extracted subset: its owner %s is not a variable in scope", s.Name.Value, s.Value.String(), owner)
+			}
+			alias := spanAlias{owner: owner, whole: whole}
+			if !whole {
+				alias.low = ident(s.Name.Value) + "_lo"
+				if em.userNames[s.Name.Value+"_lo"] {
+					return fmt.Errorf("window %s needs the name %s for its start, which the function declares itself; this is outside the extracted subset", s.Name.Value, alias.low)
+				}
+				// The start was rendered once inside the window's value; a
+				// start that calls a function would run the call twice.
+				before := len(hoisted)
+				lowTerm, err := em.indexTerm(low)
+				if err != nil {
+					return err
+				}
+				if len(hoisted) != before {
+					return fmt.Errorf("window %s starts at %s, which calls a function; this is outside the extracted subset (bind the start to a local first)", s.Name.Value, low.String())
+				}
+				emit("let %s : Nat := %s", alias.low, lowTerm)
+				em.scope.declare(s.Name.Value+"_lo", "Nat")
+			}
+			em.scope.declareAlias(s.Name.Value, alias)
 		}
 		return nil
 	case *ast.AssignmentStatement:
 		typ, ok := em.scope.lookup(s.Name.Value)
 		if !ok {
 			return fmt.Errorf("assignment to unknown variable %s", s.Name.Value)
+		}
+		if em.scope.isSpan(s.Name.Value) {
+			// Rebinding a borrow would change what it aliases; the write-back
+			// is fixed at the declaration.
+			return fmt.Errorf("rebinding the span %s is outside the extracted subset (a writable borrow keeps the owner it was declared with)", s.Name.Value)
 		}
 		term, err := em.expr(s.Value, typ)
 		if err != nil {
@@ -1321,9 +1423,11 @@ func (em *emitter) branchBody(body ast.Expression, lines *[]string) error {
 // variable the loop reads and returning every outer variable it writes.
 func (em *emitter) whileStatement(loop *ast.WhileStatement, lines *[]string, hoisted *[]string) error {
 	em.loops++
-	name := fmt.Sprintf("%s.loop%d", ident(em.fnName), em.loops)
+	name := fmt.Sprintf("%s.loop%d", em.fnName, em.loops)
 	reads := em.referencedOuter(loop.Condition, &ast.BlockExpression{Block: loop.Body})
-	writes := em.assignedOuter(&ast.BlockExpression{Block: loop.Body})
+	// The condition is evaluated every iteration, so a call in it that
+	// writes a span or package state is a write of the loop.
+	writes := em.assignedOuter(loop.Condition, &ast.BlockExpression{Block: loop.Body})
 	// Parameters: every referenced outer variable, in scope order.
 	var params []string
 	for _, v := range reads {
@@ -1347,6 +1451,9 @@ func (em *emitter) whileStatement(loop *ast.WhileStatement, lines *[]string, hoi
 	for _, v := range reads {
 		typ, _ := savedScope.lookup(v)
 		helperScope.declare(v, typ)
+		if savedScope.isSpan(v) {
+			helperScope.markSpan(v)
+		}
 	}
 	em.scope = newScope(helperScope)
 	em.indent = "    "
@@ -1358,6 +1465,7 @@ func (em *emitter) whileStatement(loop *ast.WhileStatement, lines *[]string, hoi
 		em.scope, em.indent, em.hoisted = savedScope, savedIndent, savedHoisted
 		return err
 	}
+	em.writeBack(em.assignedOuter(loop.Condition), &condHoisted)
 	var bodyLines []string
 	em.indent = "      "
 	if err := em.block(loop.Body.Statements, &bodyLines); err != nil {
@@ -1417,12 +1525,14 @@ func (em *emitter) assignedOuter(bodies ...ast.Expression) []string {
 	// A write to a span window is a write to its owner (and the owner's
 	// owner): windows declared in scope and windows declared inside the
 	// bodies both count.
-	aliases := map[string]string{}
+	// A name may be declared as a window more than once inside the bodies
+	// (sibling blocks), over different owners: every one counts.
+	aliases := map[string][]string{}
 	for _, body := range bodies {
 		walkStatements(body, func(stmt ast.Statement) {
-			if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Type != nil && isSpanType(decl.Type) {
+			if decl, ok := stmt.(*ast.VariableDeclaration); ok && em.declaredBorrow(decl) == borrowSpan {
 				if owner, _, _ := spanWindow(decl.Value); owner != "" {
-					aliases[decl.Name.Value] = owner
+					aliases[decl.Name.Value] = append(aliases[decl.Name.Value], owner)
 				}
 			}
 		})
@@ -1430,15 +1540,15 @@ func (em *emitter) assignedOuter(bodies ...ast.Expression) []string {
 	for changed := true; changed; {
 		changed = false
 		for name := range written {
-			owner, ok := aliases[name]
-			if !ok {
-				if alias, inScope := em.scope.alias(name); inScope {
-					owner, ok = alias.owner, true
-				}
+			owners := aliases[name]
+			if alias, inScope := em.scope.alias(name); inScope {
+				owners = append(append([]string(nil), owners...), alias.owner)
 			}
-			if ok && !written[owner] {
-				written[owner] = true
-				changed = true
+			for _, owner := range owners {
+				if !written[owner] {
+					written[owner] = true
+					changed = true
+				}
 			}
 		}
 	}
@@ -1451,10 +1561,49 @@ func (em *emitter) assignedOuter(bodies ...ast.Expression) []string {
 	return result
 }
 
-// spanWindow recognizes the two window forms a span variable is declared
-// as: owner[lo:hi] (low is the lo expression, nil for 0) and span(&owner).
+// borrowKind classifies a local declaration by what it borrows.
+type borrowKind int
+
+const (
+	borrowNone   borrowKind = iota
+	borrowSpan              // a writable span [*]T
+	borrowRecord            // a record with a span field
+)
+
+// declaredBorrow reports whether a local declaration binds a writable
+// borrow, from its annotation or, for an inferred declaration, from the
+// checked type.
+func (em *emitter) declaredBorrow(decl *ast.VariableDeclaration) borrowKind {
+	if decl.Type != nil {
+		if isSpanType(decl.Type) {
+			return borrowSpan
+		}
+		if em.isThreadedType(decl.Type) {
+			return borrowRecord
+		}
+		return borrowNone
+	}
+	switch t := em.env.CheckedDeclarationType(decl).(type) {
+	case *typechecker.ArrayType:
+		if t.IsSpan {
+			return borrowSpan
+		}
+	case *typechecker.RecordType:
+		if em.recordHasSpan(t.Name) {
+			return borrowRecord
+		}
+	}
+	return borrowNone
+}
+
+// spanWindow recognizes the window forms a span variable is declared as:
+// owner[lo:hi] and subslice(owner, lo, n) (low is the lo expression, a
+// literal 0 for an open start), span(&owner), and a span variable itself
+// (the whole owner). Any other initializer has no tracked owner.
 func spanWindow(value ast.Expression) (owner string, low ast.Expression, whole bool) {
 	switch v := value.(type) {
+	case *ast.Identifier:
+		return v.Value, nil, true
 	case *ast.SliceExpression:
 		if id, ok := v.Seq.(*ast.Identifier); ok {
 			if v.Low == nil {
@@ -1463,9 +1612,18 @@ func spanWindow(value ast.Expression) (owner string, low ast.Expression, whole b
 			return id.Value, v.Low, false
 		}
 	case *ast.InvocationExpression:
-		if callee, ok := v.Function.(*ast.Identifier); ok && callee.Value == "span" && len(v.Arguments) == 1 {
+		callee, ok := v.Function.(*ast.Identifier)
+		if !ok {
+			return "", nil, false
+		}
+		if callee.Value == "span" && len(v.Arguments) == 1 {
 			if o := addressOf(v.Arguments[0]); o != "" {
 				return o, nil, true
+			}
+		}
+		if callee.Value == "subslice" && len(v.Arguments) == 3 {
+			if id, isIdent := v.Arguments[0].(*ast.Identifier); isIdent {
+				return id.Value, v.Arguments[1], false
 			}
 		}
 	}
@@ -2071,8 +2229,7 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		if em.hoisted == nil {
 			return "", fmt.Errorf("str_from_utf8 in a position that cannot bind its result")
 		}
-		em.temps++
-		result := fmt.Sprintf("r%d", em.temps)
+		result := em.freshTemp()
 		*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet %s : Array UInt8 := %s", em.indent, result, value))
 		em.scope.declare(result, "Array UInt8")
 		em.usesUtf8 = true
@@ -2239,8 +2396,7 @@ func (em *emitter) call(call *ast.InvocationExpression, want string) (string, er
 		if em.hoisted == nil {
 			return "", fmt.Errorf("construction of %s in a position that cannot bind its result", callee.Value)
 		}
-		em.temps++
-		result := fmt.Sprintf("r%d", em.temps)
+		result := em.freshTemp()
 		*em.hoisted = append(*em.hoisted, fmt.Sprintf("%slet %s : %s := %s", em.indent, result, baseLean, value))
 		em.scope.declare(result, baseLean)
 		cond, err := em.predicateTerm(predicate, result)
@@ -2284,7 +2440,12 @@ func (em *emitter) extractedCall(key, name string, params []*ast.FunctionParamet
 				}
 			}
 			if owner == "" {
-				return "", fmt.Errorf("writable argument %s to %s must name its owner (a span, its owner, or a record holding a span)", arg.String(), name)
+				return "", fmt.Errorf("writable argument %s to %s is outside the extracted subset: it must name its owner (a span variable, span(&owner), or a record parameter holding a span), so bind a window to a local first", arg.String(), name)
+			}
+			for _, earlier := range rebinds {
+				if earlier == ident(owner) {
+					return "", fmt.Errorf("call to %s passes %s as two writable arguments, which is outside the extracted subset", name, owner)
+				}
 			}
 			rebinds = append(rebinds, ident(owner))
 		}
@@ -2300,8 +2461,7 @@ func (em *emitter) extractedCall(key, name string, params []*ast.FunctionParamet
 	for _, g := range em.written[key] {
 		rebinds = append(rebinds, ident(g))
 	}
-	em.temps++
-	result := fmt.Sprintf("r%d", em.temps)
+	result := em.freshTemp()
 	if em.hoisted == nil {
 		return "", fmt.Errorf("call to %s in a position that cannot bind its result", name)
 	}
@@ -2608,12 +2768,146 @@ var leanReserved = map[string]bool{
 }
 
 // ident renders an Oak identifier as a Lean identifier: Lean keywords and
-// the names the translation itself uses get a trailing underscore.
+// the names the translation itself uses get a trailing underscore, and a
+// name Lean cannot spell as an atomic identifier — the closure pass's
+// lifted literals and clones, `0clos_lit_0` and `0clos_0_fold`, lead with
+// a digit precisely so no source name can equal them — is escaped under
+// the `oak_name__` prefix by the module mangling (modules.Escape, the
+// rule the function-argument specializations already use), which is
+// injective and stays in `[A-Za-z0-9_]`. Two source names that would
+// render alike are refused (collectUserNames, checkLeanNames), never
+// merged.
 func ident(name string) string {
 	if leanReserved[name] {
 		return name + "_"
 	}
-	return name
+	if validLeanIdent(name) {
+		return name
+	}
+	return "oak_name__" + modules.Escape(name)
+}
+
+// validLeanIdent reports an ASCII identifier Lean reads as one atom: a
+// letter or underscore, then letters, digits, and underscores.
+func validLeanIdent(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		letter := r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')
+		digit := r >= '0' && r <= '9'
+		if !letter && !(digit && i > 0) {
+			return false
+		}
+	}
+	return true
+}
+
+// freshTemp names the next hoisted result, `rN`, skipping any the
+// function's source declares itself: a local named `r1` must not be
+// shadowed by the binding of a call.
+func (em *emitter) freshTemp() string {
+	for {
+		em.temps++
+		name := fmt.Sprintf("r%d", em.temps)
+		if !em.userNames[name] {
+			return name
+		}
+	}
+}
+
+// collectUserNames records every name the function declares and refuses
+// two that render as one Lean identifier (`end` and `end_`): the second
+// binding would silently replace the first.
+func (em *emitter) collectUserNames(fn *ast.FunctionStatement) error {
+	em.userNames = map[string]bool{}
+	rendered := map[string]string{}
+	var conflict error
+	add := func(name string) {
+		if name == "" || name == "_" || em.userNames[name] {
+			return
+		}
+		em.userNames[name] = true
+		lean := ident(name)
+		if other, taken := rendered[lean]; taken && conflict == nil {
+			conflict = fmt.Errorf("lean: %s: the names %s and %s both render as the Lean identifier %s, which is outside the extracted subset", fn.Name.Value, other, name, lean)
+		}
+		rendered[lean] = name
+	}
+	for _, p := range functionParams(fn) {
+		add(p.Name.Value)
+	}
+	for _, g := range em.touched[functionKey(fn)] {
+		add(g)
+	}
+	walkStatements(fn.Body, func(stmt ast.Statement) {
+		if decl, ok := stmt.(*ast.VariableDeclaration); ok && decl.Name != nil {
+			add(decl.Name.Value)
+		}
+	})
+	var binders func(p ast.Pattern)
+	binders = func(p ast.Pattern) {
+		switch pat := p.(type) {
+		case *ast.BindingPattern:
+			if pat.Name != nil {
+				add(pat.Name.Value)
+			}
+		case *ast.VariantPattern:
+			if pat.Payload != nil {
+				binders(pat.Payload)
+			}
+		}
+	}
+	walkExpressions(fn.Body, func(e ast.Expression) {
+		if match, ok := e.(*ast.MatchExpression); ok {
+			for _, arm := range match.Arms {
+				binders(arm.Pattern)
+			}
+		}
+	})
+	return conflict
+}
+
+// checkLeanNames refuses a module in which two declarations — extracted
+// functions, the constants and package state they read, the types — would
+// share one Lean name after rendering (a function `end_` beside `end`, a
+// source name spelled like an escaped one).
+func (em *emitter) checkLeanNames(functions []string, types []string) error {
+	owners := map[string]string{}
+	claim := func(lean, source string) error {
+		if other, taken := owners[lean]; taken && other != source {
+			return fmt.Errorf("lean: %s and %s both render as the Lean name %s, which is outside the extracted subset", other, source, lean)
+		}
+		owners[lean] = source
+		return nil
+	}
+	for _, key := range functions {
+		if err := claim(em.defName(em.functions[key]), "function "+key); err != nil {
+			return err
+		}
+	}
+	for _, name := range em.globalOrder {
+		if !em.usedGlobals[name] {
+			continue
+		}
+		lean := ident(name)
+		if em.mutable[name] {
+			lean += "_init"
+		}
+		if err := claim(lean, "global "+name); err != nil {
+			return err
+		}
+	}
+	for _, name := range types {
+		lean, ok := em.adtLeanName(name)
+		if !ok {
+			lean = ident(name)
+		}
+		if err := claim(lean, "type "+name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func identAll(names []string) []string {
