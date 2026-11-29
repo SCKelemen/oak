@@ -24,6 +24,7 @@
 //     tape fails nothing.
 package emulation
 
+import("intrusive")
 import(testing)
 
 // One answered call: the operation, two operands, and the result.

@@ -41,6 +41,9 @@ and start with a prefix followed by an uppercase ASCII letter or underscore:
 Methods, generic tests, extern tests, variadics, and other signatures reject.
 All functions still undergo the normal type, borrow, and discipline checks.
 The application `main` is compiled but is not used as the test entry point.
+It may be absent. When it is declared without parameters its C entry wrapper
+is compiled into the test binary under another name, so its result must be
+one the wrapper returns (`90-backend.md` §3a).
 `--run` filters all kinds; `--fuzz` selects mutation fuzz campaigns; `--sim` selects
 simulation campaigns. No matching tests is an error, including empty discovery.
 `--list` discovers and validates registrations without native compilation.
@@ -942,8 +945,8 @@ after quiescence claims the protocol converges once faults stop.
 Storage is laid out for the scan: delivery times are one dense array (a
 free slot holds the maximum), so finding the next event reads timestamps
 only; headers and bodies are touched for the chosen slot; free slots are
-linked by index. A `Net[N, CAP, W]` occupies `32 * CAP + CAP * W + N * (2 *
-N + 5) + 64` bytes, rounded to eight. The scan is linear in the high-water
+an `intrusive` forward list. A `Net[N, CAP, W]` occupies `32 * CAP + CAP * W + N * (2 *
+N + 5) + 68` bytes, rounded to eight. The scan is linear in the high-water
 mark of slots in use.
 
 A run is a function of the tape, and the compiled and interpreted

@@ -2660,6 +2660,7 @@ func (x *pathExecutor) pathLimit() int {
 // with a data-dependent trip count, outside the subset. The path and step
 // budgets bound the unfolding.
 type pathExecutor struct {
+	checkTailFrame  bool // scalar tail-step proofs require the caller's frame and preserved GPRs at each exit
 	spanReader      spanReader
 	wordOnlyChecked bool
 	wordOnlyRegs    uint32 // GPRs for which only the low word is observable throughout this body
@@ -3847,6 +3848,9 @@ func (x *pathExecutor) run(pc int, state *symbolicState) (*term, *pathEffects, s
 		}
 		switch instr.Mnemonic {
 		case "ret":
+			if x.checkTailFrame && !tailFrameRestored(state) {
+				return nil, nil, "caller frame or saved register not restored", false
+			}
 			if !x.hasResult {
 				return x.end(unitResult, state)
 			}

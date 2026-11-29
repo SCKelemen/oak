@@ -126,13 +126,13 @@ LIST_WORKLOADS(64, 8)
 LIST_WORKLOADS(256, 32)
 
 /* ---- tree: hook array beside the payload against embedded hooks --------------
-   The embedded form is a C reference: a record of the 24-byte hook followed
+   The embedded form is a C reference: a record of the 32-byte hook followed
    by the payload, index-linked exactly as the Oak hook array is, read by
    the same descent with no bounds checks. "c_soa" runs that same C descent
    over the Oak hook array and the separate payload array, so c_soa against
    c_embedded isolates the layout and oak against c_soa the Oak code. */
 
-typedef struct { uint64_t key; uint32_t parent, left, right, meta; } inode;
+typedef struct { uint64_t key; uint32_t parent, left, right, meta, count, weight; } inode;
 
 static size_t tree_n, tree_rounds, tree_words;
 static oak_intrusive__TreeNode *tree_nodes;

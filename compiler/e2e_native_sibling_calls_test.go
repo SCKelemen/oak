@@ -93,6 +93,21 @@ func TestVerifiedScalarTailEntry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			for _, fn := range model.AsmFunctions {
+				if fn.Name != "right" {
+					continue
+				}
+				// Every argument is already in the peer's ABI register.
+				var instructions []string
+				for _, item := range fn.Items {
+					if ins, ok := item.(asm.Instruction); ok {
+						instructions = append(instructions, fn.Spell(ins))
+					}
+				}
+				if !slices.Equal(instructions, []string{"b left"}) {
+					t.Fatalf("expected a single forwarding jump, got %v", instructions)
+				}
+			}
 			for member, peer := range map[string]string{"main": "right", "right": "left", "left": "right"} {
 				v := model.NativeVerdicts[member]
 				if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, []string{peer}) {
@@ -109,6 +124,46 @@ func TestVerifiedScalarTailEntry(t *testing.T) {
 				WithSource("partial.oak", partial).WithVerifiedProfile()
 			if _, err := held.EmitExecutable().Get(); err == nil || !strings.Contains(err.Error(), "main (via right)") {
 				t.Fatalf("expected the unproven peer to hold main back, got %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifiedFramedScalarTailEntry(t *testing.T) {
+	source, err := os.ReadFile("testdata/syntax/functions/verified_framed_tail_entry.exit42.oak")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, osName := range []string{target.OSDarwin, target.OSLinux} {
+		t.Run(osName, func(t *testing.T) {
+			comp := New().WithTarget(target.Target{OS: osName, Arch: target.ArchArm64}).
+				WithSource("entry.oak", string(source)).WithVerifiedProfile()
+			model, err := comp.Check().Get()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, fn := range model.AsmFunctions {
+				if fn.Name == "left" && (fn.Frame == 0 || fn.Frame > 48) {
+					t.Fatalf("expected a private frame of at most 48 bytes for the five saved registers, got %d", fn.Frame)
+				}
+			}
+			for member, deps := range map[string][]string{
+				"main": {"right"}, "right": {"left"}, "left": {"right", "step"}, "step": {},
+			} {
+				v := model.NativeVerdicts[member]
+				if v.Kind != asm.VerdictProven || !slices.Equal(v.Callees, deps) {
+					t.Fatalf("%s: got %+v, want a proof depending on %v", member, v, deps)
+				}
+			}
+			if _, err := comp.EmitExecutable().Get(); err != nil {
+				t.Fatal(err)
+			}
+			// The machine call to step is an independent obligation. Losing
+			// its proof must also hold back the cycle and its entry point.
+			model.NativeVerdicts["step"] = asm.Verdict{Kind: asm.VerdictTrusted}
+			err = comp.verifiedProfile(&LoweredProgram{Model: model})
+			if err == nil || !strings.Contains(err.Error(), "left (via step)") || !strings.Contains(err.Error(), "main (via right)") {
+				t.Fatalf("missing transitive refusal after removing the helper proof: %v", err)
 			}
 		})
 	}

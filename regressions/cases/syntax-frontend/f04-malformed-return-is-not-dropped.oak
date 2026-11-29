@@ -1,0 +1,13 @@
+// `return ,` is a syntax error. The review found the parser dropping the
+// statement without a diagnostic and the program building with the `return`
+// gone.
+// finding: syntax-frontend F4
+// roadmap: A14
+// probe: verify-language/sf/s02.oak
+// frontend: reject
+f: (c: Bool): i32 {
+  c ? { return , }
+  7
+}
+
+main: (): i32 = f(true) == 7 ? 0 | 1

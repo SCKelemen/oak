@@ -96,3 +96,69 @@ func TestScalarTailBoolUsesWholeABIWord(t *testing.T) {
 		}
 	}
 }
+
+func TestFramedScalarTailStep(t *testing.T) {
+	const decl = "left: (n: u32, a: u64) -> u64"
+	const source = "n == u32(0) ? a | right(step(n), a)"
+	sig, err := parseSignatureWithBody(decl + " = " + source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := parseSignatureWithBody("right: (n: u32, a: u64) -> u64 = left(n,a)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const leaf = "step: (n: u32) -> u32 = n - u32(1)"
+	const code = `  bind w0 = n
+  bind x1 = a
+  frame 16
+  sub sp, sp, #16
+  stp x19, x30, [sp]
+  mov x19, x1
+  cbnz w0, next
+  mov x0, x19
+  ldp x19, x30, [sp]
+  add sp, sp, #16
+  ret
+next:
+  bl step
+  mov x1, x19
+  ldp x19, x30, [sp]
+  add sp, sp, #16
+  b right`
+	for _, tc := range []struct {
+		name, code, leaf string
+		proven           bool
+	}{
+		{"restores both exits", code, leaf, true},
+		{"base clobbers preserved register", strings.Replace(code, "  add sp", "  mov x19, x0\n  add sp", 1), leaf, false},
+		{"base restores wrong LR", strings.Replace(code, "ldp x19, x30", "ldp x30, x19", 1), leaf, false},
+		{"tail restores wrong LR", strings.Replace(code, "mov x1, x19\n  ldp x19, x30", "mov x1, x19\n  ldp x30, x19", 1), leaf, false},
+		{"call destroys unsaved LR", strings.ReplaceAll(code, "x19, x30, [sp]", "x19, x20, [sp]"), leaf, false},
+		{"narrow save loses upper bits", strings.ReplaceAll(code, "x19, x30, [sp]", "w19, w30, [sp]"), leaf, false},
+		{"base keeps frame", strings.Replace(code, "add sp, sp, #16\n  ret", "ret", 1), leaf, false},
+		{"tail keeps frame", strings.Replace(code, "add sp, sp, #16\n  b right", "b right", 1), leaf, false},
+		{"escapes private frame", strings.ReplaceAll(code, "[sp]", "[sp, #8]"), leaf, false},
+		{"overwrites saved word", strings.Replace(code, "  bl step", "  str w0, [sp, #12]\n  bl step", 1), leaf, false},
+		{"uses clobbered argument", strings.Replace(code, "mov x1, x19", "mov x1, x1", 1), leaf, false},
+		{"call uses wrong argument", strings.Replace(code, "  bl step", "  mov w0, w19\n  bl step", 1), leaf, false},
+		{"reads helper's undefined upper word", strings.Replace(code, "mov x1, x19", "mov x1, x19\n  tbz x0, #63, keep\n  mov x1, x0\nkeep:", 1), leaf, false},
+		{"uses platform register", strings.ReplaceAll(code, "x19", "x18"), leaf, false},
+		{"label shadows call", code + "\nstep:\n  ret", leaf, false},
+		{"trapping helper", code, "step: (n: u32) -> u32 = u32(1) / n", false},
+		{"recursive helper", code, "step: (n: u32) -> u32 = step(n)", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fn := tailTestFunction(t, decl, tc.code, peer)
+			helper, err := parseSignatureWithBody(tc.leaf)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn.Callees["step"] = helper
+			v := Verify(fn, sig, sig.Body)
+			if (v.Kind == VerdictProven) != tc.proven || tc.proven && strings.Join(v.Callees, ",") != "right,step" {
+				t.Fatalf("got %+v", v)
+			}
+		})
+	}
+}

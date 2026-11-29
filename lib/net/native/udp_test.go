@@ -74,7 +74,7 @@ func TestUDPPeerAllocations(t *testing.T) {
 
 func TestUDPQueuedDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s := newUDPSocket(nil)
+		s := &udpSocket{read: make(deadlineGate, 1), write: make(deadlineGate, 1)}
 		// Stand in for reads and writes which are both still running.
 		s.read <- struct{}{}
 		s.write <- struct{}{}
@@ -100,15 +100,38 @@ func TestUDPQueuedDeadline(t *testing.T) {
 	})
 }
 
-func BenchmarkUDPTypedLoopback(b *testing.B) {
+func loopbackUDPSocket(t testing.TB) (*udpSocket, netip.AddrPort) {
+	t.Helper()
 	conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
-		b.Fatal(err)
+		t.Fatal(err)
 	}
-	defer conn.Close()
-	s := newUDPSocket(conn)
-	addr := conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
-	peer := addrPortValue{encodeIP(addr), uint16(conn.LocalAddr().(*net.UDPAddr).Port)}
+	t.Cleanup(func() { conn.Close() })
+	local := conn.LocalAddr().(*net.UDPAddr).AddrPort()
+	return newUDPSocket(conn), netip.AddrPortFrom(local.Addr().Unmap(), local.Port())
+}
+
+func TestUDPExpiredReadKeepsDatagram(t *testing.T) {
+	s, addr := loopbackUDPSocket(t)
+	if _, err := s.WriteToUDPAddrPort([]byte("x"), addr); err != nil {
+		t.Fatal(err)
+	}
+	dst, zone := [1]byte{'!'}, [1]byte{'?'}
+	peer := addrPortValue{Port: 80}
+	original := peer
+	if _, err := s.receive(dst[:], zone[:], &peer, 0); status.Code(err) != codes.DeadlineExceeded ||
+		dst[0] != '!' || zone[0] != '?' || peer != original {
+		t.Fatalf("expired read: err=%v data=%q zone=%q peer=%v", err, dst, zone, peer)
+	}
+	if n, err := s.receive(dst[:], zone[:], &peer, 1000); err != nil || n != 1 ||
+		dst[0] != 'x' || zone[0] != '?' || peer.Port != addr.Port() {
+		t.Fatalf("retry: n=%d err=%v data=%q zone=%q peer=%v", n, err, dst, zone, peer)
+	}
+}
+
+func BenchmarkUDPTypedLoopback(b *testing.B) {
+	s, addr := loopbackUDPSocket(b)
+	peer := addrPortValue{encodeIP(addr.Addr()), addr.Port()}
 	payload := []byte("ping")
 	var buf [4]byte
 	var sender addrPortValue
